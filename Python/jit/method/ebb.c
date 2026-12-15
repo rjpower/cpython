@@ -7,7 +7,7 @@
 #include "pycore_interpframe.h"
 #include "jit_ir.h"
 #include "jit_simplify.h"
-#include "generated_jit_patterns.c.h"
+#include "pycore_object.h"          // _PyNone_Type
 #include "pycore_value.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -629,24 +629,8 @@ be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
                      int64_t imm, const _PyJitRef *args, int nargs)
 {
     const _PyJitIR *ir = be_block(be)->ir;
-    if (op == _PyJIT_OP_val_FromInlineInt && nargs == 1 &&
-        args[0] < ir->nins && ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
-        _PyValue_IntFitsInline(ir->ins[args[0]].imm)) {
-        int64_t bits = (int64_t)PyValue_FromInlineInt(ir->ins[args[0]].imm).bits;
-        return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, bits);
-    }
-    if (op == _PyJIT_OP_val_AsObject && nargs == 1 &&
-        args[0] < ir->nins && ir->ins[args[0]].op == _PyJIT_OP_trace_Const) {
-        PyValue cv = {.bits = (uint64_t)ir->ins[args[0]].imm};
-        if (PyValue_IsObject(cv)) {
-            return _PyMethodJit_BeConst(
-                be, _PyJIT_REP_PTR,
-                (int64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(cv));
-        }
-    }
-
     const _PyJitOpInfo *pinfo = &_PyJit_Ops[op];
-    if (pinfo->pure && pinfo->ncases == 1 && pinfo->nrequires == 0 &&
+    if (pinfo->pure && pinfo->ncases == 1 &&
         nargs > 0 && nargs <= _PyJIT_MAX_ARGS) {
         int all_const = 1;
         uint64_t cv[_PyJIT_MAX_ARGS] = {0};
@@ -705,8 +689,23 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
                   _PyJitRef ref, int *out_from_in)
 {
     (void)out_from_in;
-    const MJEbbState *ebb = (const MJEbbState *)ctx;
-    uint8_t f = _PyMethodJit_EbbFlags(ebb, ref);
+    const MJBlockEmit *be = (const MJBlockEmit *)ctx;
+    const _PyJitIR *ir = be->m->blocks[be->bid].ir;
+    uint8_t f = (be->ebb != NULL) ? _PyMethodJit_EbbFlags(be->ebb, ref) : 0;
+    const _PyJitIns *ins = (ref < ir->nins) ? &ir->ins[ref] : NULL;
+    if (ins != NULL && ins->op == _PyJIT_OP_trace_Const &&
+        ins->rep == _PyJIT_REP_WORD) {
+        PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
+        if (PyValue_IsInlineInt(cv)) {
+            f |= MJ_FACT_INT | MJ_FACT_NUMBER;
+        }
+        else if (PyValue_IsInlineFloat(cv)) {
+            f |= MJ_FACT_FLOAT | MJ_FACT_NUMBER;
+        }
+        else if (PyValue_IsObject(cv)) {
+            f |= MJ_FACT_OBJECT;
+        }
+    }
     switch (fact) {
         case _PyTRACE_FACT_INLINE_INT:
             return (f & MJ_FACT_INT) ? 1 : -1;
@@ -716,6 +715,32 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
             return (f & MJ_FACT_NUMBER) ? 1 : -1;
         case _PyTRACE_FACT_OBJECT:
             return (f & MJ_FACT_OBJECT) ? 1 : -1;
+        case _PyTRACE_FACT_TAGGED_INDEX:
+            if (ins != NULL) {
+                if (ins->op == _PyJIT_OP_val_TagIndex) {
+                    return 1;
+                }
+                if (ins->op == _PyJIT_OP_trace_Const &&
+                    ins->rep == _PyJIT_REP_WORD) {
+                    PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
+                    return PyValue_IsTaggedIndex(cv) ? 1 : 0;
+                }
+            }
+            return -1;
+        case _PyTRACE_FACT_NOT_NAN:
+            if (ins != NULL) {
+                if (ins->op == _PyJIT_OP_val_AsDouble ||
+                    ins->op == _PyJIT_OP_arith_IntToDouble) {
+                    return 1;
+                }
+                if (ins->op == _PyJIT_OP_trace_Const &&
+                    ins->rep == _PyJIT_REP_F64) {
+                    double d;
+                    memcpy(&d, &ins->imm, sizeof(d));
+                    return (d == d) ? 1 : 0;
+                }
+            }
+            return -1;
         case _PyTRACE_FACT_EXACT:
             if (type == (const void *)&PyLong_Type && (f & MJ_FACT_INT)) {
                 return 1;
@@ -723,10 +748,70 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
             if (type == (const void *)&PyFloat_Type && (f & MJ_FACT_FLOAT)) {
                 return 1;
             }
+            if (ins != NULL) {
+                if (type == (const void *)&PyBool_Type &&
+                    ins->op == _PyJIT_OP_val_TruthObject) {
+                    return 1;
+                }
+                if (type == (const void *)&_PyNone_Type &&
+                    ins->op == _PyJIT_OP_val_None) {
+                    return 1;
+                }
+                if (ins->op == _PyJIT_OP_trace_Const &&
+                    ins->rep == _PyJIT_REP_WORD) {
+                    PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
+                    if (PyValue_IsObject(cv)) {
+                        PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(cv));
+                        if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+                            return (tp == (const PyTypeObject *)type) ? 1 : 0;
+                        }
+                    }
+                }
+            }
             return -1;
         default:
             return -1;
     }
+}
+
+static _PyJitRef
+be_apply_rewrite(MJBlockEmit *be, const _PyJitRewrite *rw)
+{
+    if (rw->kind == _PyJIT_REWRITE_REF) {
+        return rw->ref;
+    }
+    if (rw->kind == _PyJIT_REWRITE_CONST) {
+        return _PyMethodJit_BeConst(be, rw->rep, rw->imm);
+    }
+    if (rw->kind == _PyJIT_REWRITE_OPS) {
+        _PyJitRef prev = _PyJIT_NO_REF;
+        for (uint8_t s = 0; s < rw->nops; s++) {
+            const _PyJitRewriteOp *o = &rw->ops[s];
+            _PyJitRef op_args[_PyJIT_MAX_ARGS];
+            for (uint8_t i = 0; i < o->nargs; i++) {
+                if (o->args[i] == _PyJIT_REWRITE_TEMP0) {
+                    op_args[i] = prev;
+                }
+                else if (o->args[i] == _PyJIT_REWRITE_IMM) {
+                    op_args[i] = _PyMethodJit_BeConst(be, o->const_rep[i],
+                                                      o->const_val[i]);
+                }
+                else {
+                    op_args[i] = o->args[i];
+                }
+                if (op_args[i] == _PyJIT_NO_REF) {
+                    return _PyJIT_NO_REF;
+                }
+            }
+            prev = _PyMethodJit_BeEmitOp(be, o->op, o->rep, _PyJIT_FIELD_COUNT,
+                                         0, op_args, o->nargs);
+            if (prev == _PyJIT_NO_REF) {
+                return _PyJIT_NO_REF;
+            }
+        }
+        return prev;
+    }
+    return _PyJIT_NO_REF;
 }
 
 /* Try to fold / CSE an op within the current EBB; returns _PyJIT_NO_REF if not folded. */
@@ -740,38 +825,21 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     }
     const _PyJitIR *ir = be_block(be)->ir;
 
-    MJEbbState *ebb = be->ebb;
-    if (ebb == NULL) {
-        return _PyJIT_NO_REF;
-    }
-
-    _PyJitRef alg_ref = _PyJIT_NO_REF;
-    uint8_t alg_rep = _PyJIT_REP_NONE;
-    int64_t alg_val = 0;
-    int alg = _PyJitFold_Algebraic(ir, op, rep, args, nargs, 1,
-                                   &alg_ref, &alg_rep, &alg_val);
-    if (alg == 1) {
-        return alg_ref;
-    }
-    if (alg == 2) {
-        return _PyMethodJit_BeConst(be, alg_rep, alg_val);
-    }
-
     _PyJitIns proto = {0};
     proto.op = op;
     proto.rep = rep;
     proto.field = field;
     proto.imm = imm;
     proto.nargs = (uint8_t)nargs;
-    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, &proto, args);
-    if (rw.kind == _PyJIT_REWRITE_REF) {
-        return rw.ref;
+    _PyJitFactQuery fq = {mj_ebb_fact_query, be, NULL};
+    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, &proto, args, &fq);
+    if (rw.kind != _PyJIT_REWRITE_NONE) {
+        return be_apply_rewrite(be, &rw);
     }
-    if (rw.kind == _PyJIT_REWRITE_CONST) {
-        return _PyMethodJit_BeConst(be, rw.rep, rw.imm);
-    }
-    if (rw.kind == _PyJIT_REWRITE_OP) {
-        return _PyMethodJit_BeEmitOp(be, rw.op, rw.rep, 0, 0, rw.args, rw.nargs);
+
+    MJEbbState *ebb = be->ebb;
+    if (ebb == NULL) {
+        return _PyJIT_NO_REF;
     }
 
     if (nargs == 2 && (_PyJitFold_IsCompareOp(op) || op == _PyJIT_OP_obj_AddressAt)) {
@@ -798,7 +866,7 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     if ((info->ntests > 0 || info->nsufficient > 0) &&
         _PyJitFold_TestByFacts(info, args, nargs, mj_ebb_fact_query,
-                               ebb, NULL, NULL) == 1) {
+                               be, NULL, NULL) == 1) {
         return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
     }
 
@@ -827,12 +895,6 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
                 _PyJitRef s = ebb->int_of[args[0]];
                 return _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_ScaledIndex,
                                                 _PyJIT_REP_SIZE, s);
-            }
-            if (nargs == 1 && ir->ins[args[0]].op == _PyJIT_OP_trace_Const) {
-                PyValue v = {.bits = (uint64_t)ir->ins[args[0]].imm};
-                if (PyValue_IsInlineInt(v)) {
-                    return _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, PyValue_InlineInt64(v));
-                }
             }
             return _PyJIT_NO_REF;
         case _PyJIT_OP_obj_LoadField:

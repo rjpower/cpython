@@ -1291,7 +1291,14 @@ class RepCond:
     span: SrcSpan = _span()
 
 
-Cond = Union[FactCond, ConstCond, SameCond, RepCond]
+@dataclass(frozen=True, slots=True)
+class NonNegCond:
+    """`when nonneg(%x)`: `%x` is provably a non-negative signed 64-bit integer"""
+    var: str
+    span: SrcSpan = _span()
+
+
+Cond = Union[FactCond, ConstCond, SameCond, RepCond, NonNegCond]
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,6 +3,8 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_object.h"          // _PyNone_Type
+#include "pycore_value.h"           // PyValue_*
 #include "jit_simplify.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -60,8 +62,67 @@ int
 _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (!info->pure || info->ncases != 1 || info->nrequires != 0 ||
-        nargs <= 0 || nargs > _PyJIT_MAX_ARGS) {
+    if (!info->pure || info->ncases != 1 || nargs <= 0 || nargs > _PyJIT_MAX_ARGS) {
+        return 0;
+    }
+    if (nargs == 1) {
+        /* Precondition-checked constant tag/untag conversions so callers
+         * never duplicate these checks or trip debug assertions on out-of-range
+         * or wrong-tag constants. */
+        switch (op) {
+            case _PyJIT_OP_val_FromInlineInt: {
+                int64_t v = (int64_t)args[0];
+                if (!_PyValue_IntFitsInline(v)) {
+                    return 0;
+                }
+                *out = (int64_t)PyValue_FromInlineInt(v).bits;
+                return 1;
+            }
+            case _PyJIT_OP_val_TagIndex: {
+                int64_t i = (int64_t)args[0];
+                if (i < -1 || i >= (INT64_C(1) << 47)) {
+                    return 0;
+                }
+                *out = (int64_t)PyValue_TagIndex((Py_ssize_t)i).bits;
+                return 1;
+            }
+            case _PyJIT_OP_val_AsObject: {
+                PyValue cv = {.bits = args[0]};
+                if (!PyValue_IsObject(cv)) {
+                    return 0;
+                }
+                *out = (int64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(cv);
+                return 1;
+            }
+            case _PyJIT_OP_val_IntScaled: {
+                PyValueBorrow cv = {.bits = args[0]};
+                if (!PyValue_IsInlineInt(cv)) {
+                    return 0;
+                }
+                *out = (int64_t)((uint64_t)PyValue_InlineInt64(cv) << Py_INT_SHIFT);
+                return 1;
+            }
+            case _PyJIT_OP_val_IntIndex: {
+                PyValueBorrow cv = {.bits = args[0]};
+                if (!PyValue_IsInlineInt(cv)) {
+                    return 0;
+                }
+                *out = PyValue_InlineInt64(cv);
+                return 1;
+            }
+            case _PyJIT_OP_val_UntagIndex: {
+                PyValueBorrow cv = {.bits = args[0]};
+                if (!PyValue_IsTaggedIndex(cv)) {
+                    return 0;
+                }
+                *out = (int64_t)PyValue_UntagIndex(cv);
+                return 1;
+            }
+            default:
+                break;
+        }
+    }
+    if (info->nrequires != 0) {
         return 0;
     }
     if (nargs == 2 && _PyJitFold_Builtin(op, (int64_t)args[0], (int64_t)args[1], out)) {
@@ -77,57 +138,244 @@ _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out
     return 0;
 }
 
-static inline int
-rep_compatible(uint8_t want, uint8_t have)
-{
-    return want == _PyJIT_REP_NONE || _PyJitRep_Accepts(want, have);
-}
-
-static inline int
-rep_matches_fold(uint8_t want, uint8_t have, int exact_rep)
-{
-    return exact_rep ? (want == _PyJIT_REP_NONE || have == want)
-                     : rep_compatible(want, have);
-}
-
 int
 _PyJitFold_IsCompareOp(uint16_t op)
 {
-    return op == _PyJIT_OP_arith_Eq ||
-           op == _PyJIT_OP_arith_Ne ||
-           op == _PyJIT_OP_arith_Lt ||
-           op == _PyJIT_OP_arith_Le;
+    uint16_t inv;
+    int swap, comm;
+    return _PyJitFold_InvertCompareOp(op, &inv, &swap, &comm);
 }
 
 int
-_PyJitFold_Algebraic(const _PyJitIR *ir, uint16_t op, uint8_t rep,
-                     const _PyJitRef *args, int nargs, int exact_rep,
-                     _PyJitRef *out_ref, uint8_t *out_const_rep,
-                     int64_t *out_const_val)
+_PyJitFold_InvertCompareOp(uint16_t op, uint16_t *inv_op, int *swap, int *comm)
 {
-    if (nargs != 1 && nargs != 2) {
+    *swap = 0;
+    *comm = 0;
+    switch (op) {
+        case _PyJIT_OP_arith_Eq:
+            *inv_op = _PyJIT_OP_arith_Ne;
+            *comm = 1;
+            return 1;
+        case _PyJIT_OP_arith_Ne:
+            *inv_op = _PyJIT_OP_arith_Eq;
+            *comm = 1;
+            return 1;
+        case _PyJIT_OP_arith_Lt:
+            *inv_op = _PyJIT_OP_arith_Le;
+            *swap = 1;
+            return 1;
+        case _PyJIT_OP_arith_Le:
+            *inv_op = _PyJIT_OP_arith_Lt;
+            *swap = 1;
+            return 1;
+        default:
+            *inv_op = 0;
+            return 0;
+    }
+}
+
+static int
+is_nonneg_depth(const _PyJitIR *ir, _PyJitRef r, int depth)
+{
+    if (r >= ir->nins || depth > 4) {
         return 0;
     }
-    _PyJitIns proto = {0};
-    proto.op = op;
-    proto.rep = exact_rep ? rep : _PyJIT_REP_NONE;
-    proto.nargs = (uint8_t)nargs;
-    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, &proto, args);
-    if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < ir->nins &&
-        rep_matches_fold(rep, ir->ins[rw.ref].rep, exact_rep))
-    {
-        *out_ref = rw.ref;
+    const _PyJitIns *ins = &ir->ins[r];
+    if (ins->rep == _PyJIT_REP_BOOL) {
         return 1;
     }
-    if (rw.kind == _PyJIT_REWRITE_CONST) {
-        uint8_t crep = (rep != _PyJIT_REP_NONE &&
-                        _PyJit_Ops[op].cases[0] == _PyJIT_REP_ANY)
-            ? rep : rw.rep;
-        *out_const_rep = crep;
-        *out_const_val = rw.imm;
-        return 2;
+    switch (ins->op) {
+        case _PyJIT_OP_trace_Const:
+            return (_PyJitRep_IsInt(ins->rep) || ins->rep == _PyJIT_REP_SCALED) &&
+                   ins->imm >= 0;
+        case _PyJIT_OP_mem_Load8:
+        case _PyJIT_OP_mem_Load16:
+        case _PyJIT_OP_mem_Load32:
+            return 1;
+        case _PyJIT_OP_obj_LoadField:
+            if (ins->field < _PyJIT_FIELD_COUNT) {
+                const _PyJitFieldInfo *fi = &_PyJit_Fields[ins->field];
+                if (fi->size < 8 && !fi->is_signed) {
+                    return 1;
+                }
+                switch (ins->field) {
+                    case _PyJIT_FIELD_List_size:
+                    case _PyJIT_FIELD_Tuple_size:
+                    case _PyJIT_FIELD_Unicode_length:
+                    case _PyJIT_FIELD_Dict_used:
+                    case _PyJIT_FIELD_Set_used:
+                    case _PyJIT_FIELD_FrozenSet_used:
+                        return 1;
+                    default:
+                        break;
+                }
+            }
+            return 0;
+        case _PyJIT_OP_arith_AbsChecked:
+            return ins->imm == 0;
+        case _PyJIT_OP_arith_And:
+            if (ins->nargs == 2) {
+                const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                return is_nonneg_depth(ir, a[0], depth + 1) ||
+                       is_nonneg_depth(ir, a[1], depth + 1);
+            }
+            return 0;
+        case _PyJIT_OP_arith_Or:
+        case _PyJIT_OP_arith_Xor:
+            if (ins->nargs == 2) {
+                const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                return is_nonneg_depth(ir, a[0], depth + 1) &&
+                       is_nonneg_depth(ir, a[1], depth + 1);
+            }
+            return 0;
+        case _PyJIT_OP_arith_Shr:
+            if (ins->nargs == 2) {
+                const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                return is_nonneg_depth(ir, a[0], depth + 1);
+            }
+            return 0;
+        case _PyJIT_OP_val_ScaledIndex:
+            if (ins->nargs == 1) {
+                return is_nonneg_depth(ir, _PyJitIR_Operands(ir, ins)[0], depth + 1);
+            }
+            return 0;
+        case _PyJIT_OP_val_IntIndex:
+        case _PyJIT_OP_val_IntScaled:
+            if (ins->nargs == 1) {
+                _PyJitRef w = _PyJitIR_Operands(ir, ins)[0];
+                if (w < ir->nins) {
+                    const _PyJitIns *wi = &ir->ins[w];
+                    if (wi->op == _PyJIT_OP_val_FromInlineInt && wi->nargs == 1) {
+                        return is_nonneg_depth(ir, _PyJitIR_Operands(ir, wi)[0], depth + 1);
+                    }
+                    if (wi->op == _PyJIT_OP_trace_Const && wi->rep == _PyJIT_REP_WORD) {
+                        PyValueBorrow cv = {.bits = (uint64_t)wi->imm};
+                        return PyValue_IsInlineInt(cv) && PyValue_InlineInt64(cv) >= 0;
+                    }
+                }
+            }
+            return 0;
+        default:
+            return 0;
     }
-    return 0;
+}
+
+int
+_PyJitSimplify_IsNonNeg(const _PyJitIR *ir, _PyJitRef ref)
+{
+    return is_nonneg_depth(ir, ref, 0);
+}
+
+static int
+simplify_eval_rewrite_op(const _PyJitIR *ir, const _PyJitRewriteOp *op,
+                         int64_t *out)
+{
+    if (op->nargs == 0 || op->nargs > 2) {
+        return 0;
+    }
+    uint64_t cv[2] = {0, 0};
+    for (int i = 0; i < op->nargs; i++) {
+        _PyJitRef r = op->args[i];
+        if (r == _PyJIT_REWRITE_IMM) {
+            cv[i] = (uint64_t)op->const_val[i];
+        }
+        else if (r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const) {
+            cv[i] = (uint64_t)ir->ins[r].imm;
+        }
+        else {
+            return 0;
+        }
+    }
+    return _PyJitFold_EvalPureOp(op->op, cv, op->nargs, out);
+}
+
+_PyJitRewrite
+_PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
+                       const _PyJitRef *args, const _PyJitFactQuery *fq)
+{
+    _PyJitRewrite rw = _pyjit_simplify_pattern(ir, proto, args, fq);
+    if (rw.kind != _PyJIT_REWRITE_OPS) {
+        return rw;
+    }
+    /* Collapse a 2-op chain whose first op has all-constant operands
+     * (e.g. reassociation `Add(x, Add(c1, c2))`) into a single op with an
+     * inline constant, then check constant/identity folds on the result. */
+    if (rw.nops == 2) {
+        int64_t c0 = 0;
+        if (simplify_eval_rewrite_op(ir, &rw.ops[0], &c0)) {
+            uint8_t c0_rep = rw.ops[0].rep;
+            _PyJitRewriteOp op1 = rw.ops[1];
+            for (int i = 0; i < op1.nargs; i++) {
+                if (op1.args[i] == _PyJIT_REWRITE_TEMP0) {
+                    op1.args[i] = _PyJIT_REWRITE_IMM;
+                    op1.const_rep[i] = c0_rep;
+                    op1.const_val[i] = c0;
+                }
+            }
+            rw.nops = 1;
+            rw.ops[0] = op1;
+        }
+    }
+    if (rw.nops == 1) {
+        int64_t c = 0;
+        if (simplify_eval_rewrite_op(ir, &rw.ops[0], &c)) {
+            return (_PyJitRewrite){
+                .kind = _PyJIT_REWRITE_CONST,
+                .rep = rw.ops[0].rep,
+                .imm = c,
+            };
+        }
+        const _PyJitRewriteOp *o = &rw.ops[0];
+        if (o->nargs == 2) {
+            int i0 = (o->args[0] == _PyJIT_REWRITE_IMM);
+            int i1 = (o->args[1] == _PyJIT_REWRITE_IMM);
+            if (i0 != i1) {
+                int ci = i0 ? 0 : 1;
+                _PyJitRef x = o->args[1 - ci];
+                int64_t cv = o->const_val[ci];
+                int exact_ok = (x < ir->nins &&
+                                (proto->rep == _PyJIT_REP_NONE ||
+                                 ir->ins[x].rep == proto->rep));
+                if (cv == 0) {
+                    if ((o->op == _PyJIT_OP_arith_Add ||
+                         o->op == _PyJIT_OP_arith_Or ||
+                         o->op == _PyJIT_OP_arith_Xor ||
+                         (o->op == _PyJIT_OP_arith_Sub && ci == 1)) && exact_ok) {
+                        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = x};
+                    }
+                    if ((o->op == _PyJIT_OP_arith_Mul ||
+                         o->op == _PyJIT_OP_arith_And) &&
+                        x < ir->nins &&
+                        (_PyJitRep_IsInt(ir->ins[x].rep) ||
+                         ir->ins[x].rep == _PyJIT_REP_SCALED)) {
+                        return (_PyJitRewrite){
+                            .kind = _PyJIT_REWRITE_CONST,
+                            .rep = o->rep,
+                            .imm = 0,
+                        };
+                    }
+                }
+                else if (cv == 1 && o->op == _PyJIT_OP_arith_Mul && exact_ok) {
+                    return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = x};
+                }
+                else if (cv == -1) {
+                    if (o->op == _PyJIT_OP_arith_And && exact_ok) {
+                        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_REF, .ref = x};
+                    }
+                    if (o->op == _PyJIT_OP_arith_Or && x < ir->nins &&
+                        (ir->ins[x].rep == _PyJIT_REP_I64 ||
+                         ir->ins[x].rep == _PyJIT_REP_SIZE)) {
+                        return (_PyJitRewrite){
+                            .kind = _PyJIT_REWRITE_CONST,
+                            .rep = o->rep,
+                            .imm = -1,
+                        };
+                    }
+                }
+            }
+        }
+    }
+    return rw;
 }
 
 /* Whether a test row of two operands declares the same facts of each */

@@ -64,6 +64,26 @@ rule bool_of_truth_object in fold
   val.BoolIsTrue(val.TruthObject(%t, 0))
   => %t;
 
+rule bool_of_truth_object_inv in fold
+  val.BoolIsTrue(val.TruthObject(%t, 1))
+  => arith.Eq(%t, 0);
+
+rule truth_object_of_bool_is_true in fold
+  val.TruthObject(val.BoolIsTrue(%v), 0) when obj.IsExact(%v, bool)
+  => %v;
+
+rule from_int_scaled_of_int_scaled in fold
+  val.FromIntScaled(val.IntScaled(%v)) when val.IsInlineInt(%v)
+  => %v;
+
+rule from_inline_int_of_int_index in fold
+  val.FromInlineInt(val.IntIndex(%v)) when val.IsInlineInt(%v)
+  => %v;
+
+rule double_word_of_as_double in fold
+  val.DoubleWord(val.AsDouble(%v)) when val.IsInlineFloat(%v)
+  => %v;
+
 rule trunc_of_int_to_double in fold
   arith.TruncDoubleToInt51.value(arith.IntToDouble(%s))
   => %s;
@@ -89,6 +109,79 @@ rule is_object_of_truth_object in fold
   val.IsObject(val.TruthObject(%t, %inv))
   => true;
 
+// Fact-guarded word predicates (shared by JIT-M and JIT-T via _PyJitFactQuery)
+rule is_object_when_inline_int in fold
+  val.IsObject(%v) when val.IsInlineInt(%v)
+  => false;
+
+rule is_object_when_inline_float in fold
+  val.IsObject(%v) when val.IsInlineFloat(%v)
+  => false;
+
+rule is_object_when_tagged_index in fold
+  val.IsObject(%v) when val.IsTaggedIndex(%v)
+  => false;
+
+rule is_object_when_object in fold
+  val.IsObject(%v) when val.IsObject(%v)
+  => true;
+
+rule is_tagged_index_when_known in fold
+  val.IsTaggedIndex(%c) when val.IsTaggedIndex(%c)
+  => true;
+
+rule is_tagged_index_when_inline_int in fold
+  val.IsTaggedIndex(%c) when val.IsInlineInt(%c)
+  => false;
+
+rule is_tagged_index_when_object in fold
+  val.IsTaggedIndex(%c) when val.IsObject(%c)
+  => false;
+
+rule exact_none_when_none in fold
+  val.ExactNone(%v) when obj.IsExact(%v, NoneType)
+  => true;
+
+rule exact_none_when_inline_int in fold
+  val.ExactNone(%v) when val.IsInlineInt(%v)
+  => false;
+
+rule exact_none_when_inline_float in fold
+  val.ExactNone(%v) when val.IsInlineFloat(%v)
+  => false;
+
+rule exact_none_when_bool in fold
+  val.ExactNone(%v) when obj.IsExact(%v, bool)
+  => false;
+
+rule not_none_when_inline_int in fold
+  val.NotNone(%v) when val.IsInlineInt(%v)
+  => true;
+
+rule not_none_when_inline_float in fold
+  val.NotNone(%v) when val.IsInlineFloat(%v)
+  => true;
+
+rule not_none_when_bool in fold
+  val.NotNone(%v) when obj.IsExact(%v, bool)
+  => true;
+
+rule not_none_when_none in fold
+  val.NotNone(%v) when obj.IsExact(%v, NoneType)
+  => false;
+
+rule both_inline_int_when_known in fold
+  val.BothInlineInt(%a, %b) when val.IsInlineInt(%a) and val.IsInlineInt(%b)
+  => true;
+
+rule both_inline_float_when_known in fold
+  val.BothInlineFloat(%a, %b) when val.IsInlineFloat(%a) and val.IsInlineFloat(%b)
+  => true;
+
+rule same_self in fold
+  val.Same(%x, %x)
+  => true;
+
 // Algebraic identities (shared by Trace JIT and Method JIT via _PyJitSimplify_Pattern)
 rule eq_self in fold
   arith.Eq(%x, %x)
@@ -106,6 +199,10 @@ rule xor_self in fold
   arith.Xor(%x, %x) when rep(%x) == Int
   => 0;
 
+rule xor_self_scaled in fold
+  arith.Xor(%x, %x) when rep(%x) == Scaled51
+  => 0;
+
 rule and_self in fold
   arith.And(%x, %x)
   => %x;
@@ -114,9 +211,33 @@ rule or_self in fold
   arith.Or(%x, %x)
   => %x;
 
+rule lt_self in fold
+  arith.Lt(%x, %x)
+  => false;
+
+rule le_self in fold
+  arith.Le(%x, %x)
+  => true;
+
+rule ltu_self in fold
+  arith.LtU(%x, %x)
+  => false;
+
+rule lt_nonneg_zero in fold
+  arith.Lt(%x, 0) when nonneg(%x)
+  => false;
+
+rule le_zero_nonneg in fold
+  arith.Le(0, %x) when nonneg(%x)
+  => true;
+
 rule fold_from_end_nonneg in fold
-  arith.FoldFromEnd(%k, %n) when %k >= 0
+  arith.FoldFromEnd(%k, %n) when nonneg(%k)
   => %k;
+
+rule same_bool_self in fold
+  arith.SameBool(%x, %x)
+  => true;
 
 rule same_bool_true in fold
   arith.SameBool(%x, %k) when %k != 0 and rep(%x) == Bool
@@ -126,6 +247,10 @@ rule same_bool_double_not in fold
   arith.SameBool(arith.Eq(%x, 0), 0) when rep(%x) == Bool
   => %x;
 
+rule same_bool_false in fold
+  arith.SameBool(%x, 0)
+  => arith.Eq(%x, 0);
+
 rule eq_bool_true in fold
   arith.Eq(%x, 1) when rep(%x) == Bool
   => %x;
@@ -134,9 +259,47 @@ rule eq_double_not in fold
   arith.Eq(arith.Eq(%x, 0), 0) when rep(%x) == Bool
   => %x;
 
+// Integer comparison inversions (ONLY integer arith.* ops — NEVER float *Doubles,
+// where NaN violates trichotomy)
+rule eq_not_eq in fold
+  arith.Eq(arith.Eq(%a, %b), 0)
+  => arith.Ne(%a, %b);
+
+rule eq_not_ne in fold
+  arith.Eq(arith.Ne(%a, %b), 0)
+  => arith.Eq(%a, %b);
+
+rule eq_not_lt in fold
+  arith.Eq(arith.Lt(%a, %b), 0)
+  => arith.Le(%b, %a);
+
+rule eq_not_le in fold
+  arith.Eq(arith.Le(%a, %b), 0)
+  => arith.Lt(%b, %a);
+
+rule eq_sub_zero in fold
+  arith.Eq(arith.Sub(%a, %b), 0)
+  => arith.Eq(%a, %b);
+
+rule eq_xor_zero in fold
+  arith.Eq(arith.Xor(%a, %b), 0)
+  => arith.Eq(%a, %b);
+
 rule ne_bool_zero in fold
   arith.Ne(%x, 0) when rep(%x) == Bool
   => %x;
+
+rule ne_bool_one in fold
+  arith.Ne(%x, 1) when rep(%x) == Bool
+  => arith.Eq(%x, 0);
+
+rule ne_sub_zero in fold
+  arith.Ne(arith.Sub(%a, %b), 0)
+  => arith.Ne(%a, %b);
+
+rule ne_xor_zero in fold
+  arith.Ne(arith.Xor(%a, %b), 0)
+  => arith.Ne(%a, %b);
 
 rule add_zero in fold
   arith.Add(%x, 0)
@@ -173,6 +336,125 @@ rule mul_zero in fold
 rule and_zero in fold
   arith.And(%x, 0) when rep(%x) == Int
   => 0;
+
+rule and_zero_scaled in fold
+  arith.And(%x, 0) when rep(%x) == Scaled51
+  => 0;
+
+rule and_all_ones in fold
+  arith.And(%x, -1)
+  => %x;
+
+rule or_all_ones_i64 in fold
+  arith.Or(%x, -1) when rep(%x) == I64
+  => -1;
+
+rule or_all_ones_size in fold
+  arith.Or(%x, -1) when rep(%x) == Size
+  => -1;
+
+// Cancellation and negation identities (modulo 2^64 wrapping arithmetic & bitwise)
+rule xor_cancel in fold
+  arith.Xor(arith.Xor(%x, %y), %y)
+  => %x;
+
+rule add_sub_cancel in fold
+  arith.Add(arith.Sub(%x, %y), %y)
+  => %x;
+
+rule sub_add_cancel in fold
+  arith.Sub(arith.Add(%x, %y), %y)
+  => %x;
+
+rule add_neg_to_sub in fold
+  arith.Add(arith.Sub(0, %x), %y)
+  => arith.Sub(%y, %x);
+
+rule sub_neg_to_add in fold
+  arith.Sub(%x, arith.Sub(0, %y))
+  => arith.Add(%x, %y);
+
+rule neg_of_sub in fold
+  arith.Sub(0, arith.Sub(%x, %y))
+  => arith.Sub(%y, %x);
+
+// Multi-op RHS constant-reassociation chains
+rule add_add_const in fold
+  arith.Add(arith.Add(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Add(%x, arith.Add(%c1, %c2));
+
+rule sub_add_const in fold
+  arith.Sub(arith.Add(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Add(%x, arith.Sub(%c1, %c2));
+
+rule add_sub_const in fold
+  arith.Add(arith.Sub(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Add(%x, arith.Sub(%c2, %c1));
+
+rule sub_sub_const in fold
+  arith.Sub(arith.Sub(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Sub(%x, arith.Add(%c1, %c2));
+
+rule mul_mul_const in fold
+  arith.Mul(arith.Mul(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Mul(%x, arith.Mul(%c1, %c2));
+
+rule and_and_const in fold
+  arith.And(arith.And(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.And(%x, arith.And(%c1, %c2));
+
+rule or_or_const in fold
+  arith.Or(arith.Or(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Or(%x, arith.Or(%c1, %c2));
+
+rule xor_xor_const in fold
+  arith.Xor(arith.Xor(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.Xor(%x, arith.Xor(%c1, %c2));
+
+// Double and min/max identities (NaN-safe; self-Eq/Le guarded by val.NotNaN)
+rule neg_double_f64 in fold
+  arith.NegDouble(arith.NegDouble(%x)) when rep(%x) == F64
+  => %x;
+
+rule abs_of_neg_double in fold
+  arith.AbsDouble(arith.NegDouble(%x))
+  => arith.AbsDouble(%x);
+
+rule double_nonzero_neg in fold
+  arith.DoubleNonzero(arith.NegDouble(%x))
+  => arith.DoubleNonzero(%x);
+
+rule double_nonzero_abs in fold
+  arith.DoubleNonzero(arith.AbsDouble(%x))
+  => arith.DoubleNonzero(%x);
+
+rule min_scaled_self in fold
+  arith.MinScaled(%x, %x)
+  => %x;
+
+rule max_scaled_self in fold
+  arith.MaxScaled(%x, %x)
+  => %x;
+
+rule min_doubles_self in fold
+  arith.MinDoubles(%x, %x)
+  => %x;
+
+rule max_doubles_self in fold
+  arith.MaxDoubles(%x, %x)
+  => %x;
+
+rule lt_doubles_self in fold
+  arith.LtDoubles(%x, %x)
+  => false;
+
+rule eq_doubles_self_not_nan in fold
+  arith.EqDoubles(%x, %x) when val.NotNaN(%x)
+  => true;
+
+rule le_doubles_self_not_nan in fold
+  arith.LeDoubles(%x, %x) when val.NotNaN(%x)
+  => true;
 
 // A trace builds the enumerate's pair and sinks it; it never recycles the
 // enumerate's own (obj.EnumerateListStep)

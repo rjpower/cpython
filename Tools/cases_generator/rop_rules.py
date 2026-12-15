@@ -35,8 +35,8 @@ from typing import TextIO
 import rop_trace_ops
 from generators_common import write_header
 from rop_check import Program
-from rop_model import (ConstCond, Diagnostic, EngineRule, FactCond, PatternApp, PatternNum,
-                       PatternTerm, PatternVar, RepCond, RewriteRule, SameCond, SrcSpan)
+from rop_model import (ConstCond, Diagnostic, EngineRule, FactCond, NonNegCond, PatternApp,
+                       PatternNum, PatternTerm, PatternVar, RepCond, RewriteRule, SameCond, SrcSpan)
 from rop_print import Signatures, decl_lines
 from rop_trace_ops import FACTS, Entry, Rep, fact_implies, op_id
 
@@ -178,7 +178,7 @@ def check_pattern(c: Checker, rule: RewriteRule, term: PatternTerm, want: Rep,
 def check_cond(c: Checker, rule: RewriteRule, cond, binds: dict[str, Rep]) -> None:
     if isinstance(cond, FactCond):
         names = cond.fact.subjects
-    elif isinstance(cond, (ConstCond, RepCond)):
+    elif isinstance(cond, (ConstCond, RepCond, NonNegCond)):
         names = (cond.var,)
     else:
         names = (cond.a, cond.b)
@@ -366,7 +366,7 @@ class Matcher:
         for c in self.rule.conds:
             if isinstance(c, FactCond):
                 used.update(c.fact.subjects)
-            elif isinstance(c, (ConstCond, RepCond)):
+            elif isinstance(c, (ConstCond, RepCond, NonNegCond)):
                 used.add(c.var)
             elif isinstance(c, SameCond):
                 used.add(c.a)
@@ -437,6 +437,8 @@ class Matcher:
         elif isinstance(cond, RepCond):
             r = self.refs[cond.var]
             self.miss(f"!({REP_CHECKS[cond.rep].format(r=r)})")
+        elif isinstance(cond, NonNegCond):
+            self.miss(f"!_PyJitSimplify_IsNonNeg(ir, {self.refs[cond.var]})")
         else:
             self.miss(f"_PyTraceRoots_Word(&em->roots, {self.refs[cond.a]}) != "
                       f"_PyTraceRoots_Word(&em->roots, {self.refs[cond.b]})")
@@ -476,19 +478,26 @@ class Matcher:
     def function(self, name: str) -> str:
         view = view_name(self.pattern.op)
         case = self.case_of(self.pattern)
-        self.emit("const _PyJitIR *ir = em->ir;")
         self.emit(f"_PyJitV_{view} v = _PyJitV_{view}_from(proto, args);")
         if case is not None:
             self.miss(f"proto->imm != {case}")
         self.match_args(self.pattern, "v")
         for cond in self.rule.conds:
             self.cond(cond)
+        if isinstance(self.rule.result, PatternVar):
+            root_rep = result_rep(self.entries[self.pattern.op], case)
+            if root_rep in (Rep.WORD, Rep.ANY):
+                r = self.refs[self.rule.result.name]
+                self.miss(f"proto->own != _PyJIT_OWN_NONE && ir->ins[{r}].own != proto->own")
         self.emit("em->stats.folds++;")
         result = self.build(self.rule.result, "result_rep(ir, proto, args)")
         self.emit(f"return {result};")
+        body = "\n".join(self.lines)
+        if re.search(r"\bir\b", body):
+            body = "    const _PyJitIR *ir = em->ir;\n" + body
         return ("static _PyJitRef\n"
                 f"{name}(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)\n{{\n"
-                + "\n".join(self.lines) + "\n}\n")
+                + body + "\n}\n")
 
 
 def view_name(op: str) -> str:
@@ -595,8 +604,9 @@ def write_rules(out: TextIO, program: Program, sources: list[str]) -> None:
               f"static const uint16_t _PyTrace_RuleStart[_PyJIT_OP_COUNT + 1] = {{\n")
     for i in range(0, len(starts), 16):
         out.write("    " + ", ".join(str(s) for s in starts[i:i + 16]) + ",\n")
+    idx_t = "uint16_t" if len(fns) > 255 else "uint8_t"
     out.write("};\n"
-              f"static const uint8_t _PyTrace_RuleOrder[{max(1, len(order))}] = {{\n")
+              f"static const {idx_t} _PyTrace_RuleOrder[{max(1, len(order))}] = {{\n")
     for i in range(0, max(1, len(order)), 24):
         out.write("    " + ", ".join(str(k) for k in (order or [0])[i:i + 24]) + ",\n")
     out.write("};\n")
@@ -613,23 +623,26 @@ def _pattern_has_dup_vars(term: PatternTerm, seen: set[str]) -> bool:
     return False
 
 
+def count_rhs_ops(term: PatternTerm) -> int:
+    """Number of PatternApp nodes in a rewrite rule's RHS (or 99 if any op has >2 args)."""
+    if isinstance(term, (PatternVar, PatternNum)):
+        return 0
+    if len(term.args) > 2:
+        return 99
+    return 1 + sum(count_rhs_ops(a) for a in term.args)
+
+
 def is_pure_ir_rule(rule: RewriteRule) -> bool:
-    """Whether a pattern rule depends only on pure IR (no _PyJitFacts)
-    and produces a single _PyJitRewrite (ref, const, or 1-2 arg op)."""
-    if any(isinstance(c, FactCond) for c in rule.conds):
-        return False
-    res = rule.result
-    if isinstance(res, (PatternVar, PatternNum)):
-        return True
-    if isinstance(res, PatternApp):
-        return (len(res.args) <= 2
-                and all(isinstance(a, PatternVar) for a in res.args))
-    return False
+    """Whether a pattern rule can be lowered into `_PyJitSimplify_Pattern()`:
+    supports all `when` conditions (including FactCond via optional
+    `_PyJitFactQuery` and `nonneg`) and 0..2 chained pure ops on the RHS."""
+    return count_rhs_ops(rule.result) <= 2
 
 
 class PurePatternMatcher:
-    """Emit a pure-IR match block inside `_PyJitSimplify_Pattern()` for one
-    pattern rule in one operand order (zero _PyTraceEmitter coupling)."""
+    """Emit a shared-IR match function inside `_pyjit_simplify_pattern()` for
+    one pattern rule in one operand order (zero _PyTraceEmitter coupling,
+    supporting optional `_PyJitFactQuery` and up to 2 chained RHS ops)."""
 
     def __init__(self, program: Program, entries: dict[str, Entry],
                  rule: RewriteRule, pattern: PatternApp) -> None:
@@ -637,12 +650,14 @@ class PurePatternMatcher:
         self.entries = entries
         self.rule = rule
         self.pattern = pattern
+        self.has_facts = any(isinstance(c, FactCond) for c in rule.conds)
         self.lines: list[str] = []
         self.refs: dict[str, str] = {}
         self.nviews = 0
         self.uses_has_const = False
         self.uses_const = False
         self.uses_const_other = False
+        self.checked_fq = False
 
     def case_of(self, app: PatternApp) -> int | None:
         if app.case is None:
@@ -668,7 +683,9 @@ class PurePatternMatcher:
             return False
         used = set()
         for c in self.rule.conds:
-            if isinstance(c, (ConstCond, RepCond)):
+            if isinstance(c, FactCond):
+                used.update(c.fact.subjects)
+            elif isinstance(c, (ConstCond, RepCond, NonNegCond)):
                 used.add(c.var)
             elif isinstance(c, SameCond):
                 used.add(c.a)
@@ -704,7 +721,7 @@ class PurePatternMatcher:
             return
         if isinstance(term, PatternNum):
             self.uses_const = True
-            self.miss(f"!_pyjit_pat_is_const(ir, {ref}, {term.value})")
+            self.miss(f"!_pyjit_pat_is_const(ir, {ref}, {term.value}LL)")
             return
         k = self.nviews
         self.nviews += 1
@@ -720,17 +737,32 @@ class PurePatternMatcher:
             self.match_args(term, f"v{k}")
 
     def cond(self, cond) -> None:
-        if isinstance(cond, ConstCond):
+        if isinstance(cond, FactCond):
+            if not self.checked_fq:
+                self.checked_fq = True
+                self.miss("fq == NULL || fq->query == NULL")
+            f = cond.fact
+            r = self.refs[f.subjects[0]]
+            ty = f"(const void *)&{f.type_arg.value}" if f.type_arg is not None else "NULL"
+            fact = f"_PyTRACE_FACT_{FACTS[f.fact].name}"
+            self.emit("{")
+            self.emit("    int fi = 0;")
+            self.emit(f"    if (fq->query(fq->ctx, {fact}, {ty}, {r}, &fi) != 1) {{")
+            self.emit("        return (_PyJitRewrite){.kind = _PyJIT_REWRITE_NONE};")
+            self.emit("    }")
+            self.emit("    used_in |= fi;")
+            self.emit("}")
+        elif isinstance(cond, ConstCond):
             r = self.refs[cond.var]
             if cond.op == "const":
                 self.uses_has_const = True
                 self.miss(f"!_pyjit_pat_has_const(ir, {r})")
             elif cond.op == "==":
                 self.uses_const = True
-                self.miss(f"!_pyjit_pat_is_const(ir, {r}, {cond.value})")
+                self.miss(f"!_pyjit_pat_is_const(ir, {r}, {cond.value}LL)")
             elif cond.op == "!=":
                 self.uses_const_other = True
-                self.miss(f"!_pyjit_pat_is_const_other(ir, {r}, {cond.value})")
+                self.miss(f"!_pyjit_pat_is_const_other(ir, {r}, {cond.value}LL)")
             else:
                 self.uses_has_const = True
                 self.miss(f"!(_pyjit_pat_has_const(ir, {r}) && "
@@ -738,10 +770,72 @@ class PurePatternMatcher:
         elif isinstance(cond, RepCond):
             r = self.refs[cond.var]
             self.miss(f"{r} >= ir->nins || !({REP_CHECKS[cond.rep].format(r=r)})")
+        elif isinstance(cond, NonNegCond):
+            r = self.refs[cond.var]
+            self.miss(f"!_PyJitSimplify_IsNonNeg(ir, {r})")
         elif isinstance(cond, SameCond):
             self.miss(f"{self.refs[cond.a]} != {self.refs[cond.b]}")
         else:
-            raise AssertionError(f"unsupported pure condition {cond!r}")
+            raise AssertionError(f"unsupported condition {cond!r}")
+
+    def commit_fact_used_in(self) -> None:
+        if self.has_facts:
+            self.emit("if (fq->out_from_in != NULL && used_in) {")
+            self.emit("    *fq->out_from_in = 1;")
+            self.emit("}")
+
+    def collect_rhs_ops(self, app: PatternApp, is_root: bool,
+                        out_ops: list[str]) -> str:
+        """Emit `_PyJitRewriteOp` initializers in post-order into `out_ops`.
+        Returns the `_PyJitRef` expression for this op's result."""
+        e = self.entries[app.op]
+        arg_exprs: list[str] = []
+        crep_exprs: list[str] = []
+        cval_exprs: list[str] = []
+        first_var_ref: str | None = None
+        for arg, want_rep in zip(app.args, e.args):
+            if isinstance(arg, PatternVar):
+                r = self.refs[arg.name]
+                self.miss(f"{r} >= ir->nins")
+                if first_var_ref is None:
+                    first_var_ref = r
+                arg_exprs.append(r)
+                crep_exprs.append("_PyJIT_REP_NONE")
+                cval_exprs.append("0")
+            elif isinstance(arg, PatternNum):
+                arg_exprs.append("_PyJIT_REWRITE_IMM")
+                crep = (f"_PyJIT_REP_{want_rep.name}" if want_rep is not Rep.ANY
+                        else "_PyJIT_REP_I64")
+                crep_exprs.append(crep)
+                cval_exprs.append(f"{arg.value}LL")
+            else:
+                assert isinstance(arg, PatternApp)
+                sub_ref = self.collect_rhs_ops(arg, False, out_ops)
+                arg_exprs.append(sub_ref)
+                crep_exprs.append("_PyJIT_REP_NONE")
+                cval_exprs.append("0")
+        if e.cases[0] is not Rep.ANY:
+            rep_expr = f"_PyJIT_REP_{e.cases[0].name}"
+        elif is_root:
+            fallback = (f"ir->ins[{first_var_ref}].rep" if first_var_ref is not None
+                        else ("rw.ops[0].rep" if out_ops else "_PyJIT_REP_I64"))
+            rep_expr = f"(proto->rep != _PyJIT_REP_NONE ? proto->rep : {fallback})"
+        else:
+            rep_expr = (f"ir->ins[{first_var_ref}].rep" if first_var_ref is not None
+                        else "_PyJIT_REP_I64")
+        while len(arg_exprs) < 2:
+            arg_exprs.append("_PyJIT_NO_REF")
+            crep_exprs.append("_PyJIT_REP_NONE")
+            cval_exprs.append("0")
+        idx = len(out_ops)
+        out_ops.append(
+            f"rw.ops[{idx}] = (_PyJitRewriteOp){{"
+            f".op = {op_id(app.op)}, .rep = {rep_expr}, .nargs = {len(app.args)}, "
+            f".args = {{{arg_exprs[0]}, {arg_exprs[1]}}}, "
+            f".const_rep = {{{crep_exprs[0]}, {crep_exprs[1]}}}, "
+            f".const_val = {{{cval_exprs[0]}, {cval_exprs[1]}}}}};"
+        )
+        return "_PyJIT_REWRITE_TEMP0"
 
     def function(self, name: str) -> str:
         view = view_name(self.pattern.op)
@@ -749,6 +843,8 @@ class PurePatternMatcher:
         self.emit(f"_PyJitV_{view} v = _PyJitV_{view}_from(proto, args);")
         if case is not None:
             self.miss(f"proto->imm != {case}")
+        if self.has_facts:
+            self.emit("int used_in = 0;")
         self.match_args(self.pattern, "v")
         for cond in self.rule.conds:
             self.cond(cond)
@@ -758,13 +854,21 @@ class PurePatternMatcher:
             is_const_var = any(isinstance(c, ConstCond) and c.var == res.name
                                for c in self.rule.conds)
             self.miss(f"{r} >= ir->nins")
+            root_rep = result_rep(self.entries[self.pattern.op], case)
+            if root_rep in (Rep.WORD, Rep.ANY):
+                self.miss(f"proto->own != _PyJIT_OWN_NONE && ir->ins[{r}].own != proto->own")
             if is_const_var:
                 self.emit(f"if (proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep) {{")
+                if self.has_facts:
+                    self.emit("    if (fq->out_from_in != NULL && used_in) {")
+                    self.emit("        *fq->out_from_in = 1;")
+                    self.emit("    }")
                 self.emit(f"    return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_CONST, "
                           f".rep = proto->rep, .imm = _PyJitV_trace_Const_of(ir, {r}).value}};")
                 self.emit("}")
             else:
                 self.miss(f"proto->rep != _PyJIT_REP_NONE && ir->ins[{r}].rep != proto->rep")
+            self.commit_fact_used_in()
             self.emit(f"return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_REF, "
                       f".ref = {r}}};")
         elif isinstance(res, PatternNum):
@@ -773,33 +877,34 @@ class PurePatternMatcher:
             rep_expr = (f"_PyJIT_REP_{root_rep.name}" if root_rep is not Rep.ANY
                         else "(proto->rep != _PyJIT_REP_NONE ? proto->rep : "
                              "(proto->nargs ? ir->ins[args[0]].rep : _PyJIT_REP_I64))")
+            self.commit_fact_used_in()
             self.emit(f"return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_CONST, "
-                      f".rep = {rep_expr}, .imm = {res.value}}};")
+                      f".rep = {rep_expr}, .imm = {res.value}LL}};")
         else:
             assert isinstance(res, PatternApp)
-            e = self.entries[res.op]
-            arg_refs = [self.refs[a.name] for a in res.args]
-            rep_expr = (f"_PyJIT_REP_{e.cases[0].name}" if e.cases[0] is not Rep.ANY
-                        else f"ir->ins[{arg_refs[0]}].rep")
-            padded = arg_refs + ["_PyJIT_NO_REF"] * (2 - len(arg_refs))
-            self.emit(
-                f"return (_PyJitRewrite){{.kind = _PyJIT_REWRITE_OP, "
-                f".rep = {rep_expr}, .nargs = {len(arg_refs)}, "
-                f".op = {op_id(res.op)}, .args = {{{padded[0]}, {padded[1]}}}}};"
-            )
+            op_inits: list[str] = []
+            self.collect_rhs_ops(res, True, op_inits)
+            self.emit("_PyJitRewrite rw = {0};")
+            self.emit("rw.kind = _PyJIT_REWRITE_OPS;")
+            self.emit(f"rw.nops = {len(op_inits)};")
+            for stmt in op_inits:
+                self.emit(stmt)
+            self.commit_fact_used_in()
+            self.emit("return rw;")
+        fq_param = ", const _PyJitFactQuery *fq" if self.has_facts else ""
         return ("static inline _PyJitRewrite\n"
                 f"{name}(const _PyJitIR *ir, const _PyJitIns *proto, "
-                "const _PyJitRef *args)\n{\n"
+                f"const _PyJitRef *args{fq_param})\n{{\n"
                 + "\n".join(self.lines) + "\n}\n")
 
 
 def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
-    """Write pure-IR pattern matchers and `_PyJitSimplify_Pattern()` for shared
-    use by both Trace JIT (`trace/passes/fold.c`) and Method JIT (`method/ebb.c`)."""
+    """Write shared pattern matchers and `_pyjit_simplify_pattern()` included by
+    `Python/jit/ir/simplify.c` for both Method JIT and Trace JIT."""
     write_header(__file__, sources, out)
     entries_list = rop_trace_ops.table(program)[0]
     entries = {e.name: e for e in entries_list}
-    by_op: dict[str, list[str]] = {}
+    by_op: dict[str, list[tuple[str, bool]]] = {}
     fn_texts: list[str] = []
     uses_has_const = False
     uses_const = False
@@ -815,12 +920,12 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
             uses_has_const |= m.uses_has_const
             uses_const |= m.uses_const
             uses_const_other |= m.uses_const_other
-            by_op.setdefault(rule.pattern.op, []).append(sym)
+            by_op.setdefault(rule.pattern.op, []).append((sym, m.has_facts))
 
     out.write("#ifndef Py_INTERNAL_JIT_PATTERNS_C_H\n"
               "#define Py_INTERNAL_JIT_PATTERNS_C_H\n\n"
-              "/* Pure-IR pattern matchers generated from rules.rop — zero\n"
-              " * _PyTraceEmitter coupling, shared by Method JIT and Trace JIT. */\n\n")
+              "/* Shared IR pattern matchers generated from rules.rop — zero\n"
+              " * _PyTraceEmitter coupling, compiled once in Python/jit/ir/simplify.c. */\n\n")
     if uses_has_const:
         out.write("static inline int\n"
                   "_pyjit_pat_has_const(const _PyJitIR *ir, _PyJitRef r)\n{\n"
@@ -837,15 +942,17 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
                   "           _PyJitV_trace_Const_of(ir, r).value != v;\n}\n\n")
     for text in fn_texts:
         out.write(text + "\n")
-    out.write("static inline _PyJitRewrite\n"
-              "_PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,\n"
-              "                       const _PyJitRef *args)\n{\n"
+    out.write("static _PyJitRewrite\n"
+              "_pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,\n"
+              "                        const _PyJitRef *args, const _PyJitFactQuery *fq)\n{\n"
+              "    (void)fq;\n"
               "    switch (proto->op) {\n")
     for op, syms in by_op.items():
         out.write(f"        case {op_id(op)}: {{\n")
-        for idx, sym in enumerate(syms):
+        for idx, (sym, has_facts) in enumerate(syms):
             decl = "_PyJitRewrite " if idx == 0 else ""
-            out.write(f"            {decl}rw = {sym}(ir, proto, args);\n"
+            call_args = "ir, proto, args, fq" if has_facts else "ir, proto, args"
+            out.write(f"            {decl}rw = {sym}({call_args});\n"
                       "            if (rw.kind != _PyJIT_REWRITE_NONE) {\n"
                       "                return rw;\n"
                       "            }\n")

@@ -12,7 +12,7 @@ from typing import Iterable
 
 from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, TestKind
 from rop_facts import fact_text
-from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, LowerRow, MachineRow, ConstCond, EngineRule, FactCond, PatternApp, PatternNum,
+from rop_model import (ADAPTS_COUNTER, SELF_ELEMENT, LowerRow, MachineRow, ConstCond, EngineRule, FactCond, NonNegCond, PatternApp, PatternNum,
                        PatternVar, RepCond, RewriteRule, SameCond, Admission, Bind, ModuleDecl, OperandTest, Refinement, RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
@@ -247,6 +247,8 @@ def _cond(c) -> str:
         return f"%{c.var} {c.op} {c.value}"
     if isinstance(c, RepCond):
         return f"rep(%{c.var}) == {c.rep}"
+    if isinstance(c, NonNegCond):
+        return f"nonneg(%{c.var})"
     assert isinstance(c, SameCond)
     return f"%{c.a} == %{c.b}"
 

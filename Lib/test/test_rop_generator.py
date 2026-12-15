@@ -1848,6 +1848,51 @@ rule eq_self_bool in fold
         text = "rule bad_rep in fold\n  val.Unbox(val.Box(%s)) when rep(%s) == BogusRep\n  => %s;\n"
         self.assertIn("BogusRep is not a representation", self.diagnostics(text)[0])
 
+    def test_fact_nonneg_negative_const_and_multi_op_rhs_generate(self):
+        extra_rows = """\
+pure extern arith.AddI(%a: I64, %b: I64) -> I64
+  effects() commutative c add_i as scalar
+  evidence(review: "t", contract: "t");
+pure extern arith.AndI(%a: I64, %b: I64) -> I64
+  effects() commutative c and_i as scalar
+  evidence(review: "t", contract: "t");
+"""
+        text = extra_rows + """\
+rule add_reassoc in fold
+  arith.AddI(arith.AddI(%x, %c1), %c2) when const(%c1) and const(%c2)
+  => arith.AddI(%x, arith.AddI(%c1, %c2));
+rule and_neg1 in fold
+  arith.AndI(%x, -1) when nonneg(%x)
+  => %x;
+rule fact_guard in fold
+  val.Mix(%a, %b) when val.IsInlineInt(%a)
+  => true;
+"""
+        parsed = rop_syntax.parse(RULE_ROWS + text, "r.rop")
+        for rname, snippet in (
+            ("add_reassoc", "=> arith.AddI(%x, arith.AddI(%c1, %c2));"),
+            ("and_neg1", "arith.AndI(%x, -1)\n  when nonneg(%x)"),
+            ("fact_guard", "when val.IsInlineInt(%a)"),
+        ):
+            decl = [d for d in parsed.decls if getattr(d, "name", None) == rname][0]
+            out = printed(parsed, decl)
+            self.assertIn(snippet, out)
+            self.assertEqual(rop_syntax.parse(out, "r.rop").decls[0], decl)
+        program = self.program(text)
+        self.assertEqual(rop_rules.check(program), ())
+        buf = io.StringIO()
+        rop_rules.write_patterns(buf, program, ["r.rop"])
+        patterns = buf.getvalue()
+        self.assertIn("rw.nops = 2;", patterns)
+        self.assertIn("_PyJIT_REWRITE_TEMP0", patterns)
+        self.assertIn("_PyJitSimplify_IsNonNeg(ir,", patterns)
+        self.assertIn("_pyjit_pat_is_const(ir, v.b, -1LL)", patterns)
+        self.assertIn("fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT", patterns)
+        self.assertIn("fq->out_from_in", patterns)
+        rbuf = io.StringIO()
+        rop_rules.write_rules(rbuf, program, ["r.rop"])
+        self.assertIn("_PyJitSimplify_IsNonNeg(ir,", rbuf.getvalue())
+
 
 MACHINE_ROWS = """\
 machine val.Mix (gpr, gpr) -> gpr reads reg reuse fuses;

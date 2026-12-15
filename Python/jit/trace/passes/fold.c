@@ -26,8 +26,8 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_object.h"          // _PyNone_Type
 #include "jit_pass.h"
-#include "generated_jit_patterns.c.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -100,6 +100,20 @@ result_rep(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
     return rep;
 }
 
+typedef struct {
+    const _PyJitFacts *facts;
+    uint32_t at;
+} TraceFactQueryCtx;
+
+static int
+trace_fact_query(const void *ctx, uint8_t fact, const void *type,
+                 _PyJitRef ref, int *out_from_in)
+{
+    (void)out_from_in;
+    const TraceFactQueryCtx *q = (const TraceFactQueryCtx *)ctx;
+    return _PyJitFacts_Decide(q->facts, fact, type, ref, q->at);
+}
+
 static inline _PyJitRef
 trace_apply_pattern(_PyTraceEmitter *em, _PyJitRewrite rw)
 {
@@ -110,65 +124,49 @@ trace_apply_pattern(_PyTraceEmitter *em, _PyJitRewrite rw)
         case _PyJIT_REWRITE_CONST:
             em->stats.folds++;
             return _PyTraceEmit_Const(em, rw.rep, rw.imm);
-        case _PyJIT_REWRITE_OP: {
+        case _PyJIT_REWRITE_OPS: {
             em->stats.folds++;
-            _PyJitIns ins = {0};
-            ins.op = rw.op;
-            ins.rep = rw.rep;
-            ins.own = _PyJIT_OWN_NONE;
-            ins.nargs = rw.nargs;
-            ins.snap = _PyJIT_NO_SNAP;
-            ins.keeper = _PyJIT_NO_REF;
-            return _PyTraceEmit(em, &ins, rw.args);
+            _PyJitRef prev = _PyJIT_NO_REF;
+            for (uint8_t s = 0; s < rw.nops; s++) {
+                const _PyJitRewriteOp *o = &rw.ops[s];
+                _PyJitRef op_args[_PyJIT_MAX_ARGS];
+                for (uint8_t i = 0; i < o->nargs; i++) {
+                    if (o->args[i] == _PyJIT_REWRITE_TEMP0) {
+                        op_args[i] = prev;
+                    }
+                    else if (o->args[i] == _PyJIT_REWRITE_IMM) {
+                        op_args[i] = _PyTraceEmit_Const(em, o->const_rep[i],
+                                                        o->const_val[i]);
+                    }
+                    else {
+                        op_args[i] = o->args[i];
+                    }
+                    if (op_args[i] == _PyJIT_NO_REF) {
+                        return _PyJIT_NO_REF;
+                    }
+                }
+                _PyJitIns ins = {0};
+                ins.op = o->op;
+                ins.rep = o->rep;
+                ins.own = _PyJIT_OWN_NONE;
+                ins.nargs = o->nargs;
+                ins.snap = _PyJIT_NO_SNAP;
+                ins.keeper = _PyJIT_NO_REF;
+                ins.field = _PyJIT_FIELD_COUNT;
+                prev = _PyTraceEmit(em, &ins, op_args);
+                if (prev == _PyJIT_NO_REF) {
+                    return _PyJIT_NO_REF;
+                }
+            }
+            return prev;
         }
         default:
             return _PyTRACE_RULE_NEXT;
     }
 }
 
-/* Algebraic and identity folds for pure binary ops with one constant operand:
- * eliminates arith.Add(x, 0) (obj.ShapeCurrent), arith.SameBool(const, x)
- * (BranchNone / TestBranch), and double boolean negation arith.Eq(arith.Eq(y, 0), 0). */
-static _PyJitRef
-fold_algebraic(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
-{
-    if (proto->nargs != 1 && proto->nargs != 2) {
-        return _PyTRACE_RULE_NEXT;
-    }
-    const _PyJitIR *ir = em->ir;
-    /* Canonicalize arith.SameBool(0, x) -> arith.Eq(x, 0) and retry rules. */
-    if (proto->nargs == 2 && proto->op == _PyJIT_OP_arith_SameBool) {
-        int c0 = is_const(ir, args[0]);
-        int c1 = is_const(ir, args[1]);
-        if (c0 != c1) {
-            _PyJitRef c_ref = c0 ? args[0] : args[1];
-            _PyJitRef x = c0 ? args[1] : args[0];
-            if (_PyJitV_trace_Const_of(ir, c_ref).value == 0) {
-                proto->op = _PyJIT_OP_arith_Eq;
-                args[0] = x;
-                args[1] = c_ref;
-                return _PyTRACE_RULE_RETRY;
-            }
-        }
-    }
-    _PyJitRef out_ref = _PyJIT_NO_REF;
-    uint8_t const_rep = _PyJIT_REP_NONE;
-    int64_t const_val = 0;
-    int rc = _PyJitFold_Algebraic(ir, proto->op, proto->rep, args, proto->nargs,
-                                  0, &out_ref, &const_rep, &const_val);
-    if (rc == 1) {
-        em->stats.folds++;
-        return out_ref;
-    }
-    if (rc == 2) {
-        em->stats.folds++;
-        return _PyTraceEmit_Const(em, const_rep, const_val);
-    }
-    return _PyTRACE_RULE_NEXT;
-}
-
-/* fold: a pure op on constants is the constant, plus algebraic identities
- * and pure-IR pattern rewrites */
+/* fold: a pure op on constants is the constant, plus declarative pattern
+ * rewrites (rules.rop) with fact queries */
 _PyJitRef
 _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
@@ -178,11 +176,9 @@ _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         em->stats.folds++;
         return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
-    _PyJitRef alg = fold_algebraic(em, proto, args);
-    if (alg != _PyTRACE_RULE_NEXT) {
-        return alg;
-    }
-    return trace_apply_pattern(em, _PyJitSimplify_Pattern(em->ir, proto, args));
+    TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
+    _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
+    return trace_apply_pattern(em, _PyJitSimplify_Pattern(em->ir, proto, args, &fq));
 }
 
 /* Mandatory: a pure op the backend cannot lower is evaluated */
@@ -198,7 +194,9 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         em->stats.folds++;
         return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
     }
-    return fold_algebraic(em, proto, args);
+    TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
+    _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
+    return trace_apply_pattern(em, _PyJitSimplify_Pattern(em->ir, proto, args, &fq));
 }
 
 /* mandatory: obj.PairIdle is false in a trace, which builds the enumerate's
@@ -209,20 +207,6 @@ _PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     (void)proto;
     (void)args;
     return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, 0);
-}
-
-typedef struct {
-    const _PyJitFacts *facts;
-    uint32_t at;
-} TraceFactQueryCtx;
-
-static int
-trace_fact_query(const void *ctx, uint8_t fact, const void *type,
-                 _PyJitRef ref, int *out_from_in)
-{
-    (void)out_from_in;
-    const TraceFactQueryCtx *q = (const TraceFactQueryCtx *)ctx;
-    return _PyJitFacts_Decide(q->facts, fact, type, ref, q->at);
 }
 
 /* fold: a test row whose operands' facts decide it is the Bool it gives */
@@ -400,13 +384,63 @@ guard_proven(const _PyTraceEmitter *em, _PyJitRef t, _PyJitRef *cond, int *want)
     return _PyJit_Ops[ins->op].ntests && _PyJitFacts_Test(&em->facts, t, at) == 1;
 }
 
+static _PyJitRef
+cse_find(const _PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
+{
+    if (em->cse_cap == 0) {
+        return _PyJIT_NO_REF;
+    }
+    uint32_t h = hash_ins(&em->roots, proto, args) & (em->cse_cap - 1);
+    while (em->cse[h] != _PyJIT_NO_REF && !same_ins(&em->roots, em->cse[h], proto, args)) {
+        h = (h + 1) & (em->cse_cap - 1);
+    }
+    return em->cse[h];
+}
+
 int
 _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
 {
     if (!(em->passes & _PyTRACE_PASS_GUARDS)) {
         return -1;
     }
-    return _PyJitFacts_Truth(&em->facts, cond, em->ir->nins);
+    int truth = _PyJitFacts_Truth(&em->facts, cond, em->ir->nins);
+    if (truth >= 0) {
+        return truth;
+    }
+    /* Declarative comparison-inversion rules (rules.rop: eq_not_lt/le/eq/ne)
+     * rewrite Eq(cmp(a, b), 0) into the inverse integer comparison.  If that
+     * inverse comparison already has a known truth value, cond has its
+     * logical negation.  (Only integer arith.* ops — never float *Doubles.) */
+    const _PyJitIR *ir = em->ir;
+    if (cond < ir->nins && em->cse_cap != 0) {
+        const _PyJitIns *ins = &ir->ins[cond];
+        uint16_t inv_op = 0;
+        int swap = 0, comm = 0;
+        if (ins->nargs == 2 &&
+            _PyJitFold_InvertCompareOp(ins->op, &inv_op, &swap, &comm))
+        {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+            _PyJitIns proto = {
+                .op = inv_op,
+                .rep = _PyJIT_REP_BOOL,
+                .nargs = 2,
+                .field = _PyJIT_FIELD_COUNT,
+            };
+            _PyJitRef inv_args[2] = {swap ? a[1] : a[0], swap ? a[0] : a[1]};
+            _PyJitRef inv = cse_find(em, &proto, inv_args);
+            if (inv == _PyJIT_NO_REF && comm) {
+                _PyJitRef rev_args[2] = {inv_args[1], inv_args[0]};
+                inv = cse_find(em, &proto, rev_args);
+            }
+            if (inv != _PyJIT_NO_REF) {
+                int inv_truth = _PyJitFacts_Truth(&em->facts, inv, ir->nins);
+                if (inv_truth >= 0) {
+                    return !inv_truth;
+                }
+            }
+        }
+    }
+    return -1;
 }
 
 /* guards: a guard on a Bool the trace has proven is dropped */

@@ -1,0 +1,34 @@
+[port]
+name = "google-crc32c"
+version = "1.9.1"
+phase = "1b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/3d/2c/7a6e9b59ba15f0a11d0c71939c436732710a4227c01dd78b713802276d1e/google_crc32c-1.9.1.tar.gz"
+sha256 = "e47d676744bbfbabe31c9d05f3edb826456b0f38a2522709c10f75975c628c08"
+
+[build]
+# Blocked on missing C++ library: `crc32c/crc32c.h` and `-lcrc32c` (google/crc32c) are not vendored
+# and not installed in pyjit-ports-base:latest (note: `libcrc32c-dev` is not packaged in Ubuntu 26.04 apt).
+container = "base"
+depends = []
+compat_header = true
+bundle_libs = ["libcrc32c"]
+patches = []
+env = { MAKEFLAGS = "-j2", CRC32C_PURE_PYTHON = "0", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import google_crc32c
+import google_crc32c._crc32c as _crc32c
+
+assert google_crc32c.implementation == "c", google_crc32c.implementation
+assert google_crc32c.value(b"123456789") == 0xE3069283
+cs = google_crc32c.Checksum(b"1234")
+cs.update(b"56789")
+assert int.from_bytes(cs.digest(), "big") == 0xE3069283
+print("google-crc32c OK:", google_crc32c.implementation, _crc32c.__file__)
+"""

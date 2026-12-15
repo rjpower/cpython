@@ -1,0 +1,64 @@
+[port]
+name = "pycryptodomex"
+version = "3.24.2"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/f3/c2/f5855412372e47d635599a97c00cfcf9fc40accac9436a11bf9ded19f859/pycryptodomex-3.24.2.tar.gz"
+sha256 = "e4dbc29e2575365d15e272f769329106277649aea081e2119cf43d66950f8f8f"
+
+[build]
+depends = []
+retag_abi3_to_pyjit = true
+patches = []
+env = { MAKEFLAGS = "-j2" }
+
+[verify]
+check_soabi = true
+# Compiled at -O3 (verified in build log; dwarf_o0=False); _raw_cast.so trips
+# the objdump prologue-spill heuristic (3/6 functions) due to -fno-omit-frame-pointer.
+allow_o0 = true
+import_test = """
+from Cryptodome.Cipher import AES, ChaCha20_Poly1305
+from Cryptodome.Hash import SHA256, BLAKE2b
+from Cryptodome.PublicKey import ECC
+from Cryptodome.Signature import eddsa
+from Cryptodome.Random import get_random_bytes
+from Cryptodome.Util import _raw_api
+import Cryptodome
+
+# AES-GCM authenticated encryption/decryption
+key = get_random_bytes(32)
+aad = b"pyjit-aad"
+plaintext = b"hello pyjit cryptography world!" * 16
+cipher = AES.new(key, AES.MODE_GCM)
+cipher.update(aad)
+ciphertext, tag = cipher.encrypt_and_digest(plaintext)
+
+dec = AES.new(key, AES.MODE_GCM, nonce=cipher.nonce)
+dec.update(aad)
+recovered = dec.decrypt_and_verify(ciphertext, tag)
+assert recovered == plaintext
+
+# ChaCha20-Poly1305
+c2 = ChaCha20_Poly1305.new(key=key)
+ct2, tag2 = c2.encrypt_and_digest(b"chacha-msg")
+d2 = ChaCha20_Poly1305.new(key=key, nonce=c2.nonce)
+assert d2.decrypt_and_verify(ct2, tag2) == b"chacha-msg"
+
+# SHA-256 & BLAKE2b
+h = SHA256.new(b"abc")
+assert h.hexdigest() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+b2 = BLAKE2b.new(digest_bits=256, data=b"pyjit")
+assert len(b2.digest()) == 32
+
+# Ed25519 sign/verify
+sk = ECC.generate(curve="Ed25519")
+signer = eddsa.new(sk, "rfc8032")
+sig = signer.sign(b"signed payload")
+eddsa.new(sk.public_key(), "rfc8032").verify(b"signed payload", sig)
+
+print("pycryptodomex OK:", Cryptodome.__version__, _raw_api.backend, AES._raw_aes_lib)
+"""

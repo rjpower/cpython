@@ -1,0 +1,71 @@
+[port]
+name = "coverage"
+version = "7.18.0"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/50/6e/25ddd31de302ac7d4a19d10e1750ac13bbf0ca2a040298b9bb26ca0b2fba/coverage-7.18.0.tar.gz"
+sha256 = "dd7258fab7dbc3bedcc94d6e9d4431408e390f080687b3463dbee3147715867f"
+
+[build]
+depends = []
+compat_header = true
+patches = []
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import os, tempfile
+import coverage
+import coverage.tracer as ctracer
+
+assert hasattr(ctracer, "CTracer")
+
+with tempfile.TemporaryDirectory() as td:
+    mod_path = os.path.join(td, "sample_mod.py")
+    with open(mod_path, "w") as f:
+        f.write(
+            "def compute(n):\\n"
+            "    total = 0\\n"
+            "    for i in range(n):\\n"
+            "        if i % 2 == 0:\\n"
+            "            total += i\\n"
+            "    return total\\n"
+        )
+    # 1. Exercise CTracer explicitly (COVERAGE_CORE=ctrace, timid=False)
+    os.environ["COVERAGE_CORE"] = "ctrace"
+    cov = coverage.Coverage(data_file=os.path.join(td, ".coverage"), timid=False, branch=True)
+    cov.start()
+    ns = {}
+    with open(mod_path) as f:
+        exec(compile(f.read(), mod_path, "exec"), ns)
+    res = ns["compute"](10)
+    assert res == 20, res
+    cov.stop()
+    cov.save()
+
+    # Verify CTracer was actually used (not PyTracer fallback)
+    assert "CTracer" in str(cov._collector.tracer_name()), cov._collector.tracer_name()
+
+    data = cov.get_data()
+    lines = data.lines(os.path.realpath(mod_path)) or data.lines(mod_path)
+    assert lines and set([1, 2, 3, 4, 5, 6]).issubset(set(lines)), f"Missing lines: {lines}"
+    arcs = data.arcs(os.path.realpath(mod_path)) or data.arcs(mod_path)
+    assert arcs and len(arcs) >= 4, f"Missing arcs: {arcs}"
+
+    # 2. Also verify default core (SysMonitor on 3.14+)
+    os.environ.pop("COVERAGE_CORE", None)
+    cov2 = coverage.Coverage(data_file=os.path.join(td, ".coverage2"), timid=False, branch=True)
+    cov2.start()
+    assert ns["compute"](6) == 6
+    cov2.stop()
+    cov2.save()
+    data2 = cov2.get_data()
+    lines2 = data2.lines(os.path.realpath(mod_path)) or data2.lines(mod_path)
+    assert lines2 and set([2, 3, 4, 5, 6]).issubset(set(lines2)), f"Missing lines2: {lines2}"
+
+print("coverage OK:", coverage.__version__, ctracer.__file__)
+"""

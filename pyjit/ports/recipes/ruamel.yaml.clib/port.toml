@@ -1,0 +1,53 @@
+[port]
+name = "ruamel.yaml.clib"
+version = "0.2.15"
+phase = "3"
+kind = "script"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/ea/97/60fda20e2fb54b83a61ae14648b0817c8f5d84a3821e40bfbdae1437026a/ruamel_yaml_clib-0.2.15.tar.gz"
+sha256 = "46e4cc8c43ef6a94885f72512094e482114a8a706d3c555a34ed4b0d20200600"
+
+[build]
+depends = []
+cython_patch = true
+script = "build.sh"
+patches = []
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["ruamel.yaml"]
+import_test = """
+import io
+import _ruamel_yaml
+from ruamel.yaml import YAML
+
+assert _ruamel_yaml.get_version() >= (0, 1, 0), _ruamel_yaml.get_version()
+yaml = YAML(typ="rt")
+doc = '''# comment
+model:
+  name: pyjit
+  layers: [1, 2, 3]
+  lr: 0.001
+  enabled: true
+'''
+data = yaml.load(doc)
+assert data["model"]["name"] == "pyjit"
+assert data["model"]["layers"] == [1, 2, 3]
+assert data["model"]["enabled"] is True
+buf = io.StringIO()
+yaml.dump(data, buf)
+reloaded = yaml.load(buf.getvalue())
+assert reloaded["model"]["layers"] == [1, 2, 3]
+
+# Also exercise CParser / CEmitter directly via typ='safe' (uses CLoader/CDumper when clib is installed)
+cyaml = YAML(typ="safe")
+assert cyaml.Parser is _ruamel_yaml.CParser, cyaml.Parser
+assert cyaml.Emitter is _ruamel_yaml.CEmitter, cyaml.Emitter
+sbuf = io.StringIO()
+cyaml.dump({"a": [1, 2], "b": {"ok": True}}, sbuf)
+assert cyaml.load(sbuf.getvalue()) == {"a": [1, 2], "b": {"ok": True}}
+print("ruamel.yaml.clib OK:", _ruamel_yaml.get_version_string(), _ruamel_yaml.__file__)
+"""

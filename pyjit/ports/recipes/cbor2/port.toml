@@ -1,0 +1,87 @@
+[port]
+name = "cbor2"
+version = "6.3.0"
+phase = "w1p1"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/df/61/be007e3421969a4a318b486e4eaf4205872bbc1baf063ea7e679f74015cf/cbor2-6.3.0.tar.gz"
+sha256 = "fd4d6b3533e966eec3fb33ce0f17e925fc09b512500ab7770867ebec7d7d5dc1"
+
+[build]
+container = "base"
+depends = []
+cargo_manifest = "rust/Cargo.toml"
+pyo3_patch = true
+patches = []
+env = { CARGO_BUILD_JOBS = "2", CARGO_TARGET_DIR = "{WORK_DIR}/target/cbor2", CARGO_BUILD_BUILD_DIR = "{WORK_DIR}/target/cbor2" }
+
+[verify]
+check_soabi = true
+import_test = """
+import datetime
+import decimal
+import gc
+import io
+import sys
+import uuid
+
+import cbor2
+import cbor2._cbor2 as _cbor2
+
+assert cbor2.loads.__module__ in ("cbor2._cbor2", "_cbor2"), cbor2.loads.__module__
+
+dt = datetime.datetime(2026, 12, 15, 18, 30, 0, tzinfo=datetime.timezone.utc)
+uid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+dec = decimal.Decimal("123.456789")
+
+payload = {
+    "none": None,
+    "bool": [True, False],
+    "ints": [0, -1, 42, (1 << 63) - 1, -(1 << 63), (1 << 100) + 7],
+    "float": 3.141592653589793,
+    "bytes": b"\\x00\\x01\\xffcbor2",
+    "str": "hello café こんにちは 🚀",
+    "dt": dt,
+    "uuid": uid,
+    "dec": dec,
+    "tag": cbor2.CBORTag(42, ("tagged", 99)),
+}
+raw = cbor2.dumps(payload)
+rt = cbor2.loads(raw)
+assert rt == payload, (rt, payload)
+
+# Stream dump/load
+buf = io.BytesIO()
+cbor2.dump(payload, buf)
+buf.seek(0)
+assert cbor2.load(buf) == payload
+
+# Value sharing / self-referential structure
+shared = ["shared-item", 1, 2]
+cyclic = [shared, shared]
+cyclic.append(cyclic)
+rt_cyclic = cbor2.loads(cbor2.dumps(cyclic, value_sharing=True))
+assert rt_cyclic[0] is rt_cyclic[1] and rt_cyclic[2] is rt_cyclic
+
+# Large container round-trip (10,000 items)
+big_list = [f"item_{i}" if i % 2 else i for i in range(10000)]
+assert cbor2.loads(cbor2.dumps(big_list)) == big_list
+big_dict = {f"k{i}": i for i in range(10000)}
+assert cbor2.loads(cbor2.dumps(big_dict)) == big_dict
+
+# Refcount stability check
+s = "non_interned_" + "c" * 64
+box = {s: [s, 123, 4.5], "t": (s, 99)}
+for _ in range(5):
+    cbor2.loads(cbor2.dumps(box))
+gc.collect()
+rc0 = sys.getrefcount(s)
+for _ in range(100):
+    assert cbor2.loads(cbor2.dumps(box))[s][0] == s
+gc.collect()
+assert sys.getrefcount(s) == rc0, f"refcount leak: {rc0} -> {sys.getrefcount(s)}"
+
+print("cbor2 OK:", _cbor2.__file__)
+"""

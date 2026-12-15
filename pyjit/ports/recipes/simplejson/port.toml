@@ -1,0 +1,78 @@
+[port]
+name = "simplejson"
+version = "4.3.0"
+phase = "w1p1"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/8c/c1/33e537d655a55e983c247cd794378d8206228621f1420f889f4643315adc/simplejson-4.3.0.tar.gz"
+sha256 = "ffe34ab51a0d37e6d1c661a5672df00d2d5e18804e38eac07abffb83fa5ec3d7"
+
+[build]
+container = "base"
+depends = []
+patches = []
+env = { CFLAGS = "-DPy_VALUE_BORROW_COMPAT", MAKEFLAGS = "-j2" }
+
+[verify]
+check_soabi = true
+import_test = """
+import decimal
+import gc
+import sys
+import simplejson
+import simplejson._speedups as _sp
+
+assert simplejson.__version__ == "4.3.0", simplejson.__version__
+assert simplejson.encoder.c_encode_basestring_ascii is not None
+assert simplejson.scanner.c_make_scanner is not None
+
+payload = {
+    "none": None,
+    "bool": [True, False],
+    "ints": [0, -42, (1 << 63) - 1, -(1 << 63), (1 << 80) + 1],
+    "float": 3.141592653589793,
+    "ascii": "hello, PyJIT!",
+    "latin1": "café naïve",
+    "ucs2": "こんにちは世界",
+    "ucs4": "🚀🔥🐍",
+    "nested": {"a": [{"b": [1, 2, {"c": "d"}]}]},
+}
+rt = simplejson.loads(simplejson.dumps(payload))
+assert rt == payload, rt
+
+# Options: sort_keys, indent, ensure_ascii=False, use_decimal, RawJSON
+s_sorted = simplejson.dumps({"b": 1, "a": 2}, sort_keys=True, separators=(",", ":"))
+assert s_sorted == '{"a":2,"b":1}', s_sorted
+s_utf8 = simplejson.dumps({"u": "café 🚀"}, ensure_ascii=False)
+assert "café 🚀" in s_utf8 and simplejson.loads(s_utf8) == {"u": "café 🚀"}
+dec_rt = simplejson.loads('{"d": 12.345}', use_decimal=True)
+assert dec_rt["d"] == decimal.Decimal("12.345")
+assert simplejson.dumps({"d": decimal.Decimal("12.345")}, use_decimal=True) == '{"d": 12.345}'
+assert simplejson.dumps({"r": simplejson.RawJSON("[1,2,3]")}) == '{"r": [1,2,3]}'
+
+# Large containers (10,000 items): verify zero borrow-stack overflow
+big_list = [i if i % 3 else f"s_{i}" for i in range(10000)]
+assert simplejson.loads(simplejson.dumps(big_list)) == big_list
+big_dict = {f"k{i}": i for i in range(10000)}
+assert simplejson.loads(simplejson.dumps(big_dict)) == big_dict
+assert simplejson.loads(simplejson.dumps(big_dict, sort_keys=True)) == big_dict
+big_floats = [float(i) + 0.5 for i in range(10000)]
+assert simplejson.loads(simplejson.dumps(big_floats)) == big_floats
+
+# Refcount stability check
+s = "non_interned_" + "j" * 64
+box = {s: [s, 123, 4.5], "t": (s, 99)}
+for _ in range(5):
+    simplejson.loads(simplejson.dumps(box))
+gc.collect()
+rc0 = sys.getrefcount(s)
+for _ in range(100):
+    simplejson.loads(simplejson.dumps(box))
+    simplejson.dumps(box, sort_keys=True)
+gc.collect()
+assert sys.getrefcount(s) == rc0, f"refcount leak: {rc0} -> {sys.getrefcount(s)}"
+
+print("simplejson OK:", simplejson.__version__, _sp.__file__)
+"""

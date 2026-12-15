@@ -1,0 +1,50 @@
+[port]
+name = "cython"
+version = "3.3.2"
+phase = "1b"
+kind = "script"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/98/de/dff7f5fcfd06a947b16bbd66568e3e8f291cd9a17c35fd04b43b5a7ad3bf/cython-3.3.2.tar.gz"
+sha256 = "e789d9fd939b74fb8c572fc2b689e3b14bd141ba95243693a546064c8179a1d3"
+
+[build]
+container = "base"
+depends = []
+cython_patch = true
+compat_header = true
+script = "build.sh"
+patches = []
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import os
+import tempfile
+import Cython
+import Cython.Compiler.Parsing as Parsing
+import Cython.Compiler.Scanning as Scanning
+import Cython.Compiler.Visitor as Visitor
+import Cython.Plex.Scanners as Scanners
+import Cython.Utils as Utils
+from Cython.Compiler.Main import compile as cy_compile, CompilationOptions
+
+assert Cython.__version__ == "3.3.2", Cython.__version__
+assert Scanning.__file__.endswith(".so"), Scanning.__file__
+assert Parsing.__file__.endswith(".so"), Parsing.__file__
+
+# Compile a small .pyx file to C via the compiled Cython compiler
+with tempfile.TemporaryDirectory() as td:
+    pyx = os.path.join(td, "hello_pyjit.pyx")
+    c_out = os.path.join(td, "hello_pyjit.c")
+    with open(pyx, "w") as f:
+        f.write("cpdef int add_ints(int a, int b):\\n    return a + b\\n")
+    opts = CompilationOptions(output_file=c_out)
+    res = cy_compile(pyx, opts)
+    assert res.num_errors == 0, res.num_errors
+    assert os.path.isfile(c_out) and os.path.getsize(c_out) > 0
+
+print("cython OK:", Cython.__version__, Scanning.__file__)
+"""

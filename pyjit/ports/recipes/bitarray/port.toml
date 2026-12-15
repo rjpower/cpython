@@ -1,0 +1,70 @@
+[port]
+name = "bitarray"
+version = "3.12.5"
+phase = "4"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a2/c5/e1afced8641a0cf4ecc0052f9d82d4c38393762ea6f6ac5f11badd210da7/bitarray-3.12.5.tar.gz"
+sha256 = "b0383158d7cbbf5268b5a1eec299c86333e8b0bb0e71cc9be808a75702942f61"
+
+[build]
+depends = []
+patches = []
+compat_header = true
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import sys
+import bitarray
+import bitarray._bitarray as _ba
+import bitarray._util as _util
+from bitarray.util import ba2int, int2ba, ba2hex, hex2ba, count_and, count_or, count_xor, huffman_code
+
+a = bitarray.bitarray("11010010", endian="big")
+b = bitarray.bitarray("10110100", endian="big")
+assert (a & b).to01() == "10010000"
+assert (a | b).to01() == "11110110"
+assert (a ^ b).to01() == "01100110"
+assert (~a).to01() == "00101101"
+
+# pack / unpack / search
+raw = a.tobytes()
+c = bitarray.bitarray(endian="big")
+c.frombytes(raw)
+assert c == a
+d = bitarray.bitarray(endian="big")
+d.pack(b"\\x00\\xff\\x01\\x00")
+assert d.to01() == "0110"
+assert d.unpack() == b"\\x00\\x01\\x01\\x00"
+assert d.unpack(one=b"\\xff") == b"\\x00\\xff\\xff\\x00"
+assert list(a.search(bitarray.bitarray("010"))) == [2, 5]
+
+# util C extension ops
+assert ba2int(a) == 0b11010010
+assert int2ba(0b11010010, length=8) == a
+assert ba2hex(a) == "d2"
+assert hex2ba("d2") == a
+assert count_and(a, b) == 2
+assert count_or(a, b) == 6
+assert count_xor(a, b) == 4
+tree = huffman_code({"a": 5, "b": 2, "c": 1})
+enc = bitarray.bitarray()
+enc.encode(tree, "abca")
+assert "".join(enc.decode(tree)) == "abca"
+
+# Refcount stability
+obj = bitarray.bitarray("1010" * 100)
+rc0 = sys.getrefcount(obj)
+for _ in range(200):
+    _ = (obj & ~obj).count(1)
+    _ = list(obj.search(bitarray.bitarray("1010")))
+    _ = ba2int(obj[:16])
+rc1 = sys.getrefcount(obj)
+assert rc1 == rc0, f"refcount drift: {rc0} -> {rc1}"
+
+print("bitarray OK:", bitarray.__version__, _ba.__file__, _util.__file__)
+"""

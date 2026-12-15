@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyjit-run"
+version = "0.1.0"
+description = "Zero-config CLI launcher to run Python scripts and uv environments with PyJIT"
+requires-python = ">=3.9"
+license = "PSF-2.0"
+keywords = ["pyjit", "cpython", "jit", "uv", "cli"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Interpreters",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://pyjit.dev"
+Repository = "https://github.com/pyjit/pyjit"
+
+[project.scripts]
+pyjit-run = "pyjit_run.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

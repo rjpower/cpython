@@ -1,0 +1,46 @@
+[port]
+name = "scikit-image"
+version = "0.26.0"
+phase = "3"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a1/b4/2528bb43c67d48053a7a649a9666432dc307d66ba02e3a6d5c40f46655df/scikit_image-0.26.0.tar.gz"
+sha256 = "f5f970ab04efad85c24714321fcc91613fcb64ef2a892a13167df2f3e59199fa"
+
+[build]
+container = "fortran"
+depends = ["numpy", "scipy"]
+extra_build_deps = ["pythran"]
+cython_patch = true
+patches = []
+config_settings = ["compile-args=-j2"]
+env = { MAKEFLAGS = "-j2", NINJAFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["pillow"]
+smoke_pypi_deps = ["networkx", "imageio", "tifffile", "packaging", "lazy-loader"]
+import_test = """
+import numpy as np
+import skimage
+import skimage.filters
+import skimage.measure
+import skimage.filters._rank_order as _ro
+
+img = np.zeros((32, 32), dtype=np.float64)
+img[4:12, 4:12] = 1.0
+img[18:28, 18:28] = 1.0
+
+edges = skimage.filters.sobel(img)
+assert edges.shape == img.shape
+assert float(edges.max()) > 0.5
+
+labeled = skimage.measure.label(img > 0.5)
+assert int(labeled.max()) == 2
+props = skimage.measure.regionprops(labeled)
+assert [p.area for p in props] == [64, 100]
+
+print("scikit-image OK:", skimage.__version__, _ro.__file__)
+"""

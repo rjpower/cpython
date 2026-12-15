@@ -1,0 +1,49 @@
+[port]
+name = "ujson"
+version = "6.1.0"
+phase = "4"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/e0/60/ad782f70ce03d12ec23288292a17549ca537f9d188227340ac0d082421b3/ujson-6.1.0.tar.gz"
+sha256 = "aef7ea4cd9e2e9f8a35c4538a9780d58c80d76c5da66a8dad269b4cc6d930c29"
+
+[build]
+depends = []
+patches = []
+compat_header = true
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import math, sys
+import ujson
+
+payload = {
+    "int": 42,
+    "neg": -999999999999,
+    "float": 3.141592653589793,
+    "bool": [True, False, None],
+    "text": "pyjit-üñîçødé-🚀",
+    "nested": {"arr": list(range(50))},
+}
+dumped = ujson.dumps(payload, ensure_ascii=False, sort_keys=True)
+loaded = ujson.loads(dumped)
+assert loaded == payload, loaded
+
+# Escape HTML / double precision / indent options
+s = ujson.dumps({"html": "<script>&</script>", "val": 1.25}, escape_forward_slashes=False, encode_html_chars=True, indent=2)
+assert r"\\u003cscript\\u003e" in s, s
+assert ujson.loads(s) == {"html": "<script>&</script>", "val": 1.25}
+
+# Large round-trip + refcount stability
+big = {f"k{i}": [i, i * 0.5, f"v{i}"] for i in range(2000)}
+assert ujson.loads(ujson.dumps(big)) == big
+for _ in range(100):
+    assert ujson.loads(ujson.dumps(payload)) == payload
+
+assert math.isclose(ujson.loads("1e-5"), 1e-5)
+print("ujson OK:", ujson.__version__, ujson.__file__)
+"""

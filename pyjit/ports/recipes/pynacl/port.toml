@@ -1,0 +1,72 @@
+[port]
+name = "pynacl"
+version = "1.6.2"
+phase = "1b"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/d9/9a/4019b524b03a13438637b11538c82781a5eda427394380381af8f04f467a/pynacl-1.6.2.tar.gz"
+sha256 = "018494d6d696ae03c7e656e5e74cdfd8ea1326962cc401bcf018f1ed8436811c"
+
+[build]
+container = "base"
+depends = ["cffi"]
+patches = []
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["pycparser"]
+import_test = """
+import gc
+import sys
+import nacl
+import nacl._sodium
+import nacl.encoding
+import nacl.hash
+import nacl.public
+import nacl.pwhash
+import nacl.secret
+import nacl.signing
+import nacl.utils
+
+assert nacl.__version__ == "1.6.2", nacl.__version__
+
+# SecretBox symmetric authenticated encryption
+key = nacl.utils.random(nacl.secret.SecretBox.KEY_SIZE)
+box = nacl.secret.SecretBox(key)
+msg = b"pyjit-pynacl-secret-message"
+ct = box.encrypt(msg)
+assert box.decrypt(ct) == msg
+
+# Public-key Box (Curve25519 + XSalsa20-Poly1305)
+sk_alice = nacl.public.PrivateKey.generate()
+sk_bob = nacl.public.PrivateKey.generate()
+alice_box = nacl.public.Box(sk_alice, sk_bob.public_key)
+bob_box = nacl.public.Box(sk_bob, sk_alice.public_key)
+enc = alice_box.encrypt(b"hello bob")
+assert bob_box.decrypt(enc) == b"hello bob"
+
+# Ed25519 signing & verification
+signing_key = nacl.signing.SigningKey.generate()
+signed = signing_key.sign(b"sign-this-payload")
+verify_key = signing_key.verify_key
+assert verify_key.verify(signed) == b"sign-this-payload"
+
+# BLAKE2b hashing & Argon2id pwhash
+digest = nacl.hash.blake2b(b"pyjit", encoder=nacl.encoding.HexEncoder)
+assert len(digest) == 64
+hashed = nacl.pwhash.argon2id.str(b"password", opslimit=1, memlimit=8192 * 1024)
+assert nacl.pwhash.verify(hashed, b"password")
+
+# Refcount stability across repeated encrypt/decrypt
+gc.collect()
+rc0 = sys.getrefcount(msg)
+for _ in range(50):
+    assert box.decrypt(box.encrypt(msg)) == msg
+gc.collect()
+assert sys.getrefcount(msg) == rc0, f"refcount drift: {rc0} -> {sys.getrefcount(msg)}"
+
+print("pynacl OK:", nacl.__version__, nacl._sodium.__file__)
+"""

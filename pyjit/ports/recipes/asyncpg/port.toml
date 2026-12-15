@@ -1,0 +1,90 @@
+[port]
+name = "asyncpg"
+version = "0.32.0"
+phase = "4"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/80/4e/59dc964f962f09e3ed472e5d2d3ba670a41a2be25080dc62ab3db507ff5e/asyncpg-0.32.0.tar.gz"
+sha256 = "45e64e56714d888330b884aad1dfb363d0bf43fb343e3d1a8968525f3bade478"
+
+[build]
+depends = []
+cython_patch = true
+cythonize_files = [
+    { src = "asyncpg/pgproto/pgproto.pyx", args = ["-X", "language_level=3", "-X", "freethreading_compatible=True", "-X", "subinterpreters_compatible=own_gil"] },
+    { src = "asyncpg/protocol/protocol.pyx", args = ["-X", "language_level=3", "-X", "freethreading_compatible=True", "-X", "subinterpreters_compatible=own_gil"] },
+]
+compat_header = true
+patches = ["patches/0001-recordobj-pyjit-compat.patch"]
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import collections, gc, sys, uuid
+import asyncpg
+import asyncpg.pgproto.pgproto as pgproto
+import asyncpg.protocol.protocol as protocol
+import asyncpg.protocol.record as record
+from asyncpg.pgproto.types import BitString, Point, Box, Path, Polygon, Circle, Line, LineSegment
+from asyncpg.types import Range
+
+# pgproto UUID Cython extension type
+u = uuid.UUID("12345678-1234-5678-1234-567812345678")
+pgu = pgproto.UUID(u.bytes)
+pgu2 = pgproto.UUID(str(u))
+assert pgu == u and pgu == pgu2 and pgu.bytes == u.bytes and pgu.int == u.int
+assert str(pgu) == str(u) and pgu.hex == u.hex and hash(pgu) == hash(pgu2) == hash(u.int)
+
+# Geometric types, Range & BitString
+bs = BitString.from_int(0b10110, length=5)
+assert bs.to_int() == 0b10110 and len(bs) == 5
+pt = Point(1.5, 2.5)
+assert pt.x == 1.5 and pt.y == 2.5
+bx = Box(Point(2, 3), Point(0, 0))
+assert bx.high == Point(2, 3) and bx.low == Point(0, 0)
+assert Circle(Point(0, 0), 5.0).radius == 5.0
+assert Range(lower=2, upper=4).issubset(Range(lower=1, upper=5))
+
+# Record & RecordDescriptor C extension (indexing, slicing, mapping, refcounts)
+mapping = collections.OrderedDict([("a", 0), ("b", 1), ("c", 2)])
+rec = protocol._create_record(mapping, (10, "pyjit", 3.5))
+assert isinstance(rec, asyncpg.Record) and isinstance(rec, record.Record)
+assert len(rec) == 3 and rec[0] == 10 and rec["b"] == "pyjit" and rec[-1] == 3.5
+assert rec[0:2] == (10, "pyjit")
+assert rec[::-1] == (3.5, "pyjit", 10)
+assert dict(rec) == {"a": 10, "b": "pyjit", "c": 3.5}
+
+# RecordDescriptor fallback tp_new
+desc = record.RecordDescriptor(mapping, ("a", "b", "c"))
+rec2 = desc.make_record(record.Record, 3)
+assert len(rec2) == 3
+
+# CodecMap / DataCodecConfig / protocol helpers
+cm = protocol.CodecMap()
+assert isinstance(cm, protocol.CodecMap)
+cfg = protocol.DataCodecConfig()
+c = cfg.declare_fallback_codec(99999, "custom", "public")
+assert isinstance(c, protocol.Codec)
+cfg.clear_type_cache()
+assert hasattr(protocol, "BaseProtocol") and protocol.BUILTIN_TYPE_NAME_MAP["int4"] == 23
+
+# Refcount stability across Record creation & slicing
+def check_refcounts():
+    elem = object()
+    rc0 = sys.getrefcount(elem)
+    for _ in range(500):
+        r = protocol._create_record(mapping, (elem, "x", 1))
+        s = r[0:2]
+        v = r["a"]
+        del r, s, v
+    gc.collect()
+    rc1 = sys.getrefcount(elem)
+    assert rc1 == rc0, f"refcount drift: {rc0} -> {rc1}"
+
+check_refcounts()
+
+print("asyncpg OK:", asyncpg.__version__, pgproto.__file__, protocol.__file__, record.__file__)
+"""

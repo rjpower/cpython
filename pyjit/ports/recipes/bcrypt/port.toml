@@ -1,0 +1,64 @@
+[port]
+name = "bcrypt"
+version = "5.1.0"
+phase = "w1p1"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/56/71/ec2b7986aa3de83aa66d64a7e7d151efef639fba5d731b6cb2001d141b3b/bcrypt-5.1.0.tar.gz"
+sha256 = "2af663381d5f8846b05b05b375ec6f86f6d483990f4b902e95cf287ed86a8e77"
+
+[build]
+container = "base"
+depends = []
+cargo_manifest = "src/_bcrypt/Cargo.toml"
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "2", CARGO_TARGET_DIR = "{WORK_DIR}/target/bcrypt", CARGO_BUILD_BUILD_DIR = "{WORK_DIR}/target/bcrypt" }
+
+[verify]
+check_soabi = true
+import_test = """
+import gc
+import sys
+import bcrypt
+import bcrypt._bcrypt as _bc
+
+assert bcrypt.__version__ == "5.1.0", bcrypt.__version__
+
+pw = b"pyjit-secret-password"
+salt = bcrypt.gensalt(rounds=4)
+assert salt.startswith(b"$2b$04$"), salt
+hashed = bcrypt.hashpw(pw, salt)
+assert bcrypt.checkpw(pw, hashed) is True
+assert bcrypt.checkpw(b"wrong-password", hashed) is False
+
+salt_2a = bcrypt.gensalt(rounds=4, prefix=b"2a")
+hashed_2a = bcrypt.hashpw(pw, salt_2a)
+assert hashed_2a.startswith(b"$2a$04$")
+assert bcrypt.checkpw(pw, hashed_2a) is True
+
+# bcrypt-pbkdf KDF check
+derived = bcrypt.kdf(password=b"password", salt=b"saltsalt", desired_key_bytes=32, rounds=4)
+assert len(derived) == 32 and isinstance(derived, bytes)
+assert derived == bcrypt.kdf(password=b"password", salt=b"saltsalt", desired_key_bytes=32, rounds=4)
+
+# Refcount stability check
+for _ in range(5):
+    bcrypt.checkpw(pw, hashed)
+gc.collect()
+rc_pw = sys.getrefcount(pw)
+rc_h = sys.getrefcount(hashed)
+for _ in range(50):
+    assert bcrypt.checkpw(pw, hashed) is True
+    assert bcrypt.checkpw(b"nope", hashed) is False
+    k = bcrypt.kdf(password=pw, salt=b"01234567", desired_key_bytes=16, rounds=2)
+    assert len(k) == 16
+gc.collect()
+assert sys.getrefcount(pw) == rc_pw, f"pw refcount leak: {rc_pw} -> {sys.getrefcount(pw)}"
+assert sys.getrefcount(hashed) == rc_h, f"hash refcount leak: {rc_h} -> {sys.getrefcount(hashed)}"
+
+print("bcrypt OK:", bcrypt.__version__, _bc.__file__)
+"""

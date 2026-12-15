@@ -1,0 +1,74 @@
+[port]
+name = "lz4"
+version = "4.4.5"
+phase = "w1p1"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/57/51/f1b86d93029f418033dddf9b9f79c8d2641e7454080478ee2aab5123173e/lz4-4.4.5.tar.gz"
+sha256 = "5f0b9e53c1e82e88c10d7c180069363980136b9d7a8306c4dca4f760d60c39f0"
+
+[build]
+container = "base"
+depends = []
+patches = []
+env = { PYLZ4_USE_SYSTEM_LZ4 = "False", MAKEFLAGS = "-j2" }
+
+[verify]
+check_soabi = true
+import_test = """
+import gc
+import io
+import sys
+import lz4
+import lz4.block
+import lz4.frame
+
+assert lz4.__version__ == "4.4.5", lz4.__version__
+payload = (b"pyjit-lz4-roundtrip-test-" * 1000) + b"tail-bytes"
+
+# Block compress / decompress (default, HC, store_size=False, dict)
+c_blk = lz4.block.compress(payload)
+assert len(c_blk) < len(payload) // 10
+assert lz4.block.decompress(c_blk) == payload
+
+c_hc = lz4.block.compress(payload, mode="high_compression", compression=9, store_size=False)
+assert lz4.block.decompress(c_hc, uncompressed_size=len(payload)) == payload
+
+dictionary = b"pyjit-lz4-roundtrip-test-" * 4
+c_dict = lz4.block.compress(payload[:512], dict=dictionary)
+assert lz4.block.decompress(c_dict, dict=dictionary) == payload[:512]
+
+# Frame compress / decompress + streaming compressor/decompressor + file open
+c_frm = lz4.frame.compress(payload, compression_level=lz4.frame.COMPRESSIONLEVEL_MINHC)
+assert lz4.frame.decompress(c_frm) == payload
+
+comp = lz4.frame.LZ4FrameCompressor()
+chunks = [comp.begin()]
+for i in range(0, len(payload), 1024):
+    chunks.append(comp.compress(payload[i:i+1024]))
+chunks.append(comp.flush())
+stream_comp = b"".join(chunks)
+decomp = lz4.frame.LZ4FrameDecompressor()
+assert decomp.decompress(stream_comp) == payload
+assert decomp.eof is True
+
+buf = io.BytesIO()
+with lz4.frame.open(buf, mode="wb") as fh:
+    fh.write(payload)
+buf.seek(0)
+with lz4.frame.open(buf, mode="rb") as fh:
+    assert fh.read() == payload
+
+# Refcount stability check
+gc.collect()
+rc = sys.getrefcount(payload)
+for _ in range(100):
+    assert lz4.block.decompress(lz4.block.compress(payload)) == payload
+    assert lz4.frame.decompress(lz4.frame.compress(payload)) == payload
+gc.collect()
+assert sys.getrefcount(payload) == rc, f"refcount leak: {rc} -> {sys.getrefcount(payload)}"
+
+print("lz4 OK:", lz4.__version__, lz4.library_version_string(), lz4.block._block.__file__)
+"""

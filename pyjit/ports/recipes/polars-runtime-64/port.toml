@@ -1,0 +1,37 @@
+[port]
+name = "polars-runtime-64"
+version = "1.42.1"
+phase = "1b"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/08/84/3425fa6b40d1f49c3da9621dd2d8b18fa64be4af272ee8eb55230aefd30a/polars_runtime_64-1.42.1.tar.gz"
+sha256 = "3959c0456508a03e5240ceb70e16beff50fbedec3ddae5ec9be9ae5086eebded"
+
+[build]
+depends = []
+pyo3_patch = true
+retag_abi3_to_pyjit = true
+patches = []
+env = { CARGO_BUILD_JOBS = "2", CARGO_PROFILE_RELEASE_LTO = "false", CARGO_PROFILE_RELEASE_DEBUG = "0", CARGO_PROFILE_RELEASE_STRIP = "symbols", RUSTUP_TOOLCHAIN = "nightly", CARGO_TARGET_DIR = "{WORK_DIR}/target/polars-runtime-64", CARGO_BUILD_BUILD_DIR = "{WORK_DIR}/target/polars-runtime-64" }
+
+[verify]
+check_soabi = true
+import_test = """
+import _polars_runtime_64
+from _polars_runtime_64 import _polars_runtime as plr
+
+assert plr.__version__ == "1.42.1", plr.__version__
+
+# Exercise PySeries & PyDataFrame construction and Python list conversions
+s_a = plr.PySeries.new_opt_i64("a", [3, 1, 2, 1], False)
+s_b = plr.PySeries.new_str("b", ["c", "a", "b", "d"], False)
+df = plr.PyDataFrame([s_a, s_b])
+assert df.shape() == (4, 2), df.shape()
+assert df.columns() == ["a", "b"], df.columns()
+assert s_a.to_list() == [3, 1, 2, 1], s_a.to_list()
+assert s_b.to_list() == ["c", "a", "b", "d"], s_b.to_list()
+
+print("polars-runtime-64 OK:", plr.__version__, df.shape(), plr.__file__)
+"""

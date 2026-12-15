@@ -1,0 +1,16 @@
+name = "pyjit-pypi-mirror"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "PYJIT_BUCKET"
+bucket_name = "pyjit-pypi"
+
+[vars]
+UPSTREAM_SIMPLE = "https://pypi.org/simple"
+INDEX_CACHE_TTL = "300"
+
+# Uncomment and bind your custom domain in Cloudflare:
+# routes = [
+#   { pattern = "pypi.pyjit.dev/*", zone_name = "pyjit.dev" }
+# ]

@@ -1,0 +1,52 @@
+[port]
+name = "hiredis"
+version = "3.5.0"
+phase = "4"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/b4/72/64065841e93c3b8b507d7de371e5f397b5efd60f18c2d82d5bd3636/hiredis-3.5.0.tar.gz"
+sha256 = "c227592cc56b7df247abe4755c26723965be68972be2149fa441ac33d82131ba"
+
+[build]
+depends = []
+patches = []
+compat_header = true
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import hiredis
+import hiredis.hiredis as _hiredis
+
+# RESP2 parsing: simple string, error, integer, bulk string, array, null
+reader = hiredis.Reader()
+reader.feed(b"+OK\\r\\n-ERR bad\\r\\n:42\\r\\n$5\\r\\nhello\\r\\n$-1\\r\\n*3\\r\\n$3\\r\\nfoo\\r\\n:7\\r\\n*0\\r\\n")
+assert reader.gets() == b"OK"
+err = reader.gets()
+assert isinstance(err, hiredis.ReplyError) and "bad" in str(err), err
+assert reader.gets() == 42
+assert reader.gets() == b"hello"
+assert reader.gets() is None
+assert reader.gets() == [b"foo", 7, []]
+assert reader.gets() is False
+
+# Encoding helper + RESP3 map/set/bool/double
+encoded = hiredis.pack_command(("SET", "mykey", 123))
+assert encoded == b"*3\\r\\n$3\\r\\nSET\\r\\n$5\\r\\nmykey\\r\\n$3\\r\\n123\\r\\n", encoded
+
+r3 = hiredis.Reader(encoding="utf-8")
+r3.feed(b"%2\\r\\n+a\\r\\n:1\\r\\n+b\\r\\n#t\\r\\n,1.5\\r\\n~2\\r\\n+x\\r\\n+y\\r\\n")
+assert r3.gets() == {"a": 1, "b": True}
+assert r3.gets() == 1.5
+assert r3.gets() == ["x", "y"]
+
+# Repeated parse loop
+for i in range(500):
+    r3.feed(b"*2\\r\\n$3\\r\\nkey\\r\\n:99\\r\\n")
+    assert r3.gets() == ["key", 99]
+
+print("hiredis OK:", hiredis.__version__, _hiredis.__file__)
+"""

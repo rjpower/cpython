@@ -1,0 +1,47 @@
+[port]
+name = "statsmodels"
+version = "0.15.0"
+phase = "3"
+kind = "meson"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/a8/1f/a3cbf6ed7cf6286afec694bfef561f3e51483197716717fb8476f1f0c50e/statsmodels-0.15.0.tar.gz"
+sha256 = "5d257fe58d0772bc46a557880ca78e2a8e07fec7bfd9d11074aef8e33e1aecbc"
+
+[build]
+container = "fortran"
+depends = ["numpy", "scipy"]
+cython_patch = true
+patches = []
+config_settings = ["compile-args=-j2"]
+env = { MAKEFLAGS = "-j2", NINJAFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["pandas", "wrapt"]
+smoke_pypi_deps = ["packaging", "patsy", "formulaic", "python-dateutil", "pytz", "tzdata"]
+import_test = """
+import numpy as np
+import statsmodels
+import statsmodels.api as sm
+import statsmodels.tsa.statespace._representation as _rep
+
+rng = np.random.default_rng(42)
+x = np.linspace(0.0, 10.0, 100)
+X = sm.add_constant(x)
+y = 2.5 + 1.8 * x + rng.normal(0.0, 0.1, size=100)
+model = sm.OLS(y, X)
+res = model.fit()
+assert abs(float(res.params[0]) - 2.5) < 0.2
+assert abs(float(res.params[1]) - 1.8) < 0.1
+assert float(res.rsquared) > 0.99
+
+# Exercise GLM and LOWESS (uses Cython _smoothers_lowess)
+glm_res = sm.GLM(y, X, family=sm.families.Gaussian()).fit()
+assert np.allclose(glm_res.params, res.params, atol=1e-6)
+smoothed = sm.nonparametric.lowess(y, x, frac=0.3)
+assert smoothed.shape == (100, 2)
+
+print("statsmodels OK:", statsmodels.__version__, _rep.__file__, res.params.tolist())
+"""

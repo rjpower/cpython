@@ -1,0 +1,37 @@
+[port]
+name = "xgboost"
+version = "3.4.1"
+phase = "3"
+kind = "cmake-cython"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/38/a9/295320f741c5be4be996c73ee65a2a11852028c50daa7229adb0d61c330b/xgboost-3.4.1.tar.gz"
+sha256 = "6968a4c71efdfa859df0dfcad0d99211c95c28c4ffd6aecff46efff77d18026a"
+
+[build]
+container = "base"
+depends = ["numpy", "scipy"]
+patches = []
+env = { CC = "gcc", CXX = "g++", CMAKE_BUILD_PARALLEL_LEVEL = "2", MAKEFLAGS = "-j2", NINJAFLAGS = "-j2" }
+
+[verify]
+check_soabi = true
+expect_native = false
+import_test = """
+import numpy as np
+import xgboost as xgb
+
+rng = np.random.default_rng(7)
+X = rng.normal(size=(120, 5)).astype(np.float32)
+y = (3.0 * X[:, 0] - 1.5 * X[:, 1] + 0.1 * rng.normal(size=120)).astype(np.float32)
+
+dtrain = xgb.DMatrix(X[:100], label=y[:100])
+dtest = xgb.DMatrix(X[100:])
+bst = xgb.train({"max_depth": 3, "eta": 0.2, "objective": "reg:squarederror", "nthread": 2}, dtrain, num_boost_round=15)
+preds = bst.predict(dtest)
+assert preds.shape == (20,) and np.isfinite(preds).all()
+mse = float(np.mean((preds - y[100:]) ** 2))
+assert mse < 2.5, f"Unexpectedly high MSE: {mse}"
+print("xgboost OK:", xgb.__version__, f"mse={mse:.4f}")
+"""

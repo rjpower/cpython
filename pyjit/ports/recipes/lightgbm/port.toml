@@ -1,0 +1,42 @@
+[port]
+name = "lightgbm"
+version = "4.7.0"
+phase = "3"
+kind = "cmake-cython"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/63/8e/4db5e29290d7e619c307fdb8dab0a0514090af2ce3ec483050e024ec6126/lightgbm-4.7.0.tar.gz"
+sha256 = "f8e20f682c9aabd000bcf4a7ed8aa6f473c1adfecccae34ec24e823d156f4af0"
+
+[build]
+container = "base"
+depends = ["numpy", "scipy"]
+patches = []
+env = { CC = "gcc", CXX = "g++", CMAKE_BUILD_PARALLEL_LEVEL = "2", MAKEFLAGS = "-j2", NINJAFLAGS = "-j2" }
+
+[verify]
+check_soabi = true
+expect_native = false
+smoke_depends = ["scikit-learn"]
+smoke_pypi_deps = ["narwhals", "joblib", "threadpoolctl"]
+import_test = """
+import numpy as np
+import lightgbm as lgb
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(120, 6))
+y = (X[:, 0] * 2.0 - X[:, 1] > 0.0).astype(np.float32)
+
+dtrain = lgb.Dataset(X[:100], label=y[:100])
+params = {"objective": "binary", "num_leaves": 7, "learning_rate": 0.1, "verbosity": -1, "num_threads": 2}
+bst = lgb.train(params, dtrain, num_boost_round=15)
+preds = bst.predict(X[100:])
+assert preds.shape == (20,) and np.all((preds >= 0.0) & (preds <= 1.0))
+
+clf = lgb.LGBMClassifier(n_estimators=10, num_leaves=7, verbosity=-1, n_jobs=2, random_state=0)
+clf.fit(X[:100], y[:100].astype(int))
+acc = (clf.predict(X[100:]) == y[100:].astype(int)).mean()
+assert acc >= 0.75, f"Unexpectedly low accuracy: {acc}"
+print("lightgbm OK:", lgb.__version__, f"acc={acc:.2f}")
+"""

@@ -1,0 +1,47 @@
+[port]
+name = "python-snappy"
+version = "0.6.1"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/98/7a/44a24bad98335b2c72e4cadcdecf79f50197d1bab9f22f863a274f104b96/python-snappy-0.6.1.tar.gz"
+sha256 = "b6a107ab06206acc5359d4c5632bd9b22d448702a79b3169b0c62e0fb808bb2a"
+
+[build]
+container = "base"
+depends = []
+compat_header = true
+patches = []
+bundle_libs = ["libsnappy"]
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+import_test = """
+import importlib.metadata
+import io
+import snappy
+import snappy._snappy as _snappy
+
+payload = (b"PyJIT snappy compression payload! " * 200)
+compressed = snappy.compress(payload)
+assert isinstance(compressed, bytes) and len(compressed) < len(payload)
+decompressed = snappy.decompress(compressed)
+assert decompressed == payload
+assert snappy.uncompress(compressed) == payload
+assert snappy.isValidCompressed(compressed)
+
+# Streaming round-trip
+comp_buf = io.BytesIO()
+snappy.stream_compress(io.BytesIO(payload), comp_buf)
+comp_buf.seek(0)
+decomp_buf = io.BytesIO()
+snappy.stream_decompress(comp_buf, decomp_buf)
+assert decomp_buf.getvalue() == payload
+
+ver = importlib.metadata.version("python-snappy")
+assert ver == "0.6.1", ver
+print("python-snappy OK:", ver, _snappy.__file__, len(compressed))
+"""

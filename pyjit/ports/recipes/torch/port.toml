@@ -1,0 +1,132 @@
+[port]
+name = "torch"
+version = "2.12.1"
+phase = "4"
+kind = "script"
+
+[source]
+type = "pypi-sdist"
+url = "https://github.com/pytorch/pytorch/releases/download/v2.12.1/pytorch-v2.12.1.tar.gz"
+sha256 = "757145cfd55c7c8c01f58c959f76230641cc67fdd1d8b6a130f93ad1bc116f5f"
+
+[build]
+container = "fortran"
+script = "build.sh"
+depends = ["numpy", "pyyaml"]
+extra_build_deps = ["typing-extensions>=4.10.0", "six"]
+patches = ["patches/0001-pyjit-compat.patch"]
+bundle_libs = ["libopenblas"]
+env = { PYTORCH_BUILD_VERSION = "2.12.1", PYTORCH_BUILD_NUMBER = "1", USE_CUDA = "0", USE_ROCM = "0", USE_XPU = "0", USE_MPS = "0", USE_DISTRIBUTED = "0", USE_NCCL = "0", USE_GLOO = "0", USE_MPI = "0", USE_FBGEMM = "1", USE_MKLDNN = "1", USE_QNNPACK = "0", USE_XNNPACK = "0", BUILD_TEST = "0", USE_OPENMP = "1", BLAS = "OpenBLAS", MAX_JOBS = "6", CMAKE_BUILD_PARALLEL_LEVEL = "6", CFLAGS = "-DPy_VALUE_BORROW_COMPAT", CXXFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_depends = ["markupsafe"]
+smoke_pypi_deps = ["filelock", "typing-extensions>=4.10.0", "sympy>=1.13.3", "networkx>=2.5.1", "jinja2", "fsspec>=0.8.5"]
+import_test = """
+import gc
+import io
+import sys
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+print("torch version:", torch.__version__)
+print("torch._C:", torch._C.__file__)
+assert torch.__version__ == "2.12.1", torch.__version__
+assert not torch.cuda.is_available()
+
+# 1. Tensor creation from Python lists, indexing, slicing (__PySlice_Unpack), basic ops
+a = torch.tensor([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=torch.float32)
+assert a.shape == torch.Size([2, 3])
+assert hash(a.shape) == hash(torch.Size([2, 3]))
+assert torch.equal(a[:, 1:], torch.tensor([[2.0, 3.0], [5.0, 6.0]]))
+assert torch.equal(a[1, 0:3:2], torch.tensor([4.0, 6.0]))
+
+# 2. matmul (OpenBLAS / oneDNN) vs NumPy
+torch.manual_seed(42)
+m1 = torch.randn(64, 32, dtype=torch.float32)
+m2 = torch.randn(32, 48, dtype=torch.float32)
+prod = m1 @ m2
+ref = m1.numpy() @ m2.numpy()
+assert np.allclose(prod.numpy(), ref, atol=1e-4), f"max diff: {np.max(np.abs(prod.numpy() - ref))}"
+
+# 3. Autograd + 2-layer MLP + F.cross_entropy + optim.AdamW
+torch.manual_seed(0)
+model = nn.Sequential(
+    nn.Linear(16, 32),
+    nn.ReLU(),
+    nn.Linear(32, 4),
+)
+opt = torch.optim.AdamW(model.parameters(), lr=1e-2)
+x = torch.randn(32, 16)
+y = torch.randint(0, 4, (32,))
+losses = []
+for _ in range(15):
+    opt.zero_grad()
+    logits = model(x)
+    loss = F.cross_entropy(logits, y)
+    loss.backward()
+    opt.step()
+    losses.append(float(loss.item()))
+assert losses[-1] < losses[0] * 0.5, f"MLP loss did not decrease enough: {losses[0]:.4f} -> {losses[-1]:.4f}"
+
+# 4. torch.linalg.svd (LAPACK / OpenBLAS)
+A = torch.randn(16, 12, dtype=torch.float64)
+U, S, Vh = torch.linalg.svd(A, full_matrices=False)
+recon = U @ torch.diag(S) @ Vh
+assert torch.allclose(A, recon, atol=1e-10)
+
+# 5. torch.fft.fft / ifft round-trip
+sig = torch.linspace(0.0, 1.0, 64, dtype=torch.float64)
+freq = torch.fft.fft(sig)
+sig_rt = torch.fft.ifft(freq).real
+assert torch.allclose(sig, sig_rt, atol=1e-10)
+
+# 6. Zero-copy torch.from_numpy / .numpy() round-trip
+arr = np.arange(12, dtype=np.float32).reshape(3, 4)
+t = torch.from_numpy(arr)
+t[0, 0] = 99.0
+assert arr[0, 0] == 99.0
+arr[2, 3] = -7.0
+assert float(t[2, 3]) == -7.0
+arr_view = t.numpy()
+arr_view[1, 1] = 123.5
+assert float(t[1, 1]) == 123.5
+
+# 7. torch.utils.data.DataLoader + torch.save / torch.load via io.BytesIO
+ds = torch.utils.data.TensorDataset(x, y)
+dl = torch.utils.data.DataLoader(ds, batch_size=8, shuffle=False)
+batches = list(dl)
+assert len(batches) == 4 and batches[0][0].shape == (8, 16)
+
+buf = io.BytesIO()
+state = {"w": model[0].weight.detach().clone(), "b": model[0].bias.detach().clone()}
+torch.save(state, buf)
+buf.seek(0)
+loaded = torch.load(buf, weights_only=True)
+assert torch.equal(loaded["w"], state["w"])
+assert torch.equal(loaded["b"], state["b"])
+
+# 8. TorchDynamo / eval_frame graceful error on PyJIT
+assert torch._C._dynamo.eval_frame.set_eval_frame(None) is None
+try:
+    torch._C._dynamo.eval_frame.set_eval_frame(lambda *a, **kw: None)
+    raise AssertionError("Expected RuntimeError when enabling TorchDynamo on PyJIT")
+except RuntimeError as exc:
+    assert "PyJIT" in str(exc), str(exc)
+
+# 9. Refcount stability loop
+probe = torch.ones(8, 8)
+gc.collect()
+rc0 = sys.getrefcount(probe)
+for _ in range(200):
+    tmp = (probe + 1.0) @ probe
+    _ = tmp[0:4, 2:6].sum().item()
+    _ = probe.shape
+gc.collect()
+rc1 = sys.getrefcount(probe)
+assert rc1 == rc0, f"refcount drift: {rc0} -> {rc1}"
+
+print(f"torch OK: {torch.__version__} (MLP loss {losses[0]:.4f} -> {losses[-1]:.4f}, rc={rc1})")
+"""

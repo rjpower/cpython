@@ -1,0 +1,31 @@
+[port]
+name = "pycares"
+version = "5.2.1"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/c9/f3/4df974f2f902fdcec81087773f37eaedc7c8308291fb3f15da7ff21a5b88/pycares-5.2.1.tar.gz"
+sha256 = "3e89edc56a3745046676207958bf3dbf2971c5df0d64de9f7a893eba8bf255b4"
+
+[build]
+container = "base"
+depends = ["cffi"]
+patches = []
+env = { MAKEFLAGS = "-j2", CMAKE_BUILD_PARALLEL_LEVEL = "2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+smoke_pypi_deps = ["pycparser"]
+import_test = """
+import pycares
+import pycares._cares as _cares
+
+assert hasattr(pycares, "ARES_VERSION")
+ch = pycares.Channel()
+assert ch is not None
+assert hasattr(ch, "servers")
+ch.close()
+print("pycares OK:", pycares.__version__, pycares.ARES_VERSION, _cares.__file__)
+"""

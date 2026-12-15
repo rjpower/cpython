@@ -1,0 +1,63 @@
+[port]
+name = "blake3"
+version = "1.0.12"
+phase = "w1p1"
+kind = "maturin"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/3d/0a/9a90b16517890b7e16de25ad51bc9ce956d1ec288fed5975f9822845dfb4/blake3-1.0.12.tar.gz"
+sha256 = "6eca83e10558cd387d895bcad7b3202c84c92f03fa6d19d0dc63e98a9e8d0915"
+
+[build]
+container = "base"
+depends = []
+pyo3_patch = true
+patches = []
+maturin_args = ["--strip"]
+env = { CARGO_BUILD_JOBS = "2", CARGO_TARGET_DIR = "{WORK_DIR}/target/blake3", CARGO_BUILD_BUILD_DIR = "{WORK_DIR}/target/blake3" }
+
+[verify]
+check_soabi = true
+import_test = """
+import gc
+import sys
+import blake3
+
+assert blake3.__version__ == "1.0.12", blake3.__version__
+
+# Known test vector for empty input
+h_empty = blake3.blake3().hexdigest()
+assert h_empty == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262", h_empty
+
+# Streaming update + XOF + buffer protocol
+data = b"pyjit-blake3-payload-" * 500
+h1 = blake3.blake3(data).digest(length=64)
+h2_obj = blake3.blake3()
+h2_obj.update(memoryview(data[:2048]))
+h2_obj.update(bytearray(data[2048:]))
+assert h1 == h2_obj.digest(length=64)
+assert len(h1) == 64
+
+# Keyed hash & key derivation
+key = b"k" * 32
+kh = blake3.blake3(b"msg", key=key).hexdigest()
+assert len(kh) == 64 and kh != blake3.blake3(b"msg").hexdigest()
+dk = blake3.blake3(b"ikm", derive_key_context="pyjit test context 2026").digest(length=32)
+assert len(dk) == 32
+
+# Multi-threaded (rayon) large buffer hash
+big = b"0123456789abcdef" * 16384  # 256 KiB
+assert blake3.blake3(big, max_threads=blake3.blake3.AUTO).digest() == blake3.blake3(big, max_threads=1).digest()
+
+# Refcount stability check
+gc.collect()
+rc = sys.getrefcount(data)
+for _ in range(200):
+    d = blake3.blake3(data).digest()
+    assert len(d) == 32
+gc.collect()
+assert sys.getrefcount(data) == rc, f"refcount leak: {rc} -> {sys.getrefcount(data)}"
+
+print("blake3 OK:", blake3.__version__, blake3.blake3.__module__)
+"""

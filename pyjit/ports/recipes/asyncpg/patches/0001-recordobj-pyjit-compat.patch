@@ -1,0 +1,59 @@
+--- a/asyncpg/protocol/record/recordobj.c
++++ b/asyncpg/protocol/record/recordobj.c
+@@ -490,7 +490,7 @@
+     else if (PySlice_Check(item)) {
+         Py_ssize_t start, stop, step, cur, slicelength, i;
+         PyObject *it;
+-        PyObject **src, **dest;
++        PyObject **src;
+ 
+         if (PySlice_Unpack(item, &start, &stop, &step) < 0) {
+             return NULL;
+@@ -510,10 +510,9 @@
+                 return NULL;
+ 
+             src = self->ob_item;
+-            dest = result->ob_item;
+             for (cur = start, i = 0; i < slicelength; cur += step, i++) {
+                 it = Py_NewRef(src[cur]);
+-                dest[i] = it;
++                PyTuple_SET_ITEM((PyObject *)result, i, it);
+             }
+ 
+             return (PyObject *)result;
+@@ -1067,9 +1066,10 @@
+ static PyObject *
+ record_desc_new(PyTypeObject *type, PyObject *args, PyObject *kwargs)
+ {
+-    PyObject *const *args_array;
++    PyObject *args_buf[2] = {NULL, NULL};
+     size_t nargsf;
+     PyObject *kwnames = NULL;
++    PyObject *res;
+ 
+     if (kwargs != NULL && PyDict_GET_SIZE(kwargs) != 0) {
+         PyErr_SetString(PyExc_TypeError,
+@@ -1084,9 +1084,20 @@
+     }
+ 
+     nargsf = (size_t)PyTuple_GET_SIZE(args);
+-    args_array = &PyTuple_GET_ITEM(args, 0);
+-
+-    return record_desc_vectorcall((PyObject *)type, args_array, nargsf, kwnames);
++    if (nargsf == 2) {
++        args_buf[0] = pyjit_port_tuple_get_item_ref(args, 0);
++        args_buf[1] = pyjit_port_tuple_get_item_ref(args, 1);
++        if (args_buf[0] == NULL || args_buf[1] == NULL) {
++            Py_XDECREF(args_buf[0]);
++            Py_XDECREF(args_buf[1]);
++            return NULL;
++        }
++    }
++
++    res = record_desc_vectorcall((PyObject *)type, args_buf, nargsf, kwnames);
++    Py_XDECREF(args_buf[0]);
++    Py_XDECREF(args_buf[1]);
++    return res;
+ }
+ 
+ static PyObject *

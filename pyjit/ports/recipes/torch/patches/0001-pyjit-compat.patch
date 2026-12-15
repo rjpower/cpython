@@ -1,0 +1,644 @@
+--- a/third_party/pybind11/include/pybind11/pybind11.h
++++ b/third_party/pybind11/include/pybind11/pybind11.h
+@@ -727,11 +727,29 @@
+             }
+         }
+ 
+-        auto *func = (PyCFunctionObject *) m_ptr;
+         // Install docstring if it's non-empty (when at least one option is enabled)
+         auto *doc = signatures.empty() ? nullptr : PYBIND11_COMPAT_STRDUP(signatures.c_str());
++#ifdef Py_VALUE_COMPAT
++        PyObject *orig_func = m_ptr;
++        PyMethodDef *method_def = nullptr;
++        for (auto *it = chain_start; it != nullptr; it = it->next) {
++            if (it->def != nullptr) {
++                method_def = it->def;
++                break;
++            }
++        }
++        if (method_def != nullptr) {
++            std::free(const_cast<char *>(method_def->ml_doc));
++            method_def->ml_doc = doc;
++        } else {
++            std::free(doc);
++        }
++#else
++        auto *func = (PyCFunctionObject *) m_ptr;
++        PyObject *orig_func = reinterpret_cast<PyObject *>(func);
+         std::free(const_cast<char *>(PYBIND11_PYCFUNCTION_GET_DOC(func)));
+         PYBIND11_PYCFUNCTION_SET_DOC(func, doc);
++#endif
+ 
+         if (rec->is_method) {
+             m_ptr = PYBIND11_INSTANCE_METHOD_NEW(m_ptr, rec->scope.ptr());
+@@ -739,7 +757,7 @@
+                 pybind11_fail(
+                     "cpp_function::cpp_function(): Could not allocate instance method object");
+             }
+-            Py_DECREF(func);
++            Py_DECREF(orig_func);
+         }
+     }
+ 
+--- a/third_party/pybind11/include/pybind11/pytypes.h
++++ b/third_party/pybind11/include/pybind11/pytypes.h
+@@ -1270,6 +1270,32 @@
+     using reference = const handle; // PR #3263
+     using pointer = arrow_proxy<const handle>;
+ 
++#ifdef Py_VALUE_COMPAT
++    sequence_fast_readonly(handle obj, ssize_t n) : obj(obj), index(n) {}
++    sequence_fast_readonly() = default;
++
++    // NOLINTNEXTLINE(readability-const-return-type) // PR #3263
++    reference dereference() const {
++        PyObject *item = PyList_Check(obj.ptr())
++            ? PyList_GetItemRef(obj.ptr(), index)
++            : PyTuple_GetItemRef(obj.ptr(), index);
++        if (!item) {
++            throw error_already_set();
++        }
++        cur_item = reinterpret_steal<object>(item);
++        return cur_item;
++    }
++    void increment() { ++index; }
++    void decrement() { --index; }
++    void advance(ssize_t n) { index += n; }
++    bool equal(const sequence_fast_readonly &b) const { return index == b.index; }
++    ssize_t distance_to(const sequence_fast_readonly &b) const { return index - b.index; }
++
++private:
++    handle obj;
++    ssize_t index = 0;
++    mutable object cur_item;
++#else
+     sequence_fast_readonly(handle obj, ssize_t n) : ptr(PySequence_Fast_ITEMS(obj.ptr()) + n) {}
+     sequence_fast_readonly() = default;
+ 
+@@ -1283,6 +1309,7 @@
+ 
+ private:
+     PyObject **ptr;
++#endif
+ };
+ 
+ /// Full read and write access using the sequence protocol: see ``detail::sequence_accessor``
+--- a/torch/csrc/Generator.cpp
++++ b/torch/csrc/Generator.cpp
+@@ -269,7 +269,7 @@
+ static PyObject* THPGenerator_pickleSetState(PyObject* _self, PyObject* state) {
+   HANDLE_TH_ERRORS
+   THPGenerator_manualSeed(_self, PyTuple_GET_ITEM(state, 0));
+-  auto& offset = PyTuple_GET_ITEM(state, 1);
++  PyObject* offset = PyTuple_GET_ITEM(state, 1);
+   if (offset != Py_None) {
+     THPGenerator_setOffset(_self, offset);
+   }
+--- a/torch/csrc/Module.cpp
++++ b/torch/csrc/Module.cpp
+@@ -447,6 +447,10 @@
+   }
+ 
+   if (Py_TYPE(obj) == &PyCFunction_Type) {
++#ifdef Py_VALUE_COMPAT
++    /* PyCFunctionObject layout is opaque on PyJIT; skip in-place ml_doc mutation. */
++    (void)doc_str;
++#else
+     PyCFunctionObject* f = reinterpret_cast<PyCFunctionObject*>(obj);
+     if (f->m_ml->ml_doc) {
+       return PyErr_Format(
+@@ -455,6 +459,7 @@
+           f->m_ml->ml_name);
+     }
+     f->m_ml->ml_doc = doc_str;
++#endif
+   } else if (strcmp(Py_TYPE(obj)->tp_name, "method_descriptor") == 0) {
+     PyMethodDescrObject* m = reinterpret_cast<PyMethodDescrObject*>(obj);
+     if (m->d_method->ml_doc) {
+--- a/torch/csrc/autograd/profiler_python.cpp
++++ b/torch/csrc/autograd/profiler_python.cpp
+@@ -1285,12 +1285,19 @@
+   if (!start_frame) {
+     TORCH_INTERNAL_ASSERT_DEBUG_ONLY(PyCFunction_Check(arg));
+   }
+-  auto fn = reinterpret_cast<PyCFunctionObject*>(arg);
+-
+   // NB: For C calls a new frame is not created, so we use `frame` rather than
+   //     `frame->f_back`.
++#ifdef Py_VALUE_COMPAT
++  void* fn_id = PyCFunction_Check(arg)
++      ? reinterpret_cast<void*>(PyCFunction_GET_FUNCTION(arg))
++      : reinterpret_cast<void*>(arg);
++  auto key = tls.intern<CallType::PyCCall, EventType::PyCCall>(
++      arg, fn_id, frame);
++#else
++  auto fn = reinterpret_cast<PyCFunctionObject*>(arg);
+   auto key = tls.intern<CallType::PyCCall, EventType::PyCCall>(
+       arg, (void*)(fn->m_ml), frame);
++#endif
+   queue_->getSubqueue()->emplace_py_call(key, c10::getApproximateTime());
+   ++tls.active_frames_;
+ }
+--- a/torch/csrc/utils/tensor_new.cpp
++++ b/torch/csrc/utils/tensor_new.cpp
+@@ -246,6 +246,25 @@
+       seq_size,
+       ")");
+ 
++#ifdef Py_VALUE_COMPAT
++  for (const auto i : c10::irange(n)) {
++    THPObjectPtr item(_PyValueCompat_SeqFastGetItemRef(seq.get(), i));
++    if (!item) {
++      throw python_error();
++    }
++#ifdef USE_NUMPY
++    if (is_numpy_available() && PyArray_Check(item.get())) {
++      TORCH_WARN_ONCE(
++          "Creating a tensor from a list of numpy.ndarrays is extremely slow. "
++          "Please consider converting the list to a single numpy.ndarray with "
++          "numpy.array() before converting to a tensor.");
++    }
++#endif
++    recursive_store(
++        data, sizes, strides, dim + 1, scalarType, elementSize, item.get());
++    data += strides[dim] * elementSize;
++  }
++#else
+   PyObject** items = PySequence_Fast_ITEMS(seq.get());
+   for (const auto i : c10::irange(n)) {
+ #ifdef USE_NUMPY
+@@ -260,6 +279,7 @@
+         data, sizes, strides, dim + 1, scalarType, elementSize, items[i]);
+     data += strides[dim] * elementSize;
+   }
++#endif
+ }
+ 
+ Tensor internal_new_from_data(
+--- a/torch/csrc/profiler/python/init.cpp
++++ b/torch/csrc/profiler/python/init.cpp
+@@ -230,6 +230,19 @@
+     if (self->input_values != nullptr && profiler_need_input) {
+       THPObjectPtr input_fast(
+           PySequence_Fast(self->input_values, "input must be a sequence"));
++#ifdef Py_VALUE_COMPAT
++      for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(input_fast.get()); i++) {
++        THPObjectPtr item_ref(_PyValueCompat_SeqFastGetItemRef(input_fast.get(), i));
++        if (!item_ref) {
++          throw python_error();
++        }
++        PyObject* item = item_ref.get();
++        auto match = torch::jit::tryToInferType(item);
++        if (match.success()) {
++          args.push_back(torch::jit::toIValue(item, match.type()));
++        }
++      }
++#else
+       PyObject** input_items = PySequence_Fast_ITEMS(input_fast.get());
+       for (int i = 0; i < PySequence_Fast_GET_SIZE(input_fast.get()); i++) {
+         PyObject* item = input_items[i];
+@@ -238,6 +251,7 @@
+           args.push_back(torch::jit::toIValue(item, match.type()));
+         }
+       }
++#endif
+     }
+ 
+     // parse through kwargs if they exist
+--- a/torch/csrc/autograd/python_variable_indexing.h
++++ b/torch/csrc/autograd/python_variable_indexing.h
+@@ -3,6 +3,7 @@
+ #include <c10/core/SymInt.h>
+ #include <torch/csrc/autograd/python_variable.h>
+ #include <torch/csrc/python_headers.h>
++#include <torch/csrc/utils/object_ptr.h>
+ #include <torch/csrc/utils/pybind.h>
+ #include <torch/csrc/utils/python_symnode.h>
+ 
+@@ -16,20 +17,38 @@
+ 
+ // This mirrors Cpython's PySlice_Unpack method
+ inline UnpackedSlice __PySlice_Unpack(PyObject* _r) {
++#ifdef Py_VALUE_COMPAT
++  PyObject* r_start_raw = nullptr;
++  PyObject* r_stop_raw = nullptr;
++  PyObject* r_step_raw = nullptr;
++  if (_PyValueCompat_SliceGetComponents(_r, &r_start_raw, &r_stop_raw, &r_step_raw) < 0) {
++    throw python_error();
++  }
++  THPObjectPtr r_start_ref(r_start_raw);
++  THPObjectPtr r_stop_ref(r_stop_raw);
++  THPObjectPtr r_step_ref(r_step_raw);
++  PyObject* r_start = r_start_ref.get();
++  PyObject* r_stop = r_stop_ref.get();
++  PyObject* r_step = r_step_ref.get();
++#else
+   PySliceObject* r = (PySliceObject*)_r;
++  PyObject* r_start = r->start;
++  PyObject* r_stop = r->stop;
++  PyObject* r_step = r->step;
++#endif
+   /* this is harder to get right than you might think */
+ 
+   c10::SymInt start_sym, stop_sym, step_sym;
+ 
+   auto clip_val = [](Py_ssize_t val) {
+     if (val < c10::SymInt::min_representable_int()) {
+-      auto r = PyErr_WarnEx(
++      auto warn_r = PyErr_WarnEx(
+           PyExc_UserWarning,
+           "Truncating the start/stop/step "
+           "of slice. This is likely because of "
+           "saved old models when the start/stop/step were larger.",
+           1);
+-      if (r != 0) {
++      if (warn_r != 0) {
+         throw python_error();
+       }
+       return (Py_ssize_t)(c10::SymInt::min_representable_int());
+@@ -37,14 +56,14 @@
+     return val;
+   };
+ 
+-  if (r->step == Py_None) {
++  if (r_step == Py_None) {
+     step_sym = c10::SymInt(1);
+   } else {
+-    if (torch::is_symint(r->step)) {
+-      step_sym = py::handle(r->step).cast<c10::SymInt>();
++    if (torch::is_symint(r_step)) {
++      step_sym = py::handle(r_step).cast<c10::SymInt>();
+     } else {
+       Py_ssize_t step = 0;
+-      if (!_PyEval_SliceIndex(r->step, &step)) {
++      if (!_PyEval_SliceIndex(r_step, &step)) {
+         throw python_error();
+       }
+       if (step == 0) {
+@@ -56,27 +75,27 @@
+     }
+   }
+ 
+-  if (torch::is_symint(r->start)) {
+-    start_sym = py::handle(r->start).cast<c10::SymInt>();
+-  } else if (r->start == Py_None) {
++  if (torch::is_symint(r_start)) {
++    start_sym = py::handle(r_start).cast<c10::SymInt>();
++  } else if (r_start == Py_None) {
+     start_sym = c10::SymInt(step_sym < 0 ? PY_SSIZE_T_MAX : 0);
+   } else {
+     Py_ssize_t start = 0;
+-    if (!_PyEval_SliceIndex(r->start, &start)) {
++    if (!_PyEval_SliceIndex(r_start, &start)) {
+       throw python_error();
+     }
+     start = clip_val(start);
+     start_sym = c10::SymInt(start);
+   }
+ 
+-  if (torch::is_symint(r->stop)) {
+-    stop_sym = py::handle(r->stop).cast<c10::SymInt>();
+-  } else if (r->stop == Py_None) {
++  if (torch::is_symint(r_stop)) {
++    stop_sym = py::handle(r_stop).cast<c10::SymInt>();
++  } else if (r_stop == Py_None) {
+     stop_sym = c10::SymInt(
+         step_sym < 0 ? c10::SymInt::min_representable_int() : PY_SSIZE_T_MAX);
+   } else {
+     Py_ssize_t stop = 0;
+-    if (!_PyEval_SliceIndex(r->stop, &stop)) {
++    if (!_PyEval_SliceIndex(r_stop, &stop)) {
+       throw python_error();
+     }
+     stop = clip_val(stop);
+--- a/torch/csrc/autograd/python_variable_indexing.cpp
++++ b/torch/csrc/autograd/python_variable_indexing.cpp
+@@ -181,26 +181,44 @@
+ }
+ 
+ static void recordSliceTrace(PyObject* obj) {
++#ifdef Py_VALUE_COMPAT
++  PyObject* start_raw = nullptr;
++  PyObject* stop_raw = nullptr;
++  PyObject* step_raw = nullptr;
++  if (_PyValueCompat_SliceGetComponents(obj, &start_raw, &stop_raw, &step_raw) < 0) {
++    throw python_error();
++  }
++  THPObjectPtr start_ref(start_raw);
++  THPObjectPtr stop_ref(stop_raw);
++  THPObjectPtr step_ref(step_raw);
++  PyObject* slice_start = start_ref.get();
++  PyObject* slice_stop = stop_ref.get();
++  PyObject* slice_step = step_ref.get();
++#else
+   PySliceObject* sliceobj = (PySliceObject*)obj;
+-  if (THPVariable_Check(sliceobj->start)) {
++  PyObject* slice_start = sliceobj->start;
++  PyObject* slice_stop = sliceobj->stop;
++  PyObject* slice_step = sliceobj->step;
++#endif
++  if (THPVariable_Check(slice_start)) {
+     torch::jit::tracer::ArgumentStash::stashValue(
+         std::string("start"),
+         1,
+-        THPVariable_Unpack(sliceobj->start),
++        THPVariable_Unpack(slice_start),
+         torch::jit::IntType::get());
+   }
+-  if (THPVariable_Check(sliceobj->stop)) {
++  if (THPVariable_Check(slice_stop)) {
+     torch::jit::tracer::ArgumentStash::stashValue(
+         std::string("end"),
+         1,
+-        THPVariable_Unpack(sliceobj->stop),
++        THPVariable_Unpack(slice_stop),
+         torch::jit::IntType::get());
+   }
+-  if (THPVariable_Check(sliceobj->step)) {
++  if (THPVariable_Check(slice_step)) {
+     torch::jit::tracer::ArgumentStash::stashValue(
+         std::string("step"),
+         1,
+-        THPVariable_Unpack(sliceobj->step),
++        THPVariable_Unpack(slice_step),
+         torch::jit::IntType::get());
+   }
+ }
+--- a/torch/csrc/dynamo/stackref_bridge.c
++++ b/torch/csrc/dynamo/stackref_bridge.c
+@@ -10,6 +10,15 @@
+ 
+ #if IS_PYTHON_3_14_PLUS
+ 
++#ifdef Py_VALUE_COMPAT
++#include <Python.h>
++#include <torch/csrc/dynamo/stackref_bridge.h>
++
++PyObject* THP_PyStackRef_AsPyObjectBorrow(void* stackref) {
++  (void)stackref;
++  return NULL;
++}
++#else
+ #define Py_BUILD_CORE
+ #include <Python.h>
+ #include <internal/pycore_stackref.h>
+@@ -20,5 +29,6 @@
+   _PyStackRef *sr = (_PyStackRef*)stackref;
+   return PyStackRef_AsPyObjectBorrow(*sr);
+ }
++#endif
+ 
+ #endif
+--- a/torch/csrc/dynamo/cpython_includes.h
++++ b/torch/csrc/dynamo/cpython_includes.h
+@@ -9,6 +9,19 @@
+ #undef _PyGC_FINALIZED
+ #endif
+ 
++#ifdef Py_VALUE_COMPAT
++#include <torch/csrc/dynamo/stackref_bridge.h>
++struct _PyInterpreterFrame;
++#ifdef __cplusplus
++extern "C" {
++#endif
++#define F_CODE(x) ((PyCodeObject*)NULL)
++#define PREV_INSTR(x) (NULL)
++#define FUNC(x) ((PyFunctionObject*)NULL)
++#ifdef __cplusplus
++} // extern "C"
++#endif
++#else
+ // see https://bugs.python.org/issue35886
+ #define Py_BUILD_CORE
+ 
+@@ -69,3 +82,4 @@
+ #ifdef __cplusplus
+ } // extern "C"
+ #endif
++#endif // Py_VALUE_COMPAT
+--- a/torch/csrc/dynamo/cpython_defs.c
++++ b/torch/csrc/dynamo/cpython_defs.c
+@@ -12,7 +12,7 @@
+ #undef Py_BUILD_CORE
+ #endif
+ 
+-#if IS_PYTHON_3_15_PLUS
++#if IS_PYTHON_3_15_PLUS || defined(Py_VALUE_COMPAT)
+ 
+ const uint8_t* THP_PyOpcode_Caches = NULL;
+ int THP_PyOpcode_Caches_size = 0;
+--- a/torch/csrc/dynamo/eval_frame.c
++++ b/torch/csrc/dynamo/eval_frame.c
+@@ -42,8 +42,8 @@
+   PyThread_tss_set(&eval_frame_callback_key, obj);
+ }
+ 
+-// 3.15 Not supported at all. See cpython_defs.c for hints
+-#if !(IS_PYTHON_3_15_PLUS)
++// 3.15 / PyJIT: TorchDynamo eval-frame hooks disabled; PyJIT compiles Python natively.
++#if !(IS_PYTHON_3_15_PLUS) && !defined(Py_VALUE_COMPAT)
+ 
+ #define DECLARE_PYOBJ_ATTR(name)                        \
+   static PyObject* THPPyInterpreterFrame_##name(        \
+@@ -499,6 +499,10 @@
+ 
+ // Fake definitions for everything we removed
+ 
++const char* get_frame_name(THP_EVAL_API_FRAME_OBJECT* frame) {
++  (void)frame;
++  return "";
++}
+ static void enable_eval_frame_shim(PyThreadState* tstate) {}
+ static void enable_eval_frame_default(PyThreadState* tstate) {}
+ PyObject* dynamo_eval_custom_code(
+@@ -612,6 +616,17 @@
+ }
+ 
+ static PyObject* set_eval_frame_py(PyObject* module, PyObject* callback) {
++#ifdef Py_VALUE_COMPAT
++  (void)module;
++  if (callback != Py_None && callback != Py_False) {
++    PyErr_SetString(
++        PyExc_RuntimeError,
++        "torch.compile / TorchDynamo is not supported on PyJIT; "
++        "PyJIT already compiles Python natively");
++    return NULL;
++  }
++  Py_RETURN_NONE;
++#else
+   if (callback != Py_None && callback != Py_False &&
+       !PyCallable_Check(callback)) {
+     DEBUG_TRACE0("arg error");
+@@ -623,6 +638,7 @@
+       callback != Py_None,
+       callback == Py_False);
+   return set_eval_frame(callback, module);
++#endif
+ }
+ 
+ static PyObject* set_skip_guard_eval_unsafe(
+--- a/torch/csrc/dynamo/eval_frame_cpp.cpp
++++ b/torch/csrc/dynamo/eval_frame_cpp.cpp
+@@ -99,6 +99,10 @@
+   TORCH_CHECK_TYPE(PyFrame_Check(frame_obj.ptr()), "expected a frame object!");
+ 
+   py::list result;
++#ifdef Py_VALUE_COMPAT
++  (void)depth;
++  return result;
++#else
+   if (depth <= 0) {
+     return result;
+   }
+@@ -204,6 +208,7 @@
+ #endif // IS_PYTHON_3_11_PLUS
+ 
+   return result;
++#endif // Py_VALUE_COMPAT
+ }
+ 
+ static constexpr const char* cache_lookup_profiler_str =
+@@ -344,6 +349,17 @@
+     THP_EVAL_API_FRAME_OBJECT* frame,
+     int throw_flag,
+     PyObject* callback_py) {
++#ifdef Py_VALUE_COMPAT
++  (void)tstate;
++  (void)frame;
++  (void)throw_flag;
++  (void)callback_py;
++  PyErr_SetString(
++      PyExc_RuntimeError,
++      "torch.compile / TorchDynamo is not supported on PyJIT; "
++      "PyJIT already compiles Python natively");
++  return nullptr;
++#else
+ #if IS_PYTHON_3_11_PLUS
+   DEBUG_TRACE(
+       "begin %s %s %i %i",
+@@ -657,6 +673,7 @@
+     eval_default();
+   }
+   return eval_result;
++#endif // Py_VALUE_COMPAT
+ }
+ 
+ PyObject* dynamo_set_code_exec_strategy(PyObject* dummy, PyObject* args) {
+--- a/torch/csrc/dynamo/framelocals_mapping.cpp
++++ b/torch/csrc/dynamo/framelocals_mapping.cpp
+@@ -2,6 +2,27 @@
+ 
+ #include <torch/csrc/dynamo/cpython_includes.h>
+ #include <torch/csrc/dynamo/debug_macros.h>
++
++#ifdef Py_VALUE_COMPAT
++
++FrameLocalsMapping::FrameLocalsMapping(FrameLocalsFrameType* frame) {
++  (void)frame;
++  TORCH_CHECK(
++      false,
++      "torch.compile / TorchDynamo is not supported on PyJIT; "
++      "PyJIT already compiles Python natively");
++}
++
++void FrameLocalsMapping::_realize_dict() {
++  _dict = py::dict();
++}
++
++py::tuple code_framelocals_names(py::handle code) {
++  CHECK(PyCode_Check(code.ptr()));
++  return py::cast<py::tuple>(((PyCodeObject*)code.ptr())->co_localsplusnames);
++}
++
++#else
+ 
+ #define Py_BUILD_CORE
+ #include <internal/pycore_code.h>
+@@ -206,6 +227,8 @@
+ 
+ #endif
+ 
++#endif // Py_VALUE_COMPAT
++
+ PyObject* FrameLocalsMapping::get(int idx) {
+   DEBUG_CHECK(0 <= idx && idx < _framelocals.size());
+   return _framelocals[idx].ptr();
+--- a/torch/csrc/dynamo/guards.cpp
++++ b/torch/csrc/dynamo/guards.cpp
+@@ -90,7 +90,7 @@
+ // To handle the older python versions, we manually copy the struct here and
+ // manually cast it to this new struct. For newer versions, the struct is
+ // included in the header file.
+-#if IS_PYTHON_3_12_PLUS
++#if IS_PYTHON_3_12_PLUS && !defined(Py_VALUE_COMPAT)
+ 
+ #define Py_BUILD_CORE
+ #include <internal/pycore_range.h> // _PyRangeIterObject
+@@ -113,13 +113,15 @@
+   // NOTE for Python 3.12+, `index` is removed, and `start` is updated in place
+   // instead, upon each `next(...)` call. See
+   // https://github.com/python/cpython/pull/27986
++#if !IS_PYTHON_3_12_PLUS
+   long index;
++#endif
+   long start;
+   long step;
+   long len;
+ } _PyRangeIterObject;
+ 
+-#endif // IS_PYTHON_3_12_PLUS
++#endif // IS_PYTHON_3_12_PLUS && !defined(Py_VALUE_COMPAT)
+ 
+ namespace torch::dynamo {
+ 
+@@ -888,8 +890,14 @@
+ static int dict_version_watch_callback(
+     PyDict_WatchEvent event,
+     PyObject* dict,
++#ifdef Py_VALUE_COMPAT
++    PyValueBorrow key,
++    PyValueBorrow new_value
++#else
+     PyObject* key,
+-    PyObject* new_value) noexcept {
++    PyObject* new_value
++#endif
++) noexcept {
+   dict_version_state.withLock([&](DictVersionState& state) {
+     if (event == PyDict_EVENT_DEALLOCATED) {
+       state.map.erase(dict);
+@@ -4485,8 +4493,14 @@
+ static int dict_recursive_tag_watch_callback(
+     PyDict_WatchEvent event,
+     PyObject* dict,
++#ifdef Py_VALUE_COMPAT
++    PyValueBorrow key,
++    PyValueBorrow new_value
++#else
+     PyObject* key,
+-    PyObject* new_value) noexcept {
++    PyObject* new_value
++#endif
++) noexcept {
+   if (event != PyDict_EVENT_CLONED) {
+     dict_to_guard_managers.withLock([&](DictToGuardManagersMap& map) {
+       auto it = map.find(dict);
+--- a/torch/_dynamo/decorators.py
++++ b/torch/_dynamo/decorators.py
+@@ -4,6 +4,7 @@
+ 
+ import functools
+ import inspect
++import sys
+ import weakref
+ from collections.abc import Callable
+ from dataclasses import dataclass
+@@ -899,7 +900,7 @@
+                 f"@substitute_in_graph(...) expects a function but got {type(traceable_fn)!r}"
+             )
+ 
+-        if not skip_signature_check:
++        if not skip_signature_check and sys.version_info < (3, 15):
+             try:
+                 original_sig = inspect.signature(original_fn)
+             except ValueError:

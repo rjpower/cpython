@@ -1205,8 +1205,33 @@ tuple_richcompare(PyObject *v, PyObject *w, int op)
      * vlen and wlen across the comparison calls.
      */
     for (i = 0; i < vlen && i < wlen; i++) {
-        int k = _PyValue_RichCompareBool(vt->ob_item[i],
-                                         wt->ob_item[i], Py_EQ);
+        PyValue vi = vt->ob_item[i];
+        PyValue wi = wt->ob_item[i];
+        if (PyValue_Is(vi, wi)) {
+            /* Identical items are always equal in Python container comparisons
+             * (including NaN and -0.0 == -0.0). */
+            continue;
+        }
+        if (PyValue_IsInline(vi) && PyValue_IsInline(wi)) {
+            /* Two inline values are exact int51s or non-NaN doubles; an int51
+             * converts to double without precision loss, and -0.0 == 0.0
+             * despite differing bit patterns. */
+            if (PyValue_BothInlineInt(vi, wi)) {
+                int64_t a = _PyValue_IntScaled(vi);
+                int64_t b = _PyValue_IntScaled(wi);
+                assert(a != b);
+                Py_RETURN_RICHCOMPARE(a, b, op);
+            }
+            double a = 0.0, b = 0.0;
+            bool floats = PyValue_FloatOperandValues(vi, wi, &a, &b);
+            assert(floats);
+            (void)floats;
+            if (a == b) {
+                continue;
+            }
+            Py_RETURN_RICHCOMPARE(a, b, op);
+        }
+        int k = _PyValue_RichCompareBool(vi, wi, Py_EQ);
         if (k < 0)
             return NULL;
         if (!k)

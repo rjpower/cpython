@@ -744,8 +744,8 @@ initialize_locals(PyThreadState *tstate, PyFunctionObject *func, PyCodeObject *c
     /* Handle keyword arguments */
     if (kwnames != NULL) {
         Py_ssize_t kwcount = PyTuple_GET_SIZE(kwnames);
+        PyValue *co_varnames = ((PyTupleObject *)(co->co_localsplusnames))->ob_item;
         for (i = 0; i < kwcount; i++) {
-            PyValue *co_varnames;
             PyValueBorrow keyword_value = PyTuple_GET_VALUE(kwnames, i);
             PyObject *keyword = PyValue_IsObject(keyword_value)
                 ? PyValue_AsKnownObjectBorrow(keyword_value) : NULL;
@@ -762,17 +762,22 @@ initialize_locals(PyThreadState *tstate, PyFunctionObject *func, PyCodeObject *c
 
             /* Speed hack: do raw pointer compares. As names are
             normally interned this should almost always hit. */
-            co_varnames = ((PyTupleObject *)(co->co_localsplusnames))->ob_item;
             for (j = co->co_posonlyargcount; j < total_args; j++) {
-                PyObject *varname = PyValue_AsKnownObjectBorrow(co_varnames[j]);
-                if (varname == keyword) {
+                if (PyValue_Is(co_varnames[j], keyword_value)) {
                     goto kw_found;
                 }
             }
 
-            /* Slow fallback, just in case */
+            /* Slow fallback, just in case.  Two distinct interned exact
+             * strings can never compare equal, so skip RichCompareBool for
+             * interned **kwargs keys against interned parameter names. */
+            int kw_interned = (PyUnicode_CheckExact(keyword) &&
+                               PyUnicode_CHECK_INTERNED(keyword));
             for (j = co->co_posonlyargcount; j < total_args; j++) {
                 PyObject *varname = PyValue_AsKnownObjectBorrow(co_varnames[j]);
+                if (kw_interned && PyUnicode_CHECK_INTERNED(varname)) {
+                    continue;
+                }
                 int cmp = _PyValue_RichCompareBool(PyValue_FromObjectBorrow(keyword), PyValue_FromObjectBorrow(varname), Py_EQ);
                 if (cmp > 0) {
                     goto kw_found;
@@ -1086,8 +1091,12 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
 {
     PyFunctionObject *func_obj = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func);
     CALL_STAT_INC(frames_pushed);
-    if (_PyCode_GetExec(code) == NULL) {
-        goto fail;
+    const _PyCodeExec *exec = (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    if (exec == NULL) {
+        exec = _PyCode_GetExec(code);
+        if (exec == NULL) {
+            goto fail;
+        }
     }
     if (code_creates_generator(code)) {
         return (_PyBound){NULL, eval_new_generator(
@@ -1098,8 +1107,7 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
         PyErr_NoMemory();
         goto fail;
     }
-    if (_PyFrame_InitEntry(frame, previous, func, locals,
-                           (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec)) < 0)
+    if (_PyFrame_InitEntry(frame, previous, func, locals, exec) < 0)
     {
         bound_close_arguments(NULL, args, argcount, kwnames);
         assert(frame->owner == FRAME_OWNED_BY_THREAD);

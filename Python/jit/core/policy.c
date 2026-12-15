@@ -8,6 +8,7 @@
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_jit.h"
 #include "pycore_jit_config.h"
+#include "pycore_rop_metadata.h"    // ROP_HANDLER_Jump_Warm, ROP_HANDLER_Jump_Poll
 #include "jit_policy.h"
 
 #include <limits.h>
@@ -139,6 +140,95 @@ can_compile_tier1(const PyInterpreterState *interp, const PyCodeObject *co,
     return 1;
 }
 
+/* Size & L2i-pressure warmup scaling for default jit=on mode:
+ * Wide ORM/CLI codebases (e.g. sqlalchemy_declarative, argparse) execute
+ * hundreds of medium/large loop-free functions ~1000-3000 times, which at flat
+ * 1024 warmup compiles >1 MiB of hot code (35x L1i) and burns compile time
+ * while hurting IPC.  Small functions (<= 64 words) and looping functions
+ * always compile immediately at base warmup; large loop-free functions and
+ * loop-free code under elevated live hot-code pressure require proportionally
+ * higher heat before committing a Tier-2 unit (and loop-free Tier-1 units
+ * defer Tier-2 promotion under the same pressure). */
+#define _PyJIT_LOOPFREE_SCALE_WORDS     64u
+#define _PyJIT_HOT_PRESSURE_MED         (256ULL * 1024ULL)
+#define _PyJIT_HOT_PRESSURE_HIGH        (512ULL * 1024ULL)
+
+static int
+exec_has_loop(const _PyCodeExec *exec)
+{
+    if (exec == NULL || exec->words == NULL) {
+        return 0;
+    }
+    uint32_t nwords = exec->nwords;
+    const _PyIRWord *words = exec->words;
+    uint32_t w = 0;
+    while (w < nwords) {
+        _PyIRWord word = words[w];
+        uint32_t h = (uint32_t)IR_HANDLER(word);
+        if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
+            return 1;
+        }
+        uint32_t len = (uint32_t)_PyIR_WordLength(word);
+        if (len == 0 || len > nwords - w) {
+            break;
+        }
+        w += len;
+    }
+    return 0;
+}
+
+static int
+default_pressure_policy_active(const PyInterpreterState *interp)
+{
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    return cfg->jit == _PyJIT_ON &&
+           !cfg->jit_tier1_explicit &&
+           cfg->jit_tier1_warmup == 0 &&
+           cfg->jit_warmup_base == _PyJIT_WARMUP &&
+           interp->ceval.jit_warmup == _PyJIT_WARMUP &&
+           cfg->jit_code_budget == _PyJIT_CODE_BUDGET &&
+           cfg->trace_mode < _PyTRACE_ALWAYS;
+}
+
+static uint32_t
+loopfree_warmup_multiplier(const PyInterpreterState *interp,
+                           const _PyCodeExec *exec)
+{
+    uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
+    int has_loop = exec_has_loop(exec);
+    if (has_loop) {
+        if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH &&
+            exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS * 2u)
+        {
+            return 2u;
+        }
+        return 1u;
+    }
+    uint32_t mult = 1u;
+    if (exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
+        mult = exec->nwords / _PyJIT_LOOPFREE_SCALE_WORDS;
+        if (mult < 2u) {
+            mult = 2u;
+        }
+        else if (mult > 4u) {
+            mult = 4u;
+        }
+    }
+    if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
+        mult = mult * 2u;
+        if (mult < 4u) {
+            mult = 4u;
+        }
+        else if (mult > 8u) {
+            mult = 8u;
+        }
+    }
+    else if (live_hot >= _PyJIT_HOT_PRESSURE_MED && mult < 2u) {
+        mult = 2u;
+    }
+    return mult;
+}
+
 uint32_t
 _PyJitPolicy_MethodWarmup(const PyInterpreterState *interp,
                           const PyCodeObject *co)
@@ -208,6 +298,17 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (exec->jit_heat < threshold) {
         return _PyJIT_DECISION_STAY;
     }
+    if (unit == NULL && default_pressure_policy_active(interp) &&
+        co != NULL && (co->co_flags & CO_OPTIMIZED) != 0)
+    {
+        uint32_t mult = loopfree_warmup_multiplier(interp, exec);
+        if (mult > 1u) {
+            uint64_t scaled = (uint64_t)threshold * (uint64_t)mult;
+            if ((uint64_t)exec->jit_heat < scaled) {
+                return _PyJIT_DECISION_STAY;
+            }
+        }
+    }
     exec->jit_heat = 0;
     return _PyJIT_DECISION_COMPILE_T2;
 }
@@ -231,6 +332,16 @@ _PyJitPolicy_CanPromoteTier2(const PyInterpreterState *interp,
     {
         uint32_t backoff = Py_MAX(cfg->jit_tier2_promote, cfg->jit_warmup_over);
         *backoff_out = backoff > (uint32_t)INT32_MAX
+            ? INT32_MAX : (int32_t)backoff;
+        return 0;
+    }
+    if (cfg->jit_code_budget != UINT64_MAX &&
+        hot_without_t1 >= _PyJIT_HOT_PRESSURE_HIGH &&
+        exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS &&
+        !exec_has_loop(exec))
+    {
+        uint64_t backoff = (uint64_t)cfg->jit_tier2_promote * 4ULL;
+        *backoff_out = backoff > (uint64_t)INT32_MAX
             ? INT32_MAX : (int32_t)backoff;
         return 0;
     }

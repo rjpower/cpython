@@ -880,22 +880,17 @@ _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w, int is_add, int32_
     /* Failed: retire temporary operands [y, x] before raising */
     _PyMethodJit_BeInit(&be, m, failed_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef fzword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
-    _PyJitRef fy_close = _PyJIT_NO_REF;
-    _PyJitRef fx_close = _PyJIT_NO_REF;
+    _PyJitRef to_close[2];
+    int nc = 0;
     if (!y_local) {
-        fy_close = _PyMethodJit_BeLoadHome(&be, y_slot);
+        to_close[nc++] = _PyMethodJit_BeLoadHome(&be, y_slot);
         _PyMethodJit_BeStoreHome(&be, y_slot, fzword);
     }
-    if (!x_local) {
-        fx_close = _PyMethodJit_BeLoadHome(&be, x_slot);
+    if (!x_local && (y_local || x_slot != y_slot)) {
+        to_close[nc++] = _PyMethodJit_BeLoadHome(&be, x_slot);
         _PyMethodJit_BeStoreHome(&be, x_slot, fzword);
     }
-    if (fy_close != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, fy_close);
-    }
-    if (fx_close != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, fx_close);
-    }
+    _PyMethodJit_BeEmitNodrainClosesPreservingExc(&be, to_close, nc, 1);
     MJBlock *fb_blk = be_block(&be);
     fb_blk->term = MJ_TERM_EXIT_RAISE;
     fb_blk->u.exit_raise.word = w;

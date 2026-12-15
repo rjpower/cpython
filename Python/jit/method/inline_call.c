@@ -232,22 +232,17 @@ inl_emit_binary_reflect_bid(MJMethod *m, uint32_t call_w, uint8_t bin_op,
     MJBlockEmit ebe;
     _PyMethodJit_BeInit(&ebe, m, err_bid, call_w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef ez = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
-    _PyJitRef ey = _PyJIT_NO_REF;
-    _PyJitRef ex = _PyJIT_NO_REF;
+    _PyJitRef to_close[2];
+    int nc = 0;
     if (!y_local) {
-        ey = _PyMethodJit_BeLoadHome(&ebe, y_slot);
+        to_close[nc++] = _PyMethodJit_BeLoadHome(&ebe, y_slot);
         _PyMethodJit_BeStoreHome(&ebe, y_slot, ez);
     }
     if (!x_local && (y_local || x_slot != y_slot)) {
-        ex = _PyMethodJit_BeLoadHome(&ebe, x_slot);
+        to_close[nc++] = _PyMethodJit_BeLoadHome(&ebe, x_slot);
         _PyMethodJit_BeStoreHome(&ebe, x_slot, ez);
     }
-    if (ey != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&ebe, ey);
-    }
-    if (ex != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&ebe, ex);
-    }
+    _PyMethodJit_BeEmitNodrainClosesPreservingExc(&ebe, to_close, nc, 1);
     MJBlock *eb = inl_block(&ebe);
     eb->term = MJ_TERM_EXIT_RAISE;
     eb->u.exit_raise.word = call_w;

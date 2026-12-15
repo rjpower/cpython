@@ -581,6 +581,8 @@ extern int _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec);
 
 /* Stage 1 (method_expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
+extern void _PyMethodJit_BeEmitNodrainClosesPreservingExc(
+    MJBlockEmit *be, const _PyJitRef *to_close, int nc, int preserve_exc);
 extern int _PyMethodJit_TryInlineIsinstance(MJMethod *m, uint32_t w,
                                             uint16_t *next_slot, MJBlockEmit *be,
                                             const _PyJitRef *args,

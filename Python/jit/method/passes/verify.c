@@ -131,14 +131,8 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
                                 bi, k, (long long)cimm);
                 /* Rule 41: blocks terminating in MJ_TERM_EXIT_RAISE run with an
                  * active exception and must never contain a draining own.Close
-                 * (missing _PyJIT_CLOSE_NODRAIN).
-                 * Temporarily allow known pre-existing sites in unowned files
-                 * (special_containers.c:915 _PyMethodSpecial_ExpandBinaryGeneric
-                 * and inline_call.c:159 inl_emit_binary_reflect_bid) that emit
-                 * Binary/Add OpFailed exits, tracked for 26B/26D fixup. */
-                if (b->term == MJ_TERM_EXIT_RAISE &&
-                    b->u.exit_raise.entry != ROP_POINT_Add_OpFailed &&
-                    b->u.exit_raise.entry != ROP_POINT_Binary_OpFailed) {
+                 * (missing _PyJIT_CLOSE_NODRAIN). */
+                if (b->term == MJ_TERM_EXIT_RAISE) {
                     MJ_VERIFY_CHECK((cimm & _PyJIT_CLOSE_NODRAIN) != 0,
                                     "B%u %%%u: draining own.Close (imm=%lld) in EXIT_RAISE block",
                                     bi, k, (long long)cimm);

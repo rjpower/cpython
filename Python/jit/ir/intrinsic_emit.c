@@ -1434,3 +1434,61 @@ _PyJitIntrinsic_EmitIsInstanceTuple2(const _PyJitEmitSink *s, int x_kind,
         hit, s->emit_const(s->ctx, _PyJIT_REP_BOOL, 0));
     return 0;
 }
+
+int
+_PyJitIntrinsic_EmitPicLadder(
+    const _PyJitCfgSink *s, _PyJitRef key0,
+    const int64_t *keys, const int32_t *hit_bids, int nways,
+    int hot_ways, int32_t miss_bid,
+    _PyJitRef (*reload_key)(void *cb_ctx), void *cb_ctx)
+{
+    assert(s != NULL && s->new_block != NULL && s->set_block != NULL &&
+           s->branch != NULL && s->jump != NULL);
+    if (nways <= 0) {
+        s->jump(s->ctx, miss_bid);
+        return 0;
+    }
+    if (nways == 1) {
+        _PyJitRef match = _pyjit_sink_eq(
+            s, key0, s->emit_const(s->ctx, _PyJIT_REP_I64, keys[0]));
+        s->branch(s->ctx, match, hit_bids[0], miss_bid);
+        return 0;
+    }
+    assert(reload_key != NULL);
+
+    int have_key_slot = 0;
+    uint16_t key_slot = 0;
+    _PyJitRef cur_key = key0;
+    for (int i = 0; i < nways; i++) {
+        int32_t next_bid = (i + 1 < nways)
+            ? s->new_block(s->ctx, (i + 1) >= hot_ways)
+            : miss_bid;
+        if (next_bid < 0) {
+            return -1;
+        }
+        _PyJitRef match = _pyjit_sink_eq(
+            s, cur_key, s->emit_const(s->ctx, _PyJIT_REP_I64, keys[i]));
+        s->branch(s->ctx, match, hit_bids[i], next_bid);
+        if (i + 1 < nways) {
+            s->set_block(s->ctx, next_bid);
+            if (i == 0) {
+                cur_key = reload_key(cb_ctx);
+                if (nways > 2 &&
+                    s->alloc_tpl != NULL && s->store_tpl != NULL &&
+                    s->load_tpl != NULL &&
+                    s->alloc_tpl(s->ctx, 1, &key_slot))
+                {
+                    have_key_slot = 1;
+                    s->store_tpl(s->ctx, key_slot, cur_key);
+                }
+            }
+            else if (have_key_slot) {
+                cur_key = s->load_tpl(s->ctx, key_slot, _PyJIT_REP_I64);
+            }
+            else {
+                cur_key = reload_key(cb_ctx);
+            }
+        }
+    }
+    return 0;
+}

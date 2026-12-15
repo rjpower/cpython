@@ -1,6 +1,7 @@
-/* Shared straight-line IR emitters for guard-then-commit intrinsics,
- * parameterized over _PyJitEmitSink so both Method JIT and Trace JIT emit
- * identical guards and layout accesses with zero consumer-policy leakage. */
+/* Shared IR emitters for guard-then-commit intrinsics and CFG-capable
+ * polymorphic dispatch ladders, parameterized over _PyJitEmitSink /
+ * _PyJitCfgSink so both Method JIT and Trace JIT emit identical guards and
+ * layout accesses with zero consumer-policy leakage. */
 
 #ifndef Py_INTERNAL_JIT_INTRINSIC_EMIT_H
 #define Py_INTERNAL_JIT_INTRINSIC_EMIT_H
@@ -19,7 +20,7 @@ extern "C" {
 
 struct _PyCollectionsDequeAppendInfo;
 
-typedef struct {
+typedef struct _PyJitEmitSink {
     void *ctx;
     _PyJitRef (*emit_op)(void *ctx, uint16_t op, uint8_t rep,
                          uint16_t field, int64_t imm,
@@ -31,7 +32,19 @@ typedef struct {
                                  int64_t byte_off);
     void      (*emit_store_owned)(void *ctx, _PyJitRef base_ptr,
                                   int64_t byte_off, _PyJitRef owned_val);
+    /* Optional CFG primitives (NULL for straight-line trace sinks). */
+    int32_t   (*new_block)(void *ctx, int is_cold);
+    void      (*set_block)(void *ctx, int32_t bid);
+    void      (*branch)(void *ctx, _PyJitRef cond,
+                        int32_t true_bid, int32_t false_bid);
+    void      (*jump)(void *ctx, int32_t target_bid);
+    int       (*alloc_tpl)(void *ctx, uint16_t count, uint16_t *out_base);
+    _PyJitRef (*load_tpl)(void *ctx, uint16_t slot, uint8_t rep);
+    void      (*store_tpl)(void *ctx, uint16_t slot, _PyJitRef val);
 } _PyJitEmitSink;
+
+/* CFG-capable sink view (requires new_block/set_block/branch/jump non-NULL). */
+typedef _PyJitEmitSink _PyJitCfgSink;
 
 enum {
     _PyJIT_DICT_KEY_CONST_STR = 0,
@@ -169,6 +182,19 @@ extern int _PyJitIntrinsic_EmitIsInstance(
 extern int _PyJitIntrinsic_EmitIsInstanceTuple2(
     const _PyJitEmitSink *s, int x_kind,
     _PyJitRef x_val, _PyJitRef cls_val, _PyJitRef *out_res);
+
+/* Shared N-way polymorphic PIC key-match ladder over a CFG-capable sink.
+ * Compares `key0` against `keys[0..nways-1]` in observation order, branching
+ * to `hit_bids[i]` on match or `miss_bid` after the final way. Keeps ways
+ * 0..(hot_ways-1) hot and later miss blocks cold, and defers key spilling
+ * until way 0 misses so way-0 hits pay zero stack spill. `reload_key(cb_ctx)`
+ * reloads the key after crossing the block boundary on way-0 miss.
+ * Returns 0 on success, -1 on block-allocation failure. */
+extern int _PyJitIntrinsic_EmitPicLadder(
+    const _PyJitCfgSink *s, _PyJitRef key0,
+    const int64_t *keys, const int32_t *hit_bids, int nways,
+    int hot_ways, int32_t miss_bid,
+    _PyJitRef (*reload_key)(void *cb_ctx), void *cb_ctx);
 
 #ifdef __cplusplus
 }

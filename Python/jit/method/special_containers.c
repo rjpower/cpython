@@ -1032,14 +1032,16 @@ _PyMethodSpecial_EmitSetAsciiBitmapFastpath(MJMethod *m, uint32_t py_word,
         return -1;
     }
 
+    uint16_t tpl_base = 0;
     int32_t m128_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t m64_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    if (m128_bid < 0 || m64_bid < 0 || *next_slot + 2u > MJ_EBB_MAX_TPL) {
+    if (m128_bid < 0 || m64_bid < 0 ||
+        !special_try_alloc_tpl(m, next_slot, 2, &tpl_base)) {
         m->failed = 1;
         return -1;
     }
-    int16_t so_slot = special_alloc_tpl(m, next_slot);
-    int16_t ch_slot = special_alloc_tpl(m, next_slot);
+    int16_t so_slot = (int16_t)tpl_base;
+    int16_t ch_slot = (int16_t)(tpl_base + 1u);
     _PyJitRef ch = _PyMethodJit_BeLoadU8At(be, ko, (int64_t)sizeof(PyASCIIObject));
     _PyMethodJit_BeStoreTpl(be, (uint16_t)so_slot, so);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)ch_slot, ch);
@@ -1104,6 +1106,12 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t *next_slot,
                   "Set add probe01 assumes 16-byte setentry");
     MJMethod *m = site->m;
     MJFramePhase phase = be->frame_phase;
+    uint16_t tpl_base = 0;
+    if (!special_try_alloc_tpl(m, next_slot, 9, &tpl_base)) {
+        be_block(be)->term = MJ_TERM_JUMP;
+        be_block(be)->succ[0] = fallback_bid;
+        return m->failed ? -1 : 0;
+    }
     int32_t hit_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t miss0_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t ins0_bid = _PyMethodJit_NewBlock(m, -1, 0);
@@ -1126,13 +1134,15 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t *next_slot,
     _PyJitRef ekey0 = _PyMethodJit_BeLoadFieldCached(
         be, ep0, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
 
-    int16_t so_tpl = special_alloc_tpl(m, next_slot);
-    int16_t key_tpl = special_alloc_tpl(m, next_slot);
-    int16_t hash_tpl = special_alloc_tpl(m, next_slot);
-    int16_t mask_tpl = special_alloc_tpl(m, next_slot);
-    int16_t idx_tpl = special_alloc_tpl(m, next_slot);
-    int16_t ep0_tpl = special_alloc_tpl(m, next_slot);
-    int16_t ekey0_tpl = special_alloc_tpl(m, next_slot);
+    int16_t so_tpl = (int16_t)tpl_base;
+    int16_t key_tpl = (int16_t)(tpl_base + 1u);
+    int16_t hash_tpl = (int16_t)(tpl_base + 2u);
+    int16_t mask_tpl = (int16_t)(tpl_base + 3u);
+    int16_t idx_tpl = (int16_t)(tpl_base + 4u);
+    int16_t ep0_tpl = (int16_t)(tpl_base + 5u);
+    int16_t ekey0_tpl = (int16_t)(tpl_base + 6u);
+    int16_t ep1_tpl = (int16_t)(tpl_base + 7u);
+    int16_t ekey1_tpl = (int16_t)(tpl_base + 8u);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)so_tpl, so);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)key_tpl, key_val);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)hash_tpl, hash);
@@ -1225,8 +1235,6 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t *next_slot,
         p1_ep0, _PyMethodJit_BeConst(&p1, _PyJIT_REP_I64, (int64_t)sizeof(setentry)));
     _PyJitRef ekey1 = _PyMethodJit_BeLoadFieldCached(
         &p1, ep1, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
-    int16_t ep1_tpl = special_alloc_tpl(m, next_slot);
-    int16_t ekey1_tpl = special_alloc_tpl(m, next_slot);
     _PyMethodJit_BeStoreTpl(&p1, (uint16_t)ep1_tpl, ep1);
     _PyMethodJit_BeStoreTpl(&p1, (uint16_t)ekey1_tpl, ekey1);
     _PyJitRef p1_key = _PyMethodJit_BeLoadTpl(&p1, (uint16_t)key_tpl, _PyJIT_REP_WORD);
@@ -1360,11 +1368,16 @@ try_inline_set_add(const MJInlineSite *site, uint16_t *next_slot,
 {
     MJMethod *m = site->m;
     if (m->tier == MJ_TIER_BASELINE || be_block(be)->is_cold ||
+        *next_slot + 11u > MJ_EBB_MAX_TPL ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 14) {
         return 0;
     }
-    int16_t set_tpl = special_alloc_tpl(m, next_slot);
-    int16_t key_tpl = special_alloc_tpl(m, next_slot);
+    uint16_t tpl_base = 0;
+    if (!special_try_alloc_tpl(m, next_slot, 2, &tpl_base)) {
+        return 0;
+    }
+    int16_t set_tpl = (int16_t)tpl_base;
+    int16_t key_tpl = (int16_t)(tpl_base + 1u);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)set_tpl, args[0]);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)key_tpl, args[1]);
 
@@ -1440,9 +1453,16 @@ try_inline_set_add_call(const MJInlineSite *site, uint16_t *next_slot,
     }
     PyCFunction meth = im.meth;
 
-    int16_t meth_tpl = special_alloc_tpl(m, next_slot);
-    int16_t set_tpl = special_alloc_tpl(m, next_slot);
-    int16_t key_tpl = special_alloc_tpl(m, next_slot);
+    if (*next_slot + 12u > MJ_EBB_MAX_TPL) {
+        return 0;
+    }
+    uint16_t tpl_base = 0;
+    if (!special_try_alloc_tpl(m, next_slot, 3, &tpl_base)) {
+        return 0;
+    }
+    int16_t meth_tpl = (int16_t)tpl_base;
+    int16_t set_tpl = (int16_t)(tpl_base + 1u);
+    int16_t key_tpl = (int16_t)(tpl_base + 2u);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)meth_tpl, args[0]);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)set_tpl, args[1]);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)key_tpl, args[2]);
@@ -1827,10 +1847,10 @@ be_emit_dict_probe0_tail(MJBlockEmit *be, const MJDictProbeSpec *spec,
 
 /* 1-branch u8/u16 (3 <= log2 <= 15) dict probe-0 core for GET, CONTAINS, and
  * STORE (including inline empty-slot insert when allow_empty_insert != 0).
- * Hot u8 path (3 <= log2 <= 7) runs inline with ~12 insns, 1 shift, 0 OOB read;
- * u16 (8 <= log2 <= 15) branches to a non-cold sibling block (~14 insns).
- * STORE shares a single overwrite block (one own.Close) and a single empty-slot
- * commit block between u8 and u16 via one scratch tpl slot. */
+ * Hot u8 path (3 <= log2 <= 7, >95% of Python dicts) runs inline in `be`;
+ * u16 (8 <= log2 <= 15) branches to a cold sibling block (`cold = 1`) so
+ * dict-heavy methods avoid L1i inflation in hot code.
+ * STORE shares a single overwrite block (one own.Close) between u8 and u16. */
 static int
 be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
                          _PyJitRef dict_ref, _PyJitRef hash,
@@ -1885,20 +1905,21 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
         return -1;
     }
 
-    /* Sibling u16 block keeps same hotness as `be` so large dicts (8 <= log2 <= 15)
-     * never bounce 32 MiB to .cold. */
+    /* Place the u16 sibling probe (8 <= log2 <= 15) in .cold so small u8 dicts
+     * (>95% of Python dicts) keep hot code compact and L1i-friendly. */
     uint8_t cur_cold = be_block(be)->is_cold;
-    int32_t u16_bid = _PyMethodJit_NewBlock(m, -1, cur_cold);
+    int32_t u16_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (u16_bid < 0) {
         return -1;
     }
 
     int32_t ow_bid = -1;
     uint16_t ep_tpl = 0;
-    int share_store = (spec->op_kind == MJ_DICT_OP_STORE &&
-                       m->max_tpl_slots < MJ_EBB_MAX_TPL);
-    if (share_store) {
-        ep_tpl = (uint16_t)(m->max_tpl_slots++);
+    uint16_t ow_next_tpl = (uint16_t)m->max_tpl_slots;
+    if (spec->op_kind == MJ_DICT_OP_STORE &&
+        m->max_tpl_slots < MJ_EBB_MAX_TPL &&
+        special_try_alloc_tpl(m, &ow_next_tpl, 1, &ep_tpl))
+    {
         ow_bid = _PyMethodJit_NewBlock(m, -1, cur_cold);
         if (ow_bid < 0) {
             return -1;
@@ -1944,7 +1965,7 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
         return -1;
     }
 
-    /* Sibling u16 path: 8 <= dk_log2_size <= 15 (else log2_fail_bid: empty or u32). */
+    /* Cold sibling u16 path: 8 <= dk_log2_size <= 15 (else log2_fail_bid). */
     MJBlockEmit u16;
     _PyMethodJit_BeInit(&u16, m, u16_bid, spec->site->py_word, spec->phase, NULL);
     _PyJitRef ud = dict_spec_load(&u16, spec, spec->dict_slot);
@@ -2791,9 +2812,13 @@ try_inline_dict_put(const MJInlineSite *site, uint16_t *next_slot,
     if (kkind == MJ_DKEY_UNSUPPORTED || kkind == MJ_DKEY_CONST_PTR) {
         return 0;
     }
-    int16_t dict_tpl = special_alloc_tpl(m, next_slot);
-    int16_t key_tpl = special_alloc_tpl(m, next_slot);
-    int16_t val_tpl = special_alloc_tpl(m, next_slot);
+    uint16_t tpl_base = 0;
+    if (!special_try_alloc_tpl(m, next_slot, 3, &tpl_base)) {
+        return 0;
+    }
+    int16_t dict_tpl = (int16_t)tpl_base;
+    int16_t key_tpl = (int16_t)(tpl_base + 1u);
+    int16_t val_tpl = (int16_t)(tpl_base + 2u);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)dict_tpl, args[0]);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)key_tpl, args[1]);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)val_tpl, args[2]);
@@ -3729,10 +3754,15 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     }
 
     uint16_t next_slot = 0;
-    int16_t item_tpl = special_alloc_tpl(m, &next_slot);
-    int16_t cur_tpl = special_alloc_tpl(m, &next_slot);
-    int16_t obj_tpl = special_alloc_tpl(m, &next_slot);
-    int16_t tp_tpl = special_alloc_tpl(m, &next_slot);
+    uint16_t tpl_base = 0;
+    if (!special_try_alloc_tpl(m, &next_slot, 4, &tpl_base)) {
+        m->failed = 1;
+        return -1;
+    }
+    int16_t item_tpl = (int16_t)tpl_base;
+    int16_t cur_tpl = (int16_t)(tpl_base + 1u);
+    int16_t obj_tpl = (int16_t)(tpl_base + 2u);
+    int16_t tp_tpl = (int16_t)(tpl_base + 3u);
 
     /* Publish (item, next_cursor) -> next_bid */
     MJBlockEmit be;
@@ -4259,6 +4289,11 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
     int iter_slot = (int)IR_B(m->words[site->word_idx]);
     MJFramePhase phase = be->frame_phase;
 
+    uint16_t val_tpl_u16 = 0;
+    if (!special_try_alloc_tpl(m, next_slot, 1, &val_tpl_u16)) {
+        return 0;
+    }
+    int16_t val_tpl = (int16_t)val_tpl_u16;
     int32_t slow_bid = _PyMethodJit_NewBlock(m, -1, 1);
     int32_t exhaust_null_bid = _PyMethodJit_NewBlock(m, -1, 1);
     int32_t exhaust_d_bid = _PyMethodJit_NewBlock(m, -1, 1);
@@ -4269,7 +4304,6 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
     {
         return -1;
     }
-    int16_t val_tpl = special_alloc_tpl(m, next_slot);
 
     /* Cold fallback: call _PyRop_SlotStep(thread, frame, iter) */
     MJBlockEmit sbe;
@@ -4551,11 +4585,19 @@ emit_buf_scalar_access_by_fmt(MJMethod *m, uint32_t py_word, MJFramePhase phase,
                   sizeof(long long) == 8,
                   "buffer inline scalar access assumes standard scalar sizes");
     const size_t nfmts = Py_ARRAY_LENGTH(BUF_SCALAR_FMTS);
-    int16_t addr_tpl = special_alloc_tpl(m, next_slot);
-    int16_t fmt_tpl = special_alloc_tpl(m, next_slot);
-    int16_t itemsize_tpl = (!is_fmt_code && itemsize_ref != _PyJIT_NO_REF)
-        ? special_alloc_tpl(m, next_slot) : -1;
-    int16_t val_tpl = is_store ? special_alloc_tpl(m, next_slot) : -1;
+    int need_itemsize = (!is_fmt_code && itemsize_ref != _PyJIT_NO_REF);
+    uint16_t tpl_need = (uint16_t)(2u + (need_itemsize ? 1u : 0u) +
+                                   (is_store ? 1u : 0u));
+    uint16_t tpl_cur = 0;
+    if (!special_try_alloc_tpl(m, next_slot, tpl_need, &tpl_cur)) {
+        be_block(be)->term = MJ_TERM_JUMP;
+        be_block(be)->succ[0] = fallback_bid;
+        return m->failed ? -1 : 0;
+    }
+    int16_t addr_tpl = (int16_t)(tpl_cur++);
+    int16_t fmt_tpl = (int16_t)(tpl_cur++);
+    int16_t itemsize_tpl = need_itemsize ? (int16_t)(tpl_cur++) : -1;
+    int16_t val_tpl = is_store ? (int16_t)(tpl_cur++) : -1;
     _PyMethodJit_BeStoreTpl(be, (uint16_t)addr_tpl, addr);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)fmt_tpl, fmt_val);
     if (itemsize_tpl >= 0) {

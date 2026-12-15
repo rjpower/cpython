@@ -20,7 +20,6 @@
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
 #include "pycore_setobject.h"       // _PySetIterObject
-#include "pycore_typeobject.h"      // _PyType_LookupByVersion(), _PyType_IsNativeBufferStoreEligible()
 #include "pycore_value.h"           // PyValue_IsTaggedIndex(), PyValue_UntagIndex()
 
 #ifdef _PY_JIT_SUPPORTED
@@ -340,6 +339,7 @@ is_residual_call_op(uint16_t op)
 #define _PyTRACE_MAX_REAL_FRAMES        3u
 #define _PyTRACE_REAL_FRAME_CODE_LEN    (16384u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_RESIDUAL_CALL_CODE_LEN (20480u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_POLY_NO_WORK_CODE_LEN  (12288u * _PyTRACE_CODE_LEN_SCALE)
 
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
@@ -362,8 +362,10 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
             }
         }
         uint32_t python_calls = 0, residual_calls = 0, real_frames = 0;
+        int has_numeric_work = 0;
         for (uint32_t k = start; k < ir->nins; k++) {
-            uint16_t op = ir->ins[k].op;
+            const _PyJitIns *ins = &ir->ins[k];
+            uint16_t op = ins->op;
             const _PyJitOpInfo *info = &_PyJit_Ops[op];
             if (is_residual_call_op(op)) {
                 residual_calls++;
@@ -375,6 +377,17 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
             if (info->dead_frame != 0) {
                 real_frames++;
             }
+            if (!has_numeric_work) {
+                if ((info->lowering == _PyJIT_LOWER_MACHINE &&
+                     (ins->rep == _PyJIT_REP_F64 || ins->rep == _PyJIT_REP_SCALED)) ||
+                    _PyJitOp_IsRawMem(op) ||
+                    op == _PyJIT_OP_obj_BufferGet1D ||
+                    op == _PyJIT_OP_obj_BufferSet1D ||
+                    op == _PyJIT_OP_obj_DictFirstProbe ||
+                    op == _PyJIT_OP_obj_DictStore) {
+                    has_numeric_work = 1;
+                }
+            }
         }
         if (residual_calls > 0 && real_frames > 0) {
             trace->base.has_mat_residual = 1;
@@ -385,6 +398,11 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
         }
         if (residual_calls > 0 &&
             trace->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN) {
+            return 0;
+        }
+        if ((residual_calls > 0 || real_frames >= 2) &&
+            !has_numeric_work &&
+            trace->code_len > _PyTRACE_POLY_NO_WORK_CODE_LEN) {
             return 0;
         }
         if (trace->nspills >= _PyTRACE_HEAVY_SPILLS &&
@@ -1091,75 +1109,6 @@ account_word_feedback(const _PyIRWord *words, _PyIRWord word,
 }
 
 static int
-word_uses_mj_buffer_fastpath(const _PyIRWord *words, _PyIRWord word, int handler)
-{
-    if (handler != ROP_HANDLER_SetItem_Generic &&
-        handler != ROP_HANDLER_GetItem_Generic)
-    {
-        return 0;
-    }
-    uint32_t fb_idx = IR_D(word);
-    if (fb_idx == IR_FB_SHARED) {
-        return 0;
-    }
-    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
-    if (fh == NULL || fh->kind != FB_BINARY) {
-        return 0;
-    }
-    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
-    if (fb->lhs_version == 0 || fb->rhs_version == 0) {
-        return 0;
-    }
-    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
-    PyTypeObject *rtp = _PyType_LookupByVersion(fb->rhs_version);
-    if (ltp == NULL || ltp->tp_version_tag != fb->lhs_version ||
-        rtp == NULL || rtp->tp_version_tag != fb->rhs_version)
-    {
-        return 0;
-    }
-    if (rtp != &PyLong_Type && rtp != &PyTuple_Type) {
-        return 0;
-    }
-    if (handler == ROP_HANDLER_GetItem_Generic) {
-        if (ltp == &PyMemoryView_Type) {
-            return 1;
-        }
-        if (rtp != &PyLong_Type) {
-            return 0;
-        }
-        return ltp == &PyByteArray_Type || ltp == &PyBytes_Type ||
-               _PyType_IsNativeBufferStoreEligible(ltp);
-    }
-    return ltp == &PyByteArray_Type || ltp == &PyMemoryView_Type ||
-           _PyType_IsNativeBufferStoreEligible(ltp);
-}
-
-static int
-word_is_dict_setitem(const _PyIRWord *words, _PyIRWord word, int handler)
-{
-    if (handler == ROP_HANDLER_SetItem_Dict) {
-        return 1;
-    }
-    if (handler != ROP_HANDLER_SetItem_Generic) {
-        return 0;
-    }
-    uint32_t fb_idx = IR_D(word);
-    if (fb_idx == IR_FB_SHARED) {
-        return 0;
-    }
-    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
-    if (fh == NULL || fh->kind != FB_BINARY) {
-        return 0;
-    }
-    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
-    if (fb->lhs_version == 0) {
-        return 0;
-    }
-    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
-    return ltp == &PyDict_Type && ltp->tp_version_tag == fb->lhs_version;
-}
-
-static int
 header_is_dict_foriter(const _PyTraceEntry *entry,
                        const _PyInterpreterFrame *frame,
                        const _PyInstr *target)
@@ -1193,6 +1142,30 @@ header_is_dict_foriter(const _PyTraceEntry *entry,
            tp == &PyDictIterItem_Type;
 }
 
+static int
+word_is_poly_generic_call(const _PyIRWord *words, _PyIRWord word,
+                          int handler, int family)
+{
+    if (family != ROP_FAMILY_Call && family != ROP_FAMILY_CallKw) {
+        return 0;
+    }
+    if (handler == ROP_HANDLER_Call_Generic ||
+        handler == ROP_HANDLER_CallKw_Generic ||
+        handler == ROP_HANDLER_Call_PolyExact) {
+        return 1;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    if (fmt->fb != _PyIR_LOC_D) {
+        return 0;
+    }
+    uint32_t fb_idx = (uint32_t)IR_D(word);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
+    return fb != NULL && (fb->state == FB_MEGA || fb->state == FB_POLY);
+}
+
 /* Principled pre-admission cost model over [header, loop_end) (default
  * heat-gated mode only):
  *  1. Mean loop trip count (total_backedges / completed entries) from
@@ -1200,9 +1173,11 @@ header_is_dict_foriter(const _PyTraceEntry *entry,
  *     before ever recording or compiling a doomed trace.
  *  2. Static & feedback loop complexity scan over full [header, loop_end):
  *     - Generator ops (Yield / YieldFrom / Send / ForIter.Gen) -> blacklist.
- *     - Loops whose JIT-M body uses specialized inline fast paths that JIT-T
- *       would downgrade to C helper calls (native buffer ops; dict-iter +
- *       Build.List / dict-put comprehension loops) -> blacklist.
+ *     - Dict-comprehension Build.List / AddEntry loops over dict iterators ->
+ *       blacklist.
+ *     - Polymorphic ForIter.Generic + Call.Generic/Call.PolyExact loops with
+ *       zero hot numeric/container work -> blacklist (avoids compile-then-unlink
+ *       thrash on symbolic/AST dispatch loops).
  *     - Loop IR word count, branch count, and multi-backedge dispatch count ->
  *       rejects huge branchy lexer/dispatcher loops before recording.
  *     - Polymorphic path fan-out product (prod arity_i over FB_POLY sites) &
@@ -1241,6 +1216,11 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     int is_dict_foriter = header_is_dict_foriter(entry, frame, target);
     int has_build_list = 0;
     int has_dict_put = 0;
+    int hdr_h = (int)IR_HANDLER(*target);
+    int has_generic_foriter = (hdr_h == ROP_HANDLER_ForIter_Generic ||
+                               hdr_h == ROP_HANDLER_ForIter_Slot);
+    int has_poly_generic_call = 0;
+    int has_hot_work = 0;
     for (uint32_t w = header; w < loop_end; ) {
         _PyIRWord word = words[w];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
@@ -1255,21 +1235,42 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
             if (family == ROP_FAMILY_Yield ||
                 family == ROP_FAMILY_YieldFrom ||
                 family == ROP_FAMILY_Send ||
-                handler == ROP_HANDLER_ForIter_Gen ||
-                word_uses_mj_buffer_fastpath(words, word, handler))
+                handler == ROP_HANDLER_ForIter_Gen)
             {
                 entry->state = _PyTRACE_BLACKLISTED;
                 propagate_header_retirement(interp, entry, 1);
                 _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
                 return 0;
             }
+            if (handler == ROP_HANDLER_ForIter_Generic ||
+                handler == ROP_HANDLER_ForIter_Slot) {
+                has_generic_foriter = 1;
+            }
             if (handler == ROP_HANDLER_Build_List) {
                 has_build_list = 1;
             }
-            else if (family == ROP_FAMILY_AddEntry ||
-                     word_is_dict_setitem(words, word, handler))
-            {
+            else if (family == ROP_FAMILY_AddEntry) {
                 has_dict_put = 1;
+            }
+            if (family == ROP_FAMILY_Binary ||
+                family == ROP_FAMILY_Add ||
+                family == ROP_FAMILY_GetItem ||
+                family == ROP_FAMILY_SetItem ||
+                family == ROP_FAMILY_SliceRead ||
+                family == ROP_FAMILY_SliceWrite ||
+                family == ROP_FAMILY_Contains ||
+                handler == ROP_HANDLER_ForIter_Range ||
+                handler == ROP_HANDLER_ForIter_List ||
+                handler == ROP_HANDLER_ForIter_Tuple ||
+                handler == ROP_HANDLER_ForIter_Set ||
+                handler == ROP_HANDLER_ForIter_Dict ||
+                handler == ROP_HANDLER_ForIter_DictItems ||
+                handler == ROP_HANDLER_ForIter_DictValues)
+            {
+                has_hot_work = 1;
+            }
+            if (word_is_poly_generic_call(words, word, handler, family)) {
+                has_poly_generic_call = 1;
             }
             if (family == ROP_FAMILY_BranchTruth ||
                 family == ROP_FAMILY_BranchNone ||
@@ -1285,6 +1286,7 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     if ((is_dict_foriter &&
          ((has_build_list && has_dict_put) ||
           (n_words <= 16u && (has_build_list || has_dict_put)))) ||
+        (has_generic_foriter && has_poly_generic_call && !has_hot_work) ||
         mega_sites > pol->max_mega_sites ||
         path_fanout > pol->max_path_fanout ||
         n_words > pol->max_loop_words ||
@@ -1676,6 +1678,7 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
  * guard-exit thrash) and blacklists on its first retirement rather than
  * spending a second compile. */
 #define _PyTRACE_SEVERE_THRASH_ITERS    18
+#define _PyTRACE_FAST_THRASH_WINDOW     32
 #define _PyTRACE_EARLY_THRASH_WINDOW    64
 #define _PyTRACE_EARLY_THRASH_ITERS     2
 /* Mean-trip-count gate: after 128 unlinked exits in the first window, a root
@@ -1704,7 +1707,16 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     uint32_t w = ++root->window_exits;
     int early_thrash = 0;
     if (mgr->use_heat_gate && root->seen_iters == 0 && root->iterations != NULL) {
-        if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
+        if (w == _PyTRACE_FAST_THRASH_WINDOW) {
+            uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
+            if ((root->base.has_inlined || root->base.has_mat_residual ||
+                 root->base.tree_code_bytes >= 8192u) &&
+                early_iters < (uint64_t)_PyTRACE_FAST_THRASH_WINDOW)
+            {
+                early_thrash = 1;
+            }
+        }
+        else if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
             uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
             if (early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_WINDOW ||
                 (root->base.nsides >= 1 &&

@@ -34,7 +34,29 @@ typedef struct {
     MJBlockEmit *be;
     int32_t fallback_bid;
     uint16_t *next_slot;
+    uint8_t close_inlined;
 } MJIntrinsicSinkCtx;
+
+static inline _PyJitRef
+be_emit_checked_op(MJBlockEmit *be, uint16_t op, uint8_t rep,
+                   const _PyJitRef *args, int nargs, int32_t fail_bid)
+{
+    int g = _PyMethodJit_AddGuard(be->m, be_block(be), fail_bid);
+    if (g < 0) {
+        be->m->failed = 1;
+        return _PyJIT_NO_REF;
+    }
+    _PyJitIns ins = {
+        .op = op,
+        .rep = rep,
+        .nargs = (uint8_t)nargs,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = (uint16_t)g,
+        .imm = 0,
+    };
+    return _PyMethodJit_BeEmit(be, &ins, args);
+}
 
 static inline _PyJitRef
 mj_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
@@ -80,6 +102,29 @@ mj_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
     _PyMethodJit_BeStoreAtOff(sc->be, base_ptr, byte_off, owned_val);
 }
 
+static inline int
+mj_sink_emit_close(void *ctx, _PyJitRef owned_val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    _PyMethodJit_BeCloseEx(sc->be, owned_val, sc->close_inlined != 0);
+    return sc->be->m->failed ? -1 : 0;
+}
+
+static inline _PyJitRef
+mj_sink_emit_checked_op(void *ctx, uint16_t op, uint8_t rep,
+                        const _PyJitRef *args, int nargs)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return be_emit_checked_op(sc->be, op, rep, args, nargs, sc->fallback_bid);
+}
+
+static inline int
+mj_sink_emit_guard_to(void *ctx, _PyJitRef cond, int32_t fail_bid)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitGuard(sc->be, cond, fail_bid);
+}
+
 static inline _PyJitEmitSink
 mj_make_intrinsic_sink(MJIntrinsicSinkCtx *sctx)
 {
@@ -91,6 +136,9 @@ mj_make_intrinsic_sink(MJIntrinsicSinkCtx *sctx)
         .emit_dup = mj_sink_emit_dup,
         .emit_load_owned = mj_sink_emit_load_owned,
         .emit_store_owned = mj_sink_emit_store_owned,
+        .emit_close = mj_sink_emit_close,
+        .emit_checked_op = mj_sink_emit_checked_op,
+        .emit_guard_to = mj_sink_emit_guard_to,
     };
 }
 
@@ -351,6 +399,7 @@ typedef enum {
     MJ_DKEY_CONST_STR = 2,
     MJ_DKEY_CONST_INT = 3,
     MJ_DKEY_CONST_PTR = 4,
+    MJ_DKEY_KNOWN_INT = 5,
 } MJDictKeyKind;
 
 typedef struct {
@@ -367,6 +416,7 @@ typedef struct {
     uint8_t use_tpl_slots;
     uint8_t take_kv;
     uint8_t allow_empty_insert;
+    uint16_t *next_slot;
 } MJDictProbeSpec;
 
 /* ---- Cross-TU declarations: method_special_containers.c ---------------- */

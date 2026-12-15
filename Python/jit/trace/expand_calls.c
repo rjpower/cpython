@@ -876,7 +876,10 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
     uint8_t own = _PyJIT_OWN_NONE;
     _PyJitRef keeper = _PyJIT_NO_REF;
     if (rep == _PyJIT_REP_WORD) {
-        if (op == _PyJIT_OP_val_TruthObject) {
+        if (op == _PyJIT_OP_val_TruthObject ||
+            op == _PyJIT_OP_val_FromInlineInt ||
+            op == _PyJIT_OP_val_FromIntScaled ||
+            op == _PyJIT_OP_val_FloatWord) {
             own = _PyJIT_OWN_UNCOUNTED;
         }
         else if ((op == _PyJIT_OP_mem_Load64 || op == _PyJIT_OP_obj_LoadField) &&
@@ -955,10 +958,59 @@ trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
                             _PyJitRef owned_val)
 {
     compiler *c = (compiler *)ctx;
+    uint8_t own = uncounted(c, owned_val) ? _PyJIT_OWN_NONE : _PyJIT_OWN_OWNED;
     (void)emit_node(c, _PyJitB_mem_Store64(base_ptr, owned_val, byte_off),
-                    _PyJIT_REP_NONE, _PyJIT_OWN_OWNED,
+                    _PyJIT_REP_NONE, own,
                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     pending_remove(c, owned_val);
+}
+
+static int
+trace_sink_emit_close(void *ctx, _PyJitRef owned_val)
+{
+    compiler *c = (compiler *)ctx;
+    if (uncounted(c, owned_val)) {
+        pending_remove(c, owned_val);
+        return 0;
+    }
+    if (!c->w.published) {
+        if (c->w.nretired_span >= MAX_PENDING) {
+            return refuse(c, "too many deferred closes in intrinsic");
+        }
+        c->w.retired_span[c->w.nretired_span++] = owned_val;
+        return 0;
+    }
+    return _PyTraceExpand_CloseOwner(c, owned_val);
+}
+
+static _PyJitRef
+trace_sink_emit_checked_op(void *ctx, uint16_t op, uint8_t rep,
+                           const _PyJitRef *args, int nargs)
+{
+    compiler *c = (compiler *)ctx;
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE,
+                                           c->w.entry->word);
+    if (failed(c)) {
+        return _PyJIT_NO_REF;
+    }
+    uint8_t own = (rep == _PyJIT_REP_WORD) ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_NONE;
+    return emit(c, op, rep, own, _PyJIT_NO_REF, snap, 0, 0, args, nargs);
+}
+
+static _PyJitEmitSink
+trace_make_intrinsic_sink(compiler *c)
+{
+    return (_PyJitEmitSink){
+        .ctx = c,
+        .emit_op = trace_sink_emit_op,
+        .emit_const = trace_sink_emit_const,
+        .emit_guard = trace_sink_emit_guard,
+        .emit_dup = trace_sink_emit_dup,
+        .emit_load_owned = trace_sink_emit_load_owned,
+        .emit_store_owned = trace_sink_emit_store_owned,
+        .emit_close = trace_sink_emit_close,
+        .emit_checked_op = trace_sink_emit_checked_op,
+    };
 }
 static int
 try_inline_int_call(compiler *c, const _PyJitRef *args, _PyJitRef *out_payload)
@@ -1212,12 +1264,32 @@ trace_classify_dict_key(compiler *c, _PyJitRef dict_val, _PyJitRef key_val,
     const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
     uint32_t at = c->ir->nins;
     if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_INLINE_INT, NULL,
-                           key_val, at) == 1) {
+                           key_val, at) == 1 ||
+        kind_of(c, key_val) == _PyTRACE_KIND_INT) {
         return _PyJIT_DICT_KEY_DYN_INT;
     }
     if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyUnicode_Type,
                            key_val, at) == 1) {
         return _PyJIT_DICT_KEY_DYN_STR;
+    }
+    const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+    if (fh == NULL) {
+        const _PyIRWord *wp = &c->act.words[c->w.entry->word];
+        if (IR_D(wp[0]) != IR_FB_SHARED) {
+            fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
+        }
+    }
+    if (fh != NULL && fh->kind == FB_BINARY) {
+        const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+        if (fb->rhs_version != 0) {
+            PyTypeObject *ktp = _PyType_LookupByVersion(fb->rhs_version);
+            if (ktp == &PyLong_Type && ktp->tp_version_tag == fb->rhs_version) {
+                return _PyJIT_DICT_KEY_DYN_INT;
+            }
+            if (ktp == &PyUnicode_Type && ktp->tp_version_tag == fb->rhs_version) {
+                return _PyJIT_DICT_KEY_DYN_STR;
+            }
+        }
     }
     int64_t dword = 0;
     if (trace_resolve_const_word(c, dict_val, &dword)) {
@@ -1274,22 +1346,316 @@ trace_isinstance_x_kind(compiler *c, _PyJitRef x_val)
 }
 
 static int
+trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
+{
+    int64_t vword = 0;
+    if (trace_resolve_const_word(c, val_val, &vword)) {
+        PyValueBorrow vv = { (uintptr_t)vword };
+        if (!PyValue_IsObject(vv)) {
+            return _PyJIT_DICT_VAL_NON_GC;
+        }
+        PyObject *vo = PyValue_AsKnownObjectBorrow(vv);
+        return (vo->ob_flags & _Py_OBJ_HAVE_GC)
+            ? _PyJIT_DICT_VAL_KNOWN_OBJ : _PyJIT_DICT_VAL_NON_GC;
+    }
+    uint8_t k = kind_of(c, val_val);
+    if (k == _PyTRACE_KIND_INT || k == _PyTRACE_KIND_FLOAT) {
+        return _PyJIT_DICT_VAL_NON_GC;
+    }
+    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = c->ir->nins;
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_INLINE_NUMBER, NULL,
+                           val_val, at) == 1 ||
+        _PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyUnicode_Type,
+                           val_val, at) == 1 ||
+        _PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyBytes_Type,
+                           val_val, at) == 1) {
+        return _PyJIT_DICT_VAL_NON_GC;
+    }
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_OBJECT, NULL,
+                           val_val, at) == 1) {
+        return _PyJIT_DICT_VAL_KNOWN_OBJ;
+    }
+    return _PyJIT_DICT_VAL_UNKNOWN;
+}
+
+static int
+trace_is_nonempty_build_map(compiler *c, _PyJitRef ref)
+{
+    const _PyJitIR *ir = c->ir;
+    for (int hops = 0; hops < 4 && ref < ir->nins; hops++) {
+        const _PyJitIns *ins = &ir->ins[ref];
+        if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+            ref = _PyJitIR_Operands(ir, ins)[0];
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_obj_BuildMap && ins->nargs == 2) {
+            _PyJitRef cnt = _PyJitIR_Operands(ir, ins)[1];
+            return is_const(c, cnt) && const_value(c, cnt) >= 2;
+        }
+        break;
+    }
+    return 0;
+}
+
+static int
+trace_try_inline_dict_store(compiler *c, _PyJitRef dict_val,
+                            _PyJitRef key_val, _PyJitRef val_val,
+                            _PyJitRef *out_payload)
+{
+    PyObject *const_ko = NULL;
+    Py_hash_t const_hash = -1;
+    int kkind = trace_classify_dict_key(c, dict_val, key_val,
+                                        &const_ko, &const_hash);
+    if (kkind < 0) {
+        return 0;
+    }
+    int gc_state = trace_dict_val_gc_state(c, val_val);
+    _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+    int rc;
+    if (trace_is_nonempty_build_map(c, dict_val) &&
+        kkind != _PyJIT_DICT_KEY_CONST_PTR) {
+        rc = _PyJitIntrinsic_EmitDictSetItemEmpty(
+            &sink, kkind, 0, 0, gc_state,
+            dict_val, key_val, val_val, const_ko, const_hash);
+    }
+    else {
+        rc = _PyJitIntrinsic_EmitDictSetItemOverwrite(
+            &sink, kkind, 0, gc_state,
+            dict_val, key_val, val_val, const_ko, const_hash);
+    }
+    if (rc < 0 || failed(c)) {
+        return -1;
+    }
+    c->w.effect = 1;
+    *out_payload = _PyJIT_NO_REF;
+    return 1;
+}
+
+static int
+trace_classify_const_mv_fmt(compiler *c, _PyJitRef mv_val)
+{
+    int64_t word = 0;
+    if (!trace_resolve_const_word(c, mv_val, &word)) {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    PyValueBorrow v = { (uintptr_t)word };
+    if (!PyValue_IsObject(v)) {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(v);
+    if (!PyMemoryView_Check(o)) {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    const Py_buffer *view = &((PyMemoryViewObject *)o)->view;
+    if (view->format == NULL || view->format[1] != '\0') {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    switch (view->format[0]) {
+        case 'd': return _PyJIT_BUF_FMT_F64;
+        case 'q': return _PyJIT_BUF_FMT_I64;
+#if SIZEOF_LONG == 8
+        case 'l': return _PyJIT_BUF_FMT_I64;
+#endif
+        case 'i': return _PyJIT_BUF_FMT_I32;
+        case 'B': return _PyJIT_BUF_FMT_U8;
+        default:  return _PyJIT_BUF_FMT_ANY;
+    }
+}
+
+static int
+trace_val_is_float(compiler *c, _PyJitRef v)
+{
+    int64_t word = 0;
+    if (trace_resolve_const_word(c, v, &word)) {
+        PyValueBorrow cv = { (uintptr_t)word };
+        return PyValue_IsInlineFloat(cv);
+    }
+    if (kind_of(c, v) == _PyTRACE_KIND_FLOAT) {
+        return 1;
+    }
+    return _PyJitFacts_Decide(_PyTraceEmit_Facts(c->em),
+                              _PyTRACE_FACT_INLINE_FLOAT, NULL,
+                              v, c->ir->nins) == 1;
+}
+
+static int
+trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
+                                PyTypeObject *rtp, _PyJitRef obj_val,
+                                _PyJitRef key_val, _PyJitRef val_val,
+                                _PyJitRef *out_payload)
+{
+    if (ltp == &PyByteArray_Type && rtp == &PyLong_Type) {
+        _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+        if (_PyJitIntrinsic_EmitBufferScalarSet(
+                &sink, _PyJIT_BUF_KIND_BYTEARRAY, _PyJIT_BUF_FMT_U8,
+                obj_val, key_val, val_val,
+                _PyJIT_NO_REF, _PyJIT_NO_REF, -1, -1) < 0 || failed(c)) {
+            return -1;
+        }
+        c->w.effect = 1;
+        *out_payload = _PyJIT_NO_REF;
+        return 1;
+    }
+    if (ltp == &PyMemoryView_Type &&
+        (rtp == &PyLong_Type || rtp == &PyTuple_Type)) {
+        int buf_kind = (rtp == &PyTuple_Type)
+            ? _PyJIT_BUF_KIND_MEMVIEW_2D : _PyJIT_BUF_KIND_MEMVIEW_1D;
+        int scalar_fmt = trace_classify_const_mv_fmt(c, obj_val);
+        if (scalar_fmt == _PyJIT_BUF_FMT_ANY && trace_val_is_float(c, val_val)) {
+            scalar_fmt = _PyJIT_BUF_FMT_F64;
+        }
+        if (scalar_fmt != _PyJIT_BUF_FMT_ANY) {
+            _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+            if (_PyJitIntrinsic_EmitBufferScalarSet(
+                    &sink, buf_kind, scalar_fmt,
+                    obj_val, key_val, val_val,
+                    _PyJIT_NO_REF, _PyJIT_NO_REF, -1, -1) < 0 || failed(c)) {
+                return -1;
+            }
+            c->w.effect = 1;
+            *out_payload = _PyJIT_NO_REF;
+            return 1;
+        }
+        if (rtp == &PyLong_Type) {
+            uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE,
+                                                   c->w.entry->word);
+            if (failed(c)) {
+                return -1;
+            }
+            _PyJitRef bargs[3] = { obj_val, key_val, val_val };
+            (void)emit(c, _PyJIT_OP_obj_BufferSet1D, _PyJIT_REP_NONE,
+                       _PyJIT_OWN_NONE, _PyJIT_NO_REF, snap, 0, 0, bargs, 3);
+            if (failed(c)) {
+                return -1;
+            }
+            c->w.effect = 1;
+            *out_payload = _PyJIT_NO_REF;
+            return 1;
+        }
+        return 0;
+    }
+    if (_PyType_IsNativeBufferStoreEligible(ltp) && rtp == &PyLong_Type) {
+        uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE,
+                                               c->w.entry->word);
+        if (failed(c)) {
+            return -1;
+        }
+        _PyJitRef bargs[3] = { obj_val, key_val, val_val };
+        (void)emit(c, _PyJIT_OP_obj_BufferSet1D, _PyJIT_REP_NONE,
+                   _PyJIT_OWN_NONE, _PyJIT_NO_REF, snap, 0, 0, bargs, 3);
+        if (failed(c)) {
+            return -1;
+        }
+        c->w.effect = 1;
+        *out_payload = _PyJIT_NO_REF;
+        return 1;
+    }
+    return 0;
+}
+
+static int
+trace_try_inline_buffer_getitem(compiler *c, PyTypeObject *ltp,
+                                PyTypeObject *rtp, _PyJitRef obj_val,
+                                _PyJitRef key_val, _PyJitRef *out_payload)
+{
+    if ((ltp == &PyBytes_Type || ltp == &PyByteArray_Type) &&
+        rtp == &PyLong_Type) {
+        _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+        int buf_kind = (ltp == &PyBytes_Type)
+            ? _PyJIT_BUF_KIND_BYTES : _PyJIT_BUF_KIND_BYTEARRAY;
+        _PyJitRef res = _PyJIT_NO_REF;
+        if (_PyJitIntrinsic_EmitBufferScalarGet(
+                &sink, buf_kind, _PyJIT_BUF_FMT_U8,
+                obj_val, key_val, -1, -1, -1, &res) < 0 || failed(c)) {
+            return -1;
+        }
+        *out_payload = res;
+        return 1;
+    }
+    if (ltp == &PyMemoryView_Type &&
+        (rtp == &PyLong_Type || rtp == &PyTuple_Type)) {
+        int scalar_fmt = trace_classify_const_mv_fmt(c, obj_val);
+        if (scalar_fmt != _PyJIT_BUF_FMT_ANY) {
+            _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+            int buf_kind = (rtp == &PyTuple_Type)
+                ? _PyJIT_BUF_KIND_MEMVIEW_2D : _PyJIT_BUF_KIND_MEMVIEW_1D;
+            _PyJitRef res = _PyJIT_NO_REF;
+            if (_PyJitIntrinsic_EmitBufferScalarGet(
+                    &sink, buf_kind, scalar_fmt,
+                    obj_val, key_val, -1, -1, -1, &res) < 0 || failed(c)) {
+                return -1;
+            }
+            *out_payload = res;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+trace_classify_set_add_key(compiler *c, _PyJitRef key_val)
+{
+    int64_t kword = 0;
+    if (trace_resolve_const_word(c, key_val, &kword)) {
+        PyValueBorrow kv = { (uintptr_t)kword };
+        if (PyValue_IsInlineInt(kv)) {
+            return PyValue_InlineInt64(kv) >= 0 ? 1 : -1;
+        }
+        if (PyValue_IsObject(kv) &&
+            PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(kv))) {
+            return 0;
+        }
+        return -1;
+    }
+    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = c->ir->nins;
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_INLINE_INT, NULL,
+                           key_val, at) == 1 ||
+        kind_of(c, key_val) == _PyTRACE_KIND_INT) {
+        return 1;
+    }
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyUnicode_Type,
+                           key_val, at) == 1) {
+        return 0;
+    }
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if (f->operand == ROP_LOG_CALL_ELEMENT) {
+            if (f->tag == _PyTrace_TAG_INT) {
+                return 1;
+            }
+            if (f->type == (uintptr_t)&PyUnicode_Type) {
+                return 0;
+            }
+        }
+    }
+    return -1;
+}
+
+static int
 trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                              const _PyJitRef *args, int arg_n,
                              int is_bound_cfunc, int is_bound2,
                              _PyJitRef *out_payload)
 {
-    _PyJitEmitSink sink = {
-        .ctx = c,
-        .emit_op = trace_sink_emit_op,
-        .emit_const = trace_sink_emit_const,
-        .emit_guard = trace_sink_emit_guard,
-        .emit_dup = trace_sink_emit_dup,
-        .emit_load_owned = trace_sink_emit_load_owned,
-        .emit_store_owned = trace_sink_emit_store_owned,
-    };
+    _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
     _PyJitRef res = _PyJIT_NO_REF;
     switch (match->desc->id) {
+        case _PyJIT_INTRIN_SET_ADD: {
+            int is_int51 = trace_classify_set_add_key(c, args[2]);
+            if (is_int51 < 0) {
+                return 0;
+            }
+            if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
+                (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
+                _PyJitIntrinsic_EmitSetAdd(&sink, is_int51,
+                                           args[1], args[2], &res) < 0) {
+                return -1;
+            }
+            c->w.effect = 1;
+            break;
+        }
         case _PyJIT_INTRIN_DEQUE_APPEND:
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
                 (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
@@ -1491,6 +1857,51 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
     }
     int handler = (int)(ROP_FIRST_HANDLER + (c->w.tpl - _PyTrace_Templates));
     int arm = _PyIR_DeclaredArm(handler);
+    if (op->op == _PyJIT_OP_obj_DictStore && n == 3 &&
+        arm == ROP_HANDLER_SetItem_Dict) {
+        return trace_try_inline_dict_store(c, args[0], args[1], args[2],
+                                           out_payload);
+    }
+    if ((op->op == _PyJIT_OP_obj_ValueSetItem && n == 3 &&
+         arm == ROP_HANDLER_SetItem_Generic) ||
+        (op->op == _PyJIT_OP_obj_Subscript && n == 2 &&
+         arm == ROP_HANDLER_GetItem_Generic)) {
+        const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+        if (fh == NULL) {
+            const _PyIRWord *wp = &c->act.words[c->w.entry->word];
+            if (IR_D(wp[0]) != IR_FB_SHARED) {
+                fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
+            }
+        }
+        if (fh != NULL && fh->kind == FB_BINARY) {
+            const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+            PyTypeObject *ltp = fb->lhs_version != 0
+                ? _PyType_LookupByVersion(fb->lhs_version) : NULL;
+            if (ltp != NULL && ltp->tp_version_tag != fb->lhs_version) {
+                ltp = NULL;
+            }
+            PyTypeObject *rtp = fb->rhs_version != 0
+                ? _PyType_LookupByVersion(fb->rhs_version) : NULL;
+            if (rtp != NULL && rtp->tp_version_tag != fb->rhs_version) {
+                rtp = NULL;
+            }
+            if (op->op == _PyJIT_OP_obj_ValueSetItem) {
+                if (ltp == &PyDict_Type) {
+                    return trace_try_inline_dict_store(
+                        c, args[0], args[1], args[2], out_payload);
+                }
+                if (ltp != NULL && rtp != NULL) {
+                    return trace_try_inline_buffer_setitem(
+                        c, ltp, rtp, args[0], args[1], args[2], out_payload);
+                }
+            }
+            else if (ltp != NULL && rtp != NULL) {
+                return trace_try_inline_buffer_getitem(
+                    c, ltp, rtp, args[0], args[1], out_payload);
+            }
+        }
+        return 0;
+    }
     if (op->op == _PyJIT_OP_call_ClassValues && n == 4 &&
         arm == ROP_HANDLER_Call_BuiltinClass) {
         return try_inline_int_call(c, args, out_payload);

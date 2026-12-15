@@ -32,6 +32,11 @@ typedef struct _PyJitEmitSink {
                                  int64_t byte_off);
     void      (*emit_store_owned)(void *ctx, _PyJitRef base_ptr,
                                   int64_t byte_off, _PyJitRef owned_val);
+    /* Optional ownership / checked-op / CFG guard helpers. */
+    int       (*emit_close)(void *ctx, _PyJitRef owned_val);
+    _PyJitRef (*emit_checked_op)(void *ctx, uint16_t op, uint8_t rep,
+                                 const _PyJitRef *args, int nargs);
+    int       (*emit_guard_to)(void *ctx, _PyJitRef cond, int32_t fail_bid);
     /* Optional CFG primitives (NULL for straight-line trace sinks). */
     int32_t   (*new_block)(void *ctx, int is_cold);
     void      (*set_block)(void *ctx, int32_t bid);
@@ -195,6 +200,111 @@ extern int _PyJitIntrinsic_EmitPicLadder(
     const int64_t *keys, const int32_t *hit_bids, int nways,
     int hot_ways, int32_t miss_bid,
     _PyJitRef (*reload_key)(void *cb_ctx), void *cb_ctx);
+
+enum {
+    _PyJIT_DICT_VAL_NON_GC    = 0,  /* val proven non-GC (inline int/float/const non-GC) */
+    _PyJIT_DICT_VAL_KNOWN_OBJ = 1,  /* val proven heap object: guard tracked || !HAVE_GC */
+    _PyJIT_DICT_VAL_UNKNOWN   = 2,  /* unknown tag: guard !IsObject || tracked */
+};
+
+enum {
+    _PyJIT_BUF_KIND_BYTES      = 0,  /* bytes[i] -> int */
+    _PyJIT_BUF_KIND_BYTEARRAY  = 1,  /* bytearray[i] <-> int 0..255 */
+    _PyJIT_BUF_KIND_MEMVIEW_1D = 2,  /* memoryview[i] <-> scalar */
+    _PyJIT_BUF_KIND_MEMVIEW_2D = 3,  /* memoryview[i, j] <-> scalar */
+};
+
+enum {
+    _PyJIT_BUF_FMT_ANY = 0,  /* CFG dispatch over d, q/l, i, B (Method JIT) */
+    _PyJIT_BUF_FMT_F64 = 1,  /* 'd' (8B) */
+    _PyJIT_BUF_FMT_I64 = 2,  /* 'q'/'l' (8B) */
+    _PyJIT_BUF_FMT_I32 = 3,  /* 'i' (4B) */
+    _PyJIT_BUF_FMT_U8  = 4,  /* 'B' (1B) */
+};
+
+typedef struct {
+    int key_mode;             /* 0=str, 1=int, 2=ptr */
+    int take_kv;
+    int allow_empty_insert;
+    int u16_cold;             /* 1=cold u16 block, 0=hot u16 block */
+    int cur_cold;
+    int32_t ok_bid;
+    int32_t fallback_bid;
+    int32_t log2_fail_bid;
+    PyObject *const_ko;
+    Py_hash_t const_hash;
+    void (*reload_dkv)(void *cb_ctx, _PyJitRef *out_d,
+                       _PyJitRef *out_k, _PyJitRef *out_v);
+    void *cb_ctx;
+} _PyJitDictSetItemCfg;
+
+/* Shared straight-line dict[key] = val probe-0 overwrite (combined dict,
+ * 3 <= dk_log2_size <= 15, exact str / inline int / const ptr keys). */
+extern int _PyJitIntrinsic_EmitDictSetItemOverwrite(
+    const _PyJitEmitSink *s, int key_kind, int take_kv, int val_gc_state,
+    _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
+    PyObject *const_ko, Py_hash_t const_hash);
+
+/* Shared straight-line dict[key] = val probe-0 empty-slot insert (combined
+ * dict, u8 or u16, exact str / inline int keys). */
+extern int _PyJitIntrinsic_EmitDictSetItemEmpty(
+    const _PyJitEmitSink *s, int key_kind, int is_u16, int take_kv,
+    int val_gc_state, _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
+    PyObject *const_ko, Py_hash_t const_hash);
+
+/* Shared CFG-capable dict[key] = val probe-0 overwrite + empty-slot insert
+ * over _PyJitCfgSink (threads caller's next_slot cleanly via s->alloc_tpl). */
+extern int _PyJitIntrinsic_EmitDictSetItemCfg(
+    const _PyJitCfgSink *s, const _PyJitDictSetItemCfg *cfg,
+    _PyJitRef dict_ref, _PyJitRef hash, _PyJitRef key_cmp, _PyJitRef val_ref);
+
+/* Shared CFG-capable table-driven native buffer scalar access dispatched by
+ * 1-char memoryview format (is_fmt_code == 0) or _Py_BUF_FMT_* (is_fmt_code == 1). */
+extern int _PyJitIntrinsic_EmitBufScalarAccessByFmt(
+    const _PyJitCfgSink *s, int is_store, int is_fmt_code,
+    _PyJitRef fmt_val, _PyJitRef itemsize_ref,
+    _PyJitRef addr, _PyJitRef val,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid);
+
+/* Shared native buffer scalar Get (bytes, bytearray, memoryview 1D/2D).
+ * On CFG sinks (ok_bid >= 0), stores result into ok_pslot and jumps to ok_bid;
+ * on straight-line sinks (ok_bid < 0), writes the result ref to *out_res. */
+extern int _PyJitIntrinsic_EmitBufferScalarGet(
+    const _PyJitEmitSink *s, int buf_kind, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef key_val,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid,
+    _PyJitRef *out_res);
+
+/* Shared native buffer scalar Set (bytearray, memoryview 1D/2D).
+ * When buf_kind == _PyJIT_BUF_KIND_MEMVIEW_2D and pre_k0 != _PyJIT_NO_REF,
+ * uses (pre_k0, pre_k1) directly instead of unpacking a 2-tuple key_val. */
+extern int _PyJitIntrinsic_EmitBufferScalarSet(
+    const _PyJitEmitSink *s, int buf_kind, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef key_val, _PyJitRef val_val,
+    _PyJitRef pre_k0, _PyJitRef pre_k1,
+    int32_t ok_bid, int32_t fallback_bid);
+
+/* Shared guard for a non-negative inline int51 key (hash(v) == v, excludes -1).
+ * On CFG sinks with fail_bid >= 0, guards to fail_bid; otherwise via s->emit_guard.
+ * Writes the unboxed i64 value/hash to *out_hash. */
+extern int _PyJitIntrinsic_GuardNonNegInlineInt(
+    const _PyJitEmitSink *s, _PyJitRef key_val, int32_t fail_bid,
+    _PyJitRef *out_hash);
+
+/* Shared CFG-capable set/frozenset inline-int probe 0..1 over _PyJitCfgSink.
+ * Guards exact set/frozenset (unless set_known != 0), inline int != -1,
+ * probes slots 0..1 using layouts.rop Set.* & SetEntry.* fields, and branches
+ * to yes_bid, no_bid, or fallback_bid (on hash collision, dummy, or probe >= 2). */
+extern int _PyJitIntrinsic_EmitSetContainsIntCfg(
+    const _PyJitCfgSink *s, int set_known,
+    _PyJitRef set_val, _PyJitRef key_val,
+    int32_t yes_bid, int32_t no_bid, int32_t fallback_bid);
+
+/* Shared straight-line set.add(key) probe-0 empty-slot insert fast path for
+ * exact PySetObject with inline int != -1 or exact str (cached hash != -1). */
+extern int _PyJitIntrinsic_EmitSetAdd(
+    const _PyJitEmitSink *s, int is_int51,
+    _PyJitRef set_val, _PyJitRef key_val, _PyJitRef *out_res);
 
 #ifdef __cplusplus
 }

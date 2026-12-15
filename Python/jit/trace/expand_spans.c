@@ -8,6 +8,8 @@
 #include "pycore_dict.h"         // PyDictValues
 #include "pycore_fb_poly.h"      // _PyFbPolyKind, _PyFbPolySnap, _PyFbPoly_SnapshotFromWords()
 #include "pycore_interpframe.h"  // _PyFrame_NumSlotsForCodeObject()
+#include "pycore_typeobject.h"   // _PyType_LookupByVersion(), _PyType_IsNativeBufferLoadEligible()
+#include "jit_intrinsic_emit.h"
 #include "jit_trace.h"        // _Py_TRACE_RECORDING
 
 #if _Py_TRACE_RECORDING
@@ -669,6 +671,274 @@ _PyTraceExpand_SpanBuild(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+static _PyJitRef
+span_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                  int64_t imm, const _PyJitRef *args, int nargs)
+{
+    compiler *c = (compiler *)ctx;
+    uint8_t own = _PyJIT_OWN_NONE;
+    _PyJitRef keeper = _PyJIT_NO_REF;
+    if (rep == _PyJIT_REP_WORD) {
+        if ((_PyJitOp_IsFieldOp(op) || _PyJitOp_IsRawMem(op)) && nargs >= 1) {
+            own = _PyJIT_OWN_BORROWED;
+            keeper = args[0];
+        }
+        else if (_PyJit_Ops[op].pure) {
+            own = _PyJIT_OWN_UNCOUNTED;
+        }
+    }
+    return emit(c, op, rep, own, keeper, _PyJIT_NO_SNAP, field, imm, args, nargs);
+}
+
+static _PyJitRef
+span_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    return konst((compiler *)ctx, rep, val);
+}
+
+static int
+span_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    return _PyTraceExpand_GuardWith((compiler *)ctx, cond, 1, 0);
+}
+
+static _PyJitRef
+span_sink_emit_checked_op(void *ctx, uint16_t op, uint8_t rep,
+                          const _PyJitRef *args, int nargs)
+{
+    compiler *c = (compiler *)ctx;
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE,
+                                           c->w.entry->word);
+    if (failed(c)) {
+        return _PyJIT_NO_REF;
+    }
+    uint8_t own = (rep == _PyJIT_REP_WORD) ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_NONE;
+    return emit(c, op, rep, own, _PyJIT_NO_REF, snap, 0, 0, args, nargs);
+}
+
+static int
+span_const_mv_fmt(compiler *c, _PyJitRef ref)
+{
+    const _PyJitIR *ir = c->ir;
+    for (int hops = 0; hops < 4 && ref < ir->nins; hops++) {
+        const _PyJitIns *ins = &ir->ins[ref];
+        if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+            ref = _PyJitIR_Operands(ir, ins)[0];
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+            PyValueBorrow v = { (uintptr_t)ins->imm };
+            if (!PyValue_IsObject(v)) {
+                return _PyJIT_BUF_FMT_ANY;
+            }
+            PyObject *o = PyValue_AsKnownObjectBorrow(v);
+            if (!PyMemoryView_Check(o)) {
+                return _PyJIT_BUF_FMT_ANY;
+            }
+            const Py_buffer *view = &((PyMemoryViewObject *)o)->view;
+            if (view->format == NULL || view->format[1] != '\0') {
+                return _PyJIT_BUF_FMT_ANY;
+            }
+            switch (view->format[0]) {
+                case 'd': return _PyJIT_BUF_FMT_F64;
+                case 'q': return _PyJIT_BUF_FMT_I64;
+#if SIZEOF_LONG == 8
+                case 'l': return _PyJIT_BUF_FMT_I64;
+#endif
+                case 'i': return _PyJIT_BUF_FMT_I32;
+                case 'B': return _PyJIT_BUF_FMT_U8;
+                default:  return _PyJIT_BUF_FMT_ANY;
+            }
+        }
+        break;
+    }
+    return _PyJIT_BUF_FMT_ANY;
+}
+
+static int
+span_dst_used_as_float(compiler *c, int dst)
+{
+    int cur_slot = dst;
+    int limit = c->w.k + 8;
+    if (limit > c->log->nentries) {
+        limit = c->log->nentries;
+    }
+    for (int k = c->w.k + 1; k < limit; k++) {
+        const _PyTraceLogEntry *e = &c->log->entries[k];
+        if (e->event != _PyTrace_EVENT_NONE) {
+            break;
+        }
+        _PyIRWord w = c->act.words[e->word];
+        int arm = _PyIR_DeclaredArm(e->arm);
+        if (arm == ROP_HANDLER_Add_Float ||
+            (arm >= ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_TTT &&
+             arm <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
+            (arm >= ROP_HANDLER_Compare_Float_LT &&
+             arm <= ROP_HANDLER_Compare_Float_GE)) {
+            if ((int)IR_B(w) == cur_slot || (int)IR_C(w) == cur_slot) {
+                return 1;
+            }
+        }
+        else if (arm >= ROP_HANDLER_TestBranch_Float_TEST_LT &&
+                 arm <= ROP_HANDLER_TestBranch_Float_TEST_GE) {
+            if ((int)IR_A(w) == cur_slot || (int)IR_B(w) == cur_slot) {
+                return 1;
+            }
+        }
+        else if (arm == ROP_HANDLER_Move_Transfer ||
+                 arm == ROP_HANDLER_Move_Copy ||
+                 arm == ROP_HANDLER_LocalWrite_Store ||
+                 arm == ROP_HANDLER_LocalRead_Bound) {
+            if ((int)IR_B(w) == cur_slot) {
+                cur_slot = (int)IR_A(w);
+                continue;
+            }
+        }
+        if ((int)IR_A(w) == cur_slot &&
+            arm != ROP_HANDLER_SetItem_Generic &&
+            arm != ROP_HANDLER_SetItem_Dict &&
+            arm != ROP_HANDLER_SetItem_ListIndex) {
+            break;
+        }
+    }
+    return 0;
+}
+
+static int
+try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
+{
+    if ((c->lp.side && c->w.k == 0) || c->w.knext != c->w.k + 1) {
+        return 0;
+    }
+    uint32_t fb_idx = (uint32_t)IR_D(w0);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(c->act.words, fb_idx);
+    if (fh == NULL || fh->kind != FB_BINARY) {
+        return 0;
+    }
+    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+    if (fb->lhs_version == 0 || fb->rhs_version == 0) {
+        return 0;
+    }
+    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
+    PyTypeObject *rtp = _PyType_LookupByVersion(fb->rhs_version);
+    if (ltp == NULL || ltp->tp_version_tag != fb->lhs_version ||
+        rtp == NULL || rtp->tp_version_tag != fb->rhs_version) {
+        return 0;
+    }
+    int is_bytes = (ltp == &PyBytes_Type && rtp == &PyLong_Type);
+    int is_ba = (ltp == &PyByteArray_Type && rtp == &PyLong_Type);
+    int is_mv_1d = (ltp == &PyMemoryView_Type && rtp == &PyLong_Type);
+    int is_mv_2d = (ltp == &PyMemoryView_Type && rtp == &PyTuple_Type);
+    int is_native_1d = (!is_bytes && !is_ba && !is_mv_1d && !is_mv_2d &&
+                        rtp == &PyLong_Type &&
+                        _PyType_IsNativeBufferLoadEligible(ltp));
+    if (!is_bytes && !is_ba && !is_mv_1d && !is_mv_2d && !is_native_1d) {
+        return 0;
+    }
+
+    int b_slot = (int)IR_B(w0);
+    int c_slot = (int)IR_C(w0);
+    _PyJitRef obj_v = _PyTraceState_ReadSlot(c, b_slot, 0);
+    _PyJitRef key_v = _PyTraceState_ReadSlot(c, c_slot, 0);
+    if (failed(c)) {
+        return -1;
+    }
+
+    _PyJitRef res = _PyJIT_NO_REF;
+    if (is_bytes || is_ba) {
+        _PyJitEmitSink sink = {
+            .ctx = c,
+            .emit_op = span_sink_emit_op,
+            .emit_const = span_sink_emit_const,
+            .emit_guard = span_sink_emit_guard,
+            .emit_checked_op = span_sink_emit_checked_op,
+        };
+        int buf_kind = is_bytes ? _PyJIT_BUF_KIND_BYTES : _PyJIT_BUF_KIND_BYTEARRAY;
+        if (_PyJitIntrinsic_EmitBufferScalarGet(
+                &sink, buf_kind, _PyJIT_BUF_FMT_U8,
+                obj_v, key_v, -1, -1, -1, &res) < 0 || failed(c)) {
+            return -1;
+        }
+    }
+    else if (is_mv_1d || is_mv_2d) {
+        int scalar_fmt = span_const_mv_fmt(c, obj_v);
+        if (scalar_fmt == _PyJIT_BUF_FMT_ANY && span_dst_used_as_float(c, dst)) {
+            scalar_fmt = _PyJIT_BUF_FMT_F64;
+        }
+        if (scalar_fmt != _PyJIT_BUF_FMT_ANY) {
+            _PyJitEmitSink sink = {
+                .ctx = c,
+                .emit_op = span_sink_emit_op,
+                .emit_const = span_sink_emit_const,
+                .emit_guard = span_sink_emit_guard,
+                .emit_checked_op = span_sink_emit_checked_op,
+            };
+            int buf_kind = is_mv_2d ? _PyJIT_BUF_KIND_MEMVIEW_2D
+                                    : _PyJIT_BUF_KIND_MEMVIEW_1D;
+            if (_PyJitIntrinsic_EmitBufferScalarGet(
+                    &sink, buf_kind, scalar_fmt,
+                    obj_v, key_v, -1, -1, -1, &res) < 0 || failed(c)) {
+                return -1;
+            }
+        }
+        else if (is_mv_1d) {
+            is_native_1d = 1;
+        }
+        else {
+            return 0;
+        }
+    }
+    if (is_native_1d) {
+        _PyJitRef bargs[2] = { obj_v, key_v };
+        res = emit(c, _PyJIT_OP_obj_BufferGet1D, _PyJIT_REP_WORD,
+                   _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP,
+                   0, 0, bargs, 2);
+        if (failed(c)) {
+            return -1;
+        }
+        pending_add(c, res);
+        _PyJitRef ni = konst(c, _PyJIT_REP_WORD,
+                             (int64_t)_PyValue_Word(PyValue_NotImplemented));
+        _PyJitRef ok = emit_node(c, _PyJitB_arith_Ne(res, ni),
+                                 _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                                 _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
+            return -1;
+        }
+    }
+
+    c->w.effect = 1;
+    _PyJitRef old_dst;
+    if (publish_dst_home(c, dst, res, &old_dst) < 0) {
+        return -1;
+    }
+    _PyJitRef to_close[2];
+    int nclose = 0;
+    if (!(w0 & IR_F_LOCAL_B) && b_slot != dst &&
+        take_temp_for_close(c, b_slot, to_close, &nclose, 2) < 0) {
+        return -1;
+    }
+    if (!(w0 & IR_F_LOCAL_C) && c_slot != dst && c_slot != b_slot &&
+        take_temp_for_close(c, c_slot, to_close, &nclose, 2) < 0) {
+        return -1;
+    }
+    c->w.published = 1;
+    while (nclose > 0) {
+        if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
+            return -1;
+        }
+    }
+    if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
+        return -1;
+    }
+    return failed(c) ? -1 : 1;
+}
+#endif
+
 /* Expand a residual CallEx, GetAttr, GetItem, Binary, or Add word cleanly in a trace. */
 int
 _PyTraceExpand_ResidualOp(compiler *c)
@@ -679,6 +949,18 @@ _PyTraceExpand_ResidualOp(compiler *c)
     _PyIRWord w0 = head[0];
     int dst = (int)IR_A(w0);
     c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
+
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+    if (family == ROP_FAMILY_GetItem) {
+        int inl = try_inline_residual_buffer_getitem(c, w0, dst);
+        if (inl < 0) {
+            return -1;
+        }
+        if (inl > 0) {
+            return 0;
+        }
+    }
+#endif
 
     /* Guard C stack room before entering a residual call */
     _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,

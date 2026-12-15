@@ -10,7 +10,9 @@
 
 #include "pycore_collections.h"
 #include "pycore_dict.h"
+#include "pycore_gc.h"
 #include "pycore_list.h"
+#include "pycore_object.h"
 #include "pycore_setobject.h"
 #include "pycore_typeobject.h"
 #include "pycore_unicodeobject.h"
@@ -191,11 +193,41 @@ _pyjit_sink_load_u32(const _PyJitEmitSink *s, _PyJitRef base, int64_t off)
 }
 
 static inline int
+_pyjit_sink_guard_to(const _PyJitEmitSink *s, _PyJitRef cond, int32_t fail_bid)
+{
+    if (s->emit_guard_to != NULL && fail_bid >= 0) {
+        return s->emit_guard_to(s->ctx, cond, fail_bid);
+    }
+    return s->emit_guard(s->ctx, cond);
+}
+
+static inline int
 _pyjit_sink_cmp_guard(const _PyJitEmitSink *s, uint16_t cmp_op,
                       _PyJitRef a, _PyJitRef b)
 {
     _PyJitRef cond = _pyjit_sink_binop(s, cmp_op, _PyJIT_REP_BOOL, a, b);
     return s->emit_guard(s->ctx, cond);
+}
+
+static inline int
+_pyjit_sink_cmp_guard_to(const _PyJitEmitSink *s, uint16_t cmp_op,
+                         _PyJitRef a, _PyJitRef b, int32_t fail_bid)
+{
+    _PyJitRef cond = _pyjit_sink_binop(s, cmp_op, _PyJIT_REP_BOOL, a, b);
+    return _pyjit_sink_guard_to(s, cond, fail_bid);
+}
+
+static inline _PyJitRef
+_pyjit_sink_pow2_mask_slot(const _PyJitEmitSink *s, _PyJitRef log2,
+                           _PyJitRef hash, _PyJitRef *out_size)
+{
+    _PyJitRef c_one = s->emit_const(s->ctx, _PyJIT_REP_I64, 1);
+    _PyJitRef size = _pyjit_sink_shl_v(s, c_one, log2);
+    _PyJitRef mask = _pyjit_sink_sub(s, size, c_one);
+    if (out_size != NULL) {
+        *out_size = size;
+    }
+    return _pyjit_sink_and(s, _PyJIT_REP_I64, hash, mask);
 }
 
 static inline int
@@ -818,9 +850,14 @@ _PyJitIntrinsic_EmitSetAddCommitEmpty(const _PyJitEmitSink *s, int take_key,
      * GC-tracked, so lazy set GC tracking stays untouched. */
     _PyJitRef used = _pyjit_sink_load_field(
         s, so, _PyJIT_FIELD_Set_used, _PyJIT_REP_I64, -1);
-    _PyJitRef dk = (take_key || is_int51) ? key_val : s->emit_dup(s->ctx, key_val);
     _pyjit_sink_store_field(s, ep, _PyJIT_FIELD_SetEntry_hash, hash);
-    s->emit_store_owned(s->ctx, ep, (int64_t)offsetof(setentry, key), dk);
+    if (is_int51) {
+        _pyjit_sink_store64(s, ep, (int64_t)offsetof(setentry, key), key_val);
+    }
+    else {
+        _PyJitRef dk = take_key ? key_val : s->emit_dup(s->ctx, key_val);
+        s->emit_store_owned(s->ctx, ep, (int64_t)offsetof(setentry, key), dk);
+    }
     _pyjit_sink_store_field(s, so, _PyJIT_FIELD_Set_fill, fill1);
     _pyjit_sink_store_field(s, so, _PyJIT_FIELD_Set_used,
                             _pyjit_sink_add(s, used, one));
@@ -1490,5 +1527,1427 @@ _PyJitIntrinsic_EmitPicLadder(
             }
         }
     }
+    return 0;
+}
+
+/* ---- Shared Dict SetItem (straight-line + CFG) ------------------------ */
+
+static int
+_pyjit_sink_dict_setup_key(const _PyJitEmitSink *s, int key_kind,
+                           _PyJitRef key_val, PyObject *const_ko,
+                           Py_hash_t const_hash,
+                           _PyJitRef *out_hash, _PyJitRef *out_key_cmp)
+{
+    if (key_kind == _PyJIT_DICT_KEY_CONST_STR) {
+        _PyJitRef kptr = s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                                       (int64_t)(uintptr_t)const_ko);
+        if (const_hash != -1) {
+            *out_hash = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_hash);
+        }
+        else {
+            _PyJitRef h = _pyjit_sink_load_field(
+                s, kptr, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_SIZE, -1);
+            if (_pyjit_sink_guard_ne(
+                    s, h, s->emit_const(s->ctx, _PyJIT_REP_I64, -1)) < 0) {
+                return -1;
+            }
+            *out_hash = h;
+        }
+        *out_key_cmp = kptr;
+        return 0;
+    }
+    if (key_kind == _PyJIT_DICT_KEY_DYN_STR) {
+        _PyJitRef ko = _PyJIT_NO_REF;
+        if (_pyjit_sink_guard_exact_type(s, key_val, &PyUnicode_Type, &ko) < 0) {
+            return -1;
+        }
+        _PyJitRef h = _pyjit_sink_load_field(
+            s, ko, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_SIZE, -1);
+        if (_pyjit_sink_guard_ne(
+                s, h, s->emit_const(s->ctx, _PyJIT_REP_I64, -1)) < 0) {
+            return -1;
+        }
+        *out_hash = h;
+        *out_key_cmp = ko;
+        return 0;
+    }
+    if (key_kind == _PyJIT_DICT_KEY_CONST_INT ||
+        key_kind == _PyJIT_DICT_KEY_CONST_PTR)
+    {
+        *out_hash = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)const_hash);
+        *out_key_cmp = key_val;
+        return 0;
+    }
+    if (key_kind == _PyJIT_DICT_KEY_DYN_INT) {
+        if (_pyjit_sink_guard_inline_int_hash(s, key_val, out_hash) < 0) {
+            return -1;
+        }
+        *out_key_cmp = key_val;
+        return 0;
+    }
+    Py_UNREACHABLE();
+}
+
+static int
+_pyjit_sink_guard_dict_store_header(const _PyJitEmitSink *s,
+                                    _PyJitRef dict_val, _PyJitRef val_val,
+                                    int val_gc_state, _PyJitRef *out_do,
+                                    _PyJitRef *out_keys)
+{
+    _PyJitRef do_ = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, dict_val, &PyDict_Type, &do_) < 0) {
+        return -1;
+    }
+    _PyJitRef wtag = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_watcher_tag, _PyJIT_REP_I64, -1);
+    _PyJitRef watched = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, wtag,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)DICT_WATCHER_MASK));
+    if (_pyjit_sink_guard_eq(s, watched,
+                             s->emit_const(s->ctx, _PyJIT_REP_I64, 0)) < 0) {
+        return -1;
+    }
+    _PyJitRef ma_values = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_guard_eq(s, ma_values,
+                             s->emit_const(s->ctx, _PyJIT_REP_PTR, 0)) < 0) {
+        return -1;
+    }
+#ifdef _Py_NO_GC_HEAD
+    if (val_gc_state != _PyJIT_DICT_VAL_NON_GC) {
+        _PyJitRef gcbits = _pyjit_sink_load_field(
+            s, do_, _PyJIT_FIELD_Object_gc_bits, _PyJIT_REP_I64, -1);
+        _PyJitRef tracked = _pyjit_sink_ne(
+            s,
+            _pyjit_sink_and(s, _PyJIT_REP_I64, gcbits,
+                            s->emit_const(s->ctx, _PyJIT_REP_I64,
+                                          (int64_t)_PyGC_BITS_TRACKED)),
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 0));
+        _PyJitRef gc_ok;
+        if (val_gc_state == _PyJIT_DICT_VAL_KNOWN_OBJ) {
+            _PyJitRef vo = _pyjit_sink_unary(
+                s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, val_val);
+            _PyJitRef vflags = _pyjit_sink_load_field(
+                s, vo, _PyJIT_FIELD_Object_ob_flags, _PyJIT_REP_I64, -1);
+            _PyJitRef non_gc = _pyjit_sink_eq(
+                s,
+                _pyjit_sink_and(s, _PyJIT_REP_I64, vflags,
+                                s->emit_const(s->ctx, _PyJIT_REP_I64,
+                                              (int64_t)_Py_OBJ_HAVE_GC)),
+                s->emit_const(s->ctx, _PyJIT_REP_I64, 0));
+            gc_ok = _pyjit_sink_or(s, _PyJIT_REP_BOOL, tracked, non_gc);
+        }
+        else {
+            _PyJitRef is_obj = _pyjit_sink_unary(
+                s, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, val_val);
+            _PyJitRef non_obj = _pyjit_sink_eq(
+                s, is_obj, s->emit_const(s->ctx, _PyJIT_REP_BOOL, 0));
+            gc_ok = _pyjit_sink_or(s, _PyJIT_REP_BOOL, non_obj, tracked);
+        }
+        if (s->emit_guard(s->ctx, gc_ok) < 0) {
+            return -1;
+        }
+    }
+#else
+    (void)val_val;
+    (void)val_gc_state;
+#endif
+    *out_do = do_;
+    *out_keys = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitDictSetItemOverwrite(
+    const _PyJitEmitSink *s, int key_kind, int take_kv, int val_gc_state,
+    _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
+    PyObject *const_ko, Py_hash_t const_hash)
+{
+    assert(s != NULL && s->emit_close != NULL);
+    _PyJitRef do_ = _PyJIT_NO_REF, keys = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_dict_store_header(s, dict_val, val_val,
+                                            val_gc_state, &do_, &keys) < 0) {
+        return -1;
+    }
+    int is_general = (key_kind != _PyJIT_DICT_KEY_CONST_STR &&
+                      key_kind != _PyJIT_DICT_KEY_DYN_STR);
+    _PyJitRef hash = _PyJIT_NO_REF, key_cmp = _PyJIT_NO_REF;
+    if (_pyjit_sink_dict_setup_key(s, key_kind, key_val, const_ko, const_hash,
+                                   &hash, &key_cmp) < 0) {
+        return -1;
+    }
+    _PyJitRef dk_kind = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
+    if (_pyjit_sink_guard_eq(
+            s, dk_kind,
+            s->emit_const(s->ctx, _PyJIT_REP_I64,
+                          (int64_t)(is_general ? DICT_KEYS_GENERAL
+                                               : DICT_KEYS_UNICODE))) < 0) {
+        return -1;
+    }
+    _PyJitRef log2 = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef log2_adj = _pyjit_sink_sub(
+        s, log2, s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    if (_pyjit_sink_guard_ltu(
+            s, log2_adj, s->emit_const(s->ctx, _PyJIT_REP_I64, 13)) < 0) {
+        return -1;
+    }
+    _PyJitRef c_one = s->emit_const(s->ctx, _PyJIT_REP_I64, 1);
+    _PyJitRef size = _pyjit_sink_shl_v(s, c_one, log2);
+    _PyJitRef mask = _pyjit_sink_sub(s, size, c_one);
+    _PyJitRef slot = _pyjit_sink_and(s, _PyJIT_REP_I64, mask, hash);
+    _PyJitRef wide = _pyjit_sink_shr_v(
+        s, _PyJIT_REP_I64, log2, s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    _PyJitRef ix_off = _pyjit_sink_shl_v(s, slot, wide);
+    _PyJitRef is_last = _pyjit_sink_eq(s, slot, mask);
+    _PyJitRef back = _pyjit_sink_ltu(s, wide, is_last);
+    _PyJitRef safe_off = _pyjit_sink_sub(s, ix_off, back);
+    _PyJitRef ix_shift = _pyjit_sink_shl(s, back, 3);
+    _PyJitRef idx_bytes = _pyjit_sink_shl_v(s, size, wide);
+    _PyJitRef ix_ptr = _pyjit_sink_addr_at(s, keys, safe_off);
+    _PyJitRef shift_mask = _pyjit_sink_shl(s, wide, 3);
+    _PyJitRef ix_mask = _pyjit_sink_sub(
+        s,
+        _pyjit_sink_shl_v(s, s->emit_const(s->ctx, _PyJIT_REP_I64, 0x100),
+                          shift_mask),
+        c_one);
+    _PyJitRef limit = _pyjit_sink_shl_v(
+        s, s->emit_const(s->ctx, _PyJIT_REP_I64, 128), shift_mask);
+    _PyJitRef raw16 = _pyjit_sink_load_u16(
+        s, ix_ptr, (int64_t)offsetof(PyDictKeysObject, dk_indices));
+    _PyJitRef ix = _pyjit_sink_and(
+        s, _PyJIT_REP_I64,
+        _pyjit_sink_shr_v(s, _PyJIT_REP_I64, raw16, ix_shift), ix_mask);
+    if (_pyjit_sink_guard_ltu(s, ix, limit) < 0) {
+        return -1;
+    }
+
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep = _PyJitIntrinsic_EmitDictEntryAddr(
+        s, keys, idx_bytes, ix, is_general, &key_disp, &val_disp);
+    _PyJitRef me_key = _pyjit_sink_load64(
+        s, ep, key_disp, is_general ? _PyJIT_REP_WORD : _PyJIT_REP_PTR);
+    if (_pyjit_sink_guard_eq(s, me_key, key_cmp) < 0) {
+        return -1;
+    }
+    _PyJitRef me_val_chk = _pyjit_sink_load64(s, ep, val_disp, _PyJIT_REP_WORD);
+    if (_pyjit_sink_guard_ne(
+            s, me_val_chk, s->emit_const(s->ctx, _PyJIT_REP_WORD, 0)) < 0) {
+        return -1;
+    }
+
+    /* Commit: all guards passed. Transfer old value ownership, store new value,
+     * and close old value (plus taken key if applicable). */
+    _PyJitRef old_val = s->emit_load_owned(s->ctx, ep, val_disp);
+    _PyJitRef nv = take_kv ? val_val : s->emit_dup(s->ctx, val_val);
+    s->emit_store_owned(s->ctx, ep, val_disp, nv);
+    if (s->emit_close(s->ctx, old_val) < 0) {
+        return -1;
+    }
+    if (take_kv && !is_general && s->emit_close(s->ctx, key_val) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitDictSetItemEmpty(
+    const _PyJitEmitSink *s, int key_kind, int is_u16, int take_kv,
+    int val_gc_state, _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
+    PyObject *const_ko, Py_hash_t const_hash)
+{
+    _PyJitRef do_ = _PyJIT_NO_REF, keys = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_dict_store_header(s, dict_val, val_val,
+                                            val_gc_state, &do_, &keys) < 0) {
+        return -1;
+    }
+    int is_general = (key_kind != _PyJIT_DICT_KEY_CONST_STR &&
+                      key_kind != _PyJIT_DICT_KEY_DYN_STR);
+    _PyJitRef hash = _PyJIT_NO_REF, key_cmp = _PyJIT_NO_REF;
+    if (_pyjit_sink_dict_setup_key(s, key_kind, key_val, const_ko, const_hash,
+                                   &hash, &key_cmp) < 0) {
+        return -1;
+    }
+    _PyJitRef dk_kind = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
+    if (_pyjit_sink_guard_eq(
+            s, dk_kind,
+            s->emit_const(s->ctx, _PyJIT_REP_I64,
+                          (int64_t)(is_general ? DICT_KEYS_GENERAL
+                                               : DICT_KEYS_UNICODE))) < 0) {
+        return -1;
+    }
+    _PyJitRef log2 = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef log2_adj = _pyjit_sink_sub(
+        s, log2, s->emit_const(s->ctx, _PyJIT_REP_I64, is_u16 ? 8 : 3));
+    if (_pyjit_sink_guard_ltu(
+            s, log2_adj,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, is_u16 ? 8 : 5)) < 0) {
+        return -1;
+    }
+    _PyJitRef size = _PyJIT_NO_REF;
+    _PyJitRef slot = _pyjit_sink_pow2_mask_slot(s, log2, hash, &size);
+    int64_t empty_val = 0;
+    _PyJitRef ix = _PyJitIntrinsic_EmitDictLoadIndexWidth(
+        s, keys, size, slot, is_u16, NULL, &empty_val, NULL);
+    if (_pyjit_sink_guard_eq(
+            s, ix, s->emit_const(s->ctx, _PyJIT_REP_I64, empty_val)) < 0) {
+        return -1;
+    }
+    int trace_str_immortal = (!is_general && s->new_block == NULL &&
+                              const_ko != NULL && _Py_IsImmortal(const_ko));
+    int trace_str_mortal = (!is_general && s->new_block == NULL &&
+                            !trace_str_immortal);
+    if (trace_str_mortal) {
+        _PyJitRef tag = _pyjit_sink_and(
+            s, _PyJIT_REP_I64, key_val,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)Py_TAG_REFCNT));
+        if (_pyjit_sink_guard_eq(s, tag,
+                                 s->emit_const(s->ctx, _PyJIT_REP_I64, 0)) < 0) {
+            return -1;
+        }
+    }
+
+    _PyJitRef ep = _PyJitIntrinsic_EmitDictReserveEmptyWidth(
+        s, is_general, is_u16, keys, size, slot);
+    if (ep == _PyJIT_NO_REF) {
+        return -1;
+    }
+    if (trace_str_mortal || trace_str_immortal) {
+        int64_t key_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
+                           (int64_t)offsetof(PyDictUnicodeEntry, me_key);
+        int64_t val_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
+                           (int64_t)offsetof(PyDictUnicodeEntry, me_value);
+        _PyJitRef zero = s->emit_const(s->ctx, _PyJIT_REP_I64, 0);
+        _PyJitRef one = s->emit_const(s->ctx, _PyJIT_REP_I64, 1);
+        _pyjit_sink_store_field(s, keys, _PyJIT_FIELD_DictKeys_version, zero);
+        if (trace_str_immortal) {
+            _pyjit_sink_store64(s, ep, key_disp, key_cmp);
+        }
+        else {
+            _PyJitRef dk = take_kv ? key_val : s->emit_dup(s->ctx, key_val);
+            s->emit_store_owned(s->ctx, ep, key_disp, dk);
+        }
+        _PyJitRef dv = take_kv ? val_val : s->emit_dup(s->ctx, val_val);
+        s->emit_store_owned(s->ctx, ep, val_disp, dv);
+        _PyJitRef usable = _pyjit_sink_load_field(
+            s, keys, _PyJIT_FIELD_DictKeys_usable, _PyJIT_REP_I64, -1);
+        _PyJitRef n = _pyjit_sink_load_field(
+            s, keys, _PyJIT_FIELD_DictKeys_nentries, _PyJIT_REP_I64, -1);
+        _PyJitRef used = _pyjit_sink_load_field(
+            s, do_, _PyJIT_FIELD_Dict_used, _PyJIT_REP_I64, -1);
+        _pyjit_sink_store_field(s, keys, _PyJIT_FIELD_DictKeys_usable,
+                                _pyjit_sink_sub(s, usable, one));
+        _pyjit_sink_store_field(s, keys, _PyJIT_FIELD_DictKeys_nentries,
+                                _pyjit_sink_add(s, n, one));
+        _pyjit_sink_store_field(s, do_, _PyJIT_FIELD_Dict_used,
+                                _pyjit_sink_add(s, used, one));
+        return 0;
+    }
+    _PyJitIntrinsic_EmitDictCommitEmpty(
+        s, is_general, take_kv, do_, keys, ep, hash, key_val, val_val);
+    return 0;
+}
+
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+static int
+_pyjit_populate_dict_empty_cfg_block(const _PyJitCfgSink *s,
+                                     const _PyJitDictSetItemCfg *cfg,
+                                     int32_t bid, int is_general, int is_u16)
+{
+    s->set_block(s->ctx, bid);
+    _PyJitRef d = _PyJIT_NO_REF, k = _PyJIT_NO_REF, v = _PyJIT_NO_REF;
+    cfg->reload_dkv(cfg->cb_ctx, &d, &k, &v);
+    _PyJitRef do_ = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject,
+                                      _PyJIT_REP_PTR, d);
+    _PyJitRef keys = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    _PyJitRef log2 = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef hash;
+    if (cfg->const_hash != -1) {
+        hash = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)cfg->const_hash);
+    }
+    else if (!is_general) {
+        _PyJitRef ko = (cfg->const_ko != NULL)
+            ? s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                            (int64_t)(uintptr_t)cfg->const_ko)
+            : _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, k);
+        hash = _pyjit_sink_load_field(
+            s, ko, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+    }
+    else {
+        hash = _pyjit_sink_unary(s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, k);
+    }
+    _PyJitRef size = _PyJIT_NO_REF;
+    _PyJitRef slot = _pyjit_sink_pow2_mask_slot(s, log2, hash, &size);
+    _PyJitRef ep = _PyJitIntrinsic_EmitDictReserveEmptyWidth(
+        s, is_general, is_u16, keys, size, slot);
+    if (ep == _PyJIT_NO_REF) {
+        return -1;
+    }
+    _PyJitIntrinsic_EmitDictCommitEmpty(
+        s, is_general, cfg->take_kv, do_, keys, ep, hash, k, v);
+    s->jump(s->ctx, cfg->ok_bid);
+    return 0;
+}
+#endif
+
+static int
+_pyjit_emit_dict_setitem_tail(const _PyJitCfgSink *s,
+                              const _PyJitDictSetItemCfg *cfg,
+                              _PyJitRef keys, _PyJitRef size, _PyJitRef slot,
+                              _PyJitRef key_cmp, _PyJitRef key_ref,
+                              _PyJitRef val_ref, int is_general, int is_u16,
+                              int32_t empty_bid, int32_t ow_bid,
+                              uint16_t ep_tpl,
+                              int64_t *out_key_disp, int64_t *out_val_disp)
+{
+    _PyJitRef idx_bytes = _PyJIT_NO_REF;
+    int64_t empty_val = 0, limit = 0;
+    _PyJitRef ix = _PyJitIntrinsic_EmitDictLoadIndexWidth(
+        s, keys, size, slot, is_u16, &idx_bytes, &empty_val, &limit);
+    if (empty_bid >= 0) {
+        if (_pyjit_sink_cmp_guard_to(
+                s, _PyJIT_OP_arith_Ne, ix,
+                s->emit_const(s->ctx, _PyJIT_REP_I64, empty_val),
+                empty_bid) < 0) {
+            return -1;
+        }
+    }
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_LtU, ix,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, limit),
+            cfg->fallback_bid) < 0) {
+        return -1;
+    }
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep_base = _PyJitIntrinsic_EmitDictEntryAddr(
+        s, keys, idx_bytes, ix, is_general, &key_disp, &val_disp);
+    if (out_key_disp != NULL) {
+        *out_key_disp = key_disp;
+    }
+    if (out_val_disp != NULL) {
+        *out_val_disp = val_disp;
+    }
+    if (ow_bid >= 0) {
+        s->store_tpl(s->ctx, ep_tpl, ep_base);
+        s->jump(s->ctx, ow_bid);
+        return 0;
+    }
+    _PyJitRef me_key = _pyjit_sink_load64(
+        s, ep_base, key_disp, is_general ? _PyJIT_REP_WORD : _PyJIT_REP_PTR);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Eq, me_key, key_cmp,
+                                 cfg->fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef me_val = _pyjit_sink_load64(s, ep_base, val_disp, _PyJIT_REP_WORD);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Ne, me_val,
+            s->emit_const(s->ctx, _PyJIT_REP_WORD, 0), cfg->fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef nv = cfg->take_kv ? val_ref : s->emit_dup(s->ctx, val_ref);
+    s->emit_store_owned(s->ctx, ep_base, val_disp, nv);
+    if (s->emit_close(s->ctx, me_val) < 0) {
+        return -1;
+    }
+    if (cfg->take_kv && !is_general && s->emit_close(s->ctx, key_ref) < 0) {
+        return -1;
+    }
+    s->jump(s->ctx, cfg->ok_bid);
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitDictSetItemCfg(const _PyJitCfgSink *s,
+                                   const _PyJitDictSetItemCfg *cfg,
+                                   _PyJitRef dict_ref, _PyJitRef hash,
+                                   _PyJitRef key_cmp, _PyJitRef val_ref)
+{
+    assert(s != NULL && s->new_block != NULL && s->set_block != NULL &&
+           s->jump != NULL && s->emit_close != NULL && cfg->reload_dkv != NULL);
+    int is_general = (cfg->key_mode != 0);
+    int32_t fb = cfg->fallback_bid;
+    _PyJitRef do_ = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject,
+                                      _PyJIT_REP_PTR, dict_ref);
+    _PyJitRef dtp = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, dtp,
+            s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                          (int64_t)(uintptr_t)&PyDict_Type), fb) < 0) {
+        return -1;
+    }
+    _PyJitRef wtag = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_watcher_tag, _PyJIT_REP_I64, -1);
+    _PyJitRef watched = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, wtag,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)DICT_WATCHER_MASK));
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, watched,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fb) < 0) {
+        return -1;
+    }
+    _PyJitRef ma_values = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, ma_values,
+            s->emit_const(s->ctx, _PyJIT_REP_PTR, 0), fb) < 0) {
+        return -1;
+    }
+    _PyJitRef keys = _pyjit_sink_load_field(
+        s, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    _PyJitRef dk_kind = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
+    int want_kind = is_general ? DICT_KEYS_GENERAL : DICT_KEYS_UNICODE;
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, dk_kind,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)want_kind), fb) < 0) {
+        return -1;
+    }
+
+    int32_t u16_bid = s->new_block(s->ctx, cfg->u16_cold);
+    if (u16_bid < 0) {
+        return -1;
+    }
+    int32_t ow_bid = -1;
+    uint16_t ep_tpl = 0;
+    if (s->alloc_tpl != NULL && s->load_tpl != NULL && s->store_tpl != NULL &&
+        s->alloc_tpl(s->ctx, 1, &ep_tpl))
+    {
+        ow_bid = s->new_block(s->ctx, cfg->cur_cold);
+        if (ow_bid < 0) {
+            return -1;
+        }
+    }
+    int32_t empty_u8 = -1, empty_u16 = -1;
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+    if (cfg->allow_empty_insert) {
+        empty_u8 = s->new_block(s->ctx, cfg->cur_cold);
+        if (empty_u8 < 0) {
+            return -1;
+        }
+        if (!cfg->u16_cold) {
+            empty_u16 = s->new_block(s->ctx, 0);
+            if (empty_u16 < 0) {
+                return -1;
+            }
+        }
+    }
+#endif
+
+    /* Hot u8 path: 3 <= dk_log2_size <= 7 (else u16_bid). */
+    _PyJitRef log2 = _pyjit_sink_load_field(
+        s, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef log2_u8 = _pyjit_sink_sub(
+        s, log2, s->emit_const(s->ctx, _PyJIT_REP_I64, 3));
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_LtU, log2_u8,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 5), u16_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef size = _PyJIT_NO_REF;
+    _PyJitRef slot = _pyjit_sink_pow2_mask_slot(s, log2, hash, &size);
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef d_tmp = _PyJIT_NO_REF, k_tmp = _PyJIT_NO_REF, v_tmp = _PyJIT_NO_REF;
+    if (ow_bid < 0 && cfg->take_kv && !is_general) {
+        cfg->reload_dkv(cfg->cb_ctx, &d_tmp, &k_tmp, &v_tmp);
+    }
+    if (_pyjit_emit_dict_setitem_tail(s, cfg, keys, size, slot, key_cmp, k_tmp,
+                                      val_ref, is_general, 0, empty_u8,
+                                      ow_bid, ep_tpl, &key_disp, &val_disp) < 0) {
+        return -1;
+    }
+
+    /* Sibling u16 path: 8 <= dk_log2_size <= 15 (else log2_fail_bid). */
+    s->set_block(s->ctx, u16_bid);
+    _PyJitRef ud = _PyJIT_NO_REF, uk = _PyJIT_NO_REF, uv = _PyJIT_NO_REF;
+    cfg->reload_dkv(cfg->cb_ctx, &ud, &uk, &uv);
+    _PyJitRef udo = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject,
+                                      _PyJIT_REP_PTR, ud);
+    _PyJitRef ukeys = _pyjit_sink_load_field(
+        s, udo, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    _PyJitRef ulog2 = _pyjit_sink_load_field(
+        s, ukeys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef log2_u16 = _pyjit_sink_sub(
+        s, ulog2, s->emit_const(s->ctx, _PyJIT_REP_I64, 8));
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_LtU, log2_u16,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 8), cfg->log2_fail_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef ukey_cmp = _PyJIT_NO_REF, uhash;
+    if (cfg->key_mode == 0) {
+        ukey_cmp = (cfg->const_ko != NULL)
+            ? s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                            (int64_t)(uintptr_t)cfg->const_ko)
+            : _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, uk);
+        uhash = (cfg->const_hash != -1)
+            ? s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)cfg->const_hash)
+            : _pyjit_sink_load_field(
+                  s, ukey_cmp, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+    }
+    else if (cfg->key_mode == 1) {
+        ukey_cmp = uk;
+        uhash = (cfg->const_hash != -1)
+            ? s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)cfg->const_hash)
+            : _pyjit_sink_unary(s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, uk);
+    }
+    else {
+        ukey_cmp = uk;
+        if (cfg->const_hash != -1) {
+            uhash = s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)cfg->const_hash);
+        }
+        else {
+            _PyJitRef upko = _pyjit_sink_unary(
+                s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, uk);
+            uhash = _pyjit_sink_shr_v(
+                s, _PyJIT_REP_PTR, upko, s->emit_const(s->ctx, _PyJIT_REP_I64, 4));
+        }
+    }
+    _PyJitRef usize = _PyJIT_NO_REF;
+    _PyJitRef uslot = _pyjit_sink_pow2_mask_slot(s, ulog2, uhash, &usize);
+    if (_pyjit_emit_dict_setitem_tail(s, cfg, ukeys, usize, uslot, ukey_cmp, uk,
+                                      uv, is_general, 1, empty_u16,
+                                      ow_bid, ep_tpl, NULL, NULL) < 0) {
+        return -1;
+    }
+
+    if (ow_bid >= 0) {
+        s->set_block(s->ctx, ow_bid);
+        _PyJitRef ep_base = s->load_tpl(s->ctx, ep_tpl, _PyJIT_REP_PTR);
+        _PyJitRef od = _PyJIT_NO_REF, ok = _PyJIT_NO_REF, ov = _PyJIT_NO_REF;
+        cfg->reload_dkv(cfg->cb_ctx, &od, &ok, &ov);
+        _PyJitRef ok_cmp;
+        if (cfg->key_mode == 0) {
+            ok_cmp = (cfg->const_ko != NULL)
+                ? s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                                (int64_t)(uintptr_t)cfg->const_ko)
+                : _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, ok);
+        }
+        else {
+            ok_cmp = ok;
+        }
+        _PyJitRef me_key = _pyjit_sink_load64(
+            s, ep_base, key_disp, is_general ? _PyJIT_REP_WORD : _PyJIT_REP_PTR);
+        if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Eq, me_key, ok_cmp, fb) < 0) {
+            return -1;
+        }
+        _PyJitRef me_val = _pyjit_sink_load64(s, ep_base, val_disp, _PyJIT_REP_WORD);
+        if (_pyjit_sink_cmp_guard_to(
+                s, _PyJIT_OP_arith_Ne, me_val,
+                s->emit_const(s->ctx, _PyJIT_REP_WORD, 0), fb) < 0) {
+            return -1;
+        }
+        _PyJitRef nv = cfg->take_kv ? ov : s->emit_dup(s->ctx, ov);
+        s->emit_store_owned(s->ctx, ep_base, val_disp, nv);
+        if (s->emit_close(s->ctx, me_val) < 0) {
+            return -1;
+        }
+        if (cfg->take_kv && !is_general && s->emit_close(s->ctx, ok) < 0) {
+            return -1;
+        }
+        s->jump(s->ctx, cfg->ok_bid);
+    }
+
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+    if (empty_u8 >= 0 &&
+        _pyjit_populate_dict_empty_cfg_block(s, cfg, empty_u8, is_general, 0) < 0) {
+        return -1;
+    }
+    if (empty_u16 >= 0 &&
+        _pyjit_populate_dict_empty_cfg_block(s, cfg, empty_u16, is_general, 1) < 0) {
+        return -1;
+    }
+#endif
+    return 0;
+}
+
+/* ---- Shared Native Buffer Scalar Get/Set ------------------------------ */
+
+typedef struct {
+    int scalar_fmt;
+    int fmt_code;
+    char mv_ch;
+    char mv_alt_ch;
+    uint8_t width;
+} _PyJitBufScalarDesc;
+
+static const _PyJitBufScalarDesc _PYJIT_BUF_SCALAR_FMTS[] = {
+    { _PyJIT_BUF_FMT_F64, _Py_BUF_FMT_F64, 'd', 0, 8 },
+#if SIZEOF_LONG == 8
+    { _PyJIT_BUF_FMT_I64, _Py_BUF_FMT_I64, 'q', 'l', 8 },
+#else
+    { _PyJIT_BUF_FMT_I64, _Py_BUF_FMT_I64, 'q', 0, 8 },
+#endif
+    { _PyJIT_BUF_FMT_I32, _Py_BUF_FMT_I32, 'i', 0, 4 },
+    { _PyJIT_BUF_FMT_U8,  _Py_BUF_FMT_U8,  'B', 0, 1 },
+};
+
+static inline void
+_pyjit_sink_store_width(const _PyJitEmitSink *s, _PyJitRef addr,
+                        _PyJitRef val, uint8_t width)
+{
+    if (width == 1) {
+        _pyjit_sink_store8(s, addr, 0, val);
+    }
+    else if (width == 4) {
+        _pyjit_sink_store32(s, addr, 0, val);
+    }
+    else {
+        _pyjit_sink_store64(s, addr, 0, val);
+    }
+}
+
+static int
+_pyjit_sink_emit_buf_scalar_body(const _PyJitEmitSink *s,
+                                 const _PyJitBufScalarDesc *d,
+                                 int is_store, _PyJitRef addr, _PyJitRef val,
+                                 int32_t fallback_bid, _PyJitRef *out_res)
+{
+    if (!is_store) {
+        _PyJitRef out_w = _PyJIT_NO_REF;
+        switch (d->scalar_fmt) {
+            case _PyJIT_BUF_FMT_F64: {
+                assert(s->emit_checked_op != NULL);
+                _PyJitRef fv = _pyjit_sink_load64(s, addr, 0, _PyJIT_REP_F64);
+                out_w = s->emit_checked_op(s->ctx, _PyJIT_OP_val_FloatWord,
+                                           _PyJIT_REP_WORD, &fv, 1);
+                if (out_w == _PyJIT_NO_REF) {
+                    return -1;
+                }
+                break;
+            }
+            case _PyJIT_BUF_FMT_I64: {
+                _PyJitRef qv = _pyjit_sink_load64(s, addr, 0, _PyJIT_REP_I64);
+                _PyJitRef outside = _pyjit_sink_unary(
+                    s, _PyJIT_OP_val_IntOutsideInline, _PyJIT_REP_BOOL, qv);
+                if (_pyjit_sink_cmp_guard_to(
+                        s, _PyJIT_OP_arith_Eq, outside,
+                        s->emit_const(s->ctx, _PyJIT_REP_BOOL, 0),
+                        fallback_bid) < 0) {
+                    return -1;
+                }
+                out_w = _pyjit_sink_unary(
+                    s, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, qv);
+                break;
+            }
+            case _PyJIT_BUF_FMT_I32: {
+                _PyJitRef raw = _pyjit_sink_load_u32(s, addr, 0);
+                _PyJitRef sb = s->emit_const(
+                    s->ctx, _PyJIT_REP_I64, (int64_t)0x80000000LL);
+                _PyJitRef sv = _pyjit_sink_sub(
+                    s, _pyjit_sink_binop(s, _PyJIT_OP_arith_Xor,
+                                         _PyJIT_REP_I64, raw, sb),
+                    sb);
+                out_w = _pyjit_sink_unary(
+                    s, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, sv);
+                break;
+            }
+            case _PyJIT_BUF_FMT_U8: {
+                _PyJitRef bv = _pyjit_sink_load_u8(s, addr, 0);
+                out_w = _pyjit_sink_unary(
+                    s, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, bv);
+                break;
+            }
+            default:
+                Py_UNREACHABLE();
+        }
+        if (out_res != NULL) {
+            *out_res = out_w;
+        }
+        return 0;
+    }
+
+    if (d->scalar_fmt == _PyJIT_BUF_FMT_F64) {
+        _PyJitRef zero_f = s->emit_const(
+            s->ctx, _PyJIT_REP_WORD,
+            (int64_t)_PyValue_Word(PyValue_FromDouble(0.0)));
+        _PyJitRef is_num = _pyjit_sink_binop(
+            s, _PyJIT_OP_val_FloatOperands, _PyJIT_REP_BOOL, val, zero_f);
+        if (_pyjit_sink_guard_to(s, is_num, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef fv = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_AsDouble, _PyJIT_REP_F64, val);
+        _pyjit_sink_store_width(s, addr, fv, d->width);
+        return 0;
+    }
+
+    _PyJitRef is_int = _pyjit_sink_binop(
+        s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, val, val);
+    if (_pyjit_sink_guard_to(s, is_int, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef iv = _pyjit_sink_unary(
+        s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, val);
+    if (d->scalar_fmt == _PyJIT_BUF_FMT_I32) {
+        _PyJitRef biased = _pyjit_sink_add(
+            s, iv, s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)1 << 31));
+        if (_pyjit_sink_cmp_guard_to(
+                s, _PyJIT_OP_arith_LtU, biased,
+                s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)1 << 32),
+                fallback_bid) < 0) {
+            return -1;
+        }
+    }
+    else if (d->scalar_fmt == _PyJIT_BUF_FMT_U8) {
+        if (_pyjit_sink_cmp_guard_to(
+                s, _PyJIT_OP_arith_LtU, iv,
+                s->emit_const(s->ctx, _PyJIT_REP_I64, 256),
+                fallback_bid) < 0) {
+            return -1;
+        }
+    }
+    _pyjit_sink_store_width(s, addr, iv, d->width);
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitBufScalarAccessByFmt(
+    const _PyJitCfgSink *s, int is_store, int is_fmt_code,
+    _PyJitRef fmt_val, _PyJitRef itemsize_ref,
+    _PyJitRef addr, _PyJitRef val,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid)
+{
+    static_assert(sizeof(double) == 8 && sizeof(int) == 4 &&
+                  sizeof(long long) == 8,
+                  "buffer inline scalar access assumes standard scalar sizes");
+    assert(s != NULL && s->new_block != NULL && s->set_block != NULL &&
+           s->jump != NULL && s->alloc_tpl != NULL &&
+           s->load_tpl != NULL && s->store_tpl != NULL);
+    const size_t nfmts = Py_ARRAY_LENGTH(_PYJIT_BUF_SCALAR_FMTS);
+    int need_itemsize = (!is_fmt_code && itemsize_ref != _PyJIT_NO_REF);
+    uint16_t tpl_need = (uint16_t)(2u + (need_itemsize ? 1u : 0u) +
+                                   (is_store ? 1u : 0u));
+    uint16_t tpl_cur = 0;
+    if (!s->alloc_tpl(s->ctx, tpl_need, &tpl_cur)) {
+        s->jump(s->ctx, fallback_bid);
+        return 0;
+    }
+    uint16_t addr_tpl = tpl_cur++;
+    uint16_t fmt_tpl = tpl_cur++;
+    int16_t itemsize_tpl = need_itemsize ? (int16_t)(tpl_cur++) : -1;
+    int16_t val_tpl = is_store ? (int16_t)(tpl_cur++) : -1;
+    s->store_tpl(s->ctx, addr_tpl, addr);
+    s->store_tpl(s->ctx, fmt_tpl, fmt_val);
+    if (itemsize_tpl >= 0) {
+        s->store_tpl(s->ctx, (uint16_t)itemsize_tpl, itemsize_ref);
+    }
+    if (val_tpl >= 0) {
+        s->store_tpl(s->ctx, (uint16_t)val_tpl, val);
+    }
+
+    int32_t chk_bid[Py_ARRAY_LENGTH(_PYJIT_BUF_SCALAR_FMTS)];
+    chk_bid[0] = -1;
+    for (size_t i = 1; i < nfmts; i++) {
+        chk_bid[i] = s->new_block(s->ctx, 0);
+        if (chk_bid[i] < 0) {
+            return -1;
+        }
+    }
+
+    for (size_t i = 0; i < nfmts; i++) {
+        const _PyJitBufScalarDesc *d = &_PYJIT_BUF_SCALAR_FMTS[i];
+        int32_t miss_bid = (i + 1 < nfmts) ? chk_bid[i + 1] : fallback_bid;
+        _PyJitRef cur_fmt = fmt_val, cur_addr = addr;
+        _PyJitRef cur_val = val, cur_isz = itemsize_ref;
+        if (i > 0) {
+            s->set_block(s->ctx, chk_bid[i]);
+            cur_fmt = s->load_tpl(s->ctx, fmt_tpl, _PyJIT_REP_I64);
+            cur_addr = s->load_tpl(s->ctx, addr_tpl, _PyJIT_REP_PTR);
+            if (itemsize_tpl >= 0) {
+                cur_isz = s->load_tpl(s->ctx, (uint16_t)itemsize_tpl, _PyJIT_REP_I64);
+            }
+            if (val_tpl >= 0) {
+                cur_val = s->load_tpl(s->ctx, (uint16_t)val_tpl, _PyJIT_REP_WORD);
+            }
+        }
+
+        int64_t tag = is_fmt_code ? (int64_t)d->fmt_code
+                                  : (int64_t)(unsigned char)d->mv_ch;
+        if (!is_fmt_code && d->mv_alt_ch != 0) {
+            _PyJitRef eq0 = _pyjit_sink_eq(
+                s, cur_fmt, s->emit_const(s->ctx, _PyJIT_REP_I64, tag));
+            _PyJitRef eq1 = _pyjit_sink_eq(
+                s, cur_fmt,
+                s->emit_const(s->ctx, _PyJIT_REP_I64,
+                              (int64_t)(unsigned char)d->mv_alt_ch));
+            _PyJitRef matched = _pyjit_sink_or(s, _PyJIT_REP_BOOL, eq0, eq1);
+            if (_pyjit_sink_guard_to(s, matched, miss_bid) < 0) {
+                return -1;
+            }
+        }
+        else if (_pyjit_sink_cmp_guard_to(
+                     s, _PyJIT_OP_arith_Eq, cur_fmt,
+                     s->emit_const(s->ctx, _PyJIT_REP_I64, tag),
+                     miss_bid) < 0) {
+            return -1;
+        }
+
+        if (!is_fmt_code && cur_isz != _PyJIT_NO_REF) {
+            if (_pyjit_sink_cmp_guard_to(
+                    s, _PyJIT_OP_arith_Eq, cur_isz,
+                    s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)d->width),
+                    fallback_bid) < 0) {
+                return -1;
+            }
+        }
+        _PyJitRef out_w = _PyJIT_NO_REF;
+        if (_pyjit_sink_emit_buf_scalar_body(s, d, is_store, cur_addr, cur_val,
+                                             fallback_bid, &out_w) < 0) {
+            return -1;
+        }
+        if (!is_store && ok_pslot >= 0) {
+            s->store_tpl(s->ctx, (uint16_t)ok_pslot, out_w);
+        }
+        s->jump(s->ctx, ok_bid);
+    }
+    return 0;
+}
+
+static int
+_pyjit_sink_emit_mv_probe_addr(const _PyJitEmitSink *s, _PyJitRef obj_val,
+                               _PyJitRef key_val, int is_2d, int need_writable,
+                               _PyJitRef pre_k0, _PyJitRef pre_k1,
+                               int32_t fallback_bid,
+                               _PyJitRef *out_fmt_ch, _PyJitRef *out_itemsize,
+                               _PyJitRef *out_addr)
+{
+    _PyJitRef mv = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, obj_val, &PyMemoryView_Type, &mv) < 0) {
+        return -1;
+    }
+    _PyJitRef flags = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_flags, _PyJIT_REP_I64, -1);
+    _PyJitRef rel = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, flags,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)_Py_MEMORYVIEW_RELEASED));
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, rel,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
+        return -1;
+    }
+    if (need_writable) {
+        _PyJitRef ro = _pyjit_sink_load_field(
+            s, mv, _PyJIT_FIELD_MemoryView_readonly, _PyJIT_REP_I64, -1);
+        if (_pyjit_sink_cmp_guard_to(
+                s, _PyJIT_OP_arith_Eq, ro,
+                s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef ndim = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_ndim, _PyJIT_REP_I64, -1);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, ndim,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, is_2d ? 2 : 1),
+            fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef zptr = s->emit_const(s->ctx, _PyJIT_REP_PTR, 0);
+    _PyJitRef suboff = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_suboffsets, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Eq, suboff, zptr,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef fmt = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_format, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Ne, fmt, zptr,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef c0 = _pyjit_sink_load_u8(s, fmt, 0);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Ne, c0,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef c1 = _pyjit_sink_load_u8(s, fmt, 1);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, c1,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef itemsize = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_itemsize, _PyJIT_REP_I64, -1);
+    _PyJitRef shape = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_shape, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Ne, shape, zptr,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef strides = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_strides, _PyJIT_REP_PTR, -1);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Ne, strides, zptr,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef buf = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_buf, _PyJIT_REP_PTR, -1);
+
+    if (!is_2d) {
+        _PyJitRef is_int = _pyjit_sink_binop(
+            s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, key_val, key_val);
+        if (_pyjit_sink_guard_to(s, is_int, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef i0 = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, key_val);
+        _PyJitRef sh0 = _pyjit_sink_load64(s, shape, 0, _PyJIT_REP_I64);
+        if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_LtU, i0, sh0,
+                                     fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef s0 = _pyjit_sink_load64(s, strides, 0, _PyJIT_REP_I64);
+        *out_addr = _pyjit_sink_addr_at(s, buf, _pyjit_sink_mul(s, i0, s0));
+    }
+    else {
+        _PyJitRef k0 = pre_k0, k1 = pre_k1;
+        if (k0 == _PyJIT_NO_REF) {
+            _PyJitRef ktup = _PyJIT_NO_REF;
+            if (_pyjit_sink_guard_exact_type(s, key_val, &PyTuple_Type, &ktup) < 0) {
+                return -1;
+            }
+            _PyJitRef ksz = _pyjit_sink_load_field(
+                s, ktup, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_I64, -1);
+            if (_pyjit_sink_cmp_guard_to(
+                    s, _PyJIT_OP_arith_Eq, ksz,
+                    s->emit_const(s->ctx, _PyJIT_REP_I64, 2), fallback_bid) < 0) {
+                return -1;
+            }
+            k0 = _pyjit_sink_load_field(
+                s, ktup, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD, 0);
+            k1 = _pyjit_sink_load_field(
+                s, ktup, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD, 1);
+        }
+        _PyJitRef both = _pyjit_sink_binop(
+            s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, k0, k1);
+        if (_pyjit_sink_guard_to(s, both, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef i0 = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, k0);
+        _PyJitRef i1 = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, k1);
+        _PyJitRef sh0 = _pyjit_sink_load64(s, shape, 0, _PyJIT_REP_I64);
+        if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_LtU, i0, sh0,
+                                     fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef sh1 = _pyjit_sink_load64(
+            s, shape, (int64_t)sizeof(Py_ssize_t), _PyJIT_REP_I64);
+        if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_LtU, i1, sh1,
+                                     fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef s0 = _pyjit_sink_load64(s, strides, 0, _PyJIT_REP_I64);
+        _PyJitRef s1 = _pyjit_sink_load64(
+            s, strides, (int64_t)sizeof(Py_ssize_t), _PyJIT_REP_I64);
+        _PyJitRef off = _pyjit_sink_add(
+            s, _pyjit_sink_mul(s, i0, s0), _pyjit_sink_mul(s, i1, s1));
+        *out_addr = _pyjit_sink_addr_at(s, buf, off);
+    }
+    *out_fmt_ch = c0;
+    *out_itemsize = itemsize;
+    return 0;
+}
+
+static const _PyJitBufScalarDesc *
+_pyjit_find_buf_scalar_desc(int scalar_fmt)
+{
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(_PYJIT_BUF_SCALAR_FMTS); i++) {
+        if (_PYJIT_BUF_SCALAR_FMTS[i].scalar_fmt == scalar_fmt) {
+            return &_PYJIT_BUF_SCALAR_FMTS[i];
+        }
+    }
+    return NULL;
+}
+
+static int
+_pyjit_sink_guard_mv_fmt(const _PyJitEmitSink *s,
+                         const _PyJitBufScalarDesc *d,
+                         _PyJitRef fmt_ch, _PyJitRef itemsize,
+                         int32_t fallback_bid)
+{
+    if (d->mv_alt_ch != 0) {
+        _PyJitRef eq0 = _pyjit_sink_eq(
+            s, fmt_ch,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)(unsigned char)d->mv_ch));
+        _PyJitRef eq1 = _pyjit_sink_eq(
+            s, fmt_ch,
+            s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)(unsigned char)d->mv_alt_ch));
+        if (_pyjit_sink_guard_to(
+                s, _pyjit_sink_or(s, _PyJIT_REP_BOOL, eq0, eq1),
+                fallback_bid) < 0) {
+            return -1;
+        }
+    }
+    else if (_pyjit_sink_cmp_guard_to(
+                 s, _PyJIT_OP_arith_Eq, fmt_ch,
+                 s->emit_const(s->ctx, _PyJIT_REP_I64,
+                               (int64_t)(unsigned char)d->mv_ch),
+                 fallback_bid) < 0) {
+        return -1;
+    }
+    return _pyjit_sink_cmp_guard_to(
+        s, _PyJIT_OP_arith_Eq, itemsize,
+        s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)d->width),
+        fallback_bid);
+}
+
+int
+_PyJitIntrinsic_EmitBufferScalarGet(
+    const _PyJitEmitSink *s, int buf_kind, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef key_val,
+    int32_t ok_bid, int16_t ok_pslot, int32_t fallback_bid,
+    _PyJitRef *out_res)
+{
+    if (buf_kind == _PyJIT_BUF_KIND_BYTES ||
+        buf_kind == _PyJIT_BUF_KIND_BYTEARRAY)
+    {
+        int is_bytes = (buf_kind == _PyJIT_BUF_KIND_BYTES);
+        _PyJitRef obj = _PyJIT_NO_REF;
+        if (_pyjit_sink_guard_exact_type(
+                s, obj_val, is_bytes ? &PyBytes_Type : &PyByteArray_Type,
+                &obj) < 0) {
+            return -1;
+        }
+        _PyJitRef is_int = _pyjit_sink_binop(
+            s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, key_val, key_val);
+        if (_pyjit_sink_guard_to(s, is_int, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef idx = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, key_val);
+        _PyJitRef sz = _pyjit_sink_load_field(
+            s, obj,
+            is_bytes ? _PyJIT_FIELD_Bytes_size : _PyJIT_FIELD_ByteArray_size,
+            _PyJIT_REP_I64, -1);
+        if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_LtU, idx, sz,
+                                     fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef bval;
+        if (is_bytes) {
+            bval = _pyjit_sink_load_field_idx(
+                s, obj, _PyJIT_FIELD_Bytes_sval, _PyJIT_REP_I64, idx);
+        }
+        else {
+            _PyJitRef start = _pyjit_sink_load_field(
+                s, obj, _PyJIT_FIELD_ByteArray_start, _PyJIT_REP_PTR, -1);
+            bval = _pyjit_sink_load_u8(s, _pyjit_sink_addr_at(s, start, idx), 0);
+        }
+        _PyJitRef res = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, bval);
+        if (ok_bid >= 0 && s->jump != NULL) {
+            if (ok_pslot >= 0) {
+                s->store_tpl(s->ctx, (uint16_t)ok_pslot, res);
+            }
+            s->jump(s->ctx, ok_bid);
+        }
+        else if (out_res != NULL) {
+            *out_res = res;
+        }
+        return 0;
+    }
+
+    int is_2d = (buf_kind == _PyJIT_BUF_KIND_MEMVIEW_2D);
+    _PyJitRef fmt_ch = _PyJIT_NO_REF, itemsize = _PyJIT_NO_REF, addr = _PyJIT_NO_REF;
+    if (_pyjit_sink_emit_mv_probe_addr(s, obj_val, key_val, is_2d, 0,
+                                       _PyJIT_NO_REF, _PyJIT_NO_REF,
+                                       fallback_bid, &fmt_ch, &itemsize,
+                                       &addr) < 0) {
+        return -1;
+    }
+    if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
+        return _PyJitIntrinsic_EmitBufScalarAccessByFmt(
+            s, 0, 0, fmt_ch, itemsize, addr, _PyJIT_NO_REF,
+            ok_bid, ok_pslot, fallback_bid);
+    }
+    const _PyJitBufScalarDesc *d = _pyjit_find_buf_scalar_desc(scalar_fmt);
+    if (d == NULL ||
+        _pyjit_sink_guard_mv_fmt(s, d, fmt_ch, itemsize, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef res = _PyJIT_NO_REF;
+    if (_pyjit_sink_emit_buf_scalar_body(s, d, 0, addr, _PyJIT_NO_REF,
+                                         fallback_bid, &res) < 0) {
+        return -1;
+    }
+    if (ok_bid >= 0 && s->jump != NULL) {
+        if (ok_pslot >= 0) {
+            s->store_tpl(s->ctx, (uint16_t)ok_pslot, res);
+        }
+        s->jump(s->ctx, ok_bid);
+    }
+    else if (out_res != NULL) {
+        *out_res = res;
+    }
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitBufferScalarSet(
+    const _PyJitEmitSink *s, int buf_kind, int scalar_fmt,
+    _PyJitRef obj_val, _PyJitRef key_val, _PyJitRef val_val,
+    _PyJitRef pre_k0, _PyJitRef pre_k1,
+    int32_t ok_bid, int32_t fallback_bid)
+{
+    if (buf_kind == _PyJIT_BUF_KIND_BYTEARRAY) {
+        _PyJitRef obj = _PyJIT_NO_REF;
+        if (_pyjit_sink_guard_exact_type(s, obj_val, &PyByteArray_Type, &obj) < 0) {
+            return -1;
+        }
+        _PyJitRef both = _pyjit_sink_binop(
+            s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, key_val, val_val);
+        if (_pyjit_sink_guard_to(s, both, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef iv = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, val_val);
+        if (_pyjit_sink_cmp_guard_to(
+                s, _PyJIT_OP_arith_LtU, iv,
+                s->emit_const(s->ctx, _PyJIT_REP_I64, 256), fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef idx = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, key_val);
+        _PyJitRef sz = _pyjit_sink_load_field(
+            s, obj, _PyJIT_FIELD_ByteArray_size, _PyJIT_REP_I64, -1);
+        if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_LtU, idx, sz,
+                                     fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef start = _pyjit_sink_load_field(
+            s, obj, _PyJIT_FIELD_ByteArray_start, _PyJIT_REP_PTR, -1);
+        _pyjit_sink_store8(s, _pyjit_sink_addr_at(s, start, idx), 0, iv);
+        if (ok_bid >= 0 && s->jump != NULL) {
+            s->jump(s->ctx, ok_bid);
+        }
+        return 0;
+    }
+
+    int is_2d = (buf_kind == _PyJIT_BUF_KIND_MEMVIEW_2D);
+    _PyJitRef fmt_ch = _PyJIT_NO_REF, itemsize = _PyJIT_NO_REF, addr = _PyJIT_NO_REF;
+    if (_pyjit_sink_emit_mv_probe_addr(s, obj_val, key_val, is_2d, 1,
+                                       pre_k0, pre_k1, fallback_bid,
+                                       &fmt_ch, &itemsize, &addr) < 0) {
+        return -1;
+    }
+    if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
+        return _PyJitIntrinsic_EmitBufScalarAccessByFmt(
+            s, 1, 0, fmt_ch, itemsize, addr, val_val, ok_bid, -1, fallback_bid);
+    }
+    const _PyJitBufScalarDesc *d = _pyjit_find_buf_scalar_desc(scalar_fmt);
+    if (d == NULL ||
+        _pyjit_sink_guard_mv_fmt(s, d, fmt_ch, itemsize, fallback_bid) < 0) {
+        return -1;
+    }
+    if (_pyjit_sink_emit_buf_scalar_body(s, d, 1, addr, val_val,
+                                         fallback_bid, NULL) < 0) {
+        return -1;
+    }
+    if (ok_bid >= 0 && s->jump != NULL) {
+        s->jump(s->ctx, ok_bid);
+    }
+    return 0;
+}
+
+/* ---- Shared Set Inline-Int Contains & Set Add ------------------------- */
+
+int
+_PyJitIntrinsic_GuardNonNegInlineInt(const _PyJitEmitSink *s,
+                                     _PyJitRef key_val, int32_t fail_bid,
+                                     _PyJitRef *out_hash)
+{
+    _PyJitRef is_int = _pyjit_sink_binop(
+        s, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, key_val, key_val);
+    if (_pyjit_sink_guard_to(s, is_int, fail_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef hash = _pyjit_sink_unary(
+        s, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, key_val);
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Le, s->emit_const(s->ctx, _PyJIT_REP_I64, 0),
+            hash, fail_bid) < 0) {
+        return -1;
+    }
+    *out_hash = hash;
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitSetContainsIntCfg(
+    const _PyJitCfgSink *s, int set_known,
+    _PyJitRef set_val, _PyJitRef key_val,
+    int32_t yes_bid, int32_t no_bid, int32_t fallback_bid)
+{
+    static_assert(sizeof(setentry) == 16,
+                  "set int probe assumes 16-byte setentry");
+    assert(s != NULL && s->new_block != NULL && s->set_block != NULL &&
+           s->branch != NULL && s->jump != NULL && s->alloc_tpl != NULL &&
+           s->load_tpl != NULL && s->store_tpl != NULL);
+    _PyJitRef so;
+    if (set_known) {
+        so = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, set_val);
+    }
+    else {
+        _PyJitRef is_obj = _pyjit_sink_unary(
+            s, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, set_val);
+        if (_pyjit_sink_guard_to(s, is_obj, fallback_bid) < 0) {
+            return -1;
+        }
+        so = _pyjit_sink_unary(s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, set_val);
+        _PyJitRef tp = _pyjit_sink_load_field(
+            s, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+        _PyJitRef is_set = _pyjit_sink_eq(
+            s, tp, s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                                 (int64_t)(uintptr_t)&PySet_Type));
+        _PyJitRef is_fset = _pyjit_sink_eq(
+            s, tp, s->emit_const(s->ctx, _PyJIT_REP_PTR,
+                                 (int64_t)(uintptr_t)&PyFrozenSet_Type));
+        if (_pyjit_sink_guard_to(
+                s, _pyjit_sink_or(s, _PyJIT_REP_BOOL, is_set, is_fset),
+                fallback_bid) < 0) {
+            return -1;
+        }
+    }
+
+    _PyJitRef hash = _PyJIT_NO_REF;
+    if (_PyJitIntrinsic_GuardNonNegInlineInt(s, key_val, fallback_bid, &hash) < 0) {
+        return -1;
+    }
+
+    uint16_t tpl_base = 0;
+    if (!s->alloc_tpl(s->ctx, 6, &tpl_base)) {
+        s->jump(s->ctx, fallback_bid);
+        return 0;
+    }
+    int32_t miss0_bid = s->new_block(s->ctx, 0);
+    int32_t probe1_bid = s->new_block(s->ctx, 0);
+    int32_t miss1_bid = s->new_block(s->ctx, 0);
+    if (miss0_bid < 0 || probe1_bid < 0 || miss1_bid < 0) {
+        return -1;
+    }
+
+    _PyJitRef mask = _pyjit_sink_load_field(
+        s, so, _PyJIT_FIELD_Set_mask, _PyJIT_REP_I64, -1);
+    _PyJitRef table = _pyjit_sink_load_field(
+        s, so, _PyJIT_FIELD_Set_table, _PyJIT_REP_PTR, -1);
+    _PyJitRef idx = _pyjit_sink_and(s, _PyJIT_REP_I64, hash, mask);
+    _PyJitRef ep0 = _PyJitIntrinsic_EmitSetEntryPtr(s, table, idx);
+    _PyJitRef ekey0 = _pyjit_sink_load_field(
+        s, ep0, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
+
+    uint16_t key_tpl = tpl_base;
+    uint16_t hash_tpl = (uint16_t)(tpl_base + 1u);
+    uint16_t mask_tpl = (uint16_t)(tpl_base + 2u);
+    uint16_t idx_tpl = (uint16_t)(tpl_base + 3u);
+    uint16_t ep0_tpl = (uint16_t)(tpl_base + 4u);
+    uint16_t ekey_tpl = (uint16_t)(tpl_base + 5u);
+    s->store_tpl(s->ctx, key_tpl, key_val);
+    s->store_tpl(s->ctx, hash_tpl, hash);
+    s->store_tpl(s->ctx, mask_tpl, mask);
+    s->store_tpl(s->ctx, idx_tpl, idx);
+    s->store_tpl(s->ctx, ep0_tpl, ep0);
+    s->store_tpl(s->ctx, ekey_tpl, ekey0);
+
+    _PyJitRef hit0 = _pyjit_sink_eq(s, ekey0, key_val);
+    s->branch(s->ctx, hit0, yes_bid, miss0_bid);
+
+    /* Probe 0 miss: empty -> no_bid, else probe 1. */
+    s->set_block(s->ctx, miss0_bid);
+    _PyJitRef mk0 = s->load_tpl(s->ctx, ekey_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_empty0 = _pyjit_sink_eq(
+        s, mk0, s->emit_const(s->ctx, _PyJIT_REP_WORD, 0));
+    s->branch(s->ctx, is_empty0, no_bid, probe1_bid);
+
+    /* Probe 1: require idx + 9 <= mask, ehash0 != hash (so True/1.0 bail to C). */
+    s->set_block(s->ctx, probe1_bid);
+    _PyJitRef p_idx = s->load_tpl(s->ctx, idx_tpl, _PyJIT_REP_I64);
+    _PyJitRef p_mask = s->load_tpl(s->ctx, mask_tpl, _PyJIT_REP_I64);
+    _PyJitRef idx9 = _pyjit_sink_add(
+        s, p_idx, s->emit_const(s->ctx, _PyJIT_REP_I64, 9));
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Le, idx9, p_mask,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef p_ep0 = s->load_tpl(s->ctx, ep0_tpl, _PyJIT_REP_PTR);
+    _PyJitRef p_hash = s->load_tpl(s->ctx, hash_tpl, _PyJIT_REP_I64);
+    _PyJitRef ehash0 = _pyjit_sink_load_field(
+        s, p_ep0, _PyJIT_FIELD_SetEntry_hash, _PyJIT_REP_I64, -1);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Ne, ehash0, p_hash,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef ep1 = _pyjit_sink_addr_at(
+        s, p_ep0, s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)sizeof(setentry)));
+    _PyJitRef ekey1 = _pyjit_sink_load_field(
+        s, ep1, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
+    s->store_tpl(s->ctx, ekey_tpl, ekey1);
+    _PyJitRef p_key = s->load_tpl(s->ctx, key_tpl, _PyJIT_REP_WORD);
+    _PyJitRef hit1 = _pyjit_sink_eq(s, ekey1, p_key);
+    s->branch(s->ctx, hit1, yes_bid, miss1_bid);
+
+    /* Probe 1 miss: empty -> no_bid, else fallback_bid. */
+    s->set_block(s->ctx, miss1_bid);
+    _PyJitRef mk1 = s->load_tpl(s->ctx, ekey_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_empty1 = _pyjit_sink_eq(
+        s, mk1, s->emit_const(s->ctx, _PyJIT_REP_WORD, 0));
+    s->branch(s->ctx, is_empty1, no_bid, fallback_bid);
+    return 0;
+}
+
+int
+_PyJitIntrinsic_EmitSetAdd(const _PyJitEmitSink *s, int is_int51,
+                           _PyJitRef set_val, _PyJitRef key_val,
+                           _PyJitRef *out_res)
+{
+    _PyJitRef so = _PyJIT_NO_REF;
+    if (_pyjit_sink_guard_exact_type(s, set_val, &PySet_Type, &so) < 0) {
+        return -1;
+    }
+    _PyJitRef hash = _PyJIT_NO_REF;
+    if (is_int51) {
+        if (_PyJitIntrinsic_GuardNonNegInlineInt(s, key_val, -1, &hash) < 0) {
+            return -1;
+        }
+    }
+    else {
+        _PyJitRef ko = _PyJIT_NO_REF;
+        if (_pyjit_sink_guard_exact_type(s, key_val, &PyUnicode_Type, &ko) < 0) {
+            return -1;
+        }
+        hash = _pyjit_sink_load_field(
+            s, ko, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_SIZE, -1);
+        if (_pyjit_sink_guard_ne(
+                s, hash, s->emit_const(s->ctx, _PyJIT_REP_I64, -1)) < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef mask = _pyjit_sink_load_field(
+        s, so, _PyJIT_FIELD_Set_mask, _PyJIT_REP_I64, -1);
+    _PyJitRef table = _pyjit_sink_load_field(
+        s, so, _PyJIT_FIELD_Set_table, _PyJIT_REP_PTR, -1);
+    _PyJitRef idx = _pyjit_sink_and(s, _PyJIT_REP_I64, hash, mask);
+    _PyJitRef ep0 = _PyJitIntrinsic_EmitSetEntryPtr(s, table, idx);
+    _PyJitRef ekey0 = _pyjit_sink_load_field(
+        s, ep0, _PyJIT_FIELD_SetEntry_key, _PyJIT_REP_WORD, -1);
+    if (_pyjit_sink_guard_eq(
+            s, ekey0, s->emit_const(s->ctx, _PyJIT_REP_WORD, 0)) < 0) {
+        return -1;
+    }
+    if (_PyJitIntrinsic_EmitSetAddCommitEmpty(
+            s, 0, is_int51, so, mask, ep0, hash, key_val) < 0) {
+        return -1;
+    }
+    *out_res = s->emit_const(s->ctx, _PyJIT_REP_WORD,
+                             (int64_t)_PyValue_Word(PyValue_None));
     return 0;
 }

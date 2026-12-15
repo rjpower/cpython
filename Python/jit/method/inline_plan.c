@@ -1525,8 +1525,12 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
 }
 
 static int
-has_prior_deque_getmethod(const _PyCodeExec *exec, uint32_t cw, uint32_t dq_ver)
+has_prior_deque_pop_getmethod(const _PyCodeExec *exec, uint32_t cw,
+                              const _PyCollectionsDequeAppendInfo *dq)
 {
+    if (dq->popleft_descr_word == 0 && dq->pop_descr_word == 0) {
+        return 0;
+    }
     for (uint32_t u = 0; u < cw; ) {
         uint32_t ulen = (uint32_t)_PyIR_WordLength(exec->words[u]);
         if (ulen == 0 || u + ulen > cw) {
@@ -1554,8 +1558,13 @@ has_prior_deque_getmethod(const _PyCodeExec *exec, uint32_t cw, uint32_t dq_ver)
             }
             const _PyFbHeader *afh = _PyIR_FbEntry(exec->words, afb_idx);
             if (afh != NULL && afh->kind == FB_ATTR &&
-                ((const _PyFbAttr *)afh)->type_version == dq_ver) {
-                return 1;
+                ((const _PyFbAttr *)afh)->type_version == dq->deque_type_version) {
+                uintptr_t cv = (uintptr_t)_PyValue_Word(
+                    _PyValueGuarded_Load(((const _PyFbAttr *)afh)->class_value));
+                if ((dq->popleft_descr_word != 0 && cv == dq->popleft_descr_word) ||
+                    (dq->pop_descr_word != 0 && cv == dq->pop_descr_word)) {
+                    return 1;
+                }
             }
         }
     }
@@ -1601,7 +1610,7 @@ can_commit_tail_deque_call(const _PyCodeExec *exec, uint32_t cw, int h,
         }
         return 0;
     }
-    if (total == 1 && has_prior_deque_getmethod(exec, cw, dq.deque_type_version)) {
+    if (total == 1 && has_prior_deque_pop_getmethod(exec, cw, &dq)) {
         *out_kind = 2;
         return 1;
     }

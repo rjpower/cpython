@@ -1207,51 +1207,49 @@ inl_emit_deque_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
         return inl_finish_commit_tail(ic, pbe, call_w, ret_v, NULL, 0, next_bid, 0);
     }
 
-    /* commit_kind == 2: 0-arg METH_NOARGS|METH_VALUE deque method (deque.popleft)
-     * guarded by VarObject.size > 0 so empty deque bails cleanly before mutating. */
-    _PyJitRef fn_o, self_o;
-    if (_PyMethodInline_GuardAsObject(pbe, fn_v, ic->fallback_bid, &fn_o) < 0) {
+    /* commit_kind == 2: strictly deque.popleft or deque.pop (atomic, no
+     * Python callbacks or finalizers) guarded by exact descriptor identity,
+     * exact deque type version, and VarObject.size > 0 so an empty deque bails
+     * cleanly before mutating and preserves full tracebacks. */
+    if (dq.popleft_descr_word == 0 && dq.pop_descr_word == 0) {
+        m->failed = 1;
         return -1;
     }
-    _PyJitRef ftp = _PyMethodJit_BeLoadFieldCached(
-        pbe, fn_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(pbe, _PyJIT_OP_arith_Eq, ftp,
-                     _PyMethodJit_BeConst(pbe, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)&PyMethodDescr_Type),
-                     ic->fallback_bid) < 0) {
+    _PyJitRef fn_ok;
+    if (dq.popleft_descr_word != 0 && dq.pop_descr_word != 0) {
+        _PyJitRef is_popleft = _PyMethodJit_BeEmitBinop(
+            pbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            fn_v, _PyMethodJit_BeConst(pbe, _PyJIT_REP_WORD,
+                                       (int64_t)dq.popleft_descr_word));
+        _PyJitRef is_pop = _PyMethodJit_BeEmitBinop(
+            pbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            fn_v, _PyMethodJit_BeConst(pbe, _PyJIT_REP_WORD,
+                                       (int64_t)dq.pop_descr_word));
+        fn_ok = _PyMethodJit_BeEmitBinop(
+            pbe, _PyJIT_OP_arith_Or, _PyJIT_REP_BOOL, is_popleft, is_pop);
+    }
+    else {
+        uintptr_t target_w = dq.popleft_descr_word != 0
+            ? dq.popleft_descr_word : dq.pop_descr_word;
+        fn_ok = _PyMethodJit_BeEmitBinop(
+            pbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            fn_v, _PyMethodJit_BeConst(pbe, _PyJIT_REP_WORD, (int64_t)target_w));
+    }
+    if (_PyMethodJit_BeEmitGuard(pbe, fn_ok, ic->fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef d_type = _PyMethodJit_BeLoadFieldCached(
-        pbe, fn_o, _PyJIT_FIELD_MethodDescr_d_type, _PyJIT_REP_PTR, -1);
-    _PyJitRef dver = _PyMethodJit_BeLoadFieldCached(
-        pbe, d_type, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(pbe, _PyJIT_OP_arith_Eq, dver,
-                     _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64,
-                                          (int64_t)dq.deque_type_version),
-                     ic->fallback_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
-        pbe, fn_o, _PyJIT_FIELD_MethodDescr_method, _PyJIT_REP_PTR, -1);
-    _PyJitRef raw_fl = _PyMethodJit_BeLoadFieldCached(
-        pbe, ml, _PyJIT_FIELD_MethodDef_flags, _PyJIT_REP_I64, -1);
-    int64_t fl_mask = (int64_t)(METH_VARARGS | METH_FASTCALL | METH_NOARGS |
-                                METH_O | METH_KEYWORDS | METH_METHOD | METH_VALUE);
-    _PyJitRef fl = be_arith_i64(
-        pbe, _PyJIT_OP_arith_And, raw_fl,
-        _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64, fl_mask));
-    if (be_guard_cmp(pbe, _PyJIT_OP_arith_Eq, fl,
-                     _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64,
-                                          (int64_t)(METH_NOARGS | METH_VALUE)),
-                     ic->fallback_bid) < 0) {
-        return -1;
-    }
+    _PyJitRef self_o;
     if (_PyMethodInline_GuardAsObject(pbe, self_v, ic->fallback_bid, &self_o) < 0) {
         return -1;
     }
     _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
         pbe, self_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(pbe, _PyJIT_OP_arith_Eq, stp, d_type, ic->fallback_bid) < 0) {
+    _PyJitRef sver = _PyMethodJit_BeLoadFieldCached(
+        pbe, stp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(pbe, _PyJIT_OP_arith_Eq, sver,
+                     _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64,
+                                          (int64_t)dq.deque_type_version),
+                     ic->fallback_bid) < 0) {
         return -1;
     }
     _PyJitRef sz = _PyMethodJit_BeLoadFieldCached(
@@ -1261,6 +1259,10 @@ inl_emit_deque_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
                      ic->fallback_bid) < 0) {
         return -1;
     }
+    _PyJitRef fn_o = _PyMethodJit_BeEmitUnary(
+        pbe, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, fn_v);
+    _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
+        pbe, fn_o, _PyJIT_FIELD_MethodDescr_method, _PyJIT_REP_PTR, -1);
     _PyJitRef meth = _PyMethodJit_BeLoadFieldCached(
         pbe, ml, _PyJIT_FIELD_MethodDef_meth, _PyJIT_REP_PTR, -1);
 

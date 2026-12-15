@@ -10,16 +10,19 @@ extern "C" {
 
 #include <stdint.h>
 
-/* Genuine per-interpreter collections.deque append metadata exported from
- * Modules/_collectionsmodule.c for the Method JIT fast path.  Guards on the
- * never-reused heap-type tp_version_tag rather than a raw PyTypeObject * so
- * compiled code cannot dangle if the _collections module is unloaded, and
- * exports exact struct offsets directly from _collectionsmodule.c. */
+/* Genuine per-interpreter collections.deque metadata exported from
+ * Modules/_collectionsmodule.c for the Method JIT fast paths (append,
+ * popleft, pop, and truthiness).  Guards on the never-reused heap-type
+ * tp_version_tag rather than a raw PyTypeObject * so compiled code cannot
+ * dangle if the _collections module is unloaded, and exports exact struct
+ * offsets directly from _collectionsmodule.c. */
 typedef struct _PyCollectionsDequeAppendInfo {
     uint32_t deque_type_version;
     PyCFunction append_meth;
     const PyMethodDef *append_ml;
     uintptr_t append_descr_word;
+    uintptr_t popleft_descr_word;
+    uintptr_t pop_descr_word;
     int (*reserve_right)(PyObject *);
     int32_t blocklen;
     int32_t off_rightblock;

@@ -926,13 +926,17 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
         return m->failed ? -1 : 1;
     }
 
+    uint16_t hit_tmp_u16 = 0;
+    if (!special_try_alloc_tpl(m, ctx->next_slot, 1, &hit_tmp_u16)) {
+        return 0;
+    }
+    int16_t hit_tmp = (int16_t)hit_tmp_u16;
     int32_t fallback_bid = emit_cvalue_fallback(ctx);
     int32_t hit_dup_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t empty_bid = _PyMethodJit_NewBlock(m, -1, 0);
     if (fallback_bid < 0 || hit_dup_bid < 0 || empty_bid < 0) {
         return -1;
     }
-    int16_t hit_tmp = special_alloc_tpl(m, ctx->next_slot);
 
     /* Hit block: dup borrowed dict value into ok_pslot. */
     MJBlockEmit hbe;
@@ -1295,6 +1299,36 @@ resolve_call_arg_cacheable_name(const MJInlineSite *site, const MJBlockEmit *be,
 }
 
 static int
+be_guard_dyn_exact_str_name(MJBlockEmit *be, _PyJitRef name_ref,
+                            int32_t fallback_bid, _PyJitRef *out_name_ptr)
+{
+    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, name_ref);
+    if (_PyMethodJit_BeEmitGuard(be, is_obj, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef name_obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, name_ref);
+    _PyJitRef ntp = _PyMethodJit_BeLoadFieldCached(
+        be, name_obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ntp,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)&PyUnicode_Type),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef nhash = _PyMethodJit_BeLoadFieldCached(
+        be, name_obj, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, nhash,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, -1),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    *out_name_ptr = name_obj;
+    return 0;
+}
+
+static int
 emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
 {
     const MJInlineSite *site = ctx->site;
@@ -1304,6 +1338,7 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     int16_t ok_pslot = ctx->pslot[0];
     if (!mj_can_inline_typecache_l1() || ok_pslot < 0 ||
         ctx->arg_n < 2 || ctx->arg_n > 3 ||
+        *ctx->next_slot + 10u > MJ_EBB_MAX_TPL ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
@@ -1317,10 +1352,12 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
                          ir->ins[name_ref].op == _PyJIT_OP_trace_Const);
     int64_t name_word = 0;
     PyObject *name = NULL;
-    if (!resolve_call_arg_cacheable_name(site, be, name_ref, name_slot,
-                                         &name_word, &name)) {
-        return 0;
-    }
+    int has_const_name = resolve_call_arg_cacheable_name(
+        site, be, name_ref, name_slot, &name_word, &name);
+
+    const MJTryHandlerInfo *try_th = (def_slot < 0 && site->ic == NULL)
+        ? _PyMethodJit_FindTryHandler(m, site->py_word, PyExc_AttributeError)
+        : NULL;
 
     int32_t fallback_bid = emit_builtin_cvalue_fallback(ctx);
     if (fallback_bid < 0) {
@@ -1339,16 +1376,30 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
         be_block(&dbe)->term = MJ_TERM_JUMP;
         be_block(&dbe)->succ[0] = ok_bid;
     }
+    else if (try_th != NULL) {
+        absent_bid = _PyMethodJit_EmitTryElideBlock(
+            m, site->py_word, be->frame_phase, try_th, fallback_bid);
+        if (absent_bid < 0) {
+            return -1;
+        }
+    }
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ctx->args[0],
                      _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)ctx->expected_meth),
                      fallback_bid) < 0) {
         return -1;
     }
-    if (!name_is_const &&
-        be_guard_cmp(be, _PyJIT_OP_arith_Eq, name_ref,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, name_word),
-                     fallback_bid) < 0) {
+    _PyJitRef dyn_name_ptr = _PyJIT_NO_REF;
+    if (has_const_name) {
+        if (!name_is_const &&
+            be_guard_cmp(be, _PyJIT_OP_arith_Eq, name_ref,
+                         _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, name_word),
+                         fallback_bid) < 0) {
+            return -1;
+        }
+    }
+    else if (be_guard_dyn_exact_str_name(be, name_ref, fallback_bid,
+                                         &dyn_name_ptr) < 0) {
         return -1;
     }
     _PyJitRef obj_v = ctx->args[2];
@@ -1363,7 +1414,7 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
         be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
 
     int32_t non_generic_bid = fallback_bid;
-    if (_PyMethodSpecial_MetatypeNameHasNoDataDescr(&PyType_Type, name)) {
+    if (has_const_name && _PyMethodSpecial_MetatypeNameHasNoDataDescr(&PyType_Type, name)) {
         non_generic_bid = _PyMethodSpecial_EmitTypeGetattrL1Block(
             site, be->frame_phase, ctx->next_slot, obj_slot, name, 0, ok_bid, ok_pslot,
             fallback_bid, 0);
@@ -1374,6 +1425,8 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     MJL1ProbeSpec pspec = {
         .obj_slot = obj_slot,
         .tp_reload_kind = 0,
+        .name_slot = has_const_name ? -1 : name_slot,
+        .dyn_name_ptr = dyn_name_ptr,
         .slot_guard_off = (int64_t)offsetof(PyTypeObject, tp_value.getattro),
         .slot_guard_fn = (uintptr_t)_PyObject_GenericGetAttrValue,
         .non_generic_bid = non_generic_bid,
@@ -1394,10 +1447,10 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     return m->failed ? -1 : 1;
 }
 
-/* Inline hasattr(obj, "const_name") via the L1 type cache for generic
- * getattro types. Handles DESCR_NONE (inline slot, no-dict, not-in-keys,
- * both present and cached-absent) and DESCR_FUNC (always True without
- * allocating a bound method); descriptors that may raise fall back to C. */
+/* Inline hasattr(obj, name) (constant or dynamic exact str) via the L1 type
+ * cache for generic getattro types. Handles DESCR_NONE (inline slot, no-dict,
+ * not-in-keys, both present and cached-absent) and DESCR_FUNC (always True
+ * without allocating a bound method); descriptors that may raise fall back to C. */
 static int
 emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
 {
@@ -1407,6 +1460,7 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     int32_t ok_bid = ctx->succ[0];
     int16_t ok_pslot = ctx->pslot[0];
     if (!mj_can_inline_typecache_l1() || ok_pslot < 0 || ctx->arg_n != 2 ||
+        *ctx->next_slot + 6u > MJ_EBB_MAX_TPL ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
@@ -1419,17 +1473,16 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
                          ir->ins[name_ref].op == _PyJIT_OP_trace_Const);
     int64_t name_word = 0;
     PyObject *name = NULL;
-    if (!resolve_call_arg_cacheable_name(site, be, name_ref, name_slot,
-                                         &name_word, &name)) {
-        return 0;
-    }
+    int has_const_name = resolve_call_arg_cacheable_name(
+        site, be, name_ref, name_slot, &name_word, &name);
 
+    uint8_t sec_cold = has_const_name ? 1 : be_block(be)->is_cold;
     int32_t fallback_bid = emit_builtin_cvalue_fallback(ctx);
     int32_t true_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t false_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t check_cval_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    int32_t other_kind_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    int32_t not_in_keys_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t check_cval_bid = _PyMethodJit_NewBlock(m, -1, sec_cold);
+    int32_t other_kind_bid = _PyMethodJit_NewBlock(m, -1, sec_cold);
+    int32_t not_in_keys_bid = _PyMethodJit_NewBlock(m, -1, sec_cold);
     if (fallback_bid < 0 || true_bid < 0 || false_bid < 0 ||
         check_cval_bid < 0 || other_kind_bid < 0 || not_in_keys_bid < 0) {
         return -1;
@@ -1459,10 +1512,17 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
                      fallback_bid) < 0) {
         return -1;
     }
-    if (!name_is_const &&
-        be_guard_cmp(be, _PyJIT_OP_arith_Eq, name_ref,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, name_word),
-                     fallback_bid) < 0) {
+    _PyJitRef dyn_name_ptr = _PyJIT_NO_REF;
+    if (has_const_name) {
+        if (!name_is_const &&
+            be_guard_cmp(be, _PyJIT_OP_arith_Eq, name_ref,
+                         _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, name_word),
+                         fallback_bid) < 0) {
+            return -1;
+        }
+    }
+    else if (be_guard_dyn_exact_str_name(be, name_ref, fallback_bid,
+                                         &dyn_name_ptr) < 0) {
         return -1;
     }
     _PyJitRef obj_v = ctx->args[2];
@@ -1478,6 +1538,8 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     MJL1ProbeSpec pspec = {
         .obj_slot = obj_slot,
         .tp_reload_kind = 0,
+        .name_slot = has_const_name ? -1 : name_slot,
+        .dyn_name_ptr = dyn_name_ptr,
         .slot_guard_off = (int64_t)offsetof(PyTypeObject, tp_value.getattro),
         .slot_guard_fn = (uintptr_t)_PyObject_GenericGetAttrValue,
         .non_generic_bid = fallback_bid,

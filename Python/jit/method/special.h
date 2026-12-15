@@ -8,9 +8,32 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* Bounds-checked tpl_slot range allocator: allocates `count` contiguous
+ * template slots iff `*next_slot + count <= MJ_EBB_MAX_TPL`, updating
+ * `m->max_tpl_slots` and writing the base index to `*out_base`.
+ * Returns 1 on success, 0 on overflow (leaving `*next_slot` unchanged). */
+static inline int
+special_try_alloc_tpl(MJMethod *m, uint16_t *next_slot, uint16_t count,
+                      uint16_t *out_base)
+{
+    if ((uint32_t)(*next_slot) + (uint32_t)count > (uint32_t)MJ_EBB_MAX_TPL) {
+        return 0;
+    }
+    uint16_t base = *next_slot;
+    *next_slot = (uint16_t)(base + count);
+    if (*next_slot > m->max_tpl_slots) {
+        m->max_tpl_slots = *next_slot;
+    }
+    if (out_base != NULL) {
+        *out_base = base;
+    }
+    return 1;
+}
+
 typedef struct {
     MJBlockEmit *be;
     int32_t fallback_bid;
+    uint16_t *next_slot;
 } MJIntrinsicSinkCtx;
 
 static inline _PyJitRef
@@ -69,6 +92,79 @@ mj_make_intrinsic_sink(MJIntrinsicSinkCtx *sctx)
         .emit_load_owned = mj_sink_emit_load_owned,
         .emit_store_owned = mj_sink_emit_store_owned,
     };
+}
+
+static inline int32_t
+mj_sink_new_block(void *ctx, int is_cold)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_NewBlock(sc->be->m, -1, (uint8_t)(is_cold != 0));
+}
+
+static inline void
+mj_sink_set_block(void *ctx, int32_t bid)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    _PyMethodJit_BeInit(sc->be, sc->be->m, bid, sc->be->py_word,
+                        sc->be->frame_phase, NULL);
+}
+
+static inline void
+mj_sink_branch(void *ctx, _PyJitRef cond, int32_t true_bid, int32_t false_bid)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    MJBlock *b = be_block(sc->be);
+    b->term = MJ_TERM_BRANCH;
+    b->u.branch.cond = cond;
+    b->succ[0] = true_bid;
+    b->succ[1] = false_bid;
+}
+
+static inline void
+mj_sink_jump(void *ctx, int32_t target_bid)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    MJBlock *b = be_block(sc->be);
+    b->term = MJ_TERM_JUMP;
+    b->succ[0] = target_bid;
+}
+
+static inline int
+mj_sink_alloc_tpl(void *ctx, uint16_t count, uint16_t *out_base)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    if (sc->next_slot == NULL) {
+        return 0;
+    }
+    return special_try_alloc_tpl(sc->be->m, sc->next_slot, count, out_base);
+}
+
+static inline _PyJitRef
+mj_sink_load_tpl(void *ctx, uint16_t slot, uint8_t rep)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    return _PyMethodJit_BeLoadTpl(sc->be, slot, rep);
+}
+
+static inline void
+mj_sink_store_tpl(void *ctx, uint16_t slot, _PyJitRef val)
+{
+    MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
+    _PyMethodJit_BeStoreTpl(sc->be, slot, val);
+}
+
+static inline _PyJitCfgSink
+mj_make_cfg_sink(MJIntrinsicSinkCtx *sctx)
+{
+    _PyJitCfgSink s = mj_make_intrinsic_sink(sctx);
+    s.new_block = mj_sink_new_block;
+    s.set_block = mj_sink_set_block;
+    s.branch = mj_sink_branch;
+    s.jump = mj_sink_jump;
+    s.alloc_tpl = mj_sink_alloc_tpl;
+    s.load_tpl = mj_sink_load_tpl;
+    s.store_tpl = mj_sink_store_tpl;
+    return s;
 }
 
 /* ---- Unified site operand helpers for outer and inlined frames --------- */
@@ -366,6 +462,8 @@ extern int _PyMethodSpecial_TryInlineConcatText(const MJInlineSite *site,
 typedef struct {
     int obj_slot;             /* Frame/tpl slot for reloading tp on way 1..WAYS-1 */
     int tp_reload_kind;       /* 0 = AsObject(slot)->ob_type, 1 = AsObject(slot), 2 = tpl PTR */
+    int name_slot;            /* Frame/tpl slot for dynamic exact-str name when `name == NULL` */
+    _PyJitRef dyn_name_ptr;   /* Pre-extracted AsObject(name) in `be` when `name == NULL` */
     int64_t slot_guard_off;   /* If > 0: guard *(tp + slot_guard_off) == slot_guard_fn */
     uintptr_t slot_guard_fn;  /* Expected tp_value.{getattro,setattro} pointer */
     int use_generic_getattro_flag; /* If 1: guard (tp->_tp_attr_flags & _Py_TPATTR_GENERIC_GETATTRO) != 0 */
@@ -460,7 +558,7 @@ extern int _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site,
                                                int16_t err_pslot,
                                                int16_t err_sslot);
 extern int _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
-                                                 int16_t *next_slot,
+                                                 uint16_t *next_slot,
                                                  MJBlockEmit *be,
                                                  uint16_t call_op,
                                                  const _PyJitRef *args,

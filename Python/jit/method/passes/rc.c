@@ -1757,13 +1757,37 @@ mj_is_close_only_slot_load(const MJBlock *b, uint32_t ld_k, int32_t *out_close_k
     return 1;
 }
 
+static uint8_t *
+mj_alloc_reach(MJMethod *m)
+{
+    uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
+    uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
+    if (reach == NULL || bfs_q == NULL) {
+        return NULL;
+    }
+    _PyMethodJit_ComputeReachability(m, reach, bfs_q);
+    return reach;
+}
+
 /* Precompute per-block (gen, kill) bitvectors once, then iterate only over
  * 64-bit masks so whole-method liveness is O(N_ins + iters * N_blocks). */
 static void
-mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, int nfixed,
-                          uint64_t *live_val_in, uint64_t *live_val_out)
+mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
+                          int nfixed,
+                          uint64_t *live_val_in, uint64_t *live_val_out,
+                          uint32_t live_nb)
 {
     uint32_t nb = m->nblocks;
+    assert(reach_nb >= nb);
+    assert(live_nb >= nb);
+    if (reach_nb < nb || live_nb < nb) {
+        uint32_t fill = live_nb < nb ? live_nb : nb;
+        for (uint32_t bi = 0; bi < fill; bi++) {
+            live_val_in[bi] = ~0ULL;
+            live_val_out[bi] = ~0ULL;
+        }
+        return;
+    }
     uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
                         : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
     uint64_t *blk_gen = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
@@ -1865,6 +1889,7 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, int nfixed,
                 int ns = 0;
                 _PyMethodJit_BlockSuccs(b, succs, &ns);
                 for (int i = 0; i < ns; i++) {
+                    assert(succs[i] >= 0 && (uint32_t)succs[i] < nb);
                     out |= live_val_in[succs[i]];
                 }
             }
@@ -1873,6 +1898,7 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, int nfixed,
                 int ns = 0;
                 _PyMethodJit_BlockSuccs(b, succs, &ns);
                 for (int i = 0; i < ns; i++) {
+                    assert(succs[i] >= 0 && (uint32_t)succs[i] < nb);
                     out |= live_val_in[succs[i]];
                 }
                 const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
@@ -1904,10 +1930,12 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, int nfixed,
  * Case A: intra-block overwrite (dup(Load(loc)) ... old=Load(loc); Store(loc,v); Close(old))
  * Case B: dead-value local across block exit (Store(loc, 0) + ownership transfer). */
 static int
-mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, int nfixed)
+mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
+                          int nfixed)
 {
-    uint32_t nb = m->nblocks;
-    if (nfixed <= 0) {
+    uint32_t orig_nb = m->nblocks;
+    assert(reach_nb == orig_nb);
+    if (nfixed <= 0 || reach_nb < orig_nb) {
         return 0;
     }
     int max_loc = nfixed < MJ_DOM_MAX_SLOTS ? nfixed : MJ_DOM_MAX_SLOTS;
@@ -1916,7 +1944,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, int nfixed)
     int liveness_ready = 0;
 
     int changed = 0;
-    for (uint32_t bi = 0; bi < nb; bi++) {
+    for (uint32_t bi = 0; bi < orig_nb; bi++) {
         if (!reach[bi] || m->blocks[bi].is_cold) {
             continue;
         }
@@ -2035,10 +2063,25 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, int nfixed)
                 (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_BRANCH)) {
                 if (!liveness_ready) {
                     liveness_ready = 1;
-                    live_in = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
-                    live_out = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
-                    if (live_in != NULL && live_out != NULL) {
-                        mj_compute_frame_liveness(m, reach, nfixed, live_in, live_out);
+                    /* Earlier Case A guard fixups may have appended cold blocks
+                     * to m, growing m->nblocks past orig_nb. Size liveness and
+                     * reachability arrays to the current m->nblocks. */
+                    uint32_t cur_nb = m->nblocks;
+                    const uint8_t *live_reach = reach;
+                    uint32_t live_reach_nb = reach_nb;
+                    if (cur_nb != reach_nb) {
+                        live_reach = mj_alloc_reach(m);
+                        live_reach_nb = (live_reach != NULL) ? cur_nb : 0;
+                    }
+                    live_in = _PyJitZone_Alloc(&m->zone, (size_t)cur_nb * sizeof(uint64_t));
+                    live_out = _PyJitZone_Alloc(&m->zone, (size_t)cur_nb * sizeof(uint64_t));
+                    if (live_reach != NULL && live_in != NULL && live_out != NULL) {
+                        mj_compute_frame_liveness(m, live_reach, live_reach_nb,
+                                                  nfixed, live_in, live_out, cur_nb);
+                    }
+                    else {
+                        live_in = NULL;
+                        live_out = NULL;
                     }
                 }
                 if (live_out == NULL || (live_out[bi] & (1ULL << loc))) {
@@ -2095,12 +2138,14 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, int nfixed)
 /* ---- Whole-method CFG/IR optimization entry point ---------------------- */
 
 static int
-mj_has_any_hot_dup(const MJMethod *m, const uint8_t *reach, int nfixed,
-                   int *out_has_temp_dup)
+mj_has_any_hot_dup(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
+                   int nfixed, int *out_has_temp_dup)
 {
+    assert(reach_nb == m->nblocks);
+    uint32_t nb = reach_nb < m->nblocks ? reach_nb : m->nblocks;
     int any = 0;
     int has_temp = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+    for (uint32_t bi = 0; bi < nb; bi++) {
         if (!reach[bi] || m->blocks[bi].is_cold) {
             continue;
         }
@@ -2128,18 +2173,6 @@ mj_has_any_hot_dup(const MJMethod *m, const uint8_t *reach, int nfixed,
     return any;
 }
 
-static uint8_t *
-mj_alloc_reach(MJMethod *m)
-{
-    uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
-    uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
-    if (reach == NULL || bfs_q == NULL) {
-        return NULL;
-    }
-    _PyMethodJit_ComputeReachability(m, reach, bfs_q);
-    return reach;
-}
-
 int
 _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
 {
@@ -2147,13 +2180,17 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
         return 0;
     }
     MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    if (shared_dt != NULL) {
+        assert(shared_dt->nb == m->nblocks);
+    }
+    uint32_t reach_nb = m->nblocks;
     uint8_t *reach = (shared_dt != NULL) ? shared_dt->reach : mj_alloc_reach(m);
     if (reach == NULL) {
         return 0;
     }
     int nfixed = _PyCode_IRFixed(m->code);
     int has_temp_dup = 0;
-    if (!mj_has_any_hot_dup(m, reach, nfixed, &has_temp_dup)) {
+    if (!mj_has_any_hot_dup(m, reach, reach_nb, nfixed, &has_temp_dup)) {
         return 0;
     }
     int reg_changed = 0;
@@ -2166,12 +2203,13 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
         if (shared_dt != NULL && shared_dt->idom[shared_dt->root] >= 0) {
             ctx->valid_an |= MJ_AN_DOM_IDOM;
         }
-        if (reg_changed) {
+        if (reg_changed || reach_nb != m->nblocks) {
             reach = mj_alloc_reach(m);
+            reach_nb = m->nblocks;
         }
     }
-    if (reach != NULL && mj_has_any_hot_dup(m, reach, nfixed, NULL)) {
-        move_changed = mj_elide_dead_local_moves(m, reach, nfixed);
+    if (reach != NULL && mj_has_any_hot_dup(m, reach, reach_nb, nfixed, NULL)) {
+        move_changed = mj_elide_dead_local_moves(m, reach, reach_nb, nfixed);
         if (move_changed < 0) {
             return -1;
         }

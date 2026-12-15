@@ -537,5 +537,118 @@ class TestMethodJitVerifierRules40To42(unittest.TestCase):
         self.assertEqual(out, "OK")
 
 
+class TestDeadLocalMoveLivenessBounds(unittest.TestCase):
+    """Regression test for heap buffer overflow in mj_elide_dead_local_moves /
+    mj_compute_frame_liveness (Python/jit/method/passes/rc.c).
+
+    When an earlier hot block applies Case A dead-local move with guarded tail
+    instructions, mj_apply_guard_fixups() appends cold fixup blocks and grows
+    m->nblocks past orig_nb. A later hot block entering Case B must size
+    live_in, live_out, and reach to the current m->nblocks rather than orig_nb.
+    """
+
+    def test_case_a_guard_fixups_before_case_b_liveness(self):
+        for jit, trace in (("on", "off"), ("on", "on"), ("always", "off")):
+            with self.subTest(jit=jit, trace=trace):
+                out = run_child(
+                    """
+                    import gc
+
+                    destroyed = []
+
+                    class Token:
+                        def __init__(self, label):
+                            self.label = label
+                        def __del__(self):
+                            destroyed.append(self.label)
+
+                    def f(x, y, z, a, b, flag):
+                        t = x
+                        x = a + b + a
+                        if flag:
+                            out = z
+                        else:
+                            out = y
+                        return out, x, t
+
+                    # Use map() so f tiers up independently in Method-JIT even
+                    # when PYTHON_TRACE=on.
+                    n = 5000
+                    lx = [[1]] * n
+                    ly = [[2]] * n
+                    lz = [[3]] * n
+                    la = [10] * n
+                    lb = [20] * n
+                    lf = [i & 1 for i in range(n)]
+                    res = list(map(f, lx, ly, lz, la, lb, lf))
+                    assert res[-2] == ([2], 40, [1]), res[-2]
+                    assert res[-1] == ([3], 40, [1]), res[-1]
+
+                    # Exercise both hot paths and Case A guard-miss fixup path
+                    # with tracked refcount objects.
+                    for flag in (0, 1):
+                        r = f(Token("x_hot"), Token("y_hot"), Token("z_hot"), 3, 4, flag)
+                        assert r[1] == 10
+                        assert r[2].label == "x_hot"
+                        assert r[0].label == ("z_hot" if flag else "y_hot")
+                        del r
+                    for flag in (0, 1):
+                        r = f(Token("x_miss"), Token("y_miss"), Token("z_miss"), "p", "q", flag)
+                        assert r[1] == "pqp"
+                        assert r[2].label == "x_miss"
+                        assert r[0].label == ("z_miss" if flag else "y_miss")
+                        del r
+                    gc.collect()
+                    assert sorted(destroyed) == sorted([
+                        "x_hot", "y_hot", "z_hot",
+                        "x_hot", "y_hot", "z_hot",
+                        "x_miss", "y_miss", "z_miss",
+                        "x_miss", "y_miss", "z_miss",
+                    ]), destroyed
+                    print("OK")
+                    """,
+                    jit=jit,
+                    trace=trace,
+                )
+                self.assertEqual(out, "OK")
+
+    def test_many_case_a_guard_fixups_before_case_b_liveness(self):
+        out = run_child(
+            """
+            def big(x0, x1, x2, x3, y, z, a, b, c, flag):
+                t0 = x0
+                x0 = a + b + c + a
+                t1 = x1
+                x1 = b + c + a + b
+                t2 = x2
+                x2 = c + a + b + c
+                t3 = x3
+                x3 = a + b + c + a + b
+                if flag == 0:
+                    out = z
+                elif flag == 1:
+                    out = y
+                else:
+                    out = z
+                return out, x0 + x1 + x2 + x3, t0, t1, t2, t3
+
+            for i in range(6000):
+                out, s, t0, t1, t2, t3 = big(
+                    [0], [1], [2], [3], [4], [5], 1, 2, 3, i % 3
+                )
+                assert s == 33, s
+                assert out == ([4] if (i % 3) == 1 else [5])
+            out, s, t0, t1, t2, t3 = big(
+                [0], [1], [2], [3], [4], [5], "a", "b", "c", 0
+            )
+            assert s == "abcabcabcabcabcab" and out == [5], (s, out)
+            print("OK")
+            """,
+            jit="on",
+            trace="off",
+        )
+        self.assertEqual(out, "OK")
+
+
 if __name__ == "__main__":
     unittest.main()

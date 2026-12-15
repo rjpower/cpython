@@ -55,6 +55,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
             ctx.valid_an &= desc->meta.preserves;
             _PyMethodJit_VerifyIR(m, desc->meta.name);
         }
+        assert(!(ctx.valid_an & MJ_AN_DOM) || ctx.dt.nb == m->nblocks);
     }
 
     if (ctx.any_changed) {

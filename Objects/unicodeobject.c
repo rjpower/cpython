@@ -15729,6 +15729,12 @@ unicode_new_impl(PyTypeObject *type, PyValueBorrow x, const char *encoding,
         unicode = _PyUnicode_GetEmpty();
     }
     else if (encoding == NULL && errors == NULL) {
+        if (type != &PyUnicode_Type && PyValue_IsObject(x)) {
+            PyObject *xo = _PyValue_AsKnownObjectBorrowPointer(x);
+            if (PyUnicode_CheckExact(xo)) {
+                return _PyValue_FromObjectResult(unicode_subtype_new(type, xo));
+            }
+        }
         unicode = _PyValue_Str(x);
     }
     else {
@@ -15824,6 +15830,56 @@ unicode_subtype_new(PyTypeObject *type, PyObject *unicode)
 
     assert(PyType_IsSubtype(type, &PyUnicode_Type));
     assert(_PyUnicode_CHECK(unicode));
+
+    if (!Py_UNLIKELY(type->tp_alloc != PyType_GenericAlloc ||
+                     type->tp_basicsize != (Py_ssize_t)sizeof(PyUnicodeObject) ||
+                     type->tp_itemsize != 0 ||
+                     type->tp_dictoffset != 0 ||
+                     type->tp_weaklistoffset != 0 ||
+                     (type->tp_flags & (Py_TPFLAGS_INLINE_VALUES |
+                                        Py_TPFLAGS_MANAGED_DICT |
+                                        Py_TPFLAGS_MANAGED_WEAKREF |
+                                        Py_TPFLAGS_PREHEADER)) != 0 ||
+                     !PyUnicode_IS_ASCII(unicode)))
+    {
+        length = PyUnicode_GET_LENGTH(unicode);
+        data = PyMem_Malloc((size_t)length + 1);
+        if (Py_UNLIKELY(data == NULL)) {
+            return PyErr_NoMemory();
+        }
+        bool is_gc = PyType_IS_GC(type) != 0;
+        self = is_gc ? _PyObject_GC_New(type) : _PyObject_New(type);
+        if (Py_UNLIKELY(self == NULL)) {
+            PyMem_Free(data);
+            return NULL;
+        }
+        _PyUnicode_LENGTH(self) = length;
+#ifdef Py_DEBUG
+        _PyUnicode_HASH(self) = -1;
+#else
+        _PyUnicode_HASH(self) = _PyUnicode_HASH(unicode);
+#endif
+#ifndef _Py_COMPACT_ASCII_OBJECT
+        memset(&_PyASCIIObject_CAST(self)->state, 0,
+               sizeof(_PyASCIIObject_CAST(self)->state));
+#endif
+        unicode_init_state(self, PyUnicode_1BYTE_KIND, 0, 1);
+        PyUnicode_SET_UTF8_LENGTH(self, length);
+        PyUnicode_SET_UTF8(self, data);
+        _PyUnicode_DATA_ANY(self) = data;
+        const void *src = PyUnicode_IS_COMPACT_ASCII(unicode)
+            ? (const void *)((PyASCIIObject *)unicode + 1)
+            : _PyUnicode_DATA_ANY(unicode);
+        memcpy(data, src, (size_t)length + 1);
+        if (is_gc) {
+            _PyObject_GC_TRACK(self);
+        }
+        assert(_PyUnicode_CheckConsistency(self, 1));
+#ifdef Py_DEBUG
+        _PyUnicode_HASH(self) = _PyUnicode_HASH(unicode);
+#endif
+        return self;
+    }
 
     self = type->tp_alloc(type, 0);
     if (self == NULL) {

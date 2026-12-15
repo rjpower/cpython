@@ -39,13 +39,13 @@ python3 pyjit/ports/benchmarks/jit_showcase/run_showcase.py --quick --cpu 15
 python3 pyjit/ports/benchmarks/jit_showcase/bench_showcase.py --quick
 ```
 
-## Snapshot Results (CPU 15, Iter 26 Golden `1a8a8e1da9e` vs Official CPython 3.15.1 BOLT)
+## Snapshot Results (CPU 15, Iter 27 Golden `a9e25e78aa9` vs Official CPython 3.15.1 BOLT)
 
 | Kernel | Category | CPy 3.15.1 | PyJIT (`TRACE=on`) | Speedup | PyJIT (`TRACE=off`) | Speedup (`-Tr`) | RSS (CPy / PyJIT) | Digest |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `bytecode_vm_and_expr_eval` | Pure Python | 1.5105s | **0.3537s** | **4.27x** | **0.3500s** | **4.32x** | 30.6 / 59.5 MB | Match |
-| `numpy_seam_carving` | NumPy 2D DP | 0.7594s | 0.2160s | 3.52x | **0.1877s** | **4.05x** | 33.9 / 69.6 MB | Match |
-| `raytrace_spheres_vec3` | Pure Python | 0.7247s | **0.2613s** | **2.77x** | **0.2604s** | **2.78x** | 30.4 / 68.9 MB | Match |
-| `fixed_key_dict_marshal` | Pure Python | 0.8989s | **0.3276s** | **2.74x** | 0.3351s | **2.68x** | 583.8 / **487.1 MB** | Match |
-| `astar_grid_pathfinding` | NumPy 2D | 0.9996s | **0.5090s** | **1.96x** | **0.5102s** | **1.96x** | 46.1 / 69.1 MB | Match |
-| **Geomean (5 / 5)** | — | — | — | **2.95x** | — | **3.03x** | — | **5/5** |
+| `numpy_seam_carving` | NumPy 2D DP | 0.7536s | **0.0595s** | **12.66x** | **0.0598s** | **12.61x** | 33.9 / 67.6 MB | Match |
+| `bytecode_vm_and_expr_eval` | Pure Python | 1.5087s | **0.3495s** | **4.32x** | **0.3487s** | **4.33x** | 30.5 / 59.9 MB | Match |
+| `raytrace_spheres_vec3` | Pure Python | 0.7204s | **0.2102s** | **3.43x** | **0.2093s** | **3.44x** | 30.1 / 71.7 MB | Match |
+| `fixed_key_dict_marshal` | Pure Python | 0.9022s | **0.3239s** | **2.79x** | 0.3258s | **2.77x** | 583.8 / **493.7 MB** | Match |
+| `astar_grid_pathfinding` | NumPy 2D | 1.0012s | **0.5072s** | **1.97x** | **0.5048s** | **1.98x** | 45.9 / 71.3 MB | Match |
+| **Geomean (5 / 5)** | — | — | — | **4.00x** | — | **4.01x** | — | **5/5** |

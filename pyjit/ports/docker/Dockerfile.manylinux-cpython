@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+# python-jit (PyJIT) Portable Linux (manylinux_2_34 / AlmaLinux 9 / glibc 2.34)
+# Standalone Interpreter Builder Image.
+#
+# Builds CPython/PyJIT with Clang + LLD + PGO + LTO + mimalloc + mpdecimal + OpenSSL 3
+# against glibc 2.34 so the packaged standalone interpreter runs on Ubuntu 22.04+,
+# Debian 12+, RHEL/AlmaLinux/Rocky 9+, Fedora, and Arch.
+
+FROM quay.io/pypa/manylinux_2_34_x86_64:latest
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+    clang \
+    lld \
+    llvm \
+    compiler-rt \
+    zstd \
+    mpdecimal-devel \
+    openssl-devel \
+    libffi-devel \
+    sqlite-devel \
+    bzip2-devel \
+    xz-devel \
+    zlib-devel \
+    libzstd-devel \
+    readline-devel \
+    ncurses-devel \
+    gdbm-devel \
+    expat-devel \
+    libuuid-devel \
+    pkgconf-pkg-config \
+    && dnf clean all
+
+# Expose Python 3.12 as /usr/local/bin/python3 for build & packaging scripts
+# (leaving /usr/bin/python3 untouched for system dnf).
+RUN ln -sf /opt/python/cp312-cp312/bin/python3 /usr/local/bin/python3 && \
+    clang --version && \
+    ld.lld --version && \
+    llvm-profdata --version && \
+    patchelf --version && \
+    zstd --version && \
+    ldd --version | head -n 1
+
+ENV PATH="/usr/local/bin:/opt/rh/gcc-toolset-14/root/usr/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+ENV MAKEFLAGS="-j4"
+WORKDIR /work

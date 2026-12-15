@@ -1,91 +1,117 @@
-# PyJIT Public Release & Mirror Scaffolding
+# `python-jit` Public Release & `manylinux_2_34` Distribution Pipeline
 
-Self-contained release tooling for packaging PyJIT, generating a static PEP 503/691 wheel repository, deploying the Cloudflare Worker + R2 filtering PyPI mirror, and running scripts via `uvx pyjit-run` or `uv`.
+Self-contained release tooling for building a portable `manylinux_2_34` (AlmaLinux 9, `GLIBC <= 2.34`, OpenSSL 3) `python-jit` standalone interpreter, repairing portable `manylinux_2_34_x86_64` wheels with `auditwheel`, hosting artifacts on **GitHub Releases**, publishing a static PEP 503/691 index on **GitHub Pages** (optionally fronted by the Cloudflare Worker filtering mirror), and running scripts via `uvx python-jit`.
 
 ## Layout
 
-- `gen_static_index.py` — Scans `ports-wheelhouse/` and emits PEP 503 HTML, PEP 691 JSON (`application/vnd.pypi.simple.v1+json`), `packages/<wheel>`, and `manifest.json` (including `pyjit/ports/tier0.toml` allowlist).
-- `worker/` — Cloudflare Worker (`worker.js` + `wrangler.toml`) serving R2-hosted wheels and strictly filtering upstream PyPI (`*-none-any.whl` + allowlisted `tier0.toml` `py3-none-manylinux*x86_64*` wheels only; strips all `cp3*`/`abi3`/sdists).
-- `pyjit-cli/` — Pure-Python zero-dependency `pyjit-run` CLI launcher (`uvx pyjit-run ...`).
-- `package_standalone.py` — Audits a PyJIT install prefix (`ldd` + `readelf -V` glibc floor), builds a relocatable `.tar.zst` / `.tar.gz`, and emits a `uv`-compatible `python-downloads.json`.
+- `pyjit-cli/` — Pure-Python zero-dependency **`python-jit`** CLI launcher (`uvx python-jit run --with numpy --with scipy script.py`, `uvx python-jit python ...`, `uvx python-jit doctor`), defaulting to GitHub Releases (`https://github.com/rjpower/cpython/releases/download/...`, overridable via `PYTHON_JIT_*` env vars).
+- `package_standalone.py` — Audits a `python-jit` install prefix (`ldd` + `readelf -V`), enforces `--max-glibc 2.34` (exits non-zero if any ELF links `GLIBC_2.35+`), bundles non-glibc shared libraries with `patchelf` (`$ORIGIN/../lib`), packages `python-jit-3.16-x86_64-manylinux_2_34.tar.zst`, and emits `python-downloads.json` pointing at GitHub Releases.
+- `build_manylinux_wheel.py` — Wrapper around `pyjit/ports/build_ports.py --in-container` that builds wheels inside `pyjit-manylinux-base:latest` / `pyjit-manylinux-fortran:latest`, runs `auditwheel repair --plat manylinux_2_34_x86_64`, and verifies `GLIBC <= 2.34` on every `.so`.
+- `gen_static_index.py` — Scans a wheelhouse and emits a GitHub Pages (`docs/` / `site/`) static PEP 503 + PEP 691 index, landing `index.html`, `.nojekyll`, `manifest.json`, and `release_assets.txt` for `gh release create`.
+- `worker/` — Optional Cloudflare Worker (`worker.js` + `wrangler.toml`) that serves the static GitHub Pages (or R2) index, redirects `/packages/*.whl` to GitHub Releases, and strictly filters upstream PyPI (`*-none-any.whl` + `tier0.toml` allowlist only; strips `cp3*`/`abi3`/sdists).
+- `../ports/docker/Dockerfile.manylinux-{cpython,base,fortran}` — AlmaLinux 9 (`quay.io/pypa/manylinux_2_34_x86_64`) Dockerfiles for building the standalone interpreter and portable wheels (including `geos-devel` for `shapely` and `libpq-devel` for `psycopg-c`).
 
 ---
 
-## 1. Local Testing with `serve_pypi.py`
-
-Start the local filtering PEP 503 server and test `uv` or `pyjit-run` against it:
+## 1. Build `manylinux_2_34` Docker Images
 
 ```bash
-python3 pyjit/ports/serve_pypi.py --port 8765
-
-PYJIT_PYTHON=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix/bin/python3.16 \
-PYJIT_INDEX_URL=http://127.0.0.1:8765/simple/ \
-PYTHONPATH=pyjit/release/pyjit-cli/src \
-  python3 -m pyjit_run.cli doctor
+DOCKER_DIR=pyjit/ports/docker
+docker build -t pyjit-manylinux-cpython:latest -f $DOCKER_DIR/Dockerfile.manylinux-cpython $DOCKER_DIR
+docker build -t pyjit-manylinux-base:latest    -f $DOCKER_DIR/Dockerfile.manylinux-base    $DOCKER_DIR
+docker build -t pyjit-manylinux-fortran:latest -f $DOCKER_DIR/Dockerfile.manylinux-fortran $DOCKER_DIR
 ```
 
 ---
 
-## 2. Generate the Static PEP 503 / PEP 691 Index
+## 2. Build & Package the Portable Standalone `python-jit` Interpreter
+
+Build inside `pyjit-manylinux-cpython:latest` (Clang + LLD + PGO + LTO + mimalloc + mpdecimal + OpenSSL 3 against glibc 2.34):
 
 ```bash
-# Build full static tree (for R2 upload; use /packages/ or https://pypi.pyjit.dev/packages/)
+# Fast release build (Clang -O3 + ThinLTO + mimalloc + shapes, ~3-5 min at -j4).
+# For the final public release tag, add:
+#   --enable-optimizations --with-lto=full
+#   (and --enable-bolt with LLVM BOLT_INSTRUMENT_FLAGS/BOLT_APPLY_FLAGS when llvm-bolt is installed).
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v /home/power/code/cpython/.worktrees/python-boil-the-ocean/build:/build:rw \
+  pyjit-manylinux-cpython:latest bash -c '
+    mkdir -p /build/tj95-manylinux /build/tj95-manylinux-prefix
+    cd /build/tj95-manylinux
+    /build/worktrees/tj95/configure \
+      --prefix=/build/tj95-manylinux-prefix \
+      CC=clang CXX=clang++ LDFLAGS="-fuse-ld=lld" \
+      --with-lto=thin --with-mimalloc --with-shapes
+    make -j4 && make install
+  '
+```
+
+Package & enforce `GLIBC <= 2.34` inside the AlmaLinux 9 container (so bundled non-glibc shared libraries like `libssl.so.3`, `libcrypto.so.3`, `libmpdec.so.3`, `libbz2.so.1`, `libzstd.so.1`, `libffi.so.8`, `libreadline.so.8`, `libsqlite3.so.0` are also `GLIBC <= 2.34`):
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v /home/power/code/cpython/.worktrees/python-boil-the-ocean/build:/build:rw \
+  -v "$PWD/pyjit/release:/release:ro" \
+  pyjit-manylinux-cpython:latest \
+  python3 /release/package_standalone.py \
+    --prefix /build/tj95-manylinux-prefix \
+    --output-dir /build/release-dist \
+    --github-release rjpower/cpython@python-jit-v0.1.0 \
+    --bundle-libs \
+    --max-glibc 2.34
+```
+
+---
+
+## 3. Build & `auditwheel repair` Portable `manylinux_2_34` Wheels
+
+```bash
+./pyjit/release/build_manylinux_wheel.py numpy orjson markupsafe pyyaml ujson shapely psycopg-c
+```
+
+---
+
+## 4. Publish to GitHub Releases + GitHub Pages (and Optional Cloudflare Worker)
+
+```bash
+# Generate static PEP 503 + PEP 691 site/ + release_assets.txt pointing at GitHub Releases
 ./pyjit/release/gen_static_index.py \
-  --wheel-base-url https://pypi.pyjit.dev/packages/ \
-  --output-dir /tmp/pyjit-repo
+  --wheelhouse /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-wheelhouse-manylinux \
+  --github-release rjpower/cpython@python-jit-v0.1.0 \
+  --extra-asset /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/python-jit-3.16-x86_64-manylinux_2_34.tar.zst \
+  --extra-asset /home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/python-downloads.json \
+  --output-dir /tmp/python-jit-site
 
-# Metadata-only dry run or skip copying wheels
-./pyjit/release/gen_static_index.py --output-dir /tmp/pyjit-repo --no-copy-wheels
+# Upload release assets via GitHub CLI
+gh release create python-jit-v0.1.0 $(cat /tmp/python-jit-site/release_assets.txt) \
+  --repo rjpower/cpython --title "python-jit v0.1.0 (manylinux_2_34)"
+
+# Optional: deploy Cloudflare Worker filtering mirror (proxies pure-Python PyPI wheels + GH Pages/Releases)
+cd pyjit/release/worker && wrangler deploy
 ```
 
 ---
 
-## 3. Deploy Cloudflare Worker + R2
-
-1. Create the R2 bucket and upload the generated tree (`simple/`, `packages/`, `manifest.json`):
-   ```bash
-   wrangler r2 bucket create pyjit-pypi
-   # Upload files under /tmp/pyjit-repo preserving paths (simple/..., packages/..., manifest.json)
-   ```
-2. Configure custom route in `pyjit/release/worker/wrangler.toml` (e.g. `pypi.pyjit.dev/*`) and deploy:
-   ```bash
-   cd pyjit/release/worker
-   wrangler deploy
-   ```
-
----
-
-## 4. Package Standalone Runtime Tarball
+## 5. End-User Quickstart (`uvx python-jit` & `uv`)
 
 ```bash
-# Audit glibc floor & shared library dependencies + preview python-downloads.json
-./pyjit/release/package_standalone.py --dry-run
+uvx python-jit doctor
+uvx python-jit run --with numpy --with scipy script.py
+uvx python-jit python -c "import sys; print(sys.version, sys._jit.is_enabled())"
 
-# Build relocatable .tar.zst + python-downloads.json (add --bundle-libs when patchelf is installed)
-./pyjit/release/package_standalone.py \
-  --base-url https://releases.pyjit.dev \
-  --output-dir /tmp/pyjit-dist
-```
-
----
-
-## 5. End-User Quickstart (`uvx` & `uv`)
-
-### Option A — `uvx pyjit-run`
-```bash
-uvx pyjit-run doctor
-uvx pyjit-run run --with numpy --with scipy my_script.py
-uvx pyjit-run -c "import sys; print(sys.version, sys._jit.is_enabled())"
-```
-
-### Option B — Native `uv` with `python-downloads.json`
-```bash
+# Native uv with python-downloads.json from GitHub Releases:
 uv python install 3.16 \
-  --python-downloads-json-url https://pyjit.dev/python-downloads.json \
-  --install-dir ~/.local/share/pyjit
-
-uv run --python ~/.local/share/pyjit/cpython-3.16*/bin/python3 \
-  --default-index https://pypi.pyjit.dev/simple/ \
-  --only-binary :all: \
-  --with numpy --with polars my_script.py
+  --python-downloads-json-url https://github.com/rjpower/cpython/releases/download/python-jit-v0.1.0/python-downloads.json \
+  --install-dir ~/.local/share/python-jit
 ```
+
+---
+
+## 6. Pre-Tag ABI Flip Checklist (`SOABI=pyjit-316-*` + `.abi3.so` Disabled)
+
+Before cutting the final public release tag on `tj95` (kept untouched during Iter 27 so existing `boilvalrc3-316` benchmark containers stay intact), apply this minimal 2-part ABI check/patch:
+
+1. **Rename `SOABI` / `ALT_SOABI` from `boilvalrc3-` to `pyjit-`** in `configure.ac` (lines 7063 & 7071) and regenerate `configure` (lines 29183 & 29192): `SOABI='pyjit-'...` and `ALT_SOABI='pyjit-'...` (yields `.pyjit-316-x86_64-linux-gnu.so`).
+2. **Update the two SOABI test assertions** in `Lib/test/test_rc_runtime.py:60-63` and `Lib/test/test_importlib/extension/test_finder.py:72` from `boilvalrc3-` to `pyjit-`.
+3. **Confirm `.abi3.so` stays disabled** in `Python/dynload_shlib.c:39-49` (`_PyImport_DynLoadFiletab[]` already permits ONLY `"." SOABI ".so"` and `"." ALT_SOABI ".so"`, excluding `.abi3.so` and bare `.so` so stock CPython wheels can never load into `python-jit`).
+4. Rebuild `tj95-manylinux-prefix`, repackage with `package_standalone.py --bundle-libs --max-glibc 2.34`, and rebuild the wheelhouse via `build_manylinux_wheel.py --force`.

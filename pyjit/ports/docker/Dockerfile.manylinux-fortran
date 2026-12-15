@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1
+# python-jit (PyJIT) manylinux_2_34 Fortran + BLAS/LAPACK Wheel Builder Image
+# (numpy, scipy, scikit-learn, faiss-cpu, gmpy2, etc.)
+
+FROM pyjit-manylinux-base:latest
+
+USER root
+
+# gcc-toolset-14 gfortran is already preinstalled at /usr/local/bin/gfortran
+# in quay.io/pypa/manylinux_2_34_x86_64; install OpenBLAS/LAPACK/GMP/MPFR dev headers.
+RUN dnf install -y --setopt=install_weak_deps=False \
+    gcc-gfortran \
+    openblas-devel \
+    lapack-devel \
+    gmp-devel \
+    mpfr-devel \
+    && dnf clean all \
+    && gfortran --version
+
+ARG BUILDER_UID=1001
+ARG BUILDER_GID=1001
+USER ${BUILDER_UID}:${BUILDER_GID}
+WORKDIR /work

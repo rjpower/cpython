@@ -1,0 +1,93 @@
+# syntax=docker/dockerfile:1
+# python-jit (PyJIT) manylinux_2_34 Base Wheel Builder Image
+# (AlmaLinux 9 / glibc 2.34 + GCC 14 + Clang/LLD + Rust + uv + auditwheel + patchelf)
+#
+# Builds portable `manylinux_2_34_x86_64` wheels against `tj95-manylinux-prefix`
+# (glibc <= 2.34) and repairs shared library dependencies with `auditwheel repair`.
+
+FROM quay.io/pypa/manylinux_2_34_x86_64:latest
+
+ARG BUILDER_UID=1001
+ARG BUILDER_GID=1001
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+    clang \
+    lld \
+    llvm \
+    ninja-build \
+    zstd \
+    zip \
+    unzip \
+    patch \
+    file \
+    pkgconf-pkg-config \
+    geos-devel \
+    libpq-devel \
+    libffi-devel \
+    openssl-devel \
+    libxml2-devel \
+    libxslt-devel \
+    libjpeg-turbo-devel \
+    libpng-devel \
+    libyaml-devel \
+    freetype-devel \
+    lz4-devel \
+    libunwind-devel \
+    elfutils-devel \
+    libcurl-devel \
+    hdf5-devel \
+    re2-devel \
+    abseil-cpp-devel \
+    uchardet-devel \
+    zlib-devel \
+    bzip2-devel \
+    xz-devel \
+    libzstd-devel \
+    snappy-devel \
+    sqlite-devel \
+    expat-devel \
+    ncurses-devel \
+    readline-devel \
+    mpdecimal-devel \
+    libuuid-devel \
+    gdbm-devel \
+    && dnf clean all
+
+# Install Rust stable toolchain in shared read-only /opt/rust
+ENV RUSTUP_HOME=/opt/rust/rustup \
+    CARGO_HOME=/opt/rust/cargo
+RUN mkdir -p /opt/rust && \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path && \
+    chmod -R a+rX /opt/rust
+
+# Create non-root builder user matching host UID/GID
+RUN groupadd -f -g "${BUILDER_GID}" builder && \
+    (id -u "${BUILDER_UID}" >/dev/null 2>&1 || useradd -u "${BUILDER_UID}" -g "${BUILDER_GID}" -m -s /bin/bash builder)
+
+# Preinstall host-Python (3.12) buildtools venv (Cython, maturin, meson, ninja, etc.)
+RUN uv venv --python /opt/python/cp312-cp312/bin/python3 /opt/buildtools && \
+    uv pip install --python /opt/buildtools/bin/python --only-binary :all: \
+      cython \
+      maturin \
+      meson \
+      meson-python \
+      ninja \
+      wheel \
+      build \
+      setuptools \
+      scikit-build \
+      scikit-build-core \
+      hatchling \
+      versioneer \
+      packaging \
+    && chown -R "${BUILDER_UID}:${BUILDER_GID}" /opt/buildtools
+
+ENV PATH="/opt/buildtools/bin:/opt/rust/cargo/bin:/usr/local/bin:/opt/rh/gcc-toolset-14/root/usr/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
+ENV MAKEFLAGS="-j4" \
+    CMAKE_BUILD_PARALLEL_LEVEL="4" \
+    CARGO_BUILD_JOBS="4" \
+    NINJAFLAGS="-j4"
+
+WORKDIR /work
+USER ${BUILDER_UID}:${BUILDER_GID}

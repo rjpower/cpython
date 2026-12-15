@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 39 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 42 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -41,6 +41,9 @@ Implements the 39 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   37. pj-no-draining-close-in-retire-lowering
   38. pj-no-handcoded-arm-effect-switches
   39. pj-tpl-slot-bounds-and-homeops-boundary
+  40. pj-no-extern-func-decl-in-c
+  41. pj-declared-field-store-offsetof
+  42. pj-pass-newblock-dom-invalidation
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -103,6 +106,9 @@ ALL_RULES = (
     "pj-no-draining-close-in-retire-lowering",
     "pj-no-handcoded-arm-effect-switches",
     "pj-tpl-slot-bounds-and-homeops-boundary",
+    "pj-no-extern-func-decl-in-c",
+    "pj-declared-field-store-offsetof",
+    "pj-pass-newblock-dom-invalidation",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -2900,6 +2906,263 @@ def check_tpl_slot_bounds_and_homeops_boundary(repo: Path, cache: FileCache) -> 
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 40: pj-no-extern-func-decl-in-c
+# ---------------------------------------------------------------------------
+_EXTERN_FUNC_DECL_RE = re.compile(r"^\s*extern\s+(?!\"C\")[^;]*\b([A-Za-z_]\w*)\s*\(")
+_EXTERN_FUNC_ALLOWLIST = frozenset({
+    ("Python/jit/core/unwind.c", "__register_frame"),
+    ("Python/jit/core/unwind.c", "__deregister_frame"),
+})
+
+
+def check_no_extern_func_decl_in_c(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid ad-hoc `extern` function declarations inside `Python/jit/**/*.c`;
+    all cross-TU prototypes belong in module headers (`special.h`, `internal.h`,
+    `inline.h`, `build.h`)."""
+    rule = "pj-no-extern-func-decl-in-c"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/**/*.c",)):
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            m = _EXTERN_FUNC_DECL_RE.match(line)
+            if not m:
+                continue
+            sym = m.group(1)
+            if (rel, sym) in _EXTERN_FUNC_ALLOWLIST:
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.98,
+                    message=(
+                        f"ad-hoc `extern` function declaration `{sym}` in `.c` file; "
+                        "move prototype to the owning module header"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 41: pj-declared-field-store-offsetof
+# ---------------------------------------------------------------------------
+_JIT_WRITABLE_SCALAR_FIELD_RE = re.compile(
+    r"\[(_PyJIT_FIELD_\w+)\]\s*=\s*\{[^}]*offsetof\(\s*(\w+)\s*,\s*([\w.]+)\s*\)"
+    r"[^}]*_PyJIT_SHAPE_SCALAR\s*,\s*_PyJIT_REP_\w+\s*,\s*1\b"
+)
+_RAW_STORE_OFFSETOF_RE = re.compile(
+    r"\b(?:_PyMethodJit_BeStore(?:U8|U16|U32|I32|U64|I64|64|Ptr|Word|AtOff)At"
+    r"|_PyMethodJit_BeStoreAtOff"
+    r"|_pyjit_sink_store(?:8|16|32|64|_u8|_u16|_u32|_i32|_i64|_ptr|_word|_at))\s*\([^;]*?"
+    r"offsetof\(\s*(\w+)\s*,\s*([\w.]+)\s*\)",
+    re.DOTALL,
+)
+# Intentional 64-bit collapsed multi-field header stores that span >1 adjacent
+# scalar fields starting at a declared smaller scalar field.
+_DECLARED_STORE_COLLAPSED_EXCEPTIONS = frozenset({
+    ("_PyInterpreterFrame", "depth"),
+})
+
+
+def check_declared_field_store_offsetof(repo: Path, cache: FileCache) -> list[Finding]:
+    """Mirror Check 16 (`pj-declared-field-offsetof`) on stores: forbid raw
+    `BeStore*AtOff(..., offsetof(Struct, field), ...)` / `_pyjit_sink_store*`
+    when `(Struct, field)` is already a declared writable scalar `_PyJIT_FIELD_*`
+    in `layouts.rop` (`generated_jit_ops.c.h`)."""
+    rule = "pj-declared-field-store-offsetof"
+    findings: list[Finding] = []
+
+    ops_rel = "Python/jit/generated/generated_jit_ops.c.h"
+    if not (repo / ops_rel).is_file():
+        return findings
+    declared: dict[tuple[str, str], str] = {}
+    for m in _JIT_WRITABLE_SCALAR_FIELD_RE.finditer(cache.raw(ops_rel)):
+        field_enum, struct_name, member_name = m.group(1), m.group(2), m.group(3)
+        declared[(struct_name, member_name)] = field_enum
+
+    targets = expand_globs(
+        repo,
+        (
+            "Python/jit/ir/intrinsic_emit.c",
+            "Python/jit/method/**/*.c",
+        ),
+    )
+    for rel in targets:
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        if "offsetof(" not in code_text:
+            continue
+        noqa = cache.noqa(rel)
+        for m in _RAW_STORE_OFFSETOF_RE.finditer(code_text):
+            key = (m.group(1), m.group(2))
+            if key not in declared or key in _DECLARED_STORE_COLLAPSED_EXCEPTIONS:
+                continue
+            lineno = code_text.count("\n", 0, m.start()) + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.98,
+                    message=(
+                        f"raw `offsetof({key[0]}, {key[1]})` store bypasses already-declared "
+                        f"`{declared[key]}`; use typed `obj.StoreField` / `BeInitField`"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 42: pj-pass-newblock-dom-invalidation
+# ---------------------------------------------------------------------------
+_PASS_ENTRY_RE = re.compile(
+    r"\{\s*\{\s*\"([^\"]+)\"\s*,[^}]*?\bMJ_AN_DOM\b[^}]*\}\s*,\s*(_PyMethodPass_\w+)\s*\}",
+    re.DOTALL,
+)
+_PASS_META_RE = re.compile(
+    r"\{\s*\{\s*\"([^\"]+)\"\s*,\s*[^,]+,\s*[^,]+,\s*([^,]+),\s*([^}]+)\}\s*,\s*(_PyMethodPass_\w+)\s*\}",
+    re.DOTALL,
+)
+_FUNC_DEF_RE = re.compile(
+    r"(?m)^([A-Za-z_]\w*)\s*\(([^;{]*)\)\s*\{",
+    re.DOTALL,
+)
+_REACH_PARAM_RE = re.compile(r"\bconst\s+uint8_t\s*\*\s*reach\b")
+_REACH_NB_PARAM_RE = re.compile(r"\breach_nb\b")
+_IDENT_CALL_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+_VALID_AN_MUT_RE = re.compile(r"\bvalid_an\s*(?:&=|=|\|=)")
+
+
+def _extract_c_functions(code_text: str) -> dict[str, tuple[int, str, str]]:
+    """Return `{func_name: (start_line, params, body)}` for top-level C functions."""
+    funcs: dict[str, tuple[int, str, str]] = {}
+    n = len(code_text)
+    for m in _FUNC_DEF_RE.finditer(code_text):
+        fname = m.group(1)
+        if fname in ("if", "for", "while", "switch", "else"):
+            continue
+        params = m.group(2)
+        brace_pos = m.end() - 1
+        depth = 0
+        pos = brace_pos
+        while pos < n:
+            ch = code_text[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            pos += 1
+        lineno = code_text.count("\n", 0, m.start()) + 1
+        funcs[fname] = (lineno, params, code_text[brace_pos : pos + 1])
+    return funcs
+
+
+def check_pass_newblock_dom_invalidation(repo: Path, cache: FileCache) -> list[Finding]:
+    """Enforce dominator-tree `nb` / `reach` length safety across Method JIT passes:
+    1. Any pass in `pass.c` whose `preserves` includes `MJ_AN_DOM` must not
+       reach `_PyMethodJit_NewBlock` within its TU without updating/invalidating
+       `ctx->valid_an`.
+    2. Any helper in `Python/jit/method/passes/*.c` taking `const uint8_t *reach`
+       must also take an explicit `reach_nb` length parameter."""
+    rule = "pj-pass-newblock-dom-invalidation"
+    findings: list[Finding] = []
+
+    pass_files = expand_globs(repo, ("Python/jit/method/passes/*.c",))
+    tu_funcs: dict[str, dict[str, tuple[int, str, str]]] = {}
+    for rel in pass_files:
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        funcs = _extract_c_functions(code_text)
+        tu_funcs[rel] = funcs
+        noqa = cache.noqa(rel)
+        for fname, (lineno, params, _body) in funcs.items():
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _REACH_PARAM_RE.search(params) and not _REACH_NB_PARAM_RE.search(params):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.97,
+                        message=(
+                            f"pass helper `{fname}` takes `const uint8_t *reach` without an "
+                            "explicit `uint32_t reach_nb` bound (stale-nb heap safety)"
+                        ),
+                    )
+                )
+
+    pass_c = "Python/jit/method/passes/pass.c"
+    if not (repo / pass_c).is_file():
+        return findings
+    pass_text = "\n".join(cache.code_lines(pass_c))
+    pass_noqa = cache.noqa(pass_c)
+    for m in _PASS_META_RE.finditer(pass_text):
+        pass_name = m.group(1)
+        preserves = m.group(3)
+        entry_fn = m.group(4)
+        if "MJ_AN_DOM" not in preserves:
+            continue
+        lineno_pass = pass_text.count("\n", 0, m.start()) + 1
+        if is_suppressed(pass_noqa, lineno_pass, rule):
+            continue
+        for rel, funcs in tu_funcs.items():
+            if entry_fn not in funcs:
+                continue
+            # Walk same-TU call graph from entry_fn
+            visited: set[str] = set()
+            stack = [entry_fn]
+            calls_newblock: list[str] = []
+            updates_valid_an = False
+            while stack:
+                cur = stack.pop()
+                if cur in visited or cur not in funcs:
+                    continue
+                visited.add(cur)
+                _ln, _params, body = funcs[cur]
+                if _VALID_AN_MUT_RE.search(body):
+                    updates_valid_an = True
+                for cm in _IDENT_CALL_RE.finditer(body):
+                    callee = cm.group(1)
+                    if callee == "_PyMethodJit_NewBlock":
+                        calls_newblock.append(cur)
+                    elif callee in funcs and callee not in visited:
+                        stack.append(callee)
+            if calls_newblock and not updates_valid_an:
+                fn_line = funcs[entry_fn][0]
+                if not is_suppressed(cache.noqa(rel), fn_line, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=fn_line,
+                            rule=rule,
+                            confidence=0.96,
+                            message=(
+                                f"pass `{pass_name}` (`{entry_fn}`) declares `preserves` "
+                                f"including `MJ_AN_DOM` yet calls `_PyMethodJit_NewBlock` "
+                                f"(via `{', '.join(sorted(set(calls_newblock)))}`) without "
+                                "invalidating/rebuilding `ctx->valid_an`"
+                            ),
+                        )
+                    )
+            break
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -2940,6 +3203,9 @@ CHECK_DISPATCH = {
     "pj-no-draining-close-in-retire-lowering": check_no_draining_close_in_retire_lowering,
     "pj-no-handcoded-arm-effect-switches": check_no_handcoded_arm_effect_switches,
     "pj-tpl-slot-bounds-and-homeops-boundary": check_tpl_slot_bounds_and_homeops_boundary,
+    "pj-no-extern-func-decl-in-c": check_no_extern_func_decl_in_c,
+    "pj-declared-field-store-offsetof": check_declared_field_store_offsetof,
+    "pj-pass-newblock-dom-invalidation": check_pass_newblock_dom_invalidation,
 }
 
 

@@ -1,4 +1,4 @@
-"""CLI entrypoint for `pyjit-run` (`uvx pyjit-run ...`)."""
+"""CLI entrypoint for `python-jit` (`uvx python-jit ...`)."""
 
 from __future__ import annotations
 
@@ -19,21 +19,47 @@ from pathlib import Path
 
 from . import __version__
 
-DEFAULT_VERSION = "3.16.0a1-linux-x86_64"
-DEFAULT_INDEX_URL = "https://pypi.pyjit.dev/simple/"
-DEFAULT_RELEASE_URL = (
-    "https://releases.pyjit.dev/"
-    "pyjit-3.16.0a1-x86_64-unknown-linux-gnu-install_only_stripped.tar.zst"
-)
+DEFAULT_GITHUB_REPO = "rjpower/cpython"
+DEFAULT_RELEASE_TAG = "python-jit-v0.1.0"
+DEFAULT_RELEASE_ASSET = "python-jit-3.16-x86_64-manylinux_2_34.tar.zst"
+DEFAULT_VERSION = "3.16-x86_64-manylinux_2_34"
+DEFAULT_INDEX_URL = "https://rjpower.github.io/cpython/simple/"
+
+
+def _env_get(primary: str, legacy: str | None = None, default: str | None = None) -> str | None:
+    val = os.environ.get(primary)
+    if val:
+        return val
+    if legacy:
+        val = os.environ.get(legacy)
+        if val:
+            return val
+    return default
+
+
+def default_release_url() -> str:
+    repo = _env_get("PYTHON_JIT_GITHUB_REPO", "PYJIT_GITHUB_REPO", DEFAULT_GITHUB_REPO)
+    tag = _env_get("PYTHON_JIT_RELEASE_TAG", "PYJIT_RELEASE_TAG", DEFAULT_RELEASE_TAG)
+    asset = _env_get("PYTHON_JIT_RELEASE_ASSET", "PYJIT_RELEASE_ASSET", DEFAULT_RELEASE_ASSET)
+    return f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+
+
+def get_release_url() -> str:
+    override = _env_get("PYTHON_JIT_RELEASE_URL", "PYJIT_RELEASE_URL")
+    return override if override else default_release_url()
+
+
+def get_index_url() -> str:
+    return _env_get("PYTHON_JIT_INDEX_URL", "PYJIT_INDEX_URL", DEFAULT_INDEX_URL) or DEFAULT_INDEX_URL
 
 
 def get_cache_root() -> Path:
-    env_cache = os.environ.get("PYJIT_CACHE_DIR")
+    env_cache = _env_get("PYTHON_JIT_CACHE_DIR", "PYJIT_CACHE_DIR")
     if env_cache:
         return Path(env_cache).expanduser()
     xdg = os.environ.get("XDG_CACHE_HOME")
     base = Path(xdg).expanduser() if xdg else Path.home() / ".cache"
-    return base / "pyjit"
+    return base / "python-jit"
 
 
 def find_python_binary(root: Path) -> Path | None:
@@ -73,9 +99,9 @@ def _extract_archive(archive: Path, dest_dir: Path) -> None:
 
 
 def _download_and_verify(url: str, expected_sha256: str | None, dest: Path) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": f"pyjit-run/{__version__}"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"python-jit/{__version__}"})
     h = hashlib.sha256()
-    with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
+    with urllib.request.urlopen(req, timeout=180) as resp, dest.open("wb") as out:
         while chunk := resp.read(1024 * 1024):
             h.update(chunk)
             out.write(chunk)
@@ -88,20 +114,20 @@ def _download_and_verify(url: str, expected_sha256: str | None, dest: Path) -> s
     return actual
 
 
-def ensure_pyjit_python(
+def ensure_python_jit(
     *,
     explicit_python: str | None = None,
     allow_download: bool = True,
 ) -> tuple[Path | None, str]:
-    """Locate PyJIT executable via PYJIT_PYTHON, local cache, or release download."""
-    override = explicit_python or os.environ.get("PYJIT_PYTHON")
+    """Locate python-jit executable via env override, local cache, or GitHub Releases."""
+    override = explicit_python or _env_get("PYTHON_JIT_PYTHON", "PYJIT_PYTHON")
     if override:
         p = Path(override).expanduser()
         if not p.is_file():
-            raise FileNotFoundError(f"PYJIT_PYTHON does not exist: {p}")
-        return p, "PYJIT_PYTHON"
+            raise FileNotFoundError(f"PYTHON_JIT_PYTHON does not exist: {p}")
+        return p, "PYTHON_JIT_PYTHON"
 
-    version = os.environ.get("PYJIT_VERSION", DEFAULT_VERSION)
+    version = _env_get("PYTHON_JIT_VERSION", "PYJIT_VERSION", DEFAULT_VERSION) or DEFAULT_VERSION
     runtime_dir = get_cache_root() / "runtimes" / version
     cached = find_python_binary(runtime_dir)
     if cached is not None:
@@ -110,14 +136,14 @@ def ensure_pyjit_python(
     if not allow_download:
         return None, f"not cached ({runtime_dir})"
 
-    release_url = os.environ.get("PYJIT_RELEASE_URL", DEFAULT_RELEASE_URL)
-    expected_sha = os.environ.get("PYJIT_RELEASE_SHA256")
+    release_url = get_release_url()
+    expected_sha = _env_get("PYTHON_JIT_RELEASE_SHA256", "PYJIT_RELEASE_SHA256")
     cache_tmp = get_cache_root() / "tmp"
     cache_tmp.mkdir(parents=True, exist_ok=True)
     runtime_dir.parent.mkdir(parents=True, exist_ok=True)
 
-    filename = Path(urllib.parse.urlparse(release_url).path).name or "pyjit-runtime.tar.zst"
-    print(f"[pyjit-run] Downloading PyJIT runtime from {release_url} ...", file=sys.stderr)
+    filename = Path(urllib.parse.urlparse(release_url).path).name or DEFAULT_RELEASE_ASSET
+    print(f"[python-jit] Downloading runtime from {release_url} ...", file=sys.stderr)
     with tempfile.TemporaryDirectory(dir=cache_tmp, prefix="dl-") as tmp_str:
         tmp_path = Path(tmp_str)
         archive_path = tmp_path / filename
@@ -128,11 +154,13 @@ def ensure_pyjit_python(
         if runtime_dir.exists():
             shutil.rmtree(runtime_dir)
         shutil.move(str(stage_dir), str(runtime_dir))
-        print(f"[pyjit-run] Cached runtime ({digest[:12]}...) at {runtime_dir}", file=sys.stderr)
+        print(f"[python-jit] Cached runtime ({digest[:12]}...) at {runtime_dir}", file=sys.stderr)
 
     found = find_python_binary(runtime_dir)
     if found is None:
-        raise RuntimeError(f"Extracted {release_url}, but could not find bin/python3[.16] under {runtime_dir}")
+        raise RuntimeError(
+            f"Extracted {release_url}, but could not find bin/python3[.16] under {runtime_dir}"
+        )
     return found, f"downloaded ({runtime_dir})"
 
 
@@ -206,7 +234,7 @@ def cmd_python(
 ) -> int:
     sub_dry, rest = _strip_leading_dry_run(args)
     dry = dry_run or sub_dry
-    if "--with" in rest:
+    if any(a == "--with" or a.startswith("--with=") for a in rest):
         uv_bin = shutil.which("uv") or "uv" if dry else _require_uv()
         with_args: list[str] = []
         py_args: list[str] = []
@@ -317,7 +345,7 @@ def _probe_mirror(index_url: str) -> str:
     req = urllib.request.Request(
         index_url,
         method="HEAD",
-        headers={"User-Agent": f"pyjit-run/{__version__}"},
+        headers={"User-Agent": f"python-jit/{__version__}"},
     )
     t0 = time.monotonic()
     try:
@@ -332,7 +360,7 @@ def _probe_mirror(index_url: str) -> str:
 
 
 def cmd_doctor(*, explicit_python: str | None, index_url: str) -> int:
-    release_url = os.environ.get("PYJIT_RELEASE_URL", DEFAULT_RELEASE_URL)
+    release_url = get_release_url()
     uv_bin = shutil.which("uv")
     uv_ver = "not found"
     if uv_bin:
@@ -341,14 +369,14 @@ def cmd_doctor(*, explicit_python: str | None, index_url: str) -> int:
         except Exception as exc:
             uv_ver = f"error ({exc})"
 
-    print(f"pyjit-run        : {__version__}")
+    print(f"python-jit       : {__version__}")
     print(f"uv               : {uv_ver}")
     print(f"index_url        : {index_url}")
-    print(f"mirror_status    : {_probe_mirror(index_url)}")
+    print(f"index_status     : {_probe_mirror(index_url)}")
     print(f"release_url      : {release_url}")
 
     try:
-        py_bin, source = ensure_pyjit_python(explicit_python=explicit_python, allow_download=False)
+        py_bin, source = ensure_python_jit(explicit_python=explicit_python, allow_download=False)
     except FileNotFoundError as exc:
         print(f"python           : ERROR ({exc})")
         return 1
@@ -377,34 +405,44 @@ def cmd_doctor(*, explicit_python: str | None, index_url: str) -> int:
 
 def print_help() -> None:
     print(
-        f"""usage: pyjit-run [--dry-run] [--python PATH] [--index-url URL] [--no-jit] <command> [args...]
+        f"""usage: python-jit [--dry-run] [--python PATH] [--index-url URL] [--no-jit] <command> [args...]
 
-Run Python scripts and uv environments with PyJIT.
+Run Python scripts and uv environments with python-jit (PyJIT, manylinux_2_34).
 
 commands:
-  run [uv run args...]       Run a script/command via `uv run` against the PyJIT mirror
-  shell [--with pkg ...]     Launch an interactive PyJIT Python REPL
-  python [args...]           Run PyJIT Python directly (or via `uv run` if --with is passed)
-  venv [uv venv args...]     Create a virtualenv backed by PyJIT
-  pip <subcmd> [args...]     Run `uv pip` targeting PyJIT and the filtered mirror
-  doctor                     Print PyJIT runtime, ABI, JIT/Trace, and mirror diagnostics
+  run [uv run args...]       Run a script/command via `uv run` against the python-jit index
+  shell [--with pkg ...]     Launch an interactive python-jit REPL
+  python [args...]           Run python-jit directly (or via `uv run` if --with is passed)
+  venv [uv venv args...]     Create a virtualenv backed by python-jit
+  pip <subcmd> [args...]     Run `uv pip` targeting python-jit and the filtered index
+  doctor                     Print python-jit runtime, ABI, JIT/Trace, and index diagnostics
 
 options:
   -h, --help                 Show this help message and exit
-  --version                  Show pyjit-run version
+  --version                  Show python-jit version
   --dry-run                  Print delegated command without executing
-  --python PATH              Explicit PyJIT python binary (overrides PYJIT_PYTHON)
-  --index-url URL            Filtered PyJIT Simple index URL (default: {DEFAULT_INDEX_URL})
-  --no-jit                   Do not set PYTHON_JIT=on by default"""
+  --python PATH              Explicit python-jit binary (overrides PYTHON_JIT_PYTHON)
+  --index-url URL            PEP 503/691 index URL (default: {DEFAULT_INDEX_URL})
+  --no-jit                   Do not set PYTHON_JIT=on by default
+
+environment overrides:
+  PYTHON_JIT_PYTHON          Path to local python3.16 executable
+  PYTHON_JIT_RELEASE_URL     Full URL to standalone .tar.zst/.tar.gz archive
+  PYTHON_JIT_GITHUB_REPO     GitHub owner/repo for default release URL ({DEFAULT_GITHUB_REPO})
+  PYTHON_JIT_RELEASE_TAG     GitHub release tag ({DEFAULT_RELEASE_TAG})
+  PYTHON_JIT_RELEASE_ASSET   GitHub release tarball filename ({DEFAULT_RELEASE_ASSET})
+  PYTHON_JIT_RELEASE_SHA256  Optional SHA-256 verification digest
+  PYTHON_JIT_INDEX_URL       Default PEP 503/691 Simple index URL
+  PYTHON_JIT_CACHE_DIR       Runtime download cache directory"""
     )
 
 
 def parse_top_level(argv: list[str]) -> tuple[dict[str, object], str | None, list[str]]:
-    """Consume only leading pyjit-run flags so subcommand flags like -c/--with pass through intact."""
+    """Consume only leading python-jit flags so subcommand flags like -c/--with pass through intact."""
     opts: dict[str, object] = {
         "dry_run": False,
         "explicit_python": None,
-        "index_url": os.environ.get("PYJIT_INDEX_URL", DEFAULT_INDEX_URL),
+        "index_url": get_index_url(),
         "no_jit": False,
     }
     i = 0
@@ -414,7 +452,7 @@ def parse_top_level(argv: list[str]) -> tuple[dict[str, object], str | None, lis
             print_help()
             raise SystemExit(0)
         if arg == "--version":
-            print(f"pyjit-run {__version__}")
+            print(f"python-jit {__version__}")
             raise SystemExit(0)
         if arg == "--dry-run":
             opts["dry_run"] = True
@@ -424,7 +462,7 @@ def parse_top_level(argv: list[str]) -> tuple[dict[str, object], str | None, lis
             i += 1
         elif arg == "--python":
             if i + 1 >= len(argv):
-                raise SystemExit("pyjit-run: --python requires a path argument")
+                raise SystemExit("python-jit: --python requires a path argument")
             opts["explicit_python"] = argv[i + 1]
             i += 2
         elif arg.startswith("--python="):
@@ -432,7 +470,7 @@ def parse_top_level(argv: list[str]) -> tuple[dict[str, object], str | None, lis
             i += 1
         elif arg == "--index-url":
             if i + 1 >= len(argv):
-                raise SystemExit("pyjit-run: --index-url requires a URL argument")
+                raise SystemExit("python-jit: --index-url requires a URL argument")
             opts["index_url"] = argv[i + 1]
             i += 2
         elif arg.startswith("--index-url="):
@@ -458,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
     if command == "doctor":
         return cmd_doctor(explicit_python=explicit_python, index_url=index_url)
 
-    python_bin, _ = ensure_pyjit_python(explicit_python=explicit_python, allow_download=True)
+    python_bin, _ = ensure_python_jit(explicit_python=explicit_python, allow_download=True)
     assert python_bin is not None
 
     if command == "run":
@@ -495,7 +533,7 @@ def main(argv: list[str] | None = None) -> int:
             dry_run=dry_run,
         )
 
-    # Convenience fallback: `pyjit-run -c "..."` or `pyjit-run script.py ...`
+    # Convenience fallback: `python-jit -c "..."` or `python-jit script.py ...`
     return cmd_python(
         [command, *rest],
         python_bin=python_bin,

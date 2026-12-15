@@ -3,12 +3,12 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pyjit-run"
+name = "python-jit"
 version = "0.1.0"
-description = "Zero-config CLI launcher to run Python scripts and uv environments with PyJIT"
+description = "Zero-config CLI launcher to run Python scripts and uv environments with python-jit (PyJIT)"
 requires-python = ">=3.9"
 license = "PSF-2.0"
-keywords = ["pyjit", "cpython", "jit", "uv", "cli"]
+keywords = ["python-jit", "pyjit", "cpython", "jit", "uv", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -19,11 +19,12 @@ classifiers = [
 dependencies = []
 
 [project.urls]
-Homepage = "https://pyjit.dev"
-Repository = "https://github.com/pyjit/pyjit"
+Homepage = "https://github.com/rjpower/cpython"
+Repository = "https://github.com/rjpower/cpython"
+Releases = "https://github.com/rjpower/cpython/releases"
 
 [project.scripts]
-pyjit-run = "pyjit_run.cli:main"
+python-jit = "python_jit_cli.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

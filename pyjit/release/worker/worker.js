@@ -27,13 +27,29 @@ function isTier0LinuxWheel(filename) {
     .some((p) => p === "linux_x86_64" || (p.includes("manylinux") && p.includes("x86_64")));
 }
 
-async function getTier0Allowlist(bucket) {
+async function fetchStaticObject(env, key, ttl) {
+  if (env.PYJIT_BUCKET) {
+    const obj = await env.PYJIT_BUCKET.get(key);
+    if (obj) return await obj.arrayBuffer();
+  }
+  if (env.STATIC_INDEX_BASE) {
+    const base = env.STATIC_INDEX_BASE.replace(/\/+$/, "");
+    const resp = await fetch(`${base}/${key}`, {
+      headers: { "User-Agent": "python-jit-pypi-mirror/1.0" },
+      cf: { cacheTtl: ttl, cacheEverything: true },
+    });
+    if (resp.ok) return await resp.arrayBuffer();
+  }
+  return null;
+}
+
+async function getTier0Allowlist(env, ttl) {
   const now = Date.now();
   if (now < cachedTier0.expires) return cachedTier0.set;
-  const obj = await bucket.get("manifest.json");
   const set = new Set();
-  if (obj) {
-    const manifest = await obj.json();
+  const raw = await fetchStaticObject(env, "manifest.json", ttl);
+  if (raw) {
+    const manifest = JSON.parse(new TextDecoder().decode(raw));
     for (const pkg of manifest.tier0_allowlist || []) set.add(normalizeName(pkg));
   }
   cachedTier0 = { expires: now + 60_000, set };
@@ -61,11 +77,12 @@ function renderFilteredHtml(normPkg, files) {
 }
 
 function landingPage(origin) {
-  return `<!DOCTYPE html><html><head><title>PyJIT Package Index</title></head><body>
-<h1>PyJIT Filtered PEP 503 / PEP 691 Package Index</h1>
-<p>Serves PyJIT-native wheels from R2 and proxies strictly <code>*-none-any.whl</code> + verified Tier-0 wheels from PyPI.</p>
-<pre><code>uv run --python pyjit --default-index ${escapeHtml(origin)}/simple/ --only-binary :all: script.py
-uvx pyjit-run run --with numpy --with scipy script.py</code></pre>
+  return `<!DOCTYPE html><html><head><title>python-jit Package Index (manylinux_2_34)</title></head><body>
+<h1>python-jit Filtered PEP 503 / PEP 691 Package Index</h1>
+<p>Serves <code>python-jit</code> <code>manylinux_2_34</code> wheels (hosted on GitHub Releases / R2) and proxies strictly <code>*-none-any.whl</code> + verified Tier-0 wheels from PyPI (filtering out incompatible <code>cp3*</code>, <code>abi3</code>, and sdists).</p>
+<pre><code>uvx python-jit doctor
+uvx python-jit run --with numpy --with scipy script.py
+uv run --python python-jit --default-index ${escapeHtml(origin)}/simple/ --only-binary :all: script.py</code></pre>
 <p><a href="/simple/">Browse /simple/ index</a></p>
 </body></html>\n`;
 }
@@ -77,31 +94,31 @@ async function handleSimpleIndex(request, env, path, ttl) {
 
   if (path === "/simple" || path === "/simple/") {
     const key = useJson ? "simple/index.json" : "simple/index.html";
-    const obj = await env.PYJIT_BUCKET.get(key);
-    if (!obj) return new Response("Index not found", { status: 404 });
-    return respond(request.method, await obj.arrayBuffer(), useJson ? `${SIMPLE_JSON_CT}; charset=utf-8` : HTML_CT, cacheCtl, vary);
+    const data = await fetchStaticObject(env, key, ttl);
+    if (!data) return new Response("Index not found", { status: 404 });
+    return respond(request.method, data, useJson ? `${SIMPLE_JSON_CT}; charset=utf-8` : HTML_CT, cacheCtl, vary);
   }
 
   const pkgRaw = path.slice("/simple/".length).replace(/\/+$/, "");
   if (!pkgRaw || pkgRaw.includes("/")) return new Response("Not Found", { status: 404 });
   const normPkg = normalizeName(pkgRaw);
 
-  const r2Key = useJson ? `simple/${normPkg}/index.json` : `simple/${normPkg}/index.html`;
-  const r2Obj = await env.PYJIT_BUCKET.get(r2Key);
-  if (r2Obj) {
-    return respond(request.method, await r2Obj.arrayBuffer(), useJson ? `${SIMPLE_JSON_CT}; charset=utf-8` : HTML_CT, cacheCtl, vary);
+  const staticKey = useJson ? `simple/${normPkg}/index.json` : `simple/${normPkg}/index.html`;
+  const staticData = await fetchStaticObject(env, staticKey, ttl);
+  if (staticData) {
+    return respond(request.method, staticData, useJson ? `${SIMPLE_JSON_CT}; charset=utf-8` : HTML_CT, cacheCtl, vary);
   }
 
   const upstreamBase = (env.UPSTREAM_SIMPLE || "https://pypi.org/simple").replace(/\/+$/, "");
   const upResp = await fetch(`${upstreamBase}/${normPkg}/`, {
-    headers: { Accept: SIMPLE_JSON_CT, "User-Agent": "pyjit-pypi-mirror/1.0" },
+    headers: { Accept: SIMPLE_JSON_CT, "User-Agent": "python-jit-pypi-mirror/1.0" },
     cf: { cacheTtl: ttl, cacheEverything: true },
   });
   if (upResp.status === 404) return new Response("Package not found", { status: 404 });
   if (!upResp.ok) return new Response("Upstream PyPI error", { status: 502 });
 
   const upstream = await upResp.json();
-  const tier0 = await getTier0Allowlist(env.PYJIT_BUCKET);
+  const tier0 = await getTier0Allowlist(env, ttl);
   const filteredFiles = (upstream.files || []).filter((f) => {
     const fn = f.filename || "";
     return fn.endsWith("-none-any.whl") || (tier0.has(normPkg) && isTier0LinuxWheel(fn));
@@ -123,28 +140,35 @@ async function handlePackageDownload(request, env, path) {
   if (!filename || filename.includes("/") || filename.includes("\\") || !filename.endsWith(".whl")) {
     return new Response("Not Found", { status: 404 });
   }
-  const key = `packages/${filename}`;
-  const isHead = request.method === "HEAD";
-  const rangeHdr = !isHead ? request.headers.get("Range") : null;
-  const obj = isHead
-    ? await env.PYJIT_BUCKET.head(key)
-    : await env.PYJIT_BUCKET.get(key, rangeHdr ? { range: request.headers } : undefined);
-  if (!obj) return new Response("Not Found", { status: 404 });
-
-  const headers = new Headers({
-    "Content-Type": "application/octet-stream",
-    "Accept-Ranges": "bytes",
-    ETag: obj.httpEtag,
-    "Cache-Control": "public, max-age=31536000, immutable",
-  });
-  if (!isHead && obj.range) {
-    const { offset, length } = obj.range;
-    headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
-    headers.set("Content-Length", String(length));
-    return new Response(obj.body, { status: 206, headers });
+  if (env.PYJIT_BUCKET) {
+    const key = `packages/${filename}`;
+    const isHead = request.method === "HEAD";
+    const rangeHdr = !isHead ? request.headers.get("Range") : null;
+    const obj = isHead
+      ? await env.PYJIT_BUCKET.head(key)
+      : await env.PYJIT_BUCKET.get(key, rangeHdr ? { range: request.headers } : undefined);
+    if (obj) {
+      const headers = new Headers({
+        "Content-Type": "application/octet-stream",
+        "Accept-Ranges": "bytes",
+        ETag: obj.httpEtag,
+        "Cache-Control": "public, max-age=31536000, immutable",
+      });
+      if (!isHead && obj.range) {
+        const { offset, length } = obj.range;
+        headers.set("Content-Range", `bytes ${offset}-${offset + length - 1}/${obj.size}`);
+        headers.set("Content-Length", String(length));
+        return new Response(obj.body, { status: 206, headers });
+      }
+      headers.set("Content-Length", String(obj.size));
+      return new Response(isHead ? null : obj.body, { status: 200, headers });
+    }
   }
-  headers.set("Content-Length", String(obj.size));
-  return new Response(isHead ? null : obj.body, { status: 200, headers });
+  if (env.GITHUB_RELEASE_BASE) {
+    const base = env.GITHUB_RELEASE_BASE.replace(/\/+$/, "");
+    return Response.redirect(`${base}/${encodeURIComponent(filename)}`, 302);
+  }
+  return new Response("Not Found", { status: 404 });
 }
 
 export default {

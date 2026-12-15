@@ -8,6 +8,7 @@
 #include "Python.h"
 #include "pycore_attr_recipe.h"
 #include "pycore_code.h"
+#include "pycore_collections.h"
 #include "pycore_dict.h"
 #include "pycore_feedback.h"
 #include "pycore_frame.h"
@@ -19,6 +20,7 @@
 #include "pycore_rop_metadata.h"
 #include "pycore_typeobject.h"
 #include "pycore_value.h"
+#include "jit_intrinsics.h"
 #include "jit_ir.h"
 #include "jit_method.h"
 #include "jit_osr.h"
@@ -1232,7 +1234,8 @@ extract_call_binding(PyInterpreterState *interp, PyFunctionObject *live_func,
 static int
 inl_match_sync_coro_await(const _PyCodeExec *caller_exec, uint32_t call_w,
                           uint32_t call_wlen, uint32_t *out_send_w,
-                          uint32_t *out_done_w, uint16_t *out_completed_slot)
+                          uint32_t *out_done_w, uint16_t *out_completed_slot,
+                          uint16_t *out_coro_slot, uint16_t *out_send_rcv_slot)
 {
     if (caller_exec == NULL || caller_exec->code == NULL) {
         return 0;
@@ -1297,6 +1300,8 @@ inl_match_sync_coro_await(const _PyCodeExec *caller_exec, uint32_t call_w,
     *out_send_w = w_send;
     *out_done_w = (uint32_t)done_w;
     *out_completed_slot = (uint16_t)IR_A(sw);
+    *out_coro_slot = coro_slot;
+    *out_send_rcv_slot = send_rcv_slot;
     return 1;
 }
 
@@ -1411,6 +1416,7 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     }
     uint32_t sync_send_w = 0, sync_done_w = 0;
     uint16_t sync_completed_slot = 0;
+    uint16_t sync_coro_slot = 0, sync_send_rcv_slot = 0;
     int start_w;
     if (is_coro) {
         if (call_handler != ROP_HANDLER_Call_Generator &&
@@ -1423,7 +1429,8 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
         }
         if (!inl_match_sync_coro_await(ancestors[depth], call_w, call_wlen,
                                        &sync_send_w, &sync_done_w,
-                                       &sync_completed_slot)) {
+                                       &sync_completed_slot,
+                                       &sync_coro_slot, &sync_send_rcv_slot)) {
             return 0;
         }
         int ft = _PyCode_FirstTraceable(code);
@@ -1431,9 +1438,15 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
         int fth = IR_HANDLER(exec->words[ft]);
-        if (ft == 1 && (fth == ROP_HANDLER_Resume_Poll ||
-                        fth == ROP_HANDLER_Resume_Warm)) {
-            start_w = _PyIR_StaticTarget(exec->words, 0);
+        if ((ft == 1 || ft == 2) &&
+            (fth == ROP_HANDLER_Resume_Poll || fth == ROP_HANDLER_Resume_Warm)) {
+            if (ft == 1) {
+                start_w = _PyIR_StaticTarget(exec->words, 0);
+            }
+            else {
+                uint32_t ftlen = (uint32_t)_PyIR_WordLength(exec->words[ft]);
+                start_w = (ftlen > 0) ? (ft + (int)ftlen) : -1;
+            }
             if (start_w < 2 || (uint32_t)start_w >= exec->nwords) {
                 return 0;
             }
@@ -1468,6 +1481,8 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     plan->sync_coro_send_w = sync_send_w;
     plan->sync_coro_done_w = sync_done_w;
     plan->sync_coro_completed_slot = sync_completed_slot;
+    plan->sync_coro_slot = sync_coro_slot;
+    plan->sync_coro_send_rcv_slot = sync_send_rcv_slot;
     plan->argc = (uint8_t)argc;
     plan->kwonly_count = (uint8_t)kwonly;
     plan->total_params = (uint8_t)total_params;
@@ -1509,14 +1524,123 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     return 1;
 }
 
-/* Scan a straight-line AttrWrite.Shape commit tail starting at cw (Mode 0). */
+static int
+has_prior_deque_getmethod(const _PyCodeExec *exec, uint32_t cw, uint32_t dq_ver)
+{
+    for (uint32_t u = 0; u < cw; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(exec->words[u]);
+        if (ulen == 0 || u + ulen > cw) {
+            break;
+        }
+        int uh = IR_HANDLER(exec->words[u]);
+        u += ulen;
+        if (_PyIR_DeclaredArm(uh) != ROP_HANDLER_GetMethod_NoDict) {
+            continue;
+        }
+        const _PyTraceTpl *ut = template_of(uh);
+        if (ut == NULL) {
+            continue;
+        }
+        uint32_t gw = u - ulen;
+        for (int oi = 0; oi < ut->noperands; oi++) {
+            const _PyTraceTplOperand *oo = TPL_OPERAND(ut, oi);
+            if (oo->kind != _PyTRACE_TPLOPD_FB) {
+                continue;
+            }
+            uint32_t afb_idx = (uint32_t)field_bits(
+                &exec->words[gw], oo->offset, oo->bits);
+            if (afb_idx == IR_FB_SHARED) {
+                continue;
+            }
+            const _PyFbHeader *afh = _PyIR_FbEntry(exec->words, afb_idx);
+            if (afh != NULL && afh->kind == FB_ATTR &&
+                ((const _PyFbAttr *)afh)->type_version == dq_ver) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int
+can_commit_tail_deque_call(const _PyCodeExec *exec, uint32_t cw, int h,
+                           uint8_t *out_kind)
+{
+    int arm = _PyIR_DeclaredArm(h);
+    if (arm != ROP_HANDLER_Call_DescriptorFast) {
+        return 0;
+    }
+    _PyIRWord head = exec->words[cw];
+    if (!_PyIR_CallHasSelf(head)) {
+        return 0;
+    }
+    int total = (int)IR_C(head);
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    _PyCollectionsDequeAppendInfo dq;
+    if (!_PyCollections_GetDequeAppendInfo(interp, &dq) ||
+        dq.deque_type_version == 0) {
+        return 0;
+    }
+    if (total == 2) {
+        uint32_t fb_idx = IR_D(head);
+        if (fb_idx == IR_FB_SHARED) {
+            return 0;
+        }
+        const _PyFbHeader *fh = _PyIR_FbEntry(exec->words, fb_idx);
+        if (fh == NULL || fh->kind != FB_CALL) {
+            return 0;
+        }
+        _PyJitIntrinsicMatch match;
+        if (_PyJitIntrinsic_Match(interp, _PyJIT_INTRIN_METHOD,
+                                  _PyJIT_INTRIN_DESCR_EXT, 1, NULL,
+                                  _PyJIT_NO_REF, (const _PyFbCall *)fh,
+                                  &match) &&
+            match.desc->id == _PyJIT_INTRIN_DEQUE_APPEND) {
+            *out_kind = 1;
+            return 1;
+        }
+        return 0;
+    }
+    if (total == 1 && has_prior_deque_getmethod(exec, cw, dq.deque_type_version)) {
+        *out_kind = 2;
+        return 1;
+    }
+    return 0;
+}
+
+/* Scan a straight-line AttrWrite.Shape or atomic deque commit tail (Mode 0). */
 static int
 analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
 {
     plan->commit_start_w = (int32_t)cw;
+    plan->commit_kind = 0;
+    plan->commit_call_w = -1;
     uint32_t tw = cw;
     int saw_trailing_get = 0;
     int reached_ret = 0;
+    uint8_t dkind = 0;
+    if (can_commit_tail_deque_call(exec, cw, IR_HANDLER(exec->words[cw]), &dkind)) {
+        uint32_t tlen = plan->wlen[cw];
+        uint32_t rw = cw + tlen;
+        if (rw >= exec->nwords || !plan->is_head[rw] ||
+            IR_HANDLER(exec->words[rw]) != ROP_HANDLER_Return_Empty) {
+            return 0;
+        }
+        if (dkind == 2 && IR_A(exec->words[rw]) != IR_A(exec->words[cw])) {
+            return 0;
+        }
+        plan->is_commit_tail[cw] = 1;
+        plan->reach[cw] = 1;
+        plan->eff_handler[cw] = (uint16_t)IR_HANDLER(exec->words[cw]);
+        plan->is_commit_tail[rw] = 1;
+        plan->reach[rw] = 1;
+        plan->eff_handler[rw] = ROP_HANDLER_Return_Empty;
+        plan->commit_kind = dkind;
+        plan->commit_call_w = (int32_t)cw;
+        plan->commit_ret_slot = (uint16_t)IR_A(exec->words[rw]);
+        plan->nreturns++;
+        return 1;
+    }
     while (tw < exec->nwords && plan->is_head[tw]) {
         int th = IR_HANDLER(exec->words[tw]);
         uint32_t tlen = plan->wlen[tw];
@@ -1590,7 +1714,7 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
 static int
 inl_mark_mat_only(MJInlinePlan *plan, uint32_t cw, int owned_mode)
 {
-    if (!owned_mode || cw == plan->start_w) {
+    if (cw == plan->start_w || (!owned_mode && plan->commit_start_w >= 0)) {
         return 0;
     }
     plan->mat_only[cw] = 1;
@@ -1657,7 +1781,7 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
     if (_PyMethodInline_AnalyzeCallee(exec->words, cw, h, depth + 1,
                                       allow_nested_owned, next_ancestors,
                                       &nested) &&
-        ((!nested.use_owned && nested.nwrites == 0) ||
+        ((!nested.use_owned && (nested.commit_start_w < 0 || owned_mode)) ||
          (allow_nested_owned && nested.use_owned))) {
         plan->is_nested_call[cw] = 1;
         plan->eff_handler[cw] = (uint16_t)h;
@@ -1977,6 +2101,14 @@ is_truth_plain_handler(int h)
            h == ROP_HANDLER_BranchTruth_Plain_BRANCH_IF_TRUE;
 }
 
+static inline int
+is_truth_slot_deque_handler(int h)
+{
+    return h == ROP_HANDLER_Truth_Slot ||
+           h == ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE ||
+           h == ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE;
+}
+
 static int
 can_inline_truth_plain(const _PyCodeExec *exec, uint32_t cw, int h)
 {
@@ -1991,6 +2123,58 @@ can_inline_truth_plain(const _PyCodeExec *exec, uint32_t cw, int h)
         return 0;
     }
     return ((const _PyFbUnary *)fh)->type_version != 0;
+}
+
+static int
+can_inline_truth_slot_deque(const _PyCodeExec *exec, uint32_t cw, int h)
+{
+    _PyIRWord w0 = exec->words[cw];
+    uint32_t fb_idx = (h == ROP_HANDLER_Truth_Slot)
+        ? (uint32_t)IR_D(w0) : (uint32_t)IR_B(w0);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(exec->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_UNARY) {
+        return 0;
+    }
+    uint32_t tv = ((const _PyFbUnary *)fh)->type_version;
+    if (tv == 0) {
+        return 0;
+    }
+    _PyCollectionsDequeAppendInfo dq;
+    return _PyCollections_GetDequeAppendInfo(_PyInterpreterState_GET(), &dq) &&
+           dq.deque_type_version != 0 && tv == dq.deque_type_version;
+}
+
+static int
+is_pure_len_builtin_word(const _PyCodeExec *exec, uint32_t cw, int h)
+{
+    if (_PyIR_DeclaredArm(h) != ROP_HANDLER_Call_Bound1) {
+        return 0;
+    }
+    _PyIRWord w0 = exec->words[cw];
+    int has_self = _PyIR_CallHasSelf(w0);
+    if ((int)IR_C(w0) != has_self + 1) {
+        return 0;
+    }
+    uint32_t fb_idx = IR_D(w0);
+    if (fb_idx == IR_FB_SHARED) {
+        return 0;
+    }
+    const _PyFbHeader *fh = _PyIR_FbEntry(exec->words, fb_idx);
+    if (fh == NULL || fh->kind != FB_CALL) {
+        return 0;
+    }
+    const _PyFbCall *cfb = (const _PyFbCall *)fh;
+    if (cfb->bound.def == NULL || cfb->bound.binding == NULL) {
+        return 0;
+    }
+    _PyJitIntrinsicMatch match;
+    return _PyJitIntrinsic_Match(_PyInterpreterState_GET(), _PyJIT_INTRIN_METHOD,
+                                 _PyJIT_INTRIN_BOUND1, 1, NULL, _PyJIT_NO_REF,
+                                 cfb, &match) &&
+           match.desc->id == _PyJIT_INTRIN_LEN;
 }
 
 static void
@@ -2099,8 +2283,8 @@ inl_compute_ro_params(MJInlinePlan *plan)
             }
             continue;
         }
-        if (is_truth_plain_handler(h)) {
-            if (h == ROP_HANDLER_Truth_Plain) {
+        if (is_truth_plain_handler(h) || is_truth_slot_deque_handler(h)) {
+            if (h == ROP_HANDLER_Truth_Plain || h == ROP_HANDLER_Truth_Slot) {
                 if ((int)IR_A(w0) < tp) {
                     written |= (1u << IR_A(w0));
                 }
@@ -2378,6 +2562,12 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
     plan->nreturns = nret;
     plan->returns_tuple = ret_tup;
     plan->hot_words = (uint16_t)hot_w;
+    if (!owned_mode && has_non_err_mat) {
+        if (plan->has_loop || plan->commit_start_w >= 0 ||
+            !(hot_w <= 6u || inl_all_non_err_mat_branches_cold(plan, raw_live))) {
+            return 0;
+        }
+    }
     if (owned_mode && !inl_allow_hot_mat_fastpath(plan)) {
         if (has_non_err_mat && !inl_all_non_err_mat_branches_cold(plan, raw_live)) {
             return 0;
@@ -2391,7 +2581,8 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
         : (MJ_INLINE_MAX_HOT_WORDS +
            ((ret_tup && plan->caller_unpacks) ? MJ_INLINE_PEA_BONUS : 0));
     if (nret == 0 || hot_w == 0 || hot_w > max_hot ||
-        (!plan->is_sync_coro && non_err_w > max_hot)) {
+        (!plan->is_sync_coro && !(has_non_err_mat && hot_w <= 6u) &&
+         non_err_w > max_hot)) {
         return 0;
     }
     if (plan->has_loop && !inl_validate_leaf_loop(plan, has_non_err_mat)) {
@@ -2428,6 +2619,61 @@ inl_cfg_enqueue_next(MJInlinePlan *plan, uint32_t cw, uint32_t len,
  * When reuse_heads is nonzero, plan->is_head and plan->wlen are already
  * populated from a failed Mode-0 attempt on the same callee. */
 static int
+inl_cfg_enqueue_branch(MJInlinePlan *plan, uint32_t next_w, int tgt,
+                       int mark_next_leader, uint32_t *q, int *qt)
+{
+    if (mark_next_leader) {
+        plan->leader[next_w] = 1;
+        plan->has_branches = 1;
+    }
+    if (tgt >= 0) {
+        plan->leader[tgt] = 1;
+        plan->has_branches = 1;
+        if (!plan->reach[tgt]) {
+            plan->reach[tgt] = 1;
+            q[(*qt)++] = (uint32_t)tgt;
+        }
+    }
+    if (!plan->reach[next_w]) {
+        plan->reach[next_w] = 1;
+        q[(*qt)++] = next_w;
+    }
+    return 1;
+}
+
+/* Handle Truth.Slot(deque), Truth.Plain, and TestBranch.SetContains.
+ * Returns 1 if handled, 0 if not applicable, -1 on fatal CFG rejection. */
+static int
+inl_cfg_visit_truth_or_contains(MJInlinePlan *plan, uint32_t cw, int h,
+                                uint32_t len, int owned_mode,
+                                uint32_t *q, int *qt)
+{
+    const _PyCodeExec *exec = plan->exec;
+    uint32_t next_w = cw + len;
+    int is_deque = is_truth_slot_deque_handler(h);
+    int is_plain = owned_mode && is_truth_plain_handler(h);
+    int is_set = owned_mode && is_testbranch_set_contains(h);
+    if (!is_deque && !is_plain && !is_set) {
+        return 0;
+    }
+    int is_branch = is_set ||
+        (is_deque && h != ROP_HANDLER_Truth_Slot) ||
+        (is_plain && h != ROP_HANDLER_Truth_Plain);
+    int tgt = is_branch ? _PyIR_StaticTarget(exec->words, cw) : -1;
+    int ok = is_deque ? can_inline_truth_slot_deque(exec, cw, h)
+           : (is_plain ? can_inline_truth_plain(exec, cw, h) : 1);
+    if (!ok || next_w >= exec->nwords || !plan->is_head[next_w] ||
+        (is_branch && (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords ||
+                       !plan->is_head[tgt]))) {
+        return inl_mark_mat_only(plan, cw, owned_mode) ? 1 : -1;
+    }
+    plan->eff_handler[cw] = (uint16_t)h;
+    int mark_next = is_branch || is_plain;
+    inl_cfg_enqueue_branch(plan, next_w, tgt, mark_next, q, qt);
+    return 1;
+}
+
+static int
 analyze_callee_cfg(MJInlinePlan *plan, int depth,
                    const _PyCodeExec *const *ancestors, int owned_mode,
                    int reuse_heads)
@@ -2442,6 +2688,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     plan->loop_back_w = 0;
     plan->nreturns = 0;
     plan->commit_start_w = -1;
+    plan->commit_kind = 0;
+    plan->commit_call_w = -1;
     plan->nwrites = 0;
     plan->trailing_get_w = -1;
     plan->trailing_is_poly = 0;
@@ -2483,7 +2731,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     int qh = 0, qt = 0;
     q[qt++] = start_w;
 
-    const _PyCodeExec *next_ancestors[MJ_INLINE_MAX_DEPTH + 1];
+    const _PyCodeExec *next_ancestors[MJ_INLINE_MAX_DEPTH + 2];
     for (int i = 0; i <= depth; i++) {
         next_ancestors[i] = ancestors[i];
     }
@@ -2551,8 +2799,11 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             }
             continue;
         }
-        if (!owned_mode && is_attrwrite_shape_handler(h)) {
-            if (depth != 0 || plan->call_kind == MJ_INL_BINARY ||
+        uint8_t dkind = 0;
+        if (!owned_mode &&
+            (is_attrwrite_shape_handler(h) ||
+             can_commit_tail_deque_call(exec, cw, h, &dkind))) {
+            if (depth > 2 || plan->call_kind == MJ_INL_BINARY ||
                 plan->commit_start_w >= 0 ||
                 !analyze_commit_tail(exec, cw, plan)) {
                 return 0;
@@ -2582,53 +2833,11 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
             continue;
         }
-        if (owned_mode && is_truth_plain_handler(h)) {
-            uint32_t next_w = cw + len;
-            int is_branch = (h != ROP_HANDLER_Truth_Plain);
-            int tgt = is_branch ? _PyIR_StaticTarget(exec->words, cw) : -1;
-            if (!can_inline_truth_plain(exec, cw, h) ||
-                next_w >= exec->nwords || !plan->is_head[next_w] ||
-                (is_branch && (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords ||
-                               !plan->is_head[tgt]))) {
-                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
-                continue;
-            }
-            plan->eff_handler[cw] = (uint16_t)h;
-            plan->leader[next_w] = 1;
-            plan->has_branches = 1;
-            if (!plan->reach[next_w]) {
-                plan->reach[next_w] = 1;
-                q[qt++] = next_w;
-            }
-            if (is_branch) {
-                plan->leader[tgt] = 1;
-                if (!plan->reach[tgt]) {
-                    plan->reach[tgt] = 1;
-                    q[qt++] = (uint32_t)tgt;
-                }
-            }
-            continue;
-        }
-        if (owned_mode && is_testbranch_set_contains(h)) {
-            int tgt = _PyIR_StaticTarget(exec->words, cw);
-            uint32_t next_w = cw + len;
-            if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords ||
-                !plan->is_head[tgt] || next_w >= exec->nwords ||
-                !plan->is_head[next_w]) {
-                if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
-                continue;
-            }
-            plan->eff_handler[cw] = (uint16_t)h;
-            plan->leader[tgt] = 1;
-            plan->leader[next_w] = 1;
-            plan->has_branches = 1;
-            if (!plan->reach[tgt]) {
-                plan->reach[tgt] = 1;
-                q[qt++] = (uint32_t)tgt;
-            }
-            if (!plan->reach[next_w]) {
-                plan->reach[next_w] = 1;
-                q[qt++] = next_w;
+        int tc_rc = inl_cfg_visit_truth_or_contains(
+            plan, cw, h, len, owned_mode, q, &qt);
+        if (tc_rc != 0) {
+            if (tc_rc < 0) {
+                return 0;
             }
             continue;
         }
@@ -2641,6 +2850,13 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
                 continue;
             }
+        }
+        else if (is_pure_len_builtin_word(exec, cw, h)) {
+            plan->is_builtin_call[cw] = 1;
+            plan->eff_handler[cw] = (uint16_t)h;
+            plan->has_branches = 1;
+            if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
+            continue;
         }
 
         int eff = h;
@@ -2693,7 +2909,7 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
                                        const _PyCodeExec *const *ancestors,
                                        MJInlinePlan *plan)
 {
-    if (depth >= MJ_INLINE_MAX_DEPTH) {
+    if (depth >= MJ_INLINE_MAX_DEPTH + 1) {
         return 0;
     }
     if (!extract_call_target(caller_words, call_w, call_handler, fver, type_ver,
@@ -2701,12 +2917,17 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
         return 0;
     }
     /* Try Mode 0 (pure / 2PC) first when eligible (zero RC overhead).
-     * At depth >= 2, cap pure leaf callees tightly to guard L1i footprint. */
+     * At depth >= 2, cap pure leaf callees tightly to guard L1i footprint;
+     * depth == MJ_INLINE_MAX_DEPTH is restricted to tiny pure leaves (<= 16w). */
     int tried_mode0 = 0;
     if (!plan->use_owned) {
         tried_mode0 = 1;
         if (analyze_callee_cfg(plan, depth, ancestors, 0, 0) &&
-            (depth < 2 || (plan->nwrites == 0 && plan->hot_words <= 32u))) {
+            (depth < 2 ||
+             (depth < MJ_INLINE_MAX_DEPTH && plan->hot_words <= 32u &&
+              plan->nwrites <= 1) ||
+             (depth == MJ_INLINE_MAX_DEPTH && plan->commit_start_w < 0 &&
+              plan->hot_words <= 16u && plan->max_depth_used == (uint8_t)(depth + 1)))) {
             return 1;
         }
         if (!plan->is_head[plan->start_w]) {

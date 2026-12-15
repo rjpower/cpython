@@ -1931,7 +1931,8 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                 const MJBlock *cb = &m->blocks[cur];
                 if ((cb->term == MJ_TERM_EXIT_DISPATCH && !cb->u.dispatch.fast_call &&
                      !cb->u.dispatch.leaf_call) ||
-                    cb->term == MJ_TERM_GEN_SUSPEND ||
+                    (cb->term == MJ_TERM_GEN_SUSPEND &&
+                     cb->u.gen_suspend.state != MJ_GEN_DIRECT_CRETURN) ||
                     cb->term == MJ_TERM_GEN_RETURN) {
                     hot_dispatch_count++;
                 }
@@ -4163,6 +4164,8 @@ mj_compute_hot_entries(const MJMethod *m, int w0_inline,
                 int h = m->winfo[w].handler;
                 if (ext_resume && block_hot_word[eb] < 0 &&
                     m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
+                    h != ROP_HANDLER_Yield_Ordinary &&
+                    h != ROP_HANDLER_YieldFrom_Delegated &&
                     h != ROP_HANDLER_Resume_Poll &&
                     h != ROP_HANDLER_Resume_Warm) {
                     block_hot_word[eb] = (int32_t)w;
@@ -4183,8 +4186,11 @@ mj_compute_hot_entries(const MJMethod *m, int w0_inline,
                     !m->blocks[teb].no_ext_entry) {
                     hot_entry[tgt] = 1;
                     has_hot_entries = 1;
+                    int th = m->winfo[tgt].handler;
                     if (block_hot_word[teb] < 0 &&
-                        m->blocks[teb].term != MJ_TERM_GEN_SUSPEND) {
+                        m->blocks[teb].term != MJ_TERM_GEN_SUSPEND &&
+                        th != ROP_HANDLER_Yield_Ordinary &&
+                        th != ROP_HANDLER_YieldFrom_Delegated) {
                         block_hot_word[teb] = tgt;
                     }
                 }

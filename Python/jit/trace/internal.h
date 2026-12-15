@@ -29,6 +29,7 @@ extern int _PyTracePolicy_ShouldInlineCall(PyInterpreterState *interp, int arm,
                                            const _PyInstr *word, int depth);
 extern int _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
                                      uint32_t carry_length, int carry_flushes);
+extern int _PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp);
 extern void _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
                                               _PyTraceEntry *entry);
 extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,

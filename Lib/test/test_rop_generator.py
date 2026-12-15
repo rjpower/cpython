@@ -1020,10 +1020,10 @@ class TraceTemplateTests(unittest.TestCase):
 
     def test_a_refined_element_is_decoded_like_an_operand(self):
         # PatternClass.Match reads its three parts as homes of the word and
-        # retires the span via TAKE_SPAN (from own.RetireSources); only the
-        # value-span gather still keeps it untraceable in JIT-T.
+        # retires the span via nodrain RETIRE_SPAN (from own.RetireSources),
+        # making it traceable in JIT-T.
         t = self.tpls["PatternClass.Match"]
-        self.assertEqual(t.reason, "a value span: the compiler does not gather one yet")
+        self.assertTrue(t.traceable, t.reason)
         position = [p.operand for p in self.products.program.encodings["PatternClass"].placements
                     ].index("parts")
         elements = [o for o in t.operands if o.position == position]
@@ -3370,7 +3370,7 @@ class TraceCallTests(unittest.TestCase):
             self.assertIn(arm_name, self.program.arms)
             self.assertRegex(
                 tpl_text,
-                rf'\{{ "{arm_name}"|\{{"{arm_name}", [01], 0, 1, 0, [01], 255, 0, 438, 0, 0, [1-9]',
+                rf'\{{"{arm_name}", 1, 0, 1, 0, [01], 255, 0, 0, 0, 0, [1-9]',
             )
         for arm_name in ("GetMethod.LazyDict", "CellRead.Get", "Contains.Set"):
             self.assertIn(arm_name, self.program.arms)

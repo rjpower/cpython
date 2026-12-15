@@ -458,6 +458,35 @@ eval_take_span(evaluator *e, const _PyTraceTplOp *op, uint64_t *out)
     return 0;
 }
 
+/* Retire temporary homes of a span operand without draining finalizers
+ * (own.RetireSources: op->flags == 0; own.RetireFailedCall: op->flags != 0,
+ * preserving active exception). */
+static int
+eval_retire_span(evaluator *e, const _PyTraceTplOp *op)
+{
+    int n = (int)e->opd[op->aux];
+    if (n > MAX_PENDING) {
+        return eval_refuse(e, "a span of more than %d homes", MAX_PENDING);
+    }
+    int nlocals = _PyCode_IRFixed(_PyFrame_GetCode(e->frame));
+    uint64_t to_close[MAX_PENDING];
+    int nc = 0;
+    for (int j = 0; j < n; j++) {
+        int sl = tpl_span_slot(e->tpl, e->opd, &e->words[e->word], op->aux, j);
+        if (sl >= nlocals) {
+            to_close[nc++] = _PyTrace_TakeHomeWord(e->frame, &e->frame->slots[sl]);
+        }
+    }
+    PyObject *saved_exc = op->flags ? PyErr_GetRaisedException() : NULL;
+    for (int j = 0; j < nc; j++) {
+        (void)_PyTrace_RefClose(to_close[j]);
+    }
+    if (saved_exc != NULL) {
+        PyErr_SetRaisedException(saved_exc);
+    }
+    return 0;
+}
+
 /* Decode the operands of the word at index word of frame for template t */
 static void
 eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
@@ -672,6 +701,11 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     _PyTrace_RetireFailed(frame, slots, local, op->nargs);
                     break;
                 }
+                case _PyTRACE_TPL_RETIRE_SPAN:
+                    if (eval_retire_span(e, op) < 0) {
+                        return -1;
+                    }
+                    break;
                 case _PyTRACE_TPL_UNSUPPORTED:
                     return eval_refuse(e, "%s", _PyTrace_TplStrings[op->aux]);
                 case _PyTRACE_TPL_CHECK:

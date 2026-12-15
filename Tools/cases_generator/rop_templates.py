@@ -103,6 +103,10 @@ class Code(enum.IntEnum):
     # dst = PTR to a temporary buffer holding the owners taken from span
     # operand aux (or NULL when empty), for a row taking Span<O>
     TAKE_SPAN = 32
+    # The temporary homes of span operand aux are taken, cleared, and closed
+    # without draining finalizers (own.RetireSources: flags=0;
+    # own.RetireFailedCall: flags=1, preserving active exception in eval.c)
+    RETIRE_SPAN = 33
     # Terminators
     CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
     BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
@@ -731,27 +735,8 @@ class Builder:
         if (callee in ("own.RetireSources", "own.RetireFailedCall")
                 and isinstance(args[0], Name)
                 and self.low.is_span_operand(args[0].name)):
-            span_name = args[0].name
-            count = sum(1 for el in self.low.elements.values() if el.operand == span_name)
-            if count > 0:
-                buf = self.temp("PTR")
-                ops = [Op(Code.TAKE_SPAN, dst=buf, aux=self.operand(span_name), rep="PTR")]
-                for k in range(count):
-                    if k == 0:
-                        ptr = buf
-                    else:
-                        ptr = self.temp("PTR")
-                        ops.append(Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), ptr,
-                                      [(Arg.VALUE, buf),
-                                       self.const(f"(int64_t)({k} * sizeof(PyValue))")],
-                                      rep="PTR"))
-                    v = self.temp("WORD")
-                    ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), v,
-                                  [(Arg.VALUE, ptr), (Arg.NOINDEX, 0)],
-                                  rop_trace_ops.field_id("ValueSlot", "value"), rep="WORD"))
-                    ops.append(Op(Code.OP, rop_trace_ops.op_id("own.Close"), NO_VALUE,
-                                  [(Arg.VALUE, v)], rep="NONE", consume=1))
-                return ops
+            return [Op(Code.RETIRE_SPAN, aux=self.operand(args[0].name),
+                       flags=1 if callee == "own.RetireFailedCall" else 0)]
         if callee == "own.RetireFailedOperand" and len(args) >= 2 and self.is_home(args[1]):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
         if callee == "frame.RecursionClear":
@@ -1749,8 +1734,6 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
         for op in tpl.blocks[b].ops:
             if op.code is Code.UNSUPPORTED:
                 return strings[op.aux]
-            if op.code is Code.TAKE_SPAN:
-                return "a value span: the compiler does not gather one yet"
             if op.code is Code.EXIT and op.aux == 2:
                 return strings[op.flags]
         term = tpl.blocks[b].ops[-1]

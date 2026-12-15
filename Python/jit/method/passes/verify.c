@@ -532,7 +532,10 @@ mj_tpl_bits_set(MJVerifyTplBits *b, int64_t slot)
 static inline int
 mj_tpl_bits_has(MJVerifyTplBits b, int64_t slot)
 {
-    if (slot < 0 || slot >= 128) {
+    if (slot < 0) {
+        return 0;
+    }
+    if (slot >= 128) {
         return 1;
     }
     return (b.w[slot >> 6] & (UINT64_C(1) << (slot & 63))) != 0;

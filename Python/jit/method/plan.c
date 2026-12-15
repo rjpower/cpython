@@ -1455,6 +1455,9 @@ is_pure_buf_lease_intervening_word(const MJMethod *m, uint32_t w, int obj_slot)
     if (h < ROP_FIRST_HANDLER || h >= ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
         return 0;
     }
+    if (_PyIR_WordLength(m->words[w]) != 1) {
+        return 0;
+    }
     uint16_t eff = _PyRop_ArmEffects[h - ROP_FIRST_HANDLER];
     if (eff & _PyROP_ARM_EFF_LOCAL_STORE) {
         return 1;
@@ -1462,6 +1465,8 @@ is_pure_buf_lease_intervening_word(const MJMethod *m, uint32_t w, int obj_slot)
     return (eff & (_PyROP_ARM_EFF_STRAIGHT_LINE |
                    _PyROP_ARM_EFF_WRITES_HEAP |
                    _PyROP_ARM_EFF_RUNS_PYTHON |
+                   _PyROP_ARM_EFF_ALLOCATES |
+                   _PyROP_ARM_EFF_RAISES |
                    _PyROP_ARM_EFF_SWITCHES_FRAME |
                    _PyROP_ARM_EFF_POLLS)) == _PyROP_ARM_EFF_STRAIGHT_LINE;
 }

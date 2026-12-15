@@ -289,6 +289,15 @@ _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
     return carry_length <= _PyTRACE_PEEL_MAX_INS;
 }
 
+/* Default mode aborts outer-loop recordings that unroll a nested inner loop
+ * (> 1 inner backedge without returning to the root header). */
+int
+_PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp)
+{
+    const _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
+    return mgr != NULL && mgr->mode == _PyTRACE_ON;
+}
+
 static int
 is_residual_call_op(uint16_t op)
 {
@@ -1444,13 +1453,18 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
             return 0;
         }
         const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
-        if (ct_root->seen_iters == 0 &&
-            (((root->has_inlined || root->nsides >= 1) &&
-              ct_root->window_exits >= 32u &&
-              iters < (uint64_t)ct_root->window_exits) ||
-             (root->nsides >= 2 &&
-              ct_root->window_exits >= 64u &&
-              iters < (uint64_t)ct_root->window_exits * 2u)))
+        uint64_t win_iters = iters >= ct_root->seen_iters
+            ? (iters - ct_root->seen_iters) : 0;
+        if ((ct_root->seen_iters > 0 &&
+             ct_root->window_exits >= 32u &&
+             (uint64_t)ct_root->window_exits * 2u > win_iters) ||
+            (ct_root->seen_iters == 0 &&
+             (((root->has_inlined || root->nsides >= 1) &&
+               ct_root->window_exits >= 32u &&
+               iters < (uint64_t)ct_root->window_exits) ||
+              (root->nsides >= 2 &&
+               ct_root->window_exits >= 32u &&
+               (uint64_t)ct_root->window_exits * 2u > iters))))
         {
             info->side_state = _PyTRACE_SIDE_INELIGIBLE;
             info->side_count = 0;
@@ -1490,14 +1504,10 @@ int
 _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr, const _PyTrace *root,
                               size_t side_bytes)
 {
-    /* Per-tree byte budget is an admission cap checked in CanAdmitSideExit
-     * before recording; once a side trace is already compiled, install it as
-     * long as the tree has not already crossed the cap (matching the global
-     * post-install budget model) so a hot final side is not discarded into
-     * thrashing. */
-    (void)side_bytes;
+    /* Enforce the per-tree compiled code cap including side_bytes so a single
+     * large side trace cannot push a tree past the 48/64 KiB cap. */
     return root->nsides < _PyTracePolicy_MaxSides(mgr) &&
-           !_PyTracePolicy_TreeBudgetFull(mgr, root, 0);
+           !_PyTracePolicy_TreeBudgetFull(mgr, root, side_bytes);
 }
 
 /* Installing a side trace changes a tree's exit profile.  Grant partial
@@ -1697,7 +1707,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
             uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
             if (early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_WINDOW ||
-                (root->base.nsides >= 2 &&
+                (root->base.nsides >= 1 &&
                  early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_ITERS *
                                _PyTRACE_EARLY_THRASH_WINDOW))
             {

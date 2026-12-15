@@ -1940,6 +1940,31 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
             h->def_val(ctx, be, op->dst, sref);
             return tw->m->failed ? -1 : 0;
         }
+        case _PyTRACE_TPL_RETIRE_SPAN: {
+            if (!h->owned) {
+                return 0;
+            }
+            int n = (int)tw->opd[op->aux];
+            if (n > MAX_PENDING) {
+                tw->m->failed = 1;
+                return -1;
+            }
+            int nfixed = _PyCode_IRFixed(tw->code);
+            _PyJitRef to_close[MAX_PENDING];
+            int nc = 0;
+            for (int k = 0; k < n; k++) {
+                int sl = tpl_span_slot(t, tw->opd, wp, op->aux, k);
+                if (sl >= nfixed) {
+                    to_close[nc++] = h->load_slot(ctx, be, sl);
+                    h->store_slot(ctx, be, sl,
+                                  _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                }
+            }
+            for (int k = 0; k < nc; k++) {
+                _PyMethodJit_BeCloseEx(be, to_close[k], 1);
+            }
+            return tw->m->failed ? -1 : 0;
+        }
         case _PyTRACE_TPL_PUBLISH_ITEMS: {
             if (!h->owned) {
                 return 0;

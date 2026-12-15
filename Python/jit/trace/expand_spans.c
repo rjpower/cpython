@@ -14,6 +14,9 @@
 
 #include "build.h"
 
+/* Maximum number of elements gathered into a trace.Slot buffer */
+#define MAX_GATHER_SPAN 64
+
 /* The slot of element j of span operand i (_PyRopSpan_Slot) */
 static inline int
 span_slot(compiler *c, int i, int j)
@@ -185,6 +188,99 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op)
     return 0;
 }
 
+/* own.Take s : Span<O>: gather the owners of span operand op->aux into a
+ * trace.Slot buffer (or NULL when empty), duping locals and clearing
+ * temporary homes (matching method/expand.c and eval.c). */
+int
+_PyTraceExpand_TakeSpan(compiler *c, const _PyTraceTplOp *op)
+{
+    int n = (int)c->w.opd[op->aux];
+    if (n < 0 || n > MAX_GATHER_SPAN) {
+        return refuse(c, "a value span of %d items exceeds %d", n, MAX_GATHER_SPAN);
+    }
+    if (n == 0) {
+        if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+            c->w.val[op->dst] = konst(c, _PyJIT_REP_PTR, 0);
+        }
+        return failed(c) ? -1 : 0;
+    }
+    _PyJitRef buf = emit_node(
+        c, _PyJitB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
+        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    for (int i = 0; i < n; i++) {
+        int slot = span_slot(c, op->aux, i);
+        _PyJitRef r = take_slot(c, slot);
+        if (r == _PyJIT_NO_REF) {
+            return -1;
+        }
+        emit_node(c, _PyJitB_mem_Store64(buf, r,
+                                         (int64_t)((size_t)i * sizeof(PyValue))),
+                  _PyJIT_REP_NONE, _PyJIT_OWN_OWNED, _PyJIT_NO_REF,
+                  _PyJIT_NO_SNAP);
+        pending_remove(c, r);
+        if (failed(c)) {
+            return -1;
+        }
+    }
+    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        c->w.val[op->dst] = buf;
+    }
+    return failed(c) ? -1 : 0;
+}
+
+/* own.RetireSources / own.RetireFailedCall over a named span operand:
+ * on the failed-call path (op->flags != 0), refuse just like TPL_RETIRE;
+ * on the success path (op->flags == 0), take and clear temporary homes now
+ * and defer closing their owners until POINT (after frame.Publish). */
+int
+_PyTraceExpand_RetireSpan(compiler *c, const _PyTraceTplOp *op)
+{
+    if (op->flags) {
+        return refuse(c, "the logged path retires a failed call's sources");
+    }
+    int n = (int)c->w.opd[op->aux];
+    int nlocals = _PyCode_IRFixed(c->act.code);
+    for (int i = 0; i < n; i++) {
+        int slot = span_slot(c, op->aux, i);
+        if (slot < nlocals) {
+            continue;
+        }
+        if (c->w.nretired_span == MAX_PENDING) {
+            return refuse(c, "a span of more than %d homes", MAX_PENDING);
+        }
+        _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
+        if (failed(c)) {
+            return -1;
+        }
+        r = _PyTraceExpand_PromoteHomeOwner(c, slot, r);
+        if (r == _PyJIT_NO_REF) {
+            return failed(c) ? -1
+                             : refuse(c, "a take of a home the trace does not own");
+        }
+        pending_add(c, r);
+        _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
+        c->w.retired_span[c->w.nretired_span++] = r;
+        c->w.effect = 1;
+    }
+    return failed(c) ? -1 : 0;
+}
+
+/* Close owners deferred by RETIRE_SPAN once frame.Publish reaches POINT. */
+int
+_PyTraceExpand_CloseRetiredSpan(compiler *c)
+{
+    for (int i = 0; i < c->w.nretired_span; i++) {
+        if (_PyTraceExpand_CloseOwner(c, c->w.retired_span[i]) < 0) {
+            return -1;
+        }
+    }
+    c->w.nretired_span = 0;
+    return 0;
+}
+
 /* frame.Publish {d[] = %v} of a Span<O>: element by element, as
  * _PyRop_PublishItems, the home's old value is read, then the home is
  * written with item i, a count of its own. */
@@ -343,9 +439,6 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op)
 }
 
 /* ---- Value-span gathering & residual helpers -------------------------- */
-
-/* Maximum number of elements gathered into a trace.Slot buffer */
-#define MAX_GATHER_SPAN 64
 
 /* Find a block in template t that takes 1 parameter (%z: O) and writes dst
  * (_PyTRACE_TPL_HOME_WRITE), returning its block index and param value id. */
@@ -1112,184 +1205,6 @@ _PyTraceExpand_PolyAttr(compiler *c)
         }
     }
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
-        return -1;
-    }
-    return failed(c) ? -1 : 0;
-}
-
-/* Expand SuperMethod.Builtin / SuperMethodExplicit.Builtin directly in trace
- * IR: guard obj.SuperBuiltinReady, call obj.SuperLookupBuiltinMethod with a
- * stack out_slot for the second return word, guard finalizers/frame, retire
- * only temporary span sources (preserving local `self`), and publish callable
- * and self_dst. */
-int
-_PyTraceExpand_SuperMethod(compiler *c)
-{
-    int arm = c->w.entry->arm;
-    const _PyIRWord *head = &c->act.words[c->w.entry->word];
-    _PyIRWord w0 = head[0];
-    if ((int)IR_C(w0) != 3) {
-        return refuse(c, "SuperMethod.Builtin span count %d != 3", (int)IR_C(w0));
-    }
-    int callable_slot = (int)IR_A(w0);
-    int self_dst_slot = (int)IR_B(w0);
-    int nslots = _PyFrame_NumSlotsForCodeObject(c->act.code);
-    if (callable_slot >= nslots || self_dst_slot >= nslots ||
-        callable_slot == self_dst_slot)
-    {
-        return refuse(c, "SuperMethod.Builtin invalid destination slots");
-    }
-    int part_slots[3] = {
-        _PyIR_SpanElementAt(head, 0, 1, 0),
-        _PyIR_SpanElementAt(head, 0, 1, 1),
-        _PyIR_SpanElementAt(head, 0, 1, 2),
-    };
-    c->w.effect = c->w.published = c->w.python = c->w.npending = c->w.nwrote = 0;
-
-    _PyJitRef gv = _PyTraceState_ReadSlot(c, part_slots[0], 0);
-    _PyJitRef cv = _PyTraceState_ReadSlot(c, part_slots[1], 0);
-    _PyJitRef sv = _PyTraceState_ReadSlot(c, part_slots[2], 0);
-    if (failed(c)) {
-        return -1;
-    }
-    _PyJitRef ready_args[2] = {gv, cv};
-    _PyJitRef ready = emit(c, _PyJIT_OP_obj_SuperBuiltinReady, _PyJIT_REP_NONE,
-                           _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP,
-                           0, 0, ready_args, 2);
-    if (failed(c) || _PyTraceExpand_GuardWith(c, ready, 1, 0) < 0) {
-        return -1;
-    }
-    /* Prime destination slots before BeforeCall so carry analysis records root
-     * reads before the call's snapshot. */
-    (void)_PyTraceState_ReadSlot(c, callable_slot, 0);
-    (void)_PyTraceState_ReadSlot(c, self_dst_slot, 0);
-    if (failed(c)) {
-        return -1;
-    }
-
-    _PyJitRef out_slot = emit_node(c, _PyJitB_trace_Slot(sizeof(PyValue)),
-                                   _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
-                                   _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef name_ref = konst(
-        c, _PyJIT_REP_PTR,
-        (int64_t)(uintptr_t)_PyTrace_NameAt(c->act.code, IR_D(w0)));
-    if (failed(c)) {
-        return -1;
-    }
-    _PyJitRef args[5] = {gv, cv, sv, name_ref, out_slot};
-    if (_PyTraceState_BeforeCall(c, _PyJIT_OP_obj_SuperLookupBuiltinMethod,
-                                 args, 5) < 0)
-    {
-        return -1;
-    }
-    uint16_t ret_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT,
-                                                 c->w.entry->word, 0);
-    if (failed(c)) {
-        return -1;
-    }
-    /* Locate the real obj.SuperLookupBuiltinMethod CASES op in the generated
-     * template so continuation exits execute the template directly via eval.c. */
-    const _PyTraceTpl *t = c->w.tpl;
-    uint16_t cases_block = 0, cases_op = 0, second_param = 0;
-    int found_cases = 0;
-    for (int bi = 0; t != NULL && bi < t->nblocks && !found_cases; bi++) {
-        const _PyTraceTplBlock *tb = TPL_BLOCK(t, bi);
-        for (int oi = 0; oi < tb->nops; oi++) {
-            const _PyTraceTplOp *top = TPL_OP(t, tb->ops + oi);
-            if (top->code == _PyTRACE_TPL_CASES &&
-                top->op == _PyJIT_OP_obj_SuperLookupBuiltinMethod) {
-                cases_block = (uint16_t)bi;
-                cases_op = (uint16_t)oi;
-                const _PyTraceTplEdge *e0 = TPL_EDGE(t, top->aux + 0);
-                const _PyTraceTplBlock *res_b = TPL_BLOCK(t, e0->block);
-                second_param = TPL_PARAM(t, res_b, 1);
-                found_cases = 1;
-                break;
-            }
-        }
-    }
-    if (!found_cases) {
-        return refuse(c, "SuperMethod.Builtin template missing SuperLookupBuiltinMethod");
-    }
-    _PyTraceCont ret_cont = {
-        .handler = (uint16_t)arm,
-        .block = cases_block,
-        .op = cases_op,
-        .start = _PyTRACE_CONT_RETURNED,
-        .ncase = 0,
-        .payload = _PyJIT_NO_REF,
-        .out = out_slot,
-    };
-    if (_PyJitIR_Continue(c->ir, ret_snap, &ret_cont, NULL, 0) < 0) {
-        return refuse(c, "no memory");
-    }
-    _PyJitRef f = emit(c, _PyJIT_OP_obj_SuperLookupBuiltinMethod,
-                       _PyJIT_REP_NONE, _PyJIT_OWN_OWNED, _PyJIT_NO_REF,
-                       ret_snap, 0, 0, args, 5);
-    if (failed(c)) {
-        return -1;
-    }
-    pending_add(c, f);
-    _PyJitRef s = emit_node(c, _PyJitB_mem_Load64(out_slot, 0),
-                            _PyJIT_REP_WORD, _PyJIT_OWN_OWNED,
-                            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    if (failed(c)) {
-        return -1;
-    }
-    pending_add(c, s);
-    c->w.effect = 1;
-
-    uint16_t case_snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_AT,
-                                                  c->w.entry->word, 0);
-    if (failed(c)) {
-        return -1;
-    }
-    _PyTraceCont case_cont = {
-        .handler = (uint16_t)arm,
-        .block = cases_block,
-        .op = cases_op,
-        .start = _PyTRACE_CONT_CASE,
-        .ncase = 0,
-        .payload = f,
-        .out = _PyJIT_NO_REF,
-    };
-    _PyTraceContValue cap = {second_param, s};
-    if (_PyJitIR_Continue(c->ir, case_snap, &case_cont, &cap, 1) < 0) {
-        return refuse(c, "no memory");
-    }
-    if (_PyTraceExpand_GuardFinalizersEmpty(c, case_snap) < 0) {
-        return -1;
-    }
-    c->w.python = 1;
-    if (_PyTraceState_AfterPython(c, case_snap) < 0) {
-        return -1;
-    }
-
-    int nlocals = _PyCode_IRFixed(c->act.code);
-    _PyJitRef to_close[3];
-    int nclose = 0;
-    for (int i = 0; i < 3; i++) {
-        if (part_slots[i] >= nlocals) {
-            if (take_temp_for_close(c, part_slots[i], to_close, &nclose, 3) < 0) {
-                return -1;
-            }
-        }
-    }
-    _PyJitRef old_callable, old_self_dst;
-    if (publish_dst_home(c, callable_slot, f, &old_callable) < 0 ||
-        publish_dst_home(c, self_dst_slot, s, &old_self_dst) < 0)
-    {
-        return -1;
-    }
-    c->w.published = 1;
-    for (int i = 0; i < nclose; i++) {
-        if (_PyTraceExpand_CloseOwner(c, to_close[i]) < 0) {
-            return -1;
-        }
-    }
-    if (_PyTraceExpand_CloseOwner(c, old_callable) < 0 ||
-        _PyTraceExpand_CloseOwner(c, old_self_dst) < 0)
-    {
         return -1;
     }
     return failed(c) ? -1 : 0;

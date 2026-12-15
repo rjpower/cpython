@@ -639,17 +639,20 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
     /* 1. Backward dead-store elimination: skip a Frame.slots[s] store if a
      * later store overwrites slot s before any guard, read, or observable op. */
     uint64_t overwritten[2] = {0, 0};
+    int nstores = 0;
+    int nloads = 0;
     for (int32_t k = (int32_t)nins - 1; k >= 0; k--) {
         if (*skip_ptr != NULL && (*skip_ptr)[k]) {
             continue;
         }
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->snap != _PyJIT_NO_SNAP) {
-            overwritten[0] = 0;
-            overwritten[1] = 0;
-        }
         int slot = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
+            nstores++;
+            if (ins->snap != _PyJIT_NO_SNAP) {
+                overwritten[0] = 0;
+                overwritten[1] = 0;
+            }
             uint64_t bit = UINT64_C(1) << (slot & 63);
             if (overwritten[slot >> 6] & bit) {
                 uint8_t *sk = mj_ensure_skip_buf(zone, skip_ptr, nins);
@@ -663,13 +666,31 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
             continue;
         }
         if (mj_is_cur_frame_slot_load(ir, ins, &slot)) {
-            overwritten[slot >> 6] &= ~(UINT64_C(1) << (slot & 63));
+            nloads++;
+            if (overwritten[0] | overwritten[1]) {
+                if (ins->snap != _PyJIT_NO_SNAP) {
+                    overwritten[0] = 0;
+                    overwritten[1] = 0;
+                }
+                else {
+                    overwritten[slot >> 6] &= ~(UINT64_C(1) << (slot & 63));
+                }
+            }
             continue;
         }
-        if (_PyMethodOpt_OpCanObserveFrameSlots(ins)) {
-            overwritten[0] = 0;
-            overwritten[1] = 0;
+        if (overwritten[0] | overwritten[1]) {
+            if (ins->snap != _PyJIT_NO_SNAP ||
+                _PyMethodOpt_OpCanObserveFrameSlots(ins)) {
+                overwritten[0] = 0;
+                overwritten[1] = 0;
+            }
         }
+    }
+
+    /* Fast-skip Pass 2 when the block has zero Frame.slots stores (or a single
+     * store with zero loads, which can never match a prior value). */
+    if (nstores == 0 || (nstores == 1 && nloads == 0)) {
+        return;
     }
 
     /* 2. Forward redundant-store elimination: skip a Frame.slots[s] store when
@@ -709,7 +730,7 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
             known[slot >> 6] |= UINT64_C(1) << (slot & 63);
             continue;
         }
-        if (_PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
+        if ((known[0] | known[1]) && _PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
             known[0] = 0;
             known[1] = 0;
         }
@@ -3753,10 +3774,12 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
  *     upgraded to NODRAIN or erased by mj_dom_optimize).
  * Eliminates immediate store-then-own.Close-then-reload sequences. */
 static int
-mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi)
+mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
+                             int *has_frame_store)
 {
     _PyJitIR *ir = b->ir;
     uint32_t nins = ir->nins;
+    *has_frame_store = 0;
     if (nins < 2) {
         return 0;
     }
@@ -3768,6 +3791,7 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi)
         const _PyJitIns *ins = &ir->ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+            *has_frame_store = 1;
             _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
             if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD) {
                 sval[sl] = val;
@@ -3828,7 +3852,7 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi)
             known[1] = 0;
             continue;
         }
-        if (_PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
+        if ((known[0] | known[1]) && _PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             if (info->binds_args || info->dead_frame ||
                 _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
@@ -3991,19 +4015,23 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         MJBlock *b = &m->blocks[bi];
-        int bchg = mj_forward_block_frame_slots(b, lmask_lo, lmask_hi);
+        int has_frame_store = 0;
+        int bchg = mj_forward_block_frame_slots(b, lmask_lo, lmask_hi,
+                                                &has_frame_store);
         if (mj_simplify_block_patterns(b)) {
             bchg = 1;
         }
         /* Erase provably dead Frame.slots stores before DCE so dead producer
          * chains (such as val.FromIntScaled re-tags) are eliminated too. */
-        uint8_t *skip = NULL;
-        _PyMethodJit_MarkDeadFrameStores(&m->zone, b->ir, &skip);
-        if (skip != NULL) {
-            for (uint32_t k = 0; k < b->ir->nins; k++) {
-                if (skip[k]) {
-                    mj_erase_ins(b->ir, k);
-                    bchg = 1;
+        if (has_frame_store) {
+            uint8_t *skip = NULL;
+            _PyMethodJit_MarkDeadFrameStores(&m->zone, b->ir, &skip);
+            if (skip != NULL) {
+                for (uint32_t k = 0; k < b->ir->nins; k++) {
+                    if (skip[k]) {
+                        mj_erase_ins(b->ir, k);
+                        bchg = 1;
+                    }
                 }
             }
         }
@@ -4309,7 +4337,7 @@ mj_scaled_const_i64(const _PyJitIR *ir, _PyJitRef r, int64_t *out_val)
         return 0;
     }
     if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_SCALED) {
-        *out_val = ins->imm >> Py_INT_SHIFT;
+        *out_val = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, ins->imm, Py_INT_SHIFT);
         return 1;
     }
     return 0;
@@ -4622,13 +4650,20 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
     }
     int32_t ign2 = -1;
     if (bypass_tick) {
-        if (mj_count_preds_excluding(m, next_bid, ovf_ok, -1) != 0) {
+        if (dt->is_must_ext[next_bid] ||
+            m->blocks[next_bid].py_word <= 0 ||
+            m->winfo[m->blocks[next_bid].py_word].is_exc_handler ||
+            mj_count_preds_excluding(m, next_bid, ovf_ok, -1) != 0)
+        {
             return 0;
         }
         ign2 = next_bid;
     }
     if (mj_count_preds_excluding(m, and_bid, ovf_ok, ign2) != 1) {
         return 0;
+    }
+    if (bypass_tick) {
+        m->blocks[next_bid].no_ext_entry = 1;
     }
     and_b->no_ext_entry = 1;
     mj_replace_ref(and_b, (_PyJitRef)mi->from_k, (_PyJitRef)mi->ld_k);
@@ -5043,32 +5078,7 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         return any;
     }
     uint32_t pc_s[256];
-    uint32_t *pred_cnt = nb <= 256 ? pc_s
-        : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
-    if (pred_cnt == NULL) {
-        return any;
-    }
-    memset(pred_cnt, 0, (size_t)nb * sizeof(uint32_t));
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (dt != NULL && !dt->reach[bi]) {
-            continue;
-        }
-        const MJBlock *b = &m->blocks[bi];
-        int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
-        for (int i = 0; i < ns; i++) {
-            if (succs[i] >= 0 && (uint32_t)succs[i] < nb) {
-                pred_cnt[succs[i]]++;
-            }
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            int32_t gt = b->guard_targets[g];
-            if (gt >= 0 && (uint32_t)gt < nb) {
-                pred_cnt[gt]++;
-            }
-        }
-    }
+    uint32_t *pred_cnt = NULL;
 
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (dt != NULL && !dt->reach[bi]) {
@@ -5084,13 +5094,44 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         }
         MJBlock *step = &m->blocks[s0];
         if (step->is_cold || step->has_body_gate || step->nguards != 0 ||
-            step->py_word >= 0 || pred_cnt[s0] != 1) {
+            step->py_word >= 0) {
             continue;
         }
         const _PyJitIR *hir = hdr->ir;
         _PyJitRef untag_r = _PyJIT_NO_REF, tword_r = _PyJIT_NO_REF;
         if (!mj_foriter_match_hdr_untag(hir, hdr->u.branch.cond,
                                         &untag_r, &tword_r)) {
+            continue;
+        }
+        if (pred_cnt == NULL) {
+            pred_cnt = nb <= 256 ? pc_s
+                : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+            if (pred_cnt == NULL) {
+                return any;
+            }
+            memset(pred_cnt, 0, (size_t)nb * sizeof(uint32_t));
+            for (uint32_t pi = 0; pi < nb; pi++) {
+                if (dt != NULL && !dt->reach[pi]) {
+                    continue;
+                }
+                const MJBlock *pb = &m->blocks[pi];
+                int32_t succs[MJ_MAX_CASES];
+                int ns = 0;
+                _PyMethodJit_BlockSuccs(pb, succs, &ns);
+                for (int i = 0; i < ns; i++) {
+                    if (succs[i] >= 0 && (uint32_t)succs[i] < nb) {
+                        pred_cnt[succs[i]]++;
+                    }
+                }
+                for (uint16_t g = 0; g < pb->nguards; g++) {
+                    int32_t gt = pb->guard_targets[g];
+                    if (gt >= 0 && (uint32_t)gt < nb) {
+                        pred_cnt[gt]++;
+                    }
+                }
+            }
+        }
+        if (pred_cnt[s0] != 1) {
             continue;
         }
         int32_t t_idx = -1;

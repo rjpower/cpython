@@ -132,6 +132,17 @@ class _MatchBox:
     def __init__(self, x):
         self.x = x
 
+def untraceable_cell_delete(n):
+    found = 0
+    x = 0
+    def _keep():
+        return x
+    for i in range(n):
+        x = i
+        found += 1
+        del x
+    return found
+
 def pattern_matching(n):
     box = _MatchBox(1)
     found = 0
@@ -1563,10 +1574,9 @@ class TemplateTests(unittest.TestCase):
         self.assertNotIn("no trace lowering", reason)
 
     def test_untraceable_word_is_refused_with_its_reason(self):
-        # Use 6 iterations: iter 0-1 adapts GlobalRead and refuses recording 1
-        # (backoff 1 -> 2), iter 3-4 closes recording 2 on the specialized arm,
-        # and iter 5 exits without starting a 3rd recording regardless of rng.
-        out = probe("pattern_matching(6)")
+        # CellDelete.Unbind is genuinely untraceable: the closed log is refused
+        # with the arm's untraceable reason.
+        out = probe("untraceable_cell_delete(6)")
         self.assertEqual(out["status"], "closed")
         self.assertIsNone(out["trace"])
         self.assertIn("the arm is not traceable", out["why"])

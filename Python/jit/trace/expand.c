@@ -1591,7 +1591,7 @@ expand_block_op(compiler *c, const _PyTraceTplOp *op, int *next, int *exited)
         case _PyTRACE_TPL_POINT:
             c->w.published = 1;
             c->w.effect = 1;
-            return 0;
+            return _PyTraceExpand_CloseRetiredSpan(c);
         case _PyTRACE_TPL_CLOSE: {
             const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
             if (a->kind == _PyTRACE_TPLARG_VALUE &&
@@ -1617,6 +1617,10 @@ expand_block_op(compiler *c, const _PyTraceTplOp *op, int *next, int *exited)
             return 0;
         case _PyTRACE_TPL_TAKE_RANGE:
             return _PyTraceExpand_TakeRange(c, op);
+        case _PyTRACE_TPL_TAKE_SPAN:
+            return _PyTraceExpand_TakeSpan(c, op);
+        case _PyTRACE_TPL_RETIRE_SPAN:
+            return _PyTraceExpand_RetireSpan(c, op);
         case _PyTRACE_TPL_PUBLISH_ITEMS:
             return _PyTraceExpand_PublishItems(c, op);
         case _PyTRACE_TPL_MOVE_HOMES:
@@ -1657,7 +1661,8 @@ _PyTraceExpand_From(compiler *c, int block)
     for (int i = 0; i < t->nvalues; i++) {
         c->w.val[i] = _PyJIT_NO_REF;
     }
-    c->w.nrecipes = c->w.nroots = c->w.npending = c->w.nwrote = c->w.nitems_old = 0;
+    c->w.nrecipes = c->w.nroots = c->w.npending = c->w.nwrote = c->w.nitems_old =
+        c->w.nretired_span = 0;
     c->w.effect = c->w.published = c->w.ncases = c->w.python = c->w.returned = 0;
     _PyTraceState_ClearPush(c);
     _PyTraceExpand_DecodeOperands(c);

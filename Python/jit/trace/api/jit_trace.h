@@ -30,7 +30,7 @@ extern "C" {
 #define _PyTRACE_MAX_SIDE_DEPTH      4
 #define _PyTRACE_TEST_MAX_SIDES      100
 #define _PyTRACE_TEST_MAX_SIDE_DEPTH 8
-#define _PyTRACE_TREE_CODE_BUDGET    (128 * 1024)
+#define _PyTRACE_TREE_CODE_BUDGET    (64 * 1024)
 #define _PyTRACE_THRASH_ITERS   8
 #define _PyTRACE_MAX_RETIREMENTS 2
 

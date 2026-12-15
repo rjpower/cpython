@@ -120,6 +120,10 @@ typedef struct {
      * CLOSE_ITEMS closes */
     _PyJitRef items_old[MAX_PENDING];
     int nitems_old;
+    /* Temporary owners retired by RETIRE_SPAN (own.RetireSources) before
+     * frame.Publish; closed at POINT so dst is published before any drain. */
+    _PyJitRef retired_span[MAX_PENDING];
+    int nretired_span;
     int effect;             // the word had an effect: a guard now is post-action
     int published;          // the word's homes are written (frame.Publish's point)
     int python;             // the word ran a row that runs Python (Calls into Python)
@@ -360,7 +364,6 @@ extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 /* Span builders, inline poly attr/method and residual-op expansion (trace_expand_spans.c) */
 extern int _PyTraceExpand_SpanBuild(compiler *c);
 extern int _PyTraceExpand_ResidualOp(compiler *c);
-extern int _PyTraceExpand_SuperMethod(compiler *c);
 extern int _PyTraceExpand_ResidualForIter(compiler *c);
 extern int _PyTraceExpand_CanPolyAttr(compiler *c);
 extern int _PyTraceExpand_PolyAttr(compiler *c);
@@ -377,6 +380,9 @@ extern int _PyTraceExpand_Recipe(compiler *c, const _PyTraceTplOp *op);
 /* Spans and call-operand takes (trace_expand_spans.c) */
 extern void _PyTraceExpand_BinderTookOperands(compiler *c);
 extern int _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_TakeSpan(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_RetireSpan(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_CloseRetiredSpan(compiler *c);
 extern int _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op);
 extern int _PyTraceExpand_MoveHomes(compiler *c, const _PyTraceTplOp *op, int copy);
 extern int _PyTraceExpand_TakeHomes(compiler *c, const _PyTraceTplOp *op);
@@ -390,7 +396,6 @@ typedef enum {
     _PyTRACE_REDUCE_SPAN_BUILD,
     _PyTRACE_REDUCE_RESIDUAL_OP,
     _PyTRACE_REDUCE_POLY_ATTR,
-    _PyTRACE_REDUCE_SUPER_METHOD,
     _PyTRACE_REDUCE_RESIDUAL_FORITER,
 } _PyTraceReduceKind;
 

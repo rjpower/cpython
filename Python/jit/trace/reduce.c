@@ -23,19 +23,13 @@
 #include "build.h"
 
 static int
-is_super_method_builtin_arm(int arm)
-{
-    return arm == ROP_HANDLER_SuperMethod_Builtin ||
-           arm == ROP_HANDLER_SuperMethodExplicit_Builtin;
-}
-
-static int
 is_span_build_arm(int arm)
 {
+    /* 1-case OP builders whose C helper has an OOM error outcome; CASES
+     * builders (Build.Map, Build.Set, Function.Make) expand directly via
+     * _PyTRACE_TPL_TAKE_SPAN. */
     switch (arm) {
         case ROP_HANDLER_Build_List:
-        case ROP_HANDLER_Build_Map:
-        case ROP_HANDLER_Build_Set:
         case ROP_HANDLER_BuildText_Join:
         case ROP_HANDLER_BuildSlice_Generic:
             return 1;
@@ -415,14 +409,6 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
             return own;
         }
     }
-    if (r < 0 && is_super_method_builtin_arm(e->arm)) {
-        const _PyTraceTpl *own = template_of(e->arm);
-        if (own != NULL) {
-            c->w.tpl = own;
-            target->kind = _PyTRACE_REDUCE_SUPER_METHOD;
-            return own;
-        }
-    }
     if (r < 0 && _PyTraceExpand_CanPolyAttr(c)) {
         const _PyTraceTpl *own = template_of(e->arm);
         if (own != NULL) {
@@ -548,8 +534,6 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
             return _PyTraceExpand_ResidualOp(c);
         case _PyTRACE_REDUCE_POLY_ATTR:
             return _PyTraceExpand_PolyAttr(c);
-        case _PyTRACE_REDUCE_SUPER_METHOD:
-            return _PyTraceExpand_SuperMethod(c);
         case _PyTRACE_REDUCE_RESIDUAL_FORITER:
             return _PyTraceExpand_ResidualForIter(c);
         case _PyTRACE_REDUCE_BLOCK:

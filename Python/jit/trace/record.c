@@ -69,6 +69,9 @@ typedef struct _PyTraceRecorder {
      * entry, copied at recording start so depth-0 call checks stay O(1). */
     uint32_t residual_words[_PyTRACE_MAX_RESIDUAL_SITES];
     uint8_t nresidual_words;
+    /* Number of nested inner-loop backedges taken at depth 0 during this
+     * recording without returning to rec->header. */
+    uint32_t inner_backedges;
     /* The instrumentation version (the eval breaker's high bits) at start */
     uintptr_t version;
     /* The memory of the compilation of a closed log, kept between
@@ -214,6 +217,7 @@ start(PyThreadState *tstate, _PyInterpreterFrame *const *frames, uint32_t nframe
     rec->callee_arm = 0;
     rec->log.ncallees = 0;
     rec->nresidual_words = 0;
+    rec->inner_backedges = 0;
     if (tstate->interp->ceval.trace != NULL) {
         _PyTraceEntry *entry = _PyTrace_Lookup(tstate->interp,
                                                _PyFrame_Exec(frames[0]), backedge);
@@ -546,6 +550,19 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (log->nentries > 0 && rec->depth == 0 && next_instr == rec->header) {
         log->entries[log->nentries - 1].next = word;
         return end_recording(tstate, rec, _PyTrace_CLOSED);
+    }
+    /* Abort outer-loop recordings that unroll a nested inner loop (> 1 inner
+     * backedge strictly inside the loop without returning to rec->header). */
+    if (log->nentries > 0 && rec->depth == 0) {
+        const _PyTraceLogEntry *prev = &log->entries[log->nentries - 1];
+        if (prev->depth == 0 && prev->code == code &&
+            word > log->header && word <= prev->word &&
+            _PyTracePolicy_ForbidInnerLoopUnroll(tstate->interp))
+        {
+            if (++rec->inner_backedges > 1) {
+                return end_recording(tstate, rec, _PyTrace_ABORT_DECLINED);
+            }
+        }
     }
     /* A loop's recording that leaves the loop (its trigger met the exit
      * iteration, or a break) goes on through the enclosing code until

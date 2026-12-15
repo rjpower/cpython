@@ -1433,12 +1433,39 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         return 0;
     }
     uint32_t nhot_raw = 0;
+    int loops_only = (flags == MJ_DOM_F_LOOPS);
+    int has_hot_back_id = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!m->blocks[bi].is_cold && ++nhot_raw >= 3) {
+        const MJBlock *b = &m->blocks[bi];
+        if (b->is_cold) {
+            continue;
+        }
+        nhot_raw++;
+        if (loops_only && !has_hot_back_id) {
+            int32_t raw[MJ_MAX_CASES];
+            int nr = mj_dom_block_succs(b, raw);
+            for (int i = 0; i < nr; i++) {
+                int32_t s = raw[i];
+                if (s >= 0 && !m->blocks[s].is_cold && (uint32_t)s <= bi) {
+                    has_hot_back_id = 1;
+                    break;
+                }
+            }
+            if (!has_hot_back_id) {
+                for (uint16_t g = 0; g < b->nguards; g++) {
+                    int32_t gt = b->guard_targets[g];
+                    if (gt >= 0 && !m->blocks[gt].is_cold && (uint32_t)gt <= bi) {
+                        has_hot_back_id = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        else if (!loops_only && nhot_raw >= 3) {
             break;
         }
     }
-    if (nhot_raw < 3) {
+    if (nhot_raw < 3 || (loops_only && !has_hot_back_id)) {
         return 0;
     }
 

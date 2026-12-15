@@ -120,12 +120,12 @@ static inline void
 _PyEval_LinkActivation(_PyThreadStateImpl *tstate_impl,
                        _PyEvalActivation *activation)
 {
-    tstate_impl->eval_activation = activation;
 #ifdef Py_GIL_DISABLED
     _Py_atomic_add_uint32(&tstate_impl->base.interp->ceval.eval_activations, 1);
 #else
     tstate_impl->base.interp->ceval.eval_activations++;
 #endif
+    tstate_impl->eval_activation = activation;
 }
 
 static inline void

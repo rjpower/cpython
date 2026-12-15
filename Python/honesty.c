@@ -49,6 +49,11 @@ _PyHonesty_ThreadOffset(void)
     char *tp;
     __asm__("movq %%fs:0, %0" : "=r"(tp));
     return (char *)&current_scope - tp;
+#elif defined(__aarch64__) && defined(__linux__)
+    /* The thread pointer is tpidr_el0 on Linux AArch64 */
+    char *tp;
+    __asm__("mrs %0, tpidr_el0" : "=r"(tp));
+    return (char *)&current_scope - tp;
 #else
     return 0;
 #endif

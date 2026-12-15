@@ -240,11 +240,27 @@ _PyJitUnwind_End(_PyJitUnwind *u)
 #include "pycore_lock.h"            // PyMutex
 #include "jit_asm.h"         // _PyJitAsm, _PyJitCfiRow, _PyJitTarget_DwarfReg
 
-#include <elf.h>
+#ifdef __linux__
+#  include <elf.h>
+#endif
 
-/* libgcc exports these, but not every distribution's headers declare them. */
+/* libgcc / Apple libunwind export these, though headers rarely declare them.
+ * On macOS (Apple libunwind), __register_frame / __deregister_frame expect a
+ * pointer to a single FDE rather than a zero-terminated CIE+FDE table. */
 extern void __register_frame(const void *);
 extern void __deregister_frame(const void *);
+
+static const void *
+eh_frame_register_ptr(const uint8_t *eh_frame)
+{
+#ifdef __APPLE__
+    uint32_t cie_len = 0;
+    memcpy(&cie_len, eh_frame, sizeof(cie_len));
+    return eh_frame + 4 + cie_len;
+#else
+    return eh_frame;
+#endif
+}
 
 size_t
 _PyJitUnwind_Terminate(_PyJitUnwind *u)
@@ -396,6 +412,7 @@ _PyJitUnwind_FreeBuf(_PyJitUnwindEntry *entry)
     }
 }
 
+#ifdef __linux__
 /* gdb's JIT interface: gdb sets a breakpoint in __jit_debug_register_code()
  * and, when it is hit, reads the symbol file (an ELF image in this process's
  * memory) of descriptor.relevant_entry.  The list and the descriptor are
@@ -624,31 +641,40 @@ gdb_deregister(struct jit_code_entry *entry)
     PyMutex_Unlock(&jit_debug_mutex);
     PyMem_RawFree(entry);
 }
+#endif  /* __linux__ */
 
 void
 _PyJitUnwind_Register(_PyJitUnwindEntry *entry, const _PyJitCode *hot_code,
                       const _PyJitCode *cold_code, const char *name)
 {
     if (entry->eh_frame_hot != NULL) {
-        __register_frame(entry->eh_frame_hot);
+        __register_frame(eh_frame_register_ptr(entry->eh_frame_hot));
     }
     if (entry->eh_frame_cold != NULL) {
-        __register_frame(entry->eh_frame_cold);
+        __register_frame(eh_frame_register_ptr(entry->eh_frame_cold));
     }
+#ifdef __linux__
     entry->gdb = gdb_register(hot_code, cold_code, entry, name);
+#else
+    (void)hot_code;
+    (void)cold_code;
+    (void)name;
+#endif
 }
 
 void
 _PyJitUnwind_Deregister(_PyJitUnwindEntry *entry)
 {
+#ifdef __linux__
     if (entry->gdb != NULL) {
         gdb_deregister(entry->gdb);
     }
+#endif
     if (entry->eh_frame_cold != NULL) {
-        __deregister_frame(entry->eh_frame_cold);
+        __deregister_frame(eh_frame_register_ptr(entry->eh_frame_cold));
     }
     if (entry->eh_frame_hot != NULL) {
-        __deregister_frame(entry->eh_frame_hot);
+        __deregister_frame(eh_frame_register_ptr(entry->eh_frame_hot));
     }
     PyMem_RawFree(entry->eh_frame);
     *entry = (_PyJitUnwindEntry){0};
@@ -657,9 +683,11 @@ _PyJitUnwind_Deregister(_PyJitUnwindEntry *entry)
 void
 _PyJitUnwind_AfterFork_Child(void)
 {
+#ifdef __linux__
     /* Another thread may have held the lock at fork(); only this thread
      * runs in the child, and it is not inside a registration. */
     jit_debug_mutex = (PyMutex){0};
+#endif
 }
 
 #endif  // _PY_JIT_SUPPORTED

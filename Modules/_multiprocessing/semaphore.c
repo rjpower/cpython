@@ -434,19 +434,19 @@ _multiprocessing_SemLock_release_impl(SemLockObject *self)
             if (sem_trywait(self->handle) < 0) {
                 if (errno != EAGAIN) {
                     PyErr_SetFromErrno(PyExc_OSError);
-                    return NULL;
+                    return PyValue_NULL;
                 }
                 /* it is already locked as expected */
             } else {
                 /* it was not locked so undo wait and raise  */
                 if (sem_post(self->handle) < 0) {
                     PyErr_SetFromErrno(PyExc_OSError);
-                    return NULL;
+                    return PyValue_NULL;
                 }
                 PyErr_SetString(PyExc_ValueError, "semaphore "
                                 "or lock released too many "
                                 "times");
-                return NULL;
+                return PyValue_NULL;
             }
         }
 #else
@@ -646,7 +646,7 @@ _multiprocessing_SemLock__get_value_impl(SemLockObject *self)
 {
 #ifdef HAVE_BROKEN_SEM_GETVALUE
     PyErr_SetNone(PyExc_NotImplementedError);
-    return NULL;
+    return PyValue_NULL;
 #else
     int sval;
     if (SEM_GETVALUE(self->handle, &sval) < 0)
@@ -672,12 +672,12 @@ _multiprocessing_SemLock__is_zero_impl(SemLockObject *self)
 #ifdef HAVE_BROKEN_SEM_GETVALUE
     if (sem_trywait(self->handle) < 0) {
         if (errno == EAGAIN)
-            Py_RETURN_TRUE;
-        return _PyMp_SetError(NULL, MP_STANDARD_ERROR);
+            return PyValue_True;
+        return _PyValue_FromObjectResult(_PyMp_SetError(NULL, MP_STANDARD_ERROR));
     } else {
         if (sem_post(self->handle) < 0)
-            return _PyMp_SetError(NULL, MP_STANDARD_ERROR);
-        Py_RETURN_FALSE;
+            return _PyValue_FromObjectResult(_PyMp_SetError(NULL, MP_STANDARD_ERROR));
+        return PyValue_False;
     }
 #else
     int sval;

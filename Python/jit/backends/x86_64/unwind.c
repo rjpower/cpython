@@ -6,7 +6,7 @@
 
 #if defined(PY_HAVE_PERF_TRAMPOLINE) || defined(_PY_JIT_SUPPORTED)
 
-#ifdef _PY_JIT_SUPPORTED
+#if defined(_PY_JIT_SUPPORTED) && defined(__linux__)
 #include <elf.h>
 #define X64_ELF_MACHINE EM_X86_64
 #else

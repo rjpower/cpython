@@ -110,7 +110,7 @@ typedef struct _PyTraceEntry {
     int32_t armed_count;            // count last written to site.slot->count
     uint32_t window_backedges;      // accumulated backedges in current counting window
     uint32_t window_entries;        // accumulated preheader entries in current counting window
-    _PyTrace *trace;
+    struct _PyTrace *trace;
     _PyTraceSite site;              // the current unit's OSR site, or NULL
     _PyJitPatchSaved saved_osr;     // saved OSR site bytes while no trace is linked
     uint32_t tree;                  // the number of the last trace installed
@@ -127,7 +127,7 @@ typedef struct {
 } _PyTraceTestArmed;
 
 typedef struct _PyTraceManager {
-    _PyTrace *dead;                 // unlinked traces that a thread may be in (offset 0: _PyTrace_HasDead)
+    struct _PyTrace *dead;                 // unlinked traces that a thread may be in (offset 0: _PyTrace_HasDead)
     int mode;                       // _PyTraceMode
     int32_t t_loop;
     int32_t t_side;

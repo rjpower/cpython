@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 35 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 39 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -37,6 +37,10 @@ Implements the 35 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   33. pj-no-anon-pyobject-overlay
   34. pj-freelist-uncounted-single-gateway
   35. pj-no-raw-succ-rewire-in-passes
+  36. pj-no-raw-eval-activation-assign
+  37. pj-no-draining-close-in-retire-lowering
+  38. pj-no-handcoded-arm-effect-switches
+  39. pj-tpl-slot-bounds-and-homeops-boundary
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -95,6 +99,10 @@ ALL_RULES = (
     "pj-no-anon-pyobject-overlay",
     "pj-freelist-uncounted-single-gateway",
     "pj-no-raw-succ-rewire-in-passes",
+    "pj-no-raw-eval-activation-assign",
+    "pj-no-draining-close-in-retire-lowering",
+    "pj-no-handcoded-arm-effect-switches",
+    "pj-tpl-slot-bounds-and-homeops-boundary",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -2700,6 +2708,198 @@ def check_no_raw_succ_rewire_in_passes(repo: Path, cache: FileCache) -> list[Fin
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 36: pj-no-raw-eval-activation-assign
+# ---------------------------------------------------------------------------
+_RAW_EVAL_ACTIVATION_ASSIGN_RE = re.compile(r"->\s*eval_activation\s*=(?!=)")
+_EVAL_ACTIVATION_ALLOW = frozenset(
+    {
+        "Include/internal/pycore_ceval.h",
+        "Modules/_testinternalcapi.c",
+    }
+)
+
+
+def check_no_raw_eval_activation_assign(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid raw `->eval_activation =` outside `_PyEval_LinkActivation` /
+    `_PyEval_UnlinkActivation` so `interp->ceval.eval_activations` stays exact."""
+    rule = "pj-no-raw-eval-activation-assign"
+    findings: list[Finding] = []
+    for rel in expand_globs(
+        repo, ("Python/**/*.c", "Python/**/*.h", "Include/**/*.h", "Objects/**/*.c")
+    ):
+        if is_generated_file(rel, cache) or rel in _EVAL_ACTIVATION_ALLOW:
+            continue
+        if "eval_activation" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _RAW_EVAL_ACTIVATION_ASSIGN_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "raw `->eval_activation =` bypasses `_PyEval_LinkActivation` / "
+                            "`_PyEval_UnlinkActivation`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 37: pj-no-draining-close-in-retire-lowering
+# ---------------------------------------------------------------------------
+_RETIRE_LOWERING_START_RE = re.compile(r'["\']own\.Retire(?:Sources|FailedCall)["\']')
+_DRAINING_OWN_CLOSE_EMIT_RE = re.compile(r'["\']own\.Close["\']')
+
+
+def check_no_draining_close_in_retire_lowering(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure `Tools/cases_generator/rop_templates.py` lowers `own.RetireSources`
+    and `own.RetireFailedCall` via nodrain `RETIRE` / `RETIRE_SPAN`, never
+    draining `own.Close`."""
+    rule = "pj-no-draining-close-in-retire-lowering"
+    findings: list[Finding] = []
+    rel = "Tools/cases_generator/rop_templates.py"
+    if not (repo / rel).is_file():
+        return findings
+    lines = cache.raw(rel).splitlines()
+    noqa = cache.noqa(rel)
+    for idx, line in enumerate(lines):
+        lineno = idx + 1
+        if is_suppressed(noqa, lineno, rule):
+            continue
+        if _RETIRE_LOWERING_START_RE.search(line):
+            # Inspect the handler block (next 35 lines or until next elif/def)
+            for j in range(idx + 1, min(len(lines), idx + 35)):
+                s = lines[j].lstrip()
+                if s.startswith(("elif ", "def ")):
+                    break
+                if not s.startswith("#") and _DRAINING_OWN_CLOSE_EMIT_RE.search(s):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=j + 1,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                "`own.RetireSources`/`own.RetireFailedCall` lowering emits "
+                                "draining `own.Close`; use nodrain `Code.RETIRE` / `Code.RETIRE_SPAN`"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 38: pj-no-handcoded-arm-effect-switches
+# ---------------------------------------------------------------------------
+_ROP_HANDLER_CASE_RE = re.compile(r"\bcase\s+ROP_HANDLER_[A-Za-z0-9_]+\s*:")
+
+
+def check_no_handcoded_arm_effect_switches(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid large (`>= 6` cases) hand-coded `ROP_HANDLER_*` classification
+    switches in `plan.c` where generated `_PyRop_ArmEffects[]` should be used."""
+    rule = "pj-no-handcoded-arm-effect-switches"
+    findings: list[Finding] = []
+    for rel in ("Python/jit/method/plan.c",):
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        i = 0
+        while i < len(lines):
+            if re.search(r"\bswitch\s*\(", lines[i]):
+                start = i
+                depth = 0
+                cases = 0
+                j = i
+                while j < len(lines):
+                    depth += lines[j].count("{") - lines[j].count("}")
+                    if _ROP_HANDLER_CASE_RE.search(lines[j]):
+                        cases += 1
+                    j += 1
+                    if depth <= 0 and "{" in "".join(lines[start:j]):
+                        break
+                if cases >= 6 and not is_suppressed(noqa, start + 1, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=start + 1,
+                            rule=rule,
+                            confidence=0.95,
+                            message=(
+                                f"hand-coded switch over {cases} `ROP_HANDLER_*` arms in `plan.c`; "
+                                "use generated `_PyRop_ArmEffects[]` or RegCFG metadata"
+                            ),
+                        )
+                    )
+                i = j
+            else:
+                i += 1
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 39: pj-tpl-slot-bounds-and-homeops-boundary
+# ---------------------------------------------------------------------------
+_RAW_NEXT_SLOT_INC_RE = re.compile(r"\(\s*\*\s*next_slot\s*\)\s*\+\+|\*\s*next_slot\s*\+=")
+_INLINE_VFRAME_DUP_TPL_RE = re.compile(r"\bcase\s+_PyTRACE_TPL_(?:HOME|TAKE)_[A-Z0-9_]+\s*:")
+
+
+def check_tpl_slot_bounds_and_homeops_boundary(repo: Path, cache: FileCache) -> list[Finding]:
+    """Enforce bounds-checked `tpl_slot` allocation in `special_*.c` (against
+    `MJ_EBB_MAX_TPL`) and forbid duplicating `_PyTRACE_TPL_{HOME,TAKE}_*`
+    handlers inside `inline_vframe.c` outside shared `MJHomeOps`."""
+    rule = "pj-tpl-slot-bounds-and-homeops-boundary"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/special_*.c",)):
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _RAW_NEXT_SLOT_INC_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "unchecked `(*next_slot)++` / `*next_slot +=` in specializer; "
+                            "use bounds-checked `special_try_alloc_tpl`"
+                        ),
+                    )
+                )
+    vf_rel = "Python/jit/method/inline_vframe.c"
+    if (repo / vf_rel).is_file():
+        noqa = cache.noqa(vf_rel)
+        for lineno, line in enumerate(cache.code_lines(vf_rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _INLINE_VFRAME_DUP_TPL_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=vf_rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "duplicated `_PyTRACE_TPL_{HOME,TAKE}_*` handler in `inline_vframe.c`; "
+                            "route through shared `MJHomeOps` (`_PyMethodJit_Tpl*`)"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -2736,6 +2936,10 @@ CHECK_DISPATCH = {
     "pj-no-anon-pyobject-overlay": check_no_anon_pyobject_overlay,
     "pj-freelist-uncounted-single-gateway": check_freelist_uncounted_single_gateway,
     "pj-no-raw-succ-rewire-in-passes": check_no_raw_succ_rewire_in_passes,
+    "pj-no-raw-eval-activation-assign": check_no_raw_eval_activation_assign,
+    "pj-no-draining-close-in-retire-lowering": check_no_draining_close_in_retire_lowering,
+    "pj-no-handcoded-arm-effect-switches": check_no_handcoded_arm_effect_switches,
+    "pj-tpl-slot-bounds-and-homeops-boundary": check_tpl_slot_bounds_and_homeops_boundary,
 }
 
 

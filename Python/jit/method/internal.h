@@ -18,6 +18,11 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* Sentinel value in MJBlock.u.gen_suspend.state requesting direct C return
+ * of u.gen_suspend.value in the ABI return register (after IR-lowered
+ * generator suspend/return frame teardown). */
+#define MJ_GEN_DIRECT_CRETURN UINT16_MAX
+
 typedef struct MJCallPatchSite {
     uint8_t *call_at;             /* 5-byte 0xE8 rel32 site in caller code */
     const void *fallback;         /* cold fallback stub in caller cold_code */
@@ -768,6 +773,75 @@ extern const MJTryHandlerInfo *_PyMethodJit_FindTryHandler(
 extern int32_t _PyMethodJit_EmitTryElideBlock(
     MJMethod *m, uint32_t py_word, MJFramePhase phase,
     const MJTryHandlerInfo *th, int32_t fallback_bid);
+
+/* Home-storage abstraction unifying outer real-frame template expansion
+ * (expand.c: FrameHomeOps) and inlined virtual-frame template expansion
+ * (inline_vframe.c: VFrameHomeOps_Owned / VFrameHomeOps_Pure). */
+typedef struct MJHomeOps {
+    uint8_t owned;           /* 1 = real frame or Mode-1 vframe; 0 = Mode-0 pure */
+    uint8_t is_vframe;       /* 0 = real frame; 1 = virtual frame */
+    _PyJitRef (*load_slot)(void *ctx, MJBlockEmit *be, int slot);
+    void      (*store_slot)(void *ctx, MJBlockEmit *be, int slot, _PyJitRef val);
+    void      (*close_val)(void *ctx, MJBlockEmit *be, _PyJitRef val, int track_drain);
+    int16_t   (*alloc_tpl)(void *ctx);
+    _PyJitRef (*read_name)(void *ctx, MJBlockEmit *be, uint64_t name_idx);
+    _PyJitRef (*frame_ref)(void *ctx, MJBlockEmit *be);
+    _PyJitRef (*home_addr)(void *ctx, MJBlockEmit *be, int slot);
+    const _PyFbHeader *(*fb_entry)(void *ctx);
+    _PyJitRef (*read_val)(void *ctx, MJBlockEmit *be, uint16_t v);
+    void      (*def_val)(void *ctx, MJBlockEmit *be, uint16_t v, _PyJitRef r);
+} MJHomeOps;
+
+#ifdef Py_TRACE_TEMPLATE_H
+typedef struct {
+    MJMethod *m;
+    const _PyIRWord *words;
+    PyCodeObject *code;
+    uint32_t w;
+    uint32_t wlen;
+    const _PyTraceTpl *tpl;
+    const int64_t *consts;
+    uint64_t *opd;
+    uint8_t *opd_local;
+    _PyJitRef *cur_val;
+    int16_t *val_slot;
+    uint8_t *val_rep;
+    int8_t *val_recipe;
+    int16_t *items_old_slot;
+    int *nitems_old;
+    void *recipes;          /* MJRecipe[MAX_RECIPES] */
+    int *nrecipes;
+    const MJHomeOps *home;
+    void *home_ctx;
+} MJTplWalk;
+
+extern void _PyMethodJit_TplDecodeOperands(MJTplWalk *tw,
+                                           const _PyFbHeader **out_fb);
+extern _PyJitRef _PyMethodJit_TplArgRef(MJTplWalk *tw, MJBlockEmit *be,
+                                        const _PyTraceTplArg *a, uint8_t rep);
+extern _PyJitRef _PyMethodJit_TplStructArg(MJTplWalk *tw, MJBlockEmit *be,
+                                           const _PyTraceTplArg *a,
+                                           uint16_t size);
+extern int _PyMethodJit_TplBuildOpArgs(MJTplWalk *tw, MJBlockEmit *be,
+                                       const _PyTraceTplOp *op,
+                                       _PyJitRef *args, int64_t *imm,
+                                       _PyJitRef *out_slot);
+extern void _PyMethodJit_TplBindEdge(MJTplWalk *tw, MJBlockEmit *be,
+                                     int edge_idx, _PyJitRef payload_ref);
+extern int _PyMethodJit_TplExpandRecipe(MJTplWalk *tw, MJBlockEmit *be,
+                                        const _PyTraceTplOp *op);
+extern int _PyMethodJit_TplReadRecipeField(MJTplWalk *tw, MJBlockEmit *be,
+                                           const _PyTraceTplOp *op,
+                                           int guarded, int *handled);
+extern int _PyMethodJit_TplExpandHomeOp(MJTplWalk *tw, MJBlockEmit *be,
+                                        const _PyTraceTplOp *op, int *handled);
+extern int _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
+                                      const _PyTraceTplOp *op,
+                                      const _PyTraceTplOp *next_op,
+                                      const _PyJitRef *args, int n, int64_t imm,
+                                      int32_t check_bail_bid,
+                                      int allow_check_inline);
+#endif  /* Py_TRACE_TEMPLATE_H */
 
 /* Stage 2 (method/codegen.c): allocate, lower, place, and seal into unit.
  * Returns 0 on success, -1 on failure. */

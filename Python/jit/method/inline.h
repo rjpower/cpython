@@ -61,6 +61,8 @@ typedef struct {
     uint32_t sync_coro_send_w;  /* caller Send.Gen/Generic word index */
     uint32_t sync_coro_done_w;  /* caller done target word after Send */
     uint16_t sync_coro_completed_slot; /* IR_A(caller_words[sync_coro_send_w]) */
+    uint16_t sync_coro_slot;           /* IR_A(caller_words[call_w]) */
+    uint16_t sync_coro_send_rcv_slot;  /* IR_B(caller_words[sync_coro_send_w]) */
     uint8_t self_present;
     uint8_t first_arg;
     uint8_t argc;               /* positional params of callee (co_argcount) */
@@ -105,9 +107,11 @@ typedef struct {
     uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];
     uint8_t vslot_touched[MJ_INLINE_MAX_SLOTS];
 
-    /* Straight-line commit tail (Mode 0, depth == 0 only) */
+    /* Straight-line commit tail (Mode 0, depth <= 2 inside Mode-1 parent) */
     int32_t commit_start_w;
+    uint8_t commit_kind;        /* 0=AttrWrite.Shape, 1=deque.append, 2=deque.popleft */
     uint8_t nwrites;
+    int32_t commit_call_w;      /* Call.DescriptorFast word for commit_kind 1/2 */
     MJInlineWrite writes[MJ_INLINE_MAX_WRITES];
     int32_t trailing_get_w;
     uint8_t trailing_is_poly;
@@ -132,6 +136,7 @@ typedef struct MJInlineCtx {
     uint32_t outer_ret_w;
     uint16_t outer_dst_slot;
     uint8_t mat_base_flags;       /* MJ_MAT_F_IS_INIT / FN_OWNED / BOUND_OWNED */
+    uint8_t mode0_commit_done;    /* 1 => commit tail already committed into outer_ic */
 
     int32_t fallback_bid;
     int32_t merge_bid;

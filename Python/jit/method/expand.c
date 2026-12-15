@@ -61,42 +61,8 @@ _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w)
     return _PyMethodJit_GetInterpretBlock(m, target_w);
 }
 
-/* ---- Generic template expansion ---------------------------------------- */
+/* ---- Unified template-walker core parameterized by MJHomeOps ----------- */
 
-void
-_PyMethodJit_WcDecodeOperands(WordCtx *wc)
-{
-    const _PyTraceTpl *t = wc->tpl;
-    const _PyIRWord *w = &wc->m->words[wc->w];
-    for (int i = 0; i < t->noperands; i++) {
-        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
-        uint64_t v = field_bits(w, o->offset, o->bits);
-        switch (o->kind) {
-            case _PyTRACE_TPLOPD_HOME:
-                wc->opd[i] = v + o->part;
-                wc->opd_local[i] = o->local == 1 ||
-                                   (o->local == 0 && ((w[0] >> o->flag) & 1));
-                break;
-            case _PyTRACE_TPLOPD_TARGET: {
-                int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(v << (64 - o->bits)),
-                                                      64 - o->bits);
-                wc->opd[i] = (uint64_t)((int64_t)wc->w + 1 + d);
-                break;
-            }
-            case _PyTRACE_TPLOPD_CALL_HOME:
-                wc->opd[i] = (uint64_t)_PyIR_CallOperand(
-                    w, _PyIR_CallHasSelf(w[0]) + (int)o->offset - 1);
-                wc->opd_local[i] = 0;
-                break;
-            default:
-                wc->opd[i] = v;
-                break;
-        }
-    }
-}
-
-/* Read template value index v into the current block (reusing local SSA ref
- * if defined in this block, else loading from its tpl_slot). */
 static _PyJitRef
 wc_read_val(WordCtx *wc, MJBlockEmit *be, uint16_t v)
 {
@@ -120,79 +86,256 @@ wc_read_val(WordCtx *wc, MJBlockEmit *be, uint16_t v)
     return _PyJIT_NO_REF;
 }
 
-/* Record definition of template value v in current block; spills to tpl_slot
- * immediately if v is used across template blocks. */
 static void
 wc_def_val(WordCtx *wc, MJBlockEmit *be, uint16_t v, _PyJitRef r)
 {
     wc->cur_val[v] = r;
+    wc->val_recipe[v] = -1;
     if (wc->val_slot[v] >= 0 && r < MJ_REF_RECIPE) {
         _PyMethodJit_BeStoreTpl(be, (uint16_t)wc->val_slot[v], r);
     }
 }
 
 static _PyJitRef
-wc_arg_ref(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplArg *a, uint8_t rep)
+frame_home_load(void *ctx, MJBlockEmit *be, int slot)
 {
+    (void)ctx;
+    return _PyMethodJit_BeLoadHome(be, slot);
+}
+
+static void
+frame_home_store(void *ctx, MJBlockEmit *be, int slot, _PyJitRef val)
+{
+    (void)ctx;
+    _PyMethodJit_BeStoreHome(be, slot, val);
+}
+
+static void
+frame_home_close(void *ctx, MJBlockEmit *be, _PyJitRef val, int track_drain)
+{
+    (void)ctx;
+    (void)track_drain;
+    _PyMethodJit_BeClose(be, val);
+}
+
+static int16_t
+frame_home_alloc_tpl(void *ctx)
+{
+    return alloc_tpl_slot((WordCtx *)ctx);
+}
+
+static _PyJitRef
+frame_home_read_name(void *ctx, MJBlockEmit *be, uint64_t name_idx)
+{
+    WordCtx *wc = (WordCtx *)ctx;
+    if (wc->m->code->co_names == NULL ||
+        !PyTuple_Check(wc->m->code->co_names) ||
+        name_idx >= (uint64_t)PyTuple_GET_SIZE(wc->m->code->co_names)) {
+        wc->m->failed = 1;
+        return _PyJIT_NO_REF;
+    }
+    return _PyMethodJit_BeConst(
+        be, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)_PyTrace_NameAt(wc->m->code, name_idx));
+}
+
+static _PyJitRef
+frame_home_frame_ref(void *ctx, MJBlockEmit *be)
+{
+    (void)ctx;
+    return _PyMethodJit_BeFrame(be);
+}
+
+static _PyJitRef
+frame_home_addr(void *ctx, MJBlockEmit *be, int slot)
+{
+    (void)ctx;
+    if (be->ebb != NULL) {
+        be->ebb->nslots_used = 0;
+    }
+    _PyJitRef frame = _PyMethodJit_BeFrame(be);
+    _PyJitRef a0[1] = {frame};
+    _PyJitIns ins0 = {
+        .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_PTR, .nargs = 1,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+        .field = _PyJIT_FIELD_Frame_slots, .imm = -1,
+    };
+    _PyJitRef base = _PyMethodJit_BeEmit(be, &ins0, a0);
+    _PyJitRef off = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_I64, (int64_t)((size_t)slot * sizeof(PyValue)));
+    _PyJitRef a1[2] = {base, off};
+    _PyJitIns ins1 = {
+        .op = _PyJIT_OP_obj_AddressAt, .rep = _PyJIT_REP_PTR, .nargs = 2,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+    };
+    return _PyMethodJit_BeEmit(be, &ins1, a1);
+}
+
+static const _PyFbHeader *
+frame_home_fb_entry(void *ctx)
+{
+    return word_fb_entry((const WordCtx *)ctx);
+}
+
+static _PyJitRef
+frame_home_read_val(void *ctx, MJBlockEmit *be, uint16_t v)
+{
+    return wc_read_val((WordCtx *)ctx, be, v);
+}
+
+static void
+frame_home_def_val(void *ctx, MJBlockEmit *be, uint16_t v, _PyJitRef r)
+{
+    wc_def_val((WordCtx *)ctx, be, v, r);
+}
+
+static const MJHomeOps FrameHomeOps = {
+    .owned = 1,
+    .is_vframe = 0,
+    .load_slot = frame_home_load,
+    .store_slot = frame_home_store,
+    .close_val = frame_home_close,
+    .alloc_tpl = frame_home_alloc_tpl,
+    .read_name = frame_home_read_name,
+    .frame_ref = frame_home_frame_ref,
+    .home_addr = frame_home_addr,
+    .fb_entry = frame_home_fb_entry,
+    .read_val = frame_home_read_val,
+    .def_val = frame_home_def_val,
+};
+
+static inline MJTplWalk
+wc_walk(WordCtx *wc)
+{
+    return (MJTplWalk){
+        .m = wc->m,
+        .words = wc->m->words,
+        .code = wc->m->code,
+        .w = wc->w,
+        .wlen = wc->wlen,
+        .tpl = wc->tpl,
+        .consts = wc->consts,
+        .opd = wc->opd,
+        .opd_local = wc->opd_local,
+        .cur_val = wc->cur_val,
+        .val_slot = wc->val_slot,
+        .val_rep = wc->val_rep,
+        .val_recipe = wc->val_recipe,
+        .items_old_slot = wc->items_old_slot,
+        .nitems_old = &wc->nitems_old,
+        .recipes = wc->recipes,
+        .nrecipes = &wc->nrecipes,
+        .home = &FrameHomeOps,
+        .home_ctx = wc,
+    };
+}
+
+void
+_PyMethodJit_TplDecodeOperands(MJTplWalk *tw, const _PyFbHeader **out_fb)
+{
+    const _PyTraceTpl *t = tw->tpl;
+    const _PyIRWord *w = &tw->words[tw->w];
+    if (out_fb != NULL) {
+        *out_fb = NULL;
+    }
+    for (int i = 0; i < t->noperands; i++) {
+        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+        tw->opd_local[i] = 0;
+        if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+            tw->opd[i] = (uint64_t)_PyIR_CallOperand(
+                w, _PyIR_CallHasSelf(w[0]) + (int)o->offset - 1);
+            continue;
+        }
+        uint64_t v = field_bits(w, o->offset, o->bits);
+        switch (o->kind) {
+            case _PyTRACE_TPLOPD_HOME:
+                tw->opd[i] = v + o->part;
+                tw->opd_local[i] = (uint8_t)(
+                    o->local == 1 || (o->local == 0 && ((w[0] >> o->flag) & 1)));
+                break;
+            case _PyTRACE_TPLOPD_TARGET: {
+                int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(
+                    int64_t, (int64_t)(v << (64 - o->bits)), 64 - o->bits);
+                tw->opd[i] = (uint64_t)((int64_t)tw->w + 1 + d);
+                break;
+            }
+            case _PyTRACE_TPLOPD_FB:
+                tw->opd[i] = v;
+                if (out_fb != NULL) {
+                    *out_fb = _PyIR_FbEntry(tw->words, (uint32_t)v);
+                }
+                break;
+            default:
+                tw->opd[i] = v;
+                break;
+        }
+    }
+}
+
+void
+_PyMethodJit_WcDecodeOperands(WordCtx *wc)
+{
+    MJTplWalk tw = wc_walk(wc);
+    _PyMethodJit_TplDecodeOperands(&tw, NULL);
+}
+
+_PyJitRef
+_PyMethodJit_TplArgRef(MJTplWalk *tw, MJBlockEmit *be,
+                       const _PyTraceTplArg *a, uint8_t rep)
+{
+    const MJHomeOps *h = tw->home;
     switch (a->kind) {
         case _PyTRACE_TPLARG_VALUE:
-            return wc_read_val(wc, be, a->index);
+            return h->read_val(tw->home_ctx, be, a->index);
         case _PyTRACE_TPLARG_CONST:
-            return _PyMethodJit_BeConst(be, rep == _PyJIT_REP_NONE ? _PyJIT_REP_I64 : rep,
-                            wc->consts[a->index]);
+            return _PyMethodJit_BeConst(
+                be, rep == _PyJIT_REP_NONE ? _PyJIT_REP_I64 : rep,
+                tw->consts[a->index]);
         case _PyTRACE_TPLARG_IMM:
-            return _PyMethodJit_BeConst(be, rep == _PyJIT_REP_NONE ? _PyJIT_REP_I64 : rep,
-                            (int64_t)wc->opd[a->index]);
-        case _PyTRACE_TPLARG_TARGET:
-            return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                            (int64_t)(uintptr_t)&wc->m->words[wc->opd[a->index]]);
-        case _PyTRACE_TPLARG_FB:
-            return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)word_fb_entry(wc));
+            return _PyMethodJit_BeConst(
+                be, rep == _PyJIT_REP_NONE ? _PyJIT_REP_I64 : rep,
+                (int64_t)tw->opd[a->index]);
         case _PyTRACE_TPLARG_THREAD:
             return _PyMethodJit_BeThread(be);
         case _PyTRACE_TPLARG_FRAME:
-            return _PyMethodJit_BeFrame(be);
-        case _PyTRACE_TPLARG_SITE:
-            return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                            (int64_t)(uintptr_t)&wc->m->words[wc->w]);
-        case _PyTRACE_TPLARG_NEXT:
-            return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                            (int64_t)(uintptr_t)&wc->m->words[wc->w + wc->wlen]);
-        case _PyTRACE_TPLARG_HOME: {
-            if (be->ebb != NULL) {
-                be->ebb->nslots_used = 0;
-            }
-            _PyJitRef frame = _PyMethodJit_BeFrame(be);
-            _PyJitRef a0[1] = {frame};
-            _PyJitIns ins0 = {
-                .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_PTR, .nargs = 1,
-                .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-                .field = _PyJIT_FIELD_Frame_slots, .imm = -1,
-            };
-            _PyJitRef base = _PyMethodJit_BeEmit(be, &ins0, a0);
-            _PyJitRef off = _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                       (int64_t)(wc->opd[a->index] * sizeof(PyValue)));
-            _PyJitRef a1[2] = {base, off};
-            _PyJitIns ins1 = {
-                .op = _PyJIT_OP_obj_AddressAt, .rep = _PyJIT_REP_PTR, .nargs = 2,
-                .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-            };
-            return _PyMethodJit_BeEmit(be, &ins1, a1);
-        }
+            return h->frame_ref(tw->home_ctx, be);
         case _PyTRACE_TPLARG_NULL:
             return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
         case _PyTRACE_TPLARG_NAME:
-            if (wc->m->code->co_names == NULL ||
-                !PyTuple_Check(wc->m->code->co_names) ||
-                wc->opd[a->index] >= (uint64_t)PyTuple_GET_SIZE(wc->m->code->co_names)) {
-                wc->m->failed = 1;
-                return _PyJIT_NO_REF;
-            }
-            return _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                            (int64_t)(uintptr_t)_PyTrace_NameAt(wc->m->code, wc->opd[a->index]));
+            return h->read_name(tw->home_ctx, be, tw->opd[a->index]);
+        case _PyTRACE_TPLARG_TARGET:
+            if (h->is_vframe) break;
+            return _PyMethodJit_BeConst(
+                be, _PyJIT_REP_PTR,
+                (int64_t)(uintptr_t)&tw->words[tw->opd[a->index]]);
+        case _PyTRACE_TPLARG_FB:
+            if (h->is_vframe) break;
+            return _PyMethodJit_BeConst(
+                be, _PyJIT_REP_PTR,
+                (int64_t)(uintptr_t)h->fb_entry(tw->home_ctx));
+        case _PyTRACE_TPLARG_SITE:
+            if (h->is_vframe) break;
+            return _PyMethodJit_BeConst(
+                be, _PyJIT_REP_PTR,
+                (int64_t)(uintptr_t)&tw->words[tw->w]);
+        case _PyTRACE_TPLARG_NEXT:
+            if (h->is_vframe) break;
+            return _PyMethodJit_BeConst(
+                be, _PyJIT_REP_PTR,
+                (int64_t)(uintptr_t)&tw->words[tw->w + tw->wlen]);
+        case _PyTRACE_TPLARG_HOME:
+            if (h->home_addr == NULL) break;
+            return h->home_addr(tw->home_ctx, be, (int)tw->opd[a->index]);
     }
-    wc->m->failed = 1;
+    tw->m->failed = 1;
     return _PyJIT_NO_REF;
+}
+
+static inline _PyJitRef
+wc_arg_ref(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplArg *a, uint8_t rep)
+{
+    MJTplWalk tw = wc_walk(wc);
+    return _PyMethodJit_TplArgRef(&tw, be, a, rep);
 }
 
 static _PyJitRef
@@ -350,15 +493,17 @@ be_emit_push_head_stats(WordCtx *wc, MJBlockEmit *be)
 #endif
 }
 
-static _PyJitRef
-wc_struct_arg(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplArg *a, uint16_t size)
+_PyJitRef
+_PyMethodJit_TplStructArg(MJTplWalk *tw, MJBlockEmit *be,
+                          const _PyTraceTplArg *a, uint16_t size)
 {
-    if (a->kind == _PyTRACE_TPLARG_VALUE && wc->val_recipe[a->index] >= 0) {
-        const MJRecipe *rec = &wc->recipes[wc->val_recipe[a->index]];
+    if (a->kind == _PyTRACE_TPLARG_VALUE && tw->val_recipe[a->index] >= 0) {
+        const MJRecipe *recs = (const MJRecipe *)tw->recipes;
+        const MJRecipe *rec = &recs[tw->val_recipe[a->index]];
         _PyJitRef slot = be_new_slot(be, size);
         for (int i = 0; i < rec->n; i++) {
             const _PyJitFieldInfo *f = &_PyJit_Fields[rec->field[i]];
-            _PyJitRef v = (rec->cur_bid == be->bid)
+            _PyJitRef v = (!rec->flushed && rec->cur_bid == be->bid)
                 ? rec->cur_ref[i]
                 : _PyMethodJit_BeLoadTpl(be, (uint16_t)rec->tpl_slot[i], rec->rep[i]);
             if (f->rep == _PyJIT_REP_WORD && f->shape == _PyJIT_SHAPE_SCALAR &&
@@ -366,43 +511,40 @@ wc_struct_arg(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplArg *a, uint16_t si
                 /* Guarded field holds address of fb word -> load dynamically */
                 v = _PyMethodJit_BeLoadAtOff(be, v, 0, _PyJIT_REP_WORD);
             }
-            _PyJitRef sa[2] = {slot, v};
-            _PyJitIns si = {
-                .op = _PyJIT_OP_obj_InitField, .rep = _PyJIT_REP_NONE, .nargs = 2,
-                .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-                .field = rec->field[i], .imm = -1,
-            };
-            (void)_PyMethodJit_BeEmit(be, &si, sa);
+            _PyMethodJit_BeInitField(be, slot, rec->field[i], -1, v);
         }
         return slot;
     }
-    return wc_arg_ref(wc, be, a, _PyJIT_REP_PTR);
+    return _PyMethodJit_TplArgRef(tw, be, a, _PyJIT_REP_PTR);
 }
 
-static int
-wc_op_args(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
-           _PyJitRef *args, int64_t *imm, _PyJitRef *out_slot)
+int
+_PyMethodJit_TplBuildOpArgs(MJTplWalk *tw, MJBlockEmit *be,
+                            const _PyTraceTplOp *op,
+                            _PyJitRef *args, int64_t *imm, _PyJitRef *out_slot)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
     int n = 0;
     *imm = 0;
-    *out_slot = _PyJIT_NO_REF;
+    if (out_slot != NULL) {
+        *out_slot = _PyJIT_NO_REF;
+    }
     for (int i = 0; i < op->nargs; i++) {
-        const _PyTraceTplArg *a = TPL_ARG(wc->tpl, op, i);
+        const _PyTraceTplArg *a = TPL_ARG(tw->tpl, op, i);
         if (_PyJitOp_IsFieldOp(op->op) && i == 1) {
             if (a->kind == _PyTRACE_TPLARG_NOINDEX) {
                 *imm = -1;
                 continue;
             }
             if (a->kind == _PyTRACE_TPLARG_CONST) {
-                *imm = wc->consts[a->index];
+                *imm = tw->consts[a->index];
                 continue;
             }
             if (a->kind == _PyTRACE_TPLARG_IMM) {
-                *imm = (int64_t)wc->opd[a->index];
+                *imm = (int64_t)tw->opd[a->index];
                 continue;
             }
-            args[n++] = wc_arg_ref(wc, be, a, _PyJIT_REP_SIZE);
+            args[n++] = _PyMethodJit_TplArgRef(tw, be, a, _PyJIT_REP_SIZE);
             continue;
         }
         int j = _PyJitOp_IsFieldOp(op->op) && i > 1 ? i - 1 : i;
@@ -411,21 +553,29 @@ wc_op_args(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             rep = _PyJit_Fields[op->aux].rep;
             if (_PyJit_Fields[op->aux].owned && rep == _PyJIT_REP_PTR &&
                 a->kind == _PyTRACE_TPLARG_VALUE &&
-                _PyTRACE_TPLV_REP(TPL_VALUE(wc->tpl, a->index)) == _PyJIT_REP_WORD) {
+                _PyTRACE_TPLV_REP(TPL_VALUE(tw->tpl, a->index)) == _PyJIT_REP_WORD) {
                 rep = _PyJIT_REP_WORD;
             }
         }
         if (!_PyJitOp_IsFieldOp(op->op) && ((info->structs >> j) & 1)) {
-            args[n++] = wc_struct_arg(wc, be, a, info->struct_size);
+            args[n++] = _PyMethodJit_TplStructArg(tw, be, a, info->struct_size);
             continue;
         }
-        args[n++] = wc_arg_ref(wc, be, a, rep);
+        args[n++] = _PyMethodJit_TplArgRef(tw, be, a, rep);
     }
-    if (!_PyJitOp_IsFieldOp(op->op) && info->out_size) {
+    if (out_slot != NULL && !_PyJitOp_IsFieldOp(op->op) && info->out_size) {
         *out_slot = be_new_slot(be, info->out_size);
         args[n++] = *out_slot;
     }
-    return wc->m->failed ? -1 : n;
+    return tw->m->failed ? -1 : n;
+}
+
+static inline int
+wc_op_args(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
+           _PyJitRef *args, int64_t *imm, _PyJitRef *out_slot)
+{
+    MJTplWalk tw = wc_walk(wc);
+    return _PyMethodJit_TplBuildOpArgs(&tw, be, op, args, imm, out_slot);
 }
 
 int
@@ -450,12 +600,13 @@ _PyMethodJit_NeedsIpBeforeCall(int op)
     return 0;
 }
 
-/* Bind edge arguments (and optional payload ref) directly into wc->cur_val[]
+/* Bind edge arguments (and optional payload ref) directly into tw->cur_val[]
  * for an inlined target template block without leaving the current MJBlock. */
-static void
-wc_bind_inline_edge(WordCtx *wc, MJBlockEmit *be, int edge_idx, _PyJitRef payload_ref)
+void
+_PyMethodJit_TplBindEdge(MJTplWalk *tw, MJBlockEmit *be,
+                         int edge_idx, _PyJitRef payload_ref)
 {
-    const _PyTraceTpl *t = wc->tpl;
+    const _PyTraceTpl *t = tw->tpl;
     const _PyTraceTplEdge *e = TPL_EDGE(t, edge_idx);
     const _PyTraceTplBlock *tb = TPL_BLOCK(t, e->block);
     int npayload = tb->nparams - e->nargs;
@@ -465,30 +616,36 @@ wc_bind_inline_edge(WordCtx *wc, MJBlockEmit *be, int edge_idx, _PyJitRef payloa
     for (int i = 0; i < e->nargs; i++) {
         uint16_t pv = TPL_PARAM(t, tb, npayload + i);
         const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, e, i);
-        if (ea->kind == _PyTRACE_TPLARG_VALUE && wc->val_recipe[ea->index] >= 0) {
-            rec[i] = wc->val_recipe[ea->index];
+        if (ea->kind == _PyTRACE_TPLARG_VALUE && tw->val_recipe[ea->index] >= 0) {
+            rec[i] = tw->val_recipe[ea->index];
             vals[i] = _PyJIT_NO_REF;
         }
         else {
             rec[i] = -1;
-            vals[i] = wc_arg_ref(wc, be, ea, wc->val_rep[pv]);
+            vals[i] = _PyMethodJit_TplArgRef(tw, be, ea, tw->val_rep[pv]);
         }
     }
     if (npayload >= 1 && payload_ref != _PyJIT_NO_REF) {
         uint16_t pv0 = TPL_PARAM(t, tb, 0);
-        wc->val_recipe[pv0] = -1;
-        wc_def_val(wc, be, pv0, payload_ref);
+        tw->home->def_val(tw->home_ctx, be, pv0, payload_ref);
     }
     for (int i = 0; i < e->nargs; i++) {
         uint16_t pv = TPL_PARAM(t, tb, npayload + i);
         if (rec[i] >= 0) {
-            wc->val_recipe[pv] = rec[i];
+            tw->val_recipe[pv] = rec[i];
+            tw->cur_val[pv] = _PyJIT_NO_REF;
         }
         else {
-            wc->val_recipe[pv] = -1;
-            wc_def_val(wc, be, pv, vals[i]);
+            tw->home->def_val(tw->home_ctx, be, pv, vals[i]);
         }
     }
+}
+
+static inline void
+wc_bind_inline_edge(WordCtx *wc, MJBlockEmit *be, int edge_idx, _PyJitRef payload_ref)
+{
+    MJTplWalk tw = wc_walk(wc);
+    _PyMethodJit_TplBindEdge(&tw, be, edge_idx, payload_ref);
 }
 
 /* Resolve a template edge to a target MJBlock id, automatically flushing any
@@ -1279,6 +1436,64 @@ wc_try_inline_from_object_dup(WordCtx *wc, MJBlockEmit *be,
     return m->failed ? -1 : 1;
 }
 
+int
+_PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
+                           const _PyTraceTplOp *op,
+                           const _PyTraceTplOp *next_op,
+                           const _PyJitRef *args, int n, int64_t imm,
+                           int32_t check_bail_bid, int allow_check_inline)
+{
+    if (allow_check_inline &&
+        op->dst != _PyTRACE_TPL_NO_VALUE && tw->val_slot[op->dst] < 0 &&
+        next_op != NULL && next_op->code == _PyTRACE_TPL_CHECK &&
+        next_op->nargs == 1 &&
+        TPL_ARG(tw->tpl, next_op, 0)->kind == _PyTRACE_TPLARG_VALUE &&
+        TPL_ARG(tw->tpl, next_op, 0)->index == op->dst) {
+        int prc = (check_bail_bid >= 0)
+            ? _PyMethodJit_TryInlineCheckPredicateAt(
+                  tw->m, be, op->op, args, n, check_bail_bid)
+            : _PyMethodJit_TryInlineCheckPredicate(
+                  tw->m, tw->w, be, op->op, args, n);
+        if (prc < 0) {
+            return -1;
+        }
+        if (prc > 0) {
+            tw->home->def_val(tw->home_ctx, be, op->dst,
+                              _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1));
+            return tw->m->failed ? -1 : 1;  /* consumed following CHECK */
+        }
+    }
+
+    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+    uint8_t rep;
+    if (op->dst == _PyTRACE_TPL_NO_VALUE) {
+        rep = _PyJIT_REP_NONE;
+    }
+    else if (_PyJitOp_IsFieldOp(op->op)) {
+        rep = op->rep;
+    }
+    else {
+        rep = info->cases[0];
+        if (rep == _PyJIT_REP_ANY) {
+            rep = n > 0 ? be_block(be)->ir->ins[args[0]].rep : _PyJIT_REP_I64;
+        }
+    }
+    uint16_t emit_op = op->op;
+    if (!tw->home->is_vframe &&
+        emit_op == _PyJIT_OP_obj_StoreField && op->dst == _PyTRACE_TPL_NO_VALUE) {
+        emit_op = _PyJIT_OP_obj_InitField;
+    }
+    _PyJitRef r = _PyMethodJit_BeEmitOp(
+        be, emit_op, rep,
+        _PyJitOp_IsFieldOp(op->op) ? op->aux : 0,
+        _PyJitOp_IsFieldOp(op->op) ? imm : 0,
+        args, n);
+    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        tw->home->def_val(tw->home_ctx, be, op->dst, r);
+    }
+    return tw->m->failed ? -1 : 0;
+}
+
 static int
 wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
              int op_idx, const _PyTraceTplOp *op, const _PyTraceTplOp *next_op)
@@ -1412,6 +1627,7 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
     }
 
     /* Inline guard-predicates immediately consumed by _PyTRACE_TPL_CHECK. */
+    MJTplWalk tw = wc_walk(wc);
     if (!wc->force_cold &&
         op->dst != _PyTRACE_TPL_NO_VALUE && wc->val_slot[op->dst] < 0 &&
         next_op != NULL && next_op->code == _PyTRACE_TPL_CHECK &&
@@ -1431,20 +1647,6 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
     int str_rc = wc_try_inline_str_op(wc, be, op, args, n);
     if (str_rc != 0) {
         return str_rc < 0 ? -1 : 0;
-    }
-
-    uint8_t rep;
-    if (op->dst == _PyTRACE_TPL_NO_VALUE) {
-        rep = _PyJIT_REP_NONE;
-    }
-    else if (_PyJitOp_IsFieldOp(op->op)) {
-        rep = op->rep;
-    }
-    else {
-        rep = info->cases[0];
-        if (rep == _PyJIT_REP_ANY) {
-            rep = n > 0 ? be_block(be)->ir->ins[args[0]].rep : _PyJIT_REP_I64;
-        }
     }
 
     if (info->lowering == _PyJIT_LOWER_CALL && _PyMethodJit_NeedsIpBeforeCall(op->op)) {
@@ -1471,25 +1673,47 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
         return 0;
     }
 
-    uint16_t emit_op = op->op;
-    if (emit_op == _PyJIT_OP_obj_StoreField && op->dst == _PyTRACE_TPL_NO_VALUE) {
-        emit_op = _PyJIT_OP_obj_InitField;
+    int rc = _PyMethodJit_TplEmitOpCore(&tw, be, op, next_op, args, n, imm, -1, 0);
+    if (rc < 0) {
+        return -1;
     }
-    _PyJitRef r = _PyMethodJit_BeEmitOp(
-        be, emit_op, rep,
-        _PyJitOp_IsFieldOp(op->op) ? op->aux : 0,
-        _PyJitOp_IsFieldOp(op->op) ? imm : 0,
-        args, n);
     if (op->op == _PyJIT_OP_own_RetireFrame || op->op == _PyJIT_OP_own_RetireFixed) {
         mj_frame_mark_retired(be);
-    }
-    if (op->dst != _PyTRACE_TPL_NO_VALUE) {
-        wc_def_val(wc, be, op->dst, r);
     }
     if (!info->pure) {
         wc->had_effect = 1;
     }
-    return wc->m->failed ? -1 : 0;
+    return wc->m->failed ? -1 : rc;
+}
+
+int
+_PyMethodJit_TplReadRecipeField(MJTplWalk *tw, MJBlockEmit *be,
+                                const _PyTraceTplOp *op, int guarded,
+                                int *handled)
+{
+    *handled = 0;
+    const _PyTraceTplArg *a = TPL_ARG(tw->tpl, op, 0);
+    if (a->kind != _PyTRACE_TPLARG_VALUE || tw->val_recipe[a->index] < 0) {
+        return 0;
+    }
+    *handled = 1;
+    const MJRecipe *recs = (const MJRecipe *)tw->recipes;
+    const MJRecipe *rec = &recs[tw->val_recipe[a->index]];
+    for (int i = 0; i < rec->n; i++) {
+        if (rec->field[i] != op->aux) {
+            continue;
+        }
+        _PyJitRef r = (!rec->flushed && rec->cur_bid == be->bid)
+            ? rec->cur_ref[i]
+            : _PyMethodJit_BeLoadTpl(be, (uint16_t)rec->tpl_slot[i], rec->rep[i]);
+        if (guarded && rec->rep[i] == _PyJIT_REP_PTR) {
+            r = _PyMethodJit_BeLoadAtOff(be, r, 0, _PyJIT_REP_WORD);
+        }
+        tw->home->def_val(tw->home_ctx, be, op->dst, r);
+        return tw->m->failed ? -1 : 0;
+    }
+    tw->m->failed = 1;
+    return -1;
 }
 
 static int
@@ -1499,23 +1723,11 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
     int guarded = (op->flags & _PyTRACE_TPL_FB_GUARDED) != 0;
     const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
 
-    if (a->kind == _PyTRACE_TPLARG_VALUE && wc->val_recipe[a->index] >= 0) {
-        const MJRecipe *rec = &wc->recipes[wc->val_recipe[a->index]];
-        for (int i = 0; i < rec->n; i++) {
-            if (rec->field[i] != op->aux) {
-                continue;
-            }
-            _PyJitRef r = (rec->cur_bid == be->bid)
-                ? rec->cur_ref[i]
-                : _PyMethodJit_BeLoadTpl(be, (uint16_t)rec->tpl_slot[i], rec->rep[i]);
-            if (guarded && rec->rep[i] == _PyJIT_REP_PTR) {
-                r = _PyMethodJit_BeLoadAtOff(be, r, 0, _PyJIT_REP_WORD);
-            }
-            wc_def_val(wc, be, op->dst, r);
-            return wc->m->failed ? -1 : 0;
-        }
-        wc->m->failed = 1;
-        return -1;
+    int handled = 0;
+    MJTplWalk tw = wc_walk(wc);
+    int rrc = _PyMethodJit_TplReadRecipeField(&tw, be, op, guarded, &handled);
+    if (handled) {
+        return rrc;
     }
 
     if (!guarded && wc->baked_bound_def != NULL) {
@@ -1585,35 +1797,364 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
     return wc->m->failed ? -1 : 0;
 }
 
-static int
-wc_expand_recipe(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
+int
+_PyMethodJit_TplExpandRecipe(MJTplWalk *tw, MJBlockEmit *be,
+                             const _PyTraceTplOp *op)
 {
-    if (wc->nrecipes >= MAX_RECIPES || op->nargs / 2 > MAX_RECIPE_FIELDS) {
-        wc->m->failed = 1;
+    if (*tw->nrecipes >= MAX_RECIPES || op->nargs / 2 > MAX_RECIPE_FIELDS) {
+        tw->m->failed = 1;
         return -1;
     }
-    int ridx = wc->nrecipes++;
-    MJRecipe *rec = &wc->recipes[ridx];
+    int ridx = (*tw->nrecipes)++;
+    MJRecipe *recs = (MJRecipe *)tw->recipes;
+    MJRecipe *rec = &recs[ridx];
     rec->n = 0;
     rec->cur_bid = be->bid;
     rec->flushed = 0;
     for (int i = 0; i + 1 < op->nargs; i += 2) {
-        int field = (int)wc->consts[TPL_ARG(wc->tpl, op, i)->index];
-        const _PyTraceTplArg *va = TPL_ARG(wc->tpl, op, i + 1);
+        int field = (int)tw->consts[TPL_ARG(tw->tpl, op, i)->index];
+        const _PyTraceTplArg *va = TPL_ARG(tw->tpl, op, i + 1);
         uint8_t rep = _PyJit_Fields[field].rep;
         if (va->kind == _PyTRACE_TPLARG_VALUE &&
-            _PyTRACE_TPLV_REP(TPL_VALUE(wc->tpl, va->index)) == _PyJIT_REP_PTR) {
+            _PyTRACE_TPLV_REP(TPL_VALUE(tw->tpl, va->index)) == _PyJIT_REP_PTR) {
             rep = _PyJIT_REP_PTR;
         }
-        _PyJitRef v = wc_arg_ref(wc, be, va, rep);
+        _PyJitRef v = _PyMethodJit_TplArgRef(tw, be, va, rep);
         rec->field[rec->n] = (uint16_t)field;
         rec->tpl_slot[rec->n] = -1;
         rec->cur_ref[rec->n] = v;
         rec->rep[rec->n] = rep;
         rec->n++;
     }
-    wc->val_recipe[op->dst] = (int8_t)ridx;
-    return wc->m->failed ? -1 : 0;
+    tw->val_recipe[op->dst] = (int8_t)ridx;
+    tw->cur_val[op->dst] = _PyJIT_NO_REF;
+    return tw->m->failed ? -1 : 0;
+}
+
+static inline int
+tpl_arg_static_int(const MJTplWalk *tw, const _PyTraceTplArg *a, int64_t *out)
+{
+    if (a->kind == _PyTRACE_TPLARG_IMM) {
+        *out = (int64_t)tw->opd[a->index];
+        return 1;
+    }
+    if (a->kind == _PyTRACE_TPLARG_CONST) {
+        *out = tw->consts[a->index];
+        return 1;
+    }
+    return 0;
+}
+
+static int
+tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
+                        const _PyTraceTplOp *op, int *handled)
+{
+    const MJHomeOps *h = tw->home;
+    void *ctx = tw->home_ctx;
+    const _PyTraceTpl *t = tw->tpl;
+    const _PyIRWord *wp = &tw->words[tw->w];
+    *handled = 1;
+    switch (op->code) {
+        case _PyTRACE_TPL_MOVE_HOMES:
+        case _PyTRACE_TPL_COPY_HOMES: {
+            int copy = (op->code == _PyTRACE_TPL_COPY_HOMES);
+            int n = (int)tw->opd[op->aux];
+            for (int k = 0; k < n; k++) {
+                int from = tpl_span_slot(t, tw->opd, wp, op->flags, k);
+                int to = tpl_span_slot(t, tw->opd, wp, op->aux, k);
+                _PyJitRef v = h->load_slot(ctx, be, from);
+                if (h->owned) {
+                    if (copy) {
+                        v = _PyMethodJit_BeDup(be, v);
+                    }
+                    else {
+                        h->store_slot(ctx, be, from,
+                                      _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                    }
+                }
+                h->store_slot(ctx, be, to, v);
+            }
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_TAKE_RANGE: {
+            if (op->flags == _PyTRACE_TPL_NO_OPERAND) {
+                *handled = 0;  /* Call-args range handled by outer expander */
+                return 0;
+            }
+            if (!h->owned) {
+                return 0;
+            }
+            _PyJitRef obj = _PyMethodJit_TplArgRef(
+                tw, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
+            int64_t d = 0, first = 0, n = 0;
+            (void)tpl_arg_static_int(tw, TPL_ARG(t, op, 1), &d);
+            (void)tpl_arg_static_int(tw, TPL_ARG(t, op, 2), &first);
+            if (!tpl_arg_static_int(tw, TPL_ARG(t, op, 3), &n)) {
+                n = (int64_t)tw->opd[op->flags];
+            }
+            int nfixed = _PyCode_IRFixed(tw->code);
+            for (int64_t k = 0; k < n; k++) {
+                int sl = tpl_span_slot(t, tw->opd, wp, op->flags, (int)(first + k));
+                _PyJitRef v = h->load_slot(ctx, be, sl);
+                if (sl < nfixed) {
+                    v = _PyMethodJit_BeDup(be, v);
+                }
+                else {
+                    h->store_slot(ctx, be, sl,
+                                  _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                }
+                _PyMethodJit_BeInitField(be, obj, op->aux, d + k, v);
+            }
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_TAKE_SPAN: {
+            if (!h->owned) {
+                if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+                    tw->cur_val[op->dst] = _PyJIT_NO_REF;
+                    tw->val_recipe[op->dst] = -1;
+                }
+                return 0;
+            }
+            int n = (int)tw->opd[op->aux];
+            if (n == 0) {
+                h->def_val(ctx, be, op->dst, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
+                return tw->m->failed ? -1 : 0;
+            }
+            _PyJitRef sref = _PyMethodJit_BeEmitOp(
+                be, _PyJIT_OP_trace_Slot, _PyJIT_REP_PTR, 0,
+                (int64_t)((size_t)n * sizeof(PyValue)), NULL, 0);
+            int nfixed = _PyCode_IRFixed(tw->code);
+            for (int k = 0; k < n; k++) {
+                int sl = tpl_span_slot(t, tw->opd, wp, op->aux, k);
+                _PyJitRef v = h->load_slot(ctx, be, sl);
+                if (sl < nfixed) {
+                    v = _PyMethodJit_BeDup(be, v);
+                }
+                else {
+                    h->store_slot(ctx, be, sl,
+                                  _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                }
+                _PyMethodJit_BeStoreAtOff(
+                    be, sref, (int64_t)((size_t)k * sizeof(PyValue)), v);
+            }
+            h->def_val(ctx, be, op->dst, sref);
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_PUBLISH_ITEMS: {
+            if (!h->owned) {
+                return 0;
+            }
+            _PyJitRef items = _PyMethodJit_TplArgRef(
+                tw, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
+            int n = (int)tw->opd[op->aux];
+            for (int k = 0; k < n; k++) {
+                int sl = tpl_span_slot(t, tw->opd, wp, op->aux, k);
+                _PyJitRef old = h->load_slot(ctx, be, sl);
+                if (*tw->nitems_old >= MAX_PENDING) {
+                    tw->m->failed = 1;
+                    return -1;
+                }
+                int16_t ts = h->alloc_tpl(ctx);
+                _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, old);
+                tw->items_old_slot[(*tw->nitems_old)++] = ts;
+                _PyJitRef item = _PyMethodJit_BeLoadAtOff(
+                    be, items, (int64_t)((size_t)k * sizeof(PyValue)), _PyJIT_REP_WORD);
+                h->store_slot(ctx, be, sl, _PyMethodJit_BeDup(be, item));
+            }
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_TAKE_HOMES: {
+            if (!h->owned) {
+                return 0;
+            }
+            int n = (int)tw->opd[op->aux];
+            for (int k = 0; k < n; k++) {
+                int sl = tpl_span_slot(t, tw->opd, wp, op->aux, k);
+                _PyJitRef v = h->load_slot(ctx, be, sl);
+                h->store_slot(ctx, be, sl, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                if (*tw->nitems_old >= MAX_PENDING) {
+                    tw->m->failed = 1;
+                    return -1;
+                }
+                int16_t ts = h->alloc_tpl(ctx);
+                _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, v);
+                tw->items_old_slot[(*tw->nitems_old)++] = ts;
+            }
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_CLOSE_ITEMS:
+            if (h->owned) {
+                for (int k = 0; k < *tw->nitems_old; k++) {
+                    _PyJitRef old = _PyMethodJit_BeLoadTpl(
+                        be, (uint16_t)tw->items_old_slot[k], _PyJIT_REP_WORD);
+                    h->close_val(ctx, be, old, 0);
+                }
+                *tw->nitems_old = 0;
+            }
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_ARGS_SPEND: {
+            if (!h->owned) {
+                return 0;
+            }
+            int operands = _PyIR_CallSlotOperands(wp[0]);
+            uint32_t real_wlen = (uint32_t)_PyIR_WordLength(wp[0]);
+            if (!h->is_vframe &&
+                (be_block(be)->is_cold || operands < 0 || operands > 8 ||
+                 tw->w + real_wlen > tw->m->nwords ||
+                 (operands > 0 &&
+                  1u + (uint32_t)((operands - 1) / IR_OPERANDS_PER_WORD) >= real_wlen))) {
+                *handled = 0;  /* Cold / >8 args: fall back to MJ_TERM_SPEND_ARGS */
+                return 0;
+            }
+            int64_t kept = (op->aux == _PyTRACE_TPL_NO_VALUE)
+                ? -1 : (int64_t)tw->opd[op->aux];
+            _PyJitRef to_close[8];
+            int nc = 0;
+            for (int oi = 0; oi < operands; oi++) {
+                int sl = _PyIR_CallOperand(wp, oi);
+                if (sl == kept || _PyIR_CallOperandIsLocal(wp, oi)) {
+                    continue;
+                }
+                to_close[nc++] = h->load_slot(ctx, be, sl);
+                h->store_slot(ctx, be, sl, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            }
+            for (int j = nc - 1; j >= 0; j--) {
+                h->close_val(ctx, be, to_close[j], 0);
+            }
+            return tw->m->failed ? -1 : 0;
+        }
+        default:
+            *handled = 0;
+            return 0;
+    }
+}
+
+int
+_PyMethodJit_TplExpandHomeOp(MJTplWalk *tw, MJBlockEmit *be,
+                             const _PyTraceTplOp *op, int *handled)
+{
+    const MJHomeOps *h = tw->home;
+    void *ctx = tw->home_ctx;
+    const _PyTraceTpl *t = tw->tpl;
+    *handled = 1;
+    switch (op->code) {
+        case _PyTRACE_TPL_POINT:
+            return 0;
+        case _PyTRACE_TPL_CONST:
+            h->def_val(ctx, be, op->dst,
+                       _PyMethodJit_TplArgRef(tw, be, TPL_ARG(t, op, 0), op->rep));
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_COUNT:
+            h->def_val(ctx, be, op->dst,
+                       _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, (int64_t)tw->opd[op->aux]));
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_SLOT:
+            h->def_val(ctx, be, op->dst,
+                       _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)tw->opd[op->aux]));
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_VIEW: {
+            _PyJitRef r = _PyMethodJit_TplArgRef(tw, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+            if (r != _PyJIT_NO_REF && op->rep == _PyJIT_REP_PTR &&
+                r < be_block(be)->ir->nins &&
+                be_block(be)->ir->ins[r].rep == _PyJIT_REP_WORD) {
+                r = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, r);
+            }
+            h->def_val(ctx, be, op->dst, r);
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_USE:
+        case _PyTRACE_TPL_HOME_OLD:
+            h->def_val(ctx, be, op->dst, h->load_slot(ctx, be, (int)tw->opd[op->aux]));
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_HOME_WRITE:
+            h->store_slot(ctx, be, (int)tw->opd[op->aux],
+                          _PyMethodJit_TplArgRef(tw, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD));
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_TAKE: {
+            int slot = (int)tw->opd[op->aux];
+            _PyJitRef v = h->load_slot(ctx, be, slot);
+            if (h->owned) {
+                if (tw->opd_local[op->aux]) {
+                    v = _PyMethodJit_BeDup(be, v);
+                }
+                else {
+                    h->store_slot(ctx, be, slot,
+                                  _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                }
+            }
+            h->def_val(ctx, be, op->dst, v);
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_EVICT: {
+            int slot = (int)tw->opd[op->aux];
+            _PyJitRef v = h->load_slot(ctx, be, slot);
+            if (h->owned) {
+                h->store_slot(ctx, be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            }
+            h->def_val(ctx, be, op->dst, v);
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_HOME_TAKE: {
+            if (h->owned && !tw->opd_local[op->aux]) {
+                int slot = (int)tw->opd[op->aux];
+                _PyJitRef v = h->load_slot(ctx, be, slot);
+                h->store_slot(ctx, be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                h->def_val(ctx, be, op->dst, v);
+            }
+            else {
+                tw->cur_val[op->dst] = _PyJIT_NO_REF;
+                tw->val_recipe[op->dst] = -1;
+                if (!h->is_vframe && tw->val_slot[op->dst] >= 0) {
+                    _PyMethodJit_BeStoreTpl(
+                        be, (uint16_t)tw->val_slot[op->dst],
+                        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                }
+            }
+            return tw->m->failed ? -1 : 0;
+        }
+        case _PyTRACE_TPL_HOME_CLEAR:
+            if (h->owned && !tw->opd_local[op->aux]) {
+                h->store_slot(ctx, be, (int)tw->opd[op->aux],
+                              _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            }
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_CLOSE:
+            if (h->owned) {
+                _PyJitRef v = _PyMethodJit_TplArgRef(
+                    tw, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+                if (v != _PyJIT_NO_REF) {
+                    h->close_val(ctx, be, v, 1);
+                }
+            }
+            return tw->m->failed ? -1 : 0;
+        case _PyTRACE_TPL_RETIRE:
+            if (h->owned) {
+                _PyJitRef to_close[_PyJIT_MAX_ARGS];
+                int nc = 0;
+                for (int j = 0; j < op->nargs; j++) {
+                    int oi = TPL_ARG(t, op, j)->index;
+                    if (!tw->opd_local[oi]) {
+                        int slot = (int)tw->opd[oi];
+                        to_close[nc++] = h->load_slot(ctx, be, slot);
+                        h->store_slot(ctx, be, slot,
+                                      _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+                    }
+                }
+                for (int j = 0; j < nc; j++) {
+                    h->close_val(ctx, be, to_close[j], 0);
+                }
+            }
+            return tw->m->failed ? -1 : 0;
+        default:
+            return tpl_expand_span_home_op(tw, be, op, handled);
+    }
+}
+
+static int
+wc_expand_recipe(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
+{
+    MJTplWalk tw = wc_walk(wc);
+    return _PyMethodJit_TplExpandRecipe(&tw, be, op);
 }
 
 static int
@@ -1770,45 +2311,9 @@ wc_expand_take_range(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
         wc_continue_in_block(wc, be, cont_bid);
         return 0;
     }
-    /* Span TakeRange: constant first and n (or Tuple_items using span count) */
-    const _PyTraceTplArg *ad = TPL_ARG(wc->tpl, op, 1);
-    const _PyTraceTplArg *af = TPL_ARG(wc->tpl, op, 2);
-    const _PyTraceTplArg *an = TPL_ARG(wc->tpl, op, 3);
-    int64_t d = ad->kind == _PyTRACE_TPLARG_CONST ? wc->consts[ad->index]
-                                                  : (int64_t)wc->opd[ad->index];
-    int64_t first = af->kind == _PyTRACE_TPLARG_CONST ? wc->consts[af->index]
-                                                      : (int64_t)wc->opd[af->index];
-    int64_t n;
-    if (an->kind == _PyTRACE_TPLARG_CONST) {
-        n = wc->consts[an->index];
-    }
-    else if (an->kind == _PyTRACE_TPLARG_IMM) {
-        n = (int64_t)wc->opd[an->index];
-    }
-    else {
-        assert(an->kind == _PyTRACE_TPLARG_VALUE &&
-               op->aux == _PyJIT_FIELD_Tuple_items);
-        n = (int64_t)wc->opd[op->flags];
-    }
-    int nfixed = _PyCode_IRFixed(wc->m->code);
-    for (int64_t i = 0; i < n; i++) {
-        int slot = wc_span_slot(wc, op->flags, (int)(first + i));
-        _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
-        if (slot < nfixed) {
-            v = _PyMethodJit_BeDup(be, v);
-        }
-        else {
-            _PyMethodJit_BeStoreHome(be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-        }
-        _PyJitRef ia[2] = {obj, v};
-        _PyJitIns ii = {
-            .op = _PyJIT_OP_obj_InitField, .rep = _PyJIT_REP_NONE, .nargs = 2,
-            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-            .field = op->aux, .imm = d + i,
-        };
-        (void)_PyMethodJit_BeEmit(be, &ii, ia);
-    }
-    return wc->m->failed ? -1 : 0;
+    /* Span TakeRange handled by _PyMethodJit_TplExpandHomeOp. */
+    wc->m->failed = 1;
+    return -1;
 }
 
 static void
@@ -2910,67 +3415,13 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     return m->failed ? -1 : 1;
 }
 
-static void
-wc_expand_take_span(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
-{
-    int n = (int)wc->opd[op->aux];
-    if (n == 0) {
-        wc_def_val(wc, be, op->dst, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
-        return;
-    }
-    _PyJitRef slot_ref = _PyMethodJit_BeEmitOp(
-        be, _PyJIT_OP_trace_Slot, _PyJIT_REP_PTR, 0,
-        (int64_t)((size_t)n * sizeof(PyValue)), NULL, 0);
-    int nfixed = _PyCode_IRFixed(wc->m->code);
-    for (int k = 0; k < n; k++) {
-        int hslot = wc_span_slot(wc, op->aux, k);
-        _PyJitRef v = _PyMethodJit_BeLoadHome(be, hslot);
-        if (hslot < nfixed) {
-            v = _PyMethodJit_BeDup(be, v);
-        }
-        else {
-            _PyMethodJit_BeStoreHome(
-                be, hslot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-        }
-        _PyMethodJit_BeStoreAtOff(
-            be, slot_ref, (int64_t)((size_t)k * sizeof(PyValue)), v);
-    }
-    wc_def_val(wc, be, op->dst, slot_ref);
-}
-
+/* Cold / >8-operand fallback for _PyTRACE_TPL_ARGS_SPEND (inline unrolling
+ * is shared in _PyMethodJit_TplExpandHomeOp). */
 static int
-wc_expand_args_spend(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
+wc_expand_args_spend_cold(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
 {
-    MJMethod *m = wc->m;
-    uint32_t w = wc->w;
     int64_t kept_slot = op->aux == _PyTRACE_TPL_NO_VALUE
         ? -1 : (int64_t)wc->opd[op->aux];
-    const _PyIRWord *head = &m->words[w];
-    int operands = _PyIR_CallSlotOperands(head[0]);
-    uint32_t real_wlen = (uint32_t)_PyIR_WordLength(head[0]);
-    if (!be_block(be)->is_cold && operands >= 0 && operands <= 8 &&
-        w + real_wlen <= m->nwords &&
-        (operands == 0 ||
-         1u + (uint32_t)((operands - 1) / IR_OPERANDS_PER_WORD) < real_wlen)) {
-        /* Unroll _PyRop_SpendArgs inline: clear all temporary operand homes
-         * (excluding kept_slot), then close in reverse order. */
-        _PyJitRef owners[8];
-        int taken = 0;
-        for (int oi = 0; oi < operands; oi++) {
-            _PyIRWord ops = head[1 + oi / IR_OPERANDS_PER_WORD];
-            int k = oi % IR_OPERANDS_PER_WORD;
-            int slot = (int)((ops >> (16 + 12 * k)) & IR_FIELD_MAX);
-            if (slot != kept_slot && !(ops & (IR_F_LOCAL_A << k))) {
-                owners[taken++] = _PyMethodJit_BeLoadHome(be, slot);
-                _PyMethodJit_BeStoreHome(
-                    be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-            }
-        }
-        while (taken > 0) {
-            _PyMethodJit_BeClose(be, owners[--taken]);
-        }
-        return 0;
-    }
     _PyMethodJit_BePublishIp(be);
     int32_t cont_bid = wc_split_block(wc, be);
     if (cont_bid < 0) {
@@ -2978,7 +3429,7 @@ wc_expand_args_spend(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op)
     }
     MJBlock *b = be_block(be);
     b->term = MJ_TERM_SPEND_ARGS;
-    b->u.spend_args.word = w;
+    b->u.spend_args.word = wc->w;
     b->u.spend_args.kept_slot = kept_slot;
     b->succ[0] = cont_bid;
     wc_continue_in_block(wc, be, cont_bid);
@@ -3411,6 +3862,12 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
     const _PyTraceTpl *t = wc->tpl;
     int i = *op_idx;
     const _PyTraceTplOp *op = TPL_OP(t, tb->ops + i);
+    int handled = 0;
+    MJTplWalk tw = wc_walk(wc);
+    int hrc = _PyMethodJit_TplExpandHomeOp(&tw, be, op, &handled);
+    if (handled) {
+        return hrc;
+    }
     switch (op->code) {
         case _PyTRACE_TPL_OP: {
             const _PyTraceTplOp *next_op = (i + 1 < tb->nops)
@@ -3424,93 +3881,10 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
             }
             return 0;
         }
-        case _PyTRACE_TPL_CONST:
-            wc_def_val(wc, be, op->dst, wc_arg_ref(wc, be, TPL_ARG(t, op, 0), op->rep));
-            return 0;
-        case _PyTRACE_TPL_VIEW: {
-            _PyJitRef r = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
-            if (r != _PyJIT_NO_REF && op->rep == _PyJIT_REP_PTR &&
-                be_block(be)->ir->ins[r].rep == _PyJIT_REP_WORD) {
-                r = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject,
-                                             _PyJIT_REP_PTR, r);
-            }
-            wc_def_val(wc, be, op->dst, r);
-            return 0;
-        }
-        case _PyTRACE_TPL_USE:
-        case _PyTRACE_TPL_HOME_OLD:
-            wc_def_val(wc, be, op->dst, _PyMethodJit_BeLoadHome(be, (int)wc->opd[op->aux]));
-            return 0;
-        case _PyTRACE_TPL_TAKE: {
-            int slot = (int)wc->opd[op->aux];
-            _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
-            if (wc->opd_local[op->aux]) {
-                v = _PyMethodJit_BeDup(be, v);
-            }
-            else {
-                _PyMethodJit_BeStoreHome(be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-            }
-            wc_def_val(wc, be, op->dst, v);
-            return 0;
-        }
-        case _PyTRACE_TPL_EVICT: {
-            int slot = (int)wc->opd[op->aux];
-            _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
-            _PyMethodJit_BeStoreHome(be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-            wc_def_val(wc, be, op->dst, v);
-            return 0;
-        }
         case _PyTRACE_TPL_FB_LOAD:
             return wc_expand_fb_load(wc, be, op);
         case _PyTRACE_TPL_RECIPE:
             return wc_expand_recipe(wc, be, op);
-        case _PyTRACE_TPL_HOME_WRITE:
-            _PyMethodJit_BeStoreHome(
-                be, (int)wc->opd[op->aux],
-                wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD));
-            return 0;
-        case _PyTRACE_TPL_HOME_TAKE: {
-            if (!wc->opd_local[op->aux]) {
-                int slot = (int)wc->opd[op->aux];
-                _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
-                _PyMethodJit_BeStoreHome(be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-                wc_def_val(wc, be, op->dst, v);
-            }
-            else {
-                /* Local not taken: store 0 into tpl_slot if cross-block */
-                wc->cur_val[op->dst] = _PyJIT_NO_REF;
-                if (wc->val_slot[op->dst] >= 0) {
-                    _PyMethodJit_BeStoreTpl(
-                        be, (uint16_t)wc->val_slot[op->dst],
-                        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-                }
-            }
-            return 0;
-        }
-        case _PyTRACE_TPL_HOME_CLEAR:
-            if (!wc->opd_local[op->aux]) {
-                _PyMethodJit_BeStoreHome(
-                    be, (int)wc->opd[op->aux],
-                    _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-            }
-            return 0;
-        case _PyTRACE_TPL_POINT:
-            return 0;
-        case _PyTRACE_TPL_CLOSE: {
-            _PyJitRef v = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
-            if (v != _PyJIT_NO_REF) {
-                _PyMethodJit_BeClose(be, v);
-            }
-            return 0;
-        }
-        case _PyTRACE_TPL_COUNT:
-            wc_def_val(wc, be, op->dst,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, (int64_t)wc->opd[op->aux]));
-            return 0;
-        case _PyTRACE_TPL_SLOT:
-            wc_def_val(wc, be, op->dst,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)wc->opd[op->aux]));
-            return 0;
         case _PyTRACE_TPL_DISCARD:
             wc_def_val(wc, be, op->dst,
                        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
@@ -3518,93 +3892,8 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
             return 0;
         case _PyTRACE_TPL_TAKE_RANGE:
             return wc_expand_take_range(wc, be, op);
-        case _PyTRACE_TPL_TAKE_SPAN:
-            wc_expand_take_span(wc, be, op);
-            return 0;
-        case _PyTRACE_TPL_PUBLISH_ITEMS: {
-            _PyJitRef items = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
-            int n = (int)wc->opd[op->aux];
-            for (int k = 0; k < n; k++) {
-                int slot = wc_span_slot(wc, op->aux, k);
-                _PyJitRef old = _PyMethodJit_BeLoadHome(be, slot);
-                if (wc->nitems_old >= MAX_PENDING) {
-                    m->failed = 1;
-                    return -1;
-                }
-                int16_t ts = alloc_tpl_slot(wc);
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, old);
-                wc->items_old_slot[wc->nitems_old++] = ts;
-                _PyJitRef item = _PyMethodJit_BeLoadAtOff(
-                    be, items, (int64_t)((size_t)k * sizeof(PyValue)), _PyJIT_REP_WORD);
-                _PyMethodJit_BeStoreHome(be, slot, _PyMethodJit_BeDup(be, item));
-            }
-            return 0;
-        }
-        case _PyTRACE_TPL_MOVE_HOMES:
-        case _PyTRACE_TPL_COPY_HOMES: {
-            int copy = (op->code == _PyTRACE_TPL_COPY_HOMES);
-            int n = (int)wc->opd[op->aux];
-            for (int k = 0; k < n; k++) {
-                int from = wc_span_slot(wc, op->flags, k);
-                int to = wc_span_slot(wc, op->aux, k);
-                _PyJitRef v = _PyMethodJit_BeLoadHome(be, from);
-                if (copy) {
-                    v = _PyMethodJit_BeDup(be, v);
-                }
-                else {
-                    _PyMethodJit_BeStoreHome(
-                        be, from, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-                }
-                _PyMethodJit_BeStoreHome(be, to, v);
-            }
-            return 0;
-        }
-        case _PyTRACE_TPL_TAKE_HOMES: {
-            int n = (int)wc->opd[op->aux];
-            for (int k = 0; k < n; k++) {
-                int slot = wc_span_slot(wc, op->aux, k);
-                _PyJitRef v = _PyMethodJit_BeLoadHome(be, slot);
-                _PyMethodJit_BeStoreHome(
-                    be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-                if (wc->nitems_old >= MAX_PENDING) {
-                    m->failed = 1;
-                    return -1;
-                }
-                int16_t ts = alloc_tpl_slot(wc);
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, v);
-                wc->items_old_slot[wc->nitems_old++] = ts;
-            }
-            return 0;
-        }
-        case _PyTRACE_TPL_CLOSE_ITEMS:
-            for (int k = 0; k < wc->nitems_old; k++) {
-                _PyJitRef old = _PyMethodJit_BeLoadTpl(
-                    be, (uint16_t)wc->items_old_slot[k], _PyJIT_REP_WORD);
-                _PyMethodJit_BeClose(be, old);
-            }
-            wc->nitems_old = 0;
-            return 0;
         case _PyTRACE_TPL_ARGS_SPEND:
-            return wc_expand_args_spend(wc, be, op);
-        case _PyTRACE_TPL_RETIRE: {
-            /* Clear all temporary source homes first, then close them */
-            _PyJitRef to_close[_PyJIT_MAX_ARGS];
-            int nc = 0;
-            for (int j = 0; j < op->nargs; j++) {
-                int oi = TPL_ARG(t, op, j)->index;
-                if (wc->opd_local[oi]) {
-                    continue;
-                }
-                int slot = (int)wc->opd[oi];
-                to_close[nc++] = _PyMethodJit_BeLoadHome(be, slot);
-                _PyMethodJit_BeStoreHome(
-                    be, slot, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-            }
-            for (int j = 0; j < nc; j++) {
-                _PyMethodJit_BeClose(be, to_close[j]);
-            }
-            return 0;
-        }
+            return wc_expand_args_spend_cold(wc, be, op);
         case _PyTRACE_TPL_CHECK: {
             _PyJitRef cond = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
             if (be_block(be)->ir->ins[cond].op == _PyJIT_OP_trace_Const &&

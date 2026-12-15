@@ -9,6 +9,8 @@
 layout Object c PyObject heap(python) {
   // __class__ assignment writes it, only between compatible heap types
   type: Ptr<Type> mutable keeps(static) c ob_type;
+  // Packed 64-bit reference count, GC state, and flags word
+  refcnt_full: I64 mutable c ob_refcnt_full;
   // Object header flags and GC state bits (64-bit builds)
   ob_flags: U16 mutable c ob_flags;
   gc_bits: U8 mutable c ob_gc_bits;
@@ -368,6 +370,8 @@ layout Thread c PyThreadState heap(none) {
   // The innermost frame of the thread: a call's enter sets it to the
   // callee, a return's departure back to the caller
   current_frame: Ptr<Frame> mutable c current_frame virtual(link);
+  // Cached pointer to this thread's freelist table
+  freelists: Ptr<FreeLists> mutable c freelists;
 }
 
 layout Interp c PyInterpreterState heap(none) {
@@ -381,6 +385,51 @@ layout Interp c PyInterpreterState heap(none) {
   mutation_depth: U32 mutable c types.mutation_depth;
   // Direct-mapped super() descriptor lookup cache
   super_cache: Ptr<Raw> mutable c types.super_cache;
+  // Generation-0 GC list head and tracked heap counter (pre-header GC builds)
+  gc_generation0: Ptr<GcLinks> mutable c gc.generation0;
+  gc_heap_size: Size mutable c gc.heap_size;
+}
+
+// Per-thread freelist bucket header
+layout FreeList c struct _Py_freelist heap(none) {
+  freelist: Ptr<Raw> mutable c freelist;
+  size: Size mutable c size;
+}
+
+// Per-thread freelist table
+layout FreeLists c struct _Py_freelists heap(none) {
+  embedded_lists: Inline<FreeList> mutable c embedded_lists;
+  dicts: Inline<FreeList> mutable c dicts;
+  sets: Inline<FreeList> mutable c sets;
+  ascii_48: Inline<FreeList> mutable c ascii_48;
+  ascii_64: Inline<FreeList> mutable c ascii_64;
+}
+
+// Extended thread state holding mimalloc allocator heaps
+layout ThreadImpl : Thread c _PyThreadStateImpl heap(none) {
+  mi_initialized: I32 mutable c mimalloc.initialized;
+}
+
+// Mimalloc heap direct-size-class page table
+layout MiHeap c mi_heap_t heap(none) {
+  pages_free_direct: Inline<Array<Size>> mutable c pages_free_direct;
+}
+
+// Mimalloc page header fields used by inline allocation and GC card marking
+layout MiPage c mi_page_t heap(none) {
+  free: Ptr<Raw> mutable c free;
+  used: U16 mutable c used;
+  py_gen0_cards: U64 mutable c py_gen0_cards;
+}
+
+// Mimalloc slice header field mapping a slice to its owning page
+layout MiSlice c mi_slice_t heap(none) {
+  slice_offset: U32 mutable c slice_offset;
+}
+
+// Mimalloc free block link word
+layout MiBlock c mi_block_t heap(none) {
+  next: Ptr<Raw> mutable c next;
 }
 
 // 3-way set-associative 64B-aligned SoA L1 type-cache set
@@ -475,7 +524,9 @@ layout Raw c void {
 
 // The collector's links of a tracked object, before its header.  No fact
 // reads them; an extern that tracks an object writes GcLinks.*
-layout GcLinks c PyGC_Head {
+layout GcLinks c PyGC_Head heap(none) {
+  next: Ptr<Raw> mutable c _gc_next;
+  prev: Ptr<Raw> mutable c _gc_prev;
 }
 
 layout ValueGuarded c _PyValueGuarded {

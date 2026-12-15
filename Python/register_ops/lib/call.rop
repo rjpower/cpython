@@ -570,3 +570,13 @@ extern call.CVarargsKw1(%t: Thread, %meth: Obj<Raw>, %self: Maybe<B>, %a0: B)
   evidence(
     review: "ceval_call.c _PyRop_CallCVarargsKw1: invokes METH_VARARGS|METH_KEYWORDS ml_meth(self, args1, NULL) recycling tuples[0].",
     contract: "Borrows self and a0, recycles 1-tuple into tuples[0] when refcnt == 1 post-call, returns owned PyValue or NULL.");
+
+// Allocates a fresh instance for an inlined Call.Init via PyType_GenericAlloc;
+// on OOM retires the call operands while preserving the class home for unwind.
+extern call.AllocInit(%t: Thread, %f: Frame, %cls: Obj<Type>, a: Args)
+  cases(ok(%z: Obj), err(%e: Err))
+  effects(allocates, writes(Frame.slots), runs_python, raises, releases)
+  c _PyMethodJit_AllocInit as pointer_or_raised
+  evidence(
+    review: "Python/jit/method/jit.c _PyMethodJit_AllocInit: PyType_GenericAlloc(tp, 0) with operand retirement on OOM.",
+    contract: "Returns a newly allocated owned PyObject* or NULL with MemoryError set after retiring call operands.");

@@ -223,15 +223,6 @@ extend_term_uses(_PyJitCodegen *c, const MJBlock *b, const MJCarry *carries)
             }
             extend_use(c, nins, b->u.cases.call_out_slot);
             break;
-        case MJ_TERM_TAKE_ARGS:
-            extend_use(c, nins, b->u.take_args.child);
-            extend_use(c, nins, b->u.take_args.dst_off);
-            extend_use(c, nins, b->u.take_args.first);
-            extend_use(c, nins, b->u.take_args.count);
-            break;
-        case MJ_TERM_ALLOC_INIT:
-            extend_use(c, nins, b->u.alloc_init.cls);
-            break;
         case MJ_TERM_GEN_SUSPEND:
             extend_use(c, nins, b->u.gen_suspend.value);
             break;
@@ -1779,6 +1770,98 @@ mj_fixup_jump_warm_ext_adapters(MJMethod *m)
     return 0;
 }
 
+/* Lower MJ_TERM_{TAKE_ARGS,SPEND_ARGS,ALLOC_INIT} into canonical .rop extern
+ * ops (frame.TakeCallArgs, frame.SpendArgs, call.AllocInit) + MJ_TERM_JUMP /
+ * MJ_TERM_CASES so target backends need no bespoke terminator lowering.
+ * Runs right after _PyMethodJit_OptimizeCFG so PEA-2A still sees
+ * MJ_TERM_ALLOC_INIT before codegen. */
+static int
+mj_lower_helper_terminators(MJMethod *m)
+{
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        MJBlock *b = &m->blocks[bi];
+        if (b->term != MJ_TERM_TAKE_ARGS &&
+            b->term != MJ_TERM_SPEND_ARGS &&
+            b->term != MJ_TERM_ALLOC_INIT) {
+            continue;
+        }
+        MJBlockEmit be;
+        uint32_t pw = b->py_word >= 0 ? (uint32_t)b->py_word : 0;
+        _PyMethodJit_BeInit(&be, m, (int32_t)bi, pw, MJ_FRAME_LIVE, NULL);
+        if (b->term == MJ_TERM_TAKE_ARGS) {
+            uint32_t word = b->u.take_args.word;
+            _PyJitRef child = b->u.take_args.child;
+            _PyJitRef dst_off = b->u.take_args.dst_off;
+            _PyJitRef first = b->u.take_args.first;
+            _PyJitRef count = b->u.take_args.count;
+            int32_t succ0 = b->succ[0];
+            _PyJitRef args[6] = {
+                _PyMethodJit_BeFrame(&be),
+                child,
+                _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
+                                     (int64_t)(uintptr_t)&m->words[word]),
+                dst_off,
+                first,
+                count,
+            };
+            (void)_PyMethodJit_BeEmitOp(&be, _PyJIT_OP_frame_TakeCallArgs,
+                                        _PyJIT_REP_NONE, 0, 0, args, 6);
+            b->term = MJ_TERM_JUMP;
+            b->succ[0] = succ0;
+            b->succ[1] = -1;
+        }
+        else if (b->term == MJ_TERM_SPEND_ARGS) {
+            uint32_t word = b->u.spend_args.word;
+            int64_t kept_slot = b->u.spend_args.kept_slot;
+            int32_t succ0 = b->succ[0];
+            _PyJitRef args[3] = {
+                _PyMethodJit_BeFrame(&be),
+                _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
+                                     (int64_t)(uintptr_t)&m->words[word]),
+                _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, kept_slot),
+            };
+            (void)_PyMethodJit_BeEmitOp(&be, _PyJIT_OP_frame_SpendArgs,
+                                        _PyJIT_REP_NONE, 0, 0, args, 3);
+            b->term = MJ_TERM_JUMP;
+            b->succ[0] = succ0;
+            b->succ[1] = -1;
+        }
+        else {
+            uint32_t word = b->u.alloc_init.word;
+            _PyJitRef cls = b->u.alloc_init.cls;
+            int16_t result_slot = b->u.alloc_init.result_slot;
+            int32_t ok_bid = b->succ[0];
+            int32_t err_bid = b->succ[1];
+            _PyJitRef args[4] = {
+                _PyMethodJit_BeThread(&be),
+                _PyMethodJit_BeFrame(&be),
+                cls,
+                _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
+                                     (int64_t)(uintptr_t)&m->words[word]),
+            };
+            b->term = MJ_TERM_CASES;
+            b->u.cases.call_op = _PyJIT_OP_call_AllocInit;
+            b->u.cases.call_nargs = 4;
+            b->u.cases.ncases = 2;
+            b->u.cases.drain_after = 0;
+            b->u.cases.call_out_slot = _PyJIT_NO_REF;
+            for (int i = 0; i < 4; i++) {
+                b->u.cases.call_args[i] = args[i];
+            }
+            b->succ[0] = ok_bid;
+            b->succ[1] = err_bid;
+            b->u.cases.payload_slot[0] = result_slot;
+            b->u.cases.payload_slot[1] = -1;
+            b->u.cases.second_slot[0] = -1;
+            b->u.cases.second_slot[1] = -1;
+        }
+        if (m->failed) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int
 mj_emit_simplify_and_order(MJEmitCtx *ec)
 {
@@ -1799,6 +1882,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         if (mj_lower_fast_calls_and_tuple2(m) < 0) {
             return -1;
         }
+    }
+    if (mj_lower_helper_terminators(m) < 0) {
+        return -1;
     }
 
     uint32_t nb = m->nblocks;
@@ -1937,8 +2023,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                     hot_dispatch_count++;
                 }
                 int32_t nxt = -1;
-                if (cb->term == MJ_TERM_JUMP || cb->term == MJ_TERM_TAKE_ARGS ||
-                    cb->term == MJ_TERM_SPEND_ARGS) {
+                if (cb->term == MJ_TERM_JUMP) {
                     nxt = cb->succ[0];
                 }
                 else if (cb->term == MJ_TERM_EXIT_DISPATCH && cb->u.dispatch.leaf_call) {
@@ -1973,8 +2058,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                         nxt = cb->succ[1];
                     }
                 }
-                else if (((cb->term == MJ_TERM_CASES && cb->u.cases.ncases > 0) ||
-                          cb->term == MJ_TERM_ALLOC_INIT) &&
+                else if (cb->term == MJ_TERM_CASES && cb->u.cases.ncases > 0 &&
                          cb->succ[0] >= 0 && !m->blocks[cb->succ[0]].is_cold && !placed[cb->succ[0]]) {
                     nxt = cb->succ[0];
                 }
@@ -2715,9 +2799,8 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
         }
     }
     if (!b->is_cold) {
-        if ((b->term == MJ_TERM_CASES &&
-             mj_call_may_write_slots(b->u.cases.call_op)) ||
-            b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
+        if (b->term == MJ_TERM_CASES &&
+            mj_call_may_write_slots(b->u.cases.call_op)) {
             ps->hot_clobbers += wt;
             ps->raw_clobbers++;
             ps->loop_clobbers += (uint32_t)is_lp;
@@ -2912,9 +2995,7 @@ mj_select_pinned_locals(MJEmitCtx *ec)
         if (b->term == MJ_TERM_CASES) {
             loop_flush[lid] |= mj_cases_wb_flush_mask(b, cand, unc);
         }
-        else if (b->term == MJ_TERM_EXIT_DISPATCH ||
-                 b->term == MJ_TERM_SPEND_ARGS ||
-                 b->term == MJ_TERM_ALLOC_INIT) {
+        else if (b->term == MJ_TERM_EXIT_DISPATCH) {
             loop_flush[lid] |= cand;
         }
     }
@@ -3168,9 +3249,6 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
                 MJ_MARK_TPL_SLOT(b->u.dispatch.ret_tpl0);
                 MJ_MARK_TPL_SLOT(b->u.dispatch.ret_tpl1);
             }
-            else if (b->term == MJ_TERM_ALLOC_INIT) {
-                MJ_MARK_TPL_SLOT(b->u.alloc_init.result_slot);
-            }
             else if (b->term == MJ_TERM_CASES) {
                 for (int ci = 0; ci < b->u.cases.ncases; ci++) {
                     MJ_MARK_TPL_SLOT(b->u.cases.payload_slot[ci]);
@@ -3217,9 +3295,6 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
             (b->u.dispatch.fast_call || b->u.dispatch.leaf_call)) {
             MJ_REMAP_TPL_SLOT(b->u.dispatch.ret_tpl0);
             MJ_REMAP_TPL_SLOT(b->u.dispatch.ret_tpl1);
-        }
-        else if (b->term == MJ_TERM_ALLOC_INIT) {
-            MJ_REMAP_TPL_SLOT(b->u.alloc_init.result_slot);
         }
         else if (b->term == MJ_TERM_CASES) {
             for (int ci = 0; ci < b->u.cases.ncases; ci++) {
@@ -3976,8 +4051,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
                     }
                 }
             }
-            if (b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_SPEND_ARGS ||
-                b->term == MJ_TERM_ALLOC_INIT || b->term == MJ_TERM_MATERIALIZE ||
+            if (b->term == MJ_TERM_MATERIALIZE ||
                 b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN ||
                 b->fast_drain_after ||
                 (b->term == MJ_TERM_EXIT_DISPATCH &&
@@ -4131,8 +4205,7 @@ mj_prev_word_hot_resumes_next(const MJMethod *m, uint32_t w)
         }
         /* Inlined call (JUMP/BRANCH into inlined callee): external return via
          * entries[next_w] only occurs on cold materialization fallback. */
-        if (b->term != MJ_TERM_CASES && b->term != MJ_TERM_TAKE_ARGS &&
-            b->term != MJ_TERM_SPEND_ARGS && b->term != MJ_TERM_ALLOC_INIT) {
+        if (b->term != MJ_TERM_CASES) {
             return 0;
         }
     }

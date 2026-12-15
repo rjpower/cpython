@@ -38,19 +38,6 @@ static const _PyTraceCSig DRAIN_SIG = {
 static const _PyTraceCSig MJ_DEALLOC_SIG = {
     2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
 };
-static const _PyTraceCSig TAKE_ARGS_SIG = {
-    6, 0, {{0}},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
-     _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1), _PyTRACE_CS_INT(8, 1)}
-};
-static const _PyTraceCSig SPEND_ARGS_SIG = {
-    3, 0, {{0}},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 1)}
-};
-static const _PyTraceCSig ALLOC_INIT_SIG = {
-    4, 1, {_PyTRACE_CS_PTR},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
-};
 static const _PyTraceCSig MATERIALIZE_SIG = {
     6, 1, {_PyTRACE_CS_PTR},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
@@ -83,24 +70,20 @@ uint32_t
 _PyMethodTarget_MinHelperOutBytes(void)
 {
     uint32_t drain_out = _PyJitCodegen_SigOutBytes(&DRAIN_SIG);
-    uint32_t take_out = _PyJitCodegen_SigOutBytes(&TAKE_ARGS_SIG);
-    uint32_t spend_out = _PyJitCodegen_SigOutBytes(&SPEND_ARGS_SIG);
-    uint32_t alloc_out = _PyJitCodegen_SigOutBytes(&ALLOC_INIT_SIG);
     uint32_t mat_out = _PyJitCodegen_SigOutBytes(&MATERIALIZE_SIG);
     uint32_t sus_out = _PyJitCodegen_SigOutBytes(&GEN_SUSPEND_SIG);
     uint32_t ret_out = _PyJitCodegen_SigOutBytes(&GEN_RETURN_SIG);
     uint32_t hot_out = _PyJitCodegen_SigOutBytes(&TRACE_HOT_SIG);
     uint32_t box_t2_out = _PyJitCodegen_SigOutBytes(&BOX_TUPLE2_SIG);
     uint32_t fast_drain_out = _PyJitCodegen_SigOutBytes(&FAST_DRAIN_SIG);
-    if (drain_out == UINT32_MAX || take_out == UINT32_MAX ||
-        spend_out == UINT32_MAX || alloc_out == UINT32_MAX ||
+    if (drain_out == UINT32_MAX ||
         mat_out == UINT32_MAX || sus_out == UINT32_MAX ||
         ret_out == UINT32_MAX || hot_out == UINT32_MAX ||
         box_t2_out == UINT32_MAX || fast_drain_out == UINT32_MAX) {
         return UINT32_MAX;
     }
-    uint32_t m1 = Py_MAX(drain_out, Py_MAX(take_out, spend_out));
-    uint32_t m2 = Py_MAX(alloc_out, Py_MAX(mat_out, Py_MAX(sus_out, Py_MAX(ret_out, hot_out))));
+    uint32_t m1 = Py_MAX(drain_out, mat_out);
+    uint32_t m2 = Py_MAX(sus_out, Py_MAX(ret_out, hot_out));
     uint32_t m3 = Py_MAX(box_t2_out, fast_drain_out);
     return Py_MAX(m1, Py_MAX(m2, m3));
 }
@@ -2517,58 +2500,6 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 ? hdr->loop_body_label : hdr->label;
             if (b->succ[0] != next_bid || hdr->loop_body_label >= 0) {
                 x64_jmp(&c->a, target_lbl);
-            }
-            break;
-        }
-        case MJ_TERM_TAKE_ARGS: {
-            _PyTraceCallArg args[6] = {
-                value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.child], 0},
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.take_args.word]},
-                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.dst_off], 0},
-                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.first], 0},
-                {_PyTRACE_SRC_VALUE, c->loc[b->u.take_args.count], 0},
-            };
-            _PyTraceCallLayout layout;
-            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_TakeCallArgs,
-                                       &TAKE_ARGS_SIG, args, NULL, &layout);
-            if (b->succ[0] != next_bid) {
-                x64_jmp(&c->a, m->blocks[b->succ[0]].label);
-            }
-            break;
-        }
-        case MJ_TERM_SPEND_ARGS: {
-            _PyTraceCallArg args[3] = {
-                value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.spend_args.word]},
-                {_PyTRACE_SRC_IMM, {0}, b->u.spend_args.kept_slot},
-            };
-            _PyTraceCallLayout layout;
-            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SpendArgs,
-                                       &SPEND_ARGS_SIG, args, NULL, &layout);
-            _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, m, tramps, b->is_cold);
-            if (b->succ[0] != next_bid) {
-                x64_jmp(&c->a, m->blocks[b->succ[0]].label);
-            }
-            break;
-        }
-        case MJ_TERM_ALLOC_INIT: {
-            _PyTraceCallArg args[4] = {
-                value_arg(gpr_loc(MJ_PIN_TSTATE)),
-                value_arg(gpr_loc(MJ_PIN_FRAME)),
-                {_PyTRACE_SRC_VALUE, c->loc[b->u.alloc_init.cls], 0},
-                {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)&m->words[b->u.alloc_init.word]},
-            };
-            _PyTraceCallLayout layout;
-            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_AllocInit,
-                                       &ALLOC_INIT_SIG, args, NULL, &layout);
-            _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, m, tramps, b->is_cold);
-            x64_test_rr(&c->a, RAX, RAX);
-            x64_jcc(&c->a, CC_E, m->blocks[b->succ[1]].label);
-            _PyMethodTarget_StoreTplSlot(c, b->u.alloc_init.result_slot, gpr_loc(RAX),
-                                         _PyTRACE_GPR, 8, 0, 0);
-            if (b->succ[0] != next_bid) {
-                x64_jmp(&c->a, m->blocks[b->succ[0]].label);
             }
             break;
         }

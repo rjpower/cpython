@@ -173,6 +173,7 @@ static const _RopNumber rop_symbols[] = {
 
 static const _RopMember rop_members[] = {
     {"Object.type", (int64_t)offsetof(PyObject, ob_type), (int64_t)sizeof(((PyObject *)0)->ob_type)},
+    {"Object.refcnt_full", (int64_t)offsetof(PyObject, ob_refcnt_full), (int64_t)sizeof(((PyObject *)0)->ob_refcnt_full)},
     {"Object.ob_flags", (int64_t)offsetof(PyObject, ob_flags), (int64_t)sizeof(((PyObject *)0)->ob_flags)},
     {"Object.gc_bits", (int64_t)offsetof(PyObject, ob_gc_bits), (int64_t)sizeof(((PyObject *)0)->ob_gc_bits)},
     {"Type.version", (int64_t)offsetof(PyTypeObject, tp_version_tag), (int64_t)sizeof(((PyTypeObject *)0)->tp_version_tag)},
@@ -299,11 +300,28 @@ static const _RopMember rop_members[] = {
     {"Thread.recursion_limit", (int64_t)offsetof(PyThreadState, py_recursion_limit), (int64_t)sizeof(((PyThreadState *)0)->py_recursion_limit)},
     {"Thread.depth_soft", (int64_t)offsetof(PyThreadState, depth_soft), (int64_t)sizeof(((PyThreadState *)0)->depth_soft)},
     {"Thread.current_frame", (int64_t)offsetof(PyThreadState, current_frame), (int64_t)sizeof(((PyThreadState *)0)->current_frame)},
+    {"Thread.freelists", (int64_t)offsetof(PyThreadState, freelists), (int64_t)sizeof(((PyThreadState *)0)->freelists)},
     {"Interp.common_consts", (int64_t)offsetof(PyInterpreterState, common_consts), (int64_t)sizeof(((PyInterpreterState *)0)->common_consts[0])},
     {"Interp.eval_frame", (int64_t)offsetof(PyInterpreterState, eval_frame), (int64_t)sizeof(((PyInterpreterState *)0)->eval_frame)},
     {"Interp.type_cache_l1", (int64_t)offsetof(PyInterpreterState, types.type_cache_l1), (int64_t)sizeof(((PyInterpreterState *)0)->types.type_cache_l1)},
     {"Interp.mutation_depth", (int64_t)offsetof(PyInterpreterState, types.mutation_depth), (int64_t)sizeof(((PyInterpreterState *)0)->types.mutation_depth)},
     {"Interp.super_cache", (int64_t)offsetof(PyInterpreterState, types.super_cache), (int64_t)sizeof(((PyInterpreterState *)0)->types.super_cache)},
+    {"Interp.gc_generation0", (int64_t)offsetof(PyInterpreterState, gc.generation0), (int64_t)sizeof(((PyInterpreterState *)0)->gc.generation0)},
+    {"Interp.gc_heap_size", (int64_t)offsetof(PyInterpreterState, gc.heap_size), (int64_t)sizeof(((PyInterpreterState *)0)->gc.heap_size)},
+    {"FreeList.freelist", (int64_t)offsetof(struct _Py_freelist, freelist), (int64_t)sizeof(((struct _Py_freelist *)0)->freelist)},
+    {"FreeList.size", (int64_t)offsetof(struct _Py_freelist, size), (int64_t)sizeof(((struct _Py_freelist *)0)->size)},
+    {"FreeLists.embedded_lists", (int64_t)offsetof(struct _Py_freelists, embedded_lists), (int64_t)sizeof(((struct _Py_freelists *)0)->embedded_lists)},
+    {"FreeLists.dicts", (int64_t)offsetof(struct _Py_freelists, dicts), (int64_t)sizeof(((struct _Py_freelists *)0)->dicts)},
+    {"FreeLists.sets", (int64_t)offsetof(struct _Py_freelists, sets), (int64_t)sizeof(((struct _Py_freelists *)0)->sets)},
+    {"FreeLists.ascii_48", (int64_t)offsetof(struct _Py_freelists, ascii_48), (int64_t)sizeof(((struct _Py_freelists *)0)->ascii_48)},
+    {"FreeLists.ascii_64", (int64_t)offsetof(struct _Py_freelists, ascii_64), (int64_t)sizeof(((struct _Py_freelists *)0)->ascii_64)},
+    {"ThreadImpl.mi_initialized", (int64_t)offsetof(_PyThreadStateImpl, mimalloc.initialized), (int64_t)sizeof(((_PyThreadStateImpl *)0)->mimalloc.initialized)},
+    {"MiHeap.pages_free_direct", (int64_t)offsetof(mi_heap_t, pages_free_direct), (int64_t)sizeof(((mi_heap_t *)0)->pages_free_direct[0])},
+    {"MiPage.free", (int64_t)offsetof(mi_page_t, free), (int64_t)sizeof(((mi_page_t *)0)->free)},
+    {"MiPage.used", (int64_t)offsetof(mi_page_t, used), (int64_t)sizeof(((mi_page_t *)0)->used)},
+    {"MiPage.py_gen0_cards", (int64_t)offsetof(mi_page_t, py_gen0_cards), (int64_t)sizeof(((mi_page_t *)0)->py_gen0_cards)},
+    {"MiSlice.slice_offset", (int64_t)offsetof(mi_slice_t, slice_offset), (int64_t)sizeof(((mi_slice_t *)0)->slice_offset)},
+    {"MiBlock.next", (int64_t)offsetof(mi_block_t, next), (int64_t)sizeof(((mi_block_t *)0)->next)},
     {"TypeCacheL1Set.version_tag", (int64_t)offsetof(struct _type_cache_l1_set, version_tag), (int64_t)sizeof(((struct _type_cache_l1_set *)0)->version_tag[0])},
     {"TypeCacheL1Set.meta", (int64_t)offsetof(struct _type_cache_l1_set, meta), (int64_t)sizeof(((struct _type_cache_l1_set *)0)->meta[0])},
     {"TypeCacheL1Set.name", (int64_t)offsetof(struct _type_cache_l1_set, name), (int64_t)sizeof(((struct _type_cache_l1_set *)0)->name[0])},
@@ -342,6 +360,8 @@ static const _RopMember rop_members[] = {
     {"FbPoly.aux", (int64_t)offsetof(_PyFbPoly, aux), (int64_t)sizeof(((_PyFbPoly *)0)->aux[0])},
     {"FbPoly.index", (int64_t)offsetof(_PyFbPoly, index), (int64_t)sizeof(((_PyFbPoly *)0)->index[0])},
     {"FbPoly.handler", (int64_t)offsetof(_PyFbPoly, handler), (int64_t)sizeof(((_PyFbPoly *)0)->handler[0])},
+    {"GcLinks.next", (int64_t)offsetof(PyGC_Head, _gc_next), (int64_t)sizeof(((PyGC_Head *)0)->_gc_next)},
+    {"GcLinks.prev", (int64_t)offsetof(PyGC_Head, _gc_prev), (int64_t)sizeof(((PyGC_Head *)0)->_gc_prev)},
     {"Callee.nslots", (int64_t)offsetof(_PyFbCallee, nslots), (int64_t)sizeof(((_PyFbCallee *)0)->nslots)},
     {"Callee.operands", (int64_t)offsetof(_PyFbCallee, operands), (int64_t)sizeof(((_PyFbCallee *)0)->operands)},
     {"Callee.first", (int64_t)offsetof(_PyFbCallee, first), (int64_t)sizeof(((_PyFbCallee *)0)->first)},
@@ -428,6 +448,13 @@ static const _RopMember rop_members[] = {
     {"Frame", 0, (int64_t)sizeof(_PyInterpreterFrame)},
     {"Thread", 0, (int64_t)sizeof(PyThreadState)},
     {"Interp", 0, (int64_t)sizeof(PyInterpreterState)},
+    {"FreeList", 0, (int64_t)sizeof(struct _Py_freelist)},
+    {"FreeLists", 0, (int64_t)sizeof(struct _Py_freelists)},
+    {"ThreadImpl", 0, (int64_t)sizeof(_PyThreadStateImpl)},
+    {"MiHeap", 0, (int64_t)sizeof(mi_heap_t)},
+    {"MiPage", 0, (int64_t)sizeof(mi_page_t)},
+    {"MiSlice", 0, (int64_t)sizeof(mi_slice_t)},
+    {"MiBlock", 0, (int64_t)sizeof(mi_block_t)},
     {"TypeCacheL1Set", 0, (int64_t)sizeof(struct _type_cache_l1_set)},
     {"VarObject", 0, (int64_t)sizeof(PyVarObject)},
     {"Bytes", 0, (int64_t)sizeof(PyBytesObject)},
@@ -5691,6 +5718,9 @@ static const _RopLeaf rop_leaves[] = {
  * frame.CompleteCall: ROP_CALL_COMPLETE is neither declared PyAPI_FUNC nor defined static inline in a header
  * frame.MarkDeparture: IR_MARK_DEPARTURE is neither declared PyAPI_FUNC nor defined static inline in a header
  * frame.JitWarm: ROP_JIT_WARM is neither declared PyAPI_FUNC nor defined static inline in a header
+ * call.AllocInit: _PyMethodJit_AllocInit is neither declared PyAPI_FUNC nor defined static inline in a header
+ * frame.TakeCallArgs: _PyMethodJit_TakeCallArgs is neither declared PyAPI_FUNC nor defined static inline in a header
+ * frame.SpendArgs: _PyMethodJit_SpendArgs is neither declared PyAPI_FUNC nor defined static inline in a header
  * obj.BufferGet1D: _PyRop_BufferGet1D is neither declared PyAPI_FUNC nor defined static inline in a header
  * obj.BufferSet1D: _PyRop_BufferSet1D is neither declared PyAPI_FUNC nor defined static inline in a header
  * obj.BufferSet2D: _PyRop_BufferSet2D is neither declared PyAPI_FUNC nor defined static inline in a header

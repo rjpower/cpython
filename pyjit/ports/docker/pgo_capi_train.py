@@ -638,6 +638,44 @@ def train_iter23_hotpaths() -> int:
             acc += row[0]
     conn.close()
 
+    # 6. Train the 5 hot BOLT paths that previously split into .cold.0:
+    #    eval_vector_value_slow (defaults+kwargs), _PyRop_DictStore,
+    #    ir_tail_GetMethod_LazyDict (lazy NULL __dict__ method call),
+    #    _PyAttr_FrameClaimable (megamorphic attr), _PyRop_RetireFixed.
+    def fn_defaults_kw(a: int, b: int = 1, c: int = 2, *, scale: int = 3) -> int:
+        return (a + b + c) * scale
+
+    for i in range(25_000):
+        acc += fn_defaults_kw(i)
+        acc += fn_defaults_kw(i, 4, scale=5)
+        acc += fn_defaults_kw(i, c=7)
+
+    class LazyMethodObj:
+        def ping(self, x: int) -> int:
+            return x + 1
+
+    # Fresh instances with lazy/unallocated __dict__ (hits GetMethod.LazyDict)
+    lazy_objs = [LazyMethodObj() for _ in range(64)]
+    for _ in range(400):
+        for o in lazy_objs:
+            acc += o.ping(1)
+
+    # Megamorphic attribute reads across 8 distinct classes (hits _PyAttr_FrameClaimable)
+    mega_classes = [type(f"MegaAttr{k}", (), {"tag": k, "val": k * 7}) for k in range(8)]
+    mega_objs = [cls() for cls in mega_classes]
+    for _ in range(4000):
+        for obj in mega_objs:
+            acc += obj.tag + obj.val
+
+    # Dict stores across unicode + general + growth transitions (hits _PyRop_DictStore)
+    for _ in range(2000):
+        dd: dict[object, int] = {}
+        for j in range(20):
+            dd[f"k{j}"] = j
+        for j in range(10):
+            dd[(j, j & 3)] = j
+        acc += len(dd)
+
     return acc
 
 

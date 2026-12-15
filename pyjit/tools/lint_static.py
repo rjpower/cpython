@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 30 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 35 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -32,6 +32,11 @@ Implements the 30 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   28. pj-no-adhoc-method-intrinsic
   29. pj-freelist-uncounted-gc-registry
   30. pj-no-direct-type-version-cache
+  31. pj-bf-getbuffer-no-python
+  32. pj-no-hardcoded-nargs
+  33. pj-no-anon-pyobject-overlay
+  34. pj-freelist-uncounted-single-gateway
+  35. pj-no-raw-succ-rewire-in-passes
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -85,6 +90,11 @@ ALL_RULES = (
     "pj-no-adhoc-method-intrinsic",
     "pj-freelist-uncounted-gc-registry",
     "pj-no-direct-type-version-cache",
+    "pj-bf-getbuffer-no-python",
+    "pj-no-hardcoded-nargs",
+    "pj-no-anon-pyobject-overlay",
+    "pj-freelist-uncounted-single-gateway",
+    "pj-no-raw-succ-rewire-in-passes",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -2493,6 +2503,203 @@ def check_no_direct_type_version_cache(repo: Path, cache: FileCache) -> list[Fin
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 31: pj-bf-getbuffer-no-python
+# ---------------------------------------------------------------------------
+_RAW_BF_GETBUFFER_RE = re.compile(r"->\s*bf_getbuffer\s*\(")
+
+
+def check_bf_getbuffer_no_python(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid raw `->bf_getbuffer(` calls in ROP externs / JIT code unless routed
+    through a `_PyBuffer_IsPureC` gateway (`rop_get_pure_c_buffer`)."""
+    rule = "pj-bf-getbuffer-no-python"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/rop_externs_*.c", "Python/jit/**/*.c")):
+        if is_generated_file(rel, cache):
+            continue
+        raw = cache.raw(rel)
+        if "bf_getbuffer" not in raw:
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _RAW_BF_GETBUFFER_RE.search(line):
+                window = "\n".join(lines[max(0, idx - 12):idx + 1])
+                if "_PyBuffer_IsPureC" not in window:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                "raw `->bf_getbuffer(...)` without `_PyBuffer_IsPureC` "
+                                "guard; route through `rop_get_pure_c_buffer`"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 32: pj-no-hardcoded-nargs
+# ---------------------------------------------------------------------------
+_SMALL_NARGS_ARRAY_RE = re.compile(r"\b_PyJitRef\s+(\w+)\s*\[\s*[1-7]\s*\]")
+
+
+def check_no_hardcoded_nargs(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid fixed `_PyJitRef buf[1..7]` buffers copied from `ins->nargs` in
+    JIT passes; use `_PyJIT_MAX_ARGS` so 5..8-arg ops cannot stack-overread."""
+    rule = "pj-no-hardcoded-nargs"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/passes/*.c", "Python/jit/trace/passes/*.c")):
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        lines = cache.code_lines(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            m = _SMALL_NARGS_ARRAY_RE.search(line)
+            if m:
+                var = m.group(1)
+                window = "\n".join(lines[idx:min(len(lines), idx + 15)])
+                if "->nargs" in window and var in window:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.97,
+                            message=(
+                                f"`_PyJitRef {var}[<8]` copied from `->nargs`; "
+                                "size the buffer to `_PyJIT_MAX_ARGS`"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 33: pj-no-anon-pyobject-overlay
+# ---------------------------------------------------------------------------
+_ANON_PYOBJ_OVERLAY_RE = re.compile(r"\b(?:typedef\s+)?struct\s*\{[^}]*\bPyObject_HEAD\b")
+
+
+def check_no_anon_pyobject_overlay(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid anonymous `struct { PyObject_HEAD ... }` layout overlays in ROP
+    externs / JIT code; export the real struct in `Include/internal/pycore_*.h`."""
+    rule = "pj-no-anon-pyobject-overlay"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/rop_externs_*.c", "Python/jit/**/*.c")):
+        if is_generated_file(rel, cache):
+            continue
+        text = "\n".join(cache.code_lines(rel))
+        if "PyObject_HEAD" not in text:
+            continue
+        noqa = cache.noqa(rel)
+        for m in _ANON_PYOBJ_OVERLAY_RE.finditer(text):
+            lineno = text.count("\n", 0, m.start()) + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.98,
+                    message=(
+                        "anonymous `struct { PyObject_HEAD ... }` overlay in ROP/JIT; "
+                        "share the canonical struct via `Include/internal/pycore_*.h`"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 34: pj-freelist-uncounted-single-gateway
+# ---------------------------------------------------------------------------
+_RAW_UNCOUNTED_POP_RE = re.compile(r"\b_Py_FREELIST_POP_RAW\s*\(\s*([A-Za-z0-9_]+)\b")
+
+
+def check_freelist_uncounted_single_gateway(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure uncounted GC pools registered in `pycore_freelist_defs.h` are
+    accessed via `_Py_FREELIST_*_UNCOUNTED_GC` helpers, not `_Py_FREELIST_POP_RAW`."""
+    rule = "pj-freelist-uncounted-single-gateway"
+    findings: list[Finding] = []
+    defs_rel = "Include/internal/pycore_freelist_defs.h"
+    if not (repo / defs_rel).is_file():
+        return findings
+    registered = {
+        m.group(1) for m in _FL_DEF_ENTRY_RE.finditer("\n".join(cache.code_lines(defs_rel)))
+    }
+    for rel in expand_globs(repo, ("Objects/**/*.c", "Python/**/*.c")):
+        if is_generated_file(rel, cache) or rel == "Objects/object.c":
+            continue
+        if "_Py_FREELIST_POP_RAW" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            for m in _RAW_UNCOUNTED_POP_RE.finditer(line):
+                name = m.group(1)
+                if name in registered:
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                f"raw `_Py_FREELIST_POP_RAW({name})` bypasses unified "
+                                "`_Py_FREELIST_ALLOC*_UNCOUNTED_GC` gateway"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 35: pj-no-raw-succ-rewire-in-passes
+# ---------------------------------------------------------------------------
+_RAW_SUCC_ASSIGN_RE = re.compile(r"->\s*succ\s*\[[^\]]+\]\s*=")
+
+
+def check_no_raw_succ_rewire_in_passes(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid direct `b->succ[i] = ...` edge rewiring inside `passes/licm.c`;
+    use `_PyMethodOpt_BlockRedirectTarget` so `succ[]` and `guard_targets[]`
+    stay atomically synchronized."""
+    rule = "pj-no-raw-succ-rewire-in-passes"
+    findings: list[Finding] = []
+    for rel in ("Python/jit/method/passes/licm.c",):
+        if not (repo / rel).is_file():
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _RAW_SUCC_ASSIGN_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "direct `->succ[...] =` rewiring in LICM; use "
+                            "`_PyMethodOpt_BlockRedirectTarget` to keep `guard_targets[]` in sync"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -2524,6 +2731,11 @@ CHECK_DISPATCH = {
     "pj-no-adhoc-method-intrinsic": check_no_adhoc_method_intrinsic,
     "pj-freelist-uncounted-gc-registry": check_freelist_uncounted_gc_registry,
     "pj-no-direct-type-version-cache": check_no_direct_type_version_cache,
+    "pj-bf-getbuffer-no-python": check_bf_getbuffer_no_python,
+    "pj-no-hardcoded-nargs": check_no_hardcoded_nargs,
+    "pj-no-anon-pyobject-overlay": check_no_anon_pyobject_overlay,
+    "pj-freelist-uncounted-single-gateway": check_freelist_uncounted_single_gateway,
+    "pj-no-raw-succ-rewire-in-passes": check_no_raw_succ_rewire_in_passes,
 }
 
 

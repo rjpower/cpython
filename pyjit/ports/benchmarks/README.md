@@ -54,17 +54,17 @@ python3 pyjit/ports/benchmarks/run_benchmarks.py --skip-build --quick --only etl
 
 ## Snapshot Results (CPU 15, Fair ~2–3s Suite, 2 Interleaved Repeats × `warmup=2, iters=3`)
 
-Compared against **official Upstream CPython 3.15.1** (`Clang 23.1.3 + tail-call + Full-LTO + PGO + BOLT + mimalloc`) with normalized OpenBLAS 0.3.32, system `libsqlite3.so.0` 3.46.1 (`pysqlite3`), system `libxml2 2.15.2`, matching `Clang 21 -O3` C/Cython flags, and 1-thread pinning (pure-C probes within `−0.6%` to `+1.6%`). PyJIT is **Iter 23 golden `11a15909ba2`** (`Clang 21.1.8 + Full-LTO + PGO + BOLT 21 + mimalloc`).
+Compared against **official Upstream CPython 3.15.1** (`Clang 23.1.3 + tail-call + Full-LTO + PGO + BOLT + mimalloc`) with normalized OpenBLAS 0.3.32, system `libsqlite3.so.0` 3.46.1 (`pysqlite3`), system `libxml2 2.15.2`, matching `Clang 21 -O3` C/Cython flags, and 1-thread pinning (pure-C probes within `−0.6%` to `+1.6%`). PyJIT is **Iter 24 golden `62b0a6f611e`** (`Clang 21.1.8 + Full-LTO + PGO + BOLT 21 -hugify + mimalloc`).
 
 | Benchmark | CPy 3.15.1 | PyJIT (`TRACE=on`) | Speedup | PyJIT (`TRACE=off`) | Speedup (`-Tr`) | RSS (CPy / PyJIT) | Digest |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
-| `api_json_validation` | 1.9948s | **1.5193s** | **1.31x** | **1.5338s** | **1.30x** | 191.4 / 235.1 MB | Match |
-| `async_greenlet_broker` | 2.6469s | **2.2432s** | **1.18x** | **2.2508s** | **1.18x** | 29.6 / 53.6 MB | Match |
-| `graph_config_policy` | 2.0424s | **1.7497s** | **1.17x** | **1.7537s** | **1.16x** | 72.8 / 115.3 MB | Match |
-| `orm_sqlite_analytics` | 2.8407s | **2.4804s** | **1.15x** | **2.4930s** | **1.14x** | 144.4 / 215.7 MB | Match |
-| `template_doc_render` | 2.4560s | **2.1854s** | **1.12x** | **2.1691s** | **1.13x** | 62.4 / 101.0 MB | Match |
-| `nlp_text_protobuf` | 2.4547s | **2.2001s** | **1.12x** | **2.2243s** | **1.10x** | 158.2 / 183.6 MB | Match |
-| `etl_parquet_pipeline` | 2.6318s | **2.3632s** | **1.11x** | **2.3891s** | **1.10x** | 138.8 / 248.8 MB | Match |
-| `ml_tabular_workflow` | 2.6888s | **2.4505s** | **1.10x** | **2.4707s** | **1.09x** | 215.6 / 249.7 MB | Match |
-| **Geomean (all 8)** | — | — | **1.16x** | — | **1.15x** | — | **8/8** |
-| **Geomean (10 `python_*` stages)** | — | — | **1.32x** | — | **1.31x** | — | — |
+| `graph_config_policy` | 2.0608s | **1.5397s** | **1.34x** | **1.5357s** | **1.34x** | 73.3 / 115.6 MB | Match |
+| `api_json_validation` | 1.9882s | **1.5171s** | **1.31x** | **1.5269s** | **1.30x** | 191.1 / 232.5 MB | Match |
+| `async_greenlet_broker` | 2.6660s | **2.1160s** | **1.26x** | **2.1242s** | **1.26x** | 29.4 / 53.6 MB | Match |
+| `template_doc_render` | 2.4680s | **2.1476s** | **1.15x** | **2.1289s** | **1.16x** | 62.5 / 101.3 MB | Match |
+| `orm_sqlite_analytics` | 2.8540s | **2.4933s** | **1.15x** | **2.4930s** | **1.15x** | 143.9 / 200.3 MB | Match |
+| `etl_parquet_pipeline` | 2.6534s | **2.3507s** | **1.13x** | **2.3826s** | **1.11x** | 138.9 / 250.4 MB | Match |
+| `ml_tabular_workflow` | 2.6988s | **2.4592s** | **1.10x** | **2.4728s** | **1.09x** | 215.8 / 251.5 MB | Match |
+| `nlp_text_protobuf` | 2.4272s | **2.2408s** | **1.08x** | **2.2096s** | **1.10x** | 158.2 / 183.9 MB | Match |
+| **Geomean (all 8)** | — | — | **1.19x** | — | **1.18x** | — | **8/8** |
+| **Geomean (10 `python_*` / 11 pure-Py stages)** | — | — | **1.38x / 1.40x** | — | **1.38x / 1.40x** | — | — |

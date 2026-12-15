@@ -226,6 +226,7 @@ typedef struct {
     int key_mode;             /* 0=str, 1=int, 2=ptr */
     int take_kv;
     int allow_empty_insert;
+    int allow_dict_subclass;  /* 1=accept Py_TPFLAGS_DICT_SUBCLASS (caller verified slot) */
     int u16_cold;             /* 1=cold u16 block, 0=hot u16 block */
     int cur_cold;
     int32_t ok_bid;

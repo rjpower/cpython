@@ -83,12 +83,25 @@ PyAPI_FUNC(int) _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args,
 /* Whether `ref` is provably a non-negative signed 64-bit integer in `ir`. */
 PyAPI_FUNC(int) _PyJitSimplify_IsNonNeg(const _PyJitIR *ir, _PyJitRef ref);
 
+/* 1-bit fast-reject table generated from lib/rules.rop: bit `op` is set iff
+ * `_PyJitSimplify_Pattern` has at least one pattern rule rooted at `op`. */
+PyAPI_DATA(const uint64_t) _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64];
+
+static inline int
+_PyJitSimplify_OpHasPattern(uint16_t op)
+{
+    return op < _PyJIT_OP_COUNT &&
+           ((_PyJit_OpHasPatternRule[op >> 6] >> (op & 63)) & 1ULL) != 0;
+}
+
 /* Shared declarative pattern matcher (compiled from lib/rules.rop): supports
- * optional fact queries (`fq` may be NULL) and 0..2 chained pure RHS ops. */
-PyAPI_FUNC(_PyJitRewrite) _PyJitSimplify_Pattern(const _PyJitIR *ir,
-                                                 const _PyJitIns *proto,
-                                                 const _PyJitRef *args,
-                                                 const _PyJitFactQuery *fq);
+ * optional fact queries (`fq` may be NULL) and 0..2 chained pure RHS ops.
+ * Returns 1 and writes `*out` on match, or 0 leaving `*out` untouched. */
+PyAPI_FUNC(int) _PyJitSimplify_Pattern(const _PyJitIR *ir,
+                                       const _PyJitIns *proto,
+                                       const _PyJitRef *args,
+                                       const _PyJitFactQuery *fq,
+                                       _PyJitRewrite *out);
 
 /* Whether op is a signed integer/pointer comparison eligible for EBB CSE. */
 PyAPI_FUNC(int) _PyJitFold_IsCompareOp(uint16_t op);

@@ -825,16 +825,18 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     }
     const _PyJitIR *ir = be_block(be)->ir;
 
-    _PyJitIns proto = {0};
-    proto.op = op;
-    proto.rep = rep;
-    proto.field = field;
-    proto.imm = imm;
-    proto.nargs = (uint8_t)nargs;
-    _PyJitFactQuery fq = {mj_ebb_fact_query, be, NULL};
-    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, &proto, args, &fq);
-    if (rw.kind != _PyJIT_REWRITE_NONE) {
-        return be_apply_rewrite(be, &rw);
+    if (_PyJitSimplify_OpHasPattern(op)) {
+        _PyJitIns proto = {0};
+        proto.op = op;
+        proto.rep = rep;
+        proto.field = field;
+        proto.imm = imm;
+        proto.nargs = (uint8_t)nargs;
+        _PyJitFactQuery fq = {mj_ebb_fact_query, be, NULL};
+        _PyJitRewrite rw;
+        if (_PyJitSimplify_Pattern(ir, &proto, args, &fq, &rw)) {
+            return be_apply_rewrite(be, &rw);
+        }
     }
 
     MJEbbState *ebb = be->ebb;

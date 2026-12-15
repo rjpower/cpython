@@ -416,6 +416,7 @@ typedef struct {
     uint8_t use_tpl_slots;
     uint8_t take_kv;
     uint8_t allow_empty_insert;
+    uint8_t allow_dict_subclass;
     uint16_t *next_slot;
 } MJDictProbeSpec;
 
@@ -631,6 +632,17 @@ extern int _PyMethodSpecial_GuardTuple2FreelistRecycle(
     MJBlockEmit *be, _PyJitRef obj, int32_t slow_bid, MJTuple2Freelist *out);
 extern void _PyMethodSpecial_CommitTuple2FreelistRecycle(
     MJBlockEmit *be, _PyJitRef obj, const MJTuple2Freelist *fl);
+extern int _PyMethodSpecial_EmitAllocSlotsInit(
+    MJMethod *m, uint32_t py_word, MJBlockEmit *be,
+    PyTypeObject *tp, _PyJitRef cls_ptr, uint32_t alloc_word,
+    int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
+    int32_t post_alloc_bid, int32_t err_bid);
+
+/* ---- Generic container/loop specializers (special_containers.c) -------- */
+
+extern int _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
+                                                 int32_t entry_bid,
+                                                 int32_t raw_miss_bid);
 
 /* ---- Builtin & method intrinsics (special_intrinsics.c) ---------------- */
 

@@ -1421,12 +1421,6 @@ _PyMethodSpecial_CommitTuple2FreelistRecycle(MJBlockEmit *be, _PyJitRef obj,
  * tp_alloc == PyType_GenericAlloc, tp_new == object_new, PyType_IS_GC).
  * Slow fallback calls call.AllocInit via MJ_TERM_CASES.
  * Returns 1 if emitted, 0 if not eligible, -1 on error. */
-extern int _PyMethodSpecial_EmitAllocSlotsInit(
-    MJMethod *m, uint32_t py_word, MJBlockEmit *be,
-    PyTypeObject *tp, _PyJitRef cls_ptr, uint32_t alloc_word,
-    int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
-    int32_t post_alloc_bid, int32_t err_bid);
-
 int
 _PyMethodSpecial_EmitAllocSlotsInit(MJMethod *m, uint32_t py_word,
                                     MJBlockEmit *be, PyTypeObject *tp,

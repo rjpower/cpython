@@ -1805,10 +1805,16 @@ mj_dom_try_simplify_ins(MJDomBlockState *st, uint32_t k,
     MJBlock *b = st->b;
     _PyJitIR *ir = b->ir;
     const _PyJitIns *ins = &ir->ins[k];
+    if (!_PyJitSimplify_OpHasPattern(ins->op)) {
+        return 0;
+    }
     int pat_from_in = 0;
     _PyJitFactQuery fq = {mj_dom_fact_query, st, &pat_from_in};
     const _PyJitRef *pa = _PyJitIR_Operands(ir, ins);
-    _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, ins, pa, &fq);
+    _PyJitRewrite rw;
+    if (!_PyJitSimplify_Pattern(ir, ins, pa, &fq, &rw)) {
+        return 0;
+    }
     if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
         ir->ins[rw.ref].rep == ins->rep)
     {
@@ -4157,7 +4163,13 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
             }
         }
 
-        _PyJitRewrite rw = _PyJitSimplify_Pattern(ir, ins, a, NULL);
+        if (!_PyJitSimplify_OpHasPattern(ins->op)) {
+            continue;
+        }
+        _PyJitRewrite rw;
+        if (!_PyJitSimplify_Pattern(ir, ins, a, NULL, &rw)) {
+            continue;
+        }
         if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
             ir->ins[rw.ref].rep == ins->rep)
         {

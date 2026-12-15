@@ -1191,6 +1191,23 @@ trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
             return 1;
         }
         if (ins->op == _PyJIT_OP_obj_LoadField &&
+            ins->field == _PyJIT_FIELD_Frame_slots &&
+            ins->nargs == 1 && ins->imm >= 0 &&
+            _PyJitIR_Operands(ir, ins)[0] == c->act.frame &&
+            c->act.code != NULL && c->act.code->_co_exec != NULL)
+        {
+            const _PyCodeExec *exec = c->act.code->_co_exec;
+            uint32_t slot = (uint32_t)ins->imm;
+            if (exec->const_image != NULL &&
+                slot >= exec->const_first &&
+                slot < exec->const_first + exec->nconst)
+            {
+                *out_word = (int64_t)_PyValue_Word(
+                    exec->const_image[slot - exec->const_first]);
+                return 1;
+            }
+        }
+        if (ins->op == _PyJIT_OP_obj_LoadField &&
             ins->field == _PyJIT_FIELD_Tuple_items &&
             ins->nargs == 1 && ins->imm >= 0)
         {
@@ -1348,6 +1365,22 @@ trace_isinstance_x_kind(compiler *c, _PyJitRef x_val)
 static int
 trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
 {
+    const _PyJitIR *ir = c->ir;
+    _PyJitRef cur = val_val;
+    for (int hops = 0; hops < 4 && cur < ir->nins; hops++) {
+        const _PyJitIns *ins = &ir->ins[cur];
+        if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+            cur = _PyJitIR_Operands(ir, ins)[0];
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_val_None ||
+            ins->op == _PyJIT_OP_val_TruthObject) {
+            return _PyJIT_DICT_VAL_NON_GC;
+        }
+        break;
+    }
+    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = ir->nins;
     int64_t vword = 0;
     if (trace_resolve_const_word(c, val_val, &vword)) {
         PyValueBorrow vv = { (uintptr_t)vword };
@@ -1355,26 +1388,52 @@ trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
             return _PyJIT_DICT_VAL_NON_GC;
         }
         PyObject *vo = PyValue_AsKnownObjectBorrow(vv);
-        return (vo->ob_flags & _Py_OBJ_HAVE_GC)
-            ? _PyJIT_DICT_VAL_KNOWN_OBJ : _PyJIT_DICT_VAL_NON_GC;
+        if ((vo->ob_flags & _Py_OBJ_HAVE_GC) == 0) {
+            return _PyJIT_DICT_VAL_NON_GC;
+        }
+        if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_OBJECT, NULL,
+                               val_val, at) == 1) {
+            return _PyJIT_DICT_VAL_KNOWN_OBJ;
+        }
+        return _PyJIT_DICT_VAL_UNKNOWN;
     }
     uint8_t k = kind_of(c, val_val);
     if (k == _PyTRACE_KIND_INT || k == _PyTRACE_KIND_FLOAT) {
         return _PyJIT_DICT_VAL_NON_GC;
     }
-    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-    uint32_t at = c->ir->nins;
     if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_INLINE_NUMBER, NULL,
                            val_val, at) == 1 ||
         _PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyUnicode_Type,
                            val_val, at) == 1 ||
         _PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyBytes_Type,
+                           val_val, at) == 1 ||
+        _PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyBool_Type,
+                           val_val, at) == 1 ||
+        _PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &_PyNone_Type,
                            val_val, at) == 1) {
         return _PyJIT_DICT_VAL_NON_GC;
     }
     if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_OBJECT, NULL,
                            val_val, at) == 1) {
         return _PyJIT_DICT_VAL_KNOWN_OBJ;
+    }
+    int root_pos = _PyTraceExpand_RootOf(c, val_val);
+    if (root_pos >= 0) {
+        for (int m = 0; m < c->w.entry->nfacts; m++) {
+            const _PyTraceFact *f = &c->w.entry->facts[m];
+            if (f->operand == root_pos && f->type != 0 &&
+                f->tag != _PyTrace_TAG_INT && f->tag != _PyTrace_TAG_FLOAT)
+            {
+                _PyJitRef is_obj = emit_pure(
+                    c, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL,
+                    _PyJIT_OWN_NONE, 0, 0, &val_val, 1);
+                if (!failed(c) &&
+                    _PyTraceExpand_GuardWith(c, is_obj, 1, 0) == 0) {
+                    return _PyJIT_DICT_VAL_KNOWN_OBJ;
+                }
+                break;
+            }
+        }
     }
     return _PyJIT_DICT_VAL_UNKNOWN;
 }

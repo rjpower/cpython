@@ -2034,8 +2034,8 @@ emit_push_init_body(const MJInlineSite *site, uint16_t *next_slot,
     /* ob_refcnt = 2 (one for *home, one for child->slots[0]); reftotal += 2
      * (1 inside freelist/mi_heap pop + 1 here). */
     int64_t rc_gc2 = mj_pack_refcnt_full(2, _Py_OBJ_HAVE_GC);
-    _PyMethodJit_BeStoreAtOff(
-        &ibe, obj, (int64_t)offsetof(PyObject, ob_refcnt_full),
+    _PyMethodJit_BeInitField(
+        &ibe, obj, _PyJIT_FIELD_Object_refcnt_full, -1,
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, rc_gc2));
     be_emit_inc_reftotal(&ibe);
     /* Transfer *home's owned reference to tp directly into obj->ob_type. */

@@ -885,7 +885,7 @@ assert od.get("alpha") == ("override", 5)
         # Dict.keys is hoisted out of the loop body into the pre-loop prologue
         self.assertIn("Dict.keys", first_trace)
         self.assertNotIn("Dict.keys", loop_body)
-        self.assertIn("mem.Load16", loop_body)
+        self.assertIn("mem.Load32", loop_body)
 
     def test_trace_inlines_str_startswith_endswith(self):
         code = """

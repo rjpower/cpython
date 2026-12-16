@@ -42,6 +42,13 @@ typedef struct {
     uint8_t   has_tuple_track;
 } MJPassCtx;
 
+/* Pass run() return bitmask (>0 changed, 0 unchanged, <0 error) */
+enum {
+    MJ_PASS_UNCHANGED   = 0,
+    MJ_PASS_CHANGED_IR  = 1 << 0,
+    MJ_PASS_CHANGED_CFG = 1 << 1,
+};
+
 typedef struct {
     _PyJitPassMeta meta;
     int (*run)(MJMethod *m, MJPassCtx *ctx); /* >0 changed, 0 unchanged, <0 err */

@@ -46,9 +46,10 @@ _PyJitOs_FindTextRange(uintptr_t *lo, uintptr_t *hi)
 
 #if defined(__aarch64__)
 
-/* Nested unsealed code-block depth for Apple Silicon MAP_JIT; callers hold
- * the JIT memory mutex in Python/jit/core/memory.c. */
-static size_t map_jit_rw_depth;
+/* Per-thread nested unsealed code-block depth for Apple Silicon MAP_JIT.
+ * Hardware W^X (pthread_jit_write_protect_np) is per-thread, so each thread
+ * maintains its own nesting counter and must pair Begin/End on the same thread. */
+static _Thread_local size_t map_jit_rw_depth;
 
 void *
 _PyJitOs_ReserveRange(void *hint, size_t size, int for_code)

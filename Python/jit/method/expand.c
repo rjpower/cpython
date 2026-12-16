@@ -3824,20 +3824,7 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 h == ROP_HANDLER_CallKw_BoundMethod ||
                 h == ROP_HANDLER_CallEx_Py) ? 1 : 0;
             MJBlock *b = be_block(be);
-            b->term = MJ_TERM_EXIT_DISPATCH;
-            b->u.dispatch.frame = child;
-            b->u.dispatch.pc = _PyJIT_NO_REF;  // load child->instr_ptr (or ir_words)
-            b->u.dispatch.entry_zero = is_entry_zero;
-            b->u.dispatch.fast_call = 0;
-            b->u.dispatch.has_unpack2 = 0;
-            b->u.dispatch.direct_ret1 = 0;
-            b->u.dispatch.direct_ret2 = 0;
-            b->u.dispatch.tail_tuple2 = 0;
-            b->u.dispatch.ret1_bid = -1;
-            b->u.dispatch.ret2_bid = -1;
-            b->u.dispatch.tail_t2_bid = -1;
-            b->u.dispatch.ret_tpl0 = -1;
-            b->u.dispatch.ret_tpl1 = -1;
+            _PyMethodJit_InitExitDispatch(b, child, _PyJIT_NO_REF, is_entry_zero);
             if (m->tier == MJ_TIER_OPT && !b->is_cold && wc->raw_miss_bid < 0 &&
                 (h == ROP_HANDLER_Call_Exact ||
                  h == ROP_HANDLER_Call_BoundExact ||
@@ -3918,10 +3905,7 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
             _PyJitRef to_frame = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
             _PyJitRef to_pc = wc_arg_ref(wc, be, TPL_ARG(t, op, 1), _PyJIT_REP_PTR);
             MJBlock *b = be_block(be);
-            b->term = MJ_TERM_EXIT_DISPATCH;
-            b->u.dispatch.frame = to_frame;
-            b->u.dispatch.pc = to_pc;
-            b->u.dispatch.entry_zero = 0;
+            _PyMethodJit_InitExitDispatch(b, to_frame, to_pc, 0);
             return 0;
         }
         default:
@@ -4781,30 +4765,17 @@ try_expand_leaf_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_be)
     }
 
     MJBlock *b = be_block(ebb_be);
-    b->term = MJ_TERM_EXIT_DISPATCH;
-    b->u.dispatch.frame = fn_obj;
-    b->u.dispatch.pc = is_bound ? receiver : _PyJIT_NO_REF;
-    b->u.dispatch.entry_zero = 0;
-    b->u.dispatch.fast_call = 0;
+    _PyMethodJit_InitExitDispatch(
+        b, fn_obj, is_bound ? receiver : _PyJIT_NO_REF, 0);
     b->u.dispatch.leaf_call = 1;
     b->u.dispatch.leaf_argc = (uint8_t)want_argc;
     b->u.dispatch.leaf_is_bound = (uint8_t)is_bound;
     b->u.dispatch.leaf_is_self = (uint8_t)is_self;
-    b->u.dispatch.leaf_direct_ret = 0;
-    b->u.dispatch.has_unpack2 = 0;
-    b->u.dispatch.direct_ret1 = 0;
-    b->u.dispatch.direct_ret2 = 0;
-    b->u.dispatch.tail_tuple2 = 0;
     b->u.dispatch.call_w = w;
     b->u.dispatch.ret_w = ret_w;
     b->u.dispatch.dst_slot = (uint16_t)IR_A(head);
     b->u.dispatch.leaf_callee_exec = callee_exec;
     b->u.dispatch.leaf_fb_bid = fallback_bid;
-    b->u.dispatch.ret1_bid = -1;
-    b->u.dispatch.ret2_bid = -1;
-    b->u.dispatch.tail_t2_bid = -1;
-    b->u.dispatch.ret_tpl0 = -1;
-    b->u.dispatch.ret_tpl1 = -1;
     for (int i = 0; i < MJ_LEAF_MAX_ARGS; i++) {
         b->u.dispatch.leaf_arg_slots[i] = arg_slots[i];
     }
@@ -5279,24 +5250,11 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
 
     uint16_t dst_slot = (uint16_t)IR_A(m->words[w]);
     MJBlock *b = be_block(ebb_be);
-    b->term = MJ_TERM_EXIT_DISPATCH;
-    b->u.dispatch.frame = child;
-    b->u.dispatch.pc = words_ref;
-    b->u.dispatch.entry_zero = 1;
+    _PyMethodJit_InitExitDispatch(b, child, words_ref, 1);
     b->u.dispatch.fast_call = 1;
-    b->u.dispatch.leaf_call = 0;
-    b->u.dispatch.has_unpack2 = 0;
-    b->u.dispatch.direct_ret1 = 0;
-    b->u.dispatch.direct_ret2 = 0;
-    b->u.dispatch.tail_tuple2 = 0;
     b->u.dispatch.call_w = w;
     b->u.dispatch.ret_w = pc.ret_w;
     b->u.dispatch.dst_slot = dst_slot;
-    b->u.dispatch.ret1_bid = -1;
-    b->u.dispatch.ret2_bid = -1;
-    b->u.dispatch.tail_t2_bid = -1;
-    b->u.dispatch.ret_tpl0 = -1;
-    b->u.dispatch.ret_tpl1 = -1;
     if (m->can_fast_tuple2 && m->winfo[w].tuple2_call_ret_w == pc.ret_w) {
         b->u.dispatch.tail_tuple2 = 1;
     }

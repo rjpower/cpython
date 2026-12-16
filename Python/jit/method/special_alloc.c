@@ -49,8 +49,7 @@ _PyMethodSpecial_TryInlineAllocTuple(const MJInlineSite *site, MJBlockEmit *be,
     _PyMethodJit_BeStoreTpl(
         be, (uint16_t)ok_pslot,
         _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, empty_word));
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
+    _PyMethodOpt_BlockSetTermJump(m, be->bid, ok_bid);
     return m->failed ? -1 : 1;
 }
 
@@ -237,8 +236,7 @@ emit_mi_heap_pop_in_block(MJBlockEmit *mbe, int heap_id, size_t alloc_bytes,
     be_store_field(mbe, page, _PyJIT_FIELD_MiPage_used, -1, used1);
     be_emit_inc_reftotal(mbe);
     _PyMethodJit_BeStoreTpl(mbe, (uint16_t)obj_slot, block);
-    be_block(mbe)->term = MJ_TERM_JUMP;
-    be_block(mbe)->succ[0] = init_bid;
+    _PyMethodOpt_BlockSetTermJump(mbe->m, mbe->bid, init_bid);
     return 0;
 }
 #endif
@@ -305,9 +303,7 @@ emit_freelist_or_mi_heap_pop_ex(MJMethod *m, uint32_t py_word,
     be_store_field(be, fl, _PyJIT_FIELD_FreeList_size, -1, sz1);
     be_emit_inc_reftotal(be);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)obj_slot, head);
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = init_bid;
-    be_block(be)->succ[1] = -1;
+    _PyMethodOpt_BlockSetTermJump(m, be->bid, init_bid);
     return m->failed ? -1 : 0;
 }
 
@@ -421,9 +417,7 @@ emit_inline_gc_alloc_desc(const MJInlineSite *site, MJBlockEmit *be,
     if (finish_to_ok) {
 #ifdef _Py_NO_GC_HEAD
         if (desc->uncounted_gc) {
-            MJBlock *ib = be_block(ibe);
-            ib->term = MJ_TERM_JUMP;
-            ib->succ[0] = ok_bid;
+            _PyMethodOpt_BlockSetTermJump(m, ibe->bid, ok_bid);
             return m->failed ? -1 : 0;
         }
 #endif
@@ -1327,9 +1321,7 @@ _PyMethodSpecial_EmitGcTrackFreshTo(MJBlockEmit *be, _PyJitRef obj_ptr,
 #else
     (void)obj_tpl_slot;
     _PyMethodSpecial_EmitGcTrackFresh(be, obj_ptr);
-    MJBlock *b = be_block(be);
-    b->term = MJ_TERM_JUMP;
-    b->succ[0] = next_bid;
+    _PyMethodOpt_BlockSetTermJump(be->m, be->bid, next_bid);
     return be->m->failed ? -1 : 0;
 #endif
 }

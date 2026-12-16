@@ -276,10 +276,13 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
         }
         int32_t orig_tgt = m->blocks[bi].guard_targets[g];
         /* Collect all fixups for guard g */
-        MJGuardFixup gfix[16];
+        MJGuardFixup gfix[MJ_MAX_GUARD_FIXUPS];
+        static_assert(Py_ARRAY_LENGTH(gfix) == MJ_MAX_GUARD_FIXUPS,
+                      "gfix must hold all MJ_MAX_GUARD_FIXUPS fixups");
         int ngfix = 0;
-        for (int j = i; j < fl->n && ngfix < 16; j++) {
+        for (int j = i; j < fl->n; j++) {
             if (fl->items[j].guard_idx == g) {
+                assert(ngfix < MJ_MAX_GUARD_FIXUPS);
                 gfix[ngfix++] = fl->items[j];
             }
         }
@@ -306,8 +309,7 @@ mj_apply_guard_fixups(MJMethod *m, uint32_t bi, const MJGuardFixupList *fl)
             _PyJitRef d = _PyMethodJit_BeDup(&fbe, v);
             _PyMethodJit_BeStoreHome(&fbe, fx->temp_slot, d);
         }
-        m->blocks[fix_bid].term = MJ_TERM_JUMP;
-        m->blocks[fix_bid].succ[0] = orig_tgt;
+        _PyMethodOpt_BlockSetTermJump(m, fix_bid, orig_tgt);
         if (m->failed) {
             return -1;
         }
@@ -376,6 +378,9 @@ mj_dup_uses_borrowing(const MJBlock *b, _PyJitRef ref, uint32_t limit_k,
     }
     for (uint32_t k = (uint32_t)ref + 1; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
+        if (ins->keeper == ref && k >= limit_k) {
+            return 0;
+        }
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] != ref) {
@@ -486,6 +491,9 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
                 ok = 0;
             }
             else {
+                if (ins->keeper == (_PyJitRef)dup_k) {
+                    ok = 0;
+                }
                 const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
                 for (int ai = 0; ai < ins->nargs; ai++) {
                     if (args[ai] == (_PyJitRef)dup_k &&
@@ -685,6 +693,9 @@ mj_find_succ_prefix_retire(const MJBlock *sb, int temp_slot, MJSuccRetire *out)
             continue;
         }
         const _PyJitIns *ins = &ir->ins[k];
+        if (ins->keeper == (_PyJitRef)ld_k) {
+            return 0;
+        }
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] == (_PyJitRef)ld_k) {
@@ -906,6 +917,20 @@ mj_elide_cross_block_retires(MJMethod *m, uint32_t bi, int nfixed,
 /* Whole-method borrowed-RC elision pass: deletes proven-uncounted own.Dup /
  * own.Close, cancels intra-block and cross-block borrowed own.Dup/own.Close
  * pairs, and defers own.Dup on uncounted-guarded temps to cold guard fixups. */
+typedef struct {
+    uint32_t *pred_count;
+    uint32_t nb;
+} MJRcPredCtx;
+
+static void
+mj_rc_count_pred_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJRcPredCtx *pc = (MJRcPredCtx *)vctx;
+    if (edge->target >= 0 && (uint32_t)edge->target < pc->nb) {
+        pc->pred_count[edge->target]++;
+    }
+}
+
 int
 _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
 {
@@ -947,22 +972,12 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
             pred_count[m->winfo[w].entry_block]++;
         }
     }
+    MJRcPredCtx pctx = { .pred_count = pred_count, .nb = orig_nb };
     for (uint32_t bi = 0; bi < orig_nb; bi++) {
         if (!reach[bi]) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
-        int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
-        for (int i = 0; i < ns; i++) {
-            pred_count[succs[i]]++;
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            if (b->guard_targets[g] >= 0) {
-                pred_count[b->guard_targets[g]]++;
-            }
-        }
+        _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_rc_count_pred_cb, &pctx);
     }
 
     int nfixed = _PyCode_IRFixed(m->code);
@@ -1014,9 +1029,12 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
         }
     }
     if (any_changed) {
-        _PyMethodJit_VerifyIR(m, "rc");
+        _PyMethodJit_VerifyIR(m, MJ_VERIFY_RC, NULL);
     }
-    return any_changed;
+    return any_changed
+        ? (m->nblocks != orig_nb ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
+                                 : MJ_PASS_CHANGED_IR)
+        : MJ_PASS_UNCHANGED;
 }
 
 
@@ -1210,6 +1228,9 @@ mj_reg_ref_only_used_by(const MJBlock *b, _PyJitRef ref, uint32_t only_k)
             continue;
         }
         const _PyJitIns *ins = &ir->ins[k];
+        if (ins->keeper == ref) {
+            return 0;
+        }
         const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (a[i] == ref) {
@@ -1666,17 +1687,13 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
 }
 
 static int
-mj_elide_dom_region_temps(MJMethod *m, int nfixed, MJDomTree *reuse_dt)
+mj_elide_dom_region_temps(MJMethod *m, int nfixed, const MJDomTree *reuse_dt)
 {
     uint32_t orig_nb = m->nblocks;
     MJDomTree local_dt;
-    MJDomTree *dt = reuse_dt;
-    if (dt != NULL) {
-        if (dt->idom[dt->root] < 0) {
-            _PyMethodOpt_DomComputeIdom(dt, dt->idom[dt->root] == -2);
-        }
-    }
-    else {
+    const MJDomTree *dt = (reuse_dt != NULL && reuse_dt->idom[reuse_dt->root] >= 0)
+        ? reuse_dt : NULL;
+    if (dt == NULL) {
         if (_PyMethodOpt_DomBuild(m, &local_dt, MJ_DOM_F_IDOM) <= 0) {
             return 0;
         }
@@ -2179,11 +2196,12 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
     if (m->code == NULL || m->nblocks < 2) {
         return 0;
     }
-    MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    const MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
     if (shared_dt != NULL) {
         assert(shared_dt->nb == m->nblocks);
     }
-    uint32_t reach_nb = m->nblocks;
+    uint32_t orig_nb = m->nblocks;
+    uint32_t reach_nb = orig_nb;
     uint8_t *reach = (shared_dt != NULL) ? shared_dt->reach : mj_alloc_reach(m);
     if (reach == NULL) {
         return 0;
@@ -2200,9 +2218,6 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
         if (reg_changed < 0) {
             return -1;
         }
-        if (shared_dt != NULL && shared_dt->idom[shared_dt->root] >= 0) {
-            ctx->valid_an |= MJ_AN_DOM_IDOM;
-        }
         if (reg_changed || reach_nb != m->nblocks) {
             reach = mj_alloc_reach(m);
             reach_nb = m->nblocks;
@@ -2214,7 +2229,12 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
             return -1;
         }
     }
-    return (reg_changed || move_changed) ? 1 : 0;
+    if (!reg_changed && !move_changed) {
+        return MJ_PASS_UNCHANGED;
+    }
+    return (m->nblocks != orig_nb || reg_changed)
+        ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
+        : MJ_PASS_CHANGED_IR;
 }
 
 

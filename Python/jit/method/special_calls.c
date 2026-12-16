@@ -490,10 +490,7 @@ emit_call_poly_exact_inline(MJMethod *m, uint32_t w, int32_t entry_bid,
         &pbe, ptstate, pframe, child, dst_slot, &m->words[w + wlen]);
     _PyMethodJit_BePublishIp(&pbe);
     MJBlock *pb = be_block(&pbe);
-    pb->term = MJ_TERM_EXIT_DISPATCH;
-    pb->u.dispatch.frame = child;
-    pb->u.dispatch.pc = _PyJIT_NO_REF;
-    pb->u.dispatch.entry_zero = 1;
+    _PyMethodJit_InitExitDispatch(pb, child, _PyJIT_NO_REF, 1);
     return m->failed ? -1 : probe_bid;
 }
 #endif
@@ -599,10 +596,7 @@ _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w, int32_t entry_bid,
 
         _PyMethodJit_BePublishIp(&be);
         MJBlock *b = be_block(&be);
-        b->term = MJ_TERM_EXIT_DISPATCH;
-        b->u.dispatch.frame = child;
-        b->u.dispatch.pc = _PyJIT_NO_REF;
-        b->u.dispatch.entry_zero = 1;
+        _PyMethodJit_InitExitDispatch(b, child, _PyJIT_NO_REF, 1);
     }
     return m->failed ? -1 : 0;
 }
@@ -705,10 +699,7 @@ expand_for_iter_gen(MJMethod *m, uint32_t w)
     _PyMethodJit_BeLinkCalleeFrame(
         &cbe, tstate, frame, child, dst_slot, &m->words[w + 1]);
     MJBlock *cb = be_block(&cbe);
-    cb->term = MJ_TERM_EXIT_DISPATCH;
-    cb->u.dispatch.frame = child;
-    cb->u.dispatch.pc = _PyJIT_NO_REF;
-    cb->u.dispatch.entry_zero = 0;
+    _PyMethodJit_InitExitDispatch(cb, child, _PyJIT_NO_REF, 0);
     return m->failed ? -1 : 0;
 }
 
@@ -814,10 +805,7 @@ expand_send_gen(MJMethod *m, uint32_t w)
     _PyMethodJit_BeLinkCalleeFrame(
         &cbe, tstate, frame, child, val_slot, &m->words[w + 1]);
     MJBlock *cb = be_block(&cbe);
-    cb->term = MJ_TERM_EXIT_DISPATCH;
-    cb->u.dispatch.frame = child;
-    cb->u.dispatch.pc = _PyJIT_NO_REF;
-    cb->u.dispatch.entry_zero = 0;
+    _PyMethodJit_InitExitDispatch(cb, child, _PyJIT_NO_REF, 0);
     return m->failed ? -1 : 0;
 }
 
@@ -959,10 +947,7 @@ gen_emit_yield_py_commit(MJBlockEmit *be, _PyJitRef tstate, _PyJitRef frame,
     _PyJitRef ret_pc = _PyMethodJit_BeLoadFieldCached(
         be, consumer, _PyJIT_FIELD_Frame_return_pc, _PyJIT_REP_PTR, -1);
     MJBlock *b = be_block(be);
-    b->term = MJ_TERM_EXIT_DISPATCH;
-    b->u.dispatch.frame = consumer;
-    b->u.dispatch.pc = ret_pc;
-    b->u.dispatch.entry_zero = 0;
+    _PyMethodJit_InitExitDispatch(b, consumer, ret_pc, 0);
 }
 
 static int
@@ -1590,10 +1575,7 @@ gen_emit_return_finish_py(MJMethod *m, uint32_t w, MJBlockEmit *fbe,
     gen_emit_dec_reftotal(fbe, ts);
     _PyMethodJit_BeInitField(fbe, cons, _PyJIT_FIELD_Frame_instr_ptr, -1, after);
     MJBlock *fb = be_block(fbe);
-    fb->term = MJ_TERM_EXIT_DISPATCH;
-    fb->u.dispatch.frame = cons;
-    fb->u.dispatch.pc = after;
-    fb->u.dispatch.entry_zero = 0;
+    _PyMethodJit_InitExitDispatch(fb, cons, after, 0);
 
     /* Refcnt == 1 path in .cold: open departure window, run
      * own.CloseCompletedReceiver, drain finalizers if pending, dispatch. */
@@ -1639,10 +1621,7 @@ gen_emit_return_finish_py(MJMethod *m, uint32_t w, MJBlockEmit *fbe,
         &dpbe, dp_cons, _PyJIT_FIELD_Frame_return_pc, _PyJIT_REP_PTR, -1);
     _PyMethodJit_BeInitField(&dpbe, dp_cons, _PyJIT_FIELD_Frame_instr_ptr, -1, dp_pc);
     MJBlock *dpb = be_block(&dpbe);
-    dpb->term = MJ_TERM_EXIT_DISPATCH;
-    dpb->u.dispatch.frame = dp_cons;
-    dpb->u.dispatch.pc = dp_pc;
-    dpb->u.dispatch.entry_zero = 0;
+    _PyMethodJit_InitExitDispatch(dpb, dp_cons, dp_pc, 0);
     return 0;
 }
 

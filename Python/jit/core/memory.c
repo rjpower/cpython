@@ -121,6 +121,19 @@ static struct {
     JitSlab *buckets[JIT_MEM_NPOOLS][SLAB_NUM_BUCKETS];
 } memory;
 
+static int
+range_within_span(uintptr_t base, size_t res_size,
+                  uintptr_t low, uintptr_t high, uintptr_t max_span)
+{
+    if (base > UINTPTR_MAX - res_size) {
+        return 0;
+    }
+    uintptr_t end = base + res_size;
+    uintptr_t lo = base < low ? base : low;
+    uintptr_t hi = end > high ? end : high;
+    return (hi - lo) < max_span;
+}
+
 /* Reserve address space such that the whole reservation and the text lie in
    a window of less than _PyJIT_CODE_MAX_SPAN: above the text first, then below. */
 static uint8_t *
@@ -134,7 +147,15 @@ reserve_near(uintptr_t low, uintptr_t high)
     {
         void *p = _PyJitOs_ReserveRange((void *)a, res_size, 1);
         if (p != NULL) {
-            return (uint8_t *)p;
+            if (range_within_span((uintptr_t)p, res_size, low, high, max_span)) {
+                return (uint8_t *)p;
+            }
+            _PyJitOs_UnmapRange(p, res_size);
+            if ((uintptr_t)p != a) {
+                /* OS ignored hint (e.g. Darwin arm64 MAP_JIT): retrying with
+                   another hint cannot move the reservation closer. */
+                return NULL;
+            }
         }
     }
     uintptr_t low_aligned = low & ~(SEARCH_STRIDE - 1);
@@ -145,7 +166,13 @@ reserve_near(uintptr_t low, uintptr_t high)
         {
             void *p = _PyJitOs_ReserveRange((void *)a, res_size, 1);
             if (p != NULL) {
-                return (uint8_t *)p;
+                if (range_within_span((uintptr_t)p, res_size, low, high, max_span)) {
+                    return (uint8_t *)p;
+                }
+                _PyJitOs_UnmapRange(p, res_size);
+                if ((uintptr_t)p != a) {
+                    return NULL;
+                }
             }
         }
     }
@@ -1325,22 +1352,28 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
         JitChunk *chunk = memory.chunks != NULL ? &memory.chunks[chunk_index(first)] : NULL;
         if (chunk != NULL && chunk->is_thp) {
             if (!chunk->thp_is_rx) {
+                _PyJitOs_CodeWriteBegin();
                 memcpy(at, bytes, n);
                 _PyJitOs_FlushIcache(at, n);
+                _PyJitOs_CodeWriteEnd();
                 rc = 0;
             }
             else if (chunk_ensure_rw(chunk_index(first)) < 0) {
                 rc = -1;
             }
             else {
+                _PyJitOs_CodeWriteBegin();
                 memcpy(at, bytes, n);
                 _PyJitOs_FlushIcache(at, n);
+                _PyJitOs_CodeWriteEnd();
                 rc = chunk_ensure_rx(chunk_index(first));
             }
         }
         else if (!slab->is_rx) {
+            _PyJitOs_CodeWriteBegin();
             memcpy(at, bytes, n);
             _PyJitOs_FlushIcache(at, n);
+            _PyJitOs_CodeWriteEnd();
             rc = 0;
         }
         else if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RW) < 0) {

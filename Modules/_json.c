@@ -129,6 +129,9 @@ static int
 _steal_accumulate(PyUnicodeWriter *writer, PyObject *stolen);
 static int
 encoder_write_string(PyEncoderObject *s, PyUnicodeWriter *writer, PyObject *obj);
+static int
+encoder_write_float(PyEncoderObject *s, PyUnicodeWriter *writer, double i);
+
 static PyObject *
 encoder_encode_float(PyEncoderObject *s, PyValueBorrow obj);
 
@@ -1619,6 +1622,43 @@ value_float_as_double(PyValueBorrow obj)
     return PyFloat_AS_DOUBLE(PyValue_AsKnownObjectBorrow(obj));
 }
 
+static int
+encoder_write_float(PyEncoderObject *s, PyUnicodeWriter *writer, double i)
+{
+    if (!isfinite(i)) {
+        if (!s->allow_nan) {
+            PyObject *text = float_repr_text(i);
+            if (text == NULL) {
+                return -1;
+            }
+            PyErr_Format(
+                    PyExc_ValueError,
+                    "Out of range float values are not JSON compliant: %U",
+                    text
+                    );
+            Py_DECREF(text);
+            return -1;
+        }
+        if (i > 0) {
+            return PyUnicodeWriter_WriteASCII(writer, "Infinity", 8);
+        }
+        else if (i < 0) {
+            return PyUnicodeWriter_WriteASCII(writer, "-Infinity", 9);
+        }
+        else {
+            return PyUnicodeWriter_WriteASCII(writer, "NaN", 3);
+        }
+    }
+    char *buf = PyOS_double_to_string(i, 'r', 0, Py_DTSF_ADD_DOT_0, NULL);
+    if (buf == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    int rv = PyUnicodeWriter_WriteASCII(writer, buf, (Py_ssize_t)strlen(buf));
+    PyMem_Free(buf);
+    return rv;
+}
+
 static PyObject *
 encoder_encode_float(PyEncoderObject *s, PyValueBorrow obj)
 {
@@ -1766,10 +1806,7 @@ encoder_listencode_obj(PyEncoderObject *s, PyUnicodeWriter *writer,
         if (PyValue_IsInlineInt(obj_value)) {
             return write_inline_int(writer, obj_value);
         }
-        PyObject *encoded = encoder_encode_float(s, obj_value);
-        if (encoded == NULL)
-            return -1;
-        return _steal_accumulate(writer, encoded);
+        return encoder_write_float(s, writer, PyValue_InlineFloat(obj_value));
     }
 
     if (obj == Py_None) {
@@ -1797,10 +1834,7 @@ encoder_listencode_obj(PyEncoderObject *s, PyUnicodeWriter *writer,
         return _steal_accumulate(writer, encoded);
     }
     else if (PyFloat_Check(obj)) {
-        PyObject *encoded = encoder_encode_float(s, obj_value);
-        if (encoded == NULL)
-            return -1;
-        return _steal_accumulate(writer, encoded);
+        return encoder_write_float(s, writer, PyFloat_AS_DOUBLE(obj));
     }
     else if (PyList_Check(obj) || PyTuple_Check(obj)) {
         if (_Py_EnterRecursiveCall(" while encoding a JSON object"))
@@ -2078,16 +2112,54 @@ _encoder_iterate_fast_seq_lock_held(PyEncoderObject *s, PyUnicodeWriter *writer,
     PyObject *seq, PyObject *s_fast,
     Py_ssize_t indent_level, PyObject *indent_cache, PyObject *separator)
 {
+    bool is_list = PyList_Check(s_fast);
+    bool sep_ascii = PyUnicode_IS_ASCII(separator);
+    const char *sep_data = sep_ascii ? (const char *)PyUnicode_1BYTE_DATA(separator) : NULL;
+    Py_ssize_t sep_len = sep_ascii ? PyUnicode_GET_LENGTH(separator) : 0;
     for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(s_fast); i++) {
+        PyValueBorrow item = is_list
+            ? PyList_GET_VALUE(s_fast, i)
+            : PyTuple_GET_VALUE(s_fast, i);
+        if (PyValue_IsInlineFloat(item)) {
+            if (i) {
+                int sep_rc = sep_ascii
+                    ? PyUnicodeWriter_WriteASCII(writer, sep_data, sep_len)
+                    : PyUnicodeWriter_WriteStr(writer, separator);
+                if (sep_rc < 0) {
+                    return -1;
+                }
+            }
+            if (encoder_write_float(s, writer, PyValue_InlineFloat(item)) < 0) {
+                _PyErr_FormatNote("when serializing %T item %zd", seq, i);
+                return -1;
+            }
+            continue;
+        }
+        if (PyValue_IsInlineInt(item)) {
+            if (i) {
+                int sep_rc = sep_ascii
+                    ? PyUnicodeWriter_WriteASCII(writer, sep_data, sep_len)
+                    : PyUnicodeWriter_WriteStr(writer, separator);
+                if (sep_rc < 0) {
+                    return -1;
+                }
+            }
+            if (write_inline_int(writer, item) < 0) {
+                _PyErr_FormatNote("when serializing %T item %zd", seq, i);
+                return -1;
+            }
+            continue;
+        }
         // gh-142831: encoder_listencode_obj() can invoke user code
         // that mutates the sequence, so hold a strong reference.
         // The loop condition checked i against the size just now, and nothing
         // ran since, so the slot is live; the retain below makes it ours.
-        PyValue objv = PyValue_DUP(PyList_Check(s_fast)
-            ? PyList_GET_VALUE(s_fast, i)
-            : PyTuple_GET_VALUE(s_fast, i));
+        PyValue objv = PyValue_DUP(item);
         if (i) {
-            if (PyUnicodeWriter_WriteStr(writer, separator) < 0) {
+            int sep_rc = sep_ascii
+                ? PyUnicodeWriter_WriteASCII(writer, sep_data, sep_len)
+                : PyUnicodeWriter_WriteStr(writer, separator);
+            if (sep_rc < 0) {
                 PyValue_CLOSE(objv);
                 return -1;
             }

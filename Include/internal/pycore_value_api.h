@@ -147,6 +147,16 @@ _PyBorrow_CommitStolenItem(int res, PyObject *pinned)
 }
 
 
+/* Public value-aware scalar inspection & extraction symbols exported for
+   external extensions (declared in Include/cpython/pyvalue_borrow_compat.h). */
+PyAPI_FUNC(int) _PyValue_IsNullPublic(PyValue value);
+PyAPI_FUNC(int) _PyValue_IsObjectPublic(PyValue value);
+PyAPI_FUNC(int) _PyValue_IsInlineIntPublic(PyValue value);
+PyAPI_FUNC(int) _PyValue_IsInlineFloatPublic(PyValue value);
+PyAPI_FUNC(int) PyValue_AsInt64(PyValue value, int64_t *result);
+PyAPI_FUNC(double) PyValue_AsDouble(PyValue value);
+PyAPI_FUNC(void) PyValue_Close(PyValue value);
+
 /* The marked declaration that Tools/build/check_value_api.py calls from a
    value-native unit to prove that Py_VALUE_COMPAT stops the build. It has
    no definition. */

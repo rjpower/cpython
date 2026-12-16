@@ -45,13 +45,7 @@ class longrange_iterator "longrangeiterobject *" "&PyLongRangeIter_Type"
 
 /* start, stop, step and length are owned words of exact ints (value fields,
    V5): inline when they fit, so that range(n) allocates no int. */
-typedef struct {
-    PyObject_HEAD
-    PyValue start;
-    PyValue stop;
-    PyValue step;
-    PyValue length;
-} rangeobject;
+typedef _PyRangeObject rangeobject;
 
 /* The C long of an exact int word; *overflow as PyLong_AsLongAndOverflow(). */
 static long

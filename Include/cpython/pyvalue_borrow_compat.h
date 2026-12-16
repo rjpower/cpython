@@ -46,27 +46,55 @@ _PyValueCompat_Borrow(PyObject *owned)
 }
 
 static inline PyObject *
-_PyValueCompat_ListGetItem(PyObject *op, Py_ssize_t i)
-{
-    return _PyList_BorrowItem(op, i);
-}
-
-static inline PyObject *
 _PyValueCompat_ListGetItemUnchecked(PyObject *op, Py_ssize_t i)
 {
+#if !defined(Py_LIMITED_API) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyListObject *list = _PyList_CAST(op);
+    assert(0 <= i && i < PyList_GET_SIZE(op));
+    uintptr_t w;
+    memcpy(&w, &list->ob_item[i], sizeof(w));
+    if (w > 2 && w < ((uintptr_t)1 << 48) && (w & 2) == 0) {
+        return (PyObject *)(w & ~(uintptr_t)1);
+    }
+#endif
     return _PyList_BorrowItemUnchecked(op, i);
 }
 
 static inline PyObject *
-_PyValueCompat_TupleGetItem(PyObject *op, Py_ssize_t i)
+_PyValueCompat_ListGetItem(PyObject *op, Py_ssize_t i)
 {
-    return _PyTuple_BorrowItem(op, i);
+#if !defined(Py_LIMITED_API) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyList_Check(op) && (size_t)i < (size_t)PyList_GET_SIZE(op)) {
+        return _PyValueCompat_ListGetItemUnchecked(op, i);
+    }
+#endif
+    return _PyList_BorrowItem(op, i);
 }
 
 static inline PyObject *
 _PyValueCompat_TupleGetItemUnchecked(PyObject *op, Py_ssize_t i)
 {
+#if !defined(Py_LIMITED_API) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyTupleObject *tuple = _PyTuple_CAST(op);
+    assert(0 <= i && i < PyTuple_GET_SIZE(op));
+    uintptr_t w;
+    memcpy(&w, &tuple->ob_item[i], sizeof(w));
+    if (w > 2 && w < ((uintptr_t)1 << 48) && (w & 2) == 0) {
+        return (PyObject *)(w & ~(uintptr_t)1);
+    }
+#endif
     return _PyTuple_BorrowItemUnchecked(op, i);
+}
+
+static inline PyObject *
+_PyValueCompat_TupleGetItem(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyTuple_Check(op) && (size_t)i < (size_t)PyTuple_GET_SIZE(op)) {
+        return _PyValueCompat_TupleGetItemUnchecked(op, i);
+    }
+#endif
+    return _PyTuple_BorrowItem(op, i);
 }
 
 static inline PyObject *
@@ -158,9 +186,36 @@ static inline PyObject *
 _PyValueCompat_SeqFastGetItem(PyObject *seq, Py_ssize_t i)
 {
     return PyList_Check(seq)
-        ? _PyList_BorrowItemUnchecked(seq, i)
-        : _PyTuple_BorrowItemUnchecked(seq, i);
+        ? _PyValueCompat_ListGetItemUnchecked(seq, i)
+        : _PyValueCompat_TupleGetItemUnchecked(seq, i);
 }
+
+/* Public value-aware scalar inspection and extraction API.
+ * Pairs with PyList_GetValue() and PyTuple_GetValue() (cpython/listobject.h,
+ * cpython/tupleobject.h) to read inline ints and floats without boxing.
+ * Release every owned non-null PyValue with PyValue_Close(). */
+PyAPI_FUNC(int) _PyValue_IsNullPublic(PyValue value);
+PyAPI_FUNC(int) _PyValue_IsObjectPublic(PyValue value);
+PyAPI_FUNC(int) _PyValue_IsInlineIntPublic(PyValue value);
+PyAPI_FUNC(int) _PyValue_IsInlineFloatPublic(PyValue value);
+PyAPI_FUNC(int) PyValue_AsInt64(PyValue value, int64_t *result);
+PyAPI_FUNC(double) PyValue_AsDouble(PyValue value);
+PyAPI_FUNC(void) PyValue_Close(PyValue value);
+
+#ifndef Py_BUILD_CORE
+#ifndef PyValue_IsNull
+#  define PyValue_IsNull(v) _PyValue_IsNullPublic((v))
+#endif
+#ifndef PyValue_IsObject
+#  define PyValue_IsObject(v) _PyValue_IsObjectPublic((v))
+#endif
+#ifndef PyValue_IsInlineInt
+#  define PyValue_IsInlineInt(v) _PyValue_IsInlineIntPublic((v))
+#endif
+#ifndef PyValue_IsInlineFloat
+#  define PyValue_IsInlineFloat(v) _PyValue_IsInlineFloatPublic((v))
+#endif
+#endif /* !Py_BUILD_CORE */
 
 /* Owned-reference helpers shared across ports (no borrow-stack growth). */
 static inline int

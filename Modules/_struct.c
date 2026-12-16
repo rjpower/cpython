@@ -146,6 +146,13 @@ get_pylong_value(_structmodulestate *state, PyValueBorrow value)
 static int
 get_long(_structmodulestate *state, PyValueBorrow value, long *p)
 {
+    if (PyValue_IsInlineInt(value)) {
+        int64_t ival = PyValue_InlineInt64(value);
+        if (ival >= LONG_MIN && ival <= LONG_MAX) {
+            *p = (long)ival;
+            return 0;
+        }
+    }
     PyValue integer = get_pylong_value(state, value);
     if (PyValue_IsNull(integer)) {
         return -1;
@@ -162,6 +169,13 @@ get_long(_structmodulestate *state, PyValueBorrow value, long *p)
 static int
 get_ulong(_structmodulestate *state, PyValueBorrow value, unsigned long *p)
 {
+    if (PyValue_IsInlineInt(value)) {
+        int64_t ival = PyValue_InlineInt64(value);
+        if (ival >= 0 && (uint64_t)ival <= ULONG_MAX) {
+            *p = (unsigned long)ival;
+            return 0;
+        }
+    }
     PyValue integer = get_pylong_value(state, value);
     if (PyValue_IsNull(integer)) {
         return -1;
@@ -178,6 +192,10 @@ get_ulong(_structmodulestate *state, PyValueBorrow value, unsigned long *p)
 static int
 get_longlong(_structmodulestate *state, PyValueBorrow value, long long *p)
 {
+    if (PyValue_IsInlineInt(value)) {
+        *p = (long long)PyValue_InlineInt64(value);
+        return 0;
+    }
     PyValue integer = get_pylong_value(state, value);
     if (PyValue_IsNull(integer)) {
         return -1;
@@ -194,6 +212,13 @@ get_longlong(_structmodulestate *state, PyValueBorrow value, long long *p)
 static int
 get_ulonglong(_structmodulestate *state, PyValueBorrow value, unsigned long long *p)
 {
+    if (PyValue_IsInlineInt(value)) {
+        int64_t ival = PyValue_InlineInt64(value);
+        if (ival >= 0) {
+            *p = (unsigned long long)ival;
+            return 0;
+        }
+    }
     PyValue integer = get_pylong_value(state, value);
     if (PyValue_IsNull(integer)) {
         return -1;
@@ -210,6 +235,10 @@ get_ulonglong(_structmodulestate *state, PyValueBorrow value, unsigned long long
 static int
 get_ssize_t(_structmodulestate *state, PyValueBorrow value, Py_ssize_t *p)
 {
+    if (PyValue_IsInlineInt(value)) {
+        *p = (Py_ssize_t)PyValue_InlineInt64(value);
+        return 0;
+    }
     PyValue integer = get_pylong_value(state, value);
     if (PyValue_IsNull(integer)) {
         return -1;
@@ -226,6 +255,13 @@ get_ssize_t(_structmodulestate *state, PyValueBorrow value, Py_ssize_t *p)
 static int
 get_size_t(_structmodulestate *state, PyValueBorrow value, size_t *p)
 {
+    if (PyValue_IsInlineInt(value)) {
+        int64_t ival = PyValue_InlineInt64(value);
+        if (ival >= 0) {
+            *p = (size_t)ival;
+            return 0;
+        }
+    }
     PyValue integer = get_pylong_value(state, value);
     if (PyValue_IsNull(integer)) {
         return -1;
@@ -236,6 +272,27 @@ get_size_t(_structmodulestate *state, PyValueBorrow value, size_t *p)
         return -1;
     }
     *p = x;
+    return 0;
+}
+
+static inline int
+struct_as_double(_structmodulestate *state, PyValueBorrow v, double *out)
+{
+    if (PyValue_IsInlineFloat(v)) {
+        *out = PyValue_InlineFloat(v);
+        return 0;
+    }
+    if (PyValue_IsInlineInt(v)) {
+        *out = (double)PyValue_InlineInt64(v);
+        return 0;
+    }
+    double x = _PyValue_AsDouble(v);
+    if (x == -1.0 && PyErr_Occurred()) {
+        PyErr_SetString(state->StructError,
+                        "required argument is not a float");
+        return -1;
+    }
+    *out = x;
     return 0;
 }
 
@@ -749,10 +806,8 @@ np_halffloat(_structmodulestate *state, char *p, PyValueBorrow v, const formatde
 static int
 np_float(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f)
 {
-    double x = _PyValue_AsDouble(v);
-    if (x == -1 && PyErr_Occurred()) {
-        PyErr_SetString(state->StructError,
-                        "required argument is not a float");
+    double x;
+    if (struct_as_double(state, v, &x) < 0) {
         return -1;
     }
     return PyFloat_Pack4(x, p, PY_LITTLE_ENDIAN);
@@ -761,10 +816,8 @@ np_float(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f
 static int
 np_double(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f)
 {
-    double x = _PyValue_AsDouble(v);
-    if (x == -1 && PyErr_Occurred()) {
-        PyErr_SetString(state->StructError,
-                        "required argument is not a float");
+    double x;
+    if (struct_as_double(state, v, &x) < 0) {
         return -1;
     }
     memcpy(p, &x, sizeof(double));
@@ -1106,10 +1159,8 @@ bp_halffloat(_structmodulestate *state, char *p, PyValueBorrow v, const formatde
 static int
 bp_float(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f)
 {
-    double x = _PyValue_AsDouble(v);
-    if (x == -1 && PyErr_Occurred()) {
-        PyErr_SetString(state->StructError,
-                        "required argument is not a float");
+    double x;
+    if (struct_as_double(state, v, &x) < 0) {
         return -1;
     }
     return PyFloat_Pack4(x, p, 0);
@@ -1118,10 +1169,8 @@ bp_float(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f
 static int
 bp_double(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f)
 {
-    double x = _PyValue_AsDouble(v);
-    if (x == -1 && PyErr_Occurred()) {
-        PyErr_SetString(state->StructError,
-                        "required argument is not a float");
+    double x;
+    if (struct_as_double(state, v, &x) < 0) {
         return -1;
     }
     return PyFloat_Pack8(x, p, 0);
@@ -1437,10 +1486,8 @@ lp_halffloat(_structmodulestate *state, char *p, PyValueBorrow v, const formatde
 static int
 lp_float(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f)
 {
-    double x = _PyValue_AsDouble(v);
-    if (x == -1 && PyErr_Occurred()) {
-        PyErr_SetString(state->StructError,
-                        "required argument is not a float");
+    double x;
+    if (struct_as_double(state, v, &x) < 0) {
         return -1;
     }
     return PyFloat_Pack4(x, p, 1);
@@ -1449,10 +1496,8 @@ lp_float(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f
 static int
 lp_double(_structmodulestate *state, char *p, PyValueBorrow v, const formatdef *f)
 {
-    double x = _PyValue_AsDouble(v);
-    if (x == -1 && PyErr_Occurred()) {
-        PyErr_SetString(state->StructError,
-                        "required argument is not a float");
+    double x;
+    if (struct_as_double(state, v, &x) < 0) {
         return -1;
     }
     return PyFloat_Pack8(x, p, 1);
@@ -2415,9 +2460,9 @@ s_pack_internal(PyStructObject *soself, const PyValue *args,
         const formatdef *e = code->fmtdef;
         char *res = buf + code->offset;
         Py_ssize_t j = code->repeat;
-        while (j--) {
-            PyValueBorrow v = PyValue_Borrow(args[i++]);
-            if (strcmp(e->format, "s") == 0) {
+        if (e->format[0] == 's' && e->format[1] == '\0') {
+            while (j--) {
+                PyValueBorrow v = PyValue_Borrow(args[i++]);
                 Py_ssize_t n;
                 int isstring;
                 const void *p;
@@ -2440,7 +2485,12 @@ s_pack_internal(PyStructObject *soself, const PyValue *args,
                     n = code->size;
                 if (n > 0)
                     memmove(res, p, n);
-            } else if (strcmp(e->format, "p") == 0) {
+                res += code->size;
+            }
+        }
+        else if (e->format[0] == 'p' && e->format[1] == '\0') {
+            while (j--) {
+                PyValueBorrow v = PyValue_Borrow(args[i++]);
                 Py_ssize_t n;
                 int isstring;
                 const void *p;
@@ -2472,15 +2522,58 @@ s_pack_internal(PyStructObject *soself, const PyValue *args,
                 if (n > 0) {
                     *res = Py_SAFE_DOWNCAST(n, Py_ssize_t, unsigned char);
                 }
-            } else {
+                res += code->size;
+            }
+        }
+        else if (e->pack == np_double
+#if PY_LITTLE_ENDIAN
+                 || e->pack == lp_double
+#endif
+                 )
+        {
+            while (j--) {
+                PyValueBorrow v = PyValue_Borrow(args[i++]);
+                double x;
+                if (struct_as_double(state, v, &x) < 0) {
+                    return -1;
+                }
+                memcpy(res, &x, sizeof(double));
+                res += sizeof(double);
+            }
+        }
+        else if (e->pack == np_float
+#if PY_LITTLE_ENDIAN
+                 || e->pack == lp_float
+#endif
+                 )
+        {
+            while (j--) {
+                PyValueBorrow v = PyValue_Borrow(args[i++]);
+                double x;
+                if (struct_as_double(state, v, &x) < 0) {
+                    return -1;
+                }
+                float fval = (float)x;
+                if (isfinite(fval)) {
+                    memcpy(res, &fval, sizeof(float));
+                }
+                else if (PyFloat_Pack4(x, res, PY_LITTLE_ENDIAN) < 0) {
+                    return -1;
+                }
+                res += sizeof(float);
+            }
+        }
+        else {
+            while (j--) {
+                PyValueBorrow v = PyValue_Borrow(args[i++]);
                 if (e->pack(state, res, v, e) < 0) {
                     if (PyValue_LongCheck(v) && PyErr_ExceptionMatches(PyExc_OverflowError))
                         PyErr_SetString(state->StructError,
                                         "int too large to convert");
                     return -1;
                 }
+                res += code->size;
             }
-            res += code->size;
         }
     }
 
@@ -2699,6 +2792,19 @@ cache_struct_converter(PyValueBorrow module_value, PyValueBorrow fmt_value,
     if (PyValue_IsNull(fmt_value)) {
         Py_SETREF(*ptr, NULL);
         return 1;
+    }
+
+    if (PyValue_IsObject(fmt_value)
+        && PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(fmt_value)))
+    {
+        PyValue cached;
+        if (PyDict_GetValue(state->cache, fmt_value, &cached) < 0) {
+            return 0;
+        }
+        if (!PyValue_IsNull(cached)) {
+            *ptr = PyStructObject_CAST(PyValue_AsKnownObjectSteal(cached));
+            return Py_CLEANUP_SUPPORTED;
+        }
     }
 
     /* Use a str cache key: an equal str and bytes would collide and be

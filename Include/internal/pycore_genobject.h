@@ -73,6 +73,14 @@ extern PyValue _PyGen_EvalSendDirect(PyThreadState *tstate, PyGenObject *gen,
  * defined in Python/rop_externs_frame.c). Returns 0 on success, -1 on error. */
 extern int _PyGen_DrainToList(PyGenObject *gen, PyListObject *list);
 
+/* Amortized C-consumer drain loop building a tuple directly from an exact
+ * generator (stack buffer for <= 8 items; defined in Python/rop_externs_frame.c). */
+extern PyObject *_PyGen_DrainToTuple(PyGenObject *gen);
+
+/* Amortized C-consumer boolean reduction for builtin any() (stop_on_true=1)
+ * and all() (stop_on_true=0) on an exact generator (Python/rop_externs_frame.c). */
+extern PyValue _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true);
+
 /* Set StopIteration(value), or a bare StopIteration for PyValue_NULL.
    Return 0, or -1 with another exception set. StopIteration's value field
    is an object, so an inline value is boxed (value-api-m1b-m2.md, B6).

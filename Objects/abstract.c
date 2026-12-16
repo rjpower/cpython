@@ -3102,11 +3102,20 @@ PyObject *
     }
     if (PyList_CheckExact(o))
         return PyList_AsTuple(o);
+    if (PyGen_CheckExact(o)) {
+        return _PyGen_DrainToTuple((PyGenObject *)o);
+    }
 
     /* Get iterator. */
     it = _PyValue_GetIter(v);
     if (it == NULL)
         return NULL;
+
+    if (PyGen_CheckExact(it)) {
+        PyObject *tuple = _PyGen_DrainToTuple((PyGenObject *)it);
+        Py_DECREF(it);
+        return tuple;
+    }
 
     Py_ssize_t n;
     PyValue buffer[8];

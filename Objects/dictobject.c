@@ -3263,6 +3263,37 @@ int
     return dict_lookup_value(mp, key, hash, result);
 }
 
+int
+(_PyDict_ContainsValue_KnownHash)(PyDictObject *mp, PyValueBorrow key,
+                                  Py_hash_t hash)
+{
+    assert(PyAnyDict_Check(mp));
+    assert(PyValue_IsLanguageValue(key));
+    assert(hash != -1);
+#ifndef Py_GIL_DISABLED
+    PyDictKeysObject *dk = mp->ma_keys;
+    if (dk->dk_kind != DICT_KEYS_GENERAL && PyValue_IsObject(key) &&
+        PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(key)))
+    {
+        Py_ssize_t ix = unicodekeys_lookup_unicode_fast(
+            dk, _PyValue_AsKnownObjectBorrowPointer(key), hash);
+        if (ix < 0) {
+            return 0;
+        }
+        PyValue value = dk->dk_kind == DICT_KEYS_SPLIT
+            ? mp->ma_values->values[ix]
+            : DK_UNICODE_ENTRIES(dk)[ix].me_value;
+        return !PyValue_IsNull(value);
+    }
+#endif
+    PyValueBorrow value = PyValue_Borrow(PyValue_NULL);
+    Py_ssize_t ix = dict_lookup_inline(mp, key, hash, &value);
+    if (ix == DKIX_ERROR) {
+        return -1;
+    }
+    return !PyValue_IsNull(value);
+}
+
 
 static inline void
 ensure_shared_on_resize(PyDictObject *mp)
@@ -8871,11 +8902,9 @@ PyDict_ContainsString(PyObject *op, const char *key)
 int
 _PyDict_Contains_KnownHash(PyObject *op, PyObject *key, Py_hash_t hash)
 {
-    PyValue value = PyValue_NULL;
-    int status = _PyDict_GetValue_KnownHash((PyDictObject *)op, PyValue_FromObjectBorrow(key),
-                                            hash, &value);
-    PyValue_XCLOSE(value);
-    return status;
+    return _PyDict_ContainsValue_KnownHash((PyDictObject *)op,
+                                           PyValue_FromObjectBorrow(key),
+                                           hash);
 }
 
 /* Hack to implement "key in dict" */

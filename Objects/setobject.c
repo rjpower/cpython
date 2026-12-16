@@ -2297,6 +2297,58 @@ set_intersection(PySetObject *so, PyObject *other)
         return (PyObject *)result;
     }
 
+    if (PyAnyDict_CheckExact(other)) {
+        PyDictObject *other_dict = (PyDictObject *)other;
+        if (PyDict_GET_SIZE(other_dict) == 0 || PySet_GET_SIZE(so) == 0) {
+            set_finish_tracking((PyObject *)result);
+            return (PyObject *)result;
+        }
+        if (PySet_GET_SIZE(so) <= PyDict_GET_SIZE(other_dict)) {
+            Py_ssize_t pos = 0;
+            setentry *entry;
+            while (set_next(so, &pos, &entry)) {
+                hash = entry->hash;
+#ifndef Py_GIL_DISABLED
+                if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL &&
+                    PyValue_IsObject(entry->key) &&
+                    PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
+                {
+                    rv = _PyDict_ContainsValue_KnownHash(other_dict, entry->key, hash);
+                    assert(rv >= 0);
+                    if (!rv) {
+                        continue;
+                    }
+                    PyValue value = PyValue_DUP(entry->key);
+                    int add_err = set_add_entry(result, value, hash);
+                    PyValue_XCLOSE(value);
+                    if (add_err) {
+                        Py_XDECREF((PyObject *)result);
+                        return NULL;
+                    }
+                    continue;
+                }
+#endif
+                PyValue value = PyValue_DUP(entry->key);
+                rv = _PyDict_ContainsValue_KnownHash(other_dict, value, hash);
+                if (rv < 0) {
+                    Py_XDECREF((PyObject *)result);
+                    PyValue_XCLOSE(value);
+                    return NULL;
+                }
+                if (rv) {
+                    if (set_add_entry(result, value, hash)) {
+                        Py_XDECREF((PyObject *)result);
+                        PyValue_XCLOSE(value);
+                        return NULL;
+                    }
+                }
+                PyValue_XCLOSE(value);
+            }
+            set_finish_tracking((PyObject *)result);
+            return (PyObject *)result;
+        }
+    }
+
     it = _PyValue_GetIter(PyValue_FromObjectBorrow(other));
     if (it == NULL) {
         Py_XDECREF((PyObject *)result);
@@ -2497,6 +2549,42 @@ set_isdisjoint_impl(PySetObject *so, PyValueBorrow other)
         return PyValue_True;
     }
 
+    if ((PyValue_IsObject(other) && PyAnyDict_CheckExact(PyValue_AsKnownObjectBorrow(other)))) {
+        PyDictObject *other_dict = (PyDictObject *)PyValue_AsKnownObjectBorrow(other);
+        if (PySet_GET_SIZE(so) == 0 || PyDict_GET_SIZE(other_dict) == 0) {
+            return PyValue_True;
+        }
+        if (PySet_GET_SIZE(so) <= PyDict_GET_SIZE(other_dict)) {
+            Py_ssize_t pos = 0;
+            setentry *entry;
+            while (set_next(so, &pos, &entry)) {
+#ifndef Py_GIL_DISABLED
+                if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL &&
+                    PyValue_IsObject(entry->key) &&
+                    PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
+                {
+                    rv = _PyDict_ContainsValue_KnownHash(other_dict, entry->key, entry->hash);
+                    assert(rv >= 0);
+                    if (rv) {
+                        return PyValue_False;
+                    }
+                    continue;
+                }
+#endif
+                PyValue key = PyValue_DUP(entry->key);
+                rv = _PyDict_ContainsValue_KnownHash(other_dict, key, entry->hash);
+                PyValue_XCLOSE(key);
+                if (rv < 0) {
+                    return PyValue_NULL;
+                }
+                if (rv) {
+                    return PyValue_False;
+                }
+            }
+            return PyValue_True;
+        }
+    }
+
     it = _PyValue_GetIter(other);
     if (it == NULL)
         return PyValue_NULL;
@@ -2678,14 +2766,31 @@ set_difference_untracked(PySetObject *so, PyObject *other)
         return NULL;
 
     if (PyAnyDict_CheckExact(other)) {
+        PyDictObject *other_dict = (PyDictObject *)other;
         while (set_next(so, &pos, &entry)) {
-            key = PyValue_DUP(entry->key);
             hash = entry->hash;
-            PyValue found;
-            rv = _PyDict_GetValue_KnownHash((PyDictObject *)other, key, hash, &found);
-            if (!PyValue_IsNull(found)) {
-                PyValue_XCLOSE(found);
+#ifndef Py_GIL_DISABLED
+            if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL &&
+                PyValue_IsObject(entry->key) &&
+                PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
+            {
+                rv = _PyDict_ContainsValue_KnownHash(other_dict, entry->key, hash);
+                assert(rv >= 0);
+                if (rv) {
+                    continue;
+                }
+                key = PyValue_DUP(entry->key);
+                int add_err = set_add_entry((PySetObject *)result, key, hash);
+                PyValue_XCLOSE(key);
+                if (add_err) {
+                    Py_XDECREF(result);
+                    return NULL;
+                }
+                continue;
             }
+#endif
+            key = PyValue_DUP(entry->key);
+            rv = _PyDict_ContainsValue_KnownHash(other_dict, key, hash);
             if (rv < 0) {
                 Py_XDECREF(result);
                 PyValue_XCLOSE(key);

@@ -404,6 +404,13 @@ static PyObject *
 weakref_vectorcall(PyObject *self, PyObject *const *args,
                    size_t nargsf, PyObject *kwnames)
 {
+    if (!Py_UNLIKELY(kwnames != NULL || PyVectorcall_NARGS(nargsf) != 0)) {
+        PyObject *obj = _PyWeakref_GET_REF(self);
+        if (obj == NULL) {
+            Py_RETURN_NONE;
+        }
+        return obj;
+    }
     if (!_PyArg_NoKwnames("weakref", kwnames)) {
         return NULL;
     }

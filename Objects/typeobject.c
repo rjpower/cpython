@@ -5262,6 +5262,9 @@ raise_dict_descr_error(PyObject *obj)
 static PyObject *
 subtype_dict(PyObject *obj, void *context)
 {
+    if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_DICT) {
+        return PyObject_GenericGetDict(obj, context);
+    }
     PyTypeObject *base;
 
     base = get_builtin_base_with_dict(Py_TYPE(obj));
@@ -5283,6 +5286,44 @@ subtype_dict(PyObject *obj, void *context)
         return dict;
     }
     return PyObject_GenericGetDict(obj, context);
+}
+
+static PyValue
+subtype_dict_value(PyValueBorrow self_v, void *context)
+{
+    assert(PyValue_IsObject(self_v));
+    PyObject *obj = PyValue_AsKnownObjectBorrow(self_v);
+    if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_DICT) {
+#ifndef Py_GIL_DISABLED
+        PyDictObject *mdict = _PyObject_GetManagedDict(obj);
+        if (mdict != NULL) {
+            return PyValue_FromObjectSteal(Py_NewRef((PyObject *)mdict));
+        }
+#endif
+        PyObject *dict = PyObject_GenericGetDict(obj, context);
+        return dict == NULL ? PyValue_NULL : PyValue_FromObjectSteal(dict);
+    }
+    PyObject *dict = subtype_dict(obj, context);
+    return dict == NULL ? PyValue_NULL : PyValue_FromObjectSteal(dict);
+}
+
+static int subtype_setdict(PyObject *obj, PyObject *value, void *context);
+
+static int
+subtype_setdict_value(PyValueBorrow self_v, PyValueBorrow value, void *context)
+{
+    assert(PyValue_IsObject(self_v));
+    PyObject *obj = PyValue_AsKnownObjectBorrow(self_v);
+    if (PyValue_IsNull(value)) {
+        return subtype_setdict(obj, NULL, context);
+    }
+    if (!PyValue_IsObject(value)) {
+        PyErr_Format(PyExc_TypeError,
+                     "__dict__ must be set to a dictionary, "
+                     "not a '%.200s'", PyValue_TYPE(value)->tp_name);
+        return -1;
+    }
+    return subtype_setdict(obj, PyValue_AsKnownObjectBorrow(value), context);
 }
 
 int
@@ -5393,10 +5434,9 @@ subtype_getweakref(PyObject *obj, void *context)
 }
 
 /* getset definitions for common descriptors */
-static PyGetSetDef subtype_getset_dict = {
-    "__dict__", subtype_dict, subtype_setdict,
-    PyDoc_STR("dictionary for instance variables"),
-};
+static PyGetSetDef subtype_getset_dict = _Py_VALUE_GETSET(
+    "__dict__", subtype_dict_value, subtype_setdict_value,
+    PyDoc_STR("dictionary for instance variables"), NULL);
 
 static PyGetSetDef subtype_getset_weakref = {
     "__weakref__", subtype_getweakref, NULL,
@@ -15026,7 +15066,18 @@ slot_tp_descr_set_value(PyObject *self, PyValueBorrow target,
     }
     else {
         _PyValue_WindowPut(&stack[2], value);
-        res = vectorcall_method_value(&_Py_ID(__set__), stack, 3);
+        PyTypeObject *tp = Py_TYPE(self);
+        _PyTypeCacheResult hit = _PyTypeCache_LookupResult(tp, &_Py_ID(__set__));
+        if (hit.version != 0 && PyValue_IsObject(hit.value) &&
+            Py_IS_TYPE(PyValue_AsKnownObjectBorrow(hit.value), &PyFunction_Type))
+        {
+            PyValue fn = PyValue_DUP(hit.value);
+            res = _PyValue_Vectorcall(fn, stack, 3, NULL);
+            PyValue_CLOSE(fn);
+        }
+        else {
+            res = vectorcall_method_value(&_Py_ID(__set__), stack, 3);
+        }
     }
     if (PyValue_IsNull(res))
         return -1;

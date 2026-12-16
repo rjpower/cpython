@@ -612,7 +612,7 @@ _PyMethodTarget_DirectCallTarget(const void *entry)
 }
 
 int
-_PyMethodTarget_PatchCall5Unsealed(uint8_t *call_at, const void *dest)
+_PyMethodTarget_PatchDirectCallUnsealed(uint8_t *call_at, const void *dest)
 {
     assert(call_at != NULL && call_at[0] == 0xE8);
     intptr_t delta = (const uint8_t *)dest - (call_at + 5);
@@ -625,7 +625,7 @@ _PyMethodTarget_PatchCall5Unsealed(uint8_t *call_at, const void *dest)
 }
 
 int
-_PyMethodTarget_PatchCall5(uint8_t *call_at, const void *dest)
+_PyMethodTarget_PatchDirectCall(uint8_t *call_at, const void *dest)
 {
     assert(call_at != NULL && call_at[0] == 0xE8);
     intptr_t delta = (const uint8_t *)dest - (call_at + 5);

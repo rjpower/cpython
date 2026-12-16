@@ -655,7 +655,7 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
     }
 }
 
-/* ---- Direct call rel32 site patching lifecycle ------------------------- */
+/* ---- Monomorphic direct-call site patching lifecycle ------------------- */
 
 static const void *
 mj_call_site_target(const _PyCodeExec *exec, uint8_t kind)
@@ -723,7 +723,7 @@ _PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
                 s->call_at < unit->code.start + unit->code.size) {
                 const void *tgt = mj_call_site_target(s->callee, s->kind);
                 if (tgt != NULL) {
-                    (void)_PyMethodTarget_PatchCall5Unsealed(s->call_at, tgt);
+                    (void)_PyMethodTarget_PatchDirectCallUnsealed(s->call_at, tgt);
                 }
             }
         }
@@ -741,7 +741,7 @@ _PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
                 s->call_at < unit->cold_code.start + unit->cold_code.size) {
                 const void *tgt = mj_call_site_target(s->callee, s->kind);
                 if (tgt != NULL) {
-                    (void)_PyMethodTarget_PatchCall5Unsealed(s->call_at, tgt);
+                    (void)_PyMethodTarget_PatchDirectCallUnsealed(s->call_at, tgt);
                 }
             }
         }
@@ -760,8 +760,8 @@ _PyMethodJit_SyncCallSites(_PyCodeExec *exec)
     for (MJCallPatchSite *s = exec->jit_call_sites; s != NULL; s = s->next) {
         const void *tgt = mj_call_site_target(exec, s->kind);
         const void *dest = (tgt != NULL) ? tgt : s->fallback;
-        if (_PyMethodTarget_PatchCall5(s->call_at, dest) < 0) {
-            (void)_PyMethodTarget_PatchCall5(s->call_at, s->fallback);
+        if (_PyMethodTarget_PatchDirectCall(s->call_at, dest) < 0) {
+            (void)_PyMethodTarget_PatchDirectCall(s->call_at, s->fallback);
         }
     }
 }
@@ -777,7 +777,7 @@ _PyMethodJit_DetachCallSites(_PyCodeExec *exec)
     while (s != NULL) {
         MJCallPatchSite *next = s->next;
         if (s->call_at != NULL && s->fallback != NULL) {
-            (void)_PyMethodTarget_PatchCall5(s->call_at, s->fallback);
+            (void)_PyMethodTarget_PatchDirectCall(s->call_at, s->fallback);
         }
         s->callee = NULL;
         s->prev = NULL;
@@ -1006,6 +1006,8 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
     b->fast_ret_slot0 = -1;
     b->fast_ret_slot1 = -1;
     b->fast_t2_bid = -1;
+    b->viter_mat_id = -1;
+    b->viter_hdr_id = -1;
     for (int i = 0; i < MJ_MAX_CASES; i++) {
         b->succ[i] = -1;
     }

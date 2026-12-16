@@ -15,6 +15,7 @@
 #include "pycore_function.h"
 #include "pycore_ir.h"
 #include "pycore_ir_exception.h"
+#include "pycore_ir_outcomes.h"
 #include "pycore_jit.h"
 #include "pycore_lazyimportobject.h"
 #include "pycore_lock.h"
@@ -872,12 +873,12 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
         m->winfo[next_w].buf_get2d_w != UINT32_MAX ||
         m->winfo[next_w].buf_set2d_consumed ||
         m->winfo[next_w].buf_in_lease_win ||
-        m->winfo[next_w].viter_role != 0 ||
+        m->winfo[next_w].viter_role != MJ_VITER_ROLE_NONE ||
         m->winfo[cur_w].buf_set2d_w != UINT32_MAX ||
         m->winfo[cur_w].buf_get2d_w != UINT32_MAX ||
         m->winfo[cur_w].buf_set2d_consumed ||
         m->winfo[cur_w].buf_in_lease_win ||
-        m->winfo[cur_w].viter_role != 0) {
+        m->winfo[cur_w].viter_role != MJ_VITER_ROLE_NONE) {
         return 0;
     }
     if (m->can_fast_tuple2 &&
@@ -923,7 +924,7 @@ plan_ebb_groups(MJMethod *m)
             m->winfo[w].buf_get2d_w != UINT32_MAX ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win ||
-            m->winfo[w].viter_role != 0) {
+            m->winfo[w].viter_role != MJ_VITER_ROLE_NONE) {
             continue;
         }
         if (m->can_fast_tuple2 &&
@@ -1440,31 +1441,8 @@ plan_mv_buf_get2d_eligible(const MJMethod *m, uint32_t get_w)
 static int
 word_writes_slot(const _PyIRWord *words, uint32_t w, uint16_t handler, int target_slot)
 {
-    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-    _PyIRWord word = words[w];
-    uint16_t fields[4] = {
-        (uint16_t)IR_A(word), (uint16_t)IR_B(word),
-        (uint16_t)IR_C(word), (uint16_t)IR_D(word),
-    };
-    for (int f = 0; f < 4; f++) {
-        uint8_t r = fmt->roles[f];
-        if ((r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT) &&
-            (int)fields[f] == target_slot) {
-            return 1;
-        }
-        if (r == _PyIR_ROLE_GROUP) {
-            int first = 0, is_src = 0;
-            int cnt = _PyIR_SpanBounds(&words[w], handler, f, &first, &is_src);
-            if (!is_src) {
-                for (int i = 0; i < cnt; i++) {
-                    if (_PyIR_SpanElement(&words[w], handler, first + i) == target_slot) {
-                        return 1;
-                    }
-                }
-            }
-        }
-    }
-    return 0;
+    return (_PyIR_HomeAccessAt(&words[w], (int)handler, target_slot) &
+            IR_ACCESS_WRITE) != 0;
 }
 
 static int
@@ -1881,58 +1859,8 @@ viter_word_touches_slot(const _PyIRWord *words, uint32_t w, uint16_t handler,
     if (target_slot < 0) {
         return 0;
     }
-    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-    _PyIRWord word = words[w];
-    uint16_t fields[4] = {
-        (uint16_t)IR_A(word), (uint16_t)IR_B(word),
-        (uint16_t)IR_C(word), (uint16_t)IR_D(word),
-    };
-    int hfam = _PyIR_HandlerFamily[handler];
-    if (hfam == IR_FAMILY_IterOpen &&
-        ((int)fields[0] == target_slot || (int)fields[0] + 1 == target_slot))
-    {
-        return 1;
-    }
-    if (hfam == IR_FAMILY_IterClose &&
-        ((int)fields[0] == target_slot || (int)fields[0] + 1 == target_slot))
-    {
-        return 1;
-    }
-    if (check_reads && hfam == IR_FAMILY_ForIter &&
-        ((int)fields[1] == target_slot || (int)fields[1] + 1 == target_slot))
-    {
-        return 1;
-    }
-    for (int f = 0; f < 4; f++) {
-        uint8_t r = fmt->roles[f];
-        int is_write = (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT ||
-                        r == _PyIR_ROLE_LOCAL_CLEAR || r == _PyIR_ROLE_LOCAL_MOVE);
-        int is_read = (r == _PyIR_ROLE_LOCAL_IN || r == _PyIR_ROLE_CELL ||
-                       r >= _PyIR_ROLE_SRC);
-        if ((is_write || (check_reads && is_read)) && (int)fields[f] == target_slot) {
-            return 1;
-        }
-        if (r == _PyIR_ROLE_GROUP) {
-            int first = 0, is_src = 0;
-            int cnt = _PyIR_SpanBounds(&words[w], handler, f, &first, &is_src);
-            if (!is_src || check_reads) {
-                for (int i = 0; i < cnt; i++) {
-                    if (_PyIR_SpanElement(&words[w], handler, first + i) == target_slot) {
-                        return 1;
-                    }
-                }
-            }
-        }
-    }
-    if (check_reads && fmt->operands == _PyIR_OPERANDS_CALL) {
-        int total = (int)IR_C(word);
-        for (int i = 0; i < total; i++) {
-            if (_PyIR_CallOperand(&words[w], i) == target_slot) {
-                return 1;
-            }
-        }
-    }
-    return 0;
+    unsigned int acc = _PyIR_HomeAccessAt(&words[w], (int)handler, target_slot);
+    return check_reads ? (acc != IR_ACCESS_NONE) : ((acc & IR_ACCESS_WRITE) != 0);
 }
 
 static int
@@ -1957,7 +1885,7 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
     const _PyIRWord *words = m->words;
     uint32_t p1 = prev_head[open_w];
     if (p1 == UINT32_MAX || !m->winfo[p1].is_head || !m->winfo[p1].lowered ||
-        m->winfo[p1].viter_role != 0)
+        m->winfo[p1].viter_role != MJ_VITER_ROLE_NONE)
     {
         return 0;
     }
@@ -2127,6 +2055,7 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
             cand->seq1_slot = (int16_t)seq1_slot;
             cand->seq2_slot = (int16_t)seq2_slot;
             cand->is_builtin_fn = is_b;
+            cand->owns_seq2_capture = 1;
             return 1;
         }
     }
@@ -2173,7 +2102,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
         if (ulen == 0) ulen = 1;
         if (!m->winfo[u].is_head || !m->winfo[u].lowered ||
-            m->winfo[u].viter_role != 0 ||
+            m->winfo[u].viter_role != MJ_VITER_ROLE_NONE ||
             m->winfo[u].buf_set2d_w != UINT32_MAX ||
             m->winfo[u].buf_get2d_w != UINT32_MAX ||
             m->winfo[u].buf_set2d_consumed ||
@@ -2263,7 +2192,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
                 return 0;
             }
         }
-        if (cand->seq2_slot >= 0 &&
+        if (cand->seq2_slot >= 0 && !cand->owns_seq2_capture &&
             viter_word_touches_slot(words, u, uh, cand->seq2_slot, 0))
         {
             return 0;
@@ -2279,7 +2208,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         u += ulen;
     }
     if (cand->has_unpack2) {
-        if (cand->seq2_slot >= 0 &&
+        if (cand->seq2_slot >= 0 && !cand->owns_seq2_capture &&
             (cand->dst0_slot == cand->seq2_slot || cand->dst1_slot == cand->seq2_slot))
         {
             return 0;
@@ -2344,7 +2273,7 @@ plan_virtual_iters(MJMethod *m)
         }
         uint16_t fh = m->winfo[for_w].handler;
         if (!m->winfo[for_w].is_head || !m->winfo[for_w].lowered ||
-            m->winfo[for_w].viter_role != 0 ||
+            m->winfo[for_w].viter_role != MJ_VITER_ROLE_NONE ||
             _PyIR_HandlerFamily[fh] != IR_FAMILY_ForIter ||
             fh == ROP_HANDLER_ForIter_Observed ||
             fh == ROP_HANDLER_ForIter_Gen ||
@@ -2369,7 +2298,7 @@ plan_virtual_iters(MJMethod *m)
 
         uint32_t open_w = prev_head[for_w];
         if (open_w == UINT32_MAX || !m->winfo[open_w].is_head ||
-            !m->winfo[open_w].lowered || m->winfo[open_w].viter_role != 0 ||
+            !m->winfo[open_w].lowered || m->winfo[open_w].viter_role != MJ_VITER_ROLE_NONE ||
             _PyIR_HandlerFamily[m->winfo[open_w].handler] != IR_FAMILY_IterOpen ||
             (int)IR_A(words[open_w]) != it_slot)
         {
@@ -2383,7 +2312,7 @@ plan_virtual_iters(MJMethod *m)
         uint32_t body_start_w = for_w + flen;
         int dst0_slot = -1, dst1_slot = -1;
         if (body_start_w < done_w && m->winfo[body_start_w].is_head &&
-            m->winfo[body_start_w].lowered && m->winfo[body_start_w].viter_role == 0)
+            m->winfo[body_start_w].lowered && m->winfo[body_start_w].viter_role == MJ_VITER_ROLE_NONE)
         {
             uint16_t uh = m->winfo[body_start_w].handler;
             if ((uh == ROP_HANDLER_Unpack_Generic ||
@@ -2442,7 +2371,7 @@ plan_virtual_iters(MJMethod *m)
         if (viter_validate_loop(m, &cand)) {
             int vid = m->nviter_loops++;
             m->viters[vid] = cand;
-            m->winfo[cand.prologue_w].viter_role = 1;
+            m->winfo[cand.prologue_w].viter_role = MJ_VITER_ROLE_PROLOGUE_HEAD;
             m->winfo[cand.prologue_w].viter_id = (int16_t)vid;
             m->winfo[cand.prologue_w].miss_generic = 0;
             for (uint32_t u = cand.prologue_w + (uint32_t)_PyIR_WordLength(words[cand.prologue_w]);
@@ -2450,7 +2379,7 @@ plan_virtual_iters(MJMethod *m)
             {
                 uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
                 if (ulen == 0) ulen = 1;
-                m->winfo[u].viter_role = 2;
+                m->winfo[u].viter_role = MJ_VITER_ROLE_PROLOGUE_CONSUMED;
                 m->winfo[u].viter_id = (int16_t)vid;
                 m->winfo[u].ebb_head = cand.prologue_w;
                 m->winfo[u].miss_generic = 0;
@@ -2460,11 +2389,11 @@ plan_virtual_iters(MJMethod *m)
                 }
                 u += ulen;
             }
-            m->winfo[for_w].viter_role = 3;
+            m->winfo[for_w].viter_role = MJ_VITER_ROLE_HEADER;
             m->winfo[for_w].viter_id = (int16_t)vid;
             m->winfo[for_w].miss_generic = 0;
             if (cand.has_unpack2) {
-                m->winfo[cand.unpack_w].viter_role = 4;
+                m->winfo[cand.unpack_w].viter_role = MJ_VITER_ROLE_UNPACK_CONSUMED;
                 m->winfo[cand.unpack_w].viter_id = (int16_t)vid;
                 m->winfo[cand.unpack_w].ebb_head = for_w;
                 m->winfo[cand.unpack_w].miss_generic = 0;
@@ -2506,7 +2435,7 @@ _PyMethodPlan_Build(MJMethod *m)
         m->winfo[i].buf_set2d_consumed = 0;
         m->winfo[i].buf_in_lease_win = 0;
         m->winfo[i].buf_2d_opt = 0;
-        m->winfo[i].viter_role = 0;
+        m->winfo[i].viter_role = MJ_VITER_ROLE_NONE;
         m->winfo[i].viter_id = -1;
     }
     if (nwords > 0) {
@@ -2644,8 +2573,8 @@ _PyMethodPlan_Build(MJMethod *m)
             m->winfo[w].ebb_head != w ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win ||
-            m->winfo[w].viter_role == 2 ||
-            m->winfo[w].viter_role == 4) {
+            m->winfo[w].viter_role == MJ_VITER_ROLE_PROLOGUE_CONSUMED ||
+            m->winfo[w].viter_role == MJ_VITER_ROLE_UNPACK_CONSUMED) {
             continue;
         }
         int32_t bid = _PyMethodJit_NewBlock(m, (int32_t)w, 0);
@@ -2723,59 +2652,16 @@ _PyMethodPlan_EnsureLocalMayWrite(MJMethod *m)
         }
     }
 
-    /* Per-word written-slot summary from authoritative _PyIRFormat metadata. */
+    /* Per-word written-slot summary from authoritative _PyIR_WrittenHomeMask /
+     * _PyIR_HomeAccessAt metadata. */
     for (uint32_t u = 0; u < nwords; ) {
         _PyIRWord word = words[u];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
         int handler = m->winfo[u].handler;
         const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-        uint16_t fields[4] = {
-            (uint16_t)IR_A(word), (uint16_t)IR_B(word),
-            (uint16_t)IR_C(word), (uint16_t)IR_D(word),
-        };
-        uint64_t gm = 0;
-        uint8_t gd = 0;
-        for (int f = 0; f < 4; f++) {
-            uint8_t r = fmt->roles[f];
-            if (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT) {
-                int s = fields[f];
-                if (s < nlocals) {
-                    gm |= (1ULL << s);
-                }
-                else if (s == discard) {
-                    gd = 1;
-                }
-            }
-            else if (r == _PyIR_ROLE_GROUP) {
-                for (int p = 0; p < (int)fmt->group; p++) {
-                    int s = fields[f] + p;
-                    if (s < nlocals) {
-                        gm |= (1ULL << s);
-                    }
-                    else if (s == discard) {
-                        gd = 1;
-                    }
-                }
-            }
-        }
-        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-            int nspans = _PyIR_SpanCountFields(fmt);
-            for (int k = 0; k < nspans; k++) {
-                int first = 0, is_src = 1;
-                int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
-                if (!is_src) {
-                    for (int j = 0; j < cnt; j++) {
-                        int s = _PyIR_SpanElement(&words[u], handler, first + j);
-                        if (s < nlocals) {
-                            gm |= (1ULL << s);
-                        }
-                        else if (s == discard) {
-                            gd = 1;
-                        }
-                    }
-                }
-            }
-        }
+        uint64_t gm = _PyIR_WrittenHomeMask(&words[u], handler, nlocals);
+        uint8_t gd = (_PyIR_HomeAccessAt(&words[u], handler, discard) &
+                      IR_ACCESS_WRITE) != 0 ? 1 : 0;
         int gen_h = _PyJit_GenericOf(handler);
         if ((fmt->effects & _PyIR_PUSHES_FRAME) != 0 ||
             (_PyIR_FormatOf(gen_h)->effects & _PyIR_PUSHES_FRAME) != 0) {

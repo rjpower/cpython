@@ -8,6 +8,7 @@
 #include "pycore_global_objects.h"
 #include "pycore_interp_structs.h"
 #include "pycore_ir.h"
+#include "pycore_ir_outcomes.h"
 #include "jit_ir.h"
 #include "pycore_list.h"
 #include "pycore_object.h"
@@ -642,7 +643,7 @@ emit_freelist_commit_pop(MJBlockEmit *be, _PyJitRef fl, _PyJitRef head)
 }
 
 typedef struct {
-    int64_t npairs;
+    _PyDictFixedKeysDesc desc;
     size_t dk_bytes;
     int64_t entries_off;
     uint64_t hdr_w0;
@@ -650,7 +651,6 @@ typedef struct {
     uint64_t hdr_w2;
     uint64_t idx_w0;
     uint64_t idx_w1;
-    PyObject *keys[8];
     uint8_t dyn_indices[2];
     uint8_t n_dyn_vals;
     int uncounted_gc;
@@ -661,49 +661,7 @@ static int
 word_touches_temp_slot(const _PyIRWord *words, uint32_t w, uint16_t handler,
                        int target_slot)
 {
-    _PyIRWord word = words[w];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-    uint16_t fields[4] = {
-        (uint16_t)IR_A(word), (uint16_t)IR_B(word),
-        (uint16_t)IR_C(word), (uint16_t)IR_D(word),
-    };
-    int hfam = _PyIR_HandlerFamily[handler];
-    if (((hfam == IR_FAMILY_IterOpen || hfam == IR_FAMILY_IterClose) &&
-         ((int)fields[0] == target_slot || (int)fields[0] + 1 == target_slot)) ||
-        (hfam == IR_FAMILY_ForIter &&
-         ((int)fields[1] == target_slot || (int)fields[1] + 1 == target_slot)))
-    {
-        return 1;
-    }
-    for (int f = 0; f < 4; f++) {
-        uint8_t r = fmt->roles[f];
-        if (r == _PyIR_ROLE_GROUP) {
-            int first = 0, is_src = 0;
-            int cnt = _PyIR_SpanBounds(&words[w], handler, f, &first, &is_src);
-            for (int i = 0; i < cnt; i++) {
-                if (_PyIR_SpanElement(&words[w], handler, first + i) == target_slot) {
-                    return 1;
-                }
-            }
-        }
-        else if ((r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT ||
-                  r == _PyIR_ROLE_LOCAL_CLEAR || r == _PyIR_ROLE_LOCAL_MOVE ||
-                  r == _PyIR_ROLE_LOCAL_IN || r == _PyIR_ROLE_CELL ||
-                  r >= _PyIR_ROLE_SRC) &&
-                 (int)fields[f] == target_slot)
-        {
-            return 1;
-        }
-    }
-    if (fmt->operands == _PyIR_OPERANDS_CALL) {
-        int total = (int)IR_C(word);
-        for (int i = 0; i < total; i++) {
-            if (_PyIR_CallOperand(&words[w], i) == target_slot) {
-                return 1;
-            }
-        }
-    }
-    return 0;
+    return _PyIR_HomeAccessAt(&words[w], (int)handler, target_slot) != IR_ACCESS_NONE;
 }
 
 static int
@@ -816,7 +774,7 @@ extract_fixed_map_plan(const MJInlineSite *site, const MJBlockEmit *be,
         return 0;
     }
 
-    Py_hash_t hashes[8];
+    PyObject *keys[8];
     uint8_t dyn_indices[2] = {0, 0};
     uint8_t n_dyn_vals = 0;
     for (int i = 0; i < (int)npairs; i++) {
@@ -828,27 +786,7 @@ extract_fixed_map_plan(const MJInlineSite *site, const MJBlockEmit *be,
         if (!PyValue_IsObject(kv)) {
             return 0;
         }
-        PyObject *ko = PyValue_AsKnownObjectBorrow(kv);
-        if (!PyUnicode_CheckExact(ko)) {
-            return 0;
-        }
-        Py_hash_t h = PyUnstable_Unicode_GET_CACHED_HASH(ko);
-        if (h == -1) {
-            h = PyUnicode_Type.tp_hash(ko);
-            if (h == -1) {
-                PyErr_Clear();
-                return 0;
-            }
-        }
-        for (int j = 0; j < i; j++) {
-            if (plan->keys[j] == ko ||
-                (hashes[j] == h && _PyUnicode_Equal(plan->keys[j], ko)))
-            {
-                return 0;
-            }
-        }
-        plan->keys[i] = ko;
-        hashes[i] = h;
+        keys[i] = PyValue_AsKnownObjectBorrow(kv);
         if (!val_ref_is_static_non_gc(be, stored[2 * i + 1])) {
             if (n_dyn_vals < 2) {
                 dyn_indices[n_dyn_vals] = (uint8_t)i;
@@ -857,38 +795,26 @@ extract_fixed_map_plan(const MJInlineSite *site, const MJBlockEmit *be,
         }
     }
 
-    uint8_t log2_size = (npairs <= 5) ? 3u : 4u;
-    size_t table_size = (size_t)1u << log2_size;
-    size_t mask = table_size - 1u;
-    int64_t usable = (npairs <= 5) ? 5 : 10;
-
-    int8_t indices[16];
-    memset(indices, DKIX_EMPTY, sizeof(indices));
-    for (int i = 0; i < (int)npairs; i++) {
-        size_t perturb = (size_t)hashes[i];
-        size_t slot = perturb & mask;
-        while (indices[slot] != DKIX_EMPTY) {
-            perturb >>= 5;  /* PERTURB_SHIFT */
-            slot = (slot * 5u + perturb + 1u) & mask;
-        }
-        indices[slot] = (int8_t)i;
+    if (!_PyDict_BuildFixedKeysDesc(keys, (Py_ssize_t)npairs, &plan->desc)) {
+        return 0;
     }
 
-    plan->npairs = npairs;
+    size_t table_size = (size_t)1u << plan->desc.log2_size;
+    int64_t usable = (int64_t)plan->desc.n + (int64_t)plan->desc.usable_rem;
     plan->dk_bytes = sizeof(PyDictKeysObject) + table_size +
                      (size_t)usable * sizeof(PyDictUnicodeEntry);
     plan->entries_off = (int64_t)(sizeof(PyDictKeysObject) + table_size);
     plan->hdr_w0 = 1ULL;  /* dk_refcnt=1, dk_version=0 */
-    plan->hdr_w1 = (uint64_t)log2_size |
-                   ((uint64_t)log2_size << 8) |
+    plan->hdr_w1 = (uint64_t)plan->desc.log2_size |
+                   ((uint64_t)plan->desc.log2_index_bytes << 8) |
                    ((uint64_t)DICT_KEYS_UNICODE << 16) |
-                   ((uint64_t)(uint32_t)(usable - npairs) << 32);
-    plan->hdr_w2 = (uint64_t)npairs;
+                   ((uint64_t)(uint32_t)plan->desc.usable_rem << 32);
+    plan->hdr_w2 = (uint64_t)plan->desc.n;
     plan->idx_w0 = 0;
     plan->idx_w1 = 0;
-    memcpy(&plan->idx_w0, &indices[0], sizeof(plan->idx_w0));
-    if (npairs > 5) {
-        memcpy(&plan->idx_w1, &indices[8], sizeof(plan->idx_w1));
+    memcpy(&plan->idx_w0, &plan->desc.indices[0], sizeof(plan->idx_w0));
+    if (table_size > sizeof(plan->idx_w0)) {
+        memcpy(&plan->idx_w1, &plan->desc.indices[8], sizeof(plan->idx_w1));
     }
     plan->dyn_indices[0] = dyn_indices[0];
     plan->dyn_indices[1] = dyn_indices[1];
@@ -930,19 +856,19 @@ emit_fixed_map_init_block(const MJInlineSite *site, MJFramePhase phase,
     _PyMethodJit_BeStoreAtOff(
         &ibe, dk, (int64_t)offsetof(PyDictKeysObject, dk_indices),
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)plan->idx_w0));
-    if (plan->npairs > 5) {
+    if (((size_t)1u << plan->desc.log2_index_bytes) > sizeof(plan->idx_w0)) {
         _PyMethodJit_BeStoreAtOff(
             &ibe, dk,
             (int64_t)(offsetof(PyDictKeysObject, dk_indices) + sizeof(uint64_t)),
             _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)plan->idx_w1));
     }
-    for (int i = 0; i < (int)plan->npairs; i++) {
+    for (int i = 0; i < (int)plan->desc.n; i++) {
         int64_t ep_off = plan->entries_off +
                          (int64_t)i * (int64_t)sizeof(PyDictUnicodeEntry);
         _PyMethodJit_BeStoreAtOff(
             &ibe, dk, ep_off + (int64_t)offsetof(PyDictUnicodeEntry, me_key),
             _PyMethodJit_BeConst(&ibe, _PyJIT_REP_PTR,
-                                 (int64_t)(uintptr_t)plan->keys[i]));
+                                 (int64_t)(uintptr_t)plan->desc.keys[i]));
         _PyJitRef v = _PyMethodJit_BeLoadAtOff(
             &ibe, src_items, (int64_t)(2 * i + 1) * (int64_t)sizeof(PyValue),
             _PyJIT_REP_WORD);
@@ -963,7 +889,7 @@ emit_fixed_map_init_block(const MJInlineSite *site, MJFramePhase phase,
                              (int64_t)(uintptr_t)&PyDict_Type));
     _PyMethodJit_BeInitField(
         &ibe, dict, _PyJIT_FIELD_Dict_used, -1,
-        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, plan->npairs));
+        _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, (int64_t)plan->desc.n));
     _PyMethodJit_BeInitField(
         &ibe, dict, _PyJIT_FIELD_Dict_watcher_tag, -1,
         _PyMethodJit_BeConst(&ibe, _PyJIT_REP_I64, 0));
@@ -1027,15 +953,7 @@ emit_fixed_map_init_block(const MJInlineSite *site, MJFramePhase phase,
                 _PyMethodJit_BeLoadTpl(&cbe, items_slot, _PyJIT_REP_PTR),
                 (int64_t)(2 * plan->dyn_indices[di] + 1) * (int64_t)sizeof(PyValue),
                 _PyJIT_REP_PTR);
-            _PyJitRef obj_rc = _PyMethodJit_BeLoadFieldCached(
-                &cbe, obj_w, _PyJIT_FIELD_Object_refcnt_full, _PyJIT_REP_I64, -1);
-            _PyJitRef gc_flag = be_arith_i64(
-                &cbe, _PyJIT_OP_arith_And, obj_rc,
-                _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64,
-                                     mj_pack_refcnt_full(0, _Py_OBJ_HAVE_GC)));
-            _PyJitRef need_trk = be_cmp_bool(
-                &cbe, _PyJIT_OP_arith_Ne, gc_flag,
-                _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, 0));
+            _PyJitRef need_trk = _PyMethodSpecial_EmitObjHasGcFlag(&cbe, obj_w);
             be_block(&cbe)->term = MJ_TERM_BRANCH;
             be_block(&cbe)->u.branch.cond = need_trk;
             be_block(&cbe)->succ[0] = track_bid;

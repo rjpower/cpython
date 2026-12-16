@@ -5,6 +5,7 @@
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
+#include "pycore_ir_outcomes.h"
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_ir.h"
@@ -607,7 +608,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
         if (m->winfo[w].lowered && eb >= 0 && (uint32_t)eb < nb && reach[eb]) {
             int jw_h = (is_jw_hdr != NULL && is_jw_hdr[eb]);
             if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb] ||
-                m->winfo[w].viter_role == 3 ||
+                m->winfo[w].viter_role == MJ_VITER_ROLE_HEADER ||
                 ((ext_resume || after_resume) && !jw_h)) {
                 is_must_ext[eb] = 1;
                 if (jw_h) {
@@ -1866,53 +1867,7 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
         _PyIRWord word = words[u];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
         int handler = m->winfo[u].handler;
-        int fam = _PyIR_HandlerFamily[handler];
-        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-        int src_writes_local = (fam == IR_FAMILY_SaveLocal ||
-                                fam == IR_FAMILY_AppendText ||
-                                fam == IR_FAMILY_CellMake);
-        uint16_t fields[4] = {
-            (uint16_t)IR_A(word), (uint16_t)IR_B(word),
-            (uint16_t)IR_C(word), (uint16_t)IR_D(word),
-        };
-        for (int f = 0; f < 4; f++) {
-            uint8_t r = fmt->roles[f];
-            if (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT ||
-                r == _PyIR_ROLE_LOCAL_CLEAR || r == _PyIR_ROLE_LOCAL_MOVE) {
-                if (fields[f] < nparams) {
-                    ro &= ~(1ULL << fields[f]);
-                }
-            }
-            else if (r == _PyIR_ROLE_GROUP) {
-                for (int p = 0; p < (int)fmt->group; p++) {
-                    int s = fields[f] + p;
-                    if (s < nparams) {
-                        ro &= ~(1ULL << s);
-                    }
-                }
-            }
-            else if (src_writes_local && r >= _PyIR_ROLE_SRC && fields[f] < nparams) {
-                ro &= ~(1ULL << fields[f]);
-            }
-        }
-        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-            int span_src_writes = (handler == ROP_SELECT_Move_transfer ||
-                                   fam == IR_FAMILY_Rotate);
-            int nspans = _PyIR_SpanCountFields(fmt);
-            for (int k = 0; k < nspans; k++) {
-                int first = 0, is_src = 1;
-                int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
-                if (is_src && !span_src_writes) {
-                    continue;
-                }
-                for (int j = 0; j < cnt; j++) {
-                    int s = _PyIR_SpanElement(&words[u], handler, first + j);
-                    if (s < nparams) {
-                        ro &= ~(1ULL << s);
-                    }
-                }
-            }
-        }
+        ro &= ~_PyIR_WrittenHomeMask(&words[u], handler, nparams);
         u += wlen ? wlen : 1;
     }
     for (uint32_t bi = 0; bi < m->nblocks && ro != 0; bi++) {

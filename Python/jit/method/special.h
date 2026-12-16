@@ -420,6 +420,42 @@ typedef struct {
     uint16_t *next_slot;
 } MJDictProbeSpec;
 
+/* Explicit disposition of the displaced value on a guarded dict overwrite
+ * (A07: shared contract across AttrWrite.Hint, materialized __dict__ writes,
+ * and fixed-key dict helpers). */
+typedef enum {
+    MJ_DICT_OLD_RETURN_OWNED = 0,
+    MJ_DICT_OLD_CLOSE = 1,
+    MJ_DICT_OLD_CLOSE_NODRAIN = 2,
+} MJDictOldValueAction;
+
+extern int _PyMethodSpecial_GuardDictExactUnwatched(MJBlockEmit *be,
+                                                    _PyJitRef dict_ptr,
+                                                    int32_t fail_bid);
+extern int _PyMethodSpecial_GuardObjFlagBits(MJBlockEmit *be,
+                                             _PyJitRef obj_ptr,
+                                             uint16_t field, int64_t mask,
+                                             uint16_t cmp_op,
+                                             int32_t fail_bid);
+extern _PyJitRef _PyMethodSpecial_EmitObjHasGcFlag(MJBlockEmit *be,
+                                                   _PyJitRef obj_ptr);
+extern int _PyMethodSpecial_GuardDictStoreTracked(MJBlockEmit *be,
+                                                  _PyJitRef dict_ptr,
+                                                  _PyJitRef val_ref,
+                                                  int val_is_known_obj,
+                                                  int32_t ok_bid,
+                                                  int32_t untracked_bid);
+extern void _PyMethodSpecial_DisposeDictOldValue(MJBlockEmit *be,
+                                                 _PyJitRef old_val,
+                                                 MJDictOldValueAction action,
+                                                 int16_t out_pslot);
+extern void _PyMethodSpecial_EmitDictOverwriteAt(MJBlockEmit *be,
+                                                 _PyJitRef slot_addr,
+                                                 int64_t disp,
+                                                 _PyJitRef new_val_borrowed,
+                                                 MJDictOldValueAction old_action,
+                                                 int16_t old_pslot);
+
 /* ---- Cross-TU declarations: method_special_containers.c ---------------- */
 
 extern int _PyMethodSpecial_ResolveConstOrHintWord(const MJInlineSite *site,

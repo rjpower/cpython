@@ -556,7 +556,7 @@ hints(Scan *s, const uint32_t *call_pos, uint32_t nlower_calls)
             _PyJitRef v_self = operands[1];
             if (!is_const(ir, v_meth) && s->c->end[v_meth] == k &&
                 _PyJitCodegen_Class(ir, v_meth) == _PyTRACE_GPR) {
-                s->hint[v_meth] = (int8_t)_PyTraceTarget_CAbi.results[_PyTRACE_GPR][0];
+                s->hint[v_meth] = (int8_t)_PyTraceTarget_CAbi.indirect_call_reg;
             }
             if (!is_const(ir, v_self) && s->c->end[v_self] == k &&
                 _PyJitCodegen_Class(ir, v_self) == _PyTRACE_GPR) {

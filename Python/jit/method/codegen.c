@@ -10,6 +10,7 @@
 #include "pycore_ceval_jit.h"       // _PyEval_JitBadEntry
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
+#include "pycore_ir_outcomes.h"
 #include "pycore_jit_config.h"      // _PyTRACE_ALWAYS
 #include "pycore_jit_memory.h"
 #include "pycore_jit_unwind.h"
@@ -3146,53 +3147,7 @@ mj_compute_readonly_params(const MJMethod *m, int nparams)
         _PyIRWord word = words[u];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
         int handler = m->winfo[u].handler;
-        int fam = _PyIR_HandlerFamily[handler];
-        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
-        int src_writes_local = (fam == IR_FAMILY_SaveLocal ||
-                                fam == IR_FAMILY_AppendText ||
-                                fam == IR_FAMILY_CellMake);
-        uint16_t fields[4] = {
-            (uint16_t)IR_A(word), (uint16_t)IR_B(word),
-            (uint16_t)IR_C(word), (uint16_t)IR_D(word),
-        };
-        for (int f = 0; f < 4; f++) {
-            uint8_t r = fmt->roles[f];
-            if (r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT ||
-                r == _PyIR_ROLE_LOCAL_CLEAR || r == _PyIR_ROLE_LOCAL_MOVE) {
-                if (fields[f] < nparams) {
-                    ro &= ~(1ULL << fields[f]);
-                }
-            }
-            else if (r == _PyIR_ROLE_GROUP) {
-                for (int p = 0; p < (int)fmt->group; p++) {
-                    int s = fields[f] + p;
-                    if (s < nparams) {
-                        ro &= ~(1ULL << s);
-                    }
-                }
-            }
-            else if (src_writes_local && r >= _PyIR_ROLE_SRC && fields[f] < nparams) {
-                ro &= ~(1ULL << fields[f]);
-            }
-        }
-        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-            int span_src_writes = (handler == ROP_SELECT_Move_transfer ||
-                                   fam == IR_FAMILY_Rotate);
-            int nspans = _PyIR_SpanCountFields(fmt);
-            for (int k = 0; k < nspans; k++) {
-                int first = 0, is_src = 1;
-                int cnt = _PyIR_SpanBounds(&words[u], handler, k, &first, &is_src);
-                if (is_src && !span_src_writes) {
-                    continue;
-                }
-                for (int j = 0; j < cnt; j++) {
-                    int s = _PyIR_SpanElement(&words[u], handler, first + j);
-                    if (s < nparams) {
-                        ro &= ~(1ULL << s);
-                    }
-                }
-            }
-        }
+        ro &= ~_PyIR_WrittenHomeMask(&words[u], handler, nparams);
         u += wlen ? wlen : 1;
     }
     return ro;

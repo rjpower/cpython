@@ -198,9 +198,12 @@ typedef struct _PyDictFixedKeysDesc {
     PyObject *keys[8];
 } _PyDictFixedKeysDesc;
 
-PyAPI_FUNC(PyObject *) _PyDict_FromFixedKeys(const _PyDictFixedKeysDesc *desc,
-                                             const PyValue *values,
-                                             Py_ssize_t value_stride);
+/* Validate 1..8 distinct exact-Unicode keys, ensure cached hashes, and
+ * populate *desc using CPython's authoritative dict sizing and probing
+ * recurrence. Returns 1 on success, 0 if ineligible (non-exact/duplicate). */
+PyAPI_FUNC(int) _PyDict_BuildFixedKeysDesc(PyObject *const *keys,
+                                           Py_ssize_t n,
+                                           _PyDictFixedKeysDesc *desc);
 
 /* other API */
 

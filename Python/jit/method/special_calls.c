@@ -16,6 +16,7 @@
 #include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "pycore_ir_outcomes.h"
 #include "jit_ir.h"
 #include "pycore_methodobject.h"
 #include "pycore_object.h"
@@ -1455,21 +1456,8 @@ gen_discard_slot_unused(const MJMethod *m, uint32_t discard)
         if (h < ROP_FIRST_HANDLER) {
             return 0;
         }
-        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
-        uint32_t fields[4] = {
-            (uint32_t)IR_A(word), (uint32_t)IR_B(word),
-            (uint32_t)IR_C(word), (uint32_t)IR_D(word),
-        };
-        for (int f = 0; f < 4; f++) {
-            uint8_t r = fmt->roles[f];
-            if (r == _PyIR_ROLE_GROUP) {
-                return 0;
-            }
-            if ((r == _PyIR_ROLE_DST || r == _PyIR_ROLE_LOCAL_OUT) &&
-                fields[f] == discard)
-            {
-                return 0;
-            }
+        if (_PyIR_HomeAccessAt(&m->words[w], (int)h, (int)discard) != IR_ACCESS_NONE) {
+            return 0;
         }
         uint32_t len = (uint32_t)_PyIR_WordLength(word);
         if (len == 0 || len > m->nwords - w) {

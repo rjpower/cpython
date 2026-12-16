@@ -744,6 +744,25 @@ x64_test_r64_rip_label(_PyJitAsm *a, int reg, int label)
     x64_rel32_to(a, label, 0);
 }
 
+/* ALU reg, qword [rip + label] (7 bytes, 0 scratch regs clobbered):
+ * add=0x03, or=0x0B, sub=0x2B, cmp=0x3B */
+static inline void
+x64_alu_r64_rip_label(_PyJitAsm *a, uint8_t opcode, int reg, int label)
+{
+    if (opcode != 0x3B) {
+        X64_WROTE(a, reg);
+    }
+    x64_enc_rex(a, 1, reg, 0, 0, 0);
+    _PyJitAsm_Byte(a, opcode);
+    _PyJitAsm_Byte(a, (uint8_t)(((reg & 7) << 3) | 5));
+    x64_rel32_to(a, label, 0);
+}
+
+static inline void x64_add_r64_rip_label(_PyJitAsm *a, int reg, int label) { x64_alu_r64_rip_label(a, 0x03, reg, label); }
+static inline void x64_or_r64_rip_label(_PyJitAsm *a, int reg, int label)  { x64_alu_r64_rip_label(a, 0x0B, reg, label); }
+static inline void x64_sub_r64_rip_label(_PyJitAsm *a, int reg, int label) { x64_alu_r64_rip_label(a, 0x2B, reg, label); }
+static inline void x64_cmp_r64_rip_label(_PyJitAsm *a, int reg, int label) { x64_alu_r64_rip_label(a, 0x3B, reg, label); }
+
 /* or qword [base + disp], imm8 (used for stack guard-page probing) */
 static inline void
 x64_or_mem64_imm8(_PyJitAsm *a, int base, int32_t disp, int8_t imm)

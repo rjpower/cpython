@@ -298,6 +298,7 @@ typedef struct _PyJitMethodEmit {
     int npinned_locals;
     uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
     uint8_t pinned_reg[MJ_MAX_PINNED_LOCALS];
+    uint8_t pinned_owned_mask_reg; /* 0 = none, else (gpr + 1) holding Py_OWNED_MASK */
     uint16_t epoch_tpl_slot_plus1;
 
     uint8_t has_fast_entry;
@@ -433,6 +434,8 @@ typedef struct {
     int fast_entry_t2_body_lbl;
     int leaf_entry_lbl;
     int leaf_entry_body_lbl;
+    int double_offset_lbl;
+    int int_base_lbl;
     uint32_t used;
     uint8_t hot_dispatch_used;
     MJFastCallStub *fast_stubs;

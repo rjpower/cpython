@@ -199,6 +199,7 @@ int
 _PyMethodTarget_NeedsSharedPrologue(const _PyJitCodegen *c, const _PyJitMethodEmit *m)
 {
     return c->frame_size != 0 || c->npushes != 0 || m->npinned_locals != 0 ||
+           m->pinned_owned_mask_reg != 0 ||
            TAIL_ARG(0) != MJ_PIN_TSTATE || TAIL_ARG(1) != MJ_PIN_FRAME;
 }
 
@@ -274,6 +275,9 @@ _PyMethodTarget_ComputeFastSavedMask(const _PyJitMethodEmit *m, uint32_t used_gp
     mask |= (used_gpr_mask & sysv_extra);
     for (int p = 0; p < m->npinned_locals; p++) {
         mask |= BIT(m->pinned_reg[p]);
+    }
+    if (m->pinned_owned_mask_reg != 0) {
+        mask |= BIT((int)m->pinned_owned_mask_reg - 1);
     }
     assert(!(mask & BIT(RBP)));
     return mask;
@@ -383,6 +387,15 @@ emit_seed_entry_epoch(_PyJitCodegen *c, const _PyJitMethodEmit *m)
     x64_store(&c->a, R10, RSP, NO_INDEX, 1, disp, 8);
 }
 
+static inline void
+emit_seed_pinned_owned_mask(_PyJitCodegen *c, const _PyJitMethodEmit *m)
+{
+    if (m->pinned_owned_mask_reg != 0) {
+        x64_mov_imm(&c->a, (int)m->pinned_owned_mask_reg - 1,
+                    (int64_t)(uint64_t)Py_OWNED_MASK);
+    }
+}
+
 static void
 emit_prologue_body(_PyJitCodegen *c, const _PyJitMethodEmit *m)
 {
@@ -407,6 +420,7 @@ emit_prologue_body(_PyJitCodegen *c, const _PyJitMethodEmit *m)
     x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
     x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
     _PyMethodTarget_ReloadPinnedLocals(c, m);
+    emit_seed_pinned_owned_mask(c, m);
     emit_seed_entry_epoch(c, m);
 }
 
@@ -455,6 +469,7 @@ _PyMethodTarget_EmitW0FastEntries(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
     x64_mov_rr(&c->a, MJ_PIN_FRAME, RDI);
     _PyMethodTarget_ReloadPinnedLocals(c, m);
+    emit_seed_pinned_owned_mask(c, m);
     emit_seed_entry_epoch(c, m);
 }
 
@@ -496,6 +511,7 @@ _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
         x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
         _PyMethodTarget_ReloadPinnedLocals(c, m);
+        emit_seed_pinned_owned_mask(c, m);
         emit_seed_entry_epoch(c, m);
         uint32_t after = c->a.len - after_endbr;
         while (after < X64_NOP5_SIZE) {
@@ -1070,6 +1086,479 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
     return 1;
 }
 
+static inline int
+mj_double_offset_label(_PyJitCodegen *c, MJTrampolines *tramps)
+{
+    if (tramps->double_offset_lbl < 0) {
+        tramps->double_offset_lbl = _PyJitAsm_Label(&c->a);
+    }
+    return tramps->double_offset_lbl;
+}
+
+static inline int
+mj_int_base_label(_PyJitCodegen *c, MJTrampolines *tramps)
+{
+    if (tramps->int_base_lbl < 0) {
+        tramps->int_base_lbl = _PyJitAsm_Label(&c->a);
+    }
+    return tramps->int_base_lbl;
+}
+
+static inline int
+mj_const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out)
+{
+    if (!is_const(c, v)) {
+        return 0;
+    }
+    int64_t imm = _PyJitV_trace_Const_of(c->ir, v).value;
+    if (imm != (int32_t)imm) {
+        return 0;
+    }
+    *out = (int32_t)imm;
+    return 1;
+}
+
+static inline void
+mj_load_into(_PyJitCodegen *c, int dst, _PyJitRef a)
+{
+    if (c->cur[a].where == _PyJIT_LOC_GPR) {
+        x64_mov_rr(&c->a, dst, c->cur[a].reg);
+    }
+    else {
+        use_gpr(c, a, dst);
+    }
+}
+
+static inline void
+mj_test_done(_PyJitCodegen *c, _PyJitRef k, int cc)
+{
+    assert(_PyJit_Machine[c->ir->ins[k].op].flags & _PyJIT_CON_FUSES);
+    if (_PyJitCodegen_CanFuseCmp(c, k)) {
+        c->fuse_want = _PyJIT_NO_REF;
+        c->fused_value = k;
+        c->fused_cc = cc;
+        return;
+    }
+    int dst = def_reg(c, k);
+    x64_setcc(&c->a, cc, dst);
+    def_done(c, k, dst);
+}
+
+static inline int
+mj_is_known_inline_float(_PyJitCodegen *c, _PyJitRef v)
+{
+    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) {
+        return 1;
+    }
+    if (is_const(c, v)) {
+        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        return bits - (uint64_t)Py_DOUBLE_OFFSET <
+               (uint64_t)Py_INT_BASE - (uint64_t)Py_DOUBLE_OFFSET;
+    }
+    return 0;
+}
+
+static inline int
+mj_is_known_inline_int(_PyJitCodegen *c, _PyJitRef v)
+{
+    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT))) {
+        return 1;
+    }
+    if (is_const(c, v)) {
+        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        return bits >= (uint64_t)Py_INT_BASE;
+    }
+    return 0;
+}
+
+static void
+mj_inline_float_cmp(_PyJitCodegen *c, _PyJitRef v)
+{
+    static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
+                  "mj_inline_float_cmp assumes Py_DOUBLE_OFFSET == 1 << 49");
+    static_assert(Py_INT_BASE == ((uintptr_t)0x7FFC << 49),
+                  "mj_inline_float_cmp assumes Py_INT_BASE == 0x7FFC << 49");
+    int rv = use_gpr(c, v, R10);
+    if (rv != R10) {
+        x64_mov_rr(&c->a, R10, rv);
+    }
+    x64_shr_imm(&c->a, R10, 49);
+    x64_sub_imm(&c->a, R10, 1);
+    x64_cmp_imm(&c->a, R10, (int32_t)((Py_INT_BASE >> 49) - 1));
+}
+
+#ifdef Py_REF_DEBUG
+/* In Py_REF_DEBUG builds, own.Dup / own.Close delegate to trace_lower.c's C helpers. */
+#else
+static int
+mj_emit_skip_uncounted(_PyJitCodegen *c, const _PyJitMethodEmit *m,
+                       _PyJitRef v, int r, uint32_t sk[2])
+{
+    static_assert(Py_OWNED_MASK == (((uintptr_t)0xFFFF << 48) | Py_TAG_BITS),
+                  "Py_OWNED_MASK layout assumption");
+    static_assert(Py_TAG_REFCNT == 1, "Py_TAG_REFCNT must be bit 0");
+    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED))) {
+        return 0;
+    }
+    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))) {
+        x64_test_imm32(&c->a, r, Py_TAG_REFCNT);
+        sk[0] = x64_jcc_short_fwd(&c->a, CC_NE);
+        return 1;
+    }
+    int nsk = 0;
+    if (!_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT))) {
+        x64_test_rr(&c->a, r, r);
+        sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
+    }
+    if (m->pinned_owned_mask_reg != 0) {
+        x64_test_rr(&c->a, r, (int)m->pinned_owned_mask_reg - 1);
+    }
+    else {
+        if (c->owned_mask_label < 0) {
+            c->owned_mask_label = _PyJitAsm_Label(&c->a);
+        }
+        x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+    }
+    sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
+    return nsk;
+}
+
+static int
+lower_mj_dup(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
+{
+    _PyJitRef v = _PyJitV_own_Dup_of(c->ir, k).value;
+    int cst = is_const(c, v);
+    if (!cst && m->pinned_owned_mask_reg == 0) {
+        return 0;
+    }
+    int dst = def_reg(c, k);
+    mj_load_into(c, dst, v);
+    if (cst) {
+        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        if (bits != 0 && (bits & (uint64_t)Py_OWNED_MASK) == 0) {
+            x64_inc_mem(&c->a, dst, (int32_t)offsetof(PyObject, ob_refcnt),
+                        (int)sizeof(((PyObject *)0)->ob_refcnt));
+        }
+        def_done(c, k, dst);
+        return 1;
+    }
+    if (!_PyJitCodegen_Uncounted(c, v)) {
+        uint32_t sk[2];
+        int nsk = mj_emit_skip_uncounted(c, m, v, dst, sk);
+        x64_inc_mem(&c->a, dst, (int32_t)offsetof(PyObject, ob_refcnt),
+                    (int)sizeof(((PyObject *)0)->ob_refcnt));
+        for (int i = 0; i < nsk; i++) {
+            x64_patch_short_fwd(&c->a, sk[i]);
+        }
+    }
+    def_done(c, k, dst);
+    return 1;
+}
+
+static int
+lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
+{
+    const _PyJitIns *ins = &c->ir->ins[k];
+    _PyJitRef v = _PyJitV_own_Close_of(c->ir, k).value;
+    if (ins->snap != _PyJIT_NO_SNAP) {
+        return 0;
+    }
+    if (_PyJitCodegen_Uncounted(c, v)) {
+        return 1;
+    }
+    if (is_const(c, v)) {
+        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
+            return 1;
+        }
+    }
+    if (m->pinned_owned_mask_reg == 0) {
+        return 0;
+    }
+    uint8_t typed = (uint8_t)(ins->imm >> _PyJIT_CLOSE_TYPE_SHIFT);
+    if (typed == 0 && c->has_facts) {
+        const void *tp = _PyJitFacts_Type(&c->facts, v, k);
+        if (tp == (const void *)&PyTuple_Type) {
+            typed = _PyJIT_CLOSE_TYPE_TUPLE;
+        }
+        else if (tp == (const void *)&PyUnicode_Type) {
+            typed = _PyJIT_CLOSE_TYPE_UNICODE;
+        }
+    }
+    if (typed == _PyJIT_CLOSE_TYPE_TUPLE) {
+        /* Preserve trace_lower.c leaf tuple freelist close stub. */
+        return 0;
+    }
+    int r = use_gpr(c, v, R10);
+    int done = _PyJitAsm_Label(&c->a);
+    int cold = _PyJitAsm_Label(&c->a);
+    uint32_t sk[2];
+    int nsk = 0;
+    if (!is_const(c, v)) {
+        nsk = mj_emit_skip_uncounted(c, m, v, r, sk);
+    }
+    x64_dec_mem(&c->a, r, (int32_t)offsetof(PyObject, ob_refcnt),
+                (int)sizeof(((PyObject *)0)->ob_refcnt));
+    x64_jcc(&c->a, CC_E, cold);
+    for (int i = 0; i < nsk; i++) {
+        x64_patch_short_fwd(&c->a, sk[i]);
+    }
+    _PyJitAsm_Bind(&c->a, done);
+    if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                       sizeof(_PyJitColdClose)) == 0) {
+        uint8_t nodrain = (ins->imm & _PyJIT_CLOSE_NODRAIN) ? 1 : 0;
+        if (typed == _PyJIT_CLOSE_TYPE_UNICODE && nodrain != 0) {
+            nodrain |= 2u;
+        }
+        c->colds[c->ncolds++] = (_PyJitColdClose){
+            .label = cold,
+            .back = done,
+            .reg = (uint8_t)r,
+            .kind = _PyJIT_COLD_CLOSE,
+            .exit = -1,
+            .nodrain = nodrain,
+            .ip_word = -1,
+            .fn = NULL,
+        };
+    }
+    return 1;
+}
+#endif
+
+static int
+lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
+{
+    const _PyJitIR *ir = c->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    switch (ins->op) {
+        case _PyJIT_OP_val_FloatWord: {
+            _PyJitV_val_FloatWord v = _PyJitV_val_FloatWord_of(ir, k);
+            if (v.ncase != 0) {
+                return 0;
+            }
+            int e = _PyJitCodegen_NewExit(c, ins->snap);
+            if (c->a.failed) {
+                return 1;
+            }
+            _PyTraceTarget_StressCheck(c, e);
+            int x = use_xmm(c, v.z, XMM_SCRATCH_A);
+            x64_ucomisd_rr(&c->a, x, x);
+            x64_jcc(&c->a, CC_P, c->exits[e].label);
+            if (c->uses != NULL && c->uses[k] == 0) {
+                return 1;
+            }
+            int dst = def_reg(c, k);
+            x64_movq_from_xmm(&c->a, dst, x);
+            x64_add_r64_rip_label(&c->a, dst, mj_double_offset_label(c, tramps));
+            def_done(c, k, dst);
+            return 1;
+        }
+        case _PyJIT_OP_val_DoubleWord: {
+            int x = use_xmm(c, _PyJitV_val_DoubleWord_of(ir, k).z, XMM_SCRATCH_A);
+            int dst = def_reg(c, k);
+            x64_movq_from_xmm(&c->a, dst, x);
+            x64_add_r64_rip_label(&c->a, dst, mj_double_offset_label(c, tramps));
+            def_done(c, k, dst);
+            return 1;
+        }
+        case _PyJIT_OP_val_AsDouble: {
+            _PyJitRef v = _PyJitV_val_AsDouble_of(ir, k).v;
+            int x = def_reg(c, k);
+            if (is_const(c, v)) {
+                uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(ir, v).value;
+                if (bits >= (uint64_t)Py_INT_BASE) {
+                    int64_t iv = ((int64_t)bits << Py_INT_SHIFT) >> Py_INT_SHIFT;
+                    x64_mov_imm(&c->a, R10, iv);
+                    x64_cvtsi2sd_rr(&c->a, x, R10);
+                }
+                else {
+                    uint64_t dbits = bits - (uint64_t)Py_DOUBLE_OFFSET;
+                    if (dbits == 0) {
+                        x64_xorpd_rr(&c->a, x, x);
+                    }
+                    else {
+                        x64_mov_imm(&c->a, R10, (int64_t)dbits);
+                        x64_movq_to_xmm(&c->a, x, R10);
+                    }
+                }
+                def_done(c, k, x);
+                return 1;
+            }
+            if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) {
+                int rv = use_gpr(c, v, R10);
+                if (rv != R10) {
+                    x64_mov_rr(&c->a, R10, rv);
+                }
+                x64_sub_r64_rip_label(&c->a, R10, mj_double_offset_label(c, tramps));
+                x64_movq_to_xmm(&c->a, x, R10);
+                def_done(c, k, x);
+                return 1;
+            }
+            if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT))) {
+                int rv = use_gpr(c, v, R10);
+                if (rv != R10) {
+                    x64_mov_rr(&c->a, R10, rv);
+                }
+                x64_shl_imm(&c->a, R10, Py_INT_SHIFT);
+                x64_sar_imm(&c->a, R10, Py_INT_SHIFT);
+                x64_cvtsi2sd_rr(&c->a, x, R10);
+                def_done(c, k, x);
+                return 1;
+            }
+            int rv = use_gpr(c, v, R10);
+            if (rv != R10) {
+                x64_mov_rr(&c->a, R10, rv);
+            }
+            x64_cmp_r64_rip_label(&c->a, R10, mj_int_base_label(c, tramps));
+            uint32_t is_int = x64_jcc_short_fwd(&c->a, CC_AE);
+            x64_sub_r64_rip_label(&c->a, R10, mj_double_offset_label(c, tramps));
+            x64_movq_to_xmm(&c->a, x, R10);
+            uint32_t done = x64_jmp_short_fwd(&c->a);
+            x64_patch_short_fwd(&c->a, is_int);
+            x64_shl_imm(&c->a, R10, Py_INT_SHIFT);
+            x64_sar_imm(&c->a, R10, Py_INT_SHIFT);
+            x64_cvtsi2sd_rr(&c->a, x, R10);
+            x64_patch_short_fwd(&c->a, done);
+            def_done(c, k, x);
+            return 1;
+        }
+        case _PyJIT_OP_val_FloatOperands: {
+            static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
+                          "val.FloatOperands assumes Py_DOUBLE_OFFSET == 1 << 49");
+            _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_of(ir, k);
+            int a_fl = mj_is_known_inline_float(c, v.a);
+            int b_fl = mj_is_known_inline_float(c, v.b);
+            int a_in = a_fl ? 0 : mj_is_known_inline_int(c, v.a);
+            int b_in = b_fl ? 0 : mj_is_known_inline_int(c, v.b);
+            if ((a_fl && (b_fl || b_in)) || (b_fl && a_in)) {
+                if (_PyJitCodegen_CanFuseCmp(c, k) &&
+                    c->uses != NULL && c->uses[k] == 1 &&
+                    c->end[k] < ir->nins &&
+                    ir->ins[c->end[k]].op == _PyJIT_OP_trace_Guard) {
+                    c->fuse_want = _PyJIT_NO_REF;
+                    c->fused_value = k;
+                    c->fused_cc = -2;
+                    return 1;
+                }
+                if (_PyJitCodegen_CanFuseCmp(c, k)) {
+                    x64_cmp_rr(&c->a, R10, R10);
+                    mj_test_done(c, k, CC_E);
+                    return 1;
+                }
+                int dst = def_reg(c, k);
+                x64_mov_imm(&c->a, dst, 1);
+                def_done(c, k, dst);
+                return 1;
+            }
+            if (a_fl) {
+                int rb = use_gpr(c, v.b, R10);
+                if (rb != R10) {
+                    x64_mov_rr(&c->a, R10, rb);
+                }
+                x64_shr_imm(&c->a, R10, 49);
+                mj_test_done(c, k, CC_NE);
+                return 1;
+            }
+            if (b_fl) {
+                int ra = use_gpr(c, v.a, R10);
+                if (ra != R10) {
+                    x64_mov_rr(&c->a, R10, ra);
+                }
+                x64_shr_imm(&c->a, R10, 49);
+                mj_test_done(c, k, CC_NE);
+                return 1;
+            }
+            if (a_in) {
+                mj_inline_float_cmp(c, v.b);
+                mj_test_done(c, k, CC_B);
+                return 1;
+            }
+            if (b_in) {
+                mj_inline_float_cmp(c, v.a);
+                mj_test_done(c, k, CC_B);
+                return 1;
+            }
+            return 0;
+        }
+        case _PyJIT_OP_val_FromIntScaled: {
+            int dst = def_reg(c, k);
+            int rs = use_gpr(c, _PyJitV_val_FromIntScaled_of(ir, k).s, R10);
+            if (dst != rs) {
+                x64_mov_rr(&c->a, dst, rs);
+            }
+            x64_shr_imm(&c->a, dst, Py_INT_SHIFT);
+            x64_or_r64_rip_label(&c->a, dst, mj_int_base_label(c, tramps));
+            def_done(c, k, dst);
+            return 1;
+        }
+        case _PyJIT_OP_val_FromInlineInt: {
+            int dst = def_reg(c, k);
+            int rv = use_gpr(c, _PyJitV_val_FromInlineInt_of(ir, k).v, R10);
+            if (dst != rv) {
+                x64_mov_rr(&c->a, dst, rv);
+            }
+            x64_shl_imm(&c->a, dst, Py_INT_SHIFT);
+            x64_shr_imm(&c->a, dst, Py_INT_SHIFT);
+            x64_or_r64_rip_label(&c->a, dst, mj_int_base_label(c, tramps));
+            def_done(c, k, dst);
+            return 1;
+        }
+        default:
+            return 0;
+    }
+}
+
+static int
+lower_mj_lhs_const_cmp(_PyJitCodegen *c, _PyJitRef k)
+{
+    const _PyJitIR *ir = c->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    _PyJitRef a, b;
+    int swapped_cc;
+    switch (ins->op) {
+        case _PyJIT_OP_arith_Eq:
+            a = _PyJitV_arith_Eq_of(ir, k).a;
+            b = _PyJitV_arith_Eq_of(ir, k).b;
+            swapped_cc = CC_E;
+            break;
+        case _PyJIT_OP_arith_Ne:
+            a = _PyJitV_arith_Ne_of(ir, k).a;
+            b = _PyJitV_arith_Ne_of(ir, k).b;
+            swapped_cc = CC_NE;
+            break;
+        case _PyJIT_OP_arith_Lt:
+            a = _PyJitV_arith_Lt_of(ir, k).a;
+            b = _PyJitV_arith_Lt_of(ir, k).b;
+            swapped_cc = CC_G;
+            break;
+        case _PyJIT_OP_arith_Le:
+            a = _PyJitV_arith_Le_of(ir, k).a;
+            b = _PyJitV_arith_Le_of(ir, k).b;
+            swapped_cc = CC_GE;
+            break;
+        case _PyJIT_OP_arith_LtU:
+            a = _PyJitV_arith_LtU_of(ir, k).a;
+            b = _PyJitV_arith_LtU_of(ir, k).b;
+            swapped_cc = CC_A;
+            break;
+        default:
+            return 0;
+    }
+    int32_t imm = 0, imm_b = 0;
+    if (!mj_const_imm32(c, a, &imm) || mj_const_imm32(c, b, &imm_b)) {
+        return 0;
+    }
+    int rb = use_gpr(c, b, R11);
+    if (imm == 0) {
+        x64_test_rr(&c->a, rb, rb);
+    }
+    else {
+        x64_cmp_imm(&c->a, rb, imm);
+    }
+    mj_test_done(c, k, swapped_cc);
+    return 1;
+}
+
 int
 _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                         const MJBlock *b, _PyJitRef k,
@@ -1099,9 +1588,52 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             }
         }
     }
+    if (ins->op == _PyJIT_OP_trace_Guard) {
+        _PyJitRef cond = _PyJitV_trace_Guard_of(c->ir, k).cond;
+        if (c->fused_value == cond && c->fused_cc == -2) {
+            c->fused_value = _PyJIT_NO_REF;
+            return 1;
+        }
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_arith_SameBool && c->fused_cc >= 0) {
+        _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_of(c->ir, k);
+        int32_t imm;
+        if (c->fused_value == v.b && mj_const_imm32(c, v.a, &imm) &&
+            (imm == 0 || imm == 1)) {
+            int cc = imm == 0 ? x64_negate_cc(c->fused_cc) : c->fused_cc;
+            c->fused_value = _PyJIT_NO_REF;
+            mj_test_done(c, k, cc);
+            return 1;
+        }
+        return 0;
+    }
+#ifndef Py_REF_DEBUG
+    if (ins->op == _PyJIT_OP_own_Dup) {
+        return lower_mj_dup(c, m, k);
+    }
+    if (ins->op == _PyJIT_OP_own_Close) {
+        emit_ref_debug_close_ip(c, m, close_ip_word);
+        return lower_mj_close(c, m, k);
+    }
+#else
     if (ins->op == _PyJIT_OP_own_Close) {
         emit_ref_debug_close_ip(c, m, close_ip_word);
         return 0;
+    }
+#endif
+    if (ins->op == _PyJIT_OP_val_FloatWord ||
+        ins->op == _PyJIT_OP_val_DoubleWord ||
+        ins->op == _PyJIT_OP_val_AsDouble ||
+        ins->op == _PyJIT_OP_val_FloatOperands ||
+        ins->op == _PyJIT_OP_val_FromIntScaled ||
+        ins->op == _PyJIT_OP_val_FromInlineInt) {
+        return lower_mj_float_and_int_box(c, k, tramps);
+    }
+    if (ins->op == _PyJIT_OP_arith_Eq || ins->op == _PyJIT_OP_arith_Ne ||
+        ins->op == _PyJIT_OP_arith_Lt || ins->op == _PyJIT_OP_arith_Le ||
+        ins->op == _PyJIT_OP_arith_LtU) {
+        return lower_mj_lhs_const_cmp(c, k);
     }
     if (ins->op == _PyJIT_OP_frame_Allocate) {
         return lower_inline_frame_allocate(c, b, k);
@@ -1115,6 +1647,7 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             return 1;
         }
     }
+    (void)close_ip_word;
     return 0;
 }
 
@@ -3186,6 +3719,20 @@ _PyMethodTarget_EmitTrampolines(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     if (tramps->used & MJ_TRAMP_DRAIN_PRESERVE) {
         emit_tramp_drain(c, m, tramps->tramp_drain_preserve, above, 1);
     }
+    if ((tramps->double_offset_lbl >= 0 || tramps->int_base_lbl >= 0) &&
+        !c->a.failed) {
+        while (_PyJitAsm_SectionLen(&c->a) % 8 != 0) {
+            x64_int3(&c->a);
+        }
+        if (tramps->double_offset_lbl >= 0) {
+            _PyJitAsm_Bind(&c->a, tramps->double_offset_lbl);
+            _PyJitAsm_Emit64(&c->a, (uint64_t)Py_DOUBLE_OFFSET);
+        }
+        if (tramps->int_base_lbl >= 0) {
+            _PyJitAsm_Bind(&c->a, tramps->int_base_lbl);
+            _PyJitAsm_Emit64(&c->a, (uint64_t)Py_INT_BASE);
+        }
+    }
 }
 
 void
@@ -3278,6 +3825,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_mov_rr(&c->a, MJ_PIN_TSTATE, TAIL_ARG(0));
             x64_mov_rr(&c->a, MJ_PIN_FRAME, TAIL_ARG(1));
             _PyMethodTarget_ReloadPinnedLocals(c, m);
+            emit_seed_pinned_owned_mask(c, m);
             emit_seed_entry_epoch(c, m);
             x64_jmp(&c->a, m->blocks[m->word_entries[w].entry_block].label);
             if (total > 0) {

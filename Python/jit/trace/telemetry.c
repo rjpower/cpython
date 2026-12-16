@@ -32,6 +32,12 @@ typedef struct {
     size_t sides;
     uint64_t exits_total;
     uint64_t exits_unlinked;
+    uint64_t record_ns;
+    uint64_t mat_frames;
+    uint32_t method_links;
+    uint32_t side_eligible_exits;
+    uint32_t hot_exit_word;
+    uint64_t hot_exit_count;
     uint64_t score;
     char name[160];
 } tree_summary_row;
@@ -49,6 +55,8 @@ measure_tree(const _PyTrace *root, tree_summary_row *row)
     size_t ntraces = 0;
     uint64_t exits_total = 0;
     uint64_t exits_unlinked = 0;
+    uint32_t hot_exit_word = UINT32_MAX;
+    uint64_t hot_exit_count = 0;
     for (const _PyTrace *t = root; t != NULL;
          t = t == root ? root->sides : t->next_side) {
         const _PyCompiledTrace *ct = (const _PyCompiledTrace *)t;
@@ -58,6 +66,10 @@ measure_tree(const _PyTrace *root, tree_summary_row *row)
             exits_total += c;
             if (ct->exits[e].link == NULL) {
                 exits_unlinked += c;
+                if (c > hot_exit_count) {
+                    hot_exit_count = c;
+                    hot_exit_word = ct->exits[e].word;
+                }
             }
         }
     }
@@ -69,6 +81,12 @@ measure_tree(const _PyTrace *root, tree_summary_row *row)
         .sides = root->nsides,
         .exits_total = exits_total,
         .exits_unlinked = exits_unlinked,
+        .record_ns = root->record_ns,
+        .mat_frames = root->mat_frames,
+        .method_links = root->method_links,
+        .side_eligible_exits = root->side_eligible_exits,
+        .hot_exit_word = hot_exit_word,
+        .hot_exit_count = hot_exit_count,
         .score = iters + exits_total,
     };
     PyOS_snprintf(row->name, sizeof(row->name), "%s", ct_root->name);
@@ -136,20 +154,38 @@ collect_summary(const _PyTraceManager *mgr, size_t *active_trees, size_t *active
     }
 }
 
+static uint64_t
+count_bypassed_gates(const _PyTraceManager *mgr)
+{
+    uint64_t n = 0;
+    if (mgr->buckets == NULL) {
+        return 0;
+    }
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        for (const _PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            if (e->gate_bypassed) {
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
 void
 _PyTrace_DumpSummary(FILE *out, const _PyTraceManager *mgr)
 {
     size_t active_trees = 0, active_traces = 0, ntop = 0;
     tree_summary_row top[TOP_TREES_LIMIT];
     collect_summary(mgr, &active_trees, &active_traces, top, &ntop);
+    uint64_t gates_bypassed = count_bypassed_gates(mgr);
     fprintf(out, "=== Trace JIT Summary ===\n");
     fprintf(out,
             "roots_compiled=%" PRIu64 " sides_compiled=%" PRIu64
             " active_trees=%zu active_traces=%zu trees_unlinked=%" PRIu64
-            " trees_evicted=%" PRIu64 "\n",
+            " trees_evicted=%" PRIu64 " gates_bypassed=%" PRIu64 "\n",
             mgr->roots_compiled, mgr->sides_compiled,
             active_trees, active_traces, mgr->trees_unlinked,
-            mgr->trees_evicted);
+            mgr->trees_evicted, gates_bypassed);
     fprintf(out,
             "code_bytes=%zu peak=%zu budget=%zu compile_ms=%.2f\n",
             mgr->trace_code_bytes, mgr->trace_code_bytes_peak,
@@ -295,6 +331,48 @@ build_top_trees_list(const tree_summary_row *top, size_t ntop)
     return top_list;
 }
 
+static PyObject *
+build_root_stats_list(const tree_summary_row *top, size_t ntop)
+{
+    PyObject *stats_list = PyList_New((Py_ssize_t)ntop);
+    if (stats_list == NULL) {
+        return NULL;
+    }
+    for (size_t i = 0; i < ntop; i++) {
+        const tree_summary_row *r = &top[i];
+        PyObject *qualname = r->root->root != NULL
+                             ? Py_NewRef(r->root->root->co_qualname)
+                             : PyUnicode_FromString("<kernel>");
+        PyObject *filename = r->root->root != NULL
+                             ? Py_NewRef(r->root->root->co_filename)
+                             : PyUnicode_FromString("");
+        if (qualname == NULL || filename == NULL) {
+            Py_XDECREF(qualname);
+            Py_XDECREF(filename);
+            Py_DECREF(stats_list);
+            return NULL;
+        }
+        PyObject *item = Py_BuildValue(
+            "{s:N,s:N,s:I,s:K,s:K,s:K,s:I,s:I,s:I,s:K}",
+            "qualname", qualname,
+            "filename", filename,
+            "anchor", (unsigned int)r->root->anchor,
+            "iterations", (unsigned long long)r->iterations,
+            "record_ns", (unsigned long long)r->record_ns,
+            "mat_frames", (unsigned long long)r->mat_frames,
+            "method_links", (unsigned int)r->method_links,
+            "side_eligible_exits", (unsigned int)r->side_eligible_exits,
+            "hot_exit_word", (unsigned int)r->hot_exit_word,
+            "hot_exit_count", (unsigned long long)r->hot_exit_count);
+        if (item == NULL) {
+            Py_DECREF(stats_list);
+            return NULL;
+        }
+        PyList_SET_VALUE(stats_list, (Py_ssize_t)i, PyValue_PrepareOwned(item));
+    }
+    return stats_list;
+}
+
 PyObject *
 _PyTrace_Summary(PyInterpreterState *interp)
 {
@@ -305,6 +383,7 @@ _PyTrace_Summary(PyInterpreterState *interp)
     size_t active_trees = 0, active_traces = 0, ntop = 0;
     tree_summary_row top[TOP_TREES_LIMIT];
     collect_summary(mgr, &active_trees, &active_traces, top, &ntop);
+    uint64_t gates_bypassed = count_bypassed_gates(mgr);
 
     PyObject *aborts = build_aborts_dict(mgr);
     if (aborts == NULL) {
@@ -321,9 +400,16 @@ _PyTrace_Summary(PyInterpreterState *interp)
         Py_DECREF(aborts);
         return NULL;
     }
+    PyObject *root_stats = build_root_stats_list(top, ntop);
+    if (root_stats == NULL) {
+        Py_DECREF(top_list);
+        Py_DECREF(unlinks);
+        Py_DECREF(aborts);
+        return NULL;
+    }
 
     return Py_BuildValue(
-        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:N,s:N,s:N}",
+        "{s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:K,s:d,s:K,s:K,s:K,s:K,s:K,s:N,s:N,s:N,s:N}",
         "roots_compiled", (unsigned long long)mgr->roots_compiled,
         "sides_compiled", (unsigned long long)mgr->sides_compiled,
         "active_trees", (unsigned long long)active_trees,
@@ -338,9 +424,11 @@ _PyTrace_Summary(PyInterpreterState *interp)
         "exits_linked", (unsigned long long)mgr->exits_linked,
         "sides_installed", (unsigned long long)mgr->sides_installed,
         "side_inlined", (unsigned long long)mgr->side_inlined,
+        "gates_bypassed", (unsigned long long)gates_bypassed,
         "aborts", aborts,
         "unlinks", unlinks,
-        "top_trees", top_list);
+        "top_trees", top_list,
+        "root_stats", root_stats);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

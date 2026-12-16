@@ -369,7 +369,13 @@ macro obj.SetContainsFast(%so: Obj<Set>, %item: B)
 ^Probe(%hash: Size):
   %mask = obj.LoadField %so, Set.mask : Size
   %table = obj.LoadField %so, Set.table : Obj<Raw>
-  %idx = arith.And %hash, %mask : Size
+  %hi = arith.Cast %hash : I64
+  %h1 = arith.Shr %hi, 17 : I64
+  %ht = arith.Xor %hi, %h1 : I64
+  %h2 = arith.Shr %ht, 8 : I64
+  %hmix_i = arith.Xor %ht, %h2 : I64
+  %hmix = arith.Cast %hmix_i : Size
+  %idx = arith.And %hmix, %mask : Size
   %off0 = arith.Shl %idx, 4 : Size
   %ekey0 = mem.Load64 %table, %off0 : Maybe<B>
   %present0 = val.Present %ekey0 : Bool

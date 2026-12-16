@@ -74,6 +74,8 @@ typedef struct _PyTraceRecorder {
     uint32_t inner_backedges;
     /* The instrumentation version (the eval breaker's high bits) at start */
     uintptr_t version;
+    /* Monotonic timestamp when recording started (nanoseconds) */
+    PyTime_t start_ns;
     /* The memory of the compilation of a closed log, kept between
      * compilations: its first chunk stays, so that a steady state does not
      * call malloc */
@@ -199,6 +201,9 @@ start(PyThreadState *tstate, _PyInterpreterFrame *const *frames, uint32_t nframe
     rec->log.nkinds = 0;
     rec->log.header = (uint32_t)(header - frames[0]->ir_words);
     rec->log.backedge = backedge;
+    rec->log.record_ns = 0;
+    rec->start_ns = 0;
+    (void)PyTime_MonotonicRaw(&rec->start_ns);
     for (uint32_t i = 0; i < nframes; i++) {
         PyCodeObject *code = _PyFrame_GetCode(frames[i]);
         int ci = code_index(&rec->log, code, frame_func_version(frames[i]));
@@ -262,6 +267,12 @@ end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
     impl->trace_activation = NULL;
     rec->logging = 0;
     rec->log.status = status;
+    PyTime_t end_ns = 0;
+    if (rec->start_ns > 0 && PyTime_MonotonicRaw(&end_ns) == 0 &&
+        end_ns > rec->start_ns)
+    {
+        rec->log.record_ns = (uint64_t)(end_ns - rec->start_ns);
+    }
     PyObject *saved_exc = _PyErr_GetRaisedException(tstate);
     if (_PyEval_RedirectThread(tstate) < 0) {
         /* Out of memory: the frames stay where they are, which is
@@ -972,6 +983,7 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
             _PyTracePolicy_OnRootUnprofitable(interp, entry);
             return;
         }
+        trace->base.record_ns = log->record_ns;
         _PyTrace_Install(interp, entry, &trace->base);
         return;
     }

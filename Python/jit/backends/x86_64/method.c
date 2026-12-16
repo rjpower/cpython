@@ -3029,7 +3029,8 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)slot);
             x64_dec_mem32(&c->a, R11, 0);
             x64_jcc(&c->a, CC_E, se->hot_lbl);
-            /* 4. Loop backedge jump (bypass preheader entry counter) */
+            /* 4. Inactive OSR bypass target: flush dirty locals + loop backedge jump */
+            se->bypass_off = c->a.len;
             uint8_t fl_back = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
             if (fl_back != 0) {
                 _PyMethodTarget_FlushPinnedLocals(c, m, fl_back);

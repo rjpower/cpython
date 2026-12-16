@@ -102,6 +102,7 @@ typedef struct _PyTraceEntry {
     uint8_t observed_aborted;       // aborted due to observed callee/root; re-arm on unobserve
     uint8_t retired;                // the times the thrash rule has unlinked its tree
     uint8_t linked;                 // the copy's jump goes to trace
+    uint8_t gate_bypassed;          // the OSR gate is patched to bypass the counter
     uint8_t short_trips;            // consecutive short-trip samples in ForIter pre-filter
     uint8_t short_mean_windows;     // consecutive short mean-trip counting windows
     uint8_t nresidual_words;        // root call words demoted to residual on thrash
@@ -273,6 +274,7 @@ typedef struct _PyTraceLog {
     int status;                 /* _PyTraceStatus */
     uint32_t header;
     uint32_t backedge;
+    uint64_t record_ns;         /* monotonic recording duration in nanoseconds */
     int nentries;
     int ncodes;
     uint8_t side;

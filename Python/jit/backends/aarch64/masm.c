@@ -753,6 +753,26 @@ _PyJitTarget_UnlinkOsrSite(void *jump_slot, void *gate_slot,
 }
 
 int
+_PyJitTarget_BypassOsrGate(void *gate_slot, const void *bypass)
+{
+    uint32_t g_insn = 0;
+    if (_PyJitA64_EncodeBranch26(&g_insn, A64_OP_B,
+                                 (const uint8_t *)gate_slot, bypass) < 0) {
+        return -1;
+    }
+    return _PyJitMemory_Patch(gate_slot, &g_insn, sizeof(g_insn));
+}
+
+void
+_PyJitTarget_RestoreOsrGate(void *gate_slot, const _PyJitPatchSaved *saved)
+{
+    assert(saved->len == 8);
+    if (_PyJitMemory_Patch(gate_slot, saved->bytes + 4, 4) < 0) {
+        Py_FatalError("trace manager: OSR gate cannot be restored");
+    }
+}
+
+int
 _PyJitTarget_ArmTestEntry(void *entry_code, const void *target,
                           _PyJitPatchSaved *saved)
 {

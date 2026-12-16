@@ -1297,6 +1297,8 @@ mj_fill_unit_tables(const MJMethod *m, uint32_t hot_len,
             se->gate_off, hot_len, hot_base, cold_base);
         unit->sites[k].trampoline = _PyJitAsm_ResolveOffset(
             se->tramp_off, hot_len, hot_base, cold_base);
+        unit->sites[k].bypass = _PyJitAsm_ResolveOffset(
+            se->bypass_off, hot_len, hot_base, cold_base);
     }
 }
 
@@ -5043,7 +5045,8 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
             int skip_entry_slot =
                 (interp != NULL &&
                  interp->ceval.jit_config.trace_mode == _PyTRACE_ON &&
-                 (site->mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0);
+                 ((site->mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0 ||
+                  _PyJitOsr_BackedgeIsPermanentlyBlacklisted(m->exec, slot->word)));
             MJBlock *hdr = &m->blocks[blk->succ[0]];
             if (trace_enabled && !is_peekable_for_iter && !skip_entry_slot &&
                 hdr->loop_entry_slot == NULL &&

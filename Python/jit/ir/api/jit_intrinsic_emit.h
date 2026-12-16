@@ -91,29 +91,31 @@ extern _PyJitRef _PyJitIntrinsic_EmitDictEntryAddr(
     int64_t *out_key_disp, int64_t *out_val_disp);
 
 /* Shared straight-line single-probe dict.get(key[, default]) fast path on a
- * combined dict with 1-byte or 2-byte indices (3 <= dk_log2_size <= 15). */
+ * combined dict with 1-byte, 2-byte, or 4-byte indices (3 <= dk_log2_size <= 31). */
 extern int _PyJitIntrinsic_EmitDictGetHit(
     const _PyJitEmitSink *s, int key_kind, int allow_dict_subclass,
     _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef default_val,
     PyObject *const_ko, Py_hash_t const_hash, _PyJitRef *out_res);
 
-/* Width-specialized (u8 vs u16) combined-dict index load:
- *   is_u16 == 0 (3 <= log2 <= 7):  1-byte load at keys + slot + dk_indices
- *   is_u16 == 1 (8 <= log2 <= 15): 2-byte load at keys + (slot << 1) + dk_indices
+/* Width-specialized (u8 / u16 / u32) combined-dict index load:
+ *   width_log2 == 0 (3 <= log2 <= 7):   1-byte load at keys + slot + dk_indices
+ *   width_log2 == 1 (8 <= log2 <= 15):  2-byte load at keys + (slot << 1) + dk_indices
+ *   width_log2 == 2 (16 <= log2 <= 31): 4-byte load at keys + (slot << 2) + dk_indices
  * Zero variable `cl` shifts, zero OOB reads (naturally F9-clean).
- * Outputs idx_bytes (size or size << 1), empty_val (0xFF or 0xFFFF), and
- * limit (128 or 32768). */
+ * Outputs idx_bytes (size << width_log2), empty_val (0xFF / 0xFFFF / 0xFFFFFFFF),
+ * and limit (128 / 32768 / 0x80000000). */
 extern _PyJitRef _PyJitIntrinsic_EmitDictLoadIndexWidth(
     const _PyJitEmitSink *s, _PyJitRef keys, _PyJitRef size, _PyJitRef slot,
-    int is_u16, _PyJitRef *out_idx_bytes,
+    int width_log2, _PyJitRef *out_idx_bytes,
     int64_t *out_empty_val, int64_t *out_limit);
 
-/* Reserve an empty slot in a combined PyDictObject with 1-byte (is_u16 == 0)
- * or 2-byte (is_u16 != 0) indices: guards dk_usable > 0, stores dk_nentries
- * into dk_indices[slot] via a direct 1-byte or 2-byte store (zero RMW), and
- * returns the entry base pointer for _PyJitIntrinsic_EmitDictCommitEmpty(). */
+/* Reserve an empty slot in a combined PyDictObject with 1-byte (width_log2 == 0),
+ * 2-byte (width_log2 == 1), or 4-byte (width_log2 == 2) indices: guards
+ * dk_usable > 0, stores dk_nentries into dk_indices[slot] via a direct
+ * 1/2/4-byte store (zero RMW), and returns the entry base pointer for
+ * _PyJitIntrinsic_EmitDictCommitEmpty(). */
 extern _PyJitRef _PyJitIntrinsic_EmitDictReserveEmptyWidth(
-    const _PyJitEmitSink *s, int is_general, int is_u16,
+    const _PyJitEmitSink *s, int is_general, int width_log2,
     _PyJitRef keys, _PyJitRef size, _PyJitRef slot);
 
 /* Commit a reserved empty-slot dict insert into entry base `ep` (no guards,

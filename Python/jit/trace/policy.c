@@ -1421,6 +1421,9 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
         else {
             info->side_state = _PyTRACE_SIDE_COUNTING;
             info->side_count = thresh;
+            if (trace->base.tree != NULL) {
+                trace->base.tree->side_eligible_exits++;
+            }
         }
     }
 }

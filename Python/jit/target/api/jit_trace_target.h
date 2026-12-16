@@ -60,6 +60,10 @@ typedef struct _PyTrace {
     uint64_t last_iters;            // eviction: completed iterations at last scan
     uint64_t last_exits;            // eviction: linked exits at last scan
     uint64_t evict_epoch;           // eviction: compile/activity epoch
+    uint64_t record_ns;             // a root: recording duration in nanoseconds
+    uint64_t mat_frames;            // a root: virtual frames materialized on exits
+    uint32_t method_links;          // a root: direct method-exit links installed
+    uint32_t side_eligible_exits;   // a root: exits armed as side-eligible
 } _PyTrace;
 
 static_assert(offsetof(_PyTrace, entry) == _PyTRACE_ENTRY_OFFSET,

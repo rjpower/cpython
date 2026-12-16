@@ -2296,6 +2296,48 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
     return 1;
 }
 
+static int
+viter_enum_trace_unviable(const MJMethod *m, PyInterpreterState *interp,
+                          uint32_t for_w, uint32_t done_w)
+{
+    if (_PyJitOsr_LoopIsPermanentlyBlacklisted(m->exec, for_w, done_w)) {
+        return 1;
+    }
+    if (!_PyJitOsr_HeatGateEnabled(interp)) {
+        return 0;
+    }
+    if (done_w - for_w > 128u) {
+        return 1;
+    }
+    const _PyIRWord *words = m->words;
+    uint32_t n_branches = 0;
+    for (uint32_t u = for_w; u < done_w; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+        if (ulen == 0) {
+            break;
+        }
+        int h = (int)IR_HANDLER(words[u]);
+        if (h >= ROP_FIRST_HANDLER && h < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS) {
+            int fam = _PyRop_Arms[h - ROP_FIRST_HANDLER].family;
+            if (fam == ROP_FAMILY_Yield || fam == ROP_FAMILY_YieldFrom ||
+                fam == ROP_FAMILY_Send || h == ROP_HANDLER_ForIter_Gen)
+            {
+                return 1;
+            }
+            if (fam == ROP_FAMILY_BranchTruth ||
+                fam == ROP_FAMILY_BranchNone ||
+                fam == ROP_FAMILY_TestBranch)
+            {
+                if (++n_branches > 10u) {
+                    return 1;
+                }
+            }
+        }
+        u += ulen;
+    }
+    return 0;
+}
+
 static void
 plan_virtual_iters(MJMethod *m)
 {
@@ -2434,7 +2476,9 @@ plan_virtual_iters(MJMethod *m)
             for_w += flen;
             continue;
         }
-        if (cand.kind == MJ_VITER_ENUM && trace_mode == _PyTRACE_ON) {
+        if (cand.kind == MJ_VITER_ENUM && trace_mode == _PyTRACE_ON &&
+            !viter_enum_trace_unviable(m, interp, for_w, done_w))
+        {
             for_w += flen;
             continue;
         }

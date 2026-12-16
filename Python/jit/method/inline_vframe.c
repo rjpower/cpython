@@ -1856,8 +1856,9 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
         pbe, p_so, _PyJIT_FIELD_Set_mask, _PyJIT_REP_I64, -1);
     _PyJitRef table = _PyMethodJit_BeLoadFieldCached(
         pbe, p_so, _PyJIT_FIELD_Set_table, _PyJIT_REP_PTR, -1);
+    _PyJitRef hmix = _PyMethodJit_BeMixHash(pbe, hash);
     _PyJitRef idx = _PyMethodJit_BeEmitBinop(
-        pbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, hash, mask);
+        pbe, _PyJIT_OP_arith_And, _PyJIT_REP_I64, hmix, mask);
     _PyJitRef off = _PyMethodJit_BeEmitBinop(
         pbe, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
         idx, _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64, 4));

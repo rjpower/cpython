@@ -131,6 +131,7 @@ As a consequence of this, split keys have a maximum size of 16.
 #include "pycore_object.h"        // _PyObject_GC_TRACK(), _PyDebugAllocatorStats()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_SSIZE_RELAXED
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
+#include "pycore_pyhash.h"        // _PyHash_MixIndex()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_setobject.h"     // _PySet_NextEntry()
 #include "pycore_value_ops.h"
@@ -466,6 +467,14 @@ _PyDict_DebugMallocStats(FILE *out)
 }
 
 #define DK_MASK(dk) (DK_SIZE(dk)-1)
+
+static inline size_t
+dict_initial_index(const PyDictKeysObject *dk, Py_hash_t hash, size_t mask)
+{
+    return (dk->dk_kind == DICT_KEYS_GENERAL
+            ? _PyHash_MixIndex(hash)
+            : (size_t)hash) & mask;
+}
 
 #define _Py_DICT_IMMORTAL_INITIAL_REFCNT INT32_MIN
 
@@ -1281,7 +1290,7 @@ lookdict_index(PyDictKeysObject *k, Py_hash_t hash, Py_ssize_t index)
 {
     size_t mask = DK_MASK(k);
     size_t perturb = (size_t)hash;
-    size_t i = (size_t)hash & mask;
+    size_t i = dict_initial_index(k, hash, mask);
 
     for (;;) {
         Py_ssize_t ix = dictkeys_get_index(k, i);
@@ -1305,7 +1314,7 @@ do_lookup(PyDictObject *mp, PyDictKeysObject *dk, const void *key, Py_hash_t has
     void *ep0 = _DK_ENTRIES(dk);
     size_t mask = DK_MASK(dk);
     size_t perturb = hash;
-    size_t i = (size_t)hash & mask;
+    size_t i = dict_initial_index(dk, hash, mask);
     Py_ssize_t ix;
     for (;;) {
         ix = dictkeys_get_index(dk, i);
@@ -1760,7 +1769,7 @@ dict_try_get_fast_borrow_str_slow(PyDictObject *dict, PyDictKeysObject *keys,
     }
     size_t mask = DK_MASK(keys);
     size_t perturb = (size_t)hash;
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
     for (;;) {
         Py_ssize_t index = dictkeys_get_index(keys, i);
@@ -2075,7 +2084,7 @@ dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
             PyValue k1 = tup->ob_item[1];
             size_t mask = DK_MASK(keys);
             size_t perturb = (size_t)hash;
-            size_t i = (size_t)hash & mask;
+            size_t i = _PyHash_MixIndex(hash) & mask;
             PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
             for (;;) {
                 Py_ssize_t index = dictkeys_get_index(keys, i);
@@ -2154,7 +2163,7 @@ dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
 
     size_t mask = DK_MASK(keys);
     size_t perturb = (size_t)hash;
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     PyDictKeyEntry *ep0 = DK_ENTRIES(keys);
     for (;;) {
         Py_ssize_t index = dictkeys_get_index(keys, i);
@@ -2277,7 +2286,7 @@ _PyDict_TryGetFastBorrow(PyValueBorrow container, PyValueBorrow key)
             return PyValue_Borrow(PyValue_NULL);
         }
         Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key));
-        size_t i = (size_t)hash & DK_MASK(keys);
+        size_t i = _PyHash_MixIndex(hash) & DK_MASK(keys);
         Py_ssize_t ix = dictkeys_get_index(keys, i);
         if (ix == DKIX_EMPTY) {
             return PyValue_Borrow(PyValue_NULL);
@@ -2636,7 +2645,7 @@ dict_lookup_general_tuple3(PyDictObject *mp, PyValueBorrow key,
 {
     PyDictKeysObject *dk = mp->ma_keys;
     size_t mask = DK_MASK(dk);
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     PyDictKeyEntry *ep0 = DK_ENTRIES(dk);
     PyTupleObject *kt = (PyTupleObject *)_PyValue_AsKnownObjectBorrowPointer(key);
     assert(PyTuple_CheckExact(kt) && Py_SIZE(kt) == 3);
@@ -2739,7 +2748,7 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
     PyDictKeysObject *dk = mp->ma_keys;
     if (dk->dk_kind == DICT_KEYS_GENERAL) {
         size_t mask = DK_MASK(dk);
-        size_t i = (size_t)hash & mask;
+        size_t i = _PyHash_MixIndex(hash) & mask;
         Py_ssize_t ix = dictkeys_get_index(dk, i);
         if (ix == DKIX_EMPTY) {
             *value_addr = PyValue_Borrow(PyValue_NULL);
@@ -3353,7 +3362,7 @@ find_empty_slot(PyDictKeysObject *keys, Py_hash_t hash)
 
     const int log2size = DK_LOG_SIZE(keys);
     const size_t mask = ((size_t)1 << log2size) - 1;
-    size_t i = (size_t)hash & mask;
+    size_t i = dict_initial_index(keys, hash, mask);
     size_t perturb = (size_t)hash;
     if (log2size < 8) {
         const int8_t *indices = (const int8_t *)keys->dk_indices;
@@ -3870,7 +3879,7 @@ insertdict_inline_int_key(PyDictObject *mp, PyValue key, Py_hash_t hash,
     PyDictKeyEntry *entries = DK_ENTRIES(keys);
     const int log2size = DK_LOG_SIZE(keys);
     const size_t mask = ((size_t)1 << log2size) - 1;
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     Py_ssize_t ix0 = (log2size < 8)
         ? ((const int8_t *)keys->dk_indices)[i]
         : (log2size < 16)
@@ -4022,7 +4031,10 @@ insert_to_emptydict(PyDictObject *mp, PyValue key, Py_hash_t hash,
     }
     _PyValue_CheckHome(key);
     _PyValue_CheckHome(value);
-    dictkeys_set_index(newkeys, (size_t)hash & (PyDict_MINSIZE - 1), 0);
+    dictkeys_set_index(
+        newkeys,
+        (unicode ? (size_t)hash : _PyHash_MixIndex(hash)) & (PyDict_MINSIZE - 1),
+        0);
     if (unicode) {
         dict_maintain_tracking_value(mp, PyValue_Borrow(value));
         PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(newkeys);
@@ -4047,12 +4059,12 @@ insert_to_emptydict(PyDictObject *mp, PyValue key, Py_hash_t hash,
 /*
 Internal routine used by dictresize() to build a hashtable of entries.
 */
-#define BUILD_INDICES_LOOP(INDEX_TYPE, HASH_EXPR)                             \
+#define BUILD_INDICES_LOOP(INDEX_TYPE, HASH_EXPR, INIT_IDX_EXPR)              \
     do {                                                                      \
         INDEX_TYPE *indices = (INDEX_TYPE *)keys->dk_indices;                 \
         for (Py_ssize_t ix = 0; ix != n; ix++, ep++) {                        \
             Py_hash_t hash = (HASH_EXPR);                                     \
-            size_t i = (size_t)hash & mask;                                   \
+            size_t i = (INIT_IDX_EXPR) & mask;                                \
             for (size_t perturb = (size_t)hash; indices[i] != DKIX_EMPTY;) {  \
                 perturb >>= PERTURB_SHIFT;                                    \
                 i = mask & (i * 5 + perturb + 1);                             \
@@ -4067,18 +4079,18 @@ build_indices_generic(PyDictKeysObject *keys, PyDictKeyEntry *ep, Py_ssize_t n)
     size_t mask = DK_MASK(keys);
     int log2size = DK_LOG_SIZE(keys);
     if (log2size < 8) {
-        BUILD_INDICES_LOOP(int8_t, ep->me_hash);
+        BUILD_INDICES_LOOP(int8_t, ep->me_hash, _PyHash_MixIndex(hash));
     }
     else if (log2size < 16) {
-        BUILD_INDICES_LOOP(int16_t, ep->me_hash);
+        BUILD_INDICES_LOOP(int16_t, ep->me_hash, _PyHash_MixIndex(hash));
     }
 #if SIZEOF_VOID_P > 4
     else if (log2size >= 32) {
-        BUILD_INDICES_LOOP(int64_t, ep->me_hash);
+        BUILD_INDICES_LOOP(int64_t, ep->me_hash, _PyHash_MixIndex(hash));
     }
 #endif
     else {
-        BUILD_INDICES_LOOP(int32_t, ep->me_hash);
+        BUILD_INDICES_LOOP(int32_t, ep->me_hash, _PyHash_MixIndex(hash));
     }
 }
 
@@ -4089,21 +4101,21 @@ build_indices_unicode(PyDictKeysObject *keys, PyDictUnicodeEntry *ep, Py_ssize_t
     int log2size = DK_LOG_SIZE(keys);
     if (log2size < 8) {
         BUILD_INDICES_LOOP(int8_t, (assert(unicode_get_hash(ep->me_key) != -1),
-                                    unicode_get_hash(ep->me_key)));
+                                    unicode_get_hash(ep->me_key)), (size_t)hash);
     }
     else if (log2size < 16) {
         BUILD_INDICES_LOOP(int16_t, (assert(unicode_get_hash(ep->me_key) != -1),
-                                     unicode_get_hash(ep->me_key)));
+                                     unicode_get_hash(ep->me_key)), (size_t)hash);
     }
 #if SIZEOF_VOID_P > 4
     else if (log2size >= 32) {
         BUILD_INDICES_LOOP(int64_t, (assert(unicode_get_hash(ep->me_key) != -1),
-                                     unicode_get_hash(ep->me_key)));
+                                     unicode_get_hash(ep->me_key)), (size_t)hash);
     }
 #endif
     else {
         BUILD_INDICES_LOOP(int32_t, (assert(unicode_get_hash(ep->me_key) != -1),
-                                     unicode_get_hash(ep->me_key)));
+                                     unicode_get_hash(ep->me_key)), (size_t)hash);
     }
 }
 
@@ -5158,7 +5170,7 @@ insertdict_tuple2_leaf(PyDictObject *mp, PyValueBorrow key,
         PyValue owned_val = PyValue_DUP(value);
         _PyValue_CheckHome(owned_key);
         _PyValue_CheckHome(owned_val);
-        ((int8_t *)newkeys->dk_indices)[(size_t)hash & (PyDict_MINSIZE - 1)] = 0;
+        ((int8_t *)newkeys->dk_indices)[_PyHash_MixIndex(hash) & (PyDict_MINSIZE - 1)] = 0;
         PyDictKeyEntry *ep = DK_ENTRIES(newkeys);
         ep->me_key = owned_key;
         ep->me_value = owned_val;
@@ -5174,7 +5186,7 @@ insertdict_tuple2_leaf(PyDictObject *mp, PyValueBorrow key,
         PyValue k1 = tup->ob_item[1];
         size_t mask = DK_MASK(keys);
         size_t perturb = (size_t)hash;
-        size_t i = (size_t)hash & mask;
+        size_t i = _PyHash_MixIndex(hash) & mask;
         PyDictKeyEntry *entries = DK_ENTRIES(keys);
         Py_ssize_t free_slot = -1;
         for (;;) {
@@ -5267,7 +5279,7 @@ dict_set_value_slow(PyDictObject *mp, PyValueBorrow key, PyValueBorrow value)
             dict_maintain_tracking_value(mp, value);
             PyValue owned_val = PyValue_DUP(value);
             _PyValue_CheckHome(owned_val);
-            ((int8_t *)newkeys->dk_indices)[(size_t)hash & (PyDict_MINSIZE - 1)] = 0;
+            ((int8_t *)newkeys->dk_indices)[_PyHash_MixIndex(hash) & (PyDict_MINSIZE - 1)] = 0;
             PyDictKeyEntry *ep = DK_ENTRIES(newkeys);
             ep->me_key = PyValue_DUP(key);
             ep->me_value = owned_val;
@@ -8219,7 +8231,7 @@ dict_setdefault_value_fast(PyDictObject *mp, PyValueBorrow key_in,
     }
     if (keys->dk_kind == DICT_KEYS_GENERAL && PyValue_IsInlineInt(key_in)) {
         Py_hash_t hash = _PyLong_WordHash(PyValue_InlineInt64(key_in));
-        size_t i = (size_t)hash & DK_MASK(keys);
+        size_t i = _PyHash_MixIndex(hash) & DK_MASK(keys);
         Py_ssize_t ix0 = dictkeys_get_index(keys, i);
         if (ix0 >= 0) {
             PyDictKeyEntry *ep = &DK_ENTRIES(keys)[ix0];

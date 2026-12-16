@@ -47,6 +47,87 @@ _PyJitOsr_BackedgeHasActiveTrace(const _PyCodeExec *exec, uint32_t word)
     return 0;
 }
 
+static inline int
+entry_is_permanently_blacklisted(const _PyTraceEntry *e)
+{
+    if (e->state != _PyTRACE_BLACKLISTED) {
+        return 0;
+    }
+    if (e->observed_aborted) {
+        return 0;
+    }
+    if (e->return_aborts >= _PyTRACE_MAX_RETURN_ABORTS &&
+        e->aborts < _PyTRACE_MAX_ABORTS)
+    {
+        return 0;
+    }
+    return 1;
+}
+
+int
+_PyJitOsr_BackedgeIsPermanentlyBlacklisted(const _PyCodeExec *exec,
+                                           uint32_t word)
+{
+    for (const _PyTraceEntry *e = exec->trace_entries;
+         e != NULL; e = e->code_next)
+    {
+        if (e->word == word) {
+            return entry_is_permanently_blacklisted(e);
+        }
+    }
+    return 0;
+}
+
+int
+_PyJitOsr_LoopIsPermanentlyBlacklisted(const _PyCodeExec *exec,
+                                       uint32_t header_word,
+                                       uint32_t done_word)
+{
+    for (const _PyTraceEntry *e = exec->trace_entries;
+         e != NULL; e = e->code_next)
+    {
+        if (entry_is_permanently_blacklisted(e) &&
+            (e->header == header_word ||
+             (e->word > header_word && e->word < done_word)))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int
+_PyJitOsr_HeatGateEnabled(const PyInterpreterState *interp)
+{
+    if (interp == NULL || interp->ceval.trace == NULL) {
+        return 0;
+    }
+    return interp->ceval.trace->use_heat_gate != 0;
+}
+
+void
+_PyTrace_SyncOsrGate(_PyTraceEntry *entry)
+{
+    if (entry->site.gate == NULL) {
+        return;
+    }
+    if (entry->state == _PyTRACE_BLACKLISTED) {
+        if (!entry->linked && !entry->gate_bypassed &&
+            entry->site.bypass != NULL)
+        {
+            if (_PyJitTarget_BypassOsrGate(entry->site.gate,
+                                           entry->site.bypass) == 0) {
+                entry->gate_bypassed = 1;
+            }
+        }
+    }
+    else if (entry->gate_bypassed) {
+        assert(!entry->linked);
+        _PyJitTarget_RestoreOsrGate(entry->site.gate, &entry->saved_osr);
+        entry->gate_bypassed = 0;
+    }
+}
+
 void
 _PyTrace_AccountCompileNs(PyInterpreterState *interp, uint64_t ns)
 {
@@ -318,6 +399,10 @@ link_trace(_PyTraceEntry *entry)
 {
     assert(entry->trace != NULL && !entry->linked && entry->site.jump != NULL);
     assert(entry->site.gate != NULL && entry->site.trampoline != NULL);
+    if (entry->gate_bypassed) {
+        _PyJitTarget_RestoreOsrGate(entry->site.gate, &entry->saved_osr);
+        entry->gate_bypassed = 0;
+    }
     /* Trace memory is in the JIT's reservation, as the unit is */
     if (_PyJitTarget_LinkOsrSite(entry->site.jump, entry->site.gate,
                                  entry->site.trampoline,
@@ -379,6 +464,9 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     }
     trace->last_iters = 0;
     trace->last_exits = 0;
+    trace->mat_frames = 0;
+    trace->method_links = 0;
+    trace->side_eligible_exits = 0;
     trace->evict_epoch = ++mgr->evict_epoch;
     _PyList_InsertHead(&mgr->active_roots, &trace->active_node);
     size_t cb = _PyTrace_OwnCodeBytes((_PyCompiledTrace *)trace);
@@ -542,13 +630,19 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
         e->site.jump = NULL;
         e->site.gate = NULL;
         e->site.trampoline = NULL;
+        e->site.bypass = NULL;
         e->linked = 0;
+        e->gate_bypassed = 0;
     }
     /* 2. Bind each OSR site of the newly published unit. */
     for (uint32_t i = 0; i < nsites; i++) {
         if (!_PyTracePolicy_IsEnabled(mgr)) {
-            /* Slots stay armed at their largest count; no entry */
+            /* Slots stay armed at their largest count; bypass the dead
+             * backedge counter while preserving eval-breaker polling. */
             sites[i].slot->count = INT32_MAX;
+            if (sites[i].gate != NULL && sites[i].bypass != NULL) {
+                (void)_PyJitTarget_BypassOsrGate(sites[i].gate, sites[i].bypass);
+            }
             continue;
         }
         _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, sites[i].slot->word);

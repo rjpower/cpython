@@ -453,6 +453,7 @@ typedef struct {
     int poll_lbl;
     int hot_lbl;
     uint32_t gate_off;
+    uint32_t bypass_off;
     uint32_t tramp_off;
     uint32_t jump_off;
     uint32_t word;

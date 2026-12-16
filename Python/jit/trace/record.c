@@ -975,6 +975,16 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
         _PyTrace_Install(interp, entry, &trace->base);
         return;
     }
+    if (log->status == _PyTrace_ABORT_DECLINED &&
+        interp->ceval.trace->mode == _PyTRACE_ON)
+    {
+        /* A started recording only ends with _PyTrace_ABORT_DECLINED when an
+         * outer loop dynamically unrolls an inner loop (>1 inner backedge).
+         * Retire immediately instead of re-entering the observing evaluator
+         * multiple times on the same structural outer loop. */
+        _PyTracePolicy_OnRootUnprofitable(interp, entry);
+        return;
+    }
     _PyCodeExec *residual = log->status == _PyTrace_ABORT_LENGTH
                             ? dominating_callee(log) : NULL;
     _PyTrace_Abort(interp, entry, (_PyTraceStatus)log->status, residual);

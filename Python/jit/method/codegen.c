@@ -4785,8 +4785,12 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                  hdr_h == ROP_HANDLER_ForIter_FrozenSet ||
                  hdr_h == ROP_HANDLER_ForIter_Indexed ||
                  hdr_h == ROP_HANDLER_ForIter_Gen);
+            int skip_entry_slot =
+                (interp != NULL &&
+                 interp->ceval.jit_config.trace_mode == _PyTRACE_ON &&
+                 (site->mj_loop_flags & _PyJIT_OSR_LOOP_OPT_BUFFER) != 0);
             MJBlock *hdr = &m->blocks[blk->succ[0]];
-            if (trace_enabled && !is_peekable_for_iter &&
+            if (trace_enabled && !is_peekable_for_iter && !skip_entry_slot &&
                 hdr->loop_entry_slot == NULL &&
                 (int32_t)blk->succ[0] != ec->w0_entry_block) {
                 hdr->loop_entry_slot = slot;

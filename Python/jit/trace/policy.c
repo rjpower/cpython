@@ -55,7 +55,7 @@ static const _PyTraceRootCostPolicy TRACE_ROOT_COST_POLICY = {
     .min_mean_trip_nested            = 8u,
     .min_mean_trip_severe_nested     = 4u,
     .max_short_trip_windows          = 2u,
-    .max_loop_words                  = 160u,
+    .max_loop_words                  = 128u,
     .max_loop_branches               = 10u,
     .max_dispatch_backedges          = 4u,
     .max_dispatch_branches           = 5u,
@@ -337,9 +337,10 @@ is_residual_call_op(uint16_t op)
 #define _PyTRACE_MAX_ROOT_CODE_LEN      (36864u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_HEAVY_SPILLS           48u
 #define _PyTRACE_MAX_REAL_FRAMES        3u
-#define _PyTRACE_REAL_FRAME_CODE_LEN    (16384u * _PyTRACE_CODE_LEN_SCALE)
-#define _PyTRACE_RESIDUAL_CALL_CODE_LEN (20480u * _PyTRACE_CODE_LEN_SCALE)
-#define _PyTRACE_POLY_NO_WORK_CODE_LEN  (12288u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_REAL_FRAME_CODE_LEN        (16384u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_MAT_RESIDUAL_CODE_LEN      (8192u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_RESIDUAL_CALL_CODE_LEN     (20480u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_POLY_NO_WORK_CODE_LEN      (12288u * _PyTRACE_CODE_LEN_SCALE)
 
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
@@ -393,7 +394,10 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
             trace->base.has_mat_residual = 1;
         }
         if (real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
-            trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN) {
+            (trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN ||
+             (residual_calls > 0 &&
+              trace->code_len > _PyTRACE_MAT_RESIDUAL_CODE_LEN)))
+        {
             return 0;
         }
         if (residual_calls > 0 &&
@@ -1685,14 +1689,16 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
  * spending a second compile. */
 #define _PyTRACE_SEVERE_THRASH_ITERS    18
 #define _PyTRACE_FAST_THRASH_WINDOW     32
+#define _PyTRACE_FAST_THRASH_ZERO_ITERS 8
 #define _PyTRACE_EARLY_THRASH_WINDOW    64
-#define _PyTRACE_EARLY_THRASH_ITERS     2
+#define _PyTRACE_EARLY_THRASH_ROOT_ITERS 4
+#define _PyTRACE_EARLY_THRASH_SIDE_ITERS 6
 /* Mean-trip-count gate: after 128 unlinked exits in the first window, a root
- * tree averaging fewer than 8 completed iterations per exit is a short-trip
- * loop whose trace entry/exit overhead exceeds its steady-state gain over
- * Tier-2 Method JIT. */
+ * tree averaging fewer than 12 completed iterations per exit is a short-trip
+ * or branchy loop whose trace entry/exit overhead exceeds its steady-state
+ * gain over Tier-2 Method JIT. */
 #define _PyTRACE_MEAN_TRIP_WINDOW       128
-#define _PyTRACE_MEAN_TRIP_MIN_ITERS    8
+#define _PyTRACE_MEAN_TRIP_MIN_ITERS    12
 /* Steady-state Tier-2 profitability thresholds (default heat-gated mode only):
  * a tree must earn at least 20 completed iterations per unlinked exit to beat
  * Tier-2 Method JIT's zero-OSR loop execution, or 28 iterations per unlinked
@@ -1715,20 +1721,22 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     if (mgr->use_heat_gate && root->seen_iters == 0 && root->iterations != NULL) {
         if (w == _PyTRACE_FAST_THRASH_WINDOW) {
             uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-            if ((root->base.has_inlined || root->base.has_mat_residual ||
-                 root->base.tree_code_bytes >= 8192u) &&
-                early_iters < (uint64_t)_PyTRACE_FAST_THRASH_WINDOW)
+            if (early_iters < (uint64_t)_PyTRACE_FAST_THRASH_ZERO_ITERS ||
+                ((root->base.has_inlined || root->base.has_mat_residual ||
+                  root->base.tree_code_bytes >= 8192u) &&
+                 early_iters < (uint64_t)_PyTRACE_FAST_THRASH_WINDOW))
             {
                 early_thrash = 1;
             }
         }
         else if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
             uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-            if (early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_WINDOW ||
-                (root->base.nsides >= 1 &&
-                 early_iters < (uint64_t)_PyTRACE_EARLY_THRASH_ITERS *
-                               _PyTRACE_EARLY_THRASH_WINDOW))
-            {
+            uint64_t early_min = (root->base.nsides >= 1)
+                ? ((uint64_t)_PyTRACE_EARLY_THRASH_SIDE_ITERS *
+                   _PyTRACE_EARLY_THRASH_WINDOW)
+                : ((uint64_t)_PyTRACE_EARLY_THRASH_ROOT_ITERS *
+                   _PyTRACE_EARLY_THRASH_WINDOW);
+            if (early_iters < early_min) {
                 early_thrash = 1;
             }
         }

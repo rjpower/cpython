@@ -5,6 +5,7 @@
 
 #include "pycore_dict.h"          // PyDict_SetValue(), _PyDict_NextBorrowed()
 #include "pycore_long.h"          // _PyLong_IsCompact()
+#include "pycore_long_value.h"    // _PyValue_AsInt64(), _PyValue_AsDouble()
 #include "pycore_object.h"
 #include "pycore_initconfig.h"    // _Py_GetEnv()
 #include "pycore_pyerrors.h"
@@ -409,4 +410,47 @@ Py_hash_t
             PyValue_AsKnownObjectBorrow(v));
     }
     return Py_HashPointer(identity);
+}
+
+/* Public value-aware scalar API (Include/cpython/pyvalue_borrow_compat.h). */
+int
+_PyValue_IsNullPublic(PyValue value)
+{
+    return PyValue_IsNull(value);
+}
+
+int
+_PyValue_IsObjectPublic(PyValue value)
+{
+    return PyValue_IsObject(value);
+}
+
+int
+_PyValue_IsInlineIntPublic(PyValue value)
+{
+    return PyValue_IsInlineInt(value);
+}
+
+int
+_PyValue_IsInlineFloatPublic(PyValue value)
+{
+    return PyValue_IsInlineFloat(value);
+}
+
+int
+PyValue_AsInt64(PyValue value, int64_t *result)
+{
+    return _PyValue_AsInt64(PyValue_Borrow(value), result);
+}
+
+double
+PyValue_AsDouble(PyValue value)
+{
+    return _PyValue_AsDouble(PyValue_Borrow(value));
+}
+
+void
+PyValue_Close(PyValue value)
+{
+    PyValue_XCLOSE(value);
 }

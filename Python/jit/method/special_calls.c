@@ -42,6 +42,29 @@ expand_jump_warm(MJMethod *m, uint32_t w)
     if (tgt_block < 0) {
         return -1;
     }
+    if (m->winfo[w].site_idx == UINT32_MAX) {
+        int32_t slow_blk = _PyMethodJit_GetInterpretBlock(m, w);
+        if (slow_blk < 0) {
+            return -1;
+        }
+        MJBlockEmit be;
+        _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
+        _PyJitRef tstate = _PyMethodJit_BeThread(&be);
+        _PyJitRef breaker = _PyMethodJit_BeLoadFieldCached(
+            &be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+        _PyJitRef ev_mask = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, _PY_EVAL_EVENTS_MASK);
+        _PyJitRef events = _PyMethodJit_BeEmitBinop(
+            &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, breaker, ev_mask);
+        _PyJitRef no_events = _PyMethodJit_BeEmitBinop(
+            &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, events,
+            _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0));
+        MJBlock *b = &m->blocks[bid];
+        b->term = MJ_TERM_BRANCH;
+        b->u.branch.cond = no_events;
+        b->succ[0] = tgt_block;
+        b->succ[1] = slow_blk;
+        return m->failed ? -1 : 0;
+    }
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_JUMP_WARM;
     b->u.jump_warm.word = w;

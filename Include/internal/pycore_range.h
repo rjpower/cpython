@@ -10,6 +10,14 @@ extern "C" {
 
 typedef struct {
     PyObject_HEAD
+    PyValue start;
+    PyValue stop;
+    PyValue step;
+    PyValue length;
+} _PyRangeObject;
+
+typedef struct {
+    PyObject_HEAD
     long start;
     long step;
     long len;

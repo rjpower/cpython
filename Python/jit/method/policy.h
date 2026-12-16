@@ -27,6 +27,9 @@
 /* Maximum deferred guard-fixup entries tracked per optimization pass. */
 #define MJ_MAX_GUARD_FIXUPS 64
 
+/* Maximum virtual-iterator loops lowered per compiled method. */
+#define MJ_MAX_VITER_LOOPS 8
+
 /* ---- Entrypoint & leaf-compilation caps ------------------------------- */
 
 /* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee. */

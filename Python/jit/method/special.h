@@ -643,6 +643,9 @@ extern int _PyMethodSpecial_EmitAllocSlotsInit(
 extern int _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
                                                  int32_t entry_bid,
                                                  int32_t raw_miss_bid);
+extern int _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w);
+extern int _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w);
+extern int _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m);
 
 /* ---- Builtin & method intrinsics (special_intrinsics.c) ---------------- */
 

@@ -7,6 +7,7 @@
 #include "pycore_collections.h"   // _PyCollections_GetDequeAppendInfo()
 #include "pycore_dict.h"          // _PyDict_GetItem_KnownHash()
 #include "pycore_interp.h"        // PyInterpreterState.imports.modules
+#include "pycore_list.h"          // PyList_GET_VALUE()
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
@@ -2738,15 +2739,100 @@ _collections._count_elements
 Count elements in the iterable, updating the mapping
 [clinic start generated code]*/
 
+static inline int
+count_elements_update_dict(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash)
+{
+    if (mp->ma_values == NULL &&
+        (mp->_ma_watcher_tag & DICT_WATCHER_MASK) == 0)
+    {
+        if (DK_IS_UNICODE(mp->ma_keys) &&
+            PyValue_IsObject(key) &&
+            PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(key)))
+        {
+            PyValueBorrow oldv;
+            Py_ssize_t ix = _Py_dict_lookup(mp, key, hash, &oldv);
+            assert(ix != DKIX_ERROR);
+            if (ix >= 0) {
+                if (PyValue_IsInlineInt(oldv)) {
+                    int64_t next_c = PyValue_InlineInt64(oldv) + 1;
+                    if (_PyValue_IntFitsInline(next_c)) {
+                        DK_UNICODE_ENTRIES(mp->ma_keys)[ix].me_value =
+                            PyValue_FromInlineInt(next_c);
+                        return 0;
+                    }
+                }
+            }
+            else {
+                return _PyDict_SetValue_KnownHash(
+                    mp, key, PyValue_FromInlineInt(1), hash);
+            }
+        }
+        else if (!DK_IS_UNICODE(mp->ma_keys) && PyValue_IsInlineInt(key)) {
+            PyDictKeysObject *dk_before = mp->ma_keys;
+            PyValueBorrow oldv;
+            Py_ssize_t ix = _Py_dict_lookup(mp, key, hash, &oldv);
+            if (ix == DKIX_ERROR) {
+                return -1;
+            }
+            if (ix >= 0) {
+                if (mp->ma_keys == dk_before &&
+                    mp->ma_values == NULL &&
+                    (mp->_ma_watcher_tag & DICT_WATCHER_MASK) == 0 &&
+                    ix < dk_before->dk_nentries &&
+                    _PyValue_IsSameWord(DK_ENTRIES(dk_before)[ix].me_value, oldv) &&
+                    PyValue_IsInlineInt(oldv))
+                {
+                    int64_t next_c = PyValue_InlineInt64(oldv) + 1;
+                    if (_PyValue_IntFitsInline(next_c)) {
+                        DK_ENTRIES(dk_before)[ix].me_value =
+                            PyValue_FromInlineInt(next_c);
+                        return 0;
+                    }
+                }
+            }
+            else {
+                return _PyDict_SetValue_KnownHash(
+                    mp, key, PyValue_FromInlineInt(1), hash);
+            }
+        }
+    }
+
+    PyValue oldv;
+    int found = _PyDict_GetValue_KnownHash(mp, key, hash, &oldv);
+    if (found < 0) {
+        return -1;
+    }
+    if (found == 0) {
+        return _PyDict_SetValue_KnownHash(
+            mp, key, PyValue_FromInlineInt(1), hash);
+    }
+    PyValue newv;
+    if (PyValue_IsInlineInt(oldv)) {
+        int64_t next_c = PyValue_InlineInt64(oldv) + 1;
+        if (_PyValue_IntFitsInline(next_c)) {
+            newv = PyValue_FromInlineInt(next_c);
+        }
+        else {
+            newv = _PyValue_Add(oldv, PyValue_FromInlineInt(1));
+        }
+    }
+    else {
+        newv = _PyValue_Add(oldv, PyValue_FromInlineInt(1));
+    }
+    PyValue_CLOSE(oldv);
+    if (PyValue_IsNull(newv)) {
+        return -1;
+    }
+    int set_res = _PyDict_SetValue_KnownHash(mp, key, newv, hash);
+    PyValue_CLOSE(newv);
+    return set_res;
+}
+
 static PyValue
 _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
                                   PyValueBorrow iterable)
 /*[clinic end generated code: output=c439da44c6cd8bea input=e79fad04534a0b45]*/
 {
-    PyObject *it = _PyValue_GetIter(iterable);
-    if (it == NULL)
-        return PyValue_NULL;
-
     /* Only take the fast path when get() and __setitem__()
      * have not been overridden.
      */
@@ -2769,20 +2855,77 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
     PyValue_XCLOSE(mapping_setitem.value);
     PyValue_XCLOSE(dict_setitem.value);
 
+    if (fast && PyValue_IsObject(iterable)) {
+        PyObject *seq = PyValue_AsKnownObjectBorrow(iterable);
+        bool is_list = PyList_CheckExact(seq);
+        if (is_list || PyTuple_CheckExact(seq)) {
+            PyDictObject *mp = (PyDictObject *)PyValue_AsKnownObjectBorrow(mapping);
+            for (Py_ssize_t i = 0;
+                 i < (is_list ? PyList_GET_SIZE(seq) : PyTuple_GET_SIZE(seq));
+                 i++)
+            {
+                PyValueBorrow raw = is_list
+                    ? PyList_GET_VALUE(seq, i)
+                    : PyTuple_GET_VALUE(seq, i);
+                if (DK_IS_UNICODE(mp->ma_keys) &&
+                    mp->ma_values == NULL &&
+                    (mp->_ma_watcher_tag & DICT_WATCHER_MASK) == 0 &&
+                    PyValue_IsObject(raw) &&
+                    PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(raw)))
+                {
+                    PyObject *kobj = PyValue_AsKnownObjectBorrow(raw);
+                    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(kobj);
+                    if (hash == -1) {
+                        hash = _PyValue_Hash(raw);
+                        if (hash == -1) {
+                            return PyValue_NULL;
+                        }
+                    }
+                    PyValueBorrow oldv;
+                    Py_ssize_t ix = _Py_dict_lookup(mp, raw, hash, &oldv);
+                    assert(ix != DKIX_ERROR);
+                    if (ix >= 0 && PyValue_IsInlineInt(oldv)) {
+                        int64_t next_c = PyValue_InlineInt64(oldv) + 1;
+                        if (_PyValue_IntFitsInline(next_c)) {
+                            DK_UNICODE_ENTRIES(mp->ma_keys)[ix].me_value =
+                                PyValue_FromInlineInt(next_c);
+                            continue;
+                        }
+                    }
+                }
+                PyValue key = PyValue_DUP(raw);
+                Py_hash_t hash = -1;
+                if (PyValue_IsObject(key)) {
+                    PyObject *key_obj = PyValue_AsKnownObjectBorrow(key);
+                    if (PyUnicode_CheckExact(key_obj)) {
+                        hash = PyUnstable_Unicode_GET_CACHED_HASH(key_obj);
+                    }
+                }
+                if (hash == -1) {
+                    hash = _PyValue_Hash(key);
+                }
+                if (hash == -1) {
+                    PyValue_CLOSE(key);
+                    return PyValue_NULL;
+                }
+                int rc = count_elements_update_dict(mp, PyValue_Borrow(key), hash);
+                PyValue_CLOSE(key);
+                if (rc < 0) {
+                    return PyValue_NULL;
+                }
+            }
+            return PyValue_None;
+        }
+    }
+
+    PyObject *it = _PyValue_GetIter(iterable);
+    if (it == NULL)
+        return PyValue_NULL;
+
     PyValue bound_get = PyValue_NULL;
     if (fast) {
-        PyObject *mapping_obj = PyValue_AsKnownObjectBorrow(mapping);
+        PyDictObject *mp = (PyDictObject *)PyValue_AsKnownObjectBorrow(mapping);
         while (1) {
-            /* Fast path advantages:
-                   1. Eliminate double hashing
-                      (by re-using the same hash for both the get and set)
-                   2. Avoid argument overhead of PyObject_CallFunctionObjArgs
-                      (argument tuple creation and parsing)
-                   3. Avoid indirection through a bound method object
-                      (creates another argument tuple)
-                   4. Avoid initial increment from zero
-                      (reuse an existing one-object instead)
-            */
             _PyStatusValue next = _PyValue_IterNext(it);
             PyValue key = next.value;
             if (next.status != PYGEN_NEXT) {
@@ -2807,33 +2950,9 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
                 goto error;
             }
 
-            PyValue oldv;
-            int found = _PyDict_GetValue_KnownHash((PyDictObject *)mapping_obj, key, hash, &oldv);
-            if (found < 0) {
+            if (count_elements_update_dict(mp, PyValue_Borrow(key), hash) < 0) {
                 PyValue_CLOSE(key);
                 goto error;
-            }
-            if (found == 0) {
-                if (_PyDict_SetValue_KnownHash((PyDictObject *)mapping_obj, key,
-                        PyValue_FromObjectBorrow(_PyLong_GetOne()), hash) < 0) {
-                    PyValue_CLOSE(key);
-                    goto error;
-                }
-            } else {
-                PyValue newv = _PyValue_Add(oldv,
-                    PyValue_FromObjectBorrow(_PyLong_GetOne()));
-                PyValue_CLOSE(oldv);
-                if (PyValue_IsNull(newv)) {
-                    PyValue_CLOSE(key);
-                    goto error;
-                }
-                int set_res = _PyDict_SetValue_KnownHash((PyDictObject *)mapping_obj, key,
-                                                         newv, hash);
-                PyValue_CLOSE(newv);
-                if (set_res < 0) {
-                    PyValue_CLOSE(key);
-                    goto error;
-                }
             }
             PyValue_CLOSE(key);
         }

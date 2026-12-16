@@ -350,7 +350,49 @@ typedef struct {
     uint8_t buf_in_lease_win;     // 1 if interior word of an enclosing buffer lease window
     uint8_t buf_2d_opt;           // 1 if expanded with Tier-2 2D buffer/memoryview fast path
     uint8_t in_loop;              // 1 if covered by a backward Jump.Warm loop span
+    uint8_t viter_role;           // 0=none, 1=prologue_head, 2=prologue_consumed, 3=header, 4=unpack_consumed
+    int16_t viter_id;             // index into m->viters[] if viter_role != 0, else -1
 } MJWordInfo;
+
+typedef enum {
+    MJ_VITER_NONE = 0,
+    MJ_VITER_ENUM = 1,          /* for i, x in enumerate(seq[, start]): */
+    MJ_VITER_ZIP2 = 2,          /* for (a, b) | pair in zip(seq1, seq2): */
+    MJ_VITER_ADJ_ZIP = 3,       /* for (a, b) | pair in zip(seq[:-1], seq[1:]): */
+    MJ_VITER_ENUM_ADJ_ZIP = 4,  /* for i, pair in enumerate(zip(seq[:-1], seq[1:])): */
+    MJ_VITER_SLICE = 5,         /* for x in seq[start:stop]: */
+} MJVirtualIterKind;
+
+typedef struct {
+    uint8_t kind;               /* MJVirtualIterKind */
+    uint8_t has_unpack2;        /* 1 if for_w is immediately followed by Unpack(2) */
+    uint8_t is_builtin_fn;      /* 1 if outer builtin resolved from builtins */
+    uint8_t is_builtin_fn2;     /* 1 if inner builtin resolved from builtins */
+    uint8_t has_const_start;    /* 1 if enumerate/slice start is compile-time int64 */
+    uint8_t has_const_stop;     /* 1 if slice stop is compile-time int64 */
+    uint8_t slice_open_stop;    /* 1 if slice stop is None */
+    uint8_t seq_ref_in_body;    /* 1 if seq1_slot is read or written in loop body */
+    uint32_t prologue_w;        /* first word of prologue */
+    uint32_t open_w;            /* IterOpen word */
+    uint32_t for_w;             /* ForIter word */
+    uint32_t unpack_w;          /* Unpack(2) word if has_unpack2, else UINT32_MAX */
+    uint32_t body_start_w;      /* first word of loop body */
+    uint32_t done_w;            /* exhaustion target word of ForIter */
+    int16_t it_slot;            /* IterPair receiver slot */
+    int16_t cur_slot;           /* IterPair cursor slot */
+    int16_t item_slot;          /* ForIter item slot */
+    int16_t dst0_slot;          /* Unpack(2) dst0 if has_unpack2, else -1 */
+    int16_t dst1_slot;          /* Unpack(2) dst1 if has_unpack2, else -1 */
+    int16_t seq1_slot;          /* primary source sequence slot */
+    int16_t seq2_slot;          /* second sequence slot (ZIP2), else -1 */
+    int16_t start_slot;         /* runtime start slot (2-arg ENUM non-const), else -1 */
+    int64_t const_start;        /* compile-time start value (default 0) */
+    int64_t const_stop;         /* compile-time stop value (SLICE) */
+    int32_t header_bid;         /* entry block of for_w */
+    int32_t body_entry_bid;     /* entry block of body_start_w */
+    int32_t done_bid;           /* entry block of done_w */
+    uint8_t expanded;           /* 1 once prologue+header expanded */
+} MJVirtualIterLoop;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */
 /* Recognized pure single-class try/except handler for exception elision */
@@ -416,6 +458,9 @@ struct MJMethod {
 
     /* Demand-driven saved type_epoch tpl_slot + 1 (0 = unused) */
     uint16_t epoch_tpl_slot_plus1;
+    /* Planned zero-alloc virtual iterator loops (enumerate, zip, slice). */
+    MJVirtualIterLoop viters[MJ_MAX_VITER_LOOPS];
+    int nviter_loops;
     /* Compile-time 2D memoryview scalar-format & contiguous-inner-stride hints
      * sampled from evaluating->slots[0..63] (always runtime-guarded). */
     uint8_t mv2d_fmt_hint[64];

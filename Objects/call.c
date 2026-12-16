@@ -1491,6 +1491,17 @@ PyValue
             return res;
         }
         if (kwargs != NULL && PyDict_GET_SIZE(kwargs) != 0) {
+            if (c == (PyObject *)&PyDict_Type && PyDict_CheckExact(kwargs)) {
+                return _PyDict_CallEx(tstate, args, kwargs);
+            }
+            if ((PyFunction_Check(c) || PyMethod_Check(c)) &&
+                PyDict_CheckExact(kwargs))
+            {
+                PyValue result = PyValue_NULL;
+                if (_PyEval_CallFunctionEx(tstate, c, args, kwargs, &result)) {
+                    return result;
+                }
+            }
             PyValue result = PyValue_NULL;
             if (_PyType_CallWithOriginalDict(tstate, c, args, kwargs,
                                              &result)) {

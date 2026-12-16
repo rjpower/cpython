@@ -264,6 +264,13 @@ PyAPI_FUNC(PyObject *) _PyValue_VectorcallThunk(
     PyObject *callable, PyObject *const *args, size_t nargsf,
     PyObject *kwnames);
 
+/* Direct C->Python expanded call fast path for exact-dict kwargs
+ * (Python/ceval_call.c). Returns 1 if handled (result written to *out),
+ * or 0 to fall back to the generic kwnames-window path. */
+extern int _PyEval_CallFunctionEx(
+    PyThreadState *tstate, PyObject *callable, PyObject *args,
+    PyObject *kwargs, PyValue *out);
+
 #ifdef __cplusplus
 }
 #endif

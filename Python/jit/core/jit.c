@@ -38,6 +38,7 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
     interp->ceval.jit_live_tier1_hot_bytes = 0;
 #ifdef _PY_JIT_SUPPORTED
     interp->ceval.jit_config.cpu_has_sse41 = (uint8_t)_PyJitTarget_HasSse41();
+    _PyJitPolicy_UpdateWarmup(interp);
 #endif
     return PyStatus_Ok();
 }

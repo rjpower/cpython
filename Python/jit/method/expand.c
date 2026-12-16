@@ -1613,6 +1613,17 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplBlock *tb,
         return ex_rc < 0 ? -1 : 0;
     }
 
+#ifndef Py_GIL_DISABLED
+    if (op->op == _PyJIT_OP_obj_HintedValuePresent && n == 3 &&
+        op->dst != _PyTRACE_TPL_NO_VALUE)
+    {
+        _PyJitRef present = _PyMethodSpecial_EmitHintedValuePresent(
+            be, args[0], args[1], args[2]);
+        wc_def_val(wc, be, op->dst, present);
+        return wc->m->failed ? -1 : 0;
+    }
+#endif
+
     if (_PyMethodJit_OpInlinesCall(op->op)) {
         if (op->op == _PyJIT_OP_fb_RecordCallTarget && wc->defer_record_call && n == 2) {
             int16_t s_fn = alloc_tpl_slot(wc);
@@ -3822,7 +3833,8 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 h == ROP_HANDLER_Call_BoundGeneral ||
                 h == ROP_HANDLER_CallKw_Plan ||
                 h == ROP_HANDLER_CallKw_BoundMethod ||
-                h == ROP_HANDLER_CallEx_Py) ? 1 : 0;
+                h == ROP_HANDLER_CallEx_Py ||
+                h == ROP_HANDLER_CallEx_NonPy) ? 1 : 0;
             MJBlock *b = be_block(be);
             _PyMethodJit_InitExitDispatch(b, child, _PyJIT_NO_REF, is_entry_zero);
             if (m->tier == MJ_TIER_OPT && !b->is_cold && wc->raw_miss_bid < 0 &&
@@ -3832,7 +3844,9 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyTraceTplOp *op,
                  h == ROP_HANDLER_Call_PyGeneral ||
                  h == ROP_HANDLER_Call_BoundGeneral ||
                  h == ROP_HANDLER_CallKw_Plan ||
-                 h == ROP_HANDLER_CallKw_BoundMethod)) {
+                 h == ROP_HANDLER_CallKw_BoundMethod ||
+                 h == ROP_HANDLER_CallEx_Py ||
+                 h == ROP_HANDLER_CallEx_NonPy)) {
                 const _PyCodeExec *callee_exec = _PyMethodPlan_ResolveCallExec(m->words, w);
                 if (callee_exec != NULL && !_PyMethodPlan_CodeCanFastEntry(callee_exec)) {
                     return 0;

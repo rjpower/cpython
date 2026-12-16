@@ -310,6 +310,10 @@ _PyMethodJit_TrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
     if (interp == NULL || exec == NULL) {
         return;
     }
+    int is_main = _Py_IsMainInterpreter(interp);
+    if (is_main && exec->jit_live_tracked) {
+        return;
+    }
     struct _PyMJGlobalWatchState *ws = mj_ensure_watch_state(interp);
     if (ws == NULL) {
         return;
@@ -317,6 +321,9 @@ _PyMethodJit_TrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
     size_t h = mj_ptr_bucket(exec);
     for (MJLiveExecNode *n = ws->live_execs[h]; n != NULL; n = n->next) {
         if (n->exec == exec) {
+            if (is_main) {
+                ((_PyCodeExec *)exec)->jit_live_tracked = 1;
+            }
             return;
         }
     }
@@ -327,6 +334,9 @@ _PyMethodJit_TrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec)
     node->exec = exec;
     node->next = ws->live_execs[h];
     ws->live_execs[h] = node;
+    if (is_main) {
+        ((_PyCodeExec *)exec)->jit_live_tracked = 1;
+    }
 }
 
 void
@@ -334,6 +344,13 @@ _PyMethodJit_UntrackLiveExec(PyInterpreterState *interp, const _PyCodeExec *exec
 {
     if (interp == NULL || exec == NULL) {
         return;
+    }
+    int is_main = _Py_IsMainInterpreter(interp);
+    if (is_main) {
+        if (!exec->jit_live_tracked) {
+            return;
+        }
+        ((_PyCodeExec *)exec)->jit_live_tracked = 0;
     }
     struct _PyMJGlobalWatchState *ws = interp->ceval.mj_globals;
     if (ws == NULL) {
@@ -621,8 +638,12 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
                 wd = next_wd;
             }
             MJLiveExecNode *ln = ws->live_execs[i];
+            int is_main = _Py_IsMainInterpreter(interp);
             while (ln != NULL) {
                 MJLiveExecNode *next_ln = ln->next;
+                if (is_main && ln->exec != NULL) {
+                    ((_PyCodeExec *)ln->exec)->jit_live_tracked = 0;
+                }
                 PyMem_RawFree(ln);
                 ln = next_ln;
             }

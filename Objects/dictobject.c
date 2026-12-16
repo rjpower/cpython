@@ -8917,6 +8917,70 @@ dict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
     return PyValue_FromObjectSteal(self);
 }
 
+PyValue
+_PyDict_CallEx(PyThreadState *tstate, PyObject *args, PyObject *kwargs)
+{
+    assert(PyTuple_CheckExact(args));
+    assert(kwargs != NULL && PyDict_CheckExact(kwargs));
+
+    PyDictObject *kwmp = (PyDictObject *)kwargs;
+    Py_ssize_t nkw = kwmp->ma_used;
+    if (nkw != 0 && kwmp->ma_keys->dk_kind == DICT_KEYS_GENERAL) {
+        Py_ssize_t pos = 0;
+        PyValueBorrow k, v;
+        while (_PyDict_NextBorrowed(kwargs, &pos, &k, &v)) {
+            if (!PyValue_IsObject(k) ||
+                !PyUnicode_Check(PyValue_AsKnownObjectBorrow(k)))
+            {
+                _PyErr_SetString(tstate, PyExc_TypeError,
+                                 "keywords must be strings");
+                return PyValue_NULL;
+            }
+        }
+    }
+
+    Py_ssize_t nargs = PyTuple_GET_SIZE(args);
+    if (!_PyArg_CheckPositional("dict", nargs, 0, 1)) {
+        return PyValue_NULL;
+    }
+
+    if (nargs == 0) {
+        PyObject *self = nkw == 0
+            ? dict_new(&PyDict_Type, NULL, NULL)
+            : PyDict_Copy(kwargs);
+        if (self == NULL) {
+            return PyValue_NULL;
+        }
+        return PyValue_FromObjectSteal(self);
+    }
+
+    PyValueBorrow arg0 = PyValue_Borrow(PyTuple_GET_VALUE(args, 0));
+    PyObject *self;
+    if (PyValue_IsObject(arg0) &&
+        PyDict_CheckExact(PyValue_AsKnownObjectBorrow(arg0)))
+    {
+        self = PyDict_Copy(PyValue_AsKnownObjectBorrow(arg0));
+        if (self == NULL) {
+            return PyValue_NULL;
+        }
+    }
+    else {
+        self = dict_new(&PyDict_Type, NULL, NULL);
+        if (self == NULL) {
+            return PyValue_NULL;
+        }
+        if (dict_update_arg_value(self, arg0) < 0) {
+            Py_DECREF(self);
+            return PyValue_NULL;
+        }
+    }
+    if (nkw != 0 && dict_merge(self, kwargs, 1, NULL) < 0) {
+        Py_DECREF(self);
+        return PyValue_NULL;
+    }
+    return PyValue_FromObjectSteal(self);
+}
+
 static PyValue
 frozendict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
                       size_t nargsf, PyObject *kwnames)

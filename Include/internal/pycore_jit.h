@@ -221,19 +221,29 @@ PyAPI_FUNC(int) _PyJit_IsAvailable(void);
 extern _PyJitUnit *_PyJit_Event(PyThreadState *tstate,
                                 struct _PyInterpreterFrame *frame);
 
-/* Fast-path warm-up check: increments cold-code heat inline with a single
- * branch and delegates warm-up / tiering policy to _PyJit_Event(). */
+/* Monotonic generation bumped when JIT pressure bands or budget state change
+ * (Python/jit/core/policy.c). Mixed with interp->ceval.jit_warmup so dynamic
+ * set_jit_warmup() changes also invalidate cached per-exec effective warmups. */
+PyAPI_DATA(uint32_t) _PyJit_PolicyGen;
+
+static inline uint32_t
+_PyJit_PolicyKey(uint32_t warmup)
+{
+    return ((_PyJit_PolicyGen * 0x9e3779b1u) ^ warmup) | 1u;
+}
+
+/* Fast-path warm-up check: increments cold-code heat inline up to the cached
+ * effective threshold (including pressure/size scaling) and delegates policy
+ * evaluation and compilation to _PyJit_Event(). */
 static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
                 _PyCodeExec *exec, uint32_t warmup)
 {
-    if (exec->jit_unit == NULL && exec->jit_heat > 0) {
-        uint32_t limit = warmup;
-        int32_t t1 = exec->jit_tier2_countdown;
-        if (t1 > 0 && (uint32_t)t1 < limit) {
-            limit = (uint32_t)t1;
-        }
-        if (exec->jit_heat + 1 < limit) {
+    if (exec->jit_unit == NULL &&
+        exec->jit_policy_gen == _PyJit_PolicyKey(warmup))
+    {
+        uint32_t limit = exec->jit_eff_warmup;
+        if (limit > 1u && exec->jit_heat < limit - 1u) {
             exec->jit_heat++;
             return NULL;
         }

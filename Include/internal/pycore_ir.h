@@ -640,7 +640,14 @@ typedef struct _PyCodeExec {
     uint8_t trace_flags;
     /* 1 if words[] contains Jump.Warm or Jump.Poll (computed once in make_exec) */
     uint8_t jit_has_loop;
-    uint8_t _jit_reserved[3];
+    /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
+    uint8_t jit_live_tracked;
+    uint8_t _jit_reserved[2];
+    /* Cached effective warmup threshold and policy key (_PyJit_PolicyKey) so
+     * _PyJit_TryEnter stays on its inline fast path across pressure-scaled
+     * waiting intervals instead of re-entering _PyJit_Event on every call. */
+    uint32_t jit_eff_warmup;
+    uint32_t jit_policy_gen;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;

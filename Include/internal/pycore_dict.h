@@ -774,6 +774,10 @@ _PyDict_HintedValuePresent(const PyDictObject *d,
     return !PyValue_IsNull(v);
 }
 
+/* Direct dict(*args, **kwargs) fast path for exact-dict kwargs (Objects/dictobject.c). */
+extern PyValue _PyDict_CallEx(PyThreadState *tstate, PyObject *args,
+                              PyObject *kwargs);
+
 /* frozendict */
 typedef struct {
     PyDictObject ob_base;

@@ -246,6 +246,9 @@ ENCODING_FILES = (
     "Modules/_testinternalcapi/trace_backend.c",
     # The type cache's guarded word (register-ir-v2-a5b.md, section 2.4).
     "Include/internal/pycore_typecache.h",
+    # The opt-in (!Py_LIMITED_API && Py_VALUE_BORROW_COMPAT) extension compat
+    # header providing zero-PLT inline unboxed scalar extraction.
+    "Include/cpython/pyvalue_borrow_compat.h",
 )
 # Functions outside those files that may: the generated code's one
 # count-free conversion of a borrow to an owner (register-ir-v2-a5b.md,
@@ -1440,6 +1443,13 @@ def public_headers(srcdir):
     return sorted([*include.glob("*.h"), *include.glob("cpython/*.h")])
 
 
+# Opt-in extension compatibility headers (!Py_LIMITED_API) intentionally
+# expose zero-PLT inline scalar extractors over PyValue words.
+COMPAT_VALUE_HEADERS = frozenset({
+    "Include/cpython/pyvalue_borrow_compat.h",
+})
+
+
 def check_public_headers(srcdir):
     texts = {str(path.relative_to(srcdir)): path.read_text(errors="replace")
              for path in public_headers(srcdir)}
@@ -1453,6 +1463,8 @@ def check_public_headers(srcdir):
         aliases |= found
     findings = []
     for path, text in texts.items():
+        if path in COMPAT_VALUE_HEADERS:
+            continue
         findings.extend(check_public_header(path, text, aliases))
     return findings
 

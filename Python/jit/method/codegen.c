@@ -46,6 +46,7 @@ typedef struct {
     uint16_t store_ins[MJ_MAX_CARRY];
     _PyJitRef src_ref[MJ_MAX_CARRY];
     uint8_t need_mem[MJ_MAX_CARRY];
+    uint8_t is_second[MJ_MAX_CARRY];
 } MJCarryEdge;
 
 /* Cross-block register carry plan for an internal block B with 1..MJ_MAX_PHI_PREDS
@@ -332,33 +333,108 @@ mj_verify_body_gates(const MJMethod *m, const uint32_t *body_gate_off,
 
 /* ---- Block lowering & CFG simplification ------------------------------- */
 
+static int32_t
+mj_cases_out_slot_off(const _PyJitCodegen *c, const MJBlock *b,
+                      const BlockAlloc *ba)
+{
+    _PyJitRef out_ref = b->u.cases.call_out_slot;
+    const _PyJitIR *ir = b->ir;
+    if (out_ref == _PyJIT_NO_REF || out_ref >= ir->nins ||
+        ir->ins[out_ref].op != _PyJIT_OP_trace_Slot)
+    {
+        return -1;
+    }
+    uint32_t cursor = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (ba->skip != NULL && ba->skip[k]) {
+            continue;
+        }
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_trace_Slot) {
+            if (k == (uint32_t)out_ref) {
+                return (int32_t)(c->slots_off + cursor);
+            }
+            int64_t sz = _PyJitV_trace_Slot_in(ir, ins).size;
+            if (sz > 0) {
+                cursor += (uint32_t)_Py_SIZE_ROUND_UP(sz, 16);
+            }
+        }
+    }
+    return -1;
+}
+
+static void
+mj_find_cases_carry_indices(const MJCarry *cy, const MJCarryEdge *ce,
+                            int *out_pj, int *out_sj)
+{
+    int pj = -1, sj = -1;
+    if (cy != NULL && cy->active && ce != NULL) {
+        for (uint8_t j = 0; j < cy->ncarry; j++) {
+            if (ce->is_second[j]) {
+                sj = (int)j;
+            }
+            else {
+                pj = (int)j;
+            }
+        }
+    }
+    *out_pj = pj;
+    *out_sj = sj;
+}
+
 static void
 emit_cases_payload(_PyJitCodegen *c, const MJBlock *b, int ci,
                    const _PyJitOpInfo *info, const _PyJitLoc *parts,
                    const BlockAlloc *ballocs, const MJCarry *carries)
 {
     const _PyTraceCOutcome *o = &info->outcomes[ci];
-    if (b->u.cases.payload_slot[ci] < 0 || o->payload == _PyTRACE_PART_NONE) {
-        return;
-    }
-    assert(o->payload < _PyTRACE_NPARTS);
-    int cls = info->cases[ci] == _PyJIT_REP_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
     int32_t tgt = b->succ[ci];
     const MJCarry *cy = (tgt >= 0) ? &carries[tgt] : NULL;
-    const MJCarryEdge *ce = (cy != NULL && cy->active && cy->ncarry == 1)
+    const MJCarryEdge *ce = (cy != NULL && cy->active && cy->ncarry >= 1)
         ? mj_find_carry_edge(cy, (int32_t)b->id, (int8_t)ci) : NULL;
-    if (ce != NULL) {
-        _PyJitLoc dst_loc = ballocs[tgt].loc[cy->load_ins[0]];
-        _PyTraceTarget_MovePart(c, dst_loc, parts[o->payload], cls,
-                                o->width, o->is_signed);
-        if (ce->need_mem[0]) {
-            _PyMethodTarget_StoreTplSlot(c, b->u.cases.payload_slot[ci], dst_loc,
-                                         cls, 8, 0, 0);
-        }
-        return;
+    int pj = -1, sj = -1;
+    mj_find_cases_carry_indices(cy, ce, &pj, &sj);
+
+    /* If second_slot is not carried, store it first: StoreTplSlot(..., deref=1)
+     * uses only scratch regs so it preserves parts[o->payload] while reading
+     * parts[_PyTRACE_PART_SLOT] before any payload carry move can overwrite a GPR. */
+    if (b->u.cases.second_slot[ci] >= 0 && sj < 0) {
+        _PyMethodTarget_StoreTplSlot(c, b->u.cases.second_slot[ci],
+                                     parts[_PyTRACE_PART_SLOT],
+                                     _PyTRACE_GPR, 8, 0, 1);
     }
-    _PyMethodTarget_StoreTplSlot(c, b->u.cases.payload_slot[ci], parts[o->payload],
-                                 cls, o->width, o->is_signed, 0);
+
+    if (b->u.cases.payload_slot[ci] >= 0 && o->payload != _PyTRACE_PART_NONE) {
+        assert(o->payload < _PyTRACE_NPARTS);
+        int cls = info->cases[ci] == _PyJIT_REP_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
+        if (pj >= 0) {
+            _PyJitLoc dst_loc = ballocs[tgt].loc[cy->load_ins[pj]];
+            _PyTraceTarget_MovePart(c, dst_loc, parts[o->payload], cls,
+                                    o->width, o->is_signed);
+            if (ce->need_mem[pj]) {
+                _PyMethodTarget_StoreTplSlot(c, b->u.cases.payload_slot[ci], dst_loc,
+                                             cls, 8, 0, 0);
+            }
+        }
+        else {
+            _PyMethodTarget_StoreTplSlot(c, b->u.cases.payload_slot[ci],
+                                         parts[o->payload], cls,
+                                         o->width, o->is_signed, 0);
+        }
+    }
+
+    if (b->u.cases.second_slot[ci] >= 0 && sj >= 0) {
+        int32_t out_off = mj_cases_out_slot_off(c, b, &ballocs[b->id]);
+        assert(out_off >= 0 && (out_off % 8) == 0 &&
+               (uint32_t)(out_off / 8) <= UINT16_MAX);
+        _PyJitLoc sec_src = {_PyJIT_LOC_ARG, 0, (uint16_t)(out_off / 8)};
+        _PyJitLoc dst_loc = ballocs[tgt].loc[cy->load_ins[sj]];
+        _PyTraceTarget_Move(c, dst_loc, sec_src, _PyTRACE_GPR);
+        if (ce->need_mem[sj]) {
+            _PyMethodTarget_StoreTplSlot(c, b->u.cases.second_slot[ci], dst_loc,
+                                         _PyTRACE_GPR, 8, 0, 0);
+        }
+    }
 }
 
 static int
@@ -560,11 +636,13 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
         if (has_payload && b->succ[ci] >= 0) {
             int32_t tgt = b->succ[ci];
             const MJCarry *cy = &carries[tgt];
-            const MJCarryEdge *ce = (cy->active && cy->ncarry == 1)
+            const MJCarryEdge *ce = (cy->active && cy->ncarry >= 1)
                 ? mj_find_carry_edge(cy, (int32_t)b->id, (int8_t)ci) : NULL;
-            if (ce != NULL && !ce->need_mem[0] &&
+            int pj = -1, sj = -1;
+            mj_find_cases_carry_indices(cy, ce, &pj, &sj);
+            if (pj >= 0 && !ce->need_mem[pj] &&
                 o->width == 8 &&
-                _PyJitLoc_Equal(ballocs[tgt].loc[cy->load_ins[0]], parts[o->payload])) {
+                _PyJitLoc_Equal(ballocs[tgt].loc[cy->load_ins[pj]], parts[o->payload])) {
                 has_payload = 0;
             }
         }
@@ -592,11 +670,6 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
         }
         if (need_body[0]) {
             emit_cases_payload(c, b, 0, info, parts, ballocs, carries);
-            if (b->u.cases.second_slot[0] >= 0) {
-                _PyMethodTarget_StoreTplSlot(c, b->u.cases.second_slot[0],
-                                             parts[_PyTRACE_PART_SLOT],
-                                             _PyTRACE_GPR, 8, 0, 1);
-            }
             if (b->u.cases.drain_after && !drain_once) {
                 _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
             }
@@ -671,11 +744,6 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
             _PyJitAsm_Bind(&c->a, case_lbl[ci]);
         }
         emit_cases_payload(c, b, ci, info, parts, ballocs, carries);
-        if (b->u.cases.second_slot[ci] >= 0) {
-            _PyMethodTarget_StoreTplSlot(c, b->u.cases.second_slot[ci],
-                                         parts[_PyTRACE_PART_SLOT],
-                                         _PyTRACE_GPR, 8, 0, 1);
-        }
         if (b->u.cases.drain_after && !drain_once) {
             _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
         }
@@ -2627,8 +2695,10 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
 static int
 mj_match_edge_carry(const MJEmitCtx *ec, const MJBlock *b, uint16_t load_ins,
                     uint8_t is_fslot, uint16_t sl, int32_t p, int8_t pcase,
-                    uint16_t *out_store, _PyJitRef *out_src, uint8_t *out_need_mem)
+                    uint16_t *out_store, _PyJitRef *out_src,
+                    uint8_t *out_need_mem, uint8_t *out_is_second)
 {
+    *out_is_second = 0;
     if (is_fslot) {
         if (pcase >= 0) {
             return 0;
@@ -2642,24 +2712,47 @@ mj_match_edge_carry(const MJEmitCtx *ec, const MJBlock *b, uint16_t load_ins,
     int dst_live = mj_tpl_live_after_ins(b, load_ins, sl,
                                          ec->tpl_live_in, ec->tpl_live_out);
     if (pcase >= 0) {
-        if (pb->term != MJ_TERM_CASES || pb->u.cases.second_slot[pcase] >= 0 ||
-            pb->u.cases.payload_slot[pcase] != (int16_t)sl) {
+        if (pb->term != MJ_TERM_CASES) {
             return 0;
         }
         const _PyJitOpInfo *info = &_PyJit_Ops[pb->u.cases.call_op];
         const _PyTraceCOutcome *o = &info->outcomes[pcase];
-        if (o->payload == _PyTRACE_PART_NONE ||
-            (pb->u.cases.drain_after && sig_has_fpr_ret(&info->csig))) {
+        if (pb->u.cases.drain_after && sig_has_fpr_ret(&info->csig)) {
             return 0;
         }
-        int p_cls = (info->cases[pcase] == _PyJIT_REP_F64) ? _PyTRACE_FPR : _PyTRACE_GPR;
-        if (p_cls != b_cls) {
-            return 0;
+        if (pb->u.cases.payload_slot[pcase] == (int16_t)sl) {
+            if (o->payload == _PyTRACE_PART_NONE) {
+                return 0;
+            }
+            int p_cls = (info->cases[pcase] == _PyJIT_REP_F64) ? _PyTRACE_FPR : _PyTRACE_GPR;
+            if (p_cls != b_cls) {
+                return 0;
+            }
+            *out_store = UINT16_MAX;
+            *out_src = _PyJIT_NO_REF;
+            *out_need_mem = (uint8_t)dst_live;
+            *out_is_second = 0;
+            return 1;
         }
-        *out_store = UINT16_MAX;
-        *out_src = _PyJIT_NO_REF;
-        *out_need_mem = (uint8_t)dst_live;
-        return 1;
+        if (pb->u.cases.second_slot[pcase] == (int16_t)sl) {
+            _PyJitRef out_ref = pb->u.cases.call_out_slot;
+            if (b_cls != _PyTRACE_GPR ||
+                info->out != _PyTRACE_OUT_SLOT ||
+                pb->u.cases.call_nargs == 0 ||
+                out_ref == _PyJIT_NO_REF ||
+                pb->u.cases.call_args[pb->u.cases.call_nargs - 1] != out_ref ||
+                out_ref >= pb->ir->nins ||
+                pb->ir->ins[out_ref].op != _PyJIT_OP_trace_Slot)
+            {
+                return 0;
+            }
+            *out_store = UINT16_MAX;
+            *out_src = _PyJIT_NO_REF;
+            *out_need_mem = (uint8_t)dst_live;
+            *out_is_second = 1;
+            return 1;
+        }
+        return 0;
     }
 
     if (pb->term == MJ_TERM_BRANCH) {
@@ -2727,7 +2820,7 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
         return;
     }
 
-    uint8_t max_carry = any_cases ? 1 : MJ_MAX_CARRY;
+    uint8_t max_carry = any_cases ? (MJ_MAX_CARRY < 2 ? MJ_MAX_CARRY : 2) : MJ_MAX_CARRY;
 
     MJCarry *cy = &ec->carries[bi];
     for (int j = 0; j < nlead && cy->ncarry < max_carry; j++) {
@@ -2736,11 +2829,13 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
         uint16_t stores[MJ_MAX_PHI_PREDS];
         _PyJitRef srcs[MJ_MAX_PHI_PREDS];
         uint8_t nmems[MJ_MAX_PHI_PREDS];
+        uint8_t is_secs[MJ_MAX_PHI_PREDS];
         int all_ok = 1;
         for (uint8_t e = 0; e < npreds; e++) {
             if (!mj_match_edge_carry(ec, b, lead_ins[j], is_fs, sl,
                                      preds[e], pcases[e],
-                                     &stores[e], &srcs[e], &nmems[e])) {
+                                     &stores[e], &srcs[e], &nmems[e],
+                                     &is_secs[e])) {
                 all_ok = 0;
                 break;
             }
@@ -2759,6 +2854,7 @@ mj_plan_block_carry(MJEmitCtx *ec, uint32_t bi, const int32_t *preds,
             cy->edges[e].store_ins[idx] = stores[e];
             cy->edges[e].src_ref[idx] = srcs[e];
             cy->edges[e].need_mem[idx] = nmems[e];
+            cy->edges[e].is_second[idx] = is_secs[e];
         }
     }
 }
@@ -3550,6 +3646,10 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
             for (uint8_t e = 0; e < cy->npreds; e++) {
                 const MJCarryEdge *ce = &cy->edges[e];
                 if (ce->pred_case >= 0) {
+                    if (ce->is_second[j] && ec->max_slots >= 32768u) {
+                        all_edges_ok = 0;
+                        break;
+                    }
                     continue;
                 }
                 _PyJitLoc src = ec->ballocs[ce->pred].loc[ce->src_ref[j]];
@@ -3577,6 +3677,7 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
                     cy->edges[e].store_ins[kept] = cy->edges[e].store_ins[j];
                     cy->edges[e].src_ref[kept] = cy->edges[e].src_ref[j];
                     cy->edges[e].need_mem[kept] = cy->edges[e].need_mem[j];
+                    cy->edges[e].is_second[kept] = cy->edges[e].is_second[j];
                 }
             }
             kept++;
@@ -4387,6 +4488,136 @@ mj_compute_frame_layout(MJEmitCtx *ec, int has_any_call,
     return 0;
 }
 
+static int
+mj_cases_payload_abi_reg(const MJBlock *pb, int8_t pcase, int want_cls)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[pb->u.cases.call_op];
+    if (info->outcomes == NULL || pcase < 0 || pcase >= info->ncases) {
+        return -1;
+    }
+    const _PyTraceCOutcome *o = &info->outcomes[pcase];
+    if (o->payload != _PyTRACE_PART_R0 && o->payload != _PyTRACE_PART_R1) {
+        return -1;
+    }
+    _PyTraceCallLayout layout;
+    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &info->csig, &layout) < 0 ||
+        layout.result_in_memory)
+    {
+        return -1;
+    }
+    int ridx = o->payload - _PyTRACE_PART_R0;
+    if (ridx < 0 || ridx >= layout.nresult) {
+        return -1;
+    }
+    _PyJitLoc at = layout.result[ridx].at;
+    int cls = (at.where == _PyJIT_LOC_FPR) ? _PyTRACE_FPR
+            : (at.where == _PyJIT_LOC_GPR ? _PyTRACE_GPR : -1);
+    return (cls == want_cls) ? (int)at.reg : -1;
+}
+
+static int
+mj_build_block_carry_hints(const MJEmitCtx *ec, uint32_t bi,
+                           int8_t *hint_buf, uint32_t nins)
+{
+    const MJMethod *m = ec->m;
+    const MJBlock *b = &m->blocks[bi];
+    const _PyJitIR *ir = b->ir;
+    int any = 0;
+
+    /* 1. Incoming carry preferences from predecessors (CASES ABI return regs
+     *    and already-allocated JUMP/BRANCH predecessors, prioritizing
+     *    non-fallthrough branch edges that cannot emit edge moves). */
+    const MJCarry *cy = &ec->carries[bi];
+    if (cy->ncarry > 0 && cy->npreds > 0) {
+        for (uint8_t j = 0; j < cy->ncarry; j++) {
+            uint16_t ld = cy->load_ins[j];
+            if (ld >= nins) {
+                continue;
+            }
+            int dst_cls = _PyJitCodegen_Class(ir, ld);
+            int best_reg = -1;
+            int best_prio = 0;
+            for (uint8_t e = 0; e < cy->npreds; e++) {
+                const MJCarryEdge *ce = &cy->edges[e];
+                if (ce->pred_case >= 0) {
+                    if (!ce->is_second[j]) {
+                        int r = mj_cases_payload_abi_reg(
+                            &m->blocks[ce->pred], ce->pred_case, dst_cls);
+                        if (r >= 0 && 2 > best_prio) {
+                            best_reg = r;
+                            best_prio = 2;
+                        }
+                    }
+                    continue;
+                }
+                const BlockAlloc *pba = &ec->ballocs[ce->pred];
+                if (pba->loc == NULL || ce->src_ref[j] >= m->blocks[ce->pred].ir->nins) {
+                    continue;
+                }
+                _PyJitLoc sloc = pba->loc[ce->src_ref[j]];
+                int scls = (sloc.where == _PyJIT_LOC_FPR) ? _PyTRACE_FPR
+                         : (sloc.where == _PyJIT_LOC_GPR ? _PyTRACE_GPR : -1);
+                if (scls != dst_cls) {
+                    continue;
+                }
+                int prio = !mj_branch_edge_can_move(ec, ce->pred, (int32_t)bi) ? 3
+                         : (!m->blocks[ce->pred].is_cold ? 2 : 1);
+                if (prio > best_prio) {
+                    best_reg = (int)sloc.reg;
+                    best_prio = prio;
+                }
+            }
+            if (best_reg >= 0) {
+                if (!any) {
+                    memset(hint_buf, 0xFF, nins);
+                    any = 1;
+                }
+                hint_buf[ld] = (int8_t)best_reg;
+            }
+        }
+    }
+
+    /* 2. Outgoing carry preferences toward already-allocated successors
+     *    (e.g., loop headers when allocating a loop latch/backedge). */
+    if (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_BRANCH) {
+        int ns = (b->term == MJ_TERM_BRANCH) ? 2 : 1;
+        for (int si = 0; si < ns; si++) {
+            int32_t dst = b->succ[si];
+            if (dst < 0 || ec->ballocs[dst].loc == NULL) {
+                continue;
+            }
+            const MJCarry *dcy = &ec->carries[dst];
+            if (dcy->ncarry == 0) {
+                continue;
+            }
+            const MJCarryEdge *ce = mj_find_carry_edge(dcy, (int32_t)bi, -1);
+            if (ce == NULL) {
+                continue;
+            }
+            for (uint8_t j = 0; j < dcy->ncarry; j++) {
+                _PyJitRef sr = ce->src_ref[j];
+                if (sr >= nins) {
+                    continue;
+                }
+                _PyJitLoc dloc = ec->ballocs[dst].loc[dcy->load_ins[j]];
+                int dcls = (dloc.where == _PyJIT_LOC_FPR) ? _PyTRACE_FPR
+                         : (dloc.where == _PyJIT_LOC_GPR ? _PyTRACE_GPR : -1);
+                if (dcls != _PyJitCodegen_Class(ir, sr)) {
+                    continue;
+                }
+                if (!any) {
+                    memset(hint_buf, 0xFF, nins);
+                    any = 1;
+                }
+                if (hint_buf[sr] < 0 || !mj_branch_edge_can_move(ec, (int32_t)bi, dst)) {
+                    hint_buf[sr] = (int8_t)dloc.reg;
+                }
+            }
+        }
+    }
+    return any;
+}
+
 /* Phase 3: Pass 1 per-block register allocation, carry validation, dead-store
  * skipping, and method-wide stack frame layout sizing. */
 static int
@@ -4433,10 +4664,14 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
     int has_any_call = 0;
     uint32_t used_gpr_mask = 0;
-    /* Allocate hot blocks first (pass 0), then cold blocks (pass 1).  For
-     * fast_entry units, reserve any SysV callee-saved GPRs unused by hot
+    /* Allocate hot blocks first (pass 0) in layout order so predecessors
+     * propagate carry register hints to successors, then cold blocks (pass 1).
+     * For fast_entry units, reserve any SysV callee-saved GPRs unused by hot
      * blocks when allocating cold blocks so cold code never forces extra
      * push/pop instructions into the hot fast_entry prologue/epilogue. */
+    int8_t hint_stack[256];
+    int8_t *hint_heap = NULL;
+    uint32_t hint_cap = 0;
     for (int cold_pass = 0; cold_pass < 2; cold_pass++) {
         if (cold_pass == 1 && m->has_fast_entry) {
             c->reserved_gprs = base_reserved | (sysv_extra & ~used_gpr_mask);
@@ -4444,14 +4679,11 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         else {
             c->reserved_gprs = base_reserved;
         }
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (!ec->reachable[bi]) {
-                continue;
-            }
+        uint32_t oi_start = (cold_pass == 0) ? 0 : ec->nhot;
+        uint32_t oi_end = (cold_pass == 0) ? ec->nhot : ec->norder;
+        for (uint32_t oi = oi_start; oi < oi_end; oi++) {
+            uint32_t bi = ec->order[oi];
             MJBlock *b = &m->blocks[bi];
-            if ((b->is_cold != 0) != (cold_pass != 0)) {
-                continue;
-            }
             BlockAlloc *ba = &ec->ballocs[bi];
             const _PyJitIR *ir = b->ir;
             uint32_t nins = ir->nins;
@@ -4515,7 +4747,21 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
             bind_block_alloc(c, ir, ba);
             _PyTraceAlloc_Intervals(c);
             extend_term_uses(c, b, ec->carries);
-            _PyTraceAlloc_Allocate(c);
+            const int8_t *ext_hint = NULL;
+            if (m->tier != MJ_TIER_BASELINE) {
+                int8_t *hbuf = hint_stack;
+                if (nins > sizeof(hint_stack)) {
+                    if (nins > hint_cap) {
+                        hint_heap = _PyJitZone_AllocRaw(&m->zone, nins);
+                        hint_cap = (hint_heap != NULL) ? nins : 0;
+                    }
+                    hbuf = hint_heap;
+                }
+                if (hbuf != NULL && mj_build_block_carry_hints(ec, bi, hbuf, nins)) {
+                    ext_hint = hbuf;
+                }
+            }
+            _PyTraceAlloc_AllocateWithHints(c, ext_hint);
             if (c->a.failed) {
                 return -1;
             }

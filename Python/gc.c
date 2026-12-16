@@ -168,6 +168,61 @@ gc_objvec_fini(gc_objvec *v)
     v->capacity = 0;
 }
 
+/* Bounded scratch buffer reuse for candidate and BFS vectors across
+ * collections (avoids repeated realloc/free churn in gen0/gen1 while
+ * releasing oversized buffers after large gen2 collections). */
+#define GC_SCRATCH_MAX_CAP 16384
+
+static PyMutex gc_scratch_mutex = {0};
+static gc_objvec gc_scratch_candidates = {NULL, 0, 0};
+static gc_objvec gc_scratch_bfs = {NULL, 0, 0};
+
+static inline void
+gc_scratch_take(gc_objvec *slot, gc_objvec *out)
+{
+    PyMutex_Lock(&gc_scratch_mutex);
+    *out = *slot;
+    gc_objvec_init(slot);
+    PyMutex_Unlock(&gc_scratch_mutex);
+    out->count = 0;
+}
+
+static inline void
+gc_scratch_put(gc_objvec *slot, gc_objvec *vec)
+{
+    if (vec->items == NULL) {
+        vec->count = 0;
+        vec->capacity = 0;
+        return;
+    }
+    if (vec->capacity <= GC_SCRATCH_MAX_CAP) {
+        PyMutex_Lock(&gc_scratch_mutex);
+        if (slot->items == NULL) {
+            vec->count = 0;
+            *slot = *vec;
+            gc_objvec_init(vec);
+            PyMutex_Unlock(&gc_scratch_mutex);
+            return;
+        }
+        PyMutex_Unlock(&gc_scratch_mutex);
+    }
+    gc_objvec_fini(vec);
+}
+
+static void
+gc_scratch_clear_all(void)
+{
+    gc_objvec c, b;
+    PyMutex_Lock(&gc_scratch_mutex);
+    c = gc_scratch_candidates;
+    b = gc_scratch_bfs;
+    gc_objvec_init(&gc_scratch_candidates);
+    gc_objvec_init(&gc_scratch_bfs);
+    PyMutex_Unlock(&gc_scratch_mutex);
+    gc_objvec_fini(&c);
+    gc_objvec_fini(&b);
+}
+
 static bool
 gc_objvec_grow(gc_objvec *v)
 {
@@ -1233,17 +1288,18 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
     // dring.has_edge_count) and optional resurrected_out (at most n) BEFORE
     // mutating candidates in Step 3 so Steps 3 & 4 cannot fail with OOM.
     gc_objvec bfs_queue;
-    gc_objvec_init(&bfs_queue);
+    gc_scratch_take(&gc_scratch_bfs, &bfs_queue);
     if (dring.has_edge_count > 0 &&
         !gc_objvec_reserve(&bfs_queue, dring.has_edge_count))
     {
+        gc_scratch_put(&gc_scratch_bfs, &bfs_queue);
         goto oom_before_step3;
     }
     if (resurrected_out != NULL &&
         (!gc_objvec_reserve(resurrected_out, resurrected_out->count + n) ||
          !gc_objvec_reserve(unreachable_out, unreachable_out->count + n)))
     {
-        gc_objvec_fini(&bfs_queue);
+        gc_scratch_put(&gc_scratch_bfs, &bfs_queue);
         goto oom_before_step3;
     }
 
@@ -1506,7 +1562,7 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
         }
         gc_finalize_reachable(&rstate, bfs_queue.items[ri]);
     }
-    gc_objvec_fini(&bfs_queue);
+    gc_scratch_put(&gc_scratch_bfs, &bfs_queue);
 
     // Step 5: Collect unreachable objects ONLY when reached < n, scanning
     // only the compacted zero-ref subset citems[0..zero_count-1].
@@ -1893,25 +1949,115 @@ gather_gen0_block(struct gc_gather_args *a, uint8_t *block, bool *found_gen0)
 }
 
 static inline bool
-gc_card_block_range(const uint8_t *page_base, const uint8_t *first_op,
-                    unsigned card_idx, size_t bsize, size_t capacity,
-                    size_t *out_start, size_t *out_end)
+gc_card_run_block_range(const uint8_t *page_base, const uint8_t *first_op,
+                        unsigned c_start, unsigned c_end,
+                        size_t bsize, size_t capacity,
+                        size_t *out_start, size_t *out_end)
 {
     const size_t card_size = MI_SMALL_PAGE_SIZE / 64;
-    const uint8_t *lo = page_base + (size_t)card_idx * card_size;
-    const uint8_t *hi = lo + card_size;
+    const uint8_t *lo = page_base + (size_t)c_start * card_size;
+    const uint8_t *hi = page_base + (size_t)c_end * card_size;
     if (hi <= first_op) {
         return false;
     }
-    size_t i_start = (lo <= first_op) ? 0
-                     : ((size_t)(lo - first_op) + bsize - 1) / bsize;
-    size_t i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
+    size_t i_start, i_end;
+    if ((bsize & (bsize - 1)) == 0) {
+        unsigned shift = (unsigned)__builtin_ctzll((unsigned long long)bsize);
+        size_t bmask = bsize - 1;
+        i_start = (lo <= first_op) ? 0
+                  : (((size_t)(lo - first_op) + bmask) >> shift);
+        i_end = ((size_t)(hi - first_op) + bmask) >> shift;
+    }
+    else {
+        i_start = (lo <= first_op) ? 0
+                  : ((size_t)(lo - first_op) + bsize - 1) / bsize;
+        i_end = ((size_t)(hi - first_op) + bsize - 1) / bsize;
+    }
     if (i_end > capacity) {
         i_end = capacity;
     }
     *out_start = i_start;
     *out_end = i_end;
     return i_start < i_end;
+}
+
+#ifdef Py_DEBUG
+static inline bool
+gc_card_block_range(const uint8_t *page_base, const uint8_t *first_op,
+                    unsigned card_idx, size_t bsize, size_t capacity,
+                    size_t *out_start, size_t *out_end)
+{
+    return gc_card_run_block_range(page_base, first_op, card_idx, card_idx + 1u,
+                                   bsize, capacity, out_start, out_end);
+}
+#endif
+
+static inline bool
+gather_scan_dirty_cards_gen0(struct gc_gather_args *a,
+                             const uint8_t *page_base, const uint8_t *first_op,
+                             uint8_t *pstart, size_t capacity, size_t bsize,
+                             const uintptr_t *free_map, uint64_t cards,
+                             bool *found_gen0)
+{
+    while (cards != 0) {
+        unsigned c_start = (unsigned)__builtin_ctzll(cards);
+        uint64_t shifted = cards >> c_start;
+        unsigned run_len = (shifted == UINT64_MAX)
+            ? (64u - c_start)
+            : (unsigned)__builtin_ctzll(~shifted);
+        unsigned c_end = c_start + run_len;
+        if (c_end >= 64u) {
+            cards = 0;
+        }
+        else {
+            cards &= ~(((uint64_t)1u << c_end) - ((uint64_t)1u << c_start));
+        }
+
+        size_t i_start, i_end;
+        if (!gc_card_run_block_range(page_base, first_op, c_start, c_end,
+                                     bsize, capacity, &i_start, &i_end))
+        {
+            continue;
+        }
+        if (free_map == NULL) {
+            uint8_t *blk = pstart + i_start * bsize;
+            for (size_t i = i_start; i < i_end; i++, blk += bsize) {
+                if (!gather_gen0_block(a, blk, found_gen0)) {
+                    return false;
+                }
+            }
+        }
+        else {
+            size_t w_start = i_start / MI_INTPTR_BITS;
+            size_t w_end = (i_end - 1) / MI_INTPTR_BITS;
+            for (size_t w = w_start; w <= w_end; w++) {
+                uintptr_t mask = ~(uintptr_t)0;
+                if (w == w_start) {
+                    unsigned lo_bit = (unsigned)(i_start % MI_INTPTR_BITS);
+                    mask &= (~(uintptr_t)0) << lo_bit;
+                }
+                if (w == w_end) {
+                    unsigned hi_bit = (unsigned)(i_end % MI_INTPTR_BITS);
+                    if (hi_bit != 0) {
+                        mask &= ((uintptr_t)1u << hi_bit) - 1u;
+                    }
+                }
+                uintptr_t used = (~free_map[w]) & mask;
+                if (used == 0) {
+                    continue;
+                }
+                uint8_t *wbase = pstart + (w * MI_INTPTR_BITS) * bsize;
+                while (used != 0) {
+                    unsigned bit = (unsigned)__builtin_ctzll(used);
+                    used &= used - 1;
+                    if (!gather_gen0_block(a, wbase + (size_t)bit * bsize, found_gen0)) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
 }
 
 static bool
@@ -1969,42 +2115,11 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
                     }
                 });
             }
-            else if (free_map == NULL) {
-                while (cards != 0) {
-                    unsigned c = (unsigned)__builtin_ctzll(cards);
-                    cards &= cards - 1;
-                    size_t i_start, i_end;
-                    if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
-                                             &i_start, &i_end)) {
-                        continue;
-                    }
-                    uint8_t *blk = pstart + i_start * bsize;
-                    for (size_t i = i_start; i < i_end; i++, blk += bsize) {
-                        if (!gather_gen0_block(a, blk, &found_gen0)) {
-                            return false;
-                        }
-                    }
-                }
-            }
-            else {
-                while (cards != 0) {
-                    unsigned c = (unsigned)__builtin_ctzll(cards);
-                    cards &= cards - 1;
-                    size_t i_start, i_end;
-                    if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
-                                             &i_start, &i_end)) {
-                        continue;
-                    }
-                    uint8_t *blk = pstart + i_start * bsize;
-                    for (size_t i = i_start; i < i_end; i++, blk += bsize) {
-                        if ((free_map[i / MI_INTPTR_BITS] & ((uintptr_t)1u << (i % MI_INTPTR_BITS))) != 0) {
-                            continue;
-                        }
-                        if (!gather_gen0_block(a, blk, &found_gen0)) {
-                            return false;
-                        }
-                    }
-                }
+            else if (!gather_scan_dirty_cards_gen0(a, page_base, first_op,
+                                                   pstart, capacity, bsize,
+                                                   free_map, cards, &found_gen0))
+            {
+                return false;
             }
         }
         else {
@@ -2085,43 +2200,11 @@ gather_page_visitor(mi_page_t *page, uint8_t *pstart, size_t capacity,
             return true;
         }
         bool dummy = false;
-        uint64_t cards = orig_cards;
-        if (free_map == NULL) {
-            while (cards != 0) {
-                unsigned c = (unsigned)__builtin_ctzll(cards);
-                cards &= cards - 1;
-                size_t i_start, i_end;
-                if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
-                                         &i_start, &i_end)) {
-                    continue;
-                }
-                uint8_t *blk = pstart + i_start * bsize;
-                for (size_t i = i_start; i < i_end; i++, blk += bsize) {
-                    if (!gather_gen0_block(a, blk, &dummy)) {
-                        return false;
-                    }
-                }
-            }
-        }
-        else {
-            while (cards != 0) {
-                unsigned c = (unsigned)__builtin_ctzll(cards);
-                cards &= cards - 1;
-                size_t i_start, i_end;
-                if (!gc_card_block_range(page_base, first_op, c, bsize, capacity,
-                                         &i_start, &i_end)) {
-                    continue;
-                }
-                uint8_t *blk = pstart + i_start * bsize;
-                for (size_t i = i_start; i < i_end; i++, blk += bsize) {
-                    if ((free_map[i / MI_INTPTR_BITS] & ((uintptr_t)1u << (i % MI_INTPTR_BITS))) != 0) {
-                        continue;
-                    }
-                    if (!gather_gen0_block(a, blk, &dummy)) {
-                        return false;
-                    }
-                }
-            }
+        if (!gather_scan_dirty_cards_gen0(a, page_base, first_op,
+                                          pstart, capacity, bsize,
+                                          free_map, orig_cards, &dummy))
+        {
+            return false;
         }
         page->py_gen0_cards = 0;
         return true;
@@ -3758,7 +3841,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 
         gc_objvec candidates, unreachable, finalizers;
         gc_objvec final_unreachable, resurrected;
-        gc_objvec_init(&candidates);
+        gc_scratch_take(&gc_scratch_candidates, &candidates);
         gc_objvec_init(&unreachable);
         gc_objvec_init(&finalizers);
         gc_objvec_init(&final_unreachable);
@@ -3794,7 +3877,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
             }
             gc_refs_fini(&gather_rt);
             gc_restore_page_gens(&candidates);
-            gc_objvec_fini(&candidates);
+            gc_scratch_put(&gc_scratch_candidates, &candidates);
             goto nohead_done;
         }
         if (generation == NUM_GENERATIONS - 1) {
@@ -3811,7 +3894,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
             gc_restore_page_gens(&candidates);
             goto nohead_cleanup;
         }
-        gc_objvec_fini(&candidates);
+        gc_scratch_put(&gc_scratch_candidates, &candidates);
 
         if (generation < NUM_GENERATIONS - 1) {
             if (generation == NUM_GENERATIONS - 2) {
@@ -3925,7 +4008,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
         }
 
     nohead_cleanup:
-        gc_objvec_fini(&candidates);
+        gc_scratch_put(&gc_scratch_candidates, &candidates);
         gc_objvec_fini(&unreachable);
         gc_objvec_fini(&finalizers);
         gc_objvec_fini(&final_unreachable);
@@ -4436,6 +4519,9 @@ _PyGC_Fini(PyInterpreterState *interp)
     PyMem_RawFree(gcstate->generation_stats);
     gcstate->generation_stats = NULL;
     _PyGC_TraceFini(interp);
+#ifdef _Py_NO_GC_HEAD
+    gc_scratch_clear_all();
+#endif
 
 #ifndef _Py_NO_GC_HEAD
     /* Prevent a subtle bug that affects sub-interpreters that use basic

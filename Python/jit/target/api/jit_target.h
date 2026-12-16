@@ -491,6 +491,10 @@ extern int _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op,
 extern void _PyTraceAlloc_Intervals(_PyJitCodegen *c);
 /* Each value's location (c->loc) and the spill slots (c->nspills) */
 extern void _PyTraceAlloc_Allocate(_PyJitCodegen *c);
+/* Same as _PyTraceAlloc_Allocate, with optional per-instruction preferred
+ * register hints (int8_t[ir->nins], -1 for none) from cross-block carries. */
+extern void _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c,
+                                            const int8_t *ext_hint);
 /* Every destination gets its source's value as it was before any of them
  * (moves is clobbered) */
 extern void _PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *moves, int n);

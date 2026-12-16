@@ -30,6 +30,56 @@ module _heapq
 [clinic start generated code]*/
 /*[clinic end generated code: output=da39a3ee5e6b4b0d input=d7cca0a2e4c0ceb3]*/
 
+/* Non-reentrant borrowed `<` fast path for inline numbers and exact tuples
+ * whose differing prefix elements are inline numbers (int51 or non-NaN double).
+ * Returns 1 if a < b, 0 if !(a < b), or -1 to fall back to owning
+ * _PyValue_RichCompareBool (handling NaN, boxed ints, subclasses, custom __lt__,
+ * or arbitrary objects). Never allocates, runs Python, or mutates the heap. */
+static inline int
+heapq_try_fast_lt_borrowed(PyValueBorrow a, PyValueBorrow b)
+{
+    if (PyValue_IsInline(a) && PyValue_IsInline(b)) {
+        if (PyValue_BothInlineInt(a, b)) {
+            return _PyValue_IntScaled(a) < _PyValue_IntScaled(b);
+        }
+        double da = 0.0, db = 0.0;
+        PyValue_FloatOperandValues(a, b, &da, &db);
+        return da < db;
+    }
+    if (PyValue_IsObject(a) && PyValue_IsObject(b)) {
+        PyObject *oa = PyValue_AsKnownObjectBorrow(a);
+        PyObject *ob = PyValue_AsKnownObjectBorrow(b);
+        if (PyTuple_CheckExact(oa) && PyTuple_CheckExact(ob)) {
+            PyTupleObject *va = (PyTupleObject *)oa;
+            PyTupleObject *vb = (PyTupleObject *)ob;
+            Py_ssize_t na = Py_SIZE(va);
+            Py_ssize_t nb = Py_SIZE(vb);
+            Py_ssize_t n = na < nb ? na : nb;
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyValue vi = va->ob_item[i];
+                PyValue wi = vb->ob_item[i];
+                if (PyValue_Is(vi, wi)) {
+                    continue;
+                }
+                if (PyValue_IsInline(vi) && PyValue_IsInline(wi)) {
+                    if (PyValue_BothInlineInt(vi, wi)) {
+                        return _PyValue_IntScaled(vi) < _PyValue_IntScaled(wi);
+                    }
+                    double da = 0.0, db = 0.0;
+                    PyValue_FloatOperandValues(vi, wi, &da, &db);
+                    if (da == db) {
+                        continue;
+                    }
+                    return da < db;
+                }
+                return -1;
+            }
+            return na < nb;
+        }
+    }
+    return -1;
+}
+
 static int
 siftdown(PyListObject *heap, Py_ssize_t startpos, Py_ssize_t pos)
 {
@@ -49,29 +99,34 @@ siftdown(PyListObject *heap, Py_ssize_t startpos, Py_ssize_t pos)
        a place newitem fits. */
     while (pos > startpos) {
         parentpos = (pos - 1) >> 1;
-        newitem = _PyList_GetValue(heap, pos);
-        if (PyValue_IsNull(newitem)) {
-            return -1;
-        }
-        parent = _PyList_GetValue(heap, parentpos);
-        if (PyValue_IsNull(parent)) {
+        arr = _PyList_ITEMS(heap);
+        cmp = heapq_try_fast_lt_borrowed(PyValue_Borrow(arr[pos]),
+                                         PyValue_Borrow(arr[parentpos]));
+        if (cmp < 0) {
+            newitem = _PyList_GetValue(heap, pos);
+            if (PyValue_IsNull(newitem)) {
+                return -1;
+            }
+            parent = _PyList_GetValue(heap, parentpos);
+            if (PyValue_IsNull(parent)) {
+                PyValue_CLOSE(newitem);
+                return -1;
+            }
+            cmp = _PyValue_RichCompareBool(newitem, parent, Py_LT);
+            PyValue_CLOSE(parent);
             PyValue_CLOSE(newitem);
-            return -1;
-        }
-        cmp = _PyValue_RichCompareBool(newitem, parent, Py_LT);
-        PyValue_CLOSE(parent);
-        PyValue_CLOSE(newitem);
-        if (cmp < 0)
-            return -1;
-        if (size != PyList_GET_SIZE(heap)) {
-            PyErr_SetString(PyExc_RuntimeError,
-                            "list changed size during iteration");
-            return -1;
+            if (cmp < 0)
+                return -1;
+            if (size != PyList_GET_SIZE(heap)) {
+                PyErr_SetString(PyExc_RuntimeError,
+                                "list changed size during iteration");
+                return -1;
+            }
+            arr = _PyList_ITEMS(heap);
         }
         if (cmp == 0)
             break;
         /* Swapping two slots moves values and needs no refcount change. */
-        arr = _PyList_ITEMS(heap);
         tmp = arr[parentpos];
         arr[parentpos] = arr[pos];
         arr[pos] = tmp;
@@ -101,30 +156,35 @@ siftup(PyListObject *heap, Py_ssize_t pos)
     while (pos < limit) {
         /* Set childpos to index of smaller child.   */
         childpos = 2*pos + 1;    /* leftmost child position  */
+        arr = _PyList_ITEMS(heap);
         if (childpos + 1 < endpos) {
-            a = _PyList_GetValue(heap, childpos);
-            if (PyValue_IsNull(a)) {
-                return -1;
-            }
-            b = _PyList_GetValue(heap, childpos + 1);
-            if (PyValue_IsNull(b)) {
+            cmp = heapq_try_fast_lt_borrowed(PyValue_Borrow(arr[childpos]),
+                                             PyValue_Borrow(arr[childpos + 1]));
+            if (cmp < 0) {
+                a = _PyList_GetValue(heap, childpos);
+                if (PyValue_IsNull(a)) {
+                    return -1;
+                }
+                b = _PyList_GetValue(heap, childpos + 1);
+                if (PyValue_IsNull(b)) {
+                    PyValue_CLOSE(a);
+                    return -1;
+                }
+                cmp = _PyValue_RichCompareBool(a, b, Py_LT);
                 PyValue_CLOSE(a);
-                return -1;
+                PyValue_CLOSE(b);
+                if (cmp < 0)
+                    return -1;
+                if (endpos != PyList_GET_SIZE(heap)) {
+                    PyErr_SetString(PyExc_RuntimeError,
+                                    "list changed size during iteration");
+                    return -1;
+                }
+                arr = _PyList_ITEMS(heap);
             }
-            cmp = _PyValue_RichCompareBool(a, b, Py_LT);
-            PyValue_CLOSE(a);
-            PyValue_CLOSE(b);
-            if (cmp < 0)
-                return -1;
             childpos += ((unsigned)cmp ^ 1);   /* increment when cmp==0 */
-            if (endpos != PyList_GET_SIZE(heap)) {
-                PyErr_SetString(PyExc_RuntimeError,
-                                "list changed size during iteration");
-                return -1;
-            }
         }
         /* Move the smaller child up. */
-        arr = _PyList_ITEMS(heap);
         tmp = arr[childpos];
         arr[childpos] = arr[pos];
         arr[pos] = tmp;
@@ -155,12 +215,8 @@ _heapq_heappush_impl(PyObject *module, PyObject *heap, PyValueBorrow item)
     }
 
     // In a free-threaded build, the heap is locked at this point.
-    // Therefore, calling _PyList_AppendTakeRef() is safe and no overhead.
-    PyObject *item_obj = _PyValue_AsObjectAt(item, BOX_SITE_FIELD);
-    if (item_obj == NULL) {
-        return PyValue_NULL;
-    }
-    if (_PyList_AppendTakeValue((PyListObject *)heap, PyValue_PrepareOwned(item_obj))) {
+    // Therefore, calling _PyList_AppendTakeValue() is safe and avoids boxing.
+    if (_PyList_AppendTakeValue((PyListObject *)heap, PyValue_DUP(item))) {
         return PyValue_NULL;
     }
 
@@ -313,14 +369,18 @@ _heapq_heappushpop_impl(PyObject *module, PyObject *heap, PyValueBorrow item)
         return PyValue_DUP(item);
     }
 
-    PyValue top = PyList_GetValue(heap, 0);
-    if (PyValue_IsNull(top)) {
-        return PyValue_NULL;
+    PyValue *arr = _PyList_ITEMS((PyListObject *)heap);
+    cmp = heapq_try_fast_lt_borrowed(PyValue_Borrow(arr[0]), item);
+    if (cmp < 0) {
+        PyValue top = PyList_GetValue(heap, 0);
+        if (PyValue_IsNull(top)) {
+            return PyValue_NULL;
+        }
+        cmp = _PyValue_RichCompareBool(top, item, Py_LT);
+        PyValue_CLOSE(top);
+        if (cmp < 0)
+            return PyValue_NULL;
     }
-    cmp = _PyValue_RichCompareBool(top, item, Py_LT);
-    PyValue_CLOSE(top);
-    if (cmp < 0)
-        return PyValue_NULL;
     if (cmp == 0) {
         return PyValue_DUP(item);
     }
@@ -334,12 +394,7 @@ _heapq_heappushpop_impl(PyObject *module, PyObject *heap, PyValueBorrow item)
     if (PyValue_IsNull(returnitem)) {
         return PyValue_NULL;
     }
-    PyObject *item_obj = _PyValue_AsObjectAt(item, BOX_SITE_FIELD);
-    if (item_obj == NULL) {
-        PyValue_CLOSE(returnitem);
-        return PyValue_NULL;
-    }
-    if (PyList_SetValue(heap, 0, PyValue_PrepareOwned(item_obj)) < 0) {
+    if (PyList_SetValue(heap, 0, PyValue_DUP(item)) < 0) {
         PyValue_CLOSE(returnitem);
         return PyValue_NULL;
     }
@@ -478,29 +533,34 @@ siftdown_max(PyListObject *heap, Py_ssize_t startpos, Py_ssize_t pos)
        a place newitem fits. */
     while (pos > startpos) {
         parentpos = (pos - 1) >> 1;
-        newitem = _PyList_GetValue(heap, pos);
-        if (PyValue_IsNull(newitem)) {
-            return -1;
-        }
-        parent = _PyList_GetValue(heap, parentpos);
-        if (PyValue_IsNull(parent)) {
+        arr = _PyList_ITEMS(heap);
+        cmp = heapq_try_fast_lt_borrowed(PyValue_Borrow(arr[parentpos]),
+                                         PyValue_Borrow(arr[pos]));
+        if (cmp < 0) {
+            newitem = _PyList_GetValue(heap, pos);
+            if (PyValue_IsNull(newitem)) {
+                return -1;
+            }
+            parent = _PyList_GetValue(heap, parentpos);
+            if (PyValue_IsNull(parent)) {
+                PyValue_CLOSE(newitem);
+                return -1;
+            }
+            cmp = _PyValue_RichCompareBool(parent, newitem, Py_LT);
+            PyValue_CLOSE(parent);
             PyValue_CLOSE(newitem);
-            return -1;
-        }
-        cmp = _PyValue_RichCompareBool(parent, newitem, Py_LT);
-        PyValue_CLOSE(parent);
-        PyValue_CLOSE(newitem);
-        if (cmp < 0)
-            return -1;
-        if (size != PyList_GET_SIZE(heap)) {
-            PyErr_SetString(PyExc_RuntimeError,
-                            "list changed size during iteration");
-            return -1;
+            if (cmp < 0)
+                return -1;
+            if (size != PyList_GET_SIZE(heap)) {
+                PyErr_SetString(PyExc_RuntimeError,
+                                "list changed size during iteration");
+                return -1;
+            }
+            arr = _PyList_ITEMS(heap);
         }
         if (cmp == 0)
             break;
         /* Swapping two slots moves values and needs no refcount change. */
-        arr = _PyList_ITEMS(heap);
         tmp = arr[parentpos];
         arr[parentpos] = arr[pos];
         arr[pos] = tmp;
@@ -530,30 +590,35 @@ siftup_max(PyListObject *heap, Py_ssize_t pos)
     while (pos < limit) {
         /* Set childpos to index of larger child.   */
         childpos = 2*pos + 1;    /* leftmost child position  */
+        arr = _PyList_ITEMS(heap);
         if (childpos + 1 < endpos) {
-            a = _PyList_GetValue(heap, childpos + 1);
-            if (PyValue_IsNull(a)) {
-                return -1;
-            }
-            b = _PyList_GetValue(heap, childpos);
-            if (PyValue_IsNull(b)) {
+            cmp = heapq_try_fast_lt_borrowed(PyValue_Borrow(arr[childpos + 1]),
+                                             PyValue_Borrow(arr[childpos]));
+            if (cmp < 0) {
+                a = _PyList_GetValue(heap, childpos + 1);
+                if (PyValue_IsNull(a)) {
+                    return -1;
+                }
+                b = _PyList_GetValue(heap, childpos);
+                if (PyValue_IsNull(b)) {
+                    PyValue_CLOSE(a);
+                    return -1;
+                }
+                cmp = _PyValue_RichCompareBool(a, b, Py_LT);
                 PyValue_CLOSE(a);
-                return -1;
+                PyValue_CLOSE(b);
+                if (cmp < 0)
+                    return -1;
+                if (endpos != PyList_GET_SIZE(heap)) {
+                    PyErr_SetString(PyExc_RuntimeError,
+                                    "list changed size during iteration");
+                    return -1;
+                }
+                arr = _PyList_ITEMS(heap);
             }
-            cmp = _PyValue_RichCompareBool(a, b, Py_LT);
-            PyValue_CLOSE(a);
-            PyValue_CLOSE(b);
-            if (cmp < 0)
-                return -1;
             childpos += ((unsigned)cmp ^ 1);   /* increment when cmp==0 */
-            if (endpos != PyList_GET_SIZE(heap)) {
-                PyErr_SetString(PyExc_RuntimeError,
-                                "list changed size during iteration");
-                return -1;
-            }
         }
         /* Move the larger child up. */
-        arr = _PyList_ITEMS(heap);
         tmp = arr[childpos];
         arr[childpos] = arr[pos];
         arr[pos] = tmp;
@@ -585,12 +650,8 @@ _heapq_heappush_max_impl(PyObject *module, PyObject *heap,
     }
 
     // In a free-threaded build, the heap is locked at this point.
-    // Therefore, calling _PyList_AppendTakeRef() is safe and no overhead.
-    PyObject *item_obj = _PyValue_AsObjectAt(item, BOX_SITE_FIELD);
-    if (item_obj == NULL) {
-        return PyValue_NULL;
-    }
-    if (_PyList_AppendTakeValue((PyListObject *)heap, PyValue_PrepareOwned(item_obj))) {
+    // Therefore, calling _PyList_AppendTakeValue() is safe and avoids boxing.
+    if (_PyList_AppendTakeValue((PyListObject *)heap, PyValue_DUP(item))) {
         return PyValue_NULL;
     }
 
@@ -680,14 +741,18 @@ _heapq_heappushpop_max_impl(PyObject *module, PyObject *heap,
         return PyValue_DUP(item);
     }
 
-    PyValue top = PyList_GetValue(heap, 0);
-    if (PyValue_IsNull(top)) {
-        return PyValue_NULL;
-    }
-    cmp = _PyValue_RichCompareBool(item, top, Py_LT);
-    PyValue_CLOSE(top);
+    PyValue *arr = _PyList_ITEMS((PyListObject *)heap);
+    cmp = heapq_try_fast_lt_borrowed(item, PyValue_Borrow(arr[0]));
     if (cmp < 0) {
-        return PyValue_NULL;
+        PyValue top = PyList_GetValue(heap, 0);
+        if (PyValue_IsNull(top)) {
+            return PyValue_NULL;
+        }
+        cmp = _PyValue_RichCompareBool(item, top, Py_LT);
+        PyValue_CLOSE(top);
+        if (cmp < 0) {
+            return PyValue_NULL;
+        }
     }
     if (cmp == 0) {
         return PyValue_DUP(item);
@@ -702,12 +767,7 @@ _heapq_heappushpop_max_impl(PyObject *module, PyObject *heap,
     if (PyValue_IsNull(returnitem)) {
         return PyValue_NULL;
     }
-    PyObject *item_obj = _PyValue_AsObjectAt(item, BOX_SITE_FIELD);
-    if (item_obj == NULL) {
-        PyValue_CLOSE(returnitem);
-        return PyValue_NULL;
-    }
-    if (PyList_SetValue(heap, 0, PyValue_PrepareOwned(item_obj)) < 0) {
+    if (PyList_SetValue(heap, 0, PyValue_DUP(item)) < 0) {
         PyValue_CLOSE(returnitem);
         return PyValue_NULL;
     }

@@ -370,7 +370,9 @@ pick(Scan *s, _PyJitRef k, int result, int cls, uint32_t lo, uint32_t hi, int ac
         }
     }
     uint32_t avail = s->free_mask[cls] & allowed;
-    if (hint >= 0 && (avail & (1u << hint))) {
+    if (hint >= 0 && (avail & (1u << hint)) &&
+        (across || !s->has_holds || (s->caller_mask[cls] & (1u << hint))))
+    {
         return hint;
     }
     if (avail == 0) {
@@ -724,6 +726,12 @@ alloc_init_spills(Scan *s)
 void
 _PyTraceAlloc_Allocate(_PyJitCodegen *c)
 {
+    _PyTraceAlloc_AllocateWithHints(c, NULL);
+}
+
+void
+_PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
+{
     const _PyJitIR *ir = c->ir;
     uint32_t n = ir->nins;
     if (n == 0) {
@@ -921,7 +929,9 @@ _PyTraceAlloc_Allocate(_PyJitCodegen *c)
         uint32_t last = last_of(s, (_PyJitRef)k);
         int across = has_calls ? crosses(s, (_PyJitRef)k) : 0;
         int cls = _PyJitCodegen_Class(ir, (_PyJitRef)k);
-        int h = has_calls ? s->hint[k] : -1;
+        int h = (has_calls && s->hint[k] >= 0)
+            ? (int)s->hint[k]
+            : (ext_hint != NULL ? (int)ext_hint[k] : -1);
         int reg = pick(s, (_PyJitRef)k, 1, cls, k + 1, last, across, h);
         if (reg < 0) {
             reg = evict(s, cls, k + 1, last, across);

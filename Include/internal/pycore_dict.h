@@ -187,6 +187,21 @@ PyAPI_FUNC(int) _PyDict_SetValue_Take2_KnownHash(PyDictObject *, PyValue, PyValu
 PyAPI_FUNC(PyObject *) _PyDict_FromValueItems(const PyValue *, Py_ssize_t,
                                             const PyValue *, Py_ssize_t, Py_ssize_t);
 
+/* Immutable descriptor for constructing a small combined exact-Unicode dict
+ * with 1..8 distinct pre-hashed compile-time string keys without probing. */
+typedef struct _PyDictFixedKeysDesc {
+    uint8_t n;
+    uint8_t log2_size;
+    uint8_t log2_index_bytes;
+    uint8_t usable_rem;
+    int8_t indices[16];
+    PyObject *keys[8];
+} _PyDictFixedKeysDesc;
+
+PyAPI_FUNC(PyObject *) _PyDict_FromFixedKeys(const _PyDictFixedKeysDesc *desc,
+                                             const PyValue *values,
+                                             Py_ssize_t value_stride);
+
 /* other API */
 
 typedef struct {

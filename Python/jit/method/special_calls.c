@@ -2825,6 +2825,10 @@ _PyMethodJit_TryInlineCasesOp(const MJInlineSite *site, uint16_t *next_slot,
                                      succ[0], pslot[0], sslot[0],
                                      succ[1], pslot[1], sslot[1]);
     }
+    if (call_op == _PyJIT_OP_obj_StoreHintedLocked && ncases == 2 && nargs == 4) {
+        return _PyMethodSpecial_TryInlineStoreHinted(site, next_slot, be, args, fh,
+                                                     succ[0], pslot[0], succ[1]);
+    }
     if (call_op == _PyJIT_OP_obj_SuperLookupBuiltinMethod &&
         ncases == 2 && nargs == 5) {
         return _PyMethodSpecial_TryInlineSuperLookup(

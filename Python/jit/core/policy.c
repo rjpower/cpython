@@ -13,6 +13,8 @@
 #include <limits.h>
 #include <string.h>
 
+uint32_t _PyJit_PolicyGen = 1u;
+
 static inline int
 is_importing(const PyInterpreterState *interp)
 {
@@ -77,12 +79,50 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
     return exec->jit_compiles < _PyJIT_MAX_COMPILES + exec->jit_miss_recompiles;
 }
 
+#define _PyJIT_SMALL_METHOD_WORDS       48u
+#define _PyJIT_LOOPFREE_SCALE_WORDS     192u
+#define _PyJIT_HOT_PRESSURE_MED         (768ULL * 1024ULL)
+#define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
+
+static uint32_t
+policy_pressure_band(const PyInterpreterState *interp)
+{
+    const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
+    uint64_t live_cold = interp->ceval.jit_live_cold_bytes;
+    uint32_t band = 0u;
+    if (live_hot > cfg->jit_code_budget ||
+        (cfg->jit_code_budget != UINT64_MAX && live_cold > _PyJIT_COLD_BUDGET))
+    {
+        band = 3u;
+    }
+    else if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
+        band = 2u;
+    }
+    else if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
+        band = 1u;
+    }
+    if (cfg->jit_tier1_warmup != 0 &&
+        interp->ceval.jit_live_tier1_hot_bytes >= cfg->jit_tier1_code_budget)
+    {
+        band |= 4u;
+    }
+    if (cfg->jit_code_budget != UINT64_MAX) {
+        uint64_t hot_soft = cfg->jit_code_budget - (cfg->jit_code_budget >> 3);
+        if (live_hot >= hot_soft) {
+            band |= 8u;
+        }
+    }
+    return band;
+}
+
 void
 _PyJitPolicy_UpdateWarmup(PyInterpreterState *interp)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
     uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
     uint64_t live_cold = interp->ceval.jit_live_cold_bytes;
+    uint32_t old_warmup = interp->ceval.jit_warmup;
     if (live_hot > cfg->jit_code_budget ||
         (cfg->jit_code_budget != UINT64_MAX && live_cold > _PyJIT_COLD_BUDGET))
     {
@@ -91,6 +131,12 @@ _PyJitPolicy_UpdateWarmup(PyInterpreterState *interp)
     }
     else {
         interp->ceval.jit_warmup = cfg->jit_warmup_base;
+    }
+    static uint32_t last_band = UINT32_MAX;
+    uint32_t band = policy_pressure_band(interp);
+    if (band != last_band || interp->ceval.jit_warmup != old_warmup) {
+        last_band = band;
+        _PyJit_PolicyGen++;
     }
 }
 
@@ -140,17 +186,15 @@ can_compile_tier1(const PyInterpreterState *interp, const PyCodeObject *co,
 }
 
 /* Size & code-cache pressure warmup scaling for default jit=on mode:
- * Below 768 KiB of live hot code (_PyJIT_HOT_PRESSURE_MED), small/medium
+ * Below 768 KiB of live hot code (_PyJIT_HOT_PRESSURE_MED), small and medium
  * functions (<= 192 words) and all looping functions compile promptly at base
- * warmup so normal/medium apps do not starve hot methods in the interpreter,
- * while genuinely large loop-free functions (> 192 words) require
- * proportionally higher heat.  Once live hot code crosses 768 KiB and 1 MiB
- * (50% of _PyJIT_CODE_BUDGET), warmup scales smoothly (2x / 4x) across all new
- * Tier-2 compiles so wide framework/ORM workloads keep a tight L2/iTLB hot
- * working set instead of stampeding lukewarm methods up to the 2 MiB wall. */
-#define _PyJIT_LOOPFREE_SCALE_WORDS     192u
-#define _PyJIT_HOT_PRESSURE_MED         (768ULL * 1024ULL)
-#define _PyJIT_HOT_PRESSURE_HIGH        (1024ULL * 1024ULL)
+ * warmup (1024), while genuinely large loop-free functions (> 192 words)
+ * require proportionally higher heat.  Once live hot code crosses 768 KiB
+ * (_PyJIT_HOT_PRESSURE_MED) and 1536 KiB (75% of _PyJIT_CODE_BUDGET,
+ * _PyJIT_HOT_PRESSURE_HIGH), medium/large methods scale smoothly (2x / 4x) so
+ * wide framework/ORM workloads keep a tight L2/iTLB hot working set.  Small
+ * functions (<= 48 words) emit minimal hot bytes per avoided JIT<->interpreter
+ * transition, so they cap at 2x even under high pressure. */
 
 static inline int
 exec_has_loop(const _PyCodeExec *exec)
@@ -171,11 +215,18 @@ default_pressure_policy_active(const PyInterpreterState *interp)
            cfg->trace_mode < _PyTRACE_ALWAYS;
 }
 
-static uint32_t
-pressure_warmup_multiplier(const PyInterpreterState *interp,
-                           const _PyCodeExec *exec)
+static uint64_t
+pressure_scaled_warmup(const PyInterpreterState *interp,
+                       const _PyCodeExec *exec,
+                       uint64_t base_warmup)
 {
     uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
+    if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS) {
+        if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
+            return base_warmup * 2ULL;
+        }
+        return base_warmup;
+    }
     uint32_t mult = 1u;
     if (!exec_has_loop(exec) && exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
         mult = (exec->nwords + _PyJIT_LOOPFREE_SCALE_WORDS - 1u) /
@@ -196,7 +247,7 @@ pressure_warmup_multiplier(const PyInterpreterState *interp,
     if (mult > 8u) {
         mult = 8u;
     }
-    return mult;
+    return base_warmup * (uint64_t)mult;
 }
 
 uint32_t
@@ -229,7 +280,12 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
                            _PyCodeExec *exec)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    uint32_t pkey = _PyJit_PolicyKey(interp->ceval.jit_warmup);
     if (cfg->jit == _PyJIT_OFF) {
+        if (exec->jit_unit == NULL) {
+            exec->jit_eff_warmup = UINT32_MAX;
+            exec->jit_policy_gen = pkey;
+        }
         return _PyJIT_DECISION_STAY;
     }
     _PyJitUnit *unit = exec->jit_unit;
@@ -239,6 +295,10 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         return _PyJIT_DECISION_REPRIEVE;
     }
     if (!_PyJitPolicy_CompilesLeft(exec)) {
+        if (unit == NULL) {
+            exec->jit_eff_warmup = UINT32_MAX;
+            exec->jit_policy_gen = pkey;
+        }
         return _PyJIT_DECISION_STAY;
     }
     if (cfg->jit == _PyJIT_ON && is_importing(interp)) {
@@ -246,6 +306,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
          * imports: avoids cold-startup compile bursts and prevents a single
          * post-import call (e.g. re.compile) from triggering a surprise
          * Tier-2 compile from import-only heat. */
+        exec->jit_policy_gen = 0;
         return _PyJIT_DECISION_STAY;
     }
     if (exec->jit_heat < UINT32_MAX) {
@@ -255,31 +316,35 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         uint32_t t1 = cfg->jit_tier1_warmup;
         if (exec->jit_heat < t1) {
             exec->jit_tier2_countdown = (int32_t)t1;
+            exec->jit_eff_warmup = t1;
+            exec->jit_policy_gen = pkey;
             return _PyJIT_DECISION_STAY;
         }
         exec->jit_heat = 0;
         exec->jit_tier2_countdown = 0;
+        exec->jit_policy_gen = 0;
         return _PyJIT_DECISION_COMPILE_T1;
     }
     if (unit == NULL) {
         exec->jit_tier2_countdown = 0;
     }
     uint32_t threshold = _PyJitPolicy_MethodWarmup(interp, co);
-    if (exec->jit_heat < threshold) {
-        return _PyJIT_DECISION_STAY;
-    }
-    if (unit == NULL && default_pressure_policy_active(interp) &&
+    if (unit == NULL && threshold != UINT32_MAX &&
+        default_pressure_policy_active(interp) &&
         co != NULL && (co->co_flags & CO_OPTIMIZED) != 0)
     {
-        uint32_t mult = pressure_warmup_multiplier(interp, exec);
-        if (mult > 1u) {
-            uint64_t scaled = (uint64_t)threshold * (uint64_t)mult;
-            if ((uint64_t)exec->jit_heat < scaled) {
-                return _PyJIT_DECISION_STAY;
-            }
+        uint64_t scaled = pressure_scaled_warmup(interp, exec, (uint64_t)threshold);
+        threshold = scaled >= (uint64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)scaled;
+    }
+    if (exec->jit_heat < threshold) {
+        if (unit == NULL) {
+            exec->jit_eff_warmup = threshold;
+            exec->jit_policy_gen = pkey;
         }
+        return _PyJIT_DECISION_STAY;
     }
     exec->jit_heat = 0;
+    exec->jit_policy_gen = 0;
     return _PyJIT_DECISION_COMPILE_T2;
 }
 

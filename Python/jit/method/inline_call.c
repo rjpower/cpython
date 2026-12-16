@@ -2191,7 +2191,13 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
                       (plan.returns_tuple && plan.caller_unpacks) ||
                       inl_call_kind_is_noncall(plan.call_kind));
     if (!in_loop && !high_value) {
-        if (plan.hot_words > MJ_INLINE_NONLOOP_MAX_HOT_WORDS ||
+        uint32_t nonloop_limit = MJ_INLINE_NONLOOP_MAX_HOT_WORDS;
+        if (plan.exec != NULL &&
+            (plan.exec->jit_unit != NULL || plan.exec->jit_heat >= 512u))
+        {
+            nonloop_limit = MJ_INLINE_NONLOOP_POLY_HOT_WORDS;
+        }
+        if (plan.hot_words > nonloop_limit ||
             m->inline_words_used + plan.hot_words > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
             m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS)
         {

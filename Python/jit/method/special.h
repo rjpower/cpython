@@ -608,6 +608,18 @@ extern int _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site,
                                                int16_t ok_sslot, int32_t err_bid,
                                                int16_t err_pslot,
                                                int16_t err_sslot);
+extern _PyJitRef _PyMethodSpecial_EmitHintedValuePresent(MJBlockEmit *be,
+                                                         _PyJitRef dict_ref,
+                                                         _PyJitRef entry_ref,
+                                                         _PyJitRef ix_ref);
+extern int _PyMethodSpecial_TryInlineStoreHinted(const MJInlineSite *site,
+                                                 uint16_t *next_slot,
+                                                 MJBlockEmit *be,
+                                                 const _PyJitRef *args,
+                                                 const _PyFbHeader *fh,
+                                                 int32_t hit_bid,
+                                                 int16_t hit_pslot,
+                                                 int32_t slow_bid);
 extern int _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
                                                  uint16_t *next_slot,
                                                  MJBlockEmit *be,

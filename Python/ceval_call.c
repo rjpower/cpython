@@ -2004,7 +2004,7 @@ static Py_NO_INLINE CALL_NO_STACK_PROTECTOR _PyCallResult
 call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 _PyInstr *head, PyValueBorrow callable, PyValue receiver,
                 PyObject *tuple, const _CallDict *items,
-                const _PyBindPlan *plan)
+                PyObject *orig_kwargs, const _PyBindPlan *plan)
 {
 #ifdef Py_GIL_DISABLED
     return (_PyCallResult){1, NULL};
@@ -2068,7 +2068,21 @@ call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
             kwargs = PyDict_New();
         }
         else {
-            kwargs = _PyEval_call_bind_dict_kwargs(items);
+            int all_to_kwargs = 1;
+            for (int i = 0; i < items->count; i++) {
+                if (items->dests[i] != _Py_CALL_BIND_TO_KWARGS) {
+                    all_to_kwargs = 0;
+                    break;
+                }
+            }
+            if (all_to_kwargs && orig_kwargs != NULL &&
+                PyDict_CheckExact(orig_kwargs))
+            {
+                kwargs = PyDict_Copy(orig_kwargs);
+            }
+            else {
+                kwargs = _PyEval_call_bind_dict_kwargs(items);
+            }
         }
         if (Py_UNLIKELY(kwargs == NULL)) {
             Py_XDECREF(extras_tuple);
@@ -2661,6 +2675,97 @@ _PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result;
 }
 
+/* Fast exact-dict keyword matcher for fixed-signature CO_OPTIMIZED functions
+ * (no *args / **kwargs / generator / kwonly defaults). Fills dests[0..used-1],
+ * sets *missing_out to the bitmask of positional default slots to copy and
+ * *first_default_out to argcount - len(func_defaults). Returns 1 on match,
+ * 0 to fall back to the general binder. */
+static inline int
+call_ex_match_fixed_unicode_kw(PyFunctionObject *callee, PyCodeObject *code,
+                               int count, PyObject *kwargs,
+                               uint8_t dests[CALL_BIND_DICT_MAX],
+                               uint64_t *missing_out, int *first_default_out)
+{
+#ifdef Py_GIL_DISABLED
+    (void)callee; (void)code; (void)count; (void)kwargs;
+    (void)dests; (void)missing_out; (void)first_default_out;
+    return 0;
+#else
+    if ((code->co_flags & (CO_OPTIMIZED | CO_VARARGS | CO_VARKEYWORDS |
+                           CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+                           CO_ITERABLE_COROUTINE)) != CO_OPTIMIZED)
+    {
+        return 0;
+    }
+    int argcount = code->co_argcount;
+    int total = argcount + code->co_kwonlyargcount;
+    if (count > argcount || total > 63 || !PyDict_CheckExact(kwargs)) {
+        return 0;
+    }
+    PyDictObject *kwmp = (PyDictObject *)kwargs;
+    Py_ssize_t used = kwmp->ma_used;
+    PyDictKeysObject *kwdk = kwmp->ma_keys;
+    if (used <= 0 || used > CALL_BIND_DICT_MAX ||
+        kwmp->ma_values != NULL ||
+        kwdk->dk_kind != DICT_KEYS_UNICODE ||
+        kwdk->dk_nentries != used)
+    {
+        return 0;
+    }
+    int first = code->co_posonlyargcount;
+    const PyValue *varnames = _PyTuple_ITEMS(code->co_localsplusnames);
+    const PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(kwdk);
+    uint64_t filled_mask = count == 0 ? 0ULL : ((1ULL << count) - 1ULL);
+    for (Py_ssize_t i = 0; i < used; i++) {
+        PyObject *name = ep[i].me_key;
+        assert(name != NULL && PyUnicode_CheckExact(name) &&
+               !PyValue_IsNull(ep[i].me_value));
+        PyValueBorrow name_val = _PyValue_PointerBorrow(name);
+        int slot = first;
+        while (slot < total && !PyValue_Is(varnames[slot], name_val)) {
+            slot++;
+        }
+        if (slot >= total &&
+            Py_UNLIKELY(PyUnicode_CHECK_INTERNED(name) == SSTATE_NOT_INTERNED))
+        {
+            for (slot = first; slot < total; slot++) {
+                if (_PyUnicode_Equal(
+                        _PyValue_AsKnownObjectBorrowPointer(varnames[slot]),
+                        name))
+                {
+                    break;
+                }
+            }
+        }
+        if (Py_UNLIKELY(slot >= total || (filled_mask & (1ULL << slot)) != 0)) {
+            return 0;
+        }
+        dests[i] = (uint8_t)slot;
+        filled_mask |= (1ULL << slot);
+    }
+    uint64_t all_mask = total == 0 ? 0ULL : ((1ULL << total) - 1ULL);
+    uint64_t missing = all_mask & ~filled_mask;
+    int first_default = 0;
+    if (missing != 0) {
+        if ((missing >> argcount) != 0) {
+            return 0;
+        }
+        PyObject *defaults = callee->func_defaults;
+        if (defaults == NULL) {
+            return 0;
+        }
+        Py_ssize_t ndefaults = PyTuple_GET_SIZE(defaults);
+        first_default = argcount - (int)ndefaults;
+        if (__builtin_ctzll(missing) < first_default) {
+            return 0;
+        }
+    }
+    *missing_out = missing;
+    *first_default_out = first_default;
+    return 1;
+#endif
+}
+
 static CALL_NO_STACK_PROTECTOR _PyInterpreterFrame *
 rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow callable, PyValue ko, PyValue tup, _PyInstr *head,
@@ -2681,6 +2786,52 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyCodeObject *callee_code = (PyCodeObject *)callee->func_code;
     int lead = !PyValue_IsNull(receiver);
     int count = lead + (int)Py_MIN(PyTuple_GET_SIZE(callargs), INT_MAX - 1);
+#ifndef Py_GIL_DISABLED
+    /* Direct fast path for fixed-signature functions called with an exact
+     * dense Unicode-key dict (e.g. c.f(**kw)): skips _CallDict, _PyBindPlan,
+     * and _PyBindPlan_Init completely. */
+    if (kwargs != NULL && PyDict_GET_SIZE(kwargs) > 0 &&
+        FT_ATOMIC_LOAD_PTR_ACQUIRE(callee_code->_co_exec) != NULL &&
+        _PyThreadState_HasStackSpace(tstate, callee_code->co_framesize))
+    {
+        uint8_t dests[CALL_BIND_DICT_MAX];
+        uint64_t missing = 0;
+        int first_default = 0;
+        if (call_ex_match_fixed_unicode_kw(callee, callee_code, count, kwargs,
+                                           dests, &missing, &first_default))
+        {
+            int total = callee_code->co_argcount + callee_code->co_kwonlyargcount;
+            PyDictObject *kwmp = (PyDictObject *)kwargs;
+            Py_ssize_t used = kwmp->ma_used;
+            const PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(kwmp->ma_keys);
+            _PyInterpreterFrame *child = _PyFrame_PushUncheckedFrom(
+                tstate, PyValue_DUP(target), frame, total);
+            PyValue *base = child->slots;
+            PyValue *arguments = base;
+            if (lead) {
+                *arguments++ = PyValue_DUP(receiver);
+            }
+            call_bind_copy_tuple_items(arguments, _PyTuple_ITEMS(callargs),
+                                       count - lead);
+            for (Py_ssize_t i = 0; i < used; i++) {
+                base[dests[i]] = PyValue_DUP(ep[i].me_value);
+            }
+            if (missing != 0) {
+                const PyValue *def_items = _PyTuple_ITEMS(callee->func_defaults);
+                for (uint64_t m = missing; m; m &= m - 1) {
+                    int s = __builtin_ctzll(m);
+                    base[s] = PyValue_DUP(def_items[s - first_default]);
+                }
+            }
+            CALL_STAT_INC(keyword_plan_hits);
+            call_commit(tstate, frame, head, child);
+            _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word,
+                                      operands, UINT32_MAX);
+            PyValue_XCLOSE(tup);
+            return child;
+        }
+    }
+#endif
     _CallDict items;
     const _CallDict *dict_items = NULL;
     int plannable = 1;
@@ -2717,7 +2868,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
             ? call_bind_tuple_simple(tstate, frame, head, target, receiver,
                                      callargs, planned)
             : call_bind_tuple(tstate, frame, head, target, receiver,
-                              callargs, dict_items, planned);
+                              callargs, dict_items, kwargs, planned);
         if (pushed.status < 0) {
             _PyEval_rop_call_retire_operands(frame, head);
             PyValue_XCLOSE(tup);
@@ -3143,6 +3294,224 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
 #endif
     return eval_vector(tstate, function, function_locals(function), args, 0,
                        nargsf, kwnames);
+}
+
+/* Direct C->Python expanded call fast path for exact-dict kwargs: avoids
+ * allocating a temporary kwnames tuple and double-duping every argument when
+ * calling an optimized Python function or bound method via _PyValue_Call(). */
+int
+_PyEval_CallFunctionEx(PyThreadState *tstate, PyObject *callable,
+                       PyObject *args, PyObject *kwargs, PyValue *out)
+{
+#ifdef Py_GIL_DISABLED
+    (void)tstate; (void)callable; (void)args; (void)kwargs; (void)out;
+    return 0;
+#else
+    PyValueBorrow receiver = PyValue_Borrow(PyValue_NULL);
+    PyObject *fn_obj = callable;
+    if (PyMethod_Check(callable)) {
+        PyMethodObject *method = (PyMethodObject *)callable;
+        fn_obj = method->im_func;
+        if (!PyFunction_Check(fn_obj)) {
+            return 0;
+        }
+        receiver = PyValue_Borrow(method->im_self);
+    }
+    else if (!PyFunction_Check(callable)) {
+        return 0;
+    }
+    PyFunctionObject *func = (PyFunctionObject *)fn_obj;
+    if (func->vectorcall != _PyFunction_Vectorcall) {
+        return 0;
+    }
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    const _PyCodeExec *exec =
+        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    if (exec == NULL) {
+        return 0;
+    }
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    if (!_PyThreadState_HasFrameSpace(tstate, nslots)) {
+        return 0;
+    }
+    int lead = !PyValue_IsNull(receiver);
+    Py_ssize_t tup_nargs = PyTuple_GET_SIZE(args);
+    if (tup_nargs > INT_MAX - 2) {
+        return 0;
+    }
+    int count = lead + (int)tup_nargs;
+
+    /* Fast path 1: fixed-signature CO_OPTIMIZED function with exact dense
+     * Unicode-key kwargs dict. */
+    uint8_t dests[CALL_BIND_DICT_MAX];
+    uint64_t missing = 0;
+    int first_default = 0;
+    if (call_ex_match_fixed_unicode_kw(func, code, count, kwargs,
+                                       dests, &missing, &first_default))
+    {
+        int total = code->co_argcount + code->co_kwonlyargcount;
+        PyDictObject *kwmp = (PyDictObject *)kwargs;
+        Py_ssize_t used = kwmp->ma_used;
+        const PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(kwmp->ma_keys);
+        eval_datastack_mark mark = eval_datastack_save(tstate);
+        CALL_STAT_INC(frames_pushed);
+        _PyInterpreterFrame *frame =
+            _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, total);
+        PyValue *base = frame->slots;
+        PyValue *arguments = base;
+        if (lead) {
+            *arguments++ = PyValue_DUP(receiver);
+        }
+        call_bind_copy_tuple_items(arguments, _PyTuple_ITEMS(args),
+                                   count - lead);
+        for (Py_ssize_t i = 0; i < used; i++) {
+            base[dests[i]] = PyValue_DUP(ep[i].me_value);
+        }
+        if (missing != 0) {
+            const PyValue *def_items = _PyTuple_ITEMS(func->func_defaults);
+            for (uint64_t m = missing; m; m &= m - 1) {
+                int s = __builtin_ctzll(m);
+                base[s] = PyValue_DUP(def_items[s - first_default]);
+            }
+        }
+#if defined(_PY_JIT_SUPPORTED)
+        const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
+        if (entry0 != NULL) {
+            _PyFrame_InitPushed(
+                frame, NULL,
+                PyValue_DUP(_PyValue_PointerBorrow((PyObject *)func)), exec);
+            EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+            *out = eval_vector_jit_direct(tstate, frame, (_PyIRTailFn)entry0);
+            eval_datastack_assert_restored(tstate, mark);
+            return 1;
+        }
+#endif
+        *out = eval_vector_value_interp(tstate, func, frame, exec);
+        eval_datastack_assert_restored(tstate, mark);
+        return 1;
+    }
+
+    /* Fast path 2: general CO_OPTIMIZED non-generator function (including
+     * *args / **kwargs) plannable via call_bind_dict_destinations. */
+    if ((code->co_flags & CO_OPTIMIZED) == 0 || code_creates_generator(code)) {
+        return 0;
+    }
+    _CallDict items;
+    if (!call_bind_dict_destinations(code, Py_MIN(count, code->co_argcount),
+                                     kwargs, &items))
+    {
+        return 0;
+    }
+    _PyBindPlan plan;
+    if (!_PyBindPlan_Init(&plan, code, count, 0, lead, items.dests, items.count) ||
+        !(plan.flags & _Py_CALL_BIND_VALID) ||
+        (plan.flags & _Py_CALL_BIND_GENERATOR) ||
+        plan.kwonly_mask != 0)
+    {
+        return 0;
+    }
+    int argcount = code->co_argcount;
+    int need = plan.need;
+    PyObject *defaults = NULL;
+    int def_first = 0;
+    if (need != 0) {
+        defaults = func->func_defaults;
+        Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
+        if ((size_t)(ndefaults - need) > (size_t)(argcount - need)) {
+            return 0;
+        }
+        def_first = argcount - (int)ndefaults;
+    }
+    int bits = plan.flags;
+    int filled = plan.filled;
+    int extras = plan.positional - filled;
+    int kwcount = plan.keywords;
+    PyObject *extras_tuple = NULL;
+    PyObject *kw_dict = NULL;
+    if (extras > 0) {
+        if (filled == lead && PyTuple_CheckExact(args)) {
+            extras_tuple = Py_NewRef(args);
+        }
+        else {
+            extras_tuple = _PyTuple_FromValueArray(
+                _PyTuple_ITEMS(args) + (filled - lead), extras);
+            if (extras_tuple == NULL) {
+                *out = PyValue_NULL;
+                return 1;
+            }
+        }
+    }
+    if (bits & _Py_CALL_BIND_NEW_KWARGS) {
+        int all_to_kwargs = 1;
+        for (int i = 0; i < items.count; i++) {
+            if (items.dests[i] != _Py_CALL_BIND_TO_KWARGS) {
+                all_to_kwargs = 0;
+                break;
+            }
+        }
+        kw_dict = all_to_kwargs
+            ? PyDict_Copy(kwargs)
+            : _PyEval_call_bind_dict_kwargs(&items);
+        if (kw_dict == NULL) {
+            Py_XDECREF(extras_tuple);
+            *out = PyValue_NULL;
+            return 1;
+        }
+    }
+    eval_datastack_mark mark = eval_datastack_save(tstate);
+    CALL_STAT_INC(frames_pushed);
+    int zero_from = kwcount == 0 ? filled + need : filled;
+    _PyInterpreterFrame *frame =
+        _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, zero_from);
+    PyValue *base = frame->slots;
+    PyValue *arguments = base;
+    if (lead) {
+        *arguments++ = PyValue_DUP(receiver);
+    }
+    call_bind_copy_tuple_items(arguments, _PyTuple_ITEMS(args), filled - lead);
+    for (int i = 0; i < kwcount; i++) {
+        if (items.dests[i] != _Py_CALL_BIND_TO_KWARGS) {
+            base[items.dests[i]] = PyValue_DUP(items.values[i]);
+        }
+    }
+    if (need != 0) {
+        const PyValue *def_items = _PyTuple_ITEMS(defaults);
+        for (unsigned int mask = plan.default_mask; mask; mask &= mask - 1) {
+            int s = __builtin_ctz(mask);
+            base[s] = PyValue_DUP(def_items[s - def_first]);
+        }
+    }
+    int extra_slot = argcount + code->co_kwonlyargcount;
+    if (bits & _Py_CALL_BIND_VARARGS) {
+        base[extra_slot++] = extras_tuple != NULL
+            ? PyValue_FromObjectSteal(extras_tuple)
+            : (PyValue)_PyValue_STATIC_IMMORTAL(&_Py_SINGLETON(tuple_empty));
+    }
+    if (kw_dict != NULL) {
+        base[extra_slot] = PyValue_FromObjectSteal(kw_dict);
+    }
+    _PyFrame_InitPushed(
+        frame, NULL,
+        PyValue_DUP(_PyValue_PointerBorrow((PyObject *)func)), exec);
+    if (bits & _Py_CALL_BIND_VIRTUAL_KWARGS) {
+        _PyFrame_SetPendingKwargs(frame);
+    }
+#if defined(_PY_JIT_SUPPORTED)
+    const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
+    if (entry0 != NULL) {
+        EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+        *out = eval_vector_jit_direct(tstate, frame, (_PyIRTailFn)entry0);
+        eval_datastack_assert_restored(tstate, mark);
+        return 1;
+    }
+#endif
+    frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
+    _PyRop_frame_InitImage(frame);
+    EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+    *out = eval_frame_value(tstate, frame, 0);
+    eval_datastack_assert_restored(tstate, mark);
+    return 1;
+#endif
 }
 
 /* The value vectorcall of a Python function (func_value_vectorcall). */

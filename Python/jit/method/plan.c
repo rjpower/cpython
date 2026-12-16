@@ -1179,7 +1179,7 @@ plan_fast_entry(MJMethod *m)
     unsigned int flags = (unsigned int)m->code->co_flags;
     if (!(flags & CO_OPTIMIZED) ||
         (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
-                  CO_ITERABLE_COROUTINE | CO_VARARGS | CO_VARKEYWORDS))) {
+                  CO_ITERABLE_COROUTINE))) {
         return;
     }
     if (!m->winfo[0].is_head || !m->winfo[0].lowered ||
@@ -1351,7 +1351,8 @@ plan_leaf_entry(MJMethod *m)
         return;
     }
     PyCodeObject *co = m->code;
-    if (co->co_argcount < 0 || co->co_argcount > MJ_LEAF_MAX_ARGS ||
+    if ((co->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) != 0 ||
+        co->co_argcount < 0 || co->co_argcount > MJ_LEAF_MAX_ARGS ||
         co->co_kwonlyargcount != 0 || co->co_nfreevars != 0 ||
         co->co_ncellvars != 0) {
         return;
@@ -2890,7 +2891,7 @@ _PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec)
     unsigned int flags = (unsigned int)exec->code->co_flags;
     if (!(flags & CO_OPTIMIZED) ||
         (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
-                  CO_ITERABLE_COROUTINE | CO_VARARGS | CO_VARKEYWORDS))) {
+                  CO_ITERABLE_COROUTINE))) {
         return 0;
     }
     return 1;

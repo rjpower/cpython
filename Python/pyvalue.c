@@ -369,6 +369,26 @@ _PyValue_WindowFromDictValues(PyValue *dst, PyObject *dict, PyObject **kwnames)
     if (names == NULL) {
         return -1;
     }
+#ifndef Py_GIL_DISABLED
+    if (PyDict_CheckExact(dict)) {
+        PyDictObject *mp = (PyDictObject *)dict;
+        PyDictKeysObject *dk = mp->ma_keys;
+        if (mp->ma_values == NULL && dk->dk_kind == DICT_KEYS_UNICODE &&
+            dk->dk_nentries == n)
+        {
+            PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk);
+            for (Py_ssize_t i = 0; i < n; i++) {
+                assert(ep[i].me_key != NULL && PyUnicode_CheckExact(ep[i].me_key));
+                assert(!PyValue_IsNull(ep[i].me_value));
+                PyTuple_SET_VALUE(names, i,
+                    PyValue_DUP(_PyValue_PointerBorrow(ep[i].me_key)));
+                dst[i] = PyValue_DUP(ep[i].me_value);
+            }
+            *kwnames = names;
+            return n;
+        }
+    }
+#endif
     Py_ssize_t pos = 0;
     PyValueBorrow key, value;
     Py_ssize_t i = 0;

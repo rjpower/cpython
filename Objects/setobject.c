@@ -2184,17 +2184,23 @@ set_union_impl(PySetObject *so, const PyValue *others,
         return PyValue_NULL;
 
     for (i = 0; i < others_length; i++) {
-        other = _PyValue_AsObjectAt(others[i], BOX_SITE_PARSER);
+        int boxed = !PyValue_IsObject(others[i]);
+        other = boxed ? _PyValue_AsObjectAt(others[i], BOX_SITE_PARSER)
+                      : PyValue_AsKnownObjectBorrow(others[i]);
         if (other == NULL) {
             Py_XDECREF((PyObject *)result);
             return PyValue_NULL;
         }
         if ((PyObject *)so == other) {
-            Py_DECREF(other);
+            if (boxed) {
+                Py_DECREF(other);
+            }
             continue;
         }
         int rv = set_update_local(result, other);
-        Py_DECREF(other);
+        if (boxed) {
+            Py_DECREF(other);
+        }
         if (rv) {
             Py_XDECREF((PyObject *)result);
             return PyValue_NULL;
@@ -2529,6 +2535,9 @@ set_difference_update_internal(PySetObject *so, PyObject *other)
         return set_clear_internal((PyObject*)so);
 
     if (PyAnySet_Check(other)) {
+        if (PySet_GET_SIZE(other) == 0) {
+            return 0;
+        }
         setentry *entry;
         Py_ssize_t pos = 0;
 
@@ -2651,6 +2660,13 @@ set_difference_untracked(PySetObject *so, PyObject *other)
         return set_copy_and_difference_untracked(so, other);
     }
 
+    if (other_size == 0) {
+        return set_copy_untracked_lock_held(so);
+    }
+    if (PySet_GET_SIZE(so) == 0) {
+        return make_new_set_basetype_untracked(Py_TYPE(so), NULL);
+    }
+
     /* If len(so) much more than len(other), it's more efficient to simply copy
      * so and then iterate other looking for common elements. */
     if ((PySet_GET_SIZE(so) >> 2) > other_size) {
@@ -2730,19 +2746,25 @@ set_difference_multi_impl(PySetObject *so, const PyValue *others,
         return set_copy(PyValue_FromObjectBorrow(so), NULL, 0, NULL);
     }
 
-    other = _PyValue_AsObjectAt(others[0], BOX_SITE_PARSER);
+    int boxed0 = !PyValue_IsObject(others[0]);
+    other = boxed0 ? _PyValue_AsObjectAt(others[0], BOX_SITE_PARSER)
+                   : PyValue_AsKnownObjectBorrow(others[0]);
     if (other == NULL) {
         return PyValue_NULL;
     }
     Py_BEGIN_CRITICAL_SECTION2(so, other);
     result = set_difference_untracked(so, other);
     Py_END_CRITICAL_SECTION2();
-    Py_DECREF(other);
+    if (boxed0) {
+        Py_DECREF(other);
+    }
     if (result == NULL)
         return PyValue_NULL;
 
     for (i = 1; i < others_length; i++) {
-        other = _PyValue_AsObjectAt(others[i], BOX_SITE_PARSER);
+        int boxed = !PyValue_IsObject(others[i]);
+        other = boxed ? _PyValue_AsObjectAt(others[i], BOX_SITE_PARSER)
+                      : PyValue_AsKnownObjectBorrow(others[i]);
         if (other == NULL) {
             Py_XDECREF((PyObject *)result);
             return PyValue_NULL;
@@ -2751,7 +2773,9 @@ set_difference_multi_impl(PySetObject *so, const PyValue *others,
         Py_BEGIN_CRITICAL_SECTION(other);
         rv = set_difference_update_internal((PySetObject *)result, other);
         Py_END_CRITICAL_SECTION();
-        Py_DECREF(other);
+        if (boxed) {
+            Py_DECREF(other);
+        }
         if (rv) {
             Py_XDECREF((PyObject *)result);
             return PyValue_NULL;

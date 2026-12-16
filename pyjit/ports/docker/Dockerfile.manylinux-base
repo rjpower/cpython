@@ -93,6 +93,14 @@ RUN dnf install -y --setopt=install_weak_deps=False ccache && \
     done && \
     ccache --version
 
+# Install system Boost headers (fixes CMake 4.x + bundled Boost 1.88 source_group error in pyarrow)
+# and pre-install Rust nightly toolchain into /opt/rust (needed by polars-runtime-{32,64})
+RUN dnf install -y --setopt=install_weak_deps=False boost-devel && \
+    dnf clean all && \
+    /opt/rust/cargo/bin/rustup toolchain install nightly --profile minimal && \
+    chmod -R a+rX /opt/rust && \
+    /opt/rust/cargo/bin/rustup toolchain list
+
 ENV PATH="/opt/buildtools/bin:/opt/rust/cargo/bin:/usr/local/bin:/opt/rh/gcc-toolset-14/root/usr/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 ENV MAKEFLAGS="-j4" \
     CMAKE_BUILD_PARALLEL_LEVEL="4" \

@@ -460,7 +460,7 @@ diff -ruN a/python/setup.py b/python/setup.py
  ext_suffix = sysconfig.get_config_var('EXT_SUFFIX')
  
  
-@@ -250,6 +273,58 @@
+@@ -250,6 +273,60 @@
  
          install_prefix = pjoin(build_lib, "pyarrow")
  
@@ -509,6 +509,8 @@ diff -ruN a/python/setup.py b/python/setup.py
 +                    "-DCMAKE_INSTALL_RPATH=$ORIGIN",
 +                    "-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON",
 +                ]
++                if os.path.isfile("/usr/include/boost/version.hpp"):
++                    _cpp_cmake.append("-DBoost_SOURCE=SYSTEM")
 +                print("-- Building Arrow C++ into", _cpp_home)
 +                self.spawn(_cpp_cmake)
 +                self.spawn(["cmake", "--build", _cpp_build, "-j", str(_par)])

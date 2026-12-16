@@ -6,7 +6,7 @@ kind = "setuptools"
 
 [source]
 type = "pypi-sdist"
-url = "https://files.pythonhosted.org/packages/b4/72/64065841e93c3b8b507d7de371e5f397b5efd60f18c2d82d5bd3636/hiredis-3.5.0.tar.gz"
+url = "https://files.pythonhosted.org/packages/b4/72/64065841e93c3b8b507d7889d7de371e5f397b5efd60f18c2d82d5bd3636/hiredis-3.5.0.tar.gz"
 sha256 = "c227592cc56b7df247abe4755c26723965be68972be2149fa441ac33d82131ba"
 
 [build]

@@ -171,6 +171,8 @@ def build_and_repair_port(
     (container_work / "target").mkdir(parents=True, exist_ok=True)
     crypto_cffi_venv = container_work / "cryptography-cffi-venv"
     crypto_cffi_venv.mkdir(parents=True, exist_ok=True)
+    duckdb_skbuild_cache = container_work / "duckdb-skbuild-cache"
+    duckdb_skbuild_cache.mkdir(parents=True, exist_ok=True)
     cache_root = shared_cache_dir.resolve() if shared_cache_dir else container_work
     for sub in ("home", "cargo", "uv-cache", "pip-cache", "src"):
         (cache_root / sub).mkdir(parents=True, exist_ok=True)
@@ -195,9 +197,49 @@ PLAT="$3"
 FORCE_FLAG="$4"
 SMOKE_FLAG="$5"
 
-if [ -n "${CCACHE_DIR:-}" ] && [ "${CCACHE_DISABLE:-0}" != "1" ] && [ -d /opt/ccache-bin ]; then
-  export PATH="/opt/ccache-bin:${PATH}"
+SHIM_INC="/tmp/pyjit-include-shim"
+mkdir -p "${SHIM_INC}/internal"
+cat > "${SHIM_INC}/internal/pycore_frame.h" <<'SHIMEOF'
+#pragma once
+#undef PyValue_IsNull
+#undef PyValue_IsObject
+#undef PyValue_IsInlineInt
+#undef PyValue_IsInlineFloat
+#include_next "internal/pycore_frame.h"
+SHIMEOF
+
+WRAP_BIN="/tmp/pyjit-cc-wrap"
+mkdir -p "$WRAP_BIN"
+for tool in gcc g++ cc c++ clang clang++; do
+  REAL_TOOL="$(command -v "$tool" || true)"
+  if [ -n "$REAL_TOOL" ]; then
+    cat > "${WRAP_BIN}/${tool}" <<WRAPEOF
+#!/bin/sh
+USE_SHIM=0
+for arg in "\$@"; do
+  case "\$arg" in
+    -c|-E|-S|*.c|*.cc|*.cpp|*.cxx|*.C|*.i|*.ii) USE_SHIM=1; break ;;
+  esac
+done
+if [ -n "\${CCACHE_DIR:-}" ] && [ "\${CCACHE_DISABLE:-0}" != "1" ] && [ "\${_PYJIT_IN_CCACHE:-0}" != "1" ]; then
+  export _PYJIT_IN_CCACHE=1
+  if [ "\$USE_SHIM" = "1" ]; then
+    exec /usr/bin/ccache "$REAL_TOOL" -I"$SHIM_INC" "\$@"
+  else
+    exec /usr/bin/ccache "$REAL_TOOL" "\$@"
+  fi
+else
+  if [ "\$USE_SHIM" = "1" ]; then
+    exec "$REAL_TOOL" -I"$SHIM_INC" "\$@"
+  else
+    exec "$REAL_TOOL" "\$@"
+  fi
 fi
+WRAPEOF
+    chmod +x "${WRAP_BIN}/${tool}"
+  fi
+done
+export PATH="${WRAP_BIN}:${PATH}"
 
 if [ "$PORT_NAME" = "cryptography" ]; then
   CRYPTO_VENV="/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/cryptography-cffi-venv"
@@ -218,7 +260,9 @@ ARGS=(
   --no-smoke
 )
 if [ "$FORCE_FLAG" = "1" ]; then
-  ARGS+=(--force)
+  # Invalidate only the target port stamp so build_ports.py does not re-force
+  # already-repaired topological dependencies.
+  rm -f "/wheelhouse/.stamps/${PORT_NAME}.stamp"
 fi
 ARGS+=("$PORT_NAME")
 
@@ -268,7 +312,7 @@ import_test = recipe.get("verify", {}).get("import_test", "")
 if not import_test:
     print(f"[smoke] no import_test in {port_name}/port.toml")
     sys.exit(0)
-depends = list(recipe.get("build", {}).get("depends", []))
+depends = list(recipe.get("build", {}).get("depends", [])) + list(recipe.get("verify", {}).get("smoke_depends", []))
 smoke_pypi_deps = list(recipe.get("verify", {}).get("smoke_pypi_deps", []))
 
 with tempfile.TemporaryDirectory(prefix="pyjit-ml-smoke-") as tmpdir:
@@ -371,10 +415,6 @@ fi
                 "CCACHE_NOHASHDIR=1",
                 "-e",
                 "CCACHE_SLOPPINESS=pch_defines,time_macros,file_macro",
-                "-e",
-                "CMAKE_C_COMPILER_LAUNCHER=ccache",
-                "-e",
-                "CMAKE_CXX_COMPILER_LAUNCHER=ccache",
             ]
         )
     else:
@@ -397,6 +437,8 @@ fi
             f"{cargo_target_dir}:{BUILD_BASE / 'ports-work' / 'target'}:rw",
             "-v",
             f"{crypto_cffi_venv}:{BUILD_BASE / 'ports-work' / 'cryptography-cffi-venv'}:rw",
+            "-v",
+            f"{duckdb_skbuild_cache}:{BUILD_BASE / 'ports-work' / 'duckdb-skbuild-cache'}:rw",
         ]
     )
     # Expose patched pybind11 headers read-only for meson recipes (contourpy, matplotlib)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 47 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 50 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -49,6 +49,9 @@ Implements the 47 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   45. pj-method-use-walk-keeper-aware
   46. pj-aux-edge-single-source
   47. pj-verify-stage-enum
+  48. pj-asm-bind-oom-guard
+  49. pj-liveness-idom-convergence
+  50. pj-no-zero-tls-offset-sentinel
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -119,6 +122,9 @@ ALL_RULES = (
     "pj-method-use-walk-keeper-aware",
     "pj-aux-edge-single-source",
     "pj-verify-stage-enum",
+    "pj-asm-bind-oom-guard",
+    "pj-liveness-idom-convergence",
+    "pj-no-zero-tls-offset-sentinel",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -3476,6 +3482,225 @@ def check_verify_stage_enum(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 48: pj-asm-bind-oom-guard
+# ---------------------------------------------------------------------------
+_ASM_LABELS_INDEX_RE = re.compile(r"\ba->labels\s*\[")
+_ASM_OOM_GUARD_RE = re.compile(r"\ba->failed\b")
+_ASM_NLABELS_GUARD_RE = re.compile(r"\ba->nlabels\b")
+_ASM_LABEL_RET0_RE = re.compile(r"\breturn\s+0\s*;")
+
+
+def check_asm_bind_oom_guard(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require `_PyJitAsm_Bind` and all direct `a->labels[...]` indexers in
+    JIT assembler code to guard against `a->failed` and `a->nlabels` bounds,
+    and forbid `_PyJitAsm_Label` from returning valid label `0` on OOM (B08)."""
+    rule = "pj-asm-bind-oom-guard"
+    findings: list[Finding] = []
+    globs = (
+        "Python/jit/core/api/jit_asm.h",
+        "Python/jit/core/asm.c",
+        "Python/jit/backends/*/asm.h",
+    )
+    for rel in expand_globs(repo, globs):
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        noqa = cache.noqa(rel)
+        for fname, (fn_line, _params, body) in _extract_c_functions(code_text).items():
+            if is_suppressed(noqa, fn_line, rule):
+                continue
+            if fname == "_PyJitAsm_Label":
+                if _ASM_LABEL_RET0_RE.search(body):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=fn_line,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                "`_PyJitAsm_Label` returns `0` on failure, which "
+                                "aliases valid label 0 and permits NULL dereference "
+                                "on OOM; return `_PyJIT_NO_LABEL` (-1) instead"
+                            ),
+                        )
+                    )
+                continue
+            m = _ASM_LABELS_INDEX_RE.search(body)
+            if not m:
+                continue
+            prefix = body[: m.start()]
+            if not (_ASM_OOM_GUARD_RE.search(prefix) and _ASM_NLABELS_GUARD_RE.search(prefix)):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=fn_line + body.count("\n", 0, m.start()),
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            f"in `{fname}`: `a->labels[...]` indexed without prior "
+                            "`a->failed` and `a->nlabels` bounds guards (B08/V52)"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 49: pj-liveness-idom-convergence
+# ---------------------------------------------------------------------------
+_CONV_FN_NAMES = ("mj_compute_frame_liveness", "_PyMethodOpt_DomComputeIdom")
+_VOID_RET_RE = re.compile(
+    r"\bvoid\s+(?:mj_compute_frame_liveness|_PyMethodOpt_DomComputeIdom)\s*\("
+)
+_TINY_CAP_RE = re.compile(r"\b(?:iter\s*<\s*16|max_iters\s*=\s*has_be\s*\?\s*16\s*:\s*1)\b")
+_DISCARDED_CALL_RE = re.compile(
+    r"^\s*(?:mj_compute_frame_liveness|_PyMethodOpt_DomComputeIdom)\s*\("
+)
+
+
+def check_liveness_idom_convergence(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require `mj_compute_frame_liveness` and `_PyMethodOpt_DomComputeIdom`
+    to return a convergence flag (not `void`), scale iteration caps beyond 16,
+    and have callers check the returned convergence flag (B07/B21)."""
+    rule = "pj-liveness-idom-convergence"
+    findings: list[Finding] = []
+    globs = (
+        "Python/jit/method/opt.h",
+        "Python/jit/method/passes/rc.c",
+        "Python/jit/method/passes/dom.c",
+        "Python/jit/method/passes/pass.c",
+    )
+    for rel in expand_globs(repo, globs):
+        if is_generated_file(rel, cache):
+            continue
+        code_lines = cache.code_lines(rel)
+        code_text = "\n".join(code_lines)
+        noqa = cache.noqa(rel)
+        for m in _VOID_RET_RE.finditer(code_text):
+            lineno = code_text.count("\n", 0, m.start()) + 1
+            if not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "fixed-point analysis (`mj_compute_frame_liveness` / "
+                            "`_PyMethodOpt_DomComputeIdom`) must return convergence "
+                            "status `int`, not `void` (B07/B21)"
+                        ),
+                    )
+                )
+        for fname, (fn_line, _params, body) in _extract_c_functions(code_text).items():
+            if fname not in _CONV_FN_NAMES:
+                continue
+            tm = _TINY_CAP_RE.search(body)
+            if tm:
+                lineno = fn_line + body.count("\n", 0, tm.start())
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                f"in `{fname}`: hardcoded 16-iteration fixed-point "
+                                "cap can silently truncate convergence on long CFGs; "
+                                "scale with block count and return convergence status"
+                            ),
+                        )
+                    )
+        for lineno, line in enumerate(code_lines, 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _DISCARDED_CALL_RE.match(line):
+                prev = code_lines[lineno - 2] if lineno >= 2 else ""
+                if re.search(r"\b(?:static|extern|int|void)\s*$", prev.strip()):
+                    continue
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.97,
+                        message=(
+                            "ignored convergence return value of "
+                            "`mj_compute_frame_liveness` / `_PyMethodOpt_DomComputeIdom`; "
+                            "check convergence and fail closed when unconverged"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 50: pj-no-zero-tls-offset-sentinel
+# ---------------------------------------------------------------------------
+_TLS_OFF_CALL_RE = re.compile(r"\b_PyHonesty_ThreadOffset\s*\(\s*\)")
+_TLS_OFF_GUARD_RE = re.compile(
+    r"(?:tls_off\s*<\s*0|tls_off\s*>=\s*0|_PyHonesty_NO_TLS_OFFSET|tls_off\s*==\s*-1)"
+)
+_ELSE_RET0_RE = re.compile(r"#\s*else\b[^#]*\breturn\s+0\s*;", re.DOTALL)
+
+
+def check_no_zero_tls_offset_sentinel(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid `_PyHonesty_ThreadOffset()` from returning `0` as an unsupported
+    platform sentinel and require JIT scope emitters to guard against negative
+    / `_PyHonesty_NO_TLS_OFFSET` before emitting native TLS accesses (B03)."""
+    rule = "pj-no-zero-tls-offset-sentinel"
+    findings: list[Finding] = []
+    honesty_rel = "Python/honesty.c"
+    if (repo / honesty_rel).is_file():
+        code_text = "\n".join(cache.code_lines(honesty_rel))
+        noqa = cache.noqa(honesty_rel)
+        funcs = _extract_c_functions(code_text)
+        if "_PyHonesty_ThreadOffset" in funcs:
+            fn_line, _params, body = funcs["_PyHonesty_ThreadOffset"]
+            em = _ELSE_RET0_RE.search(body)
+            if em and not is_suppressed(noqa, fn_line + body.count("\n", 0, em.start()), rule):
+                findings.append(
+                    Finding(
+                        path=honesty_rel,
+                        line=fn_line + body.count("\n", 0, em.start()),
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "`_PyHonesty_ThreadOffset()` returns `0` in `#else`; "
+                            "return `_PyHonesty_NO_TLS_OFFSET` (-1) so unsupported "
+                            "platforms (Darwin) cannot emit bogus TP+0 accesses (B03)"
+                        ),
+                    )
+                )
+    for rel in expand_globs(repo, ("Python/jit/backends/*/trace.c",)):
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        noqa = cache.noqa(rel)
+        for fname, (fn_line, _params, body) in _extract_c_functions(code_text).items():
+            if not _TLS_OFF_CALL_RE.search(body):
+                continue
+            if is_suppressed(noqa, fn_line, rule):
+                continue
+            if not _TLS_OFF_GUARD_RE.search(body):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=fn_line,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            f"in `{fname}`: `_PyHonesty_ThreadOffset()` used without "
+                            "guarding against unsupported sentinel (`< 0` / "
+                            "`_PyHonesty_NO_TLS_OFFSET`) before emitting TLS access (B03)"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -3524,6 +3749,9 @@ CHECK_DISPATCH = {
     "pj-method-use-walk-keeper-aware": check_method_use_walk_keeper_aware,
     "pj-aux-edge-single-source": check_aux_edge_single_source,
     "pj-verify-stage-enum": check_verify_stage_enum,
+    "pj-asm-bind-oom-guard": check_asm_bind_oom_guard,
+    "pj-liveness-idom-convergence": check_liveness_idom_convergence,
+    "pj-no-zero-tls-offset-sentinel": check_no_zero_tls_offset_sentinel,
 }
 
 

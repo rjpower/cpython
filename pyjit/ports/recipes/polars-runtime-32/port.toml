@@ -14,7 +14,7 @@ depends = []
 pyo3_patch = true
 retag_abi3_to_pyjit = true
 patches = []
-env = { CARGO_BUILD_JOBS = "6", CARGO_PROFILE_RELEASE_LTO = "false", CARGO_PROFILE_RELEASE_DEBUG = "0", CARGO_PROFILE_RELEASE_STRIP = "symbols", RUSTUP_TOOLCHAIN = "nightly", CARGO_TARGET_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/polars-runtime-32", CARGO_BUILD_BUILD_DIR = "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/target/polars-runtime-32" }
+env = { CARGO_BUILD_JOBS = "4", CARGO_PROFILE_RELEASE_LTO = "false", CARGO_PROFILE_RELEASE_DEBUG = "0", CARGO_PROFILE_RELEASE_STRIP = "symbols", RUSTUP_TOOLCHAIN = "nightly", CARGO_TARGET_DIR = "{WORK_DIR}/target/polars-runtime-32", CARGO_BUILD_BUILD_DIR = "{WORK_DIR}/target/polars-runtime-32" }
 
 [verify]
 check_soabi = true

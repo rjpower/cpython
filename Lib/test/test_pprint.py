@@ -938,18 +938,21 @@ frozenset2({0,
 
         import textwrap
 
-        # Single-line, always ordered:
+        # Single-line: pprint uses repr(), whose set bucket order depends on
+        # hash mixing and PYTHONHASHSEED.
         fs0 = frozenset()
         fs1 = frozenset(('abc', 'xyz'))
         data = frozenset((fs0, fs1))
-        self.assertEqual(pprint.pformat(data),
-                         'frozenset({%r, %r})' % (fs0, fs1))
+        self.assertIn(pprint.pformat(data),
+                      ('frozenset({%r, %r})' % (fs0, fs1),
+                       'frozenset({%r, %r})' % (fs1, fs0)))
         self.assertEqual(pprint.pformat(data), repr(data))
 
         fs2 = frozenset(('one', 'two'))
         data = {fs2: frozenset((fs0, fs1))}
-        self.assertEqual(pprint.pformat(data),
-                         "{%r: frozenset({%r, %r})}" % (fs2, fs0, fs1))
+        self.assertIn(pprint.pformat(data),
+                      ("{%r: frozenset({%r, %r})}" % (fs2, fs0, fs1),
+                       "{%r: frozenset({%r, %r})}" % (fs2, fs1, fs0)))
         self.assertEqual(pprint.pformat(data), repr(data))
 
         # Single-line, unordered:

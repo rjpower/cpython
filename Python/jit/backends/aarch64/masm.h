@@ -83,6 +83,8 @@ extern int _PyJitA64_EncodeBranch26(uint32_t *out_insn, uint32_t opcode,
                                     const uint8_t *at, const void *dest);
 extern int _PyJitA64_PatchBranch(void *at, const void *dest);
 extern int _PyJitA64_PatchNop(void *at);
+extern void _PyJitA64_EnsureDivertVeneer(const void *dest);
+extern void _PyJitA64_FiniDivertVeneer(void);
 
 #endif  /* _PY_JIT_SUPPORTED */
 

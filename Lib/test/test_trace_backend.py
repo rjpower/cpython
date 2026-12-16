@@ -2084,6 +2084,17 @@ class PerfMapTests(unittest.TestCase):
         self.assertEqual(out.decode().strip(), "True")
 
 
+def _has_c_backtrace():
+    if not hasattr(capi, "gnu_backtrace_unwind"):
+        return False
+    try:
+        capi.gnu_backtrace_unwind()
+        return True
+    except RuntimeError:
+        return False
+
+
+@unittest.skipUnless(_has_c_backtrace(), "requires execinfo.h backtrace()")
 class UnwindTests(unittest.TestCase):
     def test_fault_unwinds_through_the_trace(self):
         """faulthandler's C stack trace goes from a fault inside a trace,

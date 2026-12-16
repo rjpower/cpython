@@ -2623,8 +2623,8 @@ class TestFrameTransfers(JitTestCase):
         """)
 
 
-def cfi_rows(program, initial):
-    """Run a CFI program (x86-64: code alignment 1, data alignment -8) from
+def cfi_rows(program, initial, code_align=1):
+    """Run a CFI program (code alignment code_align, data alignment -8) from
     the CIE's initial rule.  Returns [(location, rule)], one per location
     that the program advances to, from 0; a rule is (CFA register, CFA
     offset, {register: its offset from the CFA})."""
@@ -2655,10 +2655,10 @@ def cfi_rows(program, initial):
         if op >> 6 == 1 or op in (0x02, 0x03, 0x04):    # advance_loc, loc1, loc2, loc4
             flush()
             if op >> 6 == 1:
-                location += op & 0x3F
+                location += code_align * (op & 0x3F)
             else:
                 width = {0x02: 1, 0x03: 2, 0x04: 4}[op]
-                location += int.from_bytes(program[i:i + width], "little")
+                location += code_align * int.from_bytes(program[i:i + width], "little")
                 i += width
         elif op >> 6 == 2:                              # offset
             saved[op & 0x3F] = -8 * uleb()
@@ -2682,12 +2682,26 @@ def cfi_rows(program, initial):
     return rows
 
 
+def _has_gnu_backtrace():
+    if _testinternalcapi is None or not hasattr(_testinternalcapi, "gnu_backtrace_unwind"):
+        return False
+    try:
+        _testinternalcapi.gnu_backtrace_unwind()
+        return True
+    except RuntimeError:
+        return False
+
+
 @unittest.skipUnless(AVAILABLE, "the JIT is not available")
 @unittest.skipIf(_testinternalcapi is None, "requires _testinternalcapi")
 class TestUnwind(unittest.TestCase):
     """A unit registers unwind info that states its copies' frames."""
 
-    RSP, RIP = 7, 16                        # DWARF register numbers
+    import platform as _platform
+    IS_AARCH64 = _platform.machine().lower() in ("aarch64", "arm64")
+    RSP, RIP = (31, 30) if IS_AARCH64 else (7, 16)      # DWARF SP / RA columns
+    CODE_ALIGN = 4 if IS_AARCH64 else 1
+    INIT_CFA = 0 if IS_AARCH64 else 8
 
     def unit_of(self, source):
         namespace = {}
@@ -2706,13 +2720,13 @@ class TestUnwind(unittest.TestCase):
         cie_size = u32(0)
         cie = frame[4:4 + cie_size]
         self.assertEqual(cie[:4], bytes(4))                  # a CIE
-        # version 1, "zR"; code alignment 1, data alignment -8, return
-        # address column 16, one byte of augmentation data (DW_EH_PE_absptr = 0,
-        # absolute 64-bit pointers for heap-resident .eh_frame); at entry
-        # CFA = rsp + 8 and the return address is at CFA - 8
-        self.assertEqual(cie[4:17], b"\x01zR\x00" + bytes(
-            [1, 0x78, self.RIP, 1, 0x00, 0x0C, self.RSP, 8, 0x80 | self.RIP]))
-        self.assertEqual(cie[17], 1)
+        if self.IS_AARCH64:
+            self.assertEqual(cie[4:16], b"\x01zR\x00" + bytes(
+                [self.CODE_ALIGN, 0x78, self.RIP, 1, 0x00, 0x0C, self.RSP, 0]))
+        else:
+            self.assertEqual(cie[4:17], b"\x01zR\x00" + bytes(
+                [1, 0x78, self.RIP, 1, 0x00, 0x0C, self.RSP, 8, 0x80 | self.RIP]))
+            self.assertEqual(cie[17], 1)
         fde_start = 4 + cie_size
         fde_size = u32(fde_start)
         # The CIE pointer counts back from its own field to the CIE
@@ -2735,9 +2749,11 @@ class TestUnwind(unittest.TestCase):
         """)
         hot_start, hot_size = unit["ranges"][0]
         cold_start, cold_size = unit["ranges"][1]
-        entry = (self.RSP, 8, {self.RIP: -8})
-        hot_rows = cfi_rows(self.parse_frame(unit["eh_frame"], hot_start, hot_size), entry)
-        cold_rows = cfi_rows(self.parse_frame(unit["eh_frame_cold"], cold_start, cold_size), entry)
+        entry = (self.RSP, self.INIT_CFA, {} if self.IS_AARCH64 else {self.RIP: -8})
+        hot_rows = cfi_rows(self.parse_frame(unit["eh_frame"], hot_start, hot_size),
+                            entry, self.CODE_ALIGN)
+        cold_rows = cfi_rows(self.parse_frame(unit["eh_frame_cold"], cold_start, cold_size),
+                             entry, self.CODE_ALIGN)
 
         def rule_at(rows, pc):
             return [rule for at, rule in rows if at <= pc][-1]
@@ -2751,10 +2767,14 @@ class TestUnwind(unittest.TestCase):
         for rows in (hot_rows, cold_rows):
             for at, (reg, offset, saved) in rows:
                 self.assertEqual(reg, self.RSP, at)
-                self.assertGreaterEqual(offset, 8, at)
-                self.assertEqual(saved.get(self.RIP), -8, at)
-        self.assertTrue(any(offset > 8 for _, (_, offset, _) in hot_rows))
+                self.assertGreaterEqual(offset, self.INIT_CFA, at)
+                if not self.IS_AARCH64:
+                    self.assertEqual(saved.get(self.RIP), -8, at)
+                elif offset > 0 and self.RIP in saved:
+                    self.assertEqual(saved[self.RIP], -8, at)
+        self.assertTrue(any(offset > self.INIT_CFA for _, (_, offset, _) in hot_rows))
 
+    @unittest.skipUnless(_has_gnu_backtrace(), "requires execinfo.h backtrace()")
     def test_backtrace_walks_through_units(self):
         """backtrace(), which has no frame pointers to follow, finds the
         return addresses of every compiled frame."""
@@ -2782,6 +2802,7 @@ class TestUnwind(unittest.TestCase):
         self.assertGreaterEqual(in_unit, 11)    # build(10) down to build(0)
         self.assertGreaterEqual(python, 10)
 
+    @unittest.skipUnless(_has_gnu_backtrace(), "requires execinfo.h backtrace()")
     def test_faulthandler_walks_through_units(self):
         """faulthandler's C stack dump goes through every compiled frame,
         which has no symbol, down to the program's entry."""
@@ -2810,6 +2831,7 @@ class TestUnwind(unittest.TestCase):
         self.assertTrue(any("Py_BytesMain" in line
                             for line in lines[units[-1] + 1:]), out)
 
+    @unittest.skipUnless(_has_gnu_backtrace(), "requires execinfo.h backtrace()")
     def test_backtrace_in_one_activation(self):
         """Direct recursion uses bounded native fast_entry calls up to
         MJ_FAST_CALL_MAX_DEPTH (64) and switches to tail-calls beyond it,

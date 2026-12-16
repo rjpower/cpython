@@ -10,6 +10,7 @@ word, words).
 """
 
 import ctypes
+import platform
 import struct
 import unittest
 
@@ -24,8 +25,13 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_check
     import rop_trace_ops
 
-GPRS = ("rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
-        "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")
+IS_AARCH64 = platform.machine().lower() in ("aarch64", "arm64")
+GPRS = (
+    tuple(f"x{i}" for i in range(32)) if IS_AARCH64 else
+    ("rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+     "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")
+)
+FPR_PREFIX = "d" if IS_AARCH64 else "xmm"
 MASK = (1 << 64) - 1
 
 I8 = ("int", 8, 1)
@@ -47,7 +53,7 @@ def where(part):
     if kind == "gpr":
         return GPRS[n]
     if kind == "fpr":
-        return f"xmm{n}"
+        return f"{FPR_PREFIX}{n}"
     if kind == "stack":
         return ("stack", n, words)
     return ("memory", word)
@@ -62,20 +68,32 @@ def classify(args, result=()):
 
 
 class LayoutTests(unittest.TestCase):
-    """SysV x86-64 layouts of signatures, as data"""
+    """C ABI layouts of signatures (SysV x86-64 or AAPCS64), as data"""
 
     def test_scalars(self):
         layout = classify([PTR, I8, I4, B1, F64, PTR], [I8])
-        self.assertEqual(layout["args"], ["rdi", "rsi", "rdx", "rcx", "xmm0", "r8"])
-        self.assertEqual(layout["result"], ["rax"])
+        if IS_AARCH64:
+            self.assertEqual(layout["args"], ["x0", "x1", "x2", "x3", "d0", "x4"])
+            self.assertEqual(layout["result"], ["x0"])
+        else:
+            self.assertEqual(layout["args"], ["rdi", "rsi", "rdx", "rcx", "xmm0", "r8"])
+            self.assertEqual(layout["result"], ["rax"])
         self.assertEqual((layout["slots"], layout["stack_bytes"]), (0, 0))
         self.assertFalse(layout["memory"])
 
     def test_void_and_double_results(self):
         self.assertEqual(classify([I8])["result"], [])
-        self.assertEqual(classify([F64, F64], [F64])["result"], ["xmm0"])
+        self.assertEqual(classify([F64, F64], [F64])["result"], [f"{FPR_PREFIX}0"])
 
     def test_integers_past_six_take_stack_slots(self):
+        if IS_AARCH64:
+            regs = [f"x{i}" for i in range(8)]
+            for n in (6, 7, 8):
+                with self.subTest(n=n):
+                    layout = classify([I8] * n, [I8])
+                    self.assertEqual(layout["args"], regs[:n])
+                    self.assertEqual((layout["slots"], layout["stack_bytes"]), (0, 0))
+            return
         regs = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
         for n, slots, nbytes in ((6, 0, 0), (7, 1, 16), (8, 2, 16)):
             with self.subTest(n=n):
@@ -85,57 +103,92 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual((layout["slots"], layout["stack_bytes"]), (slots, nbytes))
 
     def test_doubles_past_eight_take_stack_slots(self):
-        "The double-argument check: past xmm7 a double takes a stack slot"
+        "The double-argument check: past fp7 a double takes a stack slot"
+        g0 = "x0" if IS_AARCH64 else "rdi"
         layout = classify([F64] * 7 + [I8], [F64])
-        self.assertEqual(layout["args"], [f"xmm{k}" for k in range(7)] + ["rdi"])
-        # Three pairs of doubles take xmm0-5
+        self.assertEqual(layout["args"], [f"{FPR_PREFIX}{k}" for k in range(7)] + [g0])
+        # Three pairs of doubles take fp0-5
         layout = classify([agg(16, 0b11)] * 3 + [F64, I8, F64, F64])
         self.assertEqual(layout["args"],
-                         [f"xmm{k}" for k in range(7)] + ["rdi", "xmm7", ("stack", 0, 1)])
+                         [f"{FPR_PREFIX}{k}" for k in range(7)] +
+                         [g0, f"{FPR_PREFIX}7", ("stack", 0, 1)])
         self.assertEqual(layout["stack_bytes"], 16)
 
     def test_classes_are_counted_apart(self):
-        "Doubles keep their registers while integers spill, in argument order"
+        "Doubles keep their registers while integers fill theirs, in argument order"
         layout = classify([I8, F64, *[I8] * 6], [F64])
-        self.assertEqual(layout["args"], ["rdi", "xmm0", "rsi", "rdx", "rcx", "r8", "r9",
-                                          ("stack", 0, 1)])
-        self.assertEqual(layout["result"], ["xmm0"])
+        if IS_AARCH64:
+            self.assertEqual(layout["args"],
+                             ["x0", "d0", "x1", "x2", "x3", "x4", "x5", "x6"])
+            self.assertEqual(layout["result"], ["d0"])
+        else:
+            self.assertEqual(layout["args"], ["rdi", "xmm0", "rsi", "rdx", "rcx", "r8", "r9",
+                                              ("stack", 0, 1)])
+            self.assertEqual(layout["result"], ["xmm0"])
 
     def test_pair_results(self):
-        for result, want in (([I8, U8], ["rax", "rdx"]),
-                             ([I8, F64], ["rax", "xmm0"]),
-                             ([F64, I8], ["xmm0", "rax"]),
-                             ([F64, F64], ["xmm0", "xmm1"]),
-                             ([I4, I8], ["rax", "rdx"])):
+        if IS_AARCH64:
+            cases = (([I8, U8], ["x0", "x1"]),
+                     ([I8, F64], ["x0", "x1"]),
+                     ([F64, I8], ["x0", "x1"]),
+                     ([F64, F64], ["d0", "d1"]),
+                     ([I4, I8], ["x0", "x1"]))
+            arg0 = ["x0"]
+        else:
+            cases = (([I8, U8], ["rax", "rdx"]),
+                     ([I8, F64], ["rax", "xmm0"]),
+                     ([F64, I8], ["xmm0", "rax"]),
+                     ([F64, F64], ["xmm0", "xmm1"]),
+                     ([I4, I8], ["rax", "rdx"]))
+            arg0 = ["rdi"]
+        for result, want in cases:
             with self.subTest(result=result):
                 layout = classify([PTR], result)
                 self.assertEqual(layout["result"], want)
-                self.assertEqual(layout["args"], ["rdi"])
+                self.assertEqual(layout["args"], arg0)
                 self.assertFalse(layout["memory"])
 
     def test_three_word_result_in_memory(self):
-        "A result over two words: the caller's pointer is the first argument"
+        "A result over two words: written through caller's hidden sret pointer"
         layout = classify([PTR, I8], [PTR, PTR, I8])
         self.assertTrue(layout["memory"])
         self.assertEqual(layout["result"], [("memory", 0), ("memory", 1), ("memory", 2)])
-        self.assertEqual(layout["args"], ["rsi", "rdx"])
+        self.assertEqual(layout["args"], ["x0", "x1"] if IS_AARCH64 else ["rsi", "rdx"])
 
     def test_structs_in_registers(self):
-        for size, f64, want in ((8, 0, ["rdi"]), (8, 1, ["xmm0"]),
-                                (16, 0, ["rdi", "rsi"]), (16, 0b10, ["rdi", "xmm0"]),
-                                (16, 0b01, ["xmm0", "rdi"]), (16, 0b11, ["xmm0", "xmm1"]),
-                                (12, 0, ["rdi", "rsi"])):
+        if IS_AARCH64:
+            cases = ((8, 0, ["x0"]), (8, 1, ["d0"]),
+                     (16, 0, ["x0", "x1"]), (16, 0b10, ["x0", "x1"]),
+                     (16, 0b01, ["x0", "x1"]), (16, 0b11, ["d0", "d1"]),
+                     (12, 0, ["x0", "x1"]))
+            next_gprs = ["x0", "x1", "x2"]
+        else:
+            cases = ((8, 0, ["rdi"]), (8, 1, ["xmm0"]),
+                     (16, 0, ["rdi", "rsi"]), (16, 0b10, ["rdi", "xmm0"]),
+                     (16, 0b01, ["xmm0", "rdi"]), (16, 0b11, ["xmm0", "xmm1"]),
+                     (12, 0, ["rdi", "rsi"]))
+            next_gprs = ["rdi", "rsi", "rdx"]
+        for size, f64, want in cases:
             with self.subTest(size=size, f64=f64):
                 parts = capi.trace_abi_classify(((agg(size, f64), I8), (I8,)))["args"]
-                # One part per eightbyte, of argument 0, then the integer
                 self.assertEqual([where(p) for p in parts[:-1]], want)
                 self.assertEqual([(p[3], p[4]) for p in parts[:-1]],
                                  [(0, w) for w in range(len(want))])
                 self.assertEqual(parts[-1][3], 1)
-                ngpr = sum(not r.startswith("xmm") for r in want)
-                self.assertEqual(where(parts[-1]), ["rdi", "rsi", "rdx"][ngpr])
+                ngpr = sum(not r.startswith(FPR_PREFIX) for r in want)
+                self.assertEqual(where(parts[-1]), next_gprs[ngpr])
 
     def test_struct_that_does_not_fit_goes_to_memory(self):
+        if IS_AARCH64:
+            # AAPCS64: 1 GPR left -> 16B struct spills to stack and sets NGRN=8
+            layout = classify([I8] * 7 + [agg(16)], [I8])
+            self.assertEqual(layout["args"],
+                             [f"x{i}" for i in range(7)] + [("stack", 0, 2)])
+            self.assertEqual((layout["slots"], layout["stack_bytes"]), (2, 16))
+            # HFA of 2 doubles with 0 FPRs left spills to stack; GPRs stay free
+            layout = classify([agg(16, 0b11)] * 4 + [agg(16, 0b11), I8])
+            self.assertEqual(layout["args"][8:], [("stack", 0, 2), "x0"])
+            return
         """Two integer eightbytes with one integer register left: the whole
         struct takes stack slots, and the next integer still takes the
         register"""
@@ -150,8 +203,13 @@ class LayoutTests(unittest.TestCase):
 
     def test_large_struct_in_the_outgoing_area(self):
         layout = classify([PTR, agg(32), I8, agg(24, 0b111)], [I8])
-        self.assertEqual(layout["args"], ["rdi", ("stack", 0, 4), "rsi", ("stack", 4, 3)])
-        self.assertEqual((layout["slots"], layout["stack_bytes"]), (7, 64))
+        if IS_AARCH64:
+            # agg(32) passed by pointer in x1; agg(24, 0b111) is a 3-double HFA
+            self.assertEqual(layout["args"], ["x0", "x1", "x2", "d0", "d1", "d2"])
+            self.assertEqual((layout["slots"], layout["stack_bytes"]), (0, 0))
+        else:
+            self.assertEqual(layout["args"], ["rdi", ("stack", 0, 4), "rsi", ("stack", 4, 3)])
+            self.assertEqual((layout["slots"], layout["stack_bytes"]), (7, 64))
 
     def test_refused(self):
         self.assertIsNone(classify([agg(0)]))
@@ -187,30 +245,39 @@ class OpSignatureTests(unittest.TestCase):
                     self.assertEqual(layout["result"], [("memory", 0), ("memory", 1),
                                                         ("memory", 2)])
                 else:
-                    self.assertLessEqual(set(layout["result"]), {"rax", "rdx", "xmm0"})
+                    allowed = {"x0", "x1", "d0", "d1"} if IS_AARCH64 else {"rax", "rdx", "xmm0"}
+                    self.assertLessEqual(set(layout["result"]), allowed)
 
     def test_results(self):
-        self.assertEqual(classify_op("val.IsNone")["result"], ["rax"])
-        self.assertEqual(classify_op("arith.FloatPower")["result"], ["rax", "xmm0"])
-        self.assertEqual(classify_op("obj.OpenIter")["result"], ["rax", "rdx"])
+        if IS_AARCH64:
+            self.assertEqual(classify_op("val.IsNone")["result"], ["x0"])
+            self.assertEqual(classify_op("arith.FloatPower")["result"], ["x0", "x1"])
+            self.assertEqual(classify_op("obj.OpenIter")["result"], ["x0", "x1"])
+        else:
+            self.assertEqual(classify_op("val.IsNone")["result"], ["rax"])
+            self.assertEqual(classify_op("arith.FloatPower")["result"], ["rax", "xmm0"])
+            self.assertEqual(classify_op("obj.OpenIter")["result"], ["rax", "rdx"])
         self.assertTrue(classify_op("obj.TupleSpan")["memory"])
         self.assertEqual(classify_op("own.RetireFrame")["result"], [])
 
     def test_rows_over_six_integer_arguments(self):
         """The rows that take seven or eight integer arguments: the extra
-        ones go to the outgoing area"""
+        ones go to the outgoing area on x86-64, or stay in x6-x7 on AAPCS64"""
         stacked = {}
         for e in self.called():
             if not e.test_only and not e.structs:
                 layout = classify_op(e.name)
                 if layout["slots"]:
                     stacked[e.name] = layout["slots"]
-        self.assertEqual(len(stacked), 10, stacked)
-        self.assertLessEqual(set(stacked.values()), {1, 2})
+        if IS_AARCH64:
+            self.assertEqual(stacked, {})
+        else:
+            self.assertEqual(len(stacked), 10, stacked)
+            self.assertLessEqual(set(stacked.values()), {1, 2})
 
     def test_recipes_by_value_in_the_outgoing_area(self):
         """A recipe operand, held in a slot, is passed by value: over two
-        words, so its words go to the outgoing area"""
+        words, so its words go to the outgoing area (SysV) or by pointer (AAPCS64)"""
         rows = {e.name: e for e in self.called() if e.structs}
         self.assertEqual(len(rows), 9, sorted(rows))
         for name, e in rows.items():
@@ -218,14 +285,20 @@ class OpSignatureTests(unittest.TestCase):
                 layout = capi.trace_abi_classify(name)
                 k = e.structs.bit_length() - 1
                 part = next(p for p in layout["args"] if p[3] == k)
-                self.assertEqual(part[0], "stack")
+                self.assertEqual(part[0], "gpr" if IS_AARCH64 else "stack")
                 self.assertEqual(part[5], 4)
 
     def test_struct_by_value(self):
         layout = classify_op("trace.TestStructs")
-        self.assertEqual(layout["args"], ["rdi", "xmm0", ("stack", 0, 4),
-                                          "rsi", "rdx", "rcx", "r8", "r9", ("stack", 4, 1)])
-        self.assertEqual(layout["stack_bytes"], 48)
+        if IS_AARCH64:
+            self.assertEqual(layout["args"], ["x0", "x1", "x2",
+                                              "x3", "x4", "x5", "x6", "x7",
+                                              ("stack", 0, 1)])
+            self.assertEqual(layout["stack_bytes"], 16)
+        else:
+            self.assertEqual(layout["args"], ["rdi", "xmm0", ("stack", 0, 4),
+                                              "rsi", "rdx", "rcx", "r8", "r9", ("stack", 4, 1)])
+            self.assertEqual(layout["stack_bytes"], 48)
 
 
 def classify_op(name):

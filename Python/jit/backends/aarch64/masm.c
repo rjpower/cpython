@@ -549,18 +549,99 @@ _PyJitA64_PatchNop(void *at)
     return _PyJitMemory_Patch(at, &nop, sizeof(nop));
 }
 
+/* Small in-reservation veneer cache so 4-byte B patching (entry diversion,
+ * OSR test arming) works even when a C target is >128 MiB from the JIT
+ * reservation (e.g. Linux 128 MiB reservation or Apple Silicon MAP_JIT). */
+#define A64_MAX_VENEERS 8
+
+typedef struct {
+    const void *dest;
+    _PyJitCode code;
+} A64BranchVeneer;
+
+static A64BranchVeneer a64_veneers[A64_MAX_VENEERS];
+static int a64_nveneers = 0;
+
+static void *
+a64_get_veneer(const void *dest, int allow_alloc)
+{
+    for (int i = 0; i < a64_nveneers; i++) {
+        if (a64_veneers[i].dest == dest && a64_veneers[i].code.start != NULL) {
+            return a64_veneers[i].code.start;
+        }
+    }
+    if (!allow_alloc || a64_nveneers >= A64_MAX_VENEERS) {
+        return NULL;
+    }
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
+    _PyJitAsm a = {.zone = &zone};
+    a64_mov_imm(&a, A64_SCRATCH0, (int64_t)(uintptr_t)dest);
+    a64_br(&a, A64_SCRATCH0);
+    _PyJitCode code = {0};
+    _PyJitPlaceOpts opts = {.pool = _PyJIT_MEM_COLD, .with_unwind = 0};
+    if (_PyJitAsm_Place(&a, &opts, &code, NULL) == 0) {
+        a64_veneers[a64_nveneers].dest = dest;
+        a64_veneers[a64_nveneers].code = code;
+        a64_nveneers++;
+        _PyJitZone_Fini(&zone);
+        return code.start;
+    }
+    _PyJitZone_Fini(&zone);
+    return NULL;
+}
+
+void
+_PyJitA64_EnsureDivertVeneer(const void *dest)
+{
+    (void)a64_get_veneer(dest, 1);
+}
+
+void
+_PyJitA64_FiniDivertVeneer(void)
+{
+    for (int i = 0; i < a64_nveneers; i++) {
+        if (a64_veneers[i].code.start != NULL) {
+            _PyJitMemory_Free(&a64_veneers[i].code);
+        }
+    }
+    a64_nveneers = 0;
+}
+
+static int
+encode_branch_or_veneer(uint32_t *out_insn, const uint8_t *at,
+                        const void *dest, int allow_alloc)
+{
+    if (_PyJitA64_EncodeBranch26(out_insn, A64_OP_B, at, dest) == 0) {
+        return 0;
+    }
+    void *veneer = a64_get_veneer(dest, allow_alloc);
+    if (veneer != NULL) {
+        return _PyJitA64_EncodeBranch26(out_insn, A64_OP_B, at, veneer);
+    }
+    return -1;
+}
+
 int
 _PyJitTarget_DivertEntry(void *entry_code, const void *dest_code)
 {
-    return _PyJitA64_PatchBranch(entry_code, dest_code);
+    uint32_t insn = 0;
+    if (encode_branch_or_veneer(&insn, (const uint8_t *)entry_code,
+                                dest_code, 0) < 0) {
+        return -1;
+    }
+    if (memcmp(entry_code, &insn, sizeof(insn)) == 0) {
+        return 0;
+    }
+    return _PyJitMemory_Patch(entry_code, &insn, sizeof(insn));
 }
 
 int
 _PyJitTarget_DivertEntryUnsealed(void *entry_code, const void *dest_code)
 {
     uint32_t insn = 0;
-    if (_PyJitA64_EncodeBranch26(&insn, A64_OP_B,
-                                 (const uint8_t *)entry_code, dest_code) < 0) {
+    if (encode_branch_or_veneer(&insn, (const uint8_t *)entry_code,
+                                dest_code, 0) < 0) {
         return -1;
     }
     memcpy(entry_code, &insn, sizeof(insn));
@@ -583,8 +664,8 @@ int
 _PyJitTarget_IsEntryDiverted(const void *entry_code, const void *dest_code)
 {
     uint32_t want = 0;
-    if (_PyJitA64_EncodeBranch26(&want, A64_OP_B,
-                                 (const uint8_t *)entry_code, dest_code) < 0) {
+    if (encode_branch_or_veneer(&want, (const uint8_t *)entry_code,
+                                dest_code, 0) < 0) {
         return 0;
     }
     uint32_t got = 0;
@@ -608,8 +689,8 @@ _PyJitTarget_LinkOsrSite(void *jump_slot, void *gate_slot, void *trampoline,
                          const void *target)
 {
     uint32_t j_insn = 0, g_insn = 0;
-    if (_PyJitA64_EncodeBranch26(&j_insn, A64_OP_B,
-                                 (const uint8_t *)jump_slot, target) < 0) {
+    if (encode_branch_or_veneer(&j_insn, (const uint8_t *)jump_slot,
+                                target, 1) < 0) {
         return -1;
     }
     if (_PyJitA64_EncodeBranch26(&g_insn, A64_OP_B,
@@ -655,8 +736,8 @@ _PyJitTarget_ArmTestEntry(void *entry_code, const void *target,
     static_assert(sizeof(saved->bytes) >= 4,
                   "_PyJitPatchSaved too small for AArch64 test entry");
     uint32_t patch = 0;
-    if (_PyJitA64_EncodeBranch26(&patch, A64_OP_B,
-                                 (const uint8_t *)entry_code, target) < 0) {
+    if (encode_branch_or_veneer(&patch, (const uint8_t *)entry_code,
+                                target, 1) < 0) {
         return -1;
     }
     memcpy(saved->bytes, entry_code, 4);

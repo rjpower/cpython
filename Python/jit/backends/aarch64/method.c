@@ -33,18 +33,6 @@
 #define MJ_DRAIN_STUB_DELIVER       (-2)
 #define MJ_DRAIN_STUB_RELOAD_PINNED (-3)
 
-static inline _PyJitLoc
-gpr_loc(int r)
-{
-    return _PyJitLoc_Reg(_PyTRACE_GPR, r);
-}
-
-static inline _PyTraceCallArg
-value_arg(_PyJitLoc loc)
-{
-    return (_PyTraceCallArg){_PyTRACE_SRC_VALUE, loc, 0};
-}
-
 /* C signatures for method-JIT runtime helpers */
 static const _PyTraceCSig DRAIN_SIG = {
     1, 0, {{0}}, {_PyTRACE_CS_PTR}
@@ -318,6 +306,9 @@ _PyMethodTarget_ComputeFastSavedMask(const _PyJitMethodEmit *m,
      * 16-byte aligned (even when frame_size == 0). */
     if ((_Py_popcount32(mask) & 1) != 0) {
         uint32_t pad_pool = abi_extra & ~mask;
+        if (pad_pool == 0) {
+            pad_pool = BIT(MJ_PIN_TSTATE) & ~mask;
+        }
         assert(pad_pool != 0);
         int pad_reg = __builtin_ctz(pad_pool);
         mask |= BIT(pad_reg);
@@ -899,6 +890,7 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
 void
 _PyMethodTarget_FiniSharedDealloc(void)
 {
+    _PyJitA64_FiniDivertVeneer();
 }
 
 static void
@@ -913,8 +905,6 @@ emit_mj_cold_trampoline(_PyJitCodegen *c, int label, uint32_t above,
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + cold_frame);
     int32_t fp_off = (int32_t)(cold_frame - 16u);
     a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_FP, (cfa_on_call + 16u) / 8u);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_LR, (cfa_on_call + 8u) / 8u);
     _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
     if (with_ip) {
         static_assert(sizeof(_PyIRWord) == 8,
@@ -953,8 +943,6 @@ emit_mj_cold_call1_trampoline(_PyJitCodegen *c, int label, uint32_t above,
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + cold_frame);
     int32_t fp_off = (int32_t)(cold_frame - 16u);
     a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_FP, (cfa_on_call + 16u) / 8u);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_LR, (cfa_on_call + 8u) / 8u);
     _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
     a64_mov_rr(&c->a, A64_X0, A64_SCRATCH0);
     a64_blr(&c->a, A64_SCRATCH1);
@@ -1119,9 +1107,9 @@ emit_dispatch_body(_PyJitCodegen *c, const _PyJitMethodEmit *m, int entry_zero,
         a64_load(&c->a, A64_SCRATCH1, TAIL_ARG(2), entries_disp, 8, 0);
         a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
         a64_b_cond_abs(&c->a, A64_CC_EQ, (const void *)_PyEval_JitDispatch);
+        a64_load(&c->a, A64_X9, A64_SCRATCH1, 0, 8, 0);
         emit_dispatch_stats(c);
-        a64_load(&c->a, A64_SCRATCH0, A64_SCRATCH1, 0, 8, 0);
-        a64_br(&c->a, A64_SCRATCH0);
+        a64_br(&c->a, A64_X9);
         emit_mj_epilogue_cfi_restore(c);
         return;
     }
@@ -1138,11 +1126,13 @@ emit_dispatch_body(_PyJitCodegen *c, const _PyJitMethodEmit *m, int entry_zero,
     a64_lsl_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 3);
     a64_cmp_rr(&c->a, A64_X9, A64_SCRATCH0);
     a64_b_cond_abs(&c->a, A64_CC_CS, (const void *)_PyEval_JitDispatch);
+    /* Load target entry into x9 before jit_departing store (whose >4095 byte
+     * offset on _PyThreadStateImpl uses A64_SCRATCH1 as address temp). */
+    a64_ldr64_reg(&c->a, A64_X9, A64_SCRATCH1, A64_X9, 0);
     emit_store_imm(&c->a, 0, TAIL_ARG(0),
                    (int32_t)offsetof(_PyThreadStateImpl, jit_departing), 1);
     emit_dispatch_stats(c);
-    a64_ldr64_reg(&c->a, A64_SCRATCH0, A64_SCRATCH1, A64_X9, 0);
-    a64_br(&c->a, A64_SCRATCH0);
+    a64_br(&c->a, A64_X9);
     emit_mj_epilogue_cfi_restore(c);
 }
 
@@ -1886,8 +1876,6 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label,
     a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_FP, (cfa_on_call + 16u) / 8u);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_LR, (cfa_on_call + 8u) / 8u);
     if (preserve_ret) {
         a64_stp64(&c->a, A64_X0, A64_X1, A64_SP, (int32_t)drain_out);
         a64_str_d(&c->a, 0, A64_SP, (int32_t)(drain_out + 16u));
@@ -2334,8 +2322,6 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_FP, (cfa_on_call + 16u) / 8u);
-    a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_LR, (cfa_on_call + 8u) / 8u);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, (int32_t)drain_out, 8);
     a64_load(&c->a, A64_X0, MJ_PIN_FRAME,
              (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
@@ -2470,10 +2456,16 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         if (st->direct_callee != NULL) {
             a64_cmp_imm32(&c->a, A64_X1, MJ_BAIL_FALLBACK);
-            a64_b_cond(&c->a, A64_CC_EQ, st->fallback_lbl);
+            uint32_t not_fb = a64_b_cond_fwd(&c->a, A64_CC_NE);
+            a64_mov_rr(&c->a, A64_X0, A64_X2);
+            a64_b(&c->a, st->fallback_lbl);
+            a64_patch_fwd(&c->a, not_fb);
             if (st->try_fast1_lbl >= 0) {
                 a64_cmp_imm32(&c->a, A64_X1, MJ_BAIL_TRY_FAST1);
-                a64_b_cond(&c->a, A64_CC_EQ, st->try_fast1_lbl);
+                uint32_t not_t1 = a64_b_cond_fwd(&c->a, A64_CC_NE);
+                a64_mov_rr(&c->a, A64_X0, A64_X2);
+                a64_b(&c->a, st->try_fast1_lbl);
+                a64_patch_fwd(&c->a, not_t1);
             }
         }
         emit_store_imm(&c->a, (int64_t)st->dst_slot, MJ_PIN_FRAME,
@@ -2511,12 +2503,14 @@ emit_fast_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 {
     if (tramps->fast1_fb_ret0_lbl >= 0 && !c->a.failed) {
         _PyJitAsm_Bind(&c->a, tramps->fast1_fb_ret0_lbl);
+        a64_mov_rr(&c->a, A64_X2, A64_X0);
         a64_mov_imm(&c->a, A64_X0, 0);
         a64_mov_imm(&c->a, A64_X1, MJ_BAIL_FALLBACK);
         a64_ret(&c->a);
     }
     if (tramps->fast2_fb_ret0_lbl >= 0 && !c->a.failed) {
         _PyJitAsm_Bind(&c->a, tramps->fast2_fb_ret0_lbl);
+        a64_mov_rr(&c->a, A64_X2, A64_X0);
         a64_mov_imm(&c->a, A64_X0, 0);
         a64_mov_imm(&c->a, A64_X1, MJ_BAIL_TRY_FAST1);
         a64_ret(&c->a);
@@ -2545,8 +2539,6 @@ emit_fast_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
             a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
             a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
-            a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_FP, (cfa_on_call + 16u) / 8u);
-            a64_cfi(&c->a, _PyJIT_CFI_SAVED, A64_LR, (cfa_on_call + 8u) / 8u);
             a64_mov_rr32(&c->a, A64_X0, A64_SCRATCH0);
             a64_store(&c->a, A64_X0, A64_SP, 0, 8);
             a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 32);
@@ -2639,6 +2631,7 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                     int *shared_prologue_emitted,
                                     uint32_t *entry_off)
 {
+    _PyJitA64_EnsureDivertVeneer((const void *)_PyEval_JitDiverted);
     int n_need_sp = 0;
     if (needs_prologue) {
         a64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);

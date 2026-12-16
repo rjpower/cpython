@@ -938,8 +938,12 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #define IR_JIT_EVENT() IR_JIT_EVENT_AT(next_instr)
 #define IR_JIT_EVENT_AT(NEXT) \
     do { \
-        _PyJitUnit *ir_unit = _PyJit_TryEnter(tstate, frame, _PyFrame_Exec(frame), \
-                                              tstate->interp->ceval.jit_warmup); \
+        PyInterpreterState *ir_interp = tstate->interp; \
+        _PyJitUnit *ir_unit = _PyJit_TryEnter( \
+            tstate, frame, _PyFrame_Exec(frame), \
+            ir_interp->ceval.jit_policy_gen, \
+            ir_interp->ceval.jit_config.jit == _PyJIT_ON && \
+            ir_interp->imports.find_and_load.import_level > 0); \
         if (Py_UNLIKELY(ir_unit != NULL && !IR_JIT_TRACED())) { \
             IR_JIT_ENTER(ir_unit->entries, (NEXT)); \
         } \

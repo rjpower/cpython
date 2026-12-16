@@ -24,6 +24,20 @@ typedef struct { uintptr_t bits; } PyValue;
    PyValue_DUP() and PyValue_XDUP() make an owner of it
    (pyjit/design/pyvalue.md D4). */
 typedef struct { uintptr_t bits; } PyValueBorrow;
+
+/* Single source of truth for canonical PyValue bit regions on the 64-bit GIL
+   private ABI; shared by internal runtime headers and public extension-safe
+   inline helpers. */
+#if defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+#  define _PyValue_PTR_LIMIT     ((uintptr_t)1 << 48)
+#  define _PyValue_INDEX_BASE    ((uintptr_t)1 << 48)
+#  define _PyValue_DOUBLE_OFFSET ((uintptr_t)1 << 49)
+#  define _PyValue_INT_SHIFT     13
+#  define _PyValue_INT_BASE      (~(uintptr_t)0 << (64 - _PyValue_INT_SHIFT))
+#  define _PyValue_TAG_REFCNT    ((uintptr_t)1)
+#  define _PyValue_TAG_INVALID   ((uintptr_t)2)
+#  define _PyValue_TAG_BITS      ((uintptr_t)3)
+#endif
 #endif
 
 typedef struct _object PyObject;

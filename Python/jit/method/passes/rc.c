@@ -57,36 +57,6 @@ _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins)
     return (_PyJit_Ops[ins->op].effects & _PyJIT_EFFECT_writes) != 0;
 }
 
-/* True iff `op` may only perform deferred non-reentrant releases (no Python
- * execution, no allocation/GC, no finalizer drain, no Frame.slots mutation),
- * so an owned local slot `Frame.slots[rslot]` stays live and unchanged across it. */
-static int
-mj_op_slot_safe_release(uint16_t op)
-{
-    if (op == _PyJIT_OP_own_Close) {
-        return 0;
-    }
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->dead_frame || info->frame_args || info->binds_args ||
-        info->reentry >= _PyJIT_REENTRY_DRAINS)
-    {
-        return 0;
-    }
-    if ((info->effects & (_PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_allocates |
-                          _PyJIT_EFFECT_polls |
-                          _PyJIT_EFFECT_switches_frame)) != 0)
-    {
-        return 0;
-    }
-    if ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
-        _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots))
-    {
-        return 0;
-    }
-    return 1;
-}
-
 static int
 mj_slot_unwritten(const _PyJitIR *ir, int slot, uint32_t after_k, uint32_t end_k)
 {
@@ -108,13 +78,10 @@ mj_slot_unwritten(const _PyJitIR *ir, int slot, uint32_t after_k, uint32_t end_k
         if (_PyMethodJit_OpCanWriteFrameSlots(ins)) {
             return 0;
         }
+        /* C07: own.Close (including _PyJIT_CLOSE_NODRAIN) and release ops may
+         * invoke a GIL-releasing C tp_dealloc (e.g. mmap_object_dealloc),
+         * allowing another thread holding a frame-locals proxy to mutate slot. */
         if (_PyJitOp_MayRelease(ins->op)) {
-            if ((ins->op == _PyJIT_OP_own_Close &&
-                 (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) ||
-                mj_op_slot_safe_release(ins->op))
-            {
-                continue;
-            }
             return 0;
         }
     }
@@ -1303,10 +1270,12 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
     MJRegBlock *rb = &rc->blks[idx];
     const MJBlock *b = &rc->m->blocks[rb->bid];
     const _PyJitIR *ir = b->ir;
+    /* C07: Only code-pinned immutable constants may cross own.Close (including
+     * _PyJIT_CLOSE_NODRAIN) or release ops; MJ_FIXUP_REMAT_SLOT depends on a
+     * writable frame slot that another thread can mutate if a C tp_dealloc
+     * releases the GIL. */
     int allow_release = (rc->rkind == MJ_FIXUP_REMAT_CONST &&
                          rc->const_pinned && rc->can_drop_store);
-    int allow_nodrain_close = allow_release ||
-                              (rc->rkind == MJ_FIXUP_REMAT_SLOT && rc->can_drop_store);
     int32_t first_other_close = -1;
 
     for (uint32_t k = 0; k < ir->nins; k++) {
@@ -1388,8 +1357,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
-            if (allow_release ||
-                (allow_nodrain_close && (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0)) {
+            if (allow_release) {
                 continue;
             }
             return 0;
@@ -1402,10 +1370,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             }
         }
         if (_PyJitOp_MayRelease(ins->op) || _PyMethodJit_OpCanWriteFrameSlots(ins)) {
-            if (!allow_release &&
-                !(allow_nodrain_close && !_PyMethodJit_OpCanWriteFrameSlots(ins) &&
-                  mj_op_slot_safe_release(ins->op)))
-            {
+            if (!allow_release) {
                 return 0;
             }
         }
@@ -1481,10 +1446,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
         }
         int cmr = (_PyJitOp_MayRelease(b->u.cases.call_op) ||
                    _PyJitOp_WritesField(b->u.cases.call_op, _PyJIT_FIELD_Frame_slots));
-        if (cmr && !allow_release &&
-            !(allow_nodrain_close && !b->u.cases.drain_after &&
-              mj_op_slot_safe_release(b->u.cases.call_op)))
-        {
+        if (cmr && !allow_release) {
             return 0;
         }
         if (rc->rkind == MJ_FIXUP_INPLACE_DUP &&
@@ -1643,7 +1605,6 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
     if (!mj_dup_uses_borrowing(p, (_PyJitRef)dup_k, pir->nins, st_k, -1, is_cases)) {
         return 0;
     }
-    int tail_has_nodrain_only = 1;
     int tail_has_release = 0;
     for (uint32_t k = (uint32_t)st_k + 1; k < pir->nins; k++) {
         const _PyJitIns *ins = &pir->ins[k];
@@ -1660,14 +1621,6 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
         }
         if (_PyJitOp_MayRelease(ins->op)) {
             tail_has_release = 1;
-            int safe_slot_rel =
-                (ins->op == _PyJIT_OP_own_Close &&
-                 (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) ||
-                (!_PyMethodJit_OpCanWriteFrameSlots(ins) &&
-                 mj_op_slot_safe_release(ins->op));
-            if (!safe_slot_rel) {
-                tail_has_nodrain_only = 0;
-            }
         }
     }
 
@@ -1682,10 +1635,8 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
                         mj_const_pinned_by_code(m->code, rconst));
     int can_drop_store = (rkind != MJ_FIXUP_INPLACE_DUP) &&
                          mj_slot_zero_before(pir, temp_slot, (uint32_t)st_k);
-    int slot_borrow_safe = can_drop_store &&
-        ((rkind == MJ_FIXUP_REMAT_SLOT && rslot >= 0) ||
-         (rkind == MJ_FIXUP_REMAT_CONST && const_pinned));
-    if (tail_has_release && !(slot_borrow_safe && tail_has_nodrain_only)) {
+    int allow_rel = (rkind == MJ_FIXUP_REMAT_CONST && const_pinned && can_drop_store);
+    if (tail_has_release && !allow_rel) {
         return 0;
     }
 
@@ -1696,10 +1647,7 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
         }
         int cmr = (_PyJitOp_MayRelease(p->u.cases.call_op) ||
                    _PyJitOp_WritesField(p->u.cases.call_op, _PyJIT_FIELD_Frame_slots));
-        if (cmr && !(rkind == MJ_FIXUP_REMAT_CONST && const_pinned && can_drop_store) &&
-            !(slot_borrow_safe && !p->u.cases.drain_after &&
-              mj_op_slot_safe_release(p->u.cases.call_op)))
-        {
+        if (cmr && !allow_rel) {
             return 0;
         }
     }
@@ -1719,7 +1667,6 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
     rc.rconst = rconst;
     rc.const_pinned = const_pinned;
     rc.can_drop_store = can_drop_store;
-    int allow_rel = (rkind == MJ_FIXUP_REMAT_CONST && const_pinned && can_drop_store);
     int host_ok = (!allow_rel && p->py_word >= 0 && !p->is_cold);
     if (host_ok && is_cases &&
         (_PyJitOp_MayRelease(p->u.cases.call_op) || p->u.cases.drain_after)) {
@@ -1766,6 +1713,16 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
     }
     if (!mj_reg_verify_pred_closure(&rc)) {
         return 0;
+    }
+    if (rc.rkind == MJ_FIXUP_REMAT_SLOT && rc.can_drop_store) {
+        uint32_t v_bids[MJ_REG_MAX_BLOCKS];
+        int32_t v_clrs[MJ_REG_MAX_BLOCKS];
+        for (int i = 0; i < rc.nblks; i++) {
+            v_bids[i] = rc.blks[i].bid;
+            v_clrs[i] = rc.blks[i].clr_k;
+        }
+        _PyMethodJit_VerifyRematSlotV54(m, bi, (uint32_t)st_k, rc.rslot,
+                                        v_bids, v_clrs, rc.nblks);
     }
     return mj_reg_commit(&rc, dup_k, (uint32_t)st_k, s, mod_blocks);
 }
@@ -1959,9 +1916,9 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 continue;
             }
             if (ins->op == _PyJIT_OP_own_Close) {
-                if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
-                    gen |= local_mask;
-                }
+                /* C07: even _PyJIT_CLOSE_NODRAIN can invoke a GIL-releasing
+                 * tp_dealloc (e.g. mmap), so another thread may observe locals. */
+                gen |= local_mask;
                 continue;
             }
             if (mj_ins_can_observe_frame_slots(ir, ins)) {

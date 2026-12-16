@@ -6308,23 +6308,38 @@ _PyDict_BorrowNext(PyObject *op, Py_ssize_t *ppos,
     if (!PyAnyDict_Check(op) || ppos == NULL) {
         return 0;
     }
+    Py_ssize_t next_pos = *ppos;
     PyValueBorrow key, value;
     Py_hash_t hash;
-    if (!dict_next_stored((PyDictObject *)op, ppos, &key, &value, &hash)) {
+    if (!dict_next_stored((PyDictObject *)op, &next_pos, &key, &value, &hash)) {
         return 0;
     }
+    /* Stage both conversions before advancing *ppos or publishing outputs so
+     * that scalar boxing / borrow-stack OOM never leaves a drifted cursor,
+     * a partial output, or an orphaned temporary box on the borrow stack. */
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+    PyObject *k = NULL;
+    PyObject *v = NULL;
     if (pkey != NULL) {
-        PyObject *k = _PyValue_BorrowAsObject(key);
+        k = _PyValue_BorrowAsObject(key);
         if (k == NULL) {
+            _PyBorrowScope_Exit(tstate, mark);
             return 0;
         }
+    }
+    if (pvalue != NULL) {
+        v = _PyValue_BorrowAsObject(value);
+        if (v == NULL) {
+            _PyBorrowScope_Exit(tstate, mark);
+            return 0;
+        }
+    }
+    *ppos = next_pos;
+    if (pkey != NULL) {
         *pkey = k;
     }
     if (pvalue != NULL) {
-        PyObject *v = _PyValue_BorrowAsObject(value);
-        if (v == NULL) {
-            return 0;
-        }
         *pvalue = v;
     }
     return 1;
@@ -8981,31 +8996,26 @@ dict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
     return PyValue_FromObjectSteal(self);
 }
 
-PyValue
-_PyDict_CallEx(PyThreadState *tstate, PyObject *args, PyObject *kwargs)
+int
+_PyDict_CallEx(PyThreadState *tstate, PyObject *args, PyObject *kwargs,
+               PyValue *result_out)
 {
+    (void)tstate;
     assert(PyTuple_CheckExact(args));
     assert(kwargs != NULL && PyDict_CheckExact(kwargs));
 
     PyDictObject *kwmp = (PyDictObject *)kwargs;
     Py_ssize_t nkw = kwmp->ma_used;
+    /* C09: DICT_KEYS_GENERAL may hold str subclasses with custom __hash__ or
+     * non-string keys. Fall back to the general vectorcall path so every key
+     * is validated and inserted through PyDict_SetValue(). */
     if (nkw != 0 && kwmp->ma_keys->dk_kind == DICT_KEYS_GENERAL) {
-        Py_ssize_t pos = 0;
-        PyValueBorrow k, v;
-        while (_PyDict_NextBorrowed(kwargs, &pos, &k, &v)) {
-            if (!PyValue_IsObject(k) ||
-                !PyUnicode_Check(PyValue_AsKnownObjectBorrow(k)))
-            {
-                _PyErr_SetString(tstate, PyExc_TypeError,
-                                 "keywords must be strings");
-                return PyValue_NULL;
-            }
-        }
+        return 0;
     }
 
     Py_ssize_t nargs = PyTuple_GET_SIZE(args);
-    if (!_PyArg_CheckPositional("dict", nargs, 0, 1)) {
-        return PyValue_NULL;
+    if (nargs > 1) {
+        return 0;
     }
 
     if (nargs == 0) {
@@ -9013,36 +9023,41 @@ _PyDict_CallEx(PyThreadState *tstate, PyObject *args, PyObject *kwargs)
             ? dict_new(&PyDict_Type, NULL, NULL)
             : PyDict_Copy(kwargs);
         if (self == NULL) {
-            return PyValue_NULL;
+            *result_out = PyValue_NULL;
+            return 1;
         }
-        return PyValue_FromObjectSteal(self);
+        *result_out = PyValue_FromObjectSteal(self);
+        return 1;
     }
 
+    /* C05: Only bypass the vectorcall keyword snapshot when arg0 is also an
+     * exact dict with exact Unicode keys, guaranteeing neither PyDict_Copy()
+     * nor dict_merge() can execute Python code or mutate kwargs. Otherwise
+     * fall back to the vectorcall snapshot path so kwargs are captured before
+     * arg0 is processed. */
     PyValueBorrow arg0 = PyValue_Borrow(PyTuple_GET_VALUE(args, 0));
-    PyObject *self;
-    if (PyValue_IsObject(arg0) &&
-        PyDict_CheckExact(PyValue_AsKnownObjectBorrow(arg0)))
-    {
-        self = PyDict_Copy(PyValue_AsKnownObjectBorrow(arg0));
-        if (self == NULL) {
-            return PyValue_NULL;
-        }
+    if (!PyValue_IsObject(arg0)) {
+        return 0;
     }
-    else {
-        self = dict_new(&PyDict_Type, NULL, NULL);
-        if (self == NULL) {
-            return PyValue_NULL;
-        }
-        if (dict_update_arg_value(self, arg0) < 0) {
-            Py_DECREF(self);
-            return PyValue_NULL;
-        }
+    PyObject *arg0_obj = PyValue_AsKnownObjectBorrow(arg0);
+    if (!PyDict_CheckExact(arg0_obj) ||
+        ((PyDictObject *)arg0_obj)->ma_keys->dk_kind == DICT_KEYS_GENERAL)
+    {
+        return 0;
+    }
+
+    PyObject *self = PyDict_Copy(arg0_obj);
+    if (self == NULL) {
+        *result_out = PyValue_NULL;
+        return 1;
     }
     if (nkw != 0 && dict_merge(self, kwargs, 1, NULL) < 0) {
         Py_DECREF(self);
-        return PyValue_NULL;
+        *result_out = PyValue_NULL;
+        return 1;
     }
-    return PyValue_FromObjectSteal(self);
+    *result_out = PyValue_FromObjectSteal(self);
+    return 1;
 }
 
 static PyValue

@@ -789,9 +789,12 @@ _PyDict_HintedValuePresent(const PyDictObject *d,
     return !PyValue_IsNull(v);
 }
 
-/* Direct dict(*args, **kwargs) fast path for exact-dict kwargs (Objects/dictobject.c). */
-extern PyValue _PyDict_CallEx(PyThreadState *tstate, PyObject *args,
-                              PyObject *kwargs);
+/* Direct dict(*args, **kwargs) fast path for exact-dict kwargs with exact
+ * Unicode keys (Objects/dictobject.c). Returns 1 if handled (result or
+ * PyValue_NULL with exception in *result_out), or 0 to fall back to the
+ * general vectorcall snapshot path. */
+extern int _PyDict_CallEx(PyThreadState *tstate, PyObject *args,
+                          PyObject *kwargs, PyValue *result_out);
 
 /* frozendict */
 typedef struct {

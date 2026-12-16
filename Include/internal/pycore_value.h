@@ -318,6 +318,10 @@ _PyValueTemps_Close(_PyValueTemps *temps)
 #define Py_TAG_REFCNT 1
 #define Py_TAG_INVALID 2
 #define Py_TAG_BITS 3
+static_assert(Py_TAG_REFCNT == _PyValue_TAG_REFCNT &&
+              Py_TAG_INVALID == _PyValue_TAG_INVALID &&
+              Py_TAG_BITS == _PyValue_TAG_BITS,
+              "PyValue tag constants must match Include/pytypedefs.h");
 
 #define Py_TAGGED_SHIFT 2
 

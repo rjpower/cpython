@@ -170,75 +170,50 @@ gc_objvec_fini(gc_objvec *v)
     v->capacity = 0;
 }
 
-/* Bounded scratch buffer reuse for candidate and BFS vectors across
- * collections (avoids repeated realloc/free churn in gen0/gen1 while
- * releasing oversized buffers after large gen2 collections). */
+/* Interpreter-local bounded scratch buffer reuse for candidate and BFS
+ * vectors across collections (avoids repeated realloc/free churn in gen0/gen1
+ * while releasing oversized buffers after large gen2 collections, with zero
+ * cross-interpreter locking or GIL detachment during reachability analysis). */
 #define GC_SCRATCH_MAX_CAP 16384
-
-static PyMutex gc_scratch_mutex = {0};
-static gc_objvec gc_scratch_candidates = {NULL, 0, 0};
-static gc_objvec gc_scratch_bfs = {NULL, 0, 0};
+#define GC_OBJVEC_INIT_CAP 256
+#define GC_OBJVEC_MAX_CAP (PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *))
 
 static inline void
-gc_scratch_take(gc_objvec *slot, gc_objvec *out)
+gc_scratch_take(struct _gc_scratch_buf *slot, gc_objvec *out)
 {
-    PyMutex_Lock(&gc_scratch_mutex);
-    *out = *slot;
-    gc_objvec_init(slot);
-    PyMutex_Unlock(&gc_scratch_mutex);
+    out->items = slot->items;
     out->count = 0;
+    out->capacity = slot->capacity;
+    slot->items = NULL;
+    slot->capacity = 0;
 }
 
 static inline void
-gc_scratch_put(gc_objvec *slot, gc_objvec *vec)
+gc_scratch_put(struct _gc_scratch_buf *slot, gc_objvec *vec)
 {
     if (vec->items == NULL) {
         vec->count = 0;
         vec->capacity = 0;
         return;
     }
-    if (vec->capacity <= GC_SCRATCH_MAX_CAP) {
-        PyMutex_Lock(&gc_scratch_mutex);
-        if (slot->items == NULL) {
-            vec->count = 0;
-            *slot = *vec;
-            gc_objvec_init(vec);
-            PyMutex_Unlock(&gc_scratch_mutex);
-            return;
-        }
-        PyMutex_Unlock(&gc_scratch_mutex);
+    if (vec->capacity <= GC_SCRATCH_MAX_CAP && slot->items == NULL) {
+        slot->items = vec->items;
+        slot->capacity = vec->capacity;
+        gc_objvec_init(vec);
+        return;
     }
     gc_objvec_fini(vec);
 }
 
 static void
-gc_scratch_clear_all(void)
+gc_scratch_fini(GCState *gcstate)
 {
-    gc_objvec c, b;
-    PyMutex_Lock(&gc_scratch_mutex);
-    c = gc_scratch_candidates;
-    b = gc_scratch_bfs;
-    gc_objvec_init(&gc_scratch_candidates);
-    gc_objvec_init(&gc_scratch_bfs);
-    PyMutex_Unlock(&gc_scratch_mutex);
-    gc_objvec_fini(&c);
-    gc_objvec_fini(&b);
-}
-
-static bool
-gc_objvec_grow(gc_objvec *v)
-{
-    Py_ssize_t new_cap = (v->capacity == 0) ? 256 : v->capacity * 2;
-    if (new_cap > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *)) {
-        return false;
-    }
-    PyObject **items = realloc(v->items, (size_t)new_cap * sizeof(PyObject *));
-    if (items == NULL) {
-        return false;
-    }
-    v->items = items;
-    v->capacity = new_cap;
-    return true;
+    free(gcstate->scratch_candidates.items);
+    gcstate->scratch_candidates.items = NULL;
+    gcstate->scratch_candidates.capacity = 0;
+    free(gcstate->scratch_bfs.items);
+    gcstate->scratch_bfs.items = NULL;
+    gcstate->scratch_bfs.capacity = 0;
 }
 
 static bool
@@ -247,12 +222,12 @@ gc_objvec_reserve(gc_objvec *v, Py_ssize_t min_cap)
     if (min_cap <= v->capacity) {
         return true;
     }
-    if (min_cap > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *)) {
+    if (min_cap > GC_OBJVEC_MAX_CAP) {
         return false;
     }
-    Py_ssize_t new_cap = (v->capacity == 0) ? 256 : v->capacity;
+    Py_ssize_t new_cap = (v->capacity == 0) ? GC_OBJVEC_INIT_CAP : v->capacity;
     while (new_cap < min_cap) {
-        if (new_cap > (PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *)) / 2) {
+        if (new_cap > GC_OBJVEC_MAX_CAP / 2) {
             new_cap = min_cap;
             break;
         }
@@ -265,6 +240,16 @@ gc_objvec_reserve(gc_objvec *v, Py_ssize_t min_cap)
     v->items = items;
     v->capacity = new_cap;
     return true;
+}
+
+static inline bool
+gc_objvec_grow(gc_objvec *v)
+{
+    if (v->capacity >= GC_OBJVEC_MAX_CAP) {
+        return false;
+    }
+    Py_ssize_t min_cap = (v->capacity == 0) ? GC_OBJVEC_INIT_CAP : v->capacity + 1;
+    return gc_objvec_reserve(v, min_cap);
 }
 
 static inline bool
@@ -452,6 +437,10 @@ _PyGC_InitState(GCState *gcstate)
     for (int i = 0; i < NUM_GENERATIONS; i++) {
         assert(gcstate->generations[i].count == 0);
     }
+    gcstate->scratch_candidates.items = NULL;
+    gcstate->scratch_candidates.capacity = 0;
+    gcstate->scratch_bfs.items = NULL;
+    gcstate->scratch_bfs.capacity = 0;
 }
 
 PyStatus
@@ -1055,7 +1044,8 @@ gc_visit_subtype_reachable(PyObject *op, PyTypeObject *tp, traverseproc subtype_
  * When `held_ref` is true, each candidate has +1 ref held by the caller.
  * Returns 0 on success, -1 on OOM (leaving all bits/refs cleanly reset). */
 static int
-deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
+deduce_unreachable_vec(GCState *gcstate, gc_objvec *candidates,
+                       gc_objvec *resurrected_out,
                        gc_objvec *unreachable_out, Py_ssize_t *surviving_out,
                        gc_refs_table *pre_rt, uint8_t next_gen_bits,
                        bool promote, bool held_ref)
@@ -1290,18 +1280,18 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
     // dring.has_edge_count) and optional resurrected_out (at most n) BEFORE
     // mutating candidates in Step 3 so Steps 3 & 4 cannot fail with OOM.
     gc_objvec bfs_queue;
-    gc_scratch_take(&gc_scratch_bfs, &bfs_queue);
+    gc_scratch_take(&gcstate->scratch_bfs, &bfs_queue);
     if (dring.has_edge_count > 0 &&
         !gc_objvec_reserve(&bfs_queue, dring.has_edge_count))
     {
-        gc_scratch_put(&gc_scratch_bfs, &bfs_queue);
+        gc_scratch_put(&gcstate->scratch_bfs, &bfs_queue);
         goto oom_before_step3;
     }
     if (resurrected_out != NULL &&
         (!gc_objvec_reserve(resurrected_out, resurrected_out->count + n) ||
          !gc_objvec_reserve(unreachable_out, unreachable_out->count + n)))
     {
-        gc_scratch_put(&gc_scratch_bfs, &bfs_queue);
+        gc_scratch_put(&gcstate->scratch_bfs, &bfs_queue);
         goto oom_before_step3;
     }
 
@@ -1564,7 +1554,7 @@ deduce_unreachable_vec(gc_objvec *candidates, gc_objvec *resurrected_out,
         }
         gc_finalize_reachable(&rstate, bfs_queue.items[ri]);
     }
-    gc_scratch_put(&gc_scratch_bfs, &bfs_queue);
+    gc_scratch_put(&gcstate->scratch_bfs, &bfs_queue);
 
     // Step 5: Collect unreachable objects ONLY when reached < n, scanning
     // only the compacted zero-ref subset citems[0..zero_count-1].
@@ -3843,7 +3833,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 
         gc_objvec candidates, unreachable, finalizers;
         gc_objvec final_unreachable, resurrected;
-        gc_scratch_take(&gc_scratch_candidates, &candidates);
+        gc_scratch_take(&gcstate->scratch_candidates, &candidates);
         gc_objvec_init(&unreachable);
         gc_objvec_init(&finalizers);
         gc_objvec_init(&final_unreachable);
@@ -3879,7 +3869,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
             }
             gc_refs_fini(&gather_rt);
             gc_restore_page_gens(&candidates);
-            gc_scratch_put(&gc_scratch_candidates, &candidates);
+            gc_scratch_put(&gcstate->scratch_candidates, &candidates);
             goto nohead_done;
         }
         if (generation == NUM_GENERATIONS - 1) {
@@ -3889,14 +3879,14 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 
         stats.candidates = candidates.count;
         Py_ssize_t reachable = 0;
-        if (deduce_unreachable_vec(&candidates, NULL, &unreachable,
+        if (deduce_unreachable_vec(gcstate, &candidates, NULL, &unreachable,
                                    &reachable, &gather_rt, next_gen_bits,
                                    true, false) < 0)
         {
             gc_restore_page_gens(&candidates);
             goto nohead_cleanup;
         }
-        gc_scratch_put(&gc_scratch_candidates, &candidates);
+        gc_scratch_put(&gcstate->scratch_candidates, &candidates);
 
         if (generation < NUM_GENERATIONS - 1) {
             if (generation == NUM_GENERATIONS - 2) {
@@ -3948,7 +3938,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
                     unreachable.items[idx]->ob_gc_bits &= (uint8_t)~_PyGC_BITS_COLLECTING;
                 }
                 Py_ssize_t res_surviving = 0;
-                if (deduce_unreachable_vec(&unreachable, &resurrected,
+                if (deduce_unreachable_vec(gcstate, &unreachable, &resurrected,
                                            &final_unreachable,
                                            &res_surviving, NULL, 0,
                                            false, true) < 0)
@@ -4010,7 +4000,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
         }
 
     nohead_cleanup:
-        gc_scratch_put(&gc_scratch_candidates, &candidates);
+        gc_scratch_put(&gcstate->scratch_candidates, &candidates);
         gc_objvec_fini(&unreachable);
         gc_objvec_fini(&finalizers);
         gc_objvec_fini(&final_unreachable);
@@ -4522,7 +4512,7 @@ _PyGC_Fini(PyInterpreterState *interp)
     gcstate->generation_stats = NULL;
     _PyGC_TraceFini(interp);
 #ifdef _Py_NO_GC_HEAD
-    gc_scratch_clear_all();
+    gc_scratch_fini(gcstate);
 #endif
 
 #ifndef _Py_NO_GC_HEAD

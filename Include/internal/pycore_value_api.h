@@ -148,7 +148,11 @@ _PyBorrow_CommitStolenItem(int res, PyObject *pinned)
 
 
 /* Public value-aware scalar inspection & extraction symbols exported for
-   external extensions (declared in Include/cpython/pyvalue_borrow_compat.h). */
+   external extensions (declared in Include/cpython/pyvalue_borrow_compat.h).
+   Clear any public inline compat macros before declaring the symbols. */
+#undef PyValue_AsInt64
+#undef PyValue_AsDouble
+#undef PyValue_Close
 PyAPI_FUNC(int) _PyValue_IsNullPublic(PyValue value);
 PyAPI_FUNC(int) _PyValue_IsObjectPublic(PyValue value);
 PyAPI_FUNC(int) _PyValue_IsInlineIntPublic(PyValue value);

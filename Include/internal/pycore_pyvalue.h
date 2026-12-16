@@ -16,15 +16,15 @@ extern "C" {
 #endif
 
 /* The regions of the bits of a PyValue (see "Encoding" in
- * Include/internal/pycore_value.h). */
-#define Py_PTR_LIMIT     ((uintptr_t)1 << 48)
-#define Py_INDEX_BASE    ((uintptr_t)1 << 48)
-#define Py_DOUBLE_OFFSET ((uintptr_t)1 << 49)
+ * Include/internal/pycore_value.h), derived from Include/pytypedefs.h. */
+#define Py_PTR_LIMIT     _PyValue_PTR_LIMIT
+#define Py_INDEX_BASE    _PyValue_INDEX_BASE
+#define Py_DOUBLE_OFFSET _PyValue_DOUBLE_OFFSET
 /* An inline int is int51: Py_INT_BASE | (v & (2**51 - 1)), where
    Py_INT_MIN <= v <= Py_INT_MAX. The top Py_INT_SHIFT bits of its word are
    set, and every word with them set is an inline int. */
-#define Py_INT_SHIFT     13
-#define Py_INT_BASE      (~(uintptr_t)0 << (64 - Py_INT_SHIFT))
+#define Py_INT_SHIFT     _PyValue_INT_SHIFT
+#define Py_INT_BASE      _PyValue_INT_BASE
 #define Py_INT_MIN       (-((int64_t)1 << (63 - Py_INT_SHIFT)))
 #define Py_INT_MAX       (((int64_t)1 << (63 - Py_INT_SHIFT)) - 1)
 

@@ -33,6 +33,8 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
         return status;
     }
     interp->ceval.jit_warmup = interp->ceval.jit_config.jit_warmup_base;
+    interp->ceval.jit_policy_gen = 1u;
+    interp->ceval.jit_policy_band = UINT32_MAX;
     interp->ceval.jit_live_hot_bytes = 0;
     interp->ceval.jit_live_cold_bytes = 0;
     interp->ceval.jit_live_tier1_hot_bytes = 0;

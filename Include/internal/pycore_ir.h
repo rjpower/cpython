@@ -643,9 +643,10 @@ typedef struct _PyCodeExec {
     /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
     uint8_t jit_live_tracked;
     uint8_t _jit_reserved[2];
-    /* Cached effective warmup threshold and policy key (_PyJit_PolicyKey) so
-     * _PyJit_TryEnter stays on its inline fast path across pressure-scaled
-     * waiting intervals instead of re-entering _PyJit_Event on every call. */
+    /* Cached effective warmup threshold and interpreter-local policy generation
+     * (interp->ceval.jit_policy_gen) so _PyJit_TryEnter stays on its inline
+     * fast path across pressure-scaled waiting intervals instead of re-entering
+     * _PyJit_Event on every call. */
     uint32_t jit_eff_warmup;
     uint32_t jit_policy_gen;
     uint32_t first_traceable;   // word index of the entry RESUME

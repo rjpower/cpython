@@ -237,6 +237,18 @@ _PyCell_BorrowGet(PyObject *cell)
     return _PyValue_BorrowAsObject(PyCell_GET_VALUE(cell));
 }
 
+/* Raw ownership-transfer setter backing legacy PyCell_SET(): consumes the
+ * caller's reference to `value` (canonicalizing exact inline numbers so the
+ * cell home invariant holds without leaking a temporary box) and does NOT
+ * close the displaced cell owner. */
+PyAPI_FUNC(void)
+_PyCell_SetRaw(PyObject *cell, PyObject *value)
+{
+    assert(PyCell_Check(cell));
+    PyValue next = PyValue_PrepareOwned(value);
+    (void)_PyCell_SwapValue((PyCellObject *)cell, next);
+}
+
 PyAPI_FUNC(PyObject *)
 _PyType_BorrowLookup(PyTypeObject *type, PyObject *name)
 {

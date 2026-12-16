@@ -45,6 +45,7 @@ PyAPI_FUNC(PyObject *) _PyCFunction_BorrowSelfUnchecked(PyObject *func);
 PyAPI_FUNC(PyObject *) _PyMethod_BorrowSelf(PyObject *meth);
 PyAPI_FUNC(PyObject *) _PyMethod_BorrowSelfUnchecked(PyObject *meth);
 PyAPI_FUNC(PyObject *) _PyCell_BorrowGet(PyObject *cell);
+PyAPI_FUNC(void) _PyCell_SetRaw(PyObject *cell, PyObject *value);
 PyAPI_FUNC(PyObject *) _PyType_BorrowLookup(PyTypeObject *type, PyObject *name);
 
 static inline PyObject *
@@ -61,8 +62,9 @@ _PyValueCompat_ListGetItemUnchecked(PyObject *op, Py_ssize_t i)
     assert(0 <= i && i < PyList_GET_SIZE(op));
     uintptr_t w;
     memcpy(&w, &list->ob_item[i], sizeof(w));
-    if (w > 2 && w < ((uintptr_t)1 << 48) && (w & 2) == 0) {
-        return (PyObject *)(w & ~(uintptr_t)1);
+    if (w > _PyValue_TAG_INVALID && w < _PyValue_PTR_LIMIT &&
+        (w & _PyValue_TAG_INVALID) == 0) {
+        return (PyObject *)(w & ~_PyValue_TAG_REFCNT);
     }
 #endif
     return _PyList_BorrowItemUnchecked(op, i);
@@ -87,8 +89,9 @@ _PyValueCompat_TupleGetItemUnchecked(PyObject *op, Py_ssize_t i)
     assert(0 <= i && i < PyTuple_GET_SIZE(op));
     uintptr_t w;
     memcpy(&w, &tuple->ob_item[i], sizeof(w));
-    if (w > 2 && w < ((uintptr_t)1 << 48) && (w & 2) == 0) {
-        return (PyObject *)(w & ~(uintptr_t)1);
+    if (w > _PyValue_TAG_INVALID && w < _PyValue_PTR_LIMIT &&
+        (w & _PyValue_TAG_INVALID) == 0) {
+        return (PyObject *)(w & ~_PyValue_TAG_REFCNT);
     }
 #endif
     return _PyTuple_BorrowItemUnchecked(op, i);
@@ -135,6 +138,11 @@ _PyValueCompat_DictSetDefault(PyObject *mp, PyObject *key, PyObject *defval)
     return _PyDict_BorrowSetDefault(mp, key, defval);
 }
 
+/* Note: The legacy Boolean PyDict_Next() protocol returns 0 both on exhaustion
+ * and if scalar boxing or borrow-stack growth fails (leaving *ppos, *pkey, and
+ * *pvalue unchanged with MemoryError set). Callers should check PyErr_Occurred()
+ * after the loop, or migrate to PyDict_NextEntryRef() for an explicit < 0
+ * error status. */
 static inline int
 _PyValueCompat_DictNext(PyObject *mp, Py_ssize_t *ppos,
                         PyObject **pkey, PyObject **pvalue)
@@ -184,6 +192,16 @@ _PyValueCompat_CellGet(PyObject *cell)
     return _PyCell_BorrowGet(cell);
 }
 
+/* Raw ownership-transfer setter matching CPython's PyCell_SET() contract:
+ * transfers the caller's reference to `val` (or NULL) into `cell` without
+ * incrementing `val` and without closing the displaced cell owner. For
+ * inline-scalar-safe replacement, prefer PyCell_Get() + PyCell_Set(). */
+static inline void
+_PyValueCompat_CellSet(PyObject *cell, PyObject *val)
+{
+    _PyCell_SetRaw(cell, val);
+}
+
 static inline PyObject *
 _PyValueCompat_SeqFastGetItemRef(PyObject *seq, Py_ssize_t i)
 {
@@ -200,8 +218,9 @@ _PyValueCompat_SeqFastGetItem(PyObject *seq, Py_ssize_t i)
 
 /* Public value-aware scalar inspection and extraction API.
  * Pairs with PyList_GetValue() and PyTuple_GetValue() (cpython/listobject.h,
- * cpython/tupleobject.h) to read inline ints and floats without boxing.
- * Release every owned non-null PyValue with PyValue_Close(). */
+ * cpython/tupleobject.h) to read inline ints and floats without boxing or PLT
+ * calls on the fast path. Release every owned non-null PyValue with
+ * PyValue_Close(). */
 PyAPI_FUNC(int) _PyValue_IsNullPublic(PyValue value);
 PyAPI_FUNC(int) _PyValue_IsObjectPublic(PyValue value);
 PyAPI_FUNC(int) _PyValue_IsInlineIntPublic(PyValue value);
@@ -210,18 +229,420 @@ PyAPI_FUNC(int) PyValue_AsInt64(PyValue value, int64_t *result);
 PyAPI_FUNC(double) PyValue_AsDouble(PyValue value);
 PyAPI_FUNC(void) PyValue_Close(PyValue value);
 
+static inline int
+_PyValueCompat_IsNull(PyValue value)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    return value.bits == 0;
+#else
+    return _PyValue_IsNullPublic(value);
+#endif
+}
+
+static inline int
+_PyValueCompat_IsObject(PyValue value)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    return value.bits > _PyValue_TAG_INVALID &&
+           value.bits < _PyValue_PTR_LIMIT &&
+           (value.bits & _PyValue_TAG_INVALID) == 0;
+#else
+    return _PyValue_IsObjectPublic(value);
+#endif
+}
+
+static inline int
+_PyValueCompat_IsInlineInt(PyValue value)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    return value.bits >= _PyValue_INT_BASE;
+#else
+    return _PyValue_IsInlineIntPublic(value);
+#endif
+}
+
+static inline int
+_PyValueCompat_IsInlineFloat(PyValue value)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    return value.bits - _PyValue_DOUBLE_OFFSET <
+           _PyValue_INT_BASE - _PyValue_DOUBLE_OFFSET;
+#else
+    return _PyValue_IsInlineFloatPublic(value);
+#endif
+}
+
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+static inline int64_t
+_PyValueCompat_InlineInt64(PyValue value)
+{
+    int64_t scaled = (int64_t)((uint64_t)value.bits << _PyValue_INT_SHIFT);
+    return Py_ARITHMETIC_RIGHT_SHIFT(int64_t, scaled, _PyValue_INT_SHIFT);
+}
+
+static inline double
+_PyValueCompat_InlineDouble(PyValue value)
+{
+    uint64_t u = (uint64_t)value.bits - (uint64_t)_PyValue_DOUBLE_OFFSET;
+    double d;
+    memcpy(&d, &u, sizeof(d));
+    return d;
+}
+#endif
+
+static inline int
+_PyValueCompat_AsInt64(PyValue value, int64_t *result)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (_PyValueCompat_IsInlineInt(value)) {
+        *result = _PyValueCompat_InlineInt64(value);
+        return 0;
+    }
+#endif
+    return (PyValue_AsInt64)(value, result);
+}
+
+static inline double
+_PyValueCompat_AsDouble(PyValue value)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (_PyValueCompat_IsInlineFloat(value)) {
+        return _PyValueCompat_InlineDouble(value);
+    }
+    if (_PyValueCompat_IsInlineInt(value)) {
+        return (double)_PyValueCompat_InlineInt64(value);
+    }
+#endif
+    return (PyValue_AsDouble)(value);
+}
+
+static inline void
+_PyValueCompat_Close(PyValue value)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (value.bits == 0 ||
+        value.bits >= _PyValue_PTR_LIMIT ||
+        (value.bits & _PyValue_TAG_BITS) != 0) {
+        return;
+    }
+    Py_DECREF((PyObject *)value.bits);
+#else
+    (PyValue_Close)(value);
+#endif
+}
+
+static inline PyValue
+_PyValueCompat_ListGetValueUnchecked(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyListObject *list = _PyList_CAST(op);
+    assert(0 <= i && i < PyList_GET_SIZE(op));
+    PyValue v;
+    memcpy(&v, &list->ob_item[i], sizeof(v));
+    if (v.bits != 0 && v.bits < _PyValue_PTR_LIMIT &&
+        (v.bits & _PyValue_TAG_BITS) == 0) {
+        Py_INCREF((PyObject *)v.bits);
+    }
+    return v;
+#else
+    return (PyList_GetValue)(op, i);
+#endif
+}
+
+static inline PyValue
+_PyValueCompat_ListGetValue(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyList_Check(op) && (size_t)i < (size_t)PyList_GET_SIZE(op)) {
+        return _PyValueCompat_ListGetValueUnchecked(op, i);
+    }
+#endif
+    return (PyList_GetValue)(op, i);
+}
+
+static inline PyValue
+_PyValueCompat_TupleGetValueUnchecked(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyTupleObject *tuple = _PyTuple_CAST(op);
+    assert(0 <= i && i < PyTuple_GET_SIZE(op));
+    PyValue v;
+    memcpy(&v, &tuple->ob_item[i], sizeof(v));
+    if (v.bits != 0 && v.bits < _PyValue_PTR_LIMIT &&
+        (v.bits & _PyValue_TAG_BITS) == 0) {
+        Py_INCREF((PyObject *)v.bits);
+    }
+    return v;
+#else
+    return (PyTuple_GetValue)(op, i);
+#endif
+}
+
+static inline PyValue
+_PyValueCompat_TupleGetValue(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyTuple_Check(op) && (size_t)i < (size_t)PyTuple_GET_SIZE(op)) {
+        return _PyValueCompat_TupleGetValueUnchecked(op, i);
+    }
+#endif
+    return (PyTuple_GetValue)(op, i);
+}
+
+/* Direct unboxed scalar extractors for lists and tuples. On inline int/float
+ * hits these execute zero PLT calls, zero refcount ops, and zero heap boxes;
+ * on heap objects (big ints, subclasses, __index__/__float__, NaN) they take
+ * an independent owned PyValue before invoking conversion so container
+ * mutation during callbacks remains memory-safe. */
+static inline int
+_PyValueCompat_ListGetInt64Unchecked(PyObject *op, Py_ssize_t i, int64_t *result)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyListObject *list = _PyList_CAST(op);
+    assert(0 <= i && i < PyList_GET_SIZE(op));
+    PyValue v;
+    memcpy(&v, &list->ob_item[i], sizeof(v));
+    if (_PyValueCompat_IsInlineInt(v)) {
+        *result = _PyValueCompat_InlineInt64(v);
+        return 0;
+    }
+#endif
+    PyValue owned = (PyList_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1;
+    }
+    int rc = (PyValue_AsInt64)(owned, result);
+    _PyValueCompat_Close(owned);
+    return rc;
+}
+
+static inline int
+_PyValueCompat_ListGetInt64(PyObject *op, Py_ssize_t i, int64_t *result)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyList_Check(op) && (size_t)i < (size_t)PyList_GET_SIZE(op)) {
+        return _PyValueCompat_ListGetInt64Unchecked(op, i, result);
+    }
+#endif
+    PyValue owned = (PyList_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1;
+    }
+    int rc = (PyValue_AsInt64)(owned, result);
+    _PyValueCompat_Close(owned);
+    return rc;
+}
+
+static inline double
+_PyValueCompat_ListGetDoubleUnchecked(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyListObject *list = _PyList_CAST(op);
+    assert(0 <= i && i < PyList_GET_SIZE(op));
+    PyValue v;
+    memcpy(&v, &list->ob_item[i], sizeof(v));
+    if (_PyValueCompat_IsInlineFloat(v)) {
+        return _PyValueCompat_InlineDouble(v);
+    }
+    if (_PyValueCompat_IsInlineInt(v)) {
+        return (double)_PyValueCompat_InlineInt64(v);
+    }
+#endif
+    PyValue owned = (PyList_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1.0;
+    }
+    double d = (PyValue_AsDouble)(owned);
+    _PyValueCompat_Close(owned);
+    return d;
+}
+
+static inline double
+_PyValueCompat_ListGetDouble(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyList_Check(op) && (size_t)i < (size_t)PyList_GET_SIZE(op)) {
+        return _PyValueCompat_ListGetDoubleUnchecked(op, i);
+    }
+#endif
+    PyValue owned = (PyList_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1.0;
+    }
+    double d = (PyValue_AsDouble)(owned);
+    _PyValueCompat_Close(owned);
+    return d;
+}
+
+static inline int
+_PyValueCompat_TupleGetInt64Unchecked(PyObject *op, Py_ssize_t i, int64_t *result)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyTupleObject *tuple = _PyTuple_CAST(op);
+    assert(0 <= i && i < PyTuple_GET_SIZE(op));
+    PyValue v;
+    memcpy(&v, &tuple->ob_item[i], sizeof(v));
+    if (_PyValueCompat_IsInlineInt(v)) {
+        *result = _PyValueCompat_InlineInt64(v);
+        return 0;
+    }
+#endif
+    PyValue owned = (PyTuple_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1;
+    }
+    int rc = (PyValue_AsInt64)(owned, result);
+    _PyValueCompat_Close(owned);
+    return rc;
+}
+
+static inline int
+_PyValueCompat_TupleGetInt64(PyObject *op, Py_ssize_t i, int64_t *result)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyTuple_Check(op) && (size_t)i < (size_t)PyTuple_GET_SIZE(op)) {
+        return _PyValueCompat_TupleGetInt64Unchecked(op, i, result);
+    }
+#endif
+    PyValue owned = (PyTuple_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1;
+    }
+    int rc = (PyValue_AsInt64)(owned, result);
+    _PyValueCompat_Close(owned);
+    return rc;
+}
+
+static inline double
+_PyValueCompat_TupleGetDoubleUnchecked(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    PyTupleObject *tuple = _PyTuple_CAST(op);
+    assert(0 <= i && i < PyTuple_GET_SIZE(op));
+    PyValue v;
+    memcpy(&v, &tuple->ob_item[i], sizeof(v));
+    if (_PyValueCompat_IsInlineFloat(v)) {
+        return _PyValueCompat_InlineDouble(v);
+    }
+    if (_PyValueCompat_IsInlineInt(v)) {
+        return (double)_PyValueCompat_InlineInt64(v);
+    }
+#endif
+    PyValue owned = (PyTuple_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1.0;
+    }
+    double d = (PyValue_AsDouble)(owned);
+    _PyValueCompat_Close(owned);
+    return d;
+}
+
+static inline double
+_PyValueCompat_TupleGetDouble(PyObject *op, Py_ssize_t i)
+{
+#if !defined(Py_LIMITED_API) && defined(SIZEOF_VOID_P) && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+    if (PyTuple_Check(op) && (size_t)i < (size_t)PyTuple_GET_SIZE(op)) {
+        return _PyValueCompat_TupleGetDoubleUnchecked(op, i);
+    }
+#endif
+    PyValue owned = (PyTuple_GetValue)(op, i);
+    if (_PyValueCompat_IsNull(owned)) {
+        if (!PyErr_Occurred()) {
+            PyErr_BadArgument();
+        }
+        return -1.0;
+    }
+    double d = (PyValue_AsDouble)(owned);
+    _PyValueCompat_Close(owned);
+    return d;
+}
+
 #ifndef Py_BUILD_CORE
 #ifndef PyValue_IsNull
-#  define PyValue_IsNull(v) _PyValue_IsNullPublic((v))
+#  define PyValue_IsNull(v) _PyValueCompat_IsNull((v))
 #endif
 #ifndef PyValue_IsObject
-#  define PyValue_IsObject(v) _PyValue_IsObjectPublic((v))
+#  define PyValue_IsObject(v) _PyValueCompat_IsObject((v))
 #endif
 #ifndef PyValue_IsInlineInt
-#  define PyValue_IsInlineInt(v) _PyValue_IsInlineIntPublic((v))
+#  define PyValue_IsInlineInt(v) _PyValueCompat_IsInlineInt((v))
 #endif
 #ifndef PyValue_IsInlineFloat
-#  define PyValue_IsInlineFloat(v) _PyValue_IsInlineFloatPublic((v))
+#  define PyValue_IsInlineFloat(v) _PyValueCompat_IsInlineFloat((v))
+#endif
+#ifndef PyValue_AsInt64
+#  define PyValue_AsInt64(v, result) _PyValueCompat_AsInt64((v), (result))
+#endif
+#ifndef PyValue_AsDouble
+#  define PyValue_AsDouble(v) _PyValueCompat_AsDouble((v))
+#endif
+#ifndef PyValue_Close
+#  define PyValue_Close(v) _PyValueCompat_Close((v))
+#endif
+#ifndef PyList_GetValue
+#  define PyList_GetValue(op, i) _PyValueCompat_ListGetValue(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyList_GET_VALUE
+#  define PyList_GET_VALUE(op, i) _PyValueCompat_ListGetValueUnchecked(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyTuple_GetValue
+#  define PyTuple_GetValue(op, i) _PyValueCompat_TupleGetValue(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyTuple_GET_VALUE
+#  define PyTuple_GET_VALUE(op, i) _PyValueCompat_TupleGetValueUnchecked(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyList_GetInt64
+#  define PyList_GetInt64(op, i, result) \
+       _PyValueCompat_ListGetInt64(_PyObject_CAST(op), (i), (result))
+#endif
+#ifndef PyList_GET_INT64
+#  define PyList_GET_INT64(op, i, result) \
+       _PyValueCompat_ListGetInt64Unchecked(_PyObject_CAST(op), (i), (result))
+#endif
+#ifndef PyList_GetDouble
+#  define PyList_GetDouble(op, i) \
+       _PyValueCompat_ListGetDouble(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyList_GET_DOUBLE
+#  define PyList_GET_DOUBLE(op, i) \
+       _PyValueCompat_ListGetDoubleUnchecked(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyTuple_GetInt64
+#  define PyTuple_GetInt64(op, i, result) \
+       _PyValueCompat_TupleGetInt64(_PyObject_CAST(op), (i), (result))
+#endif
+#ifndef PyTuple_GET_INT64
+#  define PyTuple_GET_INT64(op, i, result) \
+       _PyValueCompat_TupleGetInt64Unchecked(_PyObject_CAST(op), (i), (result))
+#endif
+#ifndef PyTuple_GetDouble
+#  define PyTuple_GetDouble(op, i) \
+       _PyValueCompat_TupleGetDouble(_PyObject_CAST(op), (i))
+#endif
+#ifndef PyTuple_GET_DOUBLE
+#  define PyTuple_GET_DOUBLE(op, i) \
+       _PyValueCompat_TupleGetDoubleUnchecked(_PyObject_CAST(op), (i))
 #endif
 #endif /* !Py_BUILD_CORE */
 
@@ -355,7 +776,7 @@ _PyValueCompat_SeqFastFreeItemRefs(PyObject **items, Py_ssize_t n,
 #  define PyCell_GET(cell) _PyValueCompat_CellGet(_PyObject_CAST(cell))
 #endif
 #ifndef PyCell_SET
-#  define PyCell_SET(cell, val) ((void)PyCell_Set(_PyObject_CAST(cell), _PyObject_CAST(val)))
+#  define PyCell_SET(cell, val) _PyValueCompat_CellSet(_PyObject_CAST(cell), _PyObject_CAST(val))
 #endif
 #undef PySequence_Fast_GET_ITEM
 #define PySequence_Fast_GET_ITEM(o, i) _PyValueCompat_SeqFastGetItem(_PyObject_CAST(o), (i))

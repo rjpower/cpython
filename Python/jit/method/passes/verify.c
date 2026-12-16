@@ -259,21 +259,52 @@ mj_verify_term(const MJMethod *m, const MJBlock *b,
                              b->ir->ins[b->u.cases.call_out_slot].rep == _PyJIT_REP_PTR),
                             "B%u CASES call_out_slot=%%%u invalid or non-PTR",
                             bi, (unsigned)b->u.cases.call_out_slot);
+            if (b->u.cases.call_out_slot != _PyJIT_NO_REF) {
+                MJ_VERIFY_CHECK(
+                    cinfo->out == _PyTRACE_OUT_SLOT &&
+                    b->u.cases.call_nargs > 0 &&
+                    b->u.cases.call_args[b->u.cases.call_nargs - 1] == b->u.cases.call_out_slot,
+                    "B%u (V53): CASES %s call_out_slot=%%%u incompatible with out=%u / call_nargs=%u",
+                    bi, cinfo->name, (unsigned)b->u.cases.call_out_slot,
+                    (unsigned)cinfo->out, (unsigned)b->u.cases.call_nargs);
+            }
             for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                MJ_VERIFY_CHECK(b->u.cases.payload_slot[ci] == -1 ||
-                                (b->u.cases.payload_slot[ci] >= 0 &&
-                                 b->u.cases.payload_slot[ci] < (int)m->max_tpl_slots &&
+                int16_t pslot = b->u.cases.payload_slot[ci];
+                int16_t sslot = b->u.cases.second_slot[ci];
+                MJ_VERIFY_CHECK(pslot == -1 ||
+                                (pslot >= 0 &&
+                                 pslot < (int)m->max_tpl_slots &&
                                  m->max_tpl_slots <= MJ_EBB_MAX_TPL),
                                 "B%u CASES payload_slot[%d]=%d out of range [0,%u)",
-                                bi, ci, (int)b->u.cases.payload_slot[ci],
-                                m->max_tpl_slots);
-                MJ_VERIFY_CHECK(b->u.cases.second_slot[ci] == -1 ||
-                                (b->u.cases.second_slot[ci] >= 0 &&
-                                 b->u.cases.second_slot[ci] < (int)m->max_tpl_slots &&
+                                bi, ci, (int)pslot, m->max_tpl_slots);
+                MJ_VERIFY_CHECK(sslot == -1 ||
+                                (sslot >= 0 &&
+                                 sslot < (int)m->max_tpl_slots &&
                                  m->max_tpl_slots <= MJ_EBB_MAX_TPL),
                                 "B%u CASES second_slot[%d]=%d out of range [0,%u)",
-                                bi, ci, (int)b->u.cases.second_slot[ci],
-                                m->max_tpl_slots);
+                                bi, ci, (int)sslot, m->max_tpl_slots);
+                /* Rule V53: CASES result storage and calling-convention consistency. */
+                MJ_VERIFY_CHECK(pslot < 0 || sslot < 0 || pslot != sslot,
+                                "B%u (V53): CASES outcome %d aliases result slot %d",
+                                bi, ci, (int)pslot);
+                if (pslot >= 0) {
+                    MJ_VERIFY_CHECK(
+                        cinfo->outcomes != NULL &&
+                        cinfo->outcomes[ci].payload != _PyTRACE_PART_NONE,
+                        "B%u (V53): CASES %s outcome %d requests payload_slot=%d "
+                        "without a defined payload part",
+                        bi, cinfo->name, ci, (int)pslot);
+                }
+                if (sslot >= 0) {
+                    MJ_VERIFY_CHECK(
+                        cinfo->out == _PyTRACE_OUT_SLOT &&
+                        b->u.cases.call_nargs > 0 &&
+                        b->u.cases.call_out_slot != _PyJIT_NO_REF &&
+                        b->u.cases.call_args[b->u.cases.call_nargs - 1] == b->u.cases.call_out_slot,
+                        "B%u (V53): CASES %s outcome %d requests second_slot=%d "
+                        "without compatible _PyTRACE_OUT_SLOT / call_out_slot",
+                        bi, cinfo->name, ci, (int)sslot);
+                }
             }
             return b->u.cases.ncases;
         }
@@ -1174,6 +1205,93 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
 
     PyMem_RawFree(reach);
     PyMem_RawFree(q);
+}
+
+/* Rule V54: validate that a proposed MJ_FIXUP_REMAT_SLOT regional rewrite
+ * keeps source frame slot `rslot` strictly invariant across the producer
+ * block tail and every block in the region up to its retirement `clr_k`:
+ * no store/alias of `rslot`, no own.Close (including _PyJIT_CLOSE_NODRAIN),
+ * and no release/frame-mutating/frame-observing op may intervene. */
+static void
+mj_verify_v54_scan_range(const MJMethod *m, uint32_t bi, uint32_t start_k,
+                         uint32_t end_k, int16_t rslot, int check_term)
+{
+    MJVerifyStage stage = MJ_VERIFY_RC;
+    const char *detail = "V54";
+    const MJBlock *b = &m->blocks[bi];
+    const _PyJitIR *ir = b->ir;
+    for (uint32_t k = start_k; k < end_k; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        int sl = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+            MJ_VERIFY_CHECK(
+                sl != rslot,
+                "B%u %%%u (V54): rematerialized slot %d overwritten",
+                bi, k, (int)rslot);
+            continue;
+        }
+        if (mj_is_cur_frame_slot_load(ir, ins, &sl)) {
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots)
+        {
+            MJ_VERIFY_CHECK(
+                ins->imm >= 0 && ins->imm != rslot,
+                "B%u %%%u (V54): rematerialized slot %d aliased by AddressAt(%lld)",
+                bi, k, (int)rslot, (long long)ins->imm);
+            continue;
+        }
+        MJ_VERIFY_CHECK(
+            ins->op != _PyJIT_OP_own_Close,
+            "B%u %%%u (V54): rematerialized slot %d crosses own.Close (flags=0x%llx)",
+            bi, k, (int)rslot, (unsigned long long)ins->imm);
+        MJ_VERIFY_CHECK(
+            !_PyJitOp_MayRelease(ins->op),
+            "B%u %%%u (V54): rematerialized slot %d crosses release op %s",
+            bi, k, (int)rslot, _PyJit_Ops[ins->op].name);
+        MJ_VERIFY_CHECK(
+            !_PyMethodJit_OpCanWriteFrameSlots(ins),
+            "B%u %%%u (V54): rematerialized slot %d crosses frame-writing op %s",
+            bi, k, (int)rslot, _PyJit_Ops[ins->op].name);
+        MJ_VERIFY_CHECK(
+            !_PyMethodJit_InsCanObserveFrameSlots(ir, ins),
+            "B%u %%%u (V54): rematerialized slot %d crosses frame-observing op %s",
+            bi, k, (int)rslot, _PyJit_Ops[ins->op].name);
+    }
+    if (check_term && b->term == MJ_TERM_CASES) {
+        const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
+        MJ_VERIFY_CHECK(
+            !ci->frame_args && !ci->binds_args && !ci->dead_frame &&
+            !_PyJitOp_MayRelease(b->u.cases.call_op) &&
+            !_PyJitOp_WritesField(b->u.cases.call_op, _PyJIT_FIELD_Frame_slots),
+            "B%u (V54): rematerialized slot %d crosses unsafe CASES %s",
+            bi, (int)rslot, ci->name);
+    }
+}
+
+void
+_PyMethodJit_VerifyRematSlotV54(const MJMethod *m, uint32_t dom_bid,
+                                uint32_t st_k, int16_t rslot,
+                                const uint32_t *bids, const int32_t *clr_ks,
+                                int nblks)
+{
+    MJVerifyStage stage = MJ_VERIFY_RC;
+    const char *detail = "V54";
+    MJ_VERIFY_CHECK(rslot >= 0 && dom_bid < m->nblocks,
+                    "B%u (V54): invalid remat slot %d", dom_bid, (int)rslot);
+    const MJBlock *dom = &m->blocks[dom_bid];
+    MJ_VERIFY_CHECK(st_k < dom->ir->nins,
+                    "B%u (V54): st_k=%u >= nins=%u", dom_bid, st_k, dom->ir->nins);
+    mj_verify_v54_scan_range(m, dom_bid, st_k + 1, dom->ir->nins, rslot, 1);
+    for (int i = 0; i < nblks; i++) {
+        uint32_t bi = bids[i];
+        MJ_VERIFY_CHECK(bi < m->nblocks,
+                        "B%u (V54): region block out of range", bi);
+        const MJBlock *b = &m->blocks[bi];
+        uint32_t end_k = (clr_ks[i] >= 0) ? (uint32_t)clr_ks[i] : b->ir->nins;
+        mj_verify_v54_scan_range(m, bi, 0, end_k, rslot, clr_ks[i] < 0);
+    }
 }
 
 #undef MJ_VERIFY_CHECK

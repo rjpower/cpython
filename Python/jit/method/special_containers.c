@@ -2023,6 +2023,11 @@ emit_dict_int_probe1_block(const MJDictProbeSpec *spec, Py_hash_t const_hash,
 static int32_t
 emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
                            Py_hash_t const_hash, int is_u16, uint8_t is_cold);
+#ifdef _Py_COMPACT_ASCII_OBJECT
+static int32_t
+emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
+                             Py_hash_t const_hash, int is_u16);
+#endif
 
 /* Shared width-specialized (u8 or u16) dict probe-0 tail for GET / CONTAINS:
  * loads 1-byte (u8) or 2-byte (u16) index via _PyJitIntrinsic_EmitDictLoadIndexWidth
@@ -2191,11 +2196,26 @@ be_emit_dict_probe0_core(MJBlockEmit *be, const MJDictProbeSpec *spec,
         }
     }
     else if (key_mode == MJ_DICT_KMODE_STR) {
-        p1_u8 = emit_dict_str_probe1_block(spec, const_ko, const_hash, 0, 1);
-        p1_u16 = emit_dict_str_probe1_block(spec, const_ko, const_hash, 1, u16_cold);
-        if (p1_u8 < 0 || p1_u16 < 0) {
-            return -1;
+        if (const_ko == NULL) {
+            p1_u8 = emit_dict_str_probe1_block(spec, const_ko, const_hash, 0, 1);
+            p1_u16 = emit_dict_str_probe1_block(spec, const_ko, const_hash, 1, u16_cold);
+            if (p1_u8 < 0 || p1_u16 < 0) {
+                return -1;
+            }
         }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+        else if (mj_has_compact_ascii_layout() &&
+                 PyUnicode_IS_COMPACT_ASCII(const_ko) &&
+                 PyUnicode_GET_LENGTH(const_ko) >= 1 &&
+                 PyUnicode_GET_LENGTH(const_ko) <= 16)
+        {
+            p1_u8 = emit_dict_str_const_eq_block(spec, const_ko, const_hash, 0);
+            p1_u16 = emit_dict_str_const_eq_block(spec, const_ko, const_hash, 1);
+            if (p1_u8 < 0 || p1_u16 < 0) {
+                return -1;
+            }
+        }
+#endif
     }
 
     /* Hot u8 path: 3 <= dk_log2_size <= 7 (sub 3; cmp 5; jae u16_bid). */
@@ -2431,7 +2451,24 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     _PyJitRef me_key0 = _PyMethodJit_BeLoadAtOff(&p1, ep0, key_disp, _PyJIT_REP_PTR);
     _PyJitRef me_hash0 = _PyMethodJit_BeLoadFieldCached(
         &p1, me_key0, _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(&p1, _PyJIT_OP_arith_Ne, me_hash0, hash, fb) < 0) {
+    int32_t same_hash_bid = fb;
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    uint16_t eq_tpl = 0;
+    int32_t eq_bid = -1;
+    if (const_ko == NULL && mj_has_compact_ascii_layout() &&
+        spec->next_slot != NULL &&
+        special_try_alloc_tpl(m, spec->next_slot, 2, &eq_tpl))
+    {
+        eq_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+        if (eq_bid < 0) {
+            return -1;
+        }
+        same_hash_bid = eq_bid;
+        _PyMethodJit_BeStoreTpl(&p1, eq_tpl, ep0);
+        _PyMethodJit_BeStoreTpl(&p1, (uint16_t)(eq_tpl + 1), me_key0);
+    }
+#endif
+    if (be_guard_cmp(&p1, _PyJIT_OP_arith_Ne, me_hash0, hash, same_hash_bid) < 0) {
         return -1;
     }
 
@@ -2465,8 +2502,155 @@ emit_dict_str_probe1_block(const MJDictProbeSpec *spec, PyObject *const_ko,
     }
     be_block(&p1)->term = MJ_TERM_JUMP;
     be_block(&p1)->succ[0] = spec->hit_bid;
+
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    if (eq_bid >= 0) {
+        /* Same 64-bit hash, distinct exact-str pointers: inline compact-ASCII
+         * 8..16-byte word equality to hit without C lookup/memcmp on non-interned
+         * keys (YAML/JSON/msgspec/SQLite/URLs). */
+        MJBlockEmit eq;
+        _PyMethodJit_BeInit(&eq, m, eq_bid, spec->site->py_word, spec->phase, NULL);
+        _PyJitRef e_ep = _PyMethodJit_BeLoadTpl(&eq, eq_tpl, _PyJIT_REP_PTR);
+        _PyJitRef e_mk = _PyMethodJit_BeLoadTpl(&eq, (uint16_t)(eq_tpl + 1), _PyJIT_REP_PTR);
+        _PyJitRef ek = dict_spec_load(&eq, spec, spec->key_slot);
+        _PyJitRef eko = _PyMethodJit_BeEmitUnary(&eq, _PyJIT_OP_val_AsObject,
+                                                 _PyJIT_REP_PTR, ek);
+        _PyJitRef f0 = _PyMethodJit_BeLoadFieldCached(
+            &eq, e_mk, _PyJIT_FIELD_Unicode_flags, _PyJIT_REP_I64, -1);
+        _PyJitRef f1 = _PyMethodJit_BeLoadFieldCached(
+            &eq, eko, _PyJIT_FIELD_Unicode_flags, _PyJIT_REP_I64, -1);
+        _PyJitRef fboth = be_arith_i64(&eq, _PyJIT_OP_arith_And, f0, f1);
+        _PyJitRef mask = _PyMethodJit_BeConst(
+            &eq, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+        _PyJitRef masked = be_arith_i64(&eq, _PyJIT_OP_arith_And, fboth, mask);
+        if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, masked, mask, fb) < 0) {
+            return -1;
+        }
+        _PyJitRef len0 = _PyMethodJit_BeLoadFieldCached(
+            &eq, e_mk, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+        _PyJitRef len1 = _PyMethodJit_BeLoadFieldCached(
+            &eq, eko, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+        if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, len0, len1, fb) < 0) {
+            return -1;
+        }
+        _PyJitRef tail = be_arith_i64(
+            &eq, _PyJIT_OP_arith_Sub, len0,
+            _PyMethodJit_BeConst(&eq, _PyJIT_REP_I64, 8));
+        if (be_guard_cmp(&eq, _PyJIT_OP_arith_LtU, tail,
+                         _PyMethodJit_BeConst(&eq, _PyJIT_REP_I64, 9), fb) < 0) {
+            return -1;
+        }
+        int64_t data_off = (int64_t)sizeof(PyASCIIObject);
+        _PyJitRef a0 = _PyMethodJit_BeLoadAtOff(&eq, e_mk, data_off, _PyJIT_REP_I64);
+        _PyJitRef b0 = _PyMethodJit_BeLoadAtOff(&eq, eko, data_off, _PyJIT_REP_I64);
+        if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, a0, b0, fb) < 0) {
+            return -1;
+        }
+        _PyJitRef p0 = _PyMethodJit_BeEmitBinop(
+            &eq, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, e_mk, tail);
+        _PyJitRef p1p = _PyMethodJit_BeEmitBinop(
+            &eq, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, eko, tail);
+        _PyJitRef a1 = _PyMethodJit_BeLoadAtOff(&eq, p0, data_off, _PyJIT_REP_I64);
+        _PyJitRef b1 = _PyMethodJit_BeLoadAtOff(&eq, p1p, data_off, _PyJIT_REP_I64);
+        if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, a1, b1, fb) < 0) {
+            return -1;
+        }
+        _PyJitRef ev = _PyMethodJit_BeLoadAtOff(&eq, e_ep, val_disp, _PyJIT_REP_WORD);
+        if (be_guard_cmp(&eq, _PyJIT_OP_arith_Ne, ev,
+                         _PyMethodJit_BeConst(&eq, _PyJIT_REP_WORD, 0), fb) < 0) {
+            return -1;
+        }
+        if (spec->op_kind == MJ_DICT_OP_GET) {
+            _PyMethodJit_BeStoreTpl(&eq, (uint16_t)spec->hit_pslot, ev);
+        }
+        be_block(&eq)->term = MJ_TERM_JUMP;
+        be_block(&eq)->succ[0] = spec->hit_bid;
+    }
+#endif
     return m->failed ? -1 : bid;
 }
+
+#ifdef _Py_COMPACT_ASCII_OBJECT
+/* Compact cold block for constant 1..16-byte compact-ASCII dict lookups when
+ * probe-0 finds a non-identical string key (e.g., YAML/JSON/msgspec-decoded
+ * records): checks compact-ASCII flag, length, and 1-2 immediate word compares
+ * to hit directly without a C lookup or memcmp. */
+static int32_t
+emit_dict_str_const_eq_block(const MJDictProbeSpec *spec, PyObject *const_ko,
+                             Py_hash_t const_hash, int is_u16)
+{
+    if (spec->op_kind == MJ_DICT_OP_STORE) {
+        return spec->fallback_bid;
+    }
+    MJMethod *m = spec->site->m;
+    int32_t fb = spec->fallback_bid;
+    int32_t bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (bid < 0) {
+        return -1;
+    }
+    MJBlockEmit eq;
+    _PyMethodJit_BeInit(&eq, m, bid, spec->site->py_word, spec->phase, NULL);
+    _PyJitRef d = dict_spec_load(&eq, spec, spec->dict_slot);
+    _PyJitRef do_ = _PyMethodJit_BeEmitUnary(&eq, _PyJIT_OP_val_AsObject,
+                                             _PyJIT_REP_PTR, d);
+    _PyJitRef keys = _PyMethodJit_BeLoadFieldCached(
+        &eq, do_, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    _PyJitRef log2 = _PyMethodJit_BeLoadFieldCached(
+        &eq, keys, _PyJIT_FIELD_DictKeys_log2_size, _PyJIT_REP_I64, -1);
+    _PyJitRef hash = (const_hash != -1)
+        ? _PyMethodJit_BeConst(&eq, _PyJIT_REP_I64, (int64_t)const_hash)
+        : _PyMethodJit_BeLoadFieldCached(
+              &eq,
+              _PyMethodJit_BeConst(&eq, _PyJIT_REP_PTR,
+                                   (int64_t)(uintptr_t)const_ko),
+              _PyJIT_FIELD_Unicode_hash, _PyJIT_REP_I64, -1);
+    _PyJitRef size = _PyJIT_NO_REF;
+    _PyJitRef slot0 = be_pow2_mask_slot(&eq, log2, hash, &size);
+    MJIntrinsicSinkCtx sctx = { .be = &eq, .fallback_bid = fb };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef idx_bytes = _PyJIT_NO_REF;
+    int64_t empty_val = 0, limit = 0;
+    _PyJitRef ix0 = _PyJitIntrinsic_EmitDictLoadIndexWidth(
+        &sink, keys, size, slot0, is_u16, &idx_bytes, &empty_val, &limit);
+    int64_t key_disp = 0, val_disp = 0;
+    _PyJitRef ep0 = _PyJitIntrinsic_EmitDictEntryAddr(
+        &sink, keys, idx_bytes, ix0, 0, &key_disp, &val_disp);
+    _PyJitRef me_key0 = _PyMethodJit_BeLoadAtOff(&eq, ep0, key_disp, _PyJIT_REP_PTR);
+    _PyJitRef f0 = _PyMethodJit_BeLoadFieldCached(
+        &eq, me_key0, _PyJIT_FIELD_Unicode_flags, _PyJIT_REP_I64, -1);
+    _PyJitRef mask = _PyMethodJit_BeConst(
+        &eq, _PyJIT_REP_I64, (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+    _PyJitRef masked = be_arith_i64(&eq, _PyJIT_OP_arith_And, f0, mask);
+    if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, masked, mask, fb) < 0) {
+        return -1;
+    }
+    Py_ssize_t clen = PyUnicode_GET_LENGTH(const_ko);
+    _PyJitRef len0 = _PyMethodJit_BeLoadFieldCached(
+        &eq, me_key0, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(&eq, _PyJIT_OP_arith_Eq, len0,
+                     _PyMethodJit_BeConst(&eq, _PyJIT_REP_I64, (int64_t)clen),
+                     fb) < 0) {
+        return -1;
+    }
+    const uint8_t *cdata = (const uint8_t *)PyUnicode_1BYTE_DATA(const_ko);
+    _PyJitRef ok = _PyJitIntrinsic_EmitAsciiBytesEq(
+        &sink, me_key0, (int64_t)sizeof(PyASCIIObject), cdata, clen);
+    if (_PyMethodJit_BeEmitGuard(&eq, ok, fb) < 0) {
+        return -1;
+    }
+    _PyJitRef me_val0 = _PyMethodJit_BeLoadAtOff(&eq, ep0, val_disp, _PyJIT_REP_WORD);
+    if (be_guard_cmp(&eq, _PyJIT_OP_arith_Ne, me_val0,
+                     _PyMethodJit_BeConst(&eq, _PyJIT_REP_WORD, 0), fb) < 0) {
+        return -1;
+    }
+    if (spec->op_kind == MJ_DICT_OP_GET) {
+        _PyMethodJit_BeStoreTpl(&eq, (uint16_t)spec->hit_pslot, me_val0);
+    }
+    be_block(&eq)->term = MJ_TERM_JUMP;
+    be_block(&eq)->succ[0] = spec->hit_bid;
+    return m->failed ? -1 : bid;
+}
+#endif
 
 /* Out-of-line 32-bit index (16 <= log2 <= 31) string-key dict probe block.
  * Sole predecessor is the unified u8/u16 hot block after verifying
@@ -2704,8 +2888,25 @@ _PyMethodSpecial_EmitDictProbe0(MJBlockEmit *be, const MJDictProbeSpec *spec,
 }
 
 static int
-try_inline_dict_first_probe(const MJInlineSite *site, MJBlockEmit *be,
-                            const _PyJitRef *args,
+dict_fb_wants_subclass(const _PyFbHeader *fh)
+{
+    if (fh == NULL || fh->kind != FB_BINARY) {
+        return 0;
+    }
+    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+    if (fb->lhs_version == 0 ||
+        fb->lhs_version == PyDict_Type.tp_version_tag)
+    {
+        return 0;
+    }
+    PyTypeObject *tp = _PyType_LookupByVersion(fb->lhs_version);
+    return tp != NULL && (tp->tp_flags & Py_TPFLAGS_DICT_SUBCLASS) != 0;
+}
+
+static int
+try_inline_dict_first_probe(const MJInlineSite *site, uint16_t *next_slot,
+                            MJBlockEmit *be,
+                            const _PyJitRef *args, const _PyFbHeader *fh,
                             int32_t hit_bid, int16_t hit_pslot,
                             int32_t absent_bid)
 {
@@ -2772,7 +2973,9 @@ try_inline_dict_first_probe(const MJInlineSite *site, MJBlockEmit *be,
         .empty_bid = empty_bid,
         .fallback_bid = fallback_bid,
         .phase = be->frame_phase,
-        .allow_dict_subclass = (empty_bid == absent_bid) ? 1 : 0,
+        .allow_dict_subclass = (empty_bid == absent_bid &&
+                                dict_fb_wants_subclass(fh)) ? 1 : 0,
+        .next_slot = next_slot,
     };
     if (_PyMethodSpecial_EmitDictProbe0(be, &spec, args[0], args[1], _PyJIT_NO_REF,
                                   kkind, const_ko, const_hash) < 0) {
@@ -3059,6 +3262,7 @@ be_emit_dict_store_with_gc_guard(MJBlockEmit *be, const MJDictProbeSpec *spec,
 static int
 try_inline_dict_store(const MJInlineSite *site, uint16_t *next_slot,
                       MJBlockEmit *be, const _PyJitRef *args,
+                      const _PyFbHeader *fh,
                       int32_t ok_bid, int32_t err_bid)
 {
     MJMethod *m = site->m;
@@ -3116,7 +3320,7 @@ try_inline_dict_store(const MJInlineSite *site, uint16_t *next_slot,
         .use_tpl_slots = 0,
         .take_kv = 0,
         .allow_empty_insert = (kkind != MJ_DKEY_CONST_PTR),
-        .allow_dict_subclass = 1,
+        .allow_dict_subclass = dict_fb_wants_subclass(fh) ? 1 : 0,
         .next_slot = next_slot,
     };
     return be_emit_dict_store_with_gc_guard(
@@ -5901,7 +6105,7 @@ _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                              fh, succ[0], succ[1], succ[2]);
     }
     if (call_op == _PyJIT_OP_obj_DictFirstProbe && ncases == 2 && nargs == 2) {
-        return try_inline_dict_first_probe(site, be, args,
+        return try_inline_dict_first_probe(site, next_slot, be, args, fh,
                                            succ[0], pslot[0], succ[1]);
     }
     if (call_op == _PyJIT_OP_obj_DictContains && ncases == 3 && nargs == 2) {
@@ -5909,7 +6113,8 @@ _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                         succ[0], succ[1], succ[2]);
     }
     if (call_op == _PyJIT_OP_obj_DictStore && ncases == 2 && nargs == 3) {
-        return try_inline_dict_store(site, next_slot, be, args, succ[0], succ[1]);
+        return try_inline_dict_store(site, next_slot, be, args, fh,
+                                     succ[0], succ[1]);
     }
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
     if (call_op == _PyJIT_OP_obj_DictPut && ncases == 2 && nargs == 3) {

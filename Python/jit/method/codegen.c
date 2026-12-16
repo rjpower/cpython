@@ -4503,7 +4503,11 @@ mj_prepare_code_stream_targets(MJEmitCtx *ec)
                 (hdr_h == ROP_HANDLER_ForIter_List ||
                  hdr_h == ROP_HANDLER_ForIter_Tuple ||
                  hdr_h == ROP_HANDLER_ForIter_Range ||
+                 hdr_h == ROP_HANDLER_ForIter_Dict ||
                  hdr_h == ROP_HANDLER_ForIter_DictItems ||
+                 hdr_h == ROP_HANDLER_ForIter_DictValues ||
+                 hdr_h == ROP_HANDLER_ForIter_Set ||
+                 hdr_h == ROP_HANDLER_ForIter_FrozenSet ||
                  hdr_h == ROP_HANDLER_ForIter_Indexed ||
                  hdr_h == ROP_HANDLER_ForIter_Gen);
             MJBlock *hdr = &m->blocks[blk->succ[0]];

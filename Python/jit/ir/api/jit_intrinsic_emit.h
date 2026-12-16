@@ -93,7 +93,7 @@ extern _PyJitRef _PyJitIntrinsic_EmitDictEntryAddr(
 /* Shared straight-line single-probe dict.get(key[, default]) fast path on a
  * combined dict with 1-byte or 2-byte indices (3 <= dk_log2_size <= 15). */
 extern int _PyJitIntrinsic_EmitDictGetHit(
-    const _PyJitEmitSink *s, int key_kind,
+    const _PyJitEmitSink *s, int key_kind, int allow_dict_subclass,
     _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef default_val,
     PyObject *const_ko, Py_hash_t const_hash, _PyJitRef *out_res);
 
@@ -243,6 +243,7 @@ typedef struct {
  * 3 <= dk_log2_size <= 15, exact str / inline int / const ptr keys). */
 extern int _PyJitIntrinsic_EmitDictSetItemOverwrite(
     const _PyJitEmitSink *s, int key_kind, int take_kv, int val_gc_state,
+    int allow_dict_subclass,
     _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
     PyObject *const_ko, Py_hash_t const_hash);
 
@@ -250,7 +251,8 @@ extern int _PyJitIntrinsic_EmitDictSetItemOverwrite(
  * dict, u8 or u16, exact str / inline int keys). */
 extern int _PyJitIntrinsic_EmitDictSetItemEmpty(
     const _PyJitEmitSink *s, int key_kind, int is_u16, int take_kv,
-    int val_gc_state, _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
+    int val_gc_state, int allow_dict_subclass,
+    _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
     PyObject *const_ko, Py_hash_t const_hash);
 
 /* Shared CFG-capable dict[key] = val probe-0 overwrite + empty-slot insert

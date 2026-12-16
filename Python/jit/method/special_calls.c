@@ -101,8 +101,8 @@ expand_start_frame(MJMethod *m, uint32_t w)
     };
     (void)_PyMethodJit_BeEmit(&be, &gi, ga);
 
-    /* Inline _PyRop_frame_InitImage when nconst <= 12 and there are no freevars */
-    if (m->exec->nconst <= 12 && m->code->co_nfreevars == 0 &&
+    /* Inline _PyRop_frame_InitImage when nconst <= 20 and there are no freevars */
+    if (m->exec->nconst <= 20 && m->code->co_nfreevars == 0 &&
         (m->exec->nconst == 0 || m->exec->const_image != NULL)) {
         _PyJitRef ip = _PyMethodJit_BeConst(
             &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[w]);

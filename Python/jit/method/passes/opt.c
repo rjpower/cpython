@@ -5208,7 +5208,7 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         dt = NULL;
     }
     uint32_t nb = m->nblocks;
-    if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+    if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL || !m->exec->jit_has_loop) {
         return rc;
     }
     uint32_t pc_s[256];

@@ -392,8 +392,7 @@ emit_mj_epilogue(_PyJitCodegen *c, const _PyJitMethodEmit *m)
         uint32_t total = c->frame_size + 8u * (uint32_t)c->npushes;
         a64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
         emit_restore_fp_lr_at_top(&c->a, total);
-        a64_add_imm(&c->a, A64_SP, A64_SP, (int64_t)total);
-        a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, 0);
+        _PyJitA64_EmitSpAddCfi(&c->a, total, total);
         return;
     }
     emit_mj_ret_epilogue(c, m);
@@ -511,8 +510,7 @@ _PyMethodTarget_EmitW0InlineEntry(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         a64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
         uint32_t off = c->a.len;
         if (total > 0) {
-            a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)total);
-            a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, total);
+            _PyJitA64_EmitStackAlloc(&c->a, total, 0, &_PyTraceTarget_TailAbi);
             emit_save_fp_lr_at_top(&c->a, total);
         }
         if (m->has_fast_entry) {
@@ -2640,7 +2638,11 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
                                     int *shared_prologue_emitted,
                                     uint32_t *entry_off)
 {
-    _PyJitA64_EnsureDivertVeneer((const void *)_PyEval_JitDiverted);
+    if (_PyJitA64_EnsureDivertVeneer((const void *)_PyEval_JitDiverted) < 0) {
+        _PyJitAsm_Error(&c->a, "failed to allocate AArch64 divert veneer");
+        return;
+    }
+    (void)above;
     int n_need_sp = 0;
     if (needs_prologue) {
         a64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
@@ -2700,9 +2702,9 @@ _PyMethodTarget_EmitExternalEntries(_PyJitCodegen *c,
         else if (inline_this_pass) {
             uint32_t total = c->frame_size + 8u * (uint32_t)c->npushes;
             if (total > 0) {
+                assert(above + c->frame_size == total);
                 a64_cfi(&c->a, _PyJIT_CFI_REMEMBER, 0, 0);
-                a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)total);
-                a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + c->frame_size);
+                _PyJitA64_EmitStackAlloc(&c->a, total, 0, &_PyTraceTarget_TailAbi);
                 emit_save_fp_lr_at_top(&c->a, total);
             }
             if (m->has_fast_entry) {

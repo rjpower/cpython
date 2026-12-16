@@ -776,7 +776,8 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
         if (!seen[bi]) {
             continue;
         }
-        const _PyJitIR *ir = m->blocks[bi].ir;
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
         MJVerifyTplBits cur = def_in[bi];
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
@@ -790,6 +791,19 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 mj_tpl_bits_set(&cur, ins->imm);
             }
         }
+        /* B23: check implicit fast-return tpl_slot reads at block exit. */
+        if (b->has_fast_ret >= 1) {
+            MJ_VERIFY_CHECK(
+                mj_tpl_bits_has(cur, b->fast_ret_slot0),
+                "B%u (B23): fast_ret_slot0=%d reads uninitialized tpl_slot",
+                bi, (int)b->fast_ret_slot0);
+        }
+        if (b->has_fast_ret >= 2) {
+            MJ_VERIFY_CHECK(
+                mj_tpl_bits_has(cur, b->fast_ret_slot1),
+                "B%u (B23): fast_ret_slot1=%d reads uninitialized tpl_slot",
+                bi, (int)b->fast_ret_slot1);
+        }
     }
 
     PyMem_RawFree(def_in);
@@ -798,15 +812,32 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
     PyMem_RawFree(wq);
 }
 
-/* Rule 42a & Rule 45 (V45): verify every guard target, terminator successor,
- * aux edge well-formedness, and unused succ[nsucc..] == -1 on a terminated
- * block, plus in-range target bounds in [0, m->nblocks). */
+/* Rule 42a, Rule 45 (V45), and Rule V50: prevalidate terminator cardinality
+ * (CASES ncases <= MJ_MAX_CASES) and guard capacity BEFORE reading b->succ[]
+ * or b->guard_targets[], verify aux edges and unused succ[nsucc..] == -1 on
+ * every terminated block (including unreachable blocks), and check target
+ * bounds in [0, m->nblocks). */
 static void
 mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
                         MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
     uint32_t nb = m->nblocks;
+    /* Rule V50: prevalidate backing capacities and CASES ncases <= MJ_MAX_CASES
+     * BEFORE reading b->succ[] or b->guard_targets[] (even on unreachable
+     * malformed blocks). */
+    MJ_VERIFY_CHECK(b->nguards <= b->guards_cap,
+                    "B%u (V50): nguards=%u > guards_cap=%u",
+                    bi, (unsigned)b->nguards, (unsigned)b->guards_cap);
+    if (b->term == MJ_TERM_CASES) {
+        MJ_VERIFY_CHECK(b->u.cases.ncases <= MJ_MAX_CASES,
+                        "B%u (V50): CASES ncases=%u > MJ_MAX_CASES=%u",
+                        bi, (unsigned)b->u.cases.ncases, (unsigned)MJ_MAX_CASES);
+    }
+    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+    MJ_VERIFY_CHECK(nsucc >= 0 && nsucc <= MJ_MAX_CASES,
+                    "B%u (V50): term nsucc=%d out of range [0,%u]",
+                    bi, nsucc, (unsigned)MJ_MAX_CASES);
     const char *aux_err = NULL;
     MJ_VERIFY_CHECK(_PyMethodOpt_BlockVerifyAuxEdges(b, &aux_err) == 0,
                     "B%u (V45): %s", bi, aux_err != NULL ? aux_err : "aux-edge invariant failed");
@@ -816,7 +847,6 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
                         "B%u guard[%u]=%d out of range [0,%u)",
                         bi, (unsigned)g, tgt, nb);
     }
-    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
     for (int i = 0; i < nsucc; i++) {
         int32_t s = b->succ[i];
         MJ_VERIFY_CHECK(s >= 0 && (uint32_t)s < nb,
@@ -833,6 +863,133 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
                         "B%u aux_edge[%d]=%d out of range [0,%u)",
                         bi, i, eb, nb);
     }
+}
+
+/* Rule V51: verify expanded virtual-iterator loops never transition from
+ * their header or body_entry_bid directly to an unlowered interpreter exit
+ * (MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS) without materialization. */
+static void
+mj_verify_virtual_iters(const MJMethod *m, MJVerifyStage stage,
+                        const char *detail)
+{
+    uint32_t nb = m->nblocks;
+    for (int vid = 0; vid < m->nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->viters[vid];
+        if (!vl->expanded) {
+            continue;
+        }
+        MJ_VERIFY_CHECK(vl->header_bid >= 0 && (uint32_t)vl->header_bid < nb,
+                        "viter[%d] (V51): header_bid=%d out of range [0,%u)",
+                        vid, vl->header_bid, nb);
+        MJ_VERIFY_CHECK(vl->body_entry_bid >= 0 && (uint32_t)vl->body_entry_bid < nb,
+                        "viter[%d] (V51): body_entry_bid=%d out of range [0,%u)",
+                        vid, vl->body_entry_bid, nb);
+        MJTermKind body_term = m->blocks[vl->body_entry_bid].term;
+        MJ_VERIFY_CHECK(body_term != MJ_TERM_EXIT_INTERPRET &&
+                        body_term != MJ_TERM_EXIT_MISS,
+                        "viter[%d] (V51): body_entry_bid=B%d is unmaterialized "
+                        "interpreter exit (term=%d)",
+                        vid, vl->body_entry_bid, (int)body_term);
+        const MJBlock *hb = &m->blocks[vl->header_bid];
+        int hnsucc = _PyMethodOpt_BlockTermNSucc(hb);
+        for (int si = 0; si < hnsucc; si++) {
+            int32_t hs = hb->succ[si];
+            if (hs < 0 || (uint32_t)hs >= nb || hs == vl->done_bid) {
+                continue;
+            }
+            MJTermKind hst = m->blocks[hs].term;
+            MJ_VERIFY_CHECK(hst != MJ_TERM_EXIT_INTERPRET &&
+                            hst != MJ_TERM_EXIT_MISS,
+                            "viter[%d] (V51): header B%d succ[%d]=B%d transitions "
+                            "directly to interpreter exit without materialization",
+                            vid, vl->header_bid, si, hs);
+        }
+    }
+}
+
+/* Rule 44 & Rule 48 (V48): backward fixed-point must_raise[] over reachable
+ * blocks (including MJ_TERM_CASES).  Any block whose every exit (guards +
+ * terminator successors) must reach MJ_TERM_EXIT_RAISE runs with an active
+ * exception and must never contain a draining own.Close. */
+static void
+mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
+                     MJVerifyStage stage, const char *detail)
+{
+    uint32_t nb = m->nblocks;
+    assert(reach_nb == nb);
+    (void)reach_nb;
+    uint8_t *must_raise = PyMem_RawCalloc(nb, 1);
+    if (must_raise == NULL) {
+        mj_verify_fail(m->code, stage, detail,
+                       "verify skipped (OOM in must_raise)");
+        return;
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (reach[bi] && m->blocks[bi].term == MJ_TERM_EXIT_RAISE) {
+            must_raise[bi] = 1;
+        }
+    }
+    int mr_changed = 1;
+    while (mr_changed) {
+        mr_changed = 0;
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (!reach[bi] || must_raise[bi]) {
+                continue;
+            }
+            const MJBlock *b = &m->blocks[bi];
+            int term_raises = 0;
+            if (b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
+                must_raise[b->succ[0]]) {
+                term_raises = 1;
+            }
+            else if (b->term == MJ_TERM_BRANCH &&
+                     b->succ[0] >= 0 && b->succ[1] >= 0 &&
+                     must_raise[b->succ[0]] && must_raise[b->succ[1]]) {
+                term_raises = 1;
+            }
+            else if (b->term == MJ_TERM_CASES && b->u.cases.ncases > 0) {
+                int all_cases_raise = 1;
+                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                    if (b->succ[ci] < 0 || !must_raise[b->succ[ci]]) {
+                        all_cases_raise = 0;
+                        break;
+                    }
+                }
+                term_raises = all_cases_raise;
+            }
+            if (!term_raises) {
+                continue;
+            }
+            int guards_ok = 1;
+            for (uint16_t g = 0; g < b->nguards; g++) {
+                int32_t gt = b->guard_targets[g];
+                if (gt < 0 || !must_raise[gt]) {
+                    guards_ok = 0;
+                    break;
+                }
+            }
+            if (guards_ok) {
+                must_raise[bi] = 1;
+                mr_changed = 1;
+            }
+        }
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!must_raise[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_own_Close) {
+                MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
+                                "B%u %%%u: draining own.Close (imm=%lld) in must_raise block",
+                                bi, k, (long long)ins->imm);
+            }
+        }
+    }
+    PyMem_RawFree(must_raise);
 }
 
 void
@@ -928,6 +1085,9 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         {
             has_lease = 1;
         }
+        if (b->has_fast_ret >= 1) {
+            has_tpl_load = 1;
+        }
         for (uint32_t k = 0; k < b->ir->nins; k++) {
             uint16_t op = b->ir->ins[k].op;
             if (op == _PyJIT_OP_obj_BufferLeaseRelease) {
@@ -977,8 +1137,8 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         }
     }
 
-    /* Rule 42b: verify CFG target bounds and V45 invariants across every
-     * terminated block in m->blocks (including unreachable blocks). */
+    /* Rule 42b & Rule V50: verify CFG target bounds and V45/V50 invariants
+     * across every terminated block in m->blocks (including unreachable blocks). */
     for (uint32_t bi = 0; bi < nb; bi++) {
         const MJBlock *b = &m->blocks[bi];
         if (b->term != MJ_TERM_NONE) {
@@ -986,84 +1146,12 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         }
     }
 
-    /* Rule 44 & Rule 48 (V48): backward fixed-point must_raise[] over reachable
-     * blocks (including MJ_TERM_CASES).  Any block whose every exit (guards +
-     * terminator successors) must reach MJ_TERM_EXIT_RAISE runs with an active
-     * exception and must never contain a draining own.Close. */
-    uint8_t *must_raise = PyMem_RawCalloc(nb, 1);
-    if (must_raise == NULL) {
-        PyMem_RawFree(reach);
-        PyMem_RawFree(q);
-        mj_verify_fail(m->code, stage, detail,
-                       "verify skipped (OOM in must_raise)");
-        return;
+    /* Rule V51: virtual-iterator header/body materialization invariant. */
+    if (m->nviter_loops > 0) {
+        mj_verify_virtual_iters(m, stage, detail);
     }
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (reach[bi] && m->blocks[bi].term == MJ_TERM_EXIT_RAISE) {
-            must_raise[bi] = 1;
-        }
-    }
-    int mr_changed = 1;
-    while (mr_changed) {
-        mr_changed = 0;
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (!reach[bi] || must_raise[bi]) {
-                continue;
-            }
-            const MJBlock *b = &m->blocks[bi];
-            int term_raises = 0;
-            if (b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
-                must_raise[b->succ[0]]) {
-                term_raises = 1;
-            }
-            else if (b->term == MJ_TERM_BRANCH &&
-                     b->succ[0] >= 0 && b->succ[1] >= 0 &&
-                     must_raise[b->succ[0]] && must_raise[b->succ[1]]) {
-                term_raises = 1;
-            }
-            else if (b->term == MJ_TERM_CASES && b->u.cases.ncases > 0) {
-                int all_cases_raise = 1;
-                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                    if (b->succ[ci] < 0 || !must_raise[b->succ[ci]]) {
-                        all_cases_raise = 0;
-                        break;
-                    }
-                }
-                term_raises = all_cases_raise;
-            }
-            if (!term_raises) {
-                continue;
-            }
-            int guards_ok = 1;
-            for (uint16_t g = 0; g < b->nguards; g++) {
-                int32_t gt = b->guard_targets[g];
-                if (gt < 0 || !must_raise[gt]) {
-                    guards_ok = 0;
-                    break;
-                }
-            }
-            if (guards_ok) {
-                must_raise[bi] = 1;
-                mr_changed = 1;
-            }
-        }
-    }
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!must_raise[bi]) {
-            continue;
-        }
-        const MJBlock *b = &m->blocks[bi];
-        const _PyJitIR *ir = b->ir;
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
-            if (ins->op == _PyJIT_OP_own_Close) {
-                MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
-                                "B%u %%%u: draining own.Close (imm=%lld) in must_raise block",
-                                bi, k, (long long)ins->imm);
-            }
-        }
-    }
-    PyMem_RawFree(must_raise);
+
+    mj_verify_must_raise(m, reach, nb, stage, detail);
 
     if (has_lease || (has_tpl_load && m->max_tpl_slots > 0)) {
         uint8_t *is_ext_entry = PyMem_RawCalloc(nb, 1);

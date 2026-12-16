@@ -6212,13 +6212,10 @@ mj_viter_advance_seq_iter(PyValueBorrow seq_v, Py_ssize_t idx)
     if (Py_IS_TYPE(it, &PyListIter_Type)) {
         _PyListIterObject *li = (_PyListIterObject *)it;
         if (li->it_seq != NULL) {
-            if (idx >= PyList_GET_SIZE(li->it_seq)) {
-                li->it_index = -1;
-                Py_CLEAR(li->it_seq);
-            }
-            else {
-                li->it_index = idx;
-            }
+            /* B04: keep it_seq alive with it_index = idx even when
+             * idx >= len(seq), matching CPython's listiterator before next()
+             * observes exhaustion so regrown lists still yield appended items. */
+            li->it_index = idx;
         }
         return it;
     }
@@ -6624,6 +6621,15 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
                                               _PyJIT_REP_BOOL, rlen, rlen),
                 fail_bid) < 0)
         {
+            return -1;
+        }
+        /* B05: decline virtualization for ranges whose length cannot fit in
+         * the 45-bit virtual cursor index without overflowing on advance. */
+        _PyJitRef rlen_i = _PyMethodJit_BeEmitUnary(
+            &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, rlen);
+        if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, rlen_i,
+                         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK),
+                         fail_bid) < 0) {
             return -1;
         }
         be_block(&be)->term = MJ_TERM_JUMP;
@@ -7365,7 +7371,10 @@ viter_emit_materialize_tramp(MJMethod *m, const MJVirtualIterLoop *vl,
     MJBlock *eb = &m->blocks[err_bid];
     eb->term = MJ_TERM_EXIT_RAISE;
     eb->u.exit_raise.word = exit_w;
-    eb->u.exit_raise.entry = ROP_POINT_ForIter_Failed;
+    /* B19: only attach ROP_POINT_ForIter_Failed when raising at vl->for_w;
+     * body exit words use generic raise ingress (0) to avoid mismatched
+     * checkpoint metadata. */
+    eb->u.exit_raise.entry = (exit_w == vl->for_w) ? ROP_POINT_ForIter_Failed : 0;
     eb->u.exit_raise.use_frame_ip = 0;
     return entry_bid;
 }
@@ -7984,6 +7993,12 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     return m->failed ? -1 : slot_step_bid;
 }
 
+static int
+viter_is_exit_to_interp(MJTermKind term)
+{
+    return term == MJ_TERM_EXIT_INTERPRET || term == MJ_TERM_EXIT_MISS;
+}
+
 int
 _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
 {
@@ -7995,6 +8010,12 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
     int32_t done_bid = _PyMethodJit_TargetWordBlock(m, vl->done_w);
     int32_t interp_for = _PyMethodJit_GetInterpretBlock(m, vl->for_w);
     if (body_bid < 0 || done_bid < 0 || interp_for < 0) {
+        return -1;
+    }
+    /* B06: body_entry_bid must be a lowered block, never a direct unlowered
+     * interpreter exit that would bypass virtual-iterator finalization. */
+    if (viter_is_exit_to_interp(m->blocks[body_bid].term)) {
+        m->failed = 1;
         return -1;
     }
     vl->header_bid = entry_bid;
@@ -8072,6 +8093,13 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
     _PyJitRef idx = _PyMethodJit_BeEmitBinop(
         &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, raw,
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK));
+    /* B05: guard 45-bit virtual cursor index against overflow before advancing
+     * (idx == (1<<45)-1 would wrap next_i into bit 45 and decode as 0). */
+    if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, idx,
+                     _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK),
+                     mat_for_bid) < 0) {
+        return -1;
+    }
     _PyJitRef idx_stored = idx;
     _PyMethodJit_BeStoreTpl(&be, hc.raw_tpl, raw);
     _PyMethodJit_BeStoreTpl(&be, hc.idx_tpl, idx_stored);
@@ -8088,12 +8116,6 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
         return viter_emit_adj_zip_header(m, vl, &hc);
     }
     return viter_emit_slice_header(m, vl, &hc);
-}
-
-static int
-viter_is_exit_to_interp(MJTermKind term)
-{
-    return term == MJ_TERM_EXIT_INTERPRET || term == MJ_TERM_EXIT_MISS;
 }
 
 int

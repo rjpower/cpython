@@ -319,7 +319,11 @@ _PyTraceTarget_CountPass(_PyJitCodegen *c)
 void
 _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, int32_t save)
 {
-    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    intptr_t tls_off = _PyHonesty_ThreadOffset();
+    if (tls_off == _PyHonesty_NO_TLS_OFFSET || tls_off == 0) {
+        return;
+    }
+    int32_t at = (int32_t)tls_off;
     int32_t forbid_at = at + (int32_t)offsetof(_PyHonestyScope, forbid);
     int32_t name_at = at + (int32_t)offsetof(_PyHonestyScope, extern_name);
     x64_mov_fs_load(&c->a, R11, forbid_at);
@@ -337,7 +341,11 @@ _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, in
 void
 _PyTraceTarget_ScopeLeave(_PyJitCodegen *c, int32_t save)
 {
-    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    intptr_t tls_off = _PyHonesty_ThreadOffset();
+    if (tls_off == _PyHonesty_NO_TLS_OFFSET || tls_off == 0) {
+        return;
+    }
+    int32_t at = (int32_t)tls_off;
     x64_load(&c->a, R11, RSP, NO_INDEX, 1, save, 8, 0);
     x64_mov_fs_store(&c->a, R11, at + (int32_t)offsetof(_PyHonestyScope, forbid));
     x64_load(&c->a, R11, RSP, NO_INDEX, 1, save + 8, 8, 0);

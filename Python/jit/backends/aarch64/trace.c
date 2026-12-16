@@ -357,7 +357,11 @@ _PyTraceTarget_CountPass(_PyJitCodegen *c)
 void
 _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, int32_t save)
 {
-    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    intptr_t tls_off = _PyHonesty_ThreadOffset();
+    if (tls_off < 0) {
+        return;
+    }
+    int32_t at = (int32_t)tls_off;
     int32_t forbid_at = at + (int32_t)offsetof(_PyHonestyScope, forbid);
     int32_t name_at = at + (int32_t)offsetof(_PyHonestyScope, extern_name);
     a64_mrs_tpidr_el0(&c->a, A64_SCRATCH1);
@@ -374,7 +378,11 @@ _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, in
 void
 _PyTraceTarget_ScopeLeave(_PyJitCodegen *c, int32_t save)
 {
-    int32_t at = (int32_t)_PyHonesty_ThreadOffset();
+    intptr_t tls_off = _PyHonesty_ThreadOffset();
+    if (tls_off < 0) {
+        return;
+    }
+    int32_t at = (int32_t)tls_off;
     a64_mrs_tpidr_el0(&c->a, A64_SCRATCH1);
     a64_load(&c->a, A64_SCRATCH0, A64_SP, save, 8, 0);
     a64_store(&c->a, A64_SCRATCH0, A64_SCRATCH1,

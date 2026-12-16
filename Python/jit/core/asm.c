@@ -70,9 +70,11 @@ _PyJitAsm_BeginCold(_PyJitAsm *a)
 int
 _PyJitAsm_Label(_PyJitAsm *a)
 {
-    if (_PyJitAsm_Grow(a, (void **)&a->labels, &a->labels_cap, a->nlabels,
-                       sizeof(_PyJitLabel)) < 0) {
-        return 0;
+    if (a->failed ||
+        _PyJitAsm_Grow(a, (void **)&a->labels, &a->labels_cap, a->nlabels,
+                       sizeof(_PyJitLabel)) < 0)
+    {
+        return _PyJIT_NO_LABEL;
     }
     a->labels[a->nlabels] = (_PyJitLabel){UINT32_MAX, 0};
     return a->nlabels++;
@@ -81,6 +83,14 @@ _PyJitAsm_Label(_PyJitAsm *a)
 void
 _PyJitAsm_FixupKind(_PyJitAsm *a, int label, uintptr_t target, uint8_t kind)
 {
+    if (a->failed) {
+        return;
+    }
+    if (label != _PyJIT_NO_LABEL && (label < 0 || label >= a->nlabels)) {
+        assert(0 && "invalid label passed to _PyJitAsm_FixupKind");
+        _PyJitAsm_Error(a, "invalid label %d in fixup", label);
+        return;
+    }
     if (_PyJitAsm_Grow(a, (void **)&a->fixups, &a->fixups_cap, a->nfixups,
                        sizeof(_PyJitFixup)) == 0) {
         a->fixups[a->nfixups++] = (_PyJitFixup){

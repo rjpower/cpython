@@ -1709,11 +1709,13 @@ whole_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
         int was_unsealed = !is_data && !(memory.used[first] & PAGE_RX_BIT);
         int dropped = _PyJitOs_DiscardPages(code->start, count * page_size) == 0
             && _PyJitOs_Protect(code->start, count * page_size, JIT_PROT_NONE) == 0;
+        /* Balance the per-thread W^X write scope opened when this allocation
+         * was left unsealed, even if page discard/protect fails (B16). */
+        if (was_unsealed) {
+            _PyJitOs_CodeWriteEnd();
+        }
         assert(dropped);
         if (dropped) {
-            if (was_unsealed) {
-                _PyJitOs_CodeWriteEnd();
-            }
             memset(memory.used + first, PAGE_FREE, count);
             free_pool_pages_update(pool, is_data, first, count);
         }

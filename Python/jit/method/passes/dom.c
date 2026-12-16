@@ -1086,13 +1086,16 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     }
 }
 
-void
+int
 _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
 {
     uint32_t nb = dt->nb;
     memset(dt->idom, 0xFF, (size_t)(nb + 1) * sizeof(int32_t));
     dt->idom[dt->root] = (int32_t)dt->root;
-    int max_iters = has_be ? 16 : 1;
+    int max_iters = has_be
+        ? ((dt->nrpo + 2u > 64u) ? (int)(dt->nrpo + 2u) : 64)
+        : 1;
+    int converged = 0;
     for (int iter = 0; iter < max_iters; iter++) {
         int changed = 0;
         for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
@@ -1122,9 +1125,14 @@ _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
             }
         }
         if (!changed) {
+            converged = 1;
             break;
         }
     }
+    if (!has_be) {
+        converged = 1;
+    }
+    return converged;
 }
 
 /* Build reverse-edge lists ONLY for blocks that cold-rejoin / loop-cold
@@ -1678,7 +1686,11 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         }
     }
     if ((flags & MJ_DOM_F_IDOM) || has_be || has_cold_rejoin) {
-        _PyMethodOpt_DomComputeIdom(dt, cfg_has_be);
+        if (!_PyMethodOpt_DomComputeIdom(dt, cfg_has_be)) {
+            /* B21: fail closed when dominator fixed point does not converge. */
+            dt->idom[dt->root] = -1;
+            return 0;
+        }
     }
     else {
         dt->idom[dt->root] = cfg_has_be ? -2 : -1;

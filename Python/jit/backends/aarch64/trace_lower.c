@@ -390,24 +390,28 @@ lower_mem_store(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     _PyJitRef base_ref = args[0];
     _PyJitRef value = args[1];
     int width = _PyJitOp_MemWidth(ins->op);
-    int base = use_gpr(c, base_ref, A64_SCRATCH0);
     int32_t disp = (int32_t)ins->imm;
     if (c->ir->ins[value].rep == _PyJIT_REP_F64) {
         assert(width == 8);
+        /* B01: materialize FP constant before base because a64_load_f64_const()
+         * clobbers A64_SCRATCH0. */
         int x = use_xmm(c, value, A64_FPR_SCRATCH0);
+        int base = use_gpr(c, base_ref, A64_SCRATCH0);
         a64_str_d(&c->a, x, base, disp);
         return;
     }
-    int rv = use_gpr(c, value, A64_SCRATCH1);
-    /* If base == A64_SCRATCH0 and rv == A64_SCRATCH1, ensure disp fits without
-     * needing a third scratch register. */
-    if (base == A64_SCRATCH0 && rv == A64_SCRATCH1 &&
-        (disp < -256 || disp > 255) &&
-        !(disp >= 0 && (disp & (width - 1)) == 0 && (disp / width) < 4096))
-    {
-        a64_add_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, (int64_t)disp);
+    int base = use_gpr(c, base_ref, A64_SCRATCH0);
+    /* B02: fold large displacements into A64_SCRATCH0 BEFORE loading value into
+     * A64_SCRATCH1, because a64_add_imm() uses A64_SCRATCH1 as a temporary for
+     * displacements outside +-16 MiB. */
+    int disp_fits = (disp >= -256 && disp <= 255) ||
+        (disp >= 0 && (disp & (width - 1)) == 0 && (disp / width) < 4096);
+    if (!disp_fits) {
+        a64_add_imm(&c->a, A64_SCRATCH0, base, (int64_t)disp);
+        base = A64_SCRATCH0;
         disp = 0;
     }
+    int rv = use_gpr(c, value, A64_SCRATCH1);
     a64_store(&c->a, rv, base, disp, width);
 }
 
@@ -449,19 +453,24 @@ lower_store_field(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         emit_list_maintain_tracking(c, access.obj, value);
     }
 #endif
+    /* B01: materialize FP value before field_address() because
+     * a64_load_f64_const() clobbers A64_SCRATCH0 (which field_address may hold). */
+    int fx = -1;
+    if (c->ir->ins[value].rep == _PyJIT_REP_F64) {
+        fx = use_xmm(c, value, A64_FPR_SCRATCH0);
+    }
     int member;
     a64_address addr = field_address(c, &access, &member);
     if (member && _PyJit_Fields[access.field].shape == _PyJIT_SHAPE_INLINE) {
         _PyTRACE_FAIL(c, "%%%u: a store to an inline field's address", k);
     }
-    if (c->ir->ins[value].rep == _PyJIT_REP_F64) {
-        int x = use_xmm(c, value, A64_FPR_SCRATCH0);
+    if (fx >= 0) {
         if (addr.index == NO_INDEX) {
-            a64_str_d(&c->a, x, addr.base, addr.disp);
+            a64_str_d(&c->a, fx, addr.base, addr.disp);
         }
         else {
             emit_effective_addr(&c->a, A64_SCRATCH0, &addr);
-            a64_str_d(&c->a, x, A64_SCRATCH0, 0);
+            a64_str_d(&c->a, fx, A64_SCRATCH0, 0);
         }
         return;
     }
@@ -1258,6 +1267,11 @@ lower_floor_div_checked(_PyJitCodegen *c, _PyJitRef k,
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
     a64_sdiv_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
+    /* B11: disp_k >= 32768 uses A64_SCRATCH1 as address temp inside a64_store. */
+    if (disp_k >= 32768) {
+        load_into(c, A64_SCRATCH1, v.b);
+        a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
+    }
     a64_mul_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     load_into(c, A64_SCRATCH1, v.a);
     a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
@@ -1321,6 +1335,10 @@ lower_mod_scaled(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_ModScaled v)
     a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
     uint32_t d1 = a64_cbz_fwd(&c->a, A64_SCRATCH0);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
+    if (disp_k >= 32768) {
+        load_into(c, A64_SCRATCH1, v.b);
+        a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
+    }
     a64_eor_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_cmp_imm(&c->a, A64_SCRATCH0, 0);
     a64_load(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8, 0);
@@ -1368,8 +1386,12 @@ lower_lshift_checked(_PyJitCodegen *c, _PyJitRef k,
     a64_cmp_imm(&c->a, A64_SCRATCH1, 63);
     a64_b_cond(&c->a, A64_CC_GT, exit);
     a64_lsl_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
-    a64_asr_rr(&c->a, A64_SCRATCH1, A64_SCRATCH0, A64_SCRATCH1);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
+    if (disp_k >= 32768) {
+        load_into(c, A64_SCRATCH1, v.b);
+        a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
+    }
+    a64_asr_rr(&c->a, A64_SCRATCH1, A64_SCRATCH0, A64_SCRATCH1);
     load_into(c, A64_SCRATCH0, v.a);
     a64_cmp_rr(&c->a, A64_SCRATCH1, A64_SCRATCH0);
     a64_b_cond(&c->a, A64_CC_NE, exit);
@@ -1472,6 +1494,10 @@ lower_mul_checked(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_MulChecked v)
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
     a64_mul_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
+    if (disp_k >= 32768) {
+        load_into(c, A64_SCRATCH1, v.b);
+        a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
+    }
     load_into(c, A64_SCRATCH0, v.a);
     a64_smulh(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_load(&c->a, A64_SCRATCH1, A64_SP, disp_k, 8, 0);

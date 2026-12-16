@@ -49,10 +49,14 @@ PyAPI_FUNC(_PyHonestyScope) _PyHonesty_Narrow(uint8_t forbid, const char *name);
 PyAPI_FUNC(void) _PyHonesty_Leave(const _PyHonestyScope *previous);
 /* Abort when the current scope forbids event; site names where it happened */
 PyAPI_FUNC(void) _PyHonesty_Check(uint8_t event, const char *site);
+/* Sentinel returned by _PyHonesty_ThreadOffset() when direct TLS addressing
+ * is unsupported on the current platform (e.g. Darwin). */
+#define _PyHonesty_NO_TLS_OFFSET ((intptr_t)-1)
+
 /* The current scope's offset from the thread pointer, the same in every
- * thread (static TLS): a trace sets the scope of its calls by fs-relative
- * moves (Python/trace_x64.c), as a call to _PyHonesty_Enter would clobber
- * the call's arguments */
+ * thread (static TLS): a trace sets the scope of its calls by TP-relative
+ * moves, as a call to _PyHonesty_Enter would clobber the call's arguments.
+ * Returns _PyHonesty_NO_TLS_OFFSET (-1) when unsupported. */
 PyAPI_FUNC(intptr_t) _PyHonesty_ThreadOffset(void);
 
 /* Call an extern under its scope.  EXPR is the call expression, which may

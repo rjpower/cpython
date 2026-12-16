@@ -117,7 +117,9 @@ extern uint8_t _PyMethodOpt_CallHeapEffects(uint16_t op);
 extern int _PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr);
 extern void _PyMethodOpt_CompactBlockGuards(MJBlock *b);
 extern void _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b);
-extern void _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be);
+/* Compute Cooper-Harvey-Kennedy immediate dominators; returns 1 on convergence,
+ * 0 if the iteration budget was exhausted (callers must fail closed). */
+extern int _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be);
 extern int _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags);
 extern uint64_t _PyMethodOpt_ComputeRoSlots(const MJMethod *m);
 

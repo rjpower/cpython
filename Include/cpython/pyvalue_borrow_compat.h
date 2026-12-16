@@ -6,10 +6,18 @@
  *
  * Enable by compiling an external C/C++ extension with -DPy_VALUE_BORROW_COMPAT
  * (or by including <cpython/pyvalue_borrow_compat.h> after <Python.h>).
- * Returned PyObject* pointers stay alive through the enclosing native call's
- * borrow scope (see PyBorrowScope in cpython/modsupport.h).  Tight loops that
- * index large containers should prefer the owned Py*_GetItemRef APIs or wrap
- * each iteration in Py_BEGIN_BORROW_SCOPE / Py_END_BORROW_SCOPE.
+ *
+ * Lifetime contract:
+ *  - Heap objects returned by PyList_GET_ITEM / PyTuple_GET_ITEM /
+ *    PySequence_Fast_GET_ITEM (and their checked variants) follow standard
+ *    CPython borrowed-reference container lifetime: the pointer remains valid
+ *    only while the container retains that item.
+ *  - Boxed inline scalars (and other newly materialized wrappers) are kept
+ *    alive by the enclosing native call's borrow scope (see PyBorrowScope in
+ *    cpython/modsupport.h).
+ * Tight loops that index large containers should prefer the owned
+ * Py*_GetItemRef APIs or wrap each iteration in
+ * Py_BEGIN_BORROW_SCOPE / Py_END_BORROW_SCOPE.
  */
 
 #ifdef __cplusplus

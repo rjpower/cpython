@@ -818,9 +818,14 @@ mj_ins_preserves_flags(const _PyJitCodegen *c, const _PyJitIR *ir,
             return 1;
         }
 #ifndef Py_REF_DEBUG
-        if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const &&
-            ((uint64_t)ir->ins[v].imm & (uint64_t)Py_OWNED_MASK) == 0) {
-            return 1;
+        if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const) {
+            /* B10: only zero or Py_OWNED_MASK-tagged (inline/immortal)
+             * constants are uncounted; counted heap constants emit dec/test
+             * which clobber EFLAGS. */
+            uint64_t bits = (uint64_t)ir->ins[v].imm;
+            if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
+                return 1;
+            }
         }
 #endif
         return 0;
@@ -831,9 +836,13 @@ mj_ins_preserves_flags(const _PyJitCodegen *c, const _PyJitIR *ir,
             return 1;
         }
 #ifndef Py_REF_DEBUG
-        if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const &&
-            ((uint64_t)ir->ins[v].imm & (uint64_t)Py_OWNED_MASK) == 0) {
-            return 1;
+        if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const) {
+            /* B10: counted nonzero heap constants emit x64_inc_mem() in
+             * lower_mj_dup(), which clobbers EFLAGS. */
+            uint64_t bits = (uint64_t)ir->ins[v].imm;
+            if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
+                return 1;
+            }
         }
 #endif
         return 0;

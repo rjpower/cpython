@@ -967,8 +967,12 @@ a64_load_raw(_PyJitAsm *a, int rt, int base, int32_t disp, int width, int is_sig
                       a64_rn(base) | a64_rd(rt));
         return;
     }
-    int addr = (base != A64_SCRATCH1 && rt != A64_SCRATCH1) ? A64_SCRATCH1
-               : (rt != base && rt != A64_SP) ? rt : A64_SCRATCH0;
+    /* Prefer the destination register rt as the address temporary whenever
+     * rt != base (and not SP/ZR) so large spill loads into A64_SCRATCH0 never
+     * clobber a live value in A64_SCRATCH1 (B11/B12). */
+    int addr = (rt != base && rt != A64_SP && rt != A64_ZR) ? rt
+               : (base != A64_SCRATCH1 && rt != A64_SCRATCH1) ? A64_SCRATCH1
+               : A64_SCRATCH0;
     a64_add_imm(a, addr, base, (int64_t)disp);
     a64_emit32(a, uoff_op | a64_rn(addr) | a64_rd(rt));
 }
@@ -1425,18 +1429,35 @@ a64_patch_fwd(_PyJitAsm *a, uint32_t off)
     if (a->failed) {
         return;
     }
-    int32_t delta = (int32_t)(a->len - off);
-    assert((delta & 3) == 0);
-    int32_t imm = delta >> 2;
+    if (off > a->len || (a->len - off) < sizeof(uint32_t)) {
+        assert(0 && "a64_patch_fwd offset out of bounds");
+        _PyJitAsm_Error(a, "a64_patch_fwd offset out of bounds");
+        return;
+    }
+    int64_t delta = (int64_t)a->len - (int64_t)off;
+    if ((delta & 3) != 0) {
+        assert(0 && "a64_patch_fwd unaligned branch delta");
+        _PyJitAsm_Error(a, "a64_patch_fwd unaligned branch delta");
+        return;
+    }
+    int64_t imm = delta >> 2;
     uint32_t insn = 0;
     memcpy(&insn, a->code + off, sizeof(insn));
     if ((insn & 0xFC000000u) == A64_OP_B) {
-        assert(imm >= -(1 << 25) && imm < (1 << 25));
+        if (imm < -(1LL << 25) || imm >= (1LL << 25)) {
+            assert(0 && "a64_patch_fwd B displacement out of range");
+            _PyJitAsm_Error(a, "a64_patch_fwd B displacement out of range");
+            return;
+        }
         insn = (insn & 0xFC000000u) | ((uint32_t)imm & 0x03FFFFFFu);
     }
     else {
         /* B.cond / CBZ / CBNZ (imm19 in bits 23..5). */
-        assert(imm >= -(1 << 18) && imm < (1 << 18));
+        if (imm < -(1LL << 18) || imm >= (1LL << 18)) {
+            assert(0 && "a64_patch_fwd cond19 displacement out of range");
+            _PyJitAsm_Error(a, "a64_patch_fwd cond19 displacement out of range");
+            return;
+        }
         insn = (insn & 0xFF00001Fu) | (((uint32_t)imm & 0x7FFFFu) << 5);
     }
     memcpy(a->code + off, &insn, sizeof(insn));
@@ -1466,6 +1487,13 @@ a64_b_cond_abs(_PyJitAsm *a, int cc, const void *target)
 static inline void
 a64_b_cond_short(_PyJitAsm *a, int cc, int label)
 {
+    if (a->failed || label < 0 || label >= a->nlabels) {
+        assert(a->failed && "invalid label passed to a64_b_cond_short");
+        if (!a->failed) {
+            _PyJitAsm_Error(a, "invalid label %d in a64_b_cond_short", label);
+        }
+        return;
+    }
     const _PyJitLabel *lbl = &a->labels[label];
     if (lbl->off != UINT32_MAX && lbl->is_cold == a->in_cold) {
         int64_t rel = (int64_t)lbl->off - (int64_t)_PyJitAsm_SectionLen(a);

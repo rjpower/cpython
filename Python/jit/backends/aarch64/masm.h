@@ -36,6 +36,10 @@ _PyJitA64_SavedRegs(const _PyTraceAbi *entry_abi)
 extern void _PyJitA64_EmitStackAlloc(_PyJitAsm *a, uint32_t total_bytes,
                                      uint32_t cfa_base,
                                      const _PyTraceAbi *entry_abi);
+/* Release total_bytes above SP with one DWARF CFI row per SP-modifying
+ * instruction (lockstep even when total_bytes > 4096 needs two ADD imm12). */
+extern void _PyJitA64_EmitSpAddCfi(_PyJitAsm *a, uint32_t total_bytes,
+                                   uint32_t cfa_before);
 
 /* Save / restore a register bitmask into [sp + frame_size .. sp + frame_size + 8*npushes).
  * Emits lockstep DWARF CFI for saved registers on prologue (when emit_cfi != 0). */
@@ -83,7 +87,7 @@ extern int _PyJitA64_EncodeBranch26(uint32_t *out_insn, uint32_t opcode,
                                     const uint8_t *at, const void *dest);
 extern int _PyJitA64_PatchBranch(void *at, const void *dest);
 extern int _PyJitA64_PatchNop(void *at);
-extern void _PyJitA64_EnsureDivertVeneer(const void *dest);
+extern int _PyJitA64_EnsureDivertVeneer(const void *dest);
 extern void _PyJitA64_FiniDivertVeneer(void);
 
 #endif  /* _PY_JIT_SUPPORTED */

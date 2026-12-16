@@ -302,6 +302,27 @@ _PyJitA64_EmitBodyFrameCfi(_PyJitAsm *a, uint32_t saved_mask,
 }
 
 void
+_PyJitA64_EmitSpAddCfi(_PyJitAsm *a, uint32_t total_bytes, uint32_t cfa_before)
+{
+    assert((total_bytes & 15u) == 0);
+    assert(total_bytes <= cfa_before);
+    uint32_t cfa = cfa_before;
+    uint32_t hi = total_bytes & ~0xFFFu;
+    uint32_t lo = total_bytes & 0xFFFu;
+    if (hi != 0) {
+        assert((hi >> 12) < 4096u);
+        a64_add_imm12(a, A64_SP, A64_SP, hi >> 12, 1);
+        cfa -= hi;
+        a64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa);
+    }
+    if (lo != 0) {
+        a64_add_imm12(a, A64_SP, A64_SP, lo, 0);
+        cfa -= lo;
+        a64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, cfa);
+    }
+}
+
+void
 _PyJitA64_EmitEpilogueMask(_PyJitAsm *a, uint32_t saved_mask,
                            uint32_t frame_size, int npushes)
 {
@@ -333,8 +354,7 @@ _PyJitA64_EmitEpilogueMask(_PyJitAsm *a, uint32_t saved_mask,
             idx++;
         }
     }
-    a64_add_imm(a, A64_SP, A64_SP, (int64_t)total);
-    a64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 0);
+    _PyJitA64_EmitSpAddCfi(a, total, total);
 }
 
 void
@@ -591,10 +611,13 @@ a64_get_veneer(const void *dest, int allow_alloc)
     return NULL;
 }
 
-void
+int
 _PyJitA64_EnsureDivertVeneer(const void *dest)
 {
-    (void)a64_get_veneer(dest, 1);
+    if (a64_in_branch26_range(dest)) {
+        return 0;
+    }
+    return a64_get_veneer(dest, 1) != NULL ? 0 : -1;
 }
 
 void

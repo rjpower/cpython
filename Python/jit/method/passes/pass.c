@@ -84,9 +84,15 @@ mj_pass_ensure_requires(MJMethod *m, MJPassCtx *ctx, uint16_t requires)
              (ctx->valid_an & MJ_AN_DOM) &&
              !(ctx->valid_an & MJ_AN_DOM_IDOM))
     {
-        _PyMethodOpt_DomComputeIdom(&ctx->dt,
-                                    ctx->dt.idom[ctx->dt.root] == -2);
-        ctx->valid_an |= MJ_AN_DOM_IDOM;
+        if (_PyMethodOpt_DomComputeIdom(&ctx->dt,
+                                        ctx->dt.idom[ctx->dt.root] == -2)) {
+            ctx->valid_an |= MJ_AN_DOM_IDOM;
+        }
+        else {
+            /* B21: fail closed when dominator fixed point did not converge. */
+            ctx->dt.idom[ctx->dt.root] = -1;
+            ctx->valid_an &= ~(uint16_t)(MJ_AN_DOM | MJ_AN_DOM_IDOM);
+        }
     }
     return 0;
 }

@@ -2183,6 +2183,14 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         }
         u += ulen;
     }
+    /* B06: require body_start_w itself to be a lowered word head so
+     * body_entry_bid can never resolve to an unlowered interpreter exit. */
+    if (cand->body_start_w >= nwords ||
+        !m->winfo[cand->body_start_w].is_head ||
+        !m->winfo[cand->body_start_w].lowered)
+    {
+        return 0;
+    }
 
     int nbackedges = 0;
     for (uint32_t u = 0; u < nwords; ) {

@@ -149,10 +149,17 @@ _PyJitAsm_ResolveOffset(uint32_t off, uint32_t hot_len,
     return off < hot_len ? (hot_base + off) : (cold_base + (off - hot_len));
 }
 
+/* Invalid label sentinel returned by _PyJitAsm_Label() on OOM (B08). */
+#define _PyJIT_NO_LABEL (-1)
+
 static inline uint8_t *
 _PyJitAsm_LabelAddr(const _PyJitAsm *a, int label,
                     uint8_t *hot_base, uint8_t *cold_base)
 {
+    if (a->failed || label < 0 || label >= a->nlabels) {
+        assert(a->failed && "invalid label passed to _PyJitAsm_LabelAddr");
+        return NULL;
+    }
     const _PyJitLabel *lbl = &a->labels[label];
     return (lbl->is_cold ? cold_base : hot_base) + lbl->off;
 }
@@ -196,6 +203,14 @@ _PyJitAsm_Emit64(_PyJitAsm *a, uint64_t v)
 static inline void
 _PyJitAsm_Bind(_PyJitAsm *a, int label)
 {
+    if (a->failed || label < 0 || label >= a->nlabels) {
+        /* V52: out-of-range label when !a->failed is an assembler bug. */
+        assert(a->failed && "invalid label passed to _PyJitAsm_Bind");
+        if (!a->failed) {
+            _PyJitAsm_Error(a, "invalid label %d in bind", label);
+        }
+        return;
+    }
     a->labels[label] = (_PyJitLabel){_PyJitAsm_SectionLen(a), a->in_cold};
     a->target_cache.has_const_base = 0;
 }

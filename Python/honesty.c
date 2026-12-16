@@ -45,17 +45,28 @@ intptr_t
 _PyHonesty_ThreadOffset(void)
 {
 #if defined(__x86_64__) && defined(__linux__)
-    /* The thread pointer is fs:0, the TCB's pointer to itself */
+    /* The thread pointer is fs:0, the TCB's pointer to itself (ELF Variant II:
+     * static TLS lies at negative 8-byte-aligned offsets below TP). */
     char *tp;
     __asm__("movq %%fs:0, %0" : "=r"(tp));
-    return (char *)&current_scope - tp;
+    intptr_t off = (char *)&current_scope - tp;
+    if (off == _PyHonesty_NO_TLS_OFFSET || off == 0 ||
+        off < INT32_MIN || off > INT32_MAX) {
+        return _PyHonesty_NO_TLS_OFFSET;
+    }
+    return off;
 #elif defined(__aarch64__) && defined(__linux__)
-    /* The thread pointer is tpidr_el0 on Linux AArch64 */
+    /* The thread pointer is tpidr_el0 on Linux AArch64 (ELF Variant I:
+     * static TLS lies at positive 8-byte-aligned offsets above TP). */
     char *tp;
     __asm__("mrs %0, tpidr_el0" : "=r"(tp));
-    return (char *)&current_scope - tp;
+    intptr_t off = (char *)&current_scope - tp;
+    if (off <= 0 || off > INT32_MAX) {
+        return _PyHonesty_NO_TLS_OFFSET;
+    }
+    return off;
 #else
-    return 0;
+    return _PyHonesty_NO_TLS_OFFSET;
 #endif
 }
 

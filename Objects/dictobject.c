@@ -4356,6 +4356,70 @@ _PyDict_FromValueItems(const PyValue *keys, Py_ssize_t key_stride,
 }
 
 PyObject *
+_PyDict_FromFixedKeys(const _PyDictFixedKeysDesc *desc,
+                      const PyValue *values, Py_ssize_t value_stride)
+{
+    assert(desc != NULL);
+    assert(desc->n >= 1 && desc->n <= 8);
+    assert(desc->log2_size == PyDict_LOG_MINSIZE || desc->log2_size == PyDict_LOG_MINSIZE + 1);
+    assert(desc->log2_index_bytes == desc->log2_size);
+    assert(values != NULL && value_stride >= 0);
+
+    Py_ssize_t n = desc->n;
+    size_t index_bytes = (size_t)1 << desc->log2_index_bytes;
+    Py_ssize_t usable = USABLE_FRACTION((size_t)1 << desc->log2_size);
+    assert(n <= usable && desc->usable_rem == usable - n);
+
+    PyDictKeysObject *dk = NULL;
+    if (desc->log2_size == PyDict_LOG_MINSIZE) {
+        dk = _Py_FREELIST_POP_MEM(dictkeys);
+    }
+    if (dk == NULL) {
+        dk = PyMem_Malloc(sizeof(PyDictKeysObject)
+                          + index_bytes
+                          + (size_t)usable * sizeof(PyDictUnicodeEntry));
+        if (dk == NULL) {
+            PyErr_NoMemory();
+            return NULL;
+        }
+    }
+#ifdef Py_REF_DEBUG
+    _Py_IncRefTotal(_PyThreadState_GET());
+#endif
+    dk->dk_refcnt = 1;
+    dk->dk_version = 0;
+    dk->dk_log2_size = desc->log2_size;
+    dk->dk_log2_index_bytes = desc->log2_index_bytes;
+    dk->dk_kind = DICT_KEYS_UNICODE;
+    dk->dk_usable = (int32_t)desc->usable_rem;
+    dk->dk_nentries = n;
+    memcpy(&dk->dk_indices[0], desc->indices, index_bytes);
+
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(dk);
+    bool need_track = false;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *key = desc->keys[i];
+        assert(PyUnicode_CheckExact(key) && unicode_get_hash(key) != -1);
+        if (!_Py_IsImmortal(key)) {
+            Py_INCREF(key);
+        }
+        PyValue val = PyValue_DUP(values[i * value_stride]);
+        _PyValue_CheckHome(val);
+        entries[i].me_key = key;
+        entries[i].me_value = val;
+        if (!need_track && _PyGC_ValueMayBeTracked(PyValue_Borrow(val))) {
+            need_track = true;
+        }
+    }
+#ifdef _Py_NO_GC_HEAD
+    if (!need_track) {
+        return new_dict_untracked(dk, NULL, n, 0);
+    }
+#endif
+    return new_dict(dk, NULL, n, 0);
+}
+
+PyObject *
 _PyDict_FromItems(PyObject *const *keys, Py_ssize_t keys_offset,
                   PyObject *const *values, Py_ssize_t values_offset,
                   Py_ssize_t length)

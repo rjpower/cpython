@@ -31,15 +31,26 @@ CLASSES = ("gpr", "fpr", "any", "none")
 READS = {"reg": "_PyTRACE_IN_REG", "any": "_PyTRACE_IN_ANY", "none": "_PyTRACE_IN_NONE"}
 # The build conditions under which an op calls C code, and what each defines
 CONDITIONS = ("Py_REF_DEBUG",)
-TARGETS = ("x64",)
+TARGETS = ("x64", "aarch64")
 
-# The x86-64 registers (Python/trace_x64.c): the allocator's own are never
-# written by name: rsp and rbp are the stack, r10, r11, xmm14 and xmm15 are
-# the emitter's scratch
+# Target register files: stack/platform/emitter-scratch registers are reserved
+# and never declared in `clobbers(...)`.
 GPRS = ("rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
         "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")
 XMMS = tuple(f"xmm{i}" for i in range(16))
 RESERVED = ("rsp", "rbp", "r10", "r11", "xmm14", "xmm15")
+
+AARCH64_GPRS = tuple(f"x{i}" for i in range(31)) + ("sp",)
+AARCH64_FPRS = tuple(f"d{i}" for i in range(32))
+AARCH64_RESERVED = (
+    "x16", "x17", "x18", "x29", "x30", "sp",
+    "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15", "d30", "d31",
+)
+
+TARGET_SPECS = {
+    "x64": ("x86-64", GPRS, XMMS, RESERVED),
+    "aarch64": ("AArch64", AARCH64_GPRS, AARCH64_FPRS, AARCH64_RESERVED),
+}
 
 
 def machine_rows(program: Program) -> list[MachineRow]:
@@ -140,11 +151,12 @@ def check_machine(m: MachineRow, e: Entry | None, report) -> None:
 
 
 def check_registers(lo: LowerRow, report) -> None:
+    label, gprs, fprs, reserved = TARGET_SPECS[lo.target]
     seen: set[str] = set()
     for r in lo.clobbers:
-        if r not in GPRS and r not in XMMS:
-            report(lo, f"{r} is no x86-64 register")
-        elif r in RESERVED:
+        if r not in gprs and r not in fprs:
+            report(lo, f"{r} is no {label} register")
+        elif r in reserved:
             report(lo, f"{r} is the stack or an emitter scratch register: a lowering writes it "
                    "without a declaration")
         elif r in seen:
@@ -179,19 +191,24 @@ def write_machine(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f"#undef CALLS_{cond}\n")
 
 
-def register_bit(name: str) -> tuple[str, str]:
-    """The class and the bit of an x86-64 register, as C of trace_x64.c"""
-    if name in GPRS:
-        return "_PyTRACE_GPR", f"BIT({name.upper()})"
-    return "_PyTRACE_FPR", f"BIT({name[3:]})"
+def register_bit(target: str, name: str) -> tuple[str, str]:
+    """The class and the bit of a target register, as C of trace_lower.c"""
+    if target == "x64":
+        if name in GPRS:
+            return "_PyTRACE_GPR", f"BIT({name.upper()})"
+        return "_PyTRACE_FPR", f"BIT({name[3:]})"
+    if name in AARCH64_GPRS:
+        return "_PyTRACE_GPR", f"BIT({name[1:]})"
+    return "_PyTRACE_FPR", f"BIT({name[1:]})"
 
 
-def write_x64(out: TextIO, program: Program, sources: list[str]) -> None:
+def _write_target(out: TextIO, program: Program, sources: list[str],
+                  target: str, label: str, rop_name: str, c_path: str) -> None:
     write_header(__file__, sources, out)
-    out.write("/* What the x86-64 target adds to each machine op (lib/x64.rop): the family\n"
-              " * function that lowers it and the fixed registers it writes, included by\n"
-              " * Python/trace_x64.c after its family functions */\n\n")
-    rows = {lo.op: lo for lo in lower_rows(program) if lo.target == "x64"}
+    out.write(f"/* What the {label} target adds to each machine op (lib/{rop_name}): the family\n"
+              f" * function that lowers it and the fixed registers it writes, included by\n"
+              f" * {c_path} after its family functions */\n\n")
+    rows = {lo.op: lo for lo in lower_rows(program) if lo.target == target}
     out.write("const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {\n")
     for e in rop_trace_ops.table(program)[0]:
         lo = rows.get(e.name)
@@ -199,9 +216,19 @@ def write_x64(out: TextIO, program: Program, sources: list[str]) -> None:
             continue
         masks: dict[str, list[str]] = {}
         for r in lo.clobbers:
-            cls, bit = register_bit(r)
+            cls, bit = register_bit(target, r)
             masks.setdefault(cls, []).append(bit)
         clobbers = "".join(f"[{cls}] = {' | '.join(bits)}, " for cls, bits in masks.items())
         out.write(f"    [{op_id(e.name)}] = {{.clobbers = {{{clobbers.rstrip(', ')}}}, "
                   f".lower = lower_{lo.family}}},\n")
     out.write("};\n")
+
+
+def write_x64(out: TextIO, program: Program, sources: list[str]) -> None:
+    _write_target(out, program, sources, "x64", "x86-64", "x64.rop",
+                  "Python/trace_x64.c")
+
+
+def write_aarch64(out: TextIO, program: Program, sources: list[str]) -> None:
+    _write_target(out, program, sources, "aarch64", "AArch64", "aarch64.rop",
+                  "Python/jit/backends/aarch64/trace_lower.c")

@@ -2381,7 +2381,8 @@ regen-rop:
 	    --trace-rules $(srcdir)/Python/jit/generated/generated_jit_rules.c.h.new \
 	    --trace-patterns $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h.new \
 	    --trace-machine $(srcdir)/Python/jit/generated/generated_jit_machine.c.h.new \
-	    --trace-x64 $(srcdir)/Python/jit/generated/generated_jit_x64.c.h.new
+	    --trace-x64 $(srcdir)/Python/jit/generated/generated_jit_x64.c.h.new \
+	    --trace-aarch64 $(srcdir)/Python/jit/generated/generated_jit_aarch64.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_cases.c.h $(srcdir)/Python/generated_rop_cases.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_completions.c.h $(srcdir)/Python/generated_rop_completions.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_inline.h $(srcdir)/Python/generated_rop_inline.h.new
@@ -2395,6 +2396,7 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_machine.c.h $(srcdir)/Python/jit/generated/generated_jit_machine.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_x64.c.h $(srcdir)/Python/jit/generated/generated_jit_x64.c.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Python/jit/generated/generated_jit_aarch64.c.h $(srcdir)/Python/jit/generated/generated_jit_aarch64.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_macros.h $(srcdir)/Include/internal/pycore_rop_macros.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_bindings_builtins.h $(srcdir)/Python/generated_rop_bindings_builtins.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_bindings_math.h $(srcdir)/Python/generated_rop_bindings_math.h.new
@@ -3626,7 +3628,8 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace_lower.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
-		$(srcdir)/Python/jit/generated/generated_jit_x64.c.h
+		$(srcdir)/Python/jit/generated/generated_jit_x64.c.h \
+		$(srcdir)/Python/jit/generated/generated_jit_aarch64.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
 

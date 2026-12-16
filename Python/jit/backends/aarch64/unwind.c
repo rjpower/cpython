@@ -19,9 +19,11 @@ const _PyJitUnwindTarget _PyJitUnwind_Target = {
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* AArch64 direct B/BL reach is +-128 MiB; keep the reservation within 64 MiB
- * so hot<->cold branches always fit in a single B instruction. */
-const size_t _PyJIT_CODE_RESERVATION_SIZE = (size_t)64 << 20;
-const uintptr_t _PyJIT_CODE_MAX_SPAN = ((uintptr_t)1 << 27) - ((uintptr_t)1 << 20);
+/* AArch64 direct B/BL reach is +-128 MiB: a 128 MiB reservation guarantees
+ * every intra-reservation hot<->cold branch fits in a single 4-byte B/BL
+ * (max span 128 MiB - 4 = +0x07FFFFFC).  Place the reservation within 2 GiB
+ * of .text; out-of-range C calls automatically use MOVZ/MOVK + BLR. */
+const size_t _PyJIT_CODE_RESERVATION_SIZE = (size_t)128 << 20;
+const uintptr_t _PyJIT_CODE_MAX_SPAN = ((uintptr_t)1 << 31) - ((uintptr_t)1 << 20);
 
 #endif  /* _PY_JIT_SUPPORTED */

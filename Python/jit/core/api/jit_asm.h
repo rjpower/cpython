@@ -29,14 +29,28 @@ typedef struct {
     uint8_t is_cold;        // 0 = hot section, 1 = cold section
 } _PyJitLabel;
 
+/* Fixup relocation kinds resolved by _PyJitTarget_PatchFixup(). */
+enum {
+    _PyJIT_FIXUP_REL32 = 0,         // x86-64 32-bit PC-relative displacement
+    _PyJIT_FIXUP_A64_BRANCH26 = 1,  // AArch64 B / BL imm26 (+-128 MiB)
+    _PyJIT_FIXUP_A64_COND19 = 2,    // AArch64 B.cond / CBZ / CBNZ / LDR lit imm19 (+-1 MiB)
+    _PyJIT_FIXUP_A64_TBZ14 = 3,     // AArch64 TBZ / TBNZ imm14 (+-32 KiB)
+    _PyJIT_FIXUP_A64_ADR21 = 4,     // AArch64 ADR imm21 (+-1 MiB)
+    _PyJIT_FIXUP_A64_ADRP_ADD = 5,  // AArch64 ADRP + ADD pair (+-4 GiB)
+    _PyJIT_FIXUP_ABS64 = 6,         // 64-bit absolute address in literal pool
+};
+
 /* A field of emitted code holding a displacement to a label or an absolute
  * target, resolved at placement (_PyJitTarget_PatchFixup). */
 typedef struct {
-    uint32_t at;            // section-relative offset of the rel32 field
+    uint32_t at;            // section-relative offset of the field/instruction
     int32_t label;          // >= 0: a label index; < 0: absolute target
     uintptr_t target;
     uint8_t is_cold;        // 0 = hot section, 1 = cold section
+    uint8_t kind;           // _PyJIT_FIXUP_*
 } _PyJitFixup;
+static_assert(sizeof(_PyJitFixup) == 24,
+              "_PyJitFixup.kind should fit in existing tail padding");
 
 /* A row of the DWARF unwind program at a section-relative code offset. */
 typedef struct {
@@ -102,6 +116,8 @@ extern void _PyJitAsm_GrowCode(_PyJitAsm *a);
 extern void _PyJitAsm_BeginCold(_PyJitAsm *a);
 extern int _PyJitAsm_Label(_PyJitAsm *a);
 extern void _PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target);
+extern void _PyJitAsm_FixupKind(_PyJitAsm *a, int label, uintptr_t target,
+                                uint8_t kind);
 extern void _PyJitAsm_Cfi(_PyJitAsm *a, uint8_t op, uint8_t cls, uint8_t reg,
                           uint32_t value);
 

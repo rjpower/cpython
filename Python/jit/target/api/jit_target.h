@@ -56,6 +56,11 @@ static_assert(_PyTRACE_NCLASSES == _PyJIT_ASM_NCLASSES,
 /* What a call leaves on the stack at the callee's entry: the return
  * address */
 #  define _PyTRACE_TARGET_ENTRY_BYTES 8
+#elif defined(__aarch64__)
+#  define _PyTRACE_TARGET_NGPR 32
+#  define _PyTRACE_TARGET_NFPR 32
+/* AArch64 BL puts the return address in x30 (LR), not on the stack. */
+#  define _PyTRACE_TARGET_ENTRY_BYTES 0
 #else
 #  error "the trace backend has no target for this architecture"
 #endif
@@ -114,6 +119,11 @@ typedef struct {
     const uint8_t *results[_PyTRACE_NCLASSES];  // two per class
     uint32_t preserved[_PyTRACE_NCLASSES];      // callee-saved
     uint8_t stack_align;        // the stack pointer's alignment at a call
+    uint8_t sret_reg;           // GPR holding indirect-return buffer pointer
+    uint8_t indirect_call_reg;  // caller-saved GPR disjoint from arg regs for CallIndirect
+    uint8_t sret_consumes_arg;  // 1 if sret consumes args[GPR][0] (SysV), 0 if dedicated (AAPCS64 x8)
+    uint8_t agg_hfa_only;       // 1 if only all-F64 aggregates use FPRs (AAPCS64)
+    uint8_t agg_large_by_ref;   // 1 if >16B non-HFA aggregates pass by stack-copy pointer (AAPCS64)
 } _PyTraceAbi;
 
 /* ---- Call layouts (Python/trace_abi.c) --------------------------------- */
@@ -132,7 +142,8 @@ typedef struct {
     uint8_t word;           // its first eightbyte in that argument (a result
                             // part: its index)
     uint8_t words;          // its eightbytes: 1, or a struct's in the
-                            // outgoing area
+                            // outgoing area (or staged copy if by_ref)
+    uint8_t by_ref;         // 1: aggregate copied to staging slots, pointer passed in `at`
 } _PyTraceCPart;
 
 /* An argument is at most two parts */

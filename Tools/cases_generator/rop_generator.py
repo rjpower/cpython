@@ -1474,6 +1474,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trace-patterns", help="shared pure-IR pattern matchers")
     parser.add_argument("--trace-machine", help="the backend's rows for machine ops")
     parser.add_argument("--trace-x64", help="the x86-64 target's rows for machine ops")
+    parser.add_argument("--trace-aarch64", help="the AArch64 target's rows for machine ops")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
     paths = args.sources or source_files()
@@ -1512,7 +1513,8 @@ def main(argv: list[str] | None = None) -> int:
                            (args.trace_rules, rop_rules.write_rules),
                            (args.trace_patterns, rop_rules.write_patterns),
                            (args.trace_machine, rop_machine.write_machine),
-                           (args.trace_x64, rop_machine.write_x64)):
+                           (args.trace_x64, rop_machine.write_x64),
+                           (args.trace_aarch64, rop_machine.write_aarch64)):
         if target:
             with open(target, "w") as out:
                 writer(out, program, sources)

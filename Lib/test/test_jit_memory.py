@@ -5,6 +5,7 @@ Code is placed as bytes: a program that returns n is `mov rax, n; ret`.
 """
 
 import os
+import platform
 import re
 import struct
 import sys
@@ -22,8 +23,30 @@ from _testinternalcapi import (
     jit_memory_call, jit_memory_text_address)
 
 
+IS_AARCH64 = platform.machine().lower() in ("aarch64", "arm64")
+
+
 def returns(n, pad_to=0):
-    "Machine code of `mov rax, n; ret`, optionally padded with NOPs."
+    "Machine code that returns integer n, optionally padded with NOPs."
+    if IS_AARCH64:
+        if 0 <= n < 0x10000:
+            insns = [
+                0xD2800000 | (n << 5),                 # movz x0, #n
+                0xD65F03C0,                            # ret
+            ]
+        else:
+            u = n & 0xFFFFFFFF
+            insns = [
+                0xD2800000 | ((u & 0xFFFF) << 5),          # movz x0, #lo16
+                0xF2A00000 | (((u >> 16) & 0xFFFF) << 5),  # movk x0, #hi16, lsl #16
+                0xD65F03C0,                                # ret
+            ]
+        code = struct.pack(f"<{len(insns)}I", *insns)
+        if len(code) < pad_to:
+            pad_insns = (pad_to - len(code)) // 4
+            code += struct.pack("<I", 0xD503201F) * pad_insns
+            code += b"\x00" * (pad_to - len(code))
+        return code
     code = b"\x48\xc7\xc0" + struct.pack("<i", n) + b"\xc3"
     if len(code) < pad_to:
         code += b"\x90" * (pad_to - len(code))

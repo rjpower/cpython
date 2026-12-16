@@ -105,6 +105,12 @@ _PyJitOs_CodeWriteEnd(void)
     }
 }
 
+int
+_PyJitOs_NeedsSeparateDataPages(void)
+{
+    return 1;
+}
+
 #else  /* x86_64-apple-darwin */
 
 void *
@@ -148,6 +154,12 @@ _PyJitOs_CodeWriteEnd(void)
 {
 }
 
+int
+_PyJitOs_NeedsSeparateDataPages(void)
+{
+    return 0;
+}
+
 #endif  /* __aarch64__ */
 
 void
@@ -184,6 +196,20 @@ _PyJitOs_PromoteThp(void *addr, size_t len)
     (void)addr;
     (void)len;
     return 0;
+}
+
+void *
+_PyJitOs_AllocDataPages(size_t size)
+{
+    void *p = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    return p == MAP_FAILED ? NULL : p;
+}
+
+void
+_PyJitOs_FreeDataPages(void *addr, size_t size)
+{
+    (void)munmap(addr, size);
 }
 
 /* ---- Unwind & debugger primitives --------------------------------------- */

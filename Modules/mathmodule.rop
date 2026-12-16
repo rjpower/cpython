@@ -296,6 +296,7 @@ pure extern math.FloorDouble(%x: F64)
 
 machine math.FloorDouble (fpr) -> gpr reads reg;
 lower x64 math.FloorDouble family doubles;
+lower aarch64 math.FloorDouble family doubles;
 
 rule floor_of_int_to_double in fold
   math.FloorDouble.value(arith.IntToDouble(%s))
@@ -338,6 +339,7 @@ pure extern math.CeilDouble(%x: F64)
 
 machine math.CeilDouble (fpr) -> gpr reads reg;
 lower x64 math.CeilDouble family doubles;
+lower aarch64 math.CeilDouble family doubles;
 
 rule ceil_of_int_to_double in fold
   math.CeilDouble.value(arith.IntToDouble(%s))

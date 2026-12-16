@@ -1581,8 +1581,12 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         parts = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
         hot = int(parts["hot"].rstrip("B"))
         cold = int(parts["cold"].rstrip("B"))
-        self.assertLess(cold, 8000, f"unexpected cold bloat: {line}")
-        self.assertLess(hot + cold, 16500, f"unexpected code bloat: {line}")
+        import platform
+        is_a64 = platform.machine().lower() in ("aarch64", "arm64")
+        cold_limit = 10000 if is_a64 else 8000
+        total_limit = 20500 if is_a64 else 16500
+        self.assertLess(cold, cold_limit, f"unexpected cold bloat: {line}")
+        self.assertLess(hot + cold, total_limit, f"unexpected code bloat: {line}")
 
     def test_finalizer_unwind_and_exception_in_drain_and_dealloc(self):
         # Verify stack alignment, DWARF CFI / frame-pointer unwind, traceback,

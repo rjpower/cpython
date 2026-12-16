@@ -30,7 +30,8 @@ extern "C" {
 
    The JIT is supported on Linux x86-64 in the GIL build only. */
 
-#if !defined(_PY_JIT_SUPPORTED) && defined(__linux__) && defined(__x86_64__) && !defined(Py_GIL_DISABLED)
+#if !defined(_PY_JIT_SUPPORTED) && (defined(__linux__) || defined(__APPLE__)) && \
+    (defined(__x86_64__) || defined(__aarch64__)) && !defined(Py_GIL_DISABLED)
 #  define _PY_JIT_SUPPORTED 1
 #endif
 
@@ -95,6 +96,12 @@ PyAPI_FUNC(int) _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n);
 
 /* Return the pages of a block, sealed or not, to the reservation. */
 PyAPI_FUNC(void) _PyJitMemory_Free(_PyJitCode *code);
+
+/* Allocate/free permanently read-write data pages (e.g. trace loop counters)
+ * that executing JIT code updates directly.  On MAP_JIT platforms these live
+ * in normal anonymous RW mappings outside the hardware-W^X code region. */
+PyAPI_FUNC(int) _PyJitMemory_AllocData(size_t size, _PyJitCode *data);
+PyAPI_FUNC(void) _PyJitMemory_FreeData(_PyJitCode *data);
 
 PyAPI_FUNC(void) _PyJitMemory_GetStats(_PyJitMemoryStats *stats);
 

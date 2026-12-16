@@ -330,6 +330,11 @@ _PyValueTemps_Close(_PyValueTemps *temps)
 #define PyValue_NULL_BITS 0
 static const PyValue PyValue_NULL = { .bits = PyValue_NULL_BITS };
 
+/* Clear public compat macros from pyvalue_borrow_compat.h in case a caller
+ * (e.g. Cython 3.x) included <Python.h> before defining Py_BUILD_CORE. */
+#undef PyValue_IsNull
+#undef PyValue_IsInlineInt
+#undef PyValue_IsInlineFloat
 static inline bool PyValue_IsNull(PyValueBorrow r) { return r.bits == PyValue_NULL_BITS; }
 #define PyValue_IsNull(V0) (PyValue_IsNull)(PyValue_Borrow(V0))
 

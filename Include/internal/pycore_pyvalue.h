@@ -80,6 +80,9 @@ _PyValue_InPointerSpace(const void *address, size_t size)
     return (uintptr_t)address + size <= Py_PTR_LIMIT;
 }
 
+/* Clear public compat macro from pyvalue_borrow_compat.h in case a caller
+ * (e.g. Cython 3.x) included <Python.h> before defining Py_BUILD_CORE. */
+#undef PyValue_IsObject
 static inline int
 PyValue_IsObject(PyValueBorrow value)
 {

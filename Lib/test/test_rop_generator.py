@@ -1902,6 +1902,9 @@ machine own.Dup (gpr) -> gpr reads reg calls(Py_REF_DEBUG);
 lower x64 val.Mix family compare;
 lower x64 arith.Widen family doubles clobbers(rax, xmm3);
 lower x64 own.Dup family count;
+lower aarch64 val.Mix family compare;
+lower aarch64 arith.Widen family doubles clobbers(x0, d3);
+lower aarch64 own.Dup family count;
 """
 
 
@@ -1949,10 +1952,18 @@ class MachineTests(unittest.TestCase):
             "[_PyTRACE_FPR] = BIT(3)}, .lower = lower_doubles},",
             "    [_PyJIT_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
             "    [_PyJIT_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
+        out_a64 = io.StringIO()
+        rop_machine.write_aarch64(out_a64, self.program(), ["m.rop"])
+        rows_a64 = [line for line in out_a64.getvalue().splitlines() if line.startswith("    [")]
+        self.assertEqual(sorted(rows_a64), [
+            "    [_PyJIT_OP_arith_Widen] = {.clobbers = {[_PyTRACE_GPR] = BIT(0), "
+            "[_PyTRACE_FPR] = BIT(3)}, .lower = lower_doubles},",
+            "    [_PyJIT_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
+            "    [_PyJIT_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
 
     def test_the_rows_print_as_parsed(self):
         parsed = rop_syntax.parse(MACHINE_ROWS, "m.rop")
-        self.assertEqual(len(parsed.decls), 6)
+        self.assertEqual(len(parsed.decls), 9)
         for decl in parsed.decls:
             text = printed(parsed, decl)
             self.assertEqual(rop_syntax.parse(text, "m.rop").decls[0], decl)
@@ -1995,7 +2006,9 @@ class MachineTests(unittest.TestCase):
              "declaration"),
             (rows.replace("clobbers(rax, xmm3)", "clobbers(rax, rax)"), "rax is named twice"),
             (rows.replace("clobbers(rax, xmm3)", "clobbers(eax)"), "eax is no x86-64 register"),
-            (rows.replace("lower x64", "lower arm64"), "arm64 is no target (x64)"),
+            (rows.replace("clobbers(x0, d3)", "clobbers(x18)"),
+             "x18 is the stack or an emitter scratch register"),
+            (rows.replace("lower x64", "lower arm64"), "arm64 is no target (x64, aarch64)"),
             (rows.replace("reads reg reuse fuses;", "reads reg reuse nap;"),
              "'nap' is not a flag of a machine row"),
         ]
@@ -2014,15 +2027,18 @@ class MachineTests(unittest.TestCase):
         program = _program()
         self.assertEqual(program.diagnostics, ())
         machines = {m.op: m for m in rop_machine.machine_rows(program)}
-        lowers = {lo.op: lo for lo in rop_machine.lower_rows(program)}
-        self.assertEqual(set(machines), set(lowers))
+        x64_lowers = {lo.op: lo for lo in rop_machine.lower_rows(program) if lo.target == "x64"}
+        a64_lowers = {lo.op: lo for lo in rop_machine.lower_rows(program) if lo.target == "aarch64"}
+        self.assertEqual(set(machines), set(x64_lowers))
+        self.assertEqual(set(machines), set(a64_lowers))
         self.assertEqual(set(machines), rop_trace_ops.machine_ops(program))
         # What an encoding fixes: a variable shift is in cl, a division in rdx:rax
         for op, regs in (("arith.Shl", ("rcx",)), ("arith.Shr", ("rcx",)),
                          ("arith.FloorDivChecked", ("rax", "rdx")),
                          ("arith.ModScaled", ("rax", "rdx")),
                          ("arith.LshiftChecked", ("rcx",)), ("arith.RshiftScaled", ("rcx",))):
-            self.assertEqual(lowers[op].clobbers, regs, op)
+            self.assertEqual(x64_lowers[op].clobbers, regs, op)
+            self.assertEqual(a64_lowers[op].clobbers, (), op)
         # Only a flag result fuses into a guard
         entries = {e.name: e for e in _trace_ops_table()[0]}
         for op, m in machines.items():
@@ -2034,6 +2050,7 @@ class MachineTests(unittest.TestCase):
         sources = sorted(str(p.relative_to(ROOT)) for p in _source_files())
         for name, writer in (("generated_jit_machine.c.h", rop_machine.write_machine),
                              ("generated_jit_x64.c.h", rop_machine.write_x64),
+                             ("generated_jit_aarch64.c.h", rop_machine.write_aarch64),
                              ("generated_jit_rules.c.h", rop_rules.write_rules),
                              ("generated_jit_patterns.c.h", rop_rules.write_patterns)):
             out = io.StringIO()

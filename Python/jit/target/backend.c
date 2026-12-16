@@ -106,8 +106,13 @@ _PyJitCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layout
     uint32_t words = layout->nslots;
     for (int i = 0; i < layout->nparts; i++) {
         const _PyTraceCPart *p = &layout->args[i];
-        if (sig->args[p->arg].kind == _PyTRACE_C_AGG && p->at.where != _PyJIT_LOC_ARG) {
-            words++;
+        if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
+            if (p->by_ref) {
+                words += p->words;
+            }
+            else if (p->at.where != _PyJIT_LOC_ARG) {
+                words++;
+            }
         }
     }
     return (uint32_t)_Py_SIZE_ROUND_UP(8 * words, _PyTraceTarget_CAbi.stack_align);
@@ -160,9 +165,22 @@ _PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCSig *sig,
         if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
             /* A struct's words, from its address */
             assert(a->kind == _PyTRACE_SRC_VALUE);
-            uint32_t slot = p->at.where == _PyJIT_LOC_ARG ? p->at.spill : next_stage++;
+            uint32_t slot;
+            if (p->by_ref) {
+                slot = next_stage;
+                next_stage += p->words;
+            }
+            else if (p->at.where == _PyJIT_LOC_ARG) {
+                slot = p->at.spill;
+            }
+            else {
+                slot = next_stage++;
+            }
             _PyTraceTarget_CopyWords(c, slot, a->loc, p->word, p->words);
             staged[i] = (_PyJitLoc){_PyJIT_LOC_ARG, 0, (uint16_t)slot};
+            if (p->by_ref && p->at.where == _PyJIT_LOC_ARG) {
+                _PyTraceTarget_StackWord(c, p->at, 8 * (int32_t)slot, 1);
+            }
         }
         else if (p->at.where == _PyJIT_LOC_ARG) {
             place_arg(c, p->at, p->cls, a);
@@ -184,7 +202,7 @@ _PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCSig *sig,
      * address, immediates, the frame's words, and the staged eightbytes of
      * structs */
     if (layout->result_in_memory) {
-        place_arg(c, _PyJitLoc_Reg(_PyTRACE_GPR, _PyTraceTarget_CAbi.args[_PyTRACE_GPR][0]),
+        place_arg(c, _PyJitLoc_Reg(_PyTRACE_GPR, _PyTraceTarget_CAbi.sret_reg),
                   _PyTRACE_GPR, result);
     }
     for (int i = 0; i < layout->nparts; i++) {
@@ -194,7 +212,12 @@ _PyJitCodegen_Call(_PyJitCodegen *c, const void *fn, const _PyTraceCSig *sig,
             continue;
         }
         if (sig->args[p->arg].kind == _PyTRACE_C_AGG) {
-            _PyTraceTarget_Move(c, p->at, staged[i], p->cls);
+            if (p->by_ref) {
+                _PyTraceTarget_StackWord(c, p->at, 8 * (int32_t)staged[i].spill, 1);
+            }
+            else {
+                _PyTraceTarget_Move(c, p->at, staged[i], p->cls);
+            }
         }
         else if (a->kind != _PyTRACE_SRC_VALUE) {
             place_arg(c, p->at, p->cls, a);
@@ -265,7 +288,9 @@ _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op, const _PyJitRef *operands,
     int nm = 0;
     moves[nm++] = (_PyTraceMove){layout->args[0].at, c->loc[operands[1]], _PyTRACE_GPR};
     if (!meth_is_const) {
-        moves[nm++] = (_PyTraceMove){layout->result[0].at, c->loc[operands[0]], _PyTRACE_GPR};
+        moves[nm++] = (_PyTraceMove){
+            _PyJitLoc_Reg(_PyTRACE_GPR, _PyTraceTarget_CAbi.indirect_call_reg),
+            c->loc[operands[0]], _PyTRACE_GPR};
     }
     _PyTraceAlloc_ParallelMove(c, moves, nm);
     _PyTraceCallArg arg_ptr = n > 0

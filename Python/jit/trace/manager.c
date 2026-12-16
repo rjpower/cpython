@@ -125,7 +125,7 @@ _PyTrace_SlotAlloc(PyInterpreterState *interp)
         }
         _PyJitMemoryStats stats;
         _PyJitMemory_GetStats(&stats);
-        if (_PyJitMemory_Alloc(stats.page_size, _PyJIT_MEM_COLD, &slab->page) < 0) {
+        if (_PyJitMemory_AllocData(stats.page_size, &slab->page) < 0) {
             PyMem_RawFree(slab);
             return NULL;
         }
@@ -158,7 +158,7 @@ slabs_free_all(_PyTraceManager *mgr)
     while (mgr->slabs != NULL) {
         _PyTraceSlab *slab = mgr->slabs;
         mgr->slabs = slab->next;
-        _PyJitMemory_Free(&slab->page);
+        _PyJitMemory_FreeData(&slab->page);
         PyMem_RawFree(slab);
     }
     mgr->free_slots = NULL;

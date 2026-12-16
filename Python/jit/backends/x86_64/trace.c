@@ -77,6 +77,11 @@ const _PyTraceAbi _PyTraceTarget_CAbi = {
     .results = {SYSV_GPR_RESULTS, SYSV_FPR_RESULTS},
     .preserved = {SYSV_PRESERVED, 0},
     .stack_align = 16,
+    .sret_reg = RDI,
+    .indirect_call_reg = RAX,
+    .sret_consumes_arg = 1,
+    .agg_hfa_only = 0,
+    .agg_large_by_ref = 0,
 };
 
 /* Py_IR_TAIL_CC in this build's form (Python/ceval_tail.h): its four

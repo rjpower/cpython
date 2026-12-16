@@ -79,14 +79,20 @@ _PyJitAsm_Label(_PyJitAsm *a)
 }
 
 void
-_PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target)
+_PyJitAsm_FixupKind(_PyJitAsm *a, int label, uintptr_t target, uint8_t kind)
 {
     if (_PyJitAsm_Grow(a, (void **)&a->fixups, &a->fixups_cap, a->nfixups,
                        sizeof(_PyJitFixup)) == 0) {
         a->fixups[a->nfixups++] = (_PyJitFixup){
-            _PyJitAsm_SectionLen(a), label, target, a->in_cold
+            _PyJitAsm_SectionLen(a), label, target, a->in_cold, kind
         };
     }
+}
+
+void
+_PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target)
+{
+    _PyJitAsm_FixupKind(a, label, target, _PyJIT_FIXUP_REL32);
 }
 
 void

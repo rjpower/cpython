@@ -96,6 +96,12 @@ PyAPI_FUNC(int) _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n);
 /* Return the pages of a block, sealed or not, to the reservation. */
 PyAPI_FUNC(void) _PyJitMemory_Free(_PyJitCode *code);
 
+/* Allocate/free permanently read-write data pages (e.g. trace loop counters)
+ * that executing JIT code updates directly.  On MAP_JIT platforms these live
+ * in normal anonymous RW mappings outside the hardware-W^X code region. */
+PyAPI_FUNC(int) _PyJitMemory_AllocData(size_t size, _PyJitCode *data);
+PyAPI_FUNC(void) _PyJitMemory_FreeData(_PyJitCode *data);
+
 PyAPI_FUNC(void) _PyJitMemory_GetStats(_PyJitMemoryStats *stats);
 
 /* True when every byte of the JIT reservation is within rel32 call reach

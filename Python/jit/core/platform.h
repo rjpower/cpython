@@ -74,6 +74,14 @@ extern void _PyJitOs_FlushIcache(void *start, size_t size);
 extern int _PyJitOs_SupportsThp(void);
 extern int _PyJitOs_PromoteThp(void *addr, size_t len);
 
+/* Permanently read-write data pages (e.g. trace loop counters).  Platforms
+ * with per-thread hardware W^X on code pages (Apple Silicon MAP_JIT) return 1
+ * from _PyJitOs_NeedsSeparateDataPages() so counters live in normal RW memory
+ * outside the MAP_JIT region. */
+extern int _PyJitOs_NeedsSeparateDataPages(void);
+extern void *_PyJitOs_AllocDataPages(size_t size);
+extern void _PyJitOs_FreeDataPages(void *addr, size_t size);
+
 /* ---- Unwind & debugger primitives --------------------------------------- */
 
 /* Register / deregister a zero-terminated CIE+FDE .eh_frame buffer with the

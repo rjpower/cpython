@@ -3805,7 +3805,8 @@ mj_alloc_leaf_entry(MJEmitCtx *ec, int pin_tstate, int pin_frame,
         return;
     }
 
-    uint32_t lsaved = (1u << pin_frame) | (leaf_used_gpr & sysv_callees);
+    uint32_t lsaved = _PyJitTarget_SavedRegs(&_PyTraceTarget_TailAbi) |
+                      (1u << pin_frame) | (leaf_used_gpr & sysv_callees);
     if (is_rec) {
         lsaved |= (1u << _PyMethodTarget_PinLocalReg(1));
     }
@@ -3836,7 +3837,8 @@ mj_alloc_leaf_entry(MJEmitCtx *ec, int pin_tstate, int pin_frame,
         : ((int32_t)frame_data_off - (int32_t)offsetof(_PyInterpreterFrame, slots));
     uint32_t raw_leaf = lslots_off + 8u * max_slot;
     uint32_t labove = _PyTRACE_TARGET_ENTRY_BYTES + 8u * (uint32_t)lnpushes;
-    uint32_t lfsize = (!is_rec && !calls_other && raw_leaf == 0)
+    uint32_t lfsize = (!is_rec && !calls_other && raw_leaf == 0 &&
+                       (labove & 15u) == 0)
         ? 0
         : (uint32_t)_Py_SIZE_ROUND_UP(labove + raw_leaf, 16) - labove;
     if (labove + lfsize > MJ_LEAF_MAX_FRAME) {

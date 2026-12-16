@@ -1,0 +1,120 @@
+// What the AArch64 backend adds to each machine op (machine.rop): the family
+// function in Python/jit/backends/aarch64/trace_lower.c that encodes it.
+// On AArch64, shifts (LSLV/ASRV) and division (SDIV/MSUB) take arbitrary GPR
+// operands with zero fixed-register clobbers; x16, x17, d30, and d31 are the
+// emitter's scratch registers, x18 is reserved for Darwin, and x29/x30/sp are
+// the frame/link/stack registers.
+//
+//   lower aarch64 OP family NAME [clobbers(registers)];
+
+// The trace's own ops
+lower aarch64 trace.Const family trace;
+lower aarch64 trace.Thread family trace;
+lower aarch64 trace.Frame family trace;
+lower aarch64 trace.Slot family trace;
+lower aarch64 trace.TplLoad family trace;
+lower aarch64 trace.TplStore family trace;
+lower aarch64 trace.Arg family trace;
+lower aarch64 trace.Result family trace;
+lower aarch64 trace.Return family trace;
+lower aarch64 trace.Loop family trace;
+lower aarch64 trace.Phi family trace;
+lower aarch64 trace.Guard family trace;
+lower aarch64 trace.PollGuard family trace;
+lower aarch64 trace.Exit family trace;
+lower aarch64 trace.Link family trace;
+lower aarch64 trace.Flush family trace;
+lower aarch64 frame.MarkDeparture family trace;
+lower aarch64 trace.CStackOk family trace;
+lower aarch64 trace.ColdCallIfFalse family memory;
+
+// Memory and counts
+lower aarch64 obj.LoadField family memory;
+lower aarch64 obj.StoreField family memory;
+lower aarch64 obj.InitField family memory;
+lower aarch64 mem.Load8 family memory;
+lower aarch64 mem.Load16 family memory;
+lower aarch64 mem.Load32 family memory;
+lower aarch64 mem.Load64 family memory;
+lower aarch64 mem.Store8 family memory;
+lower aarch64 mem.Store16 family memory;
+lower aarch64 mem.Store32 family memory;
+lower aarch64 mem.Store64 family memory;
+lower aarch64 mem.Prefetch family memory;
+lower aarch64 obj.AddressAt family memory;
+lower aarch64 obj.ListEnsureRoom family memory;
+lower aarch64 obj.ListPlaceItem family memory;
+lower aarch64 obj.AsciiCharAt family memory;
+lower aarch64 own.Dup family count;
+lower aarch64 own.Close family count;
+
+// Integer arithmetic (zero fixed-register clobbers on AArch64)
+lower aarch64 arith.Add family alu;
+lower aarch64 arith.Sub family alu;
+lower aarch64 arith.Mul family alu;
+lower aarch64 arith.And family alu;
+lower aarch64 arith.Or family alu;
+lower aarch64 arith.Xor family alu;
+lower aarch64 arith.Shl family shift;
+lower aarch64 arith.Shr family shift;
+lower aarch64 arith.Eq family compare;
+lower aarch64 arith.Ne family compare;
+lower aarch64 arith.Lt family compare;
+lower aarch64 arith.Le family compare;
+lower aarch64 arith.LtU family compare;
+lower aarch64 arith.SameBool family val;
+lower aarch64 arith.AddChecked family checked;
+lower aarch64 arith.SubChecked family checked;
+lower aarch64 arith.MulChecked family numeric;
+lower aarch64 arith.NegChecked family numeric;
+lower aarch64 arith.FoldFromEnd family scaled;
+lower aarch64 arith.FloorDivChecked family scaled;
+lower aarch64 arith.ModScaled family scaled;
+lower aarch64 arith.LshiftChecked family scaled;
+lower aarch64 arith.RshiftScaled family scaled;
+
+// Doubles
+lower aarch64 arith.IntToDouble family numeric;
+lower aarch64 arith.TruncDoubleToInt51 family doubles;
+lower aarch64 arith.AddDoubles family doubles;
+lower aarch64 arith.SubDoubles family doubles;
+lower aarch64 arith.MulDoubles family doubles;
+lower aarch64 arith.DivDoubles family numeric;
+lower aarch64 arith.SqrtDouble family doubles;
+lower aarch64 arith.NegDouble family numeric;
+lower aarch64 arith.AbsDouble family numeric;
+lower aarch64 arith.EqDoubles family numeric;
+lower aarch64 arith.LtDoubles family numeric;
+lower aarch64 arith.LeDoubles family numeric;
+lower aarch64 arith.DoubleNonzero family numeric;
+
+// Words
+lower aarch64 val.BothInlineInt family val;
+lower aarch64 val.BothInlineFloat family val;
+lower aarch64 val.FloatOperands family numeric;
+lower aarch64 val.IsTaggedIndex family val;
+lower aarch64 val.IsObject family val;
+lower aarch64 val.IntOutsideInline family val;
+lower aarch64 val.FromInlineInt family val;
+lower aarch64 val.Present family val;
+lower aarch64 val.OwnerPresent family val;
+lower aarch64 val.Same family val;
+lower aarch64 val.CursorIsVacant family scaled;
+lower aarch64 val.IntScaled family val;
+lower aarch64 val.FromIntScaled family val;
+lower aarch64 val.IntIndex family val;
+lower aarch64 val.ScaledIndex family val;
+lower aarch64 val.UntagIndex family val;
+lower aarch64 val.TagIndex family val;
+lower aarch64 val.AsObject family val;
+lower aarch64 val.AsDouble family val;
+lower aarch64 val.FloatWord family val;
+lower aarch64 val.DoubleWord family val;
+lower aarch64 val.TruthObject family numeric;
+lower aarch64 val.None family val;
+lower aarch64 val.NullBorrow family val;
+lower aarch64 val.MaybeBorrow family val;
+lower aarch64 val.ExactBool family numeric;
+lower aarch64 val.BoolIsTrue family numeric;
+lower aarch64 val.ExactNone family numeric;
+lower aarch64 val.NotNone family numeric;

@@ -1732,6 +1732,48 @@ _PyJitMemory_Free(_PyJitCode *code)
     code->size = 0;
 }
 
+int
+_PyJitMemory_AllocData(size_t size, _PyJitCode *data)
+{
+    if (size == 0 || data == NULL) {
+        return -1;
+    }
+    if (!_PyJitOs_NeedsSeparateDataPages()) {
+        return _PyJitMemory_Alloc(size, _PyJIT_MEM_COLD, data);
+    }
+    size_t page_size = _PyJitOs_PageSize();
+    if (page_size == 0) {
+        return -1;
+    }
+    size_t alloc_size = _Py_SIZE_ROUND_UP(size, page_size);
+    void *p = _PyJitOs_AllocDataPages(alloc_size);
+    if (p == NULL) {
+        return -1;
+    }
+    data->start = (uint8_t *)p;
+    data->size = alloc_size;
+    return 0;
+}
+
+void
+_PyJitMemory_FreeData(_PyJitCode *data)
+{
+    if (data == NULL || data->start == NULL || data->size == 0) {
+        if (data != NULL) {
+            data->start = NULL;
+            data->size = 0;
+        }
+        return;
+    }
+    if (!_PyJitOs_NeedsSeparateDataPages()) {
+        _PyJitMemory_Free(data);
+        return;
+    }
+    _PyJitOs_FreeDataPages(data->start, data->size);
+    data->start = NULL;
+    data->size = 0;
+}
+
 void
 _PyJitMemory_GetStats(_PyJitMemoryStats *stats)
 {

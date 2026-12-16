@@ -915,7 +915,7 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
         MJIntrinsicSinkCtx sctx = {be, fallback_bid};
         _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
         _PyJitRef res = _PyJIT_NO_REF;
-        if (_PyJitIntrinsic_EmitDictGetHit(&sink, shared_kkind, ctx->args[1],
+        if (_PyJitIntrinsic_EmitDictGetHit(&sink, shared_kkind, 1, ctx->args[1],
                                            key_ref, def_val, const_ko,
                                            const_hash, &res) < 0) {
             return -1;
@@ -986,6 +986,7 @@ emit_intrinsic_dict_get(const MJIntrinsicCtx *ctx)
         .fallback_bid = fallback_bid,
         .phase = be->frame_phase,
         .allow_dict_subclass = 1,
+        .next_slot = ctx->next_slot,
     };
     if (_PyMethodSpecial_EmitDictProbe0(be, &spec, dict_ref, key_ref,
                                         _PyJIT_NO_REF, kkind, const_ko,

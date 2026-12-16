@@ -10,6 +10,26 @@
 
 #include "opt.h"
 
+static int
+mj_pass_stage2_pre(MJMethod *m, MJPassCtx *ctx)
+{
+    int has_buf2d = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].buf_get2d_w != UINT32_MAX ||
+            m->winfo[w].buf_set2d_w != UINT32_MAX ||
+            m->winfo[w].buf_lease_end_w != UINT32_MAX ||
+            m->winfo[w].buf_2d_opt)
+        {
+            has_buf2d = 1;
+            break;
+        }
+    }
+    if (!has_buf2d) {
+        return 0;
+    }
+    return _PyMethodPass_Stage2Temps(m, ctx);
+}
+
 static const MJPassDesc mj_passes[] = {
     {{"thread_cfg",   0,                 _PyJIT_PASS_F_REQUIRED, 0,          0},
      _PyMethodPass_ThreadCfg},
@@ -18,7 +38,7 @@ static const MJPassDesc mj_passes[] = {
     {{"elide_rc",     MJ_PASS_ELIDE_RC,  0,                      0,          0},
      _PyMethodPass_ElideRc},
     {{"stage2_pre",   MJ_PASS_STAGE2,    0,                      0,          0},
-     _PyMethodPass_Stage2Temps},
+     mj_pass_stage2_pre},
     {{"dom_opt",      MJ_PASS_DOM_OPT,   0,                      0,
       MJ_AN_DOM | MJ_AN_DOM_IDOM},
      _PyMethodPass_DomOpt},

@@ -571,6 +571,7 @@ _PyJitIntrinsic_EmitDictEntryAddr(const _PyJitEmitSink *s, _PyJitRef keys,
  * cleanly before side effects. */
 int
 _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
+                               int allow_dict_subclass,
                                _PyJitRef dict_val, _PyJitRef key_val,
                                _PyJitRef default_val,
                                PyObject *const_ko, Py_hash_t const_hash,
@@ -579,7 +580,10 @@ _PyJitIntrinsic_EmitDictGetHit(const _PyJitEmitSink *s, int key_kind,
     static_assert(DKIX_EMPTY == -1,
                   "dict.get fast path assumes DKIX_EMPTY == -1");
     _PyJitRef do_ = _PyJIT_NO_REF;
-    if (_pyjit_sink_guard_dict_subclass(s, dict_val, &do_) < 0) {
+    int grc = allow_dict_subclass
+        ? _pyjit_sink_guard_dict_subclass(s, dict_val, &do_)
+        : _pyjit_sink_guard_exact_type(s, dict_val, &PyDict_Type, &do_);
+    if (grc < 0) {
         return -1;
     }
     _PyJitRef ma_values = _pyjit_sink_load_field(
@@ -1633,11 +1637,15 @@ _pyjit_sink_dict_setup_key(const _PyJitEmitSink *s, int key_kind,
 static int
 _pyjit_sink_guard_dict_store_header(const _PyJitEmitSink *s,
                                     _PyJitRef dict_val, _PyJitRef val_val,
-                                    int val_gc_state, _PyJitRef *out_do,
+                                    int val_gc_state, int allow_dict_subclass,
+                                    _PyJitRef *out_do,
                                     _PyJitRef *out_keys)
 {
     _PyJitRef do_ = _PyJIT_NO_REF;
-    if (_pyjit_sink_guard_dict_subclass(s, dict_val, &do_) < 0) {
+    int grc = allow_dict_subclass
+        ? _pyjit_sink_guard_dict_subclass(s, dict_val, &do_)
+        : _pyjit_sink_guard_exact_type(s, dict_val, &PyDict_Type, &do_);
+    if (grc < 0) {
         return -1;
     }
     _PyJitRef wtag = _pyjit_sink_load_field(
@@ -1703,13 +1711,15 @@ _pyjit_sink_guard_dict_store_header(const _PyJitEmitSink *s,
 int
 _PyJitIntrinsic_EmitDictSetItemOverwrite(
     const _PyJitEmitSink *s, int key_kind, int take_kv, int val_gc_state,
+    int allow_dict_subclass,
     _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
     PyObject *const_ko, Py_hash_t const_hash)
 {
     assert(s != NULL && s->emit_close != NULL);
     _PyJitRef do_ = _PyJIT_NO_REF, keys = _PyJIT_NO_REF;
     if (_pyjit_sink_guard_dict_store_header(s, dict_val, val_val,
-                                            val_gc_state, &do_, &keys) < 0) {
+                                            val_gc_state, allow_dict_subclass,
+                                            &do_, &keys) < 0) {
         return -1;
     }
     int is_general = (key_kind != _PyJIT_DICT_KEY_CONST_STR &&
@@ -1797,12 +1807,14 @@ _PyJitIntrinsic_EmitDictSetItemOverwrite(
 int
 _PyJitIntrinsic_EmitDictSetItemEmpty(
     const _PyJitEmitSink *s, int key_kind, int is_u16, int take_kv,
-    int val_gc_state, _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
+    int val_gc_state, int allow_dict_subclass,
+    _PyJitRef dict_val, _PyJitRef key_val, _PyJitRef val_val,
     PyObject *const_ko, Py_hash_t const_hash)
 {
     _PyJitRef do_ = _PyJIT_NO_REF, keys = _PyJIT_NO_REF;
     if (_pyjit_sink_guard_dict_store_header(s, dict_val, val_val,
-                                            val_gc_state, &do_, &keys) < 0) {
+                                            val_gc_state, allow_dict_subclass,
+                                            &do_, &keys) < 0) {
         return -1;
     }
     int is_general = (key_kind != _PyJIT_DICT_KEY_CONST_STR &&
@@ -2209,7 +2221,7 @@ _PyJitIntrinsic_EmitDictSetItemCfg(const _PyJitCfgSink *s,
     int32_t p1_u8 = -1, p1_u16 = -1;
     if (!is_general && ow_bid >= 0 && cfg->const_ko == NULL) {
         p1_u8 = s->new_block(s->ctx, 1);
-        p1_u16 = s->new_block(s->ctx, cfg->u16_cold);
+        p1_u16 = s->new_block(s->ctx, 1);
         if (p1_u8 < 0 || p1_u16 < 0) {
             return -1;
         }

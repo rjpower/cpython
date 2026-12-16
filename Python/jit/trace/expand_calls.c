@@ -1458,6 +1458,26 @@ trace_is_nonempty_build_map(compiler *c, _PyJitRef ref)
 }
 
 static int
+trace_dict_wants_subclass(compiler *c, _PyJitRef dict_val)
+{
+    int root_pos = _PyTraceExpand_RootOf(c, dict_val);
+    if (root_pos < 0 || c->w.entry == NULL) {
+        return 0;
+    }
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if (f->operand == root_pos && f->type != 0 &&
+            f->tag != _PyTrace_TAG_INT && f->tag != _PyTrace_TAG_FLOAT)
+        {
+            PyTypeObject *tp = (PyTypeObject *)f->type;
+            return tp != &PyDict_Type &&
+                   (tp->tp_flags & Py_TPFLAGS_DICT_SUBCLASS) != 0;
+        }
+    }
+    return 0;
+}
+
+static int
 trace_try_inline_dict_store(compiler *c, _PyJitRef dict_val,
                             _PyJitRef key_val, _PyJitRef val_val,
                             _PyJitRef *out_payload)
@@ -1470,17 +1490,18 @@ trace_try_inline_dict_store(compiler *c, _PyJitRef dict_val,
         return 0;
     }
     int gc_state = trace_dict_val_gc_state(c, val_val);
+    int allow_sub = trace_dict_wants_subclass(c, dict_val);
     _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
     int rc;
     if (trace_is_nonempty_build_map(c, dict_val) &&
         kkind != _PyJIT_DICT_KEY_CONST_PTR) {
         rc = _PyJitIntrinsic_EmitDictSetItemEmpty(
-            &sink, kkind, 0, 0, gc_state,
+            &sink, kkind, 0, 0, gc_state, allow_sub,
             dict_val, key_val, val_val, const_ko, const_hash);
     }
     else {
         rc = _PyJitIntrinsic_EmitDictSetItemOverwrite(
-            &sink, kkind, 0, gc_state,
+            &sink, kkind, 0, gc_state, allow_sub,
             dict_val, key_val, val_val, const_ko, const_hash);
     }
     if (rc < 0 || failed(c)) {
@@ -1752,9 +1773,11 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
             _PyJitRef def_val = (arg_n == 2)
                 ? args[3]
                 : konst(c, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(PyValue_None));
+            int allow_sub = trace_dict_wants_subclass(c, args[1]);
             if (trace_guard_expected_meth(c, args[0], match->meth) < 0 ||
                 (is_bound_cfunc && trace_guard_present(c, args[1]) < 0) ||
-                _PyJitIntrinsic_EmitDictGetHit(&sink, kkind, args[1], args[2],
+                _PyJitIntrinsic_EmitDictGetHit(&sink, kkind, allow_sub,
+                                               args[1], args[2],
                                                def_val, const_ko, const_hash,
                                                &res) < 0) {
                 return -1;

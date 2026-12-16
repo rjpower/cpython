@@ -1381,7 +1381,7 @@ PyValue
     /* A call-scratch copy that no traversal reads, with a reserved slot
        before it so that a bound callee can prepend in place. */
     Py_ssize_t total = nargs + (kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames));
-    PyValue small[_PY_FASTCALL_SMALL_STACK + 2];
+    PyValue small[16];
     PyValue *buf = small;
     if (total + 2 > (Py_ssize_t)Py_ARRAY_LENGTH(small)) {
         if ((size_t)total > PY_SSIZE_T_MAX / sizeof(PyValue) - 2) {
@@ -1505,6 +1505,29 @@ PyValue
                                          nargs, NULL);
     }
     PyObject *kwnames;
+    Py_ssize_t nkwargs = PyDict_GET_SIZE(kwargs);
+    if (nargs + nkwargs <= 15) {
+        PyValue small[16];
+        small[0] = PyValue_NULL;
+        PyValue *window = small + 1;
+        if (nargs != 0) {
+            _PyValue_WindowCopy(window, _PyTuple_ITEMS(args), nargs);
+        }
+        Py_ssize_t n = _PyValue_WindowFromDictValues(window + nargs, kwargs,
+                                                     &kwnames);
+        if (n < 0) {
+            return PyValue_NULL;
+        }
+        assert(n == nkwargs);
+        PyValue res = _PyValue_VectorcallTstate(
+            tstate, callable, window, nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
+            kwnames);
+        for (Py_ssize_t i = 0; i < nkwargs; i++) {
+            PyValue_CLOSE(window[nargs + i]);
+        }
+        Py_DECREF(kwnames);
+        return res;
+    }
     PyValue *window = _PyValue_StackUnpackDict(tstate, _PyTuple_ITEMS(args),
                                                nargs, kwargs, &kwnames);
     if (window == NULL) {

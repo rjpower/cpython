@@ -2185,6 +2185,19 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     if (m->inline_words_used + plan.hot_words > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
+    int in_loop = (w < m->nwords && m->winfo[w].in_loop);
+    int high_value = (plan.call_kind == MJ_INL_INIT ||
+                      plan.call_kind == MJ_INL_SYNC_CORO ||
+                      (plan.returns_tuple && plan.caller_unpacks) ||
+                      inl_call_kind_is_noncall(plan.call_kind));
+    if (!in_loop && !high_value) {
+        if (plan.hot_words > MJ_INLINE_NONLOOP_MAX_HOT_WORDS ||
+            m->inline_words_used + plan.hot_words > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
+            m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS)
+        {
+            return 0;
+        }
+    }
 
     uint32_t call_wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
     uint32_t next_w = plan.is_sync_coro ? plan.sync_coro_done_w : (w + call_wlen);
@@ -2260,6 +2273,14 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
         (total_entries > 3 && !(total_entries <= 4 && nplans >= 2 && total_hot <= 64)) ||
         total_hot > MJ_INLINE_POLY_HOT_WORDS ||
         m->inline_words_used + total_hot > MJ_INLINE_CALLER_BUDGET) {
+        return 0;
+    }
+    int in_loop = (w < m->nwords && m->winfo[w].in_loop);
+    if (!in_loop &&
+        (total_hot > MJ_INLINE_NONLOOP_POLY_HOT_WORDS ||
+         m->inline_words_used + total_hot > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
+         m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS))
+    {
         return 0;
     }
 

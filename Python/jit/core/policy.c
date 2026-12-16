@@ -140,16 +140,17 @@ can_compile_tier1(const PyInterpreterState *interp, const PyCodeObject *co,
 }
 
 /* Size & code-cache pressure warmup scaling for default jit=on mode:
- * Small/medium functions (<= 192 words) and all looping functions always
- * compile promptly at base warmup so wide ORM/AST/graph apps (e.g.
- * sqlalchemy_declarative, sqlglot_optimize, networkx) do not starve hot
- * methods in the interpreter.  Only genuinely large loop-free functions
- * (> 192 words, e.g. large CLI/init scripts) require proportionally higher
- * heat before committing a Tier-2 unit, and additional pressure throttling
- * engages only once live hot code approaches _PyJIT_CODE_BUDGET (75% = 1.5 MiB). */
+ * Below 768 KiB of live hot code (_PyJIT_HOT_PRESSURE_MED), small/medium
+ * functions (<= 192 words) and all looping functions compile promptly at base
+ * warmup so normal/medium apps do not starve hot methods in the interpreter,
+ * while genuinely large loop-free functions (> 192 words) require
+ * proportionally higher heat.  Once live hot code crosses 768 KiB and 1 MiB
+ * (50% of _PyJIT_CODE_BUDGET), warmup scales smoothly (2x / 4x) across all new
+ * Tier-2 compiles so wide framework/ORM workloads keep a tight L2/iTLB hot
+ * working set instead of stampeding lukewarm methods up to the 2 MiB wall. */
 #define _PyJIT_LOOPFREE_SCALE_WORDS     192u
-#define _PyJIT_LOOPFREE_PRESSURE_WORDS  128u
-#define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
+#define _PyJIT_HOT_PRESSURE_MED         (768ULL * 1024ULL)
+#define _PyJIT_HOT_PRESSURE_HIGH        (1024ULL * 1024ULL)
 
 static inline int
 exec_has_loop(const _PyCodeExec *exec)
@@ -171,15 +172,12 @@ default_pressure_policy_active(const PyInterpreterState *interp)
 }
 
 static uint32_t
-loopfree_warmup_multiplier(const PyInterpreterState *interp,
+pressure_warmup_multiplier(const PyInterpreterState *interp,
                            const _PyCodeExec *exec)
 {
-    if (exec_has_loop(exec)) {
-        return 1u;
-    }
     uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
     uint32_t mult = 1u;
-    if (exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
+    if (!exec_has_loop(exec) && exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
         mult = (exec->nwords + _PyJIT_LOOPFREE_SCALE_WORDS - 1u) /
                _PyJIT_LOOPFREE_SCALE_WORDS;
         if (mult < 2u) {
@@ -189,13 +187,14 @@ loopfree_warmup_multiplier(const PyInterpreterState *interp,
             mult = 4u;
         }
     }
-    if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH &&
-        exec->nwords > _PyJIT_LOOPFREE_PRESSURE_WORDS)
-    {
+    if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
+        mult *= 4u;
+    }
+    else if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
         mult *= 2u;
-        if (mult > 8u) {
-            mult = 8u;
-        }
+    }
+    if (mult > 8u) {
+        mult = 8u;
     }
     return mult;
 }
@@ -272,7 +271,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (unit == NULL && default_pressure_policy_active(interp) &&
         co != NULL && (co->co_flags & CO_OPTIMIZED) != 0)
     {
-        uint32_t mult = loopfree_warmup_multiplier(interp, exec);
+        uint32_t mult = pressure_warmup_multiplier(interp, exec);
         if (mult > 1u) {
             uint64_t scaled = (uint64_t)threshold * (uint64_t)mult;
             if ((uint64_t)exec->jit_heat < scaled) {

@@ -1138,7 +1138,7 @@ eval_frame_push_and_init_ex_code(PyThreadState *tstate, PyValue func,
     PyObject *kwnames = NULL;
     PyValue *newargs = NULL;
     PyObject *const *object_array = NULL;
-    PyValue stack_array[8] = {0};
+    PyValue stack_array[16] = {0};
     Py_ssize_t total = nargs;
     _PyBound bound = {NULL, NULL};
     /* The positional objects for _PyStack_UnpackDict() live in this scope. */
@@ -2811,7 +2811,7 @@ _PyEval_vector_bind(PyThreadState *tstate, PyFunctionObject *func, PyObject *loc
             const void *args, int objects, Py_ssize_t nargs, PyObject *kwnames)
 {
     Py_ssize_t total = nargs + (kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames));
-    PyValue small[8];
+    PyValue small[16];
     PyValue *owners = small;
     if (total > (Py_ssize_t)Py_ARRAY_LENGTH(small)) {
         owners = PyMem_Malloc(sizeof(PyValue) * (size_t)total);
@@ -3014,11 +3014,11 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
     {
         Py_ssize_t argcount = (Py_ssize_t)(meta & _Py_FUNC_META_ARGCOUNT_MASK);
         PyObject *defaults = function->func_defaults;
-        if (nargs < argcount && defaults != NULL) {
+        if (nargs == argcount || (nargs < argcount && defaults != NULL)) {
             PyCodeObject *code = (PyCodeObject *)function->func_code;
-            Py_ssize_t ndefaults = PyTuple_GET_SIZE(defaults);
+            Py_ssize_t ndefaults = (nargs < argcount) ? PyTuple_GET_SIZE(defaults) : 0;
             Py_ssize_t need = argcount - nargs;
-            if ((size_t)(ndefaults - need) <= (size_t)(argcount - need)) {
+            if (need == 0 || (size_t)(ndefaults - need) <= (size_t)(argcount - need)) {
                 const _PyCodeExec *exec =
                     (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
                 if (exec != NULL) {
@@ -3036,10 +3036,12 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                         for (Py_ssize_t i = 0; i < nargs; i++) {
                             frame->slots[i] = PyValue_DUP(args[i]);
                         }
-                        const PyValue *def_items = _PyTuple_ITEMS(defaults);
-                        Py_ssize_t def_offset = argcount - ndefaults;
-                        for (Py_ssize_t i = nargs; i < argcount; i++) {
-                            frame->slots[i] = PyValue_DUP(def_items[i - def_offset]);
+                        if (need > 0) {
+                            const PyValue *def_items = _PyTuple_ITEMS(defaults);
+                            Py_ssize_t def_offset = argcount - ndefaults;
+                            for (Py_ssize_t i = nargs; i < argcount; i++) {
+                                frame->slots[i] = PyValue_DUP(def_items[i - def_offset]);
+                            }
                         }
 #if defined(_PY_JIT_SUPPORTED)
                         const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
@@ -3067,6 +3069,78 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
             }
         }
     }
+#if defined(_PY_JIT_SUPPORTED)
+    /* Direct C->JIT entry for keyword, varargs/varkwargs, and general CO_OPTIMIZED
+     * calls when the target already has a live Start.Frame JIT entry: binds
+     * arguments via initialize_locals and jumps directly to entry0 without
+     * bouncing through eval_frame_value -> _PyEval_EvalFrameLoop -> _PyJit_TryEnter. */
+    {
+        PyCodeObject *code = (PyCodeObject *)function->func_code;
+        if ((code->co_flags & CO_OPTIMIZED) != 0 &&
+            !code_creates_generator(code))
+        {
+            const _PyCodeExec *exec =
+                (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+            if (exec != NULL && eval_vector_jit_entry0(tstate, code, exec) != NULL) {
+                int nslots = _PyFrame_NumSlotsForCodeObject(code);
+                if (_PyThreadState_HasFrameSpace(tstate, nslots)) {
+                    Py_ssize_t total = nargs + (kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames));
+                    PyValue small[16];
+                    PyValue *owners = small;
+                    if (total > (Py_ssize_t)Py_ARRAY_LENGTH(small)) {
+                        owners = PyMem_Malloc(sizeof(PyValue) * (size_t)total);
+                        if (owners == NULL) {
+                            _PyErr_NoMemory(tstate);
+                            return PyValue_NULL;
+                        }
+                    }
+                    for (Py_ssize_t i = 0; i < total; i++) {
+                        owners[i] = PyValue_DUP(args[i]);
+                    }
+                    Py_INCREF(code);
+                    eval_datastack_mark mark = eval_datastack_save(tstate);
+                    CALL_STAT_INC(frames_pushed);
+                    _PyInterpreterFrame *frame =
+                        _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, 0);
+                    _PyFrame_InitPushed(
+                        frame, NULL,
+                        PyValue_DUP(_PyValue_PointerBorrow((PyObject *)function)),
+                        exec);
+                    int init_err = initialize_locals(
+                        tstate, function, code, frame->slots, owners, nargs, kwnames);
+                    if (owners != small) {
+                        PyMem_Free(owners);
+                    }
+                    if (Py_UNLIKELY(init_err != 0)) {
+                        _PyRop_frame_InitImage(frame);
+                        assert(frame->owner == FRAME_OWNED_BY_THREAD);
+                        _PyThreadState_UpdateLastProfiledFrame(
+                            tstate, frame, tstate->current_frame);
+                        (void)clear_thread_frame(tstate, frame, PyValue_NULL);
+                        Py_DECREF(code);
+                        eval_datastack_assert_restored(tstate, mark);
+                        return PyValue_NULL;
+                    }
+                    const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
+                    Py_DECREF(code);
+                    if (entry0 != NULL) {
+                        EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+                        PyValue result = eval_vector_jit_direct(
+                            tstate, frame, (_PyIRTailFn)entry0);
+                        eval_datastack_assert_restored(tstate, mark);
+                        return result;
+                    }
+                    frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
+                    _PyRop_frame_InitImage(frame);
+                    EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+                    PyValue result = eval_frame_value(tstate, frame, 0);
+                    eval_datastack_assert_restored(tstate, mark);
+                    return result;
+                }
+            }
+        }
+    }
+#endif
     return eval_vector(tstate, function, function_locals(function), args, 0,
                        nargsf, kwnames);
 }

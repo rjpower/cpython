@@ -56,6 +56,10 @@
 #define MJ_INLINE_MAX_WRITES        4
 #define MJ_INLINE_CALLER_BUDGET   640
 #define MJ_INLINE_MAX_CALLER_BLKS 2560
+#define MJ_INLINE_NONLOOP_MAX_HOT_WORDS   24
+#define MJ_INLINE_NONLOOP_CALLER_BUDGET  160
+#define MJ_INLINE_NONLOOP_MAX_BLKS       384
+#define MJ_INLINE_NONLOOP_POLY_HOT_WORDS  48
 #define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
 
 /* ---- Optimization pass caps (dom, licm, pea, rc) ---------------------- */

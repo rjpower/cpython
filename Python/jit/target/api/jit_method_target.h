@@ -55,7 +55,7 @@ typedef enum {
     MJ_BAIL_TRACE        = 12,
 } MJFastBailKind;
 
-/* Kind of monomorphic direct call rel32 patch site */
+/* Kind of monomorphic direct-call patch site */
 typedef enum {
     MJ_CALL_PATCH_FAST1     = 0,
     MJ_CALL_PATCH_FAST2     = 1,
@@ -64,7 +64,7 @@ typedef enum {
 } MJCallPatchKind;
 
 typedef struct {
-    uint32_t call_off;            /* stream offset of 0xE8 in caller */
+    uint32_t call_off;            /* stream offset of direct-call instruction in caller */
     int fb_lbl;                   /* label of cold fallback stub */
     _PyCodeExec *callee;
     uint8_t kind;                 /* MJCallPatchKind */
@@ -131,6 +131,8 @@ typedef struct {
     uint8_t wb_uncounted_mask;
     uint8_t has_fast_ret;        /* 0=none, 1=single value, 2=2-tuple */
     uint8_t fast_drain_after;    /* 1 => emit post-fast-call drain & check */
+    int8_t viter_mat_id;         /* >= 0 => viter materialization tramp block for vid */
+    int8_t viter_hdr_id;         /* >= 0 => viter header/step block for vid */
     int16_t fast_ret_slot0;      /* tpl_slot for fast return value 0, or -1 */
     int16_t fast_ret_slot1;      /* tpl_slot for fast return value 1, or -1 */
     int32_t fast_t2_bid;         /* >= 0 => branch here on fast_mode == 2 */
@@ -556,9 +558,9 @@ extern void _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c,
                                            const MJBlock *b,
                                            MJTrampolines *tramps);
 extern const void *_PyMethodTarget_DirectCallTarget(const void *entry);
-extern int _PyMethodTarget_PatchCall5(uint8_t *call_at, const void *dest);
-extern int _PyMethodTarget_PatchCall5Unsealed(uint8_t *call_at,
-                                              const void *dest);
+extern int _PyMethodTarget_PatchDirectCall(uint8_t *call_at, const void *dest);
+extern int _PyMethodTarget_PatchDirectCallUnsealed(uint8_t *call_at,
+                                                   const void *dest);
 extern void _PyMethodTarget_EmitFastTuple2Branch(_PyJitCodegen *c,
                                                  const _PyJitMethodEmit *m,
                                                  const MJBlock *b);

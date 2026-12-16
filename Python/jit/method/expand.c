@@ -5332,8 +5332,8 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             m->winfo[w].ebb_head != w ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win ||
-            m->winfo[w].viter_role == 2 ||
-            m->winfo[w].viter_role == 4) {
+            m->winfo[w].viter_role == MJ_VITER_ROLE_PROLOGUE_CONSUMED ||
+            m->winfo[w].viter_role == MJ_VITER_ROLE_UNPACK_CONSUMED) {
             continue;
         }
         uint16_t h = m->winfo[w].handler;
@@ -5368,10 +5368,10 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             rc = _PyMethodSpecial_ExpandFusedBufferGet2D(m, w);
         }
 #endif
-        else if (!is_baseline && m->winfo[w].viter_role == 1) {
+        else if (!is_baseline && m->winfo[w].viter_role == MJ_VITER_ROLE_PROLOGUE_HEAD) {
             rc = _PyMethodSpecial_ExpandVirtualIterPrologue(m, w);
         }
-        else if (!is_baseline && m->winfo[w].viter_role == 3) {
+        else if (!is_baseline && m->winfo[w].viter_role == MJ_VITER_ROLE_HEADER) {
             rc = _PyMethodSpecial_ExpandVirtualIterHeader(m, w);
         }
         else if (h == ROP_HANDLER_ForIter_Generic) {

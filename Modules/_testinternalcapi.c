@@ -2675,6 +2675,130 @@ ir_edge_homes(PyObject *self, PyObject *args)
     return Py_BuildValue("(iNN)", nl, physical, observed);
 }
 
+typedef struct {
+    unsigned int *slot_mask;
+    int limit;
+} ir_home_walk_test_ctx;
+
+static int
+ir_home_walk_test_visit(int slot, unsigned int access, void *vctx)
+{
+    ir_home_walk_test_ctx *ctx = (ir_home_walk_test_ctx *)vctx;
+    if (slot >= 0 && slot < ctx->limit) {
+        ctx->slot_mask[slot] |= access;
+    }
+    return 0;
+}
+
+/* Differential inspection of _PyIR_WalkHomeAccesses, _PyIR_HomeAccessAt, and
+ * _PyIR_WrittenHomeMask against _PyIR_ReadsHome across every word of CODE. */
+static PyObject *
+ir_home_accesses(PyObject *self, PyObject *arg)
+{
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected code object");
+        return NULL;
+    }
+    const _PyCodeIR *ir = _PyCode_GetIR((PyCodeObject *)arg);
+    if (ir == NULL) {
+        return NULL;
+    }
+    int limit = (int)ir->nslots;
+    unsigned int *slot_mask = PyMem_Calloc((size_t)(limit > 0 ? limit : 1),
+                                           sizeof(unsigned int));
+    if (slot_mask == NULL) {
+        return PyErr_NoMemory();
+    }
+    PyObject *out = PyList_New(0);
+    if (out == NULL) {
+        PyMem_Free(slot_mask);
+        return NULL;
+    }
+    for (uint32_t w = 0; w < ir->nwords; ) {
+        const _PyIRWord *wp = &ir->words[w];
+        int handler = IR_HANDLER(*wp);
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(*wp);
+        if (wlen == 0) {
+            wlen = 1;
+        }
+        memset(slot_mask, 0, (size_t)limit * sizeof(unsigned int));
+        ir_home_walk_test_ctx wctx = { .slot_mask = slot_mask, .limit = limit };
+        (void)_PyIR_WalkHomeAccesses(wp, handler, ir_home_walk_test_visit, &wctx);
+
+        uint64_t wmask = _PyIR_WrittenHomeMask(wp, handler, limit);
+        uint64_t expected_wmask = 0;
+        int at_mismatches = 0;
+        PyObject *reads = PyList_New(0);
+        PyObject *writes = PyList_New(0);
+        PyObject *ref_reads = PyList_New(0);
+        if (reads == NULL || writes == NULL || ref_reads == NULL) {
+            Py_XDECREF(reads);
+            Py_XDECREF(writes);
+            Py_XDECREF(ref_reads);
+            Py_DECREF(out);
+            PyMem_Free(slot_mask);
+            return NULL;
+        }
+        for (int s = 0; s < limit; s++) {
+            unsigned int acc = _PyIR_HomeAccessAt(wp, handler, s);
+            if (acc != slot_mask[s]) {
+                at_mismatches++;
+            }
+            if ((acc & IR_ACCESS_READ) != 0) {
+                PyObject *o = PyLong_FromLong(s);
+                if (o == NULL || PyList_Append(reads, o) < 0) {
+                    Py_XDECREF(o);
+                    Py_DECREF(reads); Py_DECREF(writes); Py_DECREF(ref_reads);
+                    Py_DECREF(out); PyMem_Free(slot_mask);
+                    return NULL;
+                }
+                Py_DECREF(o);
+            }
+            if ((acc & IR_ACCESS_WRITE) != 0) {
+                if (s < 64) {
+                    expected_wmask |= (1ULL << s);
+                }
+                PyObject *o = PyLong_FromLong(s);
+                if (o == NULL || PyList_Append(writes, o) < 0) {
+                    Py_XDECREF(o);
+                    Py_DECREF(reads); Py_DECREF(writes); Py_DECREF(ref_reads);
+                    Py_DECREF(out); PyMem_Free(slot_mask);
+                    return NULL;
+                }
+                Py_DECREF(o);
+            }
+            if (_PyIR_ReadsHome(wp, s)) {
+                PyObject *o = PyLong_FromLong(s);
+                if (o == NULL || PyList_Append(ref_reads, o) < 0) {
+                    Py_XDECREF(o);
+                    Py_DECREF(reads); Py_DECREF(writes); Py_DECREF(ref_reads);
+                    Py_DECREF(out); PyMem_Free(slot_mask);
+                    return NULL;
+                }
+                Py_DECREF(o);
+            }
+        }
+        int mask_mismatch = (wmask != expected_wmask);
+        const char *hname = _PyIR_HandlerName(handler);
+        if (hname == NULL) {
+            hname = "?";
+        }
+        PyObject *rec = Py_BuildValue("(IsNNNii)", w, hname,
+                                      reads, writes, ref_reads,
+                                      at_mismatches, mask_mismatch);
+        if (rec == NULL || PyList_Append(out, rec) < 0) {
+            Py_XDECREF(rec);
+            Py_DECREF(out);
+            PyMem_Free(slot_mask);
+            return NULL;
+        }
+        Py_DECREF(rec);
+        w += wlen;
+    }
+    PyMem_Free(slot_mask);
+    return out;
+}
+
 /* Set the farthest exit of FOR_ITER and SEND that the assembler does not
  * relax, for code compiled from now on, and return the previous one. */
 static PyObject *
@@ -6477,6 +6601,7 @@ static PyMethodDef module_functions[] = {
     {"force_arm", force_arm, METH_VARARGS, NULL},
     {"plant_arm_words", plant_arm_words, METH_VARARGS, NULL},
     {"ir_edge_homes", ir_edge_homes, METH_VARARGS, NULL},
+    {"ir_home_accesses", ir_home_accesses, METH_O, NULL},
     {"ir_normal_physical_transfer", ir_normal_physical_transfer,
      METH_VARARGS, NULL},
     {"set_ir_max_forward", set_ir_max_forward, METH_O, NULL},

@@ -865,9 +865,154 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
     }
 }
 
-/* Rule V51: verify expanded virtual-iterator loops never transition from
- * their header or body_entry_bid directly to an unlowered interpreter exit
- * (MJ_TERM_EXIT_INTERPRET / MJ_TERM_EXIT_MISS) without materialization. */
+typedef struct {
+    const MJMethod *m;
+    const MJVirtualIterLoop *vl;
+    int vid;
+    uint32_t nb;
+    uint8_t *seen;
+    uint32_t *queue;
+    uint32_t *qt;
+    int32_t bad_from;
+    int32_t bad_to;
+    uint8_t bad_kind;
+} MJVerifyViterCtx;
+
+static void
+mj_verify_viter_edge_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJVerifyViterCtx *ctx = (MJVerifyViterCtx *)vctx;
+    if (ctx->bad_from >= 0) {
+        return;
+    }
+    int32_t tgt = edge->target;
+    if (tgt < 0 || (uint32_t)tgt >= ctx->nb) {
+        return;
+    }
+    if (tgt == ctx->vl->header_bid || tgt == ctx->vl->done_bid) {
+        return;
+    }
+    const MJBlock *tb = &ctx->m->blocks[tgt];
+    if (tb->viter_mat_id == ctx->vid) {
+        return;
+    }
+    if (tb->term == MJ_TERM_EXIT_INTERPRET || tb->term == MJ_TERM_EXIT_MISS) {
+        ctx->bad_to = tgt;
+        ctx->bad_kind = edge->kind;
+        return;
+    }
+    if (!ctx->seen[tgt]) {
+        ctx->seen[tgt] = 1;
+        ctx->queue[(*ctx->qt)++] = (uint32_t)tgt;
+    }
+}
+
+/* Rule V55: verify virtual-iterator exit completeness across all CFG edges
+ * (succ, guard, aux) from every reachable block in the live virtual region,
+ * and verify MJ_VITER_ZIP2 never reloads mutable vl->seq2_slot in header-step
+ * or materialization blocks (C06). */
+static void
+mj_verify_viter_region_v55(const MJMethod *m, int vid,
+                           const MJVirtualIterLoop *vl,
+                           MJVerifyStage stage, const char *detail)
+{
+    uint32_t nb = m->nblocks;
+    if (vl->kind == MJ_VITER_ZIP2) {
+        MJ_VERIFY_CHECK(vl->owns_seq2_capture == 1,
+                        "viter[%d] (V55): ZIP2 missing owns_seq2_capture", vid);
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            const MJBlock *b = &m->blocks[bi];
+            if (b->viter_hdr_id != vid && b->viter_mat_id != vid) {
+                continue;
+            }
+            const _PyJitIR *ir = b->ir;
+            if (ir == NULL) {
+                continue;
+            }
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                const _PyJitIns *ins = &ir->ins[k];
+                if (ins->op == _PyJIT_OP_obj_LoadField &&
+                    ins->field == _PyJIT_FIELD_Frame_slots &&
+                    ins->imm == vl->seq2_slot)
+                {
+                    mj_verify_fail(m->code, stage, detail,
+                                   "viter[%d] (V55): ZIP2 block B%u reloads mutable "
+                                   "seq2_slot=%d instead of captured pair in it_slot=%d",
+                                   vid, bi, (int)vl->seq2_slot, (int)vl->it_slot);
+                    return;
+                }
+            }
+        }
+    }
+
+    uint8_t *seen = PyMem_RawCalloc(nb, 1);
+    uint32_t *queue = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+    if (seen == NULL || queue == NULL) {
+        PyMem_RawFree(seen);
+        PyMem_RawFree(queue);
+        return;
+    }
+    uint32_t qh = 0, qt = 0;
+    if (vl->body_entry_bid != vl->header_bid &&
+        vl->body_entry_bid != vl->done_bid &&
+        m->blocks[vl->body_entry_bid].viter_mat_id != vid)
+    {
+        seen[vl->body_entry_bid] = 1;
+        queue[qt++] = (uint32_t)vl->body_entry_bid;
+    }
+    MJVerifyViterCtx vctx = {
+        .m = m,
+        .vl = vl,
+        .vid = vid,
+        .nb = nb,
+        .seen = seen,
+        .queue = queue,
+        .qt = &qt,
+        .bad_from = -1,
+        .bad_to = -1,
+        .bad_kind = 0,
+    };
+    while (qh < qt) {
+        uint32_t bi = queue[qh++];
+        const MJBlock *b = &m->blocks[bi];
+        if (b->term == MJ_TERM_EXIT_INTERPRET ||
+            b->term == MJ_TERM_EXIT_MISS ||
+            b->term == MJ_TERM_EXIT_RAISE ||
+            b->term == MJ_TERM_EXIT_DISPATCH ||
+            b->term == MJ_TERM_EXIT_REDIRECT)
+        {
+            continue;
+        }
+        if (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords &&
+            m->winfo[b->py_word].handler == ROP_HANDLER_IterClose_Retire &&
+            (int)IR_A(m->words[b->py_word]) == vl->it_slot)
+        {
+            continue;
+        }
+        _PyMethodOpt_BlockForEachEdge(b, mj_verify_viter_edge_cb, &vctx);
+        if (vctx.bad_to >= 0) {
+            vctx.bad_from = (int32_t)bi;
+            break;
+        }
+    }
+    if (vctx.bad_from >= 0) {
+        int32_t bf = vctx.bad_from, bt = vctx.bad_to;
+        uint8_t bk = vctx.bad_kind;
+        PyMem_RawFree(seen);
+        PyMem_RawFree(queue);
+        mj_verify_fail(m->code, stage, detail,
+                       "viter[%d] (V55): live virtual region block B%d has "
+                       "unmaterialized edge (kind=%u) to interpreter exit B%d",
+                       vid, bf, (unsigned)bk, bt);
+        return;
+    }
+    PyMem_RawFree(seen);
+    PyMem_RawFree(queue);
+}
+
+/* Rule V51 & V55: verify expanded virtual-iterator loops never transition from
+ * their header, body_entry_bid, or any reachable block in the live virtual
+ * region directly to an unlowered interpreter exit without materialization. */
 static void
 mj_verify_virtual_iters(const MJMethod *m, MJVerifyStage stage,
                         const char *detail)
@@ -904,6 +1049,7 @@ mj_verify_virtual_iters(const MJMethod *m, MJVerifyStage stage,
                             "directly to interpreter exit without materialization",
                             vid, vl->header_bid, si, hs);
         }
+        mj_verify_viter_region_v55(m, vid, vl, stage, detail);
     }
 }
 

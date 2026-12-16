@@ -4355,68 +4355,61 @@ _PyDict_FromValueItems(const PyValue *keys, Py_ssize_t key_stride,
     return dict;
 }
 
-PyObject *
-_PyDict_FromFixedKeys(const _PyDictFixedKeysDesc *desc,
-                      const PyValue *values, Py_ssize_t value_stride)
+int
+_PyDict_BuildFixedKeysDesc(PyObject *const *keys, Py_ssize_t n,
+                           _PyDictFixedKeysDesc *desc)
 {
-    assert(desc != NULL);
-    assert(desc->n >= 1 && desc->n <= 8);
-    assert(desc->log2_size == PyDict_LOG_MINSIZE || desc->log2_size == PyDict_LOG_MINSIZE + 1);
-    assert(desc->log2_index_bytes == desc->log2_size);
-    assert(values != NULL && value_stride >= 0);
-
-    Py_ssize_t n = desc->n;
-    size_t index_bytes = (size_t)1 << desc->log2_index_bytes;
-    Py_ssize_t usable = USABLE_FRACTION((size_t)1 << desc->log2_size);
-    assert(n <= usable && desc->usable_rem == usable - n);
-
-    PyDictKeysObject *dk = NULL;
-    if (desc->log2_size == PyDict_LOG_MINSIZE) {
-        dk = _Py_FREELIST_POP_MEM(dictkeys);
+    if (keys == NULL || desc == NULL || n < 1 || n > 8) {
+        return 0;
     }
-    if (dk == NULL) {
-        dk = PyMem_Malloc(sizeof(PyDictKeysObject)
-                          + index_bytes
-                          + (size_t)usable * sizeof(PyDictUnicodeEntry));
-        if (dk == NULL) {
-            PyErr_NoMemory();
-            return NULL;
-        }
-    }
-#ifdef Py_REF_DEBUG
-    _Py_IncRefTotal(_PyThreadState_GET());
-#endif
-    dk->dk_refcnt = 1;
-    dk->dk_version = 0;
-    dk->dk_log2_size = desc->log2_size;
-    dk->dk_log2_index_bytes = desc->log2_index_bytes;
-    dk->dk_kind = DICT_KEYS_UNICODE;
-    dk->dk_usable = (int32_t)desc->usable_rem;
-    dk->dk_nentries = n;
-    memcpy(&dk->dk_indices[0], desc->indices, index_bytes);
-
-    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(dk);
-    bool need_track = false;
+    Py_hash_t hashes[8];
     for (Py_ssize_t i = 0; i < n; i++) {
-        PyObject *key = desc->keys[i];
-        assert(PyUnicode_CheckExact(key) && unicode_get_hash(key) != -1);
-        if (!_Py_IsImmortal(key)) {
-            Py_INCREF(key);
+        PyObject *ko = keys[i];
+        if (ko == NULL || !PyUnicode_CheckExact(ko)) {
+            return 0;
         }
-        PyValue val = PyValue_DUP(values[i * value_stride]);
-        _PyValue_CheckHome(val);
-        entries[i].me_key = key;
-        entries[i].me_value = val;
-        if (!need_track && _PyGC_ValueMayBeTracked(PyValue_Borrow(val))) {
-            need_track = true;
+        Py_hash_t h = unicode_get_hash(ko);
+        if (h == -1) {
+            h = PyUnicode_Type.tp_hash(ko);
+            if (h == -1) {
+                PyErr_Clear();
+                return 0;
+            }
         }
+        for (Py_ssize_t j = 0; j < i; j++) {
+            if (desc->keys[j] == ko ||
+                (hashes[j] == h && _PyUnicode_Equal(desc->keys[j], ko)))
+            {
+                return 0;
+            }
+        }
+        desc->keys[i] = ko;
+        hashes[i] = h;
     }
-#ifdef _Py_NO_GC_HEAD
-    if (!need_track) {
-        return new_dict_untracked(dk, NULL, n, 0);
+
+    uint8_t log2_size = (n <= USABLE_FRACTION((size_t)1 << PyDict_LOG_MINSIZE))
+        ? PyDict_LOG_MINSIZE : (PyDict_LOG_MINSIZE + 1);
+    size_t table_size = (size_t)1 << log2_size;
+    size_t mask = table_size - 1;
+    Py_ssize_t usable = USABLE_FRACTION(table_size);
+    assert(n <= usable && table_size <= sizeof(desc->indices));
+
+    memset(desc->indices, DKIX_EMPTY, sizeof(desc->indices));
+    for (Py_ssize_t i = 0; i < n; i++) {
+        size_t perturb = (size_t)hashes[i];
+        size_t slot = perturb & mask;
+        while (desc->indices[slot] != DKIX_EMPTY) {
+            perturb >>= PERTURB_SHIFT;
+            slot = (slot * 5u + perturb + 1u) & mask;
+        }
+        desc->indices[slot] = (int8_t)i;
     }
-#endif
-    return new_dict(dk, NULL, n, 0);
+
+    desc->n = (uint8_t)n;
+    desc->log2_size = log2_size;
+    desc->log2_index_bytes = log2_size;
+    desc->usable_rem = (uint8_t)(usable - n);
+    return 1;
 }
 
 PyObject *

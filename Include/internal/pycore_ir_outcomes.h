@@ -868,4 +868,285 @@ _PyIR_NormalAbsence(const _PyIRWord *wp, int home, int nl, int limit)
             return _PyIR_ABSENCE_UNKNOWN;
     }
 }
+
+/* Authoritative register-IR home-access classification (A01).
+ *
+ * Single source of truth for enumerating every frame slot read, defined,
+ * cleared, or consumed by a register-IR word: head fields, implicit home
+ * groups (_PyIR_ROLE_GROUP), Move/Rotate/Retire spans, ordinary COUNT-encoded
+ * spans (Build.Map, Unpack, etc.), and call operand words via
+ * _PyIR_CallSlotOperands().
+ *
+ * - IR_ACCESS_READ:    word reads the slot's current value.
+ * - IR_ACCESS_DEFINE:  word publishes/writes a value into the slot.
+ * - IR_ACCESS_CLEAR:   word unconditionally clears/vacates the slot
+ *                      (even when the slot is a named local).
+ * - IR_ACCESS_CONSUME: word takes/retires the slot's owner when it is a
+ *                      temporary (preserving named locals unless CLEAR). */
+typedef enum {
+    IR_ACCESS_NONE    = 0,
+    IR_ACCESS_READ    = 1 << 0,
+    IR_ACCESS_DEFINE  = 1 << 1,
+    IR_ACCESS_CLEAR   = 1 << 2,
+    IR_ACCESS_CONSUME = 1 << 3,
+} _PyIRHomeAccess;
+
+#define IR_ACCESS_WRITE (IR_ACCESS_DEFINE | IR_ACCESS_CLEAR)
+#define IR_ACCESS_ANY   (IR_ACCESS_READ | IR_ACCESS_DEFINE | \
+                         IR_ACCESS_CLEAR | IR_ACCESS_CONSUME)
+
+typedef int (*_PyIRHomeAccessVisit)(int slot, unsigned int access, void *ctx);
+
+static inline int
+_PyIR_WalkHomeAccesses(const _PyIRWord *wp, int handler,
+                       _PyIRHomeAccessVisit visit, void *ctx)
+{
+    if (handler < 0 || handler >= IR_NUM_HANDLERS) {
+        return 0;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    _PyIRWord word = *wp;
+    uint32_t fields[4] = {
+        IR_A(word), IR_B(word), IR_C(word), IR_D(word),
+    };
+    int rc;
+
+    for (int f = 0; f < 4; f++) {
+        uint8_t r = fmt->roles[f];
+        if (r == _PyIR_ROLE_DST) {
+            if (fields[f] != IR_NO_DST) {
+                unsigned int acc = (handler == ROP_HANDLER_LocalDelete_Checked)
+                    ? (IR_ACCESS_READ | IR_ACCESS_CLEAR)
+                    : IR_ACCESS_DEFINE;
+                rc = visit((int)fields[f], acc, ctx);
+                if (rc != 0) {
+                    return rc;
+                }
+            }
+        }
+        else if (r == _PyIR_ROLE_LOCAL_IN || r == _PyIR_ROLE_CELL) {
+            rc = visit((int)fields[f], IR_ACCESS_READ, ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+        else if (r == _PyIR_ROLE_LOCAL_OUT) {
+            rc = visit((int)fields[f], IR_ACCESS_DEFINE, ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+        else if (r == _PyIR_ROLE_LOCAL_CLEAR) {
+            rc = visit((int)fields[f], IR_ACCESS_READ | IR_ACCESS_CLEAR, ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+        else if (r == _PyIR_ROLE_LOCAL_MOVE) {
+            rc = visit((int)fields[f],
+                       IR_ACCESS_READ | IR_ACCESS_CLEAR | IR_ACCESS_CONSUME,
+                       ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+        else if (r == _PyIR_ROLE_GROUP) {
+            int base = (int)fields[f];
+            for (int p = 0; p < (int)fmt->group; p++) {
+                int h = (p == 0) ? f : (3 + p);
+                unsigned int acc = (fmt->flags & _PyIR_GROUP_OUT)
+                    ? IR_ACCESS_NONE : IR_ACCESS_READ;
+                if (h < _PyIR_HOMES) {
+                    for (int e = 0; e < 2; e++) {
+                        if (!(fmt->normal & (1u << e))) {
+                            continue;
+                        }
+                        int code = _PyIR_HomeCode(fmt, e, h);
+                        if (code == _PyIR_HOME_DEFINE) {
+                            acc |= IR_ACCESS_DEFINE;
+                        }
+                        else if (code == _PyIR_HOME_VACATE) {
+                            acc |= IR_ACCESS_CLEAR | IR_ACCESS_CONSUME;
+                        }
+                        else if (code == _PyIR_HOME_UNKNOWN) {
+                            acc |= IR_ACCESS_DEFINE | IR_ACCESS_CLEAR;
+                        }
+                    }
+                }
+                else {
+                    acc |= IR_ACCESS_DEFINE | IR_ACCESS_CLEAR;
+                }
+                if (acc != IR_ACCESS_NONE) {
+                    rc = visit(base + p, acc, ctx);
+                    if (rc != 0) {
+                        return rc;
+                    }
+                }
+            }
+        }
+        else if (r >= _PyIR_ROLE_SRC) {
+            unsigned int acc = IR_ACCESS_READ;
+            if (handler == ROP_HANDLER_SaveLocal_Take ||
+                ((handler == ROP_HANDLER_AppendText_Text_NB_INPLACE_ADD ||
+                  handler == ROP_HANDLER_AppendText_Generic) &&
+                 r == _PyIR_ROLE_SRC + 0))
+            {
+                acc |= IR_ACCESS_CLEAR | IR_ACCESS_CONSUME;
+            }
+            else {
+                for (int e = 0; e < 2; e++) {
+                    if (!(fmt->normal & (1u << e))) {
+                        continue;
+                    }
+                    int code = _PyIR_HomeCode(fmt, e, f);
+                    if (code == _PyIR_HOME_VACATE || code == _PyIR_HOME_UNKNOWN) {
+                        acc |= IR_ACCESS_CONSUME;
+                    }
+                }
+            }
+            rc = visit((int)fields[f], acc, ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+    }
+
+    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+        if (_PyIR_IsMoveFormat(fmt)) {
+            if (handler == ROP_HANDLER_Rotate_Cycle) {
+                int ns = (int)IR_A(word);
+                for (int j = 0; j < ns; j++) {
+                    int s = _PyIR_SpanElement(wp, handler, j);
+                    rc = visit(s,
+                               IR_ACCESS_READ | IR_ACCESS_DEFINE | IR_ACCESS_CONSUME,
+                               ctx);
+                    if (rc != 0) {
+                        return rc;
+                    }
+                }
+            }
+            else if (fmt->flags & _PyIR_VACANT_SPAN) {
+                int ns = (int)IR_A(word);
+                for (int j = 0; j < ns; j++) {
+                    int s = _PyIR_SpanElement(wp, handler, j);
+                    rc = visit(s,
+                               IR_ACCESS_READ | IR_ACCESS_CLEAR | IR_ACCESS_CONSUME,
+                               ctx);
+                    if (rc != 0) {
+                        return rc;
+                    }
+                }
+            }
+            else {
+                int nd = (int)IR_A(word);
+                int ns = (int)IR_B(word);
+                for (int j = 0; j < nd; j++) {
+                    int d = _PyIR_SpanElement(wp, handler, j);
+                    if (d != IR_NO_DST) {
+                        rc = visit(d, IR_ACCESS_DEFINE, ctx);
+                        if (rc != 0) {
+                            return rc;
+                        }
+                    }
+                }
+                unsigned int src_acc = (handler == ROP_SELECT_Move_copy)
+                    ? IR_ACCESS_READ
+                    : (IR_ACCESS_READ | IR_ACCESS_CLEAR | IR_ACCESS_CONSUME);
+                for (int j = 0; j < ns; j++) {
+                    int s = _PyIR_SpanElement(wp, handler, nd + j);
+                    rc = visit(s, src_acc, ctx);
+                    if (rc != 0) {
+                        return rc;
+                    }
+                }
+            }
+        }
+        else {
+            int nspans = _PyIR_SpanCountFields(fmt);
+            for (int k = 0; k < nspans; k++) {
+                int first = 0, is_src = 0;
+                int cnt = _PyIR_SpanBounds(wp, handler, k, &first, &is_src);
+                unsigned int sacc = is_src
+                    ? (IR_ACCESS_READ | IR_ACCESS_CONSUME)
+                    : IR_ACCESS_DEFINE;
+                for (int j = 0; j < cnt; j++) {
+                    int s = _PyIR_SpanElement(wp, handler, first + j);
+                    if (is_src || s != IR_NO_DST) {
+                        rc = visit(s, sacc, ctx);
+                        if (rc != 0) {
+                            return rc;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    else if (_PyIR_CALL_SHAPED(fmt->operands)) {
+        int n = _PyIR_CallSlotOperands(word);
+        for (int k = 0; k < n; k++) {
+            int s = _PyIR_CallOperand(wp, k);
+            rc = visit(s, IR_ACCESS_READ | IR_ACCESS_CONSUME, ctx);
+            if (rc != 0) {
+                return rc;
+            }
+        }
+    }
+
+    return 0;
+}
+
+typedef struct {
+    int target_slot;
+    unsigned int mask;
+} _PyIRHomeAccessAtCtx;
+
+static inline int
+_PyIR_HomeAccessAtVisit(int slot, unsigned int access, void *vctx)
+{
+    _PyIRHomeAccessAtCtx *ctx = (_PyIRHomeAccessAtCtx *)vctx;
+    if (slot == ctx->target_slot) {
+        ctx->mask |= access;
+    }
+    return 0;
+}
+
+static inline unsigned int
+_PyIR_HomeAccessAt(const _PyIRWord *wp, int handler, int slot)
+{
+    if (slot < 0) {
+        return IR_ACCESS_NONE;
+    }
+    _PyIRHomeAccessAtCtx ctx = { .target_slot = slot, .mask = IR_ACCESS_NONE };
+    (void)_PyIR_WalkHomeAccesses(wp, handler, _PyIR_HomeAccessAtVisit, &ctx);
+    return ctx.mask;
+}
+
+typedef struct {
+    int limit;
+    uint64_t mask;
+} _PyIRWrittenMaskCtx;
+
+static inline int
+_PyIR_WrittenMaskVisit(int slot, unsigned int access, void *vctx)
+{
+    _PyIRWrittenMaskCtx *ctx = (_PyIRWrittenMaskCtx *)vctx;
+    if ((access & IR_ACCESS_WRITE) != 0 && slot >= 0 && slot < ctx->limit) {
+        ctx->mask |= (1ULL << slot);
+    }
+    return 0;
+}
+
+static inline uint64_t
+_PyIR_WrittenHomeMask(const _PyIRWord *wp, int handler, int limit)
+{
+    if (limit <= 0) {
+        return 0;
+    }
+    if (limit > 64) {
+        limit = 64;
+    }
+    _PyIRWrittenMaskCtx ctx = { .limit = limit, .mask = 0 };
+    (void)_PyIR_WalkHomeAccesses(wp, handler, _PyIR_WrittenMaskVisit, &ctx);
+    return ctx.mask;
+}
 #endif

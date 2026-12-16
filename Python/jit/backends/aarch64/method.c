@@ -117,6 +117,15 @@ _PyMethodTarget_PinLocalReg(int pin_idx)
     return regs[pin_idx];
 }
 
+int
+_PyMethodTarget_PinOwnedMaskReg(int pin_idx)
+{
+    /* AArch64 tests Py_OWNED_MASK directly via immediate bit-test (TST/TBNZ)
+     * without reserving a callee-saved GPR. */
+    (void)pin_idx;
+    return -1;
+}
+
 void
 _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c, const _PyJitMethodEmit *m)
 {

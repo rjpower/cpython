@@ -607,6 +607,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
         if (m->winfo[w].lowered && eb >= 0 && (uint32_t)eb < nb && reach[eb]) {
             int jw_h = (is_jw_hdr != NULL && is_jw_hdr[eb]);
             if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb] ||
+                m->winfo[w].viter_role == 3 ||
                 ((ext_resume || after_resume) && !jw_h)) {
                 is_must_ext[eb] = 1;
                 if (jw_h) {

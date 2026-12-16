@@ -469,6 +469,7 @@ typedef enum {
 
 extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
 extern int _PyMethodTarget_PinLocalReg(int pin_idx);
+extern int _PyMethodTarget_PinOwnedMaskReg(int pin_idx);
 extern void _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c,
                                                const _PyJitMethodEmit *m);
 extern void _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(_PyJitCodegen *c,

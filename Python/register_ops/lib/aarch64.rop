@@ -3,7 +3,7 @@
 // On AArch64, shifts (LSLV/ASRV) and division (SDIV/MSUB) take arbitrary GPR
 // operands with zero fixed-register clobbers; x16, x17, d30, and d31 are the
 // emitter's scratch registers, x18 is reserved for Darwin, and x29/x30/sp are
-// the frame/link/stack registers.
+// the frame, link, and SP registers.
 //
 //   lower aarch64 OP family NAME [clobbers(registers)];
 

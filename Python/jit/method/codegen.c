@@ -2784,7 +2784,7 @@ mj_select_pinned_owned_mask(MJEmitCtx *ec)
     if (m->npinned_locals >= MJ_MAX_PINNED_LOCALS) {
         return;
     }
-    int reg = _PyMethodTarget_PinLocalReg(m->npinned_locals);
+    int reg = _PyMethodTarget_PinOwnedMaskReg(m->npinned_locals);
     if (reg < 0) {
         return;
     }

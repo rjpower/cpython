@@ -100,6 +100,12 @@ _PyMethodTarget_PinLocalReg(int pin_idx)
     return regs[pin_idx];
 }
 
+int
+_PyMethodTarget_PinOwnedMaskReg(int pin_idx)
+{
+    return _PyMethodTarget_PinLocalReg(pin_idx);
+}
+
 void
 _PyMethodTarget_ReloadPinnedLocals(_PyJitCodegen *c, const _PyJitMethodEmit *m)
 {

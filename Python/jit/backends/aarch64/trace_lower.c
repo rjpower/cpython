@@ -1057,7 +1057,9 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         case _PyJIT_OP_arith_SameBool: {
             _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_of(ir, k);
             int32_t imm;
-            if (c->fused_value == v.a && const_imm32(c, v.b, &imm) &&
+            if (c->fused_cc >= 0 &&
+                ((c->fused_value == v.a && const_imm32(c, v.b, &imm)) ||
+                 (c->fused_value == v.b && const_imm32(c, v.a, &imm))) &&
                 (imm == 0 || imm == 1))
             {
                 int cc = imm == 0 ? a64_negate_cc(c->fused_cc) : c->fused_cc;

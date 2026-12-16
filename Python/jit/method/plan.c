@@ -2299,6 +2299,13 @@ plan_virtual_iters(MJMethod *m)
     if ((m->code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0) {
         return;
     }
+    /* When the trace JIT is enabled (PYTHON_TRACE != off), leave enumerate/
+     * zip/slice loops eligible for OSR tracing rather than suppressing
+     * Jump.Warm trace sites. */
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp != NULL && interp->ceval.jit_config.trace_mode != _PyTRACE_OFF) {
+        return;
+    }
     uint32_t nwords = m->nwords;
     const _PyIRWord *words = m->words;
     uint32_t *prev_head = _PyJitZone_Alloc(&m->zone, (size_t)nwords * sizeof(uint32_t));

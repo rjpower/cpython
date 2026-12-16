@@ -1020,7 +1020,10 @@ class TestEntries(JitTestCase):
                                 (outer, ("Send.", "YieldFrom.")),
                                 (consume, ("ForIter.",))]:
                 for arm, size in copies(f, prefixes):
-                    print(arm, size < 32)
+                    # Hot resume stubs include up to a 10-byte pinned
+                    # Py_OWNED_MASK seed (37 B total), still far smaller
+                    # than an inlined generator-transfer body.
+                    print(arm, size < 48)
         """, "jit=always")
         lines = out.splitlines()
         self.assertEqual(lines[0], f"{list(range(10))} True True")

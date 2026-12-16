@@ -95,9 +95,9 @@
 /* Maximum C-stack frame size (bytes) permitted for a compiled method. */
 #define MJ_MAX_FRAME 65536
 
-/* Maximum cross-block carried GPRs, phi predecessors, and carry candidates. */
-#define MJ_MAX_CARRY       6
-#define MJ_MAX_PHI_PREDS   4
+/* Maximum cross-block carried GPRs/FPRs, phi predecessors, and carry candidates. */
+#define MJ_MAX_CARRY       8
+#define MJ_MAX_PHI_PREDS   6
 #define MJ_MAX_CARRY_CANDS (MJ_MAX_CARRY * 2)
 
 /* Maximum SSA refs owned by a single block terminator (internal.h). */

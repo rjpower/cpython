@@ -4430,7 +4430,7 @@ _PyDict_BuildFixedKeysDesc(PyObject *const *keys, Py_ssize_t n,
         hashes[i] = h;
     }
 
-    uint8_t log2_size = (n <= USABLE_FRACTION((size_t)1 << PyDict_LOG_MINSIZE))
+    uint8_t log2_size = (n <= (Py_ssize_t)USABLE_FRACTION((size_t)1 << PyDict_LOG_MINSIZE))
         ? PyDict_LOG_MINSIZE : (PyDict_LOG_MINSIZE + 1);
     size_t table_size = (size_t)1 << log2_size;
     size_t mask = table_size - 1;

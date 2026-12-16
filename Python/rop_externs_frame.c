@@ -652,7 +652,7 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
         if (return_kind == GENERATOR_YIELD) {
             assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
             if (tstate->current_frame == root_frame) {
-                pinned_leaf = (_PyInterpreterFrame *)(uintptr_t)entry->frame.slots[0].bits;
+                memcpy(&pinned_leaf, &entry->frame.slots[0], sizeof(pinned_leaf));
                 entry->frame.slots[0] = PyValue_NULL;
                 assert(pinned_leaf != NULL);
                 assert(gen->gi_frame_state == FRAME_EXECUTING);
@@ -920,7 +920,7 @@ _PyGen_DrainToTuple(PyGenObject *gen)
         if (return_kind == GENERATOR_YIELD) {
             assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
             if (tstate->current_frame == root_frame) {
-                pinned_leaf = (_PyInterpreterFrame *)(uintptr_t)entry->frame.slots[0].bits;
+                memcpy(&pinned_leaf, &entry->frame.slots[0], sizeof(pinned_leaf));
                 entry->frame.slots[0] = PyValue_NULL;
                 assert(pinned_leaf != NULL);
                 assert(gen->gi_frame_state == FRAME_EXECUTING);
@@ -1253,7 +1253,7 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
         if (return_kind == GENERATOR_YIELD) {
             assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
             if (tstate->current_frame == root_frame) {
-                pinned_leaf = (_PyInterpreterFrame *)(uintptr_t)entry->frame.slots[0].bits;
+                memcpy(&pinned_leaf, &entry->frame.slots[0], sizeof(pinned_leaf));
                 entry->frame.slots[0] = PyValue_NULL;
                 assert(pinned_leaf != NULL);
                 assert(gen->gi_frame_state == FRAME_EXECUTING);

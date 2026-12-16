@@ -617,11 +617,26 @@ typedef enum {
 #if !defined(NDEBUG) || defined(Py_DEBUG)
 extern void _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                                   const char *detail);
+extern void _PyMethodJit_VerifyRematSlotV54(const MJMethod *m,
+                                            uint32_t dom_bid, uint32_t st_k,
+                                            int16_t rslot,
+                                            const uint32_t *bids,
+                                            const int32_t *clr_ks, int nblks);
 #else
 static inline void
 _PyMethodJit_VerifyIR(const MJMethod *Py_UNUSED(m),
                       MJVerifyStage Py_UNUSED(stage),
                       const char *Py_UNUSED(detail))
+{
+}
+static inline void
+_PyMethodJit_VerifyRematSlotV54(const MJMethod *Py_UNUSED(m),
+                                uint32_t Py_UNUSED(dom_bid),
+                                uint32_t Py_UNUSED(st_k),
+                                int16_t Py_UNUSED(rslot),
+                                const uint32_t *Py_UNUSED(bids),
+                                const int32_t *Py_UNUSED(clr_ks),
+                                int Py_UNUSED(nblks))
 {
 }
 #endif

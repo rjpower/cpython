@@ -64,6 +64,7 @@ extern _PyValueIndexPair _PyTuple_IterValue(PyObject *, Py_ssize_t);
 /* A borrow rooted by the tuple. Retain it (PyValue_DUP()) before a callback
    can remove its owner. Generic object-form reads use the owning
    PyTuple_GetItemRef(). */
+#undef PyTuple_GET_VALUE
 static inline PyValueBorrow
 PyTuple_GET_VALUE(PyObject *op, Py_ssize_t index)
 {

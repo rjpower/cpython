@@ -34,6 +34,7 @@ PyAPI_FUNC(PyObject *) _PyList_GetItemRef(PyListObject *, Py_ssize_t i);
 /* A borrow rooted by the list. Retain it (PyValue_DUP()) before a mutation
    can remove its owner. Internal, like every function that returns a
    PyValueBorrow: the operations that read or retain one are internal. */
+#undef PyList_GET_VALUE
 static inline PyValueBorrow
 PyList_GET_VALUE(PyObject *op, Py_ssize_t index)
 {

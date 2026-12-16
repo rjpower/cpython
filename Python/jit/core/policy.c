@@ -13,7 +13,15 @@
 #include <limits.h>
 #include <string.h>
 
-uint32_t _PyJit_PolicyGen = 1u;
+void
+_PyJit_BumpPolicyGen(PyInterpreterState *interp)
+{
+    uint32_t next = interp->ceval.jit_policy_gen + 1u;
+    if (next == 0u) {
+        next = 1u;
+    }
+    interp->ceval.jit_policy_gen = next;
+}
 
 static inline int
 is_importing(const PyInterpreterState *interp)
@@ -120,6 +128,9 @@ void
 _PyJitPolicy_UpdateWarmup(PyInterpreterState *interp)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
+    if (cfg->jit == _PyJIT_OFF) {
+        return;
+    }
     uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
     uint64_t live_cold = interp->ceval.jit_live_cold_bytes;
     uint32_t old_warmup = interp->ceval.jit_warmup;
@@ -132,11 +143,12 @@ _PyJitPolicy_UpdateWarmup(PyInterpreterState *interp)
     else {
         interp->ceval.jit_warmup = cfg->jit_warmup_base;
     }
-    static uint32_t last_band = UINT32_MAX;
     uint32_t band = policy_pressure_band(interp);
-    if (band != last_band || interp->ceval.jit_warmup != old_warmup) {
-        last_band = band;
-        _PyJit_PolicyGen++;
+    if (band != interp->ceval.jit_policy_band ||
+        interp->ceval.jit_warmup != old_warmup)
+    {
+        interp->ceval.jit_policy_band = band;
+        _PyJit_BumpPolicyGen(interp);
     }
 }
 
@@ -280,7 +292,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
                            _PyCodeExec *exec)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    uint32_t pkey = _PyJit_PolicyKey(interp->ceval.jit_warmup);
+    uint32_t pkey = interp->ceval.jit_policy_gen;
     if (cfg->jit == _PyJIT_OFF) {
         if (exec->jit_unit == NULL) {
             exec->jit_eff_warmup = UINT32_MAX;

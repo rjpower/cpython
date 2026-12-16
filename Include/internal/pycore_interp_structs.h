@@ -125,6 +125,10 @@ struct _ceval_state {
        jit_config.jit_warmup_base, rises to jit_config.jit_warmup_over while
        live hot/cold bytes exceed the configured budgets (Python/jit.c). */
     uint32_t jit_warmup;
+    /* Interpreter-local monotonic policy generation (>= 1; 0 means uncached in
+       _PyCodeExec.jit_policy_gen) and last observed pressure band (C11/C12). */
+    uint32_t jit_policy_gen;
+    uint32_t jit_policy_band;
     /* Live _PyEvalActivation records across all threads and suspended
        C-stack fibers (e.g. greenlet).  Compared against activations visible
        on tstate->eval_activation chains during JIT unit/trace reclamation
@@ -276,6 +280,11 @@ struct gc_stats {
     uint32_t update_seq;
 };
 
+struct _gc_scratch_buf {
+    PyObject **items;
+    Py_ssize_t capacity;
+};
+
 struct _gc_runtime_state {
     /* Is automatic collection enabled? */
     int enabled;
@@ -333,6 +342,12 @@ struct _gc_runtime_state {
     int trace_mode;
     struct _gc_trace_state *trace;
     struct _PyGCRoot *trace_roots;
+
+    /* Interpreter-local reusable scratch buffers for cyclic GC candidate
+       gathering and reachability BFS (owned by this interpreter; never
+       requires a cross-interpreter lock during reachability analysis). */
+    struct _gc_scratch_buf scratch_candidates;
+    struct _gc_scratch_buf scratch_bfs;
 
 };
 

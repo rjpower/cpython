@@ -5916,6 +5916,32 @@ jit_heat(PyObject *self, PyObject *code_object)
 #endif
 }
 
+/* jit_policy_state(code_or_None): returns (interp_policy_gen, heat, eff_warmup,
+ * exec_policy_gen) for testing C11/C12/C13 warmup cache invalidation. */
+static PyObject *
+jit_policy_state(PyObject *self, PyObject *arg)
+{
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    uint32_t interp_gen = interp->ceval.jit_policy_gen;
+    if (arg == Py_None) {
+        return Py_BuildValue("(IOOO)", interp_gen, Py_None, Py_None, Py_None);
+    }
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object or None");
+        return NULL;
+    }
+#ifdef _PY_JIT_SUPPORTED
+    _PyCodeExec *exec = ((PyCodeObject *)arg)->_co_exec;
+    if (exec == NULL) {
+        return Py_BuildValue("(IOOO)", interp_gen, Py_None, Py_None, Py_None);
+    }
+    return Py_BuildValue("(IIII)", interp_gen, exec->jit_heat,
+                         exec->jit_eff_warmup, exec->jit_policy_gen);
+#else
+    return Py_BuildValue("(IOOO)", interp_gen, Py_None, Py_None, Py_None);
+#endif
+}
+
 /* Code objects compiled, compiles, words compiled and the driver's native
  * calls of units since startup, and with Py_STATS the frame switches made
  * in compiled code.  "handoffs": the evaluator's hand-offs into units;
@@ -6000,6 +6026,7 @@ set_jit_warmup(PyObject *self, PyObject *arg)
     uint32_t previous = interp->ceval.jit_warmup;
     interp->ceval.jit_config.jit_warmup_base = (uint32_t)n;
     interp->ceval.jit_warmup = (uint32_t)n;
+    _PyJit_BumpPolicyGen(interp);
     return PyLong_FromUnsignedLong(previous);
 }
 
@@ -6374,6 +6401,7 @@ static PyMethodDef module_functions[] = {
     {"jit_compile", jit_compile, METH_O},
     {"jit_stats", jit_stats, METH_NOARGS},
     {"jit_heat", jit_heat, METH_O},
+    {"jit_policy_state", jit_policy_state, METH_O},
     {"set_jit_warmup", set_jit_warmup, METH_O},
     {"call_with_suspended_activation", call_with_suspended_activation, METH_O},
     {"test_frame_arena", test_frame_arena, METH_NOARGS},

@@ -382,6 +382,13 @@ lower_mem_load(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     def_done(c, k, dst);
 }
 
+static inline int
+a64_store_fits_imm(int32_t disp, int width)
+{
+    return (disp >= -256 && disp <= 255) ||
+           (disp >= 0 && (disp & (width - 1)) == 0 && (disp / width) < 4096);
+}
+
 static void
 lower_mem_store(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
@@ -404,9 +411,7 @@ lower_mem_store(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     /* B02: fold large displacements into A64_SCRATCH0 BEFORE loading value into
      * A64_SCRATCH1, because a64_add_imm() uses A64_SCRATCH1 as a temporary for
      * displacements outside +-16 MiB. */
-    int disp_fits = (disp >= -256 && disp <= 255) ||
-        (disp >= 0 && (disp & (width - 1)) == 0 && (disp / width) < 4096);
-    if (!disp_fits) {
+    if (!a64_store_fits_imm(disp, width)) {
         a64_add_imm(&c->a, A64_SCRATCH0, base, (int64_t)disp);
         base = A64_SCRATCH0;
         disp = 0;
@@ -483,11 +488,7 @@ lower_store_field(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             need_ea = 1;
         }
     }
-    if (!need_ea &&
-        (addr.disp < -256 || addr.disp > 255) &&
-        !(addr.disp >= 0 && (addr.disp & (addr.width - 1)) == 0 &&
-          (addr.disp / addr.width) < 4096))
-    {
+    if (!need_ea && !a64_store_fits_imm(addr.disp, addr.width)) {
         need_ea = 1;
     }
     if (need_ea) {
@@ -504,6 +505,24 @@ lower_store_field(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         }
         a64_load(&c->a, old, addr.base, addr.disp, 8, 0);
         def_done(c, k, old);
+        /* C04: when spilling a displaced result in A64_SCRATCH1 at an
+         * out-of-range spill offset (>= 32768), a64_store() uses A64_SCRATCH0
+         * as its address temporary and clobbers a live field address in
+         * A64_SCRATCH0. Rebuild the effective address from the untouched
+         * operands before storing the new value. */
+        if (addr.base == A64_SCRATCH0 && old == A64_SCRATCH1 &&
+            c->loc[k].where == _PyJIT_LOC_SPILL &&
+            !a64_store_fits_imm(_PyJitCodegen_SpillDisp(c, c->loc[k].spill), 8))
+        {
+            addr = field_address(c, &access, &member);
+            if (addr.index != NO_INDEX || !a64_store_fits_imm(addr.disp, addr.width)) {
+                emit_effective_addr(&c->a, A64_SCRATCH0, &addr);
+                addr.base = A64_SCRATCH0;
+                addr.index = NO_INDEX;
+                addr.scale = 1;
+                addr.disp = 0;
+            }
+        }
     }
     int untag = _PyJit_Fields[access.field].owned &&
                 _PyJit_Fields[access.field].rep == _PyJIT_REP_PTR &&
@@ -1473,7 +1492,7 @@ lower_mul_checked(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_MulChecked v)
     int rb = use_gpr(c, v.b, A64_SCRATCH1);
     a64_asr_imm(&c->a, A64_SCRATCH1, rb, Py_INT_SHIFT);
     int dst = def_reg(c, k);
-    if (dst != ra && dst != A64_SCRATCH1) {
+    if (dst != ra && dst != A64_SCRATCH0 && dst != A64_SCRATCH1) {
         a64_mul_rr(&c->a, dst, ra, A64_SCRATCH1);
         a64_smulh(&c->a, A64_SCRATCH0, ra, A64_SCRATCH1);
         a64_cmp_rr_sh(&c->a, A64_SCRATCH0, dst, A64_SHIFT_ASR, 63);
@@ -1488,6 +1507,18 @@ lower_mul_checked(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_MulChecked v)
         a64_cmp_rr_sh(&c->a, A64_SCRATCH0, dst, A64_SHIFT_ASR, 63);
         a64_b_cond(&c->a, A64_CC_NE, exit);
         def_done(c, k, dst);
+        return;
+    }
+    if (ra != A64_SCRATCH0) {
+        /* C03: spilled destination (dst == A64_SCRATCH0) with register-resident
+         * v.a (ra): keep low product in A64_SCRATCH0 and write high product to
+         * A64_SCRATCH1 (after consuming it) so smulh never clobbers the low
+         * product before the overflow test or spill store. */
+        a64_mul_rr(&c->a, A64_SCRATCH0, ra, A64_SCRATCH1);
+        a64_smulh(&c->a, A64_SCRATCH1, ra, A64_SCRATCH1);
+        a64_cmp_rr_sh(&c->a, A64_SCRATCH1, A64_SCRATCH0, A64_SHIFT_ASR, 63);
+        a64_b_cond(&c->a, A64_CC_NE, exit);
+        def_done(c, k, A64_SCRATCH0);
         return;
     }
     /* Both k and v.a are non-GPR (spilled/const): stash lo in k's spill slot. */

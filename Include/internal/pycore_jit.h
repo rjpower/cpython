@@ -221,31 +221,29 @@ PyAPI_FUNC(int) _PyJit_IsAvailable(void);
 extern _PyJitUnit *_PyJit_Event(PyThreadState *tstate,
                                 struct _PyInterpreterFrame *frame);
 
-/* Monotonic generation bumped when JIT pressure bands or budget state change
- * (Python/jit/core/policy.c). Mixed with interp->ceval.jit_warmup so dynamic
- * set_jit_warmup() changes also invalidate cached per-exec effective warmups. */
-PyAPI_DATA(uint32_t) _PyJit_PolicyGen;
+/* Bump interp->ceval.jit_policy_gen (skipping 0, which means uncached in
+ * _PyCodeExec.jit_policy_gen) whenever pressure bands, budgets, or dynamic
+ * warmup settings change (Python/jit/core/policy.c). */
+PyAPI_FUNC(void) _PyJit_BumpPolicyGen(PyInterpreterState *interp);
 
-static inline uint32_t
-_PyJit_PolicyKey(uint32_t warmup)
-{
-    return ((_PyJit_PolicyGen * 0x9e3779b1u) ^ warmup) | 1u;
-}
-
-/* Fast-path warm-up check: increments cold-code heat inline up to the cached
- * effective threshold (including pressure/size scaling) and delegates policy
- * evaluation and compilation to _PyJit_Event(). */
+/* Fast-path warm-up check: suppresses heat accumulation during imports under
+ * jit=on (C13), increments cold-code heat inline up to the cached effective
+ * threshold when the exact interpreter-local policy generation matches
+ * (C11/C12), and delegates policy evaluation/compilation to _PyJit_Event(). */
 static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
-                _PyCodeExec *exec, uint32_t warmup)
+                _PyCodeExec *exec, uint32_t policy_gen, int suppress_heat)
 {
-    if (exec->jit_unit == NULL &&
-        exec->jit_policy_gen == _PyJit_PolicyKey(warmup))
-    {
-        uint32_t limit = exec->jit_eff_warmup;
-        if (limit > 1u && exec->jit_heat < limit - 1u) {
-            exec->jit_heat++;
+    if (exec->jit_unit == NULL) {
+        if (suppress_heat) {
             return NULL;
+        }
+        if (policy_gen != 0u && exec->jit_policy_gen == policy_gen) {
+            uint32_t limit = exec->jit_eff_warmup;
+            if (limit > 1u && exec->jit_heat < limit - 1u) {
+                exec->jit_heat++;
+                return NULL;
+            }
         }
     }
     return _PyJit_Event(tstate, frame);

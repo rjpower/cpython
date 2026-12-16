@@ -2307,11 +2307,16 @@ plan_virtual_iters(MJMethod *m)
     if ((m->code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0) {
         return;
     }
-    /* When the trace JIT is enabled (PYTHON_TRACE != off), leave enumerate/
-     * zip/slice loops eligible for OSR tracing rather than suppressing
-     * Jump.Warm trace sites. */
+    /* In trace test/stress modes (always/exits/deopt), leave all loops
+     * eligible for OSR tracing rather than suppressing Jump.Warm trace sites.
+     * Under default PYTHON_TRACE=on, keep zero-alloc virtual iterators for
+     * zip/adj-zip/enum-adj-zip/slice (which JIT-T cannot eliminate) while
+     * leaving plain enumerate() eligible for JIT-T's inline .rop
+     * Enumerate.index lowering. */
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (interp != NULL && interp->ceval.jit_config.trace_mode != _PyTRACE_OFF) {
+    int trace_mode = (interp != NULL)
+        ? interp->ceval.jit_config.trace_mode : _PyTRACE_OFF;
+    if (trace_mode >= _PyTRACE_ALWAYS) {
         return;
     }
     uint32_t nwords = m->nwords;
@@ -2425,6 +2430,10 @@ plan_virtual_iters(MJMethod *m)
         if (!viter_match_prologue(m, prev_head, open_w, open_src,
                                   it_slot, cur_slot, &cand))
         {
+            for_w += flen;
+            continue;
+        }
+        if (cand.kind == MJ_VITER_ENUM && trace_mode == _PyTRACE_ON) {
             for_w += flen;
             continue;
         }

@@ -80,6 +80,11 @@ static int vgetargs1(PyObject *, const char *, va_list *, int
 static void seterror(Py_ssize_t, const char *, int *, const char *, const char *);
 static const char *convertitem(PyObject *, const char **, va_list *, int, int *,
                                char *, size_t, freelist_t *);
+static int try_convert_inline_scalar(PyValueBorrow, const char **, va_list *,
+                                     char *, const char **);
+static const char *convertitem_value(PyValueBorrow, const char **, va_list *,
+                                     int, int *, char *, size_t, freelist_t *
+                                     PARSER_OWNER_PARAM);
 static const char *converttuple(PyObject *, const char **, va_list *, int,
                                 int *, char *, size_t, freelist_t *);
 static const char *convertsimple(PyObject *, const char **, va_list *, int,
@@ -411,24 +416,33 @@ vgetargs1_impl(PyObject *compat_args, PyObject *tuple,
         return cleanreturn(0, &freelist);
     }
 
+    assert(nargs == 0 || tuple != NULL || stack != NULL);
+
     if (tuple != NULL) {
         assert(!compat);
-        stack = _PyBorrow_TupleItemsFor(tuple, nargs, PARSER_AT(owner));
-        if (stack == NULL) {
-            return cleanreturn(0, &freelist);
+        for (i = 0; i < nargs; i++) {
+            if (*format == '|')
+                format++;
+            msg = convertitem_value(PyTuple_GET_VALUE(tuple, i), &format, p_va,
+                                    flags, levels, msgbuf, sizeof(msgbuf),
+                                    &freelist PARSER_OWNER_ARG(owner));
+            if (msg) {
+                seterror(i+1, msg, levels, fname, message);
+                return cleanreturn(0, &freelist);
+            }
         }
     }
-    assert(nargs == 0 || stack != NULL);
-
-    for (i = 0; i < nargs; i++) {
-        if (*format == '|')
-            format++;
-        msg = convertitem(stack[i], &format, p_va,
-                          flags, levels, msgbuf,
-                          sizeof(msgbuf), &freelist);
-        if (msg) {
-            seterror(i+1, msg, levels, fname, message);
-            return cleanreturn(0, &freelist);
+    else {
+        for (i = 0; i < nargs; i++) {
+            if (*format == '|')
+                format++;
+            msg = convertitem(stack[i], &format, p_va,
+                              flags, levels, msgbuf,
+                              sizeof(msgbuf), &freelist);
+            if (msg) {
+                seterror(i+1, msg, levels, fname, message);
+                return cleanreturn(0, &freelist);
+            }
         }
     }
 
@@ -627,29 +641,44 @@ converttuple(PyObject *arg, const char **p_format, va_list *p_va, int flags,
     }
 
     len = PyTuple_GET_SIZE(arg);
-    PyObject *const *items = len == n ? _PyBorrow_TupleItemsFor(arg, n, PARSER_AT(freelist->owner)) : NULL;
-    if (!istuple) {
-        Py_DECREF(arg);            /* the run owns the elements */
-    }
     if (len != n) {
+        if (!istuple) {
+            Py_DECREF(arg);
+        }
         levels[0] = 0;
         PyOS_snprintf(msgbuf, bufsize,
                       "must be tuple of length %d, not %zd",
                       n, len);
         return msgbuf;
     }
-    if (items == NULL) {
-        return msgbuf;             /* MemoryError set; seterror() defers to it */
-    }
 
     format = *p_format;
-    for (i = 0; i < n; i++) {
-        const char *msg;
-        msg = convertitem(items[i], &format, p_va, flags, levels+1,
-                          msgbuf, bufsize, freelist);
-        if (msg != NULL) {
-            levels[0] = i+1;
-            return msg;
+    if (istuple) {
+        for (i = 0; i < n; i++) {
+            const char *msg;
+            msg = convertitem_value(PyTuple_GET_VALUE(arg, i), &format, p_va,
+                                    flags, levels+1, msgbuf, bufsize,
+                                    freelist PARSER_OWNER_ARG(freelist->owner));
+            if (msg != NULL) {
+                levels[0] = i+1;
+                return msg;
+            }
+        }
+    }
+    else {
+        PyObject *const *items = _PyBorrow_TupleItemsFor(arg, n, PARSER_AT(freelist->owner));
+        Py_DECREF(arg);            /* the run owns the elements */
+        if (items == NULL) {
+            return msgbuf;         /* MemoryError set; seterror() defers to it */
+        }
+        for (i = 0; i < n; i++) {
+            const char *msg;
+            msg = convertitem(items[i], &format, p_va, flags, levels+1,
+                              msgbuf, bufsize, freelist);
+            if (msg != NULL) {
+                levels[0] = i+1;
+                return msg;
+            }
         }
     }
 
@@ -739,6 +768,193 @@ convertcharerr(const char *expected, const char *what, Py_ssize_t size,
 
    When you add new format codes, please don't forget poor skipitem() below.
 */
+
+/* Direct inline-scalar conversion for common numeric format units without
+ * boxing onto the borrow stack.  Returns 1 if handled (with *msg_out NULL on
+ * success or non-NULL with exception set on overflow), 0 to fall back to
+ * object conversion. */
+static int
+try_convert_inline_scalar(PyValueBorrow val, const char **p_format,
+                          va_list *p_va, char *msgbuf, const char **msg_out)
+{
+    assert(!PyValue_IsObject(val));
+    const char *format = *p_format;
+    switch (*format) {
+    case 'b': {
+        if (!PyValue_IsInlineInt(val)) {
+            return 0;
+        }
+        unsigned char *p = va_arg(*p_va, unsigned char *);
+        int64_t ival = PyValue_InlineInt64(val);
+        if (ival < 0) {
+            PyErr_SetString(PyExc_OverflowError,
+                            "unsigned byte integer is less than minimum");
+            *msg_out = msgbuf;
+            return 1;
+        }
+        if (ival > UCHAR_MAX) {
+            PyErr_SetString(PyExc_OverflowError,
+                            "unsigned byte integer is greater than maximum");
+            *msg_out = msgbuf;
+            return 1;
+        }
+        *p = (unsigned char)ival;
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'h': {
+        if (!PyValue_IsInlineInt(val)) {
+            return 0;
+        }
+        short *p = va_arg(*p_va, short *);
+        int64_t ival = PyValue_InlineInt64(val);
+        if (ival < SHRT_MIN) {
+            PyErr_SetString(PyExc_OverflowError,
+                            "signed short integer is less than minimum");
+            *msg_out = msgbuf;
+            return 1;
+        }
+        if (ival > SHRT_MAX) {
+            PyErr_SetString(PyExc_OverflowError,
+                            "signed short integer is greater than maximum");
+            *msg_out = msgbuf;
+            return 1;
+        }
+        *p = (short)ival;
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'i': {
+        if (!PyValue_IsInlineInt(val)) {
+            return 0;
+        }
+        int *p = va_arg(*p_va, int *);
+        int64_t ival = PyValue_InlineInt64(val);
+        if (ival > INT_MAX) {
+            PyErr_SetString(PyExc_OverflowError,
+                            "signed integer is greater than maximum");
+            *msg_out = msgbuf;
+            return 1;
+        }
+        if (ival < INT_MIN) {
+            PyErr_SetString(PyExc_OverflowError,
+                            "signed integer is less than minimum");
+            *msg_out = msgbuf;
+            return 1;
+        }
+        *p = (int)ival;
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'l': {
+        if (!PyValue_IsInlineInt(val)) {
+            return 0;
+        }
+        int64_t ival = PyValue_InlineInt64(val);
+        if (ival > LONG_MAX || ival < LONG_MIN) {
+            return 0;
+        }
+        long *p = va_arg(*p_va, long *);
+        *p = (long)ival;
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'L': {
+        if (!PyValue_IsInlineInt(val)) {
+            return 0;
+        }
+        long long *p = va_arg(*p_va, long long *);
+        *p = (long long)PyValue_InlineInt64(val);
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'n': {
+        if (!PyValue_IsInlineInt(val)) {
+            return 0;
+        }
+        int64_t ival = PyValue_InlineInt64(val);
+        if (ival > PY_SSIZE_T_MAX || ival < PY_SSIZE_T_MIN) {
+            return 0;
+        }
+        Py_ssize_t *p = va_arg(*p_va, Py_ssize_t *);
+        *p = (Py_ssize_t)ival;
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'f': {
+        float *p = va_arg(*p_va, float *);
+        if (PyValue_IsInlineFloat(val)) {
+            *p = (float)PyValue_InlineFloat(val);
+        }
+        else {
+            assert(PyValue_IsInlineInt(val));
+            *p = (float)(double)PyValue_InlineInt64(val);
+        }
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'd': {
+        double *p = va_arg(*p_va, double *);
+        if (PyValue_IsInlineFloat(val)) {
+            *p = PyValue_InlineFloat(val);
+        }
+        else {
+            assert(PyValue_IsInlineInt(val));
+            *p = (double)PyValue_InlineInt64(val);
+        }
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    case 'p': {
+        int *p = va_arg(*p_va, int *);
+        if (PyValue_IsInlineInt(val)) {
+            *p = (PyValue_InlineInt64(val) != 0);
+        }
+        else {
+            assert(PyValue_IsInlineFloat(val));
+            *p = (PyValue_InlineFloat(val) != 0.0);
+        }
+        *p_format = format + 1;
+        *msg_out = NULL;
+        return 1;
+    }
+    default:
+        return 0;
+    }
+}
+
+static const char *
+convertitem_value(PyValueBorrow val, const char **p_format, va_list *p_va,
+                  int flags, int *levels, char *msgbuf, size_t bufsize,
+                  freelist_t *freelist PARSER_OWNER_PARAM)
+{
+    if (!PyValue_IsObject(val)) {
+        const char *msg = NULL;
+        if (try_convert_inline_scalar(val, p_format, p_va, msgbuf, &msg)) {
+            return msg;
+        }
+        PyObject *owned = _PyValue_AsObjectFor(val, PARSER_AT(owner));
+        if (owned == NULL) {
+            return msgbuf;
+        }
+        PyObject *arg = _PyBorrow_Keep(owned);
+        if (arg == NULL) {
+            return msgbuf;
+        }
+        return convertitem(arg, p_format, p_va, flags, levels, msgbuf, bufsize,
+                           freelist);
+    }
+    return convertitem(PyValue_AsKnownObjectBorrow(val), p_format, p_va, flags,
+                       levels, msgbuf, bufsize, freelist);
+}
 
 static const char *
 convertsimple(PyObject *arg, const char **p_format, va_list *p_va, int flags,
@@ -871,15 +1087,21 @@ convertsimple(PyObject *arg, const char **p_format, va_list *p_va, int flags,
 
     case 'n': /* Py_ssize_t */
     {
-        PyObject *iobj;
         Py_ssize_t *p = va_arg(*p_va, Py_ssize_t *);
-        Py_ssize_t ival = -1;
-        PyValue iobj_v = _PyValue_Index(PyValue_FromObjectBorrow(arg));
-        iobj = PyValue_IsNull(iobj_v) ? NULL
-            : _PyValue_AsObjectStealAt(iobj_v, BOX_SITE_PARSER);
-        if (iobj != NULL) {
-            ival = _PyValue_IntAsSsize_t(PyValue_FromObjectBorrow(iobj));
-            Py_DECREF(iobj);
+        Py_ssize_t ival;
+        if (PyLong_CheckExact(arg)) {
+            ival = _PyValue_IntAsSsize_t(PyValue_FromObjectBorrow(arg));
+        }
+        else {
+            PyObject *iobj;
+            ival = -1;
+            PyValue iobj_v = _PyValue_Index(PyValue_FromObjectBorrow(arg));
+            iobj = PyValue_IsNull(iobj_v) ? NULL
+                : _PyValue_AsObjectStealAt(iobj_v, BOX_SITE_PARSER);
+            if (iobj != NULL) {
+                ival = _PyValue_IntAsSsize_t(PyValue_FromObjectBorrow(iobj));
+                Py_DECREF(iobj);
+            }
         }
         if (ival == -1 && PyErr_Occurred())
             RETURN_ERR_OCCURRED;
@@ -1694,31 +1916,8 @@ find_keyword_str(PyObject *kwnames, PyObject *const *kwstack, const char *key)
 
 #define IS_END_OF_FORMAT(c) (c == '\0' || c == ';' || c == ':')
 
-/* How many of the first n format units take positional arguments: the index
-   of '$' if it comes first, otherwise n.  Only the first nargs units are
-   scanned, so a call that passes few arguments pays little.  The conversion
-   loop reports a malformed format, so stop at the first problem. */
-static int
-keywords_positional_limit(const char *format, int n)
-{
-    for (int i = 0; i < n; i++) {
-        if (*format == '|') {
-            format++;
-        }
-        if (*format == '$') {
-            return i;
-        }
-        if (IS_END_OF_FORMAT(*format) || skipitem(&format, NULL, 0) != NULL) {
-            break;
-        }
-    }
-    return n;
-}
-
 /* Parse nargs positional arguments from args, or from the items of tuple
-   when it is not NULL.  The tuple's items are pushed on the borrow stack
-   after the total arity check, and only as many as the format's positional
-   maximum: the '$' check in the loop raises before any later item is read. */
+   when it is not NULL. */
 static int
 vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
                       PyObject *kwargs, PyObject *kwnames,
@@ -1806,15 +2005,6 @@ vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
                      nargs + nkwargs);
         return cleanreturn(0, &freelist);
     }
-    if (tuple != NULL) {
-        /* nargs <= len, an int, after the arity check above. */
-        args = _PyBorrow_TupleItemsFor(
-            tuple, keywords_positional_limit(format, (int)nargs),
-            PARSER_AT(owner));
-        if (args == NULL) {
-            return cleanreturn(0, &freelist);
-        }
-    }
 
     /* convert tuple args and keyword args in same loop, using kwlist to drive process */
     for (i = 0; i < len; i++) {
@@ -1885,20 +2075,45 @@ vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
         if (!skip) {
             PyObject *current_arg = NULL;
             if (i < nargs) {
+                if (tuple != NULL) {
+                    msg = convertitem_value(PyTuple_GET_VALUE(tuple, i), &format,
+                                            p_va, flags, levels, msgbuf,
+                                            sizeof(msgbuf),
+                                            &freelist PARSER_OWNER_ARG(owner));
+                    if (msg) {
+                        seterror(i+1, msg, levels, fname, custom_msg);
+                        return cleanreturn(0, &freelist);
+                    }
+                    continue;
+                }
                 current_arg = args[i];
             }
             else if (nkwargs && i >= pos) {
                 if (kwargs != NULL) {
-                    /* A dict value may be a fresh box of an inline value:
-                       the borrow stack keeps it for the borrowed outputs. */
+                    /* A dict value may be an inline scalar (consumed directly
+                       for numeric units) or a heap object kept on the borrow
+                       stack for borrowed outputs. */
                     PyValue owned_v;
                     int found = PyDict_GetValueString(kwargs, kwlist[i], &owned_v);
                     if (found < 0) {
                         return cleanreturn(0, &freelist);
                     }
                     if (found > 0) {
-                        PyObject *owned = _PyValue_AsObjectFor(owned_v, PARSER_AT(owner));
-                        PyValue_CLOSE(owned_v);
+                        --nkwargs;
+                        if (!PyValue_IsObject(owned_v) &&
+                            try_convert_inline_scalar(PyValue_Borrow(owned_v),
+                                                      &format, p_va,
+                                                      msgbuf, &msg))
+                        {
+                            if (msg) {
+                                seterror(i+1, msg, levels, fname, custom_msg);
+                                return cleanreturn(0, &freelist);
+                            }
+                            continue;
+                        }
+                        PyObject *owned = PyValue_IsObject(owned_v)
+                            ? PyValue_AsKnownObjectSteal(owned_v)
+                            : _PyValue_AsObjectFor(owned_v, PARSER_AT(owner));
                         if (owned == NULL) {
                             return cleanreturn(0, &freelist);
                         }
@@ -1912,9 +2127,9 @@ vgetargskeywords_impl(PyObject *const *args, PyObject *tuple, Py_ssize_t nargs,
                     /* The caller's kwstack owns the value. */
                     current_arg = find_keyword_str(kwnames, kwstack, kwlist[i]);
                     Py_XDECREF(current_arg);
-                }
-                if (current_arg != NULL) {
-                    --nkwargs;
+                    if (current_arg != NULL) {
+                        --nkwargs;
+                    }
                 }
             }
 
@@ -2485,12 +2700,6 @@ vgetargskeywordsfast_impl(PyObject *const *args, PyObject *tuple,
         }
         return cleanreturn(0, &freelist);
     }
-    if (tuple != NULL) {
-        args = _PyBorrow_TupleItemsFor(tuple, nargs, PARSER_AT(owner));
-        if (args == NULL) {
-            return cleanreturn(0, &freelist);
-        }
-    }
 
     format = parser->format;
     assert(format != NULL || len == 0);
@@ -2506,14 +2715,26 @@ vgetargskeywordsfast_impl(PyObject *const *args, PyObject *tuple,
 
         PyObject *current_arg = NULL;
         if (i < nargs) {
+            if (tuple != NULL) {
+                msg = convertitem_value(PyTuple_GET_VALUE(tuple, i), &format,
+                                        p_va, flags, levels, msgbuf,
+                                        sizeof(msgbuf),
+                                        &freelist PARSER_OWNER_ARG(owner));
+                if (msg) {
+                    seterror(i+1, msg, levels, parser->fname, parser->custom_msg);
+                    return cleanreturn(0, &freelist);
+                }
+                continue;
+            }
             current_arg = args[i];
         }
         else if (nkwargs && i >= pos) {
             /* The parser's keyword tuple holds interned str. */
             keyword = _PyTuple_GET_OBJECT(kwtuple, i - pos);
             if (kwargs != NULL) {
-                /* A dict value may be a fresh box of an inline value: the
-                   borrow stack keeps it for the borrowed outputs. */
+                /* A dict value may be an inline scalar (consumed directly for
+                   numeric units) or a heap object kept on the borrow stack
+                   for borrowed outputs. */
                 PyValue owned_v;
                 int found = PyDict_GetValue(kwargs, PyValue_FromObjectBorrow(keyword),
                                             &owned_v);
@@ -2521,8 +2742,21 @@ vgetargskeywordsfast_impl(PyObject *const *args, PyObject *tuple,
                     return cleanreturn(0, &freelist);
                 }
                 if (found > 0) {
-                    PyObject *owned = _PyValue_AsObjectFor(owned_v, PARSER_AT(owner));
-                    PyValue_CLOSE(owned_v);
+                    --nkwargs;
+                    if (!PyValue_IsObject(owned_v) &&
+                        try_convert_inline_scalar(PyValue_Borrow(owned_v),
+                                                  &format, p_va,
+                                                  msgbuf, &msg))
+                    {
+                        if (msg) {
+                            seterror(i+1, msg, levels, parser->fname, parser->custom_msg);
+                            return cleanreturn(0, &freelist);
+                        }
+                        continue;
+                    }
+                    PyObject *owned = PyValue_IsObject(owned_v)
+                        ? PyValue_AsKnownObjectSteal(owned_v)
+                        : _PyValue_AsObjectFor(owned_v, PARSER_AT(owner));
                     if (owned == NULL) {
                         return cleanreturn(0, &freelist);
                     }
@@ -2539,9 +2773,9 @@ vgetargskeywordsfast_impl(PyObject *const *args, PyObject *tuple,
                     return cleanreturn(0, &freelist);
                 }
                 Py_XDECREF(current_arg);
-            }
-            if (current_arg != NULL) {
-                --nkwargs;
+                if (current_arg != NULL) {
+                    --nkwargs;
+                }
             }
         }
 

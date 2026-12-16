@@ -106,6 +106,12 @@ PyAPI_FUNC(int) _PyDict_GetValue_KnownHash(PyDictObject *, PyValueBorrow, Py_has
 #define _PyDict_GetValue_KnownHash(D, K, H, R) \
     (_PyDict_GetValue_KnownHash)(D, PyValue_Borrow(K), H, R)
 
+/* Presence-only known-hash lookup: returns 1 if present, 0 if absent, -1 on error,
+ * without acquiring or releasing the mapped value. */
+PyAPI_FUNC(int) _PyDict_ContainsValue_KnownHash(PyDictObject *, PyValueBorrow, Py_hash_t);
+#define _PyDict_ContainsValue_KnownHash(D, K, H) \
+    (_PyDict_ContainsValue_KnownHash)(D, PyValue_Borrow(K), H)
+
 /* The value forms that take a borrowed key: as PyDict_GetItemRef(),
  * PyDict_SetItem(), PyDict_DelItem() and PyDict_Contains(). They are internal,
  * like every function that takes or returns a PyValueBorrow: the operations

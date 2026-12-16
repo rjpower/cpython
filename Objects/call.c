@@ -15,6 +15,7 @@
 #include "pycore_value.h"         // Owning object bridges and cleanup
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_call.h"    // _PyValue_VectorcallTstate()
+#include "pycore_weakref.h"       // _PyWeakref_GET_REF()
 
 
 static PyObject *
@@ -127,6 +128,146 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
     PyObject *const *owned_stack = NULL;
     PyObject *result = NULL;
     if (kwargs != NULL && PyDict_GET_SIZE(kwargs) != 0) {
+#ifndef Py_GIL_DISABLED
+        if (PyDict_CheckExact(kwargs)) {
+            Py_ssize_t nkwargs = PyDict_GET_SIZE(kwargs);
+            if (nargs <= PY_SSIZE_T_MAX - nkwargs - 1) {
+                Py_ssize_t total = nargs + nkwargs;
+                PyValue small_v[_PY_FASTCALL_SMALL_STACK + 1];
+                PyValue *vbuf = small_v;
+                if (total + 1 > (Py_ssize_t)Py_ARRAY_LENGTH(small_v)) {
+                    if ((size_t)total > PY_SSIZE_T_MAX / sizeof(PyValue) - 1) {
+                        _PyErr_NoMemory(tstate);
+                        return NULL;
+                    }
+                    vbuf = PyMem_Malloc(((size_t)total + 1) * sizeof(PyValue));
+                    if (vbuf == NULL) {
+                        _PyErr_NoMemory(tstate);
+                        return NULL;
+                    }
+                }
+                vbuf[0] = PyValue_NULL;
+                Py_ssize_t unpacked = _PyValue_WindowFromDictValues(
+                    vbuf + 1 + nargs, kwargs, &kwnames);
+                if (unpacked < 0) {
+                    if (vbuf != small_v) {
+                        PyMem_Free(vbuf);
+                    }
+                    return NULL;
+                }
+                assert(unpacked == nkwargs);
+                PyTypeObject *tp = Py_TYPE(callable);
+                _Py_vectorcallvaluefunc vf = NULL;
+                if ((tp->tp_flags & Py_TPFLAGS_HAVE_VECTORCALL) &&
+                    tp->tp_value_vectorcall_offset != 0)
+                {
+                    _PyValue_ASSERT_INSTANCE(callable);
+                    memcpy(&vf, (char *)callable + tp->tp_value_vectorcall_offset,
+                           sizeof(vf));
+                }
+                if (vf != NULL) {
+                    if (nargs > 0) {
+                        _PyValue_WindowFromObjects(vbuf + 1, args, nargs);
+                    }
+                    PyValue vres = vf(tstate, callable, vbuf + 1,
+                                      nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
+                                      kwnames);
+                    _PyValue_ASSERT_RESULT(tstate, vres);
+                    for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                        PyValue_CLOSE(vbuf[1 + nargs + i]);
+                    }
+                    Py_DECREF(kwnames);
+                    if (vbuf != small_v) {
+                        PyMem_Free(vbuf);
+                    }
+                    result = _PyValue_THUNK_EXIT(vres, BOX_SITE_CALL);
+                    return _Py_CheckFunctionResult(tstate, callable, result, NULL);
+                }
+                PyObject *small_o[_PY_FASTCALL_SMALL_STACK + 1];
+                PyObject **obuf = small_o;
+                if (total + 1 > (Py_ssize_t)Py_ARRAY_LENGTH(small_o)) {
+                    if ((size_t)total > PY_SSIZE_T_MAX / sizeof(PyObject *) - 1) {
+                        for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                            PyValue_CLOSE(vbuf[1 + nargs + i]);
+                        }
+                        Py_DECREF(kwnames);
+                        if (vbuf != small_v) {
+                            PyMem_Free(vbuf);
+                        }
+                        _PyErr_NoMemory(tstate);
+                        return NULL;
+                    }
+                    obuf = PyMem_Malloc(((size_t)total + 1) * sizeof(PyObject *));
+                    if (obuf == NULL) {
+                        for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                            PyValue_CLOSE(vbuf[1 + nargs + i]);
+                        }
+                        Py_DECREF(kwnames);
+                        if (vbuf != small_v) {
+                            PyMem_Free(vbuf);
+                        }
+                        _PyErr_NoMemory(tstate);
+                        return NULL;
+                    }
+                }
+                obuf[0] = NULL;
+                for (Py_ssize_t i = 0; i < nargs; i++) {
+                    obuf[1 + i] = args[i];
+                }
+                for (Py_ssize_t converted = 0; converted < nkwargs; converted++) {
+                    PyValue kwv = vbuf[1 + nargs + converted];
+                    PyObject *obj;
+                    if (PyValue_IsObject(kwv)) {
+                        obj = PyValue_AsKnownObjectSteal(kwv);
+                    }
+                    else {
+                        obj = _PyValue_AsObjectFor(
+                            kwv,
+                            _PyBox_AT(BOX_SITE_CALL_ADAPTER, BOX_KIND_CALL_ADAPTER,
+                                      _Py_FUNC_ADDR(_PyObject_VectorcallDictTstate)));
+                    }
+                    if (obj == NULL) {
+                        for (Py_ssize_t j = converted + 1; j < nkwargs; j++) {
+                            PyValue_CLOSE(vbuf[1 + nargs + j]);
+                        }
+                        for (Py_ssize_t j = 0; j < converted; j++) {
+                            Py_DECREF(obuf[1 + nargs + j]);
+                        }
+                        Py_DECREF(kwnames);
+                        if (obuf != small_o) {
+                            PyMem_Free(obuf);
+                        }
+                        if (vbuf != small_v) {
+                            PyMem_Free(vbuf);
+                        }
+                        return NULL;
+                    }
+                    obuf[1 + nargs + converted] = obj;
+                }
+                if (vbuf != small_v) {
+                    PyMem_Free(vbuf);
+                }
+                vectorcallfunc func = PyVectorcall_Function(callable);
+                if (func == NULL) {
+                    result = _PyObject_MakeTpCall(tstate, callable, obuf + 1,
+                                                  nargs, kwnames);
+                }
+                else {
+                    result = func(callable, obuf + 1,
+                                  nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
+                                  kwnames);
+                }
+                for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                    Py_DECREF(obuf[1 + nargs + i]);
+                }
+                Py_DECREF(kwnames);
+                if (obuf != small_o) {
+                    PyMem_Free(obuf);
+                }
+                return _Py_CheckFunctionResult(tstate, callable, result, NULL);
+            }
+        }
+#endif
         owned_stack = _PyStack_UnpackDict(tstate, args, nargs, kwargs, &kwnames);
         if (owned_stack == NULL) {
             goto done;
@@ -1303,6 +1444,12 @@ _PyValue_CallAdapter(PyThreadState *tstate, PyObject *callable,
                      vectorcallfunc of, const PyValue *args, size_t nargsf,
                      PyObject *kwnames)
 {
+    if (Py_IS_TYPE(callable, &_PyWeakref_RefType) &&
+        kwnames == NULL && PyVectorcall_NARGS(nargsf) == 0)
+    {
+        PyObject *obj = _PyWeakref_GET_REF(callable);
+        return obj == NULL ? PyValue_None : PyValue_FromObjectSteal(obj);
+    }
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     Py_ssize_t total = nargs + (kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames));
     if (Py_UNLIKELY(total > ADAPTER_SMALL_STACK)) {
@@ -1644,6 +1791,12 @@ _PyValue_InstanceVectorcall(PyThreadState *tstate, PyObject *callable,
                             PyObject *kwnames)
 {
     PyTypeObject *tp = Py_TYPE(callable);
+    if (tp == &_PyWeakref_RefType &&
+        kwnames == NULL && PyVectorcall_NARGS(nargsf) == 0)
+    {
+        PyObject *obj = _PyWeakref_GET_REF(callable);
+        return obj == NULL ? PyValue_None : PyValue_FromObjectSteal(obj);
+    }
     if (tp->tp_value_vectorcall_offset != 0) {
         _Py_vectorcallvaluefunc f;
         memcpy(&f, (char *)callable + tp->tp_value_vectorcall_offset,

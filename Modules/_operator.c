@@ -4,15 +4,18 @@
 #define Py_VALUE_CORE 1
 #include "Python.h"
 #include "pycore_borrow.h"        // _PyBorrow_TupleItems()
+#include "pycore_dict.h"          // _PyObject_GetManagedDict(), _PyObject_InlineValues()
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
+#include "pycore_object.h"        // _PyObject_ValueSlot()
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_value.h"      // _PyObject_IsSame()
 #include "pycore_value_api.h"  // _PyValue_AsObjectAt()
 #include "pycore_value_ops.h"  // _PyValue_GetItem()
 #include "pycore_value_call.h" // _PyValue_VectorcallMethod()
 #include "pycore_tuple.h"         // _PyTuple_ITEMS()
+#include "pycore_typecache.h"     // _PyTypeCache_LookupResult()
 #include "pycore_typeobject.h"    // _PyType_GetModuleState()
 #include "pycore_unicodeobject.h" // _PyUnicode_InternMortal()
 
@@ -1288,12 +1291,25 @@ static PyType_Spec itemgetter_type_spec = {
 
 /* attrgetter object **********************************************************/
 
+enum {
+    AG_CACHE_NONE = 0,
+    AG_CACHE_MANAGED_DICT = 1,
+    AG_CACHE_INLINE_VALUE = 2,
+    AG_CACHE_VALUE_SLOT = 3,
+};
+
 typedef struct {
     PyObject_HEAD
     Py_ssize_t nattrs;
     PyObject *attr;
     vectorcallfunc vectorcall;
     _Py_vectorcallvaluefunc value_vectorcall;
+    PyObject *single_attr;        /* borrowed from attr[0] when nattrs == 1 and simple str */
+#ifndef Py_GIL_DISABLED
+    unsigned int cached_tp_ver;
+    uint8_t cached_kind;
+    uint32_t cached_offset;
+#endif
 } attrgetterobject;
 
 #define attrgetterobject_CAST(op)   ((attrgetterobject *)(op))
@@ -1302,6 +1318,9 @@ typedef struct {
 static PyValue
 attrgetter_value_vectorcall(PyThreadState *, PyObject *, const PyValue *,
                             size_t, PyObject *);
+static PyValue
+attrgetter_single_value_vectorcall(PyThreadState *, PyObject *, const PyValue *,
+                                   size_t, PyObject *);
 
 /* AC 3.5: treats first argument as an iterable, otherwise uses *args */
 static PyObject *
@@ -1409,7 +1428,25 @@ attrgetter_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     ag->attr = attr;
     ag->nattrs = nattrs;
     ag->vectorcall = _PyValue_VectorcallThunk;
-    ag->value_vectorcall = attrgetter_value_vectorcall;
+    ag->single_attr = NULL;
+#ifndef Py_GIL_DISABLED
+    ag->cached_tp_ver = 0;
+    ag->cached_kind = AG_CACHE_NONE;
+    ag->cached_offset = 0;
+#endif
+    if (nattrs == 1) {
+        PyObject *first = _PyTuple_GET_OBJECT(attr, 0);
+        if (PyUnicode_CheckExact(first)) {
+            ag->single_attr = first;
+            ag->value_vectorcall = attrgetter_single_value_vectorcall;
+        }
+        else {
+            ag->value_vectorcall = attrgetter_value_vectorcall;
+        }
+    }
+    else {
+        ag->value_vectorcall = attrgetter_value_vectorcall;
+    }
 
     PyObject_GC_Track(ag);
     return (PyObject *)ag;
@@ -1419,6 +1456,12 @@ static int
 attrgetter_clear(PyObject *op)
 {
     attrgetterobject *ag = attrgetterobject_CAST(op);
+    ag->single_attr = NULL;
+#ifndef Py_GIL_DISABLED
+    ag->cached_tp_ver = 0;
+    ag->cached_kind = AG_CACHE_NONE;
+    ag->cached_offset = 0;
+#endif
     Py_CLEAR(ag->attr);
     return 0;
 }
@@ -1511,6 +1554,127 @@ attrgetter_value_vectorcall(PyThreadState *tstate, PyObject *op,
     }
     return attrgetter_value_call(attrgetterobject_CAST(op),
                                  PyValue_Borrow(args[0]));
+}
+
+#ifndef Py_GIL_DISABLED
+static void
+attrgetter_populate_cache(attrgetterobject *ag, PyObject *o, PyTypeObject *tp,
+                          unsigned int ver, PyObject *name)
+{
+    _PyTypeCacheResult hit = _PyTypeCache_LookupResult(tp, name);
+    if (hit.version != ver) {
+        return;
+    }
+    if (PyValue_IsNull(hit.value)) {
+        if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) != 0) {
+            PyDictKeysObject *keys = ((PyHeapTypeObject *)tp)->ht_cached_keys;
+            if (keys != NULL) {
+                Py_ssize_t ix = _PyDictKeys_StringLookupSplit(keys, name);
+                if (ix >= 0 && ix == (uint32_t)ix) {
+                    ag->cached_tp_ver = ver;
+                    ag->cached_kind = AG_CACHE_INLINE_VALUE;
+                    ag->cached_offset = (uint32_t)ix;
+                }
+            }
+        }
+        return;
+    }
+    if (!PyValue_IsObject(hit.value)) {
+        return;
+    }
+    PyObject *descr = PyValue_AsKnownObjectBorrow(hit.value);
+    if ((tp->tp_flags & Py_TPFLAGS_MANAGED_DICT) != 0 &&
+        descr == _PyInterpreterState_GET()->cached_objects.dict_descriptor)
+    {
+        ag->cached_tp_ver = ver;
+        ag->cached_kind = AG_CACHE_MANAGED_DICT;
+        ag->cached_offset = 0;
+        return;
+    }
+    if (Py_IS_TYPE(descr, &PyMemberDescr_Type)) {
+        PyMemberDescrObject *member = (PyMemberDescrObject *)descr;
+        struct PyMemberDef *dmem = member->d_member;
+        if ((dmem->type == _Py_T_VALUE_EX || dmem->type == _Py_T_VALUE) &&
+            !(dmem->flags & (_Py_AFTER_ITEMS | Py_AUDIT_READ)) &&
+            PyObject_TypeCheck(o, member->d_common.d_type) &&
+            dmem->offset > 0 && dmem->offset == (uint32_t)dmem->offset)
+        {
+            ag->cached_tp_ver = ver;
+            ag->cached_kind = AG_CACHE_VALUE_SLOT;
+            ag->cached_offset = (uint32_t)dmem->offset;
+        }
+    }
+}
+#endif
+
+static PyValue
+attrgetter_single_value_vectorcall(PyThreadState *tstate, PyObject *op,
+                                   const PyValue *args, size_t nargsf,
+                                   PyObject *kwnames)
+{
+    if (Py_UNLIKELY(kwnames != NULL || PyVectorcall_NARGS(nargsf) != 1)) {
+        if (!_PyArg_NoKwnames("attrgetter", kwnames)) {
+            return PyValue_NULL;
+        }
+        if (!_PyArg_CheckPositional("attrgetter", PyVectorcall_NARGS(nargsf), 1, 1)) {
+            return PyValue_NULL;
+        }
+    }
+    attrgetterobject *ag = attrgetterobject_CAST(op);
+    PyValueBorrow obj_v = PyValue_Borrow(args[0]);
+    PyObject *name = ag->single_attr;
+#ifndef Py_GIL_DISABLED
+    if (PyValue_IsObject(obj_v)) {
+        PyObject *o = PyValue_AsKnownObjectBorrow(obj_v);
+        PyTypeObject *tp = Py_TYPE(o);
+        unsigned int ver = FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag);
+        if (ver != 0) {
+            if (ver == ag->cached_tp_ver) {
+                switch (ag->cached_kind) {
+                    case AG_CACHE_MANAGED_DICT: {
+                        PyDictObject *mdict = _PyObject_GetManagedDict(o);
+                        if (mdict != NULL) {
+                            return PyValue_FromObjectSteal(Py_NewRef((PyObject *)mdict));
+                        }
+                        break;
+                    }
+                    case AG_CACHE_INLINE_VALUE: {
+                        PyDictValues *values = _PyObject_InlineValues(o);
+                        uint32_t ix = ag->cached_offset;
+                        if (values->valid && ix < values->capacity) {
+                            PyValue val = values->values[ix];
+                            if (!PyValue_IsNull(val)) {
+                                return PyValue_DUP(val);
+                            }
+                        }
+                        break;
+                    }
+                    case AG_CACHE_VALUE_SLOT: {
+                        PyValue val = *_PyObject_ValueSlot(o, ag->cached_offset);
+                        if (!PyValue_IsNull(val)) {
+                            return PyValue_DUP(val);
+                        }
+                        break;
+                    }
+                    default:
+                        break;
+                }
+            }
+            else if (!PyType_Check(o) &&
+                     _PyType_VALUE_SLOT(tp, getattro) == _PyObject_GenericGetAttrValue)
+            {
+                PyValue res = _PyValue_GetAttr(obj_v, name);
+                if (!PyValue_IsNull(res) &&
+                    FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) == ver)
+                {
+                    attrgetter_populate_cache(ag, o, tp, ver, name);
+                }
+                return res;
+            }
+        }
+    }
+#endif
+    return _PyValue_GetAttr(obj_v, name);
 }
 
 static PyObject *

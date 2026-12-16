@@ -10,6 +10,7 @@
 #include "pycore_global_objects.h"
 #include "pycore_methodobject.h"
 #include "pycore_tuple.h"
+#include "pycore_weakref.h"
 
 extern const _PyInstr *_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
 
@@ -2383,6 +2384,10 @@ _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     return check_cfunc_result(tstate, cobj, res_o);
                 }
             }
+        }
+        else if (ctp == &_PyWeakref_RefType && nargs == 0) {
+            PyObject *obj = _PyWeakref_GET_REF(cobj);
+            return obj == NULL ? PyValue_None : PyValue_FromObjectSteal(obj);
         }
         else if (ctp == &PyMethodDescr_Type && nargs >= 1) {
             PyMethodDescrObject *descr = (PyMethodDescrObject *)cobj;

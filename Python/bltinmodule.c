@@ -495,9 +495,22 @@ builtin_all_impl(PyObject *module, PyValueBorrow iterable)
     _PyStatusValue item;
     int cmp;
 
+    if (PyValue_IsObject(iterable) &&
+        PyGen_CheckExact(PyValue_AsKnownObjectBorrow(iterable)))
+    {
+        return _PyGen_ConsumeBool(
+            (PyGenObject *)PyValue_AsKnownObjectBorrow(iterable), 0);
+    }
+
     it = _PyValue_GetIter(iterable);
     if (it == NULL)
         return PyValue_NULL;
+
+    if (PyGen_CheckExact(it)) {
+        PyValue res = _PyGen_ConsumeBool((PyGenObject *)it, 0);
+        Py_DECREF(it);
+        return res;
+    }
 
     for (;;) {
         item = _PyValue_IterNext(it);
@@ -540,9 +553,22 @@ builtin_any_impl(PyObject *module, PyValueBorrow iterable)
     _PyStatusValue item;
     int cmp;
 
+    if (PyValue_IsObject(iterable) &&
+        PyGen_CheckExact(PyValue_AsKnownObjectBorrow(iterable)))
+    {
+        return _PyGen_ConsumeBool(
+            (PyGenObject *)PyValue_AsKnownObjectBorrow(iterable), 1);
+    }
+
     it = _PyValue_GetIter(iterable);
     if (it == NULL)
         return PyValue_NULL;
+
+    if (PyGen_CheckExact(it)) {
+        PyValue res = _PyGen_ConsumeBool((PyGenObject *)it, 1);
+        Py_DECREF(it);
+        return res;
+    }
 
     for (;;) {
         item = _PyValue_IterNext(it);

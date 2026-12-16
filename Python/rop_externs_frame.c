@@ -5,6 +5,7 @@
 #include "ceval_shared.h"
 #include "ceval_tail.h"           // _PyEval_StartFrame(), _PyIRTailFn
 #include "pycore_genobject.h"     // _PyGen_EvalSendDirect(), _PyGen_DrainToList()
+#include "pycore_tuple.h"         // _PyTuple_FromValueStealOnSuccess()
 
 /* ---- Internal helpers ---- */
 
@@ -724,6 +725,681 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
         return drain_gen_fallback(gen, list);
     }
     return rc;
+#endif
+}
+
+static PyObject *
+drain_gen_to_tuple_fallback(PyGenObject *gen)
+{
+    Py_ssize_t n;
+    PyValue buffer[8];
+    for (n = 0; n < 8; n++) {
+        _PyStatusValue item = _PyValue_IterNext((PyObject *)gen);
+        if (item.status == PYGEN_ERROR) {
+            goto fail;
+        }
+        if (item.status != PYGEN_NEXT) {
+            PyObject *tuple = _PyTuple_FromValueStealOnSuccess(buffer, n);
+            if (tuple == NULL) {
+                goto fail;
+            }
+            return tuple;
+        }
+        buffer[n] = item.value;
+    }
+    PyListObject *list = (PyListObject *)PyList_New(16);
+    if (list == NULL) {
+        goto fail;
+    }
+    Py_SET_SIZE(list, n);
+    for (Py_ssize_t j = 0; j < n; j++) {
+        PyList_SET_VALUE(list, j, buffer[j]);
+    }
+    if (drain_gen_fallback(gen, list) < 0) {
+        Py_DECREF(list);
+        return NULL;
+    }
+    PyObject *tuple = PyList_AsTuple((PyObject *)list);
+    Py_DECREF(list);
+    return tuple;
+fail:
+    for (Py_ssize_t j = 0; j < n; j++) {
+        PyValue_CLOSE(buffer[j]);
+    }
+    return NULL;
+}
+
+/* Amortized C-consumer drain loop building a tuple directly from an exact
+ * generator (tuple(genexpr), tuple(custom_iter_gen), etc.). */
+Py_NO_INLINE _Py_NO_STACK_PROTECTOR PyObject *
+_PyGen_DrainToTuple(PyGenObject *gen)
+{
+#ifdef Py_GIL_DISABLED
+    return drain_gen_to_tuple_fallback(gen);
+#else
+    assert(PyGen_CheckExact((PyObject *)gen));
+    int8_t frame_state = gen->gi_frame_state;
+    if (FRAME_STATE_FINISHED(frame_state)) {
+        return _PyTuple_FromValueStealOnSuccess(NULL, 0);
+    }
+    if (Py_UNLIKELY(frame_state == FRAME_EXECUTING)) {
+        PyErr_SetString(PyExc_ValueError, "generator already executing");
+        return NULL;
+    }
+
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+        return drain_gen_to_tuple_fallback(gen);
+    }
+
+    _Py_EnsureTstateNotNULL(tstate);
+    check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+
+    gen->gi_frame_state = FRAME_EXECUTING;
+    _PyInterpreterFrame *root_frame = &gen->gi_iframe;
+    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        _PyEval_FrameClearAndPop(tstate, root_frame);
+        return NULL;
+    }
+
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    PyObject **outer_floor = borrow->eval_floor;
+    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
+                                                    _PY_BORROW_RELEASE_BIT);
+    PyObject **floor = borrow->top;
+    borrow->eval_floor = floor;
+    int outer_in_call = borrow->in_call;
+    borrow->in_call = 0;
+
+    _PyEvalActivation activation;
+    activation.previous = tstate_impl->eval_activation;
+    activation.source_error_frame = NULL;
+    activation.source_error_handler = (_PyExceptionHandler){0};
+    activation.observer_context = NULL;
+    activation.jit_departing = tstate_impl->jit_departing;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    activation.last_handler = 0;
+#endif
+    _PyEval_LinkActivation(tstate_impl, &activation);
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation < (uintptr_t)activation.previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation > (uintptr_t)activation.previous);
+#endif
+
+    _PyEntryFrame *entry = &activation.entry;
+    entry->frame.slots[0] = PyValue_NULL;
+    entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
+    entry->frame.instr_ptr = tramp;
+    entry->frame.ir_words = tramp;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = tramp;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+
+    assert(gen->gi_drain_pinned == 0);
+    gen->gi_drain_pinned = 1;
+
+    PyValue buffer[8];
+    Py_ssize_t n = 0;
+    PyListObject *list = NULL;
+    int rc = 0;
+    _PyInterpreterFrame *pinned_leaf = NULL;
+    bool root_claimed = true;
+
+    for (;;) {
+        _PyInterpreterFrame *target;
+        if (pinned_leaf != NULL) {
+            assert(tstate->current_frame == root_frame);
+            assert(gen->gi_frame_state == FRAME_EXECUTING);
+            PyGenObject *leaf_gen = _PyGen_GetGeneratorFromFrame(pinned_leaf);
+            assert(leaf_gen->gi_frame_state < _PyGen_CLAIM_BOUND);
+            leaf_gen->gi_frame_state = FRAME_EXECUTING;
+            pinned_leaf->previous = root_frame;
+            pinned_leaf->depth = root_frame->depth + 1;
+            leaf_gen->gi_exc_state.previous_item = tstate->exc_info;
+            tstate->exc_info = &leaf_gen->gi_exc_state;
+            target = pinned_leaf;
+            pinned_leaf = NULL;
+        }
+        else {
+            if (!root_claimed) {
+                assert(gen->gi_frame_state < _PyGen_CLAIM_BOUND);
+                gen->gi_frame_state = FRAME_EXECUTING;
+                root_claimed = true;
+            }
+            root_frame->previous = &entry->frame;
+            root_frame->depth = entry->frame.depth + 1;
+            gen->gi_exc_state.previous_item = tstate->exc_info;
+            tstate->exc_info = &gen->gi_exc_state;
+            target = _PyRop_EnterChain(tstate, root_frame,
+                                       PyValue_Borrow(PyValue_None));
+        }
+        _PyFrame_SetReturnValue(target, PyValue_None);
+        tstate->current_frame = target;
+
+        EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
+        EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+        CALL_STAT_INC(pyeval_calls);
+
+        entry->frame.slots[0] = PyValue_NULL;
+
+        PyValue result;
+#if defined(_PY_JIT_SUPPORTED)
+        _PyInstr *next_instr;
+        _PyIRTailFn entry_fn = eval_gen_jit_entry(
+            tstate, target, entry->frame.previous, &next_instr);
+        if (entry_fn != NULL) {
+            tstate->interp->ceval.jit_handoffs++;
+            result = rop_call_gen_jit_entry(tstate, target, next_instr, entry_fn);
+        }
+        else
+#endif
+        {
+            result = rop_call_gen_start_frame(tstate, target);
+        }
+
+        int return_kind = tstate_impl->generator_return_kind;
+        if (return_kind == GENERATOR_YIELD) {
+            assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
+            if (tstate->current_frame == root_frame) {
+                pinned_leaf = (_PyInterpreterFrame *)(uintptr_t)entry->frame.slots[0].bits;
+                entry->frame.slots[0] = PyValue_NULL;
+                assert(pinned_leaf != NULL);
+                assert(gen->gi_frame_state == FRAME_EXECUTING);
+            }
+            else {
+                pinned_leaf = NULL;
+                root_claimed = false;
+                assert(tstate->current_frame == entry->frame.previous);
+                assert(FRAME_STATE_SUSPENDED(gen->gi_frame_state));
+            }
+            if (list == NULL) {
+                if (n < 8) {
+                    buffer[n++] = result;
+                }
+                else {
+                    /* Spilling to a GC-tracked list may trigger cyclic GC
+                     * callbacks; unpin first so any re-entrant access sees
+                     * a consistent suspended generator state. */
+                    if (pinned_leaf != NULL) {
+                        _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                            tstate, root_frame, root_frame->return_pc + 1,
+                            FRAME_SUSPENDED_YIELD_FROM);
+                        assert(top == &entry->frame);
+                        tstate->current_frame = top->previous;
+                        pinned_leaf = NULL;
+                        root_claimed = false;
+                    }
+                    gen->gi_drain_pinned = 0;
+                    list = (PyListObject *)PyList_New(16);
+                    if (list == NULL) {
+                        PyValue_CLOSE(result);
+                        rc = -1;
+                        break;
+                    }
+                    Py_SET_SIZE(list, 9);
+                    for (Py_ssize_t j = 0; j < 8; j++) {
+                        PyList_SET_VALUE(list, j, buffer[j]);
+                    }
+                    PyList_SET_VALUE(list, 8, result);
+                    n = 0;
+                    if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+                        rc = 1;
+                        break;
+                    }
+                    int8_t st = gen->gi_frame_state;
+                    if (FRAME_STATE_FINISHED(st)) {
+                        rc = 0;
+                        break;
+                    }
+                    if (Py_UNLIKELY(st == FRAME_EXECUTING)) {
+                        PyErr_SetString(PyExc_ValueError,
+                                        "generator already executing");
+                        rc = -1;
+                        break;
+                    }
+                    gen->gi_drain_pinned = 1;
+                    continue;
+                }
+            }
+            else if (Py_UNLIKELY(_PyList_AppendTakeValue(list, result) < 0)) {
+                if (pinned_leaf != NULL) {
+                    _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                        tstate, root_frame, root_frame->return_pc + 1,
+                        FRAME_SUSPENDED_YIELD_FROM);
+                    assert(top == &entry->frame);
+                    tstate->current_frame = top->previous;
+                }
+                rc = -1;
+                break;
+            }
+            if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+                if (pinned_leaf != NULL) {
+                    _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                        tstate, root_frame, root_frame->return_pc + 1,
+                        FRAME_SUSPENDED_YIELD_FROM);
+                    assert(top == &entry->frame);
+                    tstate->current_frame = top->previous;
+                }
+                rc = 1;
+                break;
+            }
+            continue;
+        }
+
+        assert(return_kind == GENERATOR_RETURN);
+        assert(tstate->current_frame == entry->frame.previous);
+        assert(gen->gi_frame_state == FRAME_CLEARED);
+        if (PyValue_IsNull(result)) {
+            rc = -1;
+        }
+        else {
+            PyValue_CLOSE(result);
+            rc = 0;
+        }
+        break;
+    }
+
+    gen->gi_drain_pinned = 0;
+
+    assert(tstate_impl->eval_activation == &activation);
+    assert(tstate_impl->trace_activation != &activation);
+    _PyEval_UnlinkActivation(tstate_impl, &activation);
+    tstate_impl->jit_departing = activation.jit_departing;
+    if (Py_UNLIKELY(activation.previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    assert(borrow->eval_floor == floor);
+    _PyBorrowScope_Exit(tstate, floor);
+    borrow->eval_floor = outer_floor;
+    borrow->in_call = outer_in_call;
+    if (Py_UNLIKELY(outer_request && outer_floor != NULL && borrow->top != outer_floor)) {
+        _PyBorrow_RequestRelease(tstate);
+    }
+
+    if (Py_UNLIKELY(rc < 0)) {
+        if (list != NULL) {
+            Py_DECREF(list);
+        }
+        else {
+            for (Py_ssize_t j = 0; j < n; j++) {
+                PyValue_CLOSE(buffer[j]);
+            }
+        }
+        return NULL;
+    }
+    if (Py_UNLIKELY(rc == 1)) {
+        if (list == NULL) {
+            list = (PyListObject *)PyList_New(n);
+            if (list == NULL) {
+                for (Py_ssize_t j = 0; j < n; j++) {
+                    PyValue_CLOSE(buffer[j]);
+                }
+                return NULL;
+            }
+            for (Py_ssize_t j = 0; j < n; j++) {
+                PyList_SET_VALUE(list, j, buffer[j]);
+            }
+        }
+        if (drain_gen_fallback(gen, list) < 0) {
+            Py_DECREF(list);
+            return NULL;
+        }
+    }
+    if (list != NULL) {
+        PyObject *tuple = PyList_AsTuple((PyObject *)list);
+        Py_DECREF(list);
+        return tuple;
+    }
+    PyObject *tuple = _PyTuple_FromValueStealOnSuccess(buffer, n);
+    if (tuple == NULL) {
+        for (Py_ssize_t j = 0; j < n; j++) {
+            PyValue_CLOSE(buffer[j]);
+        }
+    }
+    return tuple;
+#endif
+}
+
+static PyValue
+consume_gen_bool_fallback(PyGenObject *gen, int stop_on_true)
+{
+    for (;;) {
+        _PyStatusValue item = _PyValue_IterNext((PyObject *)gen);
+        if (item.status != PYGEN_NEXT) {
+            if (item.status == PYGEN_ERROR) {
+                return PyValue_NULL;
+            }
+            return stop_on_true ? PyValue_False : PyValue_True;
+        }
+        int cmp = _PyValue_IsTrue(item.value);
+        PyValue_CLOSE(item.value);
+        if (cmp < 0) {
+            return PyValue_NULL;
+        }
+        if (stop_on_true ? (cmp > 0) : (cmp == 0)) {
+            return stop_on_true ? PyValue_True : PyValue_False;
+        }
+    }
+}
+
+/* Amortized C-consumer boolean reduction for builtin any() (stop_on_true=1)
+ * and all() (stop_on_true=0) on an exact generator. */
+Py_NO_INLINE _Py_NO_STACK_PROTECTOR PyValue
+_PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
+{
+#ifdef Py_GIL_DISABLED
+    return consume_gen_bool_fallback(gen, stop_on_true);
+#else
+    assert(PyGen_CheckExact((PyObject *)gen));
+    int8_t frame_state = gen->gi_frame_state;
+    if (FRAME_STATE_FINISHED(frame_state)) {
+        return stop_on_true ? PyValue_False : PyValue_True;
+    }
+    if (Py_UNLIKELY(frame_state == FRAME_EXECUTING)) {
+        PyErr_SetString(PyExc_ValueError, "generator already executing");
+        return PyValue_NULL;
+    }
+
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+        return consume_gen_bool_fallback(gen, stop_on_true);
+    }
+
+    _Py_EnsureTstateNotNULL(tstate);
+    check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+
+    gen->gi_frame_state = FRAME_EXECUTING;
+    _PyInterpreterFrame *root_frame = &gen->gi_iframe;
+    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        _PyEval_FrameClearAndPop(tstate, root_frame);
+        return PyValue_NULL;
+    }
+
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    PyObject **outer_floor = borrow->eval_floor;
+    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
+                                                    _PY_BORROW_RELEASE_BIT);
+    PyObject **floor = borrow->top;
+    borrow->eval_floor = floor;
+    int outer_in_call = borrow->in_call;
+    borrow->in_call = 0;
+
+    _PyEvalActivation activation;
+    activation.previous = tstate_impl->eval_activation;
+    activation.source_error_frame = NULL;
+    activation.source_error_handler = (_PyExceptionHandler){0};
+    activation.observer_context = NULL;
+    activation.jit_departing = tstate_impl->jit_departing;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    activation.last_handler = 0;
+#endif
+    _PyEval_LinkActivation(tstate_impl, &activation);
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation < (uintptr_t)activation.previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
+    assert(activation.previous == NULL ||
+           (uintptr_t)&activation > (uintptr_t)activation.previous);
+#endif
+
+    _PyEntryFrame *entry = &activation.entry;
+    entry->frame.slots[0] = PyValue_NULL;
+    entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
+    entry->frame.instr_ptr = tramp;
+    entry->frame.ir_words = tramp;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = tramp;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+
+    assert(gen->gi_drain_pinned == 0);
+    gen->gi_drain_pinned = 1;
+
+    PyValue out = stop_on_true ? PyValue_False : PyValue_True;
+    int need_fallback = 0;
+    _PyInterpreterFrame *pinned_leaf = NULL;
+    bool root_claimed = true;
+
+    for (;;) {
+        _PyInterpreterFrame *target;
+        if (pinned_leaf != NULL) {
+            assert(tstate->current_frame == root_frame);
+            assert(gen->gi_frame_state == FRAME_EXECUTING);
+            PyGenObject *leaf_gen = _PyGen_GetGeneratorFromFrame(pinned_leaf);
+            assert(leaf_gen->gi_frame_state < _PyGen_CLAIM_BOUND);
+            leaf_gen->gi_frame_state = FRAME_EXECUTING;
+            pinned_leaf->previous = root_frame;
+            pinned_leaf->depth = root_frame->depth + 1;
+            leaf_gen->gi_exc_state.previous_item = tstate->exc_info;
+            tstate->exc_info = &leaf_gen->gi_exc_state;
+            target = pinned_leaf;
+            pinned_leaf = NULL;
+        }
+        else {
+            if (!root_claimed) {
+                assert(gen->gi_frame_state < _PyGen_CLAIM_BOUND);
+                gen->gi_frame_state = FRAME_EXECUTING;
+                root_claimed = true;
+            }
+            root_frame->previous = &entry->frame;
+            root_frame->depth = entry->frame.depth + 1;
+            gen->gi_exc_state.previous_item = tstate->exc_info;
+            tstate->exc_info = &gen->gi_exc_state;
+            target = _PyRop_EnterChain(tstate, root_frame,
+                                       PyValue_Borrow(PyValue_None));
+        }
+        _PyFrame_SetReturnValue(target, PyValue_None);
+        tstate->current_frame = target;
+
+        EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
+        EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+        CALL_STAT_INC(pyeval_calls);
+
+        entry->frame.slots[0] = PyValue_NULL;
+
+        PyValue result;
+#if defined(_PY_JIT_SUPPORTED)
+        _PyInstr *next_instr;
+        _PyIRTailFn entry_fn = eval_gen_jit_entry(
+            tstate, target, entry->frame.previous, &next_instr);
+        if (entry_fn != NULL) {
+            tstate->interp->ceval.jit_handoffs++;
+            result = rop_call_gen_jit_entry(tstate, target, next_instr, entry_fn);
+        }
+        else
+#endif
+        {
+            result = rop_call_gen_start_frame(tstate, target);
+        }
+
+        int return_kind = tstate_impl->generator_return_kind;
+        if (return_kind == GENERATOR_YIELD) {
+            assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
+            if (tstate->current_frame == root_frame) {
+                pinned_leaf = (_PyInterpreterFrame *)(uintptr_t)entry->frame.slots[0].bits;
+                entry->frame.slots[0] = PyValue_NULL;
+                assert(pinned_leaf != NULL);
+                assert(gen->gi_frame_state == FRAME_EXECUTING);
+            }
+            else {
+                pinned_leaf = NULL;
+                root_claimed = false;
+                assert(tstate->current_frame == entry->frame.previous);
+                assert(FRAME_STATE_SUSPENDED(gen->gi_frame_state));
+            }
+
+            /* Fast callback-free truthiness test for inline scalars and common
+             * built-in values whose close cannot execute Python. */
+            int cmp = -2;
+            if (!PyValue_IsObject(result)) {
+                cmp = PyValue_IsInlineInt(result)
+                    ? (PyValue_InlineInt64(result) != 0)
+                    : (PyValue_InlineFloat(result) != 0.0);
+            }
+            else {
+                PyObject *o = PyValue_AsKnownObjectBorrow(result);
+                if (o == Py_True) {
+                    cmp = 1;
+                }
+                else if (o == Py_False || o == Py_None) {
+                    cmp = 0;
+                }
+                else if (PyUnicode_CheckExact(o)) {
+                    cmp = PyUnicode_GET_LENGTH(o) != 0;
+                }
+                else if (PyBytes_CheckExact(o)) {
+                    cmp = PyBytes_GET_SIZE(o) != 0;
+                }
+                else if (Py_REFCNT(o) > 1 &&
+                         (PyList_CheckExact(o) || PyTuple_CheckExact(o) ||
+                          PyDict_CheckExact(o) || PySet_CheckExact(o)))
+                {
+                    cmp = Py_SIZE(o) != 0;
+                }
+            }
+
+            if (cmp != -2) {
+                PyValue_CLOSE(result);
+                if (stop_on_true ? (cmp > 0) : (cmp == 0)) {
+                    if (pinned_leaf != NULL) {
+                        _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                            tstate, root_frame, root_frame->return_pc + 1,
+                            FRAME_SUSPENDED_YIELD_FROM);
+                        assert(top == &entry->frame);
+                        tstate->current_frame = top->previous;
+                    }
+                    out = stop_on_true ? PyValue_True : PyValue_False;
+                    break;
+                }
+                if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+                    if (pinned_leaf != NULL) {
+                        _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                            tstate, root_frame, root_frame->return_pc + 1,
+                            FRAME_SUSPENDED_YIELD_FROM);
+                        assert(top == &entry->frame);
+                        tstate->current_frame = top->previous;
+                    }
+                    need_fallback = 1;
+                    break;
+                }
+                continue;
+            }
+
+            /* General object: __bool__ / __len__ / __del__ may run arbitrary
+             * Python (including re-entrant next(gen) / gen.close()). Unpin
+             * before invoking Python and re-validate generator state after. */
+            if (pinned_leaf != NULL) {
+                _PyInterpreterFrame *top = _PyRop_SuspendFrame(
+                    tstate, root_frame, root_frame->return_pc + 1,
+                    FRAME_SUSPENDED_YIELD_FROM);
+                assert(top == &entry->frame);
+                tstate->current_frame = top->previous;
+                pinned_leaf = NULL;
+                root_claimed = false;
+            }
+            gen->gi_drain_pinned = 0;
+            cmp = _PyValue_IsTrue(result);
+            PyValue_CLOSE(result);
+            if (cmp < 0) {
+                out = PyValue_NULL;
+                break;
+            }
+            if (stop_on_true ? (cmp > 0) : (cmp == 0)) {
+                out = stop_on_true ? PyValue_True : PyValue_False;
+                break;
+            }
+            if (Py_UNLIKELY(tstate->interp->eval_frame != NULL)) {
+                need_fallback = 1;
+                break;
+            }
+            int8_t st = gen->gi_frame_state;
+            if (FRAME_STATE_FINISHED(st)) {
+                out = stop_on_true ? PyValue_False : PyValue_True;
+                break;
+            }
+            if (Py_UNLIKELY(st == FRAME_EXECUTING)) {
+                PyErr_SetString(PyExc_ValueError, "generator already executing");
+                out = PyValue_NULL;
+                break;
+            }
+            gen->gi_drain_pinned = 1;
+            continue;
+        }
+
+        assert(return_kind == GENERATOR_RETURN);
+        assert(tstate->current_frame == entry->frame.previous);
+        assert(gen->gi_frame_state == FRAME_CLEARED);
+        if (PyValue_IsNull(result)) {
+            out = PyValue_NULL;
+        }
+        else {
+            PyValue_CLOSE(result);
+            out = stop_on_true ? PyValue_False : PyValue_True;
+        }
+        break;
+    }
+
+    gen->gi_drain_pinned = 0;
+
+    assert(tstate_impl->eval_activation == &activation);
+    assert(tstate_impl->trace_activation != &activation);
+    _PyEval_UnlinkActivation(tstate_impl, &activation);
+    tstate_impl->jit_departing = activation.jit_departing;
+    if (Py_UNLIKELY(activation.previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    assert(borrow->eval_floor == floor);
+    _PyBorrowScope_Exit(tstate, floor);
+    borrow->eval_floor = outer_floor;
+    borrow->in_call = outer_in_call;
+    if (Py_UNLIKELY(outer_request && outer_floor != NULL && borrow->top != outer_floor)) {
+        _PyBorrow_RequestRelease(tstate);
+    }
+
+    if (Py_UNLIKELY(need_fallback)) {
+        return consume_gen_bool_fallback(gen, stop_on_true);
+    }
+    return out;
 #endif
 }
 

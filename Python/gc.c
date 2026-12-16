@@ -144,7 +144,9 @@ gc_set_gen_bits(PyObject *op, uint8_t gen_bits)
     }
 }
 
-/* Raw-allocated dynamic PyObject* vector (never touches mimalloc GC heaps). */
+/* Raw libc-allocated dynamic PyObject* vector (never touches mimalloc GC heaps
+ * or PyMem_Raw allocator hooks such as tracemalloc, so persistent GC scratch
+ * buffers cannot cross allocator hook lifetimes or skew traced memory stats). */
 typedef struct {
     PyObject **items;
     Py_ssize_t count;
@@ -162,7 +164,7 @@ gc_objvec_init(gc_objvec *v)
 static inline void
 gc_objvec_fini(gc_objvec *v)
 {
-    PyMem_RawFree(v->items);
+    free(v->items);
     v->items = NULL;
     v->count = 0;
     v->capacity = 0;
@@ -230,7 +232,7 @@ gc_objvec_grow(gc_objvec *v)
     if (new_cap > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(PyObject *)) {
         return false;
     }
-    PyObject **items = PyMem_RawRealloc(v->items, (size_t)new_cap * sizeof(PyObject *));
+    PyObject **items = realloc(v->items, (size_t)new_cap * sizeof(PyObject *));
     if (items == NULL) {
         return false;
     }
@@ -256,7 +258,7 @@ gc_objvec_reserve(gc_objvec *v, Py_ssize_t min_cap)
         }
         new_cap *= 2;
     }
-    PyObject **items = PyMem_RawRealloc(v->items, (size_t)new_cap * sizeof(PyObject *));
+    PyObject **items = realloc(v->items, (size_t)new_cap * sizeof(PyObject *));
     if (items == NULL) {
         return false;
     }

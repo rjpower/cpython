@@ -1691,8 +1691,11 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 #define _PyTRACE_FAST_THRASH_WINDOW     32
 #define _PyTRACE_FAST_THRASH_ZERO_ITERS 8
 #define _PyTRACE_EARLY_THRASH_WINDOW    64
-#define _PyTRACE_EARLY_THRASH_ROOT_ITERS 4
-#define _PyTRACE_EARLY_THRASH_SIDE_ITERS 6
+/* At 64 unlinked exits, a healthy multi-branch or bimorphic-call tree may still
+ * be attaching its 2nd/3rd side trace (side threshold = 40 exits), so require
+ * 3 iters/exit here and let the 128-exit mean-trip gate enforce full payoff. */
+#define _PyTRACE_EARLY_THRASH_ROOT_ITERS 3
+#define _PyTRACE_EARLY_THRASH_SIDE_ITERS 3
 /* Mean-trip-count gate: after 128 unlinked exits in the first window, a root
  * tree averaging fewer than 12 completed iterations per exit is a short-trip
  * or branchy loop whose trace entry/exit overhead exceeds its steady-state

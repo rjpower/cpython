@@ -60,8 +60,10 @@ extern int _PyJitOs_Protect(void *addr, size_t len, int prot);
 extern int _PyJitOs_DiscardPages(void *addr, size_t len);
 
 /* Bracket writes to JIT code memory on platforms with per-thread hardware W^X
- * (e.g. Apple Silicon MAP_JIT); callers hold the JIT memory mutex.  No-ops on
- * platforms using per-page mprotect(). */
+ * (e.g. Apple Silicon MAP_JIT).  Nesting depth is tracked per thread, so each
+ * Begin MUST be paired with a matching End on the same thread (Alloc/Unseal
+ * paired with Seal/Free, and Patch bracketed internally).  No-ops on platforms
+ * using per-page mprotect(). */
 extern void _PyJitOs_CodeWriteBegin(void);
 extern void _PyJitOs_CodeWriteEnd(void);
 

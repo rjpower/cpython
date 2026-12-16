@@ -1805,16 +1805,9 @@ mj_compute_reachability_full(const MJMethod *m, uint8_t *reachable,
     while (qh < qt) {
         uint32_t bi = bfs_q[qh++];
         const MJBlock *b = &m->blocks[bi];
-        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-        int32_t extra[5] = {
-            b->fast_t2_bid,
-            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-            is_fc ? b->u.dispatch.ret2_bid : -1,
-            is_fc ? b->u.dispatch.tail_t2_bid : -1,
-            is_lc ? b->u.dispatch.leaf_fb_bid : -1,
-        };
-        for (int i = 0; i < 5; i++) {
+        int32_t extra[MJ_AUX_COUNT];
+        (void)_PyMethodOpt_BlockAuxEdges(b, extra);
+        for (int i = 0; i < MJ_AUX_COUNT; i++) {
             if (extra[i] >= 0 && !reachable[extra[i]]) {
                 reachable[extra[i]] = 1;
                 bfs_q[qt++] = (uint32_t)extra[i];
@@ -1927,9 +1920,7 @@ mj_lower_helper_terminators(MJMethod *m)
             };
             (void)_PyMethodJit_BeEmitOp(&be, _PyJIT_OP_frame_TakeCallArgs,
                                         _PyJIT_REP_NONE, 0, 0, args, 6);
-            b->term = MJ_TERM_JUMP;
-            b->succ[0] = succ0;
-            b->succ[1] = -1;
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)bi, succ0);
         }
         else if (b->term == MJ_TERM_SPEND_ARGS) {
             uint32_t word = b->u.spend_args.word;
@@ -1943,9 +1934,7 @@ mj_lower_helper_terminators(MJMethod *m)
             };
             (void)_PyMethodJit_BeEmitOp(&be, _PyJIT_OP_frame_SpendArgs,
                                         _PyJIT_REP_NONE, 0, 0, args, 3);
-            b->term = MJ_TERM_JUMP;
-            b->succ[0] = succ0;
-            b->succ[1] = -1;
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)bi, succ0);
         }
         else {
             uint32_t word = b->u.alloc_init.word;
@@ -2038,7 +2027,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     if (mj_lower_helper_terminators(m) < 0) {
         return -1;
     }
-    _PyMethodJit_VerifyIR(m, "pre-codegen");
+    _PyMethodJit_VerifyIR(m, MJ_VERIFY_PRE_CODEGEN, NULL);
 
     uint32_t nb = m->nblocks;
     uint8_t *reachable = _PyJitZone_Alloc(&m->zone, (size_t)nb);
@@ -2118,15 +2107,12 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
                 bfs_q[qt++] = s;
             }
         }
-        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-        int32_t extra_hot[4] = {
-            b->fast_t2_bid,
-            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-            is_fc ? b->u.dispatch.ret2_bid : -1,
-            is_fc ? b->u.dispatch.tail_t2_bid : -1,
-        };
-        for (int i = 0; i < 4; i++) {
+        int32_t extra_hot[MJ_AUX_COUNT];
+        (void)_PyMethodOpt_BlockAuxEdges(b, extra_hot);
+        for (int i = 0; i < MJ_AUX_COUNT; i++) {
+            if (i == MJ_AUX_LEAF_FB) {
+                continue;
+            }
             if (extra_hot[i] >= 0 && !m->blocks[extra_hot[i]].is_cold &&
                 !hot_reach[extra_hot[i]]) {
                 hot_reach[extra_hot[i]] = 1;

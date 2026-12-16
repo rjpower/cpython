@@ -19,42 +19,7 @@
 
 #include "opt.h"
 
-/* ---- CFG successor, reachability, threading, and exit deduplication ---- */
-
-void
-_PyMethodJit_BlockSuccs(const MJBlock *b, int32_t out[MJ_MAX_CASES], int *nout)
-{
-    int n = 0;
-    switch (b->term) {
-        case MJ_TERM_JUMP:
-        case MJ_TERM_JUMP_WARM:
-        case MJ_TERM_TAKE_ARGS:
-        case MJ_TERM_SPEND_ARGS:
-            if (b->succ[0] >= 0) {
-                out[n++] = b->succ[0];
-            }
-            break;
-        case MJ_TERM_BRANCH:
-        case MJ_TERM_ALLOC_INIT:
-            if (b->succ[0] >= 0) {
-                out[n++] = b->succ[0];
-            }
-            if (b->succ[1] >= 0) {
-                out[n++] = b->succ[1];
-            }
-            break;
-        case MJ_TERM_CASES:
-            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                if (b->succ[ci] >= 0) {
-                    out[n++] = b->succ[ci];
-                }
-            }
-            break;
-        default:
-            break;
-    }
-    *nout = n;
-}
+/* ---- CFG reachability, threading, and exit deduplication ---- */
 
 static int
 mj_ir_is_const_only(const _PyJitIR *ir)
@@ -75,7 +40,7 @@ mj_is_empty_jump(const MJMethod *m, int32_t bid)
     }
     const MJBlock *b = &m->blocks[bid];
     return !b->has_body_gate && b->nguards == 0 &&
-           b->has_fast_ret == 0 && b->fast_t2_bid < 0 &&
+           b->has_fast_ret == 0 && !_PyMethodOpt_BlockHasAuxEdges(b) &&
            b->fast_drain_after == 0 &&
            b->term == MJ_TERM_JUMP && b->succ[0] >= 0 && b->succ[0] != bid &&
            mj_ir_is_const_only(b->ir);
@@ -99,9 +64,16 @@ mj_resolve_empty(const MJMethod *m, int32_t bid)
     return fast;
 }
 
-static void
+static int32_t
+mj_thread_map_cb(int32_t target, void *vctx)
+{
+    return mj_resolve_empty((const MJMethod *)vctx, target);
+}
+
+static int
 mj_thread_empty_jumps(MJMethod *m)
 {
+    int changed = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
             int32_t eb = m->winfo[w].entry_block;
@@ -110,57 +82,16 @@ mj_thread_empty_jumps(MJMethod *m)
                 (!m->blocks[eb].no_ext_entry || m->blocks[resolved].no_ext_entry))
             {
                 m->winfo[w].entry_block = resolved;
+                changed = 1;
             }
         }
     }
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        MJBlock *b = &m->blocks[bi];
-        switch (b->term) {
-            case MJ_TERM_JUMP:
-            case MJ_TERM_JUMP_WARM:
-            case MJ_TERM_TAKE_ARGS:
-            case MJ_TERM_SPEND_ARGS:
-                b->succ[0] = mj_resolve_empty(m, b->succ[0]);
-                break;
-            case MJ_TERM_BRANCH:
-            case MJ_TERM_ALLOC_INIT:
-                b->succ[0] = mj_resolve_empty(m, b->succ[0]);
-                b->succ[1] = mj_resolve_empty(m, b->succ[1]);
-                break;
-            case MJ_TERM_CASES:
-                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                    b->succ[ci] = mj_resolve_empty(m, b->succ[ci]);
-                }
-                break;
-            default:
-                break;
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            b->guard_targets[g] = mj_resolve_empty(m, b->guard_targets[g]);
-        }
-        if (b->fast_t2_bid >= 0) {
-            b->fast_t2_bid = mj_resolve_empty(m, b->fast_t2_bid);
-        }
-        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call) {
-            if (b->u.dispatch.ret1_bid >= 0) {
-                b->u.dispatch.ret1_bid = mj_resolve_empty(m, b->u.dispatch.ret1_bid);
-            }
-            if (b->u.dispatch.ret2_bid >= 0) {
-                b->u.dispatch.ret2_bid = mj_resolve_empty(m, b->u.dispatch.ret2_bid);
-            }
-            if (b->u.dispatch.tail_t2_bid >= 0) {
-                b->u.dispatch.tail_t2_bid = mj_resolve_empty(m, b->u.dispatch.tail_t2_bid);
-            }
-        }
-        else if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call) {
-            if (b->u.dispatch.ret1_bid >= 0) {
-                b->u.dispatch.ret1_bid = mj_resolve_empty(m, b->u.dispatch.ret1_bid);
-            }
-            if (b->u.dispatch.leaf_fb_bid >= 0) {
-                b->u.dispatch.leaf_fb_bid = mj_resolve_empty(m, b->u.dispatch.leaf_fb_bid);
-            }
+        if (_PyMethodOpt_BlockRemapEdges(&m->blocks[bi], mj_thread_map_cb, m)) {
+            changed = 1;
         }
     }
+    return changed;
 }
 
 static inline uint64_t
@@ -181,7 +112,14 @@ mj_hash_empty_exit(const MJBlock *b)
     return h;
 }
 
-static void
+static int32_t
+mj_dedup_map_cb(int32_t target, void *vctx)
+{
+    const int32_t *remap = (const int32_t *)vctx;
+    return remap[target];
+}
+
+static int
 mj_dedup_empty_exits(MJMethod *m)
 {
     uint32_t nb = m->nblocks;
@@ -190,7 +128,7 @@ mj_dedup_empty_exits(MJMethod *m)
     for (uint32_t bi = 0; bi < nb; bi++) {
         const MJBlock *b = &m->blocks[bi];
         if (b->ir->nins != 0 || b->has_body_gate ||
-            b->has_fast_ret != 0 || b->fast_t2_bid >= 0 ||
+            b->has_fast_ret != 0 || _PyMethodOpt_BlockHasAuxEdges(b) ||
             b->fast_drain_after != 0) {
             continue;
         }
@@ -204,11 +142,11 @@ mj_dedup_empty_exits(MJMethod *m)
         }
     }
     if (ncand <= 1 && nredir <= 1) {
-        return;
+        return 0;
     }
     int32_t *remap = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
     if (remap == NULL) {
-        return;
+        return 0;
     }
     int32_t ht_stack[256];
     int32_t *ht = NULL;
@@ -225,7 +163,7 @@ mj_dedup_empty_exits(MJMethod *m)
         else {
             ht = _PyJitZone_Alloc(&m->zone, (size_t)ht_cap * sizeof(int32_t));
             if (ht == NULL) {
-                return;
+                return 0;
             }
         }
         memset(ht, 0xFF, (size_t)ht_cap * sizeof(int32_t));
@@ -237,7 +175,7 @@ mj_dedup_empty_exits(MJMethod *m)
         remap[bi] = (int32_t)bi;
         const MJBlock *b = &m->blocks[bi];
         if (b->ir->nins != 0 || b->has_body_gate ||
-            b->has_fast_ret != 0 || b->fast_t2_bid >= 0 ||
+            b->has_fast_ret != 0 || _PyMethodOpt_BlockHasAuxEdges(b) ||
             b->fast_drain_after != 0) {
             continue;
         }
@@ -279,78 +217,60 @@ mj_dedup_empty_exits(MJMethod *m)
         }
     }
     if (!changed) {
-        return;
+        return 0;
     }
+    int edge_changed = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
-            m->winfo[w].entry_block = remap[m->winfo[w].entry_block];
+            int32_t old_eb = m->winfo[w].entry_block;
+            int32_t new_eb = remap[old_eb];
+            if (new_eb != old_eb) {
+                m->winfo[w].entry_block = new_eb;
+                edge_changed = 1;
+            }
         }
     }
     for (uint32_t bi = 0; bi < nb; bi++) {
-        MJBlock *b = &m->blocks[bi];
-        switch (b->term) {
-            case MJ_TERM_JUMP:
-            case MJ_TERM_JUMP_WARM:
-            case MJ_TERM_TAKE_ARGS:
-            case MJ_TERM_SPEND_ARGS:
-                if (b->succ[0] >= 0) b->succ[0] = remap[b->succ[0]];
-                break;
-            case MJ_TERM_BRANCH:
-            case MJ_TERM_ALLOC_INIT:
-                if (b->succ[0] >= 0) b->succ[0] = remap[b->succ[0]];
-                if (b->succ[1] >= 0) b->succ[1] = remap[b->succ[1]];
-                break;
-            case MJ_TERM_CASES:
-                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                    if (b->succ[ci] >= 0) b->succ[ci] = remap[b->succ[ci]];
-                }
-                break;
-            default:
-                break;
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            if (b->guard_targets[g] >= 0) {
-                b->guard_targets[g] = remap[b->guard_targets[g]];
-            }
-        }
-        if (b->fast_t2_bid >= 0) {
-            b->fast_t2_bid = remap[b->fast_t2_bid];
-        }
-        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call) {
-            if (b->u.dispatch.ret1_bid >= 0) {
-                b->u.dispatch.ret1_bid = remap[b->u.dispatch.ret1_bid];
-            }
-            if (b->u.dispatch.ret2_bid >= 0) {
-                b->u.dispatch.ret2_bid = remap[b->u.dispatch.ret2_bid];
-            }
-            if (b->u.dispatch.tail_t2_bid >= 0) {
-                b->u.dispatch.tail_t2_bid = remap[b->u.dispatch.tail_t2_bid];
-            }
-        }
-        else if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call) {
-            if (b->u.dispatch.ret1_bid >= 0) {
-                b->u.dispatch.ret1_bid = remap[b->u.dispatch.ret1_bid];
-            }
-            if (b->u.dispatch.leaf_fb_bid >= 0) {
-                b->u.dispatch.leaf_fb_bid = remap[b->u.dispatch.leaf_fb_bid];
-            }
+        if (_PyMethodOpt_BlockRemapEdges(&m->blocks[bi], mj_dedup_map_cb, remap)) {
+            edge_changed = 1;
         }
     }
+    return edge_changed;
 }
 
 void
 _PyMethodJit_ThreadAndDedupCFG(MJMethod *m)
 {
-    mj_thread_empty_jumps(m);
-    mj_dedup_empty_exits(m);
+    (void)mj_thread_empty_jumps(m);
+    (void)mj_dedup_empty_exits(m);
 }
 
 int
 _PyMethodPass_ThreadCfg(MJMethod *m, MJPassCtx *ctx)
 {
     (void)ctx;
-    _PyMethodJit_ThreadAndDedupCFG(m);
-    return 0;
+    int c1 = mj_thread_empty_jumps(m);
+    int c2 = mj_dedup_empty_exits(m);
+    return (c1 || c2) ? MJ_PASS_CHANGED_CFG : MJ_PASS_UNCHANGED;
+}
+
+typedef struct {
+    uint8_t  *reachable;
+    uint32_t *bfs_q;
+    uint32_t *qt;
+} MJReachCtx;
+
+static void
+mj_reach_edge_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJReachCtx *rc = (MJReachCtx *)vctx;
+    if (edge->target >= 0) {
+        uint32_t s = (uint32_t)edge->target;
+        if (!rc->reachable[s]) {
+            rc->reachable[s] = 1;
+            rc->bfs_q[(*rc->qt)++] = s;
+        }
+    }
 }
 
 void
@@ -368,41 +288,10 @@ _PyMethodJit_ComputeReachability(const MJMethod *m, uint8_t *reachable,
             }
         }
     }
+    MJReachCtx rctx = { .reachable = reachable, .bfs_q = bfs_q, .qt = &qt };
     while (qh < qt) {
         uint32_t bi = bfs_q[qh++];
-        const MJBlock *b = &m->blocks[bi];
-        int32_t succs[MJ_MAX_CASES];
-        int ns = 0;
-        _PyMethodJit_BlockSuccs(b, succs, &ns);
-        for (int i = 0; i < ns; i++) {
-            uint32_t s = (uint32_t)succs[i];
-            if (!reachable[s]) {
-                reachable[s] = 1;
-                bfs_q[qt++] = s;
-            }
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            uint32_t s = (uint32_t)b->guard_targets[g];
-            if (!reachable[s]) {
-                reachable[s] = 1;
-                bfs_q[qt++] = s;
-            }
-        }
-        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-        int32_t extras[5] = {
-            b->fast_t2_bid,
-            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-            is_fc ? b->u.dispatch.ret2_bid : -1,
-            is_fc ? b->u.dispatch.tail_t2_bid : -1,
-            is_lc ? b->u.dispatch.leaf_fb_bid : -1,
-        };
-        for (int i = 0; i < 5; i++) {
-            if (extras[i] >= 0 && !reachable[extras[i]]) {
-                reachable[extras[i]] = 1;
-                bfs_q[qt++] = (uint32_t)extras[i];
-            }
-        }
+        _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_reach_edge_cb, &rctx);
     }
 }
 
@@ -2500,17 +2389,14 @@ mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
     else if (rewrite && b->term == MJ_TERM_BRANCH && b->u.branch.cond < nins) {
         int from_in = 0;
         if (mj_dom_cond_proven_true(&st, b->u.branch.cond, &from_in)) {
-            b->term = MJ_TERM_JUMP;
-            b->succ[1] = -1;
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)b->id, b->succ[0]);
             changed = 1;
             if (from_in) {
                 used_in = 1;
             }
         }
         else if (mj_dom_cond_proven_false(&st, b->u.branch.cond, &from_in)) {
-            b->term = MJ_TERM_JUMP;
-            b->succ[0] = b->succ[1];
-            b->succ[1] = -1;
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)b->id, b->succ[1]);
             changed = 1;
             if (from_in) {
                 used_in = 1;
@@ -2937,17 +2823,21 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
     if (m->blocks[u].py_word < 0) {
         return 0;
     }
-    m->blocks[u].no_ext_entry = 1;
+    int changed = 0;
+    if (!m->blocks[u].no_ext_entry) {
+        m->blocks[u].no_ext_entry = 1;
+        changed = 1;
+    }
     int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
         ? licm_ph_of_hdr[u] : -1;
     int32_t cur_eb = m->winfo[m->blocks[u].py_word].entry_block;
     if (!(dt->is_jw_hdr[u] || is_fc_r) ||
         (cur_eb != (int32_t)u && (ph < 0 || cur_eb != ph))) {
-        return 0;
+        return changed;
     }
     int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(m, u, in_u);
     if (ext_bid < 0) {
-        return 0;
+        return changed;
     }
     if (ph >= 0) {
         m->blocks[ext_bid].succ[0] = ph;
@@ -2963,7 +2853,8 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         }
         for (uint32_t fi = 0; fi < fc->nedges; fi++) {
             if (fc->edges[fi].ret_bi == u) {
-                m->blocks[fc->edges[fi].call_bi].u.dispatch.ret1_bid = (int32_t)u;
+                _PyMethodOpt_BlockSetDispatchRet1(m, fc->edges[fi].call_bi,
+                                                  (int32_t)u);
             }
         }
     }
@@ -3718,19 +3609,17 @@ mj_dom_seed_entry_epochs(MJMethod *m, const MJDomTree *dt,
 int
 _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 {
-    MJDomTree dt;
-    ctx->valid_an &= (uint16_t)~(MJ_AN_DOM | MJ_AN_DOM_IDOM);
-    int built = _PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL);
-    if (built <= 0) {
-        return 0;
+    if (!(ctx->valid_an & MJ_AN_DOM)) {
+        return MJ_PASS_UNCHANGED;
     }
+    MJDomTree dt = ctx->dt;
     uint32_t nb = dt.nb;
     MJDomFacts *in_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
     MJDomFacts *out_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
     uint8_t *computed = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     uint8_t *used_cross = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     if (in_f == NULL || out_f == NULL || computed == NULL || used_cross == NULL) {
-        return 0;
+        return MJ_PASS_UNCHANGED;
     }
     memset(computed, 0, (size_t)nb);
     memset(used_cross, 0, (size_t)nb);
@@ -3772,13 +3661,15 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                               ro_slots, NULL, &in_f[bi], &dummy_skip);
             int used_in = 0;
             MJTermKind old_term = m->blocks[bi].term;
+            uint16_t old_nguards = m->blocks[bi].nguards;
             if (mj_dom_transfer_block_ex(m, &m->blocks[bi], &in_f[bi],
                                          &out_f[bi], 1, &used_in,
                                          ro_slots, &epoch_slot)) {
                 _PyMethodOpt_CompactBlockGuards(&m->blocks[bi]);
                 _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
                 any_changed = 1;
-                if (m->blocks[bi].term != old_term) {
+                if (m->blocks[bi].term != old_term ||
+                    m->blocks[bi].nguards != old_nguards) {
                     cfg_changed = 1;
                 }
                 if (used_in) {
@@ -3809,7 +3700,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 any_changed = 1;
                 cfg_changed = 1;
                 if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL) <= 0) {
-                    return 1;
+                    return -1;
                 }
                 nb = dt.nb;
                 in_f = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(MJDomFacts));
@@ -3817,7 +3708,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 computed = _PyJitZone_Alloc(&m->zone, (size_t)nb);
                 used_cross = _PyJitZone_Alloc(&m->zone, (size_t)nb);
                 if (in_f == NULL || out_f == NULL || computed == NULL || used_cross == NULL) {
-                    return 1;
+                    return -1;
                 }
                 memset(used_cross, 0, (size_t)nb);
                 if (ro_slots != 0) {
@@ -3833,13 +3724,15 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 MJDomFacts tmp_out;
                 int used_in = 0;
                 MJTermKind old_term = m->blocks[bi].term;
+                uint16_t old_nguards = m->blocks[bi].nguards;
                 if (mj_dom_transfer_block_ex(m, &m->blocks[bi], &in_f[bi],
                                              &tmp_out, 1, &used_in,
                                              ro_slots, &epoch_slot)) {
                     _PyMethodOpt_CompactBlockGuards(&m->blocks[bi]);
                     _PyMethodOpt_DceBlock(&m->zone, &m->blocks[bi]);
                     any_changed = 1;
-                    if (m->blocks[bi].term != old_term) {
+                    if (m->blocks[bi].term != old_term ||
+                        m->blocks[bi].nguards != old_nguards) {
                         cfg_changed = 1;
                     }
                     if (used_in) {
@@ -3890,12 +3783,14 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             return -1;
         }
     }
-    if (!cfg_changed) {
-        ctx->dt = dt;
-        ctx->valid_an = MJ_AN_DOM |
-            (dt.idom[dt.root] >= 0 ? MJ_AN_DOM_IDOM : 0);
+    int rc = MJ_PASS_UNCHANGED;
+    if (any_changed || newly_allocated_epoch) {
+        rc |= MJ_PASS_CHANGED_IR;
     }
-    return any_changed;
+    if (cfg_changed) {
+        rc |= MJ_PASS_CHANGED_CFG;
+    }
+    return rc;
 }
 
 
@@ -4475,6 +4370,11 @@ mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot,
             }
             return 0;
         }
+        if (ins->keeper == (_PyJitRef)info.ld_k ||
+            (info.from_k >= 0 && ins->keeper == (_PyJitRef)info.from_k))
+        {
+            return 0;
+        }
         for (int j = 0; j < ins->nargs; j++) {
             if (a[j] == (_PyJitRef)info.ld_k) {
                 if (ins->op == _PyJIT_OP_val_BothInlineInt && ins->nargs == 2 &&
@@ -4727,50 +4627,34 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
     return 1;
 }
 
+typedef struct {
+    int32_t target;
+    int     cnt;
+} MJPredTargetCtx;
+
+static void
+mj_count_target_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJPredTargetCtx *pc = (MJPredTargetCtx *)vctx;
+    if (edge->target == pc->target) {
+        pc->cnt++;
+    }
+}
+
 /* Count incoming edges (succ[], guard_targets[], aux_edges) to `target` from
  * all blocks except `ignore1` and `ignore2`. */
 static int
 mj_count_preds_excluding(const MJMethod *m, int32_t target,
                          int32_t ignore1, int32_t ignore2)
 {
-    int cnt = 0;
+    MJPredTargetCtx pc = { .target = target, .cnt = 0 };
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         if ((int32_t)bi == ignore1 || (int32_t)bi == ignore2) {
             continue;
         }
-        const MJBlock *b = &m->blocks[bi];
-        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
-        for (int si = 0; si < nsucc; si++) {
-            if (b->succ[si] == target) {
-                cnt++;
-            }
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            if (b->guard_targets[g] == target) {
-                cnt++;
-            }
-        }
-        if (b->fast_t2_bid == target) {
-            cnt++;
-        }
-        if (b->term == MJ_TERM_EXIT_DISPATCH) {
-            if ((b->u.dispatch.fast_call || b->u.dispatch.leaf_call) &&
-                b->u.dispatch.ret1_bid == target)
-            {
-                cnt++;
-            }
-            if (b->u.dispatch.fast_call &&
-                (b->u.dispatch.ret2_bid == target ||
-                 b->u.dispatch.tail_t2_bid == target))
-            {
-                cnt++;
-            }
-            if (b->u.dispatch.leaf_call && b->u.dispatch.leaf_fb_bid == target) {
-                cnt++;
-            }
-        }
+        _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_count_target_cb, &pc);
     }
-    return cnt;
+    return pc.cnt;
 }
 
 /* Append `and_b`'s body (with the redundant `BothInlineInt` guard and
@@ -4801,7 +4685,7 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
     uint16_t expected_guards = (mi->guard_k >= 0) ? 1u : 0u;
     if (and_b->term == MJ_TERM_JUMP && and_b->succ[0] >= 0 &&
         and_b->nguards == expected_guards &&
-        and_b->has_fast_ret == 0 && and_b->fast_t2_bid < 0 &&
+        and_b->has_fast_ret == 0 && !_PyMethodOpt_BlockHasAuxEdges(and_b) &&
         b->ir->nins + and_b->ir->nins + 4u < _PyJIT_MAX_INS)
     {
         const _PyJitIR *air = and_b->ir;
@@ -5292,23 +5176,40 @@ mj_foriter_match_hdr_untag(const _PyJitIR *hir, _PyJitRef cond,
     return 1;
 }
 
+typedef struct {
+    uint32_t *pred_cnt;
+    uint32_t  nb;
+} MJForIterPredCtx;
+
+static void
+mj_foriter_pred_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJForIterPredCtx *pc = (MJForIterPredCtx *)vctx;
+    if (edge->target >= 0 && (uint32_t)edge->target < pc->nb) {
+        pc->pred_cnt[edge->target]++;
+    }
+}
+
 /* Eliminate redundant val.TagIndex re-tagging in ForIter step blocks (List,
  * Tuple, Dict, DictView, Set) and fuse 64-bit `(a * b) & mask` multiplies. */
 int
 _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
 {
     const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
-    int any = 0;
+    int rc = MJ_PASS_UNCHANGED;
     int mr = mj_fuse_mul_and_mask(m, dt);
     if (mr < 0) {
         return -1;
     }
     if (mr > 0) {
-        any = 1;
+        rc |= MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG;
+        /* mj_fuse_mul_and_mask can rewire succ[0] and remove guards, so do
+         * not rely on the pre-rewrite dominator reachability below. */
+        dt = NULL;
     }
     uint32_t nb = m->nblocks;
     if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
-        return any;
+        return rc;
     }
     uint32_t pc_s[256];
     uint32_t *pred_cnt = NULL;
@@ -5340,28 +5241,15 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
             pred_cnt = nb <= 256 ? pc_s
                 : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
             if (pred_cnt == NULL) {
-                return any;
+                return rc;
             }
             memset(pred_cnt, 0, (size_t)nb * sizeof(uint32_t));
+            MJForIterPredCtx fpc = { .pred_cnt = pred_cnt, .nb = nb };
             for (uint32_t pi = 0; pi < nb; pi++) {
                 if (dt != NULL && !dt->reach[pi]) {
                     continue;
                 }
-                const MJBlock *pb = &m->blocks[pi];
-                int32_t succs[MJ_MAX_CASES];
-                int ns = 0;
-                _PyMethodJit_BlockSuccs(pb, succs, &ns);
-                for (int i = 0; i < ns; i++) {
-                    if (succs[i] >= 0 && (uint32_t)succs[i] < nb) {
-                        pred_cnt[succs[i]]++;
-                    }
-                }
-                for (uint16_t g = 0; g < pb->nguards; g++) {
-                    int32_t gt = pb->guard_targets[g];
-                    if (gt >= 0 && (uint32_t)gt < nb) {
-                        pred_cnt[gt]++;
-                    }
-                }
+                _PyMethodOpt_BlockForEachEdge(&m->blocks[pi], mj_foriter_pred_cb, &fpc);
             }
         }
         if (pred_cnt[s0] != 1) {
@@ -5421,10 +5309,10 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
             return -1;
         }
         if (r > 0) {
-            any = 1;
+            rc |= MJ_PASS_CHANGED_IR;
         }
     }
-    return any;
+    return rc;
 }
 
 int

@@ -1631,8 +1631,7 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
             if (tbid < 0) {
                 return -1;
             }
-            m->blocks[bi].term = MJ_TERM_JUMP;
-            m->blocks[bi].succ[0] = tbid;
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)bi, tbid);
             continue;
         }
         int nsucc = _PyMethodOpt_BlockTermNSucc(&m->blocks[bi]);
@@ -3136,13 +3135,86 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
     return 1;
 }
 
+typedef struct {
+    uint32_t nb;
+    int32_t  want_tgt;
+    int      saw_new_block;
+    int      saw_want_tgt;
+} MJLicmDisjointCtx;
+
+static void
+mj_licm_disjoint_edge_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJLicmDisjointCtx *dc = (MJLicmDisjointCtx *)vctx;
+    if (edge->target >= 0 && (uint32_t)edge->target >= dc->nb) {
+        dc->saw_new_block = 1;
+    }
+    if (edge->target == dc->want_tgt) {
+        dc->saw_want_tgt = 1;
+    }
+}
+
+/* Guard against reusing the pre-mutation frozen dominator tree across
+ * overlapping or already-rewired sibling loops when prior hoists appended
+ * preheaders/trampolines (>= dt->nb). */
+static int
+mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
+                         const MJLicmLoopInfo *li, const uint8_t *claimed)
+{
+    uint32_t nb = dt->nb;
+    if (claimed == NULL) {
+        return 1;
+    }
+    if (li->h >= nb || claimed[li->h]) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < li->lqt; i++) {
+        uint32_t bi = li->loop_wk[i];
+        if (bi >= nb || claimed[bi]) {
+            return 0;
+        }
+        if (m->nblocks > nb) {
+            MJLicmDisjointCtx dc = { .nb = nb, .want_tgt = -1 };
+            _PyMethodOpt_BlockForEachEdge(&m->blocks[bi],
+                                          mj_licm_disjoint_edge_cb, &dc);
+            if (dc.saw_new_block) {
+                return 0;
+            }
+        }
+    }
+    for (int i = 0; i < li->npres; i++) {
+        uint32_t p = li->pres[i];
+        if (p >= nb || claimed[p]) {
+            return 0;
+        }
+        if (m->nblocks > nb) {
+            MJLicmDisjointCtx dc = { .nb = nb, .want_tgt = (int32_t)li->h };
+            _PyMethodOpt_BlockForEachEdge(&m->blocks[p],
+                                          mj_licm_disjoint_edge_cb, &dc);
+            if (dc.saw_new_block || !dc.saw_want_tgt) {
+                return 0;
+            }
+        }
+    }
+    for (int i = 0; i < li->ncold; i++) {
+        uint32_t cb = li->cold_wk[i];
+        if (cb >= nb || claimed[cb]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int
 mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
                    const MJDomFacts *out_f, uint32_t h, int16_t lid,
-                   int32_t *licm_ph_of_hdr)
+                   int32_t *licm_ph_of_hdr, uint8_t *claimed)
 {
     MJLicmLoopInfo li;
     if (!mj_licm_collect_loop_blocks(m, dt, h, &li)) {
+        return 0;
+    }
+    if (!mj_licm_loop_is_disjoint(m, dt, &li, claimed)) {
         return 0;
     }
 
@@ -3243,10 +3315,28 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
     {
         return -1;
     }
-    return mj_licm_rewrite_and_wire_loop(m, &li, ph_bid, hoist_lease,
-                                         leaf_close_slots, chains, nchains,
-                                         cuses, ncuses, nfguards, mv2d.nmvs,
-                                         licm_ph_of_hdr);
+    int rc = mj_licm_rewrite_and_wire_loop(m, &li, ph_bid, hoist_lease,
+                                           leaf_close_slots, chains, nchains,
+                                           cuses, ncuses, nfguards, mv2d.nmvs,
+                                           licm_ph_of_hdr);
+    if (rc > 0 && claimed != NULL) {
+        for (uint32_t i = 0; i < li.lqt; i++) {
+            if (li.loop_wk[i] < dt->nb) {
+                claimed[li.loop_wk[i]] = 1;
+            }
+        }
+        for (int i = 0; i < li.npres; i++) {
+            if (li.pres[i] < dt->nb) {
+                claimed[li.pres[i]] = 1;
+            }
+        }
+        for (int i = 0; i < li.ncold; i++) {
+            if (li.cold_wk[i] < dt->nb) {
+                claimed[li.cold_wk[i]] = 1;
+            }
+        }
+    }
+    return rc;
 }
 
 /* Dominator-based LICM: for each natural loop with hot non-backedge entry,
@@ -3259,6 +3349,13 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
     if (dt->nloops == 0) {
         return 0;
     }
+    uint8_t claimed_s[256];
+    uint8_t *claimed = dt->nb <= 256 ? claimed_s
+        : _PyJitZone_Alloc(&m->zone, (size_t)dt->nb);
+    if (claimed == NULL) {
+        return -1;
+    }
+    memset(claimed, 0, (size_t)dt->nb);
     int hoisted_any = 0;
     for (uint32_t h = 0; h < dt->nb; h++) {
         int16_t lid = dt->loop_id_of_hdr[h];
@@ -3267,7 +3364,8 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         {
             continue;
         }
-        int r = mj_licm_hoist_loop(m, dt, in_f, out_f, h, lid, licm_ph_of_hdr);
+        int r = mj_licm_hoist_loop(m, dt, in_f, out_f, h, lid,
+                                   licm_ph_of_hdr, claimed);
         if (r < 0) {
             return -1;
         }

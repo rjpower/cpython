@@ -243,6 +243,11 @@ mj_block_term_refs(MJBlock *b, _PyJitRef **out)
 static inline void
 mj_erase_ins(_PyJitIR *ir, uint32_t k)
 {
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    for (uint32_t j = k + 1; j < ir->nins; j++) {
+        assert(ir->ins[j].keeper != (_PyJitRef)k);
+    }
+#endif
     ir->ins[k] = (_PyJitIns){
         .op = _PyJIT_OP_trace_Const,
         .rep = _PyJIT_REP_I64,
@@ -278,6 +283,9 @@ mj_replace_ref(MJBlock *b, _PyJitRef old_r, _PyJitRef new_r)
             if (args[i] == old_r) {
                 args[i] = new_r;
             }
+        }
+        if (ins->keeper == old_r) {
+            ins->keeper = new_r;
         }
     }
     _PyJitRef *refs[MJ_MAX_TERM_REFS];
@@ -552,21 +560,23 @@ _PyMethodJit_WordNeedsExternalEntry(const MJMethod *m, uint32_t w,
          fam == IR_FAMILY_Send);
     return needs;
 }
+typedef enum {
+    MJ_VERIFY_EXPAND = 0,
+    MJ_VERIFY_PASS,
+    MJ_VERIFY_RC,
+    MJ_VERIFY_OPT,
+    MJ_VERIFY_PRE_CODEGEN,
+    MJ_VERIFY_GENERAL,
+} MJVerifyStage;
+
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-extern void _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage);
-static inline void
-_PyMethodJit_Verify(const MJMethod *m)
-{
-    _PyMethodJit_VerifyIR(m, "verify");
-}
+extern void _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
+                                  const char *detail);
 #else
 static inline void
 _PyMethodJit_VerifyIR(const MJMethod *Py_UNUSED(m),
-                      const char *Py_UNUSED(stage))
-{
-}
-static inline void
-_PyMethodJit_Verify(const MJMethod *Py_UNUSED(m))
+                      MJVerifyStage Py_UNUSED(stage),
+                      const char *Py_UNUSED(detail))
 {
 }
 #endif
@@ -729,8 +739,15 @@ typedef struct {
 static inline int
 mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
 {
+    if (a >= dt->nb || b >= dt->nb) {
+        return 0;
+    }
     int32_t cur = (int32_t)b;
     while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
+        assert((uint32_t)cur < dt->nb);
+        if ((uint32_t)cur >= dt->nb) {
+            return 0;
+        }
         int32_t next = dt->idom[cur];
         if (next == cur) {
             return 0;
@@ -748,17 +765,63 @@ extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
 extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
                                     int32_t out[MJ_MAX_CASES], int *nout);
 
+/* Single source of truth for all 5 auxiliary CFG edges on an MJBlock
+ * (in addition to b->succ[0..nsucc) and b->guard_targets[0..nguards)).
+ * X(enum_id, field_lvalue, active_cond) */
+#define MJ_IS_DISPATCH(b) ((b)->term == MJ_TERM_EXIT_DISPATCH)
+
+typedef enum {
+    MJ_AUX_FAST_T2 = 0,
+    MJ_AUX_RET1    = 1,
+    MJ_AUX_RET2    = 2,
+    MJ_AUX_TAIL_T2 = 3,
+    MJ_AUX_LEAF_FB = 4,
+    MJ_AUX_COUNT   = 5,
+} MJAuxEdgeKind;
+
+#define MJ_BLOCK_AUX_EDGES(b, X)                                              \
+    X(MJ_AUX_FAST_T2, (b)->fast_t2_bid, 1)                                    \
+    X(MJ_AUX_RET1,    (b)->u.dispatch.ret1_bid,                               \
+      MJ_IS_DISPATCH(b) &&                                                    \
+      ((b)->u.dispatch.fast_call || (b)->u.dispatch.leaf_call))               \
+    X(MJ_AUX_RET2,    (b)->u.dispatch.ret2_bid,                               \
+      MJ_IS_DISPATCH(b) && (b)->u.dispatch.fast_call)                         \
+    X(MJ_AUX_TAIL_T2, (b)->u.dispatch.tail_t2_bid,                            \
+      MJ_IS_DISPATCH(b) && (b)->u.dispatch.fast_call)                         \
+    X(MJ_AUX_LEAF_FB, (b)->u.dispatch.leaf_fb_bid,                            \
+      MJ_IS_DISPATCH(b) && (b)->u.dispatch.leaf_call)
+
+typedef enum {
+    MJ_EDGE_SUCC  = 1u << 0,
+    MJ_EDGE_GUARD = 1u << 1,
+    MJ_EDGE_AUX   = 1u << 2,
+    MJ_EDGE_ALL   = MJ_EDGE_SUCC | MJ_EDGE_GUARD | MJ_EDGE_AUX,
+} MJEdgeKind;
+
 /* Unified CFG edge inspection & atomic rewiring (passes/dom.c).
- * Always handles BOTH terminator successors (b->succ[]) AND guard side-exit
- * targets (b->guard_targets[]) together, preventing succ[]/guard_targets[]
- * drift when passes rewire CFG edges. */
+ * Handles terminator successors (b->succ[]), guard side-exit targets
+ * (b->guard_targets[]), and all 5 MJ_BLOCK_AUX_EDGES together. */
 typedef struct {
     int32_t  target;
-    uint8_t  is_guard;  /* 0 = b->succ[idx], 1 = b->guard_targets[idx] */
-    uint16_t idx;
+    uint8_t  kind;      /* MJ_EDGE_SUCC / MJ_EDGE_GUARD / MJ_EDGE_AUX */
+    uint8_t  is_guard;  /* 1 iff kind == MJ_EDGE_GUARD */
+    uint16_t idx;       /* succ index, guard index, or MJAuxEdgeKind */
 } MJBlockEdge;
 
 extern int _PyMethodOpt_BlockTermNSucc(const MJBlock *b);
+extern int _PyMethodOpt_BlockAuxEdges(const MJBlock *b,
+                                      int32_t out[MJ_AUX_COUNT]);
+extern int _PyMethodOpt_BlockHasAuxEdges(const MJBlock *b);
+extern int _PyMethodOpt_BlockVerifyAuxEdges(const MJBlock *b,
+                                            const char **out_err);
+extern void _PyMethodOpt_BlockSetDispatchRet1(MJMethod *m, uint32_t bid,
+                                              int32_t target);
+extern void _PyMethodJit_InitExitDispatch(MJBlock *b, _PyJitRef frame,
+                                          _PyJitRef pc, uint8_t entry_zero);
+extern int _PyMethodOpt_BlockRemapEdges(
+    MJBlock *b,
+    int32_t (*map_fn)(int32_t target, void *ctx),
+    void *ctx);
 extern int _PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
                                             int32_t old_target,
                                             int32_t new_target);

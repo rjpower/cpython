@@ -1401,7 +1401,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
             goto attempt_done;
         }
-        _PyMethodJit_VerifyIR(&m, "expand");
+        _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
         if (rc == 0) {
             PyInterpreterState *interp = _PyInterpreterState_GET();

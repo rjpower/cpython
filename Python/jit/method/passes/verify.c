@@ -18,12 +18,30 @@
 
 #include "internal.h"
 
+static const char *
+mj_verify_stage_name(MJVerifyStage stage, const char *detail)
+{
+    if (stage == MJ_VERIFY_PASS && detail != NULL) {
+        return detail;
+    }
+    switch (stage) {
+        case MJ_VERIFY_EXPAND:      return "expand";
+        case MJ_VERIFY_PASS:        return "pass";
+        case MJ_VERIFY_RC:          return "rc";
+        case MJ_VERIFY_OPT:         return "opt";
+        case MJ_VERIFY_PRE_CODEGEN: return "pre-codegen";
+        case MJ_VERIFY_GENERAL:     return "verify";
+    }
+    return "verify";
+}
+
 static void
-mj_verify_fail(const PyCodeObject *code, const char *stage, const char *fmt, ...)
+mj_verify_fail(const PyCodeObject *code, MJVerifyStage stage,
+               const char *detail, const char *fmt, ...)
 {
     FILE *sink = _PyJitLog_Sink(_PyInterpreterState_GET());
     (void)fprintf(sink, "method-jit verify[%s] failed in ",
-                  stage != NULL ? stage : "verify");
+                  mj_verify_stage_name(stage, detail));
     (void)_PyJitLog_WriteCodeName(sink, code);
     (void)fputs(": ", sink);
     va_list ap;
@@ -37,23 +55,25 @@ mj_verify_fail(const PyCodeObject *code, const char *stage, const char *fmt, ...
 #define MJ_VERIFY_CHECK(cond, ...)                                           \
     do {                                                                     \
         if (!(cond)) {                                                       \
-            mj_verify_fail(m->code, stage, __VA_ARGS__);                     \
+            mj_verify_fail(m->code, stage, detail, __VA_ARGS__);             \
         }                                                                    \
     } while (0)
 
 static void
-mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
+mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
+                   MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
     uint32_t nb = m->nblocks;
     const _PyJitIR *ir = b->ir;
 
     /* Core block-local SSA structure, op validity, rep & operand def-before-use
-     * (also rejects method-forbidden ops such as stray trace.Phi). */
+     * (also enforces Rule 47 / V47 no own.Close of borrowed values and rejects
+     * method-forbidden ops such as stray trace.Phi). */
     char vmsg[256] = "";
     if (_PyJitIR_VerifyBlockStruct(ir, _PyJIT_VERIFY_METHOD,
                                    vmsg, sizeof(vmsg)) < 0) {
-        mj_verify_fail(m->code, stage, "B%u: %s", bi, vmsg);
+        mj_verify_fail(m->code, stage, detail, "B%u: %s", bi, vmsg);
     }
 
     /* Method-JIT-specific guard snapshot, tpl-slot, load, and ownership checks. */
@@ -72,7 +92,7 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
                             bi, k, (unsigned)ins->snap, gt, nb);
         }
 
-        /* Rule 40: Template spill slot bounds */
+        /* Rule 40a: Template spill slot bounds */
         if (_PyJitOp_IsTplSlot(ins->op)) {
             MJ_VERIFY_CHECK(ins->imm >= 0 &&
                             (uint32_t)ins->imm < m->max_tpl_slots &&
@@ -99,11 +119,15 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
         MJ_VERIFY_CHECK(ins->own <= _PyJIT_OWN_UNCOUNTED,
                         "B%u %%%u: invalid ownership tag %u",
                         bi, k, (unsigned)ins->own);
+        /* Rule 46 (V46): keeper liveness — must refer to an earlier live WORD
+         * or PTR instruction (rejects erased trace.Const I64 0 placeholders). */
         if (ins->keeper != _PyJIT_NO_REF) {
             MJ_VERIFY_CHECK(ins->keeper < k &&
-                            ir->ins[ins->keeper].rep != _PyJIT_REP_NONE,
-                            "B%u %%%u: invalid keeper %%%u (rep=%u)",
+                            (ir->ins[ins->keeper].rep == _PyJIT_REP_WORD ||
+                             ir->ins[ins->keeper].rep == _PyJIT_REP_PTR),
+                            "B%u %%%u: invalid or erased keeper %%%u (op=%s, rep=%u)",
                             bi, k, (unsigned)ins->keeper,
+                            ins->keeper < k ? _PyJit_Ops[ir->ins[ins->keeper].op].name : "?",
                             ins->keeper < k ? (unsigned)ir->ins[ins->keeper].rep : 0u);
         }
         if (_PyJitOp_IsRc(ins->op)) {
@@ -141,7 +165,7 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
         }
     }
 
-    /* Rule 40: Block-level fast-return tpl_slot bounds */
+    /* Rule 40b: Block-level fast-return tpl_slot bounds */
     if (b->has_fast_ret >= 1) {
         MJ_VERIFY_CHECK(b->fast_ret_slot0 >= 0 &&
                         (uint32_t)b->fast_ret_slot0 < m->max_tpl_slots &&
@@ -172,7 +196,8 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b, const char *stage)
 }
 
 static int
-mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
+mj_verify_term(const MJMethod *m, const MJBlock *b,
+               MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
     uint32_t nins = b->ir->nins;
@@ -264,7 +289,7 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
             return 1;
         case MJ_TERM_TAKE_ARGS:
             /* Rule 43: helper terminators must be lowered before codegen. */
-            MJ_VERIFY_CHECK(stage == NULL || strcmp(stage, "pre-codegen") != 0,
+            MJ_VERIFY_CHECK(stage != MJ_VERIFY_PRE_CODEGEN,
                             "B%u: unlowered MJ_TERM_TAKE_ARGS in pre-codegen", bi);
             MJ_VERIFY_CHECK(b->u.take_args.word < m->nwords,
                             "B%u TAKE_ARGS word=%u >= nwords=%u",
@@ -284,14 +309,14 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
                             "B%u TAKE_ARGS operand rep mismatch", bi);
             return 1;
         case MJ_TERM_SPEND_ARGS:
-            MJ_VERIFY_CHECK(stage == NULL || strcmp(stage, "pre-codegen") != 0,
+            MJ_VERIFY_CHECK(stage != MJ_VERIFY_PRE_CODEGEN,
                             "B%u: unlowered MJ_TERM_SPEND_ARGS in pre-codegen", bi);
             MJ_VERIFY_CHECK(b->u.spend_args.word < m->nwords,
                             "B%u SPEND_ARGS word=%u >= nwords=%u",
                             bi, b->u.spend_args.word, m->nwords);
             return 1;
         case MJ_TERM_ALLOC_INIT:
-            MJ_VERIFY_CHECK(stage == NULL || strcmp(stage, "pre-codegen") != 0,
+            MJ_VERIFY_CHECK(stage != MJ_VERIFY_PRE_CODEGEN,
                             "B%u: unlowered MJ_TERM_ALLOC_INIT in pre-codegen", bi);
             MJ_VERIFY_CHECK(b->u.alloc_init.word < m->nwords,
                             "B%u ALLOC_INIT word=%u >= nwords=%u",
@@ -382,10 +407,12 @@ mj_verify_term(const MJMethod *m, const MJBlock *b, const char *stage)
                                 bi, (int)b->u.dispatch.ret_tpl1, m->max_tpl_slots);
             }
             if (b->u.dispatch.leaf_call) {
-                MJ_VERIFY_CHECK(b->u.dispatch.leaf_fb_bid >= 0 &&
-                                (uint32_t)b->u.dispatch.leaf_fb_bid < m->nblocks,
-                                "B%u EXIT_DISPATCH leaf_fb_bid=%d out of range [0,%u)",
-                                bi, b->u.dispatch.leaf_fb_bid, m->nblocks);
+                int32_t aux[MJ_AUX_COUNT];
+                (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+                MJ_VERIFY_CHECK(aux[MJ_AUX_LEAF_FB] >= 0 &&
+                                (uint32_t)aux[MJ_AUX_LEAF_FB] < m->nblocks,
+                                "B%u EXIT_DISPATCH leaf_fb=%d out of range [0,%u)",
+                                bi, aux[MJ_AUX_LEAF_FB], m->nblocks);
             }
             return 0;
         case MJ_TERM_NONE:
@@ -414,7 +441,7 @@ mj_verify_collect_ext_entries(const MJMethod *m, uint8_t *is_ext_entry)
 }
 
 static void
-mj_verify_lease_edge(const MJMethod *m, const char *stage,
+mj_verify_lease_edge(const MJMethod *m, MJVerifyStage stage, const char *detail,
                      const uint8_t *is_ext_entry, int8_t *lease_in,
                      uint32_t *wq, uint32_t *wqt,
                      uint32_t from_bi, const char *edge_kind,
@@ -450,7 +477,7 @@ mj_verify_lease_edge(const MJMethod *m, const char *stage,
  *     JUMP_WARM polls, or exit terminators occur while lease == 1. */
 static void
 mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
-                       const char *stage)
+                       MJVerifyStage stage, const char *detail)
 {
     uint32_t nb = m->nblocks;
     int8_t *lease_in = PyMem_RawMalloc((size_t)nb);
@@ -458,6 +485,8 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
     if (lease_in == NULL || wq == NULL) {
         PyMem_RawFree(lease_in);
         PyMem_RawFree(wq);
+        mj_verify_fail(m->code, stage, detail,
+                       "verify skipped (OOM in buffer_lease)");
         return;
     }
     memset(lease_in, -1, (size_t)nb);
@@ -476,7 +505,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->snap != _PyJIT_NO_SNAP) {
-                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "guard", b->guard_targets[ins->snap], st);
             }
             if (ins->op == _PyJIT_OP_obj_BufferLeaseRelease) {
@@ -513,9 +542,9 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                             bi);
             MJ_VERIFY_CHECK(b->u.cases.ncases == 2,
                             "B%u: BufferLeaseAcquire2D must have 2 cases", bi);
-            mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+            mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                  bi, "acquire.ok", b->succ[0], 1);
-            mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+            mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                  bi, "acquire.fail", b->succ[1], 0);
         }
         else if (b->term == MJ_TERM_CASES) {
@@ -532,14 +561,14 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                     bi, cinfo->name);
             }
             for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "cases", b->succ[ci], st);
             }
         }
         else if (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_BRANCH) {
             int nsucc = _PyMethodOpt_BlockTermNSucc(b);
             for (int si = 0; si < nsucc; si++) {
-                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "succ", b->succ[si], st);
             }
         }
@@ -551,7 +580,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                             bi, (int)b->term);
             int nsucc = _PyMethodOpt_BlockTermNSucc(b);
             for (int si = 0; si < nsucc; si++) {
-                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+                mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "succ", b->succ[si], 0);
             }
         }
@@ -559,17 +588,10 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
             MJ_VERIFY_CHECK(st == 0,
                             "B%u: exit terminator %d leaks active buffer lease",
                             bi, (int)b->term);
-            int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-            int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-            int32_t extras[5] = {
-                b->fast_t2_bid,
-                (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-                is_fc ? b->u.dispatch.ret2_bid : -1,
-                is_fc ? b->u.dispatch.tail_t2_bid : -1,
-                is_lc ? b->u.dispatch.leaf_fb_bid : -1,
-            };
-            for (int ei = 0; ei < 5; ei++) {
-                mj_verify_lease_edge(m, stage, is_ext_entry, lease_in, wq, &wqt,
+            int32_t extras[MJ_AUX_COUNT];
+            (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+            for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
+                mj_verify_lease_edge(m, stage, detail, is_ext_entry, lease_in, wq, &wqt,
                                      bi, "aux", extras[ei], 0);
             }
         }
@@ -650,7 +672,7 @@ mj_verify_tpl_meet(MJVerifyTplCtx *ctx, int32_t tgt, MJVerifyTplBits val)
  * reads an initialized tpl_slot. */
 static void
 mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
-                  const char *stage)
+                  MJVerifyStage stage, const char *detail)
 {
     uint32_t nb = m->nblocks;
     MJVerifyTplBits *def_in = PyMem_RawCalloc(nb, sizeof(MJVerifyTplBits));
@@ -662,6 +684,8 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
         PyMem_RawFree(seen);
         PyMem_RawFree(in_q);
         PyMem_RawFree(wq);
+        mj_verify_fail(m->code, stage, detail,
+                       "verify skipped (OOM in tpl_def)");
         return;
     }
     MJVerifyTplBits ext_init = {{0, 0}};
@@ -724,17 +748,17 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 mj_verify_tpl_meet(&ctx, b->succ[si], cur);
             }
         }
-        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-        mj_verify_tpl_meet(&ctx, b->fast_t2_bid, cur);
-        if (is_fc || is_lc) {
+        int32_t aux[MJ_AUX_COUNT];
+        (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+        mj_verify_tpl_meet(&ctx, aux[MJ_AUX_FAST_T2], cur);
+        if (aux[MJ_AUX_RET1] >= 0) {
             MJVerifyTplBits r1 = cur;
             if (b->u.dispatch.ret_tpl0 >= 0) {
                 mj_tpl_bits_set(&r1, b->u.dispatch.ret_tpl0);
             }
-            mj_verify_tpl_meet(&ctx, b->u.dispatch.ret1_bid, r1);
+            mj_verify_tpl_meet(&ctx, aux[MJ_AUX_RET1], r1);
         }
-        if (is_fc) {
+        if (aux[MJ_AUX_RET2] >= 0 || aux[MJ_AUX_TAIL_T2] >= 0) {
             MJVerifyTplBits r2 = cur;
             if (b->u.dispatch.ret_tpl0 >= 0) {
                 mj_tpl_bits_set(&r2, b->u.dispatch.ret_tpl0);
@@ -742,12 +766,10 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
             if (b->u.dispatch.ret_tpl1 >= 0) {
                 mj_tpl_bits_set(&r2, b->u.dispatch.ret_tpl1);
             }
-            mj_verify_tpl_meet(&ctx, b->u.dispatch.ret2_bid, r2);
-            mj_verify_tpl_meet(&ctx, b->u.dispatch.tail_t2_bid, r2);
+            mj_verify_tpl_meet(&ctx, aux[MJ_AUX_RET2], r2);
+            mj_verify_tpl_meet(&ctx, aux[MJ_AUX_TAIL_T2], r2);
         }
-        if (is_lc) {
-            mj_verify_tpl_meet(&ctx, b->u.dispatch.leaf_fb_bid, cur);
-        }
+        mj_verify_tpl_meet(&ctx, aux[MJ_AUX_LEAF_FB], cur);
     }
 
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -776,13 +798,18 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
     PyMem_RawFree(wq);
 }
 
-/* Rule 42: verify every guard target, terminator successor, and aux target on
- * a terminated block is a valid in-range block id in [0, m->nblocks). */
+/* Rule 42a & Rule 45 (V45): verify every guard target, terminator successor,
+ * aux edge well-formedness, and unused succ[nsucc..] == -1 on a terminated
+ * block, plus in-range target bounds in [0, m->nblocks). */
 static void
-mj_verify_block_targets(const MJMethod *m, const MJBlock *b, const char *stage)
+mj_verify_block_targets(const MJMethod *m, const MJBlock *b,
+                        MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
     uint32_t nb = m->nblocks;
+    const char *aux_err = NULL;
+    MJ_VERIFY_CHECK(_PyMethodOpt_BlockVerifyAuxEdges(b, &aux_err) == 0,
+                    "B%u (V45): %s", bi, aux_err != NULL ? aux_err : "aux-edge invariant failed");
     for (uint16_t g = 0; g < b->nguards; g++) {
         int32_t tgt = b->guard_targets[g];
         MJ_VERIFY_CHECK(tgt >= 0 && (uint32_t)tgt < nb,
@@ -795,16 +822,9 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b, const char *stage)
         MJ_VERIFY_CHECK(s >= 0 && (uint32_t)s < nb,
                         "B%u succ[%d]=%d out of range [0,%u)", bi, i, s, nb);
     }
-    int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-    int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-    int32_t extras[5] = {
-        b->fast_t2_bid,
-        (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-        is_fc ? b->u.dispatch.ret2_bid : -1,
-        is_fc ? b->u.dispatch.tail_t2_bid : -1,
-        is_lc ? b->u.dispatch.leaf_fb_bid : -1,
-    };
-    for (int i = 0; i < 5; i++) {
+    int32_t extras[MJ_AUX_COUNT];
+    (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+    for (int i = 0; i < MJ_AUX_COUNT; i++) {
         int32_t eb = extras[i];
         if (eb == -1) {
             continue;
@@ -816,13 +836,14 @@ mj_verify_block_targets(const MJMethod *m, const MJBlock *b, const char *stage)
 }
 
 void
-_PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
+_PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
+                      const char *detail)
 {
     assert(m != NULL);
     uint32_t nb = m->nblocks;
     MJ_VERIFY_CHECK(nb > 0 && m->blocks != NULL, "no blocks allocated");
     MJ_VERIFY_CHECK(m->winfo != NULL, "missing winfo table");
-    /* Rule 40: Method-wide tpl_slot upper bound */
+    /* Rule 40c: Method-wide tpl_slot upper bound */
     MJ_VERIFY_CHECK(m->max_tpl_slots <= MJ_EBB_MAX_TPL,
                     "max_tpl_slots=%u exceeds MJ_EBB_MAX_TPL=%u",
                     m->max_tpl_slots, (unsigned)MJ_EBB_MAX_TPL);
@@ -838,6 +859,8 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
     if (reach == NULL || q == NULL) {
         PyMem_RawFree(reach);
         PyMem_RawFree(q);
+        mj_verify_fail(m->code, stage, detail,
+                       "verify skipped (OOM in reachability)");
         return;
     }
 
@@ -898,7 +921,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
                         "B%u nguards=%u > guards_cap=%u",
                         bi, (unsigned)b->nguards, (unsigned)b->guards_cap);
 
-        mj_verify_block_ir(m, b, stage);
+        mj_verify_block_ir(m, b, stage, detail);
 
         if (b->term == MJ_TERM_CASES &&
             b->u.cases.call_op == _PyJIT_OP_obj_BufferLeaseAcquire2D)
@@ -926,7 +949,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
             }
         }
 
-        int nsucc = mj_verify_term(m, b, stage);
+        int nsucc = mj_verify_term(m, b, stage, detail);
         for (int i = 0; i < nsucc; i++) {
             int32_t s = b->succ[i];
             MJ_VERIFY_CHECK(s >= 0 && (uint32_t)s < nb,
@@ -937,16 +960,9 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
             }
         }
 
-        int is_fc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call);
-        int is_lc = (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.leaf_call);
-        int32_t extras[5] = {
-            b->fast_t2_bid,
-            (is_fc || is_lc) ? b->u.dispatch.ret1_bid : -1,
-            is_fc ? b->u.dispatch.ret2_bid : -1,
-            is_fc ? b->u.dispatch.tail_t2_bid : -1,
-            is_lc ? b->u.dispatch.leaf_fb_bid : -1,
-        };
-        for (int i = 0; i < 5; i++) {
+        int32_t extras[MJ_AUX_COUNT];
+        (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+        for (int i = 0; i < MJ_AUX_COUNT; i++) {
             int32_t eb = extras[i];
             if (eb == -1) {
                 continue;
@@ -961,91 +977,111 @@ _PyMethodJit_VerifyIR(const MJMethod *m, const char *stage)
         }
     }
 
-    /* Rule 42: verify CFG target bounds across every terminated block in
-     * m->blocks (including blocks unreachable after optimization passes). */
+    /* Rule 42b: verify CFG target bounds and V45 invariants across every
+     * terminated block in m->blocks (including unreachable blocks). */
     for (uint32_t bi = 0; bi < nb; bi++) {
         const MJBlock *b = &m->blocks[bi];
         if (b->term != MJ_TERM_NONE) {
-            mj_verify_block_targets(m, b, stage);
+            mj_verify_block_targets(m, b, stage, detail);
         }
     }
 
-    /* Rule 44: backward fixed-point must_raise[] over reachable blocks.
-     * Any block whose every exit (guards + terminator successors) must reach
-     * MJ_TERM_EXIT_RAISE runs with an active exception and must never contain
-     * a draining own.Close (missing _PyJIT_CLOSE_NODRAIN). */
+    /* Rule 44 & Rule 48 (V48): backward fixed-point must_raise[] over reachable
+     * blocks (including MJ_TERM_CASES).  Any block whose every exit (guards +
+     * terminator successors) must reach MJ_TERM_EXIT_RAISE runs with an active
+     * exception and must never contain a draining own.Close. */
     uint8_t *must_raise = PyMem_RawCalloc(nb, 1);
-    if (must_raise != NULL) {
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (reach[bi] && m->blocks[bi].term == MJ_TERM_EXIT_RAISE) {
-                must_raise[bi] = 1;
-            }
+    if (must_raise == NULL) {
+        PyMem_RawFree(reach);
+        PyMem_RawFree(q);
+        mj_verify_fail(m->code, stage, detail,
+                       "verify skipped (OOM in must_raise)");
+        return;
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (reach[bi] && m->blocks[bi].term == MJ_TERM_EXIT_RAISE) {
+            must_raise[bi] = 1;
         }
-        int mr_changed = 1;
-        while (mr_changed) {
-            mr_changed = 0;
-            for (uint32_t bi = 0; bi < nb; bi++) {
-                if (!reach[bi] || must_raise[bi]) {
-                    continue;
-                }
-                const MJBlock *b = &m->blocks[bi];
-                int term_raises = 0;
-                if (b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
-                    must_raise[b->succ[0]]) {
-                    term_raises = 1;
-                }
-                else if (b->term == MJ_TERM_BRANCH &&
-                         b->succ[0] >= 0 && b->succ[1] >= 0 &&
-                         must_raise[b->succ[0]] && must_raise[b->succ[1]]) {
-                    term_raises = 1;
-                }
-                if (!term_raises) {
-                    continue;
-                }
-                int guards_ok = 1;
-                for (uint16_t g = 0; g < b->nguards; g++) {
-                    int32_t gt = b->guard_targets[g];
-                    if (gt < 0 || !must_raise[gt]) {
-                        guards_ok = 0;
-                        break;
-                    }
-                }
-                if (guards_ok) {
-                    must_raise[bi] = 1;
-                    mr_changed = 1;
-                }
-            }
-        }
+    }
+    int mr_changed = 1;
+    while (mr_changed) {
+        mr_changed = 0;
         for (uint32_t bi = 0; bi < nb; bi++) {
-            if (!must_raise[bi]) {
+            if (!reach[bi] || must_raise[bi]) {
                 continue;
             }
             const MJBlock *b = &m->blocks[bi];
-            const _PyJitIR *ir = b->ir;
-            for (uint32_t k = 0; k < ir->nins; k++) {
-                const _PyJitIns *ins = &ir->ins[k];
-                if (ins->op == _PyJIT_OP_own_Close) {
-                    MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
-                                    "B%u %%%u: draining own.Close (imm=%lld) in must_raise block",
-                                    bi, k, (long long)ins->imm);
+            int term_raises = 0;
+            if (b->term == MJ_TERM_JUMP && b->succ[0] >= 0 &&
+                must_raise[b->succ[0]]) {
+                term_raises = 1;
+            }
+            else if (b->term == MJ_TERM_BRANCH &&
+                     b->succ[0] >= 0 && b->succ[1] >= 0 &&
+                     must_raise[b->succ[0]] && must_raise[b->succ[1]]) {
+                term_raises = 1;
+            }
+            else if (b->term == MJ_TERM_CASES && b->u.cases.ncases > 0) {
+                int all_cases_raise = 1;
+                for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                    if (b->succ[ci] < 0 || !must_raise[b->succ[ci]]) {
+                        all_cases_raise = 0;
+                        break;
+                    }
+                }
+                term_raises = all_cases_raise;
+            }
+            if (!term_raises) {
+                continue;
+            }
+            int guards_ok = 1;
+            for (uint16_t g = 0; g < b->nguards; g++) {
+                int32_t gt = b->guard_targets[g];
+                if (gt < 0 || !must_raise[gt]) {
+                    guards_ok = 0;
+                    break;
                 }
             }
+            if (guards_ok) {
+                must_raise[bi] = 1;
+                mr_changed = 1;
+            }
         }
-        PyMem_RawFree(must_raise);
     }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!must_raise[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_own_Close) {
+                MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
+                                "B%u %%%u: draining own.Close (imm=%lld) in must_raise block",
+                                bi, k, (long long)ins->imm);
+            }
+        }
+    }
+    PyMem_RawFree(must_raise);
 
     if (has_lease || (has_tpl_load && m->max_tpl_slots > 0)) {
         uint8_t *is_ext_entry = PyMem_RawCalloc(nb, 1);
-        if (is_ext_entry != NULL) {
-            mj_verify_collect_ext_entries(m, is_ext_entry);
-            if (has_lease) {
-                mj_verify_buffer_lease(m, is_ext_entry, stage);
-            }
-            if (has_tpl_load && m->max_tpl_slots > 0) {
-                mj_verify_tpl_def(m, is_ext_entry, stage);
-            }
-            PyMem_RawFree(is_ext_entry);
+        if (is_ext_entry == NULL) {
+            PyMem_RawFree(reach);
+            PyMem_RawFree(q);
+            mj_verify_fail(m->code, stage, detail,
+                           "verify skipped (OOM in is_ext_entry)");
+            return;
         }
+        mj_verify_collect_ext_entries(m, is_ext_entry);
+        if (has_lease) {
+            mj_verify_buffer_lease(m, is_ext_entry, stage, detail);
+        }
+        if (has_tpl_load && m->max_tpl_slots > 0) {
+            mj_verify_tpl_def(m, is_ext_entry, stage, detail);
+        }
+        PyMem_RawFree(is_ext_entry);
     }
 
     PyMem_RawFree(reach);

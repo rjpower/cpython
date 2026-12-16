@@ -779,6 +779,12 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             ir->ins[args[1]].rep != _PyJIT_REP_WORD) {
             return fail(msg, size, "%%%u: owned mem.Store64 value is not a word", k);
         }
+        /* Rule 47 (V47): own.Close must never close a borrowed value (shared
+         * across both trace and method tiers). */
+        if (ins->op == _PyJIT_OP_own_Close &&
+            ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
+            return fail(msg, size, "%%%u: own.Close of a borrow", k);
+        }
         if (ins->keeper != _PyJIT_NO_REF && ins->keeper >= k) {
             return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
                         k, (unsigned)ins->keeper);
@@ -853,9 +859,6 @@ verify(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
         }
         if (ins->op == _PyJIT_OP_own_Close) {
             const _PyJitIns *v = &ir->ins[_PyJitV_own_Close_in(ir, ins).value];
-            if (v->own == _PyJIT_OWN_BORROWED) {
-                return fail(msg, size, "%%%u: own.Close of a borrow", k);
-            }
             if (v->own != _PyJIT_OWN_UNCOUNTED && ins->snap == _PyJIT_NO_SNAP) {
                 return fail(msg, size, "%%%u: own.Close of a counted value needs a snapshot", k);
             }

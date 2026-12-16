@@ -32,6 +32,26 @@ _Py_HashPointerInline(const void *ptr)
     return hash;
 }
 
+/* Fold high hash bits down into low table-index bits for open-addressing
+ * bucket selection (sets and general dicts).
+ *
+ * Composition of two right-shift XOR steps (I + S^17)(I + S^8):
+ * - Exact bijection on 0..2^k-1 for every k (zero extra collisions on
+ *   sequential integers of any size).
+ * - Spreads packed integer keys ((r << 12/16/20/32) | c) and power-of-two
+ *   strides cleanly across the table mask.
+ * - Signed (SAR/ASR) and unsigned (LSR) shifts produce identical bits in
+ *   positions [0..38], keeping C, ROP, and JIT IR lowering bit-exact for all
+ *   tables up to 2^39 buckets. */
+static inline size_t
+_PyHash_MixIndex(Py_hash_t hash)
+{
+    size_t h = (size_t)hash;
+    h ^= h >> 17;
+    h ^= h >> 8;
+    return h;
+}
+
 /* Hash secret
  *
  * memory layout on 64 bit systems

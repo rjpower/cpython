@@ -61604,6 +61604,12 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
     bool set_contains_fast2_shash_ok;
     size_t set_contains_fast2_mask;
     void * set_contains_fast2_table;
+    int64_t set_contains_fast2_hi;
+    int64_t set_contains_fast2_h1;
+    int64_t set_contains_fast2_ht;
+    int64_t set_contains_fast2_h2;
+    int64_t set_contains_fast2_hmix_i;
+    size_t set_contains_fast2_hmix;
     size_t set_contains_fast2_idx;
     size_t set_contains_fast2_off0;
     PyValueBorrow set_contains_fast2_ekey0;
@@ -61736,6 +61742,12 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
             bool set_contains_fast2_shash_ok;
             size_t set_contains_fast2_mask;
             void * set_contains_fast2_table;
+            int64_t set_contains_fast2_hi;
+            int64_t set_contains_fast2_h1;
+            int64_t set_contains_fast2_ht;
+            int64_t set_contains_fast2_h2;
+            int64_t set_contains_fast2_hmix_i;
+            size_t set_contains_fast2_hmix;
             size_t set_contains_fast2_idx;
             size_t set_contains_fast2_off0;
             PyValueBorrow set_contains_fast2_ekey0;
@@ -61812,7 +61824,13 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
             rop_Contains_Set_set_contains_fast2_Probe:
             set_contains_fast2_mask = ((PySetObject *)(so))->mask;
             set_contains_fast2_table = ((PySetObject *)(so))->table;
-            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hash) & (size_t)(set_contains_fast2_mask));
+            set_contains_fast2_hi = ((int64_t)(set_contains_fast2_hash));
+            set_contains_fast2_h1 = ((int64_t)(set_contains_fast2_hi) >> (int64_t)(17));
+            set_contains_fast2_ht = ((int64_t)(set_contains_fast2_hi) ^ (int64_t)(set_contains_fast2_h1));
+            set_contains_fast2_h2 = ((int64_t)(set_contains_fast2_ht) >> (int64_t)(8));
+            set_contains_fast2_hmix_i = ((int64_t)(set_contains_fast2_ht) ^ (int64_t)(set_contains_fast2_h2));
+            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_hmix_i));
+            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hmix) & (size_t)(set_contains_fast2_mask));
             set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
             set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
             set_contains_fast2_present0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey0));
@@ -63452,6 +63470,12 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
     bool set_contains_fast2_shash_ok;
     size_t set_contains_fast2_mask;
     void * set_contains_fast2_table;
+    int64_t set_contains_fast2_hi;
+    int64_t set_contains_fast2_h1;
+    int64_t set_contains_fast2_ht;
+    int64_t set_contains_fast2_h2;
+    int64_t set_contains_fast2_hmix_i;
+    size_t set_contains_fast2_hmix;
     size_t set_contains_fast2_idx;
     size_t set_contains_fast2_off0;
     PyValueBorrow set_contains_fast2_ekey0;
@@ -63589,6 +63613,12 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             bool set_contains_fast2_shash_ok;
             size_t set_contains_fast2_mask;
             void * set_contains_fast2_table;
+            int64_t set_contains_fast2_hi;
+            int64_t set_contains_fast2_h1;
+            int64_t set_contains_fast2_ht;
+            int64_t set_contains_fast2_h2;
+            int64_t set_contains_fast2_hmix_i;
+            size_t set_contains_fast2_hmix;
             size_t set_contains_fast2_idx;
             size_t set_contains_fast2_off0;
             PyValueBorrow set_contains_fast2_ekey0;
@@ -63663,7 +63693,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe:
             set_contains_fast2_mask = ((PySetObject *)(so))->mask;
             set_contains_fast2_table = ((PySetObject *)(so))->table;
-            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hash) & (size_t)(set_contains_fast2_mask));
+            set_contains_fast2_hi = ((int64_t)(set_contains_fast2_hash));
+            set_contains_fast2_h1 = ((int64_t)(set_contains_fast2_hi) >> (int64_t)(17));
+            set_contains_fast2_ht = ((int64_t)(set_contains_fast2_hi) ^ (int64_t)(set_contains_fast2_h1));
+            set_contains_fast2_h2 = ((int64_t)(set_contains_fast2_ht) >> (int64_t)(8));
+            set_contains_fast2_hmix_i = ((int64_t)(set_contains_fast2_ht) ^ (int64_t)(set_contains_fast2_h2));
+            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_hmix_i));
+            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hmix) & (size_t)(set_contains_fast2_mask));
             set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
             set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
             set_contains_fast2_present0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey0));
@@ -63827,6 +63863,12 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
     bool set_contains_fast2_shash_ok;
     size_t set_contains_fast2_mask;
     void * set_contains_fast2_table;
+    int64_t set_contains_fast2_hi;
+    int64_t set_contains_fast2_h1;
+    int64_t set_contains_fast2_ht;
+    int64_t set_contains_fast2_h2;
+    int64_t set_contains_fast2_hmix_i;
+    size_t set_contains_fast2_hmix;
     size_t set_contains_fast2_idx;
     size_t set_contains_fast2_off0;
     PyValueBorrow set_contains_fast2_ekey0;
@@ -63972,6 +64014,12 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
             bool set_contains_fast2_shash_ok;
             size_t set_contains_fast2_mask;
             void * set_contains_fast2_table;
+            int64_t set_contains_fast2_hi;
+            int64_t set_contains_fast2_h1;
+            int64_t set_contains_fast2_ht;
+            int64_t set_contains_fast2_h2;
+            int64_t set_contains_fast2_hmix_i;
+            size_t set_contains_fast2_hmix;
             size_t set_contains_fast2_idx;
             size_t set_contains_fast2_off0;
             PyValueBorrow set_contains_fast2_ekey0;
@@ -64045,7 +64093,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
             rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe:
             set_contains_fast2_mask = ((PySetObject *)(so))->mask;
             set_contains_fast2_table = ((PySetObject *)(so))->table;
-            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hash) & (size_t)(set_contains_fast2_mask));
+            set_contains_fast2_hi = ((int64_t)(set_contains_fast2_hash));
+            set_contains_fast2_h1 = ((int64_t)(set_contains_fast2_hi) >> (int64_t)(17));
+            set_contains_fast2_ht = ((int64_t)(set_contains_fast2_hi) ^ (int64_t)(set_contains_fast2_h1));
+            set_contains_fast2_h2 = ((int64_t)(set_contains_fast2_ht) >> (int64_t)(8));
+            set_contains_fast2_hmix_i = ((int64_t)(set_contains_fast2_ht) ^ (int64_t)(set_contains_fast2_h2));
+            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_hmix_i));
+            set_contains_fast2_idx = ((size_t)(set_contains_fast2_hmix) & (size_t)(set_contains_fast2_mask));
             set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
             set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
             set_contains_fast2_present0 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(set_contains_fast2_ekey0));

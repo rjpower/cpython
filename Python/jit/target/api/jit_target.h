@@ -675,6 +675,9 @@ extern void _PyJitTarget_UnlinkOsrSite(void *jump_slot, void *gate_slot,
                                        const _PyJitPatchSaved *saved);
 extern int _PyJitTarget_TryUnlinkOsrSite(void *jump_slot, void *gate_slot,
                                          const _PyJitPatchSaved *saved);
+extern int _PyJitTarget_BypassOsrGate(void *gate_slot, const void *bypass);
+extern void _PyJitTarget_RestoreOsrGate(void *gate_slot,
+                                        const _PyJitPatchSaved *saved);
 
 /* One-shot test entry arming and restoration. */
 extern int _PyJitTarget_ArmTestEntry(void *entry_code, const void *target,

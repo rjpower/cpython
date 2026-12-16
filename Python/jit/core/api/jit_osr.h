@@ -48,6 +48,7 @@ typedef struct _PyTraceSite {
     uint8_t *jump;
     uint8_t *gate;
     uint8_t *trampoline;
+    uint8_t *bypass;
     uint8_t mj_loop_flags;
 } _PyTraceSite;
 
@@ -63,6 +64,16 @@ extern void _PyTrace_SlotFree(PyInterpreterState *interp, _PyTraceSlot *slot);
  * inliner/leaf-entry without importing Trace internals). */
 extern int _PyJitOsr_BackedgeHasActiveTrace(const _PyCodeExec *exec,
                                             uint32_t word);
+
+/* Whether backedge `word` (or any backedge targeting a loop header in
+ * [header_word, done_word)) of `exec` is permanently blacklisted by the
+ * Trace JIT (defined in Python/jit/trace/manager.c). */
+extern int _PyJitOsr_BackedgeIsPermanentlyBlacklisted(const _PyCodeExec *exec,
+                                                      uint32_t word);
+extern int _PyJitOsr_LoopIsPermanentlyBlacklisted(const _PyCodeExec *exec,
+                                                  uint32_t header_word,
+                                                  uint32_t done_word);
+extern int _PyJitOsr_HeatGateEnabled(const PyInterpreterState *interp);
 
 /* Re-link direct call-site rel32 patches after fast/leaf entry restoration
  * (defined in Python/jit/core/jit.c; called by Trace manager without

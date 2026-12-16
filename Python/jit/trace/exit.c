@@ -249,6 +249,9 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         const _PyTraceExitFrame *f = &info->frames[i];
         if (f->exec != NULL) {
             frames[i] = materialize(tstate, frames[i - 1], funcs[i], f);
+            if (trace->base.tree != NULL) {
+                trace->base.tree->mat_frames++;
+            }
             continue;
         }
         frames[i] = (_PyInterpreterFrame *)(uintptr_t)read_loc(trace, state, f->frame);
@@ -340,6 +343,9 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         _PyCodeExec *exec = (_PyCodeExec *)frame->ir_words - 1;
         _PyTraceTarget_LinkMethodExit(mgr, trace, exit, exec, dest);
         if (info->fast_link.size > 0) {
+            if (trace->base.tree != NULL) {
+                trace->base.tree->method_links++;
+            }
             _PyTrace_AccountExitCode(mgr, trace, info->fast_link.size);
         }
     }

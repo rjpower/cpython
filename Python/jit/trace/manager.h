@@ -23,6 +23,8 @@ _PyTrace_ManagerOf(PyInterpreterState *interp)
     return mgr;
 }
 
+extern void _PyTrace_SyncOsrGate(_PyTraceEntry *entry);
+
 static inline void
 _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)
 {
@@ -35,6 +37,7 @@ _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)
             entry->window_entries = 0;
         }
     }
+    _PyTrace_SyncOsrGate(entry);
 }
 
 static inline int32_t

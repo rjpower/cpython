@@ -1934,6 +1934,8 @@ emit_term_jump_warm(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     a64_store(&c->a, A64_SCRATCH0, A64_SCRATCH1, 0, 4);
     a64_cmp_imm32(&c->a, A64_SCRATCH0, 0);
     a64_b_cond(&c->a, A64_CC_EQ, se->hot_lbl);
+    /* Inactive OSR bypass target: flush dirty locals + branch to loop body. */
+    se->bypass_off = c->a.len;
     uint8_t fl_back = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
     if (fl_back != 0) {
         _PyMethodTarget_FlushPinnedLocals(c, m, fl_back);

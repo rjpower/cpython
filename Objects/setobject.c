@@ -424,7 +424,7 @@ static int
 {
     setentry *entry;
     size_t perturb = hash;
-    size_t i = (size_t)hash & mask; /* Unsigned for defined overflow behavior */
+    size_t i = _PyHash_MixIndex(hash) & mask; /* Unsigned for defined overflow behavior */
     int probes;
     int status;
 
@@ -523,7 +523,7 @@ set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
   restart:
 
     mask = so->mask;
-    i = (size_t)hash & mask;
+    i = _PyHash_MixIndex(hash) & mask;
     freeslot = NULL;
     perturb = hash;
 
@@ -671,7 +671,7 @@ set_insert_clean(setentry *table, size_t mask, PyValue key, Py_hash_t hash)
 {
     setentry *entry;
     size_t perturb = hash;
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     size_t j;
 
     while (1) {
@@ -3310,7 +3310,7 @@ set_contains_identity_leaf(PySetObject *so, PyValueBorrow key, Py_hash_t hash)
 {
     setentry *table = so->table;
     size_t mask = (size_t)so->mask;
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     size_t perturb = (size_t)hash;
     while (1) {
         setentry *entry = &table[i];
@@ -3341,7 +3341,7 @@ set_contains_unicode_known_hash(PySetObject *so, PyValueBorrow key,
 {
     setentry *table = so->table;
     size_t mask = (size_t)so->mask;
-    size_t i = (size_t)hash & mask;
+    size_t i = _PyHash_MixIndex(hash) & mask;
     size_t perturb = (size_t)hash;
     while (1) {
         setentry *entry = &table[i];

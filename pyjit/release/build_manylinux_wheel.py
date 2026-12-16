@@ -33,6 +33,7 @@ DEFAULT_CPYTHON_SRC = BUILD_BASE / "worktrees" / "tj95"
 DEFAULT_WORK = BUILD_BASE / "ports-work-manylinux"
 DEFAULT_WHEELHOUSE = BUILD_BASE / "ports-wheelhouse-manylinux"
 DEFAULT_LOGS = BUILD_BASE / "ports-logs-manylinux"
+DEFAULT_CCACHE_DIR = BUILD_BASE / "ports-ccache"
 
 MANYLINUX_IMAGES: dict[str, str] = {
     "base": "pyjit-manylinux-base:latest",
@@ -144,6 +145,11 @@ def build_and_repair_port(
     force: bool,
     timeout_sec: int,
     image_override: str | None,
+    jobs: int = 4,
+    smoke: bool = False,
+    shared_cache_dir: Path | None = None,
+    ccache_dir: Path | None = DEFAULT_CCACHE_DIR,
+    use_ccache: bool = True,
 ) -> Path:
     version = recipe["port"]["version"]
     recipe_ctr = str(recipe.get("build", {}).get("container", "base"))
@@ -159,8 +165,21 @@ def build_and_repair_port(
     wheelhouse.mkdir(parents=True, exist_ok=True)
     logs_dir.mkdir(parents=True, exist_ok=True)
     container_work = (work_dir / "container").resolve()
-    for sub in ("home", "cargo", "uv-cache", "pip-cache"):
-        (container_work / sub).mkdir(parents=True, exist_ok=True)
+    container_work.mkdir(parents=True, exist_ok=True)
+    cargo_target_dir = container_work / "cargo-target"
+    cargo_target_dir.mkdir(parents=True, exist_ok=True)
+    (container_work / "target").mkdir(parents=True, exist_ok=True)
+    crypto_cffi_venv = container_work / "cryptography-cffi-venv"
+    crypto_cffi_venv.mkdir(parents=True, exist_ok=True)
+    cache_root = shared_cache_dir.resolve() if shared_cache_dir else container_work
+    for sub in ("home", "cargo", "uv-cache", "pip-cache", "src"):
+        (cache_root / sub).mkdir(parents=True, exist_ok=True)
+    if shared_cache_dir:
+        (container_work / "home").mkdir(parents=True, exist_ok=True)
+    resolved_ccache: Path | None = None
+    if use_ccache and ccache_dir is not None:
+        resolved_ccache = ccache_dir.resolve()
+        resolved_ccache.mkdir(parents=True, exist_ok=True)
 
     python_resolved = python_exe.resolve()
     python_prefix = python_resolved.parent.parent
@@ -174,6 +193,19 @@ PORT_NAME="$1"
 PYTHON_EXE="$2"
 PLAT="$3"
 FORCE_FLAG="$4"
+SMOKE_FLAG="$5"
+
+if [ -n "${CCACHE_DIR:-}" ] && [ "${CCACHE_DISABLE:-0}" != "1" ] && [ -d /opt/ccache-bin ]; then
+  export PATH="/opt/ccache-bin:${PATH}"
+fi
+
+if [ "$PORT_NAME" = "cryptography" ]; then
+  CRYPTO_VENV="/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/cryptography-cffi-venv"
+  if [ ! -x "$CRYPTO_VENV/bin/python" ]; then
+    uv venv --python "$PYTHON_EXE" "$CRYPTO_VENV"
+  fi
+  uv pip install --python "$CRYPTO_VENV/bin/python" --find-links /wheelhouse --only-binary :all: cffi pycparser setuptools
+fi
 
 ARGS=(
   python3 /ports/build_ports.py
@@ -198,31 +230,81 @@ RAW_PATH="/wheelhouse/${RAW_WHL}"
 
 if [[ "$RAW_WHL" == *"-none-any.whl" ]] || [[ "$RAW_WHL" == *"manylinux"* ]]; then
   echo "[auditwheel] skip already-portable wheel: $RAW_WHL"
-  exit 0
-fi
+  REPAIRED_NAME="$RAW_WHL"
+else
+  TMP_OUT="$(mktemp -d /work/auditwheel-XXXXXX)"
+  trap 'rm -rf "$TMP_OUT"' EXIT
+  echo "[auditwheel] show $RAW_WHL"
+  auditwheel show --disable-isa-ext-check "$RAW_PATH" || true
+  echo "[auditwheel] repair --plat $PLAT $RAW_WHL"
+  auditwheel repair --disable-isa-ext-check --plat "$PLAT" -w "$TMP_OUT" "$RAW_PATH"
 
-TMP_OUT="$(mktemp -d /work/auditwheel-XXXXXX)"
-trap 'rm -rf "$TMP_OUT"' EXIT
-echo "[auditwheel] show $RAW_WHL"
-auditwheel show "$RAW_PATH" || true
-echo "[auditwheel] repair --plat $PLAT $RAW_WHL"
-auditwheel repair --plat "$PLAT" -w "$TMP_OUT" "$RAW_PATH"
+  REPAIRED_PATH="$(ls -1 "$TMP_OUT"/*.whl | head -n 1)"
+  REPAIRED_NAME="$(basename "$REPAIRED_PATH")"
+  mv -f "$REPAIRED_PATH" "/wheelhouse/${REPAIRED_NAME}"
+  if [ "$REPAIRED_NAME" != "$RAW_WHL" ]; then
+    rm -f "$RAW_PATH"
+  fi
 
-REPAIRED_PATH="$(ls -1 "$TMP_OUT"/*.whl | head -n 1)"
-REPAIRED_NAME="$(basename "$REPAIRED_PATH")"
-mv -f "$REPAIRED_PATH" "/wheelhouse/${REPAIRED_NAME}"
-if [ "$REPAIRED_NAME" != "$RAW_WHL" ]; then
-  rm -f "$RAW_PATH"
-fi
-
-python3 -c '
+  python3 -c '
 import json, sys
 stamp_path, new_name = sys.argv[1], sys.argv[2]
 data = json.load(open(stamp_path))
 data["wheel"] = new_name
 json.dump(data, open(stamp_path, "w"), indent=2)
 ' "$STAMP" "$REPAIRED_NAME"
-echo "[auditwheel] repaired -> $REPAIRED_NAME"
+  echo "[auditwheel] repaired -> $REPAIRED_NAME"
+fi
+
+if [ "$SMOKE_FLAG" = "1" ]; then
+  echo "[smoke] PYTHON_JIT=on PYTHON_TRACE=on verifying $REPAIRED_NAME"
+  PYTHON_JIT=on PYTHON_TRACE=on python3 - "$PORT_NAME" "$PYTHON_EXE" "/wheelhouse/${REPAIRED_NAME}" <<'PYEOF'
+import json, os, subprocess, sys, tempfile, tomllib
+from pathlib import Path
+
+port_name, python_exe, whl_path = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+recipe = tomllib.loads(Path(f"/ports/recipes/{port_name}/port.toml").read_text(encoding="utf-8"))
+import_test = recipe.get("verify", {}).get("import_test", "")
+if not import_test:
+    print(f"[smoke] no import_test in {port_name}/port.toml")
+    sys.exit(0)
+depends = list(recipe.get("build", {}).get("depends", []))
+smoke_pypi_deps = list(recipe.get("verify", {}).get("smoke_pypi_deps", []))
+
+with tempfile.TemporaryDirectory(prefix="pyjit-ml-smoke-") as tmpdir:
+    venv_dir = Path(tmpdir) / "venv"
+    subprocess.run(["uv", "venv", "--python", python_exe, str(venv_dir)], check=True)
+    venv_py = venv_dir / "bin" / "python"
+    wheels = [str(whl_path)]
+    seen = {port_name}
+    queue = list(depends)
+    while queue:
+        dep = queue.pop(0)
+        if dep in seen:
+            continue
+        seen.add(dep)
+        dep_recipe = tomllib.loads(Path(f"/ports/recipes/{dep}/port.toml").read_text(encoding="utf-8"))
+        queue.extend(dep_recipe.get("build", {}).get("depends", []))
+        dep_stamp = Path(f"/wheelhouse/.stamps/{dep}.stamp")
+        if dep_stamp.is_file():
+            dep_whl = Path("/wheelhouse") / json.loads(dep_stamp.read_text())["wheel"]
+            if dep_whl.is_file():
+                wheels.append(str(dep_whl))
+    subprocess.run(
+        ["uv", "pip", "install", "--python", str(venv_py), "--no-deps", *wheels],
+        check=True,
+    )
+    if smoke_pypi_deps:
+        subprocess.run(
+            ["uv", "pip", "install", "--python", str(venv_py), "--find-links", "/wheelhouse", "--only-binary", ":all:", *smoke_pypi_deps],
+            check=True,
+        )
+    env = os.environ.copy()
+    env["PYTHON_JIT"] = "on"
+    env["PYTHON_TRACE"] = "on"
+    subprocess.run([str(venv_py), "-c", import_test], env=env, check=True)
+PYEOF
+fi
 """
 
     docker_cmd = [
@@ -248,26 +330,79 @@ echo "[auditwheel] repaired -> $REPAIRED_NAME"
         "-e",
         "HOME=/work/home",
         "-e",
-        "CARGO_HOME=/work/cargo",
+        "CARGO_HOME=/cache/cargo" if shared_cache_dir else "CARGO_HOME=/work/cargo",
         "-e",
-        "UV_CACHE_DIR=/work/uv-cache",
+        "CARGO_TARGET_DIR=/work/cargo-target",
         "-e",
-        "PIP_CACHE_DIR=/work/pip-cache",
+        "UV_CACHE_DIR=/cache/uv-cache" if shared_cache_dir else "UV_CACHE_DIR=/work/uv-cache",
+        "-e",
+        "PIP_CACHE_DIR=/cache/pip-cache" if shared_cache_dir else "PIP_CACHE_DIR=/work/pip-cache",
         "-e",
         "PYJIT_IN_CONTAINER=1",
         "-e",
         "AR=ar",
         "-e",
-        "MAKEFLAGS=-j4",
+        f"MAKEFLAGS=-j{jobs}",
         "-e",
-        "CMAKE_BUILD_PARALLEL_LEVEL=4",
+        f"CMAKE_BUILD_PARALLEL_LEVEL={jobs}",
         "-e",
-        "CARGO_BUILD_JOBS=4",
+        f"CARGO_BUILD_JOBS={jobs}",
         "-e",
-        "NINJAFLAGS=-j4",
+        f"NINJAFLAGS=-j{jobs}",
+        "-e",
+        "X86_64_UNKNOWN_LINUX_GNU_OPENSSL_LIB_DIR=/usr/lib64",
+        "-e",
+        "X86_64_UNKNOWN_LINUX_GNU_OPENSSL_INCLUDE_DIR=/usr/include",
     ]
+    if resolved_ccache is not None:
+        docker_cmd.extend(
+            [
+                "-v",
+                f"{resolved_ccache}:/ccache:rw",
+                "-e",
+                "CCACHE_DIR=/ccache",
+                "-e",
+                "CCACHE_MAXSIZE=20G",
+                "-e",
+                "CCACHE_COMPRESSION=1",
+                "-e",
+                "CCACHE_BASEDIR=/work",
+                "-e",
+                "CCACHE_NOHASHDIR=1",
+                "-e",
+                "CCACHE_SLOPPINESS=pch_defines,time_macros,file_macro",
+                "-e",
+                "CMAKE_C_COMPILER_LAUNCHER=ccache",
+                "-e",
+                "CMAKE_CXX_COMPILER_LAUNCHER=ccache",
+            ]
+        )
+    else:
+        docker_cmd.extend(["-e", "CCACHE_DISABLE=1"])
+    if shared_cache_dir:
+        docker_cmd.extend(
+            [
+                "-v",
+                f"{cache_root}:/cache:rw",
+                "-v",
+                f"{cache_root / 'src'}:/work/src:rw",
+            ]
+        )
     if cpython_src.is_dir():
         docker_cmd.extend(["-v", f"{cpython_src.resolve()}:/src/cpython:ro"])
+    # Provide container-local writable mount for recipes that set CARGO_TARGET_DIR under ports-work/target
+    docker_cmd.extend(
+        [
+            "-v",
+            f"{cargo_target_dir}:{BUILD_BASE / 'ports-work' / 'target'}:rw",
+            "-v",
+            f"{crypto_cffi_venv}:{BUILD_BASE / 'ports-work' / 'cryptography-cffi-venv'}:rw",
+        ]
+    )
+    # Expose patched pybind11 headers read-only for meson recipes (contourpy, matplotlib)
+    pybind11_host = BUILD_BASE / "ports-work" / "duckdb-pybind11"
+    if pybind11_host.is_dir():
+        docker_cmd.extend(["-v", f"{pybind11_host}:{pybind11_host}:ro"])
 
     docker_cmd.extend(
         [
@@ -280,10 +415,11 @@ echo "[auditwheel] repaired -> $REPAIRED_NAME"
             str(python_resolved),
             plat,
             "1" if force else "0",
+            "1" if smoke else "0",
         ]
     )
 
-    print(f"[manylinux:{container_kind}] building {name}=={version} (image={image}, plat={plat})")
+    print(f"[manylinux:{container_kind}] building {name}=={version} (image={image}, plat={plat}, jobs={jobs})")
     subprocess.run(docker_cmd, check=True)
 
     stamp_file = wheelhouse / ".stamps" / f"{name}.stamp"
@@ -314,6 +450,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-glibc", default="2.34", help="Maximum allowed GLIBC symbol version")
     parser.add_argument("--image", default=None, help="Override Docker builder image")
     parser.add_argument("--force", action="store_true", help="Force rebuild ignoring cached stamps")
+    parser.add_argument("--jobs", type=int, default=4, help="Parallel compile jobs inside container (default: 4)")
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run recipe import_test under PYTHON_JIT=on PYTHON_TRACE=on after auditwheel repair",
+    )
+    parser.add_argument(
+        "--shared-cache-dir",
+        type=Path,
+        default=None,
+        help="Optional shared cargo/uv/pip/src cache dir for concurrent workers with isolated --work-dir",
+    )
+    parser.add_argument(
+        "--ccache-dir",
+        type=Path,
+        default=DEFAULT_CCACHE_DIR,
+        help=f"Persistent ccache directory bind-mounted at /ccache (default: {DEFAULT_CCACHE_DIR})",
+    )
+    parser.add_argument(
+        "--no-ccache",
+        action="store_true",
+        help="Disable ccache compilation caching inside builder containers",
+    )
     parser.add_argument("--timeout", type=int, default=900, help="Per-port Docker timeout in seconds")
     return parser.parse_args(argv)
 
@@ -342,6 +501,11 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             timeout_sec=args.timeout,
             image_override=args.image,
+            jobs=args.jobs,
+            smoke=args.smoke,
+            shared_cache_dir=args.shared_cache_dir,
+            ccache_dir=args.ccache_dir,
+            use_ccache=not args.no_ccache,
         )
         built.append(whl)
 

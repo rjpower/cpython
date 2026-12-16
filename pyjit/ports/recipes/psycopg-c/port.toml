@@ -5,22 +5,28 @@ phase = "1b"
 kind = "setuptools"
 
 [source]
-type = "pypi-sdist"
-url = "https://files.pythonhosted.org/packages/fe/00/4f16c92d5f4779a39a8dbae36f07f152f5429f74a931e42ea5791d7ec6fc/psycopg_c-3.3.10.tar.gz"
-sha256 = "6591572660e5e7d34bfc8eacad1886414feed3d11ba6e5fb9a6278e1ffc4ee3c"
+# PyPI sdist omits .pyx files and ships pre-cythonized .c files targeting CPython's
+# internal PyCFunctionObject layout; build from the upstream git tag so our patched
+# Cython regenerates _psycopg.c and pq.c cleanly for PyJIT.
+type = "git"
+repo = "https://github.com/psycopg/psycopg.git"
+rev = "3.3.10"
 
 [build]
-# Blocked on missing system dependency: `libpq-dev` (pg_config / libpq-fe.h / -lpq) is not installed in pyjit-ports-base:latest.
 container = "base"
+subdir = "psycopg_c"
 depends = []
 compat_header = true
+cython_patch = true
 bundle_libs = ["libpq"]
 patches = []
 env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
 
 [verify]
 check_soabi = true
+smoke_pypi_deps = ["psycopg"]
 import_test = """
+import psycopg
 import psycopg_c
 import psycopg_c._psycopg as _psycopg
 import psycopg_c.pq as pq

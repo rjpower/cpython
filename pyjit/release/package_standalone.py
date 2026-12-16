@@ -35,7 +35,7 @@ DEFAULT_OUTPUT_DIR = Path(
     "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist"
 )
 DEFAULT_GITHUB_RELEASE = "rjpower/cpython@python-jit-v0.1.0"
-DEFAULT_BASE_URL = "https://github.com/rjpower/cpython/releases/download/python-jit-v0.1.0"
+DEFAULT_BASE_URL = "https://pypi.python-jit.dev/releases"
 
 # Standard manylinux/glibc baseline libraries provided by every target Linux distro.
 GLIBC_BASELINE_LIBS = frozenset(

@@ -81,7 +81,17 @@ RUN uv venv --python /opt/python/cp312-cp312/bin/python3 /opt/buildtools && \
       hatchling \
       versioneer \
       packaging \
+      expandvars \
     && chown -R "${BUILDER_UID}:${BUILDER_GID}" /opt/buildtools
+
+# Install ccache + opt-in masquerade symlinks (/opt/ccache-bin; prepended to PATH when CCACHE_DIR is set)
+RUN dnf install -y --setopt=install_weak_deps=False ccache && \
+    dnf clean all && \
+    mkdir -p /opt/ccache-bin && \
+    for tool in gcc g++ cc c++ clang clang++; do \
+      ln -sf /usr/bin/ccache "/opt/ccache-bin/${tool}"; \
+    done && \
+    ccache --version
 
 ENV PATH="/opt/buildtools/bin:/opt/rust/cargo/bin:/usr/local/bin:/opt/rh/gcc-toolset-14/root/usr/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 ENV MAKEFLAGS="-j4" \

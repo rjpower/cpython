@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 42 mechanical checks paired with `pyjit/lint/catalog.yaml`:
+Implements the 47 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   1. pj-raw-x64-outside-asm
   2. pj-consumer-policy-in-shared
   3. pj-target-leak
@@ -44,6 +44,11 @@ Implements the 42 mechanical checks paired with `pyjit/lint/catalog.yaml`:
   40. pj-no-extern-func-decl-in-c
   41. pj-declared-field-store-offsetof
   42. pj-pass-newblock-dom-invalidation
+  43. pj-pass-preserves-honesty
+  44. pj-silent-local-cap
+  45. pj-method-use-walk-keeper-aware
+  46. pj-aux-edge-single-source
+  47. pj-verify-stage-enum
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -109,6 +114,11 @@ ALL_RULES = (
     "pj-no-extern-func-decl-in-c",
     "pj-declared-field-store-offsetof",
     "pj-pass-newblock-dom-invalidation",
+    "pj-pass-preserves-honesty",
+    "pj-silent-local-cap",
+    "pj-method-use-walk-keeper-aware",
+    "pj-aux-edge-single-source",
+    "pj-verify-stage-enum",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -3109,7 +3119,7 @@ def check_pass_newblock_dom_invalidation(repo: Path, cache: FileCache) -> list[F
     pass_c = "Python/jit/method/passes/pass.c"
     if not (repo / pass_c).is_file():
         return findings
-    pass_text = "\n".join(cache.code_lines(pass_c))
+    pass_text = "\n".join(cache.raw_lines(pass_c))
     pass_noqa = cache.noqa(pass_c)
     for m in _PASS_META_RE.finditer(pass_text):
         pass_name = m.group(1)
@@ -3163,6 +3173,309 @@ def check_pass_newblock_dom_invalidation(repo: Path, cache: FileCache) -> list[F
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 43: pj-pass-preserves-honesty
+# ---------------------------------------------------------------------------
+_CFG_MUT_PATTERNS = (
+    ("succ[] write", re.compile(r"(?:->|\.)succ\s*\[[^\]]*\]\s*=(?!=)")),
+    ("term write", re.compile(r"(?:->|\.)term\s*=(?!=)")),
+    ("guard_targets[] write", re.compile(r"guard_targets\s*\[[^\]]*\]\s*=(?!=)")),
+    (
+        "edge-rewire helper call",
+        re.compile(
+            r"\b(?:_PyMethodOpt_BlockRedirectTarget|"
+            r"_PyMethodOpt_BlockRemapEdges|"
+            r"_PyMethodOpt_BlockSetTerm\w+)\s*\("
+        ),
+    ),
+)
+
+
+def check_pass_preserves_honesty(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure every Method JIT pass in `pass.c` claiming `preserves` including
+    `MJ_AN_DOM` never mutates CFG edges (`succ[]`, `term`, `guard_targets[]`, or
+    BlockRedirectTarget/BlockRemapEdges/BlockSetTerm*) anywhere in its same-TU
+    transitive call closure without updating `valid_an`."""
+    rule = "pj-pass-preserves-honesty"
+    findings: list[Finding] = []
+    pass_c = "Python/jit/method/passes/pass.c"
+    if not (repo / pass_c).is_file():
+        return findings
+
+    tu_funcs: dict[str, dict[str, tuple[int, str, str]]] = {}
+    for rel in expand_globs(repo, ("Python/jit/method/passes/*.c",)):
+        if is_generated_file(rel, cache):
+            continue
+        tu_funcs[rel] = _extract_c_functions("\n".join(cache.code_lines(rel)))
+
+    pass_text = "\n".join(cache.raw_lines(pass_c))
+    pass_noqa = cache.noqa(pass_c)
+    for m in _PASS_META_RE.finditer(pass_text):
+        pass_name = m.group(1)
+        preserves = m.group(3)
+        entry_fn = m.group(4)
+        if "MJ_AN_DOM" not in preserves:
+            continue
+        lineno_pass = pass_text.count("\n", 0, m.start()) + 1
+        if is_suppressed(pass_noqa, lineno_pass, rule):
+            continue
+        for rel, funcs in tu_funcs.items():
+            if entry_fn not in funcs:
+                continue
+            visited: set[str] = set()
+            stack = [entry_fn]
+            mut_sites: list[tuple[str, str]] = []
+            updates_valid_an = False
+            while stack:
+                cur = stack.pop()
+                if cur in visited or cur not in funcs:
+                    continue
+                visited.add(cur)
+                _ln, _params, body = funcs[cur]
+                if _VALID_AN_MUT_RE.search(body):
+                    updates_valid_an = True
+                # Exempt functions that only populate a freshly allocated block
+                # (Rule 42 already covers _PyMethodJit_NewBlock reachability).
+                has_newblock = "_PyMethodJit_NewBlock" in body
+                if not has_newblock:
+                    for desc, pat in _CFG_MUT_PATTERNS:
+                        if pat.search(body):
+                            mut_sites.append((cur, desc))
+                for cm in _IDENT_CALL_RE.finditer(body):
+                    callee = cm.group(1)
+                    if callee in funcs and callee not in visited:
+                        stack.append(callee)
+            if mut_sites and not updates_valid_an:
+                fn_line = funcs[entry_fn][0]
+                if not is_suppressed(cache.noqa(rel), fn_line, rule):
+                    details = ", ".join(
+                        sorted({f"{fn} ({d})" for fn, d in mut_sites})
+                    )
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=fn_line,
+                            rule=rule,
+                            confidence=0.97,
+                            message=(
+                                f"pass `{pass_name}` (`{entry_fn}`) declares `preserves` "
+                                f"including `MJ_AN_DOM` yet mutates CFG via {details} "
+                                "without invalidating `valid_an`"
+                            ),
+                        )
+                    )
+            break
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 44: pj-silent-local-cap
+# ---------------------------------------------------------------------------
+_LOCAL_LIT_ARR_RE = re.compile(
+    r"\b(?:struct\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\[\s*(\d+)\s*\]\s*;"
+)
+_SILENT_CAP_LOOP_TMPL = (
+    r"\b(?:for|while)\s*\([^(){{]*&&\s*([A-Za-z_]\w*)\s*<\s*{bound}\b"
+)
+
+
+def check_silent_local_cap(repo: Path, cache: FileCache) -> list[Finding]:
+    """Flag local fixed-size arrays with a small numeric literal bound filled in
+    a loop whose condition silently truncates (`&& count < N`) without an
+    explicit overflow failure/return path (e.g. `MJGuardFixup gfix[16]` vs
+    `MJ_MAX_GUARD_FIXUPS`)."""
+    rule = "pj-silent-local-cap"
+    findings: list[Finding] = []
+    globs = (
+        "Python/jit/method/passes/*.c",
+        "Python/jit/trace/passes/*.c",
+    )
+    for rel in expand_globs(repo, globs):
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        noqa = cache.noqa(rel)
+        for fname, (fn_line, _params, body) in _extract_c_functions(code_text).items():
+            if is_suppressed(noqa, fn_line, rule):
+                continue
+            for am in _LOCAL_LIT_ARR_RE.finditer(body):
+                ty, arr_name, bound_str = am.group(1), am.group(2), am.group(3)
+                if ty in ("return", "typedef", "extern", "static", "char"):
+                    continue
+                bound = int(bound_str)
+                if bound < 2:
+                    continue
+                # Skip stack-fallback buffers paired with zone/heap fallback
+                if f"<= {bound}" in body and f"{arr_name}" in body and "_Alloc" in body:
+                    continue
+                loop_re = re.compile(_SILENT_CAP_LOOP_TMPL.format(bound=bound_str))
+                for lm in loop_re.finditer(body):
+                    counter = lm.group(1)
+                    # Check that this counter actually indexes `arr_name`
+                    if not re.search(
+                        rf"\b{re.escape(arr_name)}\s*\[\s*{re.escape(counter)}\b",
+                        body[lm.start() :],
+                    ):
+                        continue
+                    # Exempt when an explicit overflow check rejects >= bound
+                    if re.search(
+                        rf"\b{re.escape(counter)}\s*(?:>=|>)\s*{bound_str}\b",
+                        body,
+                    ):
+                        continue
+                    line_off = body.count("\n", 0, am.start())
+                    lineno = fn_line + line_off
+                    if is_suppressed(noqa, lineno, rule):
+                        continue
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.95,
+                            message=(
+                                f"in `{fname}`: local `{ty} {arr_name}[{bound_str}]` is "
+                                f"filled under silent truncation `&& {counter} < {bound_str}` "
+                                "without an overflow failure check; size to the producer's "
+                                "`MJ_MAX_*` constant or fail closed"
+                            ),
+                        )
+                    )
+                    break
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 45: pj-method-use-walk-keeper-aware
+# ---------------------------------------------------------------------------
+_USE_COUNT_RE = re.compile(r"\buses\s*\[[^\n;]+\]\s*\+\+")
+_USE_REWRITE_RE = re.compile(
+    r"\b(?:args|a|oa)\s*\[\s*[A-Za-z_]\w*\s*\]\s*==\s*(?:old_r|ref|\(_PyJitRef\)\s*\w+)"
+)
+_NARGS_WALK_RE = re.compile(r"->nargs\b")
+_KEEPER_REF_RE = re.compile(r"\b(?:keeper|_PyTraceUses_Next)\b")
+_KEEPER_FREE_RE = re.compile(r"keeper-free\s*:")
+
+
+def check_method_use_walk_keeper_aware(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure Method JIT IR use-counting and use-rewriting functions are
+    keeper-aware (referencing `.keeper` or `_PyTraceUses_Next`), preventing
+    DCE / ref-replacement passes from leaving dangling keepers."""
+    rule = "pj-method-use-walk-keeper-aware"
+    findings: list[Finding] = []
+    globs = (
+        "Python/jit/method/*.c",
+        "Python/jit/method/passes/*.c",
+        "Python/jit/method/internal.h",
+    )
+    for rel in expand_globs(repo, globs):
+        if is_generated_file(rel, cache):
+            continue
+        raw_lines = cache.raw_lines(rel)
+        code_text = "\n".join(cache.code_lines(rel))
+        noqa = cache.noqa(rel)
+        for fname, (fn_line, _params, body) in _extract_c_functions(code_text).items():
+            if is_suppressed(noqa, fn_line, rule):
+                continue
+            if not _NARGS_WALK_RE.search(body):
+                continue
+            if not (_USE_COUNT_RE.search(body) or _USE_REWRITE_RE.search(body)):
+                continue
+            if _KEEPER_REF_RE.search(body):
+                continue
+            end_line = fn_line + body.count("\n")
+            raw_slice = "\n".join(raw_lines[max(0, fn_line - 2) : end_line + 1])
+            if _KEEPER_FREE_RE.search(raw_slice):
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=fn_line,
+                    rule=rule,
+                    confidence=0.95,
+                    message=(
+                        f"function `{fname}` walks/counts/rewrites IR instruction "
+                        "operands without handling `ins->keeper` (or annotate "
+                        "`/* keeper-free: <reason> */`)"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 46: pj-aux-edge-single-source
+# ---------------------------------------------------------------------------
+_AUX_EDGE_FIELD_RE = re.compile(
+    r"\b(fast_t2_bid|ret1_bid|ret2_bid|tail_t2_bid|leaf_fb_bid)\b"
+)
+
+
+def check_aux_edge_single_source(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid direct reads/writes of the 5 auxiliary CFG edge fields inside
+    `Python/jit/method/passes/*.c` outside `dom.c` (the single owner driven by
+    `MJ_BLOCK_AUX_EDGES`)."""
+    rule = "pj-aux-edge-single-source"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/passes/*.c",)):
+        if is_generated_file(rel, cache) or rel.endswith("/dom.c"):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            m = _AUX_EDGE_FIELD_RE.search(line)
+            if m:
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            f"direct access to aux edge field `{m.group(1)}` outside "
+                            "`passes/dom.c`; use `MJ_BLOCK_AUX_EDGES` / "
+                            "`_PyMethodOpt_Block{AuxEdges,HasAuxEdges,ForEachEdge,RemapEdges}`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 47: pj-verify-stage-enum
+# ---------------------------------------------------------------------------
+_VERIFY_STAGE_STRCMP_RE = re.compile(r"\bstrn?cmp\s*\(\s*stage\b")
+
+
+def check_verify_stage_enum(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid string `strcmp(stage, ...)` dispatch inside JIT verifiers; use
+    the typed `MJVerifyStage` enum instead."""
+    rule = "pj-verify-stage-enum"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/**/verify.c",)):
+        if is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            if _VERIFY_STAGE_STRCMP_RE.search(line):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "string comparison on verifier `stage`; use typed "
+                            "`MJVerifyStage` enum instead of `strcmp(stage, ...)`"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -3206,6 +3519,11 @@ CHECK_DISPATCH = {
     "pj-no-extern-func-decl-in-c": check_no_extern_func_decl_in_c,
     "pj-declared-field-store-offsetof": check_declared_field_store_offsetof,
     "pj-pass-newblock-dom-invalidation": check_pass_newblock_dom_invalidation,
+    "pj-pass-preserves-honesty": check_pass_preserves_honesty,
+    "pj-silent-local-cap": check_silent_local_cap,
+    "pj-method-use-walk-keeper-aware": check_method_use_walk_keeper_aware,
+    "pj-aux-edge-single-source": check_aux_edge_single_source,
+    "pj-verify-stage-enum": check_verify_stage_enum,
 }
 
 

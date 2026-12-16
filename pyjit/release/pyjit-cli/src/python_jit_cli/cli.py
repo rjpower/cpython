@@ -19,11 +19,14 @@ from pathlib import Path
 
 from . import __version__
 
+DEFAULT_ORIGIN = "https://pypi.python-jit.dev"
+DEFAULT_RELEASE_BASE_URL = f"{DEFAULT_ORIGIN}/releases"
+DEFAULT_RELEASE_ASSET = "python-jit-3.16-x86_64-manylinux_2_34.tar.zst"
+DEFAULT_RELEASE_URL = f"{DEFAULT_RELEASE_BASE_URL}/{DEFAULT_RELEASE_ASSET}"
+DEFAULT_VERSION = "3.16-x86_64-manylinux_2_34"
+DEFAULT_INDEX_URL = f"{DEFAULT_ORIGIN}/simple/"
 DEFAULT_GITHUB_REPO = "rjpower/cpython"
 DEFAULT_RELEASE_TAG = "python-jit-v0.1.0"
-DEFAULT_RELEASE_ASSET = "python-jit-3.16-x86_64-manylinux_2_34.tar.zst"
-DEFAULT_VERSION = "3.16-x86_64-manylinux_2_34"
-DEFAULT_INDEX_URL = "https://rjpower.github.io/cpython/simple/"
 
 
 def _env_get(primary: str, legacy: str | None = None, default: str | None = None) -> str | None:
@@ -38,10 +41,19 @@ def _env_get(primary: str, legacy: str | None = None, default: str | None = None
 
 
 def default_release_url() -> str:
-    repo = _env_get("PYTHON_JIT_GITHUB_REPO", "PYJIT_GITHUB_REPO", DEFAULT_GITHUB_REPO)
-    tag = _env_get("PYTHON_JIT_RELEASE_TAG", "PYJIT_RELEASE_TAG", DEFAULT_RELEASE_TAG)
     asset = _env_get("PYTHON_JIT_RELEASE_ASSET", "PYJIT_RELEASE_ASSET", DEFAULT_RELEASE_ASSET)
-    return f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+    # Preserve opt-in GitHub Releases override if repo or tag env vars are explicitly set.
+    gh_repo = _env_get("PYTHON_JIT_GITHUB_REPO", "PYJIT_GITHUB_REPO")
+    gh_tag = _env_get("PYTHON_JIT_RELEASE_TAG", "PYJIT_RELEASE_TAG")
+    if gh_repo or gh_tag:
+        repo = gh_repo or DEFAULT_GITHUB_REPO
+        tag = gh_tag or DEFAULT_RELEASE_TAG
+        return f"https://github.com/{repo}/releases/download/{tag}/{asset}"
+    base = (
+        _env_get("PYTHON_JIT_RELEASE_BASE_URL", "PYJIT_RELEASE_BASE_URL", DEFAULT_RELEASE_BASE_URL)
+        or DEFAULT_RELEASE_BASE_URL
+    ).rstrip("/")
+    return f"{base}/{asset}"
 
 
 def get_release_url() -> str:
@@ -119,7 +131,7 @@ def ensure_python_jit(
     explicit_python: str | None = None,
     allow_download: bool = True,
 ) -> tuple[Path | None, str]:
-    """Locate python-jit executable via env override, local cache, or GitHub Releases."""
+    """Locate python-jit executable via env override, local cache, or Cloudflare R2 / configured URL."""
     override = explicit_python or _env_get("PYTHON_JIT_PYTHON", "PYJIT_PYTHON")
     if override:
         p = Path(override).expanduser()
@@ -427,12 +439,13 @@ options:
 
 environment overrides:
   PYTHON_JIT_PYTHON          Path to local python3.16 executable
-  PYTHON_JIT_RELEASE_URL     Full URL to standalone .tar.zst/.tar.gz archive
-  PYTHON_JIT_GITHUB_REPO     GitHub owner/repo for default release URL ({DEFAULT_GITHUB_REPO})
-  PYTHON_JIT_RELEASE_TAG     GitHub release tag ({DEFAULT_RELEASE_TAG})
-  PYTHON_JIT_RELEASE_ASSET   GitHub release tarball filename ({DEFAULT_RELEASE_ASSET})
+  PYTHON_JIT_RELEASE_URL     Full URL to standalone .tar.zst/.tar.gz archive (default: {DEFAULT_RELEASE_URL})
+  PYTHON_JIT_RELEASE_BASE_URL Base URL for standalone releases (default: {DEFAULT_RELEASE_BASE_URL})
+  PYTHON_JIT_RELEASE_ASSET   Standalone tarball filename ({DEFAULT_RELEASE_ASSET})
   PYTHON_JIT_RELEASE_SHA256  Optional SHA-256 verification digest
-  PYTHON_JIT_INDEX_URL       Default PEP 503/691 Simple index URL
+  PYTHON_JIT_INDEX_URL       Default PEP 503/691 Simple index URL ({DEFAULT_INDEX_URL})
+  PYTHON_JIT_GITHUB_REPO     Optional GitHub owner/repo fallback ({DEFAULT_GITHUB_REPO})
+  PYTHON_JIT_RELEASE_TAG     Optional GitHub release tag fallback ({DEFAULT_RELEASE_TAG})
   PYTHON_JIT_CACHE_DIR       Runtime download cache directory"""
     )
 

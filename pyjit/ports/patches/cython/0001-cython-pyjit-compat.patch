@@ -343,7 +343,56 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
  // _PyDict_GetItem_KnownHash() existed from CPython 3.5 to 3.12, but it was
  // dropping exceptions in 3.5. Since 3.6, exceptions are kept.
  #define __Pyx_PyDict_GetItemStrWithError(dict, name)  _PyDict_GetItem_KnownHash(dict, name, ((PyASCIIObject *) name)->hash)
-@@ -2665,7 +2713,7 @@
+@@ -1631,38 +1679,46 @@
+ }
+ 
+ static CYTHON_INLINE int __Pyx_IsSubtype(PyTypeObject *a, PyTypeObject *b) {
+-    PyObject *mro;
+     if (a == b) return 1;
++#if CYTHON_USE_PYVALUE_UNBOXED
++    return PyType_IsSubtype(a, b);
++#else
++    PyObject *mro;
+     mro = a->tp_mro;
+     if (likely(mro)) {
+         Py_ssize_t i, n;
+         n = PyTuple_GET_SIZE(mro);
+         for (i = 0; i < n; i++) {
+             if (PyTuple_GET_ITEM(mro, i) == (PyObject *)b)
+                 return 1;
+         }
+         return 0;
+     }
+     // should only get here for incompletely initialised types, i.e. never under normal usage patterns
+     return __Pyx_InBases(a, b);
++#endif
+ }
+ 
+ static CYTHON_INLINE int __Pyx_IsAnySubtype2(PyTypeObject *cls, PyTypeObject *a, PyTypeObject *b) {
+-    PyObject *mro;
+     if (cls == a || cls == b) return 1;
++#if CYTHON_USE_PYVALUE_UNBOXED
++    return PyType_IsSubtype(cls, a) || PyType_IsSubtype(cls, b);
++#else
++    PyObject *mro;
+     mro = cls->tp_mro;
+     if (likely(mro)) {
+         Py_ssize_t i, n;
+         n = PyTuple_GET_SIZE(mro);
+         for (i = 0; i < n; i++) {
+             PyObject *base = PyTuple_GET_ITEM(mro, i);
+             if (base == (PyObject *)a || base == (PyObject *)b)
+                 return 1;
+         }
+         return 0;
+     }
+     // should only get here for incompletely initialised types, i.e. never under normal usage patterns
+     return __Pyx_InBases(cls, a) || __Pyx_InBases(cls, b);
++#endif
+ }
+ #endif
+ 
+@@ -2665,7 +2723,7 @@
        #endif
          (a, p, k, l, s, f, code, c, n, v, fv, cell, fn, name, name, fline, lnos, EMPTY(bytes));
  

@@ -8,6 +8,13 @@ set -euo pipefail
 
 export PATH="$(dirname "${BUILD_PY}"):${BUILDTOOLS_DIR}/bin:$(dirname "${PYTHON_EXE}"):${PATH}"
 
+# Enable ccache when available and CCACHE_DIR is configured (accelerates fresh workdirs & rebuilds).
+if [ -n "${CCACHE_DIR:-}" ] && command -v ccache >/dev/null 2>&1; then
+  export USE_CCACHE=1
+  export CMAKE_C_COMPILER_LAUNCHER=ccache
+  export CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
+
 # Persist CMake/Ninja build cache in WORK_DIR (empty on fresh builds).
 CMAKE_CACHE_DIR="${WORK_DIR}/cmake-build-${PORT_NAME}-${PORT_VERSION}"
 mkdir -p "${CMAKE_CACHE_DIR}"
@@ -18,11 +25,11 @@ cd "${SRC_TREE}"
 # Fast-path packaging when the CMake/Ninja build in WORK_DIR already produced
 # libtorch_cpu.so and libtorch_python.so (avoids rebuilding ~2,600 C++ TUs when
 # re-packaging or re-verifying against the same patched tree).
-if [ -f "${SRC_TREE}/build/lib/libtorch_python.so" ] && [ -f "${SRC_TREE}/build/lib/libtorch_cpu.so" ]; then
+if [ -f "${CMAKE_CACHE_DIR}/lib/libtorch_python.so" ] && [ -f "${CMAKE_CACHE_DIR}/lib/libtorch_cpu.so" ]; then
   if [ ! -f "${SRC_TREE}/aten/src/ATen/Config.h" ]; then
-    cmake -S "${SRC_TREE}" -B "${SRC_TREE}/build"
+    cmake -S "${SRC_TREE}" -B "${CMAKE_CACHE_DIR}"
   fi
-  cmake --install "${SRC_TREE}/build" --prefix "${SRC_TREE}/torch"
+  cmake --install "${CMAKE_CACHE_DIR}" --prefix "${SRC_TREE}/torch"
   "${BUILD_PY}" tools/generate_torch_version.py --is-debug=0
   "${BUILD_PY}" -m tools.pyi.gen_pyi \
     --native-functions-path aten/src/ATen/native/native_functions.yaml \

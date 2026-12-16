@@ -3356,8 +3356,12 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         return -1;
     }
     memset(claimed, 0, (size_t)dt->nb);
+    /* Scan innermost loop headers first (reverse block order) so nested hot
+     * inner loops (e.g. 2D buffer column loops) are hoisted before any
+     * enclosing outer loop claims their blocks in `claimed[]`. */
     int hoisted_any = 0;
-    for (uint32_t h = 0; h < dt->nb; h++) {
+    for (uint32_t hi = dt->nb; hi-- > 0; ) {
+        uint32_t h = hi;
         int16_t lid = dt->loop_id_of_hdr[h];
         if (lid < 0 || m->blocks[h].py_word < 0 ||
             m->blocks[h].is_cold || dt->is_must_ext[h])

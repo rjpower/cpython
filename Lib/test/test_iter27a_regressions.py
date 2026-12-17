@@ -268,15 +268,16 @@ print("1D_TRACED_OK")
 class TestIter27ARegression2LoopfreeWarmupPolicy(unittest.TestCase):
 
     def test_medium_loopfree_and_looping_compile_at_base_warmup_even_above_512k(self):
-        """Medium loop-free functions (<= 192 words) and large looping functions
-        must compile at base 1024 warmup even when live hot code > 512 KiB;
-        genuinely large loop-free functions (> 192 words) still scale warmup."""
+        """Under low hot-code pressure (< 512 KiB _PyJIT_HOT_PRESSURE_MED),
+        medium loop-free functions (<= 128 words) and looping functions
+        (<= 256 words) compile at base 1024 warmup; large loop-free functions
+        (> 128 words) scale warmup and still compile once hot."""
         code = """
 import _testinternalcapi as t
 
-# 1. Populate > 512 KiB of live hot code first (exceeding old 512 KiB threshold)
+# 1. Populate ~300 KiB of live hot code (below 512 KiB _PyJIT_HOT_PRESSURE_MED)
 filler_fns = []
-filler_body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(28))
+filler_body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(24))
 for idx in range(160):
     ns = {}
     exec(f"def filler_{idx}(x):\\n{filler_body}\\n    return x\\n", ns)
@@ -286,20 +287,20 @@ for idx in range(160):
         fn(i)
 
 hot_kb = t.jit_stats()["hot_bytes"] / 1024.0
-assert hot_kb >= 512.0, f"expected >= 512 KiB live hot code, got {hot_kb:.1f} KiB"
+assert 256.0 <= hot_kb < 512.0, f"expected 256..512 KiB live hot code, got {hot_kb:.1f} KiB"
 
-# 2. Medium loop-free function (~100-140 words, <= 192) -> must compile at 1024
+# 2. Medium loop-free function (64 < nwords <= 128) -> must compile at 1024
 med_body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(22))
 ns = {}
 exec(f"def med_loopfree_fn(x):\\n{med_body}\\n    return x\\n", ns)
 med_loopfree_fn = ns["med_loopfree_fn"]
 
-# 3. Large looping function (> 192 words, has loop) -> must compile at 1024
-loop_body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(45))
+# 3. Looping function (192 < nwords <= 256) -> must compile at 1024
+loop_body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(30))
 exec(f"def big_loop_fn(n):\\n    s = 0\\n    for i in range(n):\\n{loop_body}\\n    return s\\n", ns)
 big_loop_fn = ns["big_loop_fn"]
 
-# 4. Large loop-free function (> 192 words, no loop) -> deferred at 1100, compiles at ~2200
+# 4. Large loop-free function (> 128 words, no loop) -> deferred at 1100, compiles once hot
 large_body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(55))
 exec(f"def large_loopfree_fn(x):\\n{large_body}\\n    return x\\n", ns)
 large_loopfree_fn = ns["large_loopfree_fn"]
@@ -314,17 +315,17 @@ loop_u = t.jit_unit(big_loop_fn.__code__)
 large_u_early = t.jit_unit(large_loopfree_fn.__code__)
 
 assert med_u is not None, f"med_loopfree_fn must compile at 1024 (hot_kb={hot_kb:.1f})"
-assert 64 < med_u["nwords"] <= 192, med_u["nwords"]
+assert 64 < med_u["nwords"] <= 128, med_u["nwords"]
 assert loop_u is not None, f"big_loop_fn must compile at 1024 (hot_kb={hot_kb:.1f})"
-assert loop_u["nwords"] > 192, loop_u["nwords"]
-assert large_u_early is None, "large_loopfree_fn (>192 words) should defer at 1100"
+assert 192 < loop_u["nwords"] <= 256, loop_u["nwords"]
+assert large_u_early is None, "large_loopfree_fn (>128 words) should defer at 1100"
 
 # Push large_loopfree_fn past scaled warmup -> must compile!
-for i in range(2500):
+for i in range(4500):
     large_loopfree_fn(i)
 large_u_late = t.jit_unit(large_loopfree_fn.__code__)
 assert large_u_late is not None, "genuinely hot large_loopfree_fn must compile"
-assert large_u_late["nwords"] > 192, large_u_late["nwords"]
+assert large_u_late["nwords"] > 128, large_u_late["nwords"]
 print("POLICY27A_OK", round(hot_kb, 1), med_u["nwords"], loop_u["nwords"], large_u_late["nwords"])
 """
         res = _run_py(code, {

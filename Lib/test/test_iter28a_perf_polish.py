@@ -387,13 +387,13 @@ import _testinternalcapi as t
 
 # Populate > 768 KiB of live hot code to cross _PyJIT_HOT_PRESSURE_MED
 fillers = []
-body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(36))
-for idx in range(260):
+body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(24))
+for idx in range(500):
     ns = {}
     exec(f"def f_{idx}(x):\\n{body}\\n    return x\\n", ns)
     fn = ns[f"f_{idx}"]
     fillers.append(fn)
-    for i in range(1100):
+    for i in range(2100):
         fn(i)
     if t.jit_stats()["hot_bytes"] >= 820 * 1024:
         break

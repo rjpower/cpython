@@ -11,7 +11,7 @@ shared_prompt: |-
 
   Each rule has a short code (`pj-...`), the condition, why it matters under
   `pyjit/design/coding-guide.md`, when an exception is acceptable, and a
-  concrete PyJIT bad-pattern example. The 25 rules marked `static_check: true`
+  concrete PyJIT bad-pattern example. The 60 rules marked `static_check: true`
   are enforced deterministically in `<2s` by `pyjit/tools/lint_static.py
   --strict`; the remaining rules are advisory review-lane guidelines.
 
@@ -19,7 +19,7 @@ shared_prompt: |-
 
   - **Reviewer / agent**: scan a diff (or a scheduled cleanup audit) and emit
     findings in the Output Format below. Always run `pyjit/tools/lint_static.py
-    --strict` first so all 25 mechanical checks run deterministically in `<2s`.
+    --strict` first so all 60 mechanical checks run deterministically in `<2s`.
   - **Author**: look up the `pj-...` code here (and the corresponding rule in
     `pyjit/design/coding-guide.md`) to see why the pattern hurts maintainability,
     soundness, or performance and when a `/* noqa: pj-... */` exception is
@@ -836,6 +836,621 @@ rules:
       and `trace/expand_calls.c`.
     bad_example: |-
       _PyMethodJit_BeEmitCall(be, _PyJIT_OP_call_CValue2, _PyRop_BufferGet1D, ...);
+
+  pj-no-adhoc-method-intrinsic:
+    lane: meta
+    static_check: true
+    title: Ad-hoc tp_methods or ml_name strcmp scans outside intrinsics.def
+    condition: >-
+      JIT compiler code scans `tp_methods` or compares `ml_name` strings directly
+      instead of registering built-in method intrinsics in
+      `Python/jit/ir/intrinsics.def`.
+    why_bad: >-
+      Duplicates built-in method discovery across specializers and breaks
+      single-source intrinsic dispatch.
+    acceptable_when: >-
+      Single-source registry generation in `Python/jit/ir/intrinsics.def`.
+    bad_example: |-
+      if (strcmp(meth->ml_name, "append") == 0) { ... }
+
+  pj-freelist-uncounted-gc-registry:
+    lane: meta
+    static_check: true
+    title: Unregistered uncounted GC freelist pool in Objects/
+    condition: >-
+      An uncounted GC freelist pool is used in `Objects/` without being
+      registered in `Include/internal/pycore_freelist_defs.h`.
+    why_bad: >-
+      Unregistered uncounted GC pools miss interpreter finalization, GC sweep,
+      and freelist-clear hooks, causing memory leaks or use-after-free.
+    acceptable_when: >-
+      Never; register every uncounted GC pool in `pycore_freelist_defs.h`.
+    bad_example: |-
+      _Py_FREELIST_PUSH_UNCOUNTED_GC(unregistered_pool, obj);
+
+  pj-no-direct-type-version-cache:
+    lane: interfaces
+    static_check: true
+    title: Direct type_version_cache[] indexing outside typeobject.c
+    condition: >-
+      Code outside `Objects/typeobject.c` and `pycore_interp_structs.h` indexes
+      `type_version_cache[...]` directly instead of calling
+      `_PyType_LookupByVersion`.
+    why_bad: >-
+      Bypasses 2-way associative lookup and version validation invariants.
+    acceptable_when: >-
+      Inside `Objects/typeobject.c` and `Include/internal/pycore_interp_structs.h`.
+    bad_example: |-
+      PyTypeObject *tp = interp->types.type_version_cache[ver & mask];
+
+  pj-bf-getbuffer-no-python:
+    lane: interfaces
+    static_check: true
+    title: Raw bf_getbuffer call without pure-C buffer gateway
+    condition: >-
+      A `.rop` extern or JIT helper invokes `->bf_getbuffer(` directly instead of
+      routing through `_PyBuffer_IsPureC` / `rop_get_pure_c_buffer`.
+    why_bad: >-
+      Arbitrary Python `__buffer__` implementations can reenter Python, mutate
+      frames, or raise exceptions across non-draining fast paths.
+    acceptable_when: >-
+      Inside the sanctioned pure-C buffer gateway.
+    bad_example: |-
+      if (pb->bf_getbuffer(obj, &view, PyBUF_SIMPLE) < 0) { ... }
+
+  pj-no-hardcoded-nargs:
+    lane: interfaces
+    static_check: true
+    title: Fixed small _PyJitRef buffer copied from ins->nargs
+    condition: >-
+      A JIT pass declares a fixed `_PyJitRef buf[1..7]` stack array and copies
+      `ins->nargs` operands into it instead of sizing with `_PyJIT_MAX_ARGS`.
+    why_bad: >-
+      Multi-operand ops with 5..8 arguments overflow the stack buffer.
+    acceptable_when: >-
+      Always size operand scratch arrays with `_PyJIT_MAX_ARGS`.
+    bad_example: |-
+      _PyJitRef args[4];
+      for (int i = 0; i < ins->nargs; i++) args[i] = ops[i];
+
+  pj-no-anon-pyobject-overlay:
+    lane: interfaces
+    static_check: true
+    title: Anonymous PyObject_HEAD struct overlay in JIT or ROP code
+    condition: >-
+      A `.rop` extern or JIT `.c` file defines an anonymous
+      `struct { PyObject_HEAD ... }` layout overlay instead of exporting the real
+      struct in `Include/internal/pycore_*.h`.
+    why_bad: >-
+      Silently drifts out of sync whenever the owning object's C layout changes.
+    acceptable_when: >-
+      Never; export the canonical struct definition in `Include/internal/`.
+    bad_example: |-
+      typedef struct { PyObject_HEAD Py_ssize_t len; } fake_obj;
+
+  pj-freelist-uncounted-single-gateway:
+    lane: meta
+    static_check: true
+    title: Uncounted GC freelist accessed via raw pop/push macro
+    condition: >-
+      A pool registered as an uncounted GC freelist in `pycore_freelist_defs.h`
+      is accessed via `_Py_FREELIST_POP_RAW` / `_Py_FREELIST_PUSH_RAW` instead of
+      `_Py_FREELIST_*_UNCOUNTED_GC`.
+    why_bad: >-
+      Drops `_PyGC_BITS_UNCOUNTED` invariants and corrupts GC tracking state.
+    acceptable_when: >-
+      Never; always use the `_Py_FREELIST_*_UNCOUNTED_GC` gateway.
+    bad_example: |-
+      obj = _Py_FREELIST_POP_RAW(dicts);
+
+  pj-no-raw-succ-rewire-in-passes:
+    lane: interfaces
+    static_check: true
+    title: Direct b->succ[i] mutation inside Method JIT optimization passes
+    condition: >-
+      Code in `Python/jit/method/passes/licm.c` assigns `b->succ[i] = ...`
+      directly instead of calling `_PyMethodOpt_BlockRedirectTarget`.
+    why_bad: >-
+      Leaves `guard_targets[]` or auxiliary edges pointing to stale blocks.
+    acceptable_when: >-
+      Inside `passes/dom.c` edge-mutation owners.
+    bad_example: |-
+      b->succ[0] = preheader;
+
+  pj-no-raw-eval-activation-assign:
+    lane: interfaces
+    static_check: true
+    title: Direct ->eval_activation assignment outside link/unlink helpers
+    condition: >-
+      Code assigns `->eval_activation =` directly outside
+      `_PyEval_LinkActivation` / `_PyEval_UnlinkActivation`.
+    why_bad: >-
+      Corrupts `interp->ceval.eval_activations` tracking and breaks frame/JIT
+      invalidation.
+    acceptable_when: >-
+      Inside `_PyEval_LinkActivation` and `_PyEval_UnlinkActivation`.
+    bad_example: |-
+      tstate->eval_activation = act;
+
+  pj-no-draining-close-in-retire-lowering:
+    lane: meta
+    static_check: true
+    title: Draining own.Close emitted for RetireSources or RetireFailedCall
+    condition: >-
+      `Tools/cases_generator/rop_templates.py` lowers `own.RetireSources` or
+      `own.RetireFailedCall` via draining `own.Close` instead of nodrain
+      `RETIRE` / `RETIRE_SPAN`.
+    why_bad: >-
+      Running Python finalizers while an exception is pending or mid-retire
+      violates exception-state and V48 invariants.
+    acceptable_when: >-
+      Never; retirement lowering must always use nodrain close ops.
+    bad_example: |-
+      emit("own.Close", src)  # in RetireFailedCall lowering
+
+  pj-no-handcoded-arm-effect-switches:
+    lane: meta
+    static_check: true
+    title: Large hand-coded ROP_HANDLER_* effect switch in plan.c
+    condition: >-
+      `Python/jit/method/plan.c` contains a `>= 6`-case `switch` on
+      `ROP_HANDLER_*` where generated `_PyRop_ArmEffects[]` should be queried.
+    why_bad: >-
+      Drifts whenever new `.rop` arms are added or their effects change.
+    acceptable_when: >-
+      Small targeted structural switches (< 6 cases) that are not arm effects.
+    bad_example: |-
+      switch (handler) { case ROP_HANDLER_Add_Int: ... /* 10+ cases */ }
+
+  pj-tpl-slot-bounds-and-homeops-boundary:
+    lane: interfaces
+    static_check: true
+    title: Unchecked tpl_slot allocation or duplicate home-op handlers
+    condition: >-
+      Code in `special_*.c` allocates `tpl_slot` indices without checking
+      `MJ_EBB_MAX_TPL` (via `special_try_alloc_tpl`), or `inline_vframe.c`
+      duplicates `_PyTRACE_TPL_{HOME,TAKE}_*` outside shared `MJHomeOps`.
+    why_bad: >-
+      Overflows the 64-slot template bitmask or splits virtual-frame home
+      transfer semantics.
+    acceptable_when: >-
+      Inside `special_try_alloc_tpl` and shared `MJHomeOps`.
+    bad_example: |-
+      uint16_t slot = (*next_slot)++;
+
+  pj-no-extern-func-decl-in-c:
+    lane: interfaces
+    static_check: true
+    title: Ad-hoc extern function declaration inside JIT .c file
+    condition: >-
+      A `.c` file under `Python/jit/` declares a cross-TU `extern` function
+      prototype locally instead of placing it in a module header (`special.h`,
+      `internal.h`, `inline.h`, `build.h`).
+    why_bad: >-
+      Hides signature mismatches across translation units and violates header
+      single-source ownership.
+    acceptable_when: >-
+      Never in `Python/jit/**/*.c`; declare prototypes in the owning header.
+    bad_example: |-
+      extern int _PyMethodSpecial_Helper(MJMethod *m);
+
+  pj-declared-field-store-offsetof:
+    lane: meta
+    static_check: true
+    title: Raw offsetof store to a field already declared in layouts.rop
+    condition: >-
+      JIT code calls `BeStore*AtOff(..., offsetof(Struct, field), ...)` or
+      `_pyjit_sink_store*` for a writable scalar field already declared as a
+      `_PyJIT_FIELD_*` in `layouts.rop`.
+    why_bad: >-
+      Bypasses alias analysis, heap-write tracking, and generated layout checks.
+    acceptable_when: >-
+      Packed multi-field header stores or fields not declared in `layouts.rop`.
+    bad_example: |-
+      _PyMethodJit_BeStoreAtOff(be, obj, offsetof(PyListObject, ob_size), sz);
+
+  pj-pass-newblock-dom-invalidation:
+    lane: interfaces
+    static_check: true
+    title: Pass preserving MJ_AN_DOM allocates blocks or omits reach_nb
+    condition: >-
+      A pass in `pass.c` claiming `preserves` with `MJ_AN_DOM` reaches
+      `_PyMethodJit_NewBlock` without invalidating `ctx->valid_an`, or a helper
+      in `passes/*.c` takes `const uint8_t *reach` without an explicit `reach_nb`
+      length parameter.
+    why_bad: >-
+      Allocating new blocks while retaining stale dominator/reachability arrays
+      causes out-of-bounds reads in subsequent passes.
+    acceptable_when: >-
+      Passes that explicitly invalidate `MJ_AN_DOM` or pass `reach_nb`.
+    bad_example: |-
+      static void scan(const MJMethod *m, const uint8_t *reach) { ... }
+
+  pj-pass-preserves-honesty:
+    lane: interfaces
+    static_check: true
+    title: Pass claims MJ_AN_DOM preservation while mutating CFG edges
+    condition: >-
+      A pass registered in `pass.c` with `MJ_AN_DOM` in `preserves` mutates
+      `succ[]`, `term`, `guard_targets[]`, or calls edge-rewiring helpers in its
+      transitive same-TU call graph without clearing `MJ_AN_DOM`.
+    why_bad: >-
+      Silently corrupts the cached dominator tree consumed by LICM, PEA, and RC.
+    acceptable_when: >-
+      Never; omit `MJ_AN_DOM` from `preserves` whenever CFG edges may change.
+    bad_example: |-
+      /* preserves = MJ_AN_DOM */ _PyMethodOpt_BlockSetTermJump(m, bid, dst);
+
+  pj-silent-local-cap:
+    lane: interfaces
+    static_check: true
+    title: Fixed-size local array silently truncates in loop without error path
+    condition: >-
+      A local fixed-size array with a small literal bound is filled inside a
+      loop guarded by `&& count < N` without failing or returning on overflow.
+    why_bad: >-
+      Silently drops fixups, guards, or slots when the loop exceeds `N`.
+    acceptable_when: >-
+      Explicit overflow handling that fails closed or bails out safely.
+    bad_example: |-
+      MJGuardFixup gfix[16];
+      for (int i = 0; i < n && ng < 16; i++) gfix[ng++] = ...;
+
+  pj-method-use-walk-keeper-aware:
+    lane: interfaces
+    static_check: true
+    title: Method JIT IR use-count or ref-rewrite walk ignores ins->keeper
+    condition: >-
+      A use-counting or ref-replacement helper in `Python/jit/method/` walks
+      `ins->args` without accounting for `ins->keeper` (or `_PyTraceUses_Next`).
+    why_bad: >-
+      DCE or ref-rewriting leaves dangling `ins->keeper` references to erased
+      instructions.
+    acceptable_when: >-
+      Always visit `ins->keeper` alongside `ins->args`.
+    bad_example: |-
+      for (int i = 0; i < ins->nargs; i++) uses[ops[i]]++;  /* misses keeper */
+
+  pj-aux-edge-single-source:
+    lane: meta
+    static_check: true
+    title: Direct access to auxiliary CFG edge fields outside passes/dom.c
+    condition: >-
+      Code in `Python/jit/method/passes/*.c` outside `dom.c` reads or writes the
+      5 auxiliary CFG edge fields (`fast_t2_bid`, `ret1_bid`, `ret2_bid`,
+      `tail_t2_bid`, `leaf_fb_bid`) directly instead of using
+      `MJ_BLOCK_AUX_EDGES` / `_PyMethodOpt_BlockForEachEdge`.
+    why_bad: >-
+      Adding or remapping an auxiliary edge misses passes that enumerate fields
+      by hand.
+    acceptable_when: >-
+      Inside `Python/jit/method/passes/dom.c` driven by `MJ_BLOCK_AUX_EDGES`.
+    bad_example: |-
+      if (b->u.dispatch.ret1_bid >= 0) { ... }
+
+  pj-verify-stage-enum:
+    lane: interfaces
+    static_check: true
+    title: String strcmp(stage, ...) dispatch inside JIT verifier
+    condition: >-
+      `Python/jit/method/passes/verify.c` dispatches on verification stage names
+      via `strcmp(stage, ...)` instead of the typed `MJVerifyStage` enum.
+    why_bad: >-
+      Typos in stage strings silently skip verification checks.
+    acceptable_when: >-
+      Never; always switch/compare on `MJVerifyStage`.
+    bad_example: |-
+      if (strcmp(stage, "after-opt") == 0) { ... }
+
+  pj-asm-bind-oom-guard:
+    lane: interfaces
+    static_check: true
+    title: Unchecked label indexing or zero-sentinel OOM return in assembler
+    condition: >-
+      `_PyJitAsm_Bind` or direct `a->labels[...]` indexing fails to guard
+      `a->failed` and `a->nlabels`, or `_PyJitAsm_Label` returns valid label `0`
+      on allocation failure.
+    why_bad: >-
+      OOM during label allocation causes out-of-bounds writes or misbinds label 0
+      (B08).
+    acceptable_when: >-
+      Never; guard `a->failed` / `a->nlabels` and return `-1` on label OOM.
+    bad_example: |-
+      if (!more) { a->failed = 1; return 0; }
+
+  pj-liveness-idom-convergence:
+    lane: interfaces
+    static_check: true
+    title: Unchecked convergence of frame liveness or idom fixed-point solver
+    condition: >-
+      `mj_compute_frame_liveness` or `_PyMethodOpt_DomComputeIdom` returns `void`
+      or ignores convergence failure instead of failing closed.
+    why_bad: >-
+      Unconverged liveness or dominator trees silently corrupt register
+      allocation and optimization safety proofs (B07/B21).
+    acceptable_when: >-
+      Always return and check convergence status, failing closed if unconverged.
+    bad_example: |-
+      (void)_PyMethodOpt_DomComputeIdom(m, ...);
+
+  pj-no-zero-tls-offset-sentinel:
+    lane: interfaces
+    static_check: true
+    title: Zero sentinel returned by _PyHonesty_ThreadOffset or unguarded TLS use
+    condition: >-
+      `_PyHonesty_ThreadOffset()` returns `0` in `#else` instead of
+      `_PyHonesty_NO_TLS_OFFSET` (-1), or backend trace emitters emit TLS
+      accesses without checking `< 0` / `_PyHonesty_NO_TLS_OFFSET`.
+    why_bad: >-
+      Platforms without a direct TLS offset (Darwin) emit bogus `TP+0` memory
+      accesses instead of falling back cleanly (B03).
+    acceptable_when: >-
+      Never; always return `_PyHonesty_NO_TLS_OFFSET` and guard `< 0`.
+    bad_example: |-
+      #else
+      return 0;  /* bogus TP+0 sentinel */
+
+  pj-no-group-span-confusion:
+    lane: interfaces
+    static_check: true
+    title: _PyIR_SpanBounds called inside a _PyIR_ROLE_GROUP branch
+    condition: >-
+      Code under `Python/jit/` or `Include/internal/pycore_ir*.h` calls
+      `_PyIR_SpanBounds()` inside a branch testing `_PyIR_ROLE_GROUP`.
+    why_bad: >-
+      `_PyIR_ROLE_GROUP` is a fixed contiguous home group (`fmt->group`), while
+      `_PyIR_SpanBounds()` enumerates `COUNT`-encoded spans (`Build.Map`,
+      `Unpack`, etc.). Confusing them silently misses every `Build.Map` and
+      `Unpack` span operand (A01 P0).
+    acceptable_when: >-
+      Never; use `_PyIR_WalkHomeAccesses()` / `_PyIR_HomeAccessAt()` /
+      `_PyIR_WrittenHomeMask()`.
+    bad_example: |-
+      if (r == _PyIR_ROLE_GROUP) {
+          int cnt = _PyIR_SpanBounds(&words[w], handler, f, &first, &is_src);
+      }
+
+  pj-home-access-single-source:
+    lane: meta
+    static_check: true
+    title: Ad-hoc fmt->roles[] slot-scanning loop in migrated Method-JIT consumer
+    condition: >-
+      Migrated Method-JIT slot-analysis files (`plan.c`, `special_alloc.c`,
+      `codegen.c`, `special_calls.c`, `passes/dom.c`) iterate `fmt->roles[]`
+      directly instead of calling `_PyIR_WalkHomeAccesses()`,
+      `_PyIR_HomeAccessAt()`, or `_PyIR_WrittenHomeMask()`.
+    why_bad: >-
+      Competing register-IR slot decoders drift on spans, home groups, destructive
+      moves, and `CallKw` trailing constant operands (A01).
+    acceptable_when: >-
+      Authoritative IR decoders in `Include/internal/pycore_ir*.h`.
+    bad_example: |-
+      for (int f = 0; f < 4; f++) { uint8_t r = fmt->roles[f]; ... }
+
+  pj-viter-edge-boundary:
+    lane: interfaces
+    static_check: true
+    title: Bespoke succ[] or guard_targets[] traversal in virtual-iter finalizer
+    condition: >-
+      `_PyMethodSpecial_FinalizeVirtualIters()` accesses `.succ[]` or
+      `.guard_targets[]` directly instead of using `_PyMethodOpt_BlockForEachEdge`
+      and `_PyMethodOpt_BlockRemapEdges`.
+    why_bad: >-
+      Bypasses auxiliary CFG edges and risks dangling `MJBlock *` pointers when
+      allocating materialization trampolines (A05).
+    acceptable_when: >-
+      Never in `_PyMethodSpecial_FinalizeVirtualIters`; use the shared CFG edge
+      APIs.
+    bad_example: |-
+      for (int s = 0; s < 3; s++) { m->blocks[bid].succ[s] = mb; }
+
+  pj-no-numeric-viter-role:
+    lane: interfaces
+    static_check: true
+    title: Numeric magic literal assigned or compared with viter_role
+    condition: >-
+      Code in `Python/jit/method/` assigns or compares `viter_role` with a raw
+      numeric literal (`0`, `1`, `2`, `3`, `4`) instead of typed `MJViterRole`
+      enum values (`MJ_VITER_ROLE_*`).
+    why_bad: >-
+      Numeric role conventions obscure virtual-iterator lifecycle states and
+      invite silent mismatches across planning, expansion, and passes (A05).
+    acceptable_when: >-
+      Never; always use `MJ_VITER_ROLE_*` constants.
+    bad_example: |-
+      if (m->winfo[w].viter_role == 3) { ... }
+
+  pj-indirect-call-hint-abi:
+    lane: interfaces
+    static_check: true
+    title: Indirect-call allocation hint uses ABI result register array
+    condition: >-
+      `Python/jit/target/alloc.c` assigns `hint[v_meth]` from
+      `_PyTraceTarget_CAbi.results[]` instead of
+      `_PyTraceTarget_CAbi.indirect_call_reg`.
+    why_bad: >-
+      Encodes an x86-64 assumption (`RAX == results[0] == indirect_call_reg`)
+      that breaks AArch64 where `results[0]` is `X0` (colliding with `self`)
+      while `indirect_call_reg` is `X9` (A06).
+    acceptable_when: >-
+      Never; always use `_PyTraceTarget_CAbi.indirect_call_reg`.
+    bad_example: |-
+      s->hint[v_meth] = (int8_t)_PyTraceTarget_CAbi.results[_PyTRACE_GPR][0];
+
+  pj-target-token-parity:
+    lane: interfaces
+    static_check: true
+    title: AArch64 ISA or encoder token leaked into generic compiler layer
+    condition: >-
+      A file in `GENERIC_COMPILER_GLOBS` references `A64_*`, `a64_*()`,
+      `__aarch64__`, `_M_ARM64`, or `generated_a64_lower.h`.
+    why_bad: >-
+      Mirrors `pj-target-leak` for AArch64 parity so ISA-specific registers,
+      encoders, and headers stay isolated behind `target/api/` and
+      `backends/aarch64/`.
+    acceptable_when: >-
+      Target selection in `target/api/jit_target.h`, `core/platform/`, and
+      `backends/aarch64/`.
+    bad_example: |-
+      #ifdef __aarch64__
+      a64_mov_rr(&c->a, A64_X9, src);
+      #endif
+
+  pj-no-x86-patchcall5-leak:
+    lane: interfaces
+    static_check: true
+    title: x86-specific PatchCall5 symbol in JIT target API or callers
+    condition: >-
+      Any file under `Python/jit/` references `PatchCall5` /
+      `_PyMethodTarget_PatchCall5*` instead of encoding-independent
+      `_PyMethodTarget_PatchDirectCall*`.
+    why_bad: >-
+      Hardcodes x86's 5-byte `call rel32` instruction size into cross-target
+      APIs while AArch64 uses 4-byte `BL` instructions.
+    acceptable_when: >-
+      Never; use `_PyMethodTarget_PatchDirectCall` and
+      `_PyMethodTarget_PatchDirectCallUnsealed`.
+    bad_example: |-
+      _PyMethodTarget_PatchCall5(s->call_at, dest);
+
+  pj-compat-raw-setter-ownership:
+    lane: interfaces
+    static_check: true
+    title: Raw no-refcount PyCell_SET aliased onto owning PyCell_Set
+    condition: >-
+      `Include/cpython/pyvalue_borrow_compat.h` defines `#define PyCell_SET(...)`
+      in terms of `PyCell_Set(...)`.
+    why_bad: >-
+      `PyCell_SET` has documented raw no-refcount transfer semantics, whereas
+      `PyCell_Set` duplicates the incoming value and closes the displaced owner,
+      causing double-decrefs or leaks in extensions (C01 P0).
+    acceptable_when: >-
+      Never; port extensions to `PyCell_Set` / `PyCell_Get` or an explicit swap
+      API rather than aliasing `PyCell_SET` onto `PyCell_Set`.
+    bad_example: |-
+      #define PyCell_SET(cell, val) ((void)PyCell_Set((cell), (val)))
+
+  pj-policy-cache-key-collision:
+    lane: interfaces
+    static_check: true
+    title: Lossy warmup-XOR policy cache key collides adjacent thresholds
+    condition: >-
+      `Include/internal/pycore_jit.h` or `Python/jit/core/policy.c` computes a
+      cached policy key using `^ warmup) | 1u` (discarding bit 0 of warmup).
+    why_bad: >-
+      Adjacent warmup values differing only in bit 0 (e.g., 1024 and 1025) hash
+      to the exact same key, suppressing cache invalidation across pressure-policy
+      transitions (C12 / A04).
+    acceptable_when: >-
+      Never; use an exact generation counter as the cached policy identity.
+    bad_example: |-
+      return ((_PyJit_PolicyGen * 0x9e3779b1u) ^ warmup) | 1u;
+
+  pj-lint-registry-parity:
+    lane: meta
+    static_check: true
+    title: Drift between lint_static.py registry and catalog.yaml static rules
+    condition: >-
+      The rule ID sets in `ALL_RULES`, `CHECK_DISPATCH`, and `catalog.yaml`
+      entries marked `static_check: true` are not identical, or duplicate IDs
+      exist.
+    why_bad: >-
+      Prevents silent drift between enforced mechanical lint checks and the
+      documented architectural rule catalog.
+    acceptable_when: >-
+      Never; keep `ALL_RULES`, `CHECK_DISPATCH`, and `catalog.yaml` 1-to-1.
+    bad_example: |-
+      # Adding a check to lint_static.py without adding its catalog.yaml entry.
+
+  pj-hash-mix-unsigned-parity:
+    lane: soundness
+    static_check: true
+    title: Signed right shift in `_PyHash_MixIndex` ROP/JIT lowering
+    condition: >-
+      A `.rop` or JIT hash-mixing helper computes the `(h ^= h >> 17; h ^= h >> 8)`
+      index mixer using signed arithmetic shift (`arith.Shr`, `_PyJIT_OP_arith_Shr`,
+      `_pyjit_sink_shr_v`, or `_PyTRACE_OP_int_Sar`) instead of unsigned logical
+      right shift (`arith.ShrU` / `_PyJIT_OP_arith_ShrU`).
+    why_bad: >-
+      Signed shifts diverge from C `size_t` logical right shifts on negative hashes
+      above bit 38, causing set/dict bucket lookup mismatch on large tables (P1-7).
+    acceptable_when: >-
+      Never; always use canonical unsigned `arith.ShrU` for `_PyHash_MixIndex`.
+    bad_example: |-
+      %h1 = arith.Shr %hi, 17 : I64
+      %h2 = arith.Shr %ht, 8 : I64
+
+  pj-set-linear-probes-macro:
+    lane: soundness
+    static_check: true
+    title: Hardcoded literal `9` linear-probe count in set fast paths
+    condition: >-
+      A `.rop` or JIT set probe-1 fast path hardcodes literal `9` for the linear
+      probe bound (`idx + 9 <= mask`) instead of `_PySET_LINEAR_PROBES` /
+      `obj.SetLinearProbes`.
+    why_bad: >-
+      Diverges from `Objects/setobject.c` under non-default `-DLINEAR_PROBES=...`
+      builds (e.g. `LINEAR_PROBES=0`), causing false negatives or corrupted
+      insertions (P1-8).
+    acceptable_when: >-
+      Never; always consume `_PySET_LINEAR_PROBES` / `obj.SetLinearProbes`.
+    bad_example: |-
+      _PyJitRef idx9 = _pyjit_sink_add(s, p_idx, s->emit_const(s->ctx, _PyJIT_REP_I64, 9));
+
+  pj-nodrain-not-frame-stable:
+    lane: soundness
+    static_check: true
+    title: Treating `_PyJIT_CLOSE_NODRAIN` as frame/heap/GIL stability
+    condition: >-
+      `opt.h`, `dom.c`, `opt.c`, `codegen.c`, or `backends/*/method.c` inspects
+      `_PyJIT_CLOSE_NODRAIN` (or `!is_nodrain`) to skip frame/heap invalidation
+      or pinned-local flush/reload instead of `_PyJitClose_MayInvokeDealloc`.
+    why_bad: >-
+      `_PyJIT_CLOSE_NODRAIN` only skips draining the Python finalizer queue; it
+      still executes synchronous C `tp_dealloc` (e.g. `mmap_object_dealloc`)
+      which can release the GIL and allow another thread to mutate `f_locals` (P0-9).
+    acceptable_when: >-
+      Only when deciding whether to invoke `_PyJit_DeallocNoDrain` vs
+      `_PyJit_DeallocAndDrain`, or checking `EXIT_RAISE` no-drain invariants.
+    bad_example: |-
+      if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
+          known[0] &= ~lmask_lo;
+      }
+
+  pj-osr-gate-patch-checked:
+    lane: soundness
+    static_check: true
+    title: Unchecked OSR gate patch or recoverable post-write RX restore failure
+    condition: >-
+      A caller casts `_PyJitTarget_BypassOsrGate` / `_PyJitTarget_RestoreOsrGate`
+      to `(void)` or ignores its return code, or `_PyJitMemory_Patch` lacks
+      fail-closed `Py_FatalError` when RX restoration fails after mutating bytes.
+    why_bad: >-
+      Leaves published executable slabs modified and non-executable while trace
+      metadata disagrees with the patched bytes (P0-14).
+    acceptable_when: >-
+      Never; always check OSR patch return codes and fail closed on post-write
+      W^X restoration failure.
+    bad_example: |-
+      (void)_PyJitTarget_BypassOsrGate(sites[i].gate, sites[i].bypass);
+
+  pj-set-uses-get-size:
+    lane: soundness
+    static_check: true
+    title: Calling `Py_SIZE()` on a `PySetObject` instead of `PySet_GET_SIZE()`
+    condition: >-
+      C code outside `Objects/setobject.c` calls `Py_SIZE(o)` on a `PySetObject*`
+      or inside a branch guarded by `PySet_Check*` / `PyAnySet_Check`.
+    why_bad: >-
+      On `PySetObject`, `PyVarObject.ob_size` stores `fill` (active + dummy
+      entries), NOT active cardinality (`used`). Empty sets with deleted entries
+      have `Py_SIZE(o) > 0` while `PySet_GET_SIZE(o) == 0` (P0-1).
+    acceptable_when: >-
+      Never outside `Objects/setobject.c`; always use `PySet_GET_SIZE(o)`.
+    bad_example: |-
+      if (PyList_CheckExact(o) || PySet_CheckExact(o)) {
+          cmp = Py_SIZE(o) != 0;
+      }
 
   pj-duplicate-logic-block:
     lane: complexity

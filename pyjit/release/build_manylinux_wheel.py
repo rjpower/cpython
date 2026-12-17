@@ -3,8 +3,11 @@
 
 Wraps `pyjit/ports/build_ports.py --in-container` inside `pyjit-manylinux-base:latest`
 or `pyjit-manylinux-fortran:latest` (AlmaLinux 9 / glibc 2.34), runs `auditwheel repair`
-targeting `--plat manylinux_2_34_x86_64`, verifies every `.so` inside the repaired wheel
-satisfies `GLIBC <= 2.34` via `readelf -V`, and optionally runs an import smoke test.
+targeting `--plat manylinux_2_34_x86_64`, verifies wheel ABI tags & extension suffixes,
+verifies every ELF inside the repaired wheel satisfies `GLIBC <= 2.34` via the shared
+fail-closed `elf_audit` module, runs optional `PYTHON_JIT=on PYTHON_TRACE=on` smoke
+tests, and records ordered stage proofs bound to `runtime-manifest.json` in
+`.stamps/<port>.stamp.json`.
 
 Stdlib only; executable standalone script.
 """
@@ -14,16 +17,19 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
-import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
-import zipfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 RELEASE_DIR = Path(__file__).resolve().parent
+if str(RELEASE_DIR) not in sys.path:
+    sys.path.insert(0, str(RELEASE_DIR))
+
+import elf_audit  # noqa: E402
+import runtime_manifest  # noqa: E402
+
 PORTS_DIR = RELEASE_DIR.parent / "ports"
 RECIPES_DIR = PORTS_DIR / "recipes"
 BUILD_BASE = Path("/home/power/code/cpython/.worktrees/python-boil-the-ocean/build")
@@ -34,17 +40,14 @@ DEFAULT_WORK = BUILD_BASE / "ports-work-manylinux"
 DEFAULT_WHEELHOUSE = BUILD_BASE / "ports-wheelhouse-manylinux"
 DEFAULT_LOGS = BUILD_BASE / "ports-logs-manylinux"
 DEFAULT_CCACHE_DIR = BUILD_BASE / "ports-ccache"
+DEFAULT_RUNTIME_MANIFEST = (
+    BUILD_BASE / "release-dist" / runtime_manifest.RUNTIME_MANIFEST_FILENAME
+)
 
 MANYLINUX_IMAGES: dict[str, str] = {
     "base": "pyjit-manylinux-base:latest",
     "fortran": "pyjit-manylinux-fortran:latest",
 }
-
-_GLIBC_VER_RE = re.compile(r"GLIBC_(\d+)\.(\d+)(?:\.(\d+))?")
-
-
-def _parse_ver_tuple(ver: str) -> tuple[int, ...]:
-    return tuple(int(p) for p in ver.strip().removeprefix("GLIBC_").split("."))
 
 
 def load_recipes() -> dict[str, tuple[Path, dict]]:
@@ -78,57 +81,39 @@ def topo_sort(names: list[str], recipes: dict[str, tuple[Path, dict]]) -> list[s
     return ordered
 
 
-def verify_wheel_glibc(wheel_path: Path, max_glibc: str = "2.34") -> dict[str, object]:
-    """Verify every ELF shared object in `wheel_path` has GLIBC <= `max_glibc`."""
-    readelf = shutil.which("readelf")
-    if not readelf:
-        raise RuntimeError("`readelf` not found in PATH")
+def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
 
-    limit = _parse_ver_tuple(max_glibc)
-    elf_versions: dict[str, str] = {}
-    violations: list[tuple[str, str]] = []
-    max_seen: str | None = None
 
-    with tempfile.TemporaryDirectory(prefix="pyjit-whl-glibc-") as tmp_str:
-        tmp = Path(tmp_str)
-        with zipfile.ZipFile(wheel_path, "r") as zf:
-            zf.extractall(tmp)
-        for path in sorted(tmp.rglob("*")):
-            if not path.is_file() or path.is_symlink():
-                continue
-            try:
-                with path.open("rb") as f:
-                    if f.read(4) != b"\x7fELF":
-                        continue
-            except OSError:
-                continue
-            res = subprocess.run([readelf, "-V", str(path)], capture_output=True, text=True, check=False)
-            versions = set()
-            for m in _GLIBC_VER_RE.finditer(res.stdout):
-                v = f"{m.group(1)}.{m.group(2)}" + (f".{m.group(3)}" if m.group(3) else "")
-                versions.add(v)
-            rel = path.relative_to(tmp).as_posix()
-            if versions:
-                hi = max(versions, key=_parse_ver_tuple)
-                elf_versions[rel] = hi
-                if max_seen is None or _parse_ver_tuple(hi) > _parse_ver_tuple(max_seen):
-                    max_seen = hi
-                if _parse_ver_tuple(hi) > limit:
-                    violations.append((rel, hi))
-            else:
-                elf_versions[rel] = "none"
-
-    if violations:
-        detail = ", ".join(f"{p}=GLIBC_{v}" for p, v in violations)
-        raise RuntimeError(
-            f"GLIBC floor violation in {wheel_path.name} (limit GLIBC_{max_glibc}): {detail}"
+def _cached_releasable_wheel(
+    name: str,
+    wheelhouse: Path,
+    rt_manifest: dict[str, object],
+) -> Path | None:
+    """Return cached wheel path only if `.stamp.json` passes full runtime-manifest validation."""
+    stamp_json = wheelhouse / ".stamps" / f"{name}.stamp.json"
+    if not stamp_json.is_file():
+        return None
+    try:
+        raw = json.loads(stamp_json.read_text(encoding="utf-8"))
+        whl_name = str(raw.get("wheel") or "")
+        if not whl_name:
+            return None
+        whl_path = wheelhouse / whl_name
+        if not whl_path.is_file():
+            return None
+        actual_sha = runtime_manifest.sha256_file(whl_path)
+        runtime_manifest.validate_wheel_stamp(
+            stamp_json,
+            runtime_manifest=rt_manifest,
+            expected_wheel_sha256=actual_sha,
         )
-    return {
-        "wheel": wheel_path.name,
-        "elf_count": len(elf_versions),
-        "max_glibc": f"GLIBC_{max_seen}" if max_seen else "none",
-        "elfs": elf_versions,
-    }
+        return whl_path
+    except Exception:
+        return None
 
 
 def build_and_repair_port(
@@ -140,6 +125,7 @@ def build_and_repair_port(
     work_dir: Path,
     wheelhouse: Path,
     logs_dir: Path,
+    rt_manifest: dict[str, object],
     plat: str,
     max_glibc: str,
     force: bool,
@@ -156,7 +142,22 @@ def build_and_repair_port(
     container_kind = "fortran" if recipe_ctr == "fortran" else "base"
     image = image_override or MANYLINUX_IMAGES[container_kind]
 
-    inspect = subprocess.run(["docker", "image", "inspect", image], capture_output=True, text=True, check=False)
+    if not force:
+        cached = _cached_releasable_wheel(name, wheelhouse, rt_manifest)
+        if cached is not None:
+            print(
+                f"[cache-ok] {name}=={version} -> {cached.name} "
+                f"(commit={rt_manifest['runtime_commit']}, releasable=true)"
+            )
+            return cached
+
+    inspect = subprocess.run(
+        ["docker", "image", "inspect", image],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
     if inspect.returncode != 0:
         raise RuntimeError(
             f"Docker image '{image}' not found. Build Dockerfile.manylinux-{container_kind} first."
@@ -183,63 +184,39 @@ def build_and_repair_port(
         resolved_ccache = ccache_dir.resolve()
         resolved_ccache.mkdir(parents=True, exist_ok=True)
 
+    stamps_dir = wheelhouse / ".stamps"
+    stamps_dir.mkdir(parents=True, exist_ok=True)
+    stamp_file = stamps_dir / f"{name}.stamp"
+    stamp_json_file = stamps_dir / f"{name}.stamp.json"
+
+    # Invalidate stale build_ports.py stamp whenever forcing OR when existing stamp
+    # does not match current runtime-manifest.json (prevents stale cross-runtime reuse).
+    must_invalidate = force or (_cached_releasable_wheel(name, wheelhouse, rt_manifest) is None)
+    if must_invalidate:
+        if stamp_json_file.exists():
+            stamp_json_file.unlink()
+        if stamp_file.exists():
+            stamp_file.unlink()
+
     python_resolved = python_exe.resolve()
     python_prefix = python_resolved.parent.parent
     uid, gid = os.getuid(), os.getgid()
 
-    # Inside container: run build_ports.py --in-container, then auditwheel repair the produced wheel,
-    # replace the raw linux_x86_64 wheel with the repaired manylinux wheel, and update the stamp file.
+    # Inside container:
+    #   1. Enable ccache masquerade symlinks (/opt/ccache-bin) without any header shadowing.
+    #   2. Run build_ports.py --in-container against unmodified installed runtime headers.
+    #   3. Run auditwheel repair targeting manylinux_2_34_x86_64.
+    #   4. Optionally run recipe import_test under PYTHON_JIT=on PYTHON_TRACE=on.
     inner_script = r"""
 set -euo pipefail
 PORT_NAME="$1"
 PYTHON_EXE="$2"
 PLAT="$3"
-FORCE_FLAG="$4"
-SMOKE_FLAG="$5"
+SMOKE_FLAG="$4"
 
-SHIM_INC="/tmp/pyjit-include-shim"
-mkdir -p "${SHIM_INC}/internal"
-cat > "${SHIM_INC}/internal/pycore_frame.h" <<'SHIMEOF'
-#pragma once
-#undef PyValue_IsNull
-#undef PyValue_IsObject
-#undef PyValue_IsInlineInt
-#undef PyValue_IsInlineFloat
-#include_next "internal/pycore_frame.h"
-SHIMEOF
-
-WRAP_BIN="/tmp/pyjit-cc-wrap"
-mkdir -p "$WRAP_BIN"
-for tool in gcc g++ cc c++ clang clang++; do
-  REAL_TOOL="$(command -v "$tool" || true)"
-  if [ -n "$REAL_TOOL" ]; then
-    cat > "${WRAP_BIN}/${tool}" <<WRAPEOF
-#!/bin/sh
-USE_SHIM=0
-for arg in "\$@"; do
-  case "\$arg" in
-    -c|-E|-S|*.c|*.cc|*.cpp|*.cxx|*.C|*.i|*.ii) USE_SHIM=1; break ;;
-  esac
-done
-if [ -n "\${CCACHE_DIR:-}" ] && [ "\${CCACHE_DISABLE:-0}" != "1" ] && [ "\${_PYJIT_IN_CCACHE:-0}" != "1" ]; then
-  export _PYJIT_IN_CCACHE=1
-  if [ "\$USE_SHIM" = "1" ]; then
-    exec /usr/bin/ccache "$REAL_TOOL" -I"$SHIM_INC" "\$@"
-  else
-    exec /usr/bin/ccache "$REAL_TOOL" "\$@"
-  fi
-else
-  if [ "\$USE_SHIM" = "1" ]; then
-    exec "$REAL_TOOL" -I"$SHIM_INC" "\$@"
-  else
-    exec "$REAL_TOOL" "\$@"
-  fi
+if [ -n "${CCACHE_DIR:-}" ] && [ "${CCACHE_DISABLE:-0}" != "1" ] && [ -d /opt/ccache-bin ]; then
+  export PATH="/opt/ccache-bin:${PATH}"
 fi
-WRAPEOF
-    chmod +x "${WRAP_BIN}/${tool}"
-  fi
-done
-export PATH="${WRAP_BIN}:${PATH}"
 
 if [ "$PORT_NAME" = "cryptography" ]; then
   CRYPTO_VENV="/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/ports-work/cryptography-cffi-venv"
@@ -258,13 +235,8 @@ ARGS=(
   --wheelhouse /wheelhouse
   --logs-dir /logs
   --no-smoke
+  "$PORT_NAME"
 )
-if [ "$FORCE_FLAG" = "1" ]; then
-  # Invalidate only the target port stamp so build_ports.py does not re-force
-  # already-repaired topological dependencies.
-  rm -f "/wheelhouse/.stamps/${PORT_NAME}.stamp"
-fi
-ARGS+=("$PORT_NAME")
 
 "${ARGS[@]}"
 
@@ -456,24 +428,88 @@ fi
             name,
             str(python_resolved),
             plat,
-            "1" if force else "0",
             "1" if smoke else "0",
         ]
     )
 
-    print(f"[manylinux:{container_kind}] building {name}=={version} (image={image}, plat={plat}, jobs={jobs})")
+    print(
+        f"[manylinux:{container_kind}] building {name}=={version} "
+        f"(image={image}, plat={plat}, jobs={jobs}, commit={rt_manifest['runtime_commit']})"
+    )
     subprocess.run(docker_cmd, check=True)
 
-    stamp_file = wheelhouse / ".stamps" / f"{name}.stamp"
     saved = json.loads(stamp_file.read_text(encoding="utf-8"))
     repaired_whl = wheelhouse / saved["wheel"]
     if not repaired_whl.is_file():
         raise FileNotFoundError(f"Expected repaired wheel missing: {repaired_whl}")
 
-    glibc_info = verify_wheel_glibc(repaired_whl, max_glibc=max_glibc)
+    # Ordered stage proofs: built -> repaired -> abi_verified -> elf_verified -> smoke_verified -> releasable
+    stages: dict[str, bool] = {
+        "built": True,
+        "repaired": True,
+        "abi_verified": False,
+        "elf_verified": False,
+        "smoke_verified": False,
+        "releasable": False,
+    }
+    stamp_payload: dict[str, object] = {
+        "schema_version": 1,
+        "name": name,
+        "version": version,
+        "wheel": repaired_whl.name,
+        "wheel_sha256": runtime_manifest.sha256_file(repaired_whl),
+        "wheel_size": repaired_whl.stat().st_size,
+        "recipe_hash": saved.get("hash"),
+        "runtime_commit": rt_manifest["runtime_commit"],
+        "headers_tree_sha256": rt_manifest["headers_tree_sha256"],
+        "python_bin_sha256": rt_manifest["python_bin_sha256"],
+        "soabi": rt_manifest["soabi"],
+        "ext_suffix": rt_manifest["ext_suffix"],
+        "builder_image": image,
+        "plat": plat,
+        "max_glibc_limit": f"GLIBC_{max_glibc}",
+        "stages": stages,
+        "releasable": False,
+        "verified_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    # Write unverified stamp first so any failure below leaves releasable=false on disk.
+    _write_json_atomic(stamp_json_file, stamp_payload)
+
+    abi_info = runtime_manifest.verify_wheel_abi(
+        repaired_whl,
+        soabi=str(rt_manifest["soabi"]),
+        ext_suffix=str(rt_manifest["ext_suffix"]),
+    )
+    stages["abi_verified"] = True
+    stamp_payload["abi"] = abi_info
+
+    elf_info = elf_audit.audit_wheel(repaired_whl, max_glibc=max_glibc)
+    stages["elf_verified"] = True
+    stamp_payload["elf_count"] = elf_info.elf_count
+    stamp_payload["max_glibc"] = elf_info.max_glibc_label
+
+    # Container smoke step succeeded above iff --smoke was enabled.
+    stages["smoke_verified"] = bool(smoke)
+
+    is_releasable = all(
+        stages[s] for s in ("built", "repaired", "abi_verified", "elf_verified", "smoke_verified")
+    )
+    stages["releasable"] = is_releasable
+    stamp_payload["releasable"] = is_releasable
+    stamp_payload["verified_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _write_json_atomic(stamp_json_file, stamp_payload)
+
+    # Mirror runtime identity onto build_ports.py's `.stamp` for traceability.
+    saved["runtime_commit"] = rt_manifest["runtime_commit"]
+    saved["headers_tree_sha256"] = rt_manifest["headers_tree_sha256"]
+    saved["soabi"] = rt_manifest["soabi"]
+    saved["releasable"] = is_releasable
+    _write_json_atomic(stamp_file, saved)
+
     print(
-        f"[glibc-ok] {repaired_whl.name}: {glibc_info['elf_count']} ELFs, "
-        f"max={glibc_info['max_glibc']} (<= GLIBC_{max_glibc})"
+        f"[verified] {repaired_whl.name}: {elf_info.elf_count} ELFs, "
+        f"max={elf_info.max_glibc_label} (<= GLIBC_{max_glibc}), "
+        f"abi={abi_info['tags']}, smoke={smoke}, releasable={is_releasable}"
     )
     return repaired_whl
 
@@ -488,6 +524,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--work-dir", type=Path, default=DEFAULT_WORK)
     parser.add_argument("--wheelhouse", type=Path, default=DEFAULT_WHEELHOUSE)
     parser.add_argument("--logs-dir", type=Path, default=DEFAULT_LOGS)
+    parser.add_argument(
+        "--runtime-manifest",
+        type=Path,
+        default=DEFAULT_RUNTIME_MANIFEST,
+        help=f"Path to runtime-manifest.json produced by package_standalone.py (default: {DEFAULT_RUNTIME_MANIFEST})",
+    )
     parser.add_argument("--plat", default="manylinux_2_34_x86_64", help="auditwheel target platform tag")
     parser.add_argument("--max-glibc", default="2.34", help="Maximum allowed GLIBC symbol version")
     parser.add_argument("--image", default=None, help="Override Docker builder image")
@@ -496,7 +538,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--smoke",
         action="store_true",
-        help="Run recipe import_test under PYTHON_JIT=on PYTHON_TRACE=on after auditwheel repair",
+        help="Run recipe import_test under PYTHON_JIT=on PYTHON_TRACE=on after auditwheel repair (required for releasable=true)",
     )
     parser.add_argument(
         "--shared-cache-dir",
@@ -521,12 +563,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    rt_manifest = runtime_manifest.load_runtime_manifest(args.runtime_manifest)
+    runtime_manifest.verify_python_matches_manifest(args.python, rt_manifest)
+
     recipes = load_recipes()
     ordered = topo_sort(args.ports, recipes)
     print(f"Target python    : {args.python}")
+    print(
+        f"Runtime manifest : {args.runtime_manifest} "
+        f"(commit={rt_manifest['runtime_commit']}, soabi={rt_manifest['soabi']}, "
+        f"headers={str(rt_manifest['headers_tree_sha256'])[:12]}...)"
+    )
     print(f"Wheelhouse       : {args.wheelhouse}")
     print(f"Build order ({len(ordered)}) : {', '.join(ordered)}")
 
+    requested = set(args.ports)
     built: list[Path] = []
     for name in ordered:
         _, rdata = recipes[name]
@@ -538,9 +589,10 @@ def main(argv: list[str] | None = None) -> int:
             work_dir=args.work_dir,
             wheelhouse=args.wheelhouse,
             logs_dir=args.logs_dir,
+            rt_manifest=rt_manifest,
             plat=args.plat,
             max_glibc=args.max_glibc,
-            force=args.force,
+            force=(args.force and name in requested),
             timeout_sec=args.timeout,
             image_override=args.image,
             jobs=args.jobs,

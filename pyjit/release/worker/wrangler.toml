@@ -2,8 +2,24 @@ name = "python-jit-pypi-mirror"
 main = "worker.js"
 compatibility_date = "2026-01-01"
 
-# Primary origin: single Cloudflare R2 bucket hosting simple/, packages/*.whl,
-# releases/python-jit-*.tar.zst, python-downloads.json, and manifest.json.
+# Unified custom domain serving both the PyJIT technical site (Workers Static Assets)
+# and the PEP 503/691 wheelhouse + standalone tarballs from one R2 bucket.
+routes = [
+  { pattern = "pyjit.rjp.io", custom_domain = true }
+]
+
+# Static site CDN: serves /, /benchmarks, /benchmarks/<slug>, /asm, /architecture,
+# /releases, /assets/*, /data/*, /favicon.svg directly from Cloudflare's edge with
+# ZERO Worker executions and ZERO R2 reads. Unmatched routes (/simple/*, /packages/*,
+# /releases/*.tar.*, /manifest.json, etc.) fall through to the Worker.
+[assets]
+directory = "../../../../python-boil-the-ocean/build/release-dist/site-staging"
+html_handling = "drop-trailing-slash"
+not_found_handling = "none"
+run_worker_first = false
+
+# Primary origin: single Cloudflare R2 bucket hosting site/, simple/, packages/*.whl,
+# releases/python-jit-*.tar.zst, python-downloads.json, manifest.json, and runtime-manifest.json.
 # Create once with: wrangler r2 bucket create python-jit-pypi
 [[r2_buckets]]
 binding = "PYJIT_BUCKET"
@@ -16,8 +32,3 @@ INDEX_CACHE_TTL = "300"
 # Optional fallback origins if R2 does not contain an object (e.g. GitHub Pages/Releases mirror):
 # STATIC_INDEX_BASE = "https://rjpower.github.io/cpython"
 # GITHUB_RELEASE_BASE = "https://github.com/rjpower/cpython/releases/download/python-jit-v0.1.0"
-
-# Custom domain route in Cloudflare (enable once DNS zone is attached):
-# routes = [
-#   { pattern = "pypi.python-jit.dev/*", zone_name = "python-jit.dev" }
-# ]

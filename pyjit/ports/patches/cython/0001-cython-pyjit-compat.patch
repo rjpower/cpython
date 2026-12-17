@@ -1,6 +1,224 @@
+diff -ruN a/Cython/Compiler/ExprNodes.py b/Cython/Compiler/ExprNodes.py
+--- a/Cython/Compiler/ExprNodes.py	2026-11-24 21:07:46.648216000 -0800
++++ b/Cython/Compiler/ExprNodes.py	2026-12-16 15:33:04.344212443 -0800
+@@ -3318,13 +3318,100 @@
+                 f"{result_name} = __Pyx_PyList_GET_ITEM_REF("
+                 f"{self.py_result()}, {self.counter_cname}, {self.may_be_unsafe_shared()});")
+         else:  # Tuple
+-            code.putln("#if CYTHON_ASSUME_SAFE_MACROS && !CYTHON_AVOID_BORROWED_REFS")
++            code.putln("#if CYTHON_USE_PYVALUE_UNBOXED")
++            code.putln(f"{result_name} = PyTuple_GetItemRef({self.py_result()}, {self.counter_cname});")
++            code.putln("#elif CYTHON_ASSUME_SAFE_MACROS && !CYTHON_AVOID_BORROWED_REFS")
+             code.putln(f"{result_name} = __Pyx_NewRef(PyTuple_GET_ITEM({self.py_result()}, {self.counter_cname}));")
+             code.putln("#else")
+             code.putln(f"{result_name} = __Pyx_PySequence_ITEM({self.py_result()}, {self.counter_cname});")
+             code.putln("#endif")
+         code.putln(f"{inc_dec}{self.counter_cname};")
+ 
++    def generate_iter_next_scalar_code(self, result_name, scalar_kind, target_type, code):
++        sequence_type = self.sequence.type
++        test_name = 'List' if sequence_type.is_pylist_type else 'Tuple'
++        assert self.counter_cname, "internal error: counter_cname temp not prepared"
++        if self.reversed:
++            code.putln(f"if ({self.counter_cname} < 0) break;")
++
++        final_size = f'__Pyx_Py{test_name}_GET_SIZE({self.py_result()})'
++        size_is_safe = False
++        if self.sequence.is_sequence_constructor:
++            item_count = len(self.sequence.args)
++            if self.sequence.mult_factor is None:
++                final_size = item_count
++                size_is_safe = True
++            elif isinstance(self.sequence.mult_factor.constant_result, int):
++                final_size = item_count * self.sequence.mult_factor.constant_result
++                size_is_safe = True
++
++        if size_is_safe:
++            code.putln("if (%s >= %s) break;" % (self.counter_cname, final_size))
++        else:
++            code.putln("{")
++            code.putln("Py_ssize_t %s = %s;" % (Naming.quick_temp_cname, final_size))
++            code.putln("#if !CYTHON_ASSUME_SAFE_SIZE")
++            code.putln(code.error_goto_if_neg(Naming.quick_temp_cname, self.pos))
++            code.putln("#endif")
++            code.putln("if (%s >= %s) break;" % (self.counter_cname, Naming.quick_temp_cname))
++            code.putln("}")
++
++        inc_dec = '--' if self.reversed else '++'
++        dst_ctype = target_type.empty_declaration_code()
++        if scalar_kind == 'double':
++            code.putln(f"#if CYTHON_USE_PYVALUE_UNBOXED && defined(Py{test_name}_GET_DOUBLE)")
++            code.putln("{")
++            code.putln(f"double __pyx_pv_d = Py{test_name}_GET_DOUBLE({self.py_result()}, {self.counter_cname});")
++            code.putln(f"{inc_dec}{self.counter_cname};")
++            code.putln(code.error_goto_if("(__pyx_pv_d == ((double)-1) && PyErr_Occurred())", self.pos))
++            code.putln(f"{result_name} = ({dst_ctype})__pyx_pv_d;")
++            code.putln("}")
++            code.putln("#else")
++            code.putln("{")
++            if test_name == 'List':
++                code.putln(
++                    f"PyObject *__pyx_pv_o = __Pyx_PyList_GET_ITEM_REF("
++                    f"{self.py_result()}, {self.counter_cname}, {self.may_be_unsafe_shared()});")
++            else:
++                code.putln(f"PyObject *__pyx_pv_o = __Pyx_PySequence_ITEM({self.py_result()}, {self.counter_cname});")
++            code.putln(f"{inc_dec}{self.counter_cname};")
++            code.putln(code.error_goto_if_null("__pyx_pv_o", self.pos))
++            code.putln("double __pyx_pv_d = PyFloat_AsDouble(__pyx_pv_o);")
++            code.putln("Py_DECREF(__pyx_pv_o);")
++            code.putln(code.error_goto_if("(__pyx_pv_d == ((double)-1) && PyErr_Occurred())", self.pos))
++            code.putln(f"{result_name} = ({dst_ctype})__pyx_pv_d;")
++            code.putln("}")
++            code.putln("#endif")
++        else:
++            code.putln(f"#if CYTHON_USE_PYVALUE_UNBOXED && defined(Py{test_name}_GET_INT64)")
++            code.putln("{")
++            code.putln("int64_t __pyx_pv_i = 0;")
++            code.putln(f"int __pyx_pv_rc = Py{test_name}_GET_INT64({self.py_result()}, {self.counter_cname}, &__pyx_pv_i);")
++            code.putln(f"{inc_dec}{self.counter_cname};")
++            code.putln(code.error_goto_if("__pyx_pv_rc < 0", self.pos))
++            code.putln(f"if (unlikely(!__Pyx_PyValue_CheckSignedRange(__pyx_pv_i, sizeof({dst_ctype})))) {{")
++            code.putln('PyErr_SetString(PyExc_OverflowError, "Python int too large to convert to C integer");')
++            code.putln(code.error_goto(self.pos))
++            code.putln("}")
++            code.putln(f"{result_name} = ({dst_ctype})__pyx_pv_i;")
++            code.putln("}")
++            code.putln("#else")
++            code.putln("{")
++            if test_name == 'List':
++                code.putln(
++                    f"PyObject *__pyx_pv_o = __Pyx_PyList_GET_ITEM_REF("
++                    f"{self.py_result()}, {self.counter_cname}, {self.may_be_unsafe_shared()});")
++            else:
++                code.putln(f"PyObject *__pyx_pv_o = __Pyx_PySequence_ITEM({self.py_result()}, {self.counter_cname});")
++            code.putln(f"{inc_dec}{self.counter_cname};")
++            code.putln(code.error_goto_if_null("__pyx_pv_o", self.pos))
++            code.putln("long long __pyx_pv_ll = PyLong_AsLongLong(__pyx_pv_o);")
++            code.putln("Py_DECREF(__pyx_pv_o);")
++            code.putln(code.error_goto_if("(__pyx_pv_ll == -1 && PyErr_Occurred())", self.pos))
++            code.putln(f"{result_name} = ({dst_ctype})__pyx_pv_ll;")
++            code.putln("}")
++            code.putln("#endif")
++
+     def generate_iter_next_result_code(self, result_name, code):
+         sequence_type = self.sequence.type
+         if self.reversed:
+@@ -15456,6 +15543,112 @@
+     def is_ephemeral(self):
+         return (self.type.is_unowned_view and not self.type.is_array) and self.arg.is_ephemeral()
+ 
++    def _pyvalue_scalar_kind(self):
++        if not self.is_temp or self.special_none_cvalue is not None:
++            return None
++        t = self.type
++        base_t = t.typedef_base_type if t.is_typedef else t
++        is_ext = getattr(t, 'typedef_is_external', False)
++        decl = t.empty_declaration_code() if is_ext else ""
++        if t.is_float and not t.is_complex:
++            if base_t in (PyrexTypes.c_double_type, PyrexTypes.c_float_type):
++                if not is_ext or decl in ('npy_float64', 'npy_float32', 'float64_t', 'float32_t'):
++                    return 'double'
++        elif (t.is_int and not t.is_enum and not t.is_unicode_char
++              and t is not PyrexTypes.c_bint_type and base_t is not PyrexTypes.c_bint_type):
++            if (isinstance(base_t, PyrexTypes.CIntType)
++                    and not base_t.is_enum and base_t.signed and 1 <= base_t.rank <= 4.5):
++                if not is_ext or decl in (
++                    'int8_t', 'int16_t', 'int32_t', 'int64_t',
++                    'npy_intp', 'npy_int64', 'npy_int32', 'Py_ssize_t', 'ssize_t',
++                ):
++                    return 'int64'
++        return None
++
++    def generate_evaluation_code(self, code):
++        scalar_kind = self._pyvalue_scalar_kind()
++        if scalar_kind is not None:
++            if (type(self.arg) is IndexNode
++                    and self.arg.type.is_pyobject
++                    and self.arg.index.type.is_int
++                    and not self.arg.in_nogil_context
++                    and (self.arg.base.type.is_pylist_type or self.arg.base.type.is_pytuple_type)):
++                idx_node = self.arg
++                idx_node.generate_subexpr_evaluation_code(code)
++                code.mark_pos(self.pos)
++                self.allocate_temp_result(code)
++                code.globalstate.use_utility_code(
++                    TempitaUtilityCode.load_cached("GetItemInt", "ObjectHandling.c"))
++                seq_name = "List" if idx_node.base.type.is_pylist_type else "Tuple"
++                idx_type = idx_node.index.type
++                if idx_node.is_temp:
++                    wraparound = int(
++                        bool(code.globalstate.directives['wraparound'])
++                        and idx_type.signed
++                        and not (isinstance(idx_node.index.constant_result, int)
++                                 and idx_node.index.constant_result >= 0))
++                    boundscheck = int(bool(code.globalstate.directives['boundscheck']))
++                else:
++                    wraparound = 0
++                    boundscheck = 0
++                dst_ctype = self.type.empty_declaration_code()
++                if scalar_kind == 'double':
++                    code.putln("{")
++                    code.putln(
++                        "double __pyx_pv_d = __Pyx_GetItemInt_%s_Double(%s, %s, %s, %d, %d, %d);" % (
++                            seq_name,
++                            idx_node.base.py_result(),
++                            idx_node.index.result(),
++                            idx_type.empty_declaration_code(),
++                            1 if idx_type.signed else 0,
++                            wraparound,
++                            boundscheck,
++                        ))
++                    code.putln(code.error_goto_if(
++                        "(__pyx_pv_d == ((double)-1) && PyErr_Occurred())", self.pos))
++                    code.putln("%s = (%s)__pyx_pv_d;" % (self.result(), dst_ctype))
++                    code.putln("}")
++                else:
++                    code.putln("{")
++                    code.putln("int64_t __pyx_pv_i = 0;")
++                    code.putln(
++                        "if (unlikely(__Pyx_GetItemInt_%s_Int64(%s, %s, %s, %d, %d, %d, &__pyx_pv_i) < 0)) %s" % (
++                            seq_name,
++                            idx_node.base.py_result(),
++                            idx_node.index.result(),
++                            idx_type.empty_declaration_code(),
++                            1 if idx_type.signed else 0,
++                            wraparound,
++                            boundscheck,
++                            code.error_goto(self.pos),
++                        ))
++                    code.putln("#ifdef Py_VALUE_COMPAT")
++                    code.putln(
++                        "if (unlikely(!__Pyx_PyValue_CheckSignedRange(__pyx_pv_i, sizeof(%s)))) {" % dst_ctype)
++                    code.putln('PyErr_SetString(PyExc_OverflowError, "Python int too large to convert to C integer");')
++                    code.putln(code.error_goto(self.pos))
++                    code.putln("}")
++                    code.putln("#endif")
++                    code.putln("%s = (%s)__pyx_pv_i;" % (self.result(), dst_ctype))
++                    code.putln("}")
++                idx_node.generate_subexpr_disposal_code(code)
++                idx_node.free_subexpr_temps(code)
++                return
++
++            if (type(self.arg) is NextNode
++                    and type(self.arg.iterator) is IteratorNode
++                    and not self.arg.iterator.type.is_ptr
++                    and not self.arg.iterator.type.is_array
++                    and (self.arg.iterator.sequence.type.is_pylist_type
++                         or self.arg.iterator.sequence.type.is_pytuple_type)):
++                code.mark_pos(self.pos)
++                self.allocate_temp_result(code)
++                self.arg.iterator.generate_iter_next_scalar_code(
++                    self.result(), scalar_kind, self.type, code)
++                return
++
++        super().generate_evaluation_code(code)
++
+     def generate_result_code(self, code):
+         from_py_function = None
+         # for certain source types, we can do better than the generic coercion
 diff -ruN a/Cython/Compiler/ModuleNode.py b/Cython/Compiler/ModuleNode.py
---- a/Cython/Compiler/ModuleNode.py	2026-12-12 10:12:41.445150329 -0800
-+++ b/Cython/Compiler/ModuleNode.py	2026-12-11 19:19:14.617053214 -0800
+--- a/Cython/Compiler/ModuleNode.py	2026-11-24 21:07:46.650215900 -0800
++++ b/Cython/Compiler/ModuleNode.py	2026-12-16 15:32:07.247016997 -0800
 @@ -3040,11 +3040,13 @@
              suite.generate_substructure(scope, code)
          code.putln("")
@@ -38,8 +256,8 @@ diff -ruN a/Cython/Compiler/ModuleNode.py b/Cython/Compiler/ModuleNode.py
      def generate_method_table(self, env, code):
          if env.is_c_class_scope and not env.pyfunc_entries:
 diff -ruN a/Cython/Utility/Builtins.c b/Cython/Utility/Builtins.c
---- a/Cython/Utility/Builtins.c	2026-12-12 10:12:41.445150329 -0800
-+++ b/Cython/Utility/Builtins.c	2026-12-12 10:13:06.174221943 -0800
+--- a/Cython/Utility/Builtins.c	2026-11-24 21:07:46.661769400 -0800
++++ b/Cython/Utility/Builtins.c	2026-12-16 15:32:07.247016997 -0800
 @@ -834,7 +834,7 @@
  
  ////////////// PySliceAccessors.proto /////////////////////////
@@ -50,8 +268,8 @@ diff -ruN a/Cython/Utility/Builtins.c b/Cython/Utility/Builtins.c
  #define __Pyx_PySlice_Stop(o) PyObject_GetAttr(o, PYIDENT("stop"))
  #define __Pyx_PySlice_Step(o) PyObject_GetAttr(o, PYIDENT("step"))
 diff -ruN a/Cython/Utility/Coroutine.c b/Cython/Utility/Coroutine.c
---- a/Cython/Utility/Coroutine.c	2026-12-12 10:12:41.446150331 -0800
-+++ b/Cython/Utility/Coroutine.c	2026-12-12 10:13:25.406277621 -0800
+--- a/Cython/Utility/Coroutine.c	2026-11-24 21:07:46.661769400 -0800
++++ b/Cython/Utility/Coroutine.c	2026-12-16 15:32:07.248017001 -0800
 @@ -630,7 +630,7 @@
              value = Py_None;
          }
@@ -79,8 +297,8 @@ diff -ruN a/Cython/Utility/Coroutine.c b/Cython/Utility/Coroutine.c
  #endif
      *pvalue = value;
 diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
---- a/Cython/Utility/CythonFunction.c	2026-12-12 10:12:41.446150331 -0800
-+++ b/Cython/Utility/CythonFunction.c	2026-12-12 10:13:06.272222227 -0800
+--- a/Cython/Utility/CythonFunction.c	2026-11-24 21:07:46.662215700 -0800
++++ b/Cython/Utility/CythonFunction.c	2026-12-16 15:32:07.248017001 -0800
 @@ -39,7 +39,7 @@
  
  // These macros are intended to be used within this utility code 
@@ -260,9 +478,9 @@ diff -ruN a/Cython/Utility/CythonFunction.c b/Cython/Utility/CythonFunction.c
      #endif
      {"__signatures__", (getter)__Pyx_FusedFunction_get_signatures, NULL, 0, 0},
 diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
---- a/Cython/Utility/ModuleSetupCode.c	2026-12-12 10:12:41.447150335 -0800
-+++ b/Cython/Utility/ModuleSetupCode.c	2026-12-12 10:13:06.126221804 -0800
-@@ -471,6 +471,31 @@
+--- a/Cython/Utility/ModuleSetupCode.c	2026-11-24 21:07:46.663215900 -0800
++++ b/Cython/Utility/ModuleSetupCode.c	2026-12-16 15:33:04.311212330 -0800
+@@ -471,6 +471,35 @@
    #endif
  #endif
  
@@ -284,7 +502,11 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
 +  #define CYTHON_USE_PYTYPE_LOOKUP 0
 +  #define CYTHON_OPAQUE_CFUNC_OBJECT 1
 +  #define CYTHON_OPAQUE_SLICE_AND_EXC 1
-+  #define CYTHON_USE_PYVALUE_UNBOXED 1
++  #if !CYTHON_COMPILING_IN_LIMITED_API
++    #define CYTHON_USE_PYVALUE_UNBOXED 1
++  #else
++    #define CYTHON_USE_PYVALUE_UNBOXED 0
++  #endif
 +#else
 +  #define CYTHON_OPAQUE_CFUNC_OBJECT (CYTHON_COMPILING_IN_LIMITED_API || CYTHON_COMPILING_IN_GRAAL)
 +  #define CYTHON_OPAQUE_SLICE_AND_EXC (CYTHON_COMPILING_IN_LIMITED_API)
@@ -294,28 +516,21 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
  #if CYTHON_USE_PYLONG_INTERNALS
    /* These short defines from the PyLong header can easily conflict with other code */
    #undef SHIFT
-@@ -881,14 +906,37 @@
+@@ -881,14 +910,30 @@
  #define __Pyx_PyCFunction_CheckExact(func) PyCFunction_CheckExact(func)
  #define __Pyx_CyOrPyCFunction_Check(func)  PyCFunction_Check(func)
  
 -#if CYTHON_COMPILING_IN_CPYTHON
 +#ifdef Py_VALUE_COMPAT
 +#include <cpython/pyvalue_borrow_compat.h>
-+#ifndef PyMethod_GET_SELF
-+#  define PyMethod_GET_SELF(meth) _PyValueCompat_Borrow(PyMethod_GetSelfRef((meth)))
-+#endif
-+#ifndef PyMethod_Self
-+#  define PyMethod_Self(meth) _PyValueCompat_Borrow(PyMethod_GetSelfRef((meth)))
-+#endif
-+#ifndef PyCFunction_GetSelf
-+#  define PyCFunction_GetSelf(func) _PyValueCompat_CFunctionGetSelf((func))
-+#endif
-+#ifndef PyCell_GET
-+#  define PyCell_GET(cell) _PyValueCompat_Borrow(PyCell_Get((cell)))
-+#endif
-+#ifndef PyCell_SET
-+#  define PyCell_SET(cell, val) ((void)PyCell_Set((cell), (val)))
-+#endif
++
++static CYTHON_INLINE int __Pyx_PyValue_CheckSignedRange(int64_t v, size_t size_bytes) {
++    if (size_bytes >= sizeof(int64_t)) return 1;
++    unsigned int bits = (unsigned int)(size_bytes * 8 - 1);
++    int64_t hi = (int64_t)((((uint64_t)1) << bits) - 1);
++    int64_t lo = -hi - 1;
++    return v >= lo && v <= hi;
++}
 +
 +#define __Pyx_CyOrPyCFunction_GET_FUNCTION(func)  PyCFunction_GET_FUNCTION(func)
 +#define __Pyx_CyOrPyCFunction_GET_FLAGS(func)     PyCFunction_GET_FLAGS(func)
@@ -334,7 +549,7 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
  #define __Pyx_CyOrPyCFunction_GET_FLAGS(func)  (((PyCFunctionObject*)(func))->m_ml->ml_flags)
  static CYTHON_INLINE PyObject* __Pyx_CyOrPyCFunction_GET_SELF(PyObject *func) {
      return (__Pyx_CyOrPyCFunction_GET_FLAGS(func) & METH_STATIC) ? NULL : ((PyCFunctionObject*)func)->m_self;
-@@ -1011,7 +1059,7 @@
+@@ -1011,7 +1056,7 @@
  #define __Pyx_PyNumber_Divide(x,y)         PyNumber_TrueDivide(x,y)
  #define __Pyx_PyNumber_InPlaceDivide(x,y)  PyNumber_InPlaceTrueDivide(x,y)
  
@@ -343,7 +558,7 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
  // _PyDict_GetItem_KnownHash() existed from CPython 3.5 to 3.12, but it was
  // dropping exceptions in 3.5. Since 3.6, exceptions are kept.
  #define __Pyx_PyDict_GetItemStrWithError(dict, name)  _PyDict_GetItem_KnownHash(dict, name, ((PyASCIIObject *) name)->hash)
-@@ -1631,38 +1679,46 @@
+@@ -1631,8 +1676,11 @@
  }
  
  static CYTHON_INLINE int __Pyx_IsSubtype(PyTypeObject *a, PyTypeObject *b) {
@@ -356,12 +571,7 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
      mro = a->tp_mro;
      if (likely(mro)) {
          Py_ssize_t i, n;
-         n = PyTuple_GET_SIZE(mro);
-         for (i = 0; i < n; i++) {
-             if (PyTuple_GET_ITEM(mro, i) == (PyObject *)b)
-                 return 1;
-         }
-         return 0;
+@@ -1645,11 +1693,15 @@
      }
      // should only get here for incompletely initialised types, i.e. never under normal usage patterns
      return __Pyx_InBases(a, b);
@@ -378,13 +588,7 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
      mro = cls->tp_mro;
      if (likely(mro)) {
          Py_ssize_t i, n;
-         n = PyTuple_GET_SIZE(mro);
-         for (i = 0; i < n; i++) {
-             PyObject *base = PyTuple_GET_ITEM(mro, i);
-             if (base == (PyObject *)a || base == (PyObject *)b)
-                 return 1;
-         }
-         return 0;
+@@ -1663,6 +1715,7 @@
      }
      // should only get here for incompletely initialised types, i.e. never under normal usage patterns
      return __Pyx_InBases(cls, a) || __Pyx_InBases(cls, b);
@@ -392,7 +596,7 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
  }
  #endif
  
-@@ -2665,7 +2723,7 @@
+@@ -2665,7 +2718,7 @@
        #endif
          (a, p, k, l, s, f, code, c, n, v, fv, cell, fn, name, name, fline, lnos, EMPTY(bytes));
  
@@ -402,9 +606,95 @@ diff -ruN a/Cython/Utility/ModuleSetupCode.c b/Cython/Utility/ModuleSetupCode.c
          result->_co_firsttraceable = 0;
      #endif
 diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
---- a/Cython/Utility/ObjectHandling.c	2026-12-12 10:12:41.448150337 -0800
-+++ b/Cython/Utility/ObjectHandling.c	2026-12-12 10:13:06.325222380 -0800
-@@ -974,7 +974,7 @@
+--- a/Cython/Utility/ObjectHandling.c	2026-11-24 21:07:46.663215900 -0800
++++ b/Cython/Utility/ObjectHandling.c	2026-12-16 15:33:04.322212368 -0800
+@@ -479,6 +479,21 @@
+ 
+ static CYTHON_INLINE PyObject *__Pyx_GetItemInt_{{type}}_Fast(PyObject *o, Py_ssize_t i,
+                                                               int wraparound, int boundscheck, int unsafe_shared);
++
++#define __Pyx_GetItemInt_{{type}}_Double(o, i, type, is_signed, wraparound, boundscheck) \
++    (__Pyx_fits_Py_ssize_t(i, type, is_signed) ? \
++    __Pyx_GetItemInt_{{type}}_Double_Fast(o, (Py_ssize_t)(i), wraparound, boundscheck) : \
++    (PyErr_SetString(PyExc_IndexError, "{{ type.lower() }} index out of range"), -1.0))
++
++#define __Pyx_GetItemInt_{{type}}_Int64(o, i, type, is_signed, wraparound, boundscheck, out) \
++    (__Pyx_fits_Py_ssize_t(i, type, is_signed) ? \
++    __Pyx_GetItemInt_{{type}}_Int64_Fast(o, (Py_ssize_t)(i), wraparound, boundscheck, (out)) : \
++    (PyErr_SetString(PyExc_IndexError, "{{ type.lower() }} index out of range"), -1))
++
++static CYTHON_INLINE double __Pyx_GetItemInt_{{type}}_Double_Fast(PyObject *o, Py_ssize_t i,
++                                                                  int wraparound, int boundscheck);
++static CYTHON_INLINE int __Pyx_GetItemInt_{{type}}_Int64_Fast(PyObject *o, Py_ssize_t i,
++                                                              int wraparound, int boundscheck, int64_t *out);
+ {{endfor}}
+ 
+ static PyObject *__Pyx_GetItemInt_Generic(PyObject *o, PyObject* j);
+@@ -520,7 +535,9 @@
+     return __Pyx_PyList_GetItemRef(o, wrapped_i);
+ 
+     {{else}}
+-    #if CYTHON_ASSUME_SAFE_MACROS && !CYTHON_COMPILING_IN_LIMITED_API
++    #if CYTHON_USE_PYVALUE_UNBOXED
++    return PyTuple_GetItemRef(o, wrapped_i);
++    #elif CYTHON_ASSUME_SAFE_MACROS && !CYTHON_COMPILING_IN_LIMITED_API
+     return PySequence_ITEM(o, wrapped_i);
+     #else
+     // PySequence_GetItem() handles wrap-around, but we already did above.
+@@ -555,6 +572,52 @@
+     return PySequence_GetItem(o, i);
+ #endif
+ }
++
++static CYTHON_INLINE double __Pyx_GetItemInt_{{type}}_Double_Fast(PyObject *o, Py_ssize_t i,
++                                                                  int wraparound, int boundscheck) {
++#if CYTHON_USE_PYVALUE_UNBOXED && defined(Py{{type}}_GET_DOUBLE)
++    Py_ssize_t wrapped_i = i;
++    Py_ssize_t size = (wraparound | boundscheck) ? Py{{type}}_GET_SIZE(o) : -1;
++    if (wraparound & unlikely(i < 0)) {
++        wrapped_i += size;
++    }
++    if ((!boundscheck) || likely(__Pyx_is_valid_index(wrapped_i, size))) {
++        return Py{{type}}_GET_DOUBLE(o, wrapped_i);
++    }
++    PyErr_SetString(PyExc_IndexError, "{{ type.lower() }} index out of range");
++    return -1.0;
++#else
++    PyObject *item = __Pyx_GetItemInt_{{type}}_Fast(o, i, wraparound, boundscheck, 0);
++    if (unlikely(!item)) return -1.0;
++    double res = PyFloat_AsDouble(item);
++    Py_DECREF(item);
++    return res;
++#endif
++}
++
++static CYTHON_INLINE int __Pyx_GetItemInt_{{type}}_Int64_Fast(PyObject *o, Py_ssize_t i,
++                                                              int wraparound, int boundscheck, int64_t *out) {
++#if CYTHON_USE_PYVALUE_UNBOXED && defined(Py{{type}}_GET_INT64)
++    Py_ssize_t wrapped_i = i;
++    Py_ssize_t size = (wraparound | boundscheck) ? Py{{type}}_GET_SIZE(o) : -1;
++    if (wraparound & unlikely(i < 0)) {
++        wrapped_i += size;
++    }
++    if ((!boundscheck) || likely(__Pyx_is_valid_index(wrapped_i, size))) {
++        return Py{{type}}_GET_INT64(o, wrapped_i, out);
++    }
++    PyErr_SetString(PyExc_IndexError, "{{ type.lower() }} index out of range");
++    return -1;
++#else
++    PyObject *item = __Pyx_GetItemInt_{{type}}_Fast(o, i, wraparound, boundscheck, 0);
++    if (unlikely(!item)) return -1;
++    long long v = PyLong_AsLongLong(item);
++    Py_DECREF(item);
++    if (unlikely(v == -1 && PyErr_Occurred())) return -1;
++    *out = (int64_t)v;
++    return 0;
++#endif
++}
+ {{endfor}}
+ 
+ #if CYTHON_USE_TYPE_SLOTS && !CYTHON_COMPILING_IN_PYPY
+@@ -974,7 +1037,7 @@
  
      PyObject *res = Py{{Type}}_New(n);
      if (unlikely(res == NULL)) return NULL;
@@ -413,7 +703,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
      __Pyx_copy_object_array(src, ((Py{{Type}}Object*)res)->ob_item, n);
      #else
      Py_ssize_t i;
-@@ -994,7 +994,7 @@
+@@ -994,7 +1057,7 @@
  
  /////////////// SliceTupleAndList.proto ///////////////
  
@@ -422,7 +712,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
  static CYTHON_INLINE PyObject* __Pyx_PyList_GetSlice(PyObject* src, Py_ssize_t start, Py_ssize_t stop);
  static CYTHON_INLINE PyObject* __Pyx_PyTuple_GetSlice(PyObject* src, Py_ssize_t start, Py_ssize_t stop);
  #else
-@@ -1007,7 +1007,7 @@
+@@ -1007,7 +1070,7 @@
  //@requires: TupleFromArray
  //@requires: Synchronization.c::CriticalSections
  
@@ -431,7 +721,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
  static CYTHON_INLINE void __Pyx_crop_slice(Py_ssize_t* _start, Py_ssize_t* _stop, Py_ssize_t* _length) {
      Py_ssize_t start = *_start, stop = *_stop, length = *_length;
      if (start < 0) {
-@@ -1937,7 +1937,7 @@
+@@ -1937,7 +2000,7 @@
          return -1;
      result = method;
  // FIXME: use functionality from CythonFunction.c/ClassMethod
@@ -440,7 +730,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
      if (likely(__Pyx_TypeCheck(method, &PyMethodDescr_Type)))
      {
          PyMethodDescrObject *descr = (PyMethodDescrObject*) method;
-@@ -2264,7 +2264,7 @@
+@@ -2264,7 +2327,7 @@
      // which is known at compile-time. So the branches below will typically
      // be optimized away.
      Py_ssize_t nargs = __Pyx_PyVectorcall_NARGS(nargsf);
@@ -449,7 +739,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
      if (nargs == 0 && kwargs == NULL) {
          if (__Pyx_CyOrPyCFunction_Check(func) && likely( __Pyx_CyOrPyCFunction_GET_FLAGS(func) & METH_NOARGS))
              return __Pyx_PyObject_CallMethO(func, NULL);
-@@ -3367,9 +3367,9 @@
+@@ -3367,9 +3430,9 @@
      }
      if (pkey && pvalue) {
          *pkey = __Pyx_PySequence_ITEM(next, 0);
@@ -461,7 +751,7 @@ diff -ruN a/Cython/Utility/ObjectHandling.c b/Cython/Utility/ObjectHandling.c
          Py_DECREF(next);
      } else if (pkey) {
          *pkey = next;
-@@ -3394,11 +3394,15 @@
+@@ -3394,11 +3457,15 @@
  
  #else // !CYTHON_AVOID_BORROWED_REFS
  static int __Pyx_PyDict_NextRef(PyObject *p, Py_ssize_t *ppos, PyObject **pkey, PyObject **pvalue) {

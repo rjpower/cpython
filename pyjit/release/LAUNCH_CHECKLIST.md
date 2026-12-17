@@ -1,17 +1,29 @@
 # `python-jit` Public Rollout Runbook (Cloudflare R2 + Workers + PyPI CLI)
 
-Copy-pasteable launch checklist for publishing the staged **`manylinux_2_34`** (`GLIBC <= 2.34`) `python-jit` release built from Iter 28 golden **`6fe97d5c860`**.
+Copy-pasteable launch checklist for publishing the hardened **`manylinux_2_34`** (`GLIBC <= 2.34`) `python-jit` release built from Iter 30 golden **`bbf9a744fa5`** (`tags/pyjit-golden-20261216-iter30`).
 
 ## Staged Release Snapshot (Verified)
 
 | Artifact | Value |
 |---|---|
-| Interpreter commit | `6fe97d5c860` (`tags/pyjit-golden-20261216-iter28`, Clang 22.1.8 Full-LTO + PGO + mimalloc + shapes) |
-| Standalone tarball | `releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst` (**20.16 MiB**, **95/95 ELFs `<= GLIBC_2.34`**, 16 bundled libs) |
-| Tarball SHA-256 | `7a3901fd7b3b88e9344438e340feb682f42b0ab194014623b478af8e8a9e976e` |
-| `manylinux_2_34` wheelhouse | **70/70** stamped & SHA-256 verified wheels (**433.98 MiB**, **609/609 ELFs `<= GLIBC_2.34`**) |
-| Staged bucket root | `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/r2-staging` (**454.14 MiB** total) |
+| Interpreter commit | `bbf9a744fa5` (`tags/pyjit-golden-20261216-iter30`, Clang 22.1.8 Full-LTO + dual-mode PGO + mimalloc + shapes) |
+| `SOABI` / `EXT_SUFFIX` | `boilvalrc3-316-x86_64-linux-gnu` / `.boilvalrc3-316-x86_64-linux-gnu.so` (`.abi3.so` disabled) |
+| Standalone tarball | `releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst` (**20.19 MiB** / `21,175,087` bytes, **95/95 ELFs `<= GLIBC_2.34`**, 16 bundled libs) |
+| Tarball SHA-256 | `3c1897909b5e79a100fd3f2d8d544f4d9dff7bf6576a21a0524c4019a9cb8c70` |
+| Runtime manifest | `runtime-manifest.json` (`python_bin_sha256=a3dca63f6fde...`, `headers_tree_sha256=3ef43642f223...`, 340 headers) |
+| `manylinux_2_34` wheelhouse | **70/70** `releasable: true` wheels bound to `bbf9a744fa5` (**434.10 MiB**, **609/609 ELFs `<= GLIBC_2.34`**, 100% SHA-256 verified across `manifest.json`, PEP 691 `index.json`, PEP 503 `index.html`) |
+| Fail-closed ELF audit | **704/704 total ELFs** (95 tarball + 609 wheel) audited via shared fail-closed `pyjit/release/elf_audit.py` (`<= GLIBC_2.34`, zero header shadow shim) |
+| Staged bucket root | `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/r2-staging` (**454.30 MiB** total) |
+| `ports-ccache` reuse | `571 / 8,190` (6.97%) -> `4,317 / 19,871` (21.73%; **+3,746 rebuild hits / 32.1%**, 1.2 GiB populated) |
+| Stock `ubuntu:22.04` E2E | Offline (`--network=none`, glibc 2.35, zero apt packages): standalone boot (`ssl`, `sqlite3`, `zstd`, `JIT=True`) + **16/16 flagship packages PASS** + Cython unboxed scalar micro-probes (**0.373–0.438 ms** for 400k floats/ints) |
 | Target origin / R2 bucket | `https://pypi.python-jit.dev` / R2 bucket `python-jit-pypi` |
+
+### Hardening & Value-Aware Cython Highlights (Iter 30)
+
+- **Zero header shadow shim (`A04`)**: Removed `/tmp/pyjit-include-shim/internal/pycore_frame.h` and compiler wrappers from `build_manylinux_wheel.py`; all 70 wheels compile cleanly against unmodified `bbf9a744fa5` headers with `/opt/ccache-bin` masquerade symlinks.
+- **Single-source fail-closed ELF audit (`A02`)**: Consolidated all `readelf -h -V` and `ldd` checks into `pyjit/release/elf_audit.py` (imported by `package_standalone.py`, `build_manylinux_wheel.py`, and `stage_r2.py`); unreadable/corrupted/truncated ELFs and timeouts fail loudly.
+- **Verified runtime-to-wheel provenance (`A02` / Tier-1 #5)**: `package_standalone.py` emits `runtime-manifest.json`; `build_manylinux_wheel.py` records ordered stage proofs (`built -> repaired -> abi_verified -> elf_verified -> smoke_verified -> releasable`) in `.stamps/<port>.stamp.json`; `stage_r2.py` refuses any unstamped, non-releasable, or wrong-runtime wheel.
+- **Value-aware Cython 3.3.2 (`Perf Rank 3`)**: Updated `pyjit/ports/patches/cython/0001-cython-pyjit-compat.patch` to emit zero-PLT inline `PyList_GET_DOUBLE` / `PyTuple_GET_DOUBLE` / `PyList_GET_INT64` / `PyTuple_GET_INT64` (and `PyTuple_GetItemRef`), raising `PyValue` scalar API adoption from `0/70` to `16/70` wheels (cold fallback symbols imported while inline scalar paths execute zero PLT/box ops).
 
 ---
 
@@ -66,27 +78,29 @@ Uncomment the custom domain `routes` block in `pyjit/release/worker/wrangler.tom
 ### 4. Live End-to-End Verification
 
 ```bash
-# Verify R2 + Worker endpoints (PEP 691 JSON, python-downloads.json, tarball Range/HEAD):
+# Verify R2 + Worker endpoints (PEP 691 JSON, python-downloads.json, runtime-manifest.json, tarball HEAD):
 curl -fsSI https://pypi.python-jit.dev/releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst
+curl -fsS https://pypi.python-jit.dev/runtime-manifest.json | head -c 300; echo
 curl -fsS -H "Accept: application/vnd.pypi.simple.v1+json" https://pypi.python-jit.dev/simple/ | head -c 300; echo
 
 # Verify zero-config end-user launcher via uvx:
 uvx python-jit doctor
 uvx python-jit run \
   --with numpy --with scipy --with pandas --with scikit-learn \
-  --with torch --with pyarrow --with duckdb --with polars \
+  --with torch --with pyarrow --with duckdb --with polars==1.42.1 \
   --with msgspec --with lxml --with sqlalchemy --with psycopg --with psycopg-c --with hiredis \
-  -c 'import sys, numpy, scipy, pandas, sklearn, torch, pyarrow, duckdb, polars, msgspec, lxml, sqlalchemy, psycopg, psycopg_c, hiredis; print("LIVE OK:", sys._git, "JIT:", sys._jit.is_enabled())'
+  --with orjson --with asyncpg --with cython \
+  -c 'import sys, numpy, scipy, pandas, sklearn, torch, pyarrow, duckdb, polars, msgspec, lxml, sqlalchemy, psycopg, psycopg_c, hiredis, orjson, asyncpg, Cython; print("LIVE OK:", sys._git, "JIT:", sys._jit.is_enabled())'
 ```
 
 ---
 
 ## Optional Pre-Release `SOABI=pyjit-316-*` Flip Note
 
-Current staged artifacts use the internal development tag `SOABI=boilvalrc3-316-x86_64-linux-gnu` so existing `boilvalrc3-316` benchmark containers stay intact. Before cutting a public `v0.1.0` tag:
+Current staged artifacts match `tj95` (`bbf9a744fa5`) with `SOABI=boilvalrc3-316-x86_64-linux-gnu` so zero patches to `worktrees/tj95` are needed and existing benchmark containers stay intact. Flipping `SOABI=pyjit-316-*` remains an optional 1-line tag-cutover step before cutting a public `v0.1.0` tag:
 
-1. **Flip `SOABI` / `ALT_SOABI`** from `boilvalrc3-` to `pyjit-` in `configure.ac` (lines 7063 & 7071) and regenerate `configure` (lines 29183 & 29192) -> produces `.pyjit-316-x86_64-linux-gnu.so`.
+1. **Flip `SOABI` / `ALT_SOABI`** from `boilvalrc3-` to `pyjit-` in `configure.ac` (lines 7063 & 7071) and regenerate `configure` -> produces `.pyjit-316-x86_64-linux-gnu.so`.
 2. **Update the two SOABI test assertions** in `Lib/test/test_rc_runtime.py:60-63` and `Lib/test/test_importlib/extension/test_finder.py:72` from `boilvalrc3-` to `pyjit-`.
 3. **Keep `.abi3.so` disabled** in `Python/dynload_shlib.c:39-49` (`_PyImport_DynLoadFiletab[]` admits only `"." SOABI ".so"` and `"." ALT_SOABI ".so"`).
-4. **Fix Cython `pycore_frame.h` header guard in `tj95`** (recommended before external users compile Cython extensions): `#undef PyValue_IsNull`, `PyValue_IsObject`, `PyValue_IsInlineInt`, `PyValue_IsInlineFloat` before declaring internal functions in `Include/internal/pycore_pyvalue.h` and `Include/internal/pycore_value.h` (currently handled inside `build_manylinux_wheel.py` via a container-local `#include_next` shim).
-5. Rebuild `tj95-manylinux-prefix`, re-run `package_standalone.py --bundle-libs --max-glibc 2.34`, rebuild wheels with `build_manylinux_wheel.py --force` (warmed by `ports-ccache`), re-run `stage_r2.py`, and execute Steps 1–4 above.
+4. *(Resolved in Iter 30)* Cython `pycore_frame.h` header interoperability is fixed directly in `bbf9a744fa5` headers (`070504ed718` + Iter 30A `#undef` guards) and the release shadow-header workaround has been completely stripped from `build_manylinux_wheel.py`.
+5. Rebuild `tj95-manylinux-prefix`, re-run `package_standalone.py --bundle-libs --max-glibc 2.34` (emits updated `runtime-manifest.json`), rebuild wheels with `build_manylinux_wheel.py --force --smoke` (warmed by 1.2 GiB `ports-ccache`), re-run `stage_r2.py`, and execute Steps 1–4 above.

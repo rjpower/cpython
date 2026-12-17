@@ -1,8 +1,33 @@
 const SIMPLE_JSON_CT = "application/vnd.pypi.simple.v1+json";
 const HTML_CT = "text/html; charset=utf-8";
 const JSON_CT = "application/json; charset=utf-8";
+const MAX_CACHE_BYTES = 512 * 1024 * 1024; // Cloudflare Cache API 512 MiB per-object ceiling
 
-let cachedTier0 = { expires: 0, set: new Set() };
+const tier0CacheByEnv = new WeakMap();
+
+const SITE_CONTENT_TYPES = {
+  ".html": HTML_CT,
+  ".htm": HTML_CT,
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".json": JSON_CT,
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".txt": "text/plain; charset=utf-8",
+  ".py": "text/x-python; charset=utf-8",
+  ".asm": "text/plain; charset=utf-8",
+  ".s": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".gz": "application/gzip",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+};
 
 const normalizeName = (name) =>
   decodeURIComponent(name).toLowerCase().replace(/[-_.]+/g, "-").replace(/^-+|-+$/g, "");
@@ -17,6 +42,42 @@ const escapeHtml = (s) =>
 
 function isSafeFilename(name) {
   return Boolean(name) && !name.includes("/") && !name.includes("\\") && !name.includes("..");
+}
+
+function sanitizeSitePath(pathname) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+  if (decoded.includes("\\") || decoded.includes("\0")) return null;
+  const parts = decoded.split("/").filter((seg) => seg.length > 0);
+  for (const seg of parts) {
+    if (seg === "." || seg === "..") return null;
+  }
+  return parts;
+}
+
+function contentTypeForSiteKey(key) {
+  const lower = key.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot >= 0) {
+    const ext = lower.slice(dot);
+    if (SITE_CONTENT_TYPES[ext]) return SITE_CONTENT_TYPES[ext];
+  }
+  return "application/octet-stream";
+}
+
+function cacheControlForSiteKey(key, ttl) {
+  const lower = key.toLowerCase();
+  if (lower.startsWith("site/assets/fonts/")) {
+    return "public, max-age=31536000, immutable";
+  }
+  if (lower.startsWith("site/assets/") || lower.startsWith("site/data/raw/")) {
+    return "public, max-age=3600";
+  }
+  return `public, max-age=${ttl}`;
 }
 
 function isTier0LinuxWheel(filename) {
@@ -68,15 +129,17 @@ async function fetchStaticObject(env, key, ttl) {
 }
 
 async function getTier0Allowlist(env, ttl) {
+  const cacheKey = env.PYJIT_BUCKET || env;
+  const cached = tier0CacheByEnv.get(cacheKey);
   const now = Date.now();
-  if (now < cachedTier0.expires) return cachedTier0.set;
+  if (cached && now < cached.expires) return cached.set;
   const set = new Set();
   const obj = await fetchStaticObject(env, "manifest.json", ttl);
   if (obj) {
     const manifest = JSON.parse(new TextDecoder().decode(obj.body));
     for (const pkg of manifest.tier0_allowlist || []) set.add(normalizeName(pkg));
   }
-  cachedTier0 = { expires: now + 60_000, set };
+  tier0CacheByEnv.set(cacheKey, { expires: now + 60_000, set });
   return set;
 }
 
@@ -132,7 +195,7 @@ async function streamR2Binary(request, env, key, contentType, cacheControl) {
   });
   if (obj.httpEtag) headers.set("ETag", obj.httpEtag);
 
-  if (!isHead && obj.range) {
+  if (!isHead && rangeHdr && obj.range) {
     const offset = obj.range.offset ?? 0;
     const length = obj.range.length ?? obj.size - offset;
     if (length <= 0 || offset < 0 || offset >= obj.size) {
@@ -265,37 +328,186 @@ async function handleRootJson(request, env, key, ttl) {
   return respond(request.method, obj.body, JSON_CT, `public, max-age=${ttl}`, extra);
 }
 
+async function serveSiteKey(request, env, key, ttl) {
+  const obj = await fetchStaticObject(env, key, ttl);
+  if (!obj) return null;
+  const extra = obj.etag ? { ETag: obj.etag } : {};
+  return respond(
+    request.method,
+    obj.body,
+    contentTypeForSiteKey(key),
+    cacheControlForSiteKey(key, ttl),
+    extra,
+  );
+}
+
+async function handleSiteRequest(request, env, url, ttl) {
+  const parts = sanitizeSitePath(url.pathname);
+  if (parts === null) return new Response("Bad Request", { status: 400 });
+
+  // Root landing page: prefer site/index.html, then legacy index.html, then built-in fallback.
+  if (parts.length === 0 || (parts.length === 1 && parts[0] === "index.html")) {
+    const siteHome = await serveSiteKey(request, env, "site/index.html", ttl);
+    if (siteHome) return siteHome;
+    const legacyHome = await fetchStaticObject(env, "index.html", ttl);
+    if (legacyHome) {
+      const extra = legacyHome.etag ? { ETag: legacyHome.etag } : {};
+      return respond(request.method, legacyHome.body, HTML_CT, `public, max-age=${ttl}`, extra);
+    }
+    return respond(request.method, landingPage(url.origin), HTML_CT, `public, max-age=${ttl}`);
+  }
+
+  const joined = parts.join("/");
+  const lastSeg = parts[parts.length - 1];
+  const hasExt = lastSeg.includes(".") && !lastSeg.startsWith(".");
+
+  if (hasExt) {
+    const direct = await serveSiteKey(request, env, `site/${joined}`, ttl);
+    if (direct) return direct;
+  } else {
+    const dirIndex = await serveSiteKey(request, env, `site/${joined}/index.html`, ttl);
+    if (dirIndex) return dirIndex;
+    const exactFile = await serveSiteKey(request, env, `site/${joined}`, ttl);
+    if (exactFile) return exactFile;
+  }
+
+  // SPA fallback for dynamic benchmark detail sub-routes (/benchmarks/<name>).
+  if (parts[0] === "benchmarks" && parts.length >= 2) {
+    const detailFallback = await serveSiteKey(request, env, "site/benchmarks/detail/index.html", ttl);
+    if (detailFallback) return detailFallback;
+    const benchFallback = await serveSiteKey(request, env, "site/benchmarks/index.html", ttl);
+    if (benchFallback) return benchFallback;
+  }
+
+  return new Response("Not Found", { status: 404 });
+}
+
+function isSimpleRoute(path) {
+  return path === "/simple" || path.startsWith("/simple/");
+}
+
+function buildCacheKeyUrl(url, request) {
+  const path = url.pathname;
+  if (isSimpleRoute(path)) {
+    const fmt = wantsSimpleJson(request) ? "json" : "html";
+    return `${url.origin}${path}?__fmt=${fmt}`;
+  }
+  return `${url.origin}${path}`;
+}
+
+function isCacheableResponse(resp) {
+  if (resp.status !== 200) return false;
+  const cc = (resp.headers.get("Cache-Control") || "").toLowerCase();
+  if (cc.includes("no-store") || cc.includes("private")) return false;
+  const lenHdr = resp.headers.get("Content-Length");
+  if (lenHdr !== null) {
+    const len = Number(lenHdr);
+    if (!Number.isFinite(len) || len > MAX_CACHE_BYTES) return false;
+  }
+  return true;
+}
+
+async function routeRequest(request, env, url, ttl) {
+  const path = url.pathname;
+  // 1. PEP 503/691 Simple PyPI Index + ABI-safe upstream fallback
+  if (path === "/simple" || path.startsWith("/simple/")) {
+    return handleSimpleIndex(request, env, url, ttl);
+  }
+  // 2. Ported manylinux_2_34 wheels (Range + HEAD streaming)
+  if (path.startsWith("/packages/")) {
+    return handlePackageDownload(request, env, path);
+  }
+  // 3. Standalone release tarballs & checksums (/releases/<filename>),
+  //    while /releases and /releases/ serve the site releases explorer page!
+  if (path.startsWith("/releases/") && path !== "/releases/" && path !== "/releases/index.html") {
+    return handleReleaseDownload(request, env, path, ttl);
+  }
+  // 4. Root machine-readable release & wheelhouse manifests
+  if (path === "/python-downloads.json") {
+    return handleRootJson(request, env, "python-downloads.json", ttl);
+  }
+  if (path === "/manifest.json") {
+    return handleRootJson(request, env, "manifest.json", ttl);
+  }
+  if (path === "/runtime-manifest.json") {
+    return handleRootJson(request, env, "runtime-manifest.json", ttl);
+  }
+  // 5. Unified pyjit.rjp.io technical deep-dive static site fallback (site/ prefix in R2)
+  return handleSiteRequest(request, env, url, ttl);
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method Not Allowed", { status: 405 });
     }
     const url = new URL(request.url);
+    const path = url.pathname;
     const ttl = Number(env.INDEX_CACHE_TTL || 300);
+    const isHead = request.method === "HEAD";
+    const rangeHdr = !isHead ? request.headers.get("Range") : null;
+    const simple = isSimpleRoute(path);
 
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      const staticLanding = await fetchStaticObject(env, "index.html", ttl);
-      if (staticLanding) {
-        const extra = staticLanding.etag ? { ETag: staticLanding.etag } : {};
-        return respond(request.method, staticLanding.body, HTML_CT, `public, max-age=${ttl}`, extra);
+    const cache = typeof caches !== "undefined" ? caches?.default ?? null : null;
+    const cacheUrl = buildCacheKeyUrl(url, request);
+    const cacheKey = new Request(cacheUrl, { method: "GET" });
+    const matchKey = rangeHdr
+      ? new Request(cacheUrl, { method: "GET", headers: { Range: rangeHdr } })
+      : cacheKey;
+
+    if (cache) {
+      const cached = await cache.match(matchKey);
+      if (cached) {
+        const headers = new Headers(cached.headers);
+        headers.set("X-PyJIT-Cache", "HIT");
+        if (simple) headers.set("Vary", "Accept");
+        if (isHead) {
+          cached.body?.cancel?.();
+          return new Response(null, {
+            status: cached.status,
+            statusText: cached.statusText,
+            headers,
+          });
+        }
+        return new Response(cached.body, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers,
+        });
       }
-      return respond(request.method, landingPage(url.origin), HTML_CT, `public, max-age=${ttl}`);
     }
-    if (url.pathname === "/simple" || url.pathname.startsWith("/simple/")) {
-      return handleSimpleIndex(request, env, url, ttl);
+
+    const resp = await routeRequest(request, env, url, ttl);
+    const clientHeaders = new Headers(resp.headers);
+    clientHeaders.set("X-PyJIT-Cache", "MISS");
+
+    // Populate Cloudflare edge cache only on non-Range 200 GET responses.
+    // Cloudflare Cache API rejects HEAD and 206 Partial Content in cache.put(),
+    // and automatically serves 206 range slices from a cached 200 entry on match().
+    if (cache && !isHead && !rangeHdr && isCacheableResponse(resp)) {
+      const respForCache = resp.clone();
+      const cacheHeaders = new Headers(respForCache.headers);
+      // Cache key already partitions /simple/* by ?__fmt=json|html; strip Vary so
+      // Cloudflare's Cache API never bypasses caching due to Vary: Accept.
+      cacheHeaders.delete("Vary");
+      cacheHeaders.delete("X-PyJIT-Cache");
+      const cacheResp = new Response(respForCache.body, {
+        status: respForCache.status,
+        statusText: respForCache.statusText,
+        headers: cacheHeaders,
+      });
+      const putPromise = cache.put(cacheKey, cacheResp).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(putPromise);
+      } else {
+        await putPromise;
+      }
     }
-    if (url.pathname.startsWith("/packages/")) {
-      return handlePackageDownload(request, env, url.pathname);
-    }
-    if (url.pathname.startsWith("/releases/")) {
-      return handleReleaseDownload(request, env, url.pathname, ttl);
-    }
-    if (url.pathname === "/python-downloads.json") {
-      return handleRootJson(request, env, "python-downloads.json", ttl);
-    }
-    if (url.pathname === "/manifest.json") {
-      return handleRootJson(request, env, "manifest.json", ttl);
-    }
-    return new Response("Not Found", { status: 404 });
+
+    return new Response(resp.body, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers: clientHeaders,
+    });
   },
 };

@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import __version__
 
-DEFAULT_ORIGIN = "https://pypi.python-jit.dev"
+DEFAULT_ORIGIN = "https://pyjit.rjp.io"
 DEFAULT_RELEASE_BASE_URL = f"{DEFAULT_ORIGIN}/releases"
 DEFAULT_RELEASE_ASSET = "python-jit-3.16-x86_64-manylinux_2_34.tar.zst"
 DEFAULT_RELEASE_URL = f"{DEFAULT_RELEASE_BASE_URL}/{DEFAULT_RELEASE_ASSET}"

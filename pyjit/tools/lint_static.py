@@ -125,6 +125,21 @@ ALL_RULES = (
     "pj-asm-bind-oom-guard",
     "pj-liveness-idom-convergence",
     "pj-no-zero-tls-offset-sentinel",
+    "pj-no-group-span-confusion",
+    "pj-home-access-single-source",
+    "pj-viter-edge-boundary",
+    "pj-no-numeric-viter-role",
+    "pj-indirect-call-hint-abi",
+    "pj-target-token-parity",
+    "pj-no-x86-patchcall5-leak",
+    "pj-compat-raw-setter-ownership",
+    "pj-policy-cache-key-collision",
+    "pj-lint-registry-parity",
+    "pj-hash-mix-unsigned-parity",
+    "pj-set-linear-probes-macro",
+    "pj-nodrain-not-frame-stable",
+    "pj-osr-gate-patch-checked",
+    "pj-set-uses-get-size",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -3701,6 +3716,818 @@ def check_no_zero_tls_offset_sentinel(repo: Path, cache: FileCache) -> list[Find
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 51: pj-no-group-span-confusion
+# ---------------------------------------------------------------------------
+_GROUP_SPAN_CONFUSION_RE = re.compile(
+    r"_PyIR_ROLE_GROUP\b[^{};]*\{[^}]*\b_PyIR_SpanBounds\s*\(", re.DOTALL
+)
+
+
+def check_no_group_span_confusion(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid calling `_PyIR_SpanBounds()` inside a `_PyIR_ROLE_GROUP` branch
+    (A01 P0: GROUP is a fixed home group, whereas `_PyIR_SpanBounds` takes a
+    span ordinal for COUNT-encoded spans like Build.Map and Unpack)."""
+    rule = "pj-no-group-span-confusion"
+    findings: list[Finding] = []
+    globs = (
+        "Python/jit/**/*.c",
+        "Python/jit/**/*.h",
+        "Include/internal/pycore_ir*.h",
+    )
+    for rel in expand_globs(repo, globs):
+        if is_generated_file(rel, cache):
+            continue
+        code_text = "\n".join(cache.code_lines(rel))
+        noqa = cache.noqa(rel)
+        for m in _GROUP_SPAN_CONFUSION_RE.finditer(code_text):
+            lineno = code_text.count("\n", 0, m.start()) + 1
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.99,
+                    message=(
+                        "`_PyIR_SpanBounds()` called inside a `_PyIR_ROLE_GROUP` "
+                        "branch (A01): use `_PyIR_WalkHomeAccesses()` / "
+                        "`_PyIR_HomeAccessAt()` / `_PyIR_WrittenHomeMask()`"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 52: pj-home-access-single-source
+# ---------------------------------------------------------------------------
+_FMT_ROLES_LOOP_RE = re.compile(r"\bfmt\s*->\s*roles\s*\[")
+
+
+def check_home_access_single_source(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid ad-hoc `fmt->roles[]` register-IR slot-scanning loops in migrated
+    Method-JIT consumers; require `_PyIR_WalkHomeAccesses` / `_PyIR_HomeAccessAt`
+    / `_PyIR_WrittenHomeMask` (A01)."""
+    rule = "pj-home-access-single-source"
+    findings: list[Finding] = []
+    migrated = (
+        "Python/jit/method/plan.c",
+        "Python/jit/method/special_alloc.c",
+        "Python/jit/method/codegen.c",
+        "Python/jit/method/special_calls.c",
+        "Python/jit/method/passes/dom.c",
+    )
+    for rel in migrated:
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if _FMT_ROLES_LOOP_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "ad-hoc `fmt->roles[]` register-IR slot scan in migrated "
+                            "Method-JIT consumer (A01); use `_PyIR_WalkHomeAccesses()`, "
+                            "`_PyIR_HomeAccessAt()`, or `_PyIR_WrittenHomeMask()`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 53: pj-viter-edge-boundary
+# ---------------------------------------------------------------------------
+_VITER_RAW_EDGE_RE = re.compile(r"(?:\.|->)\s*(?:succ|guard_targets)\s*\[")
+_VITER_FIN_DEF_RE = re.compile(
+    r"(?m)^_PyMethodSpecial_FinalizeVirtualIters\s*\([^)]*\)\s*\{"
+)
+
+
+def check_viter_edge_boundary(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid direct `.succ[]` / `.guard_targets[]` traversal or mutation inside
+    `_PyMethodSpecial_FinalizeVirtualIters`; require `_PyMethodOpt_BlockForEachEdge`
+    and `_PyMethodOpt_BlockRemapEdges` (A05)."""
+    rule = "pj-viter-edge-boundary"
+    findings: list[Finding] = []
+    rel = "Python/jit/method/special_containers.c"
+    if not (repo / rel).is_file():
+        return findings
+    code_text = "\n".join(cache.code_lines(rel))
+    noqa = cache.noqa(rel)
+    for def_m in _VITER_FIN_DEF_RE.finditer(code_text):
+        brace_open = def_m.end() - 1
+        depth = 0
+        pos = brace_open
+        n = len(code_text)
+        while pos < n:
+            ch = code_text[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            pos += 1
+        body = code_text[brace_open : pos + 1]
+        fn_line = code_text.count("\n", 0, brace_open) + 1
+        for m in _VITER_RAW_EDGE_RE.finditer(body):
+            lineno = fn_line + body.count("\n", 0, m.start())
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.99,
+                    message=(
+                        "direct `succ[]` / `guard_targets[]` access inside "
+                        "`_PyMethodSpecial_FinalizeVirtualIters` (A05); use "
+                        "`_PyMethodOpt_BlockForEachEdge` / `_PyMethodOpt_BlockRemapEdges`"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 54: pj-no-numeric-viter-role
+# ---------------------------------------------------------------------------
+_NUM_VITER_ROLE_RE = re.compile(r"\bviter_role\s*(?:==|!=|=)\s*\d+\b")
+
+
+def check_no_numeric_viter_role(repo: Path, cache: FileCache) -> list[Finding]:
+    """Enforce typed `MJViterRole` enum constants (`MJ_VITER_ROLE_*`) instead
+    of numeric literals on `viter_role` (A05)."""
+    rule = "pj-no-numeric-viter-role"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/**/*.c", "Python/jit/method/**/*.h")):
+        if is_generated_file(rel, cache):
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if _NUM_VITER_ROLE_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "numeric literal assigned/compared with `viter_role` (A05); "
+                            "use typed `MJ_VITER_ROLE_*` enum values"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 55: pj-indirect-call-hint-abi
+# ---------------------------------------------------------------------------
+_CVALUE_HINT_RESULT_RE = re.compile(
+    r"hint\s*\[\s*v_meth\s*\]\s*=\s*[^;]*_PyTraceTarget_CAbi\s*\.\s*results\s*\["
+)
+
+
+def check_indirect_call_hint_abi(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid indexing `_PyTraceTarget_CAbi.results[]` for indirect-call
+    method-pointer hints in `Python/jit/target/alloc.c`; require
+    `_PyTraceTarget_CAbi.indirect_call_reg` (A06)."""
+    rule = "pj-indirect-call-hint-abi"
+    findings: list[Finding] = []
+    rel = "Python/jit/target/alloc.c"
+    if not (repo / rel).is_file():
+        return findings
+    code_text = "\n".join(cache.code_lines(rel))
+    noqa = cache.noqa(rel)
+    for m in _CVALUE_HINT_RESULT_RE.finditer(code_text):
+        lineno = code_text.count("\n", 0, m.start()) + 1
+        if is_suppressed(noqa, lineno, rule):
+            continue
+        findings.append(
+            Finding(
+                path=rel,
+                line=lineno,
+                rule=rule,
+                confidence=0.99,
+                message=(
+                    "indirect-call allocation hint uses `_PyTraceTarget_CAbi.results[]` "
+                    "instead of `_PyTraceTarget_CAbi.indirect_call_reg` (A06: breaks "
+                    "AArch64 where indirect call reg is X9, not X0)"
+                ),
+            )
+        )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 56: pj-target-token-parity
+# ---------------------------------------------------------------------------
+_A64_LEAK_RE = re.compile(
+    r"\b(?:A64_[A-Z0-9_]+|a64_[a-z0-9_]+\s*\(|__aarch64__|_M_ARM64|generated_a64_lower\.h)\b"
+)
+
+
+def check_target_token_parity(repo: Path, cache: FileCache) -> list[Finding]:
+    """Extend target-leak isolation (Rule 3) to cover AArch64 register/encoder
+    tokens, `#ifdef __aarch64__`, and AArch64 generated headers in generic
+    compiler files."""
+    rule = "pj-target-token-parity"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, GENERIC_COMPILER_GLOBS):
+        if is_generated_file(rel, cache):
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            m = _A64_LEAK_RE.search(line)
+            if m and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            f"AArch64 target token `{m.group(0).strip()}` in generic "
+                            "compiler file; route through `target/api/` or `backends/aarch64/`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 57: pj-no-x86-patchcall5-leak
+# ---------------------------------------------------------------------------
+_PATCHCALL5_RE = re.compile(r"\b(?:_PyMethodTarget_)?PatchCall5\w*\b")
+
+
+def check_no_x86_patchcall5_leak(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid x86-specific `PatchCall5` naming in JIT target APIs and callers;
+    require encoding-independent `_PyMethodTarget_PatchDirectCall*`."""
+    rule = "pj-no-x86-patchcall5-leak"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/**/*.c", "Python/jit/**/*.h")):
+        if is_generated_file(rel, cache):
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            m = _PATCHCALL5_RE.search(line)
+            if m and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            f"x86-specific direct-call symbol `{m.group(0)}` leaks "
+                            "5-byte call-instruction assumption; use "
+                            "`_PyMethodTarget_PatchDirectCall*`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 58: pj-compat-raw-setter-ownership
+# ---------------------------------------------------------------------------
+_CELL_SET_MACRO_RE = re.compile(
+    r"#\s*define\s+PyCell_SET\b[^\n]*(?:\\\n[^\n]*)*\bPyCell_Set\s*\("
+)
+
+
+def check_compat_raw_setter_ownership(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid aliasing raw no-refcount `PyCell_SET` onto owning `PyCell_Set`
+    in `Include/cpython/pyvalue_borrow_compat.h` (C01 P0: causes double-decref
+    or leak when extensions transfer ownership under the raw setter contract)."""
+    rule = "pj-compat-raw-setter-ownership"
+    findings: list[Finding] = []
+    rel = "Include/cpython/pyvalue_borrow_compat.h"
+    if not (repo / rel).is_file():
+        return findings
+    code_text = "\n".join(cache.code_lines(rel))
+    noqa = cache.noqa(rel)
+    for m in _CELL_SET_MACRO_RE.finditer(code_text):
+        lineno = code_text.count("\n", 0, m.start()) + 1
+        if is_suppressed(noqa, lineno, rule):
+            continue
+        findings.append(
+            Finding(
+                path=rel,
+                line=lineno,
+                rule=rule,
+                confidence=0.99,
+                message=(
+                    "`PyCell_SET` aliases checked/owning `PyCell_Set()` (C01 P0); "
+                    "raw setter must not silently change caller ownership semantics"
+                ),
+            )
+        )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 59: pj-policy-cache-key-collision
+# ---------------------------------------------------------------------------
+_LOSSY_POLICY_KEY_RE = re.compile(r"\^\s*warmup\b[^\n;]*\|\s*1u?\b")
+
+
+def check_policy_cache_key_collision(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid lossy `^ warmup) | 1u` cache-key mixing in JIT policy key
+    computation (C12 / A04: drops bit 0 so adjacent warmups like 1024 and 1025
+    collide to the same cached key)."""
+    rule = "pj-policy-cache-key-collision"
+    findings: list[Finding] = []
+    for rel in ("Include/internal/pycore_jit.h", "Python/jit/core/policy.c"):
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if _LOSSY_POLICY_KEY_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "lossy `^ warmup) | 1u` policy cache key collides adjacent "
+                            "even/odd warmup thresholds (C12); use an exact generation key"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 60: pj-lint-registry-parity
+# ---------------------------------------------------------------------------
+_CAT_RULE_KEY_RE = re.compile(r"^  (pj-[a-z0-9-]+):\s*$")
+_CAT_STATIC_TRUE_RE = re.compile(r"^    static_check:\s*true\s*$")
+
+
+def check_lint_registry_parity(repo: Path, cache: FileCache) -> list[Finding]:
+    """Verify exact 1-to-1 set equality (and zero duplicates) across
+    `ALL_RULES`, `CHECK_DISPATCH`, and `pyjit/lint/catalog.yaml` entries
+    marked `static_check: true`."""
+    rule = "pj-lint-registry-parity"
+    findings: list[Finding] = []
+    cat_path = Path(__file__).resolve().parent.parent / "lint" / "catalog.yaml"
+    cat_rel = "pyjit/lint/catalog.yaml"
+
+    seen: set[str] = set()
+    for r in ALL_RULES:
+        if r in seen:
+            findings.append(
+                Finding(
+                    path="pyjit/tools/lint_static.py",
+                    line=1,
+                    rule=rule,
+                    confidence=1.0,
+                    message=f"duplicate rule `{r}` in ALL_RULES",
+                )
+            )
+        seen.add(r)
+
+    dispatch_keys = set(CHECK_DISPATCH.keys())
+    if seen != dispatch_keys:
+        missing_d = sorted(seen - dispatch_keys)
+        extra_d = sorted(dispatch_keys - seen)
+        findings.append(
+            Finding(
+                path="pyjit/tools/lint_static.py",
+                line=1,
+                rule=rule,
+                confidence=1.0,
+                message=(
+                    f"ALL_RULES vs CHECK_DISPATCH drift: missing={missing_d} "
+                    f"extra={extra_d}"
+                ),
+            )
+        )
+
+    if not cat_path.is_file():
+        findings.append(
+            Finding(
+                path=cat_rel,
+                line=1,
+                rule=rule,
+                confidence=1.0,
+                message=f"lint catalog not found at `{cat_path}`",
+            )
+        )
+        return findings
+
+    cat_static: list[str] = []
+    cur_rule: str | None = None
+    for lineno, raw in enumerate(cat_path.read_text(encoding="utf-8").splitlines(), 1):
+        m = _CAT_RULE_KEY_RE.match(raw)
+        if m:
+            cur_rule = m.group(1)
+            continue
+        if cur_rule is not None and _CAT_STATIC_TRUE_RE.match(raw):
+            if cur_rule in cat_static:
+                findings.append(
+                    Finding(
+                        path=cat_rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.0,
+                        message=f"duplicate static_check rule `{cur_rule}` in catalog.yaml",
+                    )
+                )
+            cat_static.append(cur_rule)
+
+    cat_set = set(cat_static)
+    missing_cat = sorted(seen - cat_set)
+    extra_cat = sorted(cat_set - seen)
+    if missing_cat or extra_cat:
+        findings.append(
+            Finding(
+                path=cat_rel,
+                line=1,
+                rule=rule,
+                confidence=1.0,
+                message=(
+                    f"catalog.yaml static_check parity drift: missing_in_catalog={missing_cat} "
+                    f"extra_in_catalog={extra_cat}"
+                ),
+            )
+        )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 61: pj-hash-mix-unsigned-parity
+# ---------------------------------------------------------------------------
+_SIGNED_MIX_SHIFT_RE = re.compile(
+    r"(?:arith\.Shr\b|_PyJIT_OP_arith_Shr\b|_pyjit_sink_shr_v\b|_PyTRACE_OP_int_Sar\b)"
+    r"[^\n;]*\b(?:17|8)\b"
+)
+
+
+def check_hash_mix_unsigned_parity(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require unsigned logical right shifts (arith.ShrU) in container hash
+    mixing (`_PyHash_MixIndex` 17/8 XOR-shift recurrence) across ROP and JIT
+    emitters so C, ROP, and JIT match across all 64 bits (P1-7)."""
+    rule = "pj-hash-mix-unsigned-parity"
+    findings: list[Finding] = []
+    targets = (
+        "Python/register_ops/tests.rop",
+        "Python/jit/ir/intrinsic_emit.c",
+        "Python/jit/method/special_containers.c",
+        "Python/jit/method/inline_vframe.c",
+        "Python/jit/method/expand.h",
+    )
+    for rel in targets:
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for idx, line in enumerate(lines):
+            # Look at 3-line window to catch multi-line calls like
+            # _PyMethodJit_BeEmitBinop(\n be, _PyJIT_OP_arith_Shr, ..., 17)
+            window = " ".join(lines[idx : min(len(lines), idx + 3)])
+            if not _SIGNED_MIX_SHIFT_RE.search(window):
+                continue
+            # Ensure the signed shift token itself is on this line
+            if not re.search(
+                r"\b(?:arith\.Shr|_PyJIT_OP_arith_Shr|_pyjit_sink_shr_v|_PyTRACE_OP_int_Sar)\b",
+                line,
+            ):
+                continue
+            # Confirm we are inside a hash-mixing context (nearby Xor or MixHash/SetContainsFast)
+            ctx_lo = max(0, idx - 12)
+            ctx_hi = min(len(lines), idx + 12)
+            ctx = "\n".join(lines[ctx_lo:ctx_hi])
+            if not re.search(r"\b(?:arith\.Xor|_PyJIT_OP_arith_Xor|MixHash|mix_hash|SetContainsFast)\b", ctx):
+                continue
+            lineno = idx + 1
+            if not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "signed right shift used in _PyHash_MixIndex (17/8) recurrence (P1-7); "
+                            "use unsigned arith.ShrU / _PyJIT_OP_arith_ShrU / _pyjit_sink_shru_v"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 62: pj-set-linear-probes-macro
+# ---------------------------------------------------------------------------
+_HARDCODED_PROBE9_ROP_RE = re.compile(r"\barith\.Add\s+%idx\w*\s*,\s*9\b")
+_HARDCODED_PROBE9_C_RE = re.compile(r"(?:emit_const|BeConst)\s*\([^;\n]*,\s*9\s*\)")
+
+
+def check_set_linear_probes_macro(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid hardcoded literal `9` linear-probe bounds in ROP and JIT set fast
+    paths; require canonical `_PySET_LINEAR_PROBES` / `obj.SetLinearProbes`
+    so non-default LINEAR_PROBES builds remain sound (P1-8)."""
+    rule = "pj-set-linear-probes-macro"
+    findings: list[Finding] = []
+    targets = (
+        "Python/register_ops/tests.rop",
+        "Python/jit/ir/intrinsic_emit.c",
+        "Python/jit/method/special_containers.c",
+        "Python/jit/method/inline_vframe.c",
+    )
+    for rel in targets:
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        is_rop = rel.endswith(".rop")
+        pat = _HARDCODED_PROBE9_ROP_RE if is_rop else _HARDCODED_PROBE9_C_RE
+        for idx, line in enumerate(lines):
+            if not pat.search(line):
+                continue
+            ctx_lo = max(0, idx - 15)
+            ctx_hi = min(len(lines), idx + 15)
+            ctx = "\n".join(lines[ctx_lo:ctx_hi])
+            if not re.search(r"\b(?:SetEntry|Set\.mask|Set_mask|p_mask|p1_mask|Probe1)\b", ctx):
+                continue
+            lineno = idx + 1
+            if not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "hardcoded set linear-probe count `9` (P1-8); "
+                            "use `_PySET_LINEAR_PROBES` / `obj.SetLinearProbes`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 63: pj-nodrain-not-frame-stable
+# ---------------------------------------------------------------------------
+_NODRAIN_CHECK_RE = re.compile(r"\b_PyJIT_CLOSE_NODRAIN\b")
+_BACKEND_NODRAIN_PIN_RE = re.compile(
+    r"if\s*\(\s*!\s*(?:is_nodrain|cc->nodrain)\b[^\n{]*\{"
+)
+
+
+def check_nodrain_not_frame_stable(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid using `_PyJIT_CLOSE_NODRAIN` as a frame/heap/GIL stability
+    predicate in `opt.h`, `dom.c`, `opt.c`, `codegen.c`, and backends' cold
+    close emitters (P0-9). Use `_PyJitClose_MayInvokeDealloc` instead."""
+    rule = "pj-nodrain-not-frame-stable"
+    findings: list[Finding] = []
+
+    # 1. opt.h, dom.c, codegen.c must never test _PyJIT_CLOSE_NODRAIN directly
+    for rel in (
+        "Python/jit/method/opt.h",
+        "Python/jit/method/passes/dom.c",
+        "Python/jit/method/codegen.c",
+    ):
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if _NODRAIN_CHECK_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "`_PyJIT_CLOSE_NODRAIN` does not guarantee GIL/frame/heap stability (P0-9); "
+                            "use `_PyJitClose_MayInvokeDealloc(ins)`"
+                        ),
+                    )
+                )
+
+    # 2. opt.c must not test `(ins->imm & _PyJIT_CLOSE_NODRAIN) == 0` / `(u->imm & _PyJIT_CLOSE_NODRAIN) == 0`
+    #    for frame/heap invalidation (setting NODRAIN flags when upgrading is allowed)
+    opt_rel = "Python/jit/method/passes/opt.c"
+    if (repo / opt_rel).is_file():
+        lines = cache.code_lines(opt_rel)
+        noqa = cache.noqa(opt_rel)
+        for idx, line in enumerate(lines):
+            if not re.search(r"&\s*_PyJIT_CLOSE_NODRAIN\s*\)\s*==\s*0", line):
+                continue
+            # Allow `if (rewrite && ...)` upgrade checks that immediately OR _PyJIT_CLOSE_NODRAIN
+            ctx = "\n".join(lines[max(0, idx - 1) : min(len(lines), idx + 3)])
+            if "rewrite" in ctx and "|=" in ctx:
+                continue
+            lineno = idx + 1
+            if not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=opt_rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "testing `_PyJIT_CLOSE_NODRAIN == 0` for frame/heap stability in opt.c (P0-9); "
+                            "use `_PyJitClose_MayInvokeDealloc`"
+                        ),
+                    )
+                )
+
+    # 3. x86_64/aarch64 method.c must not gate FlushPinnedLocals/ReloadPinnedLocals on !is_nodrain / !cc->nodrain
+    for rel in (
+        "Python/jit/backends/x86_64/method.c",
+        "Python/jit/backends/aarch64/method.c",
+    ):
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for idx, line in enumerate(lines):
+            if not _BACKEND_NODRAIN_PIN_RE.search(line):
+                continue
+            body = "\n".join(lines[idx : min(len(lines), idx + 4)])
+            if (
+                "_PyMethodTarget_FlushPinnedLocals" in body
+                or "_PyMethodTarget_ReloadPinnedLocals" in body
+            ):
+                lineno = idx + 1
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                "gating pinned-local flush/reload on `!is_nodrain` in cold close stub (P0-9); "
+                                "gate on `!is_safe_dealloc` (`cc->nodrain & 4u`) instead"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 64: pj-osr-gate-patch-checked
+# ---------------------------------------------------------------------------
+_DISCARD_OSR_GATE_RE = re.compile(
+    r"\(\s*void\s*\)\s*_PyJitTarget_(?:Bypass|Restore)OsrGate\b"
+)
+_UNCHECKED_BYPASS_STMT_RE = re.compile(
+    r"^\s*_PyJitTarget_BypassOsrGate\s*\("
+)
+
+
+def check_osr_gate_patch_checked(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid discarding return codes of `_PyJitTarget_BypassOsrGate` /
+    `_PyJitTarget_RestoreOsrGate` and require `_PyJitMemory_Patch` to fail
+    closed via `Py_FatalError` on post-write RX restoration failure (P0-14)."""
+    rule = "pj-osr-gate-patch-checked"
+    findings: list[Finding] = []
+    for rel in sorted(
+        str(p.relative_to(repo)) for p in (repo / "Python" / "jit" / "trace").glob("*.c")
+    ):
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if (
+                _DISCARD_OSR_GATE_RE.search(line)
+                or _UNCHECKED_BYPASS_STMT_RE.search(line)
+            ) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "discarding return value of `_PyJitTarget_BypassOsrGate`/`RestoreOsrGate` (P0-14); "
+                            "always check patch status explicitly"
+                        ),
+                    )
+                )
+
+    mem_rel = "Python/jit/core/memory.c"
+    if (repo / mem_rel).is_file():
+        lines = cache.code_lines(mem_rel)
+        noqa = cache.noqa(mem_rel)
+        in_patch = False
+        brace_depth = 0
+        patch_start = 0
+        patch_lines: list[tuple[int, str]] = []
+        for lineno, line in enumerate(lines, 1):
+            if not in_patch:
+                if re.match(r"^_PyJitMemory_Patch\s*\(", line):
+                    in_patch = True
+                    patch_start = lineno
+                    brace_depth = 0
+            if in_patch:
+                patch_lines.append((lineno, line))
+                brace_depth += line.count("{") - line.count("}")
+                if brace_depth == 0 and any("{" in l for _, l in patch_lines):
+                    break
+        if patch_lines:
+            body = "\n".join(l for _, l in patch_lines)
+            if "Py_FatalError" not in body and not is_suppressed(noqa, patch_start, rule):
+                findings.append(
+                    Finding(
+                        path=mem_rel,
+                        line=patch_start,
+                        rule=rule,
+                        confidence=0.95,
+                        message=(
+                            "`_PyJitMemory_Patch` lacks fail-closed `Py_FatalError` on "
+                            "post-write RX restoration failure (P0-14)"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 65: pj-set-uses-get-size
+# ---------------------------------------------------------------------------
+_SET_CHECK_RE = re.compile(r"\b(?:PySet_CheckExact|PySet_Check|PyAnySet_Check|PyFrozenSet_CheckExact|PyFrozenSet_Check)\s*\(\s*(\w+)\s*\)")
+_PY_SIZE_CALL_RE = re.compile(r"\bPy_SIZE\s*\(\s*(\w+)\s*\)")
+_SET_PARAM_RE = re.compile(r"\bPySetObject\s*\*\s*(\w+)\b")
+
+
+def check_set_uses_get_size(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid `Py_SIZE(o)` on `PySetObject*` or inside branches gated by
+    `PySet_Check*` / `PyAnySet_Check` (P0-1: `PyVarObject.ob_size` on a set is
+    `fill` including dummy entries, not active element count `PySet_GET_SIZE`)."""
+    rule = "pj-set-uses-get-size"
+    findings: list[Finding] = []
+    scan_dirs = ("Python", "Objects", "Modules")
+    for sdir in scan_dirs:
+        root = repo / sdir
+        if not root.is_dir():
+            continue
+        for path in sorted(root.glob("*.c")):
+            rel = str(path.relative_to(repo))
+            # Objects/setobject.c uses Py_SIZE only for internal fill/ob_size definitions if any
+            if rel == "Objects/setobject.c":
+                continue
+            lines = cache.code_lines(rel)
+            noqa = cache.noqa(rel)
+            for idx, line in enumerate(lines):
+                m_sz = _PY_SIZE_CALL_RE.search(line)
+                if not m_sz:
+                    continue
+                var = m_sz.group(1)
+                # Check preceding 6 lines for PySet_Check*(var) in the governing condition
+                ctx_prev = "\n".join(lines[max(0, idx - 6) : idx + 1])
+                flagged = False
+                for m_sc in _SET_CHECK_RE.finditer(ctx_prev):
+                    if m_sc.group(1) == var:
+                        flagged = True
+                        break
+                # Also check enclosing function signature/locals for `PySetObject *var`
+                if not flagged:
+                    ctx_fn = "\n".join(lines[max(0, idx - 30) : idx + 1])
+                    for m_sp in _SET_PARAM_RE.finditer(ctx_fn):
+                        if m_sp.group(1) == var:
+                            flagged = True
+                            break
+                if flagged:
+                    lineno = idx + 1
+                    if not is_suppressed(noqa, lineno, rule):
+                        findings.append(
+                            Finding(
+                                path=rel,
+                                line=lineno,
+                                rule=rule,
+                                confidence=0.99,
+                                message=(
+                                    f"`Py_SIZE({var})` reads `fill` (including dummies) on PySetObject (P0-1); "
+                                    f"use `PySet_GET_SIZE({var})` for active membership count"
+                                ),
+                            )
+                        )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -3752,6 +4579,21 @@ CHECK_DISPATCH = {
     "pj-asm-bind-oom-guard": check_asm_bind_oom_guard,
     "pj-liveness-idom-convergence": check_liveness_idom_convergence,
     "pj-no-zero-tls-offset-sentinel": check_no_zero_tls_offset_sentinel,
+    "pj-no-group-span-confusion": check_no_group_span_confusion,
+    "pj-home-access-single-source": check_home_access_single_source,
+    "pj-viter-edge-boundary": check_viter_edge_boundary,
+    "pj-no-numeric-viter-role": check_no_numeric_viter_role,
+    "pj-indirect-call-hint-abi": check_indirect_call_hint_abi,
+    "pj-target-token-parity": check_target_token_parity,
+    "pj-no-x86-patchcall5-leak": check_no_x86_patchcall5_leak,
+    "pj-compat-raw-setter-ownership": check_compat_raw_setter_ownership,
+    "pj-policy-cache-key-collision": check_policy_cache_key_collision,
+    "pj-lint-registry-parity": check_lint_registry_parity,
+    "pj-hash-mix-unsigned-parity": check_hash_mix_unsigned_parity,
+    "pj-set-linear-probes-macro": check_set_linear_probes_macro,
+    "pj-nodrain-not-frame-stable": check_nodrain_not_frame_stable,
+    "pj-osr-gate-patch-checked": check_osr_gate_patch_checked,
+    "pj-set-uses-get-size": check_set_uses_get_size,
 }
 
 

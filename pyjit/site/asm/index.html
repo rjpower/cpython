@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>JIT IR &amp; x86-64 Disassembly — PyJIT</title>
+  <meta name="description" content="Compiler-backed Python to Bytecode, Register-IR (.rop), Tier-2 SSA / Trace-JIT IR, JIT block annotations, and validated x86-64 disassembly captures across 12 benchmarks." />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/assets/style.css" />
+  <script src="/assets/theme.js"></script>
+</head>
+<body data-page="asm">
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/"><span class="brand-mark">λ</span> pyjit<span class="brand-dim">.rjp.io</span></a>
+      <nav class="nav" aria-label="Primary">
+        <a href="/">Overview</a>
+        <a href="/benchmarks">Benchmarks</a>
+        <a href="/asm" class="active">IR &amp; Asm</a>
+        <a href="/architecture">Architecture</a>
+        <a href="/releases">Releases</a>
+      </nav>
+      <div class="header-right">
+        <span class="iter-pill" id="iter-pill">iter30 · bbf9a744</span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">Theme</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap-wide page-main">
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+      <div>
+        <h1 style="margin-bottom:0.2rem;">JIT IR &amp; x86-64 Disassembly</h1>
+        <p class="muted" style="margin:0;font-size:0.9rem;">
+          Scripted captures with <code>-X method_dump=all</code> / <code>-X trace_dump=full</code>, compiler <code>pcmap</code> provenance, JIT block-level annotations, and validated <code>objdump -M intel</code>.
+        </p>
+      </div>
+      <a class="copy-btn" href="/data/asm_dumps.json" download>Download asm_dumps.json</a>
+    </div>
+
+    <div id="kernel-tabs" class="asm-picker" role="tablist" aria-label="Captured benchmarks"></div>
+
+    <div id="kernel-meta" class="box box-accent" style="margin:0.45rem 0 0.7rem;">
+      <p class="muted" style="margin:0;">Loading captured compiler dumps…</p>
+    </div>
+
+    <div class="asm-prov-bar" id="asm-prov-bar">
+      <span id="asm-prov-text" class="mono">Click any Python line (with a <code>●n</code> marker) to highlight and scroll to its lowered IR &amp; x86-64 blocks.</span>
+      <div style="display:flex;gap:0.4rem;align-items:center;flex-wrap:wrap;">
+        <button type="button" class="copy-btn" id="btn-scope-loop">Hot Loop</button>
+        <button type="button" class="copy-btn" id="btn-scope-full">Full Function</button>
+        <button type="button" class="copy-btn" id="btn-zoom-line" disabled>Zoom to line</button>
+        <button type="button" class="copy-btn" id="btn-clear-sel" style="display:none;">Clear</button>
+      </div>
+    </div>
+
+    <div class="asm-layout">
+      <section class="asm-pane" id="pane-py-wrap">
+        <div class="asm-pane-head">
+          <span>Python Source <span id="pane-py-meta" class="muted" style="font-weight:400;"></span></span>
+          <span class="muted mono" style="font-size:0.72rem;font-weight:400;">●n = .rop ops</span>
+        </div>
+        <div id="pane-py" class="asm-pane-body"></div>
+      </section>
+
+      <section class="asm-pane" id="pane-right-wrap">
+        <div class="asm-pane-head">
+          <div style="display:flex;gap:0.25rem;flex-wrap:wrap;" id="right-stage-tabs" role="tablist">
+            <button type="button" class="pill active" data-stage="x86">x86-64 Blocks</button>
+            <button type="button" class="pill" data-stage="ssa">SSA / Trace IR</button>
+            <button type="button" class="pill" data-stage="rop">Register-IR (.rop)</button>
+            <button type="button" class="pill" data-stage="bc">CPython Bytecode</button>
+            <button type="button" class="pill" data-stage="split">Split: .rop + x86-64</button>
+          </div>
+          <span id="pane-right-meta" class="muted mono" style="font-size:0.74rem;font-weight:400;"></span>
+        </div>
+        <div id="block-ann-bar" class="asm-ann-bar"></div>
+        <div id="pane-right-content" class="asm-pane-body"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span data-footer-meta>PyJIT 3.16 · Iter 30 (<code>bbf9a744fa5</code>) · Linux x86-64</span>
+      <span><a href="https://rjp.io">rjp.io</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/architecture">Architecture</a> · <a href="/data/asm_dumps.json">asm_dumps.json</a></span>
+    </div>
+  </footer>
+  <script src="/assets/common.js"></script>
+  <script src="/assets/asm.js"></script>
+</body>
+</html>

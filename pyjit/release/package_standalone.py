@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Package a python-jit (PyJIT) install prefix into a relocatable standalone tarball + uv manifest.
+"""Package a python-jit (PyJIT) install prefix into a relocatable standalone tarball + manifests.
 
 Produces a `python-build-standalone`-style `python/` archive (.tar.zst or .tar.gz),
-audits `python3.16`, `lib-dynload/*.so`, and any bundled shared libraries via `ldd`
-and `readelf -V` for host glibc floor & non-glibc dependencies, enforces `--max-glibc`
+audits `python3.16`, `lib-dynload/*.so`, and any bundled shared libraries via the
+shared fail-closed `elf_audit` module (`ldd` + `readelf -h -V`), enforces `--max-glibc`
 (e.g. `--max-glibc 2.34` for manylinux_2_34), bundles non-glibc shared libraries with
-`patchelf` (`$ORIGIN/../lib`), computes SHA-256, and emits a `uv`-compatible
-`python-downloads.json` pointing at GitHub Releases.
+`patchelf` (`$ORIGIN/../lib`), computes SHA-256, and emits both `python-downloads.json`
+and `runtime-manifest.json`.
 
 Stdlib only; executable standalone script.
 """
@@ -14,10 +14,8 @@ Stdlib only; executable standalone script.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +26,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 RELEASE_DIR = Path(__file__).resolve().parent
+if str(RELEASE_DIR) not in sys.path:
+    sys.path.insert(0, str(RELEASE_DIR))
+
+import elf_audit  # noqa: E402
+import runtime_manifest  # noqa: E402
+
 DEFAULT_PREFIX = Path(
     "/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-manylinux-prefix"
 )
@@ -56,10 +60,6 @@ GLIBC_BASELINE_LIBS = frozenset(
     }
 )
 
-_LDD_LINE_RE = re.compile(r"^\s*(\S+)\s*=>\s*(.+?)\s*(?:\(0x[0-9a-fA-F]+\))?\s*$")
-_LDD_DIRECT_RE = re.compile(r"^\s*(/\S+)\s*\(0x[0-9a-fA-F]+\)\s*$")
-_GLIBC_VER_RE = re.compile(r"GLIBC_(\d+)\.(\d+)(?:\.(\d+))?")
-
 
 def parse_github_release_base(spec: str) -> str:
     """Parse `owner/repo@tag` into GitHub Releases download base URL."""
@@ -81,25 +81,6 @@ def find_python_exe(prefix: Path) -> Path:
     raise FileNotFoundError(f"Could not find bin/python3.16 or bin/python3 under {prefix}")
 
 
-def probe_runtime(python_exe: Path) -> dict[str, object]:
-    """Query version, SOABI, architecture, and git info from the python-jit binary."""
-    code = (
-        "import json, platform, sys, sysconfig; "
-        "vi = sys.version_info; "
-        "print(json.dumps({"
-        "'major': vi.major, 'minor': vi.minor, 'patch': vi.micro, "
-        "'releaselevel': vi.releaselevel, 'serial': vi.serial, "
-        "'version': sys.version, "
-        "'_git': list(getattr(sys, '_git', ())), "
-        "'soabi': sysconfig.get_config_var('SOABI'), "
-        "'ext_suffix': sysconfig.get_config_var('EXT_SUFFIX'), "
-        "'machine': platform.machine()"
-        "}))"
-    )
-    out = subprocess.check_output([str(python_exe), "-c", code], text=True)
-    return json.loads(out.strip())
-
-
 def format_prerelease(level: str, serial: int) -> str:
     if level == "alpha":
         return f"a{serial}"
@@ -110,71 +91,12 @@ def format_prerelease(level: str, serial: int) -> str:
     return ""
 
 
-def _parse_ver_tuple(ver_str: str) -> tuple[int, ...]:
-    clean = ver_str.strip()
-    if clean.upper().startswith("GLIBC_"):
-        clean = clean[6:]
-    return tuple(int(p) for p in clean.split("."))
-
-
-def _max_glibc_for_elf(elf_path: Path) -> str | None:
-    readelf = shutil.which("readelf")
-    if not readelf:
-        raise RuntimeError("`readelf` binary not found in PATH (install binutils)")
-    res = subprocess.run(
-        [readelf, "-V", str(elf_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if res.returncode != 0:
-        return None
-    versions = set()
-    for m in _GLIBC_VER_RE.finditer(res.stdout):
-        ver = f"{m.group(1)}.{m.group(2)}" + (f".{m.group(3)}" if m.group(3) else "")
-        versions.add(ver)
-    if not versions:
-        return None
-    return max(versions, key=_parse_ver_tuple)
-
-
-def _ldd_deps(elf_path: Path, ldd_bin: str) -> tuple[set[str], dict[str, str], list[str]]:
-    """Return (glibc_libs, external_libs{soname: path}, missing_sonames) for one ELF."""
-    glibc_libs: set[str] = set()
-    external_libs: dict[str, str] = {}
-    missing: list[str] = []
-    res = subprocess.run([ldd_bin, str(elf_path)], capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        return glibc_libs, external_libs, missing
-    for line in res.stdout.splitlines():
-        m = _LDD_LINE_RE.match(line)
-        if m:
-            soname, rhs = m.group(1), m.group(2).strip()
-            if rhs == "not found":
-                missing.append(soname)
-            elif soname in GLIBC_BASELINE_LIBS:
-                glibc_libs.add(soname)
-            else:
-                external_libs.setdefault(soname, rhs)
-            continue
-        dm = _LDD_DIRECT_RE.match(line)
-        if dm:
-            lib_name = Path(dm.group(1)).name
-            if lib_name in GLIBC_BASELINE_LIBS:
-                glibc_libs.add(lib_name)
-    return glibc_libs, external_libs, missing
-
-
 def audit_prefix_elfs(prefix: Path, python_exe: Path, minor: int) -> dict[str, object]:
-    """Run `ldd` (recursively across non-glibc deps) and `readelf -V` across python + lib-dynload/*.so."""
+    """Fail-closed `ldd` (recursive across non-glibc deps) + `elf_audit` across python + lib-dynload/*.so."""
     dynload_dir = prefix / "lib" / f"python3.{minor}" / "lib-dynload"
     targets = [python_exe]
     if dynload_dir.is_dir():
         targets.extend(sorted(dynload_dir.glob("*.so")))
-
-    ldd_bin = shutil.which("ldd")
-    if not ldd_bin:
-        raise RuntimeError("`ldd` binary not found in PATH")
 
     glibc_libs: set[str] = set()
     external_libs: dict[str, str] = {}
@@ -184,18 +106,22 @@ def audit_prefix_elfs(prefix: Path, python_exe: Path, minor: int) -> dict[str, o
     max_glibc_owner: str | None = None
 
     for target in targets:
-        g_libs, e_libs, m_libs = _ldd_deps(target, ldd_bin)
+        g_libs, e_libs, m_libs = elf_audit.inspect_ldd_deps(
+            target, baseline_libs=GLIBC_BASELINE_LIBS
+        )
         glibc_libs.update(g_libs)
         for soname, resolved in e_libs.items():
             external_libs.setdefault(soname, resolved)
         if m_libs:
             missing_libs[target.name] = m_libs
 
-        elf_glibc = _max_glibc_for_elf(target)
-        if elf_glibc:
-            per_elf_glibc[target.name] = elf_glibc
-            if max_glibc is None or _parse_ver_tuple(elf_glibc) > _parse_ver_tuple(max_glibc):
-                max_glibc = elf_glibc
+        elf_rec = elf_audit.audit_elf_file(target, rel_path=target.name)
+        if elf_rec.max_glibc:
+            per_elf_glibc[target.name] = elf_rec.max_glibc
+            if max_glibc is None or elf_audit.parse_glibc_version(
+                elf_rec.max_glibc
+            ) > elf_audit.parse_glibc_version(max_glibc):
+                max_glibc = elf_rec.max_glibc
                 max_glibc_owner = target.name
 
     # Recursively discover transitive non-glibc dependencies of external libs.
@@ -205,8 +131,11 @@ def audit_prefix_elfs(prefix: Path, python_exe: Path, minor: int) -> dict[str, o
         soname, resolved_str = queue.pop(0)
         lib_path = Path(resolved_str)
         if not lib_path.is_file():
+            missing_libs.setdefault(soname, []).append(resolved_str)
             continue
-        g_libs, sub_ext, m_libs = _ldd_deps(lib_path, ldd_bin)
+        g_libs, sub_ext, m_libs = elf_audit.inspect_ldd_deps(
+            lib_path, baseline_libs=GLIBC_BASELINE_LIBS
+        )
         glibc_libs.update(g_libs)
         if m_libs:
             missing_libs[soname] = m_libs
@@ -216,10 +145,15 @@ def audit_prefix_elfs(prefix: Path, python_exe: Path, minor: int) -> dict[str, o
                 external_libs[sub_soname] = sub_resolved
                 queue.append((sub_soname, sub_resolved))
 
+    if missing_libs:
+        raise elf_audit.ElfAuditError(
+            f"Unresolved shared-library dependencies in prefix {prefix}: {json.dumps(missing_libs)}"
+        )
+
     return {
         "audited_elf_count": len(targets),
         "dynload_dir": str(dynload_dir),
-        "glibc_floor": f"GLIBC_{max_glibc}" if max_glibc else None,
+        "glibc_floor": f"GLIBC_{max_glibc}" if max_glibc else "none",
         "glibc_floor_version": max_glibc,
         "glibc_floor_binary": max_glibc_owner,
         "per_elf_glibc": per_elf_glibc,
@@ -234,38 +168,12 @@ def check_max_glibc(
     max_glibc: str,
 ) -> list[tuple[str, str]]:
     """Return list of (elf_name, glibc_ver) violating `<= max_glibc`."""
-    limit = _parse_ver_tuple(max_glibc)
+    limit = elf_audit.parse_glibc_version(max_glibc)
     violations: list[tuple[str, str]] = []
     for name, ver in sorted(elf_versions.items()):
-        if _parse_ver_tuple(ver) > limit:
+        if elf_audit.parse_glibc_version(ver) > limit:
             violations.append((name, ver))
     return violations
-
-
-def audit_staged_elfs_glibc(stage_python: Path) -> dict[str, str]:
-    """Check readelf -V GLIBC max version across ALL ELF files in a staged python/ tree."""
-    results: dict[str, str] = {}
-    for path in sorted(stage_python.rglob("*")):
-        if not path.is_file() or path.is_symlink():
-            continue
-        try:
-            with path.open("rb") as f:
-                if f.read(4) != b"\x7fELF":
-                    continue
-        except OSError:
-            continue
-        ver = _max_glibc_for_elf(path)
-        if ver:
-            results[path.relative_to(stage_python).as_posix()] = ver
-    return results
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(1024 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _strip_elfs(root: Path) -> int:
@@ -273,18 +181,14 @@ def _strip_elfs(root: Path) -> int:
     if not strip_bin:
         return 0
     count = 0
-    for path in root.rglob("*"):
+    for path in sorted(root.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
-        try:
-            with path.open("rb") as f:
-                if f.read(4) != b"\x7fELF":
-                    continue
-        except OSError:
-            continue
-        res = subprocess.run([strip_bin, "--strip-unneeded", str(path)], check=False)
-        if res.returncode == 0:
-            count += 1
+        with path.open("rb") as f:
+            if f.read(4) != b"\x7fELF":
+                continue
+        subprocess.run([strip_bin, "--strip-unneeded", str(path)], check=True, timeout=60)
+        count += 1
     return count
 
 
@@ -302,23 +206,23 @@ def _bundle_external_libs(
     for soname, src_str in sorted(external_libs.items()):
         src = Path(src_str)
         if not src.is_file():
-            continue
+            raise FileNotFoundError(f"Bundled shared library source missing: {soname} -> {src}")
         dst = lib_dir / soname
         shutil.copy2(src.resolve(), dst)
         dst.chmod(0o755)
         # Set $ORIGIN RPATH on each bundled shared library so transitive deps resolve locally.
-        subprocess.run([patchelf, "--set-rpath", "$ORIGIN", str(dst)], check=True)
+        subprocess.run([patchelf, "--set-rpath", "$ORIGIN", str(dst)], check=True, timeout=30)
         copied.append(soname)
 
     for bin_name in (f"python3.{minor}", "python3"):
         cand = python_root / "bin" / bin_name
         if cand.is_file() and not cand.is_symlink():
-            subprocess.run([patchelf, "--set-rpath", "$ORIGIN/../lib", str(cand)], check=True)
+            subprocess.run([patchelf, "--set-rpath", "$ORIGIN/../lib", str(cand)], check=True, timeout=30)
 
     dynload_dir = python_root / "lib" / f"python3.{minor}" / "lib-dynload"
     if dynload_dir.is_dir():
         for so in sorted(dynload_dir.glob("*.so")):
-            subprocess.run([patchelf, "--set-rpath", "$ORIGIN/../..", str(so)], check=True)
+            subprocess.run([patchelf, "--set-rpath", "$ORIGIN/../..", str(so)], check=True, timeout=30)
     return copied
 
 
@@ -345,6 +249,7 @@ def _create_archive(stage_parent: Path, archive_path: Path, fmt: str) -> None:
                 "python",
             ],
             check=True,
+            timeout=300,
         )
         return
     if fmt == "tar.gz":
@@ -395,6 +300,7 @@ def build_uv_manifest_entry(
 
 def print_audit_report(runtime: dict[str, object], audit: dict[str, object]) -> None:
     print(f"Runtime          : {runtime['version']}")
+    print(f"Git              : {runtime.get('_git')}")
     print(f"SOABI            : {runtime['soabi']}")
     print(f"Audited ELFs     : {audit['audited_elf_count']} (python + lib-dynload/*.so)")
     print(
@@ -405,14 +311,12 @@ def print_audit_report(runtime: dict[str, object], audit: dict[str, object]) -> 
     print(f"Non-glibc libs   : {len(ext)}")
     for soname, resolved in ext.items():  # type: ignore[union-attr]
         print(f"  - {soname} -> {resolved}")
-    if audit["missing_libs"]:
-        print(f"MISSING libs     : {json.dumps(audit['missing_libs'])}")
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     default_fmt = "tar.zst" if shutil.which("zstd") else "tar.gz"
     parser = argparse.ArgumentParser(
-        description="Package a python-jit prefix into a relocatable manylinux tarball + uv python-downloads.json."
+        description="Package a python-jit prefix into a relocatable manylinux tarball + uv & runtime manifests."
     )
     parser.add_argument(
         "--prefix",
@@ -424,13 +328,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--output-dir",
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
-        help=f"Directory for packaged archive and python-downloads.json (default: {DEFAULT_OUTPUT_DIR})",
+        help=f"Directory for packaged archive, python-downloads.json, and runtime-manifest.json (default: {DEFAULT_OUTPUT_DIR})",
     )
     parser.add_argument(
         "--manifest-out",
         type=Path,
         default=None,
         help="Optional explicit path for python-downloads.json (default: <output-dir>/python-downloads.json)",
+    )
+    parser.add_argument(
+        "--runtime-manifest-out",
+        type=Path,
+        default=None,
+        help=f"Optional explicit path for {runtime_manifest.RUNTIME_MANIFEST_FILENAME} (default: <output-dir>/{runtime_manifest.RUNTIME_MANIFEST_FILENAME})",
     )
     parser.add_argument(
         "--format",
@@ -491,7 +401,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--manifest-only",
         action="store_true",
-        help="Run audit and emit python-downloads.json without creating the tarball",
+        help="Run audit and emit manifests without creating the tarball",
     )
     parser.add_argument(
         "--dry-run",
@@ -514,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
             base_url = DEFAULT_BASE_URL
 
     python_exe = find_python_exe(args.prefix)
-    runtime = probe_runtime(python_exe)
+    runtime = runtime_manifest.probe_runtime(python_exe)
     minor = int(runtime["minor"])
     audit = audit_prefix_elfs(args.prefix, python_exe, minor)
     print_audit_report(runtime, audit)
@@ -546,9 +456,19 @@ def main(argv: list[str] | None = None) -> int:
     archive_path = args.output_dir / archive_name
 
     sha256_hex: str | None = None
+    tarball_size: int | None = None
+    bundled: list[str] = []
+    staged_elf_count: int = int(audit["audited_elf_count"])
+    staged_glibc_max: str = str(audit["glibc_floor"] or "none")
+    packaged_python_bin_sha256: str | None = None
+
     if args.dry_run or args.manifest_only:
         if archive_path.is_file():
-            sha256_hex = sha256_file(archive_path)
+            sha256_hex = runtime_manifest.sha256_file(archive_path)
+            tarball_size = archive_path.stat().st_size
+            tb_audit = elf_audit.audit_tarball(archive_path, max_glibc=args.max_glibc)
+            staged_elf_count = tb_audit.elf_count
+            staged_glibc_max = tb_audit.max_glibc_label
     else:
         with tempfile.TemporaryDirectory(prefix="python-jit-pkg-") as tmp_str:
             stage_parent = Path(tmp_str)
@@ -578,30 +498,31 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 print(f"Bundled libs     : {len(bundled)} ({', '.join(bundled)})")
 
-            if args.max_glibc:
-                staged_glibc = audit_staged_elfs_glibc(stage_python)
-                staged_violations = check_max_glibc(staged_glibc, args.max_glibc)
-                if staged_violations:
-                    print(
-                        f"Staged GLIBC check: FAIL (limit GLIBC_{args.max_glibc}, "
-                        f"{len(staged_violations)} offending ELFs including bundled libs):",
-                        file=sys.stderr,
-                    )
-                    for name, ver in staged_violations:
-                        print(f"  - {name}: requires GLIBC_{ver}", file=sys.stderr)
-                    return 2
-                max_staged = max(staged_glibc.values(), key=_parse_ver_tuple) if staged_glibc else "none"
-                print(
-                    f"Staged GLIBC chk : PASS ({len(staged_glibc)} total ELFs, max GLIBC_{max_staged} <= GLIBC_{args.max_glibc})"
-                )
-
             if not args.no_strip:
                 stripped = _strip_elfs(stage_python)
                 print(f"Stripped ELFs    : {stripped}")
 
+            # Final fail-closed ELF & GLIBC audit on the exact staged tree (after bundling & stripping).
+            staged_audit = elf_audit.audit_directory(
+                stage_python,
+                source_label=archive_name,
+                max_glibc=args.max_glibc,
+            )
+            staged_elf_count = staged_audit.elf_count
+            staged_glibc_max = staged_audit.max_glibc_label
+            print(
+                f"Staged GLIBC chk : PASS ({staged_elf_count} total ELFs, "
+                f"max {staged_glibc_max}"
+                + (f" <= GLIBC_{args.max_glibc})" if args.max_glibc else ")")
+            )
+
+            staged_py_bin = find_python_exe(stage_python)
+            packaged_python_bin_sha256 = runtime_manifest.sha256_file(staged_py_bin)
+
             _create_archive(stage_parent, archive_path, args.format)
-            sha256_hex = sha256_file(archive_path)
-            size_mib = archive_path.stat().st_size / (1024 * 1024)
+            sha256_hex = runtime_manifest.sha256_file(archive_path)
+            tarball_size = archive_path.stat().st_size
+            size_mib = tarball_size / (1024 * 1024)
             print(f"Archive          : {archive_path} ({size_mib:.2f} MiB)")
             print(f"SHA-256          : {sha256_hex}")
 
@@ -623,6 +544,28 @@ def main(argv: list[str] | None = None) -> int:
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(manifest_json, encoding="utf-8")
     print(f"Manifest         : {manifest_path}")
+
+    if sha256_hex is not None and tarball_size is not None:
+        rt_manifest = runtime_manifest.build_runtime_manifest(
+            prefix=args.prefix,
+            python_exe=python_exe,
+            runtime=runtime,
+            tarball_name=archive_name,
+            tarball_sha256=sha256_hex,
+            tarball_size=tarball_size,
+            glibc_max=staged_glibc_max,
+            glibc_limit=args.max_glibc,
+            elf_count=staged_elf_count,
+            bundled_libs=bundled,
+            packaged_python_bin_sha256=packaged_python_bin_sha256,
+        )
+        rt_manifest_path = args.runtime_manifest_out or (
+            args.output_dir / runtime_manifest.RUNTIME_MANIFEST_FILENAME
+        )
+        rt_manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        rt_manifest_path.write_text(json.dumps(rt_manifest, indent=2) + "\n", encoding="utf-8")
+        print(f"Runtime manifest : {rt_manifest_path} (commit={rt_manifest['runtime_commit']}, headers={str(rt_manifest['headers_tree_sha256'])[:12]}...)")
+
     if args.manifest_only:
         print(manifest_json, end="")
     return 0

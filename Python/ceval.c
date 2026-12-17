@@ -1317,6 +1317,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             DTRACE_FUNCTION_RETURN();
         }
         _PyInterpreterFrame *dying = frame;
+        int dying_is_gen = (dying->owner == FRAME_OWNED_BY_GENERATOR);
         frame = tstate->current_frame = dying->previous;
         /* The frame does not go on at its resume point */
         _PyEval_SwitchDrop(tstate, frame);
@@ -1325,6 +1326,11 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             tstate->current_frame = frame->previous;
             /* The finalizers of the cleared frame's values */
             _PyFinalizerQueue_DrainPending(tstate);
+            if (dying_is_gen) {
+                /* Finalizers may advance other generators; publish
+                 * GENERATOR_RETURN after draining, matching gen_return. */
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
+            }
             return (_PyIRErrorResult){NULL, _PyIR_ERROR_EXIT};
         }
         origin = frame->instr_ptr;

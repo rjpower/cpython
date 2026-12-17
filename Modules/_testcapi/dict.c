@@ -1,5 +1,6 @@
 #include "parts.h"
 #include "util.h"
+#include <stddef.h>
 
 static PyObject *
 dict_containsstring(PyObject *self, PyObject *args)
@@ -858,6 +859,472 @@ iter30a_bench_scalar_sum(PyObject *Py_UNUSED(self), PyObject *args)
 }
 
 
+/* Iter 31A P0-8: Test legacy `old = PyCell_GET(c); PyCell_SET(c, v);
+ * Py_XDECREF(old)` idiom on heap objects, inline int51, small int, inline
+ * float (including -0.0 and NaN), boxed big int, interleaved cells, and
+ * read-only PyCell_GET. */
+static PyObject *
+iter31a_test_cell_raw_inline_scalars(PyObject *Py_UNUSED(self), PyObject *Py_UNUSED(ignored))
+{
+    /* 1. Heap object (sole ref in cell) */
+    {
+        PyObject *lst = PyList_New(0);
+        if (lst == NULL) return NULL;
+        PyObject *cell = PyCell_New(lst);
+        Py_DECREF(lst);
+        if (cell == NULL) return NULL;
+        PyObject *old = PyCell_GET(cell);
+        if (old != lst || Py_REFCNT(old) != 1) {
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "heap cell refcnt mismatch");
+            return NULL;
+        }
+        PyCell_SET(cell, NULL);
+        Py_XDECREF(old);
+        if (PyCell_GET(cell) != NULL) {
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "heap cell not cleared");
+            return NULL;
+        }
+        Py_DECREF(cell);
+    }
+
+    /* 2. Inline non-small int51 values (both positive, negative, boundary) */
+    int64_t int_cases[] = {1000000, -1000000, ((int64_t)1 << 49) - 1, 42, -3};
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(int_cases); i++) {
+        PyObject *v = PyLong_FromLongLong(int_cases[i]);
+        if (v == NULL) return NULL;
+        PyObject *cell = PyCell_New(v);
+        Py_DECREF(v);
+        if (cell == NULL) return NULL;
+
+        PyObject *old = PyCell_GET(cell);
+        if (old == NULL) {
+            Py_DECREF(cell);
+            return NULL;
+        }
+        PyCell_SET(cell, NULL);
+        if (PyLong_AsLongLong(old) != int_cases[i]) {
+            Py_XDECREF(old);
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "int51 old value mismatch");
+            return NULL;
+        }
+        Py_XDECREF(old);
+        if (PyCell_GET(cell) != NULL) {
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "int51 cell not cleared");
+            return NULL;
+        }
+        Py_DECREF(cell);
+    }
+
+    /* 3. Inline float values (normal, -0.0, NaN) replaced with NULL and with another float */
+    double float_cases[] = {3.5, -0.0, 12345.625, Py_NAN};
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(float_cases); i++) {
+        PyObject *v = PyFloat_FromDouble(float_cases[i]);
+        if (v == NULL) return NULL;
+        PyObject *cell = PyCell_New(v);
+        Py_DECREF(v);
+        if (cell == NULL) return NULL;
+
+        PyObject *old = PyCell_GET(cell);
+        if (old == NULL) {
+            Py_DECREF(cell);
+            return NULL;
+        }
+        PyObject *replacement = PyFloat_FromDouble(9.25);
+        if (replacement == NULL) {
+            Py_DECREF(cell);
+            return NULL;
+        }
+        PyCell_SET(cell, replacement);
+        double got_old = PyFloat_AsDouble(old);
+        Py_XDECREF(old);
+        if (!isnan(float_cases[i]) && got_old != float_cases[i]) {
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "float old value mismatch");
+            return NULL;
+        }
+        if (isnan(float_cases[i]) && !isnan(got_old)) {
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "NaN float old value mismatch");
+            return NULL;
+        }
+        /* Now clear the replacement (9.25) with classic idiom too */
+        PyObject *old2 = PyCell_GET(cell);
+        if (old2 == NULL) {
+            Py_DECREF(cell);
+            return NULL;
+        }
+        PyCell_SET(cell, NULL);
+        double got_old2 = PyFloat_AsDouble(old2);
+        Py_XDECREF(old2);
+        Py_DECREF(cell);
+        if (got_old2 != 9.25) {
+            PyErr_SetString(PyExc_AssertionError, "float replacement value mismatch");
+            return NULL;
+        }
+    }
+
+    /* 4. Interleaved two cells with identical inline float 3.5:
+     *    replace cell1 while only reading cell2 (borrowed box for cell2 must
+     *    remain on the borrow stack; box for cell1 must be detached). */
+    {
+        PyObject *f1 = PyFloat_FromDouble(3.5);
+        PyObject *f2 = PyFloat_FromDouble(3.5);
+        if (f1 == NULL || f2 == NULL) {
+            Py_XDECREF(f1);
+            Py_XDECREF(f2);
+            return NULL;
+        }
+        PyObject *c1 = PyCell_New(f1);
+        PyObject *c2 = PyCell_New(f2);
+        Py_DECREF(f1);
+        Py_DECREF(f2);
+        if (c1 == NULL || c2 == NULL) {
+            Py_XDECREF(c1);
+            Py_XDECREF(c2);
+            return NULL;
+        }
+        PyObject *a = PyCell_GET(c1);
+        PyObject *b = PyCell_GET(c2);
+        if (a == NULL || b == NULL) {
+            Py_DECREF(c1);
+            Py_DECREF(c2);
+            return NULL;
+        }
+        PyCell_SET(c1, NULL);
+        Py_XDECREF(a);
+        /* b is still borrowed and alive in this scope */
+        if (PyFloat_AsDouble(b) != 3.5) {
+            Py_DECREF(c1);
+            Py_DECREF(c2);
+            PyErr_SetString(PyExc_AssertionError, "interleaved cell2 borrow corrupted");
+            return NULL;
+        }
+        Py_DECREF(c1);
+        Py_DECREF(c2);
+    }
+
+    /* 5. Double PyCell_GET on same cell before PyCell_SET + Py_XDECREF(second) */
+    {
+        PyObject *v = PyLong_FromLongLong(7654321);
+        if (v == NULL) return NULL;
+        PyObject *cell = PyCell_New(v);
+        Py_DECREF(v);
+        if (cell == NULL) return NULL;
+        PyObject *first = PyCell_GET(cell);
+        PyObject *second = PyCell_GET(cell);
+        if (first == NULL || second == NULL) {
+            Py_DECREF(cell);
+            return NULL;
+        }
+        PyCell_SET(cell, NULL);
+        Py_XDECREF(second);
+        /* first stays owned by borrow scope until function exit */
+        if (PyLong_AsLongLong(first) != 7654321) {
+            Py_DECREF(cell);
+            PyErr_SetString(PyExc_AssertionError, "first PyCell_GET borrow corrupted");
+            return NULL;
+        }
+        Py_DECREF(cell);
+    }
+
+    Py_RETURN_TRUE;
+}
+
+
+/* Iter 31A P0-7: Mutating allocator hook for PyObject_VectorcallDict. */
+typedef struct {
+    PyMemAllocatorEx saved;
+    PyMemAllocatorDomain domain;
+    PyObject *kwargs;
+    int mode;       /* 1 = grow, 2 = shrink, 3 = clear */
+    int triggered;
+} Iter31aMutAllocHook;
+
+static void
+iter31a_mut_apply(Iter31aMutAllocHook *h)
+{
+    if (h->triggered) {
+        return;
+    }
+    h->triggered = 1;
+    /* Uninstall before mutating dict so nested allocations do not recurse. */
+    PyMem_SetAllocator(h->domain, &h->saved);
+    if (h->mode == 1) {
+        /* Grow kwargs by inserting new inline int & float entries */
+        PyObject *v1 = PyLong_FromLong(101);
+        PyObject *v2 = PyFloat_FromDouble(2.5);
+        PyObject *v3 = PyLong_FromLong(303);
+        if (v1 && v2 && v3) {
+            (void)PyDict_SetItemString(h->kwargs, "mut_extra1", v1);
+            (void)PyDict_SetItemString(h->kwargs, "mut_extra2", v2);
+            (void)PyDict_SetItemString(h->kwargs, "mut_extra3", v3);
+        }
+        Py_XDECREF(v1);
+        Py_XDECREF(v2);
+        Py_XDECREF(v3);
+    }
+    else if (h->mode == 2) {
+        /* Shrink kwargs by deleting key "drop_me" */
+        if (PyDict_DelItemString(h->kwargs, "drop_me") < 0) {
+            PyErr_Clear();
+        }
+    }
+    else if (h->mode == 3) {
+        /* Clear kwargs completely */
+        PyDict_Clear(h->kwargs);
+    }
+}
+
+static void *
+iter31a_mut_malloc(void *ctx, size_t size)
+{
+    Iter31aMutAllocHook *h = (Iter31aMutAllocHook *)ctx;
+    iter31a_mut_apply(h);
+    return h->saved.malloc(h->saved.ctx, size);
+}
+
+static void *
+iter31a_mut_calloc(void *ctx, size_t nelem, size_t elsize)
+{
+    Iter31aMutAllocHook *h = (Iter31aMutAllocHook *)ctx;
+    iter31a_mut_apply(h);
+    return h->saved.calloc(h->saved.ctx, nelem, elsize);
+}
+
+static void *
+iter31a_mut_realloc(void *ctx, void *ptr, size_t new_size)
+{
+    Iter31aMutAllocHook *h = (Iter31aMutAllocHook *)ctx;
+    iter31a_mut_apply(h);
+    return h->saved.realloc(h->saved.ctx, ptr, new_size);
+}
+
+static void
+iter31a_mut_free(void *ctx, void *ptr)
+{
+    Iter31aMutAllocHook *h = (Iter31aMutAllocHook *)ctx;
+    h->saved.free(h->saved.ctx, ptr);
+}
+
+static PyObject *
+iter31a_vectorcall_dict_mutating_alloc(PyObject *Py_UNUSED(self), PyObject *args)
+{
+    PyObject *callable, *pos_tuple, *kwargs;
+    const char *mode_str;
+    const char *domain_str;
+    if (!PyArg_ParseTuple(args, "O!O!O!ss",
+                          &PyBaseObject_Type, &callable,
+                          &PyTuple_Type, &pos_tuple,
+                          &PyDict_Type, &kwargs,
+                          &mode_str, &domain_str))
+    {
+        return NULL;
+    }
+    int mode = 0;
+    if (strcmp(mode_str, "grow") == 0) mode = 1;
+    else if (strcmp(mode_str, "shrink") == 0) mode = 2;
+    else if (strcmp(mode_str, "clear") == 0) mode = 3;
+    else {
+        PyErr_SetString(PyExc_ValueError, "mode must be grow|shrink|clear");
+        return NULL;
+    }
+    PyMemAllocatorDomain domain =
+        (strcmp(domain_str, "mem") == 0) ? PYMEM_DOMAIN_MEM : PYMEM_DOMAIN_OBJ;
+
+    Py_ssize_t nargs = PyTuple_GET_SIZE(pos_tuple);
+    PyObject **argbuf = NULL;
+    if (nargs > 0) {
+        argbuf = PyMem_Malloc((size_t)nargs * sizeof(PyObject *));
+        if (argbuf == NULL) {
+            return PyErr_NoMemory();
+        }
+        for (Py_ssize_t i = 0; i < nargs; i++) {
+            argbuf[i] = PyTuple_GetItemRef(pos_tuple, i);
+            if (argbuf[i] == NULL) {
+                for (Py_ssize_t j = 0; j < i; j++) Py_DECREF(argbuf[j]);
+                PyMem_Free(argbuf);
+                return NULL;
+            }
+        }
+    }
+
+    Iter31aMutAllocHook hook;
+    hook.domain = domain;
+    hook.kwargs = kwargs;
+    hook.mode = mode;
+    hook.triggered = 0;
+    PyMem_GetAllocator(domain, &hook.saved);
+    PyMemAllocatorEx hooks = {
+        &hook, iter31a_mut_malloc, iter31a_mut_calloc,
+        iter31a_mut_realloc, iter31a_mut_free
+    };
+    PyMem_SetAllocator(domain, &hooks);
+
+    PyObject *res = PyObject_VectorcallDict(callable, argbuf, (size_t)nargs, kwargs);
+
+    if (!hook.triggered) {
+        PyMem_SetAllocator(domain, &hook.saved);
+    }
+    for (Py_ssize_t i = 0; i < nargs; i++) {
+        Py_DECREF(argbuf[i]);
+    }
+    PyMem_Free(argbuf);
+
+    if (res == NULL) {
+        return NULL;
+    }
+    PyObject *out = Py_BuildValue("(Ni)", res, hook.triggered);
+    return out;
+}
+
+
+/* Iter 31A P1-5: Direct object-vectorcall callee (no PyCFunction trampoline)
+ * that borrows an inline scalar from args[0] via PyList_GetItem. */
+typedef struct {
+    PyObject_HEAD
+    vectorcallfunc vectorcall;
+} Iter31aVcallCallee;
+
+static PyObject *
+iter31a_vcall_callee_call(PyObject *self, PyObject *const *args,
+                          size_t nargsf, PyObject *kwnames)
+{
+    (void)self;
+    (void)kwnames;
+    Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+    if (nargs < 1 || !PyList_Check(args[0]) || PyList_GET_SIZE(args[0]) < 1) {
+        PyErr_SetString(PyExc_ValueError, "expected non-empty list");
+        return NULL;
+    }
+    PyObject *borrowed = PyList_GetItem(args[0], 0);
+    if (borrowed == NULL) {
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyTypeObject Iter31aVcallCallee_Type = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "_testcapi.Iter31aVcallCallee",
+    .tp_basicsize = sizeof(Iter31aVcallCallee),
+    .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_VECTORCALL,
+    .tp_vectorcall_offset = offsetof(Iter31aVcallCallee, vectorcall),
+    .tp_call = PyVectorcall_Call,
+};
+
+static PyObject *
+iter31a_vectorcall_dict_borrow_loop(PyObject *Py_UNUSED(self), PyObject *args)
+{
+    PyObject *depth_fn, *lst, *kwargs;
+    Py_ssize_t n_iters;
+    if (!PyArg_ParseTuple(args, "OO!On",
+                          &depth_fn, &PyList_Type, &lst, &kwargs, &n_iters))
+    {
+        return NULL;
+    }
+    if (kwargs != Py_None && !PyDict_Check(kwargs)) {
+        PyErr_SetString(PyExc_TypeError, "kwargs must be dict or None");
+        return NULL;
+    }
+    Iter31aVcallCallee *callee = PyObject_New(Iter31aVcallCallee, &Iter31aVcallCallee_Type);
+    if (callee == NULL) {
+        return NULL;
+    }
+    callee->vectorcall = iter31a_vcall_callee_call;
+
+    PyObject *d0_obj = PyObject_CallNoArgs(depth_fn);
+    if (d0_obj == NULL) {
+        Py_DECREF(callee);
+        return NULL;
+    }
+    Py_ssize_t d0 = PyLong_AsSsize_t(d0_obj);
+    Py_DECREF(d0_obj);
+    if (d0 == -1 && PyErr_Occurred()) {
+        Py_DECREF(callee);
+        return NULL;
+    }
+
+    PyObject *kw = (kwargs == Py_None) ? NULL : kwargs;
+    for (Py_ssize_t i = 0; i < n_iters; i++) {
+        PyObject *r = PyObject_VectorcallDict((PyObject *)callee, &lst, 1, kw);
+        if (r == NULL) {
+            Py_DECREF(callee);
+            return NULL;
+        }
+        Py_DECREF(r);
+    }
+
+    PyObject *d1_obj = PyObject_CallNoArgs(depth_fn);
+    Py_DECREF(callee);
+    if (d1_obj == NULL) {
+        return NULL;
+    }
+    Py_ssize_t d1 = PyLong_AsSsize_t(d1_obj);
+    Py_DECREF(d1_obj);
+    if (d1 == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    return PyLong_FromSsize_t(d1 - d0);
+}
+
+
+/* Iter 31A P0-15: Parse nested tuple formats "(OO)" and "(is)" from a
+ * non-tuple sequence yielding fresh heap objects, churning memory before
+ * returning owned results so a premature Py_DECREF(arg) is caught. */
+static PyObject *
+iter31a_parse_nested_tuple_seq(PyObject *Py_UNUSED(self), PyObject *args)
+{
+    PyObject *mode_obj, *seq;
+    if (!PyArg_ParseTuple(args, "UO", &mode_obj, &seq)) {
+        return NULL;
+    }
+    PyObject *wrapper = PyTuple_Pack(1, seq);
+    if (wrapper == NULL) {
+        return NULL;
+    }
+    const char *mode = PyUnicode_AsUTF8(mode_obj);
+    if (mode == NULL) {
+        Py_DECREF(wrapper);
+        return NULL;
+    }
+    if (strcmp(mode, "OO") == 0) {
+        PyObject *a = NULL, *b = NULL;
+        if (!PyArg_ParseTuple(wrapper, "(OO)", &a, &b)) {
+            Py_DECREF(wrapper);
+            return NULL;
+        }
+        Py_DECREF(wrapper);
+        /* Churn heap allocations to overwrite any prematurely freed memory. */
+        for (int i = 0; i < 64; i++) {
+            PyObject *junk = PyList_New(4);
+            Py_XDECREF(junk);
+        }
+        return PyTuple_Pack(2, a, b);
+    }
+    if (strcmp(mode, "is") == 0) {
+        int n = 0;
+        const char *s = NULL;
+        if (!PyArg_ParseTuple(wrapper, "(is)", &n, &s)) {
+            Py_DECREF(wrapper);
+            return NULL;
+        }
+        Py_DECREF(wrapper);
+        for (int i = 0; i < 64; i++) {
+            PyObject *junk = PyUnicode_FromString("overwrite_freed_string_buffer_12345");
+            Py_XDECREF(junk);
+        }
+        return Py_BuildValue("(is)", n, s);
+    }
+    Py_DECREF(wrapper);
+    PyErr_SetString(PyExc_ValueError, "unknown mode");
+    return NULL;
+}
+
+
 static PyMethodDef test_methods[] = {
     {"dict_containsstring", dict_containsstring, METH_VARARGS},
     {"dict_getitemref", dict_getitemref, METH_VARARGS},
@@ -885,12 +1352,19 @@ static PyMethodDef test_methods[] = {
     {"iter30a_tuple_get_int64", iter30a_tuple_get_int64, METH_VARARGS},
     {"iter30a_tuple_get_double", iter30a_tuple_get_double, METH_VARARGS},
     {"iter30a_bench_scalar_sum", iter30a_bench_scalar_sum, METH_VARARGS},
+    {"iter31a_test_cell_raw_inline_scalars", iter31a_test_cell_raw_inline_scalars, METH_NOARGS},
+    {"iter31a_vectorcall_dict_mutating_alloc", iter31a_vectorcall_dict_mutating_alloc, METH_VARARGS},
+    {"iter31a_vectorcall_dict_borrow_loop", iter31a_vectorcall_dict_borrow_loop, METH_VARARGS},
+    {"iter31a_parse_nested_tuple_seq", iter31a_parse_nested_tuple_seq, METH_VARARGS},
     {NULL},
 };
 
 int
 _PyTestCapi_Init_Dict(PyObject *m)
 {
+    if (PyType_Ready(&Iter31aVcallCallee_Type) < 0) {
+        return -1;
+    }
     if (PyModule_AddFunctions(m, test_methods) < 0) {
         return -1;
     }

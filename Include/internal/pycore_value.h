@@ -1769,10 +1769,12 @@ PyAPI_FUNC(void) _PyValue_WindowCopy(PyValue *dst, const PyValue *src,
 /* For a dict: dst[i] = an owner (PyValue_DUP) of its i-th value, and
    *kwnames = a new tuple of its keys, in order. The keys must be str
    (else TypeError, as upstream's "keywords must be strings"). Returns the
-   number of words written, or -1 with an exception set and nothing
-   owned. The caller closes dst[0..n) after the call: the callee may mutate
-   a dict that other code shares. */
+   number of words written (<= capacity), -1 with an exception set and
+   nothing owned, or -2 (no exception) if dict grew past `capacity` during
+   allocation. The caller closes dst[0..n) after the call: the callee may
+   mutate a dict that other code shares. */
 PyAPI_FUNC(Py_ssize_t) _PyValue_WindowFromDictValues(PyValue *dst,
+                                                     Py_ssize_t capacity,
                                                      PyObject *dict,
                                                      PyObject **kwnames);
 /* *dst = the word of the borrow v, no count: one argument of a fixed-arity

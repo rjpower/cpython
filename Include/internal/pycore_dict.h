@@ -112,6 +112,13 @@ PyAPI_FUNC(int) _PyDict_ContainsValue_KnownHash(PyDictObject *, PyValueBorrow, P
 #define _PyDict_ContainsValue_KnownHash(D, K, H) \
     (_PyDict_ContainsValue_KnownHash)(D, PyValue_Borrow(K), H)
 
+#ifndef Py_GIL_DISABLED
+/* Callback-free lookup in a Unicode-only exact dict (dk_kind != DICT_KEYS_GENERAL):
+ * returns the borrowed dict key if present, or NULL if absent. */
+PyAPI_FUNC(PyObject *) _PyDict_FindUnicodeKey_KnownHash(
+    PyDictObject *, PyObject *, Py_hash_t);
+#endif
+
 /* The value forms that take a borrowed key: as PyDict_GetItemRef(),
  * PyDict_SetItem(), PyDict_DelItem() and PyDict_Contains(). They are internal,
  * like every function that takes or returns a PyValueBorrow: the operations

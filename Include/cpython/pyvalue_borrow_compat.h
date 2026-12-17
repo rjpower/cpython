@@ -194,8 +194,10 @@ _PyValueCompat_CellGet(PyObject *cell)
 
 /* Raw ownership-transfer setter matching CPython's PyCell_SET() contract:
  * transfers the caller's reference to `val` (or NULL) into `cell` without
- * incrementing `val` and without closing the displaced cell owner. For
- * inline-scalar-safe replacement, prefer PyCell_Get() + PyCell_Set(). */
+ * incrementing `val` and without closing the displaced cell owner. When the
+ * displaced value was an inline scalar boxed by PyCell_GET(cell), ownership
+ * of that temporary box transfers out of the borrow stack so the classic
+ * `old = PyCell_GET(c); PyCell_SET(c, v); Py_XDECREF(old)` idiom is safe. */
 static inline void
 _PyValueCompat_CellSet(PyObject *cell, PyObject *val)
 {

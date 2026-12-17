@@ -360,14 +360,29 @@ _PyValue_WindowCopy(PyValue *dst, const PyValue *src, Py_ssize_t n)
 }
 
 Py_ssize_t
-_PyValue_WindowFromDictValues(PyValue *dst, PyObject *dict, PyObject **kwnames)
+_PyValue_WindowFromDictValues(PyValue *dst, Py_ssize_t capacity,
+                              PyObject *dict, PyObject **kwnames)
 {
     assert(PyDict_Check(dict));
+    assert(capacity >= 0);
     *kwnames = NULL;
-    Py_ssize_t n = PyDict_GET_SIZE(dict);
-    PyObject *names = PyTuple_New(n);
-    if (names == NULL) {
-        return -1;
+    PyObject *names;
+    Py_ssize_t n;
+    for (;;) {
+        n = PyDict_GET_SIZE(dict);
+        if (Py_UNLIKELY(n > capacity)) {
+            return -2;
+        }
+        names = PyTuple_New(n);
+        if (names == NULL) {
+            return -1;
+        }
+        /* Revalidate after PyTuple_New allocation: a custom allocator hook
+         * or GC callback could have mutated `dict`. */
+        if (!Py_UNLIKELY(PyDict_GET_SIZE(dict) != n)) {
+            break;
+        }
+        Py_DECREF(names);
     }
 #ifndef Py_GIL_DISABLED
     if (PyDict_CheckExact(dict)) {

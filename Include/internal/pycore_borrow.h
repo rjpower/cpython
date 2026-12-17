@@ -77,6 +77,13 @@ _PyBorrowCall_Exit(PyThreadState *tstate, _PyBorrowMark mark, int was_in_call)
  * `owned`, set MemoryError and return NULL. */
 PyAPI_FUNC(PyObject *) _PyBorrow_Keep(PyObject *owned);
 
+/* Like _PyBorrow_Keep, tagged with `cell` so _PyCell_SetRaw() can transfer
+ * ownership of a temporary inline-scalar box out of the borrow stack to a
+ * caller following the legacy `old = PyCell_GET(c); PyCell_SET(c, v);
+ * Py_XDECREF(old)` idiom without double-releasing on scope exit. */
+PyAPI_FUNC(PyObject *) _PyBorrow_KeepForCell(PyObject *cell, PyObject *owned);
+PyAPI_FUNC(void) _PyBorrow_DetachCellBox(PyObject *cell, PyValue old);
+
 /* Return a borrowed PyObject * for canonical value v: NULL for PyValue_NULL,
  * the underlying pointer for an object, a small-int singleton for small inline
  * ints, or a freshly boxed number kept alive on the current thread's borrow

@@ -2245,6 +2245,33 @@ set_ior(PyObject *self, PyObject *other)
     return Py_NewRef(so);
 }
 
+#ifndef Py_GIL_DISABLED
+/* Return 1 if every key in `so` is guaranteed callback-free when compared
+ * against exact str keys (cannot invoke Python __eq__/__hash__ or mutate). */
+static int
+set_all_keys_callback_free_against_unicode(PySetObject *so)
+{
+    Py_ssize_t pos = 0;
+    setentry *entry;
+    while (set_next(so, &pos, &entry)) {
+        if (!PyValue_IsObject(entry->key)) {
+            continue;
+        }
+        PyObject *o = PyValue_AsKnownObjectBorrow(entry->key);
+        if (PyUnicode_CheckExact(o) ||
+            PyLong_CheckExact(o) ||
+            PyFloat_CheckExact(o) ||
+            PyBytes_CheckExact(o) ||
+            o == Py_True || o == Py_False || o == Py_None)
+        {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+#endif
+
 static PyObject *
 set_intersection(PySetObject *so, PyObject *other)
 {
@@ -2299,54 +2326,44 @@ set_intersection(PySetObject *so, PyObject *other)
 
     if (PyAnyDict_CheckExact(other)) {
         PyDictObject *other_dict = (PyDictObject *)other;
-        if (PyDict_GET_SIZE(other_dict) == 0 || PySet_GET_SIZE(so) == 0) {
+        if (PyDict_GET_SIZE(other_dict) == 0) {
             set_finish_tracking((PyObject *)result);
             return (PyObject *)result;
         }
-        if (PySet_GET_SIZE(so) <= PyDict_GET_SIZE(other_dict)) {
-            Py_ssize_t pos = 0;
-            setentry *entry;
-            while (set_next(so, &pos, &entry)) {
-                hash = entry->hash;
 #ifndef Py_GIL_DISABLED
-                if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL &&
-                    PyValue_IsObject(entry->key) &&
-                    PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
-                {
-                    rv = _PyDict_ContainsValue_KnownHash(other_dict, entry->key, hash);
-                    assert(rv >= 0);
-                    if (!rv) {
+        if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL) {
+            if (PySet_GET_SIZE(so) == 0) {
+                set_finish_tracking((PyObject *)result);
+                return (PyObject *)result;
+            }
+            if (PySet_GET_SIZE(so) <= PyDict_GET_SIZE(other_dict) &&
+                set_all_keys_callback_free_against_unicode(so))
+            {
+                Py_ssize_t pos = 0;
+                setentry *entry;
+                while (set_next(so, &pos, &entry)) {
+                    if (!PyValue_IsObject(entry->key) ||
+                        !PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
+                    {
                         continue;
                     }
-                    PyValue value = PyValue_DUP(entry->key);
-                    int add_err = set_add_entry(result, value, hash);
-                    PyValue_XCLOSE(value);
-                    if (add_err) {
-                        Py_XDECREF((PyObject *)result);
-                        return NULL;
-                    }
-                    continue;
-                }
-#endif
-                PyValue value = PyValue_DUP(entry->key);
-                rv = _PyDict_ContainsValue_KnownHash(other_dict, value, hash);
-                if (rv < 0) {
-                    Py_XDECREF((PyObject *)result);
-                    PyValue_XCLOSE(value);
-                    return NULL;
-                }
-                if (rv) {
-                    if (set_add_entry(result, value, hash)) {
-                        Py_XDECREF((PyObject *)result);
-                        PyValue_XCLOSE(value);
-                        return NULL;
+                    PyObject *dict_key = _PyDict_FindUnicodeKey_KnownHash(
+                        other_dict, PyValue_AsKnownObjectBorrow(entry->key),
+                        entry->hash);
+                    if (dict_key != NULL) {
+                        if (set_add_entry(result, PyValue_FromObjectBorrow(dict_key),
+                                          entry->hash))
+                        {
+                            Py_XDECREF((PyObject *)result);
+                            return NULL;
+                        }
                     }
                 }
-                PyValue_XCLOSE(value);
+                set_finish_tracking((PyObject *)result);
+                return (PyObject *)result;
             }
-            set_finish_tracking((PyObject *)result);
-            return (PyObject *)result;
         }
+#endif
     }
 
     it = _PyValue_GetIter(PyValue_FromObjectBorrow(other));
@@ -2551,38 +2568,36 @@ set_isdisjoint_impl(PySetObject *so, PyValueBorrow other)
 
     if ((PyValue_IsObject(other) && PyAnyDict_CheckExact(PyValue_AsKnownObjectBorrow(other)))) {
         PyDictObject *other_dict = (PyDictObject *)PyValue_AsKnownObjectBorrow(other);
-        if (PySet_GET_SIZE(so) == 0 || PyDict_GET_SIZE(other_dict) == 0) {
+        if (PyDict_GET_SIZE(other_dict) == 0) {
             return PyValue_True;
         }
-        if (PySet_GET_SIZE(so) <= PyDict_GET_SIZE(other_dict)) {
-            Py_ssize_t pos = 0;
-            setentry *entry;
-            while (set_next(so, &pos, &entry)) {
 #ifndef Py_GIL_DISABLED
-                if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL &&
-                    PyValue_IsObject(entry->key) &&
-                    PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
-                {
-                    rv = _PyDict_ContainsValue_KnownHash(other_dict, entry->key, entry->hash);
-                    assert(rv >= 0);
-                    if (rv) {
+        if (other_dict->ma_keys->dk_kind != DICT_KEYS_GENERAL) {
+            if (PySet_GET_SIZE(so) == 0) {
+                return PyValue_True;
+            }
+            if (PySet_GET_SIZE(so) <= PyDict_GET_SIZE(other_dict) &&
+                set_all_keys_callback_free_against_unicode(so))
+            {
+                Py_ssize_t pos = 0;
+                setentry *entry;
+                while (set_next(so, &pos, &entry)) {
+                    if (!PyValue_IsObject(entry->key) ||
+                        !PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(entry->key)))
+                    {
+                        continue;
+                    }
+                    if (_PyDict_FindUnicodeKey_KnownHash(
+                            other_dict, PyValue_AsKnownObjectBorrow(entry->key),
+                            entry->hash) != NULL)
+                    {
                         return PyValue_False;
                     }
-                    continue;
                 }
-#endif
-                PyValue key = PyValue_DUP(entry->key);
-                rv = _PyDict_ContainsValue_KnownHash(other_dict, key, entry->hash);
-                PyValue_XCLOSE(key);
-                if (rv < 0) {
-                    return PyValue_NULL;
-                }
-                if (rv) {
-                    return PyValue_False;
-                }
+                return PyValue_True;
             }
-            return PyValue_True;
         }
+#endif
     }
 
     it = _PyValue_GetIter(other);

@@ -3101,16 +3101,14 @@ list_sort_impl(PyListObject *self, PyValueBorrow keyfunc, int reverse)
             }
         }
 
-        for (i = 0; i < saved_ob_size ; i++) {
-            keys[i] = _PyValue_CallOneArg(_PyThreadState_GET(), keyfunc,
-                                          saved_ob_item[i]);
-            if (PyValue_IsNull(keys[i])) {
-                for (i=i-1 ; i>=0 ; i--)
-                    PyValue_CLOSE(keys[i]);
-                if (saved_ob_size >= MERGESTATE_TEMP_SIZE/2)
-                    PyMem_Free(keys);
-                goto keyfunc_fail;
-            }
+        Py_ssize_t done = _PyUnaryCallback_MapSlice(
+            _PyThreadState_GET(), keyfunc, saved_ob_item, keys, saved_ob_size);
+        if (done < saved_ob_size) {
+            for (i = done - 1; i >= 0; i--)
+                PyValue_CLOSE(keys[i]);
+            if (saved_ob_size >= MERGESTATE_TEMP_SIZE/2)
+                PyMem_Free(keys);
+            goto keyfunc_fail;
         }
 
         lo.keys = keys;

@@ -2077,7 +2077,7 @@ typedef struct PyAsyncGenAThrow {
 
 typedef struct _PyAsyncGenWrappedValue {
     PyObject_HEAD
-    PyObject *agw_val;
+    PyValue agw_val;
 } _PyAsyncGenWrappedValue;
 
 
@@ -2381,7 +2381,15 @@ async_gen_unwrap_send(PyAsyncGenObject *gen, _PyStatusValue r)
         /* async yield */
         _PyAsyncGenWrappedValue *wrapper =
             (_PyAsyncGenWrappedValue *)PyValue_AsKnownObjectBorrow(r.value);
-        PyValue value = PyValue_DUP(PyValue_FromObjectBorrow(wrapper->agw_val));
+        assert(!PyValue_IsNull(wrapper->agw_val));
+        PyValue value;
+        if (_PyObject_IsUniquelyReferenced((PyObject *)wrapper)) {
+            value = wrapper->agw_val;
+            wrapper->agw_val = PyValue_NULL;
+        }
+        else {
+            value = PyValue_DUP(wrapper->agw_val);
+        }
         PyValue_CLOSE(r.value);
         return (_PyStatusValue){PYGEN_RETURN, value};
     }
@@ -2704,12 +2712,20 @@ async_gen_asend_new(PyAsyncGenObject *gen, PyObject *sendval)
 /* ---------- Async Generator Value Wrapper ------------ */
 
 
+static inline bool
+async_gen_val_may_be_gc(PyValueBorrow val)
+{
+    return PyValue_IsObject(val) &&
+           _PyObject_GC_MAY_BE_TRACKED(PyValue_AsKnownObjectBorrow(val));
+}
+
+
 static void
 async_gen_wrapped_val_dealloc(PyObject *self)
 {
     _PyAsyncGenWrappedValue *agw = _PyAsyncGenWrappedValue_CAST(self);
-    _PyObject_GC_UNTRACK(self);
-    Py_CLEAR(agw->agw_val);
+    _PyObject_GC_UnTrackIfTracked(self);
+    PyValue_CLEAR(agw->agw_val);
     _Py_FREELIST_FREE(async_gens, self, PyObject_GC_Del);
 }
 
@@ -2718,7 +2734,16 @@ static int
 async_gen_wrapped_val_traverse(PyObject *self, visitproc visit, void *arg)
 {
     _PyAsyncGenWrappedValue *agw = _PyAsyncGenWrappedValue_CAST(self);
-    Py_VISIT(agw->agw_val);
+    _Py_VISIT_VALUE(agw->agw_val);
+    return 0;
+}
+
+
+static int
+async_gen_wrapped_val_clear(PyObject *self)
+{
+    _PyAsyncGenWrappedValue *agw = _PyAsyncGenWrappedValue_CAST(self);
+    PyValue_CLEAR(agw->agw_val);
     return 0;
 }
 
@@ -2747,7 +2772,7 @@ PyTypeObject _PyAsyncGenWrappedValue_Type = {
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC,    /* tp_flags */
     0,                                          /* tp_doc */
     async_gen_wrapped_val_traverse,             /* tp_traverse */
-    0,                                          /* tp_clear */
+    async_gen_wrapped_val_clear,                /* tp_clear */
     0,                                          /* tp_richcompare */
     0,                                          /* tp_weaklistoffset */
     0,                                          /* tp_iter */
@@ -2767,22 +2792,43 @@ PyTypeObject _PyAsyncGenWrappedValue_Type = {
 
 
 PyObject *
-_PyAsyncGenValueWrapperNew(PyThreadState *tstate, PyObject *val)
+_PyAsyncGenValueWrapperNewValueSteal(PyThreadState *tstate, PyValue val)
 {
-    assert(val);
+    assert(!PyValue_IsNull(val));
 
     _PyAsyncGenWrappedValue *o = _Py_FREELIST_POP(_PyAsyncGenWrappedValue, async_gens);
     if (o == NULL) {
         o = PyObject_GC_New(_PyAsyncGenWrappedValue,
                             &_PyAsyncGenWrappedValue_Type);
         if (o == NULL) {
+            PyValue_CLOSE(val);
             return NULL;
         }
     }
     assert(_PyAsyncGenWrappedValue_CheckExact(o));
-    o->agw_val = Py_NewRef(val);
-    _PyObject_GC_TRACK((PyObject*)o);
-    return (PyObject*)o;
+    assert(!_PyObject_GC_IS_TRACKED((PyObject *)o));
+    o->agw_val = val;
+    if (async_gen_val_may_be_gc(PyValue_Borrow(val))) {
+        _PyObject_GC_TRACK((PyObject *)o);
+    }
+    return (PyObject *)o;
+}
+
+
+PyObject *
+_PyAsyncGenValueWrapperNewValue(PyThreadState *tstate, PyValueBorrow val)
+{
+    assert(!PyValue_IsNull(val));
+    return _PyAsyncGenValueWrapperNewValueSteal(tstate, PyValue_DUP(val));
+}
+
+
+PyObject *
+_PyAsyncGenValueWrapperNew(PyThreadState *tstate, PyObject *val)
+{
+    assert(val != NULL);
+    return _PyAsyncGenValueWrapperNewValue(tstate,
+                                           PyValue_FromObjectBorrow(val));
 }
 
 

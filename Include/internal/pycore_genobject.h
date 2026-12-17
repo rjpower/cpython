@@ -100,6 +100,10 @@ extern int _PyGen_SetException(PyObject *typ, PyObject *val, PyObject *tb);
 
 PyAPI_FUNC(PyObject *)_PyCoro_GetAwaitableIter(PyObject *o);
 PyAPI_FUNC(PyObject *)_PyAsyncGenValueWrapperNew(PyThreadState *state, PyObject *);
+extern PyObject *_PyAsyncGenValueWrapperNewValue(PyThreadState *tstate,
+                                                 PyValueBorrow val);
+extern PyObject *_PyAsyncGenValueWrapperNewValueSteal(PyThreadState *tstate,
+                                                      PyValue val);
 
 /* Cold materialization of a sync-inlined coroutine frame (MJ_MAT_F_SYNC_CORO).
  * Allocates a PyCoroObject from the 2-bucket uncounted freelist, populates its

@@ -558,7 +558,11 @@ class TestC11C12C13PolicyGenWarmupCacheImportHeat(unittest.TestCase):
 
         old = _testinternalcapi.set_jit_warmup(1024)
         try:
-            fn(1)
+            # Cold loop-free CO_OPTIMIZED functions start on FAST lowering
+            # (eff_warmup capped at _PyJIT_OPT_UPGRADE_WARMUP=128) and upgrade
+            # to OPT after 128 calls, before compiling at warmup=1024.
+            for _ in range(130):
+                fn(1)
             gen1, heat1, eff1, exec_gen1 = _testinternalcapi.jit_policy_state(fn.__code__)
             assert eff1 >= 2048, (gen1, heat1, eff1, exec_gen1)
             assert exec_gen1 == gen1

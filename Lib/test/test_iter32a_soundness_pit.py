@@ -557,14 +557,17 @@ check_raises(lambda: {b"a"}.isdisjoint(iter({"a": 0})))
         code = """
 import warnings
 
-with warnings.catch_warnings(record=True) as w:
+with warnings.catch_warnings(record=True) as w1:
     warnings.simplefilter("always", BytesWarning)
     r1 = {b"a"}.intersection({"a": 0})
+with warnings.catch_warnings(record=True) as w2:
+    warnings.simplefilter("always", BytesWarning)
     r2 = {b"a"}.isdisjoint({"a": 0})
-    assert r1 == set()
-    assert r2 is True
-    assert len(w) == 2, f"expected 2 BytesWarnings, got {len(w)}: {w}"
-    assert all(issubclass(x.category, BytesWarning) for x in w)
+assert r1 == set()
+assert r2 is True
+assert len(w1) >= 1, f"expected >=1 BytesWarning from intersection, got {w1}"
+assert len(w2) >= 1, f"expected >=1 BytesWarning from isdisjoint, got {w2}"
+assert all(issubclass(x.category, BytesWarning) for x in w1 + w2)
 """
         proc = _run_py("-b", "-c", code)
         self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)

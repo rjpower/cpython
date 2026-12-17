@@ -6399,6 +6399,14 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
     static_assert(Py_LT == 0 && Py_LE == 1 && Py_EQ == 2 &&
                   Py_NE == 3 && Py_GT == 4 && Py_GE == 5,
                   "ValueCompareTruth relation enum matches Py_LT..Py_GE");
+    /* Do not synthesize raw EXIT_INTERPRET slow-path guard edges when an
+     * expanded virtual-iterator loop is active (V55/V59 require every exit
+     * from a live viter region to materialize first). */
+    for (int vid = 0; vid < m->nviter_loops; vid++) {
+        if (m->viters[vid].expanded) {
+            return 0;
+        }
+    }
     int changed = 0;
     uint32_t orig_nb = m->nblocks;
     for (uint32_t bi = 0; bi < orig_nb; bi++) {

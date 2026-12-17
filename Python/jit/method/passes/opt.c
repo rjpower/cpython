@@ -538,10 +538,23 @@ _PyMethodEffects_InsMayReadFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
         return 0;
     }
     if (_PyJitOp_IsRawMem(op)) {
-        /* P1-10: raw memory loads (mem.Load*) may read through derived
-         * Frame.slots pointers (LoadField Frame.slots + AddressAt); treat
-         * conservatively as observing frame slots without direct-Frame bypass. */
-        return !_PyJitOp_IsStore(op);
+        if (_PyJitOp_IsStore(op)) {
+            return 0;
+        }
+        /* P1-10: raw memory loads (mem.Load*) may read through direct or
+         * derived Frame.slots pointers (LoadField Frame.slots + AddressAt);
+         * prove non-aliasing via mj_ptr_may_alias_cur_frame_slots(). */
+        if (ir != NULL && ins->nargs >= 1) {
+            _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+            if (ins->nargs == 1 && base < ir->nins &&
+                ir->ins[base].op == _PyJIT_OP_trace_Frame)
+            {
+                return ins->imm < 0 ||
+                       ins->imm >= (int64_t)offsetof(_PyInterpreterFrame, slots);
+            }
+            return mj_ptr_may_alias_cur_frame_slots(ir, base, 0);
+        }
+        return 1;
     }
     if (_PyJitOp_IsFieldOp(op)) {
         if (ins->field != _PyJIT_FIELD_Frame_slots) {

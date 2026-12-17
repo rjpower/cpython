@@ -25,6 +25,7 @@
 #include "pycore_rop_bind.h"      // _PyRop_RegisterBindings()
 #include "pycore_value.h"      // _PyObject_ValueIdentity()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
+#include "pycore_value_call.h"    // _PyUnaryCallback
 #include "pycore_value_ops.h"     // _PyValue_IterStep()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITERNEXT()
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
@@ -2365,6 +2366,26 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
         keyfunc = PyValue_Borrow(PyValue_NULL);
     }
 
+    if (!PyValue_IsNull(keyfunc)) {
+        if (!_PyUnaryCallback_MinMax(tstate, keyfunc, it, args, nargs, op,
+                                     &maxitem))
+        {
+            Py_XDECREF(it);
+            return PyValue_NULL;
+        }
+        if (PyValue_IsNull(maxitem)) {
+            if (!PyValue_IsNull(defaultval)) {
+                maxitem = PyValue_DUP(defaultval);
+            }
+            else {
+                PyErr_Format(PyExc_ValueError,
+                             "%s() iterable argument is empty", name);
+            }
+        }
+        Py_XDECREF(it);
+        return maxitem;
+    }
+
     while (1) {
         if (it == NULL) {
             if (nargs-- <= 0) {
@@ -2383,16 +2404,7 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
             item = step.value;
         }
 
-        /* get the value from the key function */
-        if (!PyValue_IsNull(keyfunc)) {
-            val = _PyValue_CallOneArg(tstate, keyfunc, item);
-            if (PyValue_IsNull(val))
-                goto Fail_it_item;
-        }
-        /* no key function; the value is the item */
-        else {
-            val = PyValue_DUP(PyValue_Borrow(item));
-        }
+        val = PyValue_DUP(PyValue_Borrow(item));
 
         /* maximum value and item are unset; set them */
         if (PyValue_IsNull(maxval)) {
@@ -2432,7 +2444,6 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
 
 Fail_it_item_and_val:
     PyValue_CLOSE(val);
-Fail_it_item:
     PyValue_CLOSE(item);
 Fail_it:
     PyValue_XCLOSE(maxval);

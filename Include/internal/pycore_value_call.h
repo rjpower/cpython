@@ -271,6 +271,30 @@ extern int _PyEval_CallFunctionEx(
     PyThreadState *tstate, PyObject *callable, PyObject *args,
     PyObject *kwargs, PyValue *out);
 
+/* Prepared unary callback fast paths for repeated C->Python 1-arg calls
+ * (list.sort key= and min/max key=). Defined in Python/ceval_call.c.
+ *
+ * _PyUnaryCallback_MapSlice evaluates keys[i] = callable(items[i]) for
+ * i in 0..n-1, returning n on success or the failing index i (0 <= i < n)
+ * with an exception set and keys[0..i-1] populated.
+ *
+ * _PyUnaryCallback_MinMax runs the key= loop of min/max (op == Py_LT or
+ * Py_GT) over either an iterator (it != NULL) or a positional slice
+ * (it == NULL, args[0..nargs)). Returns 1 and writes *out_item (PyValue_NULL
+ * if empty) on success, or 0 with an exception set on error. */
+extern Py_ssize_t (_PyUnaryCallback_MapSlice)(
+    PyThreadState *tstate, PyValueBorrow callable,
+    const PyValue *items, PyValue *keys, Py_ssize_t n);
+#define _PyUnaryCallback_MapSlice(T, C, I, K, N) \
+    (_PyUnaryCallback_MapSlice)(T, PyValue_Borrow(C), I, K, N)
+
+extern int (_PyUnaryCallback_MinMax)(
+    PyThreadState *tstate, PyValueBorrow keyfunc,
+    PyObject *it, const PyValue *args, Py_ssize_t nargs,
+    int op, PyValue *out_item);
+#define _PyUnaryCallback_MinMax(T, K, IT, A, N, OP, OUT) \
+    (_PyUnaryCallback_MinMax)(T, PyValue_Borrow(K), IT, A, N, OP, OUT)
+
 #ifdef __cplusplus
 }
 #endif

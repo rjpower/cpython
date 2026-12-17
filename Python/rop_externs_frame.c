@@ -236,6 +236,10 @@ _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
 PyValue
 _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id, PyValue x)
 {
+    if (id == ROP_INTRINSICID_INTRINSIC_ASYNC_GEN_WRAP) {
+        PyObject *res_o = _PyAsyncGenValueWrapperNewValueSteal(tstate, x);
+        return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+    }
     PyValue value = x;
     // The intrinsics take objects: the helper boxes a number
     PyValue res = _PyEval_CallIntrinsic1(tstate, rop_intrinsic_number[id],

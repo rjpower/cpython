@@ -3917,3 +3917,551 @@ _PyRop_CallCVarargsKw1(PyThreadState *tstate, void *meth, PyValueBorrow self,
     varargs_release_tuple1(tstate, args1);
     return res;
 }
+
+
+/* ---------- Prepared exact unary compiled callback fast path ---------- */
+
+typedef enum {
+    UNARY_CB_GENERIC = 0,
+    UNARY_CB_VECTORCALL = 1,
+    UNARY_CB_PYFUNC = 2,
+} UnaryCallbackKind;
+
+typedef struct {
+    PyObject *obj;
+    _Py_vectorcallvaluefunc vcall;
+    UnaryCallbackKind kind;
+    int active;
+    _PyEvalActivation activation;
+    PyObject **outer_floor;
+    PyObject **floor;
+    int outer_request;
+    int outer_in_call;
+} UnaryCallback;
+
+#if defined(_PY_JIT_SUPPORTED)
+static inline void
+unary_cb_link_activation(PyThreadState *tstate, UnaryCallback *cb)
+{
+    _Py_EnsureTstateNotNULL(tstate);
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+
+    cb->outer_floor = borrow->eval_floor;
+    cb->outer_request = _Py_eval_breaker_bit_is_set(tstate,
+                                                    _PY_BORROW_RELEASE_BIT);
+    cb->floor = borrow->top;
+    borrow->eval_floor = cb->floor;
+    cb->outer_in_call = borrow->in_call;
+
+    _PyEvalActivation *act = &cb->activation;
+    act->previous = tstate_impl->eval_activation;
+    act->source_error_frame = NULL;
+    act->source_error_handler = (_PyExceptionHandler){0};
+    act->observer_context = NULL;
+    act->jit_departing = tstate_impl->jit_departing;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    act->last_handler = 0;
+#endif
+    _PyEval_LinkActivation(tstate_impl, act);
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)act);
+    assert(act->previous == NULL ||
+           (uintptr_t)act < (uintptr_t)act->previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)act);
+    assert(act->previous == NULL ||
+           (uintptr_t)act > (uintptr_t)act->previous);
+#endif
+
+    _PyEntryFrame *entry = &act->entry;
+    entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
+    entry->frame.instr_ptr = tramp;
+    entry->frame.ir_words = tramp;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = tramp;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+    cb->active = 1;
+}
+#endif
+
+static void
+unary_cb_prepare(PyThreadState *tstate, PyValueBorrow callable,
+                 UnaryCallback *cb)
+{
+    cb->obj = NULL;
+    cb->vcall = NULL;
+    cb->kind = UNARY_CB_GENERIC;
+    cb->active = 0;
+
+    if (!PyValue_IsObject(callable)) {
+        return;
+    }
+    PyObject *c = PyValue_AsKnownObjectBorrow(callable);
+    cb->obj = c;
+    if (PyFunction_Check(c)) {
+        PyFunctionObject *func = (PyFunctionObject *)c;
+        if (func->func_value_vectorcall != NULL) {
+            cb->kind = UNARY_CB_PYFUNC;
+#if defined(_PY_JIT_SUPPORTED)
+            _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+            if (!tstate_impl->trace_recording &&
+                tstate->interp->eval_frame == NULL
+#ifdef Py_DEBUG
+                && !(tstate->current_frame &&
+                     (tstate->current_frame->flags & _PyFRAME_F_LLTRACE))
+                && Py_GETENV("PYTHON_LLTRACE") == NULL
+#endif
+            ) {
+                unary_cb_link_activation(tstate, cb);
+            }
+#endif
+        }
+        return;
+    }
+    if (PyCFunction_CheckExact(c) || PyCMethod_CheckExact(c) ||
+        Py_IS_TYPE(c, &PyMethodDescr_Type))
+    {
+        PyTypeObject *tp = Py_TYPE(c);
+        Py_ssize_t off = tp->tp_value_vectorcall_offset;
+        if (off != 0) {
+            _Py_vectorcallvaluefunc f = NULL;
+            memcpy(&f, (char *)c + off, sizeof(f));
+            if (f != NULL) {
+                cb->vcall = f;
+                cb->kind = UNARY_CB_VECTORCALL;
+            }
+        }
+    }
+}
+
+static void
+unary_cb_finish(PyThreadState *tstate, UnaryCallback *cb)
+{
+#if defined(_PY_JIT_SUPPORTED)
+    if (!cb->active) {
+        return;
+    }
+    cb->active = 0;
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyEvalActivation *act = &cb->activation;
+    assert(tstate_impl->eval_activation == act);
+    assert(tstate_impl->trace_activation != act);
+    _PyEval_UnlinkActivation(tstate_impl, act);
+    tstate_impl->jit_departing = act->jit_departing;
+    if (Py_UNLIKELY(act->previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    assert(borrow->eval_floor == cb->floor);
+    _PyBorrowScope_Exit(tstate, cb->floor);
+    borrow->eval_floor = cb->outer_floor;
+    borrow->in_call = cb->outer_in_call;
+    if (Py_UNLIKELY(cb->outer_request && cb->outer_floor != NULL &&
+                    borrow->top != cb->outer_floor))
+    {
+        _PyBorrow_RequestRelease(tstate);
+    }
+#else
+    (void)tstate;
+    (void)cb;
+#endif
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+unary_cb_call_pyfunc_fallback(PyThreadState *tstate, UnaryCallback *cb,
+                              PyValueBorrow arg)
+{
+    PyFunctionObject *function = (PyFunctionObject *)cb->obj;
+    if (!Py_UNLIKELY(function->func_value_vectorcall == NULL)) {
+        PyValue buf[2] = {PyValue_NULL, PyValue_NULL};
+        _PyValue_WindowPut(&buf[1], arg);
+        PyValue res = _PyEval_VectorValue(
+            tstate, cb->obj, buf + 1,
+            1 | PY_VECTORCALL_ARGUMENTS_OFFSET, NULL);
+        _PyValue_ASSERT_RESULT(tstate, res);
+        return res;
+    }
+    return (_PyValue_CallOneArg)(tstate, PyValue_FromObjectBorrow(cb->obj), arg);
+}
+
+#if defined(_PY_JIT_SUPPORTED)
+static inline Py_ALWAYS_INLINE int
+unary_cb_try_jit_direct(PyThreadState *tstate, UnaryCallback *cb,
+                        PyValueBorrow arg, int toggle_in_call, PyValue *out)
+{
+    PyFunctionObject *function = (PyFunctionObject *)cb->obj;
+    uint32_t meta = function->func_call_meta;
+    if (Py_UNLIKELY(function->func_value_vectorcall == NULL ||
+                    ((uint64_t)(meta & (_Py_FUNC_META_EXACT_FAST |
+                                        _Py_FUNC_META_ARGCOUNT_MASK)) !=
+                     ((uint64_t)_Py_FUNC_META_EXACT_FAST + 1u))))
+    {
+        return 0;
+    }
+    PyCodeObject *code = (PyCodeObject *)function->func_code;
+    const _PyCodeExec *exec =
+        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    if (Py_UNLIKELY(exec == NULL ||
+                    (exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+    {
+        return 0;
+    }
+    const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
+    if (Py_UNLIKELY(entry0 == NULL)) {
+        return 0;
+    }
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    if (Py_UNLIKELY(!_PyThreadState_HasFrameSpace(tstate, nslots))) {
+        return 0;
+    }
+    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+        *out = PyValue_NULL;
+        return 1;
+    }
+    check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+    eval_datastack_mark mark = eval_datastack_save(tstate);
+    CALL_STAT_INC(frames_pushed);
+    int first = 1;
+    if (1 == exec->const_first && exec->nconst > 0) {
+        first += ((int)exec->nconst + 1) & ~1;
+    }
+    assert(first <= nslots);
+    _PyInterpreterFrame *frame =
+        _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, first);
+    frame->slots[0] = PyValue_DUP(arg);
+    if (1 == exec->const_first && (exec->nconst & 1)) {
+        frame->slots[1 + exec->nconst] = PyValue_NULL;
+    }
+    _PyFrame_InitPushed(
+        frame, &cb->activation.entry.frame,
+        PyValue_DUP(_PyValue_PointerBorrow((PyObject *)function)),
+        exec);
+    tstate->current_frame = frame;
+    EVAL_CALL_STAT_INC(EVAL_CALL_FUNCTION_VECTORCALL);
+    EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
+    EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+    CALL_STAT_INC(pyeval_calls);
+    tstate->interp->ceval.jit_handoffs++;
+
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    if (toggle_in_call) {
+        borrow->in_call = 0;
+    }
+    PyValue result = ir_call_jit_entry(
+        tstate, frame, frame->instr_ptr, (_PyIRTailFn)entry0);
+    assert(tstate_impl->eval_activation == &cb->activation);
+    assert(tstate_impl->trace_activation != &cb->activation);
+    assert(tstate->current_frame == cb->activation.entry.frame.previous);
+    assert(borrow->eval_floor == cb->floor);
+    _PyBorrowScope_Exit(tstate, cb->floor);
+    if (toggle_in_call) {
+        borrow->in_call = cb->outer_in_call;
+    }
+    eval_datastack_assert_restored(tstate, mark);
+    _PyValue_ASSERT_RESULT(tstate, result);
+    *out = result;
+    return 1;
+}
+#endif
+
+static inline Py_ALWAYS_INLINE int
+unary_cb_minmax_compare(PyValueBorrow val, PyValueBorrow maxval, int op)
+{
+    assert(op == Py_LT || op == Py_GT);
+    if (PyValue_IsInlineInt(val) && PyValue_IsInlineInt(maxval)) {
+        int64_t a = PyValue_InlineInt64(val);
+        int64_t b = PyValue_InlineInt64(maxval);
+        return op == Py_LT ? (a < b) : (a > b);
+    }
+    if (PyValue_IsInlineFloat(val) && PyValue_IsInlineFloat(maxval)) {
+        double a = PyValue_InlineFloat(val);
+        double b = PyValue_InlineFloat(maxval);
+        return op == Py_LT ? (a < b) : (a > b);
+    }
+    return _PyValue_RichCompareBool(val, maxval, op);
+}
+
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
+(_PyUnaryCallback_MinMax)(PyThreadState *tstate, PyValueBorrow keyfunc,
+                          PyObject *it, const PyValue *args, Py_ssize_t nargs,
+                          int op, PyValue *out_item)
+{
+    assert(op == Py_LT || op == Py_GT);
+    UnaryCallback cb;
+    unary_cb_prepare(tstate, keyfunc, &cb);
+
+    PyValue maxitem = PyValue_NULL;
+    PyValue maxval = PyValue_NULL;
+    PyValue item = PyValue_NULL;
+    PyValue val = PyValue_NULL;
+
+#if defined(_PY_JIT_SUPPORTED)
+    if (cb.kind == UNARY_CB_PYFUNC && cb.active && it != NULL) {
+        while (1) {
+            _PyStatusValue step = _PyValue_IterNext(it);
+            if (Py_UNLIKELY(step.status != PYGEN_NEXT)) {
+                if (step.status == PYGEN_ERROR) {
+                    goto fail;
+                }
+                break;
+            }
+            item = step.value;
+            if (Py_UNLIKELY(!unary_cb_try_jit_direct(
+                    tstate, &cb, PyValue_Borrow(item), 1, &val)))
+            {
+                val = unary_cb_call_pyfunc_fallback(
+                    tstate, &cb, PyValue_Borrow(item));
+            }
+            if (Py_UNLIKELY(PyValue_IsNull(val))) {
+                goto fail_item;
+            }
+            if (Py_UNLIKELY(PyValue_IsNull(maxval))) {
+                maxitem = item;
+                maxval = val;
+            }
+            else {
+                int cmp = unary_cb_minmax_compare(
+                    PyValue_Borrow(val), PyValue_Borrow(maxval), op);
+                if (Py_UNLIKELY(cmp < 0)) {
+                    goto fail_item_val;
+                }
+                if (cmp > 0) {
+                    PyValue_CLOSE(maxval);
+                    PyValue_CLOSE(maxitem);
+                    maxval = val;
+                    maxitem = item;
+                }
+                else {
+                    PyValue_CLOSE(item);
+                    PyValue_CLOSE(val);
+                }
+            }
+        }
+        goto done;
+    }
+#endif
+
+    if (cb.kind == UNARY_CB_VECTORCALL && it != NULL) {
+        PyValue buf[2] = {PyValue_NULL, PyValue_NULL};
+        while (1) {
+            _PyStatusValue step = _PyValue_IterNext(it);
+            if (Py_UNLIKELY(step.status != PYGEN_NEXT)) {
+                if (step.status == PYGEN_ERROR) {
+                    goto fail;
+                }
+                break;
+            }
+            item = step.value;
+            _PyValue_WindowPut(&buf[1], PyValue_Borrow(item));
+            val = cb.vcall(tstate, cb.obj, buf + 1,
+                           1 | PY_VECTORCALL_ARGUMENTS_OFFSET, NULL);
+            _PyValue_ASSERT_RESULT(tstate, val);
+            if (Py_UNLIKELY(PyValue_IsNull(val))) {
+                goto fail_item;
+            }
+            if (Py_UNLIKELY(PyValue_IsNull(maxval))) {
+                maxitem = item;
+                maxval = val;
+            }
+            else {
+                int cmp = unary_cb_minmax_compare(
+                    PyValue_Borrow(val), PyValue_Borrow(maxval), op);
+                if (Py_UNLIKELY(cmp < 0)) {
+                    goto fail_item_val;
+                }
+                if (cmp > 0) {
+                    PyValue_CLOSE(maxval);
+                    PyValue_CLOSE(maxitem);
+                    maxval = val;
+                    maxitem = item;
+                }
+                else {
+                    PyValue_CLOSE(item);
+                    PyValue_CLOSE(val);
+                }
+            }
+        }
+        goto done;
+    }
+
+    while (1) {
+        if (it == NULL) {
+            if (nargs-- <= 0) {
+                break;
+            }
+            item = PyValue_DUP(PyValue_Borrow(*args++));
+        }
+        else {
+            _PyStatusValue step = _PyValue_IterNext(it);
+            if (step.status == PYGEN_ERROR) {
+                goto fail;
+            }
+            if (step.status == PYGEN_RETURN) {
+                break;
+            }
+            item = step.value;
+        }
+
+        if (cb.kind == UNARY_CB_PYFUNC) {
+#if defined(_PY_JIT_SUPPORTED)
+            if (!Py_UNLIKELY(!cb.active) &&
+                !Py_UNLIKELY(!unary_cb_try_jit_direct(
+                    tstate, &cb, PyValue_Borrow(item), 1, &val)))
+            {
+                /* val populated */
+            }
+            else
+#endif
+            {
+                val = unary_cb_call_pyfunc_fallback(
+                    tstate, &cb, PyValue_Borrow(item));
+            }
+        }
+        else if (cb.kind == UNARY_CB_VECTORCALL) {
+            PyValue buf[2] = {PyValue_NULL, PyValue_NULL};
+            _PyValue_WindowPut(&buf[1], PyValue_Borrow(item));
+            val = cb.vcall(tstate, cb.obj, buf + 1,
+                           1 | PY_VECTORCALL_ARGUMENTS_OFFSET, NULL);
+            _PyValue_ASSERT_RESULT(tstate, val);
+        }
+        else {
+            val = (_PyValue_CallOneArg)(tstate, keyfunc, PyValue_Borrow(item));
+        }
+
+        if (Py_UNLIKELY(PyValue_IsNull(val))) {
+            goto fail_item;
+        }
+        if (Py_UNLIKELY(PyValue_IsNull(maxval))) {
+            maxitem = item;
+            maxval = val;
+        }
+        else {
+            int cmp = unary_cb_minmax_compare(
+                PyValue_Borrow(val), PyValue_Borrow(maxval), op);
+            if (Py_UNLIKELY(cmp < 0)) {
+                goto fail_item_val;
+            }
+            if (cmp > 0) {
+                PyValue_CLOSE(maxval);
+                PyValue_CLOSE(maxitem);
+                maxval = val;
+                maxitem = item;
+            }
+            else {
+                PyValue_CLOSE(item);
+                PyValue_CLOSE(val);
+            }
+        }
+    }
+
+done:
+    unary_cb_finish(tstate, &cb);
+    PyValue_XCLOSE(maxval);
+    *out_item = maxitem;
+    return 1;
+
+fail_item_val:
+    PyValue_CLOSE(val);
+fail_item:
+    PyValue_CLOSE(item);
+fail:
+    unary_cb_finish(tstate, &cb);
+    PyValue_XCLOSE(maxval);
+    PyValue_XCLOSE(maxitem);
+    *out_item = PyValue_NULL;
+    return 0;
+}
+
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR Py_ssize_t
+(_PyUnaryCallback_MapSlice)(PyThreadState *tstate, PyValueBorrow callable,
+                            const PyValue *items, PyValue *keys, Py_ssize_t n)
+{
+    if (n <= 0) {
+        return 0;
+    }
+    UnaryCallback cb;
+    unary_cb_prepare(tstate, callable, &cb);
+    Py_ssize_t i = 0;
+
+    if (cb.kind == UNARY_CB_PYFUNC) {
+#if defined(_PY_JIT_SUPPORTED)
+        if (cb.active) {
+            _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+            tstate_impl->borrow.in_call = 0;
+            for (; i < n; i++) {
+                PyValue res;
+                if (!Py_UNLIKELY(!unary_cb_try_jit_direct(
+                        tstate, &cb, PyValue_Borrow(items[i]), 0, &res)))
+                {
+                    if (Py_UNLIKELY(PyValue_IsNull(res))) {
+                        break;
+                    }
+                    keys[i] = res;
+                }
+                else {
+                    tstate_impl->borrow.in_call = cb.outer_in_call;
+                    res = unary_cb_call_pyfunc_fallback(
+                        tstate, &cb, PyValue_Borrow(items[i]));
+                    tstate_impl->borrow.in_call = 0;
+                    if (Py_UNLIKELY(PyValue_IsNull(res))) {
+                        break;
+                    }
+                    keys[i] = res;
+                }
+            }
+            unary_cb_finish(tstate, &cb);
+            return i;
+        }
+#endif
+        for (; i < n; i++) {
+            PyValue res = unary_cb_call_pyfunc_fallback(
+                tstate, &cb, PyValue_Borrow(items[i]));
+            if (Py_UNLIKELY(PyValue_IsNull(res))) {
+                break;
+            }
+            keys[i] = res;
+        }
+        return i;
+    }
+
+    if (cb.kind == UNARY_CB_VECTORCALL) {
+        PyValue buf[2] = {PyValue_NULL, PyValue_NULL};
+        for (; i < n; i++) {
+            _PyValue_WindowPut(&buf[1], PyValue_Borrow(items[i]));
+            PyValue res = cb.vcall(tstate, cb.obj, buf + 1,
+                                   1 | PY_VECTORCALL_ARGUMENTS_OFFSET, NULL);
+            _PyValue_ASSERT_RESULT(tstate, res);
+            if (Py_UNLIKELY(PyValue_IsNull(res))) {
+                break;
+            }
+            keys[i] = res;
+        }
+        return i;
+    }
+
+    for (; i < n; i++) {
+        PyValue res = (_PyValue_CallOneArg)(tstate, callable,
+                                            PyValue_Borrow(items[i]));
+        if (Py_UNLIKELY(PyValue_IsNull(res))) {
+            break;
+        }
+        keys[i] = res;
+    }
+    return i;
+}

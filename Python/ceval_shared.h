@@ -577,6 +577,10 @@ _PyFunction_Vectorcall(PyObject *func, PyObject *const *stack, size_t nargsf,
 static inline Py_ALWAYS_INLINE PyValue
 (_PyEval_CallIntrinsic1)(PyThreadState *tstate, int oparg, PyValueBorrow value)
 {
+    if (oparg == INTRINSIC_ASYNC_GEN_WRAP) {
+        PyObject *res_o = _PyAsyncGenValueWrapperNewValue(tstate, value);
+        return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);
+    }
     if (PyValue_IsPointerSpace(value)) {
         // An object goes to the intrinsic as it is; only a number needs a box
         PyObject *res_o = _PyIntrinsics_UnaryFunctions[oparg].func(

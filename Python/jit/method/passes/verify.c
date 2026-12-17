@@ -1033,6 +1033,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
                 continue;
             }
             if (vl->kind == MJ_VITER_ZIP2 && ins->imm == vl->seq2_slot &&
+                vl->seq2_slot != vl->it_slot &&
                 !mj_verify_ref_only_closed(b, k))
             {
                 mj_verify_fail(m->code, stage, detail,
@@ -1042,7 +1043,8 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
                 return;
             }
             if (vl->kind == MJ_VITER_ENUM && !vl->has_const_start &&
-                ins->imm == vl->start_slot && !mj_verify_ref_only_closed(b, k))
+                ins->imm == vl->start_slot && vl->start_slot != vl->it_slot &&
+                !mj_verify_ref_only_closed(b, k))
             {
                 mj_verify_fail(m->code, stage, detail,
                                "viter[%d] (V56): ENUM block B%u reloads mutable "
@@ -1051,6 +1053,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
                 return;
             }
             if (vl->seq1_slot >= 0 && ins->imm == vl->seq1_slot &&
+                vl->seq1_slot != vl->it_slot &&
                 !mj_verify_ref_only_closed(b, k))
             {
                 mj_verify_fail(m->code, stage, detail,

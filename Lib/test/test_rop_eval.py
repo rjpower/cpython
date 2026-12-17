@@ -379,6 +379,7 @@ BUILTINS = {
     "arith.LtU": lambda a, b: int(rop_eval.u64(a) < rop_eval.u64(b)),
     "arith.Shl": lambda a, b: rop_eval.u64(a << (b & 63)),
     "arith.Shr": lambda a, b: rop_eval.u64(rop_eval.s64(a) >> (b & 63)),
+    "arith.ShrU": lambda a, b: rop_eval.u64(rop_eval.u64(a) >> (b & 63)),
 }
 INTS = [0, 1, 2, 7, 2**63, 2**64 - 1]
 

@@ -70,7 +70,9 @@ borrow_depth(const _PyBorrowStack *s, PyObject **p)
     }
     return -1;
 }
+#endif
 
+#if defined(Py_DEBUG) || !defined(NDEBUG)
 static Py_ssize_t
 borrow_raw_depth(const _PyBorrowStack *s)
 {

@@ -410,7 +410,10 @@ class TestDefaultModeRules(unittest.TestCase):
     def test_an_inlinable_call_is_recorded_through(self):
         # An exact call, a keyword call that the site's plan binds, and a
         # class whose __init__ the compiler inlines, with the call's
-        # completion after it: the recording goes on in the callee, and the loop compiles
+        # completion after it: the recording goes on in the callee, and the loop compiles.
+        # Under default trace="on", Iter 32B L3 declines replacing Method-JIT's
+        # frameless keyword-call inline with a frame-materializing PushPlan trace;
+        # trace="always" verifies keyword-call recording & compilation end-to-end.
         got = run(self.SHAPES, """
             print((drive(calls_python), drive(calls_builtin), drive(calls_with_keyword),
                    drive(constructs)))
@@ -419,13 +422,23 @@ class TestDefaultModeRules(unittest.TestCase):
          (init_entries, init_aborts)) = got
         self.assertEqual(entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", aborts)
-        self.assertEqual(kw_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", kw_aborts)
-        self.assertEqual(init_entries, [(COMPILED, 0, True)])
+        self.assertEqual(kw_entries, [(BLACKLISTED, 0, False)])
+        self.assertGreaterEqual(kw_aborts.get("declined", 0), 1)
         self.assertNotIn("call", init_aborts)
+        self.assertEqual(init_entries, [(BLACKLISTED, 0, False)])
+        self.assertGreaterEqual(init_aborts.get("declined", 0), 1)
         # A call to a C function stays in the trace
         self.assertEqual(builtin_entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", builtin_aborts)
+        ((kw_always_entries, kw_always_aborts),
+         (init_always_entries, init_always_aborts)) = run(self.SHAPES, """
+            print((drive(calls_with_keyword), drive(constructs)))
+        """, jit="always", trace="always")
+        self.assertEqual(kw_always_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", kw_always_aborts)
+        self.assertEqual(init_always_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", init_always_aborts)
 
     def test_another_call_into_python_stays_opaque(self):
         # A recursive callee: the recording does not follow the callee, and
@@ -457,14 +470,23 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertNotIn("refused", aborts)
 
     def test_a_residual_code_is_called_opaquely(self):
-        # The manager's residual mark on the callee: the default mode does
-        # not record through it, and the trace calls it
+        # The manager's residual mark on the callee: the recorder does not
+        # record through it (no "call" abort). Under default trace="on",
+        # Iter 32B L3 declines replacing Method-JIT's frameless inline with an
+        # opaque residual call; trace="always" compiles the opaque call.
         entries, aborts = run(self.SHAPES, """
             t.trace_residual(callee.__code__, True)
             print(drive(calls_python))
         """, jit="always", trace="on")
-        self.assertEqual(entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", aborts)
+        self.assertEqual(entries, [(BLACKLISTED, 0, False)])
+        self.assertGreaterEqual(aborts.get("declined", 0), 1)
+        always_entries, always_aborts = run(self.SHAPES, """
+            t.trace_residual(callee.__code__, True)
+            print(drive(calls_python))
+        """, jit="always", trace="always")
+        self.assertEqual(always_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("call", always_aborts)
 
     def test_the_test_modes_trace_calls(self):
         for trace in ("always", "exits", "deopt"):

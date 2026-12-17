@@ -6431,18 +6431,43 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
         if (rel_val < Py_LT || rel_val > Py_GE) {
             continue;
         }
-        /* Skip if either operand is a constant non-numeric object (str/None/bool). */
+        /* Skip if either operand is a constant non-numeric object (str/None/bool),
+         * and require numeric evidence on at least one operand so polymorphic
+         * custom-object TestBranch.Generic (e.g. k == i) stays in-unit. */
         int skip_non_num = 0;
+        int has_num_hint = 0;
         _PyJitRef opds[2] = { a_ref, b_ref };
         for (int oi = 0; oi < 2; oi++) {
-            if (ir->ins[opds[oi]].op == _PyJIT_OP_trace_Const) {
-                if (!_PyValue_BitsAreInlineNumber((uintptr_t)ir->ins[opds[oi]].imm)) {
+            const _PyJitIns *oins = &ir->ins[opds[oi]];
+            if (oins->op == _PyJIT_OP_trace_Const) {
+                if (!_PyValue_BitsAreInlineNumber((uintptr_t)oins->imm)) {
                     skip_non_num = 1;
                     break;
                 }
+                has_num_hint = 1;
+            }
+            else {
+                const _PyJitOpInfo *oinfo = &_PyJit_Ops[oins->op];
+                for (int ei = 0; ei < oinfo->nensures; ei++) {
+                    if (oinfo->ensures[ei].subject == _PyTRACE_FACT_RESULT &&
+                        (oinfo->ensures[ei].fact == _PyTRACE_FACT_INLINE_INT ||
+                         oinfo->ensures[ei].fact == _PyTRACE_FACT_INLINE_FLOAT))
+                    {
+                        has_num_hint = 1;
+                        break;
+                    }
+                }
+                int osl = -1;
+                if (!has_num_hint &&
+                    mj_is_cur_frame_slot_load(ir, oins, &osl) &&
+                    osl >= 0 && osl < 64 &&
+                    (b->always_float_slots & (UINT64_C(1) << osl)) != 0)
+                {
+                    has_num_hint = 1;
+                }
             }
         }
-        if (skip_non_num) {
+        if (skip_non_num || !has_num_hint) {
             continue;
         }
         /* Verify block IR has no side effects other than Frame.instr_ptr store. */

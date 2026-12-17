@@ -31,25 +31,57 @@
 
 typedef struct {
     uint64_t (*kz_in)[2];
-    uint64_t src_out[2];
+    const uint64_t *src_out;
+    const uint8_t *guard_seen;
     uint32_t nb;
     int changed;
 } MJSnapKzCtx;
 
 static void
+mj_snap_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
+                       const uint64_t src[2], int *changed)
+{
+    if (target < 0 || (uint32_t)target >= nb) {
+        return;
+    }
+    uint32_t t = (uint32_t)target;
+    uint64_t o0 = kz_in[t][0];
+    uint64_t o1 = kz_in[t][1];
+    kz_in[t][0] &= src[0];
+    kz_in[t][1] &= src[1];
+    if (kz_in[t][0] != o0 || kz_in[t][1] != o1) {
+        *changed = 1;
+    }
+}
+
+static void
 mj_snap_kz_meet_cb(const MJBlockEdge *edge, void *vctx)
 {
     MJSnapKzCtx *kc = (MJSnapKzCtx *)vctx;
-    int32_t t = edge->target;
-    if (t < 0 || (uint32_t)t >= kc->nb) {
+    if (edge->target < 0 || (uint32_t)edge->target >= kc->nb) {
         return;
     }
-    uint64_t o0 = kc->kz_in[t][0];
-    uint64_t o1 = kc->kz_in[t][1];
-    kc->kz_in[t][0] &= kc->src_out[0];
-    kc->kz_in[t][1] &= kc->src_out[1];
-    if (kc->kz_in[t][0] != o0 || kc->kz_in[t][1] != o1) {
-        kc->changed = 1;
+    static const uint64_t empty_kz[2] = {0, 0};
+    if (edge->kind == MJ_EDGE_SUCC) {
+        mj_snap_kz_meet_target(kc->kz_in, kc->nb, edge->target,
+                               kc->src_out, &kc->changed);
+    }
+    else if (edge->kind == MJ_EDGE_GUARD) {
+        /* Guard edges whose departure snapshot was already met at their exact
+         * mid-block instruction are handled during instruction transfer; any
+         * unreferenced guard edge conservatively receives empty known-zero. */
+        if (kc->guard_seen == NULL || edge->idx >= MJ_MAX_BLOCK_GUARDS ||
+            !kc->guard_seen[edge->idx])
+        {
+            mj_snap_kz_meet_target(kc->kz_in, kc->nb, edge->target,
+                                   empty_kz, &kc->changed);
+        }
+    }
+    else {
+        /* MJ_EDGE_AUX (body-gate diversion, fast-call continuations, etc.):
+         * conservatively transfer empty known-zero state (P1-11). */
+        mj_snap_kz_meet_target(kc->kz_in, kc->nb, edge->target,
+                               empty_kz, &kc->changed);
     }
 }
 
@@ -117,14 +149,28 @@ mj_snap_kz_transfer_ins(const _PyJitIR *ir, const _PyJitIns *ins,
 }
 
 static void
-mj_snap_kz_transfer_block(const MJBlock *b, int nfixed,
-                          const uint64_t in_kz[2], uint64_t out_kz[2])
+mj_snap_kz_transfer_and_meet(const MJBlock *b, int nfixed,
+                             const uint64_t in_kz[2],
+                             uint64_t (*kz_in)[2], uint32_t nb,
+                             int *changed)
 {
-    out_kz[0] = in_kz[0];
-    out_kz[1] = in_kz[1];
+    uint64_t out_kz[2] = { in_kz[0], in_kz[1] };
+    uint8_t guard_seen[MJ_MAX_BLOCK_GUARDS];
+    uint16_t ng = b->nguards < MJ_MAX_BLOCK_GUARDS ? b->nguards : MJ_MAX_BLOCK_GUARDS;
+    if (ng > 0) {
+        memset(guard_seen, 0, ng);
+    }
     const _PyJitIR *ir = b->ir;
     for (uint32_t k = 0; k < ir->nins; k++) {
-        mj_snap_kz_transfer_ins(ir, &ir->ins[k], nfixed, out_kz);
+        const _PyJitIns *ins = &ir->ins[k];
+        /* P1-11: Guard edges depart BEFORE this instruction completes, so meet
+         * the exact mid-block known-zero state (never the block-end state!). */
+        if (ins->snap != _PyJIT_NO_SNAP && ins->snap < ng) {
+            guard_seen[ins->snap] = 1;
+            mj_snap_kz_meet_target(kz_in, nb, b->guard_targets[ins->snap],
+                                   out_kz, changed);
+        }
+        mj_snap_kz_transfer_ins(ir, ins, nfixed, out_kz);
     }
     if (b->term == MJ_TERM_CASES) {
         if (mj_snap_call_writes_slots_directly(b->u.cases.call_op)) {
@@ -139,6 +185,15 @@ mj_snap_kz_transfer_block(const MJBlock *b, int nfixed,
         out_kz[0] = 0;
         out_kz[1] = 0;
     }
+    MJSnapKzCtx kctx = {
+        .kz_in = kz_in,
+        .src_out = out_kz,
+        .guard_seen = (ng > 0) ? guard_seen : NULL,
+        .nb = nb,
+        .changed = 0,
+    };
+    _PyMethodOpt_BlockForEachEdge(b, mj_snap_kz_meet_cb, &kctx);
+    *changed |= kctx.changed;
 }
 
 static uint64_t (*
@@ -206,16 +261,8 @@ mj_snap_compute_kz(MJMethod *m, const uint8_t *reachable,
             if (!reachable[bi]) {
                 continue;
             }
-            uint64_t out_kz[2];
-            mj_snap_kz_transfer_block(&m->blocks[bi], nfixed, kz_in[bi], out_kz);
-            MJSnapKzCtx kctx = {
-                .kz_in = kz_in,
-                .src_out = {out_kz[0], out_kz[1]},
-                .nb = nb,
-                .changed = 0,
-            };
-            _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_snap_kz_meet_cb, &kctx);
-            changed |= kctx.changed;
+            mj_snap_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
+                                         kz_in, nb, &changed);
         }
         if (!changed) {
             converged = 1;

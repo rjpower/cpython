@@ -474,6 +474,38 @@ class TestEqBoolZeroFusion(unittest.TestCase):
             [min_inline + 2, min_inline + 1, min_inline, min_inline - 1, min_inline - 2],
         )
 
+    def test_snap_midblock_guard_polymorphic_bound_method_no_refleak(self):
+        # Regression test: snap.c known-zero dataflow must meet mid-block guard
+        # departure state rather than block-end state; otherwise a polymorphic
+        # PIC guard arm taking a guard exit while temp slot holds an owned bound
+        # method wrongly treats the slot as known-zero and skips own.Close().
+        class A:
+            def f(self, x):
+                return x + 1
+
+        class B:
+            def f(self, x):
+                return x + 2
+
+        def loop(fs, n):
+            s = 0
+            for i in range(n):
+                s = fs[i & 1](s)
+            return s
+
+        a, b = A(), B()
+        fs = [a.f, b.f]
+        fs[0](0), fs[1](0)
+        before = (sys.getrefcount(a), sys.getrefcount(b),
+                  sys.getrefcount(A.f), sys.getrefcount(B.f),
+                  sys.getrefcount(fs[0]), sys.getrefcount(fs[1]))
+        self.assertEqual(loop(fs, 500), 750)
+        self.assertEqual(loop(fs, 500), 750)
+        after = (sys.getrefcount(a), sys.getrefcount(b),
+                 sys.getrefcount(A.f), sys.getrefcount(B.f),
+                 sys.getrefcount(fs[0]), sys.getrefcount(fs[1]))
+        self.assertEqual(after, before)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1447,6 +1447,81 @@ rules:
       have `Py_SIZE(o) > 0` while `PySet_GET_SIZE(o) == 0` (P0-1).
     acceptable_when: >-
       Never outside `Objects/setobject.c`; always use `PySet_GET_SIZE(o)`.
+
+  pj-fixed-sweep-convergence:
+    lane: soundness
+    static_check: true
+    title: Fixed-iteration dataflow sweep without explicit convergence check
+    condition: >-
+      A `for (int iter = 0; iter < N; iter++)` fixpoint loop in
+      `Python/jit/method/passes/{opt,licm,rc,dom}.c` terminates without tracking
+      convergence (`converged` flag or fail-closed `return 0;`).
+    why_bad: >-
+      Consuming unfinished results of an optimistic must-analysis or transitive
+      closure can erase live clears or grant unjustified `SAFE_DEALLOC` flags
+      (P1-11, P1-12).
+    acceptable_when: >-
+      Always track explicit convergence and fail closed when the sweep budget
+      expires.
+
+  pj-single-frame-observer-api:
+    lane: architecture
+    static_check: true
+    title: Ad-hoc frame-observer predicate outside the unified `MJEffects` API
+    condition: >-
+      Method-JIT code outside `Python/jit/method/effects.h` and
+      `Python/jit/method/passes/opt.c` defines a duplicate `*CanObserveFrameSlots`
+      predicate or directly inspects `_PyJIT_EFF_READS_FRAME_SLOTS`.
+    why_bad: >-
+      Divergent observer predicates across passes and codegen caused P0-16 and
+      P1-10 by overlooking `trace.Guard` snapshots or indirect `mem.Load*` reads
+      through derived frame-slot pointers (A1).
+    acceptable_when: >-
+      All frame observation queries must route through `MJEffects` in `effects.h`.
+
+  pj-slotset-no-silent-drop:
+    lane: soundness
+    static_check: true
+    title: Slot-write bitmask silently dropping frame slots >= 64
+    condition: >-
+      Slot-mutation tracking in `dom.c` or `licm.c` guards `ws |= (1ULL << sl)`
+      with `if (sl < 64)` / `if (sl < MJ_DOM_MAX_SLOTS)` and omits a saturating
+      `else` branch.
+    why_bad: >-
+      Silently drops writes to slots 64..127 from block/loop write summaries while
+      `AddressAt` saturates to `~0ULL` (Opus B2).
+    acceptable_when: >-
+      Use saturating `MJSlotSet` (`mj_slotset_add`) for all slot-mutation tracking.
+
+  pj-compact-unpack-drain-boundary:
+    lane: soundness
+    static_check: true
+    title: Coalesced compact unpack missing per-word finalizer drain boundary
+    condition: >-
+      `mj_unpack_compact_run_impl` in `Python/jit/method/special_containers.c`
+      advances across coalesced unpack words without checking
+      `_PyFinalizerQueue_Pending` and draining pending finalizers between words.
+    why_bad: >-
+      Delays `__del__` execution across consecutive Python unpack statements,
+      breaking observable mutation and exception ordering (P0-17).
+    acceptable_when: >-
+      Always drain pending finalizers between logical unpack words with exact
+      `frame->instr_ptr`.
+
+  pj-byteswarning-set-unicode:
+    lane: soundness
+    static_check: true
+    title: Set/dict Unicode fast path admitting `bytes` keys without checking `bytes_warning`
+    condition: >-
+      `set_all_keys_callback_free_against_unicode` in `Objects/setobject.c`
+      admits `PyBytes_CheckExact` without gating on `_Py_GetConfig()->bytes_warning`
+      (or `Py_BytesWarningFlag`).
+    why_bad: >-
+      Suppresses required `BytesWarning` warnings/exceptions under `-b` and `-bb`
+      on `{b"a"}.intersection({"a": 0})` and `.isdisjoint(...)` (P1-14).
+    acceptable_when: >-
+      Only admit exact `bytes` keys into the Unicode-only fast path when
+      `bytes_warning == 0`.
     bad_example: |-
       if (PyList_CheckExact(o) || PySet_CheckExact(o)) {
           cmp = Py_SIZE(o) != 0;

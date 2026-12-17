@@ -140,6 +140,11 @@ ALL_RULES = (
     "pj-nodrain-not-frame-stable",
     "pj-osr-gate-patch-checked",
     "pj-set-uses-get-size",
+    "pj-fixed-sweep-convergence",
+    "pj-single-frame-observer-api",
+    "pj-slotset-no-silent-drop",
+    "pj-compact-unpack-drain-boundary",
+    "pj-byteswarning-set-unicode",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -4528,6 +4533,278 @@ def check_set_uses_get_size(repo: Path, cache: FileCache) -> list[Finding]:
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 66: pj-fixed-sweep-convergence
+# ---------------------------------------------------------------------------
+_FIXED_ITER_LOOP_RE = re.compile(r"\bfor\s*\(\s*int\s+iter\s*=\s*0\s*;\s*iter\s*<=?\s*[^;]+;\s*iter\+\+\s*\)")
+_CONVERGED_TOKEN_RE = re.compile(r"\b\w*converged\b")
+
+
+def check_fixed_sweep_convergence(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid fixed-iteration dataflow sweeps in passes/{opt,licm,rc,dom}.c
+    without explicit convergence tracking or fail-closed return (P1-11/P1-12)."""
+    rule = "pj-fixed-sweep-convergence"
+    findings: list[Finding] = []
+    targets = (
+        "Python/jit/method/passes/opt.c",
+        "Python/jit/method/passes/licm.c",
+        "Python/jit/method/passes/rc.c",
+        "Python/jit/method/passes/dom.c",
+    )
+    for rel in targets:
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        n = len(lines)
+        for idx, line in enumerate(lines):
+            if not _FIXED_ITER_LOOP_RE.search(line):
+                continue
+            lineno = idx + 1
+            # Scan loop body via brace depth to find its closing brace.
+            depth = 0
+            started = False
+            end_idx = idx
+            for j in range(idx, min(n, idx + 120)):
+                depth += lines[j].count("{") - lines[j].count("}")
+                if "{" in lines[j]:
+                    started = True
+                end_idx = j
+                if started and depth <= 0:
+                    break
+            pre = "\n".join(lines[max(0, idx - 5) : idx])
+            body = "\n".join(lines[idx : end_idx + 1])
+            post = "\n".join(lines[end_idx + 1 : min(n, end_idx + 15)])
+            has_conv_var = bool(_CONVERGED_TOKEN_RE.search(pre) or _CONVERGED_TOKEN_RE.search(body))
+            has_return_pair = ("return 1;" in body and "return 0;" in post)
+            if not (has_conv_var or has_return_pair):
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                "fixed-iteration dataflow sweep lacks explicit convergence "
+                                "tracking (`converged` flag or fail-closed `return 0;`) (P1-11/P1-12)"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 67: pj-single-frame-observer-api
+# ---------------------------------------------------------------------------
+_ADHOC_FRAME_OBS_DEF_RE = re.compile(
+    r"^(?:static\s+)?(?:inline\s+)?(?:int\s+)?\w*(?:can_observe_frame_slots|CanObserveFrameSlots)\s*\("
+)
+_RAW_READS_FRAME_ASPECT_RE = re.compile(r"\b_PyJIT_EFF_READS_FRAME_SLOTS\b")
+
+
+def check_single_frame_observer_api(repo: Path, cache: FileCache) -> list[Finding]:
+    """Prevent re-introducing ad-hoc frame-observer predicates or raw
+    `_PyJIT_EFF_READS_FRAME_SLOTS` checks outside the single-source MJEffects API (A1/P1-10)."""
+    rule = "pj-single-frame-observer-api"
+    findings: list[Finding] = []
+    allowed = {
+        "Python/jit/method/passes/opt.c",
+        "Python/jit/method/effects.h",
+    }
+    files = expand_globs(
+        repo,
+        (
+            "Python/jit/method/*.c",
+            "Python/jit/method/*.h",
+            "Python/jit/method/passes/*.c",
+        ),
+    )
+    for rel in files:
+        if rel in allowed:
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for idx, line in enumerate(lines):
+            lineno = idx + 1
+            if _ADHOC_FRAME_OBS_DEF_RE.search(line):
+                # Skip extern/forward declarations (terminated by ';') and the
+                # 1-line inline compatibility delegate in opt.h.
+                sig_tail = "\n".join(lines[idx : min(len(lines), idx + 4)])
+                if "{" not in sig_tail:
+                    continue
+                if rel == "Python/jit/method/opt.h" and "_PyMethodEffects_" in sig_tail:
+                    continue
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                "ad-hoc frame-observer predicate outside single-source MJEffects API "
+                                "(use `mj_ins_may_observe_frame` / `mj_ins_may_read_frame_slots`)"
+                            ),
+                        )
+                    )
+            elif _RAW_READS_FRAME_ASPECT_RE.search(line):
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                "direct `_PyJIT_EFF_READS_FRAME_SLOTS` check outside MJEffects API "
+                                "(use `effects.h` queries instead)"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 68: pj-slotset-no-silent-drop
+# ---------------------------------------------------------------------------
+_SILENT_SLOT_CAP_RE = re.compile(
+    r"\bif\s*\(\s*(?:sl|slot)\s*<\s*(?:MJ_DOM_MAX_SLOTS|64)\s*\)"
+)
+_SLOT_MASK_OR_RE = re.compile(r"\b(?:ws|mask|kill_slots)\s*\|=\s*\(\s*(?:UINT64_C\(1\)|1ULL)\s*<<")
+
+
+def check_slotset_no_silent_drop(repo: Path, cache: FileCache) -> list[Finding]:
+    """Catch `if (sl < 64/MJ_DOM_MAX_SLOTS) ws |= (1ULL << sl)` without an
+    else/saturating branch in dom.c and licm.c (Opus B2)."""
+    rule = "pj-slotset-no-silent-drop"
+    findings: list[Finding] = []
+    for rel in ("Python/jit/method/passes/dom.c", "Python/jit/method/passes/licm.c"):
+        if not (repo / rel).is_file():
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        n = len(lines)
+        for idx, line in enumerate(lines):
+            if not _SILENT_SLOT_CAP_RE.search(line):
+                continue
+            window = "\n".join(lines[idx : min(n, idx + 8)])
+            if _SLOT_MASK_OR_RE.search(window) and "else" not in window:
+                lineno = idx + 1
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                "slot-write bitmask silently drops slots >= 64 (Opus B2); "
+                                "use saturating `MJSlotSet` (`mj_slotset_add`)"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 69: pj-compact-unpack-drain-boundary
+# ---------------------------------------------------------------------------
+def check_compact_unpack_drain_boundary(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure `mj_unpack_compact_run_impl` drains pending finalizers between
+    coalesced logical unpack words (P0-17)."""
+    rule = "pj-compact-unpack-drain-boundary"
+    findings: list[Finding] = []
+    rel = "Python/jit/method/special_containers.c"
+    if not (repo / rel).is_file():
+        return findings
+    lines = cache.code_lines(rel)
+    noqa = cache.noqa(rel)
+    in_fn = False
+    fn_start = 0
+    depth = 0
+    fn_lines: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        if not in_fn:
+            if re.match(r"^mj_unpack_compact_run_impl\s*\(", line):
+                in_fn = True
+                fn_start = lineno
+                depth = 0
+        if in_fn:
+            fn_lines.append((lineno, line))
+            depth += line.count("{") - line.count("}")
+            if depth == 0 and any("{" in l for _, l in fn_lines):
+                break
+    if fn_lines:
+        body = "\n".join(l for _, l in fn_lines)
+        has_drain = (
+            "_PyFinalizerQueue_Drain" in body
+            and ("_PyFinalizerQueue_Pending" in body or "_PyFinalizerQueue_DrainPending" in body)
+        )
+        if not has_drain and not is_suppressed(noqa, fn_start, rule):
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=fn_start,
+                    rule=rule,
+                    confidence=0.99,
+                    message=(
+                        "`mj_unpack_compact_run_impl` must check `_PyFinalizerQueue_Pending` "
+                        "and drain finalizers between logical unpack words (P0-17)"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 70: pj-byteswarning-set-unicode
+# ---------------------------------------------------------------------------
+def check_byteswarning_set_unicode(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure `set_all_keys_callback_free_against_unicode` does not admit exact
+    `bytes` keys unconditionally when `bytes_warning` / `Py_BytesWarningFlag` is active (P1-14)."""
+    rule = "pj-byteswarning-set-unicode"
+    findings: list[Finding] = []
+    rel = "Objects/setobject.c"
+    if not (repo / rel).is_file():
+        return findings
+    lines = cache.code_lines(rel)
+    noqa = cache.noqa(rel)
+    in_fn = False
+    fn_start = 0
+    depth = 0
+    fn_lines: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        if not in_fn:
+            if re.match(r"^set_all_keys_callback_free_against_unicode\s*\(", line):
+                in_fn = True
+                fn_start = lineno
+                depth = 0
+        if in_fn:
+            fn_lines.append((lineno, line))
+            depth += line.count("{") - line.count("}")
+            if depth == 0 and any("{" in l for _, l in fn_lines):
+                break
+    if fn_lines:
+        body = "\n".join(l for _, l in fn_lines)
+        if "PyBytes_CheckExact" in body:
+            has_bw = ("bytes_warning" in body or "Py_BytesWarningFlag" in body)
+            if not has_bw and not is_suppressed(noqa, fn_start, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=fn_start,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "`set_all_keys_callback_free_against_unicode` admits `PyBytes_CheckExact` "
+                            "without checking `bytes_warning` / `Py_BytesWarningFlag` (P1-14)"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -4594,6 +4871,11 @@ CHECK_DISPATCH = {
     "pj-nodrain-not-frame-stable": check_nodrain_not_frame_stable,
     "pj-osr-gate-patch-checked": check_osr_gate_patch_checked,
     "pj-set-uses-get-size": check_set_uses_get_size,
+    "pj-fixed-sweep-convergence": check_fixed_sweep_convergence,
+    "pj-single-frame-observer-api": check_single_frame_observer_api,
+    "pj-slotset-no-silent-drop": check_slotset_no_silent_drop,
+    "pj-compact-unpack-drain-boundary": check_compact_unpack_drain_boundary,
+    "pj-byteswarning-set-unicode": check_byteswarning_set_unicode,
 }
 
 

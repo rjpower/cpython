@@ -1359,12 +1359,11 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     continue;
                 }
                 c->colds[ci].ip_word = close_ip;
-                if (close_typed == _PyJIT_CLOSE_TYPE_UNICODE &&
-                    (c->colds[ci].nodrain & 1u) != 0) {
-                    c->colds[ci].nodrain |= 2u;
+                if (close_typed != 0 && c->colds[ci].typed_hint == 0) {
+                    c->colds[ci].typed_hint = close_typed;
                 }
                 if (!close_may_dealloc) {
-                    c->colds[ci].nodrain |= 4u;
+                    c->colds[ci].safe_dealloc = 1;
                 }
                 mj_record_cold_wb_flush(c, &m->zone, wb, ci, close_fl);
             }
@@ -6270,14 +6269,226 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     return 0;
 }
 
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+/* Helper for V65: return 1 iff skipped instruction `k` is a value-producing
+ * load whose value remains live in a register (pinned local or active carry). */
+static int
+mj_v65_is_value_skip(const MJMethod *m, const MJBlock *b,
+                     const BlockAlloc *ba, const MJCarry *cy, uint32_t k)
+{
+    const _PyJitIR *ir = b->ir;
+    int matched = 0;
+    if (ba->loc == NULL || k >= ir->nins) {
+        return matched;
+    }
+    int slot = -1;
+    if (mj_is_cur_frame_slot_load(ir, &ir->ins[k], &slot) &&
+        ba->loc[k].where == _PyJIT_LOC_GPR)
+    {
+        for (int p = 0; p < m->npinned_locals; p++) {
+            if (slot == m->pinned_slot[p] &&
+                ba->loc[k].reg == m->pinned_reg[p])
+            {
+                matched = 1;
+                break;
+            }
+        }
+    }
+    if (!matched && cy != NULL && cy->active) {
+        for (uint8_t j = 0; j < cy->ncarry; j++) {
+            if ((uint32_t)cy->load_ins[j] == k &&
+                (ba->loc[k].where == _PyJIT_LOC_GPR ||
+                 ba->loc[k].where == _PyJIT_LOC_FPR))
+            {
+                matched = 1;
+                break;
+            }
+        }
+    }
+    return matched;
+}
+
+/* Verifier V65: Pre-emission plan verification run right before native
+ * machine-code generation (`mj_emit_code_streams`). Independently validates
+ * finalized `skip[]`, guard/snapshot coupling & home availability, cross-block
+ * edge carries, and `wb_mask` coherence. */
+static void
+_PyMethodJit_VerifyEmissionPlan(const MJEmitCtx *ec)
+{
+    const MJMethod *m = ec->m;
+    uint32_t nb = m->nblocks;
+    uint8_t mut_pin_mask = 0;
+    for (int p = 0; p < m->npinned_locals && p < MJ_MAX_PINNED_LOCALS; p++) {
+        if (m->pinned_is_mut[p]) {
+            mut_pin_mask |= (uint8_t)(1u << p);
+        }
+    }
+
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        const BlockAlloc *ba = &ec->ballocs[bi];
+        const MJCarry *cy = &ec->carries[bi];
+
+        /* 1. wb_mask coherence */
+        assert((b->wb_mask & (uint8_t)~mut_pin_mask) == 0);
+        assert((b->wb_uncounted_mask & (uint8_t)~b->wb_mask) == 0);
+        if (b->is_cold) {
+            assert(b->wb_mask == 0 && b->wb_uncounted_mask == 0);
+        }
+        else if (b->wb_mask != 0) {
+            assert(b->loop_depth > 0 && b->loop_id >= 0 &&
+                   b->loop_id < MJ_DOM_MAX_LOOPS);
+        }
+
+        /* 2. Guard / snapshot coupling & snapshot home availability */
+        assert(b->nguards == ir->nsnaps);
+        uint8_t guard_seen_ins[MJ_MAX_BLOCK_GUARDS];
+        if (b->nguards > 0) {
+            assert(b->nguards <= MJ_MAX_BLOCK_GUARDS);
+            memset(guard_seen_ins, 0, b->nguards);
+            for (uint16_t g = 0; g < b->nguards; g++) {
+                int32_t gt = _PyMethodJit_GuardTarget(b, g);
+                assert(gt >= 0 && (uint32_t)gt < nb);
+            }
+        }
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->snap == _PyJIT_NO_SNAP) {
+                continue;
+            }
+            assert(ins->snap < b->nguards);
+            assert(!guard_seen_ins[ins->snap]);
+            guard_seen_ins[ins->snap] = 1;
+            assert(ba->skip == NULL || !ba->skip[k]);
+            const _PyTraceSnap *s = _PyMethodJit_GuardSnap(b, ins->snap);
+            if (s->nhomes == 0) {
+                continue;
+            }
+            assert(s->nhomes <= MJ_SNAP_MAX_HOMES);
+            assert(s->homes + s->nhomes <= ir->nhomes);
+            assert(ec->snap_plan.blocks != NULL && bi < ec->snap_plan.nblocks &&
+                   ec->snap_plan.blocks[bi].has_snaps);
+            assert(ba->loc != NULL && ba->end != NULL);
+            for (uint32_t h = 0; h < s->nhomes; h++) {
+                const _PyTraceHome *hm = &ir->homes[s->homes + h];
+                _PyJitRef v = hm->value;
+                assert(hm->frame == 0);
+                assert(hm->restore == _PyTRACE_RESTORE_STORE);
+                assert((int)hm->slot >= ec->snap_plan.nfixed &&
+                       hm->slot < MJ_DEAD_STORE_SLOTS);
+                assert(v < k && ir->ins[v].rep == _PyJIT_REP_WORD);
+                assert(ba->skip == NULL || !ba->skip[v] ||
+                       mj_v65_is_value_skip(m, b, ba, cy, v));
+                if (ir->ins[v].op != _PyJIT_OP_trace_Const &&
+                    ba->loc[v].where != _PyJIT_LOC_CONST)
+                {
+                    assert(ba->loc[v].where == _PyJIT_LOC_GPR ||
+                           ba->loc[v].where == _PyJIT_LOC_SPILL);
+                    assert(ba->end[v] > k);
+                }
+            }
+        }
+
+        /* 3. skip[] coherence: no non-value skipped instruction may be live-used */
+        if (ba->skip != NULL && ir->nins > 0) {
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                if (ba->skip[k]) {
+                    assert(ir->ins[k].snap == _PyJIT_NO_SNAP);
+                    continue;
+                }
+                const _PyJitIns *ins = &ir->ins[k];
+                const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+                for (int i = 0; i < ins->nargs; i++) {
+                    _PyJitRef r = args[i];
+                    if (r < ir->nins && ba->skip[r]) {
+                        assert(mj_v65_is_value_skip(m, b, ba, cy, r));
+                    }
+                }
+                if (ins->keeper != _PyJIT_NO_REF && ins->keeper < ir->nins &&
+                    ba->skip[ins->keeper])
+                {
+                    assert(mj_v65_is_value_skip(m, b, ba, cy, ins->keeper));
+                }
+            }
+            _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+            int nt = mj_block_term_refs((MJBlock *)b, trefs);
+            for (int i = 0; i < nt; i++) {
+                _PyJitRef r = *trefs[i];
+                if (r < ir->nins && ba->skip[r]) {
+                    assert(mj_v65_is_value_skip(m, b, ba, cy, r));
+                }
+            }
+        }
+
+        /* 4. Edge-carry coherence (extends V60 to full pre-emission state) */
+        if (cy->active) {
+            assert(cy->ncarry > 0 && cy->ncarry <= MJ_MAX_CARRY);
+            assert(cy->npreds > 0 && cy->npreds <= MJ_MAX_PHI_PREDS);
+            assert(ba->skip != NULL && ba->loc != NULL);
+            for (uint8_t j = 0; j < cy->ncarry; j++) {
+                uint32_t li = (uint32_t)cy->load_ins[j];
+                assert(li < ir->nins && ba->skip[li] == 1);
+                _PyJitLoc dloc = ba->loc[li];
+                assert(dloc.where == _PyJIT_LOC_GPR ||
+                       dloc.where == _PyJIT_LOC_FPR);
+                for (uint8_t e = 0; e < cy->npreds; e++) {
+                    const MJCarryEdge *ce = &cy->edges[e];
+                    assert(ce->pred >= 0 && (uint32_t)ce->pred < nb &&
+                           ec->reachable[ce->pred]);
+                    if (ce->pred_case >= 0) {
+                        continue;
+                    }
+                    const MJBlock *pb = &m->blocks[ce->pred];
+                    const BlockAlloc *pba = &ec->ballocs[ce->pred];
+                    _PyJitRef sr = ce->src_ref[j];
+                    assert(sr < pb->ir->nins && pba->loc != NULL);
+                    assert(pba->skip == NULL || !pba->skip[sr] ||
+                           mj_v65_is_value_skip(m, pb, pba,
+                                                &ec->carries[ce->pred], sr));
+                    _PyJitLoc sloc = pba->loc[sr];
+                    assert(sloc.where == _PyJIT_LOC_GPR ||
+                           sloc.where == _PyJIT_LOC_FPR ||
+                           sloc.where == _PyJIT_LOC_CONST);
+                    if (!mj_branch_edge_can_move(ec, ce->pred, (int32_t)bi)) {
+                        assert(_PyJitLoc_Equal(sloc, dloc));
+                    }
+                    if (!ce->need_mem[j]) {
+                        assert((uint32_t)ce->store_ins[j] < pb->ir->nins);
+                        assert(pba->skip != NULL &&
+                               pba->skip[ce->store_ins[j]] == 1);
+                        if (cy->is_frame_slot[j]) {
+                            assert(mj_fslot_overwritten_before_observe(
+                                m, b, li, cy->tpl_slot[j], 0));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
+
 int
 _PyMethodJit_EmitMethod(MJMethod *m)
 {
     MJEmitCtx ec = {.m = m};
     if (mj_emit_simplify_and_order(&ec) < 0 ||
         mj_emit_plan_carries(&ec) < 0 ||
-        mj_emit_alloc_and_size(&ec) < 0 ||
-        mj_emit_code_streams(&ec) < 0 ||
+        mj_emit_alloc_and_size(&ec) < 0) {
+        PyMem_RawFree(ec.body_gate_off);
+        PyMem_RawFree(ec.divert_stub_off);
+        PyMem_RawFree(ec.gate_word);
+        mj_annot_free(ec.annot);
+        return -1;
+    }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    _PyMethodJit_VerifyEmissionPlan(&ec);
+#endif
+    if (mj_emit_code_streams(&ec) < 0 ||
         mj_emit_place_and_attach(&ec) < 0) {
         PyMem_RawFree(ec.body_gate_off);
         PyMem_RawFree(ec.divert_stub_off);

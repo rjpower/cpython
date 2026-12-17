@@ -280,6 +280,7 @@ _PyMethodOpt_BlockForEachEdge(const MJBlock *b,
         if (b->succ[si] >= 0) {
             MJBlockEdge e = {
                 .target = b->succ[si],
+                .depart_ins = -1,
                 .kind = MJ_EDGE_SUCC,
                 .is_guard = 0,
                 .idx = (uint16_t)si,
@@ -287,15 +288,33 @@ _PyMethodOpt_BlockForEachEdge(const MJBlock *b,
             fn(&e, ctx);
         }
     }
-    for (uint16_t g = 0; g < b->nguards; g++) {
-        if (b->guard_targets[g] >= 0) {
-            MJBlockEdge e = {
-                .target = b->guard_targets[g],
-                .kind = MJ_EDGE_GUARD,
-                .is_guard = 1,
-                .idx = g,
-            };
-            fn(&e, ctx);
+    if (b->nguards > 0) {
+        int depart_at[MJ_MAX_BLOCK_GUARDS];
+        uint16_t ng = b->nguards < MJ_MAX_BLOCK_GUARDS
+            ? b->nguards : MJ_MAX_BLOCK_GUARDS;
+        for (uint16_t g = 0; g < ng; g++) {
+            depart_at[g] = -1;
+        }
+        if (b->ir != NULL) {
+            const _PyJitIR *ir = b->ir;
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                uint16_t s = ir->ins[k].snap;
+                if (s != _PyJIT_NO_SNAP && s < ng && depart_at[s] < 0) {
+                    depart_at[s] = (int)k;
+                }
+            }
+        }
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            if (b->guard_targets[g] >= 0) {
+                MJBlockEdge e = {
+                    .target = b->guard_targets[g],
+                    .depart_ins = (g < ng) ? depart_at[g] : -1,
+                    .kind = MJ_EDGE_GUARD,
+                    .is_guard = 1,
+                    .idx = g,
+                };
+                fn(&e, ctx);
+            }
         }
     }
 #define MJ_VISIT_AUX(id, field, cond)                                         \
@@ -303,6 +322,7 @@ _PyMethodOpt_BlockForEachEdge(const MJBlock *b,
         if ((cond) && (field) >= 0) {                                         \
             MJBlockEdge e = {                                                 \
                 .target = (field),                                            \
+                .depart_ins = -1,                                             \
                 .kind = MJ_EDGE_AUX,                                          \
                 .is_guard = 0,                                                \
                 .idx = (uint16_t)(id),                                        \
@@ -412,8 +432,10 @@ void
 _PyMethodOpt_CompactBlockGuards(MJBlock *b)
 {
     _PyJitIR *ir = b->ir;
+    assert(b->nguards == ir->nsnaps);
     uint16_t remap[MJ_MAX_BLOCK_GUARDS];
     int32_t new_targets[MJ_MAX_BLOCK_GUARDS];
+    _PyTraceSnap new_snaps[MJ_MAX_BLOCK_GUARDS];
     uint16_t new_n = 0;
     for (uint16_t g = 0; g < b->nguards; g++) {
         remap[g] = _PyJIT_NO_SNAP;
@@ -424,14 +446,18 @@ _PyMethodOpt_CompactBlockGuards(MJBlock *b)
             assert(s < b->nguards);
             if (remap[s] == _PyJIT_NO_SNAP) {
                 remap[s] = new_n;
-                new_targets[new_n] = b->guard_targets[s];
+                new_targets[new_n] = _PyMethodJit_GuardTarget(b, s);
+                new_snaps[new_n] = *_PyMethodJit_GuardSnap(b, s);
                 new_n++;
             }
             ir->ins[k].snap = remap[s];
         }
     }
     if (new_n != b->nguards) {
-        memcpy(b->guard_targets, new_targets, (size_t)new_n * sizeof(int32_t));
+        if (new_n > 0) {
+            memcpy(b->guard_targets, new_targets, (size_t)new_n * sizeof(int32_t));
+            memcpy(ir->snaps, new_snaps, (size_t)new_n * sizeof(_PyTraceSnap));
+        }
         b->nguards = new_n;
         ir->nsnaps = new_n;
     }

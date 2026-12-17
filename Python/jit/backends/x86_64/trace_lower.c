@@ -112,6 +112,8 @@ trace_push_cold_call1(_PyJitCodegen *c, int cold, int done, int arg_reg,
             .kind = _PyJIT_COLD_CALL1,
             .exit = fail_label,
             .nodrain = 0,
+            .safe_dealloc = 0,
+            .typed_hint = 0,
             .ip_word = -1,
             .fn = fn,
         };
@@ -1226,16 +1228,15 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t 
     _PyJitAsm_Bind(&c->a, done);
     if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
                        sizeof(_PyJitColdClose)) == 0) {
-        /* For Trace JIT (exit >= 0), nodrain is unused; carry typed hint to
-         * _PyTraceTarget_ColdClose with zero .hot code growth. */
-        uint8_t aux = (exit >= 0) ? typed : nodrain;
         c->colds[c->ncolds++] = (_PyJitColdClose){
             .label = cold,
             .back = done,
             .reg = (uint8_t)r,
             .kind = _PyJIT_COLD_CLOSE,
             .exit = exit,
-            .nodrain = aux,
+            .nodrain = nodrain,
+            .safe_dealloc = 0,
+            .typed_hint = typed,
             .ip_word = -1,
             .fn = NULL,
         };
@@ -1317,7 +1318,7 @@ _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     _PyJitAsm_Bind(&c->a, cc->label);
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
     if (!c->kernel) {
-        const void *tramp = trace_get_dealloc_trampoline(cc->nodrain);
+        const void *tramp = trace_get_dealloc_trampoline(cc->typed_hint);
         if (tramp != NULL && _PyJitMemory_InRel32Range(tramp)) {
             if (cc->reg != R10) {
                 x64_mov_rr(&c->a, R10, cc->reg);

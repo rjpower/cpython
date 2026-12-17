@@ -953,11 +953,53 @@ typedef enum {
     MJ_EDGE_ALL   = MJ_EDGE_SUCC | MJ_EDGE_GUARD | MJ_EDGE_AUX,
 } MJEdgeKind;
 
+/* Unified guard-edge + snapshot coupling descriptor (Consolidation 1).
+ * In the method JIT, every guard index gi in [0, b->nguards) pairs one
+ * side-exit target block (b->guard_targets[gi]) with its snapshot record
+ * (b->ir->snaps[gi], enforcing b->nguards == b->ir->nsnaps). */
+typedef struct {
+    int32_t  target_bid;
+    int      depart_ins; /* exact guard ins index k in b->ir, or -1 if unattached */
+    uint16_t snap_idx;
+} MJGuard;
+
+static inline int32_t
+_PyMethodJit_GuardTarget(const MJBlock *b, uint16_t gi)
+{
+    assert(b != NULL && b->ir != NULL);
+    assert(b->nguards == b->ir->nsnaps);
+    assert(gi < b->nguards);
+    return b->guard_targets[gi];
+}
+
+static inline _PyTraceSnap *
+_PyMethodJit_GuardSnap(const MJBlock *b, uint16_t gi)
+{
+    assert(b != NULL && b->ir != NULL);
+    assert(b->nguards == b->ir->nsnaps);
+    assert(gi < b->nguards && gi < b->ir->nsnaps);
+    return &b->ir->snaps[gi];
+}
+
+static inline MJGuard
+_PyMethodJit_GetGuard(const MJBlock *b, uint16_t gi, int depart_ins)
+{
+    return (MJGuard){
+        .target_bid = _PyMethodJit_GuardTarget(b, gi),
+        .depart_ins = depart_ins,
+        .snap_idx = gi,
+    };
+}
+
 /* Unified CFG edge inspection & atomic rewiring (passes/dom.c).
  * Handles terminator successors (b->succ[]), guard side-exit targets
- * (b->guard_targets[]), and all 5 MJ_BLOCK_AUX_EDGES together. */
+ * (b->guard_targets[]), and all 6 MJ_BLOCK_AUX_EDGES together.
+ * For MJ_EDGE_GUARD edges, `depart_ins` is the exact instruction index `k`
+ * in b->ir where the guard departs (or -1 if unattached); for MJ_EDGE_SUCC
+ * and MJ_EDGE_AUX edges, `depart_ins` is always -1. */
 typedef struct {
     int32_t  target;
+    int      depart_ins;
     uint8_t  kind;      /* MJ_EDGE_SUCC / MJ_EDGE_GUARD / MJ_EDGE_AUX */
     uint8_t  is_guard;  /* 1 iff kind == MJ_EDGE_GUARD */
     uint16_t idx;       /* succ index, guard index, or MJAuxEdgeKind */

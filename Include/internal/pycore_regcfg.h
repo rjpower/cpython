@@ -216,6 +216,8 @@ typedef struct _PyRegCfg {
     int generator;          // a return leaves a generator's frame
     int namespace_locals;   // not CO_OPTIMIZED: the frame may keep a locals namespace
     int fast_lower;         // 1: fast 1-pass lowering (skip opt passes & 2nd compact)
+    int no_const_slots;     // 1: skip ConstSlots (nconst == 0 for static frozen IR)
+    int has_discard_slot;   // 1: discard slot already reserved at nlocalsplus - 1
     int nvregs;             // registers allocated, fresh included
     _PyRegOp *ops;
     _PyRegOpCold *op_cold;

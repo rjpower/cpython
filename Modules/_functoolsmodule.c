@@ -1377,6 +1377,8 @@ typedef PyObject *(*lru_cache_ternaryfunc)(struct lru_cache_object *, PyObject *
 typedef struct lru_cache_object {
     lru_list_elem root;  /* includes PyObject_HEAD */
     lru_cache_ternaryfunc wrapper;
+    vectorcallfunc vectorcall;
+    _Py_vectorcallvaluefunc value_vectorcall;
     int typed;
     PyObject *cache;
     Py_ssize_t hits;
@@ -1804,6 +1806,342 @@ bounded_lru_cache_wrapper(lru_cache_object *self, PyObject *args, PyObject *kwds
     return result;
 }
 
+static PyValue
+lru_cache_make_key_vectorcall(PyObject *kwd_mark, const PyValue *args,
+                              Py_ssize_t nargs, PyObject *kwnames, int typed)
+{
+    Py_ssize_t kwds_size = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+
+    if (!typed && !kwds_size) {
+        if (nargs == 1) {
+            PyValueBorrow arg_value = PyValue_Borrow(args[0]);
+            if (PyValue_IsInlineInt(arg_value) ||
+                (PyValue_IsObject(arg_value) &&
+                 (PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(arg_value)) ||
+                  PyLong_CheckExact(PyValue_AsKnownObjectBorrow(arg_value))))) {
+                return PyValue_DUP(arg_value);
+            }
+        }
+        PyObject *key = PyTuple_New(nargs);
+        if (key == NULL) {
+            return PyValue_NULL;
+        }
+        for (Py_ssize_t pos = 0; pos < nargs; ++pos) {
+            PyTuple_SET_VALUE(key, pos, PyValue_DUP(args[pos]));
+        }
+        return PyValue_FromObjectSteal(key);
+    }
+
+    Py_ssize_t key_size = nargs;
+    if (kwds_size) {
+        key_size += kwds_size * 2 + 1;
+    }
+    if (typed) {
+        key_size += nargs + kwds_size;
+    }
+
+    PyObject *key = PyTuple_New(key_size);
+    if (key == NULL) {
+        return PyValue_NULL;
+    }
+
+    Py_ssize_t key_pos = 0;
+    for (Py_ssize_t pos = 0; pos < nargs; ++pos) {
+        PyTuple_SET_VALUE(key, key_pos++, PyValue_DUP(args[pos]));
+    }
+    if (kwds_size) {
+        PyTuple_SET_VALUE(key, key_pos++,
+                          PyValue_DUP(PyValue_FromObjectBorrow(kwd_mark)));
+        for (Py_ssize_t pos = 0; pos < kwds_size; ++pos) {
+            PyTuple_SET_VALUE(key, key_pos++, PyTuple_GetValue(kwnames, pos));
+            PyTuple_SET_VALUE(key, key_pos++, PyValue_DUP(args[nargs + pos]));
+        }
+        assert(key_pos == nargs + kwds_size * 2 + 1);
+    }
+    if (typed) {
+        for (Py_ssize_t pos = 0; pos < nargs; ++pos) {
+            PyObject *item = (PyObject *)PyValue_TYPE(args[pos]);
+            PyTuple_SET_VALUE(key, key_pos++,
+                              PyValue_DUP(PyValue_FromObjectBorrow(item)));
+        }
+        for (Py_ssize_t pos = 0; pos < kwds_size; ++pos) {
+            PyObject *item = (PyObject *)PyValue_TYPE(args[nargs + pos]);
+            PyTuple_SET_VALUE(key, key_pos++,
+                              PyValue_DUP(PyValue_FromObjectBorrow(item)));
+        }
+    }
+    assert(key_pos == key_size);
+    return PyValue_FromObjectSteal(key);
+}
+
+static PyValue
+uncached_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
+                                    const PyValue *args, size_t nargsf,
+                                    PyObject *kwnames)
+{
+    lru_cache_object *self = lru_cache_object_CAST(op);
+    if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
+        return PyValue_NULL;
+    }
+    FT_ATOMIC_ADD_SSIZE(self->misses, 1);
+    Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+    PyValue result = _PyValue_VectorcallTstate(tstate, PyValue_FromObjectBorrow(self->func),
+                                               args, (size_t)nargs, kwnames);
+    _Py_LeaveRecursiveCallTstate(tstate);
+    return result;
+}
+
+static PyValue
+infinite_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
+                                    const PyValue *args, size_t nargsf,
+                                    PyObject *kwnames)
+{
+    lru_cache_object *self = lru_cache_object_CAST(op);
+    if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
+        return PyValue_NULL;
+    }
+    Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+    PyValue key = lru_cache_make_key_vectorcall(self->kwd_mark, args, nargs,
+                                                kwnames, self->typed);
+    if (PyValue_IsNull(key)) {
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return PyValue_NULL;
+    }
+    Py_hash_t hash = _PyValue_Hash(key);
+    if (hash == -1) {
+        PyValue_CLOSE(key);
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return PyValue_NULL;
+    }
+    PyValue cached = PyValue_NULL;
+    int res = _PyDict_GetValue_KnownHash((PyDictObject *)self->cache,
+                                         key, hash, &cached);
+    if (res > 0) {
+        FT_ATOMIC_ADD_SSIZE(self->hits, 1);
+        PyValue_CLOSE(key);
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return cached;
+    }
+    if (res < 0) {
+        PyValue_CLOSE(key);
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return PyValue_NULL;
+    }
+    FT_ATOMIC_ADD_SSIZE(self->misses, 1);
+    PyValue result = _PyValue_VectorcallTstate(tstate, PyValue_FromObjectBorrow(self->func),
+                                               args, (size_t)nargs, kwnames);
+    if (PyValue_IsNull(result)) {
+        PyValue_CLOSE(key);
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return PyValue_NULL;
+    }
+    if (_PyDict_SetValue_KnownHash((PyDictObject *)self->cache,
+                                   key, result, hash) < 0) {
+        PyValue_CLOSE(result);
+        PyValue_CLOSE(key);
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return PyValue_NULL;
+    }
+    PyValue_CLOSE(key);
+    _Py_LeaveRecursiveCallTstate(tstate);
+    return result;
+}
+
+static int
+bounded_lru_cache_get_value_lock_held(lru_cache_object *self,
+                                      const PyValue *args, Py_ssize_t nargs,
+                                      PyObject *kwnames,
+                                      PyValue *result, PyValue *key,
+                                      Py_hash_t *hash)
+{
+    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
+
+    PyValue key_ = *key = lru_cache_make_key_vectorcall(
+        self->kwd_mark, args, nargs, kwnames, self->typed);
+    if (PyValue_IsNull(key_)) {
+        return -1;
+    }
+    Py_hash_t hash_ = *hash = _PyValue_Hash(key_);
+    if (hash_ == -1) {
+        PyValue_CLOSE(key_);
+        return -1;
+    }
+    PyValue link_val = PyValue_NULL;
+    int res = _PyDict_GetValue_KnownHash((PyDictObject *)self->cache,
+                                         key_, hash_, &link_val);
+    if (res > 0) {
+        assert(PyValue_IsObject(link_val));
+        lru_list_elem *link = (lru_list_elem *)PyValue_AsKnownObjectBorrow(link_val);
+        lru_cache_extract_link(link);
+        lru_cache_append_link(self, link);
+        FT_ATOMIC_ADD_SSIZE(self->hits, 1);
+        *result = PyValue_DUP(link->result);
+        PyValue_CLOSE(link_val);
+        PyValue_CLOSE(key_);
+        return 1;
+    }
+    if (res < 0) {
+        PyValue_CLOSE(key_);
+        return -1;
+    }
+    FT_ATOMIC_ADD_SSIZE(self->misses, 1);
+    return 0;
+}
+
+static PyValue
+bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
+                                         PyValue result, PyValue key,
+                                         Py_hash_t hash)
+{
+    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
+    lru_list_elem *link;
+    PyValue testresult = PyValue_NULL;
+    int res;
+
+    if (PyValue_IsNull(result)) {
+        PyValue_CLOSE(key);
+        return PyValue_NULL;
+    }
+    res = _PyDict_GetValue_KnownHash((PyDictObject *)self->cache,
+                                     key, hash, &testresult);
+    if (res > 0) {
+        PyValue_CLOSE(testresult);
+        PyValue_CLOSE(key);
+        return result;
+    }
+    if (res < 0) {
+        PyValue_CLOSE(key);
+        PyValue_CLOSE(result);
+        return PyValue_NULL;
+    }
+
+    assert(self->maxsize > 0);
+    if (PyDict_GET_SIZE(self->cache) < self->maxsize ||
+        self->root.next == &self->root)
+    {
+        link = (lru_list_elem *)PyObject_New(lru_list_elem,
+                                             self->lru_list_elem_type);
+        if (link == NULL) {
+            PyValue_CLOSE(key);
+            PyValue_CLOSE(result);
+            return PyValue_NULL;
+        }
+
+        link->hash = hash;
+        link->key = PyValue_DUP(key);
+        link->result = PyValue_DUP(result);
+        _PyValue_CheckHome(link->key);
+        _PyValue_CheckHome(link->result);
+        if (_PyDict_SetValue_KnownHash((PyDictObject *)self->cache, key,
+                                       PyValue_FromObjectBorrow((PyObject *)link),
+                                       hash) < 0) {
+            Py_DECREF(link);
+            PyValue_CLOSE(key);
+            PyValue_CLOSE(result);
+            return PyValue_NULL;
+        }
+        lru_cache_append_link(self, link);
+        PyValue_CLOSE(key);
+        return result;
+    }
+
+    PyValue oldkey, oldresult;
+    PyObject *popresult;
+
+    assert(self->root.next != &self->root);
+    link = self->root.next;
+    lru_cache_extract_link(link);
+    PyObject *linkkey = _PyValue_AsObjectAt(link->key, BOX_SITE_FIELD);
+    if (linkkey == NULL) {
+        lru_cache_prepend_link(self, link);
+        PyValue_CLOSE(key);
+        PyValue_CLOSE(result);
+        return PyValue_NULL;
+    }
+    res = _PyDict_Pop_KnownHash((PyDictObject *)self->cache, linkkey,
+                                link->hash, &popresult);
+    Py_DECREF(linkkey);
+    if (res < 0) {
+        lru_cache_prepend_link(self, link);
+        PyValue_CLOSE(key);
+        PyValue_CLOSE(result);
+        return PyValue_NULL;
+    }
+    if (res == 0) {
+        assert(popresult == NULL);
+        Py_DECREF(link);
+        PyValue_CLOSE(key);
+        return result;
+    }
+
+    assert(popresult != NULL);
+    oldkey = link->key;
+    oldresult = link->result;
+
+    link->hash = hash;
+    link->key = PyValue_DUP(key);
+    link->result = PyValue_DUP(result);
+    _PyValue_CheckHome(link->key);
+    _PyValue_CheckHome(link->result);
+    if (_PyDict_SetValue_KnownHash((PyDictObject *)self->cache, key,
+                                   PyValue_FromObjectBorrow((PyObject *)link),
+                                   hash) < 0) {
+        Py_DECREF(popresult);
+        Py_DECREF(link);
+        PyValue_CLOSE(oldkey);
+        PyValue_CLOSE(oldresult);
+        PyValue_CLOSE(key);
+        PyValue_CLOSE(result);
+        return PyValue_NULL;
+    }
+    lru_cache_append_link(self, link);
+    PyValue_CLOSE(key);
+    Py_DECREF(popresult);
+    PyValue_CLOSE(oldkey);
+    PyValue_CLOSE(oldresult);
+    return result;
+}
+
+static PyValue
+bounded_lru_cache_value_vectorcall(PyThreadState *tstate, PyObject *op,
+                                   const PyValue *args, size_t nargsf,
+                                   PyObject *kwnames)
+{
+    lru_cache_object *self = lru_cache_object_CAST(op);
+    if (_Py_EnterRecursiveCallTstate(tstate, " while calling a Python object")) {
+        return PyValue_NULL;
+    }
+    Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
+    PyValue key = PyValue_NULL;
+    PyValue result = PyValue_NULL;
+    Py_hash_t hash = 0;
+    int res;
+
+    Py_BEGIN_CRITICAL_SECTION(self);
+    res = bounded_lru_cache_get_value_lock_held(self, args, nargs, kwnames,
+                                                &result, &key, &hash);
+    Py_END_CRITICAL_SECTION();
+
+    if (res < 0) {
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return PyValue_NULL;
+    }
+    if (res > 0) {
+        _Py_LeaveRecursiveCallTstate(tstate);
+        return result;
+    }
+
+    result = _PyValue_VectorcallTstate(tstate, PyValue_FromObjectBorrow(self->func),
+                                       args, (size_t)nargs, kwnames);
+
+    Py_BEGIN_CRITICAL_SECTION(self);
+    result = bounded_lru_cache_update_value_lock_held(self, result, key, hash);
+    Py_END_CRITICAL_SECTION();
+
+    _Py_LeaveRecursiveCallTstate(tstate);
+    return result;
+}
+
 static PyObject *
 lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
 {
@@ -1812,6 +2150,7 @@ lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
     lru_cache_object *obj;
     Py_ssize_t maxsize;
     PyObject *(*wrapper)(lru_cache_object *, PyObject *, PyObject *);
+    _Py_vectorcallvaluefunc value_vectorcall;
     _functools_state *state;
     static char *keywords[] = {"user_function", "maxsize", "typed",
                                "cache_info_type", NULL};
@@ -1836,6 +2175,7 @@ lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
     /* select the caching function, and make/inc maxsize_O */
     if (maxsize_O == Py_None) {
         wrapper = infinite_lru_cache_wrapper;
+        value_vectorcall = infinite_lru_cache_value_vectorcall;
         /* use this only to initialize lru_cache_object attribute maxsize */
         maxsize = -1;
     } else if (PyIndex_Check(maxsize_O)) {
@@ -1845,10 +2185,14 @@ lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
         if (maxsize < 0) {
             maxsize = 0;
         }
-        if (maxsize == 0)
+        if (maxsize == 0) {
             wrapper = uncached_lru_cache_wrapper;
-        else
+            value_vectorcall = uncached_lru_cache_value_vectorcall;
+        }
+        else {
             wrapper = bounded_lru_cache_wrapper;
+            value_vectorcall = bounded_lru_cache_value_vectorcall;
+        }
     } else {
         PyErr_SetString(PyExc_TypeError, "maxsize should be integer or None");
         return NULL;
@@ -1866,6 +2210,8 @@ lru_cache_new(PyTypeObject *type, PyObject *args, PyObject *kw)
     obj->root.prev = &obj->root;
     obj->root.next = &obj->root;
     obj->wrapper = wrapper;
+    obj->vectorcall = _PyValue_VectorcallThunk;
+    obj->value_vectorcall = value_vectorcall;
     obj->typed = typed;
     obj->cache = cachedict;
     obj->func = Py_NewRef(func);
@@ -2097,6 +2443,10 @@ static PyMemberDef lru_cache_memberlist[] = {
      offsetof(lru_cache_object, dict), Py_READONLY},
     {"__weaklistoffset__", Py_T_PYSSIZET,
      offsetof(lru_cache_object, weakreflist), Py_READONLY},
+    {"__vectorcalloffset__", Py_T_PYSSIZET,
+     offsetof(lru_cache_object, vectorcall), Py_READONLY},
+    {"__valuevectorcalloffset__", Py_T_PYSSIZET,
+     offsetof(lru_cache_object, value_vectorcall), Py_READONLY},
     {NULL}  /* Sentinel */
 };
 
@@ -2118,7 +2468,8 @@ static PyType_Spec lru_cache_type_spec = {
     .name = "functools._lru_cache_wrapper",
     .basicsize = sizeof(lru_cache_object),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
-             Py_TPFLAGS_METHOD_DESCRIPTOR | Py_TPFLAGS_IMMUTABLETYPE,
+             Py_TPFLAGS_METHOD_DESCRIPTOR | Py_TPFLAGS_IMMUTABLETYPE |
+             Py_TPFLAGS_HAVE_VECTORCALL,
     .slots = lru_cache_type_slots
 };
 

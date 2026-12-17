@@ -757,6 +757,26 @@ span_const_mv_fmt(compiler *c, _PyJitRef ref)
 }
 
 static int
+span_logged_mv_fmt(compiler *c)
+{
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if (f->operand == 1 &&
+            f->type == (uintptr_t)&PyMemoryView_Type &&
+            f->aux != _PyTrace_AUX_NONE) {
+            switch (f->aux) {
+                case _PyTrace_AUX_MV_F64: return _PyJIT_BUF_FMT_F64;
+                case _PyTrace_AUX_MV_I64: return _PyJIT_BUF_FMT_I64;
+                case _PyTrace_AUX_MV_I32: return _PyJIT_BUF_FMT_I32;
+                case _PyTrace_AUX_MV_U8:  return _PyJIT_BUF_FMT_U8;
+                default:                  return _PyJIT_BUF_FMT_ANY;
+            }
+        }
+    }
+    return _PyJIT_BUF_FMT_ANY;
+}
+
+static int
 span_dst_used_as_float(compiler *c, int dst)
 {
     int cur_slot = dst;
@@ -866,6 +886,9 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
     }
     else if (is_mv_1d || is_mv_2d) {
         int scalar_fmt = span_const_mv_fmt(c, obj_v);
+        if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
+            scalar_fmt = span_logged_mv_fmt(c);
+        }
         if (scalar_fmt == _PyJIT_BUF_FMT_ANY && span_dst_used_as_float(c, dst)) {
             scalar_fmt = _PyJIT_BUF_FMT_F64;
         }

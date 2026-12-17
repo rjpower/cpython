@@ -17,9 +17,9 @@
 void
 _PyJit_BumpPolicyGen(PyInterpreterState *interp)
 {
-    uint32_t next = interp->ceval.jit_policy_gen + 1u;
-    if (next == 0u) {
-        next = 1u;
+    uint64_t next = interp->ceval.jit_policy_gen + 1ULL;
+    if (next == 0ULL) {
+        next = 1ULL;
     }
     interp->ceval.jit_policy_gen = next;
 }
@@ -309,7 +309,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
                            _PyCodeExec *exec)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    uint32_t pkey = interp->ceval.jit_policy_gen;
+    uint64_t pkey = interp->ceval.jit_policy_gen;
     if (cfg->jit == _PyJIT_OFF) {
         if (exec->jit_unit == NULL) {
             exec->jit_eff_warmup = UINT32_MAX;

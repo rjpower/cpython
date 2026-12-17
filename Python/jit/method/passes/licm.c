@@ -249,7 +249,7 @@ mj_licm_close_is_non_reentrant(const _PyJitIR *ir, uint32_t k,
     if (ins->op != _PyJIT_OP_own_Close) {
         return 0;
     }
-    if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+    if (!_PyJitClose_MayInvokeDealloc(ins)) {
         return 1;
     }
     if (ins->nargs < 1) {
@@ -513,7 +513,7 @@ mj_licm_scan_block_leaf_slots(const _PyJitIR *ir, const MJDomFacts *bf,
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close &&
-            (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0 && ins->nargs >= 1)
+            _PyJitClose_MayInvokeDealloc(ins) && ins->nargs >= 1)
         {
             _PyJitRef r = _PyJitIR_Operands(ir, ins)[0];
             if (r < k && mj_is_cur_frame_slot_load(ir, &ir->ins[r], &sl) &&
@@ -722,7 +722,7 @@ mj_licm_mark_leaf_closes_nodrain(MJMethod *m, const uint32_t *loop_wk,
         for (uint32_t k = 0; k < ir->nins; k++) {
             _PyJitIns *ins = &ir->ins[k];
             if (ins->op != _PyJIT_OP_own_Close ||
-                (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0 || ins->nargs < 1)
+                !_PyJitClose_MayInvokeDealloc(ins) || ins->nargs < 1)
             {
                 continue;
             }
@@ -732,7 +732,7 @@ mj_licm_mark_leaf_closes_nodrain(MJMethod *m, const uint32_t *loop_wk,
                 sl >= 0 && sl < MJ_DOM_MAX_SLOTS &&
                 (leaf_close_slots & (1ULL << sl)) != 0)
             {
-                ins->imm |= _PyJIT_CLOSE_NODRAIN;
+                ins->imm |= _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
             }
         }
     }
@@ -1449,7 +1449,7 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
                 continue;
             }
             if (ins->op == _PyJIT_OP_own_Close) {
-                if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+                if (!_PyJitClose_MayInvokeDealloc(ins)) {
                     continue;
                 }
                 int sl = -1;

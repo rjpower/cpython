@@ -6066,9 +6066,10 @@ static PyObject *
 jit_policy_state(PyObject *self, PyObject *arg)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    uint32_t interp_gen = interp->ceval.jit_policy_gen;
+    uint64_t interp_gen = interp->ceval.jit_policy_gen;
     if (arg == Py_None) {
-        return Py_BuildValue("(IOOO)", interp_gen, Py_None, Py_None, Py_None);
+        return Py_BuildValue("(KOOO)", (unsigned long long)interp_gen,
+                             Py_None, Py_None, Py_None);
     }
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object or None");
@@ -6077,12 +6078,15 @@ jit_policy_state(PyObject *self, PyObject *arg)
 #ifdef _PY_JIT_SUPPORTED
     _PyCodeExec *exec = ((PyCodeObject *)arg)->_co_exec;
     if (exec == NULL) {
-        return Py_BuildValue("(IOOO)", interp_gen, Py_None, Py_None, Py_None);
+        return Py_BuildValue("(KOOO)", (unsigned long long)interp_gen,
+                             Py_None, Py_None, Py_None);
     }
-    return Py_BuildValue("(IIII)", interp_gen, exec->jit_heat,
-                         exec->jit_eff_warmup, exec->jit_policy_gen);
+    return Py_BuildValue("(KIIK)", (unsigned long long)interp_gen,
+                         exec->jit_heat, exec->jit_eff_warmup,
+                         (unsigned long long)exec->jit_policy_gen);
 #else
-    return Py_BuildValue("(IOOO)", interp_gen, Py_None, Py_None, Py_None);
+    return Py_BuildValue("(KOOO)", (unsigned long long)interp_gen,
+                         Py_None, Py_None, Py_None);
 #endif
 }
 

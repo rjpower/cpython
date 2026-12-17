@@ -316,6 +316,11 @@ extern int _PyJit_GenericOf(int handler);
  * _testinternalcapi. */
 PyAPI_FUNC(_PyJitUnit *) _PyJit_Compile(PyCodeObject *code);
 
+/* Build a structured dict of native compiler block & memory-role annotations
+ * recorded for unit (when PYTHON_JIT_ANNOTATE=1), or return None if none were
+ * recorded.  For _testinternalcapi. */
+PyAPI_FUNC(PyObject *) _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit);
+
 #else  /* !_PY_JIT_SUPPORTED */
 
 static inline void _PyJit_SyncEntry0(_PyCodeExec *Py_UNUSED(exec)) {}

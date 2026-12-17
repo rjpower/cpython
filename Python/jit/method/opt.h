@@ -29,7 +29,10 @@ enum {
     MJ_PASS_LOWER_TUP  = 1u << 5,
     MJ_PASS_STAGE2     = 1u << 6,
     MJ_PASS_FWD_SLOTS  = 1u << 7,
-    MJ_PASS_ALL        = (1u << 8) - 1u,
+    MJ_PASS_ELIDE_RC_POST = 1u << 8,
+    MJ_PASS_LATE_CLEANUP  = 1u << 9,
+    MJ_PASS_SINK_COPIES   = 1u << 10,
+    MJ_PASS_ALL           = (1u << 11) - 1u,
 };
 
 typedef struct {
@@ -64,6 +67,9 @@ extern int _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx);
 
 /* Dominator build flags (dom.c) */
 #define MJ_DOM_F_IDOM         1
@@ -88,6 +94,9 @@ typedef struct {
     uint64_t slot_is_tagged_index;
     uint64_t slot_is_uncounted;
     uint64_t slot_epoch_tentative;
+    uint64_t tpl_is_int;
+    uint64_t tpl_is_float;
+    uint64_t tpl_is_uncounted;
     uint8_t globals_checked;
     uint8_t builtins_checked;
     uint8_t globals_valid_ok;

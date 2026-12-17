@@ -2290,5 +2290,156 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
         : MJ_PASS_CHANGED_IR;
 }
 
+static int
+mj_rc_post_ref_uncounted(const MJBlock *b, const _PyJitIR *ir,
+                         const _PyJitFacts *facts, _PyJitRef v, uint32_t at)
+{
+    if (v >= ir->nins) {
+        return 0;
+    }
+    if (facts != NULL && _PyJitFacts_Uncounted(facts, v, at)) {
+        return 1;
+    }
+    const _PyJitIns *vi = &ir->ins[v];
+    if (vi->op == _PyJIT_OP_val_FromIntScaled ||
+        vi->op == _PyJIT_OP_val_FromInlineInt ||
+        vi->op == _PyJIT_OP_val_FloatWord ||
+        vi->op == _PyJIT_OP_val_DoubleWord ||
+        vi->op == _PyJIT_OP_val_TagIndex ||
+        vi->op == _PyJIT_OP_val_None)
+    {
+        return 1;
+    }
+    if (vi->op == _PyJIT_OP_trace_Const && vi->rep == _PyJIT_REP_WORD) {
+        PyValue w = {.bits = (uintptr_t)vi->imm};
+        if (PyValue_IsNull(w) || PyValue_IsInlineInt(w) ||
+            PyValue_IsInlineFloat(w) || PyValue_IsTaggedIndex(w))
+        {
+            return 1;
+        }
+        if (PyValue_IsPointerSpace(w) &&
+            _Py_IsImmortal(PyValue_AsKnownObjectBorrow(w)))
+        {
+            return 1;
+        }
+    }
+    int sl = -1;
+    if (mj_is_cur_frame_slot_load(ir, vi, &sl) && sl >= 0 && sl < 64 &&
+        ((b->always_uncounted_slots | b->always_int_slots |
+          b->always_float_slots) & (1ULL << sl)) != 0)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+/* Post-dom_opt / post-fwd_slots type-aware RC elision pass:
+ * Uses cross-block always_{uncounted,int,float}_slots proven by dom_opt plus
+ * unconditional per-block _PyJitFacts (even when guards were erased!) to
+ * eliminate remaining own.Dup / own.Close on proven-uncounted values, and
+ * retries intra-block Dup/Close cancellation exposed by PEA / fwd_slots. */
+int
+_PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
+{
+    uint32_t orig_nb = m->nblocks;
+    if (orig_nb == 0 || m->code == NULL) {
+        return MJ_PASS_UNCHANGED;
+    }
+    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM) ? ctx->dt.reach : NULL;
+    int nfixed = _PyCode_IRFixed(m->code);
+    int any_changed = 0;
+
+    for (uint32_t bi = 0; bi < orig_nb; bi++) {
+        if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
+            continue;
+        }
+        MJBlock *b = &m->blocks[bi];
+        _PyJitIR *ir = b->ir;
+        int has_dup = 0, has_close = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            uint16_t op = ir->ins[k].op;
+            if (op == _PyJIT_OP_own_Dup) {
+                has_dup = 1;
+            }
+            else if (op == _PyJIT_OP_own_Close) {
+                has_close = 1;
+            }
+        }
+        if (!has_dup && !has_close) {
+            continue;
+        }
+        _PyJitFacts facts;
+        int have_facts = (_PyJitFacts_Build(&facts, ir) == 0);
+        if (have_facts && (b->always_int_slots | b->always_float_slots) != 0) {
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                int sl = -1;
+                if (mj_is_cur_frame_slot_load(ir, &ir->ins[k], &sl) &&
+                    sl >= 0 && sl < 64)
+                {
+                    if (b->always_int_slots & (1ULL << sl)) {
+                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyTRACE_FACT_INLINE_INT);
+                    }
+                    else if (b->always_float_slots & (1ULL << sl)) {
+                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyTRACE_FACT_INLINE_FLOAT);
+                    }
+                }
+            }
+        }
+        int bchg = 0;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+                _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+                if (mj_rc_post_ref_uncounted(b, ir, have_facts ? &facts : NULL, v, k)) {
+                    mj_replace_ref(b, (_PyJitRef)k, v);
+                    mj_erase_ins(ir, k);
+                    b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
+                    m->rc_ops_elided++;
+                    bchg = 1;
+                }
+            }
+            else if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
+                _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+                if (mj_rc_post_ref_uncounted(b, ir, have_facts ? &facts : NULL, v, k)) {
+                    mj_erase_ins(ir, k);
+                    b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
+                    m->rc_ops_elided++;
+                    bchg = 1;
+                }
+            }
+        }
+        MJGuardFixupList fl = {.n = 0};
+        if (has_dup) {
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                if (ir->ins[k].op != _PyJIT_OP_own_Dup || ir->ins[k].nargs != 1) {
+                    continue;
+                }
+                if (mj_try_cancel_intra_dup(b, k, nfixed,
+                                            have_facts ? &facts : NULL, &fl)) {
+                    b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
+                    m->rc_ops_elided++;
+                    bchg = 1;
+                }
+            }
+        }
+        if (fl.n > 0) {
+            if (mj_apply_guard_fixups(m, bi, &fl) < 0) {
+                return -1;
+            }
+            bchg = 1;
+        }
+        if (bchg) {
+            _PyMethodOpt_DceBlock(&m->zone, b);
+            any_changed = 1;
+        }
+    }
+    if (!any_changed) {
+        return MJ_PASS_UNCHANGED;
+    }
+    return (m->nblocks != orig_nb)
+        ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
+        : MJ_PASS_CHANGED_IR;
+}
+
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -79,6 +79,8 @@ PyAPI_FUNC(int) _PyJitFacts_Init(_PyJitFacts *f, const _PyJitIR *ir);
 PyAPI_FUNC(int) _PyJitFacts_Build(_PyJitFacts *f, const _PyJitIR *ir);
 /* Apply instruction k, the next one; -1 on no memory */
 PyAPI_FUNC(int) _PyJitFacts_Add(_PyJitFacts *f, uint32_t k);
+/* Seed a cross-block proven fact (e.g. INLINE_INT / INLINE_FLOAT) on v from k=0. */
+PyAPI_FUNC(void) _PyJitFacts_SeedFact(_PyJitFacts *f, _PyJitRef v, int fact);
 
 /* The root of v (own.Dup chains) */
 PyAPI_FUNC(_PyJitRef) _PyJitFacts_Root(const _PyJitFacts *f, _PyJitRef v);

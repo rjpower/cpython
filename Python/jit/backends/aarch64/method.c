@@ -195,6 +195,18 @@ _PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 }
 
 void
+_PyMethodTarget_EmitFrameSlotCopy(_PyJitCodegen *c,
+                                  uint16_t dst_slot, uint16_t src_slot)
+{
+    int32_t sdisp = (int32_t)offsetof(_PyInterpreterFrame, slots) +
+                    8 * (int32_t)src_slot;
+    int32_t ddisp = (int32_t)offsetof(_PyInterpreterFrame, slots) +
+                    8 * (int32_t)dst_slot;
+    a64_load(&c->a, A64_SCRATCH0, MJ_PIN_FRAME, sdisp, 8, 0);
+    a64_store(&c->a, A64_SCRATCH0, MJ_PIN_FRAME, ddisp, 8);
+}
+
+void
 _PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                 int pin_idx, _PyJitLoc dst_loc)
 {

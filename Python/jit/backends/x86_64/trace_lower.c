@@ -1865,6 +1865,33 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
              * sign (the dividend's) differs from the divisor's; a zero
              * divisor and the one quotient outside int51 exit */
             _PyJitV_arith_FloorDivChecked v = _PyJitV_arith_FloorDivChecked_of(ir, k);
+            if (v.ncase == 0 && is_const(c, v.b)) {
+                int64_t bimm = _PyJitV_trace_Const_of(ir, v.b).value;
+                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+                int64_t b_un = bimm >> Py_INT_SHIFT;
+                if ((bimm & low_mask) == 0 && b_un > 0 &&
+                    ((uint64_t)b_un & ((uint64_t)b_un - 1u)) == 0)
+                {
+                    if (_PyTrace_IsStress(c->stress)) {
+                        if (case_exit(c, k, v.ncase) < 0) {
+                            return;
+                        }
+                    }
+                    int shift = __builtin_ctzll((unsigned long long)b_un);
+                    int dst = def_reg(c, k);
+                    load_into(c, dst, v.a);
+                    if (shift > 0) {
+                        /* Two's-complement arithmetic right shift of (x << 13)
+                         * by shift followed by clearing low 13 bits computes
+                         * exact Python floor(x / 2^shift) << 13 for all int51
+                         * values (positive, zero, and negative), never overflows. */
+                        x64_sar_imm(&c->a, dst, (uint8_t)shift);
+                        x64_and_imm(&c->a, dst, -((int32_t)1 << Py_INT_SHIFT));
+                    }
+                    def_done(c, k, dst);
+                    return;
+                }
+            }
             int exit = case_exit(c, k, v.ncase);
             if (exit < 0) {
                 return;
@@ -1891,6 +1918,38 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             /* The remainder plus the divisor when it is nonzero and the
              * signs differ; a zero divisor exits */
             _PyJitV_arith_ModScaled v = _PyJitV_arith_ModScaled_of(ir, k);
+            if (v.ncase == 0 && is_const(c, v.b)) {
+                int64_t bimm = _PyJitV_trace_Const_of(ir, v.b).value;
+                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+                int64_t b_un = bimm >> Py_INT_SHIFT;
+                if ((bimm & low_mask) == 0 && b_un > 0 &&
+                    ((uint64_t)b_un & ((uint64_t)b_un - 1u)) == 0)
+                {
+                    if (_PyTrace_IsStress(c->stress)) {
+                        if (case_exit(c, k, v.ncase) < 0) {
+                            return;
+                        }
+                    }
+                    int shift = __builtin_ctzll((unsigned long long)b_un);
+                    int dst = def_reg(c, k);
+                    if (shift == 0) {
+                        x64_xor_rr(&c->a, dst, dst);
+                    }
+                    else {
+                        uint64_t mask = (((uint64_t)1 << shift) - 1u) << Py_INT_SHIFT;
+                        load_into(c, dst, v.a);
+                        if (mask <= (uint64_t)INT32_MAX) {
+                            x64_and_imm(&c->a, dst, (int32_t)mask);
+                        }
+                        else {
+                            x64_mov_imm(&c->a, R11, (int64_t)mask);
+                            x64_and_rr(&c->a, dst, R11);
+                        }
+                    }
+                    def_done(c, k, dst);
+                    return;
+                }
+            }
             int exit = case_exit(c, k, v.ncase);
             if (exit < 0) {
                 return;
@@ -1915,6 +1974,48 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
              * and a shift that loses bits exit.  The scaled operand shifts
              * as the unscaled one would. */
             _PyJitV_arith_LshiftChecked v = _PyJitV_arith_LshiftChecked_of(ir, k);
+            if (v.ncase == 0 && is_const(c, v.b)) {
+                int64_t bimm = _PyJitV_trace_Const_of(ir, v.b).value;
+                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+                int64_t cnt = bimm >> Py_INT_SHIFT;
+                if ((bimm & low_mask) == 0 && cnt >= 0) {
+                    if (cnt == 0) {
+                        if (_PyTrace_IsStress(c->stress)) {
+                            if (case_exit(c, k, v.ncase) < 0) {
+                                return;
+                            }
+                        }
+                        int dst = def_reg(c, k);
+                        load_into(c, dst, v.a);
+                        def_done(c, k, dst);
+                        return;
+                    }
+                    int exit = case_exit(c, k, v.ncase);
+                    if (exit < 0) {
+                        return;
+                    }
+                    load_into(c, R11, v.a);
+                    if (cnt >= 64 - Py_INT_SHIFT) {
+                        /* Only 0 << cnt fits in int51 when cnt >= 51. */
+                        x64_test_rr(&c->a, R11, R11);
+                        x64_jcc(&c->a, CC_NE, exit);
+                        int dst = def_reg(c, k);
+                        x64_xor_rr(&c->a, dst, dst);
+                        def_done(c, k, dst);
+                        return;
+                    }
+                    x64_mov_rr(&c->a, R10, R11);
+                    x64_shl_imm(&c->a, R10, (uint8_t)cnt);
+                    x64_sar_imm(&c->a, R10, (uint8_t)cnt);
+                    x64_cmp_rr(&c->a, R10, R11);
+                    x64_jcc(&c->a, CC_NE, exit);
+                    x64_shl_imm(&c->a, R11, (uint8_t)cnt);
+                    int dst = def_reg(c, k);
+                    x64_mov_rr(&c->a, dst, R11);
+                    def_done(c, k, dst);
+                    return;
+                }
+            }
             int exit = case_exit(c, k, v.ncase);
             if (exit < 0) {
                 return;
@@ -1949,6 +2050,27 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             /* The arithmetic shift by min(count, 63), floored to a scaled
              * int; a negative count exits */
             _PyJitV_arith_RshiftScaled v = _PyJitV_arith_RshiftScaled_of(ir, k);
+            if (v.ncase == 0 && is_const(c, v.b)) {
+                int64_t bimm = _PyJitV_trace_Const_of(ir, v.b).value;
+                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+                int64_t cnt = bimm >> Py_INT_SHIFT;
+                if ((bimm & low_mask) == 0 && cnt >= 0) {
+                    if (_PyTrace_IsStress(c->stress)) {
+                        if (case_exit(c, k, v.ncase) < 0) {
+                            return;
+                        }
+                    }
+                    int sh = cnt > 63 ? 63 : (int)cnt;
+                    int dst = def_reg(c, k);
+                    load_into(c, dst, v.a);
+                    if (sh > 0) {
+                        x64_sar_imm(&c->a, dst, (uint8_t)sh);
+                        x64_and_imm(&c->a, dst, -((int32_t)1 << Py_INT_SHIFT));
+                    }
+                    def_done(c, k, dst);
+                    return;
+                }
+            }
             int exit = case_exit(c, k, v.ncase);
             if (exit < 0) {
                 return;

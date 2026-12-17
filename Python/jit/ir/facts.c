@@ -129,6 +129,15 @@ establish(_PyJitFacts *f, _PyJitRef v, int fact, const void *type, uint32_t k)
     r->facts |= add;
 }
 
+void
+_PyJitFacts_SeedFact(_PyJitFacts *f, _PyJitRef v, int fact)
+{
+    if (f == NULL || v >= f->n || fact < 0 || fact >= _PyTRACE_FACT_COUNT) {
+        return;
+    }
+    establish(f, v, fact, NULL, 0);
+}
+
 static void
 establish_truth(_PyJitFacts *f, _PyJitRef v, int truth, uint32_t k)
 {
@@ -212,6 +221,20 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         else if (ir->ins[sb.b].op == _PyJIT_OP_trace_Const &&
                  _PyJitV_trace_Const_of(ir, sb.b).value != 0) {
             guarded(f, sb.a, k);
+        }
+        return;
+    }
+    /* arith.Ne(word, 0) / arith.Ne(0, word) proves word is non-NULL (PRESENT). */
+    if (c->op == _PyJIT_OP_arith_Ne) {
+        _PyJitV_arith_Ne ne = _PyJitV_arith_Ne_in(ir, c);
+        const _PyJitIns *na = &ir->ins[ne.a], *nb = &ir->ins[ne.b];
+        if (na->rep == _PyJIT_REP_WORD && nb->op == _PyJIT_OP_trace_Const &&
+            _PyJitV_trace_Const_in(ir, nb).value == 0) {
+            establish(f, ne.a, _PyTRACE_FACT_PRESENT, NULL, k);
+        }
+        else if (nb->rep == _PyJIT_REP_WORD && na->op == _PyJIT_OP_trace_Const &&
+                 _PyJitV_trace_Const_in(ir, na).value == 0) {
+            establish(f, ne.b, _PyTRACE_FACT_PRESENT, NULL, k);
         }
         return;
     }

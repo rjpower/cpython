@@ -344,6 +344,29 @@ is_residual_call_op(uint16_t op)
 #define _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN  (4096u * _PyTRACE_CODE_LEN_SCALE)
 
 int
+_PyTracePolicy_AcceptFramelessInlineL3(const _PyTraceEntry *entry,
+                                       uint32_t trace_frames,
+                                       uint32_t residual_calls)
+{
+    if (entry == NULL ||
+        (entry->site.mj_loop_flags & _PyJIT_OSR_LOOP_FRAMELESS_INLINE) == 0)
+    {
+        return 1;
+    }
+    /* Subtract root call sites intentionally demoted to residual by
+     * reactive polymorphic demotion so demoted loops still retain
+     * their trace while frame-materializing traces are rejected. */
+    uint32_t unexp_residual = residual_calls > entry->nresidual_words
+        ? (residual_calls - entry->nresidual_words) : 0u;
+    if (trace_frames + unexp_residual >
+        (uint32_t)entry->site.mj_uninlined_py_calls)
+    {
+        return 0;
+    }
+    return 1;
+}
+
+int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
                                   const _PyTraceEntry *entry,
                                   _PyCompiledTrace *trace,
@@ -405,24 +428,21 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
          * falls back to materializing real frames (call.PushPlan /
          * frame.Materialize / frame.InitImage + own.RetireFixed) or residual
          * Python calls exceeding the uninlined Python calls left in the
-         * Method-JIT loop. */
-        if (entry != NULL &&
-            (entry->site.mj_loop_flags & _PyJIT_OSR_LOOP_FRAMELESS_INLINE) != 0)
+         * Method-JIT loop.  Retain the cost summary on trace->base so unit
+         * republication in _PyTrace_UnitTransition re-applies the same gate
+         * (P2-01). */
+        uint32_t trace_frames = real_frames;
+        if (frame_pushes > 0 && trace_frames == 0) {
+            trace_frames = 1;
+        }
+        trace->base.l3_trace_frames =
+            (uint8_t)(trace_frames > UINT8_MAX ? UINT8_MAX : trace_frames);
+        trace->base.l3_residual_calls =
+            (uint8_t)(residual_calls > UINT8_MAX ? UINT8_MAX : residual_calls);
+        if (!_PyTracePolicy_AcceptFramelessInlineL3(entry, trace_frames,
+                                                    residual_calls))
         {
-            uint32_t trace_frames = real_frames;
-            if (frame_pushes > 0 && trace_frames == 0) {
-                trace_frames = 1;
-            }
-            /* Subtract root call sites intentionally demoted to residual by
-             * reactive polymorphic demotion so demoted loops still retain
-             * their trace while frame-materializing traces are rejected. */
-            uint32_t unexp_residual = residual_calls > entry->nresidual_words
-                ? (residual_calls - entry->nresidual_words) : 0u;
-            if (trace_frames + unexp_residual >
-                (uint32_t)entry->site.mj_uninlined_py_calls)
-            {
-                return 0;
-            }
+            return 0;
         }
         if (residual_calls > 0 && real_frames > 0) {
             trace->base.has_mat_residual = 1;

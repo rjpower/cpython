@@ -386,7 +386,9 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
             if (!(mv->flags & _Py_MEMORYVIEW_RELEASED) &&
                 (mv->view.ndim == 1 || mv->view.ndim == 2) &&
                 mv->view.suboffsets == NULL &&
-                mv->view.format != NULL && mv->view.format[1] == '\0') {
+                mv->view.format != NULL &&
+                mv->view.format[0] != '\0' &&
+                mv->view.format[1] == '\0') {
                 switch (mv->view.format[0]) {
                     case 'd':
                         if (mv->view.itemsize == (Py_ssize_t)sizeof(double)) {
@@ -518,14 +520,9 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
      * non-inlinable callees are skipped during recording, and the inline
      * depth / distinct-code bounds for the current mode. */
     _PyCodeExec *exec = _PyCode_GetExec(callee);
-    if (exec != NULL &&
-        (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0)
-    {
-        /* A recorded trace captures exec->words by pointer: pin this exec so
-         * it cannot be replaced while a trace references it. */
-        exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
-        exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
-    }
+    /* A recorded trace captures exec->words by pointer: pin any FAST exec so
+     * it cannot be replaced while a trace references it. */
+    _PyCode_PinExecImage(exec);
     int marked = _PyTracePolicy_CalleeMarkedResidual(tstate->interp, exec);
     int keep_opaque = _PyTracePolicy_KeepOpaqueUninlinable(tstate->interp);
     int max_depth = _PyTracePolicy_MaxInlineDepth(tstate->interp);

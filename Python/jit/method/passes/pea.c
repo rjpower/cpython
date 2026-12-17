@@ -1323,8 +1323,42 @@ mj_pea_clone_block(MJMethod *m, uint32_t src_bid)
 
 /* ---- Unified Region Ops (can_enter, add_blk, add_exit, verify, clone) -- */
 
-/* Helper: test if hot CFG (ignoring edges through `avoid_bid`) reaches
- * `dst_bid` from `src_bid`. */
+typedef struct {
+    const MJMethod *m;
+    uint32_t nb;
+    uint32_t dst_bid;
+    int32_t avoid_bid;
+    uint8_t *seen;
+    uint32_t *q;
+    uint32_t *qt;
+    int found;
+} MJPeaHotReachCtx;
+
+static void
+mj_pea_hot_reach_edge_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJPeaHotReachCtx *ctx = (MJPeaHotReachCtx *)vctx;
+    if (ctx->found) {
+        return;
+    }
+    int32_t v = edge->target;
+    if (v < 0 || (uint32_t)v >= ctx->nb || ctx->m->blocks[v].is_cold ||
+        v == ctx->avoid_bid || ctx->seen[v])
+    {
+        return;
+    }
+    if ((uint32_t)v == ctx->dst_bid) {
+        ctx->found = 1;
+        return;
+    }
+    ctx->seen[v] = 1;
+    ctx->q[(*ctx->qt)++] = (uint32_t)v;
+}
+
+/* Helper: test if hot CFG (including hot guard edges, ignoring edges through
+ * `avoid_bid`) reaches `dst_bid` from `src_bid`.
+ * Returns 1 if reachable, 0 if not reachable, -1 on allocation failure so
+ * callers fail closed (P1-04). */
 static int
 mj_pea_hot_reaches_avoid(const MJMethod *m, uint32_t src_bid, uint32_t dst_bid,
                          int32_t avoid_bid)
@@ -1343,27 +1377,28 @@ mj_pea_hot_reaches_avoid(const MJMethod *m, uint32_t src_bid, uint32_t dst_bid,
     uint32_t *q = nb <= 256 ? q_s
         : _PyJitZone_Alloc(&((MJMethod *)m)->zone, (size_t)nb * sizeof(uint32_t));
     if (seen == NULL || q == NULL) {
-        return 0;
+        return -1;
     }
     memset(seen, 0, nb);
     uint32_t qh = 0, qt = 0;
     seen[src_bid] = 1;
     q[qt++] = src_bid;
+    MJPeaHotReachCtx rctx = {
+        .m = m,
+        .nb = nb,
+        .dst_bid = dst_bid,
+        .avoid_bid = avoid_bid,
+        .seen = seen,
+        .q = q,
+        .qt = &qt,
+        .found = 0,
+    };
     while (qh < qt) {
         uint32_t u = q[qh++];
         const MJBlock *ub = &m->blocks[u];
-        int nsucc = _PyMethodOpt_BlockTermNSucc(ub);
-        for (int si = 0; si < nsucc; si++) {
-            int32_t v = ub->succ[si];
-            if (v < 0 || (uint32_t)v >= nb || m->blocks[v].is_cold ||
-                v == avoid_bid || seen[v]) {
-                continue;
-            }
-            if ((uint32_t)v == dst_bid) {
-                return 1;
-            }
-            seen[v] = 1;
-            q[qt++] = (uint32_t)v;
+        _PyMethodOpt_BlockForEachEdge(ub, mj_pea_hot_reach_edge_cb, &rctx);
+        if (rctx.found) {
+            return 1;
         }
     }
     return 0;
@@ -2469,10 +2504,15 @@ mj_pea_verify_region(MJPeaCtx *ctx)
         if (ctx->blks[i].need_clone) {
             if (!m->blocks[bid].has_body_gate) continue;
             if (ctx->entered_loop_hdr) {
-                if ((int32_t)bid == ctx->loop_hdr_bid ||
-                    bid == ctx->prod_bid ||
-                    !mj_pea_hot_reaches_avoid(m, (uint32_t)ctx->loop_hdr_bid,
-                                              ctx->prod_bid, (int32_t)bid)) {
+                int reach = ((int32_t)bid == ctx->loop_hdr_bid ||
+                             bid == ctx->prod_bid)
+                    ? 0
+                    : mj_pea_hot_reaches_avoid(m, (uint32_t)ctx->loop_hdr_bid,
+                                               ctx->prod_bid, (int32_t)bid);
+                if (reach < 0) {
+                    return 0;
+                }
+                if (reach == 0) {
                     /* Original block is on every hot path from loop_hdr_bid to
                      * prod_bid and executes on iteration 0 with its body gate
                      * intact; keep original's gate in place. */
@@ -5571,8 +5611,8 @@ mj_pea_find_enclosing_loop_hdr(const MJMethod *m, const MJDomTree *dt,
         /* Loop header `h` must reach `prod_bid` in hot CFG without going
          * through the backedge `bi`, and `init_bid` must reach `bi` in hot CFG
          * without passing through `h`. */
-        if (!mj_pea_hot_reaches_avoid(m, (uint32_t)h, prod_bid, (int32_t)bi) ||
-            !mj_pea_hot_reaches_avoid(m, init_bid, bi, h)) {
+        if (mj_pea_hot_reaches_avoid(m, (uint32_t)h, prod_bid, (int32_t)bi) != 1 ||
+            mj_pea_hot_reaches_avoid(m, init_bid, bi, h) != 1) {
             continue;
         }
         if (dt->rpo_idx[h] > best_rpo) {
@@ -6276,6 +6316,57 @@ mj_scan_tuple_ops(const MJMethod *m, MJPassCtx *ctx)
     ctx->has_tuple_track = (uint8_t)ht;
 }
 
+static int
+mj_pea_mat_desc_compatible_for_nonraise(const MJMatDesc *cand,
+                                        const MJMatDesc *ref)
+{
+    if (cand == NULL || ref == NULL ||
+        (cand->flags & MJ_MAT_F_RAISE) != 0)
+    {
+        return 0;
+    }
+    const uint8_t eq_flags = (uint8_t)(
+        MJ_MAT_F_IS_INIT | MJ_MAT_F_FN_OWNED | MJ_MAT_F_BOUND_OWNED |
+        MJ_MAT_F_CHAIN | MJ_MAT_F_SYNC_CORO);
+    if ((cand->flags & eq_flags) != (ref->flags & eq_flags) ||
+        cand->resume_cw != ref->resume_cw ||
+        cand->call_w != ref->call_w ||
+        cand->ret_w != ref->ret_w ||
+        cand->return_slot != ref->return_slot ||
+        cand->nslots != ref->nslots ||
+        cand->tpl_base != ref->tpl_base ||
+        cand->tpl_count != ref->tpl_count)
+    {
+        return 0;
+    }
+    if ((ref->flags & MJ_MAT_F_CHAIN) != 0) {
+        const MJMatChain *c1 = (const MJMatChain *)(const void *)cand->callee_exec;
+        const MJMatChain *c2 = (const MJMatChain *)(const void *)ref->callee_exec;
+        if (c1 == NULL || c2 == NULL) {
+            return 0;
+        }
+        if (c1 != c2 &&
+            (c1->outer_exec != c2->outer_exec ||
+             c1->inner_exec != c2->inner_exec ||
+             c1->outer_call_w != c2->outer_call_w ||
+             c1->outer_ret_w != c2->outer_ret_w ||
+             c1->outer_return_slot != c2->outer_return_slot ||
+             c1->outer_flags != c2->outer_flags ||
+             c1->inner_flags != c2->inner_flags ||
+             c1->inner_call_w != c2->inner_call_w ||
+             c1->inner_ret_w != c2->inner_ret_w ||
+             c1->inner_return_slot != c2->inner_return_slot ||
+             c1->inner_vframe_off != c2->inner_vframe_off))
+        {
+            return 0;
+        }
+    }
+    else if (cand->callee_exec != ref->callee_exec) {
+        return 0;
+    }
+    return 1;
+}
+
 /* Lower hot MJ_TERM_CASES(arith.ValueCompareTruth) blocks in PEA-candidate
  * methods to a guarded inline-scalar (float/int51) MJ_TERM_BRANCH fast path
  * with a clean cold exit_interpret / materialize fallback.
@@ -6349,8 +6440,14 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
         }
     }
     else if (eb->term == MJ_TERM_MATERIALIZE) {
-        /* Inlined callee: reuse a non-raise MJ_TERM_MATERIALIZE exit from our
-         * sole hot predecessor's counter/guard cold path. */
+        /* Inlined callee: reuse a compatible non-raise MJ_TERM_MATERIALIZE exit
+         * from every hot predecessor's counter/guard cold path, verifying exact
+         * frame-chain, resume_cw, ownership, and template-layout match (P1-03). */
+        const MJMatDesc *ref_md = eb->u.materialize.desc;
+        if (ref_md == NULL) {
+            return 0;
+        }
+        int found_hot_pred = 0;
         int32_t found_mat = -1;
         for (uint32_t pi = 0; pi < m->nblocks; pi++) {
             const MJBlock *pb = &m->blocks[pi];
@@ -6360,15 +6457,36 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
             for (int si = 0; si < nsucc && !targets_bi; si++) {
                 if (pb->succ[si] == (int32_t)bi) targets_bi = 1;
             }
+            for (uint16_t g = 0; g < pb->nguards && !targets_bi; g++) {
+                if (pb->guard_targets[g] == (int32_t)bi) targets_bi = 1;
+            }
             if (!targets_bi) continue;
+            found_hot_pred = 1;
             if (pb->nguards == 0) return 0;
+            const _PyJitIR *pir = pb->ir;
+            for (uint32_t k = 0; k < pir->nins; k++) {
+                const _PyJitIns *ins = &pir->ins[k];
+                int sl = -1;
+                if (mj_is_cur_frame_slot_store(pir, ins, &sl) ||
+                    ins->op == _PyJIT_OP_trace_TplStore ||
+                    ins->op == _PyJIT_OP_own_Close ||
+                    (_PyJit_Ops[ins->op].effects &
+                     (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_raises |
+                      _PyJIT_EFFECT_releases)) != 0)
+                {
+                    return 0;
+                }
+            }
+            int32_t pred_mat = -1;
             for (uint16_t g = 0; g < pb->nguards; g++) {
                 int32_t gt = pb->guard_targets[g];
                 if (gt < 0 || (uint32_t)gt >= m->nblocks) continue;
                 const MJBlock *gb = &m->blocks[gt];
                 if (gb->is_cold && gb->term == MJ_TERM_MATERIALIZE &&
-                    !(gb->u.materialize.desc->flags & MJ_MAT_F_RAISE)) {
-                    found_mat = gt;
+                    mj_pea_mat_desc_compatible_for_nonraise(
+                        gb->u.materialize.desc, ref_md))
+                {
+                    pred_mat = gt;
                     break;
                 }
                 if (gb->is_cold && gb->term == MJ_TERM_JUMP && gb->nguards == 1) {
@@ -6376,15 +6494,23 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
                     if (gt2 >= 0 && (uint32_t)gt2 < m->nblocks &&
                         m->blocks[gt2].is_cold &&
                         m->blocks[gt2].term == MJ_TERM_MATERIALIZE &&
-                        !(m->blocks[gt2].u.materialize.desc->flags & MJ_MAT_F_RAISE)) {
-                        found_mat = gt2;
+                        mj_pea_mat_desc_compatible_for_nonraise(
+                            m->blocks[gt2].u.materialize.desc, ref_md))
+                    {
+                        pred_mat = gt2;
                         break;
                     }
                 }
             }
-            if (found_mat < 0) return 0;
+            if (pred_mat < 0) return 0;
+            if (found_mat < 0) {
+                found_mat = pred_mat;
+            }
+            else if (found_mat != pred_mat) {
+                return 0;
+            }
         }
-        if (found_mat >= 0) {
+        if (found_hot_pred && found_mat >= 0) {
             *out_word = (b->py_word >= 0) ? (uint32_t)b->py_word : 0u;
             *out_slow_bid = found_mat;
             return 1;

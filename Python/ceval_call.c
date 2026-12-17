@@ -1106,8 +1106,10 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
         return (_PyBound){NULL, eval_new_generator(
             tstate, func, locals, args, argcount, kwnames, code)};
     }
+    _PyCode_BeginPendingExec((_PyCodeExec *)exec);
     _PyInterpreterFrame *frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
     if (frame == NULL) {
+        _PyCode_EndPendingExec((_PyCodeExec *)exec);
         PyErr_NoMemory();
         goto fail;
     }
@@ -1117,14 +1119,17 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
         assert(frame->owner == FRAME_OWNED_BY_THREAD);
         _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
         (void)clear_thread_frame(tstate, frame, PyValue_NULL);
+        _PyCode_EndPendingExec((_PyCodeExec *)exec);
         return (_PyBound){NULL, NULL};
     }
     if (initialize_locals(tstate, func_obj, code, frame->slots, args, argcount, kwnames)) {
         assert(frame->owner == FRAME_OWNED_BY_THREAD);
         _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
         (void)clear_thread_frame(tstate, frame, PyValue_NULL);
+        _PyCode_EndPendingExec((_PyCodeExec *)exec);
         return (_PyBound){NULL, NULL};
     }
+    _PyCode_EndPendingExec((_PyCodeExec *)exec);
     return (_PyBound){frame, NULL};
 fail:
     /* Consume the references */
@@ -1179,6 +1184,9 @@ eval_frame_push_and_init_ex_code(PyThreadState *tstate, PyValue func,
         tstate, func, locals,
         newargs, nargs, kwnames, previous, code
     );
+    if (bound.frame != NULL) {
+        _PyCode_BeginPendingExec((_PyCodeExec *)bound.frame->ir_words - 1);
+    }
     goto done;
 fail_func:
     PyValue_CLOSE(func);
@@ -1193,6 +1201,9 @@ done:
     }
     Py_DECREF(callargs);
     Py_XDECREF(kwargs);
+    if (bound.frame != NULL) {
+        _PyCode_EndPendingExec((_PyCodeExec *)bound.frame->ir_words - 1);
+    }
     return bound;
 }
 

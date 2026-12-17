@@ -662,8 +662,14 @@ typedef struct _PyCodeExec {
     /* Lowering lifecycle flags (_PyEXEC_F_*) */
     uint8_t jit_lower_flags;
     uint16_t jit_est_blocks;
-    uint32_t jit_pad_;
+    /* Unpublished frames currently binding against this FAST execution image.
+     * While nonzero, _PyCode_TryUpgradeToOpt must not replace this image. */
+    uint32_t jit_pending_frames;
     uint32_t jit_eff_warmup;
+    /* Retired FAST execution image(s) retained until code_dealloc
+     * (_PyCode_ClearExec) so no frame pointer into ir_words can dangle. */
+    struct _PyCodeExec *retired_exec;
+    _PyCodeIR *retired_ir;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;
@@ -671,6 +677,47 @@ typedef struct _PyCodeExec {
 #define _PyEXEC_F_FAST_LOWERED  1u  /* lowered with _PyJIT_LOWER_FAST */
 #define _PyEXEC_F_FAST_PINNED   2u  /* pinned (frame/observe/compiled): do not replace exec */
 #define _PyEXEC_F_OPT_UPGRADE   4u  /* warm enough to upgrade from FAST to OPT at next entry */
+
+/* Explicit execution-image lifecycle API (P0-01, P0-02, P1-01).
+ * Under Py_GIL_DISABLED, FAST->OPT upgrades are disabled, so these helpers are
+ * no-ops with zero unsynchronized RMW on shared execution-image metadata. */
+static inline void
+_PyCode_PinExecImage(_PyCodeExec *exec)
+{
+#ifndef Py_GIL_DISABLED
+    if (exec != NULL && (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0) {
+        exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+        exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
+    }
+#else
+    (void)exec;
+#endif
+}
+
+static inline void
+_PyCode_BeginPendingExec(_PyCodeExec *exec)
+{
+#ifndef Py_GIL_DISABLED
+    if (exec != NULL && (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0) {
+        exec->jit_pending_frames++;
+    }
+#else
+    (void)exec;
+#endif
+}
+
+static inline void
+_PyCode_EndPendingExec(_PyCodeExec *exec)
+{
+#ifndef Py_GIL_DISABLED
+    if (exec != NULL && (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0) {
+        assert(exec->jit_pending_frames > 0);
+        exec->jit_pending_frames--;
+    }
+#else
+    (void)exec;
+#endif
+}
 
 /* The bits of _PyCodeExec.observe: the word's LINE and INSTRUCTION events
  * run before it, and its family's observer runs it in place of its own arm

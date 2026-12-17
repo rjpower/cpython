@@ -716,6 +716,16 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
             entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
             entry->short_trip_probing = 0;
         }
+        else if (entry->trace != NULL &&
+                 mgr->mode == _PyTRACE_ON &&
+                 !_PyTracePolicy_AcceptFramelessInlineL3(
+                     entry,
+                     (uint32_t)entry->trace->l3_trace_frames,
+                     (uint32_t)entry->trace->l3_residual_calls))
+        {
+            _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_SUPERSEDED);
+            _PyTracePolicy_OnRootUnprofitable(interp, entry);
+        }
         else if (entry->trace != NULL) {
             link_trace(entry);
         }

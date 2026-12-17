@@ -331,8 +331,8 @@ static void
 unregister_exec(_PyCodeExec *exec)
 {
     _PyCodeExecLink *link = &exec->registry;
-    if (link->next == NULL) {
-        // Made by a test's evaluator, never registered
+    if (link->next == NULL || link->next == link) {
+        // Made by a test's evaluator, never registered, or already unregistered
         return;
     }
     HEAD_LOCK(&_PyRuntime);
@@ -541,11 +541,12 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
         old_exec->jit_call_sites != NULL ||
         _PyCode_IsObserved(co))
     {
-        old_exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
-        old_exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
+        _PyCode_PinExecImage(old_exec);
         return old_exec;
     }
-    if (code_has_live_frame(interp, co, old_exec->words)) {
+    if (old_exec->jit_pending_frames != 0 ||
+        code_has_live_frame(interp, co, old_exec->words))
+    {
         return old_exec;
     }
     _PyCodeIR *new_ir = lower_code_with_mode(co, 0);
@@ -566,16 +567,17 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
     co->co_framesize = (int)new_ir->nslots + FRAME_SPECIALS_SIZE;
     _PyIR_SetStartWord(new_exec, interp);
     register_exec(interp, new_exec);
+    /* Retain retired FAST exec + IR on new_exec until code_dealloc
+     * (_PyCode_ClearExec) so execution-image storage outlives any frame
+     * referencing old_exec->words (P0-01). */
+    old_exec->retired_ir = old_ir;
+    new_exec->retired_exec = old_exec;
     FT_ATOMIC_STORE_PTR_RELEASE(co->_co_exec, new_exec);
     unregister_exec(old_exec);
-    char *base = (char *)old_exec;
     if (old_ir->nfeedback) {
         _PyFbBlock *block = _PyIR_FbBlock(old_exec->words);
         _PyFb_Clear(block);
-        base = (char *)(block + 1) - block->size;
     }
-    _PyMem_NoScanFree(base);
-    _PyIR_Free(old_ir);
     return new_exec;
 #else
     return co != NULL ? co->_co_exec : NULL;
@@ -654,6 +656,24 @@ _PyCode_GetIR(PyCodeObject *co)
     return co->_co_ir;
 }
 
+static void
+free_exec_and_ir(_PyCodeExec *exec, _PyCodeIR *ir)
+{
+    if (exec != NULL) {
+        unregister_exec(exec);
+        _PyJit_FreeUnits(exec);
+        PyMem_Free(exec->observe);
+        char *base = (char *)exec;
+        if (ir != NULL && ir->nfeedback) {
+            _PyFbBlock *block = _PyIR_FbBlock(exec->words);
+            _PyFb_Clear(block);
+            base = (char *)(block + 1) - block->size;
+        }
+        _PyMem_NoScanFree(base);
+    }
+    _PyIR_Free(ir);
+}
+
 void
 _PyCode_ClearExec(PyCodeObject *co)
 {
@@ -662,21 +682,17 @@ _PyCode_ClearExec(PyCodeObject *co)
      * the frame runs (pyjit/design/register-ir.md 1.10). */
     assert(Py_REFCNT(co) == 0);
     _PyCodeExec *exec = co->_co_exec;
-    if (exec != NULL) {
-        co->_co_exec = NULL;
-        unregister_exec(exec);
-        _PyJit_FreeUnits(exec);
-        PyMem_Free(exec->observe);
-        char *base = (char *)exec;
-        if (co->_co_ir->nfeedback) {
-            _PyFbBlock *block = _PyIR_FbBlock(exec->words);
-            _PyFb_Clear(block);
-            base = (char *)(block + 1) - block->size;
-        }
-        _PyMem_NoScanFree(base);
-    }
-    _PyIR_Free(co->_co_ir);
+    _PyCodeIR *ir = co->_co_ir;
+    co->_co_exec = NULL;
     co->_co_ir = NULL;
+    _PyCodeExec *retired = exec != NULL ? exec->retired_exec : NULL;
+    free_exec_and_ir(exec, ir);
+    while (retired != NULL) {
+        _PyCodeExec *next = retired->retired_exec;
+        _PyCodeIR *rir = retired->retired_ir;
+        free_exec_and_ir(retired, rir);
+        retired = next;
+    }
 }
 
 size_t

@@ -32,6 +32,9 @@ extern int _PyTracePolicy_ShouldPeel(PyInterpreterState *interp,
 extern int _PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp);
 extern void _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
                                               _PyTraceEntry *entry);
+extern int _PyTracePolicy_AcceptFramelessInlineL3(const _PyTraceEntry *entry,
+                                                  uint32_t trace_frames,
+                                                  uint32_t residual_calls);
 extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
                                              const _PyTraceEntry *entry,
                                              _PyCompiledTrace *trace,

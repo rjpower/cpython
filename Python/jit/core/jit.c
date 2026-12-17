@@ -433,7 +433,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     if (_PyCode_IsObserved(code)) {
         return NULL;
     }
-    exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+    _PyCode_PinExecImage(exec);
     /* Units are made only here, so draining here bounds the dead list by
      * the compile rate */
     PyInterpreterState *interp = _PyInterpreterState_GET();

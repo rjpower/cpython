@@ -56,6 +56,8 @@ typedef struct _PyTrace {
     uint8_t from_peeled;            // side: descends from a peeled exit of its root
     uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
     uint8_t has_mat_residual;       // a root: loop materializes a frame AND calls call.Native*
+    uint8_t l3_trace_frames;        // a root: L3 summary of materialized frames (saturated)
+    uint8_t l3_residual_calls;      // a root: L3 summary of residual Python calls (saturated)
     size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
     uint64_t last_iters;            // eviction: completed iterations at last scan
     uint64_t last_exits;            // eviction: linked exits at last scan

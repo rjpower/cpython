@@ -154,9 +154,8 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
     }
 
     PyCodeObject *co = _PyFrame_GetCode(frame);
-    if (co != NULL && co->_co_exec != NULL) {
-        co->_co_exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
-        co->_co_exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
+    if (co != NULL) {
+        _PyCode_PinExecImage((_PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec));
     }
     PyFrameObject *f = _PyFrame_New_NoTrack(co);
     if (f == NULL) {

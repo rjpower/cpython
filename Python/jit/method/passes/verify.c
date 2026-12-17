@@ -61,6 +61,158 @@ mj_verify_fail(const PyCodeObject *code, MJVerifyStage stage,
         }                                                                    \
     } while (0)
 
+static int
+mj_verify_is_safe_leaf_type(const void *tp)
+{
+    return tp == (const void *)&PyUnicode_Type ||
+           tp == (const void *)&PyBytes_Type ||
+           tp == (const void *)&PyLong_Type ||
+           tp == (const void *)&PyFloat_Type ||
+           tp == (const void *)&PyBool_Type ||
+           tp == (const void *)&_PyNone_Type ||
+           tp == (const void *)&PyRange_Type ||
+           tp == (const void *)&PyRangeIter_Type;
+}
+
+static int
+mj_verify_ref_matches_val(const _PyJitIR *ir, _PyJitRef ref, _PyJitRef limit,
+                          _PyJitRef vref)
+{
+    if (ref == vref) {
+        return 1;
+    }
+    return ref < limit &&
+           ir->ins[ref].op == _PyJIT_OP_val_AsObject &&
+           ir->ins[ref].nargs == 1 &&
+           _PyJitIR_Operands(ir, &ir->ins[ref])[0] == vref;
+}
+
+static int
+mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
+{
+    const _PyJitIns *ji = &ir->ins[j];
+    if (ji->op != _PyJIT_OP_trace_Guard || ji->nargs < 1) {
+        return 0;
+    }
+    _PyJitRef cond = _PyJitIR_Operands(ir, ji)[0];
+    if (cond >= j) {
+        return 0;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitOpInfo *cinfo = &_PyJit_Ops[ci->op];
+    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    for (int ti = 0; ti < cinfo->ntests; ti++) {
+        if (cinfo->tests[ti].arg >= ci->nargs ||
+            !mj_verify_ref_matches_val(ir, ca[cinfo->tests[ti].arg], cond, vref))
+        {
+            continue;
+        }
+        uint8_t tf = cinfo->tests[ti].fact;
+        const void *ttp = (tf == _PyTRACE_FACT_EXACT)
+            ? cinfo->tests[ti].type
+            : _PyTrace_Facts[tf].type;
+        if ((_PyTrace_Facts[tf].implies & _PyTRACE_FACTS_UNCOUNTED) != 0 ||
+            mj_verify_is_safe_leaf_type(ttp))
+        {
+            return 1;
+        }
+    }
+    if (ci->op != _PyJIT_OP_arith_Eq || ci->nargs != 2) {
+        return 0;
+    }
+    for (int side = 0; side < 2; side++) {
+        _PyJitRef lr = ca[side];
+        _PyJitRef cr = ca[1 - side];
+        if (lr >= cond || cr >= cond ||
+            ir->ins[cr].op != _PyJIT_OP_trace_Const ||
+            ir->ins[lr].op != _PyJIT_OP_obj_LoadField ||
+            ir->ins[lr].field != _PyJIT_FIELD_Object_type ||
+            ir->ins[lr].nargs < 1)
+        {
+            continue;
+        }
+        _PyJitRef ob = _PyJitIR_Operands(ir, &ir->ins[lr])[0];
+        if (mj_verify_ref_matches_val(ir, ob, lr, vref) &&
+            mj_verify_is_safe_leaf_type((const void *)(uintptr_t)ir->ins[cr].imm))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Rule V63 (P1-05): non-circular proof that own.Close(vref, SAFE_DEALLOC)
+ * cannot invoke a reentrant/deallocating tp_dealloc. */
+static int
+mj_verify_safe_dealloc_operand(const _PyJitIR *ir, uint32_t k, _PyJitRef vref)
+{
+    const _PyJitIns *src_ins = &ir->ins[vref];
+    int src_sl = -1;
+    if (src_ins->own == _PyJIT_OWN_UNCOUNTED ||
+        src_ins->op == _PyJIT_OP_trace_Const ||
+        src_ins->op == _PyJIT_OP_val_None ||
+        src_ins->op == _PyJIT_OP_own_Dup ||
+        src_ins->op == _PyJIT_OP_trace_TplLoad ||
+        mj_is_cur_frame_slot_load(ir, src_ins, &src_sl))
+    {
+        return 1;
+    }
+    const _PyJitOpInfo *sinfo = &_PyJit_Ops[src_ins->op];
+    for (int ei = 0; ei < sinfo->nensures; ei++) {
+        if (sinfo->ensures[ei].subject != _PyTRACE_FACT_RESULT) {
+            continue;
+        }
+        uint8_t ef = sinfo->ensures[ei].fact;
+        const void *etp = (ef == _PyTRACE_FACT_EXACT)
+            ? sinfo->ensures[ei].type
+            : _PyTrace_Facts[ef].type;
+        if ((_PyTrace_Facts[ef].implies & _PyTRACE_FACTS_UNCOUNTED) != 0 ||
+            mj_verify_is_safe_leaf_type(etp))
+        {
+            return 1;
+        }
+    }
+    if (src_ins->op == _PyJIT_OP_val_FromObject && src_ins->nargs == 1) {
+        _PyJitRef pobj = _PyJitIR_Operands(ir, src_ins)[0];
+        for (uint32_t j = 0; j < vref; j++) {
+            const _PyJitIns *ji = &ir->ins[j];
+            if (ji->op == _PyJIT_OP_obj_InitField &&
+                ji->field == _PyJIT_FIELD_Object_type &&
+                ji->nargs == 2)
+            {
+                const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
+                if (ja[0] == pobj && ja[1] < j &&
+                    ir->ins[ja[1]].op == _PyJIT_OP_trace_Const &&
+                    mj_verify_is_safe_leaf_type(
+                        (const void *)(uintptr_t)ir->ins[ja[1]].imm))
+                {
+                    return 1;
+                }
+            }
+        }
+    }
+    int dup_live = 0;
+    for (uint32_t j = 0; j < k; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        if (ji->op == _PyJIT_OP_own_Dup && ji->nargs == 1 &&
+            _PyJitIR_Operands(ir, ji)[0] == vref)
+        {
+            dup_live = 1;
+            continue;
+        }
+        if (ji->op == _PyJIT_OP_own_Close ||
+            (_PyJit_Ops[ji->op].effects &
+             (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0)
+        {
+            dup_live = 0;
+        }
+        if (mj_verify_guard_proves_leaf(ir, j, vref)) {
+            return 1;
+        }
+    }
+    return dup_live;
+}
+
 static void
 mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                    MJVerifyStage stage, const char *detail)
@@ -165,29 +317,18 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                                 "B%u %%%u: own.Close has invalid imm %lld",
                                 bi, k, (long long)cimm);
                 /* Rule V58 & V63: _PyJIT_CLOSE_SAFE_DEALLOC must always imply
-                 * _PyJIT_CLOSE_NODRAIN and non-deallocating classification, and
-                 * any own.Close without SAFE_DEALLOC (including plain NODRAIN)
-                 * must be classified as a frame-slot and heap effect barrier by
-                 * the canonical MJEffects predicates (P0-9). */
+                 * _PyJIT_CLOSE_NODRAIN and an independently reconstructible
+                 * non-deallocating operand proof (P1-05).  Any own.Close
+                 * without SAFE_DEALLOC (including plain NODRAIN) must be
+                 * classified as a frame-slot and heap effect barrier (P0-9). */
                 if ((cimm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0) {
                     MJ_VERIFY_CHECK((cimm & _PyJIT_CLOSE_NODRAIN) != 0,
                                     "B%u %%%u (V58): own.Close SAFE_DEALLOC without NODRAIN (imm=%lld)",
                                     bi, k, (long long)cimm);
-                    MJ_VERIFY_CHECK(!_PyJitClose_MayInvokeDealloc(ins),
-                                    "B%u %%%u (V63): SAFE_DEALLOC own.Close still classified as may-dealloc",
-                                    bi, k);
-                    /* V63: operand must be a valid WORD def (typed unicode,
-                     * uncounted, or proven-leaf slot/SSA value). */
                     const _PyJitIns *src_ins = &ir->ins[args[0]];
                     MJ_VERIFY_CHECK(
-                        ctype == _PyJIT_CLOSE_TYPE_UNICODE ||
-                        src_ins->own == _PyJIT_OWN_UNCOUNTED ||
-                        src_ins->op == _PyJIT_OP_obj_LoadField ||
-                        src_ins->op == _PyJIT_OP_own_Dup ||
-                        src_ins->op == _PyJIT_OP_trace_Const ||
-                        src_ins->op == _PyJIT_OP_trace_TplLoad ||
-                        src_ins->rep == _PyJIT_REP_WORD,
-                        "B%u %%%u (V63): SAFE_DEALLOC own.Close has unexpected operand %%%u (%s)",
+                        mj_verify_safe_dealloc_operand(ir, k, args[0]),
+                        "B%u %%%u (V63): SAFE_DEALLOC own.Close operand %%%u (%s) lacks leaf/uncounted/refcnt proof",
                         bi, k, (unsigned)args[0], _PyJit_Ops[src_ins->op].name);
                 }
                 else {

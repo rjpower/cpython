@@ -2230,6 +2230,9 @@ PyFrameObject*
 _PyFrame_New_NoTrack(PyCodeObject *code)
 {
     CALL_STAT_INC(frame_objects_created);
+    /* Pin any FAST execution image before computing frame storage extent so
+     * detached/exposed heap frames never mismatch co_framesize or ir_words. */
+    _PyCode_PinExecImage((_PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
     int slots = _PyFrame_NumSlotsForCodeObject(code);
     PyFrameObject *f = PyObject_GC_NewVar(PyFrameObject, &PyFrame_Type, slots);
     if (f == NULL) {
@@ -2278,10 +2281,12 @@ PyFrame_New(PyThreadState *tstate, PyCodeObject *code,
     if (func == NULL) {
         return NULL;
     }
-    if (_PyCode_GetExec(code) == NULL) {
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
         Py_DECREF(func);
         return NULL;
     }
+    _PyCode_PinExecImage(exec);
     PyFrameObject *f = _PyFrame_New_NoTrack(code);
     if (f == NULL) {
         Py_DECREF(func);

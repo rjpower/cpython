@@ -869,6 +869,9 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
             Py_XDECREF(locals);
             return PyValue_NULL;
         }
+        if (Py_UNLIKELY((exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0)) {
+            exec = _PyCode_TryUpgradeToOpt(tstate->interp, code);
+        }
         int nslots = _PyFrame_NumSlotsForCodeObject(code);
         if (_PyThreadState_HasFrameSpace(tstate, nslots)) {
             int first = (int)nargs;

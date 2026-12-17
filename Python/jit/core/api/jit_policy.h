@@ -21,16 +21,30 @@ extern "C" {
  */
 
 typedef enum {
-    _PyJIT_LOWER_FAST = 0,          /* skip opt passes for 1-shot module/class */
-    _PyJIT_LOWER_OPT  = 1,          /* full RegCFG optimization pipeline */
+    _PyJIT_LOWER_FAST          = 0, /* skip opt passes for 1-shot module/class/bootstrap */
+    _PyJIT_LOWER_OPT           = 1, /* full RegCFG optimization pipeline */
+    _PyJIT_LOWER_FAST_LOOPFREE = 2, /* FAST if loop-free (lazy OPT upgrade), else OPT */
 } _PyJitLowerMode;
 
 typedef enum {
-    _PyJIT_DECISION_STAY       = 0, /* keep executing in current tier */
-    _PyJIT_DECISION_COMPILE_T1 = 1, /* compile Tier-1 baseline unit */
-    _PyJIT_DECISION_COMPILE_T2 = 2, /* compile Tier-2 optimizing unit */
-    _PyJIT_DECISION_REPRIEVE   = 3, /* re-publish stale unit at compile cap */
+    _PyJIT_DECISION_STAY        = 0, /* keep executing in current tier */
+    _PyJIT_DECISION_COMPILE_T1  = 1, /* compile Tier-1 baseline unit */
+    _PyJIT_DECISION_COMPILE_T2  = 2, /* compile Tier-2 optimizing unit */
+    _PyJIT_DECISION_REPRIEVE    = 3, /* re-publish stale unit at compile cap */
+    _PyJIT_DECISION_ESTIMATE_T2 = 4, /* compute pre-expansion cost before T2 */
 } _PyJitMethodDecision;
+
+/* Lightweight pre-expansion compile-cost estimate computed from the RegCFG
+ * word mix and current feedback without constructing an expanded CFG. */
+typedef struct {
+    uint32_t predicted_blocks;
+    uint32_t predicted_hot_bytes;
+    uint32_t predicted_cold_bytes;
+    uint16_t call_sites;
+    uint16_t generic_fallbacks;
+    uint16_t unstable_sites;
+    uint16_t loop_headers;
+} _PyJitCompileEstimate;
 
 /* Register-IR lowering tier for `co`. */
 extern _PyJitLowerMode _PyJitPolicy_LowerMode(const PyInterpreterState *interp,
@@ -50,6 +64,14 @@ extern _PyJitMethodDecision _PyJitPolicy_OnMethodEvent(
     PyInterpreterState *interp,
     const PyCodeObject *co,
     _PyCodeExec *exec);
+
+/* Apply pre-expansion compile estimate to `exec`: returns 1 to proceed with
+ * Tier-2 compilation immediately, or 0 to defer with scaled warmup. */
+extern int _PyJitPolicy_AcceptCompileEstimate(
+    PyInterpreterState *interp,
+    const PyCodeObject *co,
+    _PyCodeExec *exec,
+    const _PyJitCompileEstimate *est);
 
 /* Check whether a live Tier-1 baseline unit may promote to Tier-2; when
  * denied due to code budget pressure, writes the next countdown into

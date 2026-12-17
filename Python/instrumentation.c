@@ -2231,6 +2231,8 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
     if (exec == NULL) {
         return -1;
     }
+    exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+    exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
     /* Source edges force branch observers only while LINE observation is
      * enabled. Remove that private forcing before updating ordinary tools. */
     _PyCoMonitoringData *old = code->_co_monitoring;

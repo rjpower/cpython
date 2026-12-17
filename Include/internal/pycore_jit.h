@@ -126,6 +126,15 @@ typedef enum {
 /* The recompiles per code that words newly missing in compiled code ask for
  * (_PyJit_MissReached()), apart from the deopts */
 #define _PyJIT_MAX_MISS_RECOMPILES  1
+/* Bounded evidence-based diversion repair under jit=on: when a live unit at
+ * the compile cap accumulates sustained dynamic exits via _PyEval_JitDiverted,
+ * grant up to _PyJIT_MAX_DIVERT_REPAIRS extra compiles so hot steady-state
+ * functions repair diverted sites instead of exiting forever. */
+#define _PyJIT_MAX_DIVERT_REPAIRS   2u
+#define _PyJIT_DIVERT_REPAIR_HITS   512u
+/* Warm-up heat threshold to lazily upgrade a cold FAST-lowered CO_OPTIMIZED
+ * function to full OPT RegCFG lowering before Method-JIT compilation. */
+#define _PyJIT_OPT_UPGRADE_WARMUP   128u
 
 /* The exits from compiled code into the evaluator, by kind
  * (interp->ceval.jit_exits, Python/ceval_evaluator.h) */
@@ -310,6 +319,11 @@ extern void _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr,
  * (_PyEval_JitMiss()): its next compile gives it a generic fallback. */
 extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
                                const _PyInstr *instr);
+
+/* A compiled word diverted to the evaluator (_PyEval_JitDiverted()) ran:
+ * under jit=on at the compile cap, sustained dynamic diverted exits earn a
+ * bounded evidence-based repair compile. */
+extern void _PyJit_DivertReached(struct _PyInterpreterFrame *frame);
 
 /* Whether word i's entry in unit goes to the evaluator, which
  * _PyJit_MarkWordChanged() makes it do */

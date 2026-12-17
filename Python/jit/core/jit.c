@@ -251,6 +251,45 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     mark_stale(unit);
 }
 
+void
+_PyJit_DivertReached(_PyInterpreterFrame *frame)
+{
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit->invalid != 0 || unit->stale_nongated ||
+        exec->jit_compiles >= _PyJIT_MAX_COMPILES ||
+        exec->jit_divert_repairs >= _PyJIT_MAX_DIVERT_REPAIRS)
+    {
+        return;
+    }
+    /* Only count toward evidence-based diversion repair once the normal
+     * compile cap is reached; before the cap, _PyJit_MarkWordChanged already
+     * marks stale on specialization transitions. */
+    if (_PyJitPolicy_CompilesLeft(exec)) {
+        return;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp == NULL || interp->ceval.jit_config.jit != _PyJIT_ON ||
+        interp->ceval.jit_warmup < _PyJIT_WARMUP)
+    {
+        return;
+    }
+    if (exec->jit_divert_hits < UINT16_MAX) {
+        exec->jit_divert_hits++;
+    }
+    uint32_t thresh = _PyJIT_DIVERT_REPAIR_HITS << (exec->jit_divert_repairs * 2u);
+    if ((uint32_t)exec->jit_divert_hits < thresh) {
+        return;
+    }
+    exec->jit_divert_hits = 0;
+    exec->jit_divert_repairs++;
+    if (!_PyJitPolicy_CompilesLeft(exec)) {
+        return;
+    }
+    exec->jit_heat = 0;
+    mark_stale(unit);
+}
+
 static inline void
 jit_live_add(PyInterpreterState *interp, const _PyJitUnit *unit)
 {
@@ -394,6 +433,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     if (_PyCode_IsObserved(code)) {
         return NULL;
     }
+    exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
     /* Units are made only here, so draining here bounds the dead list by
      * the compile rate */
     PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -451,6 +491,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     }
     exec->jit_compiles++;
     exec->jit_miss_count = 0;
+    exec->jit_divert_hits = 0;
     exec->jit_tier2_countdown = (tier == _PyJIT_TIER_BASELINE)
         ? (int32_t)interp->ceval.jit_config.jit_tier2_promote : 0;
     interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
@@ -494,7 +535,11 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     PyInterpreterState *interp = tstate->interp;
-    _PyMethodJit_TrackLiveExec(interp, exec);
+    if ((exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) !=
+        _PyEXEC_F_FAST_LOWERED)
+    {
+        _PyMethodJit_TrackLiveExec(interp, exec);
+    }
     if (frame->f_funcobj != NULL && PyFunction_Check(frame->f_funcobj)) {
         PyFunctionObject *fn = (PyFunctionObject *)frame->f_funcobj;
         uint32_t fver = fn->func_version;
@@ -521,6 +566,14 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
             return compile(code, exec, frame, _PyJIT_TIER_BASELINE);
         case _PyJIT_DECISION_COMPILE_T2:
             return compile(code, exec, frame, _PyJIT_TIER_OPT);
+        case _PyJIT_DECISION_ESTIMATE_T2: {
+            _PyJitCompileEstimate est;
+            _PyMethodPlan_EstimateCompile(exec, &est);
+            if (!_PyJitPolicy_AcceptCompileEstimate(interp, code, exec, &est)) {
+                return NULL;
+            }
+            return compile(code, exec, frame, _PyJIT_TIER_OPT);
+        }
     }
     return NULL;
 }

@@ -153,7 +153,12 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
         return NULL;
     }
 
-    PyFrameObject *f = _PyFrame_New_NoTrack(_PyFrame_GetCode(frame));
+    PyCodeObject *co = _PyFrame_GetCode(frame);
+    if (co != NULL && co->_co_exec != NULL) {
+        co->_co_exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+        co->_co_exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
+    }
+    PyFrameObject *f = _PyFrame_New_NoTrack(co);
     if (f == NULL) {
         Py_XDECREF(exc);
         return NULL;

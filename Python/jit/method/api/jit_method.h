@@ -10,6 +10,7 @@ extern "C" {
 
 #include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit.h"             // _PyJitUnit
+#include "jit_policy.h"             // _PyJitCompileEstimate
 
 /* Narrow internal API of the Method JIT (Python/jit/method/), called by the
  * JIT core coordinator (Python/jit/core/jit.c). */
@@ -23,6 +24,10 @@ typedef enum {
 } _PyMethodJitCompileStatus;
 
 struct _PyInterpreterFrame;
+
+/* Lightweight pre-expansion compilation cost estimate over exec->words. */
+extern void _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
+                                          _PyJitCompileEstimate *out);
 
 /* Compile exec (the executing copy of code) into unit. */
 extern _PyMethodJitCompileStatus _PyMethodJit_Compile(

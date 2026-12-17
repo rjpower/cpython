@@ -5,6 +5,7 @@
  */
 
 #include "Python.h"
+#include "pycore_code.h"            // _PyCode_IsObserved()
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_jit.h"
 #include "pycore_jit_config.h"
@@ -71,13 +72,39 @@ _PyJitPolicy_LowerMode(const PyInterpreterState *interp, const PyCodeObject *co)
     if ((co->co_flags & CO_OPTIMIZED) == 0) {
         return _PyJIT_LOWER_FAST;
     }
+#ifndef Py_GIL_DISABLED
+    if (interp != NULL &&
+        interp->ceval.jit_config.jit == _PyJIT_ON &&
+        (co->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0 &&
+        co->_co_monitoring == NULL &&
+        !_PyCode_IsObserved((PyCodeObject *)co))
+    {
+        /* Frozen importlib bootstrap functions are never JIT-compiled under
+         * jit=on: keep them on pinned FAST lowering with zero double-lowering. */
+        if (is_frozen_importlib(co)) {
+            return _PyJIT_LOWER_FAST;
+        }
+        /* Cold loop-free CO_OPTIMIZED functions start on FAST and lazily
+         * upgrade to OPT once warm (_PyJIT_OPT_UPGRADE_WARMUP); looping
+         * functions lower directly to OPT so single-call hot loops never run
+         * unoptimized IR. */
+        return _PyJIT_LOWER_FAST_LOOPFREE;
+    }
+#endif
     return _PyJIT_LOWER_OPT;
 }
 
 int
 _PyJit_UseFastLowering(const PyInterpreterState *interp, const PyCodeObject *co)
 {
-    return _PyJitPolicy_LowerMode(interp, co) == _PyJIT_LOWER_FAST;
+    _PyJitLowerMode mode = _PyJitPolicy_LowerMode(interp, co);
+    if (mode == _PyJIT_LOWER_FAST) {
+        return 1;
+    }
+    if (mode == _PyJIT_LOWER_FAST_LOOPFREE) {
+        return 2;
+    }
+    return 0;
 }
 
 #ifdef _PY_JIT_SUPPORTED
@@ -90,7 +117,9 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
                              interp->ceval.jit_config.jit == _PyJIT_ON &&
                              interp->ceval.jit_warmup >= _PyJIT_WARMUP)
         ? _PyJIT_MAX_COMPILES_ON : _PyJIT_MAX_COMPILES;
-    return exec->jit_compiles < max_compiles + exec->jit_miss_recompiles;
+    uint32_t allowance = max_compiles + (uint32_t)exec->jit_miss_recompiles +
+                         (uint32_t)exec->jit_divert_repairs;
+    return exec->jit_compiles < allowance;
 }
 
 #define _PyJIT_SMALL_METHOD_WORDS       48u
@@ -273,10 +302,38 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
     else if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
         mult *= 2u;
     }
-    if (mult > 8u) {
-        mult = 8u;
+    if (exec->jit_est_mult > mult) {
+        mult = exec->jit_est_mult;
+    }
+    if (mult > 12u) {
+        mult = 12u;
     }
     return base_warmup * (uint64_t)mult;
+}
+
+/* Map pre-expansion compile estimate to a smooth warmup multiplier so huge
+ * expansion candidates (hundreds of blocks / tens of KiB) defer cleanly on
+ * cold runs while compiling promptly if they prove hot in steady state. */
+static uint8_t
+estimate_warmup_mult(const _PyJitCompileEstimate *est)
+{
+    uint32_t mult = 1u;
+    if (est->predicted_blocks > 320u) {
+        mult = (est->predicted_blocks + 127u) / 128u;
+        if (mult < 2u) {
+            mult = 2u;
+        }
+        if (est->unstable_sites >= 4u) {
+            mult += 2u;
+        }
+        if (mult > 12u) {
+            mult = 12u;
+        }
+    }
+    else if (est->predicted_blocks > 240u && est->unstable_sites >= 4u) {
+        mult = 2u;
+    }
+    return (uint8_t)mult;
 }
 
 uint32_t
@@ -341,6 +398,13 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (exec->jit_heat < UINT32_MAX) {
         ++exec->jit_heat;
     }
+    if ((exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+        _PyEXEC_F_FAST_LOWERED)
+    {
+        if (exec->jit_heat >= _PyJIT_OPT_UPGRADE_WARMUP) {
+            exec->jit_lower_flags |= _PyEXEC_F_OPT_UPGRADE;
+        }
+    }
     if (unit == NULL && can_compile_tier1(interp, co, exec)) {
         uint32_t t1 = cfg->jit_tier1_warmup;
         if (exec->jit_heat < t1) {
@@ -377,14 +441,59 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     }
     if (exec->jit_heat < threshold) {
         if (unit == NULL) {
-            exec->jit_eff_warmup = threshold;
+            uint32_t eff = threshold;
+            if ((exec->jit_lower_flags &
+                 (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED |
+                  _PyEXEC_F_OPT_UPGRADE)) == _PyEXEC_F_FAST_LOWERED &&
+                eff > _PyJIT_OPT_UPGRADE_WARMUP)
+            {
+                eff = _PyJIT_OPT_UPGRADE_WARMUP;
+            }
+            exec->jit_eff_warmup = eff;
             exec->jit_policy_gen = pkey;
         }
         return _PyJIT_DECISION_STAY;
     }
+    if (unit == NULL && exec->jit_compiles == 0 && exec->jit_est_mult == 0 &&
+        threshold != UINT32_MAX &&
+        default_pressure_policy_active(interp) &&
+        co != NULL && (co->co_flags & CO_OPTIMIZED) != 0)
+    {
+        /* Keep jit_heat intact until _PyJitPolicy_AcceptCompileEstimate()
+         * decides whether to compile now or defer with scaled warmup. */
+        return _PyJIT_DECISION_ESTIMATE_T2;
+    }
     exec->jit_heat = 0;
     exec->jit_policy_gen = 0;
     return _PyJIT_DECISION_COMPILE_T2;
+}
+
+int
+_PyJitPolicy_AcceptCompileEstimate(PyInterpreterState *interp,
+                                   const PyCodeObject *co,
+                                   _PyCodeExec *exec,
+                                   const _PyJitCompileEstimate *est)
+{
+    uint8_t mult = estimate_warmup_mult(est);
+    exec->jit_est_mult = mult;
+    exec->jit_est_blocks = est->predicted_blocks > UINT16_MAX
+        ? UINT16_MAX : (uint16_t)est->predicted_blocks;
+    if (mult > 1u && default_pressure_policy_active(interp)) {
+        uint32_t base = _PyJitPolicy_MethodWarmup(interp, co);
+        if (base != UINT32_MAX) {
+            uint64_t scaled = pressure_scaled_warmup(interp, exec, (uint64_t)base);
+            uint32_t thresh = scaled >= (uint64_t)UINT32_MAX
+                ? UINT32_MAX : (uint32_t)scaled;
+            if (exec->jit_heat < thresh) {
+                exec->jit_eff_warmup = thresh;
+                exec->jit_policy_gen = interp->ceval.jit_policy_gen;
+                return 0;
+            }
+        }
+    }
+    exec->jit_heat = 0;
+    exec->jit_policy_gen = 0;
+    return 1;
 }
 
 int

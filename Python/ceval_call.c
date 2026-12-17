@@ -1099,6 +1099,9 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
             goto fail;
         }
     }
+    else if (Py_UNLIKELY((exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0)) {
+        exec = _PyCode_TryUpgradeToOpt(tstate->interp, code);
+    }
     if (code_creates_generator(code)) {
         return (_PyBound){NULL, eval_new_generator(
             tstate, func, locals, args, argcount, kwnames, code)};
@@ -2471,6 +2474,14 @@ _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int lead = !PyValue_IsNull(receiver);
     int skip = call_skipped_operands(_PyFrame_Slots(frame), head, word);
     PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+    PyCodeObject *callee_code = (PyCodeObject *)func->func_code;
+    const _PyCodeExec *callee_exec =
+        (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(callee_code->_co_exec);
+    if (Py_UNLIKELY(callee_exec != NULL &&
+                    (callee_exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+    {
+        (void)_PyCode_TryUpgradeToOpt(tstate->interp, callee_code);
+    }
     int keywords = rop_call_keywords(head);
     _PyBindPlan plan;
     _PyCallResult pushed = {1, NULL};
@@ -2501,6 +2512,20 @@ _PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
     // The binding helpers take the word array as mutable
     _PyInstr *head = (_PyInstr *)head_ro;
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    if (PyValue_IsObject(*fn)) {
+        PyObject *fn_o = PyValue_AsKnownObjectBorrow(*fn);
+        if (PyFunction_Check(fn_o)) {
+            PyCodeObject *callee_code =
+                (PyCodeObject *)((PyFunctionObject *)fn_o)->func_code;
+            const _PyCodeExec *callee_exec =
+                (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(callee_code->_co_exec);
+            if (Py_UNLIKELY(callee_exec != NULL &&
+                            (callee_exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+            {
+                (void)_PyCode_TryUpgradeToOpt(tstate->interp, callee_code);
+            }
+        }
+    }
     _PyCallResult pushed = _PyEval_call_bind_positional(tstate, frame, head, PyValue_Borrow(*fn),
                                                 PyValue_NULL, &fb->plan);
     if (pushed.status > 0) {
@@ -2795,6 +2820,15 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     /* Direct fast path for fixed-signature functions called with an exact
      * dense Unicode-key dict (e.g. c.f(**kw)): skips _CallDict, _PyBindPlan,
      * and _PyBindPlan_Init completely. */
+    if (kwargs != NULL && PyDict_GET_SIZE(kwargs) > 0) {
+        const _PyCodeExec *ce =
+            (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(callee_code->_co_exec);
+        if (Py_UNLIKELY(ce != NULL &&
+                        (ce->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+        {
+            (void)_PyCode_TryUpgradeToOpt(tstate->interp, callee_code);
+        }
+    }
     if (kwargs != NULL && PyDict_GET_SIZE(kwargs) > 0 &&
         FT_ATOMIC_LOAD_PTR_ACQUIRE(callee_code->_co_exec) != NULL &&
         _PyThreadState_HasStackSpace(tstate, callee_code->co_framesize))
@@ -3178,6 +3212,9 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                 const _PyCodeExec *exec =
                     (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
                 if (exec != NULL) {
+                    if (Py_UNLIKELY((exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0)) {
+                        exec = _PyCode_TryUpgradeToOpt(tstate->interp, code);
+                    }
                     int nslots = _PyFrame_NumSlotsForCodeObject(code);
                     if (_PyThreadState_HasFrameSpace(tstate, nslots)) {
                         eval_datastack_mark mark = eval_datastack_save(tstate);
@@ -3334,6 +3371,9 @@ _PyEval_CallFunctionEx(PyThreadState *tstate, PyObject *callable,
         (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
     if (exec == NULL) {
         return 0;
+    }
+    if (Py_UNLIKELY((exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0)) {
+        exec = _PyCode_TryUpgradeToOpt(tstate->interp, code);
     }
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
     if (!_PyThreadState_HasFrameSpace(tstate, nslots)) {
@@ -3542,7 +3582,9 @@ _PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
            nargs <= 4);
     const _PyCodeExec *exec =
         (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
-    if (Py_UNLIKELY(exec == NULL)) {
+    if (Py_UNLIKELY(exec == NULL ||
+                    (exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+    {
         return eval_vector_value_slow(tstate, function, args, nargsf, kwnames);
     }
 #if defined(__GNUC__) || defined(__clang__)

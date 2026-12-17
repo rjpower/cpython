@@ -2219,6 +2219,9 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
         return -1;
     }
     m->inline_words_used += plan.hot_words;
+    if (w < m->nwords) {
+        m->winfo[w].inlined_call = 1;
+    }
 
     JIT_LOG(_PyInterpreterState_GET(), _PyJIT_LOG_METHOD_INLINE, m->code,
             "[method-jit:inline] %C w%u -> %C (%u/%u words, owned=%u, kind=%u, branches=%u, writes=%u, depth=%u, rets=%u)\n",
@@ -2322,6 +2325,9 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
                 (unsigned)plans[ai].use_owned);
     }
     m->inline_words_used += total_hot;
+    if (w < m->nwords) {
+        m->winfo[w].inlined_call = 1;
+    }
     return m->failed ? -1 : 1;
 }
 

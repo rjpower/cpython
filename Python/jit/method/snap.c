@@ -295,12 +295,11 @@ mj_snap_close_noop_kind(const _PyJitIR *ir, const MJBlock *b,
     }
     const _PyJitIns *vi = &ir->ins[v];
     if (vi->op == _PyJIT_OP_trace_Const) {
-        uint64_t bits = (uint64_t)vi->imm;
-        if (bits == 0) {
+        if (vi->imm == 0) {
             return 2;
         }
 #ifndef Py_REF_DEBUG
-        if ((bits & (uint64_t)Py_OWNED_MASK) != 0) {
+        if (_PyMethodOpt_InsResultIsUncounted(vi)) {
             return 1;
         }
 #endif

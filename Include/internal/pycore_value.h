@@ -414,6 +414,13 @@ _PyValue_TryDecodeInlineIntBits(uintptr_t bits, int64_t *out)
     return true;
 }
 
+static inline bool
+_PyValue_BitsAreInlineNumber(uintptr_t bits)
+{
+    PyValueBorrow v = { .bits = bits };
+    return PyValue_IsInlineInt(v) || PyValue_IsInlineFloat(v);
+}
+
 static inline PyValue
 PyValue_FromInlineInt(int64_t i)
 {
@@ -886,6 +893,13 @@ PyValue_AsKnownObjectBorrow(PyValueBorrow ref)
     return BITS_TO_PTR_MASKED(ref);
 }
 #define PyValue_AsKnownObjectBorrow(V0) (PyValue_AsKnownObjectBorrow)(PyValue_Borrow(V0))
+
+static inline PyObject *
+_PyValue_BitsAsObjectBorrow(uintptr_t bits)
+{
+    PyValueBorrow v = { .bits = bits };
+    return PyValue_IsObject(v) ? PyValue_AsKnownObjectBorrow(v) : NULL;
+}
 
 /* PyValue_AsKnownObjectBorrow() of a ref that a guard has shown to be in
    pointer space, which the cases generator knows (Local.known_object): no

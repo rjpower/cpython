@@ -1163,9 +1163,8 @@ mj_annot_classify_ins(const _PyJitIR *ir, uint32_t k,
             _PyJitRef rhs = _PyJitIR_Operands(ir, ins)[1];
             if (rhs < ir->nins && ir->ins[rhs].op == _PyJIT_OP_trace_Const) {
                 int64_t bimm = ir->ins[rhs].imm;
-                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
-                int64_t b_un = bimm >> Py_INT_SHIFT;
-                if ((bimm & low_mask) == 0) {
+                if (_PyValue_FloorScaled(bimm) == bimm) {
+                    int64_t b_un = _PyValue_UnscaleInt(bimm);
                     if (op == _PyJIT_OP_arith_FloorDivChecked ||
                         op == _PyJIT_OP_arith_ModScaled)
                     {

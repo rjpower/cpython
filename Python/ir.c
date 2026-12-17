@@ -779,7 +779,7 @@ frame_image_site(_PyInterpreterFrame *frame, const _PyInstr *origin, uint32_t *s
     }
     int nl = _PyCode_IRFixed(co);
     int nslots = (int)_PyCode_IR(co)->nslots;
-    if (exec->nfixed != nl || nl < 0 || nslots <= nl || nslots > IR_MAX_SLOTS ||
+    if (nl < 0 || exec->nfixed != (uint32_t)nl || nslots <= nl || nslots > IR_MAX_SLOTS ||
         _PyFrame_NumSlotsForCodeObject(co) != nslots)
     {
         return NULL;

@@ -1860,12 +1860,13 @@ lru_cache_make_key_vectorcall(PyObject *kwd_mark, const PyValue *args,
     }
     if (typed) {
         for (Py_ssize_t pos = 0; pos < nargs; ++pos) {
-            PyObject *item = (PyObject *)PyValue_TYPE(args[pos]);
+            PyObject *item = (PyObject *)PyValue_TYPE(PyValue_Borrow(args[pos]));
             PyTuple_SET_VALUE(key, key_pos++,
                               PyValue_DUP(PyValue_FromObjectBorrow(item)));
         }
         for (Py_ssize_t pos = 0; pos < kwds_size; ++pos) {
-            PyObject *item = (PyObject *)PyValue_TYPE(args[nargs + pos]);
+            PyObject *item = (PyObject *)PyValue_TYPE(
+                PyValue_Borrow(args[nargs + pos]));
             PyTuple_SET_VALUE(key, key_pos++,
                               PyValue_DUP(PyValue_FromObjectBorrow(item)));
         }

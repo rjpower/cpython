@@ -1612,9 +1612,8 @@ trace_try_inline_indexed_step(compiler *c, _PyJitRef iter_v, _PyJitRef cur_v,
     else {
         int64_t word = 0;
         if (trace_resolve_const_word(c, iter_v, &word)) {
-            PyValueBorrow v = { (uintptr_t)word };
-            if (PyValue_IsObject(v)) {
-                PyObject *o = PyValue_AsKnownObjectBorrow(v);
+            PyObject *o = _PyValue_BitsAsObjectBorrow((uintptr_t)word);
+            if (o != NULL) {
                 if (PyBytes_CheckExact(o)) {
                     is_bytes = 1;
                 }

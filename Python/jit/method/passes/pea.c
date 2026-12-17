@@ -6428,8 +6428,7 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
         _PyJitRef opds[2] = { a_ref, b_ref };
         for (int oi = 0; oi < 2; oi++) {
             if (ir->ins[opds[oi]].op == _PyJIT_OP_trace_Const) {
-                PyValueBorrow cv = { (uintptr_t)ir->ins[opds[oi]].imm };
-                if (!PyValue_IsInlineInt(cv) && !PyValue_IsInlineFloat(cv)) {
+                if (!_PyValue_BitsAreInlineNumber((uintptr_t)ir->ins[opds[oi]].imm)) {
                     skip_non_num = 1;
                     break;
                 }

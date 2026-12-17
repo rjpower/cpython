@@ -70,9 +70,10 @@ COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 #   lowering computes through uint64_t; Add or Sub of the constant 0 is a
 #   conversion to any integer type;
 # - SHIFTS: a 64-bit result and a constant count in 0..63; Shr is arithmetic
-#   and its result I64 (Size is C's size_t).
+#   on I64, ShrU is logical unsigned on I64/U64/Size.
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
-         "arith.Or": "|", "arith.Xor": "^", "arith.Shl": "<<", "arith.Shr": ">>"}
+         "arith.Or": "|", "arith.Xor": "^", "arith.Shl": "<<", "arith.Shr": ">>",
+         "arith.ShrU": ">>"}
 CAST = "arith.Cast"
 # Raw memory dialect (machine.rop mem.Load*/Store*/Prefetch)
 MEM_LOADS = {
@@ -91,7 +92,7 @@ MEM_PREFETCH = "mem.Prefetch"
 MEM_OPS = frozenset((*MEM_LOADS, *MEM_STORES, MEM_PREFETCH))
 BITWISE = frozenset(("arith.And", "arith.Or", "arith.Xor"))
 WRAPPING = frozenset(("arith.Add", "arith.Sub", "arith.Mul"))
-SHIFTS = frozenset(("arith.Shl", "arith.Shr"))
+SHIFTS = frozenset(("arith.Shl", "arith.Shr", "arith.ShrU"))
 # The builtin operations whose result does not depend on the order of the
 # operands: a rule's pattern matches them in either order (rop_rules)
 COMMUTATIVE = frozenset(("arith.Add", "arith.Mul", "arith.And", "arith.Or", "arith.Xor",

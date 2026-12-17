@@ -7819,7 +7819,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_dict_dense_ready8_No;
     rop_IterOpen_Generic_dict_dense_ready8_CheckUsed:
     dict_dense_ready8_used = ((PyDictObject *)(adapt_before_use_iter1_d))->ma_used;
-    dict_dense_ready8_fits = ((uint64_t)(dict_dense_ready8_used) < (uint64_t)(8388608));
+    dict_dense_ready8_fits = ((uint64_t)(dict_dense_ready8_used) < (uint64_t)(4194304));
     if (dict_dense_ready8_fits) {
         goto rop_IterOpen_Generic_dict_dense_ready8_CheckDense;
     }
@@ -7882,7 +7882,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_dict_dense_ready6_No;
     rop_IterOpen_Generic_dict_dense_ready6_CheckUsed:
     dict_dense_ready6_used = ((PyDictObject *)(adapt_before_use_iter1_di_d))->ma_used;
-    dict_dense_ready6_fits = ((uint64_t)(dict_dense_ready6_used) < (uint64_t)(8388608));
+    dict_dense_ready6_fits = ((uint64_t)(dict_dense_ready6_used) < (uint64_t)(4194304));
     if (dict_dense_ready6_fits) {
         goto rop_IterOpen_Generic_dict_dense_ready6_CheckDense;
     }
@@ -7945,7 +7945,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_dict_dense_ready4_No;
     rop_IterOpen_Generic_dict_dense_ready4_CheckUsed:
     dict_dense_ready4_used = ((PyDictObject *)(adapt_before_use_iter1_dv_d))->ma_used;
-    dict_dense_ready4_fits = ((uint64_t)(dict_dense_ready4_used) < (uint64_t)(8388608));
+    dict_dense_ready4_fits = ((uint64_t)(dict_dense_ready4_used) < (uint64_t)(4194304));
     if (dict_dense_ready4_fits) {
         goto rop_IterOpen_Generic_dict_dense_ready4_CheckDense;
     }
@@ -8606,7 +8606,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_dict_dense_ready10_No;
     rop_IterOpen_Generic_dict_dense_ready10_CheckUsed:
     dict_dense_ready10_used = ((PyDictObject *)(adapt_before_use_iter1_d))->ma_used;
-    dict_dense_ready10_fits = ((uint64_t)(dict_dense_ready10_used) < (uint64_t)(8388608));
+    dict_dense_ready10_fits = ((uint64_t)(dict_dense_ready10_used) < (uint64_t)(4194304));
     if (dict_dense_ready10_fits) {
         goto rop_IterOpen_Generic_dict_dense_ready10_CheckDense;
     }
@@ -8669,7 +8669,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_dict_dense_ready8_No;
     rop_IterOpen_Generic_dict_dense_ready8_CheckUsed:
     dict_dense_ready8_used = ((PyDictObject *)(adapt_before_use_iter1_di_d))->ma_used;
-    dict_dense_ready8_fits = ((uint64_t)(dict_dense_ready8_used) < (uint64_t)(8388608));
+    dict_dense_ready8_fits = ((uint64_t)(dict_dense_ready8_used) < (uint64_t)(4194304));
     if (dict_dense_ready8_fits) {
         goto rop_IterOpen_Generic_dict_dense_ready8_CheckDense;
     }
@@ -8732,7 +8732,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_dict_dense_ready6_No;
     rop_IterOpen_Generic_dict_dense_ready6_CheckUsed:
     dict_dense_ready6_used = ((PyDictObject *)(adapt_before_use_iter1_dv_d))->ma_used;
-    dict_dense_ready6_fits = ((uint64_t)(dict_dense_ready6_used) < (uint64_t)(8388608));
+    dict_dense_ready6_fits = ((uint64_t)(dict_dense_ready6_used) < (uint64_t)(4194304));
     if (dict_dense_ready6_fits) {
         goto rop_IterOpen_Generic_dict_dense_ready6_CheckDense;
     }
@@ -8781,7 +8781,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     rop_IterOpen_Generic_set_dense_ready4_Check:
     set_dense_ready4_s = ((PySetObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_iter1_v_s)));
     set_dense_ready4_used = ((PySetObject *)(set_dense_ready4_s))->used;
-    set_dense_ready4_fits_u = ((uint64_t)(set_dense_ready4_used) < (uint64_t)(8388608));
+    set_dense_ready4_fits_u = ((uint64_t)(set_dense_ready4_used) < (uint64_t)(4194304));
     if (set_dense_ready4_fits_u) {
         goto rop_IterOpen_Generic_set_dense_ready4_CheckFill;
     }
@@ -8795,7 +8795,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_set_dense_ready4_No;
     rop_IterOpen_Generic_set_dense_ready4_CheckMask:
     set_dense_ready4_mask = ((PySetObject *)(set_dense_ready4_s))->mask;
-    set_dense_ready4_fits_m = ((uint64_t)(set_dense_ready4_mask) < (uint64_t)(8388608));
+    set_dense_ready4_fits_m = ((uint64_t)(set_dense_ready4_mask) < (uint64_t)(4194304));
     adapt_before_use_iter1_s_ready = set_dense_ready4_fits_m;
     rop_IterOpen_Generic_set_dense_ready4_rest:
     if (adapt_before_use_iter1_s_ready) {
@@ -8839,7 +8839,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     rop_IterOpen_Generic_frozen_set_dense_ready2_Check:
     frozen_set_dense_ready2_s = ((PySetObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_iter1_v_fs)));
     frozen_set_dense_ready2_used = ((PySetObject *)(frozen_set_dense_ready2_s))->used;
-    frozen_set_dense_ready2_fits_u = ((uint64_t)(frozen_set_dense_ready2_used) < (uint64_t)(8388608));
+    frozen_set_dense_ready2_fits_u = ((uint64_t)(frozen_set_dense_ready2_used) < (uint64_t)(4194304));
     if (frozen_set_dense_ready2_fits_u) {
         goto rop_IterOpen_Generic_frozen_set_dense_ready2_CheckFill;
     }
@@ -8853,7 +8853,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     goto rop_IterOpen_Generic_frozen_set_dense_ready2_No;
     rop_IterOpen_Generic_frozen_set_dense_ready2_CheckMask:
     frozen_set_dense_ready2_mask = ((PySetObject *)(frozen_set_dense_ready2_s))->mask;
-    frozen_set_dense_ready2_fits_m = ((uint64_t)(frozen_set_dense_ready2_mask) < (uint64_t)(8388608));
+    frozen_set_dense_ready2_fits_m = ((uint64_t)(frozen_set_dense_ready2_mask) < (uint64_t)(4194304));
     adapt_before_use_iter1_fs_ready = frozen_set_dense_ready2_fits_m;
     rop_IterOpen_Generic_frozen_set_dense_ready2_rest:
     if (adapt_before_use_iter1_fs_ready) {
@@ -49253,7 +49253,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             goto rop_IterOpen_Dict_dict_dense_ready2_No;
             rop_IterOpen_Dict_dict_dense_ready2_CheckUsed:
             dict_dense_ready2_used = ((PyDictObject *)(d))->ma_used;
-            dict_dense_ready2_fits = ((uint64_t)(dict_dense_ready2_used) < (uint64_t)(8388608));
+            dict_dense_ready2_fits = ((uint64_t)(dict_dense_ready2_used) < (uint64_t)(4194304));
             if (dict_dense_ready2_fits) {
                 goto rop_IterOpen_Dict_dict_dense_ready2_CheckDense;
             }
@@ -49377,7 +49377,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             goto rop_IterOpen_DictItems_dict_dense_ready2_No;
             rop_IterOpen_DictItems_dict_dense_ready2_CheckUsed:
             dict_dense_ready2_used = ((PyDictObject *)(d))->ma_used;
-            dict_dense_ready2_fits = ((uint64_t)(dict_dense_ready2_used) < (uint64_t)(8388608));
+            dict_dense_ready2_fits = ((uint64_t)(dict_dense_ready2_used) < (uint64_t)(4194304));
             if (dict_dense_ready2_fits) {
                 goto rop_IterOpen_DictItems_dict_dense_ready2_CheckDense;
             }
@@ -49501,7 +49501,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             goto rop_IterOpen_DictValues_dict_dense_ready2_No;
             rop_IterOpen_DictValues_dict_dense_ready2_CheckUsed:
             dict_dense_ready2_used = ((PyDictObject *)(d))->ma_used;
-            dict_dense_ready2_fits = ((uint64_t)(dict_dense_ready2_used) < (uint64_t)(8388608));
+            dict_dense_ready2_fits = ((uint64_t)(dict_dense_ready2_used) < (uint64_t)(4194304));
             if (dict_dense_ready2_fits) {
                 goto rop_IterOpen_DictValues_dict_dense_ready2_CheckDense;
             }
@@ -49708,7 +49708,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             rop_IterOpen_Set_set_dense_ready1_Check:
             set_dense_ready1_s = ((PySetObject *)(PyValue_AsKnownObjectBorrow(v)));
             set_dense_ready1_used = ((PySetObject *)(set_dense_ready1_s))->used;
-            set_dense_ready1_fits_u = ((uint64_t)(set_dense_ready1_used) < (uint64_t)(8388608));
+            set_dense_ready1_fits_u = ((uint64_t)(set_dense_ready1_used) < (uint64_t)(4194304));
             if (set_dense_ready1_fits_u) {
                 goto rop_IterOpen_Set_set_dense_ready1_CheckFill;
             }
@@ -49722,7 +49722,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             goto rop_IterOpen_Set_set_dense_ready1_No;
             rop_IterOpen_Set_set_dense_ready1_CheckMask:
             set_dense_ready1_mask = ((PySetObject *)(set_dense_ready1_s))->mask;
-            set_dense_ready1_fits_m = ((uint64_t)(set_dense_ready1_mask) < (uint64_t)(8388608));
+            set_dense_ready1_fits_m = ((uint64_t)(set_dense_ready1_mask) < (uint64_t)(4194304));
             ready = set_dense_ready1_fits_m;
             rop_IterOpen_Set_set_dense_ready1_rest:
             if (Py_UNLIKELY(!(ready))) {
@@ -49942,7 +49942,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             rop_IterOpen_FrozenSet_frozen_set_dense_ready1_Check:
             frozen_set_dense_ready1_s = ((PySetObject *)(PyValue_AsKnownObjectBorrow(v)));
             frozen_set_dense_ready1_used = ((PySetObject *)(frozen_set_dense_ready1_s))->used;
-            frozen_set_dense_ready1_fits_u = ((uint64_t)(frozen_set_dense_ready1_used) < (uint64_t)(8388608));
+            frozen_set_dense_ready1_fits_u = ((uint64_t)(frozen_set_dense_ready1_used) < (uint64_t)(4194304));
             if (frozen_set_dense_ready1_fits_u) {
                 goto rop_IterOpen_FrozenSet_frozen_set_dense_ready1_CheckFill;
             }
@@ -49956,7 +49956,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
             goto rop_IterOpen_FrozenSet_frozen_set_dense_ready1_No;
             rop_IterOpen_FrozenSet_frozen_set_dense_ready1_CheckMask:
             frozen_set_dense_ready1_mask = ((PySetObject *)(frozen_set_dense_ready1_s))->mask;
-            frozen_set_dense_ready1_fits_m = ((uint64_t)(frozen_set_dense_ready1_mask) < (uint64_t)(8388608));
+            frozen_set_dense_ready1_fits_m = ((uint64_t)(frozen_set_dense_ready1_mask) < (uint64_t)(4194304));
             ready = frozen_set_dense_ready1_fits_m;
             rop_IterOpen_FrozenSet_frozen_set_dense_ready1_rest:
             if (Py_UNLIKELY(!(ready))) {
@@ -52809,7 +52809,7 @@ IR_OUTLINED_FN(Cold_ForIter_Set_Materialize) {
                 goto rop_ForIter_Set_SizeChanged;
             }
             mask = ((PySetObject *)(s))->mask;
-            fits_m = ((uint64_t)(mask) < (uint64_t)(8388608));
+            fits_m = ((uint64_t)(mask) < (uint64_t)(4194304));
             if (Py_UNLIKELY(!(fits_m))) {
                 goto rop_ForIter_Set_Materialize;
             }
@@ -53070,7 +53070,7 @@ IR_OUTLINED_FN(Cold_ForIter_FrozenSet_Materialize) {
             exp_i = ((int64_t)(raw_i) >> (int64_t)(24));
             exp_used = ((size_t)(exp_i));
             mask = ((PySetObject *)(s))->mask;
-            fits_m = ((uint64_t)(mask) < (uint64_t)(8388608));
+            fits_m = ((uint64_t)(mask) < (uint64_t)(4194304));
             if (Py_UNLIKELY(!(fits_m))) {
                 goto rop_ForIter_FrozenSet_Materialize;
             }
@@ -61604,11 +61604,9 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
     bool set_contains_fast2_shash_ok;
     size_t set_contains_fast2_mask;
     void * set_contains_fast2_table;
-    int64_t set_contains_fast2_hi;
-    int64_t set_contains_fast2_h1;
-    int64_t set_contains_fast2_ht;
-    int64_t set_contains_fast2_h2;
-    int64_t set_contains_fast2_hmix_i;
+    size_t set_contains_fast2_h1;
+    size_t set_contains_fast2_ht;
+    size_t set_contains_fast2_h2;
     size_t set_contains_fast2_hmix;
     size_t set_contains_fast2_idx;
     size_t set_contains_fast2_off0;
@@ -61626,7 +61624,9 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
     size_t set_contains_fast2_ineg1;
     bool set_contains_fast2_ihash_ok;
     int ret1;
-    size_t set_contains_fast2_idx9;
+    size_t set_contains_fast2_lin_probes;
+    bool set_contains_fast2_has_lin;
+    size_t set_contains_fast2_idx_lin;
     bool set_contains_fast2_in_lin;
     size_t set_contains_fast2_hoff0;
     size_t set_contains_fast2_ehash0;
@@ -61742,11 +61742,9 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
             bool set_contains_fast2_shash_ok;
             size_t set_contains_fast2_mask;
             void * set_contains_fast2_table;
-            int64_t set_contains_fast2_hi;
-            int64_t set_contains_fast2_h1;
-            int64_t set_contains_fast2_ht;
-            int64_t set_contains_fast2_h2;
-            int64_t set_contains_fast2_hmix_i;
+            size_t set_contains_fast2_h1;
+            size_t set_contains_fast2_ht;
+            size_t set_contains_fast2_h2;
             size_t set_contains_fast2_hmix;
             size_t set_contains_fast2_idx;
             size_t set_contains_fast2_off0;
@@ -61764,7 +61762,9 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
             size_t set_contains_fast2_ineg1;
             bool set_contains_fast2_ihash_ok;
             int ret1;
-            size_t set_contains_fast2_idx9;
+            size_t set_contains_fast2_lin_probes;
+            bool set_contains_fast2_has_lin;
+            size_t set_contains_fast2_idx_lin;
             bool set_contains_fast2_in_lin;
             size_t set_contains_fast2_hoff0;
             size_t set_contains_fast2_ehash0;
@@ -61824,12 +61824,10 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
             rop_Contains_Set_set_contains_fast2_Probe:
             set_contains_fast2_mask = ((PySetObject *)(so))->mask;
             set_contains_fast2_table = ((PySetObject *)(so))->table;
-            set_contains_fast2_hi = ((int64_t)(set_contains_fast2_hash));
-            set_contains_fast2_h1 = ((int64_t)(set_contains_fast2_hi) >> (int64_t)(17));
-            set_contains_fast2_ht = ((int64_t)(set_contains_fast2_hi) ^ (int64_t)(set_contains_fast2_h1));
-            set_contains_fast2_h2 = ((int64_t)(set_contains_fast2_ht) >> (int64_t)(8));
-            set_contains_fast2_hmix_i = ((int64_t)(set_contains_fast2_ht) ^ (int64_t)(set_contains_fast2_h2));
-            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_hmix_i));
+            set_contains_fast2_h1 = ((size_t)((uint64_t)(set_contains_fast2_hash) >> (uint64_t)(17)));
+            set_contains_fast2_ht = ((size_t)(set_contains_fast2_hash) ^ (size_t)(set_contains_fast2_h1));
+            set_contains_fast2_h2 = ((size_t)((uint64_t)(set_contains_fast2_ht) >> (uint64_t)(8)));
+            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_ht) ^ (size_t)(set_contains_fast2_h2));
             set_contains_fast2_idx = ((size_t)(set_contains_fast2_hmix) & (size_t)(set_contains_fast2_mask));
             set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
             set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
@@ -61917,8 +61915,13 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_contains_fast2_Slow) {
             set_contains_fast2_is_str = false;
             goto rop_Contains_Set_exact_str3_rest;
             rop_Contains_Set_set_contains_fast2_Probe1:
-            set_contains_fast2_idx9 = ((size_t)(set_contains_fast2_idx) + (size_t)(9));
-            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx9) <= (int64_t)(set_contains_fast2_mask));
+            set_contains_fast2_lin_probes = ((size_t)(_PySET_LINEAR_PROBES));
+            set_contains_fast2_has_lin = ((uint64_t)(0) < (uint64_t)(set_contains_fast2_lin_probes));
+            if (Py_UNLIKELY(!(set_contains_fast2_has_lin))) {
+                goto rop_Contains_Set_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_idx_lin = ((size_t)(set_contains_fast2_idx) + (size_t)(set_contains_fast2_lin_probes));
+            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx_lin) <= (int64_t)(set_contains_fast2_mask));
             if (Py_UNLIKELY(!(set_contains_fast2_in_lin))) {
                 goto rop_Contains_Set_set_contains_fast2_Slow;
             }
@@ -63470,11 +63473,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
     bool set_contains_fast2_shash_ok;
     size_t set_contains_fast2_mask;
     void * set_contains_fast2_table;
-    int64_t set_contains_fast2_hi;
-    int64_t set_contains_fast2_h1;
-    int64_t set_contains_fast2_ht;
-    int64_t set_contains_fast2_h2;
-    int64_t set_contains_fast2_hmix_i;
+    size_t set_contains_fast2_h1;
+    size_t set_contains_fast2_ht;
+    size_t set_contains_fast2_h2;
     size_t set_contains_fast2_hmix;
     size_t set_contains_fast2_idx;
     size_t set_contains_fast2_off0;
@@ -63490,7 +63491,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
     size_t set_contains_fast2_ineg1;
     bool set_contains_fast2_ihash_ok;
     int ret1;
-    size_t set_contains_fast2_idx9;
+    size_t set_contains_fast2_lin_probes;
+    bool set_contains_fast2_has_lin;
+    size_t set_contains_fast2_idx_lin;
     bool set_contains_fast2_in_lin;
     size_t set_contains_fast2_hoff0;
     size_t set_contains_fast2_ehash0;
@@ -63613,11 +63616,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             bool set_contains_fast2_shash_ok;
             size_t set_contains_fast2_mask;
             void * set_contains_fast2_table;
-            int64_t set_contains_fast2_hi;
-            int64_t set_contains_fast2_h1;
-            int64_t set_contains_fast2_ht;
-            int64_t set_contains_fast2_h2;
-            int64_t set_contains_fast2_hmix_i;
+            size_t set_contains_fast2_h1;
+            size_t set_contains_fast2_ht;
+            size_t set_contains_fast2_h2;
             size_t set_contains_fast2_hmix;
             size_t set_contains_fast2_idx;
             size_t set_contains_fast2_off0;
@@ -63633,7 +63634,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             size_t set_contains_fast2_ineg1;
             bool set_contains_fast2_ihash_ok;
             int ret1;
-            size_t set_contains_fast2_idx9;
+            size_t set_contains_fast2_lin_probes;
+            bool set_contains_fast2_has_lin;
+            size_t set_contains_fast2_idx_lin;
             bool set_contains_fast2_in_lin;
             size_t set_contains_fast2_hoff0;
             size_t set_contains_fast2_ehash0;
@@ -63693,12 +63696,10 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe:
             set_contains_fast2_mask = ((PySetObject *)(so))->mask;
             set_contains_fast2_table = ((PySetObject *)(so))->table;
-            set_contains_fast2_hi = ((int64_t)(set_contains_fast2_hash));
-            set_contains_fast2_h1 = ((int64_t)(set_contains_fast2_hi) >> (int64_t)(17));
-            set_contains_fast2_ht = ((int64_t)(set_contains_fast2_hi) ^ (int64_t)(set_contains_fast2_h1));
-            set_contains_fast2_h2 = ((int64_t)(set_contains_fast2_ht) >> (int64_t)(8));
-            set_contains_fast2_hmix_i = ((int64_t)(set_contains_fast2_ht) ^ (int64_t)(set_contains_fast2_h2));
-            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_hmix_i));
+            set_contains_fast2_h1 = ((size_t)((uint64_t)(set_contains_fast2_hash) >> (uint64_t)(17)));
+            set_contains_fast2_ht = ((size_t)(set_contains_fast2_hash) ^ (size_t)(set_contains_fast2_h1));
+            set_contains_fast2_h2 = ((size_t)((uint64_t)(set_contains_fast2_ht) >> (uint64_t)(8)));
+            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_ht) ^ (size_t)(set_contains_fast2_h2));
             set_contains_fast2_idx = ((size_t)(set_contains_fast2_hmix) & (size_t)(set_contains_fast2_mask));
             set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
             set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
@@ -63777,8 +63778,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow) {
             set_contains_fast2_is_str = false;
             goto rop_TestBranch_Set_CONTAINS_TT_exact_str3_rest;
             rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Probe1:
-            set_contains_fast2_idx9 = ((size_t)(set_contains_fast2_idx) + (size_t)(9));
-            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx9) <= (int64_t)(set_contains_fast2_mask));
+            set_contains_fast2_lin_probes = ((size_t)(_PySET_LINEAR_PROBES));
+            set_contains_fast2_has_lin = ((uint64_t)(0) < (uint64_t)(set_contains_fast2_lin_probes));
+            if (Py_UNLIKELY(!(set_contains_fast2_has_lin))) {
+                goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_idx_lin = ((size_t)(set_contains_fast2_idx) + (size_t)(set_contains_fast2_lin_probes));
+            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx_lin) <= (int64_t)(set_contains_fast2_mask));
             if (Py_UNLIKELY(!(set_contains_fast2_in_lin))) {
                 goto rop_TestBranch_Set_CONTAINS_TT_set_contains_fast2_Slow;
             }
@@ -63863,11 +63869,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
     bool set_contains_fast2_shash_ok;
     size_t set_contains_fast2_mask;
     void * set_contains_fast2_table;
-    int64_t set_contains_fast2_hi;
-    int64_t set_contains_fast2_h1;
-    int64_t set_contains_fast2_ht;
-    int64_t set_contains_fast2_h2;
-    int64_t set_contains_fast2_hmix_i;
+    size_t set_contains_fast2_h1;
+    size_t set_contains_fast2_ht;
+    size_t set_contains_fast2_h2;
     size_t set_contains_fast2_hmix;
     size_t set_contains_fast2_idx;
     size_t set_contains_fast2_off0;
@@ -63883,7 +63887,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
     size_t set_contains_fast2_ineg1;
     bool set_contains_fast2_ihash_ok;
     int ret1;
-    size_t set_contains_fast2_idx9;
+    size_t set_contains_fast2_lin_probes;
+    bool set_contains_fast2_has_lin;
+    size_t set_contains_fast2_idx_lin;
     bool set_contains_fast2_in_lin;
     size_t set_contains_fast2_hoff0;
     size_t set_contains_fast2_ehash0;
@@ -64014,11 +64020,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
             bool set_contains_fast2_shash_ok;
             size_t set_contains_fast2_mask;
             void * set_contains_fast2_table;
-            int64_t set_contains_fast2_hi;
-            int64_t set_contains_fast2_h1;
-            int64_t set_contains_fast2_ht;
-            int64_t set_contains_fast2_h2;
-            int64_t set_contains_fast2_hmix_i;
+            size_t set_contains_fast2_h1;
+            size_t set_contains_fast2_ht;
+            size_t set_contains_fast2_h2;
             size_t set_contains_fast2_hmix;
             size_t set_contains_fast2_idx;
             size_t set_contains_fast2_off0;
@@ -64034,7 +64038,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
             size_t set_contains_fast2_ineg1;
             bool set_contains_fast2_ihash_ok;
             int ret1;
-            size_t set_contains_fast2_idx9;
+            size_t set_contains_fast2_lin_probes;
+            bool set_contains_fast2_has_lin;
+            size_t set_contains_fast2_idx_lin;
             bool set_contains_fast2_in_lin;
             size_t set_contains_fast2_hoff0;
             size_t set_contains_fast2_ehash0;
@@ -64093,12 +64099,10 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
             rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe:
             set_contains_fast2_mask = ((PySetObject *)(so))->mask;
             set_contains_fast2_table = ((PySetObject *)(so))->table;
-            set_contains_fast2_hi = ((int64_t)(set_contains_fast2_hash));
-            set_contains_fast2_h1 = ((int64_t)(set_contains_fast2_hi) >> (int64_t)(17));
-            set_contains_fast2_ht = ((int64_t)(set_contains_fast2_hi) ^ (int64_t)(set_contains_fast2_h1));
-            set_contains_fast2_h2 = ((int64_t)(set_contains_fast2_ht) >> (int64_t)(8));
-            set_contains_fast2_hmix_i = ((int64_t)(set_contains_fast2_ht) ^ (int64_t)(set_contains_fast2_h2));
-            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_hmix_i));
+            set_contains_fast2_h1 = ((size_t)((uint64_t)(set_contains_fast2_hash) >> (uint64_t)(17)));
+            set_contains_fast2_ht = ((size_t)(set_contains_fast2_hash) ^ (size_t)(set_contains_fast2_h1));
+            set_contains_fast2_h2 = ((size_t)((uint64_t)(set_contains_fast2_ht) >> (uint64_t)(8)));
+            set_contains_fast2_hmix = ((size_t)(set_contains_fast2_ht) ^ (size_t)(set_contains_fast2_h2));
             set_contains_fast2_idx = ((size_t)(set_contains_fast2_hmix) & (size_t)(set_contains_fast2_mask));
             set_contains_fast2_off0 = ((size_t)(set_contains_fast2_idx) << (size_t)(4));
             set_contains_fast2_ekey0 = PyValue_Borrow(*(const PyValue *)((const char *)(set_contains_fast2_table) + (ptrdiff_t)(set_contains_fast2_off0)));
@@ -64181,8 +64185,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_CONTAINS_set_contains_fast2_Slow) {
             set_contains_fast2_is_str = false;
             goto rop_TestBranch_Set_CONTAINS_exact_str3_rest;
             rop_TestBranch_Set_CONTAINS_set_contains_fast2_Probe1:
-            set_contains_fast2_idx9 = ((size_t)(set_contains_fast2_idx) + (size_t)(9));
-            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx9) <= (int64_t)(set_contains_fast2_mask));
+            set_contains_fast2_lin_probes = ((size_t)(_PySET_LINEAR_PROBES));
+            set_contains_fast2_has_lin = ((uint64_t)(0) < (uint64_t)(set_contains_fast2_lin_probes));
+            if (Py_UNLIKELY(!(set_contains_fast2_has_lin))) {
+                goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
+            }
+            set_contains_fast2_idx_lin = ((size_t)(set_contains_fast2_idx) + (size_t)(set_contains_fast2_lin_probes));
+            set_contains_fast2_in_lin = ((int64_t)(set_contains_fast2_idx_lin) <= (int64_t)(set_contains_fast2_mask));
             if (Py_UNLIKELY(!(set_contains_fast2_in_lin))) {
                 goto rop_TestBranch_Set_CONTAINS_set_contains_fast2_Slow;
             }

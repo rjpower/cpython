@@ -86,7 +86,7 @@ _PyMethodOpt_BlockVerifyAuxEdges(const MJBlock *b, const char **out_err)
     if (MJ_IS_DISPATCH(b)) {
 #define MJ_VERIFY_AUX(id, field, cond)                                        \
         do {                                                                  \
-            if (!(cond) && (field) != -1) {                                   \
+            if ((id) != MJ_AUX_DIVERT && !(cond) && (field) != -1) {          \
                 if (out_err != NULL) {                                        \
                     *out_err = "inactive EXIT_DISPATCH aux edge != -1 (" #id ")"; \
                 }                                                             \
@@ -347,7 +347,7 @@ uint8_t
 _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins)
 {
     if (ins->op == _PyJIT_OP_own_Close) {
-        return (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0 ? MJ_HEAP_NONE : MJ_HEAP_ALL;
+        return _PyJitClose_MayInvokeDealloc(ins) ? MJ_HEAP_ALL : MJ_HEAP_NONE;
     }
     if (_PyJitOp_IsTplSlot(ins->op)) {
         return MJ_HEAP_NONE;

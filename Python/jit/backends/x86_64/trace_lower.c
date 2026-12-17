@@ -1259,7 +1259,7 @@ lower_close(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins, _PyJitRef v)
     (void)k;
     lower_ref_dec(c, v, e, nodrain);
 #else
-    uint8_t typed = (uint8_t)(ins->imm >> _PyJIT_CLOSE_TYPE_SHIFT);
+    uint8_t typed = _PyJitClose_TypeHint(ins->imm);
     if (typed == 0 && c->has_facts) {
         const void *tp = _PyJitFacts_Type(&c->facts, v, k);
         if (tp == (const void *)&PyTuple_Type) {
@@ -2628,6 +2628,11 @@ lower_shift(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             /* Arithmetic: the checker admits Shr only on a signed type */
             _PyJitV_arith_Shr v = _PyJitV_arith_Shr_of(ir, k);
             shift(c, k, v.a, v.b, X64_SHIFT_SAR);
+            return;
+        }
+        case _PyJIT_OP_arith_ShrU: {
+            _PyJitV_arith_ShrU v = _PyJitV_arith_ShrU_of(ir, k);
+            shift(c, k, v.a, v.b, X64_SHIFT_SHR);
             return;
         }
         default:

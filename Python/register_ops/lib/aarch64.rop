@@ -57,6 +57,7 @@ lower aarch64 arith.Or family alu;
 lower aarch64 arith.Xor family alu;
 lower aarch64 arith.Shl family shift;
 lower aarch64 arith.Shr family shift;
+lower aarch64 arith.ShrU family shift;
 lower aarch64 arith.Eq family compare;
 lower aarch64 arith.Ne family compare;
 lower aarch64 arith.Lt family compare;

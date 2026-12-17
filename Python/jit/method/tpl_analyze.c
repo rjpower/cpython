@@ -1347,7 +1347,8 @@ tpl_pure_op_total(uint16_t jit_op, int nargs)
         return 1;
     }
     if (nargs == 2 && info->eval == NULL &&
-        jit_op != _PyJIT_OP_arith_Shl && jit_op != _PyJIT_OP_arith_Shr) {
+        jit_op != _PyJIT_OP_arith_Shl && jit_op != _PyJIT_OP_arith_Shr &&
+        jit_op != _PyJIT_OP_arith_ShrU) {
         uint64_t probe[2] = {0, 0};
         int64_t out = 0;
         return _PyJitFold_EvalPureOp(jit_op, probe, 2, &out);

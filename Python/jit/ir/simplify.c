@@ -36,6 +36,12 @@ _PyJitFold_Builtin(int op, int64_t a, int64_t b, int64_t *out)
             }
             *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, a, (int)ub);
             return 1;
+        case _PyJIT_OP_arith_ShrU:
+            if (ub > 63) {
+                return 0;
+            }
+            *out = (int64_t)(ua >> ub);
+            return 1;
         case _PyJIT_OP_arith_Eq: *out = a == b; return 1;
         case _PyJIT_OP_arith_Ne: *out = a != b; return 1;
         case _PyJIT_OP_arith_Lt: *out = a < b; return 1;
@@ -231,6 +237,17 @@ is_nonneg_depth(const _PyJitIR *ir, _PyJitRef r, int depth)
         case _PyJIT_OP_arith_Shr:
             if (ins->nargs == 2) {
                 const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                return is_nonneg_depth(ir, a[0], depth + 1);
+            }
+            return 0;
+        case _PyJIT_OP_arith_ShrU:
+            if (ins->nargs == 2) {
+                const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+                if (a[1] < ir->nins && ir->ins[a[1]].op == _PyJIT_OP_trace_Const &&
+                    ir->ins[a[1]].imm >= 1 && ir->ins[a[1]].imm <= 63)
+                {
+                    return 1;
+                }
                 return is_nonneg_depth(ir, a[0], depth + 1);
             }
             return 0;

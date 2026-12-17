@@ -863,7 +863,8 @@ class Interpreter:
                "arith.Mul": lambda: a * b, "arith.And": lambda: a & b,
                "arith.Or": lambda: a | b, "arith.Xor": lambda: a ^ b,
                "arith.Shl": lambda: a << b,
-               "arith.Shr": lambda: s64(a) >> b}
+               "arith.Shr": lambda: s64(a) >> b,
+               "arith.ShrU": lambda: u64(a) >> b}
         if c in ops:
             return s64(ops[c]())
         raise NotModelled(f"{self.arm.name}: the operation {c}")

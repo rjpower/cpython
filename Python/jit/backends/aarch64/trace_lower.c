@@ -205,13 +205,16 @@ alu(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, A64AluOp op)
 }
 
 static void
-shift_op(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int is_shr)
+shift_op(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int kind)
 {
     int dst = def_reg(c, k);
     int ra = use_gpr(c, a, A64_SCRATCH0);
     int32_t imm;
     if (const_imm32(c, b, &imm)) {
-        if (is_shr) {
+        if (kind == 2) {
+            a64_lsr_imm(&c->a, dst, ra, imm & 63);
+        }
+        else if (kind == 1) {
             a64_asr_imm(&c->a, dst, ra, imm & 63);
         }
         else {
@@ -221,7 +224,10 @@ shift_op(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int is_shr)
         return;
     }
     int rb = use_gpr(c, b, A64_SCRATCH1);
-    if (is_shr) {
+    if (kind == 2) {
+        a64_lsr_rr(&c->a, dst, ra, rb);
+    }
+    else if (kind == 1) {
         a64_asr_rr(&c->a, dst, ra, rb);
     }
     else {
@@ -777,7 +783,7 @@ lower_close(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins, _PyJitRef v)
     (void)k;
     lower_ref_dec(c, v, e, nodrain);
 #else
-    uint8_t typed = (uint8_t)(ins->imm >> _PyJIT_CLOSE_TYPE_SHIFT);
+    uint8_t typed = _PyJitClose_TypeHint(ins->imm);
     if (typed == 0 && c->has_facts) {
         const void *tp = _PyJitFacts_Type(&c->facts, v, k);
         if (tp == (const void *)&PyTuple_Type) {
@@ -2208,6 +2214,11 @@ lower_shift(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         case _PyJIT_OP_arith_Shr: {
             _PyJitV_arith_Shr v = _PyJitV_arith_Shr_of(ir, k);
             shift_op(c, k, v.a, v.b, 1);
+            return;
+        }
+        case _PyJIT_OP_arith_ShrU: {
+            _PyJitV_arith_ShrU v = _PyJitV_arith_ShrU_of(ir, k);
+            shift_op(c, k, v.a, v.b, 2);
             return;
         }
         default:

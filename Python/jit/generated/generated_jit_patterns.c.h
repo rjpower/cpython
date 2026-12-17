@@ -2533,6 +2533,27 @@ _PyJitPattern_shr_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitR
 }
 
 static inline int
+_PyJitPattern_shru_zero(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
+{
+    _PyJitV_arith_ShrU v = _PyJitV_arith_ShrU_from(proto, args);
+    if (!_pyjit_pat_is_const(ir, v.b, 0LL)) {
+        return 0;
+    }
+    if (v.a >= ir->nins) {
+        return 0;
+    }
+    if (proto->own != _PyJIT_OWN_NONE && ir->ins[v.a].own != proto->own) {
+        return 0;
+    }
+    if (proto->rep != _PyJIT_REP_NONE && ir->ins[v.a].rep != proto->rep) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_REF;
+    out->ref = v.a;
+    return 1;
+}
+
+static inline int
 _PyJitPattern_mul_one(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
     _PyJitV_arith_Mul v = _PyJitV_arith_Mul_from(proto, args);
@@ -4196,13 +4217,13 @@ _PyJitPattern_le_doubles_self_not_nan(const _PyJitIR *ir, const _PyJitIns *proto
 
 /* 1-bit fast-reject table: bit `op` is set iff op has a pattern rule. */
 const uint64_t _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64] = {
-    0xc00000001fff0000ULL,
+    0x800000003fff0000ULL,
+    0x0000000000000001ULL,
     0x0000000000000000ULL,
     0x0000000000000000ULL,
-    0x0000000000000000ULL,
-    0x0000001f7c201800ULL,
-    0x0000043c37b00000ULL,
-    0x0000e00004000000ULL,
+    0x0000003ef8403000ULL,
+    0x000008786f600000ULL,
+    0x0001c00008000000ULL,
 };
 
 static int
@@ -4754,6 +4775,12 @@ _pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,
         }
         case _PyJIT_OP_arith_Shr: {
             if (_PyJitPattern_shr_zero(ir, proto, args, out)) {
+                return 1;
+            }
+            break;
+        }
+        case _PyJIT_OP_arith_ShrU: {
+            if (_PyJitPattern_shru_zero(ir, proto, args, out)) {
                 return 1;
             }
             break;

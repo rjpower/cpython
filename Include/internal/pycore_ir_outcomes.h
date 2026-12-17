@@ -917,6 +917,8 @@ _PyIR_WalkHomeAccesses(const _PyIRWord *wp, int handler,
             if (fields[f] != IR_NO_DST) {
                 unsigned int acc = (handler == ROP_HANDLER_LocalDelete_Checked)
                     ? (IR_ACCESS_READ | IR_ACCESS_CLEAR)
+                    : (handler == ROP_HANDLER_CellMake_Wrap)
+                    ? (IR_ACCESS_READ | IR_ACCESS_DEFINE)
                     : IR_ACCESS_DEFINE;
                 rc = visit((int)fields[f], acc, ctx);
                 if (rc != 0) {
@@ -992,6 +994,16 @@ _PyIR_WalkHomeAccesses(const _PyIRWord *wp, int handler,
                  r == _PyIR_ROLE_SRC + 0))
             {
                 acc |= IR_ACCESS_CLEAR | IR_ACCESS_CONSUME;
+            }
+            else if (handler == ROP_HANDLER_Return_Ordinary ||
+                     handler == ROP_HANDLER_Return_Empty ||
+                     handler == ROP_HANDLER_Return_Generator ||
+                     handler == ROP_HANDLER_Return_GeneratorEmpty ||
+                     handler == ROP_HANDLER_Return_Observed)
+            {
+                /* P1-1: Terminal Return.* arms execute own.Take on value,
+                 * consuming temporary source homes even though fmt->normal==0. */
+                acc |= IR_ACCESS_CONSUME;
             }
             else {
                 for (int e = 0; e < 2; e++) {

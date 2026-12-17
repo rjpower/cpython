@@ -83,13 +83,21 @@ _PyJitOsr_LoopIsPermanentlyBlacklisted(const _PyCodeExec *exec,
                                        uint32_t header_word,
                                        uint32_t done_word)
 {
+    (void)done_word;
     for (const _PyTraceEntry *e = exec->trace_entries;
          e != NULL; e = e->code_next)
     {
-        if (entry_is_permanently_blacklisted(e) &&
-            (e->header == header_word ||
-             (e->word > header_word && e->word < done_word)))
-        {
+        if (!entry_is_permanently_blacklisted(e)) {
+            continue;
+        }
+        uint32_t eh = e->header;
+        if (eh == UINT32_MAX && e->word < exec->nwords) {
+            int tgt = _PyIR_StaticTarget(exec->words, e->word);
+            if (tgt >= 0) {
+                eh = (uint32_t)tgt;
+            }
+        }
+        if (eh == header_word) {
             return 1;
         }
     }
@@ -641,7 +649,13 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
              * backedge counter while preserving eval-breaker polling. */
             sites[i].slot->count = INT32_MAX;
             if (sites[i].gate != NULL && sites[i].bypass != NULL) {
-                (void)_PyJitTarget_BypassOsrGate(sites[i].gate, sites[i].bypass);
+                if (_PyJitTarget_BypassOsrGate(sites[i].gate,
+                                               sites[i].bypass) < 0)
+                {
+                    /* Pre-write failure leaves the gate intact; slot->count
+                     * stays at INT32_MAX so the OSR gate remains inert. */
+                    sites[i].slot->count = INT32_MAX;
+                }
             }
             continue;
         }

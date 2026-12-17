@@ -610,6 +610,29 @@ _PyJitB_arith_Shr(_PyJitRef a, _PyJitRef b)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_Shr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {a, b}};
 }
 
+typedef struct { _PyJitRef a; _PyJitRef b; } _PyJitV_arith_ShrU;
+static inline _PyJitV_arith_ShrU
+_PyJitV_arith_ShrU_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_arith_ShrU, 2, 2);
+    return (_PyJitV_arith_ShrU){x[0], x[1]};
+}
+static inline _PyJitV_arith_ShrU
+_PyJitV_arith_ShrU_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_arith_ShrU_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_arith_ShrU
+_PyJitV_arith_ShrU_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_arith_ShrU_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_arith_ShrU(_PyJitRef a, _PyJitRef b)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_ShrU, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {a, b}};
+}
+
 typedef struct { _PyJitRef a; _PyJitRef b; } _PyJitV_arith_Eq;
 static inline _PyJitV_arith_Eq
 _PyJitV_arith_Eq_from(const _PyJitIns *ins, const _PyJitRef *x)

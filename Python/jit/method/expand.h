@@ -298,14 +298,13 @@ be_pow2_mask_slot(MJBlockEmit *be, _PyJitRef log2, _PyJitRef hash,
 
 /* Second open-addressing dict probe slot matching Objects/dictobject.c:
  *   perturb = (size_t)hash >> PERTURB_SHIFT (5)
- *   slot1   = (slot0 * 5 + perturb + 1) & (size - 1)
- * arith.Shr (SAR) matches unsigned shift in bits [0..58]; mask <= 0xFFFF. */
+ *   slot1   = (slot0 * 5 + perturb + 1) & (size - 1) */
 static inline _PyJitRef
 be_dict_probe1_slot(MJBlockEmit *be, _PyJitRef slot0, _PyJitRef hash,
                     _PyJitRef size)
 {
     _PyJitRef perturb = be_arith_i64(
-        be, _PyJIT_OP_arith_Shr, hash,
+        be, _PyJIT_OP_arith_ShrU, hash,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 5));
     _PyJitRef s5 = be_arith_i64(
         be, _PyJIT_OP_arith_Mul, slot0,

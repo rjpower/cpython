@@ -1553,9 +1553,9 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
                        vtp == (const void *)&PyRange_Type ||
                        vtp == (const void *)&PyRangeIter_Type));
     if (leaf_nofin) {
-        int64_t want_imm = (vtp == (const void *)&PyUnicode_Type)
-            ? (_PyJIT_CLOSE_NODRAIN | (_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT))
-            : _PyJIT_CLOSE_NODRAIN;
+        int64_t want_imm = _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC |
+            ((vtp == (const void *)&PyUnicode_Type)
+                ? (_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT) : 0);
         if (rewrite && ins->imm != want_imm) {
             ir->ins[k].imm = want_imm;
             *changed = 1;
@@ -1566,7 +1566,7 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
         return;
     }
     if (vtp == (const void *)&PyTuple_Type) {
-        int64_t want_imm = (ins->imm & _PyJIT_CLOSE_NODRAIN) |
+        int64_t want_imm = (ins->imm & (_PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC)) |
                            (_PyJIT_CLOSE_TYPE_TUPLE << _PyJIT_CLOSE_TYPE_SHIFT);
         if (rewrite && ins->imm != want_imm) {
             ir->ins[k].imm = want_imm;
@@ -1600,13 +1600,14 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     }
     mj_dom_clear_dup_live(st, k);
     if (non_dealloc) {
-        if (rewrite && (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
-            ir->ins[k].imm |= _PyJIT_CLOSE_NODRAIN;
+        int64_t add_flags = _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
+        if (rewrite && (ins->imm & add_flags) != add_flags) {
+            ir->ins[k].imm |= add_flags;
             *changed = 1;
         }
         return;
     }
-    if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
+    if (_PyJitClose_MayInvokeDealloc(ins)) {
         if (st->ro_slots != 0) {
             uint64_t preserve = st->ro_slots & local_mask;
             mj_dom_mark_call_tentative(&st->cur, st->ro_slots, local_mask, MJ_HEAP_ALL);
@@ -3194,7 +3195,8 @@ mj_emit_inline_retire_close(MJBlockEmit *be, _PyJitRef val, const void *exact_tp
 {
     int64_t imm = _PyJIT_CLOSE_NODRAIN;
     if (exact_tp == (const void *)&PyUnicode_Type) {
-        imm |= ((int64_t)_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT);
+        imm |= _PyJIT_CLOSE_SAFE_DEALLOC |
+               ((int64_t)_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT);
     }
     else if (exact_tp == (const void *)&PyTuple_Type) {
         imm |= ((int64_t)_PyJIT_CLOSE_TYPE_TUPLE << _PyJIT_CLOSE_TYPE_SHIFT);
@@ -3797,8 +3799,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 /* Forward intra-block Frame.slots loads past own.Close:
  *   - Temp slots (>= nfixed) survive ALL own.Close ops (Python __del__ / f_locals
  *     cannot read or mutate temp slots).
- *   - Local slots (< nfixed) survive own.Close #NODRAIN (and leaf/uncounted closes
- *     upgraded to NODRAIN or erased by mj_dom_optimize).
+ *   - Local slots (< nfixed) survive ONLY proven-safe own.Close ops
+ *     (_PyJIT_CLOSE_SAFE_DEALLOC: leaf builtin or refcnt >= 2); plain
+ *     _PyJIT_CLOSE_NODRAIN may still invoke a GIL-releasing C tp_dealloc!
  * Eliminates immediate store-then-own.Close-then-reload sequences. */
 static int
 mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
@@ -3856,7 +3859,7 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
                     continue;
                 }
             }
-            if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
+            if (_PyJitClose_MayInvokeDealloc(ins)) {
                 known[0] &= ~lmask_lo;
                 known[1] &= ~lmask_hi;
             }
@@ -4292,7 +4295,7 @@ _PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
             return 0;
         }
         if (ins->op == _PyJIT_OP_own_Close &&
-            (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0)
+            _PyJitClose_MayInvokeDealloc(ins))
         {
             return 0;
         }
@@ -4828,7 +4831,7 @@ mj_scan_mul_uses(const _PyJitIR *ir, uint32_t mul_k, MJMulUseScan *out)
                                    _PyJIT_EFFECT_switches_frame)) != 0 ||
                 uinfo->reentry >= _PyJIT_REENTRY_DRAINS ||
                 (u->op == _PyJIT_OP_own_Close &&
-                 (u->imm & _PyJIT_CLOSE_NODRAIN) == 0))
+                 _PyJitClose_MayInvokeDealloc(u)))
             {
                 out->guard_after_mul = 1;
             }

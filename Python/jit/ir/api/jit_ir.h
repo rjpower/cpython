@@ -590,13 +590,27 @@ typedef uint16_t _PyJitRef;
 
 /* Named own.Close immediate flags:
  *   bit 0: _PyJIT_CLOSE_NODRAIN — close without draining the finalizer queue
- *          (used inside Return.* before a subsequent drain point).
- *   bits 1..: optional proven exact-type hint for typed freelist close stubs
- *             (_PyJIT_CLOSE_TYPE_SHIFT / _PyJIT_CLOSE_TYPE_*). */
+ *          (used inside Return.* before a subsequent drain point). Note: this
+ *          does NOT prevent synchronous C tp_dealloc (which can release the
+ *          GIL, e.g. mmap_object_dealloc) or guarantee frame/heap stability.
+ *   bits 1..2: optional proven exact-type hint for typed freelist close stubs
+ *              (_PyJIT_CLOSE_TYPE_SHIFT / _PyJIT_CLOSE_TYPE_MASK / _PyJIT_CLOSE_TYPE_*).
+ *   bit 3: _PyJIT_CLOSE_SAFE_DEALLOC — proven that this own.Close cannot invoke
+ *          a GIL-releasing, Python-running, or frame/heap-mutating tp_dealloc
+ *          (either proven refcnt >= 2 or proven exact leaf no-finalizer builtin).
+ *          Always implies _PyJIT_CLOSE_NODRAIN. */
 #define _PyJIT_CLOSE_NODRAIN      1
 #define _PyJIT_CLOSE_TYPE_SHIFT   1
+#define _PyJIT_CLOSE_TYPE_MASK    0x3
 #define _PyJIT_CLOSE_TYPE_TUPLE   1
 #define _PyJIT_CLOSE_TYPE_UNICODE 2
+#define _PyJIT_CLOSE_SAFE_DEALLOC 8
+
+static inline uint8_t
+_PyJitClose_TypeHint(int64_t imm)
+{
+    return (uint8_t)((imm >> _PyJIT_CLOSE_TYPE_SHIFT) & _PyJIT_CLOSE_TYPE_MASK);
+}
 
 typedef struct {
     uint16_t op;            // _PyJitOpId
@@ -617,6 +631,15 @@ typedef struct {
      * Readers use the view, not this field. */
     int64_t imm;
 } _PyJitIns;
+
+/* Single source of truth for whether an own.Close instruction may invoke a C
+ * tp_dealloc that releases the GIL or mutates frame/heap state (P0-9). */
+static inline int
+_PyJitClose_MayInvokeDealloc(const _PyJitIns *ins)
+{
+    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
+    return (ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) == 0;
+}
 
 /* The interpreter state an exit restores */
 typedef enum {

@@ -190,7 +190,7 @@ typedef struct {
     uint8_t reg;            // arg0 register (object for close, pointer for cold call)
     uint8_t kind;           // _PyJIT_COLD_CLOSE or _PyJIT_COLD_CALL1
     int exit;               // close: exit taken when finalizers pending (-1 in JIT-M)
-    uint8_t nodrain;        // close: _PyJIT_CLOSE_NODRAIN (JIT-M) / typed hint (JIT-T)
+    uint8_t nodrain;        // close flags: bit0=NODRAIN, bit1=unicode hint, bit2=safe dealloc (no GIL release)
     int32_t ip_word;        // close: lazy instr_ptr word index, or -1
     const void *fn;         // _PyJIT_COLD_CALL1: C helper int (*)(void *)
 } _PyJitColdClose;

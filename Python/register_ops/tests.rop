@@ -369,12 +369,10 @@ macro obj.SetContainsFast(%so: Obj<Set>, %item: B)
 ^Probe(%hash: Size):
   %mask = obj.LoadField %so, Set.mask : Size
   %table = obj.LoadField %so, Set.table : Obj<Raw>
-  %hi = arith.Cast %hash : I64
-  %h1 = arith.Shr %hi, 17 : I64
-  %ht = arith.Xor %hi, %h1 : I64
-  %h2 = arith.Shr %ht, 8 : I64
-  %hmix_i = arith.Xor %ht, %h2 : I64
-  %hmix = arith.Cast %hmix_i : Size
+  %h1 = arith.ShrU %hash, 17 : Size
+  %ht = arith.Xor %hash, %h1 : Size
+  %h2 = arith.ShrU %ht, 8 : Size
+  %hmix = arith.Xor %ht, %h2 : Size
   %idx = arith.And %hmix, %mask : Size
   %off0 = arith.Shl %idx, 4 : Size
   %ekey0 = mem.Load64 %table, %off0 : Maybe<B>
@@ -385,8 +383,12 @@ macro obj.SetContainsFast(%so: Obj<Set>, %item: B)
   %hit0 = val.Same %k0, %item : Bool
   cf.Branch %hit0 -> ^Yes, ^Probe1
 ^Probe1:
-  %idx9 = arith.Add %idx, 9 : Size
-  %in_lin = arith.Le %idx9, %mask : Bool
+  %lin_probes = obj.SetLinearProbes : Size
+  %has_lin = arith.LtU 0, %lin_probes : Bool
+  cf.Branch %has_lin -> ^CheckLinBound, cold ^Slow
+^CheckLinBound:
+  %idx_lin = arith.Add %idx, %lin_probes : Size
+  %in_lin = arith.Le %idx_lin, %mask : Bool
   cf.Branch %in_lin -> ^CheckHash0, cold ^Slow
 ^CheckHash0:
   %hoff0 = arith.Add %off0, 8 : Size

@@ -14,6 +14,7 @@
 #include "pycore_frame.h"           // _PyGen_CLAIM_BOUND, a constant of the templates
 #include "pycore_interpframe.h"     // FRAME_SPECIALS_SIZE
 #include "pycore_rop_metadata.h"    // _PY_ROP_PARK, ROP_FIRST_HANDLER, ROP_NUM_ARMS
+#include "pycore_setobject.h"       // _PySET_LINEAR_PROBES
 #include "generated_jit_templates.h"
 
 static inline const _PyTraceTpl *

@@ -325,6 +325,10 @@ rule shr_zero in fold
   arith.Shr(%x, 0)
   => %x;
 
+rule shru_zero in fold
+  arith.ShrU(%x, 0)
+  => %x;
+
 rule mul_one in fold
   arith.Mul(%x, 1)
   => %x;

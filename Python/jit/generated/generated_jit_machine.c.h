@@ -35,6 +35,7 @@ const _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_arith_Xor] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_arith_Shl] = {_PyTRACE_IN_ANY, 1, 0},
     [_PyJIT_OP_arith_Shr] = {_PyTRACE_IN_ANY, 1, 0},
+    [_PyJIT_OP_arith_ShrU] = {_PyTRACE_IN_ANY, 1, 0},
     [_PyJIT_OP_arith_Eq] = {_PyTRACE_IN_REG, 0, _PyJIT_CON_FUSES},
     [_PyJIT_OP_arith_Le] = {_PyTRACE_IN_REG, 0, _PyJIT_CON_FUSES},
     [_PyJIT_OP_arith_Lt] = {_PyTRACE_IN_REG, 0, _PyJIT_CON_FUSES},

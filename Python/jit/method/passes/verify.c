@@ -17,6 +17,7 @@
 #if defined(_PY_JIT_SUPPORTED) && (!defined(NDEBUG) || defined(Py_DEBUG))
 
 #include "internal.h"
+#include "opt.h"
 
 static const char *
 mj_verify_stage_name(MJVerifyStage stage, const char *detail)
@@ -146,13 +147,30 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                                 "B%u %%%u: own.Close has non-NONE rep %u",
                                 bi, k, (unsigned)ins->rep);
                 int64_t cimm = ins->imm;
-                int64_t ctype = cimm >> _PyJIT_CLOSE_TYPE_SHIFT;
+                int64_t ctype = _PyJitClose_TypeHint(cimm);
                 int64_t valid_mask = (int64_t)_PyJIT_CLOSE_NODRAIN |
-                                     ((int64_t)0x3 << _PyJIT_CLOSE_TYPE_SHIFT);
+                                     ((int64_t)_PyJIT_CLOSE_TYPE_MASK << _PyJIT_CLOSE_TYPE_SHIFT) |
+                                     (int64_t)_PyJIT_CLOSE_SAFE_DEALLOC;
                 MJ_VERIFY_CHECK(cimm >= 0 && (cimm & ~valid_mask) == 0 &&
                                 ctype <= _PyJIT_CLOSE_TYPE_UNICODE,
                                 "B%u %%%u: own.Close has invalid imm %lld",
                                 bi, k, (long long)cimm);
+                /* Rule V58: _PyJIT_CLOSE_SAFE_DEALLOC must always imply
+                 * _PyJIT_CLOSE_NODRAIN, and any own.Close without SAFE_DEALLOC
+                 * (including plain NODRAIN) must be classified as a frame-slot
+                 * and heap effect barrier by the canonical predicates (P0-9). */
+                if ((cimm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0) {
+                    MJ_VERIFY_CHECK((cimm & _PyJIT_CLOSE_NODRAIN) != 0,
+                                    "B%u %%%u (V58): own.Close SAFE_DEALLOC without NODRAIN (imm=%lld)",
+                                    bi, k, (long long)cimm);
+                }
+                else {
+                    MJ_VERIFY_CHECK(_PyJitClose_MayInvokeDealloc(ins) &&
+                                    _PyMethodOpt_InsCanWriteFrameSlots(ir, ins) != 0 &&
+                                    _PyMethodOpt_InsHeapEffects(ins) == MJ_HEAP_ALL,
+                                    "B%u %%%u (V58): unsafe own.Close (imm=%lld) bypassed frame/heap effect barrier",
+                                    bi, k, (long long)cimm);
+                }
                 /* Rule 41: blocks terminating in MJ_TERM_EXIT_RAISE run with an
                  * active exception and must never contain a draining own.Close
                  * (missing _PyJIT_CLOSE_NODRAIN). */
@@ -801,6 +819,7 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
             mj_verify_tpl_meet(&ctx, aux[MJ_AUX_TAIL_T2], r2);
         }
         mj_verify_tpl_meet(&ctx, aux[MJ_AUX_LEAF_FB], cur);
+        mj_verify_tpl_meet(&ctx, aux[MJ_AUX_DIVERT], cur);
     }
 
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -938,42 +957,131 @@ mj_verify_viter_edge_cb(const MJBlockEdge *edge, void *vctx)
     }
 }
 
-/* Rule V55: verify virtual-iterator exit completeness across all CFG edges
- * (succ, guard, aux) from every reachable block in the live virtual region,
- * and verify MJ_VITER_ZIP2 never reloads mutable vl->seq2_slot in header-step
- * or materialization blocks (C06). */
+static int
+mj_verify_ref_only_closed(const MJBlock *b, uint32_t def_k)
+{
+    const _PyJitIR *ir = b->ir;
+    int saw_close = 0;
+    for (uint32_t j = def_k + 1; j < ir->nins; j++) {
+        const _PyJitIns *u = &ir->ins[j];
+        const _PyJitRef *ua = _PyJitIR_Operands(ir, u);
+        for (int ai = 0; ai < u->nargs; ai++) {
+            if (ua[ai] == (_PyJitRef)def_k) {
+                if (u->op != _PyJIT_OP_own_Close) {
+                    return 0;
+                }
+                saw_close = 1;
+            }
+        }
+    }
+    _PyJitRef *trefs[_PyJIT_MAX_ARGS + 2];
+    int nt = mj_block_term_refs((MJBlock *)b, trefs);
+    for (int ti = 0; ti < nt; ti++) {
+        if (*trefs[ti] == (_PyJitRef)def_k) {
+            return 0;
+        }
+    }
+    return saw_close;
+}
+
+/* Rules V55, V56, V57, V59:
+ *   V55/V59: verify virtual-iterator exit completeness across ALL CFG edges
+ *            (succ, guard, aux) from every reachable block in the live virtual
+ *            region AND the post-tag-check header-step subgraph, including
+ *            auxiliary/guard edges on EXIT_DISPATCH/EXIT_RAISE/EXIT_REDIRECT.
+ *   V56:     verify immutable viter constructor inputs (ZIP2 seq1/seq2,
+ *            ENUM dynamic start/seq1, ADJ_ZIP/SLICE seq1) are never reloaded
+ *            from mutable Frame.slots in header-step or materialization blocks.
+ *   V57:     verify cursor & diversion soundness: every body gate in a live
+ *            virtual region (including header_bid) routes through
+ *            has_viter_divert -> viter_mat_id == vid before any interpreter
+ *            exit, and pair-captured viters guard exact PyTuple_Type on header
+ *            entry before reading Tuple_items. */
 static void
 mj_verify_viter_region_v55(const MJMethod *m, int vid,
                            const MJVirtualIterLoop *vl,
                            MJVerifyStage stage, const char *detail)
 {
     uint32_t nb = m->nblocks;
+    int uses_pair = (vl->kind == MJ_VITER_ZIP2 ||
+                     (vl->kind == MJ_VITER_ENUM && !vl->has_const_start));
+
+    /* V56: Immutable constructor inputs (seq1, ZIP2 seq2, ENUM dynamic start). */
     if (vl->kind == MJ_VITER_ZIP2) {
         MJ_VERIFY_CHECK(vl->owns_seq2_capture == 1,
-                        "viter[%d] (V55): ZIP2 missing owns_seq2_capture", vid);
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            const MJBlock *b = &m->blocks[bi];
-            if (b->viter_hdr_id != vid && b->viter_mat_id != vid) {
+                        "viter[%d] (V56): ZIP2 missing owns_seq2_capture", vid);
+    }
+    if (vl->kind == MJ_VITER_ENUM && !vl->has_const_start) {
+        MJ_VERIFY_CHECK(vl->owns_start_capture == 1,
+                        "viter[%d] (V56): dynamic-start ENUM missing owns_start_capture",
+                        vid);
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        const MJBlock *b = &m->blocks[bi];
+        if (b->viter_hdr_id != vid && b->viter_mat_id != vid) {
+            continue;
+        }
+        const _PyJitIR *ir = b->ir;
+        if (ir == NULL) {
+            continue;
+        }
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op != _PyJIT_OP_obj_LoadField ||
+                ins->field != _PyJIT_FIELD_Frame_slots)
+            {
                 continue;
             }
-            const _PyJitIR *ir = b->ir;
-            if (ir == NULL) {
-                continue;
+            if (vl->kind == MJ_VITER_ZIP2 && ins->imm == vl->seq2_slot &&
+                !mj_verify_ref_only_closed(b, k))
+            {
+                mj_verify_fail(m->code, stage, detail,
+                               "viter[%d] (V56): ZIP2 block B%u reloads mutable "
+                               "seq2_slot=%d instead of captured pair in it_slot=%d",
+                               vid, bi, (int)vl->seq2_slot, (int)vl->it_slot);
+                return;
             }
-            for (uint32_t k = 0; k < ir->nins; k++) {
-                const _PyJitIns *ins = &ir->ins[k];
-                if (ins->op == _PyJIT_OP_obj_LoadField &&
-                    ins->field == _PyJIT_FIELD_Frame_slots &&
-                    ins->imm == vl->seq2_slot)
+            if (vl->kind == MJ_VITER_ENUM && !vl->has_const_start &&
+                ins->imm == vl->start_slot && !mj_verify_ref_only_closed(b, k))
+            {
+                mj_verify_fail(m->code, stage, detail,
+                               "viter[%d] (V56): ENUM block B%u reloads mutable "
+                               "start_slot=%d instead of captured pair in it_slot=%d",
+                               vid, bi, (int)vl->start_slot, (int)vl->it_slot);
+                return;
+            }
+            if (vl->seq1_slot >= 0 && ins->imm == vl->seq1_slot &&
+                !mj_verify_ref_only_closed(b, k))
+            {
+                mj_verify_fail(m->code, stage, detail,
+                               "viter[%d] (V56): block B%u reloads mutable "
+                               "seq1_slot=%d instead of captured it_slot=%d",
+                               vid, bi, (int)vl->seq1_slot, (int)vl->it_slot);
+                return;
+            }
+        }
+    }
+
+    /* V57a: Pair-captured viter headers must guard exact PyTuple_Type on
+     * it_slot before entering step_bid. */
+    if (uses_pair) {
+        const MJBlock *hb = &m->blocks[vl->header_bid];
+        const _PyJitIR *hir = hb->ir;
+        int has_tuple_guard = 0;
+        if (hir != NULL) {
+            for (uint32_t k = 0; k < hir->nins; k++) {
+                if (hir->ins[k].op == _PyJIT_OP_trace_Const &&
+                    hir->ins[k].imm == (int64_t)(uintptr_t)&PyTuple_Type)
                 {
-                    mj_verify_fail(m->code, stage, detail,
-                                   "viter[%d] (V55): ZIP2 block B%u reloads mutable "
-                                   "seq2_slot=%d instead of captured pair in it_slot=%d",
-                                   vid, bi, (int)vl->seq2_slot, (int)vl->it_slot);
-                    return;
+                    has_tuple_guard = 1;
+                    break;
                 }
             }
         }
+        MJ_VERIFY_CHECK(has_tuple_guard,
+                        "viter[%d] (V57): pair-captured header B%d missing "
+                        "exact PyTuple_Type guard before Tuple_items load",
+                        vid, vl->header_bid);
     }
 
     uint8_t *seen = PyMem_RawCalloc(nb, 1);
@@ -991,6 +1099,34 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         seen[vl->body_entry_bid] = 1;
         queue[qt++] = (uint32_t)vl->body_entry_bid;
     }
+    /* V59: Also seed the post-tag-check header-step subgraph (vl->step_bid)
+     * and check header_bid's own body gate if present (V57). */
+    const MJBlock *hb = &m->blocks[vl->header_bid];
+    if (vl->step_bid >= 0 && (uint32_t)vl->step_bid < nb &&
+        vl->step_bid != vl->header_bid && vl->step_bid != vl->done_bid &&
+        m->blocks[vl->step_bid].viter_mat_id != vid && !seen[vl->step_bid])
+    {
+        seen[vl->step_bid] = 1;
+        queue[qt++] = (uint32_t)vl->step_bid;
+    }
+    if (hb->has_body_gate) {
+        if (!hb->has_viter_divert || hb->viter_divert_bid < 0 ||
+            (uint32_t)hb->viter_divert_bid >= nb)
+        {
+            PyMem_RawFree(seen);
+            PyMem_RawFree(queue);
+            mj_verify_fail(m->code, stage, detail,
+                           "viter[%d] (V57): header block B%d has body gate "
+                           "without viter materialization diversion",
+                           vid, vl->header_bid);
+            return;
+        }
+        int32_t hdb = hb->viter_divert_bid;
+        if (m->blocks[hdb].viter_mat_id != vid && !seen[hdb]) {
+            seen[hdb] = 1;
+            queue[qt++] = (uint32_t)hdb;
+        }
+    }
     MJVerifyViterCtx vctx = {
         .m = m,
         .vl = vl,
@@ -1007,10 +1143,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         uint32_t bi = queue[qh++];
         const MJBlock *b = &m->blocks[bi];
         if (b->term == MJ_TERM_EXIT_INTERPRET ||
-            b->term == MJ_TERM_EXIT_MISS ||
-            b->term == MJ_TERM_EXIT_RAISE ||
-            b->term == MJ_TERM_EXIT_DISPATCH ||
-            b->term == MJ_TERM_EXIT_REDIRECT)
+            b->term == MJ_TERM_EXIT_MISS)
         {
             continue;
         }
@@ -1020,6 +1153,22 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         {
             continue;
         }
+        /* V57b: Every body gate inside a live virtual region must route
+         * diversion through a viter materialization trampoline. */
+        if (b->has_body_gate &&
+            (!b->has_viter_divert || b->viter_divert_bid < 0 ||
+             (uint32_t)b->viter_divert_bid >= nb))
+        {
+            PyMem_RawFree(seen);
+            PyMem_RawFree(queue);
+            mj_verify_fail(m->code, stage, detail,
+                           "viter[%d] (V57): live virtual region block B%u has "
+                           "body gate without viter materialization diversion",
+                           vid, bi);
+            return;
+        }
+        /* V59: Always traverse _PyMethodOpt_BlockForEachEdge including on
+         * EXIT_DISPATCH, EXIT_RAISE, and EXIT_REDIRECT blocks (P1-2). */
         _PyMethodOpt_BlockForEachEdge(b, mj_verify_viter_edge_cb, &vctx);
         if (vctx.bad_to >= 0) {
             vctx.bad_from = (int32_t)bi;
@@ -1032,7 +1181,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         PyMem_RawFree(seen);
         PyMem_RawFree(queue);
         mj_verify_fail(m->code, stage, detail,
-                       "viter[%d] (V55): live virtual region block B%d has "
+                       "viter[%d] (V55/V59): live virtual region block B%d has "
                        "unmaterialized edge (kind=%u) to interpreter exit B%d",
                        vid, bf, (unsigned)bk, bt);
         return;

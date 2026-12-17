@@ -555,7 +555,7 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         cb->u.cases.call_args[1] = v;
         cb->u.cases.call_args[2] = _PyMethodJit_BeConst(
             be, _PyJIT_REP_WORD,
-            (int64_t)PyValue_FromInlineInt((int64_t)run_count).bits);
+            (int64_t)_PyValue_IntBits((int64_t)run_count));
     }
     else {
         const void *helper = disturb

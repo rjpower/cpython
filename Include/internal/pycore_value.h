@@ -402,6 +402,18 @@ _PyValue_IntBits(int64_t i)
     return Py_INT_BASE | ((uintptr_t)i & ~Py_INT_BASE);
 }
 
+static inline bool
+_PyValue_TryDecodeInlineIntBits(uintptr_t bits, int64_t *out)
+{
+    PyValueBorrow v = { .bits = bits };
+    if (!PyValue_IsInlineInt(v)) {
+        return false;
+    }
+    *out = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(bits << Py_INT_SHIFT),
+                                     Py_INT_SHIFT);
+    return true;
+}
+
 static inline PyValue
 PyValue_FromInlineInt(int64_t i)
 {

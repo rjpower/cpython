@@ -2144,13 +2144,12 @@ mj_licm_mv2d_resolve_row(const MJMethod *m, const MJLicmLoopInfo *li,
         ir->ins[k0_ref].op == _PyJIT_OP_trace_Const &&
         ir->ins[k0_ref].rep == _PyJIT_REP_WORD)
     {
-        PyValueBorrow cv = {.bits = (uint64_t)ir->ins[k0_ref].imm};
-        if (PyValue_IsInlineInt(cv)) {
-            int64_t iv = PyValue_InlineInt64(cv);
-            if (iv >= 0) {
-                *out_has_const_row = 1;
-                *out_const_row = iv;
-            }
+        int64_t iv = 0;
+        if (_PyValue_TryDecodeInlineIntBits((uintptr_t)ir->ins[k0_ref].imm, &iv) &&
+            iv >= 0)
+        {
+            *out_has_const_row = 1;
+            *out_const_row = iv;
         }
     }
 }

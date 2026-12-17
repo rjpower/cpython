@@ -2310,18 +2310,8 @@ mj_rc_post_ref_uncounted(const MJBlock *b, const _PyJitIR *ir,
     {
         return 1;
     }
-    if (vi->op == _PyJIT_OP_trace_Const && vi->rep == _PyJIT_REP_WORD) {
-        PyValue w = {.bits = (uintptr_t)vi->imm};
-        if (PyValue_IsNull(w) || PyValue_IsInlineInt(w) ||
-            PyValue_IsInlineFloat(w) || PyValue_IsTaggedIndex(w))
-        {
-            return 1;
-        }
-        if (PyValue_IsPointerSpace(w) &&
-            _Py_IsImmortal(PyValue_AsKnownObjectBorrow(w)))
-        {
-            return 1;
-        }
+    if (_PyMethodOpt_InsResultIsUncounted(vi)) {
+        return 1;
     }
     int sl = -1;
     if (mj_is_cur_frame_slot_load(ir, vi, &sl) && sl >= 0 && sl < 64 &&

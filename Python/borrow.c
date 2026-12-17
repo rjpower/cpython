@@ -384,7 +384,7 @@ borrow_box_matches_inline(PyObject *box, PyValue old)
         if (!PyLong_CheckExact(box)) {
             return 0;
         }
-        return PyValue_FromObjectBorrow(box).bits == old.bits;
+        return PyValue_Is(PyValue_FromObjectBorrow(box), old);
     }
     assert(PyValue_IsInlineFloat(old));
     if (!PyFloat_CheckExact(box)) {

@@ -11,7 +11,8 @@ extern "C" {
 #include "pycore_honesty.h"         // Py_HONESTY_SCOPES
 #include "pycore_jit_config.h"      // _PyTrace_IsStress
 #include "jit_asm.h"                // _PyJitAsm, _PyJitFixup, _PyJitCfiRow
-#include "jit_facts.h"              // _PyJitFacts
+#include "jit_facts.h"
+#include "jit_simplify.h"              // _PyJitFacts
 #include "jit_osr.h"                // _PyJitPatchSaved
 
 /* The trace backend's target interface (pyjit/design/
@@ -377,6 +378,14 @@ _PyJitCodegen_CanFuseCmp(const _PyJitCodegen *c, uint32_t k)
     return c->uses != NULL && c->uses[k] == 1 && k + 1 < ir->nins &&
            ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
            _PyJitV_trace_Guard_of(ir, k + 1).cond == k;
+}
+
+/* Match arith.SameBool(bool_ref, 0/1) or arith.{Eq,Ne}(bool_ref, 0/1). */
+static inline int
+_PyJitCodegen_MatchBoolConstCmp(const _PyJitIR *ir, const _PyJitIns *ins,
+                                _PyJitRef bool_ref, int *out_neg)
+{
+    return _PyJitSimplify_MatchBoolConstCmp(ir, ins, bool_ref, out_neg);
 }
 
 static inline int

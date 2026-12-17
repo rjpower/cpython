@@ -4985,6 +4985,135 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     return m->failed ? -1 : 0;
 }
 
+/* Specialized ForIter.Range lowering:
+ * Emits the exact inline int51 fast path with `IntOutsideInline` exiting
+ * directly to `exit_interpret(w)` (restartable before mutating RangeIter or
+ * dst_slot) instead of an inline cold BoxI64 rejoin into the hot loop body.
+ * Keeping the boxed >51-bit path out of the loop CFG allows dom_opt +
+ * ElideRcPost to prove dst_slot is always_uncounted / always_int across the
+ * loop, eliminating the per-iteration dynamic own.Close(old_dst) and redundant
+ * BothInlineInt(i) guards in loop bodies.
+ * Returns 1 if handled, 0 to fall back to generic template, -1 on error. */
+int
+_PyMethodSpecial_ExpandForIterRange(MJMethod *m, uint32_t w, int32_t entry_bid)
+{
+#if SIZEOF_VOID_P > 4
+    static_assert(sizeof(((_PyRangeIterObject *)0)->start) == 8 &&
+                  sizeof(((_PyRangeIterObject *)0)->step) == 8 &&
+                  sizeof(((_PyRangeIterObject *)0)->len) == 8,
+                  "ForIter.Range lowering requires 64-bit long");
+    _PyIRWord word = m->words[w];
+    int dst_slot = (int)IR_A(word);
+    int recv_slot = (int)IR_B(word);
+    int cur_slot = recv_slot + 1;
+    if (dst_slot == recv_slot || dst_slot == cur_slot) {
+        return 0;
+    }
+    int done_w = _PyMethodJit_StaticTarget(m->words, w);
+    int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + 1);
+    int32_t done_bid = _PyMethodJit_TargetWordBlock(m, (uint32_t)done_w);
+    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+    int32_t interp_bid = _PyMethodJit_GetInterpretBlock(m, w);
+    if (next_bid < 0 || done_bid < 0 || miss_bid < 0 || interp_bid < 0) {
+        return -1;
+    }
+    int is_cold = m->blocks[entry_bid].is_cold;
+    int32_t step_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t exhaust_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    if (step_bid < 0 || exhaust_bid < 0) {
+        return -1;
+    }
+    uint16_t next_slot = 0;
+    uint16_t tpl_base = 0;
+    if (!special_try_alloc_tpl(m, &next_slot, 2, &tpl_base)) {
+        m->failed = 1;
+        return -1;
+    }
+    uint16_t obj_tpl = tpl_base;
+    uint16_t len_tpl = (uint16_t)(tpl_base + 1u);
+
+    /* Entry: check exact range_iterator and len > 0. */
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, entry_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef recv = _PyMethodJit_BeLoadHome(&be, recv_slot);
+    if (_PyMethodJit_BeEmitGuard(
+            &be,
+            _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_IsObject,
+                                     _PyJIT_REP_BOOL, recv),
+            miss_bid) < 0)
+    {
+        return -1;
+    }
+    _PyJitRef robj = _PyMethodJit_BeEmitUnary(
+        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, recv);
+    _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+        &be, robj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, tp,
+                     _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)&PyRangeIter_Type),
+                     miss_bid) < 0)
+    {
+        return -1;
+    }
+    _PyMethodJit_BeStoreTpl(&be, obj_tpl, robj);
+    _PyJitRef rlen = _PyMethodJit_BeLoadFieldCached(
+        &be, robj, _PyJIT_FIELD_RangeIter_len, _PyJIT_REP_I64, -1);
+    _PyMethodJit_BeStoreTpl(&be, len_tpl, rlen);
+    _PyJitRef more = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Lt, _PyJIT_REP_BOOL,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0), rlen);
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = more;
+    be_block(&be)->succ[0] = step_bid;
+    be_block(&be)->succ[1] = exhaust_bid;
+
+    /* Step: guard int51 (restartable -> interp_bid before mutating RangeIter),
+     * advance start/len, and publish inline int to dst_slot. */
+    MJBlockEmit sbe;
+    _PyMethodJit_BeInit(&sbe, m, step_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef sobj = _PyMethodJit_BeLoadTpl(&sbe, obj_tpl, _PyJIT_REP_PTR);
+    _PyJitRef rstart = _PyMethodJit_BeLoadFieldCached(
+        &sbe, sobj, _PyJIT_FIELD_RangeIter_start, _PyJIT_REP_I64, -1);
+    if (be_guard_inline_i64(&sbe, rstart, interp_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef rstep = _PyMethodJit_BeLoadFieldCached(
+        &sbe, sobj, _PyJIT_FIELD_RangeIter_step, _PyJIT_REP_I64, -1);
+    _PyJitRef rnext = be_arith_i64(&sbe, _PyJIT_OP_arith_Add, rstart, rstep);
+    _PyMethodJit_BeInitField(&sbe, sobj, _PyJIT_FIELD_RangeIter_start, -1, rnext);
+    _PyJitRef slen = _PyMethodJit_BeLoadTpl(&sbe, len_tpl, _PyJIT_REP_I64);
+    _PyJitRef rleft = be_arith_i64(&sbe, _PyJIT_OP_arith_Sub, slen,
+                                   _PyMethodJit_BeConst(&sbe, _PyJIT_REP_I64, 1));
+    _PyMethodJit_BeInitField(&sbe, sobj, _PyJIT_FIELD_RangeIter_len, -1, rleft);
+    _PyJitRef rval = _PyMethodJit_BeEmitUnary(
+        &sbe, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, rstart);
+    _PyJitRef old_dst = _PyMethodJit_BeLoadHome(&sbe, dst_slot);
+    _PyMethodJit_BeStoreHome(&sbe, dst_slot, rval);
+    _PyMethodJit_BeClose(&sbe, old_dst);
+    be_block(&sbe)->term = MJ_TERM_JUMP;
+    be_block(&sbe)->succ[0] = next_bid;
+
+    /* Exhausted: retire spent iterator pair -> done_bid. */
+    MJBlockEmit ebe;
+    _PyMethodJit_BeInit(&ebe, m, exhaust_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef zword = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
+    _PyJitRef er = _PyMethodJit_BeLoadHome(&ebe, recv_slot);
+    _PyMethodJit_BeStoreHome(&ebe, recv_slot, zword);
+    _PyJitRef ec = _PyMethodJit_BeLoadHome(&ebe, cur_slot);
+    _PyMethodJit_BeStoreHome(&ebe, cur_slot, zword);
+    _PyMethodJit_BeClose(&ebe, er);
+    _PyMethodJit_BeClose(&ebe, ec);
+    be_block(&ebe)->term = MJ_TERM_JUMP;
+    be_block(&ebe)->succ[0] = done_bid;
+    return m->failed ? -1 : 1;
+#else
+    (void)m;
+    (void)w;
+    (void)entry_bid;
+    return 0;
+#endif
+}
+
 /* ---- Unboxed ForIter.DictItems + Unpack(2) & ForIter.Slot DictKeys/Values -- */
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4

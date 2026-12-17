@@ -112,6 +112,14 @@ PyAPI_FUNC(int) _PyJitFold_IsCompareOp(uint16_t op);
 PyAPI_FUNC(int) _PyJitFold_InvertCompareOp(uint16_t op, uint16_t *inv_op,
                                            int *swap, int *comm);
 
+/* Match arith.SameBool(bool_ref, 0/1) or arith.{Eq,Ne}(bool_ref, 0/1) where
+ * bool_ref has _PyJIT_REP_BOOL (or any rep for SameBool).  Sets *out_neg = 1
+ * iff the op logically negates bool_ref. */
+PyAPI_FUNC(int) _PyJitSimplify_MatchBoolConstCmp(const _PyJitIR *ir,
+                                                 const _PyJitIns *ins,
+                                                 _PyJitRef bool_ref,
+                                                 int *out_neg);
+
 /* Evaluate a test op's _PyJitOpInfo.tests[] and .sufficient[] against `query`:
  *   returns  1 if proven true,
  *            0 if proven false,

@@ -56,14 +56,27 @@ can_fuse_samebool(_PyJitCodegen *c, _PyJitRef k)
         return 0;
     }
     uint32_t nxt = next_non_const(ir, k);
-    if (nxt != c->end[k] || nxt >= ir->nins ||
-        ir->ins[nxt].op != _PyJIT_OP_arith_SameBool ||
-        has_hold_between(c, k, nxt)) {
+    if (nxt != c->end[k] || nxt >= ir->nins || has_hold_between(c, k, nxt)) {
         return 0;
     }
-    _PyJitV_arith_SameBool sb = _PyJitV_arith_SameBool_of(ir, (_PyJitRef)nxt);
-    int32_t imm;
-    return sb.a == k && const_imm32(c, sb.b, &imm) && (imm == 0 || imm == 1);
+    return _PyJitCodegen_MatchBoolConstCmp(ir, &ir->ins[nxt], k, NULL);
+}
+
+static void test_done(_PyJitCodegen *c, _PyJitRef k, int cc);
+
+static int
+try_fuse_bool_cmp(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    int neg = 0;
+    if (c->fused_cc < 0 || c->fused_value == _PyJIT_NO_REF ||
+        !_PyJitCodegen_MatchBoolConstCmp(c->ir, ins, c->fused_value, &neg))
+    {
+        return 0;
+    }
+    int cc = neg ? x64_negate_cc(c->fused_cc) : c->fused_cc;
+    c->fused_value = _PyJIT_NO_REF;
+    test_done(c, k, cc);
+    return 1;
 }
 
 /* The end of a test that leaves cc set: the flags for the guard, CFG branch,
@@ -1587,15 +1600,10 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             return;
         }
         case _PyJIT_OP_arith_SameBool: {
-            _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_of(ir, k);
-            int32_t imm;
-            if (c->fused_value == v.a && const_imm32(c, v.b, &imm) &&
-                (imm == 0 || imm == 1)) {
-                int cc = imm == 0 ? x64_negate_cc(c->fused_cc) : c->fused_cc;
-                c->fused_value = _PyJIT_NO_REF;
-                test_done(c, k, cc);
+            if (try_fuse_bool_cmp(c, k, ins)) {
                 return;
             }
+            _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_of(ir, k);
             compare(c, k, v.a, v.b, CC_E);
             return;
         }
@@ -2770,11 +2778,17 @@ lower_compare(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     const _PyJitIR *ir = c->ir;
     switch (ins->op) {
         case _PyJIT_OP_arith_Eq: {
+            if (try_fuse_bool_cmp(c, k, ins)) {
+                return;
+            }
             _PyJitV_arith_Eq v = _PyJitV_arith_Eq_of(ir, k);
             compare(c, k, v.a, v.b, CC_E);
             return;
         }
         case _PyJIT_OP_arith_Ne: {
+            if (try_fuse_bool_cmp(c, k, ins)) {
+                return;
+            }
             _PyJitV_arith_Ne v = _PyJitV_arith_Ne_of(ir, k);
             compare(c, k, v.a, v.b, CC_NE);
             return;

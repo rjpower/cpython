@@ -5526,7 +5526,14 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
                 return -1;
             }
             int inlined = 0;
-            if (!is_baseline && _PyMethodInline_IsCandidateHandler(h)) {
+            if (!is_baseline && h == ROP_HANDLER_ForIter_Range &&
+                m->winfo[w].ebb_next == UINT32_MAX) {
+                inlined = _PyMethodSpecial_ExpandForIterRange(m, w, ebb_bid);
+                if (inlined < 0) {
+                    return -1;
+                }
+            }
+            if (inlined == 0 && !is_baseline && _PyMethodInline_IsCandidateHandler(h)) {
                 inlined = _PyMethodJit_TryInlineCall(m, w, h, &ebb_be);
                 if (inlined < 0) {
                     return -1;

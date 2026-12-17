@@ -560,6 +560,7 @@ PYTHON_OBJS=	\
 		Python/jit/method/passes/opt.o \
 		Python/jit/method/passes/pea.o \
 		Python/jit/method/passes/verify.o \
+		Python/jit/method/snap.o \
 		Python/jit/method/codegen.o \
 		Python/jit/trace/manager.o \
 		Python/jit/trace/policy.o \
@@ -3681,7 +3682,10 @@ Python/jit/method/inline_vframe.o: $(srcdir)/Python/jit/method/inline_vframe.c $
 Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(srcdir)/Python/jit/method/special.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS)
+Python/jit/method/snap.o: $(srcdir)/Python/jit/method/snap.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/snap.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h

@@ -272,6 +272,22 @@ class TestIter33BMlirConsolidate(unittest.TestCase):
             self.assertEqual(sum_mv2d(mv, False), expected)
         self.assertEqual(sum_mv2d(mv, True), expected)
 
+    def test_v66_post_guard_uncounted_dup_elision(self):
+        """An owned own.Dup transferred before an inline-int guard may be
+        reused directly after the guard once elide_rc proves it uncounted."""
+        def swap_and_return(a):
+            x = a
+            y = x + 1
+            z = y
+            a, z = z, a
+            return x, y, z, a
+
+        for i in range(80):
+            self.assertEqual(swap_and_return(i), (i, i + 1, i, i + 1))
+        # Also exercise the guard-fail path with a heap-allocated big int.
+        big = 1 << 100
+        self.assertEqual(swap_and_return(big), (big, big + 1, big, big + 1))
+
 
 if __name__ == "__main__":
     unittest.main()

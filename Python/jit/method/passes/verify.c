@@ -1914,8 +1914,8 @@ mj_verify_block_guard_coupling_v61(const MJMethod *m, const MJBlock *b,
 }
 
 static int
-mj_v66_is_uncounted_at_end(const MJBlock *b, uint32_t k,
-                           _PyJitFacts *facts, int *facts_ready)
+mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
+                       _PyJitFacts *facts, int *facts_ready)
 {
     const _PyJitIR *ir = b->ir;
     const _PyJitIns *ins = &ir->ins[k];
@@ -1962,12 +1962,12 @@ mj_v66_is_uncounted_at_end(const MJBlock *b, uint32_t k,
         }
     }
     if (*facts_ready == 1) {
-        if (_PyJitFacts_Uncounted(facts, (_PyJitRef)k, ir->nins)) {
+        if (_PyJitFacts_Uncounted(facts, (_PyJitRef)k, at)) {
             return 1;
         }
         if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
             _PyJitRef src = _PyJitIR_Operands(ir, ins)[0];
-            if (src < k && _PyJitFacts_Uncounted(facts, src, ir->nins)) {
+            if (src < k && _PyJitFacts_Uncounted(facts, src, at)) {
                 return 1;
             }
         }
@@ -1975,9 +1975,25 @@ mj_v66_is_uncounted_at_end(const MJBlock *b, uint32_t k,
     return 0;
 }
 
+static int
+mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
+                   const uint8_t *state, _PyJitFacts *facts,
+                   int *facts_ready)
+{
+    if (state[o] == 1 || state[o] == 4) {
+        return 1;
+    }
+    /* After a mid-block guard proves `o` uncounted (e.g. inline int), elide_rc
+     * may elide a subsequent own.Dup(o) and reuse `o` directly even though `o`
+     * was already transferred while potentially counted before the guard. */
+    return state[o] == 3 &&
+           mj_v66_is_uncounted_at(b, o, at, facts, facts_ready);
+}
+
 static void
 mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
                                   const _PyJitRef *owner_of, uint8_t *state,
+                                  _PyJitFacts *v66_facts, int *v66_facts_ready,
                                   MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
@@ -2004,7 +2020,8 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
                     _PyJitRef r = b->u.cases.call_args[i];
                     if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
                         _PyJitRef o = owner_of[r];
-                        MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+                        MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, nins, state,
+                                                           v66_facts, v66_facts_ready),
                                         "B%u (V66/B3): double-consume (CASES %s arg %d) of owned SSA temp %%%u (state=%u)",
                                         bi, _PyJit_Ops[b->u.cases.call_op].name,
                                         i, (unsigned)o, (unsigned)state[o]);
@@ -2018,7 +2035,8 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
         _PyJitRef r = b->u.gen_suspend.value;
         if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
             _PyJitRef o = owner_of[r];
-            MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+            MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, nins, state,
+                                               v66_facts, v66_facts_ready),
                             "B%u (V66/B3): double-consume (GEN_SUSPEND) of owned SSA temp %%%u (state=%u)",
                             bi, (unsigned)o, (unsigned)state[o]);
             state[o] = 3;
@@ -2028,7 +2046,8 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
         _PyJitRef r = b->u.gen_return.value;
         if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
             _PyJitRef o = owner_of[r];
-            MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+            MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, nins, state,
+                                               v66_facts, v66_facts_ready),
                             "B%u (V66/B3): double-consume (GEN_RETURN) of owned SSA temp %%%u (state=%u)",
                             bi, (unsigned)o, (unsigned)state[o]);
             state[o] = 3;
@@ -2050,11 +2069,9 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
     }
 
     /* 6. Verify zero leaked counted owned SSA temps at block end. */
-    _PyJitFacts v66_facts;
-    int v66_facts_ready = 0;
     for (uint32_t k = 0; k < nins; k++) {
         if (state[k] == 1 &&
-            !mj_v66_is_uncounted_at_end(b, k, &v66_facts, &v66_facts_ready))
+            !mj_v66_is_uncounted_at(b, k, nins, v66_facts, v66_facts_ready))
         {
             MJ_VERIFY_CHECK(state[k] != 1,
                             "B%u %%%u (V66/B3): leaked owned SSA temp (%s) without close/store/transfer/snapshot",
@@ -2123,6 +2140,8 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
     for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
         slot_owner[s] = _PyJIT_NO_REF;
     }
+    _PyJitFacts v66_facts;
+    int v66_facts_ready = 0;
 
     /* state values:
      *   0 = not owned
@@ -2171,7 +2190,8 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
                 state[old_o] = 1;
             }
             if (o != _PyJIT_NO_REF && o != old_o) {
-                MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+                MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
+                                                   &v66_facts, &v66_facts_ready),
                                 "B%u %%%u (V66/B3): double-consume (Frame.slots[%d]) of owned SSA temp %%%u (state=%u)",
                                 bi, k, cur_sl, (unsigned)o, (unsigned)state[o]);
                 state[o] = 3;
@@ -2229,7 +2249,8 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
              * (initialized via own.Dup -> obj.InitField in inline alloc). */
             _PyJitRef o = owner_of[args[ins->nargs - 1]];
             if (o != _PyJIT_NO_REF) {
-                MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+                MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
+                                                   &v66_facts, &v66_facts_ready),
                                 "B%u %%%u (V66/B3): double-consume (store %s) of owned SSA temp %%%u (state=%u)",
                                 bi, k, _PyJit_Fields[ins->field].name,
                                 (unsigned)o, (unsigned)state[o]);
@@ -2241,7 +2262,8 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         {
             _PyJitRef o = owner_of[args[1]];
             if (o != _PyJIT_NO_REF) {
-                MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+                MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
+                                                   &v66_facts, &v66_facts_ready),
                                 "B%u %%%u (V66/B3): double-consume (mem.Store64) of owned SSA temp %%%u (state=%u)",
                                 bi, k, (unsigned)o, (unsigned)state[o]);
                 state[o] = 3;
@@ -2253,7 +2275,8 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
                     if ((info->spends & (1u << i)) != 0 && args[i] < k) {
                         _PyJitRef o = owner_of[args[i]];
                         if (o != _PyJIT_NO_REF) {
-                            MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+                            MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
+                                                               &v66_facts, &v66_facts_ready),
                                             "B%u %%%u (V66/B3): double-consume (%s arg %d) of owned SSA temp %%%u (state=%u)",
                                             bi, k, info->name, i,
                                             (unsigned)o, (unsigned)state[o]);
@@ -2282,7 +2305,9 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         }
     }
 
-    mj_v66_check_term_snaps_and_leaks(m, b, owner_of, state, stage, detail);
+    mj_v66_check_term_snaps_and_leaks(m, b, owner_of, state,
+                                      &v66_facts, &v66_facts_ready,
+                                      stage, detail);
 
     if (owner_of != owner_stack) {
         PyMem_RawFree(owner_of);

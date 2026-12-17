@@ -145,6 +145,18 @@ extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
 /* ---- opt.c: frame-slot predicates & dominator fact helpers ------------- */
 extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
+/* Single canonical known-zero temp-slot forward must-analysis (opt.c).
+ * Consumed by both _PyMethodPass_SinkTempCopies (opt.c) and
+ * _PyMethodSnap_BuildPlan (snap.c); uses MJBlockEdge.depart_ins directly
+ * for exact mid-block guard transfer, fails closed on non-convergence,
+ * and verifies fixpoint convergence under debug/assert builds (V64). */
+extern void _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir,
+                                              const _PyJitIns *ins,
+                                              int nfixed, uint64_t kz[2]);
+extern uint64_t (*_PyMethodOpt_ComputeKnownZero(
+    MJMethod *m, const uint8_t *reachable, uint32_t nb,
+    int32_t w0_entry_block, const MJDomTree *dt_opt,
+    int nfixed, int nslots))[2];
 /* Prove that Frame.slots[slot] is overwritten/cleared inside block `b` from
  * `start_k` onward with zero intervening deopt guards (except an optional
  * proven-redundant `allow_guard_k`), raising ops, or frame-slot observers. */

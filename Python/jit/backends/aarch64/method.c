@@ -1038,8 +1038,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             continue;
         }
         int32_t pw = cc->ip_word;
-        int is_nodrain = (cc->nodrain & 1u) != 0;
-        int is_safe_dealloc = (cc->nodrain & 4u) != 0;
+        int is_nodrain = cc->nodrain != 0;
+        int is_safe_dealloc = cc->safe_dealloc != 0;
         int *target_lbl = is_nodrain
             ? (pw >= 0 ? &shared_nodrain_ip : &shared_nodrain)
             : (pw >= 0 ? &shared_drain_ip : &shared_drain);

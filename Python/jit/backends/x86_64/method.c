@@ -1351,20 +1351,15 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     _PyJitAsm_Bind(&c->a, done);
     if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
                        sizeof(_PyJitColdClose)) == 0) {
-        uint8_t nodrain = (ins->imm & _PyJIT_CLOSE_NODRAIN) ? 1 : 0;
-        if (typed == _PyJIT_CLOSE_TYPE_UNICODE && nodrain != 0) {
-            nodrain |= 2u;
-        }
-        if (!_PyJitClose_MayInvokeDealloc(ins)) {
-            nodrain |= 4u;
-        }
         c->colds[c->ncolds++] = (_PyJitColdClose){
             .label = cold,
             .back = done,
             .reg = (uint8_t)r,
             .kind = _PyJIT_COLD_CLOSE,
             .exit = -1,
-            .nodrain = nodrain,
+            .nodrain = (ins->imm & _PyJIT_CLOSE_NODRAIN) ? 1 : 0,
+            .safe_dealloc = !_PyJitClose_MayInvokeDealloc(ins) ? 1 : 0,
+            .typed_hint = typed,
             .ip_word = -1,
             .fn = NULL,
         };
@@ -2007,9 +2002,10 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 continue;
             }
             int32_t pw = cc->ip_word;
-            int is_nodrain = (cc->nodrain & 1u) != 0;
-            int is_unicode = (cc->nodrain & 2u) != 0 && unicode_fn != NULL && pw < 0;
-            int is_safe_dealloc = (cc->nodrain & 4u) != 0;
+            int is_nodrain = cc->nodrain != 0;
+            int is_unicode = cc->typed_hint == _PyJIT_CLOSE_TYPE_UNICODE &&
+                             is_nodrain && unicode_fn != NULL && pw < 0;
+            int is_safe_dealloc = cc->safe_dealloc != 0;
             assert(cc->exit < 0);
             _PyJitAsm_Bind(&c->a, cc->label);
             if (!is_safe_dealloc && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
@@ -2053,8 +2049,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             continue;
         }
         int32_t pw = cc->ip_word;
-        int is_nodrain = (cc->nodrain & 1u) != 0;
-        int is_safe_dealloc = (cc->nodrain & 4u) != 0;
+        int is_nodrain = cc->nodrain != 0;
+        int is_safe_dealloc = cc->safe_dealloc != 0;
         int *target_lbl;
         if (is_nodrain) {
             target_lbl = pw >= 0 ? &shared_nodrain_ip : &shared_nodrain;

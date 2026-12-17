@@ -91,7 +91,8 @@ test_done(_PyJitCodegen *c, _PyJitRef k, int cc)
 
 static void
 push_cold_entry(_PyJitCodegen *c, int cold, int done, int arg_reg,
-                uint8_t kind, int exit_lbl, uint8_t aux, const void *fn)
+                uint8_t kind, int exit_lbl, uint8_t nodrain,
+                uint8_t safe_dealloc, uint8_t typed_hint, const void *fn)
 {
     if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
                        sizeof(_PyJitColdClose)) == 0)
@@ -102,7 +103,9 @@ push_cold_entry(_PyJitCodegen *c, int cold, int done, int arg_reg,
         cc.reg = (uint8_t)arg_reg;
         cc.kind = kind;
         cc.exit = exit_lbl;
-        cc.nodrain = aux;
+        cc.nodrain = nodrain;
+        cc.safe_dealloc = safe_dealloc;
+        cc.typed_hint = typed_hint;
         cc.ip_word = -1;
         cc.fn = fn;
         c->colds[c->ncolds++] = cc;
@@ -113,7 +116,8 @@ static void
 trace_push_cold_call1(_PyJitCodegen *c, int cold, int done, int arg_reg,
                       const void *fn, int fail_label)
 {
-    push_cold_entry(c, cold, done, arg_reg, _PyJIT_COLD_CALL1, fail_label, 0, fn);
+    push_cold_entry(c, cold, done, arg_reg, _PyJIT_COLD_CALL1, fail_label,
+                    0, 0, 0, fn);
 }
 
 static int
@@ -704,7 +708,7 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain,
     patch_skips(c, sk, nsk);
     _PyJitAsm_Bind(&c->a, done);
     push_cold_entry(c, cold, done, r, _PyJIT_COLD_CLOSE, exit,
-                    (exit >= 0) ? typed : nodrain, NULL);
+                    nodrain, 0, typed, NULL);
 }
 #endif
 

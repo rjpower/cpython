@@ -27,297 +27,7 @@
 #include "opt.h"
 #include "snap.h"
 
-/* ---- Known-zero temp-slot forward dataflow (kz_in) --------------------- */
-
-typedef struct {
-    uint64_t (*kz_in)[2];
-    const uint64_t *src_out;
-    const uint8_t *guard_seen;
-    uint32_t nb;
-    int changed;
-} MJSnapKzCtx;
-
-static void
-mj_snap_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
-                       const uint64_t src[2], int *changed)
-{
-    if (target < 0 || (uint32_t)target >= nb) {
-        return;
-    }
-    uint32_t t = (uint32_t)target;
-    uint64_t o0 = kz_in[t][0];
-    uint64_t o1 = kz_in[t][1];
-    kz_in[t][0] &= src[0];
-    kz_in[t][1] &= src[1];
-    if (kz_in[t][0] != o0 || kz_in[t][1] != o1) {
-        *changed = 1;
-    }
-}
-
-static void
-mj_snap_kz_meet_cb(const MJBlockEdge *edge, void *vctx)
-{
-    MJSnapKzCtx *kc = (MJSnapKzCtx *)vctx;
-    if (edge->target < 0 || (uint32_t)edge->target >= kc->nb) {
-        return;
-    }
-    static const uint64_t empty_kz[2] = {0, 0};
-    if (edge->kind == MJ_EDGE_SUCC) {
-        mj_snap_kz_meet_target(kc->kz_in, kc->nb, edge->target,
-                               kc->src_out, &kc->changed);
-    }
-    else if (edge->kind == MJ_EDGE_GUARD) {
-        /* Guard edges whose departure snapshot was already met at their exact
-         * mid-block instruction are handled during instruction transfer; any
-         * unreferenced guard edge conservatively receives empty known-zero. */
-        if (kc->guard_seen == NULL || edge->idx >= MJ_MAX_BLOCK_GUARDS ||
-            !kc->guard_seen[edge->idx])
-        {
-            mj_snap_kz_meet_target(kc->kz_in, kc->nb, edge->target,
-                                   empty_kz, &kc->changed);
-        }
-    }
-    else {
-        /* MJ_EDGE_AUX (body-gate diversion, fast-call continuations, etc.):
-         * conservatively transfer empty known-zero state (P1-11). */
-        mj_snap_kz_meet_target(kc->kz_in, kc->nb, edge->target,
-                               empty_kz, &kc->changed);
-    }
-}
-
-static inline int
-mj_snap_call_writes_slots_directly(uint16_t op)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    return info->binds_args || info->dead_frame ||
-           ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
-            _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots));
-}
-
-static void
-mj_snap_kz_transfer_ins(const _PyJitIR *ir, const _PyJitIns *ins,
-                        int nfixed, uint64_t kz[2])
-{
-    int sl = -1;
-    if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-        if (sl >= nfixed && sl < MJ_DEAD_STORE_SLOTS) {
-            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
-            uint64_t bit = UINT64_C(1) << (sl & 63);
-            if (val < ir->nins && ir->ins[val].op == _PyJIT_OP_trace_Const &&
-                ir->ins[val].imm == 0)
-            {
-                kz[sl >> 6] |= bit;
-            }
-            else {
-                kz[sl >> 6] &= ~bit;
-            }
-        }
-        return;
-    }
-    if (ins->op == _PyJIT_OP_obj_AddressAt &&
-        ins->field == _PyJIT_FIELD_Frame_slots)
-    {
-        if (ins->imm >= nfixed && ins->imm < MJ_DEAD_STORE_SLOTS) {
-            kz[ins->imm >> 6] &= ~(UINT64_C(1) << (ins->imm & 63));
-        }
-        else if (ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
-            kz[0] = 0;
-            kz[1] = 0;
-        }
-        return;
-    }
-    if ((kz[0] | kz[1]) == 0) {
-        return;
-    }
-    if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
-        ins->field == _PyJIT_FIELD_Frame_slots)
-    {
-        kz[0] = 0;
-        kz[1] = 0;
-        return;
-    }
-    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    if (info->binds_args || info->dead_frame ||
-        ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
-         _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots)) ||
-        (_PyJitOp_IsRawMem(ins->op) && _PyJitOp_IsStore(ins->op) &&
-         _PyMethodOpt_RawMemCanWriteFrameSlots(ir, ins)))
-    {
-        kz[0] = 0;
-        kz[1] = 0;
-    }
-}
-
-static void
-mj_snap_kz_transfer_and_meet(const MJBlock *b, int nfixed,
-                             const uint64_t in_kz[2],
-                             uint64_t (*kz_in)[2], uint32_t nb,
-                             int *changed)
-{
-    uint64_t out_kz[2] = { in_kz[0], in_kz[1] };
-    uint8_t guard_seen[MJ_MAX_BLOCK_GUARDS];
-    uint16_t ng = b->nguards < MJ_MAX_BLOCK_GUARDS ? b->nguards : MJ_MAX_BLOCK_GUARDS;
-    if (ng > 0) {
-        memset(guard_seen, 0, ng);
-    }
-    const _PyJitIR *ir = b->ir;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
-        /* P1-11: Guard edges depart BEFORE this instruction completes, so meet
-         * the exact mid-block known-zero state (never the block-end state!). */
-        if (ins->snap != _PyJIT_NO_SNAP && ins->snap < ng) {
-            guard_seen[ins->snap] = 1;
-            mj_snap_kz_meet_target(kz_in, nb, b->guard_targets[ins->snap],
-                                   out_kz, changed);
-        }
-        mj_snap_kz_transfer_ins(ir, ins, nfixed, out_kz);
-    }
-    if (b->term == MJ_TERM_CASES) {
-        if (mj_snap_call_writes_slots_directly(b->u.cases.call_op)) {
-            out_kz[0] = 0;
-            out_kz[1] = 0;
-        }
-    }
-    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT ||
-             b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_MATERIALIZE ||
-             b->term == MJ_TERM_EXIT_DISPATCH || b->term == MJ_TERM_GEN_SUSPEND)
-    {
-        out_kz[0] = 0;
-        out_kz[1] = 0;
-    }
-    MJSnapKzCtx kctx = {
-        .kz_in = kz_in,
-        .src_out = out_kz,
-        .guard_seen = (ng > 0) ? guard_seen : NULL,
-        .nb = nb,
-        .changed = 0,
-    };
-    _PyMethodOpt_BlockForEachEdge(b, mj_snap_kz_meet_cb, &kctx);
-    *changed |= kctx.changed;
-}
-
-static uint64_t (*
-mj_snap_compute_kz(MJMethod *m, const uint8_t *reachable,
-                   int32_t w0_entry_block, int nfixed, int nslots))[2]
-{
-    uint32_t nb = m->nblocks;
-    uint64_t (*kz_in)[2] = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t[2]));
-    if (kz_in == NULL) {
-        return NULL;
-    }
-
-    uint64_t temp_mask[2] = {0, 0};
-    for (int s = nfixed; s < nslots; s++) {
-        temp_mask[s >> 6] |= UINT64_C(1) << (s & 63);
-    }
-
-    MJDomTree dt;
-    memset(&dt, 0, sizeof(dt));
-    int built_dom = _PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL);
-    int have_dom = (built_dom > 0 && dt.nb == nb && dt.is_must_ext != NULL);
-
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        if (!reachable[bi]) {
-            kz_in[bi][0] = 0;
-            kz_in[bi][1] = 0;
-        }
-        else if ((int32_t)bi == w0_entry_block) {
-            kz_in[bi][0] = temp_mask[0];
-            kz_in[bi][1] = temp_mask[1];
-        }
-        else if (have_dom) {
-            if (dt.is_must_ext[bi] &&
-                (dt.is_jw_hdr == NULL || !dt.is_jw_hdr[bi]))
-            {
-                kz_in[bi][0] = 0;
-                kz_in[bi][1] = 0;
-            }
-            else {
-                kz_in[bi][0] = temp_mask[0];
-                kz_in[bi][1] = temp_mask[1];
-            }
-        }
-        else if (m->blocks[bi].py_word >= 0 && !m->blocks[bi].no_ext_entry) {
-            kz_in[bi][0] = 0;
-            kz_in[bi][1] = 0;
-        }
-        else {
-            kz_in[bi][0] = temp_mask[0];
-            kz_in[bi][1] = temp_mask[1];
-        }
-        /* Conservatively clear any slot with sunk copies from predecessor. */
-        for (uint8_t si = 0; si < m->blocks[bi].nsunk_copies; si++) {
-            uint16_t d = m->blocks[bi].sunk_dst[si];
-            if (d < MJ_DEAD_STORE_SLOTS) {
-                kz_in[bi][d >> 6] &= ~(UINT64_C(1) << (d & 63));
-            }
-        }
-    }
-
-    int converged = 0;
-    for (int iter = 0; iter < 8; iter++) {
-        int changed = 0;
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (!reachable[bi]) {
-                continue;
-            }
-            mj_snap_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
-                                         kz_in, nb, &changed);
-        }
-        if (!changed) {
-            converged = 1;
-            break;
-        }
-    }
-    if (!converged) {
-        memset(kz_in, 0, (size_t)nb * sizeof(uint64_t[2]));
-    }
-
-    /* Re-apply conservative sunk_dst clearing after fixed point. */
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        for (uint8_t si = 0; si < m->blocks[bi].nsunk_copies; si++) {
-            uint16_t d = m->blocks[bi].sunk_dst[si];
-            if (d < MJ_DEAD_STORE_SLOTS) {
-                kz_in[bi][d >> 6] &= ~(UINT64_C(1) << (d & 63));
-            }
-        }
-    }
-    return kz_in;
-}
-
 /* ---- Intra-block barrier and uncounted-close analysis ------------------ */
-
-static int
-mj_snap_raw_load_cannot_alias_slots(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    if (ins->nargs < 1) {
-        return 0;
-    }
-    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-    if (base >= ir->nins) {
-        return 0;
-    }
-    const _PyJitIns *bi = &ir->ins[base];
-    if (bi->op == _PyJIT_OP_trace_Const ||
-        bi->op == _PyJIT_OP_trace_Thread ||
-        bi->op == _PyJIT_OP_val_AsObject)
-    {
-        return 1;
-    }
-    if (bi->op == _PyJIT_OP_obj_LoadField &&
-        bi->field != _PyJIT_FIELD_Frame_slots &&
-        bi->field != _PyJIT_FIELD_Frame_previous)
-    {
-        return 1;
-    }
-    if (bi->op == _PyJIT_OP_trace_Frame &&
-        ins->imm >= 0 &&
-        ins->imm < (int64_t)offsetof(_PyInterpreterFrame, slots))
-    {
-        return 1;
-    }
-    return 0;
-}
 
 /* Returns:
  *   2 => own.Close is provably closing PyValue_EMPTY (0), safe to skip even
@@ -405,9 +115,11 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
     }
     if (_PyJitOp_IsRawMem(op)) {
         if (_PyJitOp_IsStore(op)) {
-            return _PyMethodOpt_RawMemCanWriteFrameSlots(ir, ins);
+            return _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins);
         }
-        return !mj_snap_raw_load_cannot_alias_slots(ir, ins);
+        /* P1-02: route raw loads through canonical MJEffects provenance check
+         * (recognizes Thread.current_frame, derived Frame.slots pointers, etc.). */
+        return _PyMethodEffects_InsMayReadFrameSlots(ir, ins);
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     if (info->pure || info->effects == 0) {
@@ -429,8 +141,8 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
     {
         return 1;
     }
-    if (_PyMethodOpt_OpCanObserveFrameSlots(ins) ||
-        _PyMethodOpt_InsCanWriteFrameSlots(ir, ins))
+    if (_PyMethodEffects_InsMayReadFrameSlots(ir, ins) ||
+        _PyMethodEffects_InsMayWriteFrameSlots(ir, ins))
     {
         return 1;
     }
@@ -539,7 +251,7 @@ mj_snap_build_block_barriers(MJMethod *m, const MJBlock *b,
             skip_ins[k] = 1;
             (*io_nskipped)++;
         }
-        mj_snap_kz_transfer_ins(ir, ins, nfixed, cur_kz);
+        _PyMethodOpt_KnownZeroTransferIns(ir, ins, nfixed, cur_kz);
     }
     (void)m;
     return 0;
@@ -551,6 +263,7 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
 {
     _PyJitIR *ir = b->ir;
     uint32_t nins = ir->nins;
+    assert(b->nguards == ir->nsnaps);
     if (b->is_cold || nins == 0 || b->nguards == 0 ||
         b->nguards != ir->nsnaps || b->nguards > MJ_MAX_BLOCK_GUARDS)
     {
@@ -560,7 +273,7 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
     int has_temp_store = 0;
     int32_t guard_at[MJ_MAX_BLOCK_GUARDS];
     for (uint16_t g = 0; g < b->nguards; g++) {
-        if (ir->snaps[g].nhomes != 0) {
+        if (_PyMethodJit_GuardSnap(b, g)->nhomes != 0) {
             return 0;
         }
         guard_at[g] = -1;
@@ -778,8 +491,8 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
     }
     memset(blocks, 0, (size_t)nb * sizeof(MJSnapBlockPlan));
 
-    uint64_t (*kz_in)[2] = mj_snap_compute_kz(m, reachable, w0_entry_block,
-                                              nfixed, nslots);
+    uint64_t (*kz_in)[2] = _PyMethodOpt_ComputeKnownZero(
+        m, reachable, nb, w0_entry_block, NULL, nfixed, nslots);
     if (kz_in == NULL) {
         return -1;
     }
@@ -817,8 +530,7 @@ _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
         if (ins->snap == _PyJIT_NO_SNAP) {
             continue;
         }
-        assert(ins->snap < ir->nsnaps);
-        const _PyTraceSnap *s = &ir->snaps[ins->snap];
+        const _PyTraceSnap *s = _PyMethodJit_GuardSnap(b, ins->snap);
         if (s->nhomes == 0) {
             continue;
         }
@@ -882,8 +594,7 @@ _PyMethodSnap_CaptureExits(const _PyJitCodegen *c, const MJBlock *b,
             continue;
         }
         uint16_t g = c->exits[ei].snap;
-        assert(g < ir->nsnaps);
-        const _PyTraceSnap *s = &ir->snaps[g];
+        const _PyTraceSnap *s = _PyMethodJit_GuardSnap(b, g);
         if (s->nhomes == 0) {
             captured[rel].nhomes = 0;
             continue;

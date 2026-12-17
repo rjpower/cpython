@@ -508,7 +508,10 @@ _PyMethodEffects_RawMemCanWriteFrameSlots(const _PyJitIR *ir, const _PyJitIns *i
     if (ir != NULL && ins->nargs >= 1) {
         _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
         if (base < ir->nins && ir->ins[base].op == _PyJIT_OP_trace_Frame) {
-            return ins->imm >= (int64_t)offsetof(_PyInterpreterFrame, slots);
+            int64_t width = _PyJit_Ops[ins->op].mem_width
+                ? (int64_t)_PyJit_Ops[ins->op].mem_width : 8;
+            return ins->imm < 0 ||
+                   ins->imm + width > (int64_t)offsetof(_PyInterpreterFrame, slots);
         }
         return mj_ptr_may_alias_cur_frame_slots(ir, base, 0);
     }
@@ -549,8 +552,10 @@ _PyMethodEffects_InsMayReadFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
             if (ins->nargs == 1 && base < ir->nins &&
                 ir->ins[base].op == _PyJIT_OP_trace_Frame)
             {
+                int64_t width = _PyJit_Ops[op].mem_width
+                    ? (int64_t)_PyJit_Ops[op].mem_width : 8;
                 return ins->imm < 0 ||
-                       ins->imm >= (int64_t)offsetof(_PyInterpreterFrame, slots);
+                       ins->imm + width > (int64_t)offsetof(_PyInterpreterFrame, slots);
             }
             return mj_ptr_may_alias_cur_frame_slots(ir, base, 0);
         }
@@ -4712,16 +4717,23 @@ mj_sink_count_pred_cb(const MJBlockEdge *edge, void *vctx)
 }
 
 typedef struct {
+    int depart_ins;
+    int32_t target;
+} MJKzGuardEdge;
+
+typedef struct {
+    int32_t succs[MJ_MAX_CASES];
+    int nsuccs;
+    MJKzGuardEdge guards[MJ_MAX_BLOCK_GUARDS];
+    int nguards;
     uint64_t (*kz_in)[2];
-    const uint64_t *src_out;
-    const uint8_t *guard_seen;
     uint32_t nb;
     int changed;
-} MJSinkKzCtx;
+} MJKzEdgeCtx;
 
 static inline void
-mj_sink_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
-                       const uint64_t src[2], int *changed)
+mj_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
+                  const uint64_t src[2], int *changed)
 {
     if (target < 0 || (uint32_t)target >= nb) {
         return;
@@ -4736,39 +4748,45 @@ mj_sink_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
 }
 
 static void
-mj_sink_kz_meet_cb(const MJBlockEdge *edge, void *vctx)
+mj_kz_collect_edge_cb(const MJBlockEdge *edge, void *vctx)
 {
-    MJSinkKzCtx *kc = (MJSinkKzCtx *)vctx;
-    if (edge->target < 0 || (uint32_t)edge->target >= kc->nb) {
+    MJKzEdgeCtx *ec = (MJKzEdgeCtx *)vctx;
+    if (edge->target < 0 || (uint32_t)edge->target >= ec->nb) {
         return;
     }
     static const uint64_t empty_kz[2] = {0, 0};
     if (edge->kind == MJ_EDGE_SUCC) {
-        mj_sink_kz_meet_target(kc->kz_in, kc->nb, edge->target,
-                               kc->src_out, &kc->changed);
-    }
-    else if (edge->kind == MJ_EDGE_GUARD) {
-        /* Guard edges whose departure snapshot was already met at its exact
-         * mid-block instruction are handled during instruction transfer; any
-         * unreferenced guard edge conservatively receives empty known-zero. */
-        if (kc->guard_seen == NULL || edge->idx >= MJ_MAX_BLOCK_GUARDS ||
-            !kc->guard_seen[edge->idx])
-        {
-            mj_sink_kz_meet_target(kc->kz_in, kc->nb, edge->target,
-                                   empty_kz, &kc->changed);
+        if (ec->nsuccs < MJ_MAX_CASES) {
+            ec->succs[ec->nsuccs++] = edge->target;
+        }
+        else {
+            mj_kz_meet_target(ec->kz_in, ec->nb, edge->target,
+                              empty_kz, &ec->changed);
         }
     }
+    else if (edge->kind == MJ_EDGE_GUARD && edge->depart_ins >= 0 &&
+             ec->nguards < MJ_MAX_BLOCK_GUARDS)
+    {
+        int pos = ec->nguards++;
+        while (pos > 0 && ec->guards[pos - 1].depart_ins > edge->depart_ins) {
+            ec->guards[pos] = ec->guards[pos - 1];
+            pos--;
+        }
+        ec->guards[pos].depart_ins = edge->depart_ins;
+        ec->guards[pos].target = edge->target;
+    }
     else {
-        /* MJ_EDGE_AUX (body-gate diversion, fast-call continuations, etc.):
-         * conservatively transfer empty known-zero state (P1-11). */
-        mj_sink_kz_meet_target(kc->kz_in, kc->nb, edge->target,
-                               empty_kz, &kc->changed);
+        /* MJ_EDGE_AUX (body-gate diversion, fast-call continuations, etc.) or
+         * unattached guard edge (depart_ins < 0): conservatively transfer
+         * empty known-zero state (P1-11). */
+        mj_kz_meet_target(ec->kz_in, ec->nb, edge->target,
+                          empty_kz, &ec->changed);
     }
 }
 
-static void
-mj_sink_kz_transfer_ins(const _PyJitIR *ir, const _PyJitIns *ins,
-                        int nfixed, uint64_t kz[2])
+void
+_PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
+                                  int nfixed, uint64_t kz[2])
 {
     int sl = -1;
     if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
@@ -4813,7 +4831,7 @@ mj_sink_kz_transfer_ins(const _PyJitIR *ir, const _PyJitIns *ins,
         ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
          _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots)) ||
         (_PyJitOp_IsRawMem(ins->op) && _PyJitOp_IsStore(ins->op) &&
-         _PyMethodOpt_RawMemCanWriteFrameSlots(ir, ins)))
+         _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins)))
     {
         kz[0] = 0;
         kz[1] = 0;
@@ -4821,28 +4839,38 @@ mj_sink_kz_transfer_ins(const _PyJitIR *ir, const _PyJitIns *ins,
 }
 
 static void
-mj_sink_kz_transfer_and_meet(const MJBlock *b, int nfixed,
-                             const uint64_t in_kz[2],
-                             uint64_t (*kz_in)[2], uint32_t nb,
-                             int *changed)
+mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
+                        const uint64_t in_kz[2],
+                        uint64_t (*kz_in)[2], uint32_t nb,
+                        int *changed)
 {
     uint64_t out_kz[2] = { in_kz[0], in_kz[1] };
-    uint8_t guard_seen[MJ_MAX_BLOCK_GUARDS];
-    uint16_t ng = b->nguards < MJ_MAX_BLOCK_GUARDS ? b->nguards : MJ_MAX_BLOCK_GUARDS;
-    if (ng > 0) {
-        memset(guard_seen, 0, ng);
-    }
+    MJKzEdgeCtx ectx;
+    ectx.nsuccs = 0;
+    ectx.nguards = 0;
+    ectx.kz_in = kz_in;
+    ectx.nb = nb;
+    ectx.changed = 0;
+    _PyMethodOpt_BlockForEachEdge(b, mj_kz_collect_edge_cb, &ectx);
+    *changed |= ectx.changed;
+
     const _PyJitIR *ir = b->ir;
+    int gi = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
-        /* P1-11: Guard edges depart BEFORE this instruction completes, so meet
-         * the exact mid-block known-zero state (never the block-end state!). */
-        if (ins->snap != _PyJIT_NO_SNAP && ins->snap < ng) {
-            guard_seen[ins->snap] = 1;
-            mj_sink_kz_meet_target(kz_in, nb, b->guard_targets[ins->snap],
-                                   out_kz, changed);
+        /* P1-11 + Consolidation 1: Guard edges depart BEFORE instruction k
+         * completes, routed directly via MJBlockEdge.depart_ins. */
+        while (gi < ectx.nguards && ectx.guards[gi].depart_ins == (int)k) {
+            mj_kz_meet_target(kz_in, nb, ectx.guards[gi].target,
+                              out_kz, changed);
+            gi++;
         }
-        mj_sink_kz_transfer_ins(ir, ins, nfixed, out_kz);
+        _PyMethodOpt_KnownZeroTransferIns(ir, &ir->ins[k], nfixed, out_kz);
+    }
+    while (gi < ectx.nguards) {
+        static const uint64_t empty_kz[2] = {0, 0};
+        mj_kz_meet_target(kz_in, nb, ectx.guards[gi].target,
+                          empty_kz, changed);
+        gi++;
     }
     if (b->term == MJ_TERM_CASES) {
         if (mj_call_writes_slots_directly(b->u.cases.call_op)) {
@@ -4851,20 +4879,147 @@ mj_sink_kz_transfer_and_meet(const MJBlock *b, int nfixed,
         }
     }
     else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT ||
-             b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_MATERIALIZE)
+             b->term == MJ_TERM_TAKE_ARGS || b->term == MJ_TERM_MATERIALIZE ||
+             b->term == MJ_TERM_EXIT_DISPATCH || b->term == MJ_TERM_GEN_SUSPEND)
     {
         out_kz[0] = 0;
         out_kz[1] = 0;
     }
-    MJSinkKzCtx kctx = {
-        .kz_in = kz_in,
-        .src_out = out_kz,
-        .guard_seen = (ng > 0) ? guard_seen : NULL,
-        .nb = nb,
-        .changed = 0,
-    };
-    _PyMethodOpt_BlockForEachEdge(b, mj_sink_kz_meet_cb, &kctx);
-    *changed |= kctx.changed;
+    for (int si = 0; si < ectx.nsuccs; si++) {
+        mj_kz_meet_target(kz_in, nb, ectx.succs[si], out_kz, changed);
+    }
+}
+
+uint64_t (*
+_PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
+                              uint32_t nb, int32_t w0_entry_block,
+                              const MJDomTree *dt_opt,
+                              int nfixed, int nslots))[2]
+{
+    uint64_t (*kz_in)[2] = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t[2]));
+    if (kz_in == NULL) {
+        return NULL;
+    }
+    uint64_t temp_mask[2] = {0, 0};
+    for (int s = nfixed; s < nslots; s++) {
+        temp_mask[s >> 6] |= UINT64_C(1) << (s & 63);
+    }
+
+    MJDomTree local_dt;
+    const MJDomTree *dt = dt_opt;
+    if (dt == NULL) {
+        memset(&local_dt, 0, sizeof(local_dt));
+        if (_PyMethodOpt_DomBuild(m, &local_dt, MJ_DOM_F_FULL) > 0) {
+            dt = &local_dt;
+        }
+    }
+    int have_dom = (dt != NULL && dt->nb == nb && dt->is_must_ext != NULL);
+
+    uint8_t *ext_entry = NULL;
+    if (!have_dom) {
+        ext_entry = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+        if (ext_entry != NULL) {
+            memset(ext_entry, 0, (size_t)nb);
+            for (uint32_t w = 0; w < m->nwords; w++) {
+                if (m->winfo[w].is_head && m->winfo[w].lowered &&
+                    m->winfo[w].entry_block >= 0)
+                {
+                    uint32_t eb = (uint32_t)m->winfo[w].entry_block;
+                    if (eb < nb && (w == 0 || !m->blocks[eb].no_ext_entry)) {
+                        ext_entry[eb] = 1;
+                    }
+                }
+            }
+        }
+    }
+
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!reachable[bi]) {
+            kz_in[bi][0] = kz_in[bi][1] = 0;
+        }
+        else if ((int32_t)bi == w0_entry_block) {
+            kz_in[bi][0] = temp_mask[0];
+            kz_in[bi][1] = temp_mask[1];
+        }
+        else if (have_dom) {
+            if (dt->is_must_ext[bi] &&
+                (dt->is_jw_hdr == NULL || !dt->is_jw_hdr[bi]))
+            {
+                kz_in[bi][0] = kz_in[bi][1] = 0;
+            }
+            else {
+                kz_in[bi][0] = temp_mask[0];
+                kz_in[bi][1] = temp_mask[1];
+            }
+        }
+        else if ((ext_entry != NULL && ext_entry[bi]) ||
+                 (m->blocks[bi].py_word >= 0 && !m->blocks[bi].no_ext_entry))
+        {
+            kz_in[bi][0] = kz_in[bi][1] = 0;
+        }
+        else {
+            kz_in[bi][0] = temp_mask[0];
+            kz_in[bi][1] = temp_mask[1];
+        }
+        /* Conservatively clear any slot with sunk copies from predecessor. */
+        for (uint8_t si = 0; si < m->blocks[bi].nsunk_copies; si++) {
+            uint16_t d = m->blocks[bi].sunk_dst[si];
+            if (d < MJ_DEAD_STORE_SLOTS) {
+                kz_in[bi][d >> 6] &= ~(UINT64_C(1) << (d & 63));
+            }
+        }
+    }
+
+    int max_iters = (nb + 2u > 64u) ? (int)(nb + 2u) : 64;
+    if (max_iters > 256) {
+        max_iters = 256;
+    }
+    int kz_converged = 0;
+    for (int iter = 0; iter < max_iters; iter++) {
+        int changed = 0;
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (!reachable[bi]) {
+                continue;
+            }
+            mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
+                                    kz_in, nb, &changed);
+        }
+        if (!changed) {
+            kz_converged = 1;
+            break;
+        }
+    }
+    if (!kz_converged) {
+        /* P1-11: optimistic known-zero must-analysis failed to converge;
+         * fail closed by clearing all known-zero facts so no clear is erased. */
+        memset(kz_in, 0, (size_t)nb * sizeof(uint64_t[2]));
+    }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    else {
+        /* Verifier V64: confirm converged known-zero facts are a true fixpoint
+         * across every reachable SUCC, mid-block GUARD, and AUX edge. */
+        int verify_changed = 0;
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (!reachable[bi]) {
+                continue;
+            }
+            mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
+                                    kz_in, nb, &verify_changed);
+        }
+        assert(!verify_changed);
+    }
+#endif
+
+    /* Re-apply conservative sunk_dst clearing after fixed point. */
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        for (uint8_t si = 0; si < m->blocks[bi].nsunk_copies; si++) {
+            uint16_t d = m->blocks[bi].sunk_dst[si];
+            if (d < MJ_DEAD_STORE_SLOTS) {
+                kz_in[bi][d >> 6] &= ~(UINT64_C(1) << (d & 63));
+            }
+        }
+    }
+    return kz_in;
 }
 
 static int
@@ -5196,7 +5351,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                 }
             }
         }
-        mj_sink_kz_transfer_ins(pir, &pir->ins[pk], nfixed, pkz);
+        _PyMethodOpt_KnownZeroTransferIns(pir, &pir->ins[pk], nfixed, pkz);
     }
 
     uint16_t png = m->blocks[pi].nguards;
@@ -5355,16 +5510,11 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
     uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
     uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(uint32_t));
     uint32_t *pred_count = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(uint32_t));
-    uint64_t (*kz_in)[2] = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(uint64_t[2]));
-    uint8_t *ext_entry = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
-    if (reach == NULL || bfs_q == NULL || pred_count == NULL ||
-        kz_in == NULL || ext_entry == NULL)
-    {
+    if (reach == NULL || bfs_q == NULL || pred_count == NULL) {
         return -1;
     }
     _PyMethodJit_ComputeReachability(m, reach, bfs_q);
     memset(pred_count, 0, (size_t)orig_nb * sizeof(uint32_t));
-    memset(ext_entry, 0, (size_t)orig_nb);
 
     int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
         ? m->winfo[0].entry_block : -1;
@@ -5375,7 +5525,6 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
             uint32_t eb = (uint32_t)m->winfo[w].entry_block;
             if (eb < orig_nb && (w == 0 || !m->blocks[eb].no_ext_entry)) {
                 pred_count[eb]++;
-                ext_entry[eb] = 1;
             }
         }
     }
@@ -5386,78 +5535,13 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         }
     }
 
-    uint64_t temp_mask[2] = {0, 0};
-    for (int s = nfixed; s < nslots; s++) {
-        temp_mask[s >> 6] |= UINT64_C(1) << (s & 63);
-    }
     const MJDomTree *dt = (ctx != NULL && (ctx->valid_an & MJ_AN_DOM))
         ? &ctx->dt : NULL;
-    for (uint32_t bi = 0; bi < orig_nb; bi++) {
-        if (!reach[bi]) {
-            kz_in[bi][0] = kz_in[bi][1] = 0;
-        }
-        else if ((int32_t)bi == w0_entry) {
-            kz_in[bi][0] = temp_mask[0];
-            kz_in[bi][1] = temp_mask[1];
-        }
-        else if (dt != NULL) {
-            if (dt->is_must_ext[bi] && !dt->is_jw_hdr[bi]) {
-                kz_in[bi][0] = kz_in[bi][1] = 0;
-            }
-            else {
-                kz_in[bi][0] = temp_mask[0];
-                kz_in[bi][1] = temp_mask[1];
-            }
-        }
-        else if (ext_entry[bi] ||
-                 (m->blocks[bi].py_word >= 0 && !m->blocks[bi].no_ext_entry))
-        {
-            kz_in[bi][0] = kz_in[bi][1] = 0;
-        }
-        else {
-            kz_in[bi][0] = temp_mask[0];
-            kz_in[bi][1] = temp_mask[1];
-        }
+    uint64_t (*kz_in)[2] = _PyMethodOpt_ComputeKnownZero(
+        m, reach, orig_nb, w0_entry, dt, nfixed, nslots);
+    if (kz_in == NULL) {
+        return -1;
     }
-    int max_iters = (orig_nb + 2u > 64u) ? (int)(orig_nb + 2u) : 64;
-    if (max_iters > 256) {
-        max_iters = 256;
-    }
-    int kz_converged = 0;
-    for (int iter = 0; iter < max_iters; iter++) {
-        int changed = 0;
-        for (uint32_t bi = 0; bi < orig_nb; bi++) {
-            if (!reach[bi]) {
-                continue;
-            }
-            mj_sink_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
-                                         kz_in, orig_nb, &changed);
-        }
-        if (!changed) {
-            kz_converged = 1;
-            break;
-        }
-    }
-    if (!kz_converged) {
-        /* P1-11: optimistic known-zero must-analysis failed to converge;
-         * fail closed by clearing all known-zero facts so no clear is erased. */
-        memset(kz_in, 0, (size_t)orig_nb * sizeof(uint64_t[2]));
-    }
-#if !defined(NDEBUG) || defined(Py_DEBUG)
-    else {
-        /* Verifier V64: confirm converged known-zero facts are a true fixpoint
-         * across every reachable SUCC, mid-block GUARD, and AUX edge. */
-        int verify_changed = 0;
-        for (uint32_t bi = 0; bi < orig_nb; bi++) {
-            if (!reach[bi]) {
-                continue;
-            }
-            mj_sink_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
-                                         kz_in, orig_nb, &verify_changed);
-        }
-        assert(!verify_changed);
-    }
-#endif
 
     uint64_t tpl_may_alias_frame = mj_sink_compute_tpl_alias_mask(m, reach, orig_nb);
     int any_ir = 0;

@@ -87,6 +87,12 @@ _pyjit_sink_shr_v(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef a, _PyJitRef b
 }
 
 static inline _PyJitRef
+_pyjit_sink_shru_v(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef a, _PyJitRef b)
+{
+    return _pyjit_sink_binop(s, _PyJIT_OP_arith_ShrU, rep, a, b);
+}
+
+static inline _PyJitRef
 _pyjit_sink_eq(const _PyJitEmitSink *s, _PyJitRef a, _PyJitRef b)
 {
     return _pyjit_sink_binop(s, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, a, b);
@@ -221,11 +227,11 @@ _pyjit_sink_cmp_guard_to(const _PyJitEmitSink *s, uint16_t cmp_op,
 static inline _PyJitRef
 _pyjit_sink_mix_hash(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef hash)
 {
-    _PyJitRef s17 = _pyjit_sink_shr_v(
+    _PyJitRef s17 = _pyjit_sink_shru_v(
         s, rep, hash, s->emit_const(s->ctx, _PyJIT_REP_I64, 17));
     _PyJitRef t = _pyjit_sink_binop(
         s, _PyJIT_OP_arith_Xor, rep, hash, s17);
-    _PyJitRef s8 = _pyjit_sink_shr_v(
+    _PyJitRef s8 = _pyjit_sink_shru_v(
         s, rep, t, s->emit_const(s->ctx, _PyJIT_REP_I64, 8));
     return _pyjit_sink_binop(s, _PyJIT_OP_arith_Xor, rep, t, s8);
 }
@@ -3363,13 +3369,15 @@ _PyJitIntrinsic_EmitSetContainsIntCfg(
         s, mk0, s->emit_const(s->ctx, _PyJIT_REP_WORD, 0));
     s->branch(s->ctx, is_empty0, no_bid, probe1_bid);
 
-    /* Probe 1: require idx + 9 <= mask, ehash0 != hash (so True/1.0 bail to C). */
+    /* Probe 1: require _PySET_LINEAR_PROBES >= 1, idx + _PySET_LINEAR_PROBES <= mask,
+     * and ehash0 != hash (so True/1.0 bail to C) (P1-8). */
     s->set_block(s->ctx, probe1_bid);
+#if _PySET_LINEAR_PROBES >= 1
     _PyJitRef p_idx = s->load_tpl(s->ctx, idx_tpl, _PyJIT_REP_I64);
     _PyJitRef p_mask = s->load_tpl(s->ctx, mask_tpl, _PyJIT_REP_I64);
-    _PyJitRef idx9 = _pyjit_sink_add(
-        s, p_idx, s->emit_const(s->ctx, _PyJIT_REP_I64, 9));
-    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Le, idx9, p_mask,
+    _PyJitRef idx_lin = _pyjit_sink_add(
+        s, p_idx, s->emit_const(s->ctx, _PyJIT_REP_I64, _PySET_LINEAR_PROBES));
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Le, idx_lin, p_mask,
                                  fallback_bid) < 0) {
         return -1;
     }
@@ -3389,6 +3397,9 @@ _PyJitIntrinsic_EmitSetContainsIntCfg(
     _PyJitRef p_key = s->load_tpl(s->ctx, key_tpl, _PyJIT_REP_WORD);
     _PyJitRef hit1 = _pyjit_sink_eq(s, ekey1, p_key);
     s->branch(s->ctx, hit1, yes_bid, miss1_bid);
+#else
+    s->jump(s->ctx, fallback_bid);
+#endif
 
     /* Probe 1 miss: empty -> no_bid, else fallback_bid. */
     s->set_block(s->ctx, miss1_bid);

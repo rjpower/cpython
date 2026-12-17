@@ -33,6 +33,7 @@ typedef enum {
     _PyJIT_OP_arith_Xor,
     _PyJIT_OP_arith_Shl,
     _PyJIT_OP_arith_Shr,
+    _PyJIT_OP_arith_ShrU,
     _PyJIT_OP_arith_Eq,
     _PyJIT_OP_arith_Le,
     _PyJIT_OP_arith_Lt,

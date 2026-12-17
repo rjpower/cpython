@@ -190,8 +190,8 @@ pure extern val.TagIndex(%i: Size)
     review: "pycore_value.h: PyValue_TagIndex, for -1 <= i < 2**47 (asserted).",
     contract: "An inline word: no memory, no count, so closing it is a no-op.");
 
-// Packed (used: 23 bits | pos: 24 bits) tagged cursor for zero-alloc dict/set iteration.
-// Fits strictly within PyValue_TagIndex's 47-bit unsigned range [0, 2**47 - 1].
+// Packed (used: 22 bits | pos: 24 bits) tagged cursor for zero-alloc dict/set iteration.
+// Fits strictly within [0, 2**46 - 1] so bit 46 stays reserved for MJ_VITER_TAG_BIT (P0-12).
 macro val.PackIterCursor(%used: Size, %pos: Size)
   -> O
   effects()

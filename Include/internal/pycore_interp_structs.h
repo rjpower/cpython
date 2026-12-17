@@ -125,9 +125,10 @@ struct _ceval_state {
        jit_config.jit_warmup_base, rises to jit_config.jit_warmup_over while
        live hot/cold bytes exceed the configured budgets (Python/jit.c). */
     uint32_t jit_warmup;
-    /* Interpreter-local monotonic policy generation (>= 1; 0 means uncached in
-       _PyCodeExec.jit_policy_gen) and last observed pressure band (C11/C12). */
-    uint32_t jit_policy_gen;
+    /* Interpreter-local monotonic 64-bit policy generation (>= 1; 0 means
+       uncached in _PyCodeExec.jit_policy_gen) and last observed pressure band
+       (C11/C12, widened in P1-3 to eliminate 32-bit wraparound collision). */
+    uint64_t jit_policy_gen;
     uint32_t jit_policy_band;
     /* Live _PyEvalActivation records across all threads and suspended
        C-stack fibers (e.g. greenlet).  Compared against activations visible

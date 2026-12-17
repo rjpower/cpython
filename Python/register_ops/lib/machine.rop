@@ -62,6 +62,7 @@ machine arith.Or (any, any) -> any reads reg reuse;
 machine arith.Xor (any, any) -> any reads reg reuse;
 machine arith.Shl (any, any) -> any reads any reuse;
 machine arith.Shr (any, any) -> any reads any reuse;
+machine arith.ShrU (any, any) -> any reads any reuse;
 machine arith.Eq (any, any) -> gpr reads reg fuses;
 machine arith.Ne (any, any) -> gpr reads reg fuses;
 machine arith.Lt (any, any) -> gpr reads reg fuses;

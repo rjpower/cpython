@@ -1002,6 +1002,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         int32_t pw = cc->ip_word;
         int is_nodrain = (cc->nodrain & 1u) != 0;
+        int is_safe_dealloc = (cc->nodrain & 4u) != 0;
         int *target_lbl = is_nodrain
             ? (pw >= 0 ? &shared_nodrain_ip : &shared_nodrain)
             : (pw >= 0 ? &shared_drain_ip : &shared_drain);
@@ -1010,7 +1011,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         assert(cc->exit < 0);
         _PyJitAsm_Bind(&c->a, cc->label);
-        if (!is_nodrain && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
+        if (!is_safe_dealloc && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
             _PyMethodTarget_FlushPinnedLocals(c, m, cold_wb_flush[i]);
         }
         if (cc->reg != A64_SCRATCH0) {
@@ -1020,7 +1021,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_mov_imm(&c->a, A64_SCRATCH1, (int64_t)(uint32_t)pw);
         }
         a64_bl(&c->a, *target_lbl);
-        if (!is_nodrain) {
+        if (!is_safe_dealloc) {
             _PyMethodTarget_ReloadPinnedLocals(c, m);
         }
         a64_b(&c->a, cc->back);
@@ -2186,6 +2187,18 @@ _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)word);
     tramps->used |= MJ_TRAMP_DIVERTED;
     a64_b(&c->a, tramps->tramp_diverted);
+    return off;
+}
+
+uint32_t
+_PyMethodTarget_EmitDivertToLabel(_PyJitCodegen *c, const _PyJitMethodEmit *m,
+                                  int target_label, uint8_t wb_flush)
+{
+    uint32_t off = c->a.len;
+    if (wb_flush != 0) {
+        _PyMethodTarget_FlushPinnedLocals(c, m, wb_flush);
+    }
+    a64_b(&c->a, target_label);
     return off;
 }
 

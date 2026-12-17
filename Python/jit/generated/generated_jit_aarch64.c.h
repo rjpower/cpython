@@ -30,6 +30,7 @@ const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_arith_Xor] = {.clobbers = {}, .lower = lower_alu},
     [_PyJIT_OP_arith_Shl] = {.clobbers = {}, .lower = lower_shift},
     [_PyJIT_OP_arith_Shr] = {.clobbers = {}, .lower = lower_shift},
+    [_PyJIT_OP_arith_ShrU] = {.clobbers = {}, .lower = lower_shift},
     [_PyJIT_OP_arith_Eq] = {.clobbers = {}, .lower = lower_compare},
     [_PyJIT_OP_arith_Le] = {.clobbers = {}, .lower = lower_compare},
     [_PyJIT_OP_arith_Lt] = {.clobbers = {}, .lower = lower_compare},

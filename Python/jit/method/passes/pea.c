@@ -567,6 +567,12 @@ _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid, int32_t host_bid)
     sb->has_body_gate = 0;
     m->winfo[old_gw].has_body_gate = 0;
     gh->has_body_gate = 1;
+    if (sb->has_viter_divert) {
+        gh->has_viter_divert = 1;
+        gh->viter_divert_bid = sb->viter_divert_bid;
+        sb->has_viter_divert = 0;
+        sb->viter_divert_bid = 0;
+    }
     m->winfo[new_gw].has_body_gate = 1;
     m->winfo[new_gw].needs_gate = 1;
     m->winfo[new_gw].gate_word = new_gw;
@@ -1936,6 +1942,7 @@ mj_pea_spill_prop_term_edges(MJPeaSpillCtx *sc, const MJBlock *bb,
         mj_pea_spill_prop(sc, aux[MJ_AUX_TAIL_T2], r2);
     }
     mj_pea_spill_prop(sc, aux[MJ_AUX_LEAF_FB], cur);
+    mj_pea_spill_prop(sc, aux[MJ_AUX_DIVERT], cur);
 }
 
 /* P1-3: exact forward reachability proof that no dropped dead-spill tpl_slot

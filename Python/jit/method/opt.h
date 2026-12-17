@@ -182,9 +182,8 @@ _PyMethodOpt_InsCanWriteFrameSlots(const _PyJitIR *ir,
         (info->effects & ~_PyJIT_EFFECT_writes) == 0) {
         return 0;
     }
-    if (op == _PyJIT_OP_own_Close &&
-        (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
-        return 0;
+    if (op == _PyJIT_OP_own_Close) {
+        return _PyJitClose_MayInvokeDealloc(ins);
     }
     if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
         (info->effects & (_PyJIT_EFFECT_runs_python |

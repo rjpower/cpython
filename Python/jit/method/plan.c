@@ -2031,12 +2031,14 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
             cand->has_const_start = (uint8_t)has_cstart;
             cand->const_start = cstart;
             cand->start_slot = (int16_t)start_slot;
+            cand->owns_start_capture = (uint8_t)(!has_cstart);
             return 1;
         }
     }
 
-    /* Pattern B: zip(seq1, seq2) */
-    if (cand->kind == MJ_VITER_NONE &&
+    /* Pattern B: zip(seq1, seq2) with Unpack(2) (P0-13: non-unpack zip
+     * already reuses lz->result in CPython without allocating per step). */
+    if (cand->kind == MJ_VITER_NONE && cand->has_unpack2 &&
         viter_is_call_noself(m->winfo[p1].handler, words[p1], open_src, 2, 2))
     {
         int fn_slot = (int)IR_B(words[p1]);
@@ -2197,8 +2199,19 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         {
             return 0;
         }
-        if (cand->start_slot >= 0 &&
+        if (cand->start_slot >= 0 && !cand->owns_start_capture &&
             viter_word_touches_slot(words, u, uh, cand->start_slot, 0))
+        {
+            return 0;
+        }
+        /* P0-13: Builtin zip retains the previous yielded pair in lz->result
+         * until the next step fetches both new elements. Fused ZIP2 relies on
+         * dst0_slot/dst1_slot keeping those owners alive through the body; if
+         * the body writes/clears either loop target, early __del__ would be
+         * observable, so decline ZIP2 fusion. */
+        if (cand->kind == MJ_VITER_ZIP2 && cand->has_unpack2 &&
+            (viter_word_touches_slot(words, u, uh, cand->dst0_slot, 0) ||
+             viter_word_touches_slot(words, u, uh, cand->dst1_slot, 0)))
         {
             return 0;
         }
@@ -2208,12 +2221,15 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         u += ulen;
     }
     if (cand->has_unpack2) {
+        if (cand->kind == MJ_VITER_ZIP2 && cand->dst0_slot == cand->dst1_slot) {
+            return 0;
+        }
         if (cand->seq2_slot >= 0 && !cand->owns_seq2_capture &&
             (cand->dst0_slot == cand->seq2_slot || cand->dst1_slot == cand->seq2_slot))
         {
             return 0;
         }
-        if (cand->start_slot >= 0 &&
+        if (cand->start_slot >= 0 && !cand->owns_start_capture &&
             (cand->dst0_slot == cand->start_slot || cand->dst1_slot == cand->start_slot))
         {
             return 0;
@@ -2235,12 +2251,26 @@ viter_enum_trace_unviable(const MJMethod *m, PyInterpreterState *interp,
     if (!_PyJitOsr_HeatGateEnabled(interp)) {
         return 0;
     }
-    if (done_w - for_w > 128u) {
+    const _PyIRWord *words = m->words;
+    /* P1-9: Match trace policy's exact loop extent (last backedge targeting
+     * for_w minus for_w) instead of done_w - for_w. */
+    uint32_t last_be = for_w;
+    for (uint32_t u = for_w; u < done_w; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+        if (ulen == 0) {
+            break;
+        }
+        if (_PyMethodJit_StaticTarget(words, u) == (int)for_w) {
+            last_be = u;
+        }
+        u += ulen;
+    }
+    uint32_t scan_end = (last_be > for_w) ? last_be : done_w;
+    if (scan_end - for_w > 128u) {
         return 1;
     }
-    const _PyIRWord *words = m->words;
     uint32_t n_branches = 0;
-    for (uint32_t u = for_w; u < done_w; ) {
+    for (uint32_t u = for_w; u < scan_end; ) {
         uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
         if (ulen == 0) {
             break;

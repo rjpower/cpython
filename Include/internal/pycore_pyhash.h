@@ -40,9 +40,9 @@ _Py_HashPointerInline(const void *ptr)
  *   sequential integers of any size).
  * - Spreads packed integer keys ((r << 12/16/20/32) | c) and power-of-two
  *   strides cleanly across the table mask.
- * - Signed (SAR/ASR) and unsigned (LSR) shifts produce identical bits in
- *   positions [0..38], keeping C, ROP, and JIT IR lowering bit-exact for all
- *   tables up to 2^39 buckets. */
+ * - C, ROP, and JIT IR lowering all use unsigned logical right shifts
+ *   (arith.ShrU / LSR / SHR), guaranteeing bit-exact parity across all 64 bits
+ *   for every table size (P1-7). */
 static inline size_t
 _PyHash_MixIndex(Py_hash_t hash)
 {

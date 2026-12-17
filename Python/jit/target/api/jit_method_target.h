@@ -124,9 +124,11 @@ typedef struct {
     int32_t py_word;
     uint8_t is_cold;
     uint8_t has_body_gate;
+    uint8_t has_viter_divert;    /* 1 => body-gate diversion routes through viter_divert_bid */
     uint8_t no_ext_entry;
     uint8_t loop_depth;
     int16_t loop_id;
+    int32_t viter_divert_bid;    /* valid when has_viter_divert == 1 */
     uint8_t wb_mask;
     uint8_t wb_uncounted_mask;
     uint8_t has_fast_ret;        /* 0=none, 1=single value, 2=2-tuple */
@@ -603,6 +605,10 @@ extern uint32_t _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c,
                                                uint32_t word,
                                                MJTrampolines *tramps,
                                                uint8_t wb_flush);
+extern uint32_t _PyMethodTarget_EmitDivertToLabel(_PyJitCodegen *c,
+                                                  const _PyJitMethodEmit *m,
+                                                  int target_label,
+                                                  uint8_t wb_flush);
 extern void _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c,
                                              const _PyJitMethodEmit *m,
                                              uint32_t site_idx, MJSiteEmit *se,

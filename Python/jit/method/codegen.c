@@ -442,7 +442,7 @@ static int
 mj_op_can_reload_pinned(const _PyJitIns *ins)
 {
     if (ins->op == _PyJIT_OP_own_Close) {
-        return (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0;
+        return _PyJitClose_MayInvokeDealloc(ins);
     }
     if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
         return 1;
@@ -459,11 +459,11 @@ mj_op_wb_flush_mask(const _PyJitIR *ir, const _PyJitIns *ins,
         return 0;
     }
     if (ins->op == _PyJIT_OP_own_Close) {
-        if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+        if (!_PyJitClose_MayInvokeDealloc(ins)) {
             return 0;
         }
         /* Under Py_REF_DEBUG own.Close lowers as an inline C call; in release
-         * builds the cold close stub flushes before _PyJit_DeallocAndDrain. */
+         * builds the cold close stub flushes before _PyJit_Dealloc* calls. */
         return _PyTrace_OpRefDebugCalls(ins->op) ? cur_dirty : 0;
     }
     if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
@@ -794,7 +794,7 @@ mj_after_lower_pinned(_PyJitCodegen *c, const MJMethod *m,
     }
     else if (_PyTrace_OpRefDebugCalls(op) &&
              op == _PyJIT_OP_own_Close &&
-             (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0) {
+             _PyJitClose_MayInvokeDealloc(ins)) {
         _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(c, me, tramps, is_cold);
     }
 }
@@ -1134,19 +1134,22 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
                 mj_after_lower_pinned(c, m, me, tramps, b->is_cold, ir, k);
             }
-            uint8_t close_fl = (ir->ins[k].op == _PyJIT_OP_own_Close &&
-                                (ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN) != 0)
-                ? 0 : cur_dirty;
+            int close_may_dealloc = (ir->ins[k].op == _PyJIT_OP_own_Close)
+                ? _PyJitClose_MayInvokeDealloc(&ir->ins[k]) : 1;
+            uint8_t close_fl = close_may_dealloc ? cur_dirty : 0;
             uint8_t close_typed = (ir->ins[k].op == _PyJIT_OP_own_Close)
-                ? (uint8_t)(ir->ins[k].imm >> _PyJIT_CLOSE_TYPE_SHIFT) : 0;
+                ? _PyJitClose_TypeHint(ir->ins[k].imm) : 0;
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 if (c->colds[ci].kind != _PyJIT_COLD_CLOSE) {
                     continue;
                 }
                 c->colds[ci].ip_word = close_ip;
                 if (close_typed == _PyJIT_CLOSE_TYPE_UNICODE &&
-                    c->colds[ci].nodrain != 0) {
+                    (c->colds[ci].nodrain & 1u) != 0) {
                     c->colds[ci].nodrain |= 2u;
+                }
+                if (!close_may_dealloc) {
+                    c->colds[ci].nodrain |= 4u;
                 }
                 mj_record_cold_wb_flush(c, &m->zone, wb, ci, close_fl);
             }
@@ -2377,7 +2380,7 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         int32_t extra_hot[MJ_AUX_COUNT];
         (void)_PyMethodOpt_BlockAuxEdges(b, extra_hot);
         for (int i = 0; i < MJ_AUX_COUNT; i++) {
-            if (i == MJ_AUX_LEAF_FB) {
+            if (i == MJ_AUX_LEAF_FB || i == MJ_AUX_DIVERT) {
                 continue;
             }
             if (extra_hot[i] >= 0 && !m->blocks[extra_hot[i]].is_cold &&
@@ -2517,7 +2520,7 @@ mj_op_clobbers_carry(const _PyJitIns *ins, int is_frame_slot)
         return 1;
     }
     if (ins->op == _PyJIT_OP_own_Close) {
-        return is_frame_slot && (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0;
+        return is_frame_slot && _PyJitClose_MayInvokeDealloc(ins);
     }
     return 0;
 }
@@ -4913,8 +4916,37 @@ mj_emit_divert_stubs(MJEmitCtx *ec, MJTrampolines *tramps, const MJWbEmit *wb)
         if (ec->body_gate_off[w] == UINT32_MAX) {
             continue;
         }
-        ec->divert_stub_off[w] = _PyMethodTarget_EmitDivertStub(
-            c, &ec->me, w, tramps, wb->divert_wb_flush[w]);
+        int32_t dbid = -1;
+        int32_t ebid = m->winfo[w].entry_block;
+        if (ebid >= 0 && (uint32_t)ebid < m->nblocks &&
+            ec->reachable[ebid] &&
+            m->blocks[ebid].has_body_gate &&
+            m->blocks[ebid].py_word == (int32_t)w &&
+            m->blocks[ebid].has_viter_divert)
+        {
+            dbid = m->blocks[ebid].viter_divert_bid;
+        }
+        else {
+            for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+                const MJBlock *blk = &m->blocks[bi];
+                if (ec->reachable[bi] && blk->has_body_gate &&
+                    blk->py_word == (int32_t)w && blk->has_viter_divert)
+                {
+                    dbid = blk->viter_divert_bid;
+                    break;
+                }
+            }
+        }
+        if (dbid >= 0) {
+            assert((uint32_t)dbid < m->nblocks && ec->reachable[dbid] &&
+                   m->blocks[dbid].label >= 0);
+            ec->divert_stub_off[w] = _PyMethodTarget_EmitDivertToLabel(
+                c, &ec->me, m->blocks[dbid].label, wb->divert_wb_flush[w]);
+        }
+        else {
+            ec->divert_stub_off[w] = _PyMethodTarget_EmitDivertStub(
+                c, &ec->me, w, tramps, wb->divert_wb_flush[w]);
+        }
         ec->gate_word[w] = w;
     }
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {

@@ -405,10 +405,12 @@ typedef struct {
     int64_t const_start;        /* compile-time start value (default 0) */
     int64_t const_stop;         /* compile-time stop value (SLICE) */
     int32_t header_bid;         /* entry block of for_w */
+    int32_t step_bid;           /* post-tag-check header step entry block */
     int32_t body_entry_bid;     /* entry block of body_start_w */
     int32_t done_bid;           /* entry block of done_w */
     uint8_t expanded;           /* 1 once prologue+header expanded */
     uint8_t owns_seq2_capture;  /* 1 if ZIP2 seq2 is captured in owned it_slot pair */
+    uint8_t owns_start_capture; /* 1 if ENUM dynamic start is captured in owned it_slot pair */
 } MJVirtualIterLoop;
 
 /* Whole-method compilation state (allocated on stack/zone during compile) */
@@ -835,7 +837,7 @@ extern int _PyMethodJit_RefOnlyUsedBy(const MJBlock *b, _PyJitRef r,
 extern void _PyMethodJit_BlockSuccs(const MJBlock *b,
                                     int32_t out[MJ_MAX_CASES], int *nout);
 
-/* Single source of truth for all 5 auxiliary CFG edges on an MJBlock
+/* Single source of truth for all 6 auxiliary CFG edges on an MJBlock
  * (in addition to b->succ[0..nsucc) and b->guard_targets[0..nguards)).
  * X(enum_id, field_lvalue, active_cond) */
 #define MJ_IS_DISPATCH(b) ((b)->term == MJ_TERM_EXIT_DISPATCH)
@@ -846,7 +848,8 @@ typedef enum {
     MJ_AUX_RET2    = 2,
     MJ_AUX_TAIL_T2 = 3,
     MJ_AUX_LEAF_FB = 4,
-    MJ_AUX_COUNT   = 5,
+    MJ_AUX_DIVERT  = 5,
+    MJ_AUX_COUNT   = 6,
 } MJAuxEdgeKind;
 
 #define MJ_BLOCK_AUX_EDGES(b, X)                                              \
@@ -859,7 +862,9 @@ typedef enum {
     X(MJ_AUX_TAIL_T2, (b)->u.dispatch.tail_t2_bid,                            \
       MJ_IS_DISPATCH(b) && (b)->u.dispatch.fast_call)                         \
     X(MJ_AUX_LEAF_FB, (b)->u.dispatch.leaf_fb_bid,                            \
-      MJ_IS_DISPATCH(b) && (b)->u.dispatch.leaf_call)
+      MJ_IS_DISPATCH(b) && (b)->u.dispatch.leaf_call)                         \
+    X(MJ_AUX_DIVERT,  (b)->viter_divert_bid,                                  \
+      (b)->has_body_gate && (b)->has_viter_divert)
 
 typedef enum {
     MJ_EDGE_SUCC  = 1u << 0,

@@ -37,8 +37,9 @@ class TestA01HomeAccessDifferential(unittest.TestCase):
                 mask_mis, 0,
                 f"{fn.__name__}@{word_idx} ({hname}): _PyIR_WrittenHomeMask mismatch",
             )
-            if hname == "LocalDelete.Checked":
-                # WalkHomeAccesses records LocalDelete.Checked as reading+clearing its local;
+            if hname in ("LocalDelete.Checked", "CellMake.Wrap"):
+                # WalkHomeAccesses records LocalDelete.Checked (read+clear) and
+                # CellMake.Wrap (read+define, P1-1) as reading their DST home;
                 # _PyIR_ReadsHome leaves DST unread and relies on _PyIR_BindingRead.
                 self.assertTrue(set(ref_reads).issubset(set(reads)))
                 self.assertGreater(len(writes), 0)

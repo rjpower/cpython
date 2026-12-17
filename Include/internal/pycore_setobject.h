@@ -98,6 +98,17 @@ static_assert((_Py_SET_ASCII_STATE_UNKNOWN & _Py_SET_ASCII_STATE_READY_BIT) == 0
               "_Py_SET_ASCII_STATE_READY_BIT must distinguish MASK64/MASK128");
 #endif
 
+/* Canonical linear probe count for set open-addressing fast paths (P1-8).
+ * Matches LINEAR_PROBES in Objects/setobject.c (default 9; 0 disables linear
+ * probing). */
+#ifndef _PySET_LINEAR_PROBES
+#  ifdef LINEAR_PROBES
+#    define _PySET_LINEAR_PROBES LINEAR_PROBES
+#  else
+#    define _PySET_LINEAR_PROBES 9
+#  endif
+#endif
+
 #ifdef __cplusplus
 }
 #endif

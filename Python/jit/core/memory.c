@@ -1338,7 +1338,16 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
     }
     PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
+    size_t region_bytes = memory.npages * page_size;
+    if (memory.base == NULL || page_size == 0 || at < memory.base ||
+        (size_t)(at - memory.base) > region_bytes ||
+        n > region_bytes - (size_t)(at - memory.base))
+    {
+        PyMutex_Unlock(&memory.lock);
+        return -1;
+    }
     size_t first = (size_t)(at - memory.base) / page_size;
+    size_t last = (size_t)((at + n - 1) - memory.base) / page_size;
     jit_memory_assert_range(at, n, first);
     int rc;
     uint8_t kind = page_kind(memory.used[first]);
@@ -1347,8 +1356,15 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
     }
     else if (kind == PAGE_SLAB) {
         jit_memory_assert_single_page(at, n, first);
+        if (first != last) {
+            PyMutex_Unlock(&memory.lock);
+            return -1;
+        }
         JitSlab *slab = slab_table_find(first);
-        assert(slab != NULL);
+        if (slab == NULL) {
+            PyMutex_Unlock(&memory.lock);
+            return -1;
+        }
         JitChunk *chunk = memory.chunks != NULL ? &memory.chunks[chunk_index(first)] : NULL;
         if (chunk != NULL && chunk->is_thp) {
             if (!chunk->thp_is_rx) {
@@ -1366,7 +1382,14 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                 memcpy(at, bytes, n);
                 _PyJitOs_FlushIcache(at, n);
                 _PyJitOs_CodeWriteEnd();
-                rc = chunk_ensure_rx(chunk_index(first));
+                /* P0-14: Post-write RX restoration failure on a published THP
+                 * chunk cannot return recoverably without leaving modified
+                 * executable pages non-RX while caller metadata stays stale. */
+                if (chunk_ensure_rx(chunk_index(first)) < 0) {
+                    PyMutex_Unlock(&memory.lock);
+                    Py_FatalError("jit memory: failed to restore RX permissions after THP patch");
+                }
+                rc = 0;
             }
         }
         else if (!slab->is_rx) {
@@ -1384,18 +1407,21 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
             memcpy(at, bytes, n);
             _PyJitOs_FlushIcache(at, n);
             _PyJitOs_CodeWriteEnd();
-            rc = _PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX);
-            if (rc < 0) {
+            /* P0-14: Strict W^X contract — bytes are already mutated on a
+             * published slab; fail closed if RX restoration fails. */
+            if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX) < 0) {
                 slab->is_rx = 0;
                 if (chunk != NULL) {
                     chunk->rw_pages++;
                 }
+                PyMutex_Unlock(&memory.lock);
+                Py_FatalError("jit memory: failed to restore RX permissions after slab patch");
             }
+            rc = 0;
         }
     }
     else {
         assert(kind == PAGE_WHOLE);
-        size_t last = (size_t)((at + n - 1) - memory.base) / page_size;
         size_t count = last - first + 1;
         if (whole_range_make_rw(first, count) < 0) {
             rc = -1;
@@ -1429,6 +1455,10 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                         }
                     }
                 }
+            }
+            if (rc < 0) {
+                PyMutex_Unlock(&memory.lock);
+                Py_FatalError("jit memory: failed to restore RX permissions after whole-page patch");
             }
         }
     }

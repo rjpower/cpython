@@ -55,6 +55,7 @@ lower x64 arith.Or family alu;
 lower x64 arith.Xor family alu;
 lower x64 arith.Shl family shift clobbers(rcx);
 lower x64 arith.Shr family shift clobbers(rcx);
+lower x64 arith.ShrU family shift clobbers(rcx);
 lower x64 arith.Eq family compare;
 lower x64 arith.Ne family compare;
 lower x64 arith.Lt family compare;

@@ -1183,6 +1183,8 @@ class ArmLowerer:
         op = rop_layouts.ARITH[e.callee]
         if ctype is None:
             return f"(({a}) {op} ({b}))"
+        if e.callee == "arith.ShrU":
+            return f"(({ctype})((uint64_t)({a}) >> (uint64_t)({b})))"
         if ((e.callee in rop_layouts.WRAPPING or e.callee == "arith.Shl")
                 and not ctype.startswith(("uint", "size_t"))):
             return f"(({ctype})((uint64_t)({a}) {op} (uint64_t)({b})))"

@@ -625,12 +625,21 @@ typedef struct _PyCodeExec {
     const void *jit_fast_entry_tuple2;
     const void *jit_leaf_entry;
     uint8_t jit_leaf_pure;
+    /* 1 if words[] contains Jump.Warm or Jump.Poll (computed once in make_exec) */
+    uint8_t jit_has_loop;
+    /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
+    uint8_t jit_live_tracked;
     /* Doubly-linked list of monomorphic direct call-site patches targeting
      * this exec's native entry points (Python/method_jit.c). */
     struct MJCallPatchSite *jit_call_sites;
     /* Intrusive per-code chain of trace-manager backedge entries
      * (_PyTraceEntry.code_next, Include/internal/pycore_trace.h). */
     struct _PyTraceEntry *trace_entries;
+    /* Cached interpreter-local 64-bit policy generation
+     * (interp->ceval.jit_policy_gen, P1-3) so _PyJit_TryEnter stays on its
+     * inline fast path across pressure-scaled waiting intervals without 32-bit
+     * wraparound collision. */
+    uint64_t jit_policy_gen;
     uint32_t jit_heat;
     int32_t jit_tier2_countdown;
     uint8_t jit_compiles;
@@ -638,17 +647,7 @@ typedef struct _PyCodeExec {
     uint8_t jit_miss_recompiles;
     /* _PyTRACE_F_* (Include/internal/pycore_trace.h) */
     uint8_t trace_flags;
-    /* 1 if words[] contains Jump.Warm or Jump.Poll (computed once in make_exec) */
-    uint8_t jit_has_loop;
-    /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
-    uint8_t jit_live_tracked;
-    uint8_t _jit_reserved[2];
-    /* Cached effective warmup threshold and interpreter-local policy generation
-     * (interp->ceval.jit_policy_gen) so _PyJit_TryEnter stays on its inline
-     * fast path across pressure-scaled waiting intervals instead of re-entering
-     * _PyJit_Event on every call. */
     uint32_t jit_eff_warmup;
-    uint32_t jit_policy_gen;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;

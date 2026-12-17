@@ -232,13 +232,13 @@ PyAPI_FUNC(void) _PyJit_BumpPolicyGen(PyInterpreterState *interp);
  * (C11/C12), and delegates policy evaluation/compilation to _PyJit_Event(). */
 static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
-                _PyCodeExec *exec, uint32_t policy_gen, int suppress_heat)
+                _PyCodeExec *exec, uint64_t policy_gen, int suppress_heat)
 {
     if (exec->jit_unit == NULL) {
         if (suppress_heat) {
             return NULL;
         }
-        if (policy_gen != 0u && exec->jit_policy_gen == policy_gen) {
+        if (policy_gen != 0ULL && exec->jit_policy_gen == policy_gen) {
             uint32_t limit = exec->jit_eff_warmup;
             if (limit > 1u && exec->jit_heat < limit - 1u) {
                 exec->jit_heat++;

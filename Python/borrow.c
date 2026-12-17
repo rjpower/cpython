@@ -70,13 +70,13 @@ borrow_depth(const _PyBorrowStack *s, PyObject **p)
     }
     return -1;
 }
-#endif
 
 static Py_ssize_t
 borrow_raw_depth(const _PyBorrowStack *s)
 {
     return s->chunk->base_depth + (s->top - _PyBorrowChunk_Slots(s->chunk));
 }
+#endif
 
 Py_ssize_t
 _PyBorrow_Depth(PyThreadState *tstate)

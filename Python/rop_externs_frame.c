@@ -648,9 +648,16 @@ _PyGen_DrainToList(PyGenObject *gen, PyListObject *list)
             result = rop_call_gen_start_frame(tstate, target);
         }
 
+        if (Py_UNLIKELY(PyValue_IsNull(result))) {
+            assert(tstate_impl->generator_return_kind == GENERATOR_RETURN);
+            assert(tstate->current_frame == entry->frame.previous);
+            assert(gen->gi_frame_state == FRAME_CLEARED);
+            rc = -1;
+            break;
+        }
         int return_kind = tstate_impl->generator_return_kind;
         if (return_kind == GENERATOR_YIELD) {
-            assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
+            assert(!_PyErr_Occurred(tstate));
             if (tstate->current_frame == root_frame) {
                 memcpy(&pinned_leaf, &entry->frame.slots[0], sizeof(pinned_leaf));
                 entry->frame.slots[0] = PyValue_NULL;
@@ -763,8 +770,8 @@ drain_gen_to_tuple_fallback(PyGenObject *gen)
     Py_DECREF(list);
     return tuple;
 fail:
-    for (Py_ssize_t j = 0; j < n; j++) {
-        PyValue_CLOSE(buffer[j]);
+    while (n > 0) {
+        PyValue_CLOSE(buffer[--n]);
     }
     return NULL;
 }
@@ -916,9 +923,16 @@ _PyGen_DrainToTuple(PyGenObject *gen)
             result = rop_call_gen_start_frame(tstate, target);
         }
 
+        if (Py_UNLIKELY(PyValue_IsNull(result))) {
+            assert(tstate_impl->generator_return_kind == GENERATOR_RETURN);
+            assert(tstate->current_frame == entry->frame.previous);
+            assert(gen->gi_frame_state == FRAME_CLEARED);
+            rc = -1;
+            break;
+        }
         int return_kind = tstate_impl->generator_return_kind;
         if (return_kind == GENERATOR_YIELD) {
-            assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
+            assert(!_PyErr_Occurred(tstate));
             if (tstate->current_frame == root_frame) {
                 memcpy(&pinned_leaf, &entry->frame.slots[0], sizeof(pinned_leaf));
                 entry->frame.slots[0] = PyValue_NULL;
@@ -1043,8 +1057,8 @@ _PyGen_DrainToTuple(PyGenObject *gen)
             Py_DECREF(list);
         }
         else {
-            for (Py_ssize_t j = 0; j < n; j++) {
-                PyValue_CLOSE(buffer[j]);
+            while (n > 0) {
+                PyValue_CLOSE(buffer[--n]);
             }
         }
         return NULL;
@@ -1053,8 +1067,8 @@ _PyGen_DrainToTuple(PyGenObject *gen)
         if (list == NULL) {
             list = (PyListObject *)PyList_New(n);
             if (list == NULL) {
-                for (Py_ssize_t j = 0; j < n; j++) {
-                    PyValue_CLOSE(buffer[j]);
+                while (n > 0) {
+                    PyValue_CLOSE(buffer[--n]);
                 }
                 return NULL;
             }
@@ -1074,8 +1088,8 @@ _PyGen_DrainToTuple(PyGenObject *gen)
     }
     PyObject *tuple = _PyTuple_FromValueStealOnSuccess(buffer, n);
     if (tuple == NULL) {
-        for (Py_ssize_t j = 0; j < n; j++) {
-            PyValue_CLOSE(buffer[j]);
+        while (n > 0) {
+            PyValue_CLOSE(buffer[--n]);
         }
     }
     return tuple;
@@ -1249,9 +1263,16 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
             result = rop_call_gen_start_frame(tstate, target);
         }
 
+        if (Py_UNLIKELY(PyValue_IsNull(result))) {
+            assert(tstate_impl->generator_return_kind == GENERATOR_RETURN);
+            assert(tstate->current_frame == entry->frame.previous);
+            assert(gen->gi_frame_state == FRAME_CLEARED);
+            out = PyValue_NULL;
+            break;
+        }
         int return_kind = tstate_impl->generator_return_kind;
         if (return_kind == GENERATOR_YIELD) {
-            assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
+            assert(!_PyErr_Occurred(tstate));
             if (tstate->current_frame == root_frame) {
                 memcpy(&pinned_leaf, &entry->frame.slots[0], sizeof(pinned_leaf));
                 entry->frame.slots[0] = PyValue_NULL;
@@ -1287,11 +1308,16 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
                 else if (PyBytes_CheckExact(o)) {
                     cmp = PyBytes_GET_SIZE(o) != 0;
                 }
-                else if (Py_REFCNT(o) > 1 &&
-                         (PyList_CheckExact(o) || PyTuple_CheckExact(o) ||
-                          PyDict_CheckExact(o) || PySet_CheckExact(o)))
-                {
-                    cmp = Py_SIZE(o) != 0;
+                else if (Py_REFCNT(o) > 1) {
+                    if (PyList_CheckExact(o) || PyTuple_CheckExact(o)) {
+                        cmp = Py_SIZE(o) != 0;
+                    }
+                    else if (PyDict_CheckExact(o)) {
+                        cmp = PyDict_GET_SIZE(o) != 0;
+                    }
+                    else if (PyAnySet_CheckExact(o)) {
+                        cmp = PySet_GET_SIZE(o) != 0;
+                    }
                 }
             }
 

@@ -1595,7 +1595,7 @@ attrgetter_populate_cache(attrgetterobject *ag, PyObject *o, PyTypeObject *tp,
         PyMemberDescrObject *member = (PyMemberDescrObject *)descr;
         struct PyMemberDef *dmem = member->d_member;
         if ((dmem->type == _Py_T_VALUE_EX || dmem->type == _Py_T_VALUE) &&
-            !(dmem->flags & (_Py_AFTER_ITEMS | Py_AUDIT_READ)) &&
+            !(dmem->flags & (_Py_AFTER_ITEMS | Py_AUDIT_READ | Py_RELATIVE_OFFSET)) &&
             PyObject_TypeCheck(o, member->d_common.d_type) &&
             dmem->offset > 0 && dmem->offset == (uint32_t)dmem->offset)
         {
@@ -1665,6 +1665,7 @@ attrgetter_single_value_vectorcall(PyThreadState *tstate, PyObject *op,
             {
                 PyValue res = _PyValue_GetAttr(obj_v, name);
                 if (!PyValue_IsNull(res) &&
+                    Py_TYPE(o) == tp &&
                     FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) == ver)
                 {
                     attrgetter_populate_cache(ag, o, tp, ver, name);

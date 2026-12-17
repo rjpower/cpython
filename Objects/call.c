@@ -148,14 +148,21 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                 }
                 vbuf[0] = PyValue_NULL;
                 Py_ssize_t unpacked = _PyValue_WindowFromDictValues(
-                    vbuf + 1 + nargs, kwargs, &kwnames);
-                if (unpacked < 0) {
+                    vbuf + 1 + nargs, nkwargs, kwargs, &kwnames);
+                if (unpacked == -1) {
                     if (vbuf != small_v) {
                         PyMem_Free(vbuf);
                     }
                     return NULL;
                 }
-                assert(unpacked == nkwargs);
+                if (unpacked == -2) {
+                    /* kwargs grew during allocation; fall back to snapshot path. */
+                    if (vbuf != small_v) {
+                        PyMem_Free(vbuf);
+                    }
+                    goto fallback_unpack;
+                }
+                PyObject *call_kwnames = unpacked != 0 ? kwnames : NULL;
                 PyTypeObject *tp = Py_TYPE(callable);
                 _Py_vectorcallvaluefunc vf = NULL;
                 if ((tp->tp_flags & Py_TPFLAGS_HAVE_VECTORCALL) &&
@@ -171,9 +178,9 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                     }
                     PyValue vres = vf(tstate, callable, vbuf + 1,
                                       nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
-                                      kwnames);
+                                      call_kwnames);
                     _PyValue_ASSERT_RESULT(tstate, vres);
-                    for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                    for (Py_ssize_t i = 0; i < unpacked; i++) {
                         PyValue_CLOSE(vbuf[1 + nargs + i]);
                     }
                     Py_DECREF(kwnames);
@@ -183,11 +190,12 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                     result = _PyValue_THUNK_EXIT(vres, BOX_SITE_CALL);
                     return _Py_CheckFunctionResult(tstate, callable, result, NULL);
                 }
+                Py_ssize_t total_actual = nargs + unpacked;
                 PyObject *small_o[_PY_FASTCALL_SMALL_STACK + 1];
                 PyObject **obuf = small_o;
-                if (total + 1 > (Py_ssize_t)Py_ARRAY_LENGTH(small_o)) {
-                    if ((size_t)total > PY_SSIZE_T_MAX / sizeof(PyObject *) - 1) {
-                        for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                if (total_actual + 1 > (Py_ssize_t)Py_ARRAY_LENGTH(small_o)) {
+                    if ((size_t)total_actual > PY_SSIZE_T_MAX / sizeof(PyObject *) - 1) {
+                        for (Py_ssize_t i = 0; i < unpacked; i++) {
                             PyValue_CLOSE(vbuf[1 + nargs + i]);
                         }
                         Py_DECREF(kwnames);
@@ -197,9 +205,9 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                         _PyErr_NoMemory(tstate);
                         return NULL;
                     }
-                    obuf = PyMem_Malloc(((size_t)total + 1) * sizeof(PyObject *));
+                    obuf = PyMem_Malloc(((size_t)total_actual + 1) * sizeof(PyObject *));
                     if (obuf == NULL) {
-                        for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                        for (Py_ssize_t i = 0; i < unpacked; i++) {
                             PyValue_CLOSE(vbuf[1 + nargs + i]);
                         }
                         Py_DECREF(kwnames);
@@ -214,7 +222,7 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                 for (Py_ssize_t i = 0; i < nargs; i++) {
                     obuf[1 + i] = args[i];
                 }
-                for (Py_ssize_t converted = 0; converted < nkwargs; converted++) {
+                for (Py_ssize_t converted = 0; converted < unpacked; converted++) {
                     PyValue kwv = vbuf[1 + nargs + converted];
                     PyObject *obj;
                     if (PyValue_IsObject(kwv)) {
@@ -227,7 +235,7 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                                       _Py_FUNC_ADDR(_PyObject_VectorcallDictTstate)));
                     }
                     if (obj == NULL) {
-                        for (Py_ssize_t j = converted + 1; j < nkwargs; j++) {
+                        for (Py_ssize_t j = converted + 1; j < unpacked; j++) {
                             PyValue_CLOSE(vbuf[1 + nargs + j]);
                         }
                         for (Py_ssize_t j = 0; j < converted; j++) {
@@ -250,14 +258,16 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                 vectorcallfunc func = PyVectorcall_Function(callable);
                 if (func == NULL) {
                     result = _PyObject_MakeTpCall(tstate, callable, obuf + 1,
-                                                  nargs, kwnames);
+                                                  nargs, call_kwnames);
                 }
                 else {
+                    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
                     result = func(callable, obuf + 1,
                                   nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
-                                  kwnames);
+                                  call_kwnames);
+                    _PyBorrowScope_Exit(tstate, mark);
                 }
-                for (Py_ssize_t i = 0; i < nkwargs; i++) {
+                for (Py_ssize_t i = 0; i < unpacked; i++) {
                     Py_DECREF(obuf[1 + nargs + i]);
                 }
                 Py_DECREF(kwnames);
@@ -267,6 +277,7 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                 return _Py_CheckFunctionResult(tstate, callable, result, NULL);
             }
         }
+    fallback_unpack:
 #endif
         owned_stack = _PyStack_UnpackDict(tstate, args, nargs, kwargs, &kwnames);
         if (owned_stack == NULL) {
@@ -282,7 +293,9 @@ _PyObject_VectorcallDictTstate(PyThreadState *tstate, PyObject *callable,
                                      owned_stack != NULL ? kwnames : kwargs);
     }
     else {
+        _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
         result = func(callable, args, nargsf, kwnames);
+        _PyBorrowScope_Exit(tstate, mark);
     }
 done:
     if (owned_stack != NULL) {
@@ -1677,20 +1690,21 @@ PyValue
         if (nargs != 0) {
             _PyValue_WindowCopy(window, _PyTuple_ITEMS(args), nargs);
         }
-        Py_ssize_t n = _PyValue_WindowFromDictValues(window + nargs, kwargs,
-                                                     &kwnames);
-        if (n < 0) {
+        Py_ssize_t n = _PyValue_WindowFromDictValues(window + nargs, 15 - nargs,
+                                                     kwargs, &kwnames);
+        if (n == -1) {
             return PyValue_NULL;
         }
-        assert(n == nkwargs);
-        PyValue res = _PyValue_VectorcallTstate(
-            tstate, callable, window, nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
-            kwnames);
-        for (Py_ssize_t i = 0; i < nkwargs; i++) {
-            PyValue_CLOSE(window[nargs + i]);
+        if (n >= 0) {
+            PyValue res = _PyValue_VectorcallTstate(
+                tstate, callable, window, nargs | PY_VECTORCALL_ARGUMENTS_OFFSET,
+                n != 0 ? kwnames : NULL);
+            for (Py_ssize_t i = 0; i < n; i++) {
+                PyValue_CLOSE(window[nargs + i]);
+            }
+            Py_DECREF(kwnames);
+            return res;
         }
-        Py_DECREF(kwnames);
-        return res;
     }
     PyValue *window = _PyValue_StackUnpackDict(tstate, _PyTuple_ITEMS(args),
                                                nargs, kwargs, &kwnames);
@@ -1729,32 +1743,37 @@ _PyValue_StackUnpackDict(PyThreadState *tstate, const PyValue *args,
 {
     assert(nargs >= 0 && kwargs != NULL && PyDict_Check(kwargs));
     *p_kwnames = NULL;
-    Py_ssize_t nkwargs = PyDict_GET_SIZE(kwargs);
-    if ((size_t)nargs > PY_SSIZE_T_MAX / sizeof(PyValue) - 1 - (size_t)nkwargs) {
-        _PyErr_NoMemory(tstate);
-        return NULL;
+    for (;;) {
+        Py_ssize_t nkwargs = PyDict_GET_SIZE(kwargs);
+        if ((size_t)nargs > PY_SSIZE_T_MAX / sizeof(PyValue) - 1 - (size_t)nkwargs) {
+            _PyErr_NoMemory(tstate);
+            return NULL;
+        }
+        PyValue *buf = PyMem_Malloc((1 + (size_t)nargs + (size_t)nkwargs)
+                                    * sizeof(PyValue));
+        if (buf == NULL) {
+            _PyErr_NoMemory(tstate);
+            return NULL;
+        }
+        buf[0] = PyValue_NULL;
+        PyValue *window = buf + 1;
+        if (nargs != 0) {
+            _PyValue_WindowCopy(window, args, nargs);
+        }
+        /* The dict's values are owners: the callee may mutate a dict that
+           other code shares. */
+        Py_ssize_t n = _PyValue_WindowFromDictValues(window + nargs, nkwargs,
+                                                     kwargs, p_kwnames);
+        if (n == -1) {
+            PyMem_Free(buf);
+            return NULL;
+        }
+        if (n == -2) {
+            PyMem_Free(buf);
+            continue;
+        }
+        return window;
     }
-    PyValue *buf = PyMem_Malloc((1 + (size_t)nargs + (size_t)nkwargs)
-                                * sizeof(PyValue));
-    if (buf == NULL) {
-        _PyErr_NoMemory(tstate);
-        return NULL;
-    }
-    buf[0] = PyValue_NULL;
-    PyValue *window = buf + 1;
-    if (nargs != 0) {
-        _PyValue_WindowCopy(window, args, nargs);
-    }
-    /* The dict's values are owners: the callee may mutate a dict that
-       other code shares. */
-    Py_ssize_t n = _PyValue_WindowFromDictValues(window + nargs, kwargs,
-                                                 p_kwnames);
-    if (n < 0) {
-        PyMem_Free(buf);
-        return NULL;
-    }
-    assert(n == nkwargs);
-    return window;
 }
 
 void

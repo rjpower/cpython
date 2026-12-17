@@ -652,33 +652,24 @@ converttuple(PyObject *arg, const char **p_format, va_list *p_va, int flags,
         return msgbuf;
     }
 
-    format = *p_format;
-    if (istuple) {
-        for (i = 0; i < n; i++) {
-            const char *msg;
-            msg = convertitem_value(PyTuple_GET_VALUE(arg, i), &format, p_va,
-                                    flags, levels+1, msgbuf, bufsize,
-                                    freelist PARSER_OWNER_ARG(freelist->owner));
-            if (msg != NULL) {
-                levels[0] = i+1;
-                return msg;
-            }
-        }
-    }
-    else {
-        PyObject *const *items = _PyBorrow_TupleItemsFor(arg, n, PARSER_AT(freelist->owner));
-        Py_DECREF(arg);            /* the run owns the elements */
-        if (items == NULL) {
+    if (!istuple) {
+        /* Keep the temporary sequence tuple alive for the parser's borrow
+         * scope so borrowed heap items remain valid during and after parsing. */
+        arg = _PyBorrow_Keep(arg);
+        if (arg == NULL) {
             return msgbuf;         /* MemoryError set; seterror() defers to it */
         }
-        for (i = 0; i < n; i++) {
-            const char *msg;
-            msg = convertitem(items[i], &format, p_va, flags, levels+1,
-                              msgbuf, bufsize, freelist);
-            if (msg != NULL) {
-                levels[0] = i+1;
-                return msg;
-            }
+    }
+
+    format = *p_format;
+    for (i = 0; i < n; i++) {
+        const char *msg;
+        msg = convertitem_value(PyTuple_GET_VALUE(arg, i), &format, p_va,
+                                flags, levels+1, msgbuf, bufsize,
+                                freelist PARSER_OWNER_ARG(freelist->owner));
+        if (msg != NULL) {
+            levels[0] = i+1;
+            return msg;
         }
     }
 

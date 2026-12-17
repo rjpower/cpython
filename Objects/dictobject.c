@@ -3303,6 +3303,29 @@ int
     return !PyValue_IsNull(value);
 }
 
+#ifndef Py_GIL_DISABLED
+PyObject *
+_PyDict_FindUnicodeKey_KnownHash(PyDictObject *mp, PyObject *key, Py_hash_t hash)
+{
+    assert(PyAnyDict_CheckExact(mp));
+    assert(PyUnicode_CheckExact(key));
+    assert(hash != -1);
+    PyDictKeysObject *dk = mp->ma_keys;
+    assert(dk->dk_kind != DICT_KEYS_GENERAL);
+    Py_ssize_t ix = unicodekeys_lookup_unicode_fast(dk, key, hash);
+    if (ix < 0) {
+        return NULL;
+    }
+    PyValue value = dk->dk_kind == DICT_KEYS_SPLIT
+        ? mp->ma_values->values[ix]
+        : DK_UNICODE_ENTRIES(dk)[ix].me_value;
+    if (PyValue_IsNull(value)) {
+        return NULL;
+    }
+    return DK_UNICODE_ENTRIES(dk)[ix].me_key;
+}
+#endif
+
 
 static inline void
 ensure_shared_on_resize(PyDictObject *mp)

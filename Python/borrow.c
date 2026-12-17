@@ -22,12 +22,15 @@
 /* The run returned for an empty tuple.  It is never read. */
 static PyObject *const empty_run[1] = {NULL};
 
-/* An argument vector (_PyBorrow_ValueVector) holds pointers that the stack
-   does not own.  A skip entry above the vector records how many slots to step
-   over.  It is a count tagged with the low bit, which no object pointer has. */
-#define BORROW_SKIP(n) ((PyObject *)(((uintptr_t)(n) << 1) | 1))
-#define BORROW_IS_SKIP(o) (((uintptr_t)(o) & 1) != 0)
-#define BORROW_SKIP_COUNT(o) ((Py_ssize_t)((uintptr_t)(o) >> 1))
+/* Tagged non-object markers on the borrow stack (PyObject * is >= 8-byte aligned):
+ *   low bits 01: BORROW_SKIP(n) — step over `n` unowned vector slots below
+ *   low bits 11: BORROW_CELL_TAG — below are [cell_ptr, owned_box_or_NULL]
+ */
+#define BORROW_SKIP(n) ((PyObject *)(((uintptr_t)(n) << 2) | 1))
+#define BORROW_IS_SKIP(o) (((uintptr_t)(o) & 3) == 1)
+#define BORROW_SKIP_COUNT(o) ((Py_ssize_t)((uintptr_t)(o) >> 2))
+#define BORROW_CELL_TAG ((PyObject *)(uintptr_t)3)
+#define BORROW_IS_CELL(o) ((o) == BORROW_CELL_TAG)
 
 static inline _PyBorrowStack *
 borrow_stack(PyThreadState *tstate)
@@ -69,11 +72,38 @@ borrow_depth(const _PyBorrowStack *s, PyObject **p)
 }
 #endif
 
+static Py_ssize_t
+borrow_raw_depth(const _PyBorrowStack *s)
+{
+    return s->chunk->base_depth + (s->top - _PyBorrowChunk_Slots(s->chunk));
+}
+
 Py_ssize_t
 _PyBorrow_Depth(PyThreadState *tstate)
 {
     _PyBorrowStack *s = borrow_stack(tstate);
-    return s->chunk->base_depth + (s->top - _PyBorrowChunk_Slots(s->chunk));
+    Py_ssize_t count = 0;
+    PyObject **top = s->top;
+    for (const _PyBorrowChunk *c = s->chunk; c != NULL; c = c->previous) {
+        PyObject **slots = _PyBorrowChunk_Slots(c);
+        for (PyObject **q = top; q > slots;) {
+            PyObject *o = *--q;
+            if (BORROW_IS_SKIP(o)) {
+                Py_ssize_t skip = BORROW_SKIP_COUNT(o);
+                count += skip + 1;
+                q -= skip;
+                continue;
+            }
+            if (BORROW_IS_CELL(o)) {
+                count += 1;
+                q -= 2;
+                continue;
+            }
+            count += 1;
+        }
+        top = c->previous_top;
+    }
+    return count;
 }
 
 static void borrow_release(_PyBorrowStack *s, _PyBorrowMark mark);
@@ -106,7 +136,7 @@ _PyBorrowStack_Fini(PyThreadState *tstate)
        interpreter_clear().  A thread stopped in mid-evaluation keeps its
        entries, as it keeps its frames, and they are not released here. */
     assert(chunk == NULL || borrow_thread_has_frame(tstate) ||
-           _PyBorrow_Depth(tstate) == 0);
+           borrow_raw_depth(s) == 0);
     while (chunk != NULL && chunk != &s->base.chunk) {
         _PyBorrowChunk *previous = chunk->previous;
         PyMem_RawFree(chunk);
@@ -128,6 +158,12 @@ _PyBorrowStack_Visit(PyThreadState *tstate, visitproc visit, void *arg)
             PyObject *o = *--q;
             if (BORROW_IS_SKIP(o)) {
                 q -= BORROW_SKIP_COUNT(o);
+                continue;
+            }
+            if (BORROW_IS_CELL(o)) {
+                q--;
+                o = *--q;
+                Py_VISIT(o);
                 continue;
             }
             Py_VISIT(o);
@@ -219,6 +255,15 @@ borrow_release(_PyBorrowStack *s, _PyBorrowMark mark)
             s->top = vector;
             continue;
         }
+        if (BORROW_IS_CELL(o)) {
+            assert(s->top - _PyBorrowChunk_Slots(s->chunk) >= 2);
+            s->top--;
+            o = *--s->top;
+            assert(!(_PyBorrowChunk_Slots(s->chunk) <= mark && mark <= s->top + 2) ||
+                   s->top >= mark);
+            Py_XDECREF(o);
+            continue;
+        }
         Py_XDECREF(o);
     }
 }
@@ -255,7 +300,7 @@ _PyBorrowScope_Release(PyThreadState *tstate, _PyBorrowMark mark)
 static void
 borrow_check_size(PyThreadState *tstate, _PyBorrowStack *s, void *site)
 {
-    Py_ssize_t depth = _PyBorrow_Depth(tstate);
+    Py_ssize_t depth = borrow_raw_depth(s);
     if (depth <= BORROW_SCOPE_WARN_SIZE) {
         return;
     }
@@ -308,6 +353,80 @@ _PyBorrow_Keep(PyObject *owned)
     _PyBorrow_RequestRelease(tstate);
     BORROW_CHECK_SIZE(tstate, s);
     return owned;
+}
+
+PyObject *
+_PyBorrow_KeepForCell(PyObject *cell, PyObject *owned)
+{
+    assert(cell != NULL);
+    assert(owned != NULL);
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyBorrowStack *s = borrow_stack(tstate);
+    if (s->end - s->top < 3 && borrow_grow(s, 3) < 0) {
+        Py_DECREF(owned);
+        return NULL;
+    }
+    s->top[0] = owned;
+    s->top[1] = cell;
+    s->top[2] = BORROW_CELL_TAG;
+    s->top += 3;
+    _PyBorrow_RequestRelease(tstate);
+    BORROW_CHECK_SIZE(tstate, s);
+    return owned;
+}
+
+static int
+borrow_box_matches_inline(PyObject *box, PyValue old)
+{
+    if (PyValue_IsInlineInt(old)) {
+        if (!PyLong_CheckExact(box)) {
+            return 0;
+        }
+        return PyValue_FromObjectBorrow(box).bits == old.bits;
+    }
+    assert(PyValue_IsInlineFloat(old));
+    if (!PyFloat_CheckExact(box)) {
+        return 0;
+    }
+    double a = PyFloat_AS_DOUBLE(box);
+    double b = PyValue_InlineFloat(old);
+    return memcmp(&a, &b, sizeof(double)) == 0;
+}
+
+void
+_PyBorrow_DetachCellBox(PyObject *cell, PyValue old)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyBorrowStack *s = borrow_stack(tstate);
+    PyObject **floor = s->eval_floor;
+    PyObject **top = s->top;
+    for (_PyBorrowChunk *c = s->chunk; c != NULL; c = c->previous) {
+        PyObject **slots = _PyBorrowChunk_Slots(c);
+        PyObject **stop = (floor != NULL && slots <= floor && floor <= top)
+            ? floor : slots;
+        for (PyObject **q = top; q > stop;) {
+            PyObject *o = *--q;
+            if (BORROW_IS_SKIP(o)) {
+                q -= BORROW_SKIP_COUNT(o);
+                continue;
+            }
+            if (BORROW_IS_CELL(o)) {
+                PyObject *tag_cell = *--q;
+                PyObject **box_slot = --q;
+                if (tag_cell == cell && *box_slot != NULL &&
+                    borrow_box_matches_inline(*box_slot, old))
+                {
+                    *box_slot = NULL;
+                    return;
+                }
+                continue;
+            }
+        }
+        if (stop == floor && floor != NULL) {
+            break;
+        }
+        top = c->previous_top;
+    }
 }
 
 /* The two borrow entries box for their caller (pyjit/design/proposals/

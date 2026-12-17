@@ -234,19 +234,45 @@ PyAPI_FUNC(PyObject *)
 _PyCell_BorrowGet(PyObject *cell)
 {
     assert(PyCell_Check(cell));
-    return _PyValue_BorrowAsObject(PyCell_GET_VALUE(cell));
+    PyValueBorrow v = PyCell_GET_VALUE(cell);
+    if (PyValue_IsNull(v)) {
+        return NULL;
+    }
+    if (PyValue_IsObject(v)) {
+        return PyValue_AsKnownObjectBorrow(v);
+    }
+    if (PyValue_IsInlineInt(v)) {
+        int64_t ival = PyValue_InlineInt64(v);
+        if (_PY_IS_SMALL_INT(ival)) {
+            return (PyObject *)&_PyLong_SMALL_INTS[_PY_NSMALLNEGINTS + ival];
+        }
+        PyObject *box = PyLong_FromLongLong(ival);
+        return box != NULL ? _PyBorrow_KeepForCell(cell, box) : NULL;
+    }
+    assert(PyValue_IsInlineFloat(v));
+    PyObject *box = PyFloat_FromDouble(PyValue_InlineFloat(v));
+    return box != NULL ? _PyBorrow_KeepForCell(cell, box) : NULL;
 }
 
 /* Raw ownership-transfer setter backing legacy PyCell_SET(): consumes the
  * caller's reference to `value` (canonicalizing exact inline numbers so the
  * cell home invariant holds without leaking a temporary box) and does NOT
- * close the displaced cell owner. */
+ * close the displaced cell owner. If the displaced value was a non-small
+ * inline scalar boxed by a prior _PyCell_BorrowGet(cell), detach that box
+ * from the borrow stack so the caller's Py_XDECREF(old) releases it once. */
 PyAPI_FUNC(void)
 _PyCell_SetRaw(PyObject *cell, PyObject *value)
 {
     assert(PyCell_Check(cell));
     PyValue next = PyValue_PrepareOwned(value);
-    (void)_PyCell_SwapValue((PyCellObject *)cell, next);
+    PyValue old = _PyCell_SwapValue((PyCellObject *)cell, next);
+    if (PyValue_IsInline(old)) {
+        if (!PyValue_IsInlineInt(old) ||
+            !_PY_IS_SMALL_INT(PyValue_InlineInt64(old)))
+        {
+            _PyBorrow_DetachCellBox(cell, old);
+        }
+    }
 }
 
 PyAPI_FUNC(PyObject *)

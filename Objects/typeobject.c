@@ -5291,7 +5291,10 @@ subtype_dict(PyObject *obj, void *context)
 static PyValue
 subtype_dict_value(PyValueBorrow self_v, void *context)
 {
-    assert(PyValue_IsObject(self_v));
+    if (!PyValue_IsObject(self_v)) {
+        PyErr_SetString(PyExc_AttributeError, "This object has no __dict__");
+        return PyValue_NULL;
+    }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self_v);
     if (Py_TYPE(obj)->tp_flags & Py_TPFLAGS_MANAGED_DICT) {
 #ifndef Py_GIL_DISABLED
@@ -5312,12 +5315,38 @@ static int subtype_setdict(PyObject *obj, PyObject *value, void *context);
 static int
 subtype_setdict_value(PyValueBorrow self_v, PyValueBorrow value, void *context)
 {
-    assert(PyValue_IsObject(self_v));
+    if (!PyValue_IsObject(self_v)) {
+        /* Inline exact int/float has no builtin base with __dict__ and no
+         * __dict__ slot: match _PyObject_SetDict()'s check order. */
+        if (!PyValue_IsNull(value)) {
+            if (!PyValue_IsObject(value) ||
+                !PyDict_Check(PyValue_AsKnownObjectBorrow(value)))
+            {
+                PyErr_Format(PyExc_TypeError,
+                             "__dict__ must be set to a dictionary, "
+                             "not a '%.200s'", PyValue_TYPE(value)->tp_name);
+                return -1;
+            }
+        }
+        PyErr_SetString(PyExc_AttributeError, "This object has no __dict__");
+        return -1;
+    }
     PyObject *obj = PyValue_AsKnownObjectBorrow(self_v);
     if (PyValue_IsNull(value)) {
         return subtype_setdict(obj, NULL, context);
     }
     if (!PyValue_IsObject(value)) {
+        /* Delegate to builtin base's __dict__ descriptor (e.g. read-only
+         * SimpleNamespace / module) before rejecting non-dict values. */
+        if (get_builtin_base_with_dict(Py_TYPE(obj)) != NULL) {
+            PyObject *boxed = _PyValue_AsObjectAt(value, BOX_SITE_ATTRIBUTE);
+            if (boxed == NULL) {
+                return -1;
+            }
+            int res = subtype_setdict(obj, boxed, context);
+            Py_DECREF(boxed);
+            return res;
+        }
         PyErr_Format(PyExc_TypeError,
                      "__dict__ must be set to a dictionary, "
                      "not a '%.200s'", PyValue_TYPE(value)->tp_name);

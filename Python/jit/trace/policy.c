@@ -341,6 +341,7 @@ is_residual_call_op(uint16_t op)
 #define _PyTRACE_MAT_RESIDUAL_CODE_LEN      (8192u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_RESIDUAL_CALL_CODE_LEN     (20480u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_POLY_NO_WORK_CODE_LEN      (12288u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN  (4096u * _PyTRACE_CODE_LEN_SCALE)
 
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
@@ -406,7 +407,10 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
         }
         if ((residual_calls > 0 || real_frames >= 2) &&
             !has_numeric_work &&
-            trace->code_len > _PyTRACE_POLY_NO_WORK_CODE_LEN) {
+            (trace->code_len > _PyTRACE_POLY_NO_WORK_CODE_LEN ||
+             (real_frames >= 2 && residual_calls >= 2 &&
+              trace->code_len > _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN)))
+        {
             return 0;
         }
         if (trace->nspills >= _PyTRACE_HEAVY_SPILLS &&
@@ -1696,8 +1700,11 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 #define _PyTRACE_EARLY_THRASH_WINDOW    64
 /* At 64 unlinked exits, a healthy multi-branch or bimorphic-call tree may still
  * be attaching its 2nd/3rd side trace (side threshold = 40 exits), so require
- * 3 iters/exit here and let the 128-exit mean-trip gate enforce full payoff. */
-#define _PyTRACE_EARLY_THRASH_ROOT_ITERS 3
+ * 5 iters/exit for a single-root trace without sides (retiring branchy
+ * backtracking loops like meteor_contest twice as early) and 3 iters/exit
+ * once side traces are attached, letting the 128-exit mean-trip gate enforce
+ * full steady-state payoff. */
+#define _PyTRACE_EARLY_THRASH_ROOT_ITERS 5
 #define _PyTRACE_EARLY_THRASH_SIDE_ITERS 3
 /* Mean-trip-count gate: after 128 unlinked exits in the first window, a root
  * tree averaging fewer than 12 completed iterations per exit is a short-trip

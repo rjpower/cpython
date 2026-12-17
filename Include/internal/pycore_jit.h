@@ -115,6 +115,14 @@ typedef enum {
 #define _PyJIT_TIER1_MAX_WORDS      512
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
+/* Tighter per-code compile cap under default jit=on so polymorphic functions
+ * stabilize onto generic/diverted arms instead of compile-storm thrashing. */
+#define _PyJIT_MAX_COMPILES_ON      4
+/* Exponential guard-miss backoff before a live unit is marked stale in jit=on
+ * mode: require (_PyJIT_MISS_BACKOFF_BASE << min(compiles, MAX_SHIFT)) misses
+ * so isolated cold misses never discard a hot compiled unit. */
+#define _PyJIT_MISS_BACKOFF_BASE      16u
+#define _PyJIT_MISS_BACKOFF_MAX_SHIFT 5u
 /* The recompiles per code that words newly missing in compiled code ask for
  * (_PyJit_MissReached()), apart from the deopts */
 #define _PyJIT_MAX_MISS_RECOMPILES  1

@@ -208,15 +208,38 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyFbHeader *h = _PyIR_InstrFeedback(_PyFrame_GetCode(frame), exec, instr);
-    if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED) ||
-        h->jit_missed) {
+    if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
         return;
     }
-    h->jit_missed = 1;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int use_backoff = (interp != NULL &&
+                       interp->ceval.jit_config.jit == _PyJIT_ON &&
+                       interp->ceval.jit_warmup >= _PyJIT_WARMUP);
+    if (!use_backoff) {
+        if (h->jit_missed) {
+            return;
+        }
+        h->jit_missed = 1;
+    }
+    else {
+        h->jit_missed = 1;
+    }
     _PyJitUnit *unit = exec->jit_unit;
     if (unit == NULL || unit->invalid != 0 ||
         exec->jit_miss_recompiles >= _PyJIT_MAX_MISS_RECOMPILES) {
         return;
+    }
+    if (use_backoff) {
+        if (exec->jit_miss_count < UINT16_MAX) {
+            exec->jit_miss_count++;
+        }
+        uint32_t shift = exec->jit_compiles < _PyJIT_MISS_BACKOFF_MAX_SHIFT
+            ? (uint32_t)exec->jit_compiles : _PyJIT_MISS_BACKOFF_MAX_SHIFT;
+        uint32_t miss_thresh = _PyJIT_MISS_BACKOFF_BASE << shift;
+        if ((uint32_t)exec->jit_miss_count < miss_thresh) {
+            return;
+        }
+        exec->jit_miss_count = 0;
     }
     /* The recompile raises the cap that it is under: a code at the cap
      * still recompiles, one that compiles no more does not */
@@ -298,6 +321,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     if (unit->invalid & _PyJIT_STALE) {
         return;
     }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
     if (!_PyJitPolicy_CompilesLeft(exec)) {
         return;
     }
@@ -306,12 +330,13 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
      * jit_max_deopts recompiles answer */
     int deopt = old_specialized && !forward;
     if (deopt &&
-        exec->jit_deopts >= _PyInterpreterState_GET()->ceval.jit_config.jit_max_deopts) {
+        exec->jit_deopts >= interp->ceval.jit_config.jit_max_deopts) {
         return;
     }
     exec->jit_deopts += deopt;
     /* The recompile waits for the code to earn another warm-up */
     exec->jit_heat = 0;
+    exec->jit_miss_count = 0;
     mark_stale(unit);
 }
 
@@ -425,6 +450,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
         return NULL;
     }
     exec->jit_compiles++;
+    exec->jit_miss_count = 0;
     exec->jit_tier2_countdown = (tier == _PyJIT_TIER_BASELINE)
         ? (int32_t)interp->ceval.jit_config.jit_tier2_promote : 0;
     interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;

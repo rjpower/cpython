@@ -5304,6 +5304,113 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
 #endif
 }
 
+static uint64_t
+compute_local_read_mask(const MJMethod *m)
+{
+    uint64_t mask = 0;
+    const _PyIRWord *words = m->words;
+    uint32_t nfixed = m->exec->nfixed;
+    if (nfixed > 64u) {
+        nfixed = 64u;
+    }
+    for (uint32_t w = 0; w < m->nwords; ) {
+        _PyIRWord word = words[w];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        if (wlen == 0) {
+            return ~0ULL;
+        }
+        int h = IR_HANDLER(word);
+        if (h == ROP_HANDLER_Unpack_Generic ||
+            h == ROP_HANDLER_Unpack_Tuple ||
+            h == ROP_HANDLER_Unpack_List)
+        {
+            uint32_t src = IR_B(word);
+            if (src < nfixed) {
+                mask |= (1ULL << src);
+            }
+            w += wlen;
+            continue;
+        }
+        if (_PyIR_HandlerHasOperands(h)) {
+            uint32_t callee = IR_B(word);
+            if (callee < nfixed) {
+                mask |= (1ULL << callee);
+            }
+            int nops = _PyIR_CallSlotOperands(word);
+            for (int k = 0; k < nops; k++) {
+                uint32_t s = (uint32_t)_PyIR_CallOperand(&words[w], k);
+                if (s < nfixed) {
+                    mask |= (1ULL << s);
+                }
+            }
+            w += wlen;
+            continue;
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+        for (int f = 0; f < 4; f++) {
+            int role = fmt->roles[f];
+            uint32_t val = (uint32_t)((word >> (16 + 12 * f)) & IR_FIELD_MAX);
+            if (role == _PyIR_ROLE_LOCAL_IN ||
+                role == _PyIR_ROLE_LOCAL_CLEAR ||
+                role == _PyIR_ROLE_LOCAL_MOVE ||
+                role == _PyIR_ROLE_CELL ||
+                role >= _PyIR_ROLE_SRC)
+            {
+                if (val < nfixed) {
+                    mask |= (1ULL << val);
+                }
+            }
+            else if (role == _PyIR_ROLE_GROUP) {
+                for (uint32_t g = 0; g < 4u && val + g < nfixed; g++) {
+                    mask |= (1ULL << (val + g));
+                }
+            }
+        }
+        if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+            int nspans = _PyIR_SpanCountFields(fmt);
+            for (int sp = 0; sp < nspans; sp++) {
+                int first = 0, is_src = 0;
+                int cnt = _PyIR_SpanBounds(&words[w], h, sp, &first, &is_src);
+                if (is_src) {
+                    for (int k = 0; k < cnt; k++) {
+                        uint32_t s = (uint32_t)_PyIR_SpanElement(
+                            &words[w], h, first + k);
+                        if (s < nfixed) {
+                            mask |= (1ULL << s);
+                        }
+                    }
+                }
+            }
+        }
+        w += wlen;
+    }
+    return mask;
+}
+
+static int
+expand_unpack_is_compact_polymorphic(const MJMethod *m, uint32_t w, uint16_t h)
+{
+    if (h != ROP_HANDLER_Unpack_Tuple && h != ROP_HANDLER_Unpack_List) {
+        return 0;
+    }
+    int n = (int)IR_A(m->words[w]);
+    if (!m->compact_unpack && n <= MJ_UNPACK_SINGLE_INLINE_MAX) {
+        return 0;
+    }
+    if ((m->code->co_flags & CO_OPTIMIZED) == 0) {
+        return 0;
+    }
+    int nfixed = (int)m->exec->nfixed;
+    const _PyIRWord *head = &m->words[w];
+    for (int k = 0; k < n; k++) {
+        int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
+        if (slot >= nfixed) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int
 _PyMethodJit_ExpandMethod(MJMethod *m)
 {
@@ -5312,6 +5419,22 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
         m->failed = 1;
         return -1;
     }
+    uint32_t unpack_elems_total = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head || !m->winfo[w].lowered) {
+            continue;
+        }
+        uint16_t uh = m->winfo[w].handler;
+        if (uh == ROP_HANDLER_Unpack_Tuple ||
+            uh == ROP_HANDLER_Unpack_List ||
+            uh == ROP_HANDLER_Unpack_Generic)
+        {
+            unpack_elems_total += (uint32_t)IR_A(m->words[w]);
+        }
+    }
+    m->compact_unpack = (unpack_elems_total > MJ_UNPACK_INLINE_BUDGET) ? 1 : 0;
+    m->local_read_mask = (m->compact_unpack || unpack_elems_total > (uint32_t)MJ_UNPACK_SINGLE_INLINE_MAX)
+        ? compute_local_read_mask(m) : ~0ULL;
     int is_baseline = (m->tier == MJ_TIER_BASELINE);
     /* Place the Tier-1 entry promotion countdown at the post-Start.Frame
      * entry word (word 2) so Python calls, C-to-Python calls, and generators
@@ -5337,7 +5460,9 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             continue;
         }
         uint16_t h = m->winfo[w].handler;
-        if (m->winfo[w].miss_generic != 0) {
+        if (m->winfo[w].miss_generic != 0 &&
+            !expand_unpack_is_compact_polymorphic(m, w, h))
+        {
             if (expand_miss_generic(m, w, m->winfo[w].miss_generic) < 0) {
                 return -1;
             }

@@ -629,6 +629,9 @@ typedef struct _PyCodeExec {
     uint8_t jit_has_loop;
     /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
     uint8_t jit_live_tracked;
+    /* Saturating guard-miss counter since last compile/stale transition, used
+     * for miss-backoff before invalidating a live Method-JIT unit under jit=on. */
+    uint16_t jit_miss_count;
     /* Doubly-linked list of monomorphic direct call-site patches targeting
      * this exec's native entry points (Python/method_jit.c). */
     struct MJCallPatchSite *jit_call_sites;

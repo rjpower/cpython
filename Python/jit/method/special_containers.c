@@ -150,6 +150,449 @@ be_emit_unpack_publish(MJBlockEmit *be, uint32_t w, int src_slot, int src_local,
     be_block(be)->succ[0] = next_bid;
 }
 
+static int
+mj_unpack_all_dsts_local(const MJMethod *m, uint32_t w, int n)
+{
+    if ((m->code->co_flags & CO_OPTIMIZED) == 0) {
+        return 0;
+    }
+    int nfixed = (int)m->exec->nfixed;
+    const _PyIRWord *head = &m->words[w];
+    for (int k = 0; k < n; k++) {
+        int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
+        if (slot >= nfixed) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Compact polymorphic unpack helper invoked via _PyJIT_OP_call_CValue0 when
+ * a method exceeds its inline unpack expansion budget (or for wide/cold
+ * unpacks with all-local destinations).  Handles exact tuples, exact lists,
+ * and arbitrary iterables in one shared L1i-resident routine so repetitive
+ * unpack functions avoid L1i blowup and tuple<->list recompile thrashing. */
+static Py_NO_INLINE int
+mj_unpack_one_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   const _PyIRWord *head, PyValueBorrow src_v,
+                   PyValue *slots, int n, int nhead, int fixed,
+                   int mark_disturbed, int publish_ip_on_slow)
+{
+    if (publish_ip_on_slow) {
+        frame->instr_ptr = (_PyInstr *)head;
+    }
+    if (!PyValue_IsObject(src_v)) {
+        _PyErr_Format(tstate, PyExc_TypeError,
+                      "cannot unpack non-iterable %.200s object",
+                      PyValue_TYPE(src_v)->tp_name);
+        return -1;
+    }
+    PyValue tmp_items[_PY_ROP_PARK];
+    PyValue seq = PyValue_DUP(src_v);
+    int ok = _PyEval_UnpackIterableValue(
+        tstate, PyValue_AsKnownObjectBorrow(PyValue_Borrow(seq)),
+        n, -1, tmp_items);
+    PyValue_CLOSE(seq);
+    if (!ok) {
+        return -1;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    PyValue old_refs[_PY_ROP_PARK];
+    int nclose = 0;
+    for (int k = 0; k < n; k++) {
+        int dst = _PyIR_SpanElementAt(head, nhead, fixed, k);
+        PyValue o = slots[dst];
+        slots[dst] = tmp_items[k];
+        if (PyValue_RefcountOnObject(PyValue_Borrow(o))) {
+            old_refs[nclose++] = o;
+        }
+    }
+    if (nclose > 0) {
+        if (mark_disturbed) {
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+            frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+        }
+        for (int k = 0; k < nclose; k++) {
+            PyValue_CLOSE(old_refs[k]);
+        }
+    }
+    return 0;
+}
+
+static Py_NO_INLINE void
+mj_unpack_close_old(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                    const PyValue *old_refs, int nclose,
+                    int mark_disturbed, int publish_ip_on_slow)
+{
+    if (publish_ip_on_slow) {
+        frame->instr_ptr = (_PyInstr *)head;
+    }
+    if (mark_disturbed) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+        frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+    }
+    for (int k = 0; k < nclose; k++) {
+        PyValue_CLOSE(old_refs[k]);
+    }
+}
+
+static inline Py_ALWAYS_INLINE int
+mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   const _PyIRWord *head, PyValueBorrow src_v,
+                   PyValue *slots, int nhead, int fixed,
+                   int mark_disturbed, int publish_ip_on_slow)
+{
+    int n = (int)IR_A(*head);
+    assert(n >= 0 && n <= _PY_ROP_PARK);
+    const PyValue *items = NULL;
+
+    if (PyValue_IsObject(src_v)) {
+        PyObject *obj = PyValue_AsKnownObjectBorrow(src_v);
+        PyTypeObject *tp = Py_TYPE(obj);
+        if (tp == &PyTuple_Type) {
+            if (PyTuple_GET_SIZE(obj) == (Py_ssize_t)n) {
+                items = _PyTuple_ITEMS(obj);
+            }
+        }
+#ifndef Py_GIL_DISABLED
+        else if (tp == &PyList_Type) {
+            if (PyList_GET_SIZE(obj) == (Py_ssize_t)n) {
+                items = _PyList_ITEMS(obj);
+            }
+        }
+#endif
+    }
+    if (items == NULL) {
+        return mj_unpack_one_slow(tstate, frame, head, src_v, slots, n,
+                                  nhead, fixed, mark_disturbed,
+                                  publish_ip_on_slow);
+    }
+    if (n == 0) {
+        return 0;
+    }
+
+    PyValue old_refs[_PY_ROP_PARK];
+    int nclose = 0;
+    if (fixed == 0 && (nhead == 1 || nhead == 0)) {
+        int k = 0;
+        if (nhead == 1) {
+            int d = (int)(head[0] >> 52);
+            PyValue o = slots[d];
+            slots[d] = PyValue_DUP(items[0]);
+            if (PyValue_RefcountOnObject(PyValue_Borrow(o))) {
+                old_refs[nclose++] = o;
+            }
+            k = 1;
+        }
+        const _PyIRWord *ow = head + 1;
+        while (k + 4 <= n) {
+            uint64_t w = (*ow++) >> 16;
+            int d0 = (int)(w & IR_FIELD_MAX);
+            int d1 = (int)((w >> 12) & IR_FIELD_MAX);
+            int d2 = (int)((w >> 24) & IR_FIELD_MAX);
+            int d3 = (int)((w >> 36) & IR_FIELD_MAX);
+            PyValue o0 = slots[d0];
+            slots[d0] = PyValue_DUP(items[k]);
+            if (PyValue_RefcountOnObject(PyValue_Borrow(o0))) {
+                old_refs[nclose++] = o0;
+            }
+            PyValue o1 = slots[d1];
+            slots[d1] = PyValue_DUP(items[k + 1]);
+            if (PyValue_RefcountOnObject(PyValue_Borrow(o1))) {
+                old_refs[nclose++] = o1;
+            }
+            PyValue o2 = slots[d2];
+            slots[d2] = PyValue_DUP(items[k + 2]);
+            if (PyValue_RefcountOnObject(PyValue_Borrow(o2))) {
+                old_refs[nclose++] = o2;
+            }
+            PyValue o3 = slots[d3];
+            slots[d3] = PyValue_DUP(items[k + 3]);
+            if (PyValue_RefcountOnObject(PyValue_Borrow(o3))) {
+                old_refs[nclose++] = o3;
+            }
+            k += 4;
+        }
+        if (k < n) {
+            uint64_t w = (*ow) >> 16;
+            for (; k < n; k++, w >>= 12) {
+                int d = (int)(w & IR_FIELD_MAX);
+                PyValue o = slots[d];
+                slots[d] = PyValue_DUP(items[k]);
+                if (PyValue_RefcountOnObject(PyValue_Borrow(o))) {
+                    old_refs[nclose++] = o;
+                }
+            }
+        }
+    }
+    else {
+        for (int k = 0; k < n; k++) {
+            int dst = _PyIR_SpanElementAt(head, nhead, fixed, k);
+            PyValue o = slots[dst];
+            slots[dst] = PyValue_DUP(items[k]);
+            if (PyValue_RefcountOnObject(PyValue_Borrow(o))) {
+                old_refs[nclose++] = o;
+            }
+        }
+    }
+    if (nclose > 0) {
+        mj_unpack_close_old(frame, head, old_refs, nclose,
+                            mark_disturbed, publish_ip_on_slow);
+    }
+    return 0;
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+mj_unpack_compact_impl(PyValueBorrow src_v, int mark_disturbed)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    const _PyIRWord *head = frame->instr_ptr;
+    PyValue *slots = _PyFrame_Slots(frame);
+    const _PyIRFormat *fmt = _PyIR_FormatOf(ROP_HANDLER_Unpack_Generic);
+    int nhead = _PyIR_SpanHeadElements(fmt);
+    int fixed = fmt->fixed_words;
+    if (mj_unpack_one_word(tstate, frame, head, src_v, slots,
+                           nhead, fixed, mark_disturbed, 0) < 0)
+    {
+        return PyValue_NULL;
+    }
+    if (mark_disturbed) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+        frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+    }
+    return PyValue_None;
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    const _PyIRWord *head = frame->instr_ptr;
+    Py_ssize_t count = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    PyValue *slots = _PyFrame_Slots(frame);
+    const _PyIRFormat *fmt = _PyIR_FormatOf(ROP_HANDLER_Unpack_Generic);
+    int nhead = _PyIR_SpanHeadElements(fmt);
+    int fixed = fmt->fixed_words;
+    for (Py_ssize_t r = 0; r < count; r++) {
+        int n = (int)IR_A(*head);
+        int src_slot = (int)IR_B(*head);
+        if (mj_unpack_one_word(tstate, frame, head,
+                               PyValue_Borrow(slots[src_slot]), slots,
+                               nhead, fixed, mark_disturbed, 1) < 0)
+        {
+            return PyValue_NULL;
+        }
+        int extra = n > nhead ? ((n - nhead + 3) >> 2) : 0;
+        head += (size_t)(1 + fixed + extra);
+    }
+    if (mark_disturbed) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+        frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+    }
+    return PyValue_None;
+}
+
+static PyValue
+mj_unpack_compact_disturb(PyValueBorrow src_v, const PyValue *args,
+                          Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)args;
+    (void)nargs;
+    (void)kwnames;
+    return mj_unpack_compact_impl(src_v, 1);
+}
+
+static PyValue
+mj_unpack_compact_nodisturb(PyValueBorrow src_v, const PyValue *args,
+                            Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)args;
+    (void)nargs;
+    (void)kwnames;
+    return mj_unpack_compact_impl(src_v, 0);
+}
+
+static PyValue
+mj_unpack_compact_run_disturb(PyValueBorrow src_v, const PyValue *args,
+                              Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)src_v;
+    (void)nargs;
+    (void)kwnames;
+    return mj_unpack_compact_run_impl(args, 1);
+}
+
+static PyValue
+mj_unpack_compact_run_nodisturb(PyValueBorrow src_v, const PyValue *args,
+                                Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)src_v;
+    (void)nargs;
+    (void)kwnames;
+    return mj_unpack_compact_run_impl(args, 0);
+}
+
+static int
+mj_unpack_dsts_may_be_pinned(const MJMethod *m, uint32_t w, int n)
+{
+    const _PyIRWord *head = &m->words[w];
+    uint64_t rmask = m->local_read_mask;
+    for (int k = 0; k < n; k++) {
+        int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
+        if (slot < 64 && (rmask & (1ULL << slot)) != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+#define MJ_UNPACK_COMPACT_MAX_RUN 64
+
+static int
+be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
+                       int src_local, int n, int32_t next_bid)
+{
+    MJMethod *m = be->m;
+    int32_t failed_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (failed_bid < 0) {
+        return -1;
+    }
+
+    int disturb = mj_unpack_dsts_may_be_pinned(m, w, n);
+    int run_count = 1;
+    uint32_t run_end_w = w + (uint32_t)_PyIR_WordLength(m->words[w]);
+    if (m->compact_unpack && src_local && !be_block(be)->is_cold) {
+        int32_t host_bid = be->bid;
+        while (run_count < MJ_UNPACK_COMPACT_MAX_RUN && run_end_w < m->nwords) {
+            uint32_t u = run_end_w;
+            if (!m->winfo[u].is_head || !m->winfo[u].lowered ||
+                m->winfo[u].ebb_head != u ||
+                m->winfo[u].is_leader || m->winfo[u].is_exc_handler ||
+                m->winfo[u].buf_set2d_consumed || m->winfo[u].buf_in_lease_win ||
+                m->winfo[u].viter_role != MJ_VITER_ROLE_NONE ||
+                m->winfo[u].entry_block < 0)
+            {
+                break;
+            }
+            uint16_t uh = m->winfo[u].handler;
+            if (uh != ROP_HANDLER_Unpack_Tuple &&
+                uh != ROP_HANDLER_Unpack_List &&
+                uh != ROP_HANDLER_Unpack_Generic)
+            {
+                break;
+            }
+            _PyIRWord uhead = m->words[u];
+            if ((uhead & IR_F_LOCAL_B) == 0) {
+                break;
+            }
+            int un = (int)IR_A(uhead);
+            if (!mj_unpack_all_dsts_local(m, u, un)) {
+                break;
+            }
+            int32_t u_bid = m->winfo[u].entry_block;
+            _PyMethodJit_HoistBodyGate(m, (uint32_t)u_bid, host_bid);
+            m->blocks[u_bid].no_ext_entry = 1;
+            m->blocks[u_bid].is_cold = 1;
+            m->blocks[u_bid].py_word = -1;
+            m->blocks[u_bid].term = MJ_TERM_EXIT_INTERPRET;
+            m->blocks[u_bid].u.exit.word = u;
+            m->winfo[u].ebb_head = w;
+            m->winfo[u].entry_block = -1;
+            if (!disturb && mj_unpack_dsts_may_be_pinned(m, u, un)) {
+                disturb = 1;
+            }
+            run_count++;
+            run_end_w = u + (uint32_t)_PyIR_WordLength(uhead);
+        }
+    }
+
+    int32_t ok_bid = next_bid;
+    if (run_count > 1) {
+        ok_bid = _PyMethodJit_TargetWordBlock(m, run_end_w);
+        if (ok_bid < 0) {
+            return -1;
+        }
+    }
+    else if (!src_local) {
+        ok_bid = _PyMethodJit_NewBlock(m, -1, be_block(be)->is_cold);
+        if (ok_bid < 0) {
+            return -1;
+        }
+    }
+
+    _PyJitRef v = _PyMethodJit_BeLoadHome(be, src_slot);
+    _PyMethodJit_BePublishIp(be);
+
+    MJBlock *cb = be_block(be);
+    cb->term = MJ_TERM_CASES;
+    cb->u.cases.ncases = 2;
+    cb->u.cases.drain_after = 1;
+    cb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    if (run_count > 1) {
+        const void *helper = disturb
+            ? (const void *)&mj_unpack_compact_run_disturb
+            : (const void *)&mj_unpack_compact_run_nodisturb;
+        cb->u.cases.call_op = _PyJIT_OP_call_CValue1;
+        cb->u.cases.call_nargs = 3;
+        cb->u.cases.call_args[0] = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)helper);
+        cb->u.cases.call_args[1] = v;
+        cb->u.cases.call_args[2] = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_WORD,
+            (int64_t)PyValue_FromInlineInt((int64_t)run_count).bits);
+    }
+    else {
+        const void *helper = disturb
+            ? (const void *)&mj_unpack_compact_disturb
+            : (const void *)&mj_unpack_compact_nodisturb;
+        cb->u.cases.call_op = _PyJIT_OP_call_CValue0;
+        cb->u.cases.call_nargs = 2;
+        cb->u.cases.call_args[0] = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)helper);
+        cb->u.cases.call_args[1] = v;
+    }
+    cb->succ[0] = ok_bid;
+    cb->succ[1] = failed_bid;
+    cb->u.cases.payload_slot[0] = -1;
+    cb->u.cases.payload_slot[1] = -1;
+    cb->u.cases.second_slot[0] = -1;
+    cb->u.cases.second_slot[1] = -1;
+
+    if (run_count == 1 && !src_local) {
+        MJBlockEmit obe;
+        _PyMethodJit_BeInit(&obe, m, ok_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+        _PyJitRef taken_src = _PyMethodJit_BeLoadHome(&obe, src_slot);
+        _PyMethodJit_BeStoreHome(&obe, src_slot,
+                                 _PyMethodJit_BeConst(&obe, _PyJIT_REP_WORD, 0));
+        _PyMethodJit_BeClose(&obe, taken_src);
+        be_block(&obe)->term = MJ_TERM_JUMP;
+        be_block(&obe)->succ[0] = next_bid;
+    }
+
+    MJBlock *fb_blk = &m->blocks[failed_bid];
+    fb_blk->term = MJ_TERM_EXIT_RAISE;
+    fb_blk->u.exit_raise.word = w;
+    fb_blk->u.exit_raise.entry = ROP_POINT_Unpack_Failed;
+    fb_blk->u.exit_raise.use_frame_ip = (run_count > 1) ? 1 : 0;
+    return m->failed ? -1 : 0;
+}
+
 #if defined(_Py_NO_GC_HEAD) && !defined(Py_TRACE_REFS) && !defined(Py_STATS)
 /* Return 1 when Unpack.Tuple(2) at `bid` cannot receive a PEA-sinkable local
  * or inlined tuple allocation (e.g. direct resume from an out-of-line call or
@@ -423,9 +866,21 @@ _PyMethodSpecial_ExpandUnpackSeq(MJMethod *m, uint32_t w, int is_list)
     assert(n >= 0 && n <= _PY_ROP_PARK);
 
     int32_t bid = m->winfo[w].entry_block;
-    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
     int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + wlen);
-    if (miss_bid < 0 || next_bid < 0) {
+    if (next_bid < 0) {
+        return -1;
+    }
+
+    if ((m->compact_unpack || n > MJ_UNPACK_SINGLE_INLINE_MAX) &&
+        mj_unpack_all_dsts_local(m, w, n))
+    {
+        MJBlockEmit be;
+        _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
+        return be_emit_unpack_compact(&be, w, src_slot, src_local, n, next_bid);
+    }
+
+    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+    if (miss_bid < 0) {
         return -1;
     }
 
@@ -514,10 +969,22 @@ _PyMethodSpecial_ExpandUnpackGeneric(MJMethod *m, uint32_t w, int32_t entry_bid,
     assert(n >= 0 && n <= _PY_ROP_PARK);
 
     int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + wlen);
+    if (next_bid < 0) {
+        return -1;
+    }
+
+    if ((m->compact_unpack || n > MJ_UNPACK_SINGLE_INLINE_MAX) &&
+        mj_unpack_all_dsts_local(m, w, n))
+    {
+        MJBlockEmit be;
+        _PyMethodJit_BeInit(&be, m, entry_bid, w, MJ_FRAME_LIVE, NULL);
+        return be_emit_unpack_compact(&be, w, src_slot, src_local, n, next_bid);
+    }
+
     int32_t items_bid = _PyMethodJit_NewBlock(m, -1, 1);
     int32_t staged_bid = _PyMethodJit_NewBlock(m, -1, 1);
     int32_t failed_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    if (next_bid < 0 || items_bid < 0 || staged_bid < 0 || failed_bid < 0) {
+    if (items_bid < 0 || staged_bid < 0 || failed_bid < 0) {
         return -1;
     }
     if (m->max_tpl_slots < 1) {

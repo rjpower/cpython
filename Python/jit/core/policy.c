@@ -8,6 +8,7 @@
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_jit.h"
 #include "pycore_jit_config.h"
+#include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "jit_policy.h"
 
 #include <limits.h>
@@ -84,12 +85,18 @@ _PyJit_UseFastLowering(const PyInterpreterState *interp, const PyCodeObject *co)
 int
 _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 {
-    return exec->jit_compiles < _PyJIT_MAX_COMPILES + exec->jit_miss_recompiles;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    uint32_t max_compiles = (interp != NULL &&
+                             interp->ceval.jit_config.jit == _PyJIT_ON &&
+                             interp->ceval.jit_warmup >= _PyJIT_WARMUP)
+        ? _PyJIT_MAX_COMPILES_ON : _PyJIT_MAX_COMPILES;
+    return exec->jit_compiles < max_compiles + exec->jit_miss_recompiles;
 }
 
 #define _PyJIT_SMALL_METHOD_WORDS       48u
-#define _PyJIT_LOOPFREE_SCALE_WORDS     192u
-#define _PyJIT_HOT_PRESSURE_MED         (768ULL * 1024ULL)
+#define _PyJIT_LOOPFREE_SCALE_WORDS     128u
+#define _PyJIT_LARGE_LOOP_SCALE_WORDS   256u
+#define _PyJIT_HOT_PRESSURE_MED         (512ULL * 1024ULL)
 #define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
 
 static uint32_t
@@ -250,6 +257,16 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
             mult = 4u;
         }
     }
+    else if (exec_has_loop(exec) && exec->nwords > _PyJIT_LARGE_LOOP_SCALE_WORDS) {
+        mult = (exec->nwords + _PyJIT_LARGE_LOOP_SCALE_WORDS - 1u) /
+               _PyJIT_LARGE_LOOP_SCALE_WORDS;
+        if (mult < 2u) {
+            mult = 2u;
+        }
+        else if (mult > 4u) {
+            mult = 4u;
+        }
+    }
     if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
         mult *= 4u;
     }
@@ -341,11 +358,21 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         exec->jit_tier2_countdown = 0;
     }
     uint32_t threshold = _PyJitPolicy_MethodWarmup(interp, co);
-    if (unit == NULL && threshold != UINT32_MAX &&
+    if (threshold != UINT32_MAX &&
         default_pressure_policy_active(interp) &&
         co != NULL && (co->co_flags & CO_OPTIMIZED) != 0)
     {
         uint64_t scaled = pressure_scaled_warmup(interp, exec, (uint64_t)threshold);
+        if (unit != NULL && exec->jit_compiles > 0) {
+            /* Exponential backoff on recompiles (4x, 8x, 16x, 32x) so
+             * polymorphic functions stabilize before spending another
+             * synchronous Tier-2 compile. */
+            uint32_t shift = (uint32_t)exec->jit_compiles + 1u;
+            if (shift > 5u) {
+                shift = 5u;
+            }
+            scaled <<= shift;
+        }
         threshold = scaled >= (uint64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)scaled;
     }
     if (exec->jit_heat < threshold) {

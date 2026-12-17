@@ -444,6 +444,10 @@ struct MJMethod {
     uint32_t nsites;
     /* Inlined callee word budget spent in this caller */
     uint32_t inline_words_used;
+    /* Conservative bitmask of local slots [0..63] read anywhere in m->words */
+    uint64_t local_read_mask;
+    /* 1 when total lowered Unpack elements exceed MJ_UNPACK_INLINE_BUDGET */
+    uint8_t compact_unpack;
 
     /* Populated by method_codegen.c for observability dumps */
     uint8_t *reachable;

@@ -30,6 +30,13 @@
 /* Maximum virtual-iterator loops lowered per compiled method. */
 #define MJ_MAX_VITER_LOOPS 8
 
+/* Inline unpack expansion budget: methods whose total lowered Unpack
+ * elements exceed MJ_UNPACK_INLINE_BUDGET (or single unpacks wider than
+ * MJ_UNPACK_SINGLE_INLINE_MAX) lower local-destination unpacks via a
+ * compact polymorphic helper call to keep hot code within L1i. */
+#define MJ_UNPACK_INLINE_BUDGET     128u
+#define MJ_UNPACK_SINGLE_INLINE_MAX 12
+
 /* ---- Entrypoint & leaf-compilation caps ------------------------------- */
 
 /* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee. */

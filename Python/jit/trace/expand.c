@@ -1157,12 +1157,22 @@ expand_cases(compiler *c, const _PyTraceTplOp *op, int *block)
 #endif
         {
             _PyJitRef intrin_res = _PyJIT_NO_REF;
+            _PyJitRef intrin_res2 = _PyJIT_NO_REF;
             int inl = _PyTraceExpand_TryInlineCallCases(c, op, args, n,
-                                                        chosen, &intrin_res);
+                                                        chosen, &intrin_res,
+                                                        &intrin_res2);
             if (inl < 0) {
                 return -1;
             }
             if (inl > 0) {
+                if (intrin_res2 != _PyJIT_NO_REF) {
+                    const _PyTraceTplEdge *ie = TPL_EDGE(c->w.tpl, op->aux + chosen);
+                    if (ie->block != _PyTRACE_TPL_NO_BLOCK &&
+                        TPL_BLOCK(c->w.tpl, ie->block)->nparams - ie->nargs == 2) {
+                        int p1 = TPL_PARAM(c->w.tpl, TPL_BLOCK(c->w.tpl, ie->block), 1);
+                        c->w.val[p1] = intrin_res2;
+                    }
+                }
                 return take_edge(c, op->aux + chosen, intrin_res, block);
             }
         }

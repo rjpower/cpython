@@ -376,6 +376,46 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
                 f->shape = (uint16_t)(values->shape + 1);
             }
         }
+        if (type == &PyUnicode_Type) {
+            if (PyUnicode_IS_COMPACT_ASCII(o)) {
+                f->aux = _PyTrace_AUX_ASCII_STR;
+            }
+        }
+        else if (type == &PyMemoryView_Type) {
+            const PyMemoryViewObject *mv = (const PyMemoryViewObject *)o;
+            if (!(mv->flags & _Py_MEMORYVIEW_RELEASED) &&
+                (mv->view.ndim == 1 || mv->view.ndim == 2) &&
+                mv->view.suboffsets == NULL &&
+                mv->view.format != NULL && mv->view.format[1] == '\0') {
+                switch (mv->view.format[0]) {
+                    case 'd':
+                        if (mv->view.itemsize == (Py_ssize_t)sizeof(double)) {
+                            f->aux = _PyTrace_AUX_MV_F64;
+                        }
+                        break;
+                    case 'q':
+#if SIZEOF_LONG == 8
+                    case 'l':
+#endif
+                        if (mv->view.itemsize == (Py_ssize_t)sizeof(int64_t)) {
+                            f->aux = _PyTrace_AUX_MV_I64;
+                        }
+                        break;
+                    case 'i':
+                        if (mv->view.itemsize == (Py_ssize_t)sizeof(int)) {
+                            f->aux = _PyTrace_AUX_MV_I32;
+                        }
+                        break;
+                    case 'B':
+                        if (mv->view.itemsize == 1) {
+                            f->aux = _PyTrace_AUX_MV_U8;
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
     }
 }
 

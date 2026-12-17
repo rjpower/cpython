@@ -1560,6 +1560,185 @@ trace_val_is_float(compiler *c, _PyJitRef v)
 }
 
 static int
+trace_aux_to_buf_fmt(uint8_t aux)
+{
+    switch (aux) {
+        case _PyTrace_AUX_MV_F64: return _PyJIT_BUF_FMT_F64;
+        case _PyTrace_AUX_MV_I64: return _PyJIT_BUF_FMT_I64;
+        case _PyTrace_AUX_MV_I32: return _PyJIT_BUF_FMT_I32;
+        case _PyTrace_AUX_MV_U8:  return _PyJIT_BUF_FMT_U8;
+        default:                  return _PyJIT_BUF_FMT_ANY;
+    }
+}
+
+static int
+trace_logged_mv_fmt(compiler *c, _PyJitRef mv_val, int fallback_operand)
+{
+    int rpos = _PyTraceExpand_RootOf(c, mv_val);
+    int want = (rpos >= 0) ? rpos : fallback_operand;
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if ((int)f->operand == want &&
+            f->type == (uintptr_t)&PyMemoryView_Type &&
+            f->aux != _PyTrace_AUX_NONE) {
+            return trace_aux_to_buf_fmt(f->aux);
+        }
+    }
+    return _PyJIT_BUF_FMT_ANY;
+}
+
+static int
+trace_try_inline_indexed_step(compiler *c, _PyJitRef iter_v, _PyJitRef cur_v,
+                              int chosen, _PyJitRef *out_payload,
+                              _PyJitRef *out_second)
+{
+    if (chosen != 0 && chosen != 1) {
+        return 0;
+    }
+    int is_bytes = 0;
+    int is_ascii = 0;
+    const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
+    uint32_t at = c->ir->nins;
+    if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_EXACT, &PyBytes_Type,
+                           iter_v, at) == 1) {
+        is_bytes = 1;
+    }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    else if (_PyJitFacts_Decide(facts, _PyTRACE_FACT_COMPACT_ASCII, NULL,
+                                iter_v, at) == 1) {
+        is_ascii = 1;
+    }
+#endif
+    else {
+        int64_t word = 0;
+        if (trace_resolve_const_word(c, iter_v, &word)) {
+            PyValueBorrow v = { (uintptr_t)word };
+            if (PyValue_IsObject(v)) {
+                PyObject *o = PyValue_AsKnownObjectBorrow(v);
+                if (PyBytes_CheckExact(o)) {
+                    is_bytes = 1;
+                }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+                else if (PyUnicode_CheckExact(o) &&
+                         PyUnicode_IS_COMPACT_ASCII(o)) {
+                    is_ascii = 1;
+                }
+#endif
+            }
+        }
+        else {
+            int rpos = _PyTraceExpand_RootOf(c, iter_v);
+            int want = (rpos >= 0) ? rpos : 1;
+            for (int m = 0; m < c->w.entry->nfacts; m++) {
+                const _PyTraceFact *f = &c->w.entry->facts[m];
+                if ((int)f->operand != want) {
+                    continue;
+                }
+                if (f->type == (uintptr_t)&PyBytes_Type) {
+                    is_bytes = 1;
+                }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+                else if (f->type == (uintptr_t)&PyUnicode_Type &&
+                         f->aux == _PyTrace_AUX_ASCII_STR) {
+                    is_ascii = 1;
+                }
+#endif
+                break;
+            }
+        }
+    }
+    if (!is_bytes && !is_ascii) {
+        return 0;
+    }
+
+    _PyJitRef obj = emit_node(c, _PyJitB_val_AsObject(iter_v),
+                              _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                              _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef tp = emit_node(
+        c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF, _PyJIT_FIELD_Object_type, 0),
+        _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    PyTypeObject *want_type = is_bytes ? &PyBytes_Type : &PyUnicode_Type;
+    _PyJitRef want_tp = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)want_type);
+    _PyJitRef is_tp = emit_node(c, _PyJitB_arith_Eq(tp, want_tp),
+                                _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_tp, 1, 0) < 0) {
+        return -1;
+    }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    if (is_ascii) {
+        _PyJitRef flags = emit_node(
+            c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF,
+                                     _PyJIT_FIELD_Unicode_flags, 0),
+            _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef mask = konst(c, _PyJIT_REP_I64,
+                               (int64_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
+        _PyJitRef masked = emit_node(c, _PyJitB_arith_And(flags, mask),
+                                     _PyJIT_REP_I64, _PyJIT_OWN_NONE,
+                                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef is_ca = emit_node(c, _PyJitB_arith_Eq(masked, mask),
+                                    _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                                    _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, is_ca, 1, 0) < 0) {
+            return -1;
+        }
+    }
+#endif
+
+    _PyJitRef idx = emit_node(c, _PyJitB_val_UntagIndex(cur_v),
+                              _PyJIT_REP_SIZE, _PyJIT_OWN_NONE,
+                              _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    uint16_t len_field = is_bytes ? _PyJIT_FIELD_Bytes_size
+                                  : _PyJIT_FIELD_Unicode_length;
+    _PyJitRef sz = emit_node(
+        c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF, len_field, 0),
+        _PyJIT_REP_SIZE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef in = emit_node(c, _PyJitB_arith_LtU(idx, sz),
+                             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+                             _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, in, chosen == 0, 0) < 0) {
+        return -1;
+    }
+
+    if (chosen == 1) {
+        *out_payload = konst(c, _PyJIT_REP_WORD,
+                             (int64_t)_PyValue_Word(PyValue_None));
+        *out_second = _PyJIT_NO_REF;
+        return failed(c) ? -1 : 1;
+    }
+
+    _PyJitRef item = _PyJIT_NO_REF;
+    if (is_bytes) {
+        _PyJitRef bval = emit_node(
+            c, _PyJitB_obj_LoadField(obj, idx, _PyJIT_FIELD_Bytes_sval, 0),
+            _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        item = emit_node(c, _PyJitB_val_FromInlineInt(bval),
+                         _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
+                         _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    else {
+        item = emit_node(c, _PyJitB_obj_AsciiCharAt(obj, idx),
+                         _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
+                         _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    }
+#endif
+    _PyJitRef one = konst(c, _PyJIT_REP_SIZE, 1);
+    _PyJitRef next_i = emit_node(c, _PyJitB_arith_Add(idx, one),
+                                 _PyJIT_REP_SIZE, _PyJIT_OWN_NONE,
+                                 _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef next_c = emit_node(c, _PyJitB_val_TagIndex(next_i),
+                                 _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
+                                 _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    *out_payload = item;
+    *out_second = next_c;
+    return 1;
+}
+
+static int
 trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
                                 PyTypeObject *rtp, _PyJitRef obj_val,
                                 _PyJitRef key_val, _PyJitRef val_val,
@@ -1582,6 +1761,9 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
         int buf_kind = (rtp == &PyTuple_Type)
             ? _PyJIT_BUF_KIND_MEMVIEW_2D : _PyJIT_BUF_KIND_MEMVIEW_1D;
         int scalar_fmt = trace_classify_const_mv_fmt(c, obj_val);
+        if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
+            scalar_fmt = trace_logged_mv_fmt(c, obj_val, 0);
+        }
         if (scalar_fmt == _PyJIT_BUF_FMT_ANY && trace_val_is_float(c, val_val)) {
             scalar_fmt = _PyJIT_BUF_FMT_F64;
         }
@@ -1656,6 +1838,9 @@ trace_try_inline_buffer_getitem(compiler *c, PyTypeObject *ltp,
     if (ltp == &PyMemoryView_Type &&
         (rtp == &PyLong_Type || rtp == &PyTuple_Type)) {
         int scalar_fmt = trace_classify_const_mv_fmt(c, obj_val);
+        if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
+            scalar_fmt = trace_logged_mv_fmt(c, obj_val, 1);
+        }
         if (scalar_fmt != _PyJIT_BUF_FMT_ANY) {
             _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
             int buf_kind = (rtp == &PyTuple_Type)
@@ -1928,10 +2113,12 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
 int
 _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
                                   const _PyJitRef *args, int n,
-                                  int chosen, _PyJitRef *out_payload)
+                                  int chosen, _PyJitRef *out_payload,
+                                  _PyJitRef *out_second)
 {
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
-    if (chosen != 0 || c->w.effect || (c->lp.side && c->w.k == 0)) {
+    *out_second = _PyJIT_NO_REF;
+    if (c->w.effect || (c->lp.side && c->w.k == 0)) {
         return 0;
     }
     if (c->w.tpl - _PyTrace_Templates >= ROP_NUM_ARMS) {
@@ -1939,6 +2126,14 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
     }
     int handler = (int)(ROP_FIRST_HANDLER + (c->w.tpl - _PyTrace_Templates));
     int arm = _PyIR_DeclaredArm(handler);
+    if (op->op == _PyJIT_OP_obj_IndexedStep && n >= 2 &&
+        arm == ROP_HANDLER_ForIter_Indexed) {
+        return trace_try_inline_indexed_step(c, args[0], args[1], chosen,
+                                             out_payload, out_second);
+    }
+    if (chosen != 0) {
+        return 0;
+    }
     if (op->op == _PyJIT_OP_obj_DictStore && n == 3 &&
         arm == ROP_HANDLER_SetItem_Dict) {
         return trace_try_inline_dict_store(c, args[0], args[1], args[2],
@@ -2064,6 +2259,7 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
                                         is_bound_cfunc, 0, out_payload);
 #else
     (void)c; (void)op; (void)args; (void)n; (void)chosen; (void)out_payload;
+    *out_second = _PyJIT_NO_REF;
     return 0;
 #endif
 }

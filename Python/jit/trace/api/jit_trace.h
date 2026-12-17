@@ -223,6 +223,16 @@ typedef enum {
     _PyTrace_TAG_OBJECT,
 } _PyTraceTag;
 
+/* Auxiliary per-type logged hints in _PyTraceFact.aux (0 = none). */
+enum {
+    _PyTrace_AUX_NONE      = 0,
+    _PyTrace_AUX_ASCII_STR = 1,  /* PyUnicode_Type: compact ASCII */
+    _PyTrace_AUX_MV_F64    = 1,  /* PyMemoryView_Type: 'd' (8B) */
+    _PyTrace_AUX_MV_I64    = 2,  /* PyMemoryView_Type: 'q'/'l' (8B) */
+    _PyTrace_AUX_MV_I32    = 3,  /* PyMemoryView_Type: 'i' (4B) */
+    _PyTrace_AUX_MV_U8     = 4,  /* PyMemoryView_Type: 'B' (1B) */
+};
+
 typedef struct {
     uintptr_t type;
     uint32_t type_version;
@@ -230,6 +240,7 @@ typedef struct {
     uint8_t tag;
     uint16_t shape;
     uint32_t versioned;
+    uint8_t aux;
 } _PyTraceFact;
 
 typedef enum {

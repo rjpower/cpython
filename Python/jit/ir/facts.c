@@ -598,6 +598,11 @@ _PyJitFacts_Decide(const _PyJitFacts *f, int fact, const void *type, _PyJitRef v
     if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_DICT) {
         return have == &PyDict_Type || have == &PyFrozenDict_Type;
     }
+    if (have != NULL && fact == _PyTRACE_FACT_ITER_BY_INDEX &&
+        (have == &PyBytes_Type || have == &PyUnicode_Type ||
+         have == &PyList_Type || have == &PyTuple_Type)) {
+        return 1;
+    }
     if (have != NULL && _PyTrace_Facts[fact].type != NULL && _PyTrace_Facts[fact].type != have) {
         return 0;
     }

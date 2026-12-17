@@ -590,11 +590,13 @@ int
 _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
 {
     int n = 0;
-    if (!cfg->fast_lower) {
+    if (!cfg->fast_lower && !cfg->no_const_slots) {
         n = _PyRegPass_ConstSlots(cfg, consts);
         RETURN_IF_ERROR(n);
     }
-    _PyRegPass_DiscardSlot(cfg);
+    if (!cfg->has_discard_slot) {
+        _PyRegPass_DiscardSlot(cfg);
+    }
     maybe_dump(cfg, "constant slots");
     if (verify_wanted()) {
         RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "constant slots", 0));
@@ -604,21 +606,23 @@ _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
                     ? interp->ceval.jit_config.regcfg_max_slots : IR_MAX_SLOTS;
     int err;
     if (n == 0 && cfg->slot != NULL && cfg->ntemps <= max_slots) {
-        /* No constant loads were folded: _PyRegPass_DiscardSlot only shifted
-         * all temporary registers by +1, so shifting every assigned slot and
-         * window base by +1 preserves compaction identically. */
-        int nregs = cfg->ncanon + (cfg->nvregs - _PyReg_FRESH0(cfg));
-        for (int i = 0; i < nregs; i++) {
-            if (cfg->slot[i] >= 0) {
-                cfg->slot[i] += 1;
+        if (!cfg->has_discard_slot) {
+            /* No constant loads were folded: _PyRegPass_DiscardSlot only shifted
+             * all temporary registers by +1, so shifting every assigned slot and
+             * window base by +1 preserves compaction identically. */
+            int nregs = cfg->ncanon + (cfg->nvregs - _PyReg_FRESH0(cfg));
+            for (int i = 0; i < nregs; i++) {
+                if (cfg->slot[i] >= 0) {
+                    cfg->slot[i] += 1;
+                }
             }
-        }
-        for (int i = 0; i < cfg->nops; i++) {
-            _PyRegOp *op = &cfg->ops[i];
-            if (op->opcode != _PyReg_DEAD &&
-                (_PyRegCfg_FormatOf(op->opcode)->flags & _PyStack_WINDOW))
-            {
-                op->base += 1;
+            for (int i = 0; i < cfg->nops; i++) {
+                _PyRegOp *op = &cfg->ops[i];
+                if (op->opcode != _PyReg_DEAD &&
+                    (_PyRegCfg_FormatOf(op->opcode)->flags & _PyStack_WINDOW))
+                {
+                    op->base += 1;
+                }
             }
         }
         err = SUCCESS;

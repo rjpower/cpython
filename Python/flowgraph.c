@@ -4944,7 +4944,7 @@ done:
  * with jump targets and exception handlers as block indices. */
 static int
 cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
-              int nhandlers, _PyRegCfg **result)
+              int nhandlers, int have_startdepth, _PyRegCfg **result)
 {
     int nblocks = 0;
     int total_ops = 0;
@@ -5003,13 +5003,13 @@ cfg_to_regcfg(cfg_builder *g, int nlocalsplus, int maxdepth,
     for (basicblock *b = g->g_entryblock; b != NULL; b = b->b_next) {
         int self = cfg->nblocks++;
         int handler_depth = (is_handler != NULL && is_handler[b->b_predecessors])
-            ? b->b_startdepth : -1;
+            ? (have_startdepth ? b->b_startdepth : b->b_handler_depth) : -1;
         _PyRegBlock *rb = &cfg->blocks[self];
         *rb = (_PyRegBlock){
             .start = cfg->nops,
             .end = cfg->nops,
             .startdepth = handler_depth,
-            .word = b->b_startdepth,
+            .word = have_startdepth ? b->b_startdepth : -1,
             .is_handler = handler_depth >= 0,
             .preserve_lasti = b->b_preserve_lasti != 0,
         };
@@ -5101,22 +5101,36 @@ _PyCfg_LowerCode(PyCodeObject *co, int fast_lower, _PyRegCfg **result)
     /* The passes that the compiler runs for the register IR alone, on the
      * stack bytecode as it was before upstream's passes inserted the TO_BOOL
      * before a truth test and fused and borrowed the loads. */
-    if (!fast_lower && (arena.saw_to_bool || arena.saw_unary_not)) {
-        arena.saw_nop |= fold_truth_tests(g.g_entryblock);
+    int stackdepth;
+    int have_startdepth = 0;
+    if (fast_lower) {
+        /* FAST mode skips fold_truth_tests() and optimize_load_fast(), so
+         * mark_blocks() in _PyRegCfg_Translate() computes exact block depths
+         * and validates stack discipline directly from b_handler_depth. */
+        stackdepth = Py_MAX(co->co_stacksize, 0);
     }
-    int stackdepth = calculate_stackdepth(&g);
-    if (stackdepth < 0) {
-        goto done;
-    }
-    if (!fast_lower && arena.saw_load_fast && optimize_load_fast(&g) < 0) {
-        goto done;
+    else {
+        if (arena.saw_to_bool || arena.saw_unary_not) {
+            arena.saw_nop |= fold_truth_tests(g.g_entryblock);
+        }
+        stackdepth = calculate_stackdepth(&g);
+        if (stackdepth < 0) {
+            goto done;
+        }
+        have_startdepth = 1;
+        if (arena.saw_load_fast && optimize_load_fast(&g) < 0) {
+            goto done;
+        }
     }
     if (arena.saw_nop && remove_redundant_nops(&g) < 0) {
         goto done;
     }
     assert(no_redundant_nops(&g));
-    if (cfg_to_regcfg(&g, co->co_nlocalsplus, stackdepth,
-                      arena.nhandlers, &cfg) < 0)
+    /* In FAST mode _PyRegPass_ConstSlots() is skipped, so reserve the discard
+     * slot at co_nlocalsplus up front and avoid shift_slots() + slot-shift. */
+    int reserve_discard = fast_lower != 0;
+    if (cfg_to_regcfg(&g, co->co_nlocalsplus + reserve_discard, stackdepth,
+                      arena.nhandlers, have_startdepth, &cfg) < 0)
     {
         goto done;
     }
@@ -5125,6 +5139,7 @@ _PyCfg_LowerCode(PyCodeObject *co, int fast_lower, _PyRegCfg **result)
         (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
     cfg->namespace_locals = (flags & CO_OPTIMIZED) == 0;
     cfg->fast_lower = fast_lower != 0;
+    cfg->has_discard_slot = reserve_discard;
     if ((flags & (CO_OPTIMIZED | CO_VARKEYWORDS)) ==
             (CO_OPTIMIZED | CO_VARKEYWORDS) &&
         !(flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)))

@@ -8,6 +8,15 @@
 
 #include "Python.h"
 #include "pycore_import.h"
+#include "pycore_ir.h"
+
+const _PyCodeIR *
+_PyFrozenIR_Lookup(PyInterpreterState *interp, PyCodeObject *co)
+{
+    (void)interp;
+    (void)co;
+    return NULL;
+}
 
 /* Includes for frozen modules: */
 #include "Python/frozen_modules/importlib._bootstrap.h"

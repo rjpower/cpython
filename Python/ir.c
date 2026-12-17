@@ -22,6 +22,8 @@
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
 #include "pycore_interpframe.h"     // _PyFrame_GetCode()
 #include "pycore_ir.h"
+#include "pycore_ir_exception.h"     // _PyIR_RECOVERY_RECORD
+#include "pycore_ir_source.h"        // _PyIR_POSITION_RECORD
 #include "pycore_jit.h"              // _PyJit_FreeUnits()
 #include "pycore_opcode_metadata.h" // _PyOpcode_Deopt
 #include "pycore_pyatomic_ft_wrappers.h"
@@ -469,6 +471,120 @@ lower_code_with_mode(PyCodeObject *co, int fast_lower)
 }
 
 _PyCodeIR *
+_PyIR_LowerCodeNoConst(PyCodeObject *co)
+{
+    _PyRegCfg *cfg;
+    _PyCodeIR *ir = NULL;
+    if (_PyCfg_LowerCode(co, 0, &cfg) == 0) {
+        cfg->no_const_slots = 1;
+        if (_PyIR_Assemble(co, cfg, &ir) < 0) {
+            ir = NULL;
+        }
+        _PyRegCfg_Free(cfg);
+    }
+    if (ir == NULL) {
+        _PyErr_FormatNote("while lowering %U (%U:%d) to the register IR",
+                          co->co_qualname, co->co_filename, co->co_firstlineno);
+        return NULL;
+    }
+    return ir;
+}
+
+static inline uint64_t
+fnv1a_bytes(uint64_t h, const uint8_t *data, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)data[i];
+        h *= UINT64_C(1099511628211);
+    }
+    return h;
+}
+
+static inline uint64_t
+fnv1a_u64(uint64_t h, uint64_t v)
+{
+    for (int i = 0; i < 8; i++) {
+        h ^= (v >> (i * 8)) & 0xFFu;
+        h *= UINT64_C(1099511628211);
+    }
+    return h;
+}
+
+uint64_t
+_PyFrozenIR_SchemaHash(void)
+{
+    uint64_t h = UINT64_C(14695981039346656037);
+    h = fnv1a_u64(h, (uint64_t)sizeof(_PyCodeIR));
+    h = fnv1a_u64(h, (uint64_t)IR_NUM_HANDLERS);
+    h = fnv1a_u64(h, (uint64_t)ROP_NUM_ARMS);
+    h = fnv1a_u64(h, (uint64_t)IR_MAX_SLOTS);
+    h = fnv1a_u64(h, (uint64_t)IR_MAX_FORWARD);
+    h = fnv1a_u64(h, (uint64_t)_PyIR_RECOVERY_RECORD);
+    h = fnv1a_u64(h, (uint64_t)_PyIR_POSITION_RECORD);
+    for (int i = 0; i < IR_NUM_HANDLERS; i++) {
+        const _PyIRFormat *f = &_PyIR_Formats[i];
+        h = fnv1a_u64(h, ((uint64_t)f->flags << 48) |
+                         ((uint64_t)f->effects << 32) |
+                         ((uint64_t)f->roles[0] << 24) |
+                         ((uint64_t)f->roles[1] << 16) |
+                         ((uint64_t)f->roles[2] << 8) |
+                         (uint64_t)f->roles[3]);
+        h = fnv1a_u64(h, ((uint64_t)f->imm << 56) |
+                         ((uint64_t)f->fb << 48) |
+                         ((uint64_t)f->target << 40) |
+                         ((uint64_t)f->operands << 32) |
+                         ((uint64_t)f->fixed_words << 24) |
+                         ((uint64_t)f->fb_size << 16) |
+                         ((uint64_t)f->fb_kind << 8) |
+                         (uint64_t)f->transfer_kind);
+        h = fnv1a_u64(h, ((uint64_t)f->word_flags << 32) |
+                         ((uint64_t)f->group << 24) |
+                         ((uint64_t)f->normal << 16) |
+                         (uint64_t)f->edges);
+    }
+    return h;
+}
+
+void
+_PyFrozenIR_CodeHash(PyCodeObject *co, uint64_t *h1_out, uint64_t *h2_out)
+{
+    uint64_t h1 = UINT64_C(14695981039346656037);
+    uint64_t h2 = UINT64_C(0x9e3779b97f4a7c15);
+    const uint8_t *code = (const uint8_t *)_PyCode_CODE(co);
+    size_t code_len = (size_t)Py_SIZE(co) * sizeof(_Py_CODEUNIT);
+    const uint8_t *exc = (const uint8_t *)PyBytes_AS_STRING(co->co_exceptiontable);
+    size_t exc_len = (size_t)PyBytes_GET_SIZE(co->co_exceptiontable);
+    const uint8_t *line = (const uint8_t *)PyBytes_AS_STRING(co->co_linetable);
+    size_t line_len = (size_t)PyBytes_GET_SIZE(co->co_linetable);
+
+    h1 = fnv1a_u64(h1, (uint64_t)co->co_firstlineno);
+    h1 = fnv1a_u64(h1, (uint64_t)co->co_flags);
+    h1 = fnv1a_u64(h1, (uint64_t)co->co_nlocalsplus);
+    h1 = fnv1a_u64(h1, (uint64_t)co->co_argcount);
+    h1 = fnv1a_u64(h1, (uint64_t)co->co_kwonlyargcount);
+    h1 = fnv1a_u64(h1, (uint64_t)code_len);
+    h1 = fnv1a_bytes(h1, code, code_len);
+    h1 = fnv1a_u64(h1, (uint64_t)exc_len);
+    h1 = fnv1a_bytes(h1, exc, exc_len);
+    h1 = fnv1a_u64(h1, (uint64_t)line_len);
+    h1 = fnv1a_bytes(h1, line, line_len);
+
+    h2 = fnv1a_u64(h2, (uint64_t)line_len);
+    h2 = fnv1a_bytes(h2, line, line_len);
+    h2 = fnv1a_u64(h2, (uint64_t)exc_len);
+    h2 = fnv1a_bytes(h2, exc, exc_len);
+    h2 = fnv1a_u64(h2, (uint64_t)code_len);
+    h2 = fnv1a_bytes(h2, code, code_len);
+    h2 = fnv1a_u64(h2, ((uint64_t)(uint32_t)co->co_firstlineno << 32) |
+                       (uint32_t)co->co_flags);
+    h2 = fnv1a_u64(h2, ((uint64_t)(uint32_t)co->co_nlocalsplus << 32) |
+                       ((uint64_t)(uint16_t)co->co_argcount << 16) |
+                       (uint16_t)co->co_kwonlyargcount);
+    *h1_out = h1;
+    *h2_out = h2;
+}
+
+_PyCodeIR *
 _PyIR_LowerCode(PyCodeObject *co)
 {
     int fast_lower = _PyJit_UseFastLowering(_PyInterpreterState_GET(), co);
@@ -478,6 +594,9 @@ _PyIR_LowerCode(PyCodeObject *co)
 void
 _PyIR_Free(_PyCodeIR *ir)
 {
+    if (ir == NULL || (ir->flags & _PyIR_CODE_STATIC) != 0) {
+        return;
+    }
     PyMem_Free(ir);
 }
 
@@ -598,8 +717,11 @@ _PyCode_GetExec(PyCodeObject *co)
         int used_fast = 0;
         _PyCodeIR *ir = co->_co_ir;
         if (ir == NULL) {
-            used_fast = _PyJit_UseFastLowering(interp, co);
-            ir = lower_code_with_mode(co, used_fast);
+            ir = (_PyCodeIR *)_PyFrozenIR_Lookup(interp, co);
+            if (ir == NULL) {
+                used_fast = _PyJit_UseFastLowering(interp, co);
+                ir = lower_code_with_mode(co, used_fast);
+            }
             if (ir != NULL) {
                 co->_co_ir = ir;
                 co->co_framesize = (int)ir->nslots + FRAME_SPECIALS_SIZE;

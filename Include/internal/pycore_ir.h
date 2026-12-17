@@ -575,6 +575,8 @@ typedef struct _PyCodeIR {
 #define _PyIR_CODE_VIRTUAL_KWARGS 1
 /* Lowered with _PyJIT_LOWER_FAST (skipped optional RegCFG passes / ConstSlots) */
 #define _PyIR_CODE_FAST_LOWERED   2
+/* Static read-only IR embedded in the binary (never freed by _PyIR_Free()) */
+#define _PyIR_CODE_STATIC         4
 
 struct _PyTraceEntry;
 struct MJCallPatchSite;
@@ -804,7 +806,15 @@ PyAPI_FUNC(int) _PyCode_OffsetWord(PyCodeObject *co, int offset);
 /* Lower the stack bytecode of co: build its IR, or return NULL with an
  * exception set. */
 extern _PyCodeIR *_PyIR_LowerCode(PyCodeObject *co);
+extern _PyCodeIR *_PyIR_LowerCodeNoConst(PyCodeObject *co);
 extern void _PyIR_Free(_PyCodeIR *ir);
+
+/* Build-time pre-lowered static IR for frozen bootstrap modules. */
+extern uint64_t _PyFrozenIR_SchemaHash(void);
+extern void _PyFrozenIR_CodeHash(PyCodeObject *co, uint64_t *h1_out,
+                                 uint64_t *h2_out);
+extern const _PyCodeIR *_PyFrozenIR_Lookup(PyInterpreterState *interp,
+                                           PyCodeObject *co);
 
 /* Prove the admitted immutable image of co and build its plan. NULL means no
  * certified site; allocation failure returns -1 with an exception. The caller

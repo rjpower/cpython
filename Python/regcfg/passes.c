@@ -987,22 +987,52 @@ typedef struct {
     uint8_t *reached, *queued;
 } call_null_proof;
 
-static int
+static inline int
 call_null_get(const _PyRegCfg *cfg, const uint64_t *state, int v)
 {
     int bit = v - cfg->nlocalsplus;
     return bit >= 0 && v < cfg->nvregs &&
-        ((state[bit / 64] >> (bit % 64)) & 1);
+        ((state[(unsigned)bit >> 6] >> ((unsigned)bit & 63)) & 1);
 }
 
-static void
-call_null_set(const _PyRegCfg *cfg, uint64_t *state, int v, int value)
+static inline void
+call_null_set(const _PyRegCfg *cfg, uint64_t *state, int *nnull, int v, int value)
 {
     int bit = v - cfg->nlocalsplus;
     if (bit >= 0 && v < cfg->nvregs) {
-        uint64_t mask = UINT64_C(1) << (bit % 64);
-        state[bit / 64] = (state[bit / 64] & ~mask) | (value ? mask : 0);
+        unsigned idx = (unsigned)bit >> 6;
+        uint64_t mask = UINT64_C(1) << ((unsigned)bit & 63);
+        uint64_t old = state[idx];
+        if (value) {
+            if (!(old & mask)) {
+                state[idx] = old | mask;
+                (*nnull)++;
+            }
+        }
+        else if (old & mask) {
+            state[idx] = old & ~mask;
+            (*nnull)--;
+        }
     }
+}
+
+static inline int
+call_null_load_entry(uint64_t *state, const uint64_t *entry, int nwords,
+                     int work_words, int prev_nnull)
+{
+    if (prev_nnull > 0 && work_words > nwords) {
+        memset(state + nwords, 0, (size_t)(work_words - nwords) * sizeof(uint64_t));
+    }
+    int nnull = 0;
+    for (int w = 0; w < nwords; w++) {
+        uint64_t v = entry[w];
+        state[w] = v;
+        while (v != 0) {
+            v &= v - 1;
+            nnull++;
+        }
+    }
+    return nnull;
 }
 
 static void
@@ -1028,9 +1058,19 @@ call_null_merge(call_null_proof *proof, int block, const uint64_t *state,
     }
 }
 
-static void
-call_null_step(_PyRegCfg *cfg, _PyRegOp *op, uint64_t *state, uint8_t *outputs)
+static inline void
+call_null_step(_PyRegCfg *cfg, _PyRegOp *op, uint64_t *state, int *nnull,
+               uint8_t *outputs)
 {
+    if (*nnull == 0) {
+        if (op->opcode != PUSH_NULL) {
+            return;
+        }
+        if (op->nout == 1 && op->npop == 0 && !(op->flags & _PyReg_MOVES)) {
+            call_null_set(cfg, state, nnull, _PyReg_OUT(cfg, op)[0], 1);
+            return;
+        }
+    }
     int *in = _PyReg_IN(cfg, op), *out = _PyReg_OUT(cfg, op);
     const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
     int through = _PyStack_Extent(fmt->through, op->oparg);
@@ -1056,14 +1096,14 @@ call_null_step(_PyRegCfg *cfg, _PyRegOp *op, uint64_t *state, uint8_t *outputs)
         outputs[j] = (uint8_t)value;
     }
     for (int k = op->nread - op->npop; k < op->nread; k++) {
-        call_null_set(cfg, state, in[k], 0);
+        call_null_set(cfg, state, nnull, in[k], 0);
     }
     // A move takes its sources
     for (int k = 0; (op->flags & _PyReg_MOVES) && k < op->nout; k++) {
-        call_null_set(cfg, state, in[k], 0);
+        call_null_set(cfg, state, nnull, in[k], 0);
     }
     for (int j = 0; j < op->nout; j++) {
-        call_null_set(cfg, state, out[j], outputs[j]);
+        call_null_set(cfg, state, nnull, out[j], outputs[j]);
     }
 }
 
@@ -1075,17 +1115,39 @@ call_roles(_PyRegCfg *cfg, int verify)
         return SUCCESS;
     }
     int needed = 0;
+    int has_push_null = 0;
+    int max_outputs = 1;
+    const _PyRegOp *const ops = cfg->ops;
     for (int i = 0; i < cfg->nops; i++) {
-        _PyRegOp *op = &cfg->ops[i];
+        const _PyRegOp *op = &ops[i];
+        int opcode = op->opcode;
+        if (opcode == PUSH_NULL) {
+            has_push_null = 1;
+        }
         needed |= verify
             ? (op->flags & (_PyReg_CALL_NO_SELF | _PyReg_CALL_NO_KWARGS)) != 0
-            : op->opcode == ROP_OP_Call_Generic || op->opcode == ROP_OP_CallKw_Generic ||
-              op->opcode == ROP_OP_CallEx_Generic;
+            : opcode == ROP_OP_Call_Generic || opcode == ROP_OP_CallKw_Generic ||
+              opcode == ROP_OP_CallEx_Generic;
+        if (op->nout > max_outputs) {
+            max_outputs = op->nout;
+        }
     }
     if (!needed) {
         return SUCCESS;
     }
-    int canonical = Py_MIN(cfg->maxdepth, IR_MAX_SLOTS);
+    const int role_mask = _PyReg_CALL_NO_SELF | _PyReg_CALL_NO_KWARGS;
+    if (!has_push_null) {
+        if (verify) {
+            PyErr_SetString(PyExc_SystemError,
+                            "call role lacks virtual NULL provenance");
+            return ERROR;
+        }
+        for (int i = 0; i < cfg->nops; i++) {
+            cfg->ops[i].flags &= ~role_mask;
+        }
+        return SUCCESS;
+    }
+    int canonical = Py_MIN(cfg->ncanon, IR_MAX_SLOTS);
     int nwords = Py_MAX(1, (canonical + 63) / 64);
     int nbits = cfg->nvregs - cfg->nlocalsplus;
     int work_words = Py_MAX(1, nbits / 64 + (nbits % 64 != 0));
@@ -1093,25 +1155,96 @@ call_roles(_PyRegCfg *cfg, int verify)
         PyErr_NoMemory();
         return ERROR;
     }
-    call_null_proof proof = {.nwords = nwords, .nblocks = n};
-    proof.entries = PyMem_Calloc((size_t)n * nwords, sizeof(uint64_t));
-    uint64_t *state = PyMem_Calloc(work_words, sizeof(uint64_t));
-    proof.queue = PyMem_New(int, n);
-    proof.reached = PyMem_Calloc((size_t)n * 2, 1);
-    int max_outputs = 1;
-    for (int i = 0; i < cfg->nops; i++) {
-        max_outputs = Py_MAX(max_outputs, cfg->ops[i].nout);
+    uint64_t state_buf[16];
+    uint8_t outputs_buf[32];
+    uint64_t *state = work_words <= 16
+        ? state_buf
+        : PyMem_Calloc((size_t)work_words, sizeof(uint64_t));
+    uint8_t *outputs = max_outputs <= 32
+        ? outputs_buf
+        : PyMem_New(uint8_t, max_outputs);
+    if (state == NULL || outputs == NULL) {
+        if (state != state_buf) PyMem_Free(state);
+        if (outputs != outputs_buf) PyMem_Free(outputs);
+        PyErr_NoMemory();
+        return ERROR;
     }
-    uint8_t *outputs = PyMem_New(uint8_t, max_outputs);
+    if (state == state_buf) {
+        memset(state, 0, (size_t)work_words * sizeof(uint64_t));
+    }
+
+    /* Single acyclic region fast path: one forward pass with zero worklist. */
+    int single_region = !cfg->blocks[0].is_target && !cfg->blocks[0].is_handler;
+    for (int b = 1; single_region && b < n; b++) {
+        if (!cfg->blocks[b].continued) {
+            single_region = 0;
+        }
+    }
+    if (single_region) {
+        int nnull = 0;
+        int result = SUCCESS;
+        for (int i = cfg->blocks[0].start; i < cfg->blocks[n - 1].end; i++) {
+            _PyRegOp *op = &cfg->ops[i];
+            if (op->opcode == _PyReg_DEAD) {
+                continue;
+            }
+            int roles = 0;
+            if (nnull > 0 && (op->opcode == ROP_OP_Call_Generic ||
+                              op->opcode == ROP_OP_CallKw_Generic ||
+                              op->opcode == ROP_OP_CallEx_Generic))
+            {
+                int *in = _PyReg_IN(cfg, op);
+                if (op->opcode == ROP_OP_CallEx_Generic) {
+                    if (call_null_get(cfg, state, in[3])) {
+                        roles |= _PyReg_CALL_NO_KWARGS;
+                    }
+                }
+                else if (call_null_get(cfg, state, in[1])) {
+                    roles |= _PyReg_CALL_NO_SELF;
+                }
+            }
+            if (verify) {
+                if ((op->flags & role_mask) & ~roles) {
+                    PyErr_SetString(PyExc_SystemError,
+                                    "call role lacks virtual NULL provenance");
+                    result = ERROR;
+                    break;
+                }
+            }
+            else {
+                op->flags = (op->flags & ~role_mask) | roles;
+            }
+            call_null_step(cfg, op, state, &nnull, outputs);
+        }
+        if (state != state_buf) PyMem_Free(state);
+        if (outputs != outputs_buf) PyMem_Free(outputs);
+        return result;
+    }
+
+    uint64_t entries_buf[128];
+    int queue_buf[128];
+    uint8_t reached_buf[256];
+    size_t entries_len = (size_t)n * (size_t)nwords;
+    call_null_proof proof = {.nwords = nwords, .nblocks = n};
+    proof.entries = entries_len <= 128
+        ? entries_buf
+        : PyMem_Calloc(entries_len, sizeof(uint64_t));
+    proof.queue = n <= 128 ? queue_buf : PyMem_New(int, n);
+    proof.reached = n <= 128 ? reached_buf : PyMem_Calloc((size_t)n * 2, 1);
     int result = ERROR;
-    if (proof.entries == NULL || state == NULL || proof.queue == NULL ||
-        proof.reached == NULL || outputs == NULL)
-    {
+    if (proof.entries == NULL || proof.queue == NULL || proof.reached == NULL) {
         PyErr_NoMemory();
         goto done;
     }
+    if (proof.entries == entries_buf) {
+        memset(proof.entries, 0, entries_len * sizeof(uint64_t));
+    }
+    if (proof.reached == reached_buf) {
+        memset(proof.reached, 0, (size_t)n * 2);
+    }
     proof.queued = proof.reached + n;
     call_null_merge(&proof, 0, state, canonical);
+    int nnull = 0;
     while (proof.count) {
         int b = proof.queue[proof.head];
         proof.head = (proof.head + 1) % n;
@@ -1124,8 +1257,8 @@ call_roles(_PyRegCfg *cfg, int verify)
         }
         /* Fresh registers are defined before use within this region. Each
          * definition replaces its fact, so only canonical entry bits join. */
-        memcpy(state, proof.entries + (size_t)b * nwords,
-               (size_t)nwords * sizeof(*state));
+        nnull = call_null_load_entry(state, proof.entries + (size_t)b * nwords,
+                                     nwords, work_words, nnull);
         for (int i = cfg->blocks[b].start; i < cfg->blocks[next - 1].end; i++) {
             _PyRegOp *op = &cfg->ops[i];
             if (op->opcode == _PyReg_DEAD) {
@@ -1136,7 +1269,7 @@ call_roles(_PyRegCfg *cfg, int verify)
                 int depth = handler->startdepth - 1 - handler->preserve_lasti;
                 call_null_merge(&proof, op->except, state, depth);
             }
-            call_null_step(cfg, op, state, outputs);
+            call_null_step(cfg, op, state, &nnull, outputs);
             const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
             if ((fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
                 !(fmt->flags & _PyIR_NAMES_TARGET))
@@ -1157,17 +1290,18 @@ call_roles(_PyRegCfg *cfg, int verify)
         while (next < n && cfg->blocks[next].continued) {
             next++;
         }
-        memcpy(state, proof.entries + (size_t)b * nwords,
-               (size_t)nwords * sizeof(*state));
+        nnull = call_null_load_entry(state, proof.entries + (size_t)b * nwords,
+                                     nwords, work_words, nnull);
         for (int i = cfg->blocks[b].start; i < cfg->blocks[next - 1].end; i++) {
             _PyRegOp *op = &cfg->ops[i];
             if (op->opcode == _PyReg_DEAD) {
                 continue;
             }
             int roles = 0;
-            if (proof.reached[b] && (op->opcode == ROP_OP_Call_Generic ||
-                                    op->opcode == ROP_OP_CallKw_Generic ||
-                                    op->opcode == ROP_OP_CallEx_Generic))
+            if (nnull > 0 && proof.reached[b] &&
+                (op->opcode == ROP_OP_Call_Generic ||
+                 op->opcode == ROP_OP_CallKw_Generic ||
+                 op->opcode == ROP_OP_CallEx_Generic))
             {
                 // CALL_FUNCTION_EX has no self operand, whatever its
                 // reserved input is; its kwargs input may be absent
@@ -1181,27 +1315,26 @@ call_roles(_PyRegCfg *cfg, int verify)
                     roles |= _PyReg_CALL_NO_SELF;
                 }
             }
-            int mask = _PyReg_CALL_NO_SELF | _PyReg_CALL_NO_KWARGS;
             if (verify) {
-                if ((op->flags & mask) & ~roles) {
+                if ((op->flags & role_mask) & ~roles) {
                     PyErr_SetString(PyExc_SystemError,
                                     "call role lacks virtual NULL provenance");
                     goto done;
                 }
             }
             else {
-                op->flags = (op->flags & ~mask) | roles;
+                op->flags = (op->flags & ~role_mask) | roles;
             }
-            call_null_step(cfg, op, state, outputs);
+            call_null_step(cfg, op, state, &nnull, outputs);
         }
     }
     result = SUCCESS;
 done:
-    PyMem_Free(proof.entries);
-    PyMem_Free(state);
-    PyMem_Free(proof.queue);
-    PyMem_Free(proof.reached);
-    PyMem_Free(outputs);
+    if (proof.entries != entries_buf) PyMem_Free(proof.entries);
+    if (state != state_buf) PyMem_Free(state);
+    if (proof.queue != queue_buf) PyMem_Free(proof.queue);
+    if (proof.reached != reached_buf) PyMem_Free(proof.reached);
+    if (outputs != outputs_buf) PyMem_Free(outputs);
     return result;
 }
 

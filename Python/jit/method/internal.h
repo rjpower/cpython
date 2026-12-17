@@ -15,6 +15,7 @@
 #include "jit_target.h"
 #include "jit_zone.h"
 #include "policy.h"
+#include "effects.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -868,7 +869,7 @@ typedef struct {
     uint16_t *cold_rejoin_dom_k;
     int32_t *cold_rejoin_dom;
     uint8_t has_cold_dom_k;
-    uint64_t *cold_kill_slots;
+    MJSlotSet *cold_kill_slots;
     uint8_t *cold_kill_heap;
     uint8_t *is_jw_hdr;
     uint32_t *pred_off;
@@ -879,9 +880,9 @@ typedef struct {
     int32_t *idom;
     int32_t *loop_hdr;
     int16_t *loop_id_of_hdr;
-    uint64_t *blk_writes_slot;
+    MJSlotSet *blk_writes_slot;
     uint8_t *blk_may_mutate_heap;
-    uint64_t loop_writes_slot[MJ_DOM_MAX_LOOPS];
+    MJSlotSet loop_writes_slot[MJ_DOM_MAX_LOOPS];
     uint8_t loop_may_mutate_heap[MJ_DOM_MAX_LOOPS];
     uint32_t nloops;
 } MJDomTree;

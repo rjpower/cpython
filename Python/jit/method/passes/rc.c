@@ -107,36 +107,6 @@ mj_slot_zero_before(const _PyJitIR *ir, int temp_slot, uint32_t st_k)
 }
 
 static int
-mj_ins_can_observe_frame_slots(const _PyJitIR *ir, const _PyJitIns *ins);
-
-int
-_PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return mj_ins_can_observe_frame_slots(ir, ins);
-}
-
-static int
-mj_ins_can_observe_frame_slots(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    if (!_PyMethodOpt_OpCanObserveFrameSlots(ins)) {
-        return 0;
-    }
-    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    if (info->reentry == _PyJIT_REENTRY_NONE &&
-        (info->effects & ~_PyJIT_EFFECT_reads) == 0 &&
-        !info->frame_args && !info->binds_args && !info->dead_frame) {
-        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
-        for (int i = 0; i < ins->nargs; i++) {
-            if (args[i] < ir->nins && ir->ins[args[i]].op == _PyJIT_OP_trace_Frame) {
-                return 1;
-            }
-        }
-        return 0;
-    }
-    return 1;
-}
-
-static int
 mj_source_holds(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end_k,
                 int temp_slot, uint8_t *out_kind, int16_t *out_slot,
                 int64_t *out_const)
@@ -499,7 +469,7 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
                     ok = 0;
                 }
             }
-            else if (mj_ins_can_observe_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
+            else if (mj_ins_may_read_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
                 ok = 0;
             }
             else {
@@ -571,7 +541,7 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
             }
             return 0;
         }
-        if (mj_ins_can_observe_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
+        if (mj_ins_may_read_frame_slots(ir, ins) || _PyJitOp_MayRelease(ins->op)) {
             return 0;
         }
     }
@@ -853,7 +823,7 @@ mj_elide_cross_block_retires(MJMethod *m, uint32_t bi, int nfixed,
                     }
                     continue;
                 }
-                if (mj_ins_can_observe_frame_slots(pir, ins) || _PyJitOp_MayRelease(ins->op)) {
+                if (mj_ins_may_read_frame_slots(pir, ins) || _PyJitOp_MayRelease(ins->op)) {
                     p_ok = 0;
                     break;
                 }
@@ -1362,7 +1332,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             }
             return 0;
         }
-        if (mj_ins_can_observe_frame_slots(ir, ins)) {
+        if (mj_ins_may_read_frame_slots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             if (!allow_release || info->frame_args || info->binds_args ||
                 info->dead_frame) {
@@ -1616,7 +1586,7 @@ mj_try_elide_dom_region_dup(MJMethod *m, const MJDomTree *dt, uint32_t orig_nb,
             }
             continue;
         }
-        if (mj_ins_can_observe_frame_slots(pir, ins)) {
+        if (mj_ins_may_read_frame_slots(pir, ins)) {
             return 0;
         }
         if (_PyJitOp_MayRelease(ins->op)) {
@@ -1921,7 +1891,7 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 gen |= local_mask;
                 continue;
             }
-            if (mj_ins_can_observe_frame_slots(ir, ins)) {
+            if (mj_ins_may_read_frame_slots(ir, ins)) {
                 const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
                 if (info->frame_args || info->binds_args || info->dead_frame) {
                     gen = ~0ULL;
@@ -2101,7 +2071,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     break;
                 }
                 if (_PyJitOp_MayRelease(ins->op) ||
-                    mj_ins_can_observe_frame_slots(ir, ins)) {
+                    mj_ins_may_read_frame_slots(ir, ins)) {
                     tail_clean = 0;
                     break;
                 }

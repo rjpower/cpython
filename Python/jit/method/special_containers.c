@@ -21,6 +21,7 @@
 #include "pycore_collections.h"
 #include "pycore_dict.h"
 #include "pycore_feedback.h"
+#include "pycore_finalizer_queue.h"
 #include "pycore_frame.h"
 #include "pycore_freelist_state.h"
 #include "pycore_gc.h"
@@ -394,6 +395,18 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
                                nhead, fixed, mark_disturbed, 1) < 0)
         {
             return PyValue_NULL;
+        }
+        /* P0-17: Drain pending finalizers between logical unpack words so
+         * displaced values' __del__ executes strictly before the next unpack
+         * reads its source (matching per-word interpreter drain semantics). */
+        if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
+            frame->instr_ptr = (_PyInstr *)head;
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+            frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+            _PyFinalizerQueue_Drain(tstate);
         }
         int extra = n > nhead ? ((n - nhead + 3) >> 2) : 0;
         head += (size_t)(1 + fixed + extra);

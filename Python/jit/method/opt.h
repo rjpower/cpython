@@ -145,9 +145,6 @@ extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
 /* ---- opt.c: frame-slot predicates & dominator fact helpers ------------- */
 extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
-extern int _PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins);
-extern int _PyMethodOpt_RawMemCanWriteFrameSlots(const _PyJitIR *ir,
-                                                 const _PyJitIns *ins);
 /* Prove that Frame.slots[slot] is overwritten/cleared inside block `b` from
  * `start_k` onward with zero intervening deopt guards (except an optional
  * proven-redundant `allow_guard_k`), raising ops, or frame-slot observers. */
@@ -157,53 +154,25 @@ extern int _PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
                                                 int32_t *out_load_k,
                                                 int32_t *out_clear_k);
 
+/* Legacy compatibility delegates forwarding to single-source MJEffects API. */
+static inline int
+_PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins)
+{
+    return _PyMethodEffects_OpMayObserveFrameSlots(ins);
+}
+
+static inline int
+_PyMethodOpt_RawMemCanWriteFrameSlots(const _PyJitIR *ir,
+                                      const _PyJitIns *ins)
+{
+    return _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins);
+}
+
 static inline int
 _PyMethodOpt_InsCanWriteFrameSlots(const _PyJitIR *ir,
                                    const _PyJitIns *ins)
 {
-    uint16_t op = ins->op;
-    if (_PyJitOp_IsRawMem(op)) {
-        return _PyJitOp_IsStore(op)
-            ? _PyMethodOpt_RawMemCanWriteFrameSlots(ir, ins)
-            : 0;
-    }
-    if (_PyJitOp_IsTplSlot(op)) {
-        return 0;
-    }
-    if (_PyJitOp_IsFieldOp(op)) {
-        if (!_PyJitOp_IsStore(op) || ins->field != _PyJIT_FIELD_Frame_slots) {
-            return 0;
-        }
-        if (ir != NULL && ins->nargs >= 1) {
-            _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-            if (base < ir->nins && _PyJit_Ops[ir->ins[base].op].new_frame != 0) {
-                return 0;
-            }
-        }
-        return 1;
-    }
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->pure || info->effects == 0) {
-        return 0;
-    }
-    if (_PyJitOp_IsLinkWriter(op) &&
-        info->reentry == _PyJIT_REENTRY_NONE &&
-        (info->effects & ~_PyJIT_EFFECT_writes) == 0) {
-        return 0;
-    }
-    if (op == _PyJIT_OP_own_Close) {
-        return _PyJitClose_MayInvokeDealloc(ins);
-    }
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
-        (info->effects & (_PyJIT_EFFECT_runs_python |
-                          _PyJIT_EFFECT_polls |
-                          _PyJIT_EFFECT_switches_frame |
-                          _PyJIT_EFFECT_releases)) != 0 ||
-        info->binds_args || info->dead_frame) {
-        return 1;
-    }
-    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
-           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+    return _PyMethodEffects_InsMayWriteFrameSlots(ir, ins);
 }
 extern MJSlotObjFact *_PyMethodOpt_DomFindObj(MJDomFacts *f, int slot,
                                               int create);

@@ -8,6 +8,7 @@
 #include "Python.h"
 #include "jit_ir.h"
 #include "jit_log.h"
+#include "pycore_ir_outcomes.h"
 #include "pycore_jit_memory.h"
 #include "jit_method.h"
 #include "pycore_pystate.h"
@@ -82,14 +83,22 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
         const _PyJitIns *ins = &ir->ins[k];
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
 
-        /* Snapshot / side-exit guard target bounds */
+        /* Rule V61: Canonical guard/snapshot bounds — every snap index must
+         * lie in [0, b->nguards) with a valid target block, and every
+         * _PyJIT_ASPECT_NEEDS_SNAP op must carry a valid snapshot. */
+        if (_PyJitOp_NeedsSnap(ins->op)) {
+            MJ_VERIFY_CHECK(ins->snap != _PyJIT_NO_SNAP,
+                            "B%u %%%u (V61): %s requires a guard snapshot",
+                            bi, k, _PyJit_Ops[ins->op].name);
+        }
         if (ins->snap != _PyJIT_NO_SNAP) {
-            MJ_VERIFY_CHECK(ins->snap < b->nguards,
-                            "B%u %%%u: snap=%u >= nguards=%u",
-                            bi, k, (unsigned)ins->snap, (unsigned)b->nguards);
+            MJ_VERIFY_CHECK(ins->snap < b->nguards && ins->snap < ir->nsnaps,
+                            "B%u %%%u (V61): snap=%u out of bounds (nguards=%u, nsnaps=%u)",
+                            bi, k, (unsigned)ins->snap,
+                            (unsigned)b->nguards, ir->nsnaps);
             int32_t gt = b->guard_targets[ins->snap];
             MJ_VERIFY_CHECK(gt >= 0 && (uint32_t)gt < nb,
-                            "B%u %%%u: guard_targets[%u]=%d out of range [0,%u)",
+                            "B%u %%%u (V61): guard_targets[%u]=%d out of range [0,%u)",
                             bi, k, (unsigned)ins->snap, gt, nb);
         }
 
@@ -155,18 +164,35 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                                 ctype <= _PyJIT_CLOSE_TYPE_UNICODE,
                                 "B%u %%%u: own.Close has invalid imm %lld",
                                 bi, k, (long long)cimm);
-                /* Rule V58: _PyJIT_CLOSE_SAFE_DEALLOC must always imply
-                 * _PyJIT_CLOSE_NODRAIN, and any own.Close without SAFE_DEALLOC
-                 * (including plain NODRAIN) must be classified as a frame-slot
-                 * and heap effect barrier by the canonical predicates (P0-9). */
+                /* Rule V58 & V63: _PyJIT_CLOSE_SAFE_DEALLOC must always imply
+                 * _PyJIT_CLOSE_NODRAIN and non-deallocating classification, and
+                 * any own.Close without SAFE_DEALLOC (including plain NODRAIN)
+                 * must be classified as a frame-slot and heap effect barrier by
+                 * the canonical MJEffects predicates (P0-9). */
                 if ((cimm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0) {
                     MJ_VERIFY_CHECK((cimm & _PyJIT_CLOSE_NODRAIN) != 0,
                                     "B%u %%%u (V58): own.Close SAFE_DEALLOC without NODRAIN (imm=%lld)",
                                     bi, k, (long long)cimm);
+                    MJ_VERIFY_CHECK(!_PyJitClose_MayInvokeDealloc(ins),
+                                    "B%u %%%u (V63): SAFE_DEALLOC own.Close still classified as may-dealloc",
+                                    bi, k);
+                    /* V63: operand must be a valid WORD def (typed unicode,
+                     * uncounted, or proven-leaf slot/SSA value). */
+                    const _PyJitIns *src_ins = &ir->ins[args[0]];
+                    MJ_VERIFY_CHECK(
+                        ctype == _PyJIT_CLOSE_TYPE_UNICODE ||
+                        src_ins->own == _PyJIT_OWN_UNCOUNTED ||
+                        src_ins->op == _PyJIT_OP_obj_LoadField ||
+                        src_ins->op == _PyJIT_OP_own_Dup ||
+                        src_ins->op == _PyJIT_OP_trace_Const ||
+                        src_ins->op == _PyJIT_OP_trace_TplLoad ||
+                        src_ins->rep == _PyJIT_REP_WORD,
+                        "B%u %%%u (V63): SAFE_DEALLOC own.Close has unexpected operand %%%u (%s)",
+                        bi, k, (unsigned)args[0], _PyJit_Ops[src_ins->op].name);
                 }
                 else {
                     MJ_VERIFY_CHECK(_PyJitClose_MayInvokeDealloc(ins) &&
-                                    _PyMethodOpt_InsCanWriteFrameSlots(ir, ins) != 0 &&
+                                    mj_ins_may_write_frame_slots(ir, ins) != 0 &&
                                     _PyMethodOpt_InsHeapEffects(ins) == MJ_HEAP_ALL,
                                     "B%u %%%u (V58): unsafe own.Close (imm=%lld) bypassed frame/heap effect barrier",
                                     bi, k, (long long)cimm);
@@ -984,7 +1010,65 @@ mj_verify_ref_only_closed(const MJBlock *b, uint32_t def_k)
     return saw_close;
 }
 
-/* Rules V55, V56, V57, V59:
+/* P2-10: Check whether block `b` contains actual def-use guard chains verifying
+ * `it_slot` holds an exact PyTuple_Type (out_type) and Tuple_size == 2 (out_size). */
+static void
+mj_verify_capture_pair_guards_in_block(const MJBlock *b, int16_t it_slot,
+                                       int *out_type, int *out_size)
+{
+    const _PyJitIR *ir = b->ir;
+    if (ir == NULL) {
+        return;
+    }
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *g = &ir->ins[k];
+        if (g->op != _PyJIT_OP_trace_Guard || g->nargs < 1 ||
+            g->snap == _PyJIT_NO_SNAP || g->snap >= b->nguards ||
+            b->guard_targets[g->snap] < 0)
+        {
+            continue;
+        }
+        _PyJitRef cond = _PyJitIR_Operands(ir, g)[0];
+        if (cond >= k || ir->ins[cond].op != _PyJIT_OP_arith_Eq ||
+            ir->ins[cond].nargs != 2)
+        {
+            continue;
+        }
+        const _PyJitRef *ca = _PyJitIR_Operands(ir, &ir->ins[cond]);
+        for (int side = 0; side < 2; side++) {
+            _PyJitRef lhs = ca[side];
+            _PyJitRef rhs = ca[1 - side];
+            if (lhs >= cond || rhs >= cond ||
+                ir->ins[rhs].op != _PyJIT_OP_trace_Const ||
+                ir->ins[lhs].op != _PyJIT_OP_obj_LoadField ||
+                ir->ins[lhs].nargs < 1)
+            {
+                continue;
+            }
+            _PyJitRef obj = _PyMethodOpt_DomUnwrapAsObj(
+                ir, _PyJitIR_Operands(ir, &ir->ins[lhs])[0]);
+            int sl = -1;
+            if (obj >= lhs ||
+                !mj_is_cur_frame_slot_load(ir, &ir->ins[obj], &sl) ||
+                sl != (int)it_slot)
+            {
+                continue;
+            }
+            if (ir->ins[lhs].field == _PyJIT_FIELD_Object_type &&
+                ir->ins[rhs].imm == (int64_t)(uintptr_t)&PyTuple_Type)
+            {
+                *out_type = 1;
+            }
+            else if (ir->ins[lhs].field == _PyJIT_FIELD_Tuple_size &&
+                     ir->ins[rhs].imm == 2)
+            {
+                *out_size = 1;
+            }
+        }
+    }
+}
+
+/* Rules V55, V56, V57, V59, V62:
  *   V55/V59: verify virtual-iterator exit completeness across ALL CFG edges
  *            (succ, guard, aux) from every reachable block in the live virtual
  *            region AND the post-tag-check header-step subgraph, including
@@ -995,8 +1079,10 @@ mj_verify_ref_only_closed(const MJBlock *b, uint32_t def_k)
  *   V57:     verify cursor & diversion soundness: every body gate in a live
  *            virtual region (including header_bid) routes through
  *            has_viter_divert -> viter_mat_id == vid before any interpreter
- *            exit, and pair-captured viters guard exact PyTuple_Type on header
- *            entry before reading Tuple_items. */
+ *            exit, and pair-captured viters guard exact PyTuple_Type +
+ *            Tuple_size == 2 on it_slot via a real def-use guard chain (P2-10).
+ *   V62:     verify retained-result loop target immutability for MJ_VITER_ZIP2
+ *            (dst0_slot, dst1_slot) and MJ_VITER_ENUM (dst1_slot) (P1-13). */
 static void
 mj_verify_viter_region_v55(const MJMethod *m, int vid,
                            const MJVirtualIterLoop *vl,
@@ -1065,26 +1151,64 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         }
     }
 
-    /* V57a: Pair-captured viter headers must guard exact PyTuple_Type on
-     * it_slot before entering step_bid. */
+    /* V57a (P2-10): Pair-captured viter headers must guard exact PyTuple_Type
+     * and Tuple_size == 2 on it_slot via an actual def-use guard chain before
+     * entering step_bid (also checks LICM preheader if hoisted post-expand). */
     if (uses_pair) {
         const MJBlock *hb = &m->blocks[vl->header_bid];
-        const _PyJitIR *hir = hb->ir;
         int has_tuple_guard = 0;
-        if (hir != NULL) {
-            for (uint32_t k = 0; k < hir->nins; k++) {
-                if (hir->ins[k].op == _PyJIT_OP_trace_Const &&
-                    hir->ins[k].imm == (int64_t)(uintptr_t)&PyTuple_Type)
-                {
-                    has_tuple_guard = 1;
-                    break;
-                }
+        int has_size_guard = 0;
+        mj_verify_capture_pair_guards_in_block(
+            hb, vl->it_slot, &has_tuple_guard, &has_size_guard);
+        if (stage > MJ_VERIFY_EXPAND && (!has_tuple_guard || !has_size_guard) &&
+            vl->for_w < m->nwords)
+        {
+            int32_t eb = m->winfo[vl->for_w].entry_block;
+            if (eb >= 0 && (uint32_t)eb < nb && eb != vl->header_bid) {
+                mj_verify_capture_pair_guards_in_block(
+                    &m->blocks[eb], vl->it_slot, &has_tuple_guard, &has_size_guard);
             }
         }
-        MJ_VERIFY_CHECK(has_tuple_guard,
-                        "viter[%d] (V57): pair-captured header B%d missing "
-                        "exact PyTuple_Type guard before Tuple_items load",
-                        vid, vl->header_bid);
+        MJ_VERIFY_CHECK(has_tuple_guard && has_size_guard,
+                        "viter[%d] (V57/P2-10): pair-captured header B%d missing "
+                        "def-use PyTuple_Type/Tuple_size==2 guard chain on it_slot=%d "
+                        "(type=%d size=%d)",
+                        vid, vl->header_bid, (int)vl->it_slot,
+                        has_tuple_guard, has_size_guard);
+    }
+
+    /* V62 (P1-13): Retained-result target immutability for ZIP2 and ENUM. */
+    if (vl->has_unpack2 &&
+        (vl->kind == MJ_VITER_ZIP2 || vl->kind == MJ_VITER_ENUM))
+    {
+        if (vl->kind == MJ_VITER_ZIP2) {
+            MJ_VERIFY_CHECK(vl->dst0_slot != vl->dst1_slot,
+                            "viter[%d] (V62): ZIP2 has duplicate unpack target slot=%d",
+                            vid, (int)vl->dst0_slot);
+        }
+        for (uint32_t u = vl->body_start_w; u < vl->done_w && u < m->nwords; ) {
+            uint32_t ulen = (uint32_t)_PyIR_WordLength(m->words[u]);
+            if (ulen == 0) ulen = 1;
+            uint16_t uh = m->winfo[u].handler;
+            if (vl->dst1_slot >= 0) {
+                unsigned int acc1 = _PyIR_HomeAccessAt(
+                    &m->words[u], (int)uh, vl->dst1_slot);
+                MJ_VERIFY_CHECK(
+                    (acc1 & IR_ACCESS_WRITE) == 0,
+                    "viter[%d] (V62): %s body word w%u mutates retained dst1_slot=%d",
+                    vid, vl->kind == MJ_VITER_ENUM ? "ENUM" : "ZIP2",
+                    u, (int)vl->dst1_slot);
+            }
+            if (vl->kind == MJ_VITER_ZIP2 && vl->dst0_slot >= 0) {
+                unsigned int acc0 = _PyIR_HomeAccessAt(
+                    &m->words[u], (int)uh, vl->dst0_slot);
+                MJ_VERIFY_CHECK(
+                    (acc0 & IR_ACCESS_WRITE) == 0,
+                    "viter[%d] (V62): ZIP2 body word w%u mutates retained dst0_slot=%d",
+                    vid, u, (int)vl->dst0_slot);
+            }
+            u += ulen;
+        }
     }
 
     uint8_t *seen = PyMem_RawCalloc(nb, 1);
@@ -1549,11 +1673,11 @@ mj_verify_v54_scan_range(const MJMethod *m, uint32_t bi, uint32_t start_k,
             "B%u %%%u (V54): rematerialized slot %d crosses release op %s",
             bi, k, (int)rslot, _PyJit_Ops[ins->op].name);
         MJ_VERIFY_CHECK(
-            !_PyMethodJit_OpCanWriteFrameSlots(ins),
+            !mj_ins_may_write_frame_slots(ir, ins),
             "B%u %%%u (V54): rematerialized slot %d crosses frame-writing op %s",
             bi, k, (int)rslot, _PyJit_Ops[ins->op].name);
         MJ_VERIFY_CHECK(
-            !_PyMethodJit_InsCanObserveFrameSlots(ir, ins),
+            !mj_ins_may_read_frame_slots(ir, ins),
             "B%u %%%u (V54): rematerialized slot %d crosses frame-observing op %s",
             bi, k, (int)rslot, _PyJit_Ops[ins->op].name);
     }

@@ -145,6 +145,11 @@ ALL_RULES = (
     "pj-slotset-no-silent-drop",
     "pj-compact-unpack-drain-boundary",
     "pj-byteswarning-set-unicode",
+    "pj-buffer-format-nul-guard",
+    "pj-canonical-slot-alias",
+    "pj-complete-hot-edge-walk",
+    "pj-close-effect-no-bitpack",
+    "pj-exec-image-no-eager-free",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -4805,6 +4810,218 @@ def check_byteswarning_set_unicode(repo: Path, cache: FileCache) -> list[Finding
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 71: pj-buffer-format-nul-guard
+# ---------------------------------------------------------------------------
+def check_buffer_format_nul_guard(repo: Path, cache: FileCache) -> list[Finding]:
+    """Catch reading `format[1]` without first checking `format[0]` in
+    `Python/jit/trace/record.c` (P0-05)."""
+    rule = "pj-buffer-format-nul-guard"
+    findings: list[Finding] = []
+    rel = "Python/jit/trace/record.c"
+    if not (repo / rel).is_file():
+        return findings
+    lines = cache.code_lines(rel)
+    noqa = cache.noqa(rel)
+    pat_fmt1 = re.compile(r"\bformat\s*\[\s*1\s*\]")
+    pat_fmt0 = re.compile(r"\bformat\s*\[\s*0\s*\]")
+    for lineno, line in enumerate(lines, 1):
+        m1 = pat_fmt1.search(line)
+        if not m1:
+            continue
+        if is_suppressed(noqa, lineno, rule):
+            continue
+        prefix_same_line = line[: m1.start()]
+        prev_window = "\n".join(lines[max(0, lineno - 4) : lineno - 1])
+        if pat_fmt0.search(prefix_same_line) or pat_fmt0.search(prev_window):
+            continue
+        findings.append(
+            Finding(
+                path=rel,
+                line=lineno,
+                rule=rule,
+                confidence=0.99,
+                message=(
+                    "reads `format[1]` without checking `format[0] != '\\0'` first "
+                    "(1-byte OOB read on empty buffer format string, P0-05)"
+                ),
+            )
+        )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 72: pj-canonical-slot-alias
+# ---------------------------------------------------------------------------
+def check_canonical_slot_alias(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid local `cannot_alias_slots` raw-load alias bypasses outside
+    canonical `MJEffects` (`effects.h` / `passes/opt.c`) (P1-02)."""
+    rule = "pj-canonical-slot-alias"
+    findings: list[Finding] = []
+    exempt = {
+        "Python/jit/method/effects.h",
+        "Python/jit/method/passes/opt.c",
+    }
+    pat = re.compile(r"\b\w*cannot_alias_slots\b")
+    for rel in sorted(
+        p.relative_to(repo).as_posix()
+        for p in (repo / "Python/jit/method").rglob("*")
+        if p.is_file() and p.suffix in (".c", ".h")
+    ):
+        if rel in exempt:
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if pat.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "duplicate raw-load `cannot_alias_slots` classifier outside "
+                            "`MJEffects` (P1-02); route through `_PyMethodEffects_InsMayReadFrameSlots`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 73: pj-complete-hot-edge-walk
+# ---------------------------------------------------------------------------
+def check_complete_hot_edge_walk(repo: Path, cache: FileCache) -> list[Finding]:
+    """Ensure `mj_pea_hot_reaches_avoid` in `Python/jit/method/passes/pea.c`
+    walks hot guard edges (or `_PyMethodOpt_BlockForEachEdge`) instead of
+    terminator successors alone (P1-04)."""
+    rule = "pj-complete-hot-edge-walk"
+    findings: list[Finding] = []
+    rel = "Python/jit/method/passes/pea.c"
+    if not (repo / rel).is_file():
+        return findings
+    lines = cache.code_lines(rel)
+    noqa = cache.noqa(rel)
+    in_fn = False
+    fn_start = 0
+    depth = 0
+    fn_lines: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        if not in_fn:
+            if re.match(r"^mj_pea_hot_reaches_avoid\s*\(", line):
+                in_fn = True
+                fn_start = lineno
+                depth = 0
+        if in_fn:
+            fn_lines.append((lineno, line))
+            depth += line.count("{") - line.count("}")
+            if depth == 0 and any("{" in l for _, l in fn_lines):
+                break
+    if fn_lines:
+        body = "\n".join(l for _, l in fn_lines)
+        walks_guards = (
+            "_PyMethodOpt_BlockForEachEdge" in body
+            or "guard_targets" in body
+            or "nguards" in body
+            or "_PyMethodJit_GuardTarget" in body
+        )
+        if not walks_guards and not is_suppressed(noqa, fn_start, rule):
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=fn_start,
+                    rule=rule,
+                    confidence=0.99,
+                    message=(
+                        "`mj_pea_hot_reaches_avoid` walks terminator `succ[]` only and omits "
+                        "hot guard edges (P1-04); traverse `_PyMethodOpt_BlockForEachEdge` or `guard_targets[]`"
+                    ),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 74: pj-close-effect-no-bitpack
+# ---------------------------------------------------------------------------
+def check_close_effect_no_bitpack(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid bit-packing extra close flags (`& 4u`, `|= 4u`, `& 2u`, `|= 2u`)
+    into `_PyJitColdClose.nodrain` anywhere in `Python/jit/`."""
+    rule = "pj-close-effect-no-bitpack"
+    findings: list[Finding] = []
+    pat = re.compile(r"\bnodrain\s*(?:&|\|=)\s*[24]u?\b")
+    jit_root = repo / "Python/jit"
+    if not jit_root.is_dir():
+        return findings
+    for rel in sorted(
+        p.relative_to(repo).as_posix()
+        for p in jit_root.rglob("*")
+        if p.is_file() and p.suffix in (".c", ".h")
+    ):
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(lines, 1):
+            if pat.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "bit-packing into `_PyJitColdClose.nodrain` is forbidden; "
+                            "use explicit `nodrain`, `safe_dealloc`, and `typed_hint` fields"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 75: pj-exec-image-no-eager-free
+# ---------------------------------------------------------------------------
+def check_exec_image_no_eager_free(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid eagerly freeing the retired `FAST` `_PyCodeExec` / `_PyCodeIR`
+    inside `_PyCode_TryUpgradeToOpt` in `Python/ir.c` (P0-01/P0-02)."""
+    rule = "pj-exec-image-no-eager-free"
+    findings: list[Finding] = []
+    rel = "Python/ir.c"
+    if not (repo / rel).is_file():
+        return findings
+    lines = cache.code_lines(rel)
+    noqa = cache.noqa(rel)
+    in_fn = False
+    depth = 0
+    fn_lines: list[tuple[int, str]] = []
+    for lineno, line in enumerate(lines, 1):
+        if not in_fn:
+            if re.match(r"^_PyCode_TryUpgradeToOpt\s*\(", line):
+                in_fn = True
+                depth = 0
+        if in_fn:
+            fn_lines.append((lineno, line))
+            depth += line.count("{") - line.count("}")
+            if depth == 0 and any("{" in l for _, l in fn_lines):
+                break
+    pat_eager = re.compile(r"\b(?:_PyMem_NoScanFree\s*\(|_PyIR_Free\s*\(\s*old_ir\s*\))")
+    for lineno, line in fn_lines:
+        if pat_eager.search(line) and not is_suppressed(noqa, lineno, rule):
+            findings.append(
+                Finding(
+                    path=rel,
+                    line=lineno,
+                    rule=rule,
+                    confidence=0.99,
+                    message=(
+                        "`_PyCode_TryUpgradeToOpt` eagerly frees retired `FAST` execution image "
+                        "(P0-01/P0-02); retire/defer freeing until all unpublished & detached frames exit"
+                    ),
+                )
+            )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -4876,6 +5093,11 @@ CHECK_DISPATCH = {
     "pj-slotset-no-silent-drop": check_slotset_no_silent_drop,
     "pj-compact-unpack-drain-boundary": check_compact_unpack_drain_boundary,
     "pj-byteswarning-set-unicode": check_byteswarning_set_unicode,
+    "pj-buffer-format-nul-guard": check_buffer_format_nul_guard,
+    "pj-canonical-slot-alias": check_canonical_slot_alias,
+    "pj-complete-hot-edge-walk": check_complete_hot_edge_walk,
+    "pj-close-effect-no-bitpack": check_close_effect_no_bitpack,
+    "pj-exec-image-no-eager-free": check_exec_image_no_eager_free,
 }
 
 

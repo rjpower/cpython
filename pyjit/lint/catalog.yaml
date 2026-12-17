@@ -11,7 +11,7 @@ shared_prompt: |-
 
   Each rule has a short code (`pj-...`), the condition, why it matters under
   `pyjit/design/coding-guide.md`, when an exception is acceptable, and a
-  concrete PyJIT bad-pattern example. The 60 rules marked `static_check: true`
+  concrete PyJIT bad-pattern example. The 75 rules marked `static_check: true`
   are enforced deterministically in `<2s` by `pyjit/tools/lint_static.py
   --strict`; the remaining rules are advisory review-lane guidelines.
 
@@ -19,7 +19,7 @@ shared_prompt: |-
 
   - **Reviewer / agent**: scan a diff (or a scheduled cleanup audit) and emit
     findings in the Output Format below. Always run `pyjit/tools/lint_static.py
-    --strict` first so all 60 mechanical checks run deterministically in `<2s`.
+    --strict` first so all 75 mechanical checks run deterministically in `<2s`.
   - **Author**: look up the `pj-...` code here (and the corresponding rule in
     `pyjit/design/coding-guide.md`) to see why the pattern hurts maintainability,
     soundness, or performance and when a `/* noqa: pj-... */` exception is
@@ -1526,6 +1526,93 @@ rules:
       if (PyList_CheckExact(o) || PySet_CheckExact(o)) {
           cmp = Py_SIZE(o) != 0;
       }
+
+  pj-buffer-format-nul-guard:
+    lane: soundness
+    static_check: true
+    title: Reading `format[1]` on a `Py_buffer` without checking `format[0]` first
+    condition: >-
+      `Python/jit/trace/record.c` reads `format[1]` before establishing
+      `format[0] != '\0'`.
+    why_bad: >-
+      An empty buffer format string (`char format[1] = {0}`) has only one valid
+      byte; evaluating `format[1]` before `format[0]` reads one byte past the
+      buffer allocation (P0-05).
+    acceptable_when: >-
+      Never; always check `format != NULL && format[0] != '\0' && format[1] == '\0'`.
+    bad_example: |-
+      if (mv->view.format != NULL && mv->view.format[1] == '\0') {
+
+  pj-canonical-slot-alias:
+    lane: architecture
+    static_check: true
+    title: Local raw-load `cannot_alias_slots` bypass outside canonical `MJEffects`
+    condition: >-
+      Method-JIT code outside `Python/jit/method/effects.h` and
+      `Python/jit/method/passes/opt.c` defines or calls a local
+      `*cannot_alias_slots*` raw-memory classifier.
+    why_bad: >-
+      Divergent raw-load alias predicates (such as `snap.c`'s old helper)
+      disagree with canonical `MJEffects` and can wrongly exempt derived
+      `Thread.current_frame` pointers (P1-02).
+    acceptable_when: >-
+      Never; always route raw-memory frame-slot read/write queries through
+      `_PyMethodEffects_InsMayReadFrameSlots` and `_PyMethodEffects_RawMemCanWriteFrameSlots`.
+    bad_example: |-
+      static int mj_snap_raw_load_cannot_alias_slots(const _PyJitIR *ir, const _PyJitIns *ins)
+
+  pj-complete-hot-edge-walk:
+    lane: soundness
+    static_check: true
+    title: Hot-CFG reachability proof omitting hot guard edges
+    condition: >-
+      `mj_pea_hot_reaches_avoid` in `Python/jit/method/passes/pea.c` traverses
+      terminator `succ[]` edges only without visiting hot guard edges via
+      `_PyMethodOpt_BlockForEachEdge` or `guard_targets[]`.
+    why_bad: >-
+      Omitting hot guard edges lets loop-clone body-gate coverage proofs miss
+      first-iteration bypass paths through guard targets (P1-04).
+    acceptable_when: >-
+      Never; walk all hot edges including guard departures.
+    bad_example: |-
+      for (int si = 0; si < nsucc; si++) { int32_t v = ub->succ[si]; ... }
+
+  pj-close-effect-no-bitpack:
+    lane: interfaces
+    static_check: true
+    title: Bit-packing extra close flags into `_PyJitColdClose.nodrain`
+    condition: >-
+      Code anywhere under `Python/jit/` bit-packs or unpacks extra close
+      properties via `nodrain & 4u`, `nodrain |= 4u`, `nodrain & 2u`, or
+      `nodrain |= 2u`.
+    why_bad: >-
+      Overloading `nodrain` with drain policy, type hints, and `SAFE_DEALLOC`
+      creates silent cross-backend flag corruption between x86-64, AArch64,
+      Method JIT, and Trace JIT.
+    acceptable_when: >-
+      Never; use the explicit `nodrain`, `safe_dealloc`, and `typed_hint`
+      fields on `_PyJitColdClose`.
+    bad_example: |-
+      if (!close_may_dealloc) { c->colds[ci].nodrain |= 4u; }
+
+  pj-exec-image-no-eager-free:
+    lane: soundness
+    static_check: true
+    title: Eagerly freeing a retired `FAST` execution image inside `_PyCode_TryUpgradeToOpt`
+    condition: >-
+      `_PyCode_TryUpgradeToOpt` in `Python/ir.c` directly calls
+      `_PyMem_NoScanFree(...)` or `_PyIR_Free(old_ir)` on the retired `FAST`
+      execution image.
+    why_bad: >-
+      Unpublished frames in reentrant argument binding and detached `PyFrame_New`
+      frames can still hold pointers into `old_exec->words`, causing UAF when
+      cleared or deallocated (P0-01, P0-02).
+    acceptable_when: >-
+      Never; retire old execution images safely until all frame references are gone.
+    bad_example: |-
+      unregister_exec(old_exec);
+      _PyMem_NoScanFree(base);
+      _PyIR_Free(old_ir);
 
   pj-duplicate-logic-block:
     lane: complexity

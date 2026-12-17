@@ -2247,10 +2247,12 @@ set_ior(PyObject *self, PyObject *other)
 
 #ifndef Py_GIL_DISABLED
 /* Return 1 if every key in `so` is guaranteed callback-free when compared
- * against exact str keys (cannot invoke Python __eq__/__hash__ or mutate). */
+ * against exact str keys (cannot invoke Python __eq__/__hash__, mutate, or
+ * emit BytesWarning under -b/-bb). */
 static int
 set_all_keys_callback_free_against_unicode(PySetObject *so)
 {
+    int bytes_warning = _Py_GetConfig()->bytes_warning;
     Py_ssize_t pos = 0;
     setentry *entry;
     while (set_next(so, &pos, &entry)) {
@@ -2261,7 +2263,7 @@ set_all_keys_callback_free_against_unicode(PySetObject *so)
         if (PyUnicode_CheckExact(o) ||
             PyLong_CheckExact(o) ||
             PyFloat_CheckExact(o) ||
-            PyBytes_CheckExact(o) ||
+            (PyBytes_CheckExact(o) && !bytes_warning) ||
             o == Py_True || o == Py_False || o == Py_None)
         {
             continue;

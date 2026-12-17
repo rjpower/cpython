@@ -1167,10 +1167,29 @@ mj_annot_classify_ins(const _PyJitIR *ir, uint32_t k,
     if (op == _PyJIT_OP_arith_FloorDivChecked || op == _PyJIT_OP_arith_ModScaled ||
         op == _PyJIT_OP_arith_LshiftChecked || op == _PyJIT_OP_arith_RshiftScaled)
     {
-        if (ins->nargs >= 2) {
+        /* P2-12: Only set MJ_ANNOT_F_CONST_SHIFT_DIV when the constant RHS
+         * actually qualifies for the backend's constant power-of-2 / shift
+         * fast lowering (matches x86_64/aarch64 trace_lower.c eligibility). */
+        if (ins->imm == 0 && ins->nargs >= 2) {
             _PyJitRef rhs = _PyJitIR_Operands(ir, ins)[1];
             if (rhs < ir->nins && ir->ins[rhs].op == _PyJIT_OP_trace_Const) {
-                *io_flags |= MJ_ANNOT_F_CONST_SHIFT_DIV;
+                int64_t bimm = ir->ins[rhs].imm;
+                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+                int64_t b_un = bimm >> Py_INT_SHIFT;
+                if ((bimm & low_mask) == 0) {
+                    if (op == _PyJIT_OP_arith_FloorDivChecked ||
+                        op == _PyJIT_OP_arith_ModScaled)
+                    {
+                        if (b_un > 0 &&
+                            ((uint64_t)b_un & ((uint64_t)b_un - 1u)) == 0)
+                        {
+                            *io_flags |= MJ_ANNOT_F_CONST_SHIFT_DIV;
+                        }
+                    }
+                    else if (b_un >= 0) {
+                        *io_flags |= MJ_ANNOT_F_CONST_SHIFT_DIV;
+                    }
+                }
             }
         }
     }
@@ -2767,7 +2786,7 @@ mj_collect_leading_loads(const MJMethod *m, const MJBlock *b,
             }
             continue;
         }
-        if (_PyMethodJit_OpCanWriteFrameSlots(ins)) {
+        if (mj_ins_may_write_frame_slots(ir, ins)) {
             fslots_clobbered = 1;
             continue;
         }
@@ -2811,20 +2830,34 @@ mj_collect_leading_loads(const MJMethod *m, const MJBlock *b,
     return nlead;
 }
 
+/* Prove that Frame.slots[fslot] is overwritten in successor block `b` (or its
+ * single unconditional jump follow-on at depth 1) with ZERO intervening guards,
+ * snapshots, closes, or frame-slot observers from instruction 0 onward (P0-16).
+ * Only instruction `skip_load_k` (the carried load being elided) is exempted
+ * from being treated as a read of `fslot` (and must still have no snapshot). */
 static int
 mj_fslot_overwritten_before_observe(const MJMethod *m, const MJBlock *b,
-                                    uint32_t start_k, uint16_t fslot, int depth)
+                                    uint32_t skip_load_k, uint16_t fslot, int depth)
 {
+    if (b->has_body_gate || b->has_fast_ret != 0 ||
+        _PyMethodOpt_BlockHasAuxEdges(b))
+    {
+        return 0;
+    }
     const _PyJitIR *ir = b->ir;
-    for (uint32_t k = start_k; k < ir->nins; k++) {
+    for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         if (ins->snap != _PyJIT_NO_SNAP || ins->op == _PyJIT_OP_own_Close) {
             return 0;
         }
+        if (k == skip_load_k) {
+            continue;
+        }
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             if (sl == (int)fslot) {
-                return 1;
+                /* Overwrite must occur after the carried load (or at depth 1). */
+                return (skip_load_k == UINT32_MAX || k > skip_load_k) ? 1 : 0;
             }
             continue;
         }
@@ -2834,7 +2867,7 @@ mj_fslot_overwritten_before_observe(const MJMethod *m, const MJBlock *b,
             }
             continue;
         }
-        if (_PyMethodJit_InsCanObserveFrameSlots(ir, ins)) {
+        if (mj_ins_may_observe_frame(ir, ins)) {
             return 0;
         }
     }
@@ -2842,8 +2875,10 @@ mj_fslot_overwritten_before_observe(const MJMethod *m, const MJBlock *b,
         b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->nblocks)
     {
         const MJBlock *sb = &m->blocks[b->succ[0]];
-        if (!sb->has_body_gate && sb->has_fast_ret == 0 && sb->fast_t2_bid < 0) {
-            return mj_fslot_overwritten_before_observe(m, sb, 0, fslot, 1);
+        if (!sb->has_body_gate && sb->has_fast_ret == 0 &&
+            !_PyMethodOpt_BlockHasAuxEdges(sb))
+        {
+            return mj_fslot_overwritten_before_observe(m, sb, UINT32_MAX, fslot, 1);
         }
     }
     return 0;
@@ -2896,13 +2931,13 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
                                     fslot < MJ_DEAD_STORE_SLOTS &&
                                     !mj_is_pinned_slot(ec->m, (int)fslot) &&
                                     mj_fslot_overwritten_before_observe(
-                                        ec->m, b, (uint32_t)load_ins + 1u, fslot, 0));
+                                        ec->m, b, (uint32_t)load_ins, fslot, 0));
                 *out_need_mem = can_drop_mem ? 0 : 1;
                 return 1;
             }
             continue;
         }
-        if (_PyMethodJit_OpCanWriteFrameSlots(pins)) {
+        if (mj_ins_may_write_frame_slots(pir, pins)) {
             break;
         }
         int rslot = -1;
@@ -2919,7 +2954,7 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
             }
             continue;
         }
-        if (_PyMethodJit_InsCanObserveFrameSlots(pir, pins)) {
+        if (mj_ins_may_observe_frame(pir, pins)) {
             pred_obs_after = 1;
         }
     }
@@ -3876,9 +3911,8 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                         }
                         continue;
                     }
-                    if (ins->snap != _PyJIT_NO_SNAP ||
-                        ins->op == _PyJIT_OP_own_Close ||
-                        _PyMethodJit_InsCanObserveFrameSlots(ir, ins))
+                    if (ins->op == _PyJIT_OP_own_Close ||
+                        mj_ins_may_observe_frame(ir, ins))
                     {
                         in0 = in1 = 0;
                     }
@@ -3949,9 +3983,8 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                 }
                 continue;
             }
-            if (ins->snap != _PyJIT_NO_SNAP ||
-                ins->op == _PyJIT_OP_own_Close ||
-                _PyMethodJit_InsCanObserveFrameSlots(ir, ins))
+            if (ins->op == _PyJIT_OP_own_Close ||
+                mj_ins_may_observe_frame(ir, ins))
             {
                 break;
             }
@@ -4070,6 +4103,32 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
     }
 
     mj_dse_cross_block_frame_stores(ec);
+
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    /* Verifier V60: pre-emission validation of finalized edge-carry skip plan.
+     * Any carried frame slot whose predecessor memory store is skipped
+     * (!need_mem) must have zero intervening guards, snapshots, closes, or
+     * frame observers in successor prefix [0..load_ins] and a valid overwrite. */
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!ec->reachable[bi] || !ec->carries[bi].active) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        const MJCarry *cy = &ec->carries[bi];
+        for (uint8_t j = 0; j < cy->ncarry; j++) {
+            if (!cy->is_frame_slot[j]) {
+                continue;
+            }
+            for (uint8_t e = 0; e < cy->npreds; e++) {
+                const MJCarryEdge *ce = &cy->edges[e];
+                if (ce->pred_case < 0 && !ce->need_mem[j]) {
+                    assert(mj_fslot_overwritten_before_observe(
+                        m, b, (uint32_t)cy->load_ins[j], cy->tpl_slot[j], 0));
+                }
+            }
+        }
+    }
+#endif
 }
 
 /* Compact template spill slot indices after dead-store and carry skipping so

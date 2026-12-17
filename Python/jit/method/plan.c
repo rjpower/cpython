@@ -2204,14 +2204,20 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         {
             return 0;
         }
-        /* P0-13: Builtin zip retains the previous yielded pair in lz->result
-         * until the next step fetches both new elements. Fused ZIP2 relies on
-         * dst0_slot/dst1_slot keeping those owners alive through the body; if
-         * the body writes/clears either loop target, early __del__ would be
-         * observable, so decline ZIP2 fusion. */
+        /* P0-13 / P1-13: Builtin zip retains the previous yielded pair in
+         * lz->result, and builtin enumerate retains the previous yielded item
+         * in en->en_result until after the next step fetches the next item.
+         * Fused ZIP2/ENUM rely on dst0_slot/dst1_slot keeping those owners
+         * alive through the body; if the body writes/clears a retained target,
+         * early __del__ would be observable, so decline fusion. */
         if (cand->kind == MJ_VITER_ZIP2 && cand->has_unpack2 &&
             (viter_word_touches_slot(words, u, uh, cand->dst0_slot, 0) ||
              viter_word_touches_slot(words, u, uh, cand->dst1_slot, 0)))
+        {
+            return 0;
+        }
+        if (cand->kind == MJ_VITER_ENUM && cand->has_unpack2 &&
+            viter_word_touches_slot(words, u, uh, cand->dst1_slot, 0))
         {
             return 0;
         }

@@ -848,53 +848,57 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
  * with early exit once both ws == ~0ULL and mh == 1 are saturated. */
 static void
 mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
-                            uint64_t local_mask, uint8_t *sum_done)
+                            MJSlotSet local_set, uint8_t *sum_done)
 {
     const MJBlock *b = &m->blocks[bi];
     const _PyJitIR *ir = b->ir;
-    uint64_t ws = 0;
+    MJSlotSet ws = mj_slotset_empty();
     uint8_t mh = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-            if (sl < MJ_DOM_MAX_SLOTS) {
-                ws |= (1ULL << sl);
-            }
+            /* Opus B2: saturating MJSlotSet tracks 0..127 and saturates >=128. */
+            mj_slotset_add(&ws, sl);
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&
             ins->field == _PyJIT_FIELD_Frame_slots) {
-            if (ins->imm >= 0 && ins->imm < MJ_DOM_MAX_SLOTS) {
-                ws |= (1ULL << ins->imm);
-            }
-            else {
-                ws = ~0ULL;
-            }
+            mj_slotset_add_i64(&ws, ins->imm);
             continue;
         }
-        if (ws != ~0ULL && _PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
+        if (!mj_slotset_is_all(&ws) && mj_ins_may_write_frame_slots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-            ws |= (info->binds_args || info->dead_frame ||
-                   _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
-                   _PyJitOp_IsRawMem(ins->op))
-                ? ~0ULL : local_mask;
+            if (info->binds_args || info->dead_frame ||
+                _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
+                _PyJitOp_IsRawMem(ins->op))
+            {
+                ws = mj_slotset_all();
+            }
+            else {
+                mj_slotset_union(&ws, &local_set);
+            }
         }
         if (mh != MJ_HEAP_ALL) {
             mh |= _PyMethodOpt_InsHeapEffects(ins);
         }
-        if (ws == ~0ULL && mh == MJ_HEAP_ALL) {
+        if (mj_slotset_is_all(&ws) && mh == MJ_HEAP_ALL) {
             break;
         }
     }
     if (b->term == MJ_TERM_CASES) {
-        if (ws != ~0ULL &&
+        if (!mj_slotset_is_all(&ws) &&
             (b->u.cases.drain_after || mj_call_may_write_slots(b->u.cases.call_op))) {
             const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
-            ws |= (ci->binds_args || ci->dead_frame ||
-                   _PyJitOp_WritesField(b->u.cases.call_op,
-                                        _PyJIT_FIELD_Frame_slots))
-                ? ~0ULL : local_mask;
+            if (ci->binds_args || ci->dead_frame ||
+                _PyJitOp_WritesField(b->u.cases.call_op,
+                                     _PyJIT_FIELD_Frame_slots))
+            {
+                ws = mj_slotset_all();
+            }
+            else {
+                mj_slotset_union(&ws, &local_set);
+            }
         }
         if (mh != MJ_HEAP_ALL) {
             mh |= b->u.cases.drain_after
@@ -903,7 +907,7 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         }
     }
     else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-        ws = ~0ULL;
+        ws = mj_slotset_all();
         mh = MJ_HEAP_ALL;
     }
     dt->blk_writes_slot[bi] = ws;
@@ -913,10 +917,10 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
 
 static inline void
 mj_dom_ensure_block_summary(const MJMethod *m, MJDomTree *dt, uint32_t bi,
-                            uint64_t local_mask, uint8_t *sum_done)
+                            MJSlotSet local_set, uint8_t *sum_done)
 {
     if (!sum_done[bi]) {
-        mj_dom_summarize_block_slow(m, dt, bi, local_mask, sum_done);
+        mj_dom_summarize_block_slow(m, dt, bi, local_set, sum_done);
     }
 }
 
@@ -930,10 +934,10 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
                          const uint8_t *is_cold,
                          const uint32_t *ap_off, const uint32_t *ap_edges,
                          uint8_t *cold_mark, uint32_t *cold_q,
-                         uint64_t local_mask, uint8_t *sum_done,
-                         uint64_t *cold_ws, uint8_t *cold_mh)
+                         MJSlotSet local_set, uint8_t *sum_done,
+                         MJSlotSet *cold_ws, uint8_t *cold_mh)
 {
-    *cold_ws = 0;
+    *cold_ws = mj_slotset_empty();
     *cold_mh = 0;
     if (ap_off == NULL) {
         return 1;
@@ -956,7 +960,7 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
         return 1;
     }
     int ok = 1;
-    uint64_t ws = 0;
+    MJSlotSet ws = mj_slotset_empty();
     uint8_t mh = 0;
     int has_sum = (dt->blk_writes_slot != NULL);
     while (cqh < cqt) {
@@ -967,8 +971,8 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
             break;
         }
         if (has_sum) {
-            mj_dom_ensure_block_summary(m, dt, cb, local_mask, sum_done);
-            ws |= dt->blk_writes_slot[cb];
+            mj_dom_ensure_block_summary(m, dt, cb, local_set, sum_done);
+            mj_slotset_union(&ws, &dt->blk_writes_slot[cb]);
             mh |= dt->blk_may_mutate_heap[cb];
         }
         for (uint32_t pi = ap_off[cb]; pi < ap_off[cb + 1]; pi++) {
@@ -1001,7 +1005,7 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
 static void
 mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                     const uint32_t *ap_off, const uint32_t *ap_edges,
-                    uint64_t local_mask, uint8_t *sum_done,
+                    MJSlotSet local_set, uint8_t *sum_done,
                     uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
@@ -1041,18 +1045,18 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
             }
         }
         int has_sum = (dt->blk_writes_slot != NULL);
-        uint64_t ws = 0;
+        MJSlotSet ws = mj_slotset_empty();
         uint8_t mh = 0;
         if (has_sum) {
-            mj_dom_ensure_block_summary(m, dt, h, local_mask, sum_done);
+            mj_dom_ensure_block_summary(m, dt, h, local_set, sum_done);
             ws = dt->blk_writes_slot[h];
             mh = dt->blk_may_mutate_heap[h];
         }
         while (qh < qt) {
             uint32_t x = wk[qh++];
             if (has_sum) {
-                mj_dom_ensure_block_summary(m, dt, x, local_mask, sum_done);
-                ws |= dt->blk_writes_slot[x];
+                mj_dom_ensure_block_summary(m, dt, x, local_set, sum_done);
+                mj_slotset_union(&ws, &dt->blk_writes_slot[x]);
                 mh |= dt->blk_may_mutate_heap[x];
             }
             for (uint32_t pi = dt->pred_off[x]; pi < dt->pred_off[x + 1]; pi++) {
@@ -1063,11 +1067,11 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                 }
             }
         }
-        uint64_t cold_ws = 0;
+        MJSlotSet cold_ws = mj_slotset_empty();
         uint8_t cold_mh = 0;
         int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, is_cold,
                                           ap_off, ap_edges, cold_mark, cold_q,
-                                          local_mask, sum_done,
+                                          local_set, sum_done,
                                           &cold_ws, &cold_mh);
         in_this[h] = 0;
         for (uint32_t qi = 0; qi < qt; qi++) {
@@ -1078,7 +1082,8 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         }
         int16_t lid = (int16_t)dt->nloops++;
         dt->loop_id_of_hdr[h] = lid;
-        dt->loop_writes_slot[lid] = ws | cold_ws;
+        mj_slotset_union(&ws, &cold_ws);
+        dt->loop_writes_slot[lid] = ws;
         dt->loop_may_mutate_heap[lid] = mh | cold_mh;
         dt->loop_hdr[h] = (int32_t)h;
         for (uint32_t qi = 0; qi < qt; qi++) {
@@ -1286,7 +1291,7 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                                const uint32_t *ap_off, const uint32_t *ap_edges,
                                const uint8_t *is_ext, uint8_t *cold_vis,
                                uint8_t *hot_vis, uint32_t *cold_q, uint32_t *hot_q,
-                               uint64_t local_mask, uint8_t *sum_done)
+                               MJSlotSet local_set, uint8_t *sum_done)
 {
     uint32_t nb = dt->nb;
     int32_t d = dt->idom[bi];
@@ -1367,7 +1372,7 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             }
         }
     }
-    uint64_t kill_slots = 0;
+    MJSlotSet kill_slots = mj_slotset_empty();
     uint8_t kill_heap = 0;
     const MJBlock *db = &m->blocks[d];
     uint32_t min_d_guard_k = db->ir->nins;
@@ -1393,8 +1398,8 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             if (is_ext[c]) {
                 goto cleanup;
             }
-            mj_dom_ensure_block_summary(m, dt, c, local_mask, sum_done);
-            kill_slots |= dt->blk_writes_slot[c];
+            mj_dom_ensure_block_summary(m, dt, c, local_set, sum_done);
+            mj_slotset_union(&kill_slots, &dt->blk_writes_slot[c]);
             kill_heap |= dt->blk_may_mutate_heap[c];
             for (uint32_t pi = ap_off[c]; pi < ap_off[c + 1]; pi++) {
                 uint32_t p = ap_edges[pi];
@@ -1425,8 +1430,8 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         if (dt->is_must_ext[h]) {
             goto cleanup;
         }
-        mj_dom_ensure_block_summary(m, dt, h, local_mask, sum_done);
-        kill_slots |= dt->blk_writes_slot[h];
+        mj_dom_ensure_block_summary(m, dt, h, local_set, sum_done);
+        mj_slotset_union(&kill_slots, &dt->blk_writes_slot[h]);
         kill_heap |= dt->blk_may_mutate_heap[h];
         if (dt->is_cold_rejoin[h]) {
             for (uint32_t pi = ap_off[h]; pi < ap_off[h + 1]; pi++) {
@@ -1458,8 +1463,8 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
     }
     int d_guard_enters = (min_d_guard_k < db->ir->nins);
     if (d_guard_enters) {
-        mj_dom_ensure_block_summary(m, dt, (uint32_t)d, local_mask, sum_done);
-        kill_slots |= dt->blk_writes_slot[d];
+        mj_dom_ensure_block_summary(m, dt, (uint32_t)d, local_set, sum_done);
+        mj_slotset_union(&kill_slots, &dt->blk_writes_slot[d]);
         kill_heap |= dt->blk_may_mutate_heap[d];
     }
     dt->cold_rejoin_safe[bi] = 1;
@@ -1510,11 +1515,11 @@ cleanup:
 static int
 mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                             const uint32_t *ap_off, const uint32_t *ap_edges,
-                            const uint8_t *is_ext, uint64_t local_mask,
+                            const uint8_t *is_ext, MJSlotSet local_set,
                             uint8_t *sum_done, uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
-    size_t kill_bytes = (size_t)nb * sizeof(uint64_t);
+    size_t kill_bytes = (size_t)nb * sizeof(MJSlotSet);
     size_t dom_bytes = (size_t)nb * sizeof(int32_t);
     size_t domk_bytes = (size_t)nb * sizeof(uint16_t);
     size_t total_bytes = kill_bytes + dom_bytes + domk_bytes + (size_t)nb * 3u;
@@ -1523,7 +1528,7 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         return -1;
     }
     memset(slab, 0, total_bytes);
-    dt->cold_kill_slots = (uint64_t *)slab;
+    dt->cold_kill_slots = (MJSlotSet *)slab;
     dt->cold_rejoin_dom = (int32_t *)(slab + kill_bytes);
     dt->cold_rejoin_dom_k = (uint16_t *)(slab + kill_bytes + dom_bytes);
     dt->cold_rejoin_safe = slab + kill_bytes + dom_bytes + domk_bytes;
@@ -1540,7 +1545,7 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         if (dt->is_cold_rejoin[bi] && !dt->is_must_ext[bi]) {
             mj_dom_analyze_cold_rejoin_one(m, dt, bi, is_cold, ap_off, ap_edges,
                                            is_ext, cold_vis, hot_vis, cold_q, hot_q,
-                                           local_mask, sum_done);
+                                           local_set, sum_done);
         }
     }
     return 0;
@@ -1699,10 +1704,10 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     }
     int need_sum = want_sum && (has_be || has_cold_rejoin);
     uint8_t *sum_done = NULL;
-    uint64_t local_mask = 0;
+    MJSlotSet local_set = mj_slotset_empty();
     if (need_sum || has_be) {
         size_t eff_bytes =
-            (need_sum ? (size_t)nb * (sizeof(uint64_t) + 2u) : 0u) +
+            (need_sum ? (size_t)nb * (sizeof(MJSlotSet) + 2u) : 0u) +
             (has_be ? (size_t)nb * (sizeof(int32_t) + sizeof(int16_t)) : 0u);
         uint8_t *eff_slab = _PyJitZone_Alloc(&m->zone, eff_bytes);
         if (eff_slab == NULL) {
@@ -1710,8 +1715,8 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         }
         uint8_t *ep = eff_slab;
         if (need_sum) {
-            dt->blk_writes_slot = (uint64_t *)ep;
-            ep += (size_t)nb * sizeof(uint64_t);
+            dt->blk_writes_slot = (MJSlotSet *)ep;
+            ep += (size_t)nb * sizeof(MJSlotSet);
         }
         if (has_be) {
             dt->loop_hdr = (int32_t *)ep;
@@ -1724,9 +1729,8 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
             ep += (size_t)nb;
             sum_done = ep;
             memset(sum_done, 0, (size_t)nb);
-            int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
-            local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
-                       : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
+            int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DEAD_STORE_SLOTS;
+            local_set = mj_slotset_from_nfixed(nfixed);
         }
     }
     uint32_t *ap_off = NULL, *ap_edges = NULL;
@@ -1739,11 +1743,11 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     }
     if (has_be) {
         mj_dom_detect_loops(m, dt, is_cold, ap_off, ap_edges,
-                            local_mask, sum_done, scratch);
+                            local_set, sum_done, scratch);
     }
     if (has_cold_rejoin) {
         if (mj_dom_compute_cold_rejoins(m, dt, is_cold, ap_off, ap_edges,
-                                        is_ext, local_mask, sum_done, scratch) < 0) {
+                                        is_ext, local_set, sum_done, scratch) < 0) {
             return -1;
         }
     }

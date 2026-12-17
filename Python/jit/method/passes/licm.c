@@ -536,11 +536,11 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
                             uint32_t nb, const uint32_t *loop_wk, uint32_t lqt,
                             int16_t lid, uint32_t h, int loop_can_tpl,
                             const uint32_t *cold_wk, int ncold,
-                            uint64_t *out_lws, uint8_t *out_lmh,
+                            MJSlotSet *out_lws, uint8_t *out_lmh,
                             uint64_t *out_leaf_close_slots,
                             uint64_t *out_noobj_guard_slots)
 {
-    uint64_t raw_lws = dt->loop_writes_slot[lid];
+    MJSlotSet raw_lws = dt->loop_writes_slot[lid];
     uint8_t raw_lmh = dt->loop_may_mutate_heap[lid];
     *out_lws = raw_lws;
     *out_lmh = raw_lmh;
@@ -554,11 +554,14 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
      * of other leaf-only slots) across all blocks of L (hot + cold rejoins)
      * and have at least one non-NODRAIN close.  Any slot already known at loop
      * header `h` to hold a counted heap object cannot pass a preheader
-     * no-object-close guard, so seed `non_leaf_written` with those slots. */
+     * no-object-close guard, so seed `non_leaf_written` with those slots.
+     * P1-12: iterate to explicit fixpoint convergence (up to MJ_DOM_MAX_SLOTS+1
+     * sweeps for a 64-bit monotone bitset) and fail closed if unconverged. */
     uint64_t closed_slots = 0;
     uint64_t non_leaf_written = in_f[h].slot_is_obj & ~in_f[h].slot_is_uncounted;
     uint32_t total_blks = lqt + (uint32_t)ncold;
-    for (int iter = 0; iter < 4; iter++) {
+    int nlw_converged = 0;
+    for (int iter = 0; iter <= MJ_DOM_MAX_SLOTS; iter++) {
         uint64_t prev_nlw = non_leaf_written;
         for (uint32_t idx = 0; idx < total_blks; idx++) {
             uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
@@ -568,15 +571,19 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
                                           iter, &non_leaf_written, &closed_slots);
         }
         if (iter > 0 && non_leaf_written == prev_nlw) {
+            nlw_converged = 1;
             break;
         }
     }
     /* Every slot copied into a leaf_close slot must also be guarded at preheader
-     * entry (collect closure of source slots of copies into leaf_close_slots). */
-    uint64_t leaf_close_slots = loop_can_tpl ? (closed_slots & ~non_leaf_written) : 0ULL;
+     * entry (collect complete transitive closure of copy sources; P1-12). */
+    uint64_t leaf_close_slots = (loop_can_tpl && nlw_converged)
+        ? (closed_slots & ~non_leaf_written) : 0ULL;
     uint64_t need_guard_set = leaf_close_slots;
+    int ng_converged = (need_guard_set == 0);
     if (need_guard_set != 0) {
-        for (int iter = 0; iter < 4; iter++) {
+        int out_of_domain_src = 0;
+        for (int iter = 0; iter <= MJ_DOM_MAX_SLOTS; iter++) {
             uint64_t prev = need_guard_set;
             for (uint32_t idx = 0; idx < total_blks; idx++) {
                 uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
@@ -598,24 +605,75 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
                     }
                     int src_sl = -1;
                     if (src < k &&
-                        mj_is_cur_frame_slot_load(ir, &ir->ins[src], &src_sl) &&
-                        src_sl >= 0 && src_sl < MJ_DOM_MAX_SLOTS)
+                        mj_is_cur_frame_slot_load(ir, &ir->ins[src], &src_sl))
                     {
-                        need_guard_set |= (1ULL << src_sl);
+                        if (src_sl >= 0 && src_sl < MJ_DOM_MAX_SLOTS) {
+                            need_guard_set |= (1ULL << src_sl);
+                        }
+                        else {
+                            out_of_domain_src = 1;
+                            break;
+                        }
                     }
                 }
+                if (out_of_domain_src) {
+                    break;
+                }
+            }
+            if (out_of_domain_src) {
+                break;
             }
             if (need_guard_set == prev) {
+                ng_converged = 1;
                 break;
             }
         }
     }
+    if (!nlw_converged || !ng_converged) {
+        leaf_close_slots = 0;
+        need_guard_set = 0;
+    }
     uint64_t need_guard = need_guard_set & ~in_f[h].slot_is_uncounted;
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    /* Verifier V63 (P1-12): confirm transitive copy-source closure of
+     * leaf_close_slots is complete and every non-uncounted source is guarded. */
+    if (leaf_close_slots != 0) {
+        assert((leaf_close_slots & non_leaf_written) == 0);
+        assert((leaf_close_slots & ~need_guard_set) == 0);
+        assert(((need_guard_set & ~in_f[h].slot_is_uncounted) & ~need_guard) == 0);
+        for (uint32_t idx = 0; idx < total_blks; idx++) {
+            uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
+            const _PyJitIR *ir = m->blocks[bi].ir;
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                const _PyJitIns *ins = &ir->ins[k];
+                int sl = -1;
+                if (!mj_is_cur_frame_slot_store(ir, ins, &sl) ||
+                    sl < 0 || sl >= MJ_DOM_MAX_SLOTS ||
+                    !(need_guard_set & (1ULL << sl)) || ins->nargs < 2)
+                {
+                    continue;
+                }
+                _PyJitRef src = _PyJitIR_Operands(ir, ins)[1];
+                if (src < k && ir->ins[src].op == _PyJIT_OP_own_Dup &&
+                    ir->ins[src].nargs == 1)
+                {
+                    src = _PyJitIR_Operands(ir, &ir->ins[src])[0];
+                }
+                int src_sl = -1;
+                if (src < k &&
+                    mj_is_cur_frame_slot_load(ir, &ir->ins[src], &src_sl))
+                {
+                    assert(src_sl >= 0 && src_sl < MJ_DOM_MAX_SLOTS);
+                    assert((need_guard_set & (1ULL << src_sl)) != 0);
+                }
+            }
+        }
+    }
+#endif
 
-    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
-    uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
-                        : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
-    uint64_t ws = 0;
+    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DEAD_STORE_SLOTS;
+    MJSlotSet local_set = mj_slotset_from_nfixed(nfixed);
+    MJSlotSet ws = mj_slotset_empty();
     uint8_t mh = 0;
     for (uint32_t idx = 0; idx < total_blks; idx++) {
         uint32_t bi = (idx < lqt) ? loop_wk[idx] : cold_wk[idx - lqt];
@@ -627,20 +685,14 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             const _PyJitIns *ins = &ir->ins[k];
             int sl = -1;
             if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-                if (sl < MJ_DOM_MAX_SLOTS) {
-                    ws |= (1ULL << sl);
-                }
+                /* Opus B2: saturating MJSlotSet tracks 0..127 and saturates >=128. */
+                mj_slotset_add(&ws, sl);
                 continue;
             }
             if (ins->op == _PyJIT_OP_obj_AddressAt &&
                 ins->field == _PyJIT_FIELD_Frame_slots)
             {
-                if (ins->imm >= 0 && ins->imm < MJ_DOM_MAX_SLOTS) {
-                    ws |= (1ULL << ins->imm);
-                }
-                else {
-                    ws = ~0ULL;
-                }
+                mj_slotset_add_i64(&ws, ins->imm);
                 continue;
             }
             if (ins->op == _PyJIT_OP_own_Close &&
@@ -658,12 +710,17 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
                  * struct metadata fields (only raw payload bytes). */
                 continue;
             }
-            if (ws != ~0ULL && _PyMethodOpt_InsCanWriteFrameSlots(ir, ins)) {
+            if (!mj_slotset_is_all(&ws) && mj_ins_may_write_frame_slots(ir, ins)) {
                 const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-                ws |= (info->binds_args || info->dead_frame ||
-                       _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
-                       _PyJitOp_IsRawMem(ins->op))
-                    ? ~0ULL : local_mask;
+                if (info->binds_args || info->dead_frame ||
+                    _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
+                    _PyJitOp_IsRawMem(ins->op))
+                {
+                    ws = mj_slotset_all();
+                }
+                else {
+                    mj_slotset_union(&ws, &local_set);
+                }
             }
             if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
                 mj_licm_is_iter_cursor_field(ins->field))
@@ -674,25 +731,30 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             mh |= _PyMethodOpt_InsHeapEffects(ins);
         }
         if (b->term == MJ_TERM_CASES) {
-            if (ws != ~0ULL &&
+            if (!mj_slotset_is_all(&ws) &&
                 (b->u.cases.drain_after || mj_call_may_write_slots(b->u.cases.call_op)))
             {
                 const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
-                ws |= (ci->binds_args || ci->dead_frame ||
-                       _PyJitOp_WritesField(b->u.cases.call_op,
-                                            _PyJIT_FIELD_Frame_slots))
-                    ? ~0ULL : local_mask;
+                if (ci->binds_args || ci->dead_frame ||
+                    _PyJitOp_WritesField(b->u.cases.call_op,
+                                         _PyJIT_FIELD_Frame_slots))
+                {
+                    ws = mj_slotset_all();
+                }
+                else {
+                    mj_slotset_union(&ws, &local_set);
+                }
             }
             mh |= b->u.cases.drain_after
                 ? MJ_HEAP_ALL
                 : _PyMethodOpt_CallHeapEffects(b->u.cases.call_op);
         }
         else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-            ws = ~0ULL;
+            ws = mj_slotset_all();
             mh = MJ_HEAP_ALL;
         }
     }
-    /* If any remaining instruction can write local_mask / run Python, cancel
+    /* If any remaining instruction can write local_set / run Python, cancel
      * leaf_close_slots (cannot assume slots remain leaf across Python calls). */
     if ((mh & MJ_HEAP_PYTHON) != 0) {
         *out_lws = raw_lws;
@@ -701,7 +763,8 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
         *out_noobj_guard_slots = 0;
         return;
     }
-    *out_lws = ws & raw_lws;
+    mj_slotset_intersect(&ws, &raw_lws);
+    *out_lws = ws;
     *out_lmh = mh;
     *out_leaf_close_slots = leaf_close_slots;
     *out_noobj_guard_slots = need_guard;
@@ -3343,14 +3406,15 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         latch_flt &= out_f[li.latches[i]].slot_is_float;
     }
 
-    uint64_t lws = dt->loop_writes_slot[lid];
+    MJSlotSet lws_set = dt->loop_writes_slot[lid];
     uint8_t lmh = dt->loop_may_mutate_heap[lid];
     uint64_t leaf_close_slots = 0;
     uint64_t noobj_guard_slots = 0;
     mj_licm_refine_loop_effects(m, dt, in_f, li.in_loop, li.nb,
                                 li.loop_wk, li.lqt, lid, h, li.loop_can_tpl,
-                                li.cold_wk, li.ncold, &lws, &lmh,
+                                li.cold_wk, li.ncold, &lws_set, &lmh,
                                 &leaf_close_slots, &noobj_guard_slots);
+    uint64_t lws = mj_slotset_lo_mask(&lws_set);
     MJDomFacts hf_proven = in_f[h];
     if (hf_proven.slot_epoch_tentative != 0) {
         uint64_t keep = ~hf_proven.slot_epoch_tentative;

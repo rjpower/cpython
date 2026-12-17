@@ -6445,7 +6445,7 @@ trace_unit_bytes(PyObject *self, PyObject *args)
     _PyTraceEntry *best = NULL;
     if (has_word) {
         _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, word);
-        if (entry != NULL && entry->trace != NULL) {
+        if (entry != NULL && entry->trace != NULL && entry->linked) {
             best = entry;
         }
     }
@@ -6454,17 +6454,15 @@ trace_unit_bytes(PyObject *self, PyObject *args)
         uint64_t best_iters = 0;
         for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
             for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-                if (e->exec != exec || e->trace == NULL) {
+                if (e->exec != exec || e->trace == NULL || !e->linked) {
                     continue;
                 }
                 const _PyCompiledTrace *ct = (const _PyCompiledTrace *)e->trace;
                 uint64_t iters = (ct->iterations != NULL)
                     ? (uint64_t)(uint32_t)ct->iterations->count : 0;
                 if (best == NULL ||
-                    (e->linked && !best->linked) ||
-                    (e->linked == best->linked &&
-                     (iters > best_iters ||
-                      (iters == best_iters && e->word < best->word))))
+                    iters > best_iters ||
+                    (iters == best_iters && e->word < best->word))
                 {
                     best = e;
                     best_iters = iters;

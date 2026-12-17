@@ -3639,6 +3639,7 @@ JIT_METHOD_BASE_DEPS= \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS) \
 		$(JIT_METHOD_API_HEADERS) $(srcdir)/Python/jit/method/policy.h \
+		$(srcdir)/Python/jit/method/effects.h \
 		$(srcdir)/Python/jit/method/internal.h
 
 Python/jit/method/jit.o: $(srcdir)/Python/jit/method/jit.c $(JIT_METHOD_BASE_DEPS)

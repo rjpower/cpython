@@ -1849,6 +1849,8 @@ typedef struct {
     int16_t mv_idx;
     int16_t row_slot;
     int16_t row_ptr_tpl;
+    int8_t  is_const_row;
+    int64_t const_row_idx;
 } MJLicmMv2dRow;
 
 typedef struct {
@@ -2127,21 +2129,51 @@ mj_licm_mv2d_find_addr(const MJMethod *m, const MJLicmLoopInfo *li,
            use_cnt[out->s0_k] == 1;
 }
 
+static void
+mj_licm_mv2d_resolve_row(const MJMethod *m, const MJLicmLoopInfo *li,
+                         uint64_t lws, uint32_t bi,
+                         const _PyJitIR *ir, _PyJitRef k0_ref,
+                         int *out_row_slot, int *out_has_const_row,
+                         int64_t *out_const_row)
+{
+    int rsl = mj_licm_resolve_inv_row_slot(m, li, lws, bi, k0_ref);
+    *out_row_slot = rsl;
+    *out_has_const_row = 0;
+    *out_const_row = 0;
+    if (rsl < 0 && k0_ref < ir->nins &&
+        ir->ins[k0_ref].op == _PyJIT_OP_trace_Const &&
+        ir->ins[k0_ref].rep == _PyJIT_REP_WORD)
+    {
+        PyValueBorrow cv = {.bits = (uint64_t)ir->ins[k0_ref].imm};
+        if (PyValue_IsInlineInt(cv)) {
+            int64_t iv = PyValue_InlineInt64(cv);
+            if (iv >= 0) {
+                *out_has_const_row = 1;
+                *out_const_row = iv;
+            }
+        }
+    }
+}
+
 static int
 mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
                          uint64_t lws, uint32_t bi,
                          int *out_mv_slot, uint8_t *out_fmt_kind,
                          uint8_t *out_elem_size, int *out_row_slot,
+                         int *out_has_const_row, int64_t *out_const_row,
                          MJLicmMv2dUse *out_use)
 {
     const MJBlock *b = &m->blocks[bi];
     const _PyJitIR *ir = b->ir;
-    if (b->is_cold || b->term != MJ_TERM_JUMP || ir->nins < 24 || ir->nins > 256) {
+    if (b->is_cold ||
+        (b->term != MJ_TERM_JUMP && b->term != MJ_TERM_BRANCH) ||
+        ir->nins < 24 || ir->nins > 512)
+    {
         return 0;
     }
 
     /* Count intra-block SSA uses so in-place rewrites are provably local. */
-    uint8_t use_cnt[256];
+    uint8_t use_cnt[512];
     memset(use_cnt, 0, ir->nins);
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitRef *ops = _PyJitIR_Operands(ir, &ir->ins[k]);
@@ -2152,7 +2184,7 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
         }
     }
 
-    MJLicmMv2dAddr addr;
+    MJLicmMv2dAddr addr = {0};
     if (!mj_licm_mv2d_find_addr(m, li, lws, bi, use_cnt, &addr)) {
         return 0;
     }
@@ -2372,15 +2404,50 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
     *out_mv_slot = mv_slot;
     *out_fmt_kind = fmt_kind;
     *out_elem_size = elem_size;
-    *out_row_slot = mj_licm_resolve_inv_row_slot(m, li, lws, bi, k0_ref);
+    mj_licm_mv2d_resolve_row(m, li, lws, bi, ir, k0_ref,
+                             out_row_slot, out_has_const_row, out_const_row);
     *out_use = u;
     return 1;
 }
 
+static int
+mj_licm_mv2d_find_or_add_row(MJLicmMv2dPlan *plan, int mi, int row_slot,
+                             int has_const_row, int64_t const_row, int allow_add)
+{
+    if (row_slot < 0 && !has_const_row) {
+        return -1;
+    }
+    for (int r = 0; r < plan->nrows; r++) {
+        if (plan->rows[r].mv_idx != mi) {
+            continue;
+        }
+        if (has_const_row) {
+            if (plan->rows[r].is_const_row && plan->rows[r].const_row_idx == const_row) {
+                return r;
+            }
+        }
+        else if (!plan->rows[r].is_const_row && plan->rows[r].row_slot == row_slot) {
+            return r;
+        }
+    }
+    if (!allow_add || plan->nrows >= MJ_LICM_MAX_MV2D_ROWS) {
+        return -1;
+    }
+    int ri = plan->nrows++;
+    plan->rows[ri] = (MJLicmMv2dRow){
+        .mv_idx = (int16_t)mi,
+        .row_slot = (int16_t)row_slot,
+        .row_ptr_tpl = -1,
+        .is_const_row = (int8_t)has_const_row,
+        .const_row_idx = const_row,
+    };
+    return ri;
+}
+
 static void
 mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
-                  uint64_t lws, uint8_t lmh, int hoist_lease,
-                  MJLicmMv2dPlan *plan)
+                  const MJDomFacts *hf, uint64_t lws, uint8_t lmh,
+                  int hoist_lease, MJLicmMv2dPlan *plan)
 {
     *plan = (MJLicmMv2dPlan){0};
     if (!li->loop_can_tpl || li->in_loop == NULL || hoist_lease ||
@@ -2392,11 +2459,13 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
     /* Pass 1: discover 2D MemoryViews and invariant row pointers in dom_blks. */
     for (int di = 0; di < li->ndom_blks; di++) {
         uint32_t bi = li->dom_blks[di];
-        int mv_slot = -1, row_slot = -1;
+        int mv_slot = -1, row_slot = -1, has_const_row = 0;
+        int64_t const_row = 0;
         uint8_t fmt_kind = 0, elem_size = 0;
         MJLicmMv2dUse u;
         if (!mj_licm_match_mv2d_block(m, li, lws, bi, &mv_slot, &fmt_kind,
-                                      &elem_size, &row_slot, &u))
+                                      &elem_size, &row_slot, &has_const_row,
+                                      &const_row, &u))
         {
             continue;
         }
@@ -2435,23 +2504,88 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
         else if (u.is_write) {
             plan->mvs[mi].guard_writable = 1;
         }
-        int ri = -1;
-        if (row_slot >= 0) {
-            for (int r = 0; r < plan->nrows; r++) {
-                if (plan->rows[r].mv_idx == mi && plan->rows[r].row_slot == row_slot) {
-                    ri = r;
-                    break;
-                }
-            }
-            if (ri < 0 && plan->nrows < MJ_LICM_MAX_MV2D_ROWS) {
-                ri = plan->nrows++;
-                plan->rows[ri] = (MJLicmMv2dRow){
-                    .mv_idx = (int16_t)mi,
-                    .row_slot = (int16_t)row_slot,
-                    .row_ptr_tpl = -1,
-                };
+        int ri = mj_licm_mv2d_find_or_add_row(plan, mi, row_slot,
+                                              has_const_row, const_row, 1);
+        if (ri < 0) {
+            plan->mvs[mi].need_full_meta = 1;
+        }
+        if (plan->nuses < MJ_LICM_MAX_MV2D_USES) {
+            u.mv_idx = (int16_t)mi;
+            u.row_idx = (int16_t)ri;
+            plan->uses[plan->nuses++] = u;
+        }
+    }
+
+    /* Pass 2: match remaining hot blocks in loop_wk for already-hoisted mvs,
+     * AND discover read-only 2D MemoryViews accessed inside conditional loop
+     * branches when compile-time hints or header facts confirm a 2D view. */
+    for (uint32_t idx = 0; idx < li->lqt; idx++) {
+        uint32_t bi = li->loop_wk[idx];
+        int is_dom = 0;
+        for (int di = 0; di < li->ndom_blks; di++) {
+            if (li->dom_blks[di] == bi) {
+                is_dom = 1;
+                break;
             }
         }
+        if (is_dom) {
+            continue;
+        }
+        int mv_slot = -1, row_slot = -1, has_const_row = 0;
+        int64_t const_row = 0;
+        uint8_t fmt_kind = 0, elem_size = 0;
+        MJLicmMv2dUse u;
+        if (!mj_licm_match_mv2d_block(m, li, lws, bi, &mv_slot, &fmt_kind,
+                                      &elem_size, &row_slot, &has_const_row,
+                                      &const_row, &u))
+        {
+            continue;
+        }
+        int mi = -1;
+        int slot_conflict = 0;
+        for (int i = 0; i < plan->nmvs; i++) {
+            if (plan->mvs[i].mv_slot == mv_slot) {
+                if (plan->mvs[i].fmt_kind == fmt_kind &&
+                    plan->mvs[i].elem_size == elem_size)
+                {
+                    mi = i;
+                }
+                else {
+                    slot_conflict = 1;
+                }
+                break;
+            }
+        }
+        if (mi < 0 && !slot_conflict && !u.is_write &&
+            plan->nmvs < MJ_LICM_MAX_MV2D && mv_slot >= 0 && mv_slot < 64 &&
+            (m->mv2d_fmt_hint[mv_slot] != 0 ||
+             (hf != NULL && mj_licm_slot_proves_field_layout(
+                  hf, NULL, mv_slot, _PyJIT_FIELD_MemoryView_buf))))
+        {
+            mi = plan->nmvs++;
+            uint8_t contig = (m->mv2d_contig_hint[mv_slot] == 1) ? 1 : 0;
+            plan->mvs[mi] = (MJLicmMv2d){
+                .mv_slot = (int16_t)mv_slot,
+                .fmt_kind = fmt_kind,
+                .elem_size = elem_size,
+                .guard_writable = 0,
+                .contig_guard = contig,
+                .need_full_meta = 0,
+                .sh1_tpl = -1,
+                .s1_tpl = -1,
+                .buf_tpl = -1,
+                .sh0_tpl = -1,
+                .s0_tpl = -1,
+            };
+        }
+        if (mi < 0) {
+            continue;
+        }
+        int allow_row = has_const_row ||
+            (row_slot >= 0 && row_slot < 64 && hf != NULL &&
+             (hf->slot_is_int & (1ULL << row_slot)) != 0);
+        int ri = mj_licm_mv2d_find_or_add_row(plan, mi, row_slot,
+                                              has_const_row, const_row, allow_row);
         if (ri < 0) {
             plan->mvs[mi].need_full_meta = 1;
         }
@@ -2465,72 +2599,50 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
         return;
     }
 
-    /* Pass 2: match remaining hot blocks in loop_wk for already-hoisted mvs. */
-    for (uint32_t idx = 0; idx < li->lqt; idx++) {
-        uint32_t bi = li->loop_wk[idx];
-        int is_dom = 0;
-        for (int di = 0; di < li->ndom_blks; di++) {
-            if (li->dom_blks[di] == bi) {
-                is_dom = 1;
-                break;
-            }
-        }
-        if (is_dom) {
-            continue;
-        }
-        int mv_slot = -1, row_slot = -1;
-        uint8_t fmt_kind = 0, elem_size = 0;
-        MJLicmMv2dUse u;
-        if (!mj_licm_match_mv2d_block(m, li, lws, bi, &mv_slot, &fmt_kind,
-                                      &elem_size, &row_slot, &u))
-        {
-            continue;
-        }
-        int mi = -1;
+    /* Enforce tpl slot headroom before committing, trimming the last MV if
+     * needed rather than dropping all hoisted views. */
+    while (plan->nmvs > 0) {
+        uint32_t need_tpl = 0;
         for (int i = 0; i < plan->nmvs; i++) {
-            if (plan->mvs[i].mv_slot == mv_slot &&
-                plan->mvs[i].fmt_kind == fmt_kind &&
-                plan->mvs[i].elem_size == elem_size)
-            {
-                mi = i;
-                break;
+            need_tpl += 1u; /* sh1_tpl */
+            if (!plan->mvs[i].contig_guard) {
+                need_tpl += 1u; /* s1_tpl */
+            }
+            if (plan->mvs[i].need_full_meta) {
+                need_tpl += 3u; /* buf_tpl, sh0_tpl, s0_tpl */
             }
         }
-        if (mi < 0) {
-            continue;
+        need_tpl += (uint32_t)plan->nrows;
+        if (m->max_tpl_slots + need_tpl + 4u <= MJ_EBB_MAX_TPL) {
+            break;
         }
-        int ri = -1;
-        if (row_slot >= 0) {
-            for (int r = 0; r < plan->nrows; r++) {
-                if (plan->rows[r].mv_idx == mi && plan->rows[r].row_slot == row_slot) {
-                    ri = r;
-                    break;
-                }
+        int drop_mi = --plan->nmvs;
+        int out_u = 0;
+        for (int ui = 0; ui < plan->nuses; ui++) {
+            if (plan->uses[ui].mv_idx != drop_mi) {
+                plan->uses[out_u++] = plan->uses[ui];
             }
         }
-        if (ri < 0) {
-            plan->mvs[mi].need_full_meta = 1;
+        plan->nuses = out_u;
+        int out_r = 0;
+        int16_t row_remap[MJ_LICM_MAX_MV2D_ROWS];
+        for (int ri = 0; ri < plan->nrows; ri++) {
+            if (plan->rows[ri].mv_idx != drop_mi) {
+                row_remap[ri] = (int16_t)out_r;
+                plan->rows[out_r++] = plan->rows[ri];
+            }
+            else {
+                row_remap[ri] = -1;
+            }
         }
-        if (plan->nuses < MJ_LICM_MAX_MV2D_USES) {
-            u.mv_idx = (int16_t)mi;
-            u.row_idx = (int16_t)ri;
-            plan->uses[plan->nuses++] = u;
-        }
-    }
-
-    /* Enforce tpl slot headroom before committing. */
-    uint32_t need_tpl = 0;
-    for (int i = 0; i < plan->nmvs; i++) {
-        need_tpl += 1u; /* sh1_tpl */
-        if (!plan->mvs[i].contig_guard) {
-            need_tpl += 1u; /* s1_tpl */
-        }
-        if (plan->mvs[i].need_full_meta) {
-            need_tpl += 3u; /* buf_tpl, sh0_tpl, s0_tpl */
+        plan->nrows = out_r;
+        for (int ui = 0; ui < plan->nuses; ui++) {
+            if (plan->uses[ui].row_idx >= 0) {
+                plan->uses[ui].row_idx = row_remap[plan->uses[ui].row_idx];
+            }
         }
     }
-    need_tpl += (uint32_t)plan->nrows;
-    if (m->max_tpl_slots + need_tpl + 4u > MJ_EBB_MAX_TPL) {
+    if (plan->nmvs == 0) {
         *plan = (MJLicmMv2dPlan){0};
     }
 }
@@ -2722,14 +2834,20 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
                 continue;
             }
             MJLicmMv2dRow *row = &plan->rows[ri];
-            _PyJitRef rv = _PyMethodJit_BeLoadHome(be, row->row_slot);
-            _PyJitRef is_i = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, rv, rv);
-            if (_PyMethodJit_BeEmitGuard(be, is_i, bail_bid) < 0) {
-                return -1;
+            _PyJitRef ridx;
+            if (row->is_const_row) {
+                ridx = _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, row->const_row_idx);
             }
-            _PyJitRef ridx = _PyMethodJit_BeEmitUnary(
-                be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, rv);
+            else {
+                _PyJitRef rv = _PyMethodJit_BeLoadHome(be, row->row_slot);
+                _PyJitRef is_i = _PyMethodJit_BeEmitBinop(
+                    be, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, rv, rv);
+                if (_PyMethodJit_BeEmitGuard(be, is_i, bail_bid) < 0) {
+                    return -1;
+                }
+                ridx = _PyMethodJit_BeEmitUnary(
+                    be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_SIZE, rv);
+            }
             _PyJitRef r_ok = _PyMethodJit_BeEmitBinop(
                 be, _PyJIT_OP_arith_LtU, _PyJIT_REP_BOOL, ridx, sh0);
             if (_PyMethodJit_BeEmitGuard(be, r_ok, bail_bid) < 0) {
@@ -2879,6 +2997,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
 
         _PyMethodOpt_CompactBlockGuards(b);
         _PyMethodOpt_DceBlock(&m->zone, b);
+        b->annot_flags |= MJ_ANNOT_F_MV2D_HOISTED;
     }
 }
 
@@ -3289,7 +3408,7 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
     }
 
     MJLicmMv2dPlan mv2d;
-    mj_licm_scan_mv2d(m, &li, lws, lmh, hoist_lease, &mv2d);
+    mj_licm_scan_mv2d(m, &li, hf, lws, lmh, hoist_lease, &mv2d);
 
     MJLicmChain chains[MJ_LICM_MAX_CHAINS];
     MJLicmUse cuses[MJ_LICM_MAX_USES];

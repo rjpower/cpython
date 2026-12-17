@@ -6019,6 +6019,26 @@ jit_unit(PyObject *self, PyObject *code_object)
 #endif
 }
 
+static PyObject *
+jit_unit_annotations(PyObject *self, PyObject *code_object)
+{
+    if (!PyCode_Check(code_object)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    PyCodeObject *code = (PyCodeObject *)code_object;
+#ifdef _PY_JIT_SUPPORTED
+    _PyCodeExec *exec = code->_co_exec;
+    if (exec == NULL || exec->jit_unit == NULL) {
+        Py_RETURN_NONE;
+    }
+    return _PyMethodJit_UnitAnnotations(exec->jit_unit);
+#else
+    (void)code;
+    Py_RETURN_NONE;
+#endif
+}
+
 /* jit_heat(code): the warm-up events counted since the code's last compile
  * attempt (with PYTHON_JIT_WARMUP at its maximum, every frame entry and
  * backward transfer the code ran), or None for a code without an exec */
@@ -6286,6 +6306,174 @@ side_trace_info(_PyTrace *t)
                          "code_size", (Py_ssize_t)ct->code.size);
 }
 
+static PyObject *
+trace_bytes_dict(_PyTrace *t, uint32_t entry_word, int include_sides)
+{
+    _PyCompiledTrace *ct = (_PyCompiledTrace *)t;
+    PyObject *exits = PyList_New(ct->nexits);
+    if (exits == NULL) {
+        return NULL;
+    }
+    const uint8_t *cold_start = ct->cold_code.start;
+    size_t cold_size = ct->cold_code.size;
+    for (uint32_t e = 0; e < ct->nexits; e++) {
+        const _PyTraceExitInfo *x = &ct->exits[e];
+        Py_ssize_t stub_off = -1;
+        if (x->stub != NULL && cold_start != NULL &&
+            x->stub >= cold_start && x->stub < cold_start + cold_size)
+        {
+            stub_off = (Py_ssize_t)(x->stub - cold_start);
+        }
+        PyObject *item = Py_BuildValue(
+            "{"
+            "sI" "sI" "si" "sK" "sO"
+            "sK" "sn" "si" "ss" "sO" "sO" "sI" "sI"
+            "}",
+            "id", e,
+            "word", x->word,
+            "kind", (int)x->kind,
+            "count", (unsigned long long)x->count,
+            "linked", x->link ? Py_True : Py_False,
+            "stub_addr", (unsigned long long)(uintptr_t)x->stub,
+            "stub_off", stub_off,
+            "side_count", (int)x->side_count,
+            "side_state", _PyTrace_SideStateName(x->side_state),
+            "end", x->end ? Py_True : Py_False,
+            "peeled", x->peeled ? Py_True : Py_False,
+            "nframes", x->nframes,
+            "nhomes", x->nhomes);
+        if (item == NULL) {
+            Py_DECREF(exits);
+            return NULL;
+        }
+        PyList_SET_ITEM(exits, e, item);
+    }
+
+    PyObject *sides = PyList_New(0);
+    if (sides == NULL) {
+        Py_DECREF(exits);
+        return NULL;
+    }
+    if (include_sides) {
+        for (_PyTrace *st = t->sides; st != NULL; st = st->next_side) {
+            PyObject *sd = trace_bytes_dict(st, entry_word, 0);
+            if (sd == NULL || PyList_Append(sides, sd) < 0) {
+                Py_XDECREF(sd);
+                Py_DECREF(sides);
+                Py_DECREF(exits);
+                return NULL;
+            }
+            Py_DECREF(sd);
+        }
+    }
+
+    size_t hot_len = (ct->code_len > 0 && ct->code_len <= ct->code.size)
+        ? (size_t)ct->code_len : ct->code.size;
+    const uint8_t *hot_start = ct->code.start;
+    if (hot_start == NULL) {
+        hot_len = 0;
+    }
+    Py_ssize_t entry_off = 0;
+    if (hot_start != NULL && t->entry != NULL &&
+        (const uint8_t *)t->entry >= hot_start &&
+        (const uint8_t *)t->entry < hot_start + ct->code.size)
+    {
+        entry_off = (Py_ssize_t)((const uint8_t *)t->entry - hot_start);
+    }
+    unsigned long long iters = (ct->iterations != NULL)
+        ? (unsigned long long)(uint32_t)ct->iterations->count : 0ULL;
+    const char *hot_ptr = hot_start != NULL ? (const char *)hot_start : "";
+    const char *cold_ptr = cold_start != NULL ? (const char *)cold_start : "";
+    if (cold_start == NULL) {
+        cold_size = 0;
+    }
+
+    return Py_BuildValue(
+        "{"
+        "sI" "sI" "si" "ss"
+        "sK" "sK" "sn" "sn" "sy#"
+        "sK" "sn" "sy#"
+        "sK" "sI" "sI" "sN" "sN"
+        "}",
+        "word", entry_word,
+        "anchor", ct->anchor,
+        "depth", (int)t->depth,
+        "name", ct->name,
+        "base_addr", (unsigned long long)(uintptr_t)hot_start,
+        "entry_pc", (unsigned long long)(uintptr_t)t->entry,
+        "entry_off", entry_off,
+        "code_size", (Py_ssize_t)hot_len,
+        "code_bytes", hot_ptr, (Py_ssize_t)hot_len,
+        "cold_addr", (unsigned long long)(uintptr_t)cold_start,
+        "cold_size", (Py_ssize_t)cold_size,
+        "cold_bytes", cold_ptr, (Py_ssize_t)cold_size,
+        "iterations", iters,
+        "nspills", ct->nspills,
+        "frame_size", ct->frame_size,
+        "exits", exits,
+        "sides", sides);
+}
+
+/* trace_unit_bytes(code[, word]) -> dict of the linked Trace-JIT root's
+ * actual machine code bytes, addresses, entry PC, exits and side traces,
+ * or None if no compiled trace is linked for code (or word). */
+static PyObject *
+trace_unit_bytes(PyObject *self, PyObject *args)
+{
+    PyObject *code;
+    unsigned int word = 0;
+    int has_word = (PyTuple_GET_SIZE(args) >= 2);
+    if (has_word) {
+        if (!PyArg_ParseTuple(args, "O!I", &PyCode_Type, &code, &word)) {
+            return NULL;
+        }
+    }
+    else {
+        if (!PyArg_ParseTuple(args, "O!", &PyCode_Type, &code)) {
+            return NULL;
+        }
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    _PyTraceEntry *best = NULL;
+    if (has_word) {
+        _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, word);
+        if (entry != NULL && entry->trace != NULL) {
+            best = entry;
+        }
+    }
+    else {
+        _PyTraceManager *mgr = interp->ceval.trace;
+        uint64_t best_iters = 0;
+        for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+            for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+                if (e->exec != exec || e->trace == NULL) {
+                    continue;
+                }
+                const _PyCompiledTrace *ct = (const _PyCompiledTrace *)e->trace;
+                uint64_t iters = (ct->iterations != NULL)
+                    ? (uint64_t)(uint32_t)ct->iterations->count : 0;
+                if (best == NULL ||
+                    (e->linked && !best->linked) ||
+                    (e->linked == best->linked &&
+                     (iters > best_iters ||
+                      (iters == best_iters && e->word < best->word))))
+                {
+                    best = e;
+                    best_iters = iters;
+                }
+            }
+        }
+    }
+    if (best == NULL || best->trace == NULL) {
+        Py_RETURN_NONE;
+    }
+    return trace_bytes_dict(best->trace, best->word, 1);
+}
+
 /* trace_side_info(code, word) -> the tree of the trace linked at the
  * backedge word of code, root first: per trace its depth, the word it
  * starts at, its exits, its root's header passes and its code bytes; or None */
@@ -6514,7 +6702,8 @@ trace_residual(PyObject *self, PyObject *args)
     {"trace_arm", trace_arm, METH_VARARGS}, \
     {"trace_unlink", trace_unlink, METH_VARARGS}, \
     {"trace_reclaim", trace_reclaim, METH_NOARGS}, \
-    {"trace_residual", trace_residual, METH_VARARGS},
+    {"trace_residual", trace_residual, METH_VARARGS}, \
+    {"trace_unit_bytes", trace_unit_bytes, METH_VARARGS},
 #else
 #define TRACE_TEST_METHODS
 #endif
@@ -6522,6 +6711,7 @@ trace_residual(PyObject *self, PyObject *args)
 static PyMethodDef module_functions[] = {
     TRACE_TEST_METHODS
     {"jit_unit", jit_unit, METH_O},
+    {"jit_unit_annotations", jit_unit_annotations, METH_O},
     {"jit_compile", jit_compile, METH_O},
     {"jit_stats", jit_stats, METH_NOARGS},
     {"jit_heat", jit_heat, METH_O},

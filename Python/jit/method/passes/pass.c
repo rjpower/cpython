@@ -61,6 +61,15 @@ static const MJPassDesc mj_passes[] = {
     {{"fwd_slots",    MJ_PASS_FWD_SLOTS,
       0,                           0,          MJ_AN_DOM | MJ_AN_DOM_IDOM},
      _PyMethodPass_ForwardSlots},
+    {{"elide_rc_post", MJ_PASS_ELIDE_RC_POST,
+      _PyJIT_PASS_F_MODIFIES_CFG,  0,          0},
+     _PyMethodPass_ElideRcPost},
+    {{"late_cleanup", MJ_PASS_LATE_CLEANUP,
+      _PyJIT_PASS_F_MODIFIES_CFG,  0,          0},
+     _PyMethodPass_LateCleanup},
+    {{"sink_copies",  MJ_PASS_SINK_COPIES,
+      _PyJIT_PASS_F_MODIFIES_CFG,  MJ_AN_DOM,              0},
+     _PyMethodPass_SinkTempCopies},
 };
 
 static int

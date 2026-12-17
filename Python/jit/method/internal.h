@@ -316,6 +316,70 @@ typedef struct MJDictCell {
     struct MJDictCell *next;
 } MJDictCell;
 
+typedef enum {
+    MJ_BLK_ROLE_BODY = 0,
+    MJ_BLK_ROLE_PROLOGUE,
+    MJ_BLK_ROLE_LOOP_HEADER,
+    MJ_BLK_ROLE_LOOP_BODY,
+    MJ_BLK_ROLE_LOOP_LATCH,
+    MJ_BLK_ROLE_GUARD_EXIT,
+    MJ_BLK_ROLE_COLD_DEOPT,
+    MJ_BLK_ROLE_EPILOGUE,
+} MJBlockRole;
+
+typedef enum {
+    MJ_SPAN_ALU = 0,
+    MJ_SPAN_FRAME_SYNC,
+    MJ_SPAN_TEMPLATE_SLOT,
+    MJ_SPAN_ALLOC_SPILL,
+    MJ_SPAN_DATA_ACCESS,
+    MJ_SPAN_ABI_CALL,
+    MJ_SPAN_CONTROL,
+} MJSpanRole;
+
+typedef struct {
+    uint32_t bid;
+    uint8_t  is_cold;
+    uint8_t  role;          /* MJBlockRole */
+    uint8_t  loop_depth;
+    uint8_t  wb_mask;
+    uint8_t  ncarry_in;
+    uint8_t  nsunk_copies;
+    uint16_t nguards;
+    uint32_t off_start;     /* offset inside hot (if !is_cold) or cold (if is_cold) stream */
+    uint32_t off_end;
+    int32_t  rop_pc_start;
+    int32_t  rop_pc_end;
+    uint32_t annot_flags;   /* MJ_ANNOT_F_* */
+} MJBlockAnnot;
+
+typedef struct {
+    uint32_t bid;
+    uint32_t off_start;
+    uint32_t off_end;
+    uint16_t op;            /* _PyJitOp or UINT16_MAX for synthetic/spill/control */
+    int16_t  slot;          /* Frame or template slot index if applicable, else -1 */
+    uint8_t  is_cold;
+    uint8_t  role;          /* MJSpanRole */
+} MJSpanAnnot;
+
+typedef struct MJUnitAnnot {
+    uint32_t nblocks;
+    uint32_t nhot_blocks;
+    uint32_t ncold_blocks;
+    uint32_t nspans;
+    uint8_t  npinned;
+    uint8_t  tier;
+    uint16_t pinned_slots[MJ_MAX_PINNED_LOCALS];
+    uint32_t dead_stores_elided;
+    uint32_t const_guards_folded;
+    uint32_t sunk_temp_copies;
+    uint32_t rc_ops_elided;
+    uint32_t pea_tuples_sunk;
+    MJBlockAnnot *blocks;   /* PyMem_RawMalloc */
+    MJSpanAnnot  *spans;    /* PyMem_RawMalloc */
+} MJUnitAnnot;
+
 /* Attached to unit->method_meta for diversion on word specialization changes */
 typedef struct {
     uint32_t nwords;
@@ -328,6 +392,11 @@ typedef struct {
     MJCallPatchSite *call_sites;// outgoing direct call rel32 patch sites (or NULL)
     uint32_t ncall_sites;
     uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
+    uint32_t dead_stores_elided;
+    uint32_t const_guards_folded;
+    uint32_t sunk_temp_copies;
+    uint32_t rc_ops_elided;
+    MJUnitAnnot *annot;         // opt-in native compiler annotations (NULL unless PYTHON_JIT_ANNOTATE=1)
 } MJUnitMeta;
 
 typedef enum {
@@ -484,6 +553,11 @@ struct MJMethod {
     uint8_t mv2d_contig_hint[64];
 
     uint32_t pea_tuples_sunk;
+    uint32_t dead_stores_elided;
+    uint32_t const_guards_folded;
+    uint32_t sunk_temp_copies;
+    uint32_t rc_ops_elided;
+    uint8_t record_annotations;
 
     /* Fast native call/ret ABI (fast_entry & fast_entry_tuple2) */
     uint8_t can_fast_entry;

@@ -1253,6 +1253,33 @@ static void
 lower_floor_div_checked(_PyJitCodegen *c, _PyJitRef k,
                         _PyJitV_arith_FloorDivChecked v)
 {
+    if (v.ncase == 0 && is_const(c, v.b)) {
+        int64_t bimm = _PyJitV_trace_Const_of(c->ir, v.b).value;
+        int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+        int64_t b_un = bimm >> Py_INT_SHIFT;
+        if ((bimm & low_mask) == 0 && b_un > 0 &&
+            ((uint64_t)b_un & ((uint64_t)b_un - 1u)) == 0)
+        {
+            if (_PyTrace_IsStress(c->stress)) {
+                if (case_exit(c, k, v.ncase) < 0) {
+                    return;
+                }
+            }
+            int shift = __builtin_ctzll((unsigned long long)b_un);
+            int dst = def_reg(c, k);
+            int ra = use_gpr(c, v.a, A64_SCRATCH0);
+            if (shift > 0) {
+                a64_asr_imm(&c->a, dst, ra, shift);
+                a64_and_imm(&c->a, dst, dst,
+                            ~(((uint64_t)1 << Py_INT_SHIFT) - 1u));
+            }
+            else if (dst != ra) {
+                a64_mov_rr(&c->a, dst, ra);
+            }
+            def_done(c, k, dst);
+            return;
+        }
+    }
     int exit = case_exit(c, k, v.ncase);
     if (exit < 0) {
         return;
@@ -1317,6 +1344,32 @@ lower_floor_div_checked(_PyJitCodegen *c, _PyJitRef k,
 static void
 lower_mod_scaled(_PyJitCodegen *c, _PyJitRef k, _PyJitV_arith_ModScaled v)
 {
+    if (v.ncase == 0 && is_const(c, v.b)) {
+        int64_t bimm = _PyJitV_trace_Const_of(c->ir, v.b).value;
+        int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+        int64_t b_un = bimm >> Py_INT_SHIFT;
+        if ((bimm & low_mask) == 0 && b_un > 0 &&
+            ((uint64_t)b_un & ((uint64_t)b_un - 1u)) == 0)
+        {
+            if (_PyTrace_IsStress(c->stress)) {
+                if (case_exit(c, k, v.ncase) < 0) {
+                    return;
+                }
+            }
+            int shift = __builtin_ctzll((unsigned long long)b_un);
+            int dst = def_reg(c, k);
+            if (shift == 0) {
+                a64_mov_imm(&c->a, dst, 0);
+            }
+            else {
+                uint64_t mask = (((uint64_t)1 << shift) - 1u) << Py_INT_SHIFT;
+                int ra = use_gpr(c, v.a, A64_SCRATCH0);
+                a64_and_imm(&c->a, dst, ra, mask);
+            }
+            def_done(c, k, dst);
+            return;
+        }
+    }
     int exit = case_exit(c, k, v.ncase);
     if (exit < 0) {
         return;
@@ -1373,6 +1426,45 @@ static void
 lower_lshift_checked(_PyJitCodegen *c, _PyJitRef k,
                      _PyJitV_arith_LshiftChecked v)
 {
+    if (v.ncase == 0 && is_const(c, v.b)) {
+        int64_t bimm = _PyJitV_trace_Const_of(c->ir, v.b).value;
+        int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+        int64_t cnt = bimm >> Py_INT_SHIFT;
+        if ((bimm & low_mask) == 0 && cnt >= 0) {
+            if (cnt == 0) {
+                if (_PyTrace_IsStress(c->stress)) {
+                    if (case_exit(c, k, v.ncase) < 0) {
+                        return;
+                    }
+                }
+                int dst = def_reg(c, k);
+                load_into(c, dst, v.a);
+                def_done(c, k, dst);
+                return;
+            }
+            int exit = case_exit(c, k, v.ncase);
+            if (exit < 0) {
+                return;
+            }
+            load_into(c, A64_SCRATCH0, v.a);
+            if (cnt >= 64 - Py_INT_SHIFT) {
+                a64_cmp_imm(&c->a, A64_SCRATCH0, 0);
+                a64_b_cond(&c->a, A64_CC_NE, exit);
+                int dst = def_reg(c, k);
+                a64_mov_imm(&c->a, dst, 0);
+                def_done(c, k, dst);
+                return;
+            }
+            a64_lsl_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, (int)cnt);
+            a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, (int)cnt);
+            a64_cmp_rr(&c->a, A64_SCRATCH1, A64_SCRATCH0);
+            a64_b_cond(&c->a, A64_CC_NE, exit);
+            int dst = def_reg(c, k);
+            a64_lsl_imm(&c->a, dst, A64_SCRATCH0, (int)cnt);
+            def_done(c, k, dst);
+            return;
+        }
+    }
     int exit = case_exit(c, k, v.ncase);
     if (exit < 0) {
         return;
@@ -1455,6 +1547,31 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             return;
         case _PyJIT_OP_arith_RshiftScaled: {
             _PyJitV_arith_RshiftScaled v = _PyJitV_arith_RshiftScaled_of(ir, k);
+            if (v.ncase == 0 && is_const(c, v.b)) {
+                int64_t bimm = _PyJitV_trace_Const_of(ir, v.b).value;
+                int64_t low_mask = ((int64_t)1 << Py_INT_SHIFT) - 1;
+                int64_t cnt = bimm >> Py_INT_SHIFT;
+                if ((bimm & low_mask) == 0 && cnt >= 0) {
+                    if (_PyTrace_IsStress(c->stress)) {
+                        if (case_exit(c, k, v.ncase) < 0) {
+                            return;
+                        }
+                    }
+                    int sh = cnt > 63 ? 63 : (int)cnt;
+                    int dst = def_reg(c, k);
+                    int ra = use_gpr(c, v.a, A64_SCRATCH0);
+                    if (sh > 0) {
+                        a64_asr_imm(&c->a, dst, ra, sh);
+                        a64_and_imm(&c->a, dst, dst,
+                                    ~(((uint64_t)1 << Py_INT_SHIFT) - 1u));
+                    }
+                    else if (dst != ra) {
+                        a64_mov_rr(&c->a, dst, ra);
+                    }
+                    def_done(c, k, dst);
+                    return;
+                }
+            }
             int exit = case_exit(c, k, v.ncase);
             if (exit < 0) {
                 return;

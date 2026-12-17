@@ -8,6 +8,7 @@
 #include "Python.h"
 #include "pycore_ceval.h"
 #include "pycore_code.h"
+#include "pycore_list.h"            // PyList_AppendValue, PyList_SET_VALUE
 #include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyValue_XCloseDraining()
 #include "pycore_genobject.h"     // _PyMethodJit_MaterializeCoro()
@@ -971,9 +972,205 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
         PyMem_RawFree(meta->body_gate_off);
         PyMem_RawFree(meta->divert_stub_off);
         PyMem_RawFree(meta->gate_word);
+        if (meta->annot != NULL) {
+            PyMem_RawFree(meta->annot->blocks);
+            PyMem_RawFree(meta->annot->spans);
+            PyMem_RawFree(meta->annot);
+        }
         PyMem_RawFree(meta);
         unit->method_meta = NULL;
     }
+}
+
+static const char *
+mj_block_role_name(uint8_t role)
+{
+    switch (role) {
+        case MJ_BLK_ROLE_PROLOGUE:    return "prologue";
+        case MJ_BLK_ROLE_LOOP_HEADER: return "loop_header";
+        case MJ_BLK_ROLE_LOOP_BODY:   return "loop_body";
+        case MJ_BLK_ROLE_LOOP_LATCH:  return "loop_latch";
+        case MJ_BLK_ROLE_GUARD_EXIT:  return "guard_exit";
+        case MJ_BLK_ROLE_COLD_DEOPT:  return "cold_deopt";
+        case MJ_BLK_ROLE_EPILOGUE:    return "epilogue";
+        default:                      return "body";
+    }
+}
+
+static const char *
+mj_span_role_name(uint8_t role)
+{
+    switch (role) {
+        case MJ_SPAN_FRAME_SYNC:    return "frame_sync";
+        case MJ_SPAN_TEMPLATE_SLOT: return "template_slot";
+        case MJ_SPAN_ALLOC_SPILL:   return "alloc_spill";
+        case MJ_SPAN_DATA_ACCESS:   return "data_access";
+        case MJ_SPAN_ABI_CALL:      return "abi_call";
+        case MJ_SPAN_CONTROL:       return "control";
+        default:                    return "alu";
+    }
+}
+
+static int
+mj_annot_append_note(PyObject *list, const char *note)
+{
+    PyObject *s = PyUnicode_FromString(note);
+    if (s == NULL) {
+        return -1;
+    }
+    int rc = PyList_AppendValue(list, PyValue_FromObjectBorrow(s));
+    Py_DECREF(s);
+    return rc;
+}
+
+PyObject *
+_PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
+{
+    if (unit == NULL || unit->method_meta == NULL) {
+        Py_RETURN_NONE;
+    }
+    const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
+    const MJUnitAnnot *ua = meta->annot;
+    if (ua == NULL) {
+        Py_RETURN_NONE;
+    }
+
+    PyObject *blocks = PyList_New((Py_ssize_t)ua->nblocks);
+    PyObject *spans = PyList_New((Py_ssize_t)ua->nspans);
+    PyObject *pinned = PyList_New((Py_ssize_t)ua->npinned);
+    if (blocks == NULL || spans == NULL || pinned == NULL) {
+        Py_XDECREF(blocks);
+        Py_XDECREF(spans);
+        Py_XDECREF(pinned);
+        return NULL;
+    }
+
+    for (uint8_t p = 0; p < ua->npinned; p++) {
+        PyObject *v = PyLong_FromUnsignedLong(ua->pinned_slots[p]);
+        if (v == NULL) {
+            goto fail;
+        }
+        PyList_SET_VALUE(pinned, p, PyValue_PrepareOwned(v));
+    }
+
+    for (uint32_t i = 0; i < ua->nblocks; i++) {
+        const MJBlockAnnot *ba = &ua->blocks[i];
+        PyObject *notes = PyList_New(0);
+        if (notes == NULL) {
+            goto fail;
+        }
+        static const struct { uint32_t bit; const char *label; } note_map[] = {
+            { MJ_ANNOT_F_MV2D_HOISTED,      "hoisted 2D memoryview bounds" },
+            { MJ_ANNOT_F_FIXED_KEY_DICT,    "inline fixed-key dict alloc" },
+            { MJ_ANNOT_F_INT_DICT_PROBE,    "4-byte int dict probe" },
+            { MJ_ANNOT_F_EDGE_CARRY,        "edge register carry" },
+            { MJ_ANNOT_F_FRAME_WB,          "frame writeback (wb_mask)" },
+            { MJ_ANNOT_F_UNBOXED_F64,       "unboxed f64 arithmetic" },
+            { MJ_ANNOT_F_BOUNDS_GUARD,      "bounds guard" },
+            { MJ_ANNOT_F_PEA_SUNK,          "PEA sunk allocation" },
+            { MJ_ANNOT_F_DEAD_STORE_ELIDED, "dead frame store elided" },
+            { MJ_ANNOT_F_SUNK_TEMP_COPY,    "sunk temp copy" },
+            { MJ_ANNOT_F_CONST_SHIFT_DIV,   "const power-of-2 shift/div" },
+            { MJ_ANNOT_F_RC_ELIDED,         "post-dom RC elided" },
+            { MJ_ANNOT_F_CONST_GUARD_FOLD,  "constant guard folded" },
+        };
+        for (size_t ni = 0; ni < sizeof(note_map) / sizeof(note_map[0]); ni++) {
+            if ((ba->annot_flags & note_map[ni].bit) != 0) {
+                if (mj_annot_append_note(notes, note_map[ni].label) < 0) {
+                    Py_DECREF(notes);
+                    goto fail;
+                }
+            }
+        }
+        PyObject *ho0 = ba->is_cold ? Py_NewRef(Py_None)
+                                    : PyLong_FromUnsignedLong(ba->off_start);
+        PyObject *ho1 = ba->is_cold ? Py_NewRef(Py_None)
+                                    : PyLong_FromUnsignedLong(ba->off_end);
+        if (ho0 == NULL || ho1 == NULL) {
+            Py_XDECREF(ho0);
+            Py_XDECREF(ho1);
+            Py_DECREF(notes);
+            goto fail;
+        }
+        PyObject *bdict = Py_BuildValue(
+            "{"
+            "sI" "sO" "ss" "si"
+            "sN" "sN" "sI" "sI"
+            "si" "si" "si" "si" "si" "si"
+            "sN"
+            "}",
+            "bid", ba->bid,
+            "is_cold", ba->is_cold ? Py_True : Py_False,
+            "role", mj_block_role_name(ba->role),
+            "loop_depth", (int)ba->loop_depth,
+            "hot_off_start", ho0,
+            "hot_off_end", ho1,
+            "off_start", ba->off_start,
+            "off_end", ba->off_end,
+            "rop_pc_start", (int)ba->rop_pc_start,
+            "rop_pc_end", (int)ba->rop_pc_end,
+            "wb_mask", (int)ba->wb_mask,
+            "ncarry_in", (int)ba->ncarry_in,
+            "nsunk_copies", (int)ba->nsunk_copies,
+            "nguards", (int)ba->nguards,
+            "annotations", notes);
+        if (bdict == NULL) {
+            goto fail;
+        }
+        PyList_SET_VALUE(blocks, i, PyValue_PrepareOwned(bdict));
+    }
+
+    for (uint32_t i = 0; i < ua->nspans; i++) {
+        const MJSpanAnnot *sa = &ua->spans[i];
+        const char *opname = (sa->op < _PyJIT_OP_COUNT)
+            ? _PyJit_Ops[sa->op].name : NULL;
+        PyObject *sdict = Py_BuildValue(
+            "{sIsOsIsIsssssi}",
+            "bid", sa->bid,
+            "is_cold", sa->is_cold ? Py_True : Py_False,
+            "off_start", sa->off_start,
+            "off_end", sa->off_end,
+            "role", mj_span_role_name(sa->role),
+            "op", opname != NULL ? opname : "",
+            "slot", (int)sa->slot);
+        if (sdict == NULL) {
+            goto fail;
+        }
+        PyList_SET_VALUE(spans, i, PyValue_PrepareOwned(sdict));
+    }
+
+    PyObject *stats = Py_BuildValue(
+        "{sIsIsIsIsIsIsIsI}",
+        "nblocks", ua->nblocks,
+        "nhot_blocks", ua->nhot_blocks,
+        "ncold_blocks", ua->ncold_blocks,
+        "dead_stores_elided", ua->dead_stores_elided,
+        "const_guards_folded", ua->const_guards_folded,
+        "sunk_temp_copies", ua->sunk_temp_copies,
+        "rc_ops_elided", ua->rc_ops_elided,
+        "pea_tuples_sunk", ua->pea_tuples_sunk);
+    if (stats == NULL) {
+        goto fail;
+    }
+
+    return Py_BuildValue(
+        "{sisKsIsKsIsisNsNsNsN}",
+        "schema_version", 1,
+        "hot_addr", (unsigned long long)(uintptr_t)unit->code.start,
+        "hot_bytes", unit->hot_bytes,
+        "cold_addr", (unsigned long long)(uintptr_t)unit->cold_code.start,
+        "cold_bytes", unit->cold_bytes,
+        "tier", (int)ua->tier,
+        "stats", stats,
+        "pinned_locals", pinned,
+        "blocks", blocks,
+        "spans", spans);
+
+fail:
+    Py_DECREF(blocks);
+    Py_DECREF(spans);
+    Py_DECREF(pinned);
+    return NULL;
 }
 
 /* ---- CFG construction helpers ------------------------------------------ */
@@ -1347,6 +1544,12 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         else {
             unit->tier = _PyJIT_TIER_OPT;
             m.tier = MJ_TIER_OPT;
+        }
+        const char *annot_env = getenv("PYTHON_JIT_ANNOTATE");
+        if (annot_env != NULL && annot_env[0] != '\0' &&
+            strcmp(annot_env, "0") != 0)
+        {
+            m.record_annotations = 1;
         }
         if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
             PyDict_CheckExact(_PyFrame_GetGlobals(evaluating))) {

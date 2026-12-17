@@ -118,6 +118,28 @@ typedef struct {
     uint8_t flags;
 } MJMatDesc;
 
+/* Maximum uncounted temp-copy stores sunk from a predecessor block into
+ * cold guard/divert stubs of a single consumer block. */
+#define MJ_MAX_SUNK_COPIES 4
+
+/* Per-block semantic compiler annotation flags (recorded unconditionally at
+ * zero cost; serialized only when PYTHON_JIT_ANNOTATE=1). */
+enum {
+    MJ_ANNOT_F_MV2D_HOISTED     = 1u << 0,
+    MJ_ANNOT_F_FIXED_KEY_DICT   = 1u << 1,
+    MJ_ANNOT_F_INT_DICT_PROBE   = 1u << 2,
+    MJ_ANNOT_F_EDGE_CARRY       = 1u << 3,
+    MJ_ANNOT_F_FRAME_WB         = 1u << 4,
+    MJ_ANNOT_F_UNBOXED_F64      = 1u << 5,
+    MJ_ANNOT_F_BOUNDS_GUARD     = 1u << 6,
+    MJ_ANNOT_F_PEA_SUNK         = 1u << 7,
+    MJ_ANNOT_F_DEAD_STORE_ELIDED= 1u << 8,
+    MJ_ANNOT_F_SUNK_TEMP_COPY   = 1u << 9,
+    MJ_ANNOT_F_CONST_SHIFT_DIV  = 1u << 10,
+    MJ_ANNOT_F_RC_ELIDED        = 1u << 11,
+    MJ_ANNOT_F_CONST_GUARD_FOLD = 1u << 12,
+};
+
 typedef struct {
     uint32_t id;
     /* >= 0 if this block is the entry of Python IR word py_word, else -1 */
@@ -138,6 +160,12 @@ typedef struct {
     int32_t fast_t2_bid;         /* >= 0 => branch here on fast_mode == 2 */
     uint32_t fast_drain_word;    /* resume word index after fast_drain_after */
     uint64_t always_uncounted_slots;
+    uint64_t always_int_slots;
+    uint64_t always_float_slots;
+    uint32_t annot_flags;
+    uint8_t nsunk_copies;
+    uint16_t sunk_dst[MJ_MAX_SUNK_COPIES];
+    uint16_t sunk_src[MJ_MAX_SUNK_COPIES];
 
     /* Block-local linear SSA IR */
     _PyJitIR *ir;
@@ -482,6 +510,9 @@ extern void _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(_PyJitCodegen *c,
 extern void _PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c,
                                               const _PyJitMethodEmit *m,
                                               uint8_t mask);
+extern void _PyMethodTarget_EmitFrameSlotCopy(_PyJitCodegen *c,
+                                              uint16_t dst_slot,
+                                              uint16_t src_slot);
 extern void _PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c,
                                             const _PyJitMethodEmit *m,
                                             int pin_idx, _PyJitLoc dst_loc);

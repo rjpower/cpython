@@ -289,7 +289,9 @@ collect_poly_exact_ways(const MJMethod *m, uint32_t w, const _PyFbHeader *fb,
         }
         if (exec == NULL || exec != ce->exec ||
             exec->code == NULL || !PyCode_Check(exec->code) ||
-            exec->code->_co_exec != exec || exec->words == NULL) {
+            exec->code->_co_exec != exec || exec->words == NULL ||
+            (exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+                _PyEXEC_F_FAST_LOWERED) {
             continue;
         }
         int dup = 0;

@@ -41,6 +41,19 @@ typedef enum {
     _PyTRACE_BLACKLISTED,
 } _PyTraceState;
 
+/* Explicit root rejection reason: separates temporary dynamic unprofitability
+ * (short-trip warmup inputs that may later lengthen) from permanent structural
+ * incompatibility or semantic barriers. */
+typedef enum {
+    _PyTRACE_REJECT_NONE = 0,
+    _PyTRACE_REJECT_SHORT_TRIP,        /* temporary: short trip / low mean trip */
+    _PyTRACE_REJECT_UNSTABLE_FEEDBACK, /* temporary: unstable feedback */
+    _PyTRACE_REJECT_UNSUPPORTED,       /* permanent: generator/yield/mega/fanout/size/abort */
+    _PyTRACE_REJECT_SEMANTIC_BARRIER,  /* permanent: 2D buffer opt / method-inlined / thrash */
+} _PyTraceRejectReason;
+
+#define _PyTRACE_SHORT_TRIP_MAX_RESAMPLES 3u
+
 typedef enum {
     _PyTrace_RECORDING = 0,     /* not ended */
     _PyTrace_CLOSED,            /* the root frame reached the header at depth 0 */
@@ -105,6 +118,9 @@ typedef struct _PyTraceEntry {
     uint8_t gate_bypassed;          // the OSR gate is patched to bypass the counter
     uint8_t short_trips;            // consecutive short-trip samples in ForIter pre-filter
     uint8_t short_mean_windows;     // consecutive short mean-trip counting windows
+    uint8_t reject_reason;          // _PyTraceRejectReason
+    uint8_t temp_resamples;         // temporary-rejection resamples taken
+    uint8_t short_trip_probing;     // 1 while running a fresh post-sleep mean-trip probe
     uint8_t nresidual_words;        // root call words demoted to residual on thrash
     uint32_t residual_words[_PyTRACE_MAX_RESIDUAL_SITES];
     int32_t threshold;              // what the slot is armed with

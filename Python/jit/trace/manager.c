@@ -56,6 +56,11 @@ entry_is_permanently_blacklisted(const _PyTraceEntry *e)
     if (e->observed_aborted) {
         return 0;
     }
+    if (e->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
+        e->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
+    {
+        return 0;
+    }
     if (e->return_aborts >= _PyTRACE_MAX_RETURN_ABORTS &&
         e->aborts < _PyTRACE_MAX_ABORTS)
     {
@@ -119,7 +124,7 @@ _PyTrace_SyncOsrGate(_PyTraceEntry *entry)
     if (entry->site.gate == NULL) {
         return;
     }
-    if (entry->state == _PyTRACE_BLACKLISTED) {
+    if (entry_is_permanently_blacklisted(entry)) {
         if (!entry->linked && !entry->gate_bypassed &&
             entry->site.bypass != NULL)
         {
@@ -602,9 +607,37 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
             *trace = entry->trace;
             return _PyTRACE_ENTER;
         case _PyTRACE_RECORDING:
-        case _PyTRACE_BLACKLISTED:
             _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
             return _PyTRACE_RESUME;
+        case _PyTRACE_BLACKLISTED: {
+            if (entry->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
+                entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
+            {
+                _PyTrace_DrainDead(interp);
+                _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+                if (_PyTracePolicy_TryRecoverShortTrip(interp, mgr, entry,
+                                                       frame, target))
+                {
+                    if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry,
+                                                     frame, target)) {
+                        return _PyTRACE_RESUME;
+                    }
+                    if (!_PyInterpreterState_CallsHooked(interp) &&
+                        _PyTrace_StartRecording(tstate, frame, target,
+                                                slot->word) == 0)
+                    {
+                        entry->state = _PyTRACE_RECORDING;
+                        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                        return _PyTRACE_RECORD;
+                    }
+                    _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
+                    return _PyTRACE_RESUME;
+                }
+                return _PyTRACE_RESUME;
+            }
+            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            return _PyTRACE_RESUME;
+        }
     }
     Py_UNREACHABLE();
 }
@@ -680,6 +713,8 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
                 _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_SUPERSEDED);
             }
             entry->state = _PyTRACE_BLACKLISTED;
+            entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
+            entry->short_trip_probing = 0;
         }
         else if (entry->trace != NULL) {
             link_trace(entry);
@@ -764,6 +799,9 @@ _PyTrace_CodeUnobserved(PyInterpreterState *interp)
                 e->observed_aborted = 0;
                 e->aborts = 0;
                 e->return_aborts = 0;
+                e->reject_reason = _PyTRACE_REJECT_NONE;
+                e->temp_resamples = 0;
+                e->short_trip_probing = 0;
                 e->threshold = mgr->t_loop;
                 e->state = _PyTRACE_COUNTING;
                 _PyTrace_Arm(e, _PyTrace_ArmedCount(e));

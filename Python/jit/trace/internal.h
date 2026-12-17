@@ -33,6 +33,7 @@ extern int _PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp);
 extern void _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
                                               _PyTraceEntry *entry);
 extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
+                                             const _PyTraceEntry *entry,
                                              _PyCompiledTrace *trace,
                                              const _PyJitIR *ir);
 

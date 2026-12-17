@@ -573,6 +573,8 @@ typedef struct _PyCodeIR {
 
 /* The compiler proved that reads of the empty **kwargs binding materialize it */
 #define _PyIR_CODE_VIRTUAL_KWARGS 1
+/* Lowered with _PyJIT_LOWER_FAST (skipped optional RegCFG passes / ConstSlots) */
+#define _PyIR_CODE_FAST_LOWERED   2
 
 struct _PyTraceEntry;
 struct MJCallPatchSite;
@@ -629,9 +631,14 @@ typedef struct _PyCodeExec {
     uint8_t jit_has_loop;
     /* 1 if registered in main interpreter's live-exec table (Python/jit/method/jit.c) */
     uint8_t jit_live_tracked;
+    /* Bounded evidence-based diversion repair compiles granted under jit=on */
+    uint8_t jit_divert_repairs;
     /* Saturating guard-miss counter since last compile/stale transition, used
      * for miss-backoff before invalidating a live Method-JIT unit under jit=on. */
     uint16_t jit_miss_count;
+    /* Saturating dynamic exit counter through _PyEval_JitDiverted once at the
+     * normal compile cap, triggering bounded repair for hot diverted sites. */
+    uint16_t jit_divert_hits;
     /* Doubly-linked list of monomorphic direct call-site patches targeting
      * this exec's native entry points (Python/method_jit.c). */
     struct MJCallPatchSite *jit_call_sites;
@@ -650,10 +657,20 @@ typedef struct _PyCodeExec {
     uint8_t jit_miss_recompiles;
     /* _PyTRACE_F_* (Include/internal/pycore_trace.h) */
     uint8_t trace_flags;
+    /* Pre-expansion compile-cost multiplier (0 = not yet estimated, >= 1 = cached) */
+    uint8_t jit_est_mult;
+    /* Lowering lifecycle flags (_PyEXEC_F_*) */
+    uint8_t jit_lower_flags;
+    uint16_t jit_est_blocks;
+    uint32_t jit_pad_;
     uint32_t jit_eff_warmup;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;
+
+#define _PyEXEC_F_FAST_LOWERED  1u  /* lowered with _PyJIT_LOWER_FAST */
+#define _PyEXEC_F_FAST_PINNED   2u  /* pinned (frame/observe/compiled): do not replace exec */
+#define _PyEXEC_F_OPT_UPGRADE   4u  /* warm enough to upgrade from FAST to OPT at next entry */
 
 /* The bits of _PyCodeExec.observe: the word's LINE and INSTRUCTION events
  * run before it, and its family's observer runs it in place of its own arm
@@ -684,6 +701,10 @@ typedef struct _PyCodeExec {
  * IR cannot hold).  Everything that needs the IR of code that has not run
  * calls one of these; the accessors below assert that it exists. */
 PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
+/* Lazily upgrade a cold FAST-lowered CO_OPTIMIZED code object to full OPT
+ * RegCFG lowering when safe (no live frames, no cached callers, not pinned). */
+extern _PyCodeExec *_PyCode_TryUpgradeToOpt(PyInterpreterState *interp,
+                                            PyCodeObject *co);
 
 /* The exec registry (PyInterpreterState.code_execs) */
 extern void _PyIR_InitExecRegistry(PyInterpreterState *interp);

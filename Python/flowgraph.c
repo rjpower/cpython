@@ -4483,6 +4483,7 @@ typedef struct {
     int saw_to_bool;
     int saw_unary_not;
     int saw_load_fast;
+    int saw_backward_jump;
 } lower_arena;
 
 /* The instructions of co, decoded, in order of unit */
@@ -4862,6 +4863,7 @@ decode_code(PyCodeObject *co, cfg_builder *g, lower_arena *arena)
     in_generator_prefix = is_generator;
     int after_return_generator = 0;
     int saw_nop = 0, saw_to_bool = 0, saw_unary_not = 0, saw_load_fast = 0;
+    int saw_backward_jump = 0;
     for (int k = 0; k < ninstrs; k++) {
         decoded_instr *d = &instrs[k];
         basicblock *b = block_of_unit[d->start];
@@ -4887,6 +4889,9 @@ decode_code(PyCodeObject *co, cfg_builder *g, lower_arena *arena)
                 loc = NO_LOCATION;
             }
             after_return_generator = opcode == RETURN_GENERATOR;
+            if (opcode == JUMP_BACKWARD || opcode == JUMP_BACKWARD_NO_INTERRUPT) {
+                saw_backward_jump = 1;
+            }
             if (opcode == JUMP_FORWARD || opcode == JUMP_BACKWARD) {
                 opcode = JUMP;
             }
@@ -4925,6 +4930,7 @@ decode_code(PyCodeObject *co, cfg_builder *g, lower_arena *arena)
     arena->saw_to_bool = saw_to_bool;
     arena->saw_unary_not = saw_unary_not;
     arena->saw_load_fast = saw_load_fast;
+    arena->saw_backward_jump = saw_backward_jump;
     res = SUCCESS;
 done:
     if (handlers != handlers_buf) {
@@ -5085,6 +5091,12 @@ _PyCfg_LowerCode(PyCodeObject *co, int fast_lower, _PyRegCfg **result)
     int res = ERROR;
     if (decode_code(co, &g, &arena) < 0) {
         goto done;
+    }
+    /* fast_lower == 2 requests FAST lowering only for loop-free functions;
+     * functions with backward jumps lower directly to OPT so single-call loops
+     * never compile or execute unoptimized RegCFG. */
+    if (fast_lower == 2 && arena.saw_backward_jump) {
+        fast_lower = 0;
     }
     /* The passes that the compiler runs for the register IR alone, on the
      * stack bytecode as it was before upstream's passes inserted the TO_BOOL

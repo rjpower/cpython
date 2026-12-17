@@ -304,6 +304,7 @@ _PyEval_JitDiverted(Py_IR_TAIL_PARAMS)
 {
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_DIVERTED);
+    _PyJit_DivertReached(frame);
     int opcode;
     DISPATCH_INTERP();
 }

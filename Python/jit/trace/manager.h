@@ -40,6 +40,8 @@ _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)
     _PyTrace_SyncOsrGate(entry);
 }
 
+extern int32_t _PyTracePolicy_ShortTripDelay(const _PyTraceEntry *entry);
+
 static inline int32_t
 _PyTrace_ArmedCount(const _PyTraceEntry *entry)
 {
@@ -48,7 +50,13 @@ _PyTrace_ArmedCount(const _PyTraceEntry *entry)
             return entry->threshold;
         case _PyTRACE_RECORDING:
         case _PyTRACE_COMPILED:
+            return INT32_MAX;
         case _PyTRACE_BLACKLISTED:
+            if (entry->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
+                entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
+            {
+                return _PyTracePolicy_ShortTripDelay(entry);
+            }
             return INT32_MAX;
     }
     Py_UNREACHABLE();
@@ -92,6 +100,11 @@ extern int _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp,
                                        _PyTraceEntry *entry,
                                        const _PyInterpreterFrame *frame,
                                        const _PyInstr *target);
+extern int _PyTracePolicy_TryRecoverShortTrip(PyInterpreterState *interp,
+                                              _PyTraceManager *mgr,
+                                              _PyTraceEntry *entry,
+                                              const _PyInterpreterFrame *frame,
+                                              const _PyInstr *target);
 extern void _PyTracePolicy_OnPostInstallBudget(PyInterpreterState *interp,
                                                _PyTraceManager *mgr,
                                                const _PyTrace *exclude_root);

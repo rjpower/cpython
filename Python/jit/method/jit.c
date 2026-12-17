@@ -1316,6 +1316,59 @@ alloc_osr_sites(MJMethod *m)
     return 0;
 }
 
+static void
+annotate_osr_site_inline_flags(MJMethod *m)
+{
+    if (m->tier == MJ_TIER_BASELINE || m->unit->sites == NULL) {
+        return;
+    }
+    for (uint32_t idx = 0; idx < m->unit->nsites; idx++) {
+        _PyTraceSite *site = &m->unit->sites[idx];
+        if (site->slot == NULL) {
+            continue;
+        }
+        uint32_t backedge = site->slot->word;
+        if (backedge >= m->nwords) {
+            continue;
+        }
+        int hdr = _PyIR_StaticTarget(m->words, backedge);
+        if (hdr < 0 || (uint32_t)hdr >= backedge) {
+            continue;
+        }
+        uint32_t inlined = 0;
+        uint32_t uninlined_py = 0;
+        for (uint32_t w = (uint32_t)hdr; w < backedge; ) {
+            uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[w]);
+            if (wlen == 0) {
+                break;
+            }
+            if (m->winfo[w].inlined_call) {
+                inlined++;
+            }
+            else {
+                int h = (int)IR_HANDLER(m->words[w]);
+                if (h >= ROP_FIRST_HANDLER &&
+                    h < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
+                {
+                    if (_PyRop_Arms[h - ROP_FIRST_HANDLER].in_place ||
+                        h == ROP_HANDLER_Call_Generic ||
+                        h == ROP_HANDLER_CallKw_Generic ||
+                        h == ROP_HANDLER_CallEx_Generic)
+                    {
+                        uninlined_py++;
+                    }
+                }
+            }
+            w += wlen;
+        }
+        if (inlined > 0) {
+            site->mj_loop_flags |= _PyJIT_OSR_LOOP_FRAMELESS_INLINE;
+        }
+        site->mj_uninlined_py_calls =
+            uninlined_py > UINT8_MAX ? UINT8_MAX : (uint8_t)uninlined_py;
+    }
+}
+
 /* ---- Diagnostic dumping via _PyJitLog_* -------------------------------- */
 
 static void
@@ -1624,9 +1677,13 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         if (alloc_osr_sites(&m) < 0) {
             goto attempt_done;
         }
+        for (uint32_t wi = 0; wi < m.nwords; wi++) {
+            m.winfo[wi].inlined_call = 0;
+        }
         if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
             goto attempt_done;
         }
+        annotate_osr_site_inline_flags(&m);
         _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
         if (rc == 0) {

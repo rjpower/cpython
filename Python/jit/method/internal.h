@@ -435,6 +435,7 @@ typedef struct {
     uint8_t buf_in_lease_win;     // 1 if interior word of an enclosing buffer lease window
     uint8_t buf_2d_opt;           // 1 if expanded with Tier-2 2D buffer/memoryview fast path
     uint8_t in_loop;              // 1 if covered by a backward Jump.Warm loop span
+    uint8_t inlined_call;         // 1 if this call word was framelessly inlined into the unit
     uint8_t viter_role;           // MJViterRole
     int16_t viter_id;             // index into m->viters[] if viter_role != MJ_VITER_ROLE_NONE, else -1
 } MJWordInfo;

@@ -262,7 +262,10 @@ call_function_facts(_PyFbCall *fb, PyFunctionObject *func, int nargs, bool gener
         _PySpec_FunctionSignature(code) != SIMPLE_SIGNATURE ||
         code->co_argcount != nargs ||
         _PySpec_CodeCreatesGenerator(code) != generator ||
-        code->_co_exec == NULL)
+        code->_co_exec == NULL ||
+        (code->_co_exec->jit_lower_flags &
+         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED)
     {
         return false;
     }

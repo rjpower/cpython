@@ -2917,4 +2917,153 @@ _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec)
     return code_may_fast_tuple2_rec(exec, 0);
 }
 
+/* Lightweight O(nwords) pre-expansion compilation cost estimate over
+ * exec->words.  Runs without constructing an expanded CFG or allocating zone
+ * memory, so core/policy.c can detect functions whose RegCFG word mix will
+ * blow up into hundreds of blocks / tens of KiB (e.g. AST/parser/symbolic
+ * dispatchers) and defer them cleanly until sustained heat justifies Tier-2. */
+void
+_PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
+                              _PyJitCompileEstimate *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (exec == NULL || exec->words == NULL || exec->nwords == 0) {
+        return;
+    }
+    const _PyIRWord *words = exec->words;
+    uint32_t nwords = exec->nwords;
+    const _PyFbHeader *shared_fb = _PyIR_FbEntry(words, IR_FB_SHARED);
+    uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
+    int has_profile = 0;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            break;
+        }
+        int h = IR_HANDLER(words[w]);
+        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+        if (fmt->fb == _PyIR_LOC_D) {
+            uint32_t fb_idx = (uint32_t)IR_D(words[w]);
+            if (fb_idx != IR_FB_SHARED) {
+                const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
+                if (fb != NULL && fb != shared_fb &&
+                    (fb->state != FB_COLD || fb->jit_missed ||
+                     fb->counter.value_and_backoff != warmup))
+                {
+                    has_profile = 1;
+                    break;
+                }
+            }
+        }
+        w += len;
+    }
+
+    uint32_t pred_blocks = 0;
+    for (uint32_t w = 0; w < nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
+        if (len == 0) {
+            break;
+        }
+        int h = IR_HANDLER(words[w]);
+        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
+        const _PyFbHeader *fb = NULL;
+        if (fmt->fb == _PyIR_LOC_D) {
+            uint32_t fb_idx = (uint32_t)IR_D(words[w]);
+            if (fb_idx != IR_FB_SHARED) {
+                fb = _PyIR_FbEntry(words, fb_idx);
+                if (fb == shared_fb) {
+                    fb = NULL;
+                }
+            }
+        }
+        /* Match _PyMethodPlan_Build's cold-word pruning when profiled. */
+        if (has_profile && fb != NULL &&
+            fb->state == FB_COLD && !fb->jit_missed &&
+            fb->counter.value_and_backoff == warmup)
+        {
+            w += len;
+            continue;
+        }
+
+        int special = _PyMethodPlan_SpecialHandler((uint16_t)h);
+        if (special == MJ_SPECIAL_JUMP_WARM || h == ROP_HANDLER_Jump_Poll) {
+            pred_blocks += 4u;
+            if (out->loop_headers < UINT16_MAX) {
+                out->loop_headers++;
+            }
+        }
+        else if (special == MJ_SPECIAL_UNPACK_GENERIC ||
+                 special == MJ_SPECIAL_UNPACK_TUPLE ||
+                 special == MJ_SPECIAL_UNPACK_LIST)
+        {
+            /* Compact unpack helper emits ~2 blocks regardless of width. */
+            pred_blocks += 2u;
+        }
+        else if (h >= ROP_FIRST_HANDLER &&
+                 h < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
+        {
+            int family = _PyRop_Arms[h - ROP_FIRST_HANDLER].family;
+            if (family == ROP_FAMILY_Call ||
+                family == ROP_FAMILY_CallKw ||
+                family == ROP_FAMILY_CallEx)
+            {
+                if (out->call_sites < UINT16_MAX) {
+                    out->call_sites++;
+                }
+                pred_blocks += _PyRop_Arms[h - ROP_FIRST_HANDLER].in_place
+                    ? 12u : 8u;
+            }
+            else if (family == ROP_FAMILY_BranchTruth ||
+                     family == ROP_FAMILY_BranchNone ||
+                     family == ROP_FAMILY_TestBranch ||
+                     family == ROP_FAMILY_ForIter)
+            {
+                /* Control-flow splits break EBBs and expand branch/exit CFG. */
+                pred_blocks += 4u;
+            }
+            else if (fb != NULL) {
+                /* Guarded specialized/feedback word merged into an EBB. */
+                pred_blocks += 2u;
+            }
+            else {
+                /* Straight-line unguarded op merged into enclosing EBB. */
+                pred_blocks += 1u;
+            }
+        }
+        else {
+            pred_blocks += 1u;
+        }
+
+        if (fb != NULL) {
+            if (fb->jit_missed) {
+                if (out->generic_fallbacks < UINT16_MAX) {
+                    out->generic_fallbacks++;
+                }
+                pred_blocks += 5u;
+            }
+            if (fb->state == FB_POLY) {
+                if (out->unstable_sites < UINT16_MAX) {
+                    out->unstable_sites++;
+                }
+                pred_blocks += 10u;
+            }
+            else if (fb->state == FB_MEGA) {
+                if (out->unstable_sites < UINT16_MAX) {
+                    out->unstable_sites++;
+                }
+                if (out->generic_fallbacks < UINT16_MAX) {
+                    out->generic_fallbacks++;
+                }
+                pred_blocks += 6u;
+            }
+        }
+        w += len;
+    }
+
+    out->predicted_blocks = pred_blocks;
+    /* Calibrated linear byte estimates (~45 hot B, ~50 cold B per block). */
+    out->predicted_hot_bytes = pred_blocks * 45u;
+    out->predicted_cold_bytes = pred_blocks * 50u;
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

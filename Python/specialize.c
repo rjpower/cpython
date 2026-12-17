@@ -633,9 +633,21 @@ _PySpec_CodeCreatesGenerator(PyCodeObject *code)
 bool
 _PySpec_PrepareFunctionExec(PyCodeObject *code)
 {
-    if (_PyCode_GetExec(code) == NULL) {
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
         PyErr_Clear();
         return false;
+    }
+    if ((exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+        _PyEXEC_F_FAST_LOWERED)
+    {
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        if (interp != NULL &&
+            (interp->imports.find_and_load.import_level == 0 ||
+             (exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+        {
+            (void)_PyCode_TryUpgradeToOpt(interp, code);
+        }
     }
     return true;
 }

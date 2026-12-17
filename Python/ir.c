@@ -15,6 +15,7 @@
 #include "Python.h"
 
 #include "pycore_backoff.h"         // adaptive_counter_warmup()
+#include "pycore_ceval.h"           // _PyEvalActivation
 #include "pycore_code.h"            // PyCodeObject
 #include "pycore_flowgraph.h"        // _PyCfg_LowerCode()
 #include "pycore_regcfg.h"           // _PyIR_Assemble()
@@ -445,15 +446,17 @@ _PyIR_StartsStale(PyInterpreterState *interp)
 
 /* Lowering needs no GC allocation and no Python code, so it cannot re-enter
  * itself on the same code object. */
-_PyCodeIR *
-_PyIR_LowerCode(PyCodeObject *co)
+static _PyCodeIR *
+lower_code_with_mode(PyCodeObject *co, int fast_lower)
 {
     _PyRegCfg *cfg;
     _PyCodeIR *ir = NULL;
-    int fast_lower = _PyJit_UseFastLowering(_PyInterpreterState_GET(), co);
     if (_PyCfg_LowerCode(co, fast_lower, &cfg) == 0) {
         if (_PyIR_Assemble(co, cfg, &ir) < 0) {
             ir = NULL;
+        }
+        else if (ir != NULL && cfg->fast_lower) {
+            ir->flags |= _PyIR_CODE_FAST_LOWERED;
         }
         _PyRegCfg_Free(cfg);
     }
@@ -465,10 +468,118 @@ _PyIR_LowerCode(PyCodeObject *co)
     return ir;
 }
 
+_PyCodeIR *
+_PyIR_LowerCode(PyCodeObject *co)
+{
+    int fast_lower = _PyJit_UseFastLowering(_PyInterpreterState_GET(), co);
+    return lower_code_with_mode(co, fast_lower);
+}
+
 void
 _PyIR_Free(_PyCodeIR *ir)
 {
     PyMem_Free(ir);
+}
+
+#ifndef Py_GIL_DISABLED
+static bool
+code_has_live_frame(PyInterpreterState *interp, const PyCodeObject *co,
+                    const _PyIRWord *words)
+{
+    bool found = false;
+    HEAD_LOCK(interp->runtime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        for (const _PyInterpreterFrame *f = ts->current_frame;
+             f != NULL && !found; f = f->previous)
+        {
+            if (f->f_executable == co || f->ir_words == words) {
+                found = true;
+            }
+        }
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL && !found; a = a->previous)
+        {
+            for (const _PyInterpreterFrame *f = a->entry.frame.previous;
+                 f != NULL && !found; f = f->previous)
+            {
+                if (f->f_executable == co || f->ir_words == words) {
+                    found = true;
+                }
+            }
+        }
+        if (found) {
+            break;
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
+    return found;
+}
+#endif
+
+_PyCodeExec *
+_PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
+{
+#ifndef Py_GIL_DISABLED
+    if (interp == NULL || co == NULL) {
+        return co != NULL ? co->_co_exec : NULL;
+    }
+    _PyCodeExec *old_exec = co->_co_exec;
+    if (old_exec == NULL ||
+        (old_exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) == 0 ||
+        (old_exec->jit_lower_flags & _PyEXEC_F_FAST_PINNED) != 0)
+    {
+        return old_exec;
+    }
+    if ((co->co_flags & (CO_OPTIMIZED | CO_GENERATOR | CO_COROUTINE |
+                         CO_ASYNC_GENERATOR)) != CO_OPTIMIZED ||
+        co->_co_monitoring != NULL ||
+        old_exec->observe != NULL ||
+        old_exec->jit_unit != NULL ||
+        old_exec->jit_live_tracked != 0 ||
+        old_exec->trace_entries != NULL ||
+        old_exec->jit_call_sites != NULL ||
+        _PyCode_IsObserved(co))
+    {
+        old_exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+        old_exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
+        return old_exec;
+    }
+    if (code_has_live_frame(interp, co, old_exec->words)) {
+        return old_exec;
+    }
+    _PyCodeIR *new_ir = lower_code_with_mode(co, 0);
+    if (new_ir == NULL) {
+        PyErr_Clear();
+        return old_exec;
+    }
+    _PyCodeIR *old_ir = co->_co_ir;
+    co->_co_ir = new_ir;
+    _PyCodeExec *new_exec = make_exec(co, new_ir);
+    if (new_exec == NULL) {
+        co->_co_ir = old_ir;
+        _PyIR_Free(new_ir);
+        PyErr_Clear();
+        return old_exec;
+    }
+    new_exec->jit_heat = old_exec->jit_heat;
+    co->co_framesize = (int)new_ir->nslots + FRAME_SPECIALS_SIZE;
+    _PyIR_SetStartWord(new_exec, interp);
+    register_exec(interp, new_exec);
+    FT_ATOMIC_STORE_PTR_RELEASE(co->_co_exec, new_exec);
+    unregister_exec(old_exec);
+    char *base = (char *)old_exec;
+    if (old_ir->nfeedback) {
+        _PyFbBlock *block = _PyIR_FbBlock(old_exec->words);
+        _PyFb_Clear(block);
+        base = (char *)(block + 1) - block->size;
+    }
+    _PyMem_NoScanFree(base);
+    _PyIR_Free(old_ir);
+    return new_exec;
+#else
+    return co != NULL ? co->_co_exec : NULL;
+#endif
 }
 
 _PyCodeExec *
@@ -481,9 +592,12 @@ _PyCode_GetExec(PyCodeObject *co)
     Py_BEGIN_CRITICAL_SECTION(co);
     exec = co->_co_exec;
     if (exec == NULL) {
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        int used_fast = 0;
         _PyCodeIR *ir = co->_co_ir;
         if (ir == NULL) {
-            ir = _PyIR_LowerCode(co);
+            used_fast = _PyJit_UseFastLowering(interp, co);
+            ir = lower_code_with_mode(co, used_fast);
             if (ir != NULL) {
                 co->_co_ir = ir;
                 co->co_framesize = (int)ir->nslots + FRAME_SPECIALS_SIZE;
@@ -491,8 +605,19 @@ _PyCode_GetExec(PyCodeObject *co)
         }
         exec = ir == NULL ? NULL : make_exec(co, ir);
         if (exec != NULL) {
-            _PyIR_SetStartWord(exec, _PyInterpreterState_GET());
-            register_exec(_PyInterpreterState_GET(), exec);
+            if (ir != NULL && (ir->flags & _PyIR_CODE_FAST_LOWERED) != 0 &&
+                (co->co_flags & (CO_OPTIMIZED | CO_GENERATOR | CO_COROUTINE |
+                                 CO_ASYNC_GENERATOR)) == CO_OPTIMIZED)
+            {
+                exec->jit_lower_flags = _PyEXEC_F_FAST_LOWERED;
+                if (used_fast == 1) {
+                    /* Forced FAST (e.g. frozen importlib): pin so callers can
+                     * specialize immediately without double-lowering. */
+                    exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+                }
+            }
+            _PyIR_SetStartWord(exec, interp);
+            register_exec(interp, exec);
             FT_ATOMIC_STORE_PTR_RELEASE(co->_co_exec, exec);
         }
     }

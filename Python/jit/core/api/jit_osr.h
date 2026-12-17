@@ -37,7 +37,8 @@ typedef struct {
 
 /* Compiler-derived per-loop Method-JIT optimization flags exposed to Trace
  * admission policy on _PyTraceSite (avoiding brittle bytecode-name heuristics). */
-#define _PyJIT_OSR_LOOP_OPT_BUFFER  1u  /* Tier-2 loop has 2D buffer/lease/PEA fast paths */
+#define _PyJIT_OSR_LOOP_OPT_BUFFER       1u  /* Tier-2 loop has 2D buffer/lease/PEA fast paths */
+#define _PyJIT_OSR_LOOP_FRAMELESS_INLINE 2u  /* Tier-2 loop framelessly inlined >=1 call site */
 
 /* A backedge OSR site of a compiled method-JIT unit: its counter slot, the
  * trampoline's final jump patch site, the hot backedge gate patched to
@@ -50,6 +51,7 @@ typedef struct _PyTraceSite {
     uint8_t *trampoline;
     uint8_t *bypass;
     uint8_t mj_loop_flags;
+    uint8_t mj_uninlined_py_calls; /* uninlined Python call sites in [header, backedge) */
 } _PyTraceSite;
 
 #ifdef _PY_JIT_SUPPORTED

@@ -478,6 +478,14 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
      * non-inlinable callees are skipped during recording, and the inline
      * depth / distinct-code bounds for the current mode. */
     _PyCodeExec *exec = _PyCode_GetExec(callee);
+    if (exec != NULL &&
+        (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) != 0)
+    {
+        /* A recorded trace captures exec->words by pointer: pin this exec so
+         * it cannot be replaced while a trace references it. */
+        exec->jit_lower_flags |= _PyEXEC_F_FAST_PINNED;
+        exec->jit_lower_flags &= (uint8_t)~_PyEXEC_F_OPT_UPGRADE;
+    }
     int marked = _PyTracePolicy_CalleeMarkedResidual(tstate->interp, exec);
     int keep_opaque = _PyTracePolicy_KeepOpaqueUninlinable(tstate->interp);
     int max_depth = _PyTracePolicy_MaxInlineDepth(tstate->interp);
@@ -978,7 +986,7 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
                            _PyTracePolicy_ClassifyCompileError(), NULL);
             return;
         }
-        if (!_PyTracePolicy_AcceptCompiledRoot(interp, trace, ir)) {
+        if (!_PyTracePolicy_AcceptCompiledRoot(interp, entry, trace, ir)) {
             _PyCompiledTrace_Free(trace);
             _PyTracePolicy_OnRootUnprofitable(interp, entry);
             return;

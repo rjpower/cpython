@@ -1382,7 +1382,16 @@ extract_call_target(const _PyIRWord *caller_words, uint32_t call_w,
     else {
         return 0;
     }
-    if (exec == NULL || exec->code != code || (ce != NULL && ce->exec != exec)) {
+    if (exec != NULL && exec->code == code &&
+        (exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED)
+    {
+        exec = _PyCode_TryUpgradeToOpt(_PyInterpreterState_GET(), code);
+    }
+    if (exec == NULL || exec->code != code || (ce != NULL && ce->exec != exec) ||
+        (exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED)
+    {
         return 0;
     }
     for (int i = 0; i <= depth; i++) {

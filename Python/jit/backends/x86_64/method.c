@@ -192,6 +192,33 @@ _PyMethodTarget_EmitFrameSlotCopy(_PyJitCodegen *c,
 }
 
 void
+_PyMethodTarget_EmitFrameSlotStoreLoc(_PyJitCodegen *c, uint16_t dst_slot,
+                                      _PyJitLoc src_loc, int is_const,
+                                      int64_t const_val)
+{
+    int32_t disp = (int32_t)offsetof(_PyInterpreterFrame, slots) +
+                   8 * (int32_t)dst_slot;
+    if (is_const) {
+        if (const_val == (int32_t)const_val) {
+            x64_store_imm32(&c->a, (int32_t)const_val, MJ_PIN_FRAME,
+                            NO_INDEX, 1, disp, 8);
+        }
+        else {
+            x64_mov_imm(&c->a, R10, const_val);
+            x64_store(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1, disp, 8);
+        }
+        return;
+    }
+    if (src_loc.where == _PyJIT_LOC_GPR) {
+        x64_store(&c->a, src_loc.reg, MJ_PIN_FRAME, NO_INDEX, 1, disp, 8);
+        return;
+    }
+    _PyTraceTarget_Move(c, _PyJitLoc_Reg(_PyTRACE_GPR, R10),
+                        src_loc, _PyTRACE_GPR);
+    x64_store(&c->a, R10, MJ_PIN_FRAME, NO_INDEX, 1, disp, 8);
+}
+
+void
 _PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                 int pin_idx, _PyJitLoc dst_loc)
 {
@@ -1617,17 +1644,14 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         return 0;
     }
-    if (ins->op == _PyJIT_OP_arith_SameBool && c->fused_cc >= 0) {
-        _PyJitV_arith_SameBool v = _PyJitV_arith_SameBool_of(c->ir, k);
-        int32_t imm;
-        if (c->fused_value == v.b && mj_const_imm32(c, v.a, &imm) &&
-            (imm == 0 || imm == 1)) {
-            int cc = imm == 0 ? x64_negate_cc(c->fused_cc) : c->fused_cc;
+    if (c->fused_cc >= 0 && c->fused_value != _PyJIT_NO_REF) {
+        int neg = 0;
+        if (_PyJitCodegen_MatchBoolConstCmp(c->ir, ins, c->fused_value, &neg)) {
+            int cc = neg ? x64_negate_cc(c->fused_cc) : c->fused_cc;
             c->fused_value = _PyJIT_NO_REF;
             mj_test_done(c, k, cc);
             return 1;
         }
-        return 0;
     }
 #ifndef Py_REF_DEBUG
     if (ins->op == _PyJIT_OP_own_Dup) {

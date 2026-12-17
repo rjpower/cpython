@@ -21,6 +21,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "internal.h"
+#include "snap.h"
 
 /* Worst-case nested fast_entry (64 * 512 = 32 KiB) plus self-recursive
  * leaf_entry (64 * 256 = 16 KiB) = 48 KiB must stay below the 64 KiB
@@ -1033,20 +1034,8 @@ mj_can_fuse_compare(const _PyJitCodegen *c, const MJBlock *b,
             return 0;
         }
     }
-    else if (consumer->op == _PyJIT_OP_arith_SameBool) {
-        _PyJitV_arith_SameBool sb = _PyJitV_arith_SameBool_of(ir, (_PyJitRef)end);
-        _PyJitRef other = _PyJIT_NO_REF;
-        if (sb.a == k) {
-            other = sb.b;
-        }
-        else if (!leaf_mode && sb.b == k) {
-            other = sb.a;
-        }
-        if (other >= ir->nins ||
-            ir->ins[other].op != _PyJIT_OP_trace_Const ||
-            (ir->ins[other].imm != 0 && ir->ins[other].imm != 1)) {
-            return 0;
-        }
+    else if (_PyJitCodegen_MatchBoolConstCmp(ir, consumer, (_PyJitRef)k, NULL)) {
+        /* Fusable into SameBool / Eq(bool, 0/1) / Ne(bool, 0/1). */
     }
     else {
         return 0;
@@ -1192,12 +1181,43 @@ mj_annot_free(MJUnitAnnot *annot)
 }
 
 static void
+mj_emit_block_record_exits(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
+                           int first_exit, uint8_t cur_dirty,
+                           const uint8_t *exit_dirty,
+                           const MJSnapCaptured *exit_snaps,
+                           ExitAliases *exit_aliases, MJWbEmit *wb,
+                           MJSnapStubList *snap_stubs)
+{
+    for (int e = first_exit; e < c->nexits && !c->a.failed; e++) {
+        uint16_t g = c->exits[e].snap;
+        assert(g < b->nguards);
+        int32_t tgt_bid = b->guard_targets[g];
+        int rel = e - first_exit;
+        uint8_t ed = (rel >= 0 && rel < MJ_MAX_BLOCK_GUARDS)
+            ? exit_dirty[rel] : cur_dirty;
+        uint8_t fl = (uint8_t)(ed & ~m->blocks[tgt_bid].wb_mask);
+        int tgt_lbl = (fl != 0)
+            ? mj_get_flush_stub(c, &m->zone, wb, m->blocks[tgt_bid].label, fl)
+            : m->blocks[tgt_bid].label;
+        if (exit_snaps != NULL && rel >= 0 && rel < (int)b->nguards &&
+            exit_snaps[rel].nhomes > 0)
+        {
+            tgt_lbl = _PyMethodSnap_GetOrAddStub(
+                c, &m->zone, snap_stubs, tgt_lbl, &exit_snaps[rel]);
+        }
+        record_exit_alias(c, &m->zone, exit_aliases, e, tgt_lbl);
+    }
+}
+
+static void
 emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
            const MJBlock *b,
            const BlockAlloc *ballocs, const MJCarry *carries,
            MJTrampolines *tramps, int32_t next_bid, int inline_hot_dispatch,
            uint32_t *body_gate_off, MJSiteEmit *site_emits,
-           ExitAliases *exit_aliases, MJWbEmit *wb, MJAnnotBuilder *ab)
+           ExitAliases *exit_aliases, MJWbEmit *wb,
+           const MJSnapPlan *snap_plan, MJSnapStubList *snap_stubs,
+           MJAnnotBuilder *ab)
 {
     const BlockAlloc *ba = &ballocs[b->id];
     _PyJitAsm_Bind(&c->a, b->label);
@@ -1226,6 +1246,11 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
 
     uint8_t cur_dirty = b->wb_mask;
     uint8_t exit_dirty[MJ_MAX_BLOCK_GUARDS];
+    MJSnapCaptured *exit_snaps = _PyMethodSnap_AllocCaptured(
+        c, &m->zone, b, snap_plan);
+    if (c->a.failed) {
+        return;
+    }
     int first_exit = c->nexits;
     if (ir->nins > 0) {
         int need_facts = 0;
@@ -1331,6 +1356,11 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     exit_dirty[rel] = cur_dirty;
                 }
             }
+            if (exit_snaps != NULL && prev_nexits < c->nexits) {
+                _PyMethodSnap_CaptureExits(c, b, k, first_exit, prev_nexits,
+                                           c->nexits, snap_plan->nfixed,
+                                           exit_snaps);
+            }
         }
     }
     if (c->a.failed) {
@@ -1338,18 +1368,8 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
     }
 
     /* Record label aliases for any guard/checked-op exits emitted in this block */
-    for (int e = first_exit; e < c->nexits && !c->a.failed; e++) {
-        uint16_t g = c->exits[e].snap;
-        assert(g < b->nguards);
-        int32_t tgt_bid = b->guard_targets[g];
-        int rel = e - first_exit;
-        uint8_t ed = (rel >= 0 && rel < MJ_MAX_BLOCK_GUARDS) ? exit_dirty[rel] : cur_dirty;
-        uint8_t fl = (uint8_t)(ed & ~m->blocks[tgt_bid].wb_mask);
-        int tgt_lbl = (fl != 0)
-            ? mj_get_flush_stub(c, &m->zone, wb, m->blocks[tgt_bid].label, fl)
-            : m->blocks[tgt_bid].label;
-        record_exit_alias(c, &m->zone, exit_aliases, e, tgt_lbl);
-    }
+    mj_emit_block_record_exits(c, m, b, first_exit, cur_dirty, exit_dirty,
+                               exit_snaps, exit_aliases, wb, snap_stubs);
     if (c->a.failed) {
         return;
     }
@@ -1681,6 +1701,7 @@ typedef struct {
     /* Phase 2: cross-block carry plan & per-block alloc table */
     MJCarry *carries;
     BlockAlloc *ballocs;
+    MJSnapPlan snap_plan;
     uint8_t pinned_owned_mask_reg;
 
     /* Phase 3: Pass 1 regalloc & frame sizing */
@@ -4982,6 +5003,59 @@ mj_build_block_carry_hints(const MJEmitCtx *ec, uint32_t bi,
     return any;
 }
 
+static void
+mj_apply_snap_skips(MJEmitCtx *ec)
+{
+    MJMethod *m = ec->m;
+    const MJSnapPlan *plan = &ec->snap_plan;
+    if (plan->blocks == NULL) {
+        return;
+    }
+    uint32_t nb = plan->nblocks < m->nblocks ? plan->nblocks : m->nblocks;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        const MJSnapBlockPlan *bp = &plan->blocks[bi];
+        if (bp->skip_ins == NULL || bp->nskipped == 0) {
+            continue;
+        }
+        MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        BlockAlloc *ba = &ec->ballocs[bi];
+        if (ir->nins == 0 || ba->uses == NULL) {
+            continue;
+        }
+        uint8_t *sk = mj_ensure_skip(&m->zone, ba, ir->nins);
+        if (sk == NULL) {
+            return;
+        }
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            if (!bp->skip_ins[k] || sk[k]) {
+                continue;
+            }
+            sk[k] = 1;
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_own_Close) {
+                b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
+                m->rc_ops_elided++;
+                /* If the closed value was a single-use Frame.slots load, skip
+                 * that dead load too. */
+                if (ins->nargs == 1) {
+                    _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+                    int lsl = -1;
+                    if (v < k && !sk[v] && ba->uses[v] == 1 &&
+                        mj_is_cur_frame_slot_load(ir, &ir->ins[v], &lsl))
+                    {
+                        sk[v] = 1;
+                    }
+                }
+            }
+            else {
+                b->annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
+                m->dead_stores_elided++;
+            }
+        }
+    }
+}
+
 /* Phase 3: Pass 1 per-block register allocation, carry validation, dead-store
  * skipping, and method-wide stack frame layout sizing. */
 static int
@@ -5025,6 +5099,14 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     uint32_t sysv_extra = (_PyTraceTarget_CAbi.preserved[_PyTRACE_GPR] &
                            _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable) &
                           ~base_reserved;
+
+    if (m->tier != MJ_TIER_BASELINE) {
+        if (_PyMethodSnap_BuildPlan(m, ec->reachable, ec->w0_entry_block,
+                                    &ec->snap_plan) < 0)
+        {
+            return -1;
+        }
+    }
 
     int has_any_call = 0;
     uint32_t used_gpr_mask = 0;
@@ -5110,6 +5192,12 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
             bind_block_alloc(c, ir, ba);
             _PyTraceAlloc_Intervals(c);
+            if (ec->snap_plan.blocks != NULL && bi < ec->snap_plan.nblocks &&
+                ec->snap_plan.blocks[bi].has_snaps)
+            {
+                _PyMethodSnap_ExtendLiveness(b, c->end, c->uses,
+                                             ec->snap_plan.nfixed);
+            }
             extend_term_uses(c, b, ec->carries);
             const int8_t *ext_hint = NULL;
             if (m->tier != MJ_TIER_BASELINE) {
@@ -5168,6 +5256,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     c->reserved_gprs = base_reserved;
 
     if (m->tier != MJ_TIER_BASELINE) {
+        mj_apply_snap_skips(ec);
         mj_validate_carries_and_skips(ec, pin_tstate, pin_frame);
     }
     mj_compact_tpl_slots(ec);
@@ -5718,6 +5807,7 @@ mj_prev_falls_to_block(const MJBlock *prev, uint32_t bi)
 static void
 mj_emit_hot_blocks(MJEmitCtx *ec, MJTrampolines *tramps,
                    ExitAliases *exit_aliases, MJWbEmit *wb,
+                   MJSnapStubList *snap_stubs,
                    MJAnnotBuilder *ab, const uint8_t *is_loop_hdr,
                    const int32_t *block_hot_word, int inline_rest_prologues,
                    int needs_prologue, int inline_hot_dispatch)
@@ -5742,7 +5832,8 @@ mj_emit_hot_blocks(MJEmitCtx *ec, MJTrampolines *tramps,
         }
         emit_block(c, m, me, &m->blocks[bi], ec->ballocs, ec->carries, tramps,
                    next_bid, inline_hot_dispatch, ec->body_gate_off,
-                   ec->site_emits, exit_aliases, wb, ab);
+                   ec->site_emits, exit_aliases, wb, &ec->snap_plan,
+                   snap_stubs, ab);
         mj_annot_record_hot_block(ec, ab, is_loop_hdr, bi, blk_off0, c->a.len);
     }
 }
@@ -5770,6 +5861,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
         .divert_wb_flush = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords),
         .divert_gate_bid = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords * sizeof(int32_t)),
     };
+    MJSnapStubList snap_stubs = {0};
     if (exit_aliases.items == NULL || ec->body_gate_off == NULL ||
         ec->divert_stub_off == NULL || ec->gate_word == NULL ||
         ec->entry_off == NULL || hot_entry == NULL ||
@@ -5877,8 +5969,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
     MJAnnotBuilder *ab = mj_annot_begin_method(ec, &annot_builder, &is_loop_hdr);
 
     /* 2. Hot blocks */
-    mj_emit_hot_blocks(ec, &tramps, &exit_aliases, &wb, ab, is_loop_hdr,
-                       block_hot_word, inline_rest_prologues,
+    mj_emit_hot_blocks(ec, &tramps, &exit_aliases, &wb, &snap_stubs, ab,
+                       is_loop_hdr, block_hot_word, inline_rest_prologues,
                        needs_prologue, inline_hot_dispatch);
 
     /* 2b. Hot shared dispatch trampoline (when used by hot blocks) */
@@ -5924,7 +6016,8 @@ mj_emit_code_streams(MJEmitCtx *ec)
             ab->cur_annot_flags = m->blocks[bi].annot_flags;
         }
         emit_block(c, m, me, &m->blocks[bi], ec->ballocs, ec->carries, &tramps, next_bid,
-                   0, ec->body_gate_off, ec->site_emits, &exit_aliases, &wb, ab);
+                   0, ec->body_gate_off, ec->site_emits, &exit_aliases, &wb,
+                   NULL, NULL, ab);
         if (ab != NULL) {
             mj_annot_record_cold_block(ec, ab, bi, blk_off0,
                                        mj_annot_stream_off(ab, c->a.len));
@@ -5937,11 +6030,14 @@ mj_emit_code_streams(MJEmitCtx *ec)
         _PyMethodTarget_EmitColdCloses(c, me, wb.cold_wb_flush);
     }
 
-    /* 4b. Cold write-back flush stubs for loop-exiting guards and branches */
+    /* 4b. Cold write-back flush stubs and guard-snapshot stubs */
     for (uint32_t fi = 0; fi < wb.nstubs && !c->a.failed; fi++) {
         _PyJitAsm_Bind(&c->a, wb.stubs[fi].stub_label);
         _PyMethodTarget_FlushPinnedLocals(c, me, wb.stubs[fi].mask);
         _PyTraceTarget_Jump(c, wb.stubs[fi].tgt_label);
+    }
+    if (!c->a.failed && snap_stubs.nstubs > 0) {
+        _PyMethodSnap_EmitStubs(c, &snap_stubs);
     }
 
     /* 5. Per-word cold divert stubs and merged-word gate propagation */

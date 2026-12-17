@@ -207,6 +207,31 @@ _PyMethodTarget_EmitFrameSlotCopy(_PyJitCodegen *c,
 }
 
 void
+_PyMethodTarget_EmitFrameSlotStoreLoc(_PyJitCodegen *c, uint16_t dst_slot,
+                                      _PyJitLoc src_loc, int is_const,
+                                      int64_t const_val)
+{
+    int32_t disp = (int32_t)offsetof(_PyInterpreterFrame, slots) +
+                   8 * (int32_t)dst_slot;
+    if (is_const) {
+        if (const_val == 0) {
+            a64_store(&c->a, A64_ZR, MJ_PIN_FRAME, disp, 8);
+        }
+        else {
+            a64_mov_imm(&c->a, A64_SCRATCH0, const_val);
+            a64_store(&c->a, A64_SCRATCH0, MJ_PIN_FRAME, disp, 8);
+        }
+        return;
+    }
+    if (src_loc.where == _PyJIT_LOC_GPR) {
+        a64_store(&c->a, src_loc.reg, MJ_PIN_FRAME, disp, 8);
+        return;
+    }
+    _PyTraceTarget_Move(c, gpr_loc(A64_SCRATCH0), src_loc, _PyTRACE_GPR);
+    a64_store(&c->a, A64_SCRATCH0, MJ_PIN_FRAME, disp, 8);
+}
+
+void
 _PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                 int pin_idx, _PyJitLoc dst_loc)
 {

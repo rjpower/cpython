@@ -515,6 +515,11 @@ extern void _PyMethodTarget_FlushPinnedLocals(_PyJitCodegen *c,
 extern void _PyMethodTarget_EmitFrameSlotCopy(_PyJitCodegen *c,
                                               uint16_t dst_slot,
                                               uint16_t src_slot);
+extern void _PyMethodTarget_EmitFrameSlotStoreLoc(_PyJitCodegen *c,
+                                                  uint16_t dst_slot,
+                                                  _PyJitLoc src_loc,
+                                                  int is_const,
+                                                  int64_t const_val);
 extern void _PyMethodTarget_LoadPinnedToLoc(_PyJitCodegen *c,
                                             const _PyJitMethodEmit *m,
                                             int pin_idx, _PyJitLoc dst_loc);

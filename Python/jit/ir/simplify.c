@@ -180,6 +180,33 @@ _PyJitFold_InvertCompareOp(uint16_t op, uint16_t *inv_op, int *swap, int *comm)
     }
 }
 
+int
+_PyJitSimplify_MatchBoolConstCmp(const _PyJitIR *ir, const _PyJitIns *ins,
+                                 _PyJitRef bool_ref, int *out_neg)
+{
+    uint16_t op = ins->op;
+    if (op != _PyJIT_OP_arith_SameBool &&
+        !(bool_ref < ir->nins && ir->ins[bool_ref].rep == _PyJIT_REP_BOOL &&
+          (op == _PyJIT_OP_arith_Eq || op == _PyJIT_OP_arith_Ne)))
+    {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    _PyJitRef other = (a[0] == bool_ref) ? a[1]
+                    : (a[1] == bool_ref ? a[0] : _PyJIT_NO_REF);
+    if (other >= ir->nins || ir->ins[other].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t imm = ir->ins[other].imm;
+    if (imm != 0 && imm != 1) {
+        return 0;
+    }
+    if (out_neg != NULL) {
+        *out_neg = (op == _PyJIT_OP_arith_Ne) ? (imm == 1) : (imm == 0);
+    }
+    return 1;
+}
+
 static int
 is_nonneg_depth(const _PyJitIR *ir, _PyJitRef r, int depth)
 {

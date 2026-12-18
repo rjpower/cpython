@@ -1,6 +1,6 @@
 /*
  * Owns Trace-JIT perf-map hooks, retired-tree tracking, and summary reporting.
- * Layer 2 — implements -X jit_perf_map, -X trace_dump=summary, and _PyTrace_Summary().
+ * Layer 1 — implements -X jit_perf_map, -X trace_dump=summary, and _PyTrace_Summary().
  * Invariant — summary snapshots preserve retired tree metrics in bounded top-N storage.
  * Excludes trace lifecycle management and budget policy, which live in manager.c and policy.c.
  */

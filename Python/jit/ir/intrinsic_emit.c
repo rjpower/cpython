@@ -2655,7 +2655,10 @@ _PyJitIntrinsic_ClassifyMemViewFormat(PyObject *obj, int req_ndim)
         return _PyJIT_BUF_FMT_ANY;
     }
     const PyMemoryViewObject *mv = (const PyMemoryViewObject *)obj;
-    if ((mv->flags & _Py_MEMORYVIEW_RELEASED) != 0) {
+    if ((mv->flags & _Py_MEMORYVIEW_RELEASED) != 0 ||
+        mv->mbuf == NULL ||
+        (mv->mbuf->flags & _Py_MANAGED_BUFFER_RELEASED) != 0)
+    {
         return _PyJIT_BUF_FMT_ANY;
     }
     const Py_buffer *view = &mv->view;
@@ -2950,22 +2953,42 @@ _pyjit_sink_emit_mv_probe_addr(const _PyJitEmitSink *s, _PyJitRef obj_val,
     if (_pyjit_sink_guard_exact_type(s, obj_val, &PyMemoryView_Type, &mv) < 0) {
         return -1;
     }
+    _PyJitRef zero_i = s->emit_const(s->ctx, _PyJIT_REP_I64, 0);
+    _PyJitRef zptr = s->emit_const(s->ctx, _PyJIT_REP_PTR, 0);
     _PyJitRef flags = _pyjit_sink_load_field(
         s, mv, _PyJIT_FIELD_MemoryView_flags, _PyJIT_REP_I64, -1);
     _PyJitRef rel = _pyjit_sink_and(
         s, _PyJIT_REP_I64, flags,
         s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)_Py_MEMORYVIEW_RELEASED));
     if (_pyjit_sink_cmp_guard_to(
-            s, _PyJIT_OP_arith_Eq, rel,
-            s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
+            s, _PyJIT_OP_arith_Eq, rel, zero_i, fallback_bid) < 0) {
+        return -1;
+    }
+    /* Match BASE_INACCESSIBLE() in Objects/memoryobject.c: cyclic GC can
+     * release the managed buffer before clearing individual view flags. */
+    _PyJitRef mbuf = _pyjit_sink_load64(
+        s, mv, (int64_t)offsetof(PyMemoryViewObject, mbuf), _PyJIT_REP_PTR);
+    if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Ne, mbuf, zptr,
+                                 fallback_bid) < 0) {
+        return -1;
+    }
+    static_assert(sizeof(((_PyManagedBufferObject *)0)->flags) == 4,
+                  "managed buffer flags must be 32-bit for mem.Load32");
+    _PyJitRef mbuf_flags = _pyjit_sink_load_u32(
+        s, mbuf, (int64_t)offsetof(_PyManagedBufferObject, flags));
+    _PyJitRef mbuf_rel = _pyjit_sink_and(
+        s, _PyJIT_REP_I64, mbuf_flags,
+        s->emit_const(s->ctx, _PyJIT_REP_I64,
+                      (int64_t)_Py_MANAGED_BUFFER_RELEASED));
+    if (_pyjit_sink_cmp_guard_to(
+            s, _PyJIT_OP_arith_Eq, mbuf_rel, zero_i, fallback_bid) < 0) {
         return -1;
     }
     if (need_writable) {
         _PyJitRef ro = _pyjit_sink_load_field(
             s, mv, _PyJIT_FIELD_MemoryView_readonly, _PyJIT_REP_I64, -1);
         if (_pyjit_sink_cmp_guard_to(
-                s, _PyJIT_OP_arith_Eq, ro,
-                s->emit_const(s->ctx, _PyJIT_REP_I64, 0), fallback_bid) < 0) {
+                s, _PyJIT_OP_arith_Eq, ro, zero_i, fallback_bid) < 0) {
             return -1;
         }
     }
@@ -2977,7 +3000,6 @@ _pyjit_sink_emit_mv_probe_addr(const _PyJitEmitSink *s, _PyJitRef obj_val,
             fallback_bid) < 0) {
         return -1;
     }
-    _PyJitRef zptr = s->emit_const(s->ctx, _PyJIT_REP_PTR, 0);
     _PyJitRef suboff = _pyjit_sink_load_field(
         s, mv, _PyJIT_FIELD_MemoryView_suboffsets, _PyJIT_REP_PTR, -1);
     if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Eq, suboff, zptr,

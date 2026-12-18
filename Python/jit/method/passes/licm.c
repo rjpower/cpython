@@ -1923,6 +1923,8 @@ typedef struct {
     uint32_t  g_isobj;
     uint32_t  g_type;
     uint32_t  g_flags;
+    uint32_t  g_mbuf_null;
+    uint32_t  g_mbuf_flags;
     uint32_t  g_ro;
     uint32_t  g_ndim;
     uint32_t  g_suboff;
@@ -2217,6 +2219,110 @@ mj_licm_mv2d_resolve_row(const MJMethod *m, const MJLicmLoopInfo *li,
 }
 
 static int
+mj_licm_cmp_flag_zero(const _PyJitIR *ir, _PyJitRef cond,
+                      _PyJitRef flags_ref, int64_t mask)
+{
+    if (cond >= ir->nins || ir->ins[cond].op != _PyJIT_OP_arith_Eq ||
+        ir->ins[cond].nargs != 2)
+    {
+        return 0;
+    }
+    const _PyJitRef *ops = _PyJitIR_Operands(ir, &ir->ins[cond]);
+    return mj_licm_ins_is_const_i64(ir, ops[1], 0) &&
+           ops[0] < cond &&
+           ir->ins[ops[0]].op == _PyJIT_OP_arith_And &&
+           mj_licm_cmp_ref_const(ir, ops[0], _PyJIT_OP_arith_And,
+                                 flags_ref, mask);
+}
+
+typedef struct {
+    _PyJitRef type_ref;
+    _PyJitRef flags_ref;
+    _PyJitRef mbuf_ref;
+    _PyJitRef mbuf_flags_ref;
+    _PyJitRef ro_ref;
+    _PyJitRef ndim_ref;
+    _PyJitRef suboff_ref;
+    _PyJitRef fmt_ref;
+    _PyJitRef itemsize_ref;
+    _PyJitRef shape_ref;
+    _PyJitRef c0_ref;
+    _PyJitRef c1_ref;
+} MJLicmMv2dMeta;
+
+static int
+mj_licm_mv2d_find_meta(const _PyJitIR *ir, _PyJitRef mv_obj,
+                       MJLicmMv2dMeta *meta)
+{
+    *meta = (MJLicmMv2dMeta){
+        .type_ref = _PyJIT_NO_REF,
+        .flags_ref = _PyJIT_NO_REF,
+        .mbuf_ref = _PyJIT_NO_REF,
+        .mbuf_flags_ref = _PyJIT_NO_REF,
+        .ro_ref = _PyJIT_NO_REF,
+        .ndim_ref = _PyJIT_NO_REF,
+        .suboff_ref = _PyJIT_NO_REF,
+        .fmt_ref = _PyJIT_NO_REF,
+        .itemsize_ref = _PyJIT_NO_REF,
+        .shape_ref = _PyJIT_NO_REF,
+        .c0_ref = _PyJIT_NO_REF,
+        .c1_ref = _PyJIT_NO_REF,
+    };
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_obj_LoadField && ins->nargs == 1 &&
+            _PyJitIR_Operands(ir, ins)[0] == mv_obj)
+        {
+            switch (ins->field) {
+                case _PyJIT_FIELD_Object_type:           meta->type_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_flags:      meta->flags_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_readonly:   meta->ro_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_ndim:       meta->ndim_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_suboffsets: meta->suboff_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_format:     meta->fmt_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_itemsize:   meta->itemsize_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_shape:      meta->shape_ref = k; break;
+                default: break;
+            }
+        }
+        else if (ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 &&
+                 _PyJitIR_Operands(ir, ins)[0] == mv_obj &&
+                 ins->imm == (int64_t)offsetof(PyMemoryViewObject, mbuf))
+        {
+            meta->mbuf_ref = k;
+        }
+        else if (ins->op == _PyJIT_OP_mem_Load32 && ins->nargs == 1 &&
+                 meta->mbuf_ref != _PyJIT_NO_REF &&
+                 _PyJitIR_Operands(ir, ins)[0] == meta->mbuf_ref &&
+                 ins->imm == (int64_t)offsetof(_PyManagedBufferObject, flags))
+        {
+            meta->mbuf_flags_ref = k;
+        }
+        else if (ins->op == _PyJIT_OP_mem_Load8 && ins->nargs == 1 &&
+                 meta->fmt_ref != _PyJIT_NO_REF &&
+                 _PyJitIR_Operands(ir, ins)[0] == meta->fmt_ref)
+        {
+            if (ins->imm == 0) {
+                meta->c0_ref = k;
+            }
+            else if (ins->imm == 1) {
+                meta->c1_ref = k;
+            }
+        }
+    }
+    return meta->flags_ref != _PyJIT_NO_REF &&
+           meta->mbuf_ref != _PyJIT_NO_REF &&
+           meta->mbuf_flags_ref != _PyJIT_NO_REF &&
+           meta->ndim_ref != _PyJIT_NO_REF &&
+           meta->suboff_ref != _PyJIT_NO_REF &&
+           meta->fmt_ref != _PyJIT_NO_REF &&
+           meta->itemsize_ref != _PyJIT_NO_REF &&
+           meta->shape_ref != _PyJIT_NO_REF &&
+           meta->c0_ref != _PyJIT_NO_REF &&
+           meta->c1_ref != _PyJIT_NO_REF;
+}
+
+static int
 mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
                          uint64_t lws, uint32_t bi,
                          int *out_mv_slot, uint8_t *out_fmt_kind,
@@ -2257,47 +2363,22 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
     uint32_t m1_k = addr.m1_k, s0_k = addr.s0_k, s1_k = addr.s1_k;
     int mv_slot = addr.mv_slot;
 
-    /* Locate metadata loads on mv_obj. */
-    _PyJitRef flags_ref = _PyJIT_NO_REF, ro_ref = _PyJIT_NO_REF;
-    _PyJitRef ndim_ref = _PyJIT_NO_REF, suboff_ref = _PyJIT_NO_REF;
-    _PyJitRef fmt_ref = _PyJIT_NO_REF, itemsize_ref = _PyJIT_NO_REF;
-    _PyJitRef shape_ref = _PyJIT_NO_REF, c0_ref = _PyJIT_NO_REF, c1_ref = _PyJIT_NO_REF;
-    _PyJitRef type_ref = _PyJIT_NO_REF;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_obj_LoadField && ins->nargs == 1 &&
-            _PyJitIR_Operands(ir, ins)[0] == mv_obj)
-        {
-            switch (ins->field) {
-                case _PyJIT_FIELD_Object_type:          type_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_flags:     flags_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_readonly:  ro_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_ndim:      ndim_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_suboffsets:suboff_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_format:    fmt_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_itemsize:  itemsize_ref = k; break;
-                case _PyJIT_FIELD_MemoryView_shape:     shape_ref = k; break;
-                default: break;
-            }
-        }
-        else if (ins->op == _PyJIT_OP_mem_Load8 && ins->nargs == 1 &&
-                 fmt_ref != _PyJIT_NO_REF && _PyJitIR_Operands(ir, ins)[0] == fmt_ref)
-        {
-            if (ins->imm == 0) {
-                c0_ref = k;
-            }
-            else if (ins->imm == 1) {
-                c1_ref = k;
-            }
-        }
-    }
-    if (flags_ref == _PyJIT_NO_REF || ndim_ref == _PyJIT_NO_REF ||
-        suboff_ref == _PyJIT_NO_REF || fmt_ref == _PyJIT_NO_REF ||
-        itemsize_ref == _PyJIT_NO_REF || shape_ref == _PyJIT_NO_REF ||
-        c0_ref == _PyJIT_NO_REF || c1_ref == _PyJIT_NO_REF)
-    {
+    MJLicmMv2dMeta meta;
+    if (!mj_licm_mv2d_find_meta(ir, mv_obj, &meta)) {
         return 0;
     }
+    _PyJitRef type_ref = meta.type_ref;
+    _PyJitRef flags_ref = meta.flags_ref;
+    _PyJitRef mbuf_ref = meta.mbuf_ref;
+    _PyJitRef mbuf_flags_ref = meta.mbuf_flags_ref;
+    _PyJitRef ro_ref = meta.ro_ref;
+    _PyJitRef ndim_ref = meta.ndim_ref;
+    _PyJitRef suboff_ref = meta.suboff_ref;
+    _PyJitRef fmt_ref = meta.fmt_ref;
+    _PyJitRef itemsize_ref = meta.itemsize_ref;
+    _PyJitRef shape_ref = meta.shape_ref;
+    _PyJitRef c0_ref = meta.c0_ref;
+    _PyJitRef c1_ref = meta.c1_ref;
 
     MJLicmMv2dUse u = {
         .bid = bi,
@@ -2307,6 +2388,8 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
         .g_isobj = UINT32_MAX,
         .g_type = UINT32_MAX,
         .g_flags = UINT32_MAX,
+        .g_mbuf_null = UINT32_MAX,
+        .g_mbuf_flags = UINT32_MAX,
         .g_ro = UINT32_MAX,
         .g_ndim = UINT32_MAX,
         .g_suboff = UINT32_MAX,
@@ -2353,15 +2436,18 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
         {
             u.g_type = k;
         }
-        else if (ci->op == _PyJIT_OP_arith_Eq && ci->nargs == 2 &&
-                 mj_licm_ins_is_const_i64(ir, _PyJitIR_Operands(ir, ci)[1], 0) &&
-                 _PyJitIR_Operands(ir, ci)[0] < cond &&
-                 ir->ins[_PyJitIR_Operands(ir, ci)[0]].op == _PyJIT_OP_arith_And &&
-                 mj_licm_cmp_ref_const(ir, _PyJitIR_Operands(ir, ci)[0],
-                                       _PyJIT_OP_arith_And, flags_ref,
+        else if (mj_licm_cmp_flag_zero(ir, cond, flags_ref,
                                        _Py_MEMORYVIEW_RELEASED))
         {
             u.g_flags = k;
+        }
+        else if (mj_licm_cmp_ref_const(ir, cond, _PyJIT_OP_arith_Ne, mbuf_ref, 0)) {
+            u.g_mbuf_null = k;
+        }
+        else if (mj_licm_cmp_flag_zero(ir, cond, mbuf_flags_ref,
+                                       _Py_MANAGED_BUFFER_RELEASED))
+        {
+            u.g_mbuf_flags = k;
         }
         else if (ro_ref != _PyJIT_NO_REF &&
                  mj_licm_cmp_ref_const(ir, cond, _PyJIT_OP_arith_Eq, ro_ref, 0))
@@ -2450,7 +2536,8 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
         }
     }
 
-    if (u.g_flags == UINT32_MAX || u.g_ndim == UINT32_MAX ||
+    if (u.g_flags == UINT32_MAX || u.g_mbuf_null == UINT32_MAX ||
+        u.g_mbuf_flags == UINT32_MAX || u.g_ndim == UINT32_MAX ||
         u.g_suboff == UINT32_MAX || u.g_fmt_null == UINT32_MAX ||
         u.g_fmt0 == UINT32_MAX || u.g_fmt1 == UINT32_MAX ||
         u.g_sh_null == UINT32_MAX || u.g_st_null == UINT32_MAX ||
@@ -2742,7 +2829,9 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         _PyJitRef zero_i = _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0);
         _PyJitRef zero_p = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0);
 
-        /* Released check: (flags & _Py_MEMORYVIEW_RELEASED) == 0 */
+        /* Released check: (flags & _Py_MEMORYVIEW_RELEASED) == 0 and
+         * mbuf != NULL && (mbuf->flags & _Py_MANAGED_BUFFER_RELEASED) == 0
+         * (matching BASE_INACCESSIBLE() in Objects/memoryobject.c). */
         _PyJitRef flags = _PyMethodJit_BeLoadFieldCached(
             be, mv_obj, _PyJIT_FIELD_MemoryView_flags, _PyJIT_REP_I64, -1);
         _PyJitRef rel_m = _PyMethodJit_BeEmitBinop(
@@ -2751,6 +2840,33 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         if (_PyMethodJit_BeEmitGuard(
                 be, _PyMethodJit_BeEmitBinop(
                         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, rel_m, zero_i),
+                bail_bid) < 0)
+        {
+            return -1;
+        }
+        _PyJitRef mbuf = _PyMethodJit_BeEmitOp(
+            be, _PyJIT_OP_mem_Load64, _PyJIT_REP_PTR, 0,
+            (int64_t)offsetof(PyMemoryViewObject, mbuf), &mv_obj, 1);
+        if (_PyMethodJit_BeEmitGuard(
+                be, _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, mbuf, zero_p),
+                bail_bid) < 0)
+        {
+            return -1;
+        }
+        static_assert(sizeof(((_PyManagedBufferObject *)0)->flags) == 4,
+                      "managed buffer flags must be 32-bit for mem.Load32");
+        _PyJitRef mbuf_flags = _PyMethodJit_BeEmitOp(
+            be, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, 0,
+            (int64_t)offsetof(_PyManagedBufferObject, flags), &mbuf, 1);
+        _PyJitRef mbuf_rel = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, mbuf_flags,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                 _Py_MANAGED_BUFFER_RELEASED));
+        if (_PyMethodJit_BeEmitGuard(
+                be, _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+                        mbuf_rel, zero_i),
                 bail_bid) < 0)
         {
             return -1;
@@ -2941,6 +3057,8 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
         if (u->g_isobj != UINT32_MAX) { mj_erase_ins(ir, u->g_isobj); }
         if (u->g_type != UINT32_MAX)  { mj_erase_ins(ir, u->g_type); }
         mj_erase_ins(ir, u->g_flags);
+        mj_erase_ins(ir, u->g_mbuf_null);
+        mj_erase_ins(ir, u->g_mbuf_flags);
         if (u->g_ro != UINT32_MAX && mv->guard_writable) {
             mj_erase_ins(ir, u->g_ro);
         }

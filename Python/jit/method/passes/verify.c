@@ -20,6 +20,7 @@
 
 #include "internal.h"
 #include "opt.h"
+#include "snap.h"
 
 static const char *
 mj_verify_stage_name(MJVerifyStage stage, const char *detail)
@@ -75,6 +76,22 @@ mj_verify_is_safe_leaf_type(const void *tp)
            tp == (const void *)&PyRangeIter_Type;
 }
 
+static _PyJitRef
+mj_verify_strip_dup(const _PyJitIR *ir, _PyJitRef r)
+{
+    uint32_t limit = ir->nins;
+    while (r < limit && ir->ins[r].op == _PyJIT_OP_own_Dup &&
+           ir->ins[r].nargs == 1)
+    {
+        _PyJitRef next = _PyJitIR_Operands(ir, &ir->ins[r])[0];
+        if (next >= r) {
+            break;
+        }
+        r = next;
+    }
+    return r;
+}
+
 static int
 mj_verify_ref_matches_val(const _PyJitIR *ir, _PyJitRef ref, _PyJitRef limit,
                           _PyJitRef vref)
@@ -82,21 +99,22 @@ mj_verify_ref_matches_val(const _PyJitIR *ir, _PyJitRef ref, _PyJitRef limit,
     if (ref == vref) {
         return 1;
     }
-    return ref < limit &&
-           ir->ins[ref].op == _PyJIT_OP_val_AsObject &&
-           ir->ins[ref].nargs == 1 &&
-           _PyJitIR_Operands(ir, &ir->ins[ref])[0] == vref;
+    if (ref < limit && ir->ins[ref].op == _PyJIT_OP_val_AsObject &&
+        ir->ins[ref].nargs == 1)
+    {
+        ref = _PyJitIR_Operands(ir, &ir->ins[ref])[0];
+        if (ref == vref) {
+            return 1;
+        }
+    }
+    return ref < limit && mj_verify_strip_dup(ir, ref) == vref;
 }
 
 static int
-mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
+mj_verify_cond_proves_leaf(const _PyJitIR *ir, _PyJitRef cond,
+                           _PyJitRef vref, int depth)
 {
-    const _PyJitIns *ji = &ir->ins[j];
-    if (ji->op != _PyJIT_OP_trace_Guard || ji->nargs < 1) {
-        return 0;
-    }
-    _PyJitRef cond = _PyJitIR_Operands(ir, ji)[0];
-    if (cond >= j) {
+    if (depth > 8 || cond >= ir->nins) {
         return 0;
     }
     const _PyJitIns *ci = &ir->ins[cond];
@@ -118,6 +136,17 @@ mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
             return 1;
         }
     }
+    if (ci->op == _PyJIT_OP_arith_Or && ci->nargs == 2) {
+        return ca[0] < cond && ca[1] < cond &&
+               mj_verify_cond_proves_leaf(ir, ca[0], vref, depth + 1) &&
+               mj_verify_cond_proves_leaf(ir, ca[1], vref, depth + 1);
+    }
+    if (ci->op == _PyJIT_OP_arith_And && ci->nargs == 2) {
+        return (ca[0] < cond &&
+                mj_verify_cond_proves_leaf(ir, ca[0], vref, depth + 1)) ||
+               (ca[1] < cond &&
+                mj_verify_cond_proves_leaf(ir, ca[1], vref, depth + 1));
+    }
     if (ci->op != _PyJIT_OP_arith_Eq || ci->nargs != 2) {
         return 0;
     }
@@ -125,21 +154,50 @@ mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
         _PyJitRef lr = ca[side];
         _PyJitRef cr = ca[1 - side];
         if (lr >= cond || cr >= cond ||
-            ir->ins[cr].op != _PyJIT_OP_trace_Const ||
-            ir->ins[lr].op != _PyJIT_OP_obj_LoadField ||
-            ir->ins[lr].field != _PyJIT_FIELD_Object_type ||
-            ir->ins[lr].nargs < 1)
+            ir->ins[cr].op != _PyJIT_OP_trace_Const)
         {
             continue;
         }
-        _PyJitRef ob = _PyJitIR_Operands(ir, &ir->ins[lr])[0];
-        if (mj_verify_ref_matches_val(ir, ob, lr, vref) &&
-            mj_verify_is_safe_leaf_type((const void *)(uintptr_t)ir->ins[cr].imm))
+        int64_t cimm = ir->ins[cr].imm;
+        if (lr == vref) {
+            PyValueBorrow cv = { (uintptr_t)cimm };
+            if (!PyValue_IsObject(cv)) {
+                return 1;
+            }
+        }
+        if (cimm == 0 && ir->ins[lr].op == _PyJIT_OP_val_IsObject &&
+            ir->ins[lr].nargs == 1 &&
+            _PyJitIR_Operands(ir, &ir->ins[lr])[0] == vref)
         {
             return 1;
         }
+        if (ir->ins[lr].op == _PyJIT_OP_obj_LoadField &&
+            ir->ins[lr].field == _PyJIT_FIELD_Object_type &&
+            ir->ins[lr].nargs >= 1)
+        {
+            _PyJitRef ob = _PyJitIR_Operands(ir, &ir->ins[lr])[0];
+            if (mj_verify_ref_matches_val(ir, ob, lr, vref) &&
+                mj_verify_is_safe_leaf_type((const void *)(uintptr_t)cimm))
+            {
+                return 1;
+            }
+        }
     }
     return 0;
+}
+
+static int
+mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
+{
+    const _PyJitIns *ji = &ir->ins[j];
+    if (ji->op != _PyJIT_OP_trace_Guard || ji->nargs < 1) {
+        return 0;
+    }
+    _PyJitRef cond = _PyJitIR_Operands(ir, ji)[0];
+    if (cond >= j) {
+        return 0;
+    }
+    return mj_verify_cond_proves_leaf(ir, cond, vref, 0);
 }
 
 static int
@@ -198,24 +256,61 @@ mj_verify_ref_is_uncounted_or_leaf(const _PyJitIR *ir, uint32_t k,
     return 0;
 }
 
-static _PyJitRef
-mj_verify_strip_dup(const _PyJitIR *ir, _PyJitRef r)
+typedef struct {
+    uint64_t slot[2]; /* Frame.slots[0..127] provably leaf/uncounted */
+    uint64_t tpl[2];  /* tpl_slot[0..127] provably leaf/uncounted */
+} MJVerifyLeafBits;
+
+typedef struct {
+    int               built; /* 0 = unbuilt, 1 = ready, -1 = OOM */
+    uint32_t          nb;
+    uint64_t          fixed_mask[2];
+    uint64_t          tpl_alias_frame[2];
+    uint8_t          *seen;
+    MJVerifyLeafBits *in_bits;
+} MJVerifyLeafCache;
+
+static inline int
+mj_leaf_bit_get(const uint64_t w[2], int idx)
 {
-    uint32_t limit = ir->nins;
-    while (r < limit && ir->ins[r].op == _PyJIT_OP_own_Dup &&
-           ir->ins[r].nargs == 1)
-    {
-        _PyJitRef next = _PyJitIR_Operands(ir, &ir->ins[r])[0];
-        if (next >= r) {
-            break;
-        }
-        r = next;
-    }
-    return r;
+    return idx >= 0 && idx < 128 &&
+           (w[idx >> 6] & (UINT64_C(1) << (idx & 63))) != 0;
 }
 
+static inline void
+mj_leaf_bit_set(uint64_t w[2], int idx)
+{
+    if (idx >= 0 && idx < 128) {
+        w[idx >> 6] |= (UINT64_C(1) << (idx & 63));
+    }
+}
+
+static inline void
+mj_leaf_bit_clear(uint64_t w[2], int idx)
+{
+    if (idx >= 0 && idx < 128) {
+        w[idx >> 6] &= ~(UINT64_C(1) << (idx & 63));
+    }
+}
+
+static void
+mj_verify_leaf_cache_free(MJVerifyLeafCache *lc)
+{
+    PyMem_RawFree(lc->seen);
+    PyMem_RawFree(lc->in_bits);
+    lc->seen = NULL;
+    lc->in_bits = NULL;
+}
+
+static int mj_verify_ins_kills_slot_leaf(const MJVerifyLeafCache *lc,
+                                         const _PyJitIR *ir,
+                                         const _PyJitIns *ins, int is_temp);
+static int mj_verify_leaf_cache_ensure(const MJMethod *m,
+                                       MJVerifyLeafCache *lc);
+
 static int
-mj_verify_slot_unchanged_between(const MJMethod *m, const _PyJitIR *ir,
+mj_verify_slot_unchanged_between(const MJMethod *m, MJVerifyLeafCache *lc,
+                                 const _PyJitIR *ir,
                                  uint32_t from, uint32_t to, int sl)
 {
     int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : INT_MAX;
@@ -235,103 +330,634 @@ mj_verify_slot_unchanged_between(const MJMethod *m, const _PyJitIR *ir,
         {
             return 0;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ji)) {
-            return 0;
-        }
-        /* Temp slots (>= nfixed) are invisible to Python f_locals / __del__,
-         * so own.Close and runs_python/releases ops cannot mutate them unless
-         * they explicitly write Frame.slots. */
-        if (!is_temp &&
-            (_PyJit_Ops[ji->op].effects &
-             (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 &&
-            !(ji->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ji)))
+        if (_PyJitOp_IsRawMem(ji->op) && _PyJitOp_IsStore(ji->op) &&
+            _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ji) &&
+            lc != NULL && lc->built == 0)
         {
+            (void)mj_verify_leaf_cache_ensure(m, lc);
+        }
+        if (mj_verify_ins_kills_slot_leaf(lc, ir, ji, is_temp)) {
             return 0;
         }
     }
     return 1;
 }
 
+static void mj_verify_collect_ext_entries(const MJMethod *m,
+                                          uint8_t *is_ext_entry);
+
 static int
-mj_verify_slot_has_leaf_evidence(const MJMethod *m, int sl)
+mj_verify_op_result_is_leaf(uint16_t op)
 {
-    if (sl < 0) {
-        return 0;
-    }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        const MJBlock *mb = &m->blocks[bi];
-        if (sl < 64 &&
-            ((mb->always_uncounted_slots | mb->always_int_slots |
-              mb->always_float_slots) & (UINT64_C(1) << sl)) != 0)
+    const _PyJitOpInfo *sinfo = &_PyJit_Ops[op];
+    for (int ei = 0; ei < sinfo->nensures; ei++) {
+        if (sinfo->ensures[ei].subject != _PyJIT_FACT_RESULT) {
+            continue;
+        }
+        uint8_t ef = sinfo->ensures[ei].fact;
+        const void *etp = (ef == _PyJIT_FACT_EXACT)
+            ? sinfo->ensures[ei].type
+            : _PyJit_Facts[ef].type;
+        if ((_PyJit_Facts[ef].implies & _PyJIT_FACTS_UNCOUNTED) != 0 ||
+            mj_verify_is_safe_leaf_type(etp))
         {
             return 1;
         }
-        const _PyJitIR *mir = mb->ir;
+    }
+    return 0;
+}
+
+/* Forward path-intersection worklist state for V63 slot/template leaf proofs. */
+typedef struct {
+    uint32_t          nb;
+    uint8_t          *seen;
+    MJVerifyLeafBits *in_bits;
+    uint8_t          *in_q;
+    uint32_t         *wq;
+    uint32_t          wqh;
+    uint32_t          wqt;
+    uint32_t          qcount;
+} MJVerifyLeafDF;
+
+static void
+mj_verify_leaf_meet(MJVerifyLeafDF *df, int32_t tgt, MJVerifyLeafBits edge_val)
+{
+    if (tgt < 0 || (uint32_t)tgt >= df->nb) {
+        return;
+    }
+    uint32_t t = (uint32_t)tgt;
+    int changed = 0;
+    if (!df->seen[t]) {
+        df->seen[t] = 1;
+        df->in_bits[t] = edge_val;
+        changed = 1;
+    }
+    else {
+        MJVerifyLeafBits next = {
+            .slot = {
+                df->in_bits[t].slot[0] & edge_val.slot[0],
+                df->in_bits[t].slot[1] & edge_val.slot[1],
+            },
+            .tpl = {
+                df->in_bits[t].tpl[0] & edge_val.tpl[0],
+                df->in_bits[t].tpl[1] & edge_val.tpl[1],
+            },
+        };
+        if (next.slot[0] != df->in_bits[t].slot[0] ||
+            next.slot[1] != df->in_bits[t].slot[1] ||
+            next.tpl[0] != df->in_bits[t].tpl[0] ||
+            next.tpl[1] != df->in_bits[t].tpl[1])
+        {
+            df->in_bits[t] = next;
+            changed = 1;
+        }
+    }
+    if (changed && !df->in_q[t]) {
+        df->in_q[t] = 1;
+        df->wq[df->wqt] = t;
+        df->wqt = (df->wqt + 1u == df->nb) ? 0u : df->wqt + 1u;
+        df->qcount++;
+    }
+}
+
+/* Precompute which tpl_slots can receive a pointer that aliases Frame.slots. */
+static void
+mj_verify_collect_tpl_frame_aliases(const MJMethod *m, uint64_t alias_mask[2])
+{
+    alias_mask[0] = 0;
+    alias_mask[1] = 0;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        const _PyJitIR *mir = m->blocks[bi].ir;
         if (mir == NULL) {
             continue;
         }
         for (uint32_t k = 0; k < mir->nins; k++) {
-            const _PyJitIns *ins = &mir->ins[k];
-            int ksl = -1;
-            if (mj_is_cur_frame_slot_store(mir, ins, &ksl) && ksl == sl &&
-                ins->nargs >= 2)
+            const _PyJitIns *ti = &mir->ins[k];
+            if (ti->op != _PyJIT_OP_trace_TplStore ||
+                ti->imm < 0 || ti->imm >= 128)
             {
-                _PyJitRef val = _PyJitIR_Operands(mir, ins)[1];
-                if (mj_verify_ref_is_uncounted_or_leaf(mir, k, val)) {
-                    return 1;
-                }
+                continue;
             }
-            if (mj_is_cur_frame_slot_load(mir, ins, &ksl) && ksl == sl) {
-                for (uint32_t j = k + 1; j < mir->nins; j++) {
-                    if (mj_verify_guard_proves_leaf(mir, j, (_PyJitRef)k)) {
-                        return 1;
-                    }
-                }
+            if (ti->nargs < 1) {
+                mj_leaf_bit_set(alias_mask, (int)ti->imm);
+                continue;
+            }
+            _PyJitRef v = _PyJitIR_Operands(mir, ti)[0];
+            if (v >= mir->nins || mir->ins[v].op == _PyJIT_OP_trace_Frame ||
+                _PyMethodEffects_PtrMayAliasCurFrameSlots(mir, v))
+            {
+                mj_leaf_bit_set(alias_mask, (int)ti->imm);
+            }
+        }
+    }
+}
+
+/* Refine _PyMethodEffects_RawMemCanWriteFrameSlots() by following a raw store's
+ * base address through pointer arithmetic to a trace.TplLoad whose producers
+ * are provably disjoint from Frame.slots (e.g. hoisted MemoryView.buf or
+ * freshly allocated tuple pointers). */
+static int
+mj_verify_raw_mem_may_write_frame_slots(const MJVerifyLeafCache *lc,
+                                        const _PyJitIR *ir,
+                                        const _PyJitIns *ins)
+{
+    if (!_PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins)) {
+        return 0;
+    }
+    if (lc == NULL || lc->built != 1 || ir == NULL || ins->nargs < 1) {
+        return 1;
+    }
+    _PyJitRef p = _PyJitIR_Operands(ir, ins)[0];
+    for (int depth = 0; depth < 8 && p < ir->nins; depth++) {
+        const _PyJitIns *pi = &ir->ins[p];
+        if (pi->op == _PyJIT_OP_trace_TplLoad) {
+            if (pi->imm < 0 || pi->imm >= 128) {
+                return 1;
+            }
+            return mj_leaf_bit_get(lc->tpl_alias_frame, (int)pi->imm);
+        }
+        if (pi->op == _PyJIT_OP_obj_AddressAt && pi->nargs >= 1) {
+            p = _PyJitIR_Operands(ir, pi)[0];
+            continue;
+        }
+        if ((pi->op == _PyJIT_OP_arith_Add || pi->op == _PyJIT_OP_arith_Sub) &&
+            pi->nargs == 2)
+        {
+            const _PyJitRef *a = _PyJitIR_Operands(ir, pi);
+            int p0 = (a[0] < p && ir->ins[a[0]].rep == _PyJIT_REP_PTR);
+            int p1 = (a[1] < p && ir->ins[a[1]].rep == _PyJIT_REP_PTR);
+            if (p0 && !p1) {
+                p = a[0];
+                continue;
+            }
+            if (p1 && !p0) {
+                p = a[1];
+                continue;
+            }
+        }
+        break;
+    }
+    return 1;
+}
+
+static int
+mj_verify_ins_kills_slot_leaf(const MJVerifyLeafCache *lc, const _PyJitIR *ir,
+                              const _PyJitIns *ins, int is_temp)
+{
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsRawMem(op)) {
+        return _PyJitOp_IsStore(op) &&
+               mj_verify_raw_mem_may_write_frame_slots(lc, ir, ins);
+    }
+    if (!is_temp) {
+        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+            return 1;
+        }
+        return (_PyJit_Ops[op].effects &
+                (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 &&
+               !(op == _PyJIT_OP_own_Close &&
+                 !_PyJitClose_MayInvokeDealloc(ins));
+    }
+    /* Temp slots (>= nfixed) are invisible to Python f_locals / __del__; only
+     * direct Frame.slots writes or ops that explicitly write Frame.slots can
+     * mutate them. */
+    if (_PyJitOp_IsFieldOp(op)) {
+        if (!_PyJitOp_IsStore(op) || ins->field != _PyJIT_FIELD_Frame_slots) {
+            return 0;
+        }
+        if (ir != NULL && ins->nargs >= 1) {
+            _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+            if (base < ir->nins && _PyJit_Ops[ir->ins[base].op].new_frame != 0) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->binds_args || info->dead_frame) {
+        return 1;
+    }
+    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
+           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+}
+
+static int
+mj_verify_ins_is_direct_leaf(const _PyJitIR *ir, uint32_t j)
+{
+    const _PyJitIns *ins = &ir->ins[j];
+    if (ins->own == _PyJIT_OWN_UNCOUNTED ||
+        ins->op == _PyJIT_OP_trace_Const ||
+        ins->op == _PyJIT_OP_val_None ||
+        mj_verify_op_result_is_leaf(ins->op))
+    {
+        return 1;
+    }
+    if (ins->op == _PyJIT_OP_val_FromObject && ins->nargs == 1) {
+        _PyJitRef pobj = _PyJitIR_Operands(ir, ins)[0];
+        for (uint32_t i = 0; i < j; i++) {
+            const _PyJitIns *ii = &ir->ins[i];
+            if (ii->op != _PyJIT_OP_obj_InitField ||
+                ii->field != _PyJIT_FIELD_Object_type || ii->nargs != 2)
+            {
+                continue;
+            }
+            const _PyJitRef *ia = _PyJitIR_Operands(ir, ii);
+            if (ia[0] == pobj && ia[1] < i &&
+                ir->ins[ia[1]].op == _PyJIT_OP_trace_Const &&
+                mj_verify_is_safe_leaf_type(
+                    (const void *)(uintptr_t)ir->ins[ia[1]].imm))
+            {
+                return 1;
             }
         }
     }
     return 0;
 }
 
-static int
-mj_verify_tpl_has_leaf_evidence(const MJMethod *m, int tpl_slot)
+static void
+mj_verify_propagate_term_leaf_bits(const MJVerifyLeafCache *lc,
+                                   const MJBlock *b, MJVerifyLeafBits cur,
+                                   MJVerifyLeafDF *df)
 {
-    if (tpl_slot < 0) {
-        return 0;
+    if (b->term == MJ_TERM_CASES) {
+        uint16_t cop = b->u.cases.call_op;
+        _PyJitIns dummy = {.op = cop};
+        MJVerifyLeafBits base_cur = cur;
+        if (mj_verify_ins_kills_slot_leaf(lc, NULL, &dummy, 1)) {
+            base_cur.slot[0] = 0;
+            base_cur.slot[1] = 0;
+        }
+        else if (mj_verify_ins_kills_slot_leaf(lc, NULL, &dummy, 0)) {
+            base_cur.slot[0] &= ~lc->fixed_mask[0];
+            base_cur.slot[1] &= ~lc->fixed_mask[1];
+        }
+        int payload_leaf = mj_verify_op_result_is_leaf(cop);
+        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+            MJVerifyLeafBits ecur = base_cur;
+            int16_t ps = b->u.cases.payload_slot[ci];
+            int16_t ss = b->u.cases.second_slot[ci];
+            if (ps >= 0) {
+                if (ci == 0 && payload_leaf) {
+                    mj_leaf_bit_set(ecur.tpl, ps);
+                }
+                else {
+                    mj_leaf_bit_clear(ecur.tpl, ps);
+                }
+            }
+            if (ss >= 0) {
+                mj_leaf_bit_clear(ecur.tpl, ss);
+            }
+            mj_verify_leaf_meet(df, b->succ[ci], ecur);
+        }
     }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        const MJBlock *mb = &m->blocks[bi];
-        const _PyJitIR *mir = mb->ir;
-        if (mir == NULL) {
+    else if (b->term == MJ_TERM_ALLOC_INIT) {
+        MJVerifyLeafBits ecur0 = cur;
+        mj_leaf_bit_clear(ecur0.tpl, b->u.alloc_init.result_slot);
+        mj_verify_leaf_meet(df, b->succ[0], ecur0);
+        mj_verify_leaf_meet(df, b->succ[1], cur);
+    }
+    else {
+        MJVerifyLeafBits ecur = cur;
+        if (b->term == MJ_TERM_TAKE_ARGS) {
+            ecur.slot[0] = 0;
+            ecur.slot[1] = 0;
+        }
+        else if (b->term == MJ_TERM_EXIT_DISPATCH) {
+            ecur.slot[0] &= ~lc->fixed_mask[0];
+            ecur.slot[1] &= ~lc->fixed_mask[1];
+        }
+        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+        for (int si = 0; si < nsucc; si++) {
+            mj_verify_leaf_meet(df, b->succ[si], ecur);
+        }
+    }
+
+    int32_t aux[MJ_AUX_COUNT];
+    (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+    MJVerifyLeafBits call_cur = cur;
+    call_cur.slot[0] &= ~lc->fixed_mask[0];
+    call_cur.slot[1] &= ~lc->fixed_mask[1];
+    mj_verify_leaf_meet(df, aux[MJ_AUX_FAST_T2], cur);
+    if (aux[MJ_AUX_RET1] >= 0) {
+        MJVerifyLeafBits r1 = call_cur;
+        mj_leaf_bit_clear(r1.tpl, b->u.dispatch.ret_tpl0);
+        mj_verify_leaf_meet(df, aux[MJ_AUX_RET1], r1);
+    }
+    if (aux[MJ_AUX_RET2] >= 0 || aux[MJ_AUX_TAIL_T2] >= 0) {
+        MJVerifyLeafBits r2 = call_cur;
+        mj_leaf_bit_clear(r2.tpl, b->u.dispatch.ret_tpl0);
+        mj_leaf_bit_clear(r2.tpl, b->u.dispatch.ret_tpl1);
+        mj_verify_leaf_meet(df, aux[MJ_AUX_RET2], r2);
+        mj_verify_leaf_meet(df, aux[MJ_AUX_TAIL_T2], r2);
+    }
+    mj_verify_leaf_meet(df, aux[MJ_AUX_LEAF_FB], cur);
+    mj_verify_leaf_meet(df, aux[MJ_AUX_DIVERT], cur);
+}
+
+typedef struct {
+    uint16_t ref;
+    int16_t  home; /* >=0: Frame.slots[home], <0: tpl_slot[-(home+1)] */
+    uint16_t gen;
+} MJVerifyLiveLoad;
+
+static void
+mj_verify_apply_guard_leaf(const _PyJitIR *ir, uint32_t j,
+                           const MJVerifyLiveLoad *loads, int nloads,
+                           const uint16_t slot_gen[128],
+                           const uint16_t tpl_gen[128],
+                           uint8_t *ref_leaf, MJVerifyLeafBits *cur)
+{
+    for (int li = 0; li < nloads; li++) {
+        int16_t home = loads[li].home;
+        uint16_t cur_g = (home >= 0) ? slot_gen[home] : tpl_gen[-(home + 1)];
+        if (loads[li].gen != cur_g) {
             continue;
         }
-        for (uint32_t k = 0; k < mir->nins; k++) {
-            const _PyJitIns *ins = &mir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == tpl_slot &&
-                ins->nargs >= 1)
-            {
-                _PyJitRef val = _PyJitIR_Operands(mir, ins)[0];
-                if (mj_verify_ref_is_uncounted_or_leaf(mir, k, val)) {
-                    return 1;
+        _PyJitRef ld = (_PyJitRef)loads[li].ref;
+        if (!mj_verify_guard_proves_leaf(ir, j, ld)) {
+            continue;
+        }
+        ref_leaf[ld] = 1;
+        if (home >= 0) {
+            mj_leaf_bit_set(cur->slot, home);
+        }
+        else {
+            mj_leaf_bit_set(cur->tpl, -(home + 1));
+        }
+    }
+}
+
+static MJVerifyLeafBits
+mj_verify_sim_block_leaf_bits(const MJVerifyLeafCache *lc, const MJBlock *b,
+                              uint32_t stop_k, MJVerifyLeafBits in_cur,
+                              MJVerifyLeafDF *df)
+{
+    const _PyJitIR *ir = b->ir;
+    MJVerifyLeafBits cur = in_cur;
+    uint32_t limit = (ir != NULL) ? (stop_k < ir->nins ? stop_k : ir->nins) : 0;
+    uint8_t leaf_stack[512];
+    uint8_t *ref_leaf = (limit <= 512)
+        ? leaf_stack : PyMem_RawMalloc((size_t)limit);
+    if (limit > 0 && ref_leaf == NULL) {
+        cur.slot[0] = cur.slot[1] = 0;
+        cur.tpl[0] = cur.tpl[1] = 0;
+        if (df != NULL) {
+            mj_verify_propagate_term_leaf_bits(lc, b, cur, df);
+        }
+        return cur;
+    }
+    uint16_t slot_gen[128];
+    uint16_t tpl_gen[128];
+    memset(slot_gen, 0, sizeof(slot_gen));
+    memset(tpl_gen, 0, sizeof(tpl_gen));
+    MJVerifyLiveLoad loads[64];
+    int nloads = 0;
+
+    for (uint32_t j = 0; j < limit; j++) {
+        const _PyJitIns *ins = &ir->ins[j];
+        if (df != NULL && ins->snap != _PyJIT_NO_SNAP) {
+            mj_verify_leaf_meet(df, b->guard_targets[ins->snap], cur);
+        }
+        ref_leaf[j] = 0;
+        int ksl = -1;
+        if (mj_is_cur_frame_slot_load(ir, ins, &ksl)) {
+            ref_leaf[j] = (uint8_t)mj_leaf_bit_get(cur.slot, ksl);
+            if (ksl >= 0 && ksl < 128 && nloads < 64) {
+                loads[nloads++] = (MJVerifyLiveLoad){
+                    (uint16_t)j, (int16_t)ksl, slot_gen[ksl]
+                };
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_TplLoad) {
+            int tsl = (int)ins->imm;
+            ref_leaf[j] = (uint8_t)mj_leaf_bit_get(cur.tpl, tsl);
+            if (tsl >= 0 && tsl < 128 && nloads < 64) {
+                loads[nloads++] = (MJVerifyLiveLoad){
+                    (uint16_t)j, (int16_t)(-(tsl + 1)), tpl_gen[tsl]
+                };
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+            _PyJitRef a0 = _PyJitIR_Operands(ir, ins)[0];
+            if (a0 < j) {
+                ref_leaf[j] = ref_leaf[a0];
+            }
+            continue;
+        }
+        if (mj_is_cur_frame_slot_store(ir, ins, &ksl)) {
+            if (ksl >= 0 && ksl < 128) {
+                slot_gen[ksl]++;
+                int ok = 0;
+                if (ins->nargs >= 2) {
+                    _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+                    _PyJitRef vr = mj_verify_strip_dup(ir, val);
+                    if (val < j &&
+                        (ref_leaf[val] || ref_leaf[vr] ||
+                         mj_verify_ref_is_uncounted_or_leaf(ir, j, val) ||
+                         (vr != val &&
+                          mj_verify_ref_is_uncounted_or_leaf(ir, j, vr))))
+                    {
+                        ok = 1;
+                    }
+                    else if (val < j && nloads < 64) {
+                        loads[nloads++] = (MJVerifyLiveLoad){
+                            (uint16_t)vr, (int16_t)ksl, slot_gen[ksl]
+                        };
+                    }
+                }
+                if (ok) {
+                    mj_leaf_bit_set(cur.slot, ksl);
+                }
+                else {
+                    mj_leaf_bit_clear(cur.slot, ksl);
                 }
             }
-            if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == tpl_slot) {
-                for (uint32_t j = k + 1; j < mir->nins; j++) {
-                    if (mj_verify_guard_proves_leaf(mir, j, (_PyJitRef)k)) {
-                        return 1;
+            else if (ksl < 0) {
+                cur.slot[0] = cur.slot[1] = 0;
+                for (int s = 0; s < 128; s++) slot_gen[s]++;
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_TplStore) {
+            int tsl = (int)ins->imm;
+            if (tsl >= 0 && tsl < 128) {
+                tpl_gen[tsl]++;
+                int ok = 0;
+                if (ins->nargs >= 1) {
+                    _PyJitRef val = _PyJitIR_Operands(ir, ins)[0];
+                    _PyJitRef vr = mj_verify_strip_dup(ir, val);
+                    if (val < j &&
+                        (ref_leaf[val] || ref_leaf[vr] ||
+                         mj_verify_ref_is_uncounted_or_leaf(ir, j, val) ||
+                         (vr != val &&
+                          mj_verify_ref_is_uncounted_or_leaf(ir, j, vr))))
+                    {
+                        ok = 1;
                     }
+                    else if (val < j && nloads < 64) {
+                        loads[nloads++] = (MJVerifyLiveLoad){
+                            (uint16_t)vr, (int16_t)(-(tsl + 1)), tpl_gen[tsl]
+                        };
+                    }
+                }
+                if (ok) {
+                    mj_leaf_bit_set(cur.tpl, tsl);
+                }
+                else {
+                    mj_leaf_bit_clear(cur.tpl, tsl);
+                }
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots)
+        {
+            if (ins->imm >= 0 && ins->imm < 128) {
+                mj_leaf_bit_clear(cur.slot, (int)ins->imm);
+                slot_gen[ins->imm]++;
+            }
+            else {
+                cur.slot[0] = cur.slot[1] = 0;
+                for (int s = 0; s < 128; s++) slot_gen[s]++;
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_Guard) {
+            mj_verify_apply_guard_leaf(ir, j, loads, nloads,
+                                       slot_gen, tpl_gen, ref_leaf, &cur);
+            continue;
+        }
+        if (mj_verify_ins_is_direct_leaf(ir, j)) {
+            ref_leaf[j] = 1;
+        }
+        if (mj_verify_ins_kills_slot_leaf(lc, ir, ins, 1)) {
+            cur.slot[0] = cur.slot[1] = 0;
+            for (int s = 0; s < 128; s++) slot_gen[s]++;
+        }
+        else if (mj_verify_ins_kills_slot_leaf(lc, ir, ins, 0)) {
+            cur.slot[0] &= ~lc->fixed_mask[0];
+            cur.slot[1] &= ~lc->fixed_mask[1];
+            for (int s = 0; s < 128; s++) {
+                if (mj_leaf_bit_get(lc->fixed_mask, s)) {
+                    slot_gen[s]++;
                 }
             }
         }
     }
-    return 0;
+
+    if (ref_leaf != leaf_stack) {
+        PyMem_RawFree(ref_leaf);
+    }
+    if (df != NULL) {
+        mj_verify_propagate_term_leaf_bits(lc, b, cur, df);
+    }
+    return cur;
+}
+
+/* Lazily build the CFG path-intersection leaf-evidence cache once per method
+ * verification pass across all 128 frame slots and 128 template slots. */
+static int
+mj_verify_leaf_cache_ensure(const MJMethod *m, MJVerifyLeafCache *lc)
+{
+    if (lc->built != 0) {
+        return lc->built;
+    }
+    uint32_t nb = m->nblocks;
+    lc->nb = nb;
+    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : 128;
+    if (nfixed < 0) nfixed = 0;
+    if (nfixed > 128) nfixed = 128;
+    lc->fixed_mask[0] = (nfixed >= 64) ? ~UINT64_C(0)
+                      : (nfixed > 0 ? ((UINT64_C(1) << nfixed) - 1u) : 0);
+    lc->fixed_mask[1] = (nfixed >= 128) ? ~UINT64_C(0)
+                      : (nfixed > 64 ? ((UINT64_C(1) << (nfixed - 64)) - 1u) : 0);
+    mj_verify_collect_tpl_frame_aliases(m, lc->tpl_alias_frame);
+
+    lc->seen = PyMem_RawCalloc(nb, 1);
+    lc->in_bits = PyMem_RawCalloc(nb, sizeof(MJVerifyLeafBits));
+    uint8_t *is_ext = PyMem_RawCalloc(nb, 1);
+    uint8_t *in_q = PyMem_RawCalloc(nb, 1);
+    uint32_t *wq = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+    if (lc->seen == NULL || lc->in_bits == NULL || is_ext == NULL ||
+        in_q == NULL || wq == NULL)
+    {
+        mj_verify_leaf_cache_free(lc);
+        PyMem_RawFree(is_ext);
+        PyMem_RawFree(in_q);
+        PyMem_RawFree(wq);
+        lc->built = -1;
+        return -1;
+    }
+    /* Mark built=1 before running the worklist so raw-mem alias queries can
+     * read lc->tpl_alias_frame immediately. */
+    lc->built = 1;
+    mj_verify_collect_ext_entries(m, is_ext);
+    int32_t w0_entry = (m->nwords > 0 && m->winfo[0].lowered &&
+                        m->winfo[0].entry_block >= 0)
+        ? m->winfo[0].entry_block : -1;
+
+    MJVerifyLeafDF df = {
+        .nb = nb, .seen = lc->seen, .in_bits = lc->in_bits,
+        .in_q = in_q, .wq = wq, .wqh = 0, .wqt = 0, .qcount = 0,
+    };
+    MJVerifyLeafBits empty = {{0, 0}, {0, 0}};
+    MJVerifyLeafBits w0_init = {
+        .slot = { ~lc->fixed_mask[0], ~lc->fixed_mask[1] },
+        .tpl = { 0, 0 },
+    };
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (is_ext[bi]) {
+            mj_verify_leaf_meet(&df, (int32_t)bi,
+                                ((int32_t)bi == w0_entry) ? w0_init : empty);
+        }
+    }
+    while (df.qcount > 0) {
+        uint32_t bi = df.wq[df.wqh];
+        df.wqh = (df.wqh + 1u == nb) ? 0u : df.wqh + 1u;
+        df.qcount--;
+        df.in_q[bi] = 0;
+
+        const MJBlock *mb = &m->blocks[bi];
+        uint32_t nins = (mb->ir != NULL) ? mb->ir->nins : 0;
+        (void)mj_verify_sim_block_leaf_bits(lc, mb, nins, lc->in_bits[bi], &df);
+    }
+
+    PyMem_RawFree(is_ext);
+    PyMem_RawFree(in_q);
+    PyMem_RawFree(wq);
+    return 1;
+}
+
+static int
+mj_verify_slot_leaf_at(const MJMethod *m, MJVerifyLeafCache *lc,
+                       const MJBlock *target_b, uint32_t target_k,
+                       int is_tpl, int target_slot)
+{
+    if (target_slot < 0 || target_slot >= 128 || target_b == NULL ||
+        target_b->id >= m->nblocks || lc == NULL)
+    {
+        return 0;
+    }
+    if (mj_verify_leaf_cache_ensure(m, lc) < 0) {
+        /* Allocation failure is resource exhaustion, not invalid IR. */
+        return 1;
+    }
+    if (!lc->seen[target_b->id]) {
+        return 0;
+    }
+    MJVerifyLeafBits cur = mj_verify_sim_block_leaf_bits(
+        lc, target_b, target_k, lc->in_bits[target_b->id], NULL);
+    return is_tpl ? mj_leaf_bit_get(cur.tpl, target_slot)
+                  : mj_leaf_bit_get(cur.slot, target_slot);
 }
 
 /* Rule V63: non-circular proof that own.Close(vref, SAFE_DEALLOC) cannot
  * invoke a reentrant or deallocating tp_dealloc at instruction k. */
 static int
-mj_verify_safe_dealloc_operand(const MJMethod *m, const MJBlock *b,
-                               uint32_t k, _PyJitRef vref)
+mj_verify_safe_dealloc_operand(const MJMethod *m, MJVerifyLeafCache *lc,
+                               const MJBlock *b, uint32_t k, _PyJitRef vref)
 {
     const _PyJitIR *ir = b->ir;
     if (mj_verify_ref_is_uncounted_or_leaf(ir, k, vref)) {
@@ -379,10 +1005,10 @@ mj_verify_safe_dealloc_operand(const MJMethod *m, const MJBlock *b,
             {
                 return 1;
             }
-            if (mj_verify_slot_unchanged_between(m, ir, vroot, k, orig_sl)) {
+            if (mj_verify_slot_unchanged_between(m, lc, ir, vroot, k, orig_sl)) {
                 return 1;
             }
-            if (mj_verify_slot_has_leaf_evidence(m, orig_sl)) {
+            if (mj_verify_slot_leaf_at(m, lc, b, vroot, 0, orig_sl)) {
                 return 1;
             }
         }
@@ -396,7 +1022,7 @@ mj_verify_safe_dealloc_operand(const MJMethod *m, const MJBlock *b,
                 _PyJitRef sval = _PyJitIR_Operands(ir, &ir->ins[st_k])[1];
                 if (sval != vref &&
                     mj_verify_strip_dup(ir, sval) == vroot &&
-                    mj_verify_slot_unchanged_between(m, ir, st_k, k, dst_sl))
+                    mj_verify_slot_unchanged_between(m, lc, ir, st_k, k, dst_sl))
                 {
                     return 1;
                 }
@@ -445,7 +1071,7 @@ mj_verify_safe_dealloc_operand(const MJMethod *m, const MJBlock *b,
             }
         }
         if (ir->ins[orig].op == _PyJIT_OP_trace_TplLoad &&
-            mj_verify_tpl_has_leaf_evidence(m, (int)ir->ins[orig].imm))
+            mj_verify_slot_leaf_at(m, lc, b, orig, 1, (int)ir->ins[orig].imm))
         {
             return 1;
         }
@@ -458,17 +1084,17 @@ mj_verify_safe_dealloc_operand(const MJMethod *m, const MJBlock *b,
         {
             return 1;
         }
-        return mj_verify_slot_has_leaf_evidence(m, src_sl);
+        return mj_verify_slot_leaf_at(m, lc, b, vref, 0, src_sl);
     }
     if (src_ins->op == _PyJIT_OP_trace_TplLoad) {
-        return mj_verify_tpl_has_leaf_evidence(m, (int)src_ins->imm);
+        return mj_verify_slot_leaf_at(m, lc, b, vref, 1, (int)src_ins->imm);
     }
     return 0;
 }
 
 static void
-mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
-                   MJVerifyStage stage, const char *detail)
+mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
+                   const MJBlock *b, MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
     uint32_t nb = m->nblocks;
@@ -580,7 +1206,7 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                                     bi, k, (long long)cimm);
                     const _PyJitIns *src_ins = &ir->ins[args[0]];
                     MJ_VERIFY_CHECK(
-                        mj_verify_safe_dealloc_operand(m, b, k, args[0]),
+                        mj_verify_safe_dealloc_operand(m, lc, b, k, args[0]),
                         "B%u %%%u (V63): SAFE_DEALLOC own.Close operand %%%u (%s) lacks leaf/uncounted/refcnt proof",
                         bi, k, (unsigned)args[0], _PyJit_Ops[src_ins->op].name);
                 }
@@ -1568,7 +2194,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
             }
         }
         MJ_VERIFY_CHECK(has_tuple_guard && has_size_guard,
-                        "viter[%d] (V57/P2-10): pair-captured header B%d missing "
+                        "viter[%d] (V57): pair-captured header B%d missing "
                         "def-use PyTuple_Type/Tuple_size==2 guard chain on it_slot=%d "
                         "(type=%d size=%d)",
                         vid, vl->header_bid, (int)vl->it_slot,
@@ -1912,6 +2538,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
 
     int has_lease = 0;
     int has_tpl_load = 0;
+    MJVerifyLeafCache leaf_cache = {0};
     while (qh < qt) {
         uint32_t bi = q[qh++];
         const MJBlock *b = &m->blocks[bi];
@@ -1933,7 +2560,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                         "B%u nguards=%u > guards_cap=%u",
                         bi, (unsigned)b->nguards, (unsigned)b->guards_cap);
 
-        mj_verify_block_ir(m, b, stage, detail);
+        mj_verify_block_ir(m, &leaf_cache, b, stage, detail);
 
         if (b->term == MJ_TERM_CASES &&
             b->u.cases.call_op == _PyJIT_OP_obj_BufferLeaseAcquire2D)
@@ -2000,6 +2627,8 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
             mj_verify_block_targets(m, b, stage, detail);
         }
     }
+
+    mj_verify_leaf_cache_free(&leaf_cache);
 
     /* Rule V51: virtual-iterator header/body materialization invariant. */
     if (m->nviter_loops > 0) {
@@ -2249,33 +2878,17 @@ mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
     return 0;
 }
 
-static int
-mj_v66_snap_captures_owner(const _PyJitIR *ir, const _PyJitSnap *sn,
-                           uint32_t k, const _PyJitRef *owner_of, _PyJitRef o)
-{
-    uint32_t first = sn->homes;
-    uint32_t end = first + sn->nhomes;
-    if (end > ir->nhomes) {
-        end = ir->nhomes;
-    }
-    for (uint32_t h = first; h < end; h++) {
-        _PyJitRef r = ir->homes[h].value;
-        if (r < k && owner_of[r] == o) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 /* Verify ownership obligations at guard instruction `k`'s departure without
- * conflating snapshot captures with fallthrough ownership state.  Returns 0
+ * conflating snapshot captures with fallthrough ownership state.  Counts
+ * unique RESTORE_STORE ownership transfers per owned SSA temp so duplicate
+ * owning homes and dropped deferred stores are both caught.  Returns 0
  * normally, or -1 if fact-table OOM prevents completing the check. */
 static int
 mj_v66_check_guard_departure(const MJMethod *m, const MJBlock *b, uint32_t k,
                              uint16_t snap_idx, const _PyJitRef *owner_of,
-                             const uint8_t *state, _PyJitFacts *v66_facts,
-                             int *v66_facts_ready, MJVerifyStage stage,
-                             const char *detail)
+                             const uint8_t *state, uint8_t *snap_transfers,
+                             _PyJitFacts *v66_facts, int *v66_facts_ready,
+                             MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
     const _PyJitIR *ir = b->ir;
@@ -2289,31 +2902,57 @@ mj_v66_check_guard_departure(const MJMethod *m, const MJBlock *b, uint32_t k,
         end = ir->nhomes;
     }
     for (uint32_t h = first; h < end; h++) {
-        _PyJitRef r = ir->homes[h].value;
+        const _PyJitHome *hm = &ir->homes[h];
+        _PyJitRef r = hm->value;
         if (r < k && owner_of[r] != _PyJIT_NO_REF) {
             _PyJitRef o = owner_of[r];
             MJ_VERIFY_CHECK(state[o] != 2,
-                            "B%u %%%u (V66/B3): guard snap %u home uses closed owned SSA temp %%%u",
+                            "B%u %%%u (V66): guard snap %u home uses closed owned SSA temp %%%u",
                             bi, k, (unsigned)snap_idx, (unsigned)o);
+            if (hm->restore == _PyJIT_RESTORE_STORE &&
+                snap_transfers[o] < UINT8_MAX)
+            {
+                snap_transfers[o]++;
+            }
         }
     }
+    int rc = 0;
     for (uint32_t o = 0; o < k; o++) {
-        if (state[o] != 1) {
-            continue;
+        uint8_t ntr = snap_transfers[o];
+        if (ntr == 0) {
+            if (state[o] != 1) {
+                continue;
+            }
+            int unc = mj_v66_is_uncounted_at(b, o, k, v66_facts, v66_facts_ready);
+            if (unc < 0) {
+                rc = -1;
+                break;
+            }
+            MJ_VERIFY_CHECK(unc != 0,
+                            "B%u %%%u (V66): guard snap %u departs with leaked owned SSA temp %%%u (%s)",
+                            bi, k, (unsigned)snap_idx, (unsigned)o,
+                            _PyJit_Ops[ir->ins[o].op].name);
         }
-        if (mj_v66_snap_captures_owner(ir, sn, k, owner_of, (_PyJitRef)o)) {
-            continue;
+        else if (ntr > 1 || state[o] == 3) {
+            int unc = mj_v66_is_uncounted_at(b, o, k, v66_facts, v66_facts_ready);
+            if (unc < 0) {
+                rc = -1;
+                break;
+            }
+            MJ_VERIFY_CHECK(unc != 0,
+                            "B%u %%%u (V66): guard snap %u transfers owned SSA temp %%%u (%s) %u times (state=%u)",
+                            bi, k, (unsigned)snap_idx, (unsigned)o,
+                            _PyJit_Ops[ir->ins[o].op].name,
+                            (unsigned)ntr, (unsigned)state[o]);
         }
-        int unc = mj_v66_is_uncounted_at(b, o, k, v66_facts, v66_facts_ready);
-        if (unc < 0) {
-            return -1;
-        }
-        MJ_VERIFY_CHECK(unc != 0,
-                        "B%u %%%u (V66/B3): guard snap %u departs with leaked owned SSA temp %%%u (%s)",
-                        bi, k, (unsigned)snap_idx, (unsigned)o,
-                        _PyJit_Ops[ir->ins[o].op].name);
     }
-    return 0;
+    for (uint32_t h = first; h < end; h++) {
+        _PyJitRef r = ir->homes[h].value;
+        if (r < k && owner_of[r] != _PyJIT_NO_REF) {
+            snap_transfers[owner_of[r]] = 0;
+        }
+    }
+    return rc;
 }
 
 static void
@@ -2554,6 +3193,7 @@ mj_v66_step_consume(const MJMethod *m, const MJBlock *b, uint32_t k,
  * zero leaked owned SSA temps. */
 static void
 mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
+                                  const uint8_t *skip_ins,
                                   MJVerifyStage stage, const char *detail)
 {
     uint32_t bi = b->id;
@@ -2578,18 +3218,25 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
 
     _PyJitRef owner_stack[512];
     uint8_t state_stack[512];
+    uint8_t xfer_stack[512];
     _PyJitRef *owner_of = (nins <= 512)
         ? owner_stack
         : PyMem_RawMalloc((size_t)nins * sizeof(_PyJitRef));
     uint8_t *state = (nins <= 512)
         ? state_stack
         : PyMem_RawMalloc((size_t)nins);
-    if (owner_of == NULL || state == NULL) {
+    uint8_t *snap_transfers = (nins <= 512)
+        ? xfer_stack
+        : PyMem_RawMalloc((size_t)nins);
+    if (owner_of == NULL || state == NULL || snap_transfers == NULL) {
         if (owner_of != owner_stack) {
             PyMem_RawFree(owner_of);
         }
         if (state != state_stack) {
             PyMem_RawFree(state);
+        }
+        if (snap_transfers != xfer_stack) {
+            PyMem_RawFree(snap_transfers);
         }
         /* Allocation failure is resource exhaustion, not invalid IR. */
         return;
@@ -2597,6 +3244,7 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
     for (uint32_t k = 0; k < nins; k++) {
         owner_of[k] = _PyJIT_NO_REF;
         state[k] = 0;
+        snap_transfers[k] = 0;
     }
 
     _PyJitRef slot_owner[MJ_DEAD_STORE_SLOTS];
@@ -2610,6 +3258,13 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         const _PyJitIns *ins = &ir->ins[k];
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+
+        if (skip_ins != NULL && skip_ins[k]) {
+            MJ_VERIFY_CHECK(ins->snap == _PyJIT_NO_SNAP,
+                            "B%u %%%u (V66): skipped instruction must not carry a guard snapshot",
+                            bi, k);
+            continue;
+        }
 
         for (int i = 0; i < ins->nargs; i++) {
             _PyJitRef r = args[i];
@@ -2630,8 +3285,8 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         }
         if (ins->snap != _PyJIT_NO_SNAP &&
             mj_v66_check_guard_departure(m, b, k, ins->snap, owner_of, state,
-                                         &v66_facts, &v66_facts_ready, stage,
-                                         detail) < 0)
+                                         snap_transfers, &v66_facts,
+                                         &v66_facts_ready, stage, detail) < 0)
         {
             goto cleanup;
         }
@@ -2664,6 +3319,9 @@ cleanup:
     if (state != state_stack) {
         PyMem_RawFree(state);
     }
+    if (snap_transfers != xfer_stack) {
+        PyMem_RawFree(snap_transfers);
+    }
 }
 
 static void
@@ -2675,8 +3333,34 @@ mj_verify_guard_and_owner_balance_v66(const MJMethod *m, const uint8_t *reach,
     for (uint32_t bi = 0; bi < limit; bi++) {
         if (reach[bi]) {
             mj_verify_block_guard_coupling_v61(m, &m->blocks[bi], stage, detail);
-            mj_verify_block_owner_balance_v66(m, &m->blocks[bi], stage, detail);
+            mj_verify_block_owner_balance_v66(m, &m->blocks[bi], NULL,
+                                              stage, detail);
         }
+    }
+}
+
+void
+_PyMethodJit_VerifySnapPlanV66(const MJMethod *m, const uint8_t *reachable,
+                               const MJSnapPlan *plan)
+{
+    if (m == NULL || reachable == NULL || plan == NULL ||
+        plan->blocks == NULL || m->nblocks == 0)
+    {
+        return;
+    }
+    uint32_t limit = m->nblocks < plan->nblocks ? m->nblocks : plan->nblocks;
+    for (uint32_t bi = 0; bi < limit; bi++) {
+        if (!reachable[bi]) {
+            continue;
+        }
+        const MJSnapBlockPlan *bp = &plan->blocks[bi];
+        if (bp->nskipped == 0 && !bp->has_snaps) {
+            continue;
+        }
+        mj_verify_block_guard_coupling_v61(m, &m->blocks[bi],
+                                           MJ_VERIFY_PRE_CODEGEN, "snap-plan");
+        mj_verify_block_owner_balance_v66(m, &m->blocks[bi], bp->skip_ins,
+                                          MJ_VERIFY_PRE_CODEGEN, "snap-plan");
     }
 }
 

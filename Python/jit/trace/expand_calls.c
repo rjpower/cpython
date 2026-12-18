@@ -933,6 +933,9 @@ static _PyJitRef
 trace_sink_emit_dup(void *ctx, _PyJitRef val)
 {
     compiler *c = (compiler *)ctx;
+    if (failed(c) || val == _PyJIT_NO_REF || val >= c->ir->nins) {
+        return _PyJIT_NO_REF;
+    }
     if (uncounted(c, val)) {
         return val;
     }
@@ -962,6 +965,11 @@ trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
                             _PyJitRef owned_val)
 {
     compiler *c = (compiler *)ctx;
+    if (failed(c) || base_ptr == _PyJIT_NO_REF ||
+        owned_val == _PyJIT_NO_REF || owned_val >= c->ir->nins)
+    {
+        return;
+    }
     uint8_t own = uncounted(c, owned_val) ? _PyJIT_OWN_NONE : _PyJIT_OWN_OWNED;
     (void)emit_node(c, _PyJitB_mem_Store64(base_ptr, owned_val, byte_off),
                     _PyJIT_REP_NONE, own,
@@ -979,14 +987,17 @@ static int
 trace_sink_emit_close(void *ctx, _PyJitRef owned_val)
 {
     compiler *c = (compiler *)ctx;
+    if (failed(c) || owned_val == _PyJIT_NO_REF || owned_val >= c->ir->nins) {
+        return -1;
+    }
     if (uncounted(c, owned_val)) {
         pending_remove(c, owned_val);
-    if (owned_val < c->ir->nins &&
-        c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
-        c->ir->ins[owned_val].nargs == 1)
-    {
-        pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
-    }
+        if (owned_val < c->ir->nins &&
+            c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
+            c->ir->ins[owned_val].nargs == 1)
+        {
+            pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
+        }
         return 0;
     }
     if (!c->w.published) {
@@ -1778,25 +1789,42 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
             *out_payload = _PyJIT_NO_REF;
             return 1;
         }
-        if (rtp == &PyLong_Type) {
-            uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE,
-                                                   c->w.entry->word);
-            if (failed(c)) {
-                return -1;
-            }
-            _PyJitRef bargs[3] = { obj_val, key_val, val_val };
-            (void)emit(c, _PyJIT_OP_obj_BufferSet1D, _PyJIT_REP_NONE,
-                       _PyJIT_OWN_NONE, _PyJIT_NO_REF, snap, 0, 0, bargs, 3);
-            if (failed(c)) {
-                return -1;
-            }
-            c->w.effect = 1;
-            *out_payload = _PyJIT_NO_REF;
-            return 1;
-        }
         return 0;
     }
-    if (_PyType_IsNativeBufferStoreEligible(ltp) && rtp == &PyLong_Type) {
+    if (_PyType_IsNativeBufferStoreEligible(ltp) && rtp == &PyLong_Type &&
+        ltp->tp_version_tag != 0)
+    {
+        /* Guard exact receiver type/version before calling obj.BufferSet1D so
+         * pure-C buffer subclasses overriding __setitem__ are never bypassed. */
+        if (_PyTraceExpand_KindGuard(c, obj_val, _PyJIT_KIND_OBJECT,
+                                     c->w.entry->word) < 0)
+        {
+            return -1;
+        }
+        _PyJitRef obj_p = emit_node(c, _PyJitB_val_AsObject(obj_val),
+                                    _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                                    _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef tp = emit_node(
+            c, _PyJitB_obj_LoadField(obj_p, _PyJIT_NO_REF,
+                                     _PyJIT_FIELD_Object_type, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef ver = emit_node(
+            c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
+                                     _PyJIT_FIELD_Type_version, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        uint8_t vrep = c->ir->ins[ver].rep;
+        _PyJitRef tp_ok = emit_node(
+            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)ltp->tp_version_tag)),
+            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, tp_ok, 1, 0) < 0) {
+            return -1;
+        }
         uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE,
                                                c->w.entry->word);
         if (failed(c)) {

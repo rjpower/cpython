@@ -60,6 +60,21 @@ typedef struct {
 extern int _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
                                    int32_t w0_entry_block, MJSnapPlan *plan);
 
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+/* Verify V66 SSA owner balance against finalized snapshot plans and skipped
+ * deferred stores, enforcing unique RESTORE_STORE ownership transfers. */
+extern void _PyMethodJit_VerifySnapPlanV66(const MJMethod *m,
+                                           const uint8_t *reachable,
+                                           const MJSnapPlan *plan);
+#else
+static inline void
+_PyMethodJit_VerifySnapPlanV66(const MJMethod *Py_UNUSED(m),
+                               const uint8_t *Py_UNUSED(reachable),
+                               const MJSnapPlan *Py_UNUSED(plan))
+{
+}
+#endif
+
 /* Extend live intervals (`end[]` and `uses[]`) for all snapshot home refs in
  * block `b` so every deferred value stays live strictly past every guard that
  * references it (preventing checked ops from overwriting home registers), and

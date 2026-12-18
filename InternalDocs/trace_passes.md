@@ -84,7 +84,7 @@ snapshot, a keeper, a field id and one 64-bit immediate.
 
 **Views and builders.**  Every op names its operands and its immediate:
 a `.rop` row by its signature, a built-in or `trace` op by its row in
-`Tools/cases_generator/rop_trace_ops.py`.  The generator writes
+`Tools/cases_generator/rop_jit_ops.py`.  The generator writes
 `Include/internal/pycore_trace_views.h` from those names:
 - a view, read with `_PyTraceV_<op>_of(ir, k)`, a struct of the
   instruction's named operands and immediate (`v.a`, `v.b`, a constant's
@@ -485,7 +485,7 @@ trace compiler needs no hand-written code for it: the passes read its
 contract.
 
 - **The copy.**  The generator writes the row's copy by the conventions
-  in the docstring of `Tools/cases_generator/rop_trace_ops.py`: a struct
+  in the docstring of `Tools/cases_generator/rop_jit_ops.py`: a struct
   by pointer to a `trace.Slot`, a second payload word through an out
   slot, a span that holds its container as one more case.  A row whose
   copy cannot be written is listed at the end of

@@ -5174,6 +5174,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
         {
             return -1;
         }
+        _PyMethodJit_VerifySnapPlanV66(m, ec->reachable, &ec->snap_plan);
     }
 
     int has_any_call = 0;

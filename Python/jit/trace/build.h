@@ -576,6 +576,9 @@ konst(compiler *c, uint8_t rep, int64_t v)
 static inline int
 uncounted(compiler *c, _PyJitRef r)
 {
+    if (r == _PyJIT_NO_REF || r >= c->ir->nins) {
+        return 0;
+    }
     return _PyJitFacts_Uncounted(_PyTraceEmit_Facts(c->em), r, c->ir->nins);
 }
 

@@ -722,20 +722,33 @@ _PyRop_BuildTemplate(PyValueBorrow strings, PyValueBorrow interpolations)
 /* ---- Generic C Buffer Protocol 1D/2D typed scalar indexing helpers ---- */
 
 static int
-rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize)
+rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize,
+                        int allow_std_prefix)
 {
     if (fmt == NULL) {
         return itemsize == 1 ? _Py_BUF_FMT_U8 : _Py_BUF_FMT_UNSUPPORTED;
     }
     char c = fmt[0];
-    if (c == '@' || c == '='
+    if (c == '\0') {
+        return _Py_BUF_FMT_UNSUPPORTED;
+    }
+    int native_size = 1;
+    if (c == '@') {
+        c = fmt[1];
+        if (c == '\0' || fmt[2] != '\0') {
+            return _Py_BUF_FMT_UNSUPPORTED;
+        }
+    }
+    else if (allow_std_prefix &&
+             (c == '='
 #ifndef WORDS_BIGENDIAN
-        || c == '<'
+              || c == '<'
 #else
-        || c == '>'
+              || c == '>'
 #endif
-        )
+              ))
     {
+        native_size = 0;
         c = fmt[1];
         if (c == '\0' || fmt[2] != '\0') {
             return _Py_BUF_FMT_UNSUPPORTED;
@@ -745,25 +758,68 @@ rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize)
         return _Py_BUF_FMT_UNSUPPORTED;
     }
     switch (c) {
-        case 'd': return itemsize == (Py_ssize_t)sizeof(double) ? _Py_BUF_FMT_F64 : 0;
-        case 'f': return itemsize == (Py_ssize_t)sizeof(float) ? _Py_BUF_FMT_F32 : 0;
-        case 'q': return itemsize == 8 ? _Py_BUF_FMT_I64 : 0;
-        case 'l':
-            if (itemsize == 8) return _Py_BUF_FMT_I64;
-            if (itemsize == 4) return _Py_BUF_FMT_I32;
-            return 0;
-        case 'i': return itemsize == 4 ? _Py_BUF_FMT_I32 : 0;
-        case 'h': return itemsize == 2 ? _Py_BUF_FMT_I16 : 0;
-        case 'b': return itemsize == 1 ? _Py_BUF_FMT_I8 : 0;
-        case 'B': return itemsize == 1 ? _Py_BUF_FMT_U8 : 0;
-        case 'H': return itemsize == 2 ? _Py_BUF_FMT_U16 : 0;
-        case 'I': return itemsize == 4 ? _Py_BUF_FMT_U32 : 0;
-        case 'L':
-            if (itemsize == 8) return _Py_BUF_FMT_U64;
-            if (itemsize == 4) return _Py_BUF_FMT_U32;
-            return 0;
-        case 'Q': return itemsize == 8 ? _Py_BUF_FMT_U64 : 0;
-        default: return _Py_BUF_FMT_UNSUPPORTED;
+        case 'd': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(double) : 8;
+            return (itemsize == expected && expected == (Py_ssize_t)sizeof(double))
+                ? _Py_BUF_FMT_F64 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'f': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(float) : 4;
+            return (itemsize == expected && expected == (Py_ssize_t)sizeof(float))
+                ? _Py_BUF_FMT_F32 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'q': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(long long) : 8;
+            return (itemsize == expected && expected == 8)
+                ? _Py_BUF_FMT_I64 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'l': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(long) : 4;
+            if (itemsize != expected) {
+                return _Py_BUF_FMT_UNSUPPORTED;
+            }
+            return expected == 8 ? _Py_BUF_FMT_I64 :
+                   expected == 4 ? _Py_BUF_FMT_I32 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'i': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(int) : 4;
+            return (itemsize == expected && expected == 4)
+                ? _Py_BUF_FMT_I32 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'h': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(short) : 2;
+            return (itemsize == expected && expected == 2)
+                ? _Py_BUF_FMT_I16 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'b':
+            return itemsize == 1 ? _Py_BUF_FMT_I8 : _Py_BUF_FMT_UNSUPPORTED;
+        case 'B':
+            return itemsize == 1 ? _Py_BUF_FMT_U8 : _Py_BUF_FMT_UNSUPPORTED;
+        case 'H': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(unsigned short) : 2;
+            return (itemsize == expected && expected == 2)
+                ? _Py_BUF_FMT_U16 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'I': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(unsigned int) : 4;
+            return (itemsize == expected && expected == 4)
+                ? _Py_BUF_FMT_U32 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'L': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(unsigned long) : 4;
+            if (itemsize != expected) {
+                return _Py_BUF_FMT_UNSUPPORTED;
+            }
+            return expected == 8 ? _Py_BUF_FMT_U64 :
+                   expected == 4 ? _Py_BUF_FMT_U32 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        case 'Q': {
+            Py_ssize_t expected = native_size ? (Py_ssize_t)sizeof(unsigned long long) : 8;
+            return (itemsize == expected && expected == 8)
+                ? _Py_BUF_FMT_U64 : _Py_BUF_FMT_UNSUPPORTED;
+        }
+        default:
+            return _Py_BUF_FMT_UNSUPPORTED;
     }
 }
 
@@ -960,7 +1016,8 @@ _PyRop_BufferSet1D(PyValueBorrow self, PyValueBorrow idx, PyValueBorrow val)
             i += n0;
         }
         if ((size_t)i < (size_t)n0) {
-            int fmt = rop_parse_buffer_format(view.format, view.itemsize);
+            int fmt = rop_parse_buffer_format(view.format, view.itemsize,
+                                              !PyMemoryView_Check(obj));
             if (fmt != _Py_BUF_FMT_UNSUPPORTED) {
                 char *dst = (char *)view.buf + i * view.strides[0];
                 ok = rop_buffer_store_scalar(dst, fmt, val);
@@ -1004,7 +1061,8 @@ _PyRop_BufferSet2D(PyValueBorrow self, PyValueBorrow i0, PyValueBorrow i1,
             j += n1;
         }
         if ((size_t)i < (size_t)n0 && (size_t)j < (size_t)n1) {
-            int fmt = rop_parse_buffer_format(view.format, view.itemsize);
+            int fmt = rop_parse_buffer_format(view.format, view.itemsize,
+                                              !PyMemoryView_Check(obj));
             if (fmt != _Py_BUF_FMT_UNSUPPORTED) {
                 char *dst = (char *)view.buf +
                             i * view.strides[0] + j * view.strides[1];
@@ -1040,7 +1098,8 @@ _PyRop_BufferGet1D(PyValueBorrow self, PyValueBorrow idx)
             i += n0;
         }
         if ((size_t)i < (size_t)n0) {
-            int fmt = rop_parse_buffer_format(view.format, view.itemsize);
+            int fmt = rop_parse_buffer_format(view.format, view.itemsize,
+                                              !PyMemoryView_Check(obj));
             const char *src = (const char *)view.buf + i * view.strides[0];
             switch (fmt) {
                 case _Py_BUF_FMT_F64: {
@@ -1142,7 +1201,8 @@ _PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
         PyBuffer_Release(&L->view);
         return false;
     }
-    int fmt = rop_parse_buffer_format(L->view.format, L->view.itemsize);
+    int fmt = rop_parse_buffer_format(L->view.format, L->view.itemsize,
+                                      !PyMemoryView_Check(obj));
     if (fmt != _Py_BUF_FMT_F64 && fmt != _Py_BUF_FMT_I64 &&
         fmt != _Py_BUF_FMT_I32 && fmt != _Py_BUF_FMT_U8)
     {

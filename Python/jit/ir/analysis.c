@@ -1,7 +1,7 @@
 /*
  * Owns shared SSA IR field-access decoding, fresh-object aliasing, effect queries, and assert sink-ownership checks.
  * Layer 1 — provides target-agnostic IR memory and ownership queries consumed by both tiers.
- * Invariant — every query is O(1) or bounded by field-word count with no mutation of IR state.
+ * Invariant — queries are read-only and run in O(1), chain-depth, or field-word time without mutating IR.
  * Excludes trace-pass ROOTS, USES, and WRITES indices, which live in trace/passes/analysis.c.
  */
 

@@ -901,14 +901,42 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
                 return -1;
             }
         }
-        else if (is_mv_1d) {
-            is_native_1d = 1;
-        }
         else {
             return 0;
         }
     }
     if (is_native_1d) {
+        /* Guard exact receiver type/version before calling obj.BufferGet1D so
+         * pure-C buffer subclasses overriding __getitem__ are never bypassed. */
+        if (_PyTraceExpand_KindGuard(c, obj_v, _PyJIT_KIND_OBJECT,
+                                     c->w.entry->word) < 0)
+        {
+            return -1;
+        }
+        _PyJitRef obj_p = emit_node(c, _PyJitB_val_AsObject(obj_v),
+                                    _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                                    _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef tp = emit_node(
+            c, _PyJitB_obj_LoadField(obj_p, _PyJIT_NO_REF,
+                                     _PyJIT_FIELD_Object_type, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        _PyJitRef ver = emit_node(
+            c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
+                                     _PyJIT_FIELD_Type_version, -1),
+            _PyJIT_REP_NONE, _PyJIT_OWN_NONE,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        uint8_t vrep = c->ir->ins[ver].rep;
+        _PyJitRef tp_ok = emit_node(
+            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)fb->lhs_version)),
+            _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
+            _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, tp_ok, 1, 0) < 0) {
+            return -1;
+        }
         _PyJitRef bargs[2] = { obj_v, key_v };
         res = emit(c, _PyJIT_OP_obj_BufferGet1D, _PyJIT_REP_WORD,
                    _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP,

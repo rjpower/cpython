@@ -1,7 +1,7 @@
 /*
  * Owns trace-pass lazy analyses for ROOTS, USES, and WRITES indices.
  * Layer 1 — backs emit-time rule queries and whole-trace optimization passes.
- * Invariant — each analysis builds in linear time and answers queries in O(1) or O(log n).
+ * Invariant — each index builds in linear time and queries in O(1) or O(log n + k) across skipped writes.
  * Excludes shared IR alias and effect primitives, which live in Python/jit/ir/analysis.c.
  */
 

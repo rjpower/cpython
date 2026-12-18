@@ -332,6 +332,18 @@ extern int _PyDict_Pop_KnownHash(
     Py_hash_t hash,
     PyObject **result);
 
+/* Remove the entry in a combined dict whose cached hash matches hash and
+ * whose mapped value is expected_value by object identity, without invoking
+ * user __eq__ callbacks.  Transfers owned removed key/value into *key_out /
+ * *value_out when non-NULL so callers can defer decrefs until invariants are
+ * restored.  Returns 1 if removed, 0 if absent. */
+PyAPI_FUNC(int) _PyDict_PopByValueIdentity_KnownHash_LockHeld(
+    PyDictObject *dict,
+    Py_hash_t hash,
+    PyObject *expected_value,
+    PyValue *key_out,
+    PyObject **value_out);
+
 extern void _PyDict_Clear_LockHeld(PyObject *op);
 
 #ifdef Py_GIL_DISABLED

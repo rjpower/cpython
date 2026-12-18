@@ -6494,6 +6494,94 @@ _PyDict_Pop_KnownHash(PyDictObject *mp, PyObject *key, Py_hash_t hash,
                               NULL, result);
 }
 
+int
+_PyDict_PopByValueIdentity_KnownHash_LockHeld(PyDictObject *mp,
+                                              Py_hash_t hash,
+                                              PyObject *expected_value,
+                                              PyValue *key_out,
+                                              PyObject **value_out)
+{
+    assert(PyDict_CheckExact(mp));
+    assert(!_PyDict_HasSplitTable(mp));
+    assert(can_modify_dict(mp));
+    if (key_out != NULL) {
+        *key_out = PyValue_NULL;
+    }
+    if (value_out != NULL) {
+        *value_out = NULL;
+    }
+    if (mp->ma_used == 0) {
+        return 0;
+    }
+    PyDictKeysObject *dk = mp->ma_keys;
+    size_t mask = DK_MASK(dk);
+    size_t perturb = (size_t)hash;
+    size_t i = dict_initial_index(dk, hash, mask);
+    PyValueBorrow expected = PyValue_FromObjectBorrow(expected_value);
+    for (;;) {
+        Py_ssize_t ix = dictkeys_get_index(dk, i);
+        if (ix == DKIX_EMPTY) {
+            return 0;
+        }
+        if (ix >= 0) {
+            PyValue old_key = PyValue_NULL;
+            PyValue old_val = PyValue_NULL;
+            int matched = 0;
+            if (DK_IS_UNICODE(dk)) {
+                PyDictUnicodeEntry *ep = &DK_UNICODE_ENTRIES(dk)[ix];
+                if (_PyValue_IsSameWord(ep->me_value, expected) &&
+                    unicode_get_hash(ep->me_key) == hash)
+                {
+                    old_key = dict_take_unicode_key(ep->me_key);
+                    old_val = ep->me_value;
+                    FT_ATOMIC_STORE_UINT32_RELAXED(dk->dk_version, 0);
+                    STORE_KEY(ep, NULL);
+                    STORE_VALUE(ep, PyValue_NULL);
+                    matched = 1;
+                }
+            }
+            else {
+                PyDictKeyEntry *ep = &DK_ENTRIES(dk)[ix];
+                if (ep->me_hash == hash &&
+                    _PyValue_IsSameWord(ep->me_value, expected))
+                {
+                    old_key = ep->me_key;
+                    old_val = ep->me_value;
+                    FT_ATOMIC_STORE_UINT32_RELAXED(dk->dk_version, 0);
+                    STORE_KEY(ep, PyValue_NULL);
+                    STORE_VALUE(ep, PyValue_NULL);
+                    STORE_HASH(ep, 0);
+                    matched = 1;
+                }
+            }
+            if (matched) {
+                dictkeys_set_index(dk, i, DKIX_DUMMY);
+                STORE_USED(mp, mp->ma_used - 1);
+                if (mp->_ma_watcher_tag & DICT_WATCHER_MASK) {
+                    _PyDict_NotifyEvent(PyDict_EVENT_DELETED, mp,
+                                        PyValue_Borrow(old_key),
+                                        PyValue_NULL);
+                }
+                if (key_out != NULL) {
+                    *key_out = old_key;
+                }
+                else {
+                    PyValue_XCLOSE(old_key);
+                }
+                if (value_out != NULL) {
+                    *value_out = PyValue_AsKnownObjectSteal(old_val);
+                }
+                else {
+                    PyValue_XCLOSE(old_val);
+                }
+                return 1;
+            }
+        }
+        perturb >>= PERTURB_SHIFT;
+        i = mask & (i * 5 + perturb + 1);
+    }
+}
+
 static int
 pop_lock_held(PyDictObject *dict, PyValueBorrow key, PyValue *value_out,
               PyObject **object_out)

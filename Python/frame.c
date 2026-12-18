@@ -1,6 +1,7 @@
 #define _PY_INTERPRETER
 
 #include "Python.h"
+#include "pycore_ceval.h"         // _PyEvalActivation
 #include "pycore_frame.h"         // _PyFrame_New_NoTrack()
 #include "pycore_gc.h"            // _PyGC_VisitFrameStack()
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
@@ -409,19 +410,166 @@ PyUnstable_InterpreterFrame_GetLine(_PyInterpreterFrame *frame)
                             PyUnstable_InterpreterFrame_GetLasti(frame));
 }
 
-void
-_PyFrame_OwnCodeOfFunction(PyInterpreterState *interp, PyFunctionObject *func)
+typedef struct _PySuspendedCodeNode {
+    PyCodeObject *code;
+    struct _PySuspendedCodeNode *next;
+} _PySuspendedCodeNode;
+
+static uint32_t
+count_visible_activations_locked(PyInterpreterState *interp)
+{
+    uint32_t visible = 0;
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL; a = a->previous)
+        {
+            visible++;
+        }
+    }
+    return visible;
+}
+
+static uint32_t
+load_eval_activations(const PyInterpreterState *interp)
+{
+#ifdef Py_GIL_DISABLED
+    return _Py_atomic_load_uint32(&interp->ceval.eval_activations);
+#else
+    return interp->ceval.eval_activations;
+#endif
+}
+
+bool
+_PyEval_HasSuspendedActivations(PyInterpreterState *interp)
 {
     HEAD_LOCK(interp->runtime);
-    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
-        for (_PyInterpreterFrame *f = ts->current_frame; f != NULL; f = f->previous) {
-            if (f->owner == FRAME_OWNED_BY_THREAD && f->f_funcobj == func &&
-                !_PyFrame_OwnsCode(f))
-            {
+    uint32_t visible = count_visible_activations_locked(interp);
+    uint32_t active = load_eval_activations(interp);
+    HEAD_UNLOCK(interp->runtime);
+#ifndef Py_GIL_DISABLED
+    assert(visible <= active);
+#endif
+    return visible < active;
+}
+
+static void
+own_code_in_chain(_PyInterpreterFrame *f, PyFunctionObject *func)
+{
+    for (; f != NULL; f = f->previous) {
+        if (f->owner == FRAME_OWNED_BY_THREAD && f->f_funcobj == func &&
+            !_PyFrame_OwnsCode(f))
+        {
+            Py_INCREF(f->f_executable);
+            _PyFrame_SetOwnsCode(f);
+        }
+    }
+}
+
+static void
+own_mismatched_code_in_chain(_PyInterpreterFrame *f)
+{
+    for (; f != NULL; f = f->previous) {
+        if (f->owner == FRAME_OWNED_BY_THREAD && !_PyFrame_OwnsCode(f) &&
+            f->f_executable != NULL)
+        {
+            PyObject *func_code = f->f_funcobj != NULL
+                ? FT_ATOMIC_LOAD_PTR_ACQUIRE(f->f_funcobj->func_code)
+                : NULL;
+            if (func_code != (PyObject *)f->f_executable) {
                 Py_INCREF(f->f_executable);
                 _PyFrame_SetOwnsCode(f);
             }
         }
     }
+}
+
+void
+_PyFrame_OwnCodeOfFunction(PyInterpreterState *interp, PyFunctionObject *func,
+                           PyCodeObject *old_code)
+{
+    uint32_t visible = 0;
+    HEAD_LOCK(interp->runtime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        own_code_in_chain(ts->current_frame, func);
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL; a = a->previous)
+        {
+            visible++;
+            own_code_in_chain(a->entry.frame.previous, func);
+        }
+    }
+    uint32_t active = load_eval_activations(interp);
     HEAD_UNLOCK(interp->runtime);
+#ifndef Py_GIL_DISABLED
+    assert(visible <= active);
+#endif
+    if (visible < active && old_code != NULL) {
+        /* A suspended C-stack activation hides its frame chain from the walk
+         * above.  Retain old_code until every activation is visible again and
+         * _PyFrame_DrainSuspendedCodes() can promote any resumed borrowing
+         * frames before dropping the deferred reference. */
+        _PySuspendedCodeNode *node = PyMem_RawMalloc(sizeof(*node));
+        if (node != NULL) {
+            node->code = (PyCodeObject *)Py_NewRef((PyObject *)old_code);
+            node->next = interp->ceval.suspended_codes;
+            interp->ceval.suspended_codes = node;
+        }
+        else {
+            Py_INCREF(old_code);
+        }
+    }
+}
+
+void
+_PyFrame_DrainSuspendedCodes(PyInterpreterState *interp)
+{
+    if (interp == NULL || interp->ceval.suspended_codes == NULL) {
+        return;
+    }
+    HEAD_LOCK(interp->runtime);
+    uint32_t visible = count_visible_activations_locked(interp);
+    uint32_t active = load_eval_activations(interp);
+    if (visible < active) {
+        HEAD_UNLOCK(interp->runtime);
+        return;
+    }
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        own_mismatched_code_in_chain(ts->current_frame);
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL; a = a->previous)
+        {
+            own_mismatched_code_in_chain(a->entry.frame.previous);
+        }
+    }
+    _PySuspendedCodeNode *nodes = interp->ceval.suspended_codes;
+    interp->ceval.suspended_codes = NULL;
+    HEAD_UNLOCK(interp->runtime);
+
+    PyObject *exc = PyErr_GetRaisedException();
+    while (nodes != NULL) {
+        _PySuspendedCodeNode *next = nodes->next;
+        Py_DECREF(nodes->code);
+        PyMem_RawFree(nodes);
+        nodes = next;
+    }
+    PyErr_SetRaisedException(exc);
+}
+
+void
+_PyFrame_FiniSuspendedCodes(PyInterpreterState *interp)
+{
+    if (interp == NULL) {
+        return;
+    }
+    _PySuspendedCodeNode *nodes = interp->ceval.suspended_codes;
+    interp->ceval.suspended_codes = NULL;
+    while (nodes != NULL) {
+        _PySuspendedCodeNode *next = nodes->next;
+        Py_DECREF(nodes->code);
+        PyMem_RawFree(nodes);
+        nodes = next;
+    }
 }

@@ -17,6 +17,7 @@
 #include "Python.h"
 
 #include "pycore_code.h"
+#include "pycore_critical_section.h"
 #include "pycore_interp.h"
 #include "pycore_ir.h"
 #include "pycore_lock.h"
@@ -46,16 +47,27 @@ init_schema_match(void *Py_UNUSED(arg))
 const _PyCodeIR *
 _PyFrozenIR_Lookup(PyInterpreterState *interp, PyCodeObject *co)
 {
-    if (co == NULL || co->co_filename == NULL ||
-        !PyUnicode_Check(co->co_filename) ||
-        !PyUnicode_IS_ASCII(co->co_filename))
-    {
+    if (co == NULL) {
         return NULL;
     }
-    Py_ssize_t fn_len = PyUnicode_GET_LENGTH(co->co_filename);
-    if (fn_len <= 8 ||
-        memcmp(PyUnicode_1BYTE_DATA(co->co_filename), "<frozen ", 8) != 0)
+    /* Snapshot co_filename under co's critical section to synchronize with
+     * _imp._fix_co_filename(), then release before descriptor initialization. */
+    PyObject *filename;
+    Py_BEGIN_CRITICAL_SECTION(co);
+    filename = Py_XNewRef(co->co_filename);
+    Py_END_CRITICAL_SECTION();
+    if (filename == NULL ||
+        !PyUnicode_Check(filename) ||
+        !PyUnicode_IS_ASCII(filename))
     {
+        Py_XDECREF(filename);
+        return NULL;
+    }
+    Py_ssize_t fn_len = PyUnicode_GET_LENGTH(filename);
+    int is_frozen = (fn_len > 8 &&
+                     memcmp(PyUnicode_1BYTE_DATA(filename), "<frozen ", 8) == 0);
+    Py_DECREF(filename);
+    if (!is_frozen) {
         return NULL;
     }
     if (_PyIR_MaxForward != IR_MAX_FORWARD) {

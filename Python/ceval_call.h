@@ -854,20 +854,31 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     assert(nargs >= 0);
     assert(nargs == 0 || args != NULL);
-    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    PyCodeObject *code = (PyCodeObject *)FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_code);
     _PyInterpreterFrame *frame;
     /* A generator function's call creates its generator, not a frame to
      * run: it takes the general path, which binds into the generator. */
     if (kwnames == NULL && code_binds_exactly(code, nargs) &&
         !code_creates_generator(code))
     {
-        /* Nothing here runs Python, so func's code cannot change before
-         * the frame holds a count of it. */
+        /* Nothing on the cached-exec fast path runs Python or detaches, so
+         * func's code cannot change before frame publication.  On the cold
+         * first-use path, retain a strong code reference across
+         * _PyCode_GetExec() (which may detach in free-threaded builds) and
+         * transfer code ownership into the unpublished frame. */
         CALL_STAT_INC(frames_pushed);
-        const _PyCodeExec *exec = _PyCode_GetExec(code);
-        if (exec == NULL) {
-            Py_XDECREF(locals);
-            return PyValue_NULL;
+        const _PyCodeExec *exec =
+            (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+        bool own_code = false;
+        if (Py_UNLIKELY(exec == NULL)) {
+            Py_INCREF(code);
+            own_code = true;
+            exec = _PyCode_GetExec(code);
+            if (exec == NULL) {
+                Py_DECREF(code);
+                Py_XDECREF(locals);
+                return PyValue_NULL;
+            }
         }
         if (Py_UNLIKELY((exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0)) {
             exec = _PyCode_TryUpgradeToOpt(tstate->interp, code);
@@ -884,6 +895,9 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
         else {
             frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
             if (frame == NULL) {
+                if (Py_UNLIKELY(own_code)) {
+                    Py_DECREF(code);
+                }
                 Py_XDECREF(locals);
                 _PyErr_NoMemory(tstate);
                 return PyValue_NULL;
@@ -892,10 +906,19 @@ eval_vector(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
         for (Py_ssize_t i = 0; i < nargs; i++) {
             frame->slots[i] = PyValue_DUP(vector_arg(args, i, objects));
         }
-        if (_PyFrame_InitEntry(frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
-                               locals, exec) < 0)
-        {
+        int init_err = Py_UNLIKELY(own_code)
+            ? _PyFrame_InitEntryOwningCode(
+                  frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                  locals, exec)
+            : _PyFrame_InitEntry(
+                  frame, NULL, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                  locals, exec);
+        if (Py_UNLIKELY(own_code)) {
+            Py_DECREF(code);
+        }
+        if (Py_UNLIKELY(init_err < 0)) {
             _PyFrame_ClearExceptCode(frame, _PyFrame_NumSlots(frame));
+            _PyFrame_ReleaseThreadCode(frame);
             _PyThreadState_PopFrame(tstate, frame);
             eval_datastack_assert_restored(tstate, mark);
             return PyValue_NULL;

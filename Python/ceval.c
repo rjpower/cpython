@@ -1540,6 +1540,9 @@ leave:
      * thread's outermost activation is a point where the units of dead
      * codes may go (Python/jit.c, _PyJit_Reclaim()). */
     tstate_impl->jit_departing = activation.jit_departing;
+    if (Py_UNLIKELY(tstate->interp->ceval.suspended_codes != NULL)) {
+        _PyFrame_DrainSuspendedCodes(tstate->interp);
+    }
     if (activation.previous == NULL &&
         (tstate->interp->ceval.jit_dead != NULL ||
          _PyTrace_HasDead(tstate->interp->ceval.trace)))
@@ -1565,6 +1568,48 @@ _PyEval_EvalFrameValue(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        int throwflag)
 {
     return eval_frame_value(tstate, frame, throwflag);
+}
+
+PyObject *
+_PyEval_EvalFrameCustom(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        int throwflag)
+{
+    /* A PEP 523 custom evaluator may execute arbitrary Python before
+     * delegating to _PyEval_EvalFrameDefault() or retiring frame.  While frame
+     * is unpublished, _PyFrame_OwnCodeOfFunction() cannot see it and
+     * _PyCode_TryUpgradeToOpt() cannot observe its layout:
+     *  - Promote unpublished borrowing thread frames to own f_executable so
+     *    func.__code__ replacement cannot destroy the selected code object.
+     *  - Hold an independent code reference and pin the frame's _PyCodeExec
+     *    across the custom evaluator call so nested calls cannot upgrade the
+     *    execution image out from under the unpublished frame. */
+    PyCodeObject *code = frame->f_executable;
+    _PyCodeExec *exec = NULL;
+    if (code != NULL) {
+        Py_INCREF(code);
+        if (frame->owner == FRAME_OWNED_BY_THREAD && !_PyFrame_OwnsCode(frame)) {
+            Py_INCREF(code);
+            _PyFrame_SetOwnsCode(frame);
+        }
+        if (frame->ir_words != NULL) {
+            exec = (_PyCodeExec *)frame->ir_words - 1;
+            _PyCode_BeginPendingExec(exec);
+        }
+    }
+    /* A PEP 523 hook is native code: give it a borrow scope.  The default
+       evaluator it calls sets its own floor above the hook's entries. */
+    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+    PyObject *result = tstate->interp->eval_frame(tstate, frame, throwflag);
+    _PyBorrowScope_Exit(tstate, mark);
+    if (exec != NULL) {
+        _PyCode_EndPendingExec(exec);
+    }
+    if (code != NULL) {
+        PyObject *exc = PyErr_GetRaisedException();
+        Py_DECREF(code);
+        PyErr_SetRaisedException(exc);
+    }
+    return result;
 }
 
 /* The exported evaluation loop and the PEP 523 default: an object result,

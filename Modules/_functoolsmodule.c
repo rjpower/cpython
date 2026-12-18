@@ -1336,23 +1336,35 @@ typedef struct lru_list_elem {
 
 #define lru_list_elem_CAST(op)  ((lru_list_elem *)(op))
 
+static int
+lru_list_elem_tp_clear(PyObject *op)
+{
+    lru_list_elem *link = lru_list_elem_CAST(op);
+    PyValue key = link->key;
+    PyValue result = link->result;
+    link->key = PyValue_NULL;
+    link->result = PyValue_NULL;
+    PyValue_XCLOSE(key);
+    PyValue_XCLOSE(result);
+    return 0;
+}
+
 static void
 lru_list_elem_dealloc(PyObject *op)
 {
     lru_list_elem *link = lru_list_elem_CAST(op);
     PyTypeObject *tp = Py_TYPE(link);
-    PyValue_XCLOSE(link->key);
-    PyValue_XCLOSE(link->result);
+    PyObject_GC_UnTrack(link);
+    (void)lru_list_elem_tp_clear(op);
     tp->tp_free(link);
     Py_DECREF(tp);
 }
 
-/* The type is not a GC type, but the tracing mark must reach its
-   members.  The mark visits the heap type itself. */
 static int
 lru_list_elem_traverse(PyObject *op, visitproc visit, void *arg)
 {
     lru_list_elem *self = lru_list_elem_CAST(op);
+    Py_VISIT(Py_TYPE(self));
     _Py_VISIT_VALUE(self->key);
     _Py_VISIT_VALUE(self->result);
     return 0;
@@ -1360,6 +1372,7 @@ lru_list_elem_traverse(PyObject *op, visitproc visit, void *arg)
 
 static PyType_Slot lru_list_elem_type_slots[] = {
     {Py_tp_traverse, lru_list_elem_traverse},
+    {Py_tp_clear, lru_list_elem_tp_clear},
     {Py_tp_dealloc, lru_list_elem_dealloc},
     {0, 0}
 };
@@ -1367,7 +1380,8 @@ static PyType_Slot lru_list_elem_type_slots[] = {
 static PyType_Spec lru_list_elem_type_spec = {
     .name = "functools._lru_list_elem",
     .basicsize = sizeof(lru_list_elem),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_DISALLOW_INSTANTIATION |
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC |
+             Py_TPFLAGS_DISALLOW_INSTANTIATION |
              Py_TPFLAGS_IMMUTABLETYPE,
     .slots = lru_list_elem_type_slots
 };
@@ -1583,11 +1597,12 @@ lru_cache_reset_on_error_lock_held(lru_cache_object *self,
 }
 
 /* Reconcile bounded LRU invariants after a reentrant callback mutated the
- * cache during dict insertion: prune orphan list nodes not present in the
- * cache dictionary by identity, then evict oldest entries until
- * currsize <= maxsize.  On error while over capacity, clear the inconsistent
- * cache while preserving the active exception. */
-static int
+ * cache during eviction or insertion: prune orphan list nodes not present in
+ * the cache dictionary by identity, then evict oldest entries by value
+ * identity without invoking user __eq__ callbacks.  Defer all key and node
+ * decrefs until currsize <= maxsize and list membership are coherent so no
+ * __del__ callback can observe an over-capacity cache. */
+static void
 lru_cache_reconcile_lock_held(lru_cache_object *self)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
@@ -1608,63 +1623,83 @@ lru_cache_reconcile_lock_held(lru_cache_object *self)
                 }
             }
         }
-        lru_list_elem *orphans = NULL;
+        lru_list_elem *to_free = NULL;
         for (lru_list_elem *cur = self->root.next; cur != &self->root; ) {
             lru_list_elem *next = cur->next;
             if (!cur->mark) {
                 lru_cache_extract_link(cur);
-                cur->next = orphans;
-                orphans = cur;
+                cur->next = to_free;
+                to_free = cur;
             }
             cur = next;
         }
-        if (orphans != NULL) {
-            lru_cache_clear_list(orphans);
-            continue;
-        }
-        if (PyDict_GET_SIZE(self->cache) <= self->maxsize ||
-            self->root.next == &self->root)
+
+        PyValue stack_keys[16];
+        PyValue *deferred_keys = stack_keys;
+        Py_ssize_t nkeys = 0;
+        Py_ssize_t keys_cap = (Py_ssize_t)Py_ARRAY_LENGTH(stack_keys);
+
+        while (PyDict_GET_SIZE(self->cache) > self->maxsize &&
+               self->root.next != &self->root)
         {
-            return 0;
-        }
-        lru_list_elem *victim = self->root.next;
-        lru_cache_extract_link(victim);
-        uint64_t clear_gen = self->clear_gen;
-        PyObject *linkkey = _PyValue_AsObjectAt(victim->key, BOX_SITE_FIELD);
-        if (linkkey == NULL) {
-            lru_cache_reset_on_error_lock_held(self, victim);
-            return -1;
-        }
-        PyObject *popresult = NULL;
-        int res = _PyDict_Pop_KnownHash((PyDictObject *)self->cache, linkkey,
-                                        victim->hash, &popresult);
-        Py_DECREF(linkkey);
-        if (res < 0) {
-            if (PyDict_GET_SIZE(self->cache) > self->maxsize) {
-                lru_cache_reset_on_error_lock_held(self, victim);
-            }
-            else if (self->clear_gen == clear_gen &&
-                     lru_cache_dict_contains_link_lock_held(self, victim))
-            {
-                lru_cache_prepend_link(self, victim);
-            }
-            else {
-                Py_DECREF(victim);
-            }
-            return -1;
-        }
-        if (res > 0) {
-            assert(popresult != NULL);
-            if (popresult != (PyObject *)victim) {
-                lru_list_elem *popped = lru_list_elem_CAST(popresult);
-                if (popped->prev != NULL) {
-                    lru_cache_extract_link(popped);
-                    Py_DECREF(popped);
+            lru_list_elem *victim = self->root.next;
+            lru_cache_extract_link(victim);
+            PyValue removed_key = PyValue_NULL;
+            PyObject *removed_val = NULL;
+            int removed = _PyDict_PopByValueIdentity_KnownHash_LockHeld(
+                (PyDictObject *)self->cache, victim->hash,
+                (PyObject *)victim, &removed_key, &removed_val);
+            if (removed > 0) {
+                assert(removed_val == (PyObject *)victim);
+                assert(Py_REFCNT(removed_val) >= 2);
+                /* Drop the dict's reference while the extracted list reference
+                 * still keeps victim alive so no dealloc runs yet. */
+                Py_DECREF(removed_val);
+                if (!PyValue_IsNull(removed_key)) {
+                    if (nkeys == keys_cap) {
+                        Py_ssize_t new_cap = keys_cap * 2;
+                        PyValue *grown = (deferred_keys == stack_keys)
+                            ? PyMem_Malloc(sizeof(PyValue) * (size_t)new_cap)
+                            : PyMem_Realloc(deferred_keys,
+                                            sizeof(PyValue) * (size_t)new_cap);
+                        if (grown != NULL) {
+                            if (deferred_keys == stack_keys) {
+                                memcpy(grown, stack_keys,
+                                       sizeof(PyValue) * (size_t)nkeys);
+                            }
+                            deferred_keys = grown;
+                            keys_cap = new_cap;
+                        }
+                    }
+                    if (nkeys < keys_cap) {
+                        deferred_keys[nkeys++] = removed_key;
+                    }
+                    else {
+                        PyValue_XCLOSE(removed_key);
+                    }
                 }
             }
-            Py_DECREF(popresult);
+            victim->next = to_free;
+            to_free = victim;
         }
-        Py_DECREF(victim);
+
+        if (to_free == NULL && nkeys == 0) {
+            return;
+        }
+
+        uint64_t mod_gen_before = self->mod_gen;
+        for (Py_ssize_t i = 0; i < nkeys; i++) {
+            PyValue_XCLOSE(deferred_keys[i]);
+        }
+        if (deferred_keys != stack_keys) {
+            PyMem_Free(deferred_keys);
+        }
+        lru_cache_clear_list(to_free);
+        if (self->mod_gen == mod_gen_before &&
+            PyDict_GET_SIZE(self->cache) <= self->maxsize)
+        {
+            return;
+        }
     }
 }
 
@@ -1675,28 +1710,24 @@ lru_cache_reconcile_lock_held(lru_cache_object *self)
    check for a cache match.  3) The deletion of the oldest entry.
    4) The addition of the newest entry.
 
-   In all four calls, we have a known hash which lets use avoid a call
+   In all four calls, we have a known hash which lets us avoid a call
    to __hash__().  That leaves only __eq__ as a possible source of a
    reentrant call.
 
    The __eq__ method call is always made for a cache hit (dict access #1).
-   Accordingly, we have make sure not modify the cache state prior to
-   this call.
+   Accordingly, we must not modify the cache state prior to this call.
 
-   The __eq__ method call is never made for the deletion (dict access #3)
-   because it is an identity match.
-
-   For the other two accesses (#2 and #4), calls to __eq__ only occur
-   when some other entry happens to have an exactly matching hash (all
-   64-bits).  Though rare, this can happen, so we have to make sure to
-   either call it at the top of its code path before any cache
-   state modifications (dict access #2) or be prepared to restore
-   invariants at the end of the code path (dict access #4).
+   For accesses #2, #3, and #4, calls to __eq__ can still occur whenever
+   another entry in the probe chain has an equal 64-bit hash (or when a
+   non-reflexive or stateful __eq__ does not match by identity).  So we
+   perform access #2 before mutating cache state, track mutation and clear
+   generations across accesses #3 and #4, verify link membership when #3
+   pops a different entry or fails, and reconcile invariants after #4.
 
    Another possible source of reentrancy is a decref which can trigger
    arbitrary code execution.  To make the code easier to reason about,
-   the decrefs are deferred to the end of the each possible code path
-   so that we know the cache is a consistent state.
+   the decrefs are deferred to the end of each possible code path
+   so that we know the cache is in a consistent state.
  */
 
 static int
@@ -1780,8 +1811,7 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
         self->root.next == &self->root)
     {
         /* Cache is not full, so put the result in a new link */
-        link = (lru_list_elem *)PyObject_New(lru_list_elem,
-                                             self->lru_list_elem_type);
+        link = PyObject_GC_New(lru_list_elem, self->lru_list_elem_type);
         if (link == NULL) {
             Py_DECREF(key);
             Py_DECREF(result);
@@ -1793,8 +1823,11 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
         link->hash = hash;
         link->key = PyValue_DUP(PyValue_FromObjectBorrow(key));
         link->result = PyValue_DUP(PyValue_FromObjectBorrow(result));
+        link->mark = 0;
         _PyValue_CheckHome(link->key);
         _PyValue_CheckHome(link->result);
+        PyObject_GC_Track(link);
+        uint64_t clear_gen = self->clear_gen;
         uint64_t mod_gen = self->mod_gen;
         if (_PyDict_SetItem_KnownHash_LockHeld((PyDictObject *)self->cache, key,
                                                (PyObject *)link, hash) < 0) {
@@ -1806,13 +1839,10 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
         self->mod_gen++;
         lru_cache_append_link(self, link);
         if (Py_UNLIKELY(self->mod_gen != mod_gen + 1 ||
+                        self->clear_gen != clear_gen ||
                         PyDict_GET_SIZE(self->cache) > self->maxsize))
         {
-            if (lru_cache_reconcile_lock_held(self) < 0) {
-                Py_DECREF(key);
-                Py_DECREF(result);
-                return NULL;
-            }
+            lru_cache_reconcile_lock_held(self);
         }
         /* The link holds its own counts. */
         Py_DECREF(key);
@@ -1833,11 +1863,13 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
     PyValue oldkey, oldresult;
     PyObject *popresult;
 
-    /* Extract the oldest item. */
+    /* Extract the oldest item and capture mutation/clear generations before
+       popping so reentrant __eq__ mutations during eviction are detected. */
     assert(self->root.next != &self->root);
     link = self->root.next;
     lru_cache_extract_link(link);
     uint64_t clear_gen = self->clear_gen;
+    uint64_t mod_gen = self->mod_gen;
     /* Remove it from the cache.
        The cache dict holds one reference to the link.
        We created one other reference when the link was created.
@@ -1873,12 +1905,18 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
         return NULL;
     }
     if (res == 0) {
-        /* Getting here means that the user function call or another
-           thread has already removed the old key from the dictionary.
-           This link is now an orphan.  Since we don't want to leave the
-           cache in an inconsistent state, we don't restore the link. */
+        /* Getting here means that the user function call, a reentrant callback,
+           or non-reflexive __eq__ left the key unpopped.  Restore link only if
+           it is still mapped in self->cache; otherwise drop the orphan ref. */
         assert(popresult == NULL);
-        Py_DECREF(link);
+        if (self->clear_gen == clear_gen &&
+            lru_cache_dict_contains_link_lock_held(self, link))
+        {
+            lru_cache_prepend_link(self, link);
+        }
+        else {
+            Py_DECREF(link);
+        }
         Py_DECREF(key);
         return result;
     }
@@ -1888,22 +1926,58 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
        prevent potentially arbitrary object clean-up code (i.e. __del__)
        from running while we're still adjusting the links. */
     assert(popresult != NULL);
+    bool reused_link = true;
     if (popresult != (PyObject *)link) {
         lru_list_elem *popped = lru_list_elem_CAST(popresult);
         if (popped->prev != NULL) {
             lru_cache_extract_link(popped);
             Py_DECREF(popped);
         }
+        if (lru_cache_dict_contains_link_lock_held(self, link)) {
+            /* Stateful or non-transitive __eq__ popped a colliding entry while
+               leaving link still mapped in self->cache.  Restore link and
+               allocate a fresh node so the remaining entry is not corrupted. */
+            lru_cache_prepend_link(self, link);
+            lru_list_elem *fresh = PyObject_GC_New(lru_list_elem,
+                                                   self->lru_list_elem_type);
+            if (fresh == NULL) {
+                PyObject *exc = PyErr_GetRaisedException();
+                if (self->mod_gen != mod_gen ||
+                    self->clear_gen != clear_gen ||
+                    PyDict_GET_SIZE(self->cache) > self->maxsize)
+                {
+                    lru_cache_reconcile_lock_held(self);
+                }
+                Py_DECREF(popresult);
+                Py_DECREF(key);
+                Py_DECREF(result);
+                PyErr_SetRaisedException(exc);
+                return NULL;
+            }
+            fresh->prev = NULL;
+            fresh->next = NULL;
+            fresh->mark = 0;
+            link = fresh;
+            reused_link = false;
+        }
     }
-    oldkey = link->key;
-    oldresult = link->result;
+    if (reused_link) {
+        oldkey = link->key;
+        oldresult = link->result;
+    }
+    else {
+        oldkey = PyValue_NULL;
+        oldresult = PyValue_NULL;
+    }
 
     link->hash = hash;
     link->key = PyValue_DUP(PyValue_FromObjectBorrow(key));
     link->result = PyValue_DUP(PyValue_FromObjectBorrow(result));
     _PyValue_CheckHome(link->key);
     _PyValue_CheckHome(link->result);
-    uint64_t mod_gen = self->mod_gen;
+    if (!reused_link) {
+        PyObject_GC_Track(link);
+    }
     /* Note:  The link is being added to the cache dict without the
        prev and next fields set to valid values.   We have to wait
        for successful insertion in the cache dict before adding the
@@ -1916,8 +1990,8 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
            leave the cache short one link. */
         Py_DECREF(popresult);
         Py_DECREF(link);
-        PyValue_CLOSE(oldkey);
-        PyValue_CLOSE(oldresult);
+        PyValue_XCLOSE(oldkey);
+        PyValue_XCLOSE(oldresult);
         Py_DECREF(key);
         Py_DECREF(result);
         return NULL;
@@ -1925,22 +1999,16 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
     self->mod_gen++;
     lru_cache_append_link(self, link);
     if (Py_UNLIKELY(self->mod_gen != mod_gen + 1 ||
+                    self->clear_gen != clear_gen ||
                     PyDict_GET_SIZE(self->cache) > self->maxsize))
     {
-        if (lru_cache_reconcile_lock_held(self) < 0) {
-            Py_DECREF(key);
-            Py_DECREF(popresult);
-            PyValue_CLOSE(oldkey);
-            PyValue_CLOSE(oldresult);
-            Py_DECREF(result);
-            return NULL;
-        }
+        lru_cache_reconcile_lock_held(self);
     }
     /* The link holds its own counts; result is returned. */
     Py_DECREF(key);
     Py_DECREF(popresult);
-    PyValue_CLOSE(oldkey);
-    PyValue_CLOSE(oldresult);
+    PyValue_XCLOSE(oldkey);
+    PyValue_XCLOSE(oldresult);
     return result;
 }
 
@@ -2191,8 +2259,7 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     if (PyDict_GET_SIZE(self->cache) < self->maxsize ||
         self->root.next == &self->root)
     {
-        link = (lru_list_elem *)PyObject_New(lru_list_elem,
-                                             self->lru_list_elem_type);
+        link = PyObject_GC_New(lru_list_elem, self->lru_list_elem_type);
         if (link == NULL) {
             PyValue_CLOSE(key);
             PyValue_CLOSE(result);
@@ -2204,8 +2271,11 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
         link->hash = hash;
         link->key = PyValue_DUP(key);
         link->result = PyValue_DUP(result);
+        link->mark = 0;
         _PyValue_CheckHome(link->key);
         _PyValue_CheckHome(link->result);
+        PyObject_GC_Track(link);
+        uint64_t clear_gen = self->clear_gen;
         uint64_t mod_gen = self->mod_gen;
         if (_PyDict_SetValue_KnownHash((PyDictObject *)self->cache, key,
                                        PyValue_FromObjectBorrow((PyObject *)link),
@@ -2218,13 +2288,10 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
         self->mod_gen++;
         lru_cache_append_link(self, link);
         if (Py_UNLIKELY(self->mod_gen != mod_gen + 1 ||
+                        self->clear_gen != clear_gen ||
                         PyDict_GET_SIZE(self->cache) > self->maxsize))
         {
-            if (lru_cache_reconcile_lock_held(self) < 0) {
-                PyValue_CLOSE(key);
-                PyValue_CLOSE(result);
-                return PyValue_NULL;
-            }
+            lru_cache_reconcile_lock_held(self);
         }
         PyValue_CLOSE(key);
         return result;
@@ -2237,6 +2304,7 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     link = self->root.next;
     lru_cache_extract_link(link);
     uint64_t clear_gen = self->clear_gen;
+    uint64_t mod_gen = self->mod_gen;
     PyObject *linkkey = _PyValue_AsObjectAt(link->key, BOX_SITE_FIELD);
     if (linkkey == NULL) {
         lru_cache_prepend_link(self, link);
@@ -2265,35 +2333,75 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     }
     if (res == 0) {
         assert(popresult == NULL);
-        Py_DECREF(link);
+        if (self->clear_gen == clear_gen &&
+            lru_cache_dict_contains_link_lock_held(self, link))
+        {
+            lru_cache_prepend_link(self, link);
+        }
+        else {
+            Py_DECREF(link);
+        }
         PyValue_CLOSE(key);
         return result;
     }
 
     assert(popresult != NULL);
+    bool reused_link = true;
     if (popresult != (PyObject *)link) {
         lru_list_elem *popped = lru_list_elem_CAST(popresult);
         if (popped->prev != NULL) {
             lru_cache_extract_link(popped);
             Py_DECREF(popped);
         }
+        if (lru_cache_dict_contains_link_lock_held(self, link)) {
+            lru_cache_prepend_link(self, link);
+            lru_list_elem *fresh = PyObject_GC_New(lru_list_elem,
+                                                   self->lru_list_elem_type);
+            if (fresh == NULL) {
+                PyObject *exc = PyErr_GetRaisedException();
+                if (self->mod_gen != mod_gen ||
+                    self->clear_gen != clear_gen ||
+                    PyDict_GET_SIZE(self->cache) > self->maxsize)
+                {
+                    lru_cache_reconcile_lock_held(self);
+                }
+                Py_DECREF(popresult);
+                PyValue_CLOSE(key);
+                PyValue_CLOSE(result);
+                PyErr_SetRaisedException(exc);
+                return PyValue_NULL;
+            }
+            fresh->prev = NULL;
+            fresh->next = NULL;
+            fresh->mark = 0;
+            link = fresh;
+            reused_link = false;
+        }
     }
-    oldkey = link->key;
-    oldresult = link->result;
+    if (reused_link) {
+        oldkey = link->key;
+        oldresult = link->result;
+    }
+    else {
+        oldkey = PyValue_NULL;
+        oldresult = PyValue_NULL;
+    }
 
     link->hash = hash;
     link->key = PyValue_DUP(key);
     link->result = PyValue_DUP(result);
     _PyValue_CheckHome(link->key);
     _PyValue_CheckHome(link->result);
-    uint64_t mod_gen = self->mod_gen;
+    if (!reused_link) {
+        PyObject_GC_Track(link);
+    }
     if (_PyDict_SetValue_KnownHash((PyDictObject *)self->cache, key,
                                    PyValue_FromObjectBorrow((PyObject *)link),
                                    hash) < 0) {
         Py_DECREF(popresult);
         Py_DECREF(link);
-        PyValue_CLOSE(oldkey);
-        PyValue_CLOSE(oldresult);
+        PyValue_XCLOSE(oldkey);
+        PyValue_XCLOSE(oldresult);
         PyValue_CLOSE(key);
         PyValue_CLOSE(result);
         return PyValue_NULL;
@@ -2301,21 +2409,15 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
     self->mod_gen++;
     lru_cache_append_link(self, link);
     if (Py_UNLIKELY(self->mod_gen != mod_gen + 1 ||
+                    self->clear_gen != clear_gen ||
                     PyDict_GET_SIZE(self->cache) > self->maxsize))
     {
-        if (lru_cache_reconcile_lock_held(self) < 0) {
-            PyValue_CLOSE(key);
-            Py_DECREF(popresult);
-            PyValue_CLOSE(oldkey);
-            PyValue_CLOSE(oldresult);
-            PyValue_CLOSE(result);
-            return PyValue_NULL;
-        }
+        lru_cache_reconcile_lock_held(self);
     }
     PyValue_CLOSE(key);
     Py_DECREF(popresult);
-    PyValue_CLOSE(oldkey);
-    PyValue_CLOSE(oldresult);
+    PyValue_XCLOSE(oldkey);
+    PyValue_XCLOSE(oldresult);
     return result;
 }
 
@@ -2529,18 +2631,24 @@ _functools__lru_cache_wrapper_cache_info_impl(PyObject *self)
 /*[clinic end generated code: output=bf8475911506cbbb input=00e1acb31aa21ecc]*/
 {
     lru_cache_object *_self = (lru_cache_object *) self;
+    if (_self->cache_info_type == NULL) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "lru_cache_wrapper has been cleared");
+        return PyValue_NULL;
+    }
+    Py_ssize_t currsize = _self->cache != NULL ? PyDict_GET_SIZE(_self->cache) : 0;
     if (_self->maxsize == -1) {
         return _PyValue_FromObjectResult(PyObject_CallFunction(_self->cache_info_type, "nnOn",
                                      FT_ATOMIC_LOAD_SSIZE_RELAXED(_self->hits),
                                      FT_ATOMIC_LOAD_SSIZE_RELAXED(_self->misses),
                                      Py_None,
-                                     PyDict_GET_SIZE(_self->cache)));
+                                     currsize));
     }
     return _PyValue_FromObjectResult(PyObject_CallFunction(_self->cache_info_type, "nnnn",
                                  FT_ATOMIC_LOAD_SSIZE_RELAXED(_self->hits),
                                  FT_ATOMIC_LOAD_SSIZE_RELAXED(_self->misses),
                                  _self->maxsize,
-                                 PyDict_GET_SIZE(_self->cache)));
+                                 currsize));
 }
 
 /*[clinic input]
@@ -2558,12 +2666,14 @@ _functools__lru_cache_wrapper_cache_clear_impl(PyObject *self)
     lru_list_elem *list = lru_cache_unlink_list(_self);
     FT_ATOMIC_STORE_SSIZE_RELAXED(_self->hits, 0);
     FT_ATOMIC_STORE_SSIZE_RELAXED(_self->misses, 0);
-    if (_self->wrapper == bounded_lru_cache_wrapper) {
-        /* The critical section on the lru cache itself protects the dictionary
-           for bounded_lru_cache instances. */
-        _PyDict_Clear_LockHeld(_self->cache);
-    } else {
-        PyDict_Clear(_self->cache);
+    if (_self->cache != NULL) {
+        if (_self->wrapper == bounded_lru_cache_wrapper) {
+            /* The critical section on the lru cache itself protects the dictionary
+               for bounded_lru_cache instances. */
+            _PyDict_Clear_LockHeld(_self->cache);
+        } else {
+            PyDict_Clear(_self->cache);
+        }
     }
     lru_cache_clear_list(list);
     return PyValue_None;
@@ -2613,13 +2723,9 @@ lru_cache_tp_traverse(PyObject *op, visitproc visit, void *arg)
     lru_list_elem *link = self->root.next;
     while (link != &self->root) {
         lru_list_elem *next = link->next;
-        /* The list owns its links.  A link is not a GC object, so the
-           cycle collector needs its members visited here; the tracing
-           mark needs the link itself. */
+        /* Each link is GC-tracked and traverses its own key, result, and type;
+           the list visits only the reference owned by the doubly-linked list. */
         Py_VISIT(link);
-        _Py_VISIT_VALUE(link->key);
-        _Py_VISIT_VALUE(link->result);
-        Py_VISIT(Py_TYPE(link));
         link = next;
     }
     Py_VISIT(self->cache);

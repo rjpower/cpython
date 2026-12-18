@@ -2941,11 +2941,20 @@ update_code_filenames(PyCodeObject *co, PyObject *oldname, PyObject *newname)
 {
     PyObject *constants, *tmp;
     Py_ssize_t i, n;
+    PyObject *replaced = NULL;
 
-    if (PyUnicode_Compare(co->co_filename, oldname))
+    Py_BEGIN_CRITICAL_SECTION(co);
+    if (co->co_filename != NULL &&
+        PyUnicode_Compare(co->co_filename, oldname) == 0)
+    {
+        replaced = co->co_filename;
+        co->co_filename = Py_NewRef(newname);
+    }
+    Py_END_CRITICAL_SECTION();
+    if (replaced == NULL) {
         return;
-
-    Py_XSETREF(co->co_filename, Py_NewRef(newname));
+    }
+    Py_DECREF(replaced);
 
     constants = co->co_consts;
     n = PyTuple_GET_SIZE(constants);
@@ -2965,11 +2974,13 @@ update_compiled_module(PyCodeObject *co, PyObject *newname)
 {
     PyObject *oldname;
 
-    if (PyUnicode_Compare(co->co_filename, newname) == 0)
+    Py_BEGIN_CRITICAL_SECTION(co);
+    oldname = Py_XNewRef(co->co_filename);
+    Py_END_CRITICAL_SECTION();
+    if (oldname == NULL || PyUnicode_Compare(oldname, newname) == 0) {
+        Py_XDECREF(oldname);
         return;
-
-    oldname = co->co_filename;
-    Py_INCREF(oldname);
+    }
     update_code_filenames(co, oldname, newname);
     Py_DECREF(oldname);
 }

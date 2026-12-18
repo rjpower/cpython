@@ -3174,6 +3174,9 @@ jit_direct_activation_leave(PyThreadState *tstate,
     assert(tstate_impl->trace_activation != act);
     _PyEval_UnlinkActivation(tstate_impl, act);
     tstate_impl->jit_departing = act->jit_departing;
+    if (Py_UNLIKELY(tstate->interp->ceval.suspended_codes != NULL)) {
+        _PyFrame_DrainSuspendedCodes(tstate->interp);
+    }
     if (Py_UNLIKELY(act->previous == NULL &&
                     (tstate->interp->ceval.jit_dead != NULL ||
                      _PyTrace_HasDead(tstate->interp->ceval.trace))))

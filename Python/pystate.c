@@ -903,6 +903,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     }
     interp->active_context_watchers = 0;
     /* The codes are gone, and no thread runs in a unit */
+    _PyFrame_FiniSuspendedCodes(interp);
     _PyJit_FiniInterpreter(interp);
     _PyTrace_FiniInterpreter(interp);
     _PyIR_FiniExecRegistry(interp);

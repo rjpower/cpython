@@ -133,8 +133,12 @@ struct _ceval_state {
     /* Live _PyEvalActivation records across all threads and suspended
        C-stack fibers (e.g. greenlet).  Compared against activations visible
        on tstate->eval_activation chains during JIT unit/trace reclamation
-       (Python/jit/core/jit.c). */
+       and execution-image upgrades (Python/frame.c, Python/jit/core/jit.c). */
     uint32_t eval_activations;
+    /* Code objects detached from functions while suspended activations hid
+       frames from _PyFrame_OwnCodeOfFunction(); retained until every
+       activation is visible again (Python/frame.c). */
+    struct _PySuspendedCodeNode *suspended_codes;
     uint64_t jit_live_hot_bytes;
     uint64_t jit_live_cold_bytes;
     uint64_t jit_live_tier1_hot_bytes;

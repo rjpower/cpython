@@ -157,9 +157,21 @@ static inline PyFunctionObject *_PyFrame_GetFunction(_PyInterpreterFrame *f) {
 
 /* Every running thread frame of func (in any thread of interp) that borrows
  * its code takes a reference of its own, and becomes cold: func's code is
- * being replaced.  The world is stopped, or the caller holds the GIL. */
+ * being replaced.  When suspended activations hide frames from the walk,
+ * retains old_code on interp until every activation is visible again.
+ * The world is stopped, or the caller holds the GIL. */
 extern void _PyFrame_OwnCodeOfFunction(PyInterpreterState *interp,
-                                       PyFunctionObject *func);
+                                       PyFunctionObject *func,
+                                       PyCodeObject *old_code);
+
+/* Once no suspended activations remain on interp, promote any visible
+ * borrowing thread frame whose function no longer holds f_executable and
+ * release the deferred code references. */
+extern void _PyFrame_DrainSuspendedCodes(PyInterpreterState *interp);
+
+/* Unconditionally release deferred suspended-code references at interpreter
+ * finalization. */
+extern void _PyFrame_FiniSuspendedCodes(PyInterpreterState *interp);
 
 /* The depth of the thread's frame: its Python frames, the recursion count */
 static inline int _PyThreadState_FrameDepth(PyThreadState *tstate) {

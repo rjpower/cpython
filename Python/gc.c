@@ -3765,6 +3765,10 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
     assert(gcstate->garbage != NULL);
     assert(!_PyErr_Occurred(tstate));
 
+    if (Py_UNLIKELY(tstate->interp->ceval.suspended_codes != NULL)) {
+        _PyFrame_DrainSuspendedCodes(tstate->interp);
+    }
+
     int expected = 0;
     if (!_Py_atomic_compare_exchange_int(&gcstate->collecting, &expected, 1)) {
         // Don't start a garbage collection if one is already in progress.

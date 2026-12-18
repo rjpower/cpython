@@ -692,10 +692,12 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
         _PyCode_PinExecImage(old_exec);
         return old_exec;
     }
-    /* A live frame of old_exec depends on co->_co_ir, co->co_framesize, and
-     * old_exec's feedback table; defer upgrade until all active frames drain. */
+    /* A live or suspended frame of old_exec depends on co->_co_ir,
+     * co->co_framesize, and old_exec's feedback table; defer upgrade until
+     * all active and suspended activations drain. */
     if (old_exec->jit_pending_frames != 0 ||
-        code_has_live_frame(interp, co, old_exec->words))
+        code_has_live_frame(interp, co, old_exec->words) ||
+        _PyEval_HasSuspendedActivations(interp))
     {
         return old_exec;
     }

@@ -145,6 +145,11 @@ _PyEval_UnlinkActivation(_PyThreadStateImpl *tstate_impl,
 #endif
 }
 
+/* Whether any thread of interp has a suspended evaluation activation not
+ * currently linked on tstate->eval_activation (e.g. a C stack-switching
+ * fiber/greenlet). */
+extern bool _PyEval_HasSuspendedActivations(PyInterpreterState *interp);
+
 /* Retain a failed source event's handler recipe across cleanup reentry. */
 extern void _PyEval_RecordSourceError(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame,
@@ -231,6 +236,10 @@ extern _PyPerf_Callbacks _Py_perfmap_callbacks;
 extern _PyPerf_Callbacks _Py_perfmap_jit_callbacks;
 #endif
 
+PyAPI_FUNC(PyObject *) _PyEval_EvalFrameCustom(PyThreadState *tstate,
+                                               _PyInterpreterFrame *frame,
+                                               int throwflag);
+
 static inline PyObject*
 _PyEval_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
@@ -239,12 +248,7 @@ _PyEval_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
         /* Sets the activation's borrow floor. */
         return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
     }
-    /* A PEP 523 hook is native code: give it a borrow scope.  The default
-       evaluator it calls sets its own floor above the hook's entries. */
-    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
-    PyObject *result = tstate->interp->eval_frame(tstate, frame, throwflag);
-    _PyBorrowScope_Exit(tstate, mark);
-    return result;
+    return _PyEval_EvalFrameCustom(tstate, frame, throwflag);
 }
 
 /* Run frame and return its result as a value, PyValue_NULL with an exception

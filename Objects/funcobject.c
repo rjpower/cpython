@@ -819,7 +819,7 @@ func_set_code(PyObject *self, PyObject *value, void *Py_UNUSED(ignored))
     op->func_call_meta = func_compute_call_meta((const PyCodeObject *)value);
     /* The running frames of the function borrow the old code: each takes
      * its own reference before the function drops it */
-    _PyFrame_OwnCodeOfFunction(interp, op);
+    _PyFrame_OwnCodeOfFunction(interp, op, (PyCodeObject *)old_code);
     _PyEval_StartTheWorld(interp);
     Py_XDECREF(old_code);
     return 0;

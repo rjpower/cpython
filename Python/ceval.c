@@ -1501,6 +1501,9 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     frame->previous = &entry->frame;
     frame->depth = entry->frame.depth + 1;
     tstate->current_frame = frame;
+    if (Py_UNLIKELY(_PyFrame_OwnsCode(frame))) {
+        _PyFrame_RelinquishCodeIfUnchanged(frame);
+    }
 
     if (throwflag) {
         /* support for generator.throw() */

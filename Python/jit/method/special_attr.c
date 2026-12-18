@@ -1841,7 +1841,7 @@ _PyMethodSpecial_EmitDictOverwriteAt(MJBlockEmit *be, _PyJitRef slot_addr,
 {
     _PyJitRef old_v = _PyMethodJit_BeLoadAtOff(be, slot_addr, disp, _PyJIT_REP_WORD);
     _PyJitRef new_v = _PyMethodJit_BeDup(be, new_val_borrowed);
-    _PyMethodJit_BeStoreAtOff(be, slot_addr, disp, new_v);
+    _PyMethodJit_BeStoreOwnedAtOff(be, slot_addr, disp, new_v);
     _PyMethodSpecial_DisposeDictOldValue(be, old_v, old_action, old_pslot);
 }
 
@@ -2162,7 +2162,7 @@ emit_materialized_comb_setattr_block(const MJInlineSite *site, int32_t comb_bid,
         val_is_const
             ? _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, val_const_word)
             : site_load_slot(site, &cbe, val_slot));
-    _PyMethodJit_BeStoreAtOff(&cbe, ep_base, val_disp, c_new);
+    _PyMethodJit_BeStoreOwnedAtOff(&cbe, ep_base, val_disp, c_new);
     _PyMethodSpecial_DisposeDictOldValue(
         &cbe, c_old,
         site->ic != NULL ? MJ_DICT_OLD_CLOSE_NODRAIN : MJ_DICT_OLD_CLOSE, -1);
@@ -2322,7 +2322,7 @@ emit_setattr_pic_row(const MJInlineSite *site, MJBlockEmit *rbe,
             opts->val_is_const
                 ? _PyMethodJit_BeConst(rbe, _PyJIT_REP_WORD, opts->val_const_word)
                 : site_load_slot(site, rbe, opts->val_slot));
-        _PyMethodJit_BeStoreAtOff(rbe, base, off, new_v);
+        _PyMethodJit_BeStoreOwnedAtOff(rbe, base, off, new_v);
         _PyMethodJit_BeCloseEx(rbe, old, site->ic != NULL);
         be_block(rbe)->term = MJ_TERM_JUMP;
         be_block(rbe)->succ[0] = ok_bid;

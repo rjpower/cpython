@@ -1331,6 +1331,7 @@ typedef struct lru_list_elem {
     struct lru_list_elem *prev, *next;  /* borrowed links */
     Py_hash_t hash;
     PyValue key, result;     /* required homes once the link is built */
+    uint8_t mark;            /* transient membership mark during reconcile */
 } lru_list_elem;
 
 #define lru_list_elem_CAST(op)  ((lru_list_elem *)(op))
@@ -1513,6 +1514,7 @@ infinite_lru_cache_wrapper(lru_cache_object *self, PyObject *args, PyObject *kwd
     return result;
 }
 
+static lru_list_elem *lru_cache_unlink_list(lru_cache_object *self);
 static void lru_cache_clear_list(lru_list_elem *link);
 
 static void
@@ -1550,18 +1552,66 @@ lru_cache_prepend_link(lru_cache_object *self, lru_list_elem *link)
     link->next = first;
 }
 
+static int
+lru_cache_dict_contains_link_lock_held(lru_cache_object *self,
+                                       lru_list_elem *target)
+{
+    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
+    Py_ssize_t pos = 0;
+    PyValueBorrow val;
+    while (_PyDict_NextBorrowed(self->cache, &pos, NULL, &val)) {
+        if (PyValue_IsObject(val) &&
+            PyValue_AsKnownObjectBorrow(val) == (PyObject *)target)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void
+lru_cache_reset_on_error_lock_held(lru_cache_object *self,
+                                   lru_list_elem *detached_victim)
+{
+    _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
+    PyObject *exc = PyErr_GetRaisedException();
+    lru_list_elem *list = lru_cache_unlink_list(self);
+    _PyDict_Clear_LockHeld(self->cache);
+    lru_cache_clear_list(list);
+    Py_XDECREF(detached_victim);
+    PyErr_SetRaisedException(exc);
+}
+
 /* Reconcile bounded LRU invariants after a reentrant callback mutated the
- * cache during dict insertion (P0-04): prune any orphan list nodes whose dict
- * entry was overwritten, then evict oldest entries until currsize <= maxsize. */
+ * cache during dict insertion: prune orphan list nodes not present in the
+ * cache dictionary by identity, then evict oldest entries until
+ * currsize <= maxsize.  On error while over capacity, clear the inconsistent
+ * cache while preserving the active exception. */
 static int
 lru_cache_reconcile_lock_held(lru_cache_object *self)
 {
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(self);
     for (;;) {
+        for (lru_list_elem *cur = self->root.next;
+             cur != &self->root;
+             cur = cur->next)
+        {
+            cur->mark = 0;
+        }
+        Py_ssize_t pos = 0;
+        PyValueBorrow dval;
+        while (_PyDict_NextBorrowed(self->cache, &pos, NULL, &dval)) {
+            if (PyValue_IsObject(dval)) {
+                PyObject *obj = PyValue_AsKnownObjectBorrow(dval);
+                if (Py_IS_TYPE(obj, self->lru_list_elem_type)) {
+                    lru_list_elem_CAST(obj)->mark = 1;
+                }
+            }
+        }
         lru_list_elem *orphans = NULL;
         for (lru_list_elem *cur = self->root.next; cur != &self->root; ) {
             lru_list_elem *next = cur->next;
-            if (Py_REFCNT(cur) == 1) {
+            if (!cur->mark) {
                 lru_cache_extract_link(cur);
                 cur->next = orphans;
                 orphans = cur;
@@ -1582,7 +1632,7 @@ lru_cache_reconcile_lock_held(lru_cache_object *self)
         uint64_t clear_gen = self->clear_gen;
         PyObject *linkkey = _PyValue_AsObjectAt(victim->key, BOX_SITE_FIELD);
         if (linkkey == NULL) {
-            lru_cache_prepend_link(self, victim);
+            lru_cache_reset_on_error_lock_held(self, victim);
             return -1;
         }
         PyObject *popresult = NULL;
@@ -1590,7 +1640,12 @@ lru_cache_reconcile_lock_held(lru_cache_object *self)
                                         victim->hash, &popresult);
         Py_DECREF(linkkey);
         if (res < 0) {
-            if (self->clear_gen == clear_gen && Py_REFCNT(victim) > 1) {
+            if (PyDict_GET_SIZE(self->cache) > self->maxsize) {
+                lru_cache_reset_on_error_lock_held(self, victim);
+            }
+            else if (self->clear_gen == clear_gen &&
+                     lru_cache_dict_contains_link_lock_held(self, victim))
+            {
                 lru_cache_prepend_link(self, victim);
             }
             else {
@@ -1799,9 +1854,15 @@ bounded_lru_cache_update_lock_held(lru_cache_object *self,
     Py_DECREF(linkkey);
     if (res < 0) {
         /* An error arose while trying to remove the oldest key (the one
-           being evicted) from the cache.  Only restore the link if the cache
-           was not cleared and the dict still holds a reference to it (P0-03). */
-        if (self->clear_gen == clear_gen && Py_REFCNT(link) > 1) {
+           being evicted) from the cache.  Restore the link only if the cache
+           was not cleared, remains within capacity, and still holds this
+           exact link in the dictionary. */
+        if (PyDict_GET_SIZE(self->cache) > self->maxsize) {
+            lru_cache_reset_on_error_lock_held(self, link);
+        }
+        else if (self->clear_gen == clear_gen &&
+                 lru_cache_dict_contains_link_lock_held(self, link))
+        {
             lru_cache_prepend_link(self, link);
         }
         else {
@@ -2187,7 +2248,12 @@ bounded_lru_cache_update_value_lock_held(lru_cache_object *self,
                                 link->hash, &popresult);
     Py_DECREF(linkkey);
     if (res < 0) {
-        if (self->clear_gen == clear_gen && Py_REFCNT(link) > 1) {
+        if (PyDict_GET_SIZE(self->cache) > self->maxsize) {
+            lru_cache_reset_on_error_lock_held(self, link);
+        }
+        else if (self->clear_gen == clear_gen &&
+                 lru_cache_dict_contains_link_lock_held(self, link))
+        {
             lru_cache_prepend_link(self, link);
         }
         else {

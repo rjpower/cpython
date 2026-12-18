@@ -224,6 +224,13 @@ enum {
     _PyJIT_BUF_FMT_U8  = 4,  /* 'B' (1B) */
 };
 
+/* Classify a live, unreleased exact PyMemoryViewObject into one of the
+ * _PyJIT_BUF_FMT_* scalar formats.  When req_ndim != 0, requires exact
+ * view.ndim == req_ndim; when req_ndim == 0, accepts 1D or 2D views.
+ * Always validates unreleased state, non-NULL format, nonzero format[0],
+ * NUL format[1], and matching itemsize in order. */
+extern int _PyJitIntrinsic_ClassifyMemViewFormat(PyObject *obj, int req_ndim);
+
 typedef struct {
     int key_mode;             /* 0=str, 1=int, 2=ptr */
     int take_kv;

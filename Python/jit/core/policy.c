@@ -408,8 +408,16 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (unit == NULL && can_compile_tier1(interp, co, exec)) {
         uint32_t t1 = cfg->jit_tier1_warmup;
         if (exec->jit_heat < t1) {
+            uint32_t eff = t1;
+            if ((exec->jit_lower_flags &
+                 (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED |
+                  _PyEXEC_F_OPT_UPGRADE)) == _PyEXEC_F_FAST_LOWERED &&
+                eff > _PyJIT_OPT_UPGRADE_WARMUP)
+            {
+                eff = _PyJIT_OPT_UPGRADE_WARMUP;
+            }
             exec->jit_tier2_countdown = (int32_t)t1;
-            exec->jit_eff_warmup = t1;
+            exec->jit_eff_warmup = eff;
             exec->jit_policy_gen = pkey;
             return _PyJIT_DECISION_STAY;
         }

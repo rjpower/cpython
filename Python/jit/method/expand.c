@@ -2001,7 +2001,7 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                     h->store_slot(ctx, be, sl,
                                   _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
                 }
-                _PyMethodJit_BeStoreAtOff(
+                _PyMethodJit_BeStoreOwnedAtOff(
                     be, sref, (int64_t)((size_t)k * sizeof(PyValue)), v);
             }
             h->def_val(ctx, be, op->dst, sref);

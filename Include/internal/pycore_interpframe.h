@@ -231,6 +231,32 @@ _PyFrame_SetOwnsCode(_PyInterpreterFrame *f)
     f->flags |= _PyFRAME_F_OWNS_CODE | _PyFRAME_F_COLD;
 }
 
+/* Relinquish temporary code ownership on a newly published thread frame when
+ * its function still holds the same code object, allowing fast-path return. */
+static inline void
+_PyFrame_RelinquishCodeIfUnchanged(_PyInterpreterFrame *frame)
+{
+    if (frame->owner == FRAME_OWNED_BY_THREAD &&
+        _PyFrame_OwnsCode(frame) &&
+        frame->f_funcobj != NULL)
+    {
+        PyCodeObject *code = frame->f_executable;
+        PyObject *cur_code = FT_ATOMIC_LOAD_PTR_ACQUIRE(
+            frame->f_funcobj->func_code);
+        if (cur_code == (PyObject *)code) {
+            frame->flags &= (uint8_t)~_PyFRAME_F_OWNS_CODE;
+            if (frame->frame_obj == NULL
+#ifndef Py_GIL_DISABLED
+                && !_PyFrame_HasLazyTB(frame)
+#endif
+            ) {
+                frame->flags &= (uint8_t)~_PyFRAME_F_COLD;
+            }
+            Py_DECREF(code);
+        }
+    }
+}
+
 /* A thread frame's code, at its retirement: closed if the frame owns it */
 static inline void _PyFrame_ReleaseThreadCode(_PyInterpreterFrame *f) {
     if (_PyFrame_OwnsCode(f)) {
@@ -1194,6 +1220,29 @@ _PyFrame_InitEntry(_PyInterpreterFrame *frame, _PyInterpreterFrame *previous,
         locals = NULL;
     }
     _PyFrame_InitPushed(frame, previous, func, exec);
+    frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
+    _PyRop_frame_InitImage(frame);
+    return _PyFrame_SetLocals(frame, locals);
+}
+
+/* Variant of _PyFrame_InitEntry for unpublished frames whose argument binding
+ * or cleanup may execute arbitrary Python before the frame is linked onto
+ * tstate->current_frame.  Taking a strong reference to exec->code up front
+ * keeps both the code object and its execution image alive if __code__ is
+ * replaced while the frame is invisible to _PyFrame_OwnCodeOfFunction(). */
+static inline Py_ALWAYS_INLINE int
+_PyFrame_InitEntryOwningCode(_PyInterpreterFrame *frame,
+                             _PyInterpreterFrame *previous,
+                             PyValue func, PyObject *locals,
+                             const _PyCodeExec *exec)
+{
+    if (locals != NULL && (exec->code->co_flags & CO_OPTIMIZED)) {
+        Py_DECREF(locals);
+        locals = NULL;
+    }
+    _PyFrame_InitPushed(frame, previous, func, exec);
+    Py_INCREF(exec->code);
+    _PyFrame_SetOwnsCode(frame);
     frame->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
     _PyRop_frame_InitImage(frame);
     return _PyFrame_SetLocals(frame, locals);

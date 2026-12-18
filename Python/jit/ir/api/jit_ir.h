@@ -1474,6 +1474,15 @@ _PyJitIR_MemAccess(const _PyJitIR *ir, _PyJitRef k, _PyJitMemAccess *out)
 /* The access of field op k (obj.LoadField, obj.StoreField, obj.InitField) */
 PyAPI_FUNC(_PyTraceAccess) _PyJitIR_Access(const _PyJitIR *ir, uint32_t k);
 
+#ifndef NDEBUG
+/* Derive canonical result ownership for shared _PyJitEmitSink.emit_op adapters
+ * from the op table's mem_role and ensures metadata (assert builds only). */
+PyAPI_FUNC(uint8_t) _PyJitOp_SinkOwn(uint16_t op, uint8_t rep,
+                                     const _PyJitIR *ir,
+                                     const _PyJitRef *args, int nargs,
+                                     _PyJitRef *out_keeper);
+#endif
+
 /* The value that field op k (obj.StoreField, obj.InitField) stores */
 PyAPI_FUNC(_PyJitRef) _PyJitIR_StoredValue(const _PyJitIR *ir, uint32_t k);
 

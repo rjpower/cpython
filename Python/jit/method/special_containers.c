@@ -3262,7 +3262,7 @@ emit_dict_str_wide_blocks(const MJDictProbeSpec *spec,
     else if (spec->op_kind == MJ_DICT_OP_STORE) {
         _PyJitRef v = site_load_slot(spec->site, &wbe, spec->val_slot);
         _PyJitRef nv = _PyMethodJit_BeDup(&wbe, v);
-        _PyMethodJit_BeStoreAtOff(&wbe, ep_base, val_disp, nv);
+        _PyMethodJit_BeStoreOwnedAtOff(&wbe, ep_base, val_disp, nv);
         _PyMethodJit_BeCloseEx(&wbe, me_val, spec->site->ic != NULL);
     }
     be_block(&wbe)->term = MJ_TERM_JUMP;

@@ -433,7 +433,17 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     if (_PyCode_IsObserved(code)) {
         return NULL;
     }
-    _PyCode_PinExecImage(exec);
+    /* If an OPT upgrade was already requested (e.g. a recursive function whose
+     * live frame prevented upgrading before reaching compile warmup), leave
+     * _PyEXEC_F_OPT_UPGRADE pending so it upgrades once active frames drain
+     * rather than permanently pinning FAST IR.  Otherwise pin the image. */
+    if ((exec->jit_lower_flags &
+         (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED |
+          _PyEXEC_F_OPT_UPGRADE)) !=
+        (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_OPT_UPGRADE))
+    {
+        _PyCode_PinExecImage(exec);
+    }
     /* Units are made only here, so draining here bounds the dead list by
      * the compile rate */
     PyInterpreterState *interp = _PyInterpreterState_GET();
@@ -867,6 +877,18 @@ _PyJit_ThreadsMayRun(PyInterpreterState *interp, const _PyIRWord *const *words,
         }
     }
     return 0;
+}
+
+void
+_PyJit_RetireUnitForUpgrade(_PyCodeExec *exec)
+{
+    if (exec == NULL) {
+        return;
+    }
+    if (exec->jit_unit != NULL) {
+        exec->jit_unit->superseded = 1;
+    }
+    _PyJit_FreeUnits(exec);
 }
 
 void

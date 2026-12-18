@@ -99,7 +99,8 @@ class TestFrozenObservation(unittest.TestCase):
             norm = posixpath.normpath("/a/b/../c//d")
             common = genericpath._commonprefix(["/abc/def", "/abc/deg"])
             mode = stat.filemode(stat.S_IFREG | 0o644)
-            enc = codecs.encode("pyjit", "utf-8")
+            enc_fn = codecs.getencoder("utf-8")
+            enc, _ = enc_fn("pyjit")
         finally:
             sys.settrace(None)
 

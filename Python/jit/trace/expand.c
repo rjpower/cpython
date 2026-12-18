@@ -937,7 +937,16 @@ static _PyJitRef
 trace_set_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
                        int64_t imm, const _PyJitRef *args, int nargs)
 {
-    return emit((compiler *)ctx, op, rep, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
+    compiler *c = (compiler *)ctx;
+#ifndef NDEBUG
+    {
+        _PyJitRef exp_keeper = _PyJIT_NO_REF;
+        uint8_t exp_own = _PyJitOp_SinkOwn(op, rep, c->ir, args, nargs, &exp_keeper);
+        assert(exp_own == _PyJIT_OWN_NONE && exp_keeper == _PyJIT_NO_REF);
+        assert(_PyJit_Ops[op].spends == 0);
+    }
+#endif
+    return emit(c, op, rep, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                 _PyJIT_NO_SNAP, field, imm, args, nargs);
 }
 

@@ -173,6 +173,57 @@ _PyJitIR_Spends(const _PyJitIR *ir, uint32_t k, int i)
     return i < 8 && (_PyJit_Ops[ins->op].spends >> i) & 1;
 }
 
+#ifndef NDEBUG
+uint8_t
+_PyJitOp_SinkOwn(uint16_t op, uint8_t rep, const _PyJitIR *ir,
+                 const _PyJitRef *args, int nargs, _PyJitRef *out_keeper)
+{
+    *out_keeper = _PyJIT_NO_REF;
+    if (rep != _PyJIT_REP_WORD) {
+        return _PyJIT_OWN_NONE;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->mem_role == _PyJIT_MEM_LOAD && nargs >= 1) {
+        *out_keeper = args[0];
+        return _PyJIT_OWN_BORROWED;
+    }
+    for (int i = 0; i < info->nensures; i++) {
+        if (info->ensures[i].subject != _PyTRACE_FACT_RESULT) {
+            continue;
+        }
+        uint8_t f = info->ensures[i].fact;
+        if ((_PyTrace_Facts[f].implies & _PyTRACE_FACTS_UNCOUNTED) != 0) {
+            return _PyJIT_OWN_UNCOUNTED;
+        }
+        if (f == _PyTRACE_FACT_EXACT) {
+            const void *tp = info->ensures[i].type;
+            for (int t = 0; t < _PyJIT_EXACT_TYPES; t++) {
+                if (_PyTrace_ExactTypes[t].type == tp &&
+                    (_PyTrace_ExactTypes[t].implies & _PyTRACE_FACTS_UNCOUNTED) != 0)
+                {
+                    return _PyJIT_OWN_UNCOUNTED;
+                }
+            }
+        }
+    }
+    if (op == _PyJIT_OP_arith_Xor && nargs == 2 && ir != NULL) {
+        if (args[0] < ir->nins &&
+            ir->ins[args[0]].own == _PyJIT_OWN_BORROWED)
+        {
+            *out_keeper = ir->ins[args[0]].keeper;
+            return _PyJIT_OWN_BORROWED;
+        }
+        if (args[1] < ir->nins &&
+            ir->ins[args[1]].own == _PyJIT_OWN_BORROWED)
+        {
+            *out_keeper = ir->ins[args[1]].keeper;
+            return _PyJIT_OWN_BORROWED;
+        }
+    }
+    return _PyJIT_OWN_NONE;
+}
+#endif
+
 /* ---- ROOTS ------------------------------------------------------------- */
 
 void

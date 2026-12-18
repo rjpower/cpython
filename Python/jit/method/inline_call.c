@@ -93,7 +93,7 @@ inl_expand_attrwrite_slot(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     }
     _PyJitRef old_v = _PyMethodJit_BeLoadAtOff(
         be, obj, (int64_t)afb->offset, _PyJIT_REP_WORD);
-    _PyMethodJit_BeStoreAtOff(be, obj, (int64_t)afb->offset, nv);
+    _PyMethodJit_BeStoreOwnedAtOff(be, obj, (int64_t)afb->offset, nv);
     _PyMethodJit_BeCloseEx(be, old_v, 1);
     if (taken_obj != _PyJIT_NO_REF) {
         _PyMethodJit_BeCloseEx(be, taken_obj, 1);
@@ -1447,7 +1447,7 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
     for (int wi = 0; wi < plan->nwrites; wi++) {
         _PyJitRef nv = _PyMethodJit_BeDup(pbe, wr_val[wi]);
         old_to_close[wi] = _PyMethodJit_BeLoadAtOff(pbe, wr_sbase[wi], 0, _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreAtOff(pbe, wr_sbase[wi], 0, nv);
+        _PyMethodJit_BeStoreOwnedAtOff(pbe, wr_sbase[wi], 0, nv);
     }
     if (plan->trailing_get_w >= 0) {
         _PyJitRef tv = _PyMethodJit_BeLoadAtOff(pbe, tg_sbase, 0, _PyJIT_REP_WORD);

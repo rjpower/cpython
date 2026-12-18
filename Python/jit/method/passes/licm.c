@@ -2797,15 +2797,9 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         }
         _PyJitRef c0 = _PyMethodJit_BeEmitOp(
             be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, 0, 0, &fmt, 1);
-        _PyJitRef c1 = _PyMethodJit_BeEmitOp(
-            be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, 0, 1, &fmt, 1);
-        if (_PyMethodJit_BeEmitGuard(
-                be, _PyMethodJit_BeEmitBinop(
-                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, c1, zero_i),
-                bail_bid) < 0)
-        {
-            return -1;
-        }
+        /* Guard format[0] against the expected nonzero format character before
+         * reading format[1] so a 1-byte NUL-terminated empty format never
+         * causes an out-of-bounds read. */
         _PyJitRef fmt_ok;
         if (mv->fmt_kind == 2) {
             _PyJitRef is_q = _PyMethodJit_BeEmitBinop(
@@ -2825,6 +2819,15 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
                 _PyMethodJit_BeConst(be, _PyJIT_REP_I64, ch));
         }
         if (_PyMethodJit_BeEmitGuard(be, fmt_ok, bail_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef c1 = _PyMethodJit_BeEmitOp(
+            be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, 0, 1, &fmt, 1);
+        if (_PyMethodJit_BeEmitGuard(
+                be, _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, c1, zero_i),
+                bail_bid) < 0)
+        {
             return -1;
         }
         _PyJitRef itemsize = _PyMethodJit_BeLoadFieldCached(

@@ -900,6 +900,13 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
             }
         }
     }
+#ifndef NDEBUG
+    {
+        _PyJitRef exp_keeper = _PyJIT_NO_REF;
+        uint8_t exp_own = _PyJitOp_SinkOwn(op, rep, c->ir, args, nargs, &exp_keeper);
+        assert(own == exp_own && keeper == exp_keeper);
+    }
+#endif
     _PyJitRef r = emit(c, op, rep, own, keeper, _PyJIT_NO_SNAP,
                        field, imm, args, nargs);
     uint8_t spends = _PyJit_Ops[op].spends;
@@ -963,6 +970,12 @@ trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
                     _PyJIT_REP_NONE, own,
                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     pending_remove(c, owned_val);
+    if (owned_val < c->ir->nins &&
+        c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
+        c->ir->ins[owned_val].nargs == 1)
+    {
+        pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
+    }
 }
 
 static int
@@ -971,6 +984,12 @@ trace_sink_emit_close(void *ctx, _PyJitRef owned_val)
     compiler *c = (compiler *)ctx;
     if (uncounted(c, owned_val)) {
         pending_remove(c, owned_val);
+    if (owned_val < c->ir->nins &&
+        c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
+        c->ir->ins[owned_val].nargs == 1)
+    {
+        pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
+    }
         return 0;
     }
     if (!c->w.published) {
@@ -1523,24 +1542,8 @@ trace_classify_const_mv_fmt(compiler *c, _PyJitRef mv_val)
     if (!PyValue_IsObject(v)) {
         return _PyJIT_BUF_FMT_ANY;
     }
-    PyObject *o = PyValue_AsKnownObjectBorrow(v);
-    if (!PyMemoryView_Check(o)) {
-        return _PyJIT_BUF_FMT_ANY;
-    }
-    const Py_buffer *view = &((PyMemoryViewObject *)o)->view;
-    if (view->format == NULL || view->format[1] != '\0') {
-        return _PyJIT_BUF_FMT_ANY;
-    }
-    switch (view->format[0]) {
-        case 'd': return _PyJIT_BUF_FMT_F64;
-        case 'q': return _PyJIT_BUF_FMT_I64;
-#if SIZEOF_LONG == 8
-        case 'l': return _PyJIT_BUF_FMT_I64;
-#endif
-        case 'i': return _PyJIT_BUF_FMT_I32;
-        case 'B': return _PyJIT_BUF_FMT_U8;
-        default:  return _PyJIT_BUF_FMT_ANY;
-    }
+    return _PyJitIntrinsic_ClassifyMemViewFormat(
+        PyValue_AsKnownObjectBorrow(v), 0);
 }
 
 static int

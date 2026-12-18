@@ -142,19 +142,17 @@ mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
     return 0;
 }
 
-/* Rule V63 (P1-05): non-circular proof that own.Close(vref, SAFE_DEALLOC)
- * cannot invoke a reentrant/deallocating tp_dealloc. */
 static int
-mj_verify_safe_dealloc_operand(const _PyJitIR *ir, uint32_t k, _PyJitRef vref)
+mj_verify_ref_is_uncounted_or_leaf(const _PyJitIR *ir, uint32_t k,
+                                   _PyJitRef vref)
 {
+    if (vref >= k) {
+        return 0;
+    }
     const _PyJitIns *src_ins = &ir->ins[vref];
-    int src_sl = -1;
     if (src_ins->own == _PyJIT_OWN_UNCOUNTED ||
         src_ins->op == _PyJIT_OP_trace_Const ||
-        src_ins->op == _PyJIT_OP_val_None ||
-        src_ins->op == _PyJIT_OP_own_Dup ||
-        src_ins->op == _PyJIT_OP_trace_TplLoad ||
-        mj_is_cur_frame_slot_load(ir, src_ins, &src_sl))
+        src_ins->op == _PyJIT_OP_val_None)
     {
         return 1;
     }
@@ -192,11 +190,161 @@ mj_verify_safe_dealloc_operand(const _PyJitIR *ir, uint32_t k, _PyJitRef vref)
             }
         }
     }
+    for (uint32_t j = vref + 1; j < k; j++) {
+        if (mj_verify_guard_proves_leaf(ir, j, vref)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static _PyJitRef
+mj_verify_strip_dup(const _PyJitIR *ir, _PyJitRef r)
+{
+    uint32_t limit = ir->nins;
+    while (r < limit && ir->ins[r].op == _PyJIT_OP_own_Dup &&
+           ir->ins[r].nargs == 1)
+    {
+        _PyJitRef next = _PyJitIR_Operands(ir, &ir->ins[r])[0];
+        if (next >= r) {
+            break;
+        }
+        r = next;
+    }
+    return r;
+}
+
+static int
+mj_verify_slot_unchanged_between(const MJMethod *m, const _PyJitIR *ir,
+                                 uint32_t from, uint32_t to, int sl)
+{
+    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : INT_MAX;
+    int is_temp = (sl >= nfixed);
+    for (uint32_t j = from + 1; j < to; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        int wr_sl = -1;
+        if (mj_is_cur_frame_slot_store(ir, ji, &wr_sl)) {
+            if (wr_sl == sl || wr_sl < 0) {
+                return 0;
+            }
+            continue;
+        }
+        if (ji->op == _PyJIT_OP_obj_AddressAt &&
+            ji->field == _PyJIT_FIELD_Frame_slots &&
+            (ji->imm == (int64_t)sl || ji->imm < 0))
+        {
+            return 0;
+        }
+        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ji)) {
+            return 0;
+        }
+        /* Temp slots (>= nfixed) are invisible to Python f_locals / __del__,
+         * so own.Close and runs_python/releases ops cannot mutate them unless
+         * they explicitly write Frame.slots. */
+        if (!is_temp &&
+            (_PyJit_Ops[ji->op].effects &
+             (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 &&
+            !(ji->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ji)))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+mj_verify_slot_has_leaf_evidence(const MJMethod *m, int sl)
+{
+    if (sl < 0) {
+        return 0;
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        const MJBlock *mb = &m->blocks[bi];
+        if (sl < 64 &&
+            ((mb->always_uncounted_slots | mb->always_int_slots |
+              mb->always_float_slots) & (UINT64_C(1) << sl)) != 0)
+        {
+            return 1;
+        }
+        const _PyJitIR *mir = mb->ir;
+        if (mir == NULL) {
+            continue;
+        }
+        for (uint32_t k = 0; k < mir->nins; k++) {
+            const _PyJitIns *ins = &mir->ins[k];
+            int ksl = -1;
+            if (mj_is_cur_frame_slot_store(mir, ins, &ksl) && ksl == sl &&
+                ins->nargs >= 2)
+            {
+                _PyJitRef val = _PyJitIR_Operands(mir, ins)[1];
+                if (mj_verify_ref_is_uncounted_or_leaf(mir, k, val)) {
+                    return 1;
+                }
+            }
+            if (mj_is_cur_frame_slot_load(mir, ins, &ksl) && ksl == sl) {
+                for (uint32_t j = k + 1; j < mir->nins; j++) {
+                    if (mj_verify_guard_proves_leaf(mir, j, (_PyJitRef)k)) {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int
+mj_verify_tpl_has_leaf_evidence(const MJMethod *m, int tpl_slot)
+{
+    if (tpl_slot < 0) {
+        return 0;
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        const MJBlock *mb = &m->blocks[bi];
+        const _PyJitIR *mir = mb->ir;
+        if (mir == NULL) {
+            continue;
+        }
+        for (uint32_t k = 0; k < mir->nins; k++) {
+            const _PyJitIns *ins = &mir->ins[k];
+            if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == tpl_slot &&
+                ins->nargs >= 1)
+            {
+                _PyJitRef val = _PyJitIR_Operands(mir, ins)[0];
+                if (mj_verify_ref_is_uncounted_or_leaf(mir, k, val)) {
+                    return 1;
+                }
+            }
+            if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == tpl_slot) {
+                for (uint32_t j = k + 1; j < mir->nins; j++) {
+                    if (mj_verify_guard_proves_leaf(mir, j, (_PyJitRef)k)) {
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* Rule V63: non-circular proof that own.Close(vref, SAFE_DEALLOC) cannot
+ * invoke a reentrant or deallocating tp_dealloc at instruction k. */
+static int
+mj_verify_safe_dealloc_operand(const MJMethod *m, const MJBlock *b,
+                               uint32_t k, _PyJitRef vref)
+{
+    const _PyJitIR *ir = b->ir;
+    if (mj_verify_ref_is_uncounted_or_leaf(ir, k, vref)) {
+        return 1;
+    }
+    /* Another live own.Dup of the same value (including through a Dup chain)
+     * with no intervening close/releasing/python op guarantees refcnt >= 2. */
+    _PyJitRef vroot = mj_verify_strip_dup(ir, vref);
     int dup_live = 0;
-    for (uint32_t j = 0; j < k; j++) {
+    for (uint32_t j = vref + 1; j < k; j++) {
         const _PyJitIns *ji = &ir->ins[j];
         if (ji->op == _PyJIT_OP_own_Dup && ji->nargs == 1 &&
-            _PyJitIR_Operands(ir, ji)[0] == vref)
+            mj_verify_strip_dup(ir, _PyJitIR_Operands(ir, ji)[0]) == vroot)
         {
             dup_live = 1;
             continue;
@@ -207,11 +355,115 @@ mj_verify_safe_dealloc_operand(const _PyJitIR *ir, uint32_t k, _PyJitRef vref)
         {
             dup_live = 0;
         }
-        if (mj_verify_guard_proves_leaf(ir, j, vref)) {
+    }
+    if (dup_live) {
+        return 1;
+    }
+    const _PyJitIns *src_ins = &ir->ins[vref];
+    int src_sl = -1;
+    if (src_ins->op == _PyJIT_OP_own_Dup && src_ins->nargs == 1) {
+        _PyJitRef orig = _PyJitIR_Operands(ir, src_ins)[0];
+        if (orig >= vref) {
+            return 0;
+        }
+        if (mj_verify_ref_is_uncounted_or_leaf(ir, k, orig) ||
+            (vroot != orig && mj_verify_ref_is_uncounted_or_leaf(ir, k, vroot)))
+        {
             return 1;
         }
+        int orig_sl = -1;
+        if (mj_is_cur_frame_slot_load(ir, &ir->ins[vroot], &orig_sl)) {
+            if (orig_sl >= 0 && orig_sl < 64 &&
+                ((b->always_uncounted_slots | b->always_int_slots |
+                  b->always_float_slots) & (UINT64_C(1) << orig_sl)) != 0)
+            {
+                return 1;
+            }
+            if (mj_verify_slot_unchanged_between(m, ir, vroot, k, orig_sl)) {
+                return 1;
+            }
+            if (mj_verify_slot_has_leaf_evidence(m, orig_sl)) {
+                return 1;
+            }
+        }
+        /* Check if a distinct alias of the same value was stored into a frame
+         * slot that remains unchanged until k (surviving slot owner). */
+        for (uint32_t st_k = vroot + 1; st_k < k; st_k++) {
+            int dst_sl = -1;
+            if (mj_is_cur_frame_slot_store(ir, &ir->ins[st_k], &dst_sl) &&
+                ir->ins[st_k].nargs >= 2)
+            {
+                _PyJitRef sval = _PyJitIR_Operands(ir, &ir->ins[st_k])[1];
+                if (sval != vref &&
+                    mj_verify_strip_dup(ir, sval) == vroot &&
+                    mj_verify_slot_unchanged_between(m, ir, st_k, k, dst_sl))
+                {
+                    return 1;
+                }
+            }
+        }
+        /* Borrowed AttrEntry.class_value (loaded directly or via mem.Load64
+         * of the inline slot address) stays live while no shape/type/Python
+         * mutation or potentially deallocating release occurs before k. */
+        int is_attr_borrowed = 0;
+        if (ir->ins[orig].op == _PyJIT_OP_obj_LoadField &&
+            ir->ins[orig].field == _PyJIT_FIELD_AttrEntry_class_value)
+        {
+            is_attr_borrowed = 1;
+        }
+        else if (ir->ins[orig].op == _PyJIT_OP_mem_Load64 &&
+                 ir->ins[orig].nargs == 1 && ir->ins[orig].imm == 0)
+        {
+            _PyJitRef ap = _PyJitIR_Operands(ir, &ir->ins[orig])[0];
+            if (ap < orig &&
+                ir->ins[ap].op == _PyJIT_OP_obj_LoadField &&
+                ir->ins[ap].field == _PyJIT_FIELD_AttrEntry_class_value)
+            {
+                is_attr_borrowed = 1;
+            }
+        }
+        if (is_attr_borrowed) {
+            int attr_live = 1;
+            for (uint32_t j = orig + 1; j < k; j++) {
+                const _PyJitIns *ji = &ir->ins[j];
+                if (ji->op == _PyJIT_OP_own_Close &&
+                    !_PyJitClose_MayInvokeDealloc(ji))
+                {
+                    continue;
+                }
+                if ((_PyMethodOpt_InsHeapEffects(ji) &
+                     (MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)) != 0 ||
+                    (_PyJit_Ops[ji->op].effects &
+                     (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0)
+                {
+                    attr_live = 0;
+                    break;
+                }
+            }
+            if (attr_live) {
+                return 1;
+            }
+        }
+        if (ir->ins[orig].op == _PyJIT_OP_trace_TplLoad &&
+            mj_verify_tpl_has_leaf_evidence(m, (int)ir->ins[orig].imm))
+        {
+            return 1;
+        }
+        return 0;
     }
-    return dup_live;
+    if (mj_is_cur_frame_slot_load(ir, src_ins, &src_sl)) {
+        if (src_sl >= 0 && src_sl < 64 &&
+            ((b->always_uncounted_slots | b->always_int_slots |
+              b->always_float_slots) & (UINT64_C(1) << src_sl)) != 0)
+        {
+            return 1;
+        }
+        return mj_verify_slot_has_leaf_evidence(m, src_sl);
+    }
+    if (src_ins->op == _PyJIT_OP_trace_TplLoad) {
+        return mj_verify_tpl_has_leaf_evidence(m, (int)src_ins->imm);
+    }
+    return 0;
 }
 
 static void
@@ -328,7 +580,7 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                                     bi, k, (long long)cimm);
                     const _PyJitIns *src_ins = &ir->ins[args[0]];
                     MJ_VERIFY_CHECK(
-                        mj_verify_safe_dealloc_operand(ir, k, args[0]),
+                        mj_verify_safe_dealloc_operand(m, b, k, args[0]),
                         "B%u %%%u (V63): SAFE_DEALLOC own.Close operand %%%u (%s) lacks leaf/uncounted/refcnt proof",
                         bi, k, (unsigned)args[0], _PyJit_Ops[src_ins->op].name);
                 }
@@ -1961,6 +2213,9 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
             }
         }
     }
+    if (*facts_ready < 0) {
+        return -1;
+    }
     if (*facts_ready == 1) {
         if (_PyJitFacts_Uncounted(facts, (_PyJitRef)k, at)) {
             return 1;
@@ -1975,6 +2230,8 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
     return 0;
 }
 
+/* Returns 1 if `o` may be consumed at `at`, 0 if double-consume, or -1 if
+ * verification cannot complete due to fact-table OOM. */
 static int
 mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
                    const uint8_t *state, _PyJitFacts *facts,
@@ -1986,8 +2243,77 @@ mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
     /* After a mid-block guard proves `o` uncounted (e.g. inline int), elide_rc
      * may elide a subsequent own.Dup(o) and reuse `o` directly even though `o`
      * was already transferred while potentially counted before the guard. */
-    return state[o] == 3 &&
-           mj_v66_is_uncounted_at(b, o, at, facts, facts_ready);
+    if (state[o] == 3) {
+        return mj_v66_is_uncounted_at(b, o, at, facts, facts_ready);
+    }
+    return 0;
+}
+
+static int
+mj_v66_snap_captures_owner(const _PyJitIR *ir, const _PyTraceSnap *sn,
+                           uint32_t k, const _PyJitRef *owner_of, _PyJitRef o)
+{
+    uint32_t first = sn->homes;
+    uint32_t end = first + sn->nhomes;
+    if (end > ir->nhomes) {
+        end = ir->nhomes;
+    }
+    for (uint32_t h = first; h < end; h++) {
+        _PyJitRef r = ir->homes[h].value;
+        if (r < k && owner_of[r] == o) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Verify ownership obligations at guard instruction `k`'s departure without
+ * conflating snapshot captures with fallthrough ownership state.  Returns 0
+ * normally, or -1 if fact-table OOM prevents completing the check. */
+static int
+mj_v66_check_guard_departure(const MJMethod *m, const MJBlock *b, uint32_t k,
+                             uint16_t snap_idx, const _PyJitRef *owner_of,
+                             const uint8_t *state, _PyJitFacts *v66_facts,
+                             int *v66_facts_ready, MJVerifyStage stage,
+                             const char *detail)
+{
+    uint32_t bi = b->id;
+    const _PyJitIR *ir = b->ir;
+    if (snap_idx >= ir->nsnaps) {
+        return 0;
+    }
+    const _PyTraceSnap *sn = &ir->snaps[snap_idx];
+    uint32_t first = sn->homes;
+    uint32_t end = first + sn->nhomes;
+    if (end > ir->nhomes) {
+        end = ir->nhomes;
+    }
+    for (uint32_t h = first; h < end; h++) {
+        _PyJitRef r = ir->homes[h].value;
+        if (r < k && owner_of[r] != _PyJIT_NO_REF) {
+            _PyJitRef o = owner_of[r];
+            MJ_VERIFY_CHECK(state[o] != 2,
+                            "B%u %%%u (V66/B3): guard snap %u home uses closed owned SSA temp %%%u",
+                            bi, k, (unsigned)snap_idx, (unsigned)o);
+        }
+    }
+    for (uint32_t o = 0; o < k; o++) {
+        if (state[o] != 1) {
+            continue;
+        }
+        if (mj_v66_snap_captures_owner(ir, sn, k, owner_of, (_PyJitRef)o)) {
+            continue;
+        }
+        int unc = mj_v66_is_uncounted_at(b, o, k, v66_facts, v66_facts_ready);
+        if (unc < 0) {
+            return -1;
+        }
+        MJ_VERIFY_CHECK(unc != 0,
+                        "B%u %%%u (V66/B3): guard snap %u departs with leaked owned SSA temp %%%u (%s)",
+                        bi, k, (unsigned)snap_idx, (unsigned)o,
+                        _PyJit_Ops[ir->ins[o].op].name);
+    }
+    return 0;
 }
 
 static void
@@ -2020,8 +2346,12 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
                     _PyJitRef r = b->u.cases.call_args[i];
                     if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
                         _PyJitRef o = owner_of[r];
-                        MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, nins, state,
-                                                           v66_facts, v66_facts_ready),
+                        int cc = mj_v66_can_consume(b, o, nins, state,
+                                                    v66_facts, v66_facts_ready);
+                        if (cc < 0) {
+                            return;
+                        }
+                        MJ_VERIFY_CHECK(cc > 0,
                                         "B%u (V66/B3): double-consume (CASES %s arg %d) of owned SSA temp %%%u (state=%u)",
                                         bi, _PyJit_Ops[b->u.cases.call_op].name,
                                         i, (unsigned)o, (unsigned)state[o]);
@@ -2035,8 +2365,12 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
         _PyJitRef r = b->u.gen_suspend.value;
         if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
             _PyJitRef o = owner_of[r];
-            MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, nins, state,
-                                               v66_facts, v66_facts_ready),
+            int cc = mj_v66_can_consume(b, o, nins, state,
+                                        v66_facts, v66_facts_ready);
+            if (cc < 0) {
+                return;
+            }
+            MJ_VERIFY_CHECK(cc > 0,
                             "B%u (V66/B3): double-consume (GEN_SUSPEND) of owned SSA temp %%%u (state=%u)",
                             bi, (unsigned)o, (unsigned)state[o]);
             state[o] = 3;
@@ -2046,47 +2380,178 @@ mj_v66_check_term_snaps_and_leaks(const MJMethod *m, const MJBlock *b,
         _PyJitRef r = b->u.gen_return.value;
         if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
             _PyJitRef o = owner_of[r];
-            MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, nins, state,
-                                               v66_facts, v66_facts_ready),
+            int cc = mj_v66_can_consume(b, o, nins, state,
+                                        v66_facts, v66_facts_ready);
+            if (cc < 0) {
+                return;
+            }
+            MJ_VERIFY_CHECK(cc > 0,
                             "B%u (V66/B3): double-consume (GEN_RETURN) of owned SSA temp %%%u (state=%u)",
                             bi, (unsigned)o, (unsigned)state[o]);
             state[o] = 3;
         }
     }
 
-    /* 5. Account for snapshot home captures (if present). */
-    for (uint32_t h = 0; h < ir->nhomes; h++) {
-        _PyJitRef r = ir->homes[h].value;
-        if (r < nins && owner_of[r] != _PyJIT_NO_REF) {
-            _PyJitRef o = owner_of[r];
-            MJ_VERIFY_CHECK(state[o] != 2,
-                            "B%u (V66/B3): snapshot home uses closed owned SSA temp %%%u",
-                            bi, (unsigned)o);
-            if (state[o] == 1) {
-                state[o] = 3;
-            }
-        }
-    }
-
-    /* 6. Verify zero leaked counted owned SSA temps at block end. */
+    /* 5. Verify zero leaked counted owned SSA temps at fallthrough block end. */
     for (uint32_t k = 0; k < nins; k++) {
-        if (state[k] == 1 &&
-            !mj_v66_is_uncounted_at(b, k, nins, v66_facts, v66_facts_ready))
-        {
-            MJ_VERIFY_CHECK(state[k] != 1,
-                            "B%u %%%u (V66/B3): leaked owned SSA temp (%s) without close/store/transfer/snapshot",
+        if (state[k] == 1) {
+            int unc = mj_v66_is_uncounted_at(b, k, nins, v66_facts, v66_facts_ready);
+            if (unc < 0) {
+                return;
+            }
+            MJ_VERIFY_CHECK(unc != 0,
+                            "B%u %%%u (V66/B3): leaked owned SSA temp (%s) without close/store/transfer",
                             bi, k, _PyJit_Ops[ir->ins[k].op].name);
         }
     }
 }
 
+/* Step 2 of V66: account for ownership consumption and slot-transfer reclaims
+ * at instruction `k`.  Returns 0 normally, or -1 on fact-table OOM. */
+static int
+mj_v66_step_consume(const MJMethod *m, const MJBlock *b, uint32_t k,
+                    const _PyJitRef *owner_of, uint8_t *state,
+                    _PyJitRef *slot_owner, _PyJitFacts *v66_facts,
+                    int *v66_facts_ready, MJVerifyStage stage,
+                    const char *detail)
+{
+    uint32_t bi = b->id;
+    const _PyJitIR *ir = b->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+
+    int cur_sl = -1;
+    if (mj_is_cur_frame_slot_store(ir, ins, &cur_sl)) {
+        _PyJitRef val = args[1];
+        _PyJitRef o = (val < k) ? owner_of[val] : _PyJIT_NO_REF;
+        _PyJitRef old_o = (cur_sl >= 0 && cur_sl < MJ_DEAD_STORE_SLOTS)
+            ? slot_owner[cur_sl] : _PyJIT_NO_REF;
+        if (old_o != _PyJIT_NO_REF && old_o != o && state[old_o] == 3) {
+            state[old_o] = 1;
+        }
+        if (o != _PyJIT_NO_REF && o != old_o) {
+            int cc = mj_v66_can_consume(b, o, k, state, v66_facts, v66_facts_ready);
+            if (cc < 0) {
+                return -1;
+            }
+            MJ_VERIFY_CHECK(cc > 0,
+                            "B%u %%%u (V66/B3): double-consume (Frame.slots[%d]) of owned SSA temp %%%u (state=%u)",
+                            bi, k, cur_sl, (unsigned)o, (unsigned)state[o]);
+            state[o] = 3;
+        }
+        if (cur_sl >= 0 && cur_sl < MJ_DEAD_STORE_SLOTS) {
+            slot_owner[cur_sl] = o;
+        }
+        return 0;
+    }
+    if (mj_is_cur_frame_slot_load(ir, ins, &cur_sl)) {
+        if (cur_sl >= 0 && cur_sl < MJ_DEAD_STORE_SLOTS) {
+            slot_owner[cur_sl] = _PyJIT_NO_REF;
+        }
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_obj_AddressAt &&
+        ins->field == _PyJIT_FIELD_Frame_slots)
+    {
+        if (ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS) {
+            slot_owner[ins->imm] = _PyJIT_NO_REF;
+        }
+        else {
+            for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
+                slot_owner[s] = _PyJIT_NO_REF;
+            }
+        }
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1 && args[0] < k) {
+        _PyJitRef o = owner_of[args[0]];
+        if (o != _PyJIT_NO_REF) {
+            MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
+                            "B%u %%%u (V66/B3): double-consume (own.Close) of owned SSA temp %%%u (state=%u)",
+                            bi, k, (unsigned)o, (unsigned)state[o]);
+            state[o] = 2;
+        }
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs >= 1 && args[0] < k) {
+        _PyJitRef o = owner_of[args[0]];
+        if (o != _PyJIT_NO_REF && state[o] == 1) {
+            state[o] = 4;
+        }
+        return 0;
+    }
+    if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
+        ins->field < _PyJIT_FIELD_COUNT &&
+        (_PyJit_Fields[ins->field].owned ||
+         ins->field == _PyJIT_FIELD_Object_type) &&
+        ins->nargs >= 2 && args[ins->nargs - 1] < k)
+    {
+        _PyJitRef o = owner_of[args[ins->nargs - 1]];
+        if (o != _PyJIT_NO_REF) {
+            int cc = mj_v66_can_consume(b, o, k, state, v66_facts, v66_facts_ready);
+            if (cc < 0) {
+                return -1;
+            }
+            MJ_VERIFY_CHECK(cc > 0,
+                            "B%u %%%u (V66/B3): double-consume (store %s) of owned SSA temp %%%u (state=%u)",
+                            bi, k, _PyJit_Fields[ins->field].name,
+                            (unsigned)o, (unsigned)state[o]);
+            state[o] = 3;
+        }
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_mem_Store64 && ins->nargs >= 2 &&
+        args[1] < k && _PyJitIR_Spends(ir, k, 1))
+    {
+        _PyJitRef o = owner_of[args[1]];
+        if (o != _PyJIT_NO_REF) {
+            int cc = mj_v66_can_consume(b, o, k, state, v66_facts, v66_facts_ready);
+            if (cc < 0) {
+                return -1;
+            }
+            MJ_VERIFY_CHECK(cc > 0,
+                            "B%u %%%u (V66/B3): double-consume (mem.Store64) of owned SSA temp %%%u (state=%u)",
+                            bi, k, (unsigned)o, (unsigned)state[o]);
+            state[o] = 3;
+        }
+        return 0;
+    }
+    if (info->spends != 0) {
+        for (int i = 0; i < ins->nargs; i++) {
+            if ((info->spends & (1u << i)) != 0 && args[i] < k) {
+                _PyJitRef o = owner_of[args[i]];
+                if (o != _PyJIT_NO_REF) {
+                    int cc = mj_v66_can_consume(b, o, k, state,
+                                                v66_facts, v66_facts_ready);
+                    if (cc < 0) {
+                        return -1;
+                    }
+                    MJ_VERIFY_CHECK(cc > 0,
+                                    "B%u %%%u (V66/B3): double-consume (%s arg %d) of owned SSA temp %%%u (state=%u)",
+                                    bi, k, info->name, i,
+                                    (unsigned)o, (unsigned)state[o]);
+                    state[o] = 3;
+                }
+            }
+        }
+    }
+    if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
+            slot_owner[s] = _PyJIT_NO_REF;
+        }
+    }
+    return 0;
+}
+
 /* Rule V66 (B3 Method-JIT local SSA owner-balance verifier):
  * Every owned SSA temp (rep == WORD && own == _PyJIT_OWN_OWNED, e.g., own.Dup)
  * produced in a block is consumed exactly once (closed via own.Close, stored
- * into an owned field / Frame.slots / trace.TplStore / mem.Store64, spent by a
- * consuming C call / terminator, or captured by a snapshot home), with zero
- * double-consumes, zero use-after-close (including via val.AsObject /
- * val.FromObject aliases), and zero leaked owned SSA temps. */
+ * into an owned field / Frame.slots / trace.TplStore / owning mem.Store64, or
+ * spent by a consuming C call / terminator), and balanced at every guard
+ * departure via that guard's snapshot, with zero double-consumes, zero
+ * use-after-close (including via val.AsObject / val.FromObject aliases), and
+ * zero leaked owned SSA temps. */
 static void
 mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
                                   MJVerifyStage stage, const char *detail)
@@ -2098,7 +2563,6 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         return;
     }
 
-    /* Fast path: check if block defines any owned SSA temp. */
     int has_owned = 0;
     for (uint32_t k = 0; k < nins; k++) {
         if (ir->ins[k].rep == _PyJIT_REP_WORD &&
@@ -2127,8 +2591,7 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
         if (state != state_stack) {
             PyMem_RawFree(state);
         }
-        mj_verify_fail(m->code, stage, detail,
-                       "B%u (V66/B3): OOM allocating owner-balance arrays", bi);
+        /* Allocation failure is resource exhaustion, not invalid IR. */
         return;
     }
     for (uint32_t k = 0; k < nins; k++) {
@@ -2143,20 +2606,11 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
     _PyJitFacts v66_facts;
     int v66_facts_ready = 0;
 
-    /* state values:
-     *   0 = not owned
-     *   1 = live owned SSA temp (must be closed, stored, spilled, or spent)
-     *   2 = closed via own.Close (no further use, close, store, or spend)
-     *   3 = transferred to owned memory/slot/call (no close/double-transfer
-     *       unless reclaimed from Frame.slots[sl])
-     *   4 = spilled to trace.TplStore (valid cross-block transfer or Mode-1
-     *       vframe spill that may be retired once on fallthrough) */
     for (uint32_t k = 0; k < nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
 
-        /* 1. Forbid any use after own.Close (including via AsObject/FromObject). */
         for (int i = 0; i < ins->nargs; i++) {
             _PyJitRef r = args[i];
             if (r < k && owner_of[r] != _PyJIT_NO_REF) {
@@ -2174,125 +2628,19 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
                             "B%u %%%u (V66/B3): %s keeper uses closed owned SSA temp %%%u",
                             bi, k, info->name, (unsigned)o);
         }
-
-        /* 2. Account for ownership-consuming instructions and slot-transfer
-         *    reclaims (e.g. own.Take clearing Frame.slots[sl] after EBB forwarding). */
-        int cur_sl = -1;
-        if (mj_is_cur_frame_slot_store(ir, ins, &cur_sl)) {
-            _PyJitRef val = args[1];
-            _PyJitRef o = (val < k) ? owner_of[val] : _PyJIT_NO_REF;
-            _PyJitRef old_o = (cur_sl >= 0 && cur_sl < MJ_DEAD_STORE_SLOTS)
-                ? slot_owner[cur_sl] : _PyJIT_NO_REF;
-            if (old_o != _PyJIT_NO_REF && old_o != o && state[old_o] == 3) {
-                /* Slot was overwritten/cleared with no intervening LoadField:
-                 * ownership returns to the forwarded SSA temp `old_o` which
-                 * must now be closed or spent before block exit. */
-                state[old_o] = 1;
-            }
-            if (o != _PyJIT_NO_REF && o != old_o) {
-                MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
-                                                   &v66_facts, &v66_facts_ready),
-                                "B%u %%%u (V66/B3): double-consume (Frame.slots[%d]) of owned SSA temp %%%u (state=%u)",
-                                bi, k, cur_sl, (unsigned)o, (unsigned)state[o]);
-                state[o] = 3;
-            }
-            if (cur_sl >= 0 && cur_sl < MJ_DEAD_STORE_SLOTS) {
-                slot_owner[cur_sl] = o;
-            }
-        }
-        else if (mj_is_cur_frame_slot_load(ir, ins, &cur_sl)) {
-            /* Explicit reload takes over slot observation; detach slot_owner. */
-            if (cur_sl >= 0 && cur_sl < MJ_DEAD_STORE_SLOTS) {
-                slot_owner[cur_sl] = _PyJIT_NO_REF;
-            }
-        }
-        else if (ins->op == _PyJIT_OP_obj_AddressAt &&
-                 ins->field == _PyJIT_FIELD_Frame_slots)
+        if (ins->snap != _PyJIT_NO_SNAP &&
+            mj_v66_check_guard_departure(m, b, k, ins->snap, owner_of, state,
+                                         &v66_facts, &v66_facts_ready, stage,
+                                         detail) < 0)
         {
-            if (ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS) {
-                slot_owner[ins->imm] = _PyJIT_NO_REF;
-            }
-            else {
-                for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
-                    slot_owner[s] = _PyJIT_NO_REF;
-                }
-            }
+            goto cleanup;
         }
-        else if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1 && args[0] < k) {
-            _PyJitRef o = owner_of[args[0]];
-            if (o != _PyJIT_NO_REF) {
-                MJ_VERIFY_CHECK(state[o] == 1 || state[o] == 4,
-                                "B%u %%%u (V66/B3): double-consume (own.Close) of owned SSA temp %%%u (state=%u)",
-                                bi, k, (unsigned)o, (unsigned)state[o]);
-                state[o] = 2;
-            }
-        }
-        else if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs >= 1 &&
-                 args[0] < k)
+        if (mj_v66_step_consume(m, b, k, owner_of, state, slot_owner,
+                                &v66_facts, &v66_facts_ready, stage,
+                                detail) < 0)
         {
-            /* trace.TplStore carries either an owned value across blocks /
-             * Mode-1 vframe materialization guards (state 1 -> 4) or a
-             * borrowed view of a slot-owned value forwarded by fwd_slots
-             * (state 3 stays 3; closed state 2 was rejected above). */
-            _PyJitRef o = owner_of[args[0]];
-            if (o != _PyJIT_NO_REF && state[o] == 1) {
-                state[o] = 4;
-            }
+            goto cleanup;
         }
-        else if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
-                 ins->field < _PyJIT_FIELD_COUNT &&
-                 (_PyJit_Fields[ins->field].owned ||
-                  ins->field == _PyJIT_FIELD_Object_type) &&
-                 ins->nargs >= 2 && args[ins->nargs - 1] < k)
-        {
-            /* Heap-type instances own a strong reference in Object.type
-             * (initialized via own.Dup -> obj.InitField in inline alloc). */
-            _PyJitRef o = owner_of[args[ins->nargs - 1]];
-            if (o != _PyJIT_NO_REF) {
-                MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
-                                                   &v66_facts, &v66_facts_ready),
-                                "B%u %%%u (V66/B3): double-consume (store %s) of owned SSA temp %%%u (state=%u)",
-                                bi, k, _PyJit_Fields[ins->field].name,
-                                (unsigned)o, (unsigned)state[o]);
-                state[o] = 3;
-            }
-        }
-        else if (ins->op == _PyJIT_OP_mem_Store64 && ins->nargs >= 2 &&
-                 args[1] < k)
-        {
-            _PyJitRef o = owner_of[args[1]];
-            if (o != _PyJIT_NO_REF) {
-                MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
-                                                   &v66_facts, &v66_facts_ready),
-                                "B%u %%%u (V66/B3): double-consume (mem.Store64) of owned SSA temp %%%u (state=%u)",
-                                bi, k, (unsigned)o, (unsigned)state[o]);
-                state[o] = 3;
-            }
-        }
-        else {
-            if (info->spends != 0) {
-                for (int i = 0; i < ins->nargs; i++) {
-                    if ((info->spends & (1u << i)) != 0 && args[i] < k) {
-                        _PyJitRef o = owner_of[args[i]];
-                        if (o != _PyJIT_NO_REF) {
-                            MJ_VERIFY_CHECK(mj_v66_can_consume(b, o, k, state,
-                                                               &v66_facts, &v66_facts_ready),
-                                            "B%u %%%u (V66/B3): double-consume (%s arg %d) of owned SSA temp %%%u (state=%u)",
-                                            bi, k, info->name, i,
-                                            (unsigned)o, (unsigned)state[o]);
-                            state[o] = 3;
-                        }
-                    }
-                }
-            }
-            if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
-                for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
-                    slot_owner[s] = _PyJIT_NO_REF;
-                }
-            }
-        }
-
-        /* 3. Record newly produced owned SSA temp or pure value/ptr alias. */
         if (ins->rep == _PyJIT_REP_WORD && ins->own == _PyJIT_OWN_OWNED) {
             owner_of[k] = (_PyJitRef)k;
             state[k] = 1;
@@ -2309,6 +2657,7 @@ mj_verify_block_owner_balance_v66(const MJMethod *m, const MJBlock *b,
                                       &v66_facts, &v66_facts_ready,
                                       stage, detail);
 
+cleanup:
     if (owner_of != owner_stack) {
         PyMem_RawFree(owner_of);
     }

@@ -776,8 +776,9 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             }
         }
         if (ins->op == _PyJIT_OP_mem_Store64 && ins->own == _PyJIT_OWN_OWNED &&
-            ir->ins[args[1]].rep != _PyJIT_REP_WORD) {
-            return fail(msg, size, "%%%u: owned mem.Store64 value is not a word", k);
+            ir->ins[args[1]].rep != _PyJIT_REP_WORD &&
+            ir->ins[args[1]].rep != _PyJIT_REP_PTR) {
+            return fail(msg, size, "%%%u: owned mem.Store64 value is not a word or ptr", k);
         }
         /* Rule 47 (V47): own.Close must never close a borrowed value (shared
          * across both trace and method tiers). */

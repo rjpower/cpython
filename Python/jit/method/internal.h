@@ -830,6 +830,8 @@ extern _PyJitRef _PyMethodJit_BeLoadAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
                                             int64_t byte_off, uint8_t rep);
 extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
                                       int64_t byte_off, _PyJitRef val);
+extern void _PyMethodJit_BeStoreOwnedAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
+                                           int64_t byte_off, _PyJitRef val);
 extern int32_t _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w);
 #ifdef Py_TRACE_TEMPLATE_H
 extern void _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t,

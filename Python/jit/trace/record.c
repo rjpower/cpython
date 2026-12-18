@@ -31,6 +31,7 @@
 #include "jit_trace.h"
 #include "internal.h"
 #include "jit_ir.h"       // _PyJitIR
+#include "jit_intrinsic_emit.h" // _PyJitIntrinsic_ClassifyMemViewFormat()
 #include "jit_simplify.h"  // _PyJitFold_CallRow()
 #include "jit_zone.h"     // _PyJitZone
 #include "pycore_tstate.h"        // _PyThreadStateImpl
@@ -382,40 +383,12 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
             }
         }
         else if (type == &PyMemoryView_Type) {
-            const PyMemoryViewObject *mv = (const PyMemoryViewObject *)o;
-            if (!(mv->flags & _Py_MEMORYVIEW_RELEASED) &&
-                (mv->view.ndim == 1 || mv->view.ndim == 2) &&
-                mv->view.suboffsets == NULL &&
-                mv->view.format != NULL &&
-                mv->view.format[0] != '\0' &&
-                mv->view.format[1] == '\0') {
-                switch (mv->view.format[0]) {
-                    case 'd':
-                        if (mv->view.itemsize == (Py_ssize_t)sizeof(double)) {
-                            f->aux = _PyTrace_AUX_MV_F64;
-                        }
-                        break;
-                    case 'q':
-#if SIZEOF_LONG == 8
-                    case 'l':
-#endif
-                        if (mv->view.itemsize == (Py_ssize_t)sizeof(int64_t)) {
-                            f->aux = _PyTrace_AUX_MV_I64;
-                        }
-                        break;
-                    case 'i':
-                        if (mv->view.itemsize == (Py_ssize_t)sizeof(int)) {
-                            f->aux = _PyTrace_AUX_MV_I32;
-                        }
-                        break;
-                    case 'B':
-                        if (mv->view.itemsize == 1) {
-                            f->aux = _PyTrace_AUX_MV_U8;
-                        }
-                        break;
-                    default:
-                        break;
-                }
+            switch (_PyJitIntrinsic_ClassifyMemViewFormat(o, 0)) {
+                case _PyJIT_BUF_FMT_F64: f->aux = _PyTrace_AUX_MV_F64; break;
+                case _PyJIT_BUF_FMT_I64: f->aux = _PyTrace_AUX_MV_I64; break;
+                case _PyJIT_BUF_FMT_I32: f->aux = _PyTrace_AUX_MV_I32; break;
+                case _PyJIT_BUF_FMT_U8:  f->aux = _PyTrace_AUX_MV_U8;  break;
+                default: break;
             }
         }
     }

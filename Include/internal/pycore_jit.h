@@ -294,6 +294,7 @@ PyAPI_FUNC(void) _PyJit_Retire(_PyCodeExec *exec);
 
 /* exec is being freed: its units go to the interpreter's dead list. */
 extern void _PyJit_FreeUnits(_PyCodeExec *exec);
+extern void _PyJit_RetireUnitForUpgrade(_PyCodeExec *exec);
 
 /* Whether a thread of interp may be running a frame of one of the codes
  * whose words are words[0..nwords), or be in a departure window: a trace
@@ -348,6 +349,7 @@ PyAPI_FUNC(PyObject *) _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit);
 static inline void _PyJit_SyncEntry0(_PyCodeExec *Py_UNUSED(exec)) {}
 static inline void _PyJit_Retire(_PyCodeExec *Py_UNUSED(exec)) {}
 static inline void _PyJit_FreeUnits(_PyCodeExec *Py_UNUSED(exec)) {}
+static inline void _PyJit_RetireUnitForUpgrade(_PyCodeExec *Py_UNUSED(exec)) {}
 static inline void _PyJit_MarkWordChanged(_PyCodeExec *Py_UNUSED(exec),
                                           const _PyInstr *Py_UNUSED(instr),
                                           int Py_UNUSED(forward)) {}

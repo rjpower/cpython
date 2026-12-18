@@ -99,7 +99,7 @@ mj_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
                          _PyJitRef owned_val)
 {
     MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    _PyMethodJit_BeStoreAtOff(sc->be, base_ptr, byte_off, owned_val);
+    _PyMethodJit_BeStoreOwnedAtOff(sc->be, base_ptr, byte_off, owned_val);
 }
 
 static inline int

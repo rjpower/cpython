@@ -524,7 +524,7 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
             int64_t src_off = k * (int64_t)sizeof(PyValue);
             int64_t dst_off = (int64_t)sizeof(PyListObject) + src_off;
             _PyJitRef v = _PyMethodJit_BeLoadAtOff(&ibe, src_items, src_off, _PyJIT_REP_WORD);
-            _PyMethodJit_BeStoreAtOff(&ibe, emb, dst_off, v);
+            _PyMethodJit_BeStoreOwnedAtOff(&ibe, emb, dst_off, v);
         }
         if (_PyMethodSpecial_EmitGcTrackFreshTo(
                 &ibe, emb, (uint16_t)ok_pslot, ok_bid) < 0) {
@@ -872,7 +872,7 @@ emit_fixed_map_init_block(const MJInlineSite *site, MJFramePhase phase,
         _PyJitRef v = _PyMethodJit_BeLoadAtOff(
             &ibe, src_items, (int64_t)(2 * i + 1) * (int64_t)sizeof(PyValue),
             _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreAtOff(
+        _PyMethodJit_BeStoreOwnedAtOff(
             &ibe, dk, ep_off + (int64_t)offsetof(PyDictUnicodeEntry, me_value), v);
     }
 

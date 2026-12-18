@@ -901,7 +901,7 @@ _PyJitIntrinsic_EmitDictCommitEmpty(const _PyJitEmitSink *s,
         _PyJitRef dk = take_kv ? key_val : s->emit_dup(s->ctx, key_val);
         _PyJitRef ko = _pyjit_sink_unary(
             s, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, dk);
-        _pyjit_sink_store64(s, ep, key_disp, ko);
+        s->emit_store_owned(s->ctx, ep, key_disp, ko);
     }
     else {
         int64_t hash_disp = (int64_t)offsetof(PyDictKeysObject, dk_indices) +
@@ -2644,6 +2644,55 @@ _PyJitIntrinsic_EmitDictSetItemCfg(const _PyJitCfgSink *s,
 }
 
 /* ---- Shared Native Buffer Scalar Get/Set ------------------------------ */
+
+int
+_PyJitIntrinsic_ClassifyMemViewFormat(PyObject *obj, int req_ndim)
+{
+    if (obj == NULL || !Py_IS_TYPE(obj, &PyMemoryView_Type)) {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    const PyMemoryViewObject *mv = (const PyMemoryViewObject *)obj;
+    if ((mv->flags & _Py_MEMORYVIEW_RELEASED) != 0) {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    const Py_buffer *view = &mv->view;
+    if (req_ndim != 0) {
+        if (view->ndim != req_ndim) {
+            return _PyJIT_BUF_FMT_ANY;
+        }
+    }
+    else if (view->ndim != 1 && view->ndim != 2) {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    if (view->suboffsets != NULL ||
+        view->shape == NULL ||
+        view->strides == NULL ||
+        view->format == NULL ||
+        view->format[0] == '\0' ||
+        view->format[1] != '\0')
+    {
+        return _PyJIT_BUF_FMT_ANY;
+    }
+    switch (view->format[0]) {
+        case 'd':
+            return (view->itemsize == (Py_ssize_t)sizeof(double))
+                ? _PyJIT_BUF_FMT_F64 : _PyJIT_BUF_FMT_ANY;
+        case 'q':
+#if SIZEOF_LONG == 8
+        case 'l':
+#endif
+            return (view->itemsize == (Py_ssize_t)sizeof(int64_t))
+                ? _PyJIT_BUF_FMT_I64 : _PyJIT_BUF_FMT_ANY;
+        case 'i':
+            return (view->itemsize == (Py_ssize_t)sizeof(int))
+                ? _PyJIT_BUF_FMT_I32 : _PyJIT_BUF_FMT_ANY;
+        case 'B':
+            return (view->itemsize == 1)
+                ? _PyJIT_BUF_FMT_U8 : _PyJIT_BUF_FMT_ANY;
+        default:
+            return _PyJIT_BUF_FMT_ANY;
+    }
+}
 
 typedef struct {
     int scalar_fmt;

@@ -5296,10 +5296,7 @@ mj_pea_list_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
         for (int i = 0; i < ctx->n; i++) {
             _PyJitRef ev = _PyMethodJit_BeLoadTpl(&bbe, elem_tpl[i], _PyJIT_REP_WORD);
             _PyMethodJit_BeStoreTpl(&bbe, elem_tpl[i], z);
-            _PyJitRef sa[2] = {slot, ev};
-            (void)_PyMethodJit_BeEmitOp(
-                &bbe, _PyJIT_OP_mem_Store64, _PyJIT_REP_NONE, 0,
-                (int64_t)i * 8, sa, 2);
+            _PyMethodJit_BeStoreOwnedAtOff(&bbe, slot, (int64_t)i * 8, ev);
         }
         _PyJitRef nc = _PyMethodJit_BeConst(&bbe, _PyJIT_REP_SIZE, (int64_t)ctx->n);
         MJBlock *bb = &m->blocks[build_bid];
@@ -6002,10 +5999,8 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
             if (!(ge->filled_mask & (1u << i))) continue;
             _PyJitRef av = _PyMethodJit_BeLoadTpl(&ibe, attr_tpl[i], _PyJIT_REP_WORD);
             _PyMethodJit_BeStoreTpl(&ibe, attr_tpl[i], z);
-            _PyJitRef sa[2] = {oo, av};
-            (void)_PyMethodJit_BeEmitOp(
-                &ibe, _PyJIT_OP_mem_Store64, _PyJIT_REP_NONE, 0,
-                mat_attr0 + (int64_t)i * MJ_PEA_INST_SLOT_STRIDE, sa, 2);
+            _PyMethodJit_BeStoreOwnedAtOff(
+                &ibe, oo, mat_attr0 + (int64_t)i * MJ_PEA_INST_SLOT_STRIDE, av);
         }
         mj_pea_emit_store_with_aliases(&ibe, ge, ow);
         _PyJitRef cls_v = _PyMethodJit_BeLoadTpl(&ibe, ctx->cls_tpl, _PyJIT_REP_WORD);

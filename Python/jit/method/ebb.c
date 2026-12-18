@@ -1332,6 +1332,19 @@ _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte_off,
     (void)_PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store64, _PyJIT_REP_NONE, 0, byte_off, args, 2);
 }
 
+/* Store an owned 8-byte value at base_ptr + byte_off, transferring ownership
+ * of `val` into the destination slot in accordance with _PyJitIR_Spends(). */
+void
+_PyMethodJit_BeStoreOwnedAtOff(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte_off, _PyJitRef val)
+{
+    _PyJitRef args[2] = {base_ptr, val};
+    _PyJitRef ref = _PyMethodJit_BeEmitOp(be, _PyJIT_OP_mem_Store64, _PyJIT_REP_NONE, 0, byte_off, args, 2);
+    _PyJitIR *ir = be_block(be)->ir;
+    if (ref < ir->nins) {
+        ir->ins[ref].own = _PyJIT_OWN_OWNED;
+    }
+}
+
 /* Store a 4-byte value at base_ptr + byte_off */
 void
 _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte_off, _PyJitRef val)

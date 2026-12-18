@@ -1628,36 +1628,10 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
                     continue;
                 }
                 PyObject *o = PyValue_AsKnownObjectBorrow(vb);
-                if (!Py_IS_TYPE(o, &PyMemoryView_Type)) {
-                    continue;
-                }
-                PyMemoryViewObject *mv = (PyMemoryViewObject *)o;
-                if ((mv->flags & _Py_MEMORYVIEW_RELEASED) != 0) {
-                    continue;
-                }
-                const Py_buffer *view = &mv->view;
-                if (view->ndim != 2 || view->suboffsets != NULL ||
-                    view->format == NULL || view->format[0] == '\0' ||
-                    view->format[1] != '\0' ||
-                    view->shape == NULL || view->strides == NULL)
-                {
-                    continue;
-                }
-                uint8_t hint = 0;
-                char ch = view->format[0];
-                if (ch == 'd' && view->itemsize == 8) {
-                    hint = _PyJIT_BUF_FMT_F64;
-                }
-                else if ((ch == 'q' || ch == 'l') && view->itemsize == 8) {
-                    hint = _PyJIT_BUF_FMT_I64;
-                }
-                else if (ch == 'i' && view->itemsize == 4) {
-                    hint = _PyJIT_BUF_FMT_I32;
-                }
-                else if (ch == 'B' && view->itemsize == 1) {
-                    hint = _PyJIT_BUF_FMT_U8;
-                }
-                if (hint != 0) {
+                int fmt = _PyJitIntrinsic_ClassifyMemViewFormat(o, 2);
+                if (fmt != _PyJIT_BUF_FMT_ANY) {
+                    const Py_buffer *view = &((const PyMemoryViewObject *)o)->view;
+                    uint8_t hint = (uint8_t)fmt;
                     m.mv2d_fmt_hint[sl] = hint;
                     m.mv2d_contig_hint[sl] =
                         (view->strides[1] == view->itemsize) ? 1 : 0;

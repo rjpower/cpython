@@ -510,11 +510,15 @@ fnv1a_u64(uint64_t h, uint64_t v)
     return h;
 }
 
+#define _PyFROZEN_IR_SCHEMA_VERSION 2u
+
 uint64_t
 _PyFrozenIR_SchemaHash(void)
 {
     uint64_t h = UINT64_C(14695981039346656037);
+    h = fnv1a_u64(h, (uint64_t)_PyFROZEN_IR_SCHEMA_VERSION);
     h = fnv1a_u64(h, (uint64_t)sizeof(_PyCodeIR));
+    h = fnv1a_u64(h, (uint64_t)sizeof(_PyIRFormat));
     h = fnv1a_u64(h, (uint64_t)IR_NUM_HANDLERS);
     h = fnv1a_u64(h, (uint64_t)ROP_NUM_ARMS);
     h = fnv1a_u64(h, (uint64_t)IR_MAX_SLOTS);
@@ -540,7 +544,10 @@ _PyFrozenIR_SchemaHash(void)
         h = fnv1a_u64(h, ((uint64_t)f->word_flags << 32) |
                          ((uint64_t)f->group << 24) |
                          ((uint64_t)f->normal << 16) |
-                         (uint64_t)f->edges);
+                         ((uint64_t)f->vacant << 8) |
+                         (uint64_t)f->committed);
+        h = fnv1a_u64(h, ((uint64_t)f->edges << 32) |
+                         (uint64_t)f->events);
     }
     return h;
 }
@@ -602,32 +609,50 @@ _PyIR_Free(_PyCodeIR *ir)
 
 #ifndef Py_GIL_DISABLED
 static bool
+tstate_has_live_frame(const PyThreadState *ts, const PyCodeObject *co,
+                      const _PyIRWord *words)
+{
+    const _PyThreadStateImpl *impl = (const _PyThreadStateImpl *)ts;
+    for (const _PyInterpreterFrame *f = ts->current_frame;
+         f != NULL; f = f->previous)
+    {
+        if (f->f_executable == co || f->ir_words == words) {
+            return true;
+        }
+    }
+    for (const _PyEvalActivation *a = impl->eval_activation;
+         a != NULL; a = a->previous)
+    {
+        for (const _PyInterpreterFrame *f = a->entry.frame.previous;
+             f != NULL; f = f->previous)
+        {
+            if (f->f_executable == co || f->ir_words == words) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool
 code_has_live_frame(PyInterpreterState *interp, const PyCodeObject *co,
                     const _PyIRWord *words)
 {
+    /* Check the current thread first without HEAD_LOCK so recursive calls
+     * detect their own live frame in O(1) without contending on the runtime
+     * thread-list lock. */
+    const PyThreadState *cur_ts = _PyThreadState_GET();
+    if (cur_ts != NULL && tstate_has_live_frame(cur_ts, co, words)) {
+        return true;
+    }
     bool found = false;
     HEAD_LOCK(interp->runtime);
     _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
-        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
-        for (const _PyInterpreterFrame *f = ts->current_frame;
-             f != NULL && !found; f = f->previous)
-        {
-            if (f->f_executable == co || f->ir_words == words) {
-                found = true;
-            }
+        if (ts == cur_ts) {
+            continue;
         }
-        for (_PyEvalActivation *a = impl->eval_activation;
-             a != NULL && !found; a = a->previous)
-        {
-            for (const _PyInterpreterFrame *f = a->entry.frame.previous;
-                 f != NULL && !found; f = f->previous)
-            {
-                if (f->f_executable == co || f->ir_words == words) {
-                    found = true;
-                }
-            }
-        }
-        if (found) {
+        if (tstate_has_live_frame(ts, co, words)) {
+            found = true;
             break;
         }
     }
@@ -654,15 +679,14 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
                          CO_ASYNC_GENERATOR)) != CO_OPTIMIZED ||
         co->_co_monitoring != NULL ||
         old_exec->observe != NULL ||
-        old_exec->jit_unit != NULL ||
-        old_exec->jit_live_tracked != 0 ||
         old_exec->trace_entries != NULL ||
-        old_exec->jit_call_sites != NULL ||
         _PyCode_IsObserved(co))
     {
         _PyCode_PinExecImage(old_exec);
         return old_exec;
     }
+    /* A live frame of old_exec depends on co->_co_ir, co->co_framesize, and
+     * old_exec's feedback table; defer upgrade until all active frames drain. */
     if (old_exec->jit_pending_frames != 0 ||
         code_has_live_frame(interp, co, old_exec->words))
     {
@@ -686,9 +710,15 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
     co->co_framesize = (int)new_ir->nslots + FRAME_SPECIALS_SIZE;
     _PyIR_SetStartWord(new_exec, interp);
     register_exec(interp, new_exec);
+    if (old_exec->jit_unit != NULL ||
+        old_exec->jit_live_tracked != 0 ||
+        old_exec->jit_call_sites != NULL)
+    {
+        _PyJit_RetireUnitForUpgrade(old_exec);
+    }
     /* Retain retired FAST exec + IR on new_exec until code_dealloc
-     * (_PyCode_ClearExec) so execution-image storage outlives any frame
-     * referencing old_exec->words (P0-01). */
+     * (_PyCode_ClearExec) so execution-image storage outlives any pointer
+     * derived from old_exec->words. */
     old_exec->retired_ir = old_ir;
     new_exec->retired_exec = old_exec;
     FT_ATOMIC_STORE_PTR_RELEASE(co->_co_exec, new_exec);
@@ -710,14 +740,18 @@ _PyCode_GetExec(PyCodeObject *co)
     if (exec != NULL) {
         return exec;
     }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    /* Perform frozen IR lookup before entering co's critical section: lazy
+     * descriptor initialization uses global locks that may detach the thread
+     * and suspend active critical sections. */
+    _PyCodeIR *frozen_ir = (_PyCodeIR *)_PyFrozenIR_Lookup(interp, co);
     Py_BEGIN_CRITICAL_SECTION(co);
-    exec = co->_co_exec;
+    exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
     if (exec == NULL) {
-        PyInterpreterState *interp = _PyInterpreterState_GET();
         int used_fast = 0;
         _PyCodeIR *ir = co->_co_ir;
         if (ir == NULL) {
-            ir = (_PyCodeIR *)_PyFrozenIR_Lookup(interp, co);
+            ir = frozen_ir;
             if (ir == NULL) {
                 used_fast = _PyJit_UseFastLowering(interp, co);
                 ir = lower_code_with_mode(co, used_fast);
@@ -817,17 +851,17 @@ _PyCode_ClearExec(PyCodeObject *co)
     }
 }
 
-size_t
-_PyCode_ExecSizeOf(PyCodeObject *co)
+static size_t
+exec_and_ir_sizeof(const _PyCodeExec *exec, const _PyCodeIR *ir)
 {
-    _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
-    if (exec == NULL) {
-        return 0;
-    }
     size_t res = sizeof(_PyCodeExec) + exec->nwords * sizeof(_PyIRWord);
-    res += co->_co_ir->nbytes;
+    /* Shared static frozen IR lives in read-only storage and is not owned per
+     * code object; charge only private heap-allocated IR storage. */
+    if (ir != NULL && (ir->flags & _PyIR_CODE_STATIC) == 0) {
+        res += ir->nbytes;
+    }
     res += (size_t)(exec->nconst + (exec->nconst & 1)) * sizeof(PyValueBorrow);
-    if (co->_co_ir->nfeedback) {
+    if (ir != NULL && ir->nfeedback) {
         _PyFbBlock *feedback = _PyIR_FbBlock(exec->words);
         res += feedback->size;
         if (feedback->npoly) {
@@ -838,6 +872,23 @@ _PyCode_ExecSizeOf(PyCodeObject *co)
             }
             res += capacity * sizeof(_PyFbPoly);
         }
+    }
+    return res;
+}
+
+size_t
+_PyCode_ExecSizeOf(PyCodeObject *co)
+{
+    _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
+    if (exec == NULL) {
+        return 0;
+    }
+    size_t res = exec_and_ir_sizeof(exec, co->_co_ir);
+    for (const _PyCodeExec *retired = exec->retired_exec;
+         retired != NULL;
+         retired = retired->retired_exec)
+    {
+        res += exec_and_ir_sizeof(retired, retired->retired_ir);
     }
     return res;
 }

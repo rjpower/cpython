@@ -688,6 +688,14 @@ span_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
             own = _PyJIT_OWN_UNCOUNTED;
         }
     }
+#ifndef NDEBUG
+    {
+        _PyJitRef exp_keeper = _PyJIT_NO_REF;
+        uint8_t exp_own = _PyJitOp_SinkOwn(op, rep, c->ir, args, nargs, &exp_keeper);
+        assert(own == exp_own && keeper == exp_keeper);
+        assert(_PyJit_Ops[op].spends == 0);
+    }
+#endif
     return emit(c, op, rep, own, keeper, _PyJIT_NO_SNAP, field, imm, args, nargs);
 }
 
@@ -732,24 +740,8 @@ span_const_mv_fmt(compiler *c, _PyJitRef ref)
             if (!PyValue_IsObject(v)) {
                 return _PyJIT_BUF_FMT_ANY;
             }
-            PyObject *o = PyValue_AsKnownObjectBorrow(v);
-            if (!PyMemoryView_Check(o)) {
-                return _PyJIT_BUF_FMT_ANY;
-            }
-            const Py_buffer *view = &((PyMemoryViewObject *)o)->view;
-            if (view->format == NULL || view->format[1] != '\0') {
-                return _PyJIT_BUF_FMT_ANY;
-            }
-            switch (view->format[0]) {
-                case 'd': return _PyJIT_BUF_FMT_F64;
-                case 'q': return _PyJIT_BUF_FMT_I64;
-#if SIZEOF_LONG == 8
-                case 'l': return _PyJIT_BUF_FMT_I64;
-#endif
-                case 'i': return _PyJIT_BUF_FMT_I32;
-                case 'B': return _PyJIT_BUF_FMT_U8;
-                default:  return _PyJIT_BUF_FMT_ANY;
-            }
+            return _PyJitIntrinsic_ClassifyMemViewFormat(
+                PyValue_AsKnownObjectBorrow(v), 0);
         }
         break;
     }

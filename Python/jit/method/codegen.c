@@ -4271,6 +4271,17 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
                 MJ_REMAP_TPL_SLOT(b->u.cases.second_slot[ci]);
             }
         }
+        MJCarry *cy = &ec->carries[bi];
+        if (cy->active) {
+            for (uint8_t j = 0; j < cy->ncarry; j++) {
+                if (!cy->is_frame_slot[j]) {
+                    uint16_t s = cy->tpl_slot[j];
+                    if ((uint32_t)s < orig_max && remap[s] >= 0) {
+                        cy->tpl_slot[j] = (uint16_t)remap[s];
+                    }
+                }
+            }
+        }
     }
 #undef MJ_REMAP_TPL_SLOT
     if (m->epoch_tpl_slot_plus1 != 0) {
@@ -6313,6 +6324,50 @@ mj_v65_is_value_skip(const MJMethod *m, const MJBlock *b,
  * finalized `skip[]`, guard/snapshot coupling & home availability, cross-block
  * edge carries, and `wb_mask` coherence. */
 static void
+mj_v65_verify_case_carry_edge(const MJEmitCtx *ec, uint32_t bi,
+                              const _PyJitIR *ir, const MJCarry *cy,
+                              const MJCarryEdge *ce, uint8_t j,
+                              uint32_t li, _PyJitLoc dloc)
+{
+    const MJMethod *m = ec->m;
+    assert(!cy->is_frame_slot[j]);
+    const MJBlock *pb = &m->blocks[ce->pred];
+    assert(pb->term == MJ_TERM_CASES);
+    assert(ce->pred_case < pb->u.cases.ncases);
+    assert(pb->succ[ce->pred_case] == (int32_t)bi);
+    const _PyJitOpInfo *pinfo = &_PyJit_Ops[pb->u.cases.call_op];
+    assert(pinfo->outcomes != NULL && ce->pred_case < pinfo->ncases);
+    int dst_cls = (dloc.where == _PyJIT_LOC_FPR) ? _PyTRACE_FPR : _PyTRACE_GPR;
+    assert(dst_cls == _PyJitCodegen_Class(ir, li));
+    if (!ce->is_second[j]) {
+        assert(pb->u.cases.payload_slot[ce->pred_case] == (int16_t)cy->tpl_slot[j]);
+        const _PyTraceCOutcome *o = &pinfo->outcomes[ce->pred_case];
+        assert(o->payload != _PyTRACE_PART_NONE);
+        int p_cls = (pinfo->cases[ce->pred_case] == _PyJIT_REP_F64)
+            ? _PyTRACE_FPR : _PyTRACE_GPR;
+        assert(p_cls == dst_cls);
+        _PyTraceCallLayout layout;
+        assert(_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &pinfo->csig, &layout) == 0);
+        if ((o->payload == _PyTRACE_PART_R0 || o->payload == _PyTRACE_PART_R1) &&
+            !layout.result_in_memory)
+        {
+            assert(mj_cases_payload_abi_reg(pb, ce->pred_case, dst_cls) >= 0);
+        }
+        return;
+    }
+    assert(pb->u.cases.second_slot[ce->pred_case] == (int16_t)cy->tpl_slot[j]);
+    assert(dst_cls == _PyTRACE_GPR);
+    assert(ec->max_slots < 32768u);
+    _PyJitRef out_ref = pb->u.cases.call_out_slot;
+    assert(pinfo->out == _PyTRACE_OUT_SLOT &&
+           pb->u.cases.call_nargs > 0 &&
+           out_ref != _PyJIT_NO_REF &&
+           pb->u.cases.call_args[pb->u.cases.call_nargs - 1] == out_ref &&
+           out_ref < pb->ir->nins &&
+           pb->ir->ins[out_ref].op == _PyJIT_OP_trace_Slot);
+}
+
+static void
 _PyMethodJit_VerifyEmissionPlan(const MJEmitCtx *ec)
 {
     const MJMethod *m = ec->m;
@@ -6440,6 +6495,7 @@ _PyMethodJit_VerifyEmissionPlan(const MJEmitCtx *ec)
                     assert(ce->pred >= 0 && (uint32_t)ce->pred < nb &&
                            ec->reachable[ce->pred]);
                     if (ce->pred_case >= 0) {
+                        mj_v65_verify_case_carry_edge(ec, bi, ir, cy, ce, j, li, dloc);
                         continue;
                     }
                     const MJBlock *pb = &m->blocks[ce->pred];

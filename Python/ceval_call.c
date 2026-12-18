@@ -1113,7 +1113,7 @@ eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
         PyErr_NoMemory();
         goto fail;
     }
-    if (_PyFrame_InitEntry(frame, previous, func, locals, exec) < 0)
+    if (_PyFrame_InitEntryOwningCode(frame, previous, func, locals, exec) < 0)
     {
         bound_close_arguments(NULL, args, argcount, kwnames);
         assert(frame->owner == FRAME_OWNED_BY_THREAD);
@@ -2221,6 +2221,7 @@ _PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return (_PyCallResult){-1, NULL};
     }
     call_commit(tstate, frame, head, child);
+    _PyFrame_RelinquishCodeIfUnchanged(child);
     if (lead) {
         call_release_callable(frame, word);
     }
@@ -2973,6 +2974,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return NULL;
     }
     call_commit(tstate, frame, head, child);
+    _PyFrame_RelinquishCodeIfUnchanged(child);
     _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word, operands, UINT32_MAX);
     PyValue_XCLOSE(tup);
     return child;
@@ -3092,76 +3094,58 @@ ir_call_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return entry_fn(tstate, frame, next_instr, 0);
 }
 
-/* Direct C->JIT entry for _PyEval_VectorValue when the target code has a live
- * compiled Start.Frame entry at word 0: sets up the activation, entry frame,
- * and borrow-scope floor without bouncing through _PyEval_EvalFrameLoop ->
- * ir_evaluate -> ir_tail_start_frame (eliminating the rejoin_bits chase).
- *
- * Invariants (MUST stay strictly synchronized with _PyEval_EvalFrameLoop in
- * Python/ceval.c):
- *   1. Enters recursion check with _Py_EnterRecursiveCallTstate(tstate, "");
- *      on failure initializes the frame image and pops it cleanly; on success
- *      the compiled return/unwind path balances it with
- *      _Py_LeaveRecursiveCallTstate.
- *   2. Borrow scope: save outer eval_floor, outer _PY_BORROW_RELEASE_BIT, and
- *      outer in_call; install floor = borrow->top and in_call = 0; on exit
- *      assert eval_floor == floor, drain to floor, restore outer state, and
- *      renew _PyBorrow_RequestRelease if outer_request was pending.
- *   3. Activation record: link activation onto tstate_impl->eval_activation
- *      (strictly ordered on C stack), save/clear jit_departing, initialize
- *      entry->frame (FRAME_OWNED_BY_INTERPRETER, trampoline instr_ptr/ir_words/
- *      return_pc, return_slot = 1, Py_DEBUG frame_obj sentinel 0xaaa2), link
- *      frame->previous = &entry->frame and tstate->current_frame = frame.
- *   4. Exit cleanup: unlink eval_activation, restore jit_departing, and
- *      reclaim dead JIT/trace units when leaving the outermost activation. */
-static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
-eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       _PyIRTailFn entry_fn)
+typedef struct {
+    _PyEvalActivation activation;
+    PyObject **outer_floor;
+    PyObject **floor;
+    int outer_request;
+    int outer_in_call;
+} _PyJitDirectActivation;
+
+/* Shared activation, entry-frame, and borrow-scope lifecycle for direct
+ * C->JIT entries (eval_vector_jit_direct and prepared unary callbacks).
+ * Must remain synchronized with _PyEval_EvalFrameLoop in Python/ceval.c. */
+static inline Py_ALWAYS_INLINE void
+jit_direct_activation_enter(PyThreadState *tstate,
+                            _PyJitDirectActivation *state,
+                            int clear_in_call)
 {
     _Py_EnsureTstateNotNULL(tstate);
-    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
-        _PyRop_frame_InitImage(frame);
-        _PyEval_FrameClearAndPop(tstate, frame);
-        return PyValue_NULL;
-    }
-    check_invalid_reentrancy();
-    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
-    EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
-    CALL_STAT_INC(pyeval_calls);
-    tstate->interp->ceval.jit_handoffs++;
-
     _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
     _PyBorrowStack *borrow = &tstate_impl->borrow;
-    PyObject **outer_floor = borrow->eval_floor;
-    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
-                                                    _PY_BORROW_RELEASE_BIT);
-    PyObject **floor = borrow->top;
-    borrow->eval_floor = floor;
-    int outer_in_call = borrow->in_call;
-    borrow->in_call = 0;
 
-    _PyEvalActivation activation;
-    activation.previous = tstate_impl->eval_activation;
-    activation.source_error_frame = NULL;
-    activation.source_error_handler = (_PyExceptionHandler){0};
-    activation.observer_context = NULL;
-    activation.jit_departing = tstate_impl->jit_departing;
+    state->outer_floor = borrow->eval_floor;
+    state->outer_request = _Py_eval_breaker_bit_is_set(
+        tstate, _PY_BORROW_RELEASE_BIT);
+    state->floor = borrow->top;
+    borrow->eval_floor = state->floor;
+    state->outer_in_call = borrow->in_call;
+    if (clear_in_call) {
+        borrow->in_call = 0;
+    }
+
+    _PyEvalActivation *act = &state->activation;
+    act->previous = tstate_impl->eval_activation;
+    act->source_error_frame = NULL;
+    act->source_error_handler = (_PyExceptionHandler){0};
+    act->observer_context = NULL;
+    act->jit_departing = tstate_impl->jit_departing;
     tstate_impl->jit_departing = 0;
 #ifdef Py_STATS
-    activation.last_handler = 0;
+    act->last_handler = 0;
 #endif
-    _PyEval_LinkActivation(tstate_impl, &activation);
+    _PyEval_LinkActivation(tstate_impl, act);
 #if _Py_STACK_GROWS_DOWN
-    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
-    assert(activation.previous == NULL ||
-           (uintptr_t)&activation < (uintptr_t)activation.previous);
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)act);
+    assert(act->previous == NULL ||
+           (uintptr_t)act < (uintptr_t)act->previous);
 #else
-    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
-    assert(activation.previous == NULL ||
-           (uintptr_t)&activation > (uintptr_t)activation.previous);
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)act);
+    assert(act->previous == NULL ||
+           (uintptr_t)act > (uintptr_t)act->previous);
 #endif
 
-    _PyEntryFrame *entry = &activation.entry;
+    _PyEntryFrame *entry = &act->entry;
     entry->stack[0] = PyValue_NULL;
 #if defined(Py_DEBUG)
     /* Set this to an invalid but identifiable value for debugging. */
@@ -3178,29 +3162,71 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
     entry->frame.return_pc = tramp;
     entry->frame.previous = tstate->current_frame;
     entry->frame.depth = _PyThreadState_FrameDepth(tstate);
-    frame->previous = &entry->frame;
-    frame->depth = entry->frame.depth + 1;
-    tstate->current_frame = frame;
+}
 
-    PyValue result = ir_call_jit_entry(tstate, frame, frame->instr_ptr, entry_fn);
-
-    assert(tstate_impl->eval_activation == &activation);
-    assert(tstate_impl->trace_activation != &activation);
-    _PyEval_UnlinkActivation(tstate_impl, &activation);
-    tstate_impl->jit_departing = activation.jit_departing;
-    if (Py_UNLIKELY(activation.previous == NULL &&
+static inline Py_ALWAYS_INLINE void
+jit_direct_activation_leave(PyThreadState *tstate,
+                            _PyJitDirectActivation *state)
+{
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyEvalActivation *act = &state->activation;
+    assert(tstate_impl->eval_activation == act);
+    assert(tstate_impl->trace_activation != act);
+    _PyEval_UnlinkActivation(tstate_impl, act);
+    tstate_impl->jit_departing = act->jit_departing;
+    if (Py_UNLIKELY(act->previous == NULL &&
                     (tstate->interp->ceval.jit_dead != NULL ||
                      _PyTrace_HasDead(tstate->interp->ceval.trace))))
     {
         _PyJit_Reclaim(tstate->interp);
     }
-    assert(borrow->eval_floor == floor);
-    _PyBorrowScope_Exit(tstate, floor);
-    borrow->eval_floor = outer_floor;
-    borrow->in_call = outer_in_call;
-    if (Py_UNLIKELY(outer_request && outer_floor != NULL && borrow->top != outer_floor)) {
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+    assert(borrow->eval_floor == state->floor);
+    _PyBorrowScope_Exit(tstate, state->floor);
+    borrow->eval_floor = state->outer_floor;
+    borrow->in_call = state->outer_in_call;
+    if (Py_UNLIKELY(state->outer_request &&
+                    state->outer_floor != NULL &&
+                    borrow->top != state->outer_floor))
+    {
         _PyBorrow_RequestRelease(tstate);
     }
+}
+
+/* Direct C->JIT entry for _PyEval_VectorValue when the target code has a live
+ * compiled Start.Frame entry at word 0: sets up the activation, entry frame,
+ * and borrow-scope floor without bouncing through _PyEval_EvalFrameLoop ->
+ * ir_evaluate -> ir_tail_start_frame (eliminating the rejoin_bits chase). */
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
+eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyIRTailFn entry_fn)
+{
+    _Py_EnsureTstateNotNULL(tstate);
+    if (Py_UNLIKELY(_Py_EnterRecursiveCallTstate(tstate, ""))) {
+        _PyRop_frame_InitImage(frame);
+        _PyEval_FrameClearAndPop(tstate, frame);
+        return PyValue_NULL;
+    }
+    check_invalid_reentrancy();
+    _PyHonesty_CHECK(_PyHonesty_PYTHON, "the evaluator's entry");
+    EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+    CALL_STAT_INC(pyeval_calls);
+    tstate->interp->ceval.jit_handoffs++;
+
+    _PyJitDirectActivation act_state;
+    jit_direct_activation_enter(tstate, &act_state, 1);
+
+    _PyEntryFrame *entry = &act_state.activation.entry;
+    frame->previous = &entry->frame;
+    frame->depth = entry->frame.depth + 1;
+    tstate->current_frame = frame;
+    if (Py_UNLIKELY(_PyFrame_OwnsCode(frame))) {
+        _PyFrame_RelinquishCodeIfUnchanged(frame);
+    }
+
+    PyValue result = ir_call_jit_entry(tstate, frame, frame->instr_ptr, entry_fn);
+
+    jit_direct_activation_leave(tstate, &act_state);
     return result;
 }
 #endif
@@ -3285,6 +3311,11 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
         {
             const _PyCodeExec *exec =
                 (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+            if (exec != NULL &&
+                Py_UNLIKELY((exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
+            {
+                exec = _PyCode_TryUpgradeToOpt(tstate->interp, code);
+            }
             if (exec != NULL && eval_vector_jit_entry0(tstate, code, exec) != NULL) {
                 int nslots = _PyFrame_NumSlotsForCodeObject(code);
                 if (_PyThreadState_HasFrameSpace(tstate, nslots)) {
@@ -3302,6 +3333,7 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                         owners[i] = PyValue_DUP(args[i]);
                     }
                     Py_INCREF(code);
+                    _PyCode_BeginPendingExec((_PyCodeExec *)exec);
                     eval_datastack_mark mark = eval_datastack_save(tstate);
                     CALL_STAT_INC(frames_pushed);
                     _PyInterpreterFrame *frame =
@@ -3310,8 +3342,12 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                         frame, NULL,
                         PyValue_DUP(_PyValue_PointerBorrow((PyObject *)function)),
                         exec);
+                    /* Transfer the pinned code reference to the unpublished
+                     * frame across reentrant argument binding. */
+                    _PyFrame_SetOwnsCode(frame);
                     int init_err = initialize_locals(
                         tstate, function, code, frame->slots, owners, nargs, kwnames);
+                    _PyCode_EndPendingExec((_PyCodeExec *)exec);
                     if (owners != small) {
                         PyMem_Free(owners);
                     }
@@ -3321,12 +3357,10 @@ eval_vector_value_slow(PyThreadState *tstate, PyFunctionObject *function,
                         _PyThreadState_UpdateLastProfiledFrame(
                             tstate, frame, tstate->current_frame);
                         (void)clear_thread_frame(tstate, frame, PyValue_NULL);
-                        Py_DECREF(code);
                         eval_datastack_assert_restored(tstate, mark);
                         return PyValue_NULL;
                     }
                     const void *entry0 = eval_vector_jit_entry0(tstate, code, exec);
-                    Py_DECREF(code);
                     if (entry0 != NULL) {
                         EVAL_CALL_STAT_INC(EVAL_CALL_VECTOR);
                         PyValue result = eval_vector_jit_direct(
@@ -3943,65 +3977,16 @@ typedef struct {
     _Py_vectorcallvaluefunc vcall;
     UnaryCallbackKind kind;
     int active;
-    _PyEvalActivation activation;
-    PyObject **outer_floor;
-    PyObject **floor;
-    int outer_request;
-    int outer_in_call;
+#if defined(_PY_JIT_SUPPORTED)
+    _PyJitDirectActivation act_state;
+#endif
 } UnaryCallback;
 
 #if defined(_PY_JIT_SUPPORTED)
 static inline void
 unary_cb_link_activation(PyThreadState *tstate, UnaryCallback *cb)
 {
-    _Py_EnsureTstateNotNULL(tstate);
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    _PyBorrowStack *borrow = &tstate_impl->borrow;
-
-    cb->outer_floor = borrow->eval_floor;
-    cb->outer_request = _Py_eval_breaker_bit_is_set(tstate,
-                                                    _PY_BORROW_RELEASE_BIT);
-    cb->floor = borrow->top;
-    borrow->eval_floor = cb->floor;
-    cb->outer_in_call = borrow->in_call;
-
-    _PyEvalActivation *act = &cb->activation;
-    act->previous = tstate_impl->eval_activation;
-    act->source_error_frame = NULL;
-    act->source_error_handler = (_PyExceptionHandler){0};
-    act->observer_context = NULL;
-    act->jit_departing = tstate_impl->jit_departing;
-    tstate_impl->jit_departing = 0;
-#ifdef Py_STATS
-    act->last_handler = 0;
-#endif
-    _PyEval_LinkActivation(tstate_impl, act);
-#if _Py_STACK_GROWS_DOWN
-    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)act);
-    assert(act->previous == NULL ||
-           (uintptr_t)act < (uintptr_t)act->previous);
-#else
-    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)act);
-    assert(act->previous == NULL ||
-           (uintptr_t)act > (uintptr_t)act->previous);
-#endif
-
-    _PyEntryFrame *entry = &act->entry;
-    entry->stack[0] = PyValue_NULL;
-#if defined(Py_DEBUG)
-    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
-#endif
-    entry->frame.f_executable = NULL;
-    entry->frame.f_funcobj = NULL;
-    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
-    entry->frame.instr_ptr = tramp;
-    entry->frame.ir_words = tramp;
-    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    entry->frame.flags = 0;
-    entry->frame.return_slot = 1;
-    entry->frame.return_pc = tramp;
-    entry->frame.previous = tstate->current_frame;
-    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+    jit_direct_activation_enter(tstate, &cb->act_state, 0);
     cb->active = 1;
 }
 #endif
@@ -4064,28 +4049,7 @@ unary_cb_finish(PyThreadState *tstate, UnaryCallback *cb)
         return;
     }
     cb->active = 0;
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    _PyEvalActivation *act = &cb->activation;
-    assert(tstate_impl->eval_activation == act);
-    assert(tstate_impl->trace_activation != act);
-    _PyEval_UnlinkActivation(tstate_impl, act);
-    tstate_impl->jit_departing = act->jit_departing;
-    if (Py_UNLIKELY(act->previous == NULL &&
-                    (tstate->interp->ceval.jit_dead != NULL ||
-                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
-    {
-        _PyJit_Reclaim(tstate->interp);
-    }
-    _PyBorrowStack *borrow = &tstate_impl->borrow;
-    assert(borrow->eval_floor == cb->floor);
-    _PyBorrowScope_Exit(tstate, cb->floor);
-    borrow->eval_floor = cb->outer_floor;
-    borrow->in_call = cb->outer_in_call;
-    if (Py_UNLIKELY(cb->outer_request && cb->outer_floor != NULL &&
-                    borrow->top != cb->outer_floor))
-    {
-        _PyBorrow_RequestRelease(tstate);
-    }
+    jit_direct_activation_leave(tstate, &cb->act_state);
 #else
     (void)tstate;
     (void)cb;
@@ -4159,7 +4123,7 @@ unary_cb_try_jit_direct(PyThreadState *tstate, UnaryCallback *cb,
         frame->slots[1 + exec->nconst] = PyValue_NULL;
     }
     _PyFrame_InitPushed(
-        frame, &cb->activation.entry.frame,
+        frame, &cb->act_state.activation.entry.frame,
         PyValue_DUP(_PyValue_PointerBorrow((PyObject *)function)),
         exec);
     tstate->current_frame = frame;
@@ -4176,13 +4140,13 @@ unary_cb_try_jit_direct(PyThreadState *tstate, UnaryCallback *cb,
     }
     PyValue result = ir_call_jit_entry(
         tstate, frame, frame->instr_ptr, (_PyIRTailFn)entry0);
-    assert(tstate_impl->eval_activation == &cb->activation);
-    assert(tstate_impl->trace_activation != &cb->activation);
-    assert(tstate->current_frame == cb->activation.entry.frame.previous);
-    assert(borrow->eval_floor == cb->floor);
-    _PyBorrowScope_Exit(tstate, cb->floor);
+    assert(tstate_impl->eval_activation == &cb->act_state.activation);
+    assert(tstate_impl->trace_activation != &cb->act_state.activation);
+    assert(tstate->current_frame == cb->act_state.activation.entry.frame.previous);
+    assert(borrow->eval_floor == cb->act_state.floor);
+    _PyBorrowScope_Exit(tstate, cb->act_state.floor);
     if (toggle_in_call) {
-        borrow->in_call = cb->outer_in_call;
+        borrow->in_call = cb->act_state.outer_in_call;
     }
     eval_datastack_assert_restored(tstate, mark);
     _PyValue_ASSERT_RESULT(tstate, result);
@@ -4206,6 +4170,37 @@ unary_cb_minmax_compare(PyValueBorrow val, PyValueBorrow maxval, int op)
         return op == Py_LT ? (a < b) : (a > b);
     }
     return _PyValue_RichCompareBool(val, maxval, op);
+}
+
+/* Consume owned (item, val) and update the incumbent (*maxitem, *maxval).
+ * Returns 0 on success, -1 on comparison error (both item and val closed). */
+static inline Py_ALWAYS_INLINE int
+unary_cb_minmax_update(PyValue item, PyValue val, int op,
+                       PyValue *maxitem, PyValue *maxval)
+{
+    if (Py_UNLIKELY(PyValue_IsNull(*maxval))) {
+        *maxitem = item;
+        *maxval = val;
+        return 0;
+    }
+    int cmp = unary_cb_minmax_compare(
+        PyValue_Borrow(val), PyValue_Borrow(*maxval), op);
+    if (Py_UNLIKELY(cmp < 0)) {
+        PyValue_CLOSE(val);
+        PyValue_CLOSE(item);
+        return -1;
+    }
+    if (cmp > 0) {
+        PyValue_CLOSE(*maxval);
+        PyValue_CLOSE(*maxitem);
+        *maxval = val;
+        *maxitem = item;
+    }
+    else {
+        PyValue_CLOSE(item);
+        PyValue_CLOSE(val);
+    }
+    return 0;
 }
 
 Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
@@ -4242,26 +4237,10 @@ Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
             if (Py_UNLIKELY(PyValue_IsNull(val))) {
                 goto fail_item;
             }
-            if (Py_UNLIKELY(PyValue_IsNull(maxval))) {
-                maxitem = item;
-                maxval = val;
-            }
-            else {
-                int cmp = unary_cb_minmax_compare(
-                    PyValue_Borrow(val), PyValue_Borrow(maxval), op);
-                if (Py_UNLIKELY(cmp < 0)) {
-                    goto fail_item_val;
-                }
-                if (cmp > 0) {
-                    PyValue_CLOSE(maxval);
-                    PyValue_CLOSE(maxitem);
-                    maxval = val;
-                    maxitem = item;
-                }
-                else {
-                    PyValue_CLOSE(item);
-                    PyValue_CLOSE(val);
-                }
+            if (Py_UNLIKELY(unary_cb_minmax_update(
+                    item, val, op, &maxitem, &maxval) < 0))
+            {
+                goto fail;
             }
         }
         goto done;
@@ -4286,26 +4265,10 @@ Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
             if (Py_UNLIKELY(PyValue_IsNull(val))) {
                 goto fail_item;
             }
-            if (Py_UNLIKELY(PyValue_IsNull(maxval))) {
-                maxitem = item;
-                maxval = val;
-            }
-            else {
-                int cmp = unary_cb_minmax_compare(
-                    PyValue_Borrow(val), PyValue_Borrow(maxval), op);
-                if (Py_UNLIKELY(cmp < 0)) {
-                    goto fail_item_val;
-                }
-                if (cmp > 0) {
-                    PyValue_CLOSE(maxval);
-                    PyValue_CLOSE(maxitem);
-                    maxval = val;
-                    maxitem = item;
-                }
-                else {
-                    PyValue_CLOSE(item);
-                    PyValue_CLOSE(val);
-                }
+            if (Py_UNLIKELY(unary_cb_minmax_update(
+                    item, val, op, &maxitem, &maxval) < 0))
+            {
+                goto fail;
             }
         }
         goto done;
@@ -4358,26 +4321,10 @@ Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
         if (Py_UNLIKELY(PyValue_IsNull(val))) {
             goto fail_item;
         }
-        if (Py_UNLIKELY(PyValue_IsNull(maxval))) {
-            maxitem = item;
-            maxval = val;
-        }
-        else {
-            int cmp = unary_cb_minmax_compare(
-                PyValue_Borrow(val), PyValue_Borrow(maxval), op);
-            if (Py_UNLIKELY(cmp < 0)) {
-                goto fail_item_val;
-            }
-            if (cmp > 0) {
-                PyValue_CLOSE(maxval);
-                PyValue_CLOSE(maxitem);
-                maxval = val;
-                maxitem = item;
-            }
-            else {
-                PyValue_CLOSE(item);
-                PyValue_CLOSE(val);
-            }
+        if (Py_UNLIKELY(unary_cb_minmax_update(
+                item, val, op, &maxitem, &maxval) < 0))
+        {
+            goto fail;
         }
     }
 
@@ -4387,8 +4334,6 @@ done:
     *out_item = maxitem;
     return 1;
 
-fail_item_val:
-    PyValue_CLOSE(val);
 fail_item:
     PyValue_CLOSE(item);
 fail:
@@ -4426,7 +4371,7 @@ Py_NO_INLINE CALL_NO_STACK_PROTECTOR Py_ssize_t
                     keys[i] = res;
                 }
                 else {
-                    tstate_impl->borrow.in_call = cb.outer_in_call;
+                    tstate_impl->borrow.in_call = cb.act_state.outer_in_call;
                     res = unary_cb_call_pyfunc_fallback(
                         tstate, &cb, PyValue_Borrow(items[i]));
                     tstate_impl->borrow.in_call = 0;

@@ -1,3 +1,10 @@
+/*
+ * Owns RegCFG physical slot compaction, call-window staging, and edge move resolution.
+ * Layer 1 — assigns frame slots to temporaries after optimization passes and before Python/ir_assemble.c.
+ * Invariant — live temporaries stay isolated from canonical handler bases and call windows until retired.
+ * Excludes liveness dataflow computation, which lives in Python/regcfg/verify.c.
+ */
+
 /* Register CFG slot allocation (compaction), staging, parallel-move
  * sequencing and ingress-recipe resolution.
  */

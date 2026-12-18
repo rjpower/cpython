@@ -1,3 +1,10 @@
+/*
+ * Owns static per-word normal transfer and per-home ownership/nullity queries over IR formats.
+ * Layer 1 — cold query helpers consumed by IR verification, RegCFG, and JIT analyses.
+ * Invariant — any home slot not explicitly named by a word's format is preserved across normal edges.
+ * Excludes dynamic feedback state and exceptional-edge recovery, which live in pycore_ir_exception.h.
+ */
+
 #ifndef Py_INTERNAL_IR_OUTCOMES_H
 #define Py_INTERNAL_IR_OUTCOMES_H
 #ifndef Py_BUILD_CORE
@@ -1001,7 +1008,7 @@ _PyIR_WalkHomeAccesses(const _PyIRWord *wp, int handler,
                      handler == ROP_HANDLER_Return_GeneratorEmpty ||
                      handler == ROP_HANDLER_Return_Observed)
             {
-                /* P1-1: Terminal Return.* arms execute own.Take on value,
+                /* Terminal Return.* arms execute own.Take on value,
                  * consuming temporary source homes even though fmt->normal==0. */
                 acc |= IR_ACCESS_CONSUME;
             }

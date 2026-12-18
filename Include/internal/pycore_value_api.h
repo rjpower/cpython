@@ -1,3 +1,10 @@
+/*
+ * Owns typed PyValue entry helpers, box-counter macros, and borrowed-item pinning utilities.
+ * Layer 1 — internal C-API boundary adapters complementing pycore_value.h.
+ * Invariant — mortal inline scalars crossing C-API setters stay pinned through the enclosing borrow scope.
+ * Excludes protocol and vectorcall dispatchers, which live in pycore_value_ops.h and pycore_value_call.h.
+ */
+
 #ifndef Py_INTERNAL_VALUE_API_H
 #define Py_INTERNAL_VALUE_API_H
 #ifdef __cplusplus

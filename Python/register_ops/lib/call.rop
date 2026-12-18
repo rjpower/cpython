@@ -209,7 +209,7 @@ pure extern val.OwnerIsNone(%v: O)
 
 // Compiled code may still run in the departing frame's unit after the frame
 // drops its code: the mark keeps the unit until the thread's next frame
-// switch (Python/jit.c, _PyJit_Reclaim())
+// switch (Python/jit/core/jit.c, _PyJit_Reclaim())
 extern frame.MarkDeparture()
   -> Unit
   effects(writes(Thread.*))

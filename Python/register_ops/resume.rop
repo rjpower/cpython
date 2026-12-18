@@ -1,4 +1,4 @@
-// 2F: Resume, the gate of a frame's start and of a generator's resume point.
+// Resume, the gate of a frame's start and of a generator's resume point.
 // Every arm first tests that the code's instrumentation is current (the
 // eval breaker equals the code's version), instruments if it is not, polls
 // where the kind polls, and then, by arm, counts a warm-up event of the

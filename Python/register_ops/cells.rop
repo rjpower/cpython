@@ -1,4 +1,4 @@
-// 1F2: cells and free variables (Appendix A's Cell, split by operand shape).
+// Cells and free variables (split by operand shape).
 //
 // A `Cell` operand is a home that holds a cell object: the slot of a cell
 // variable once MAKE_CELL has run, or of a free variable, which frame entry

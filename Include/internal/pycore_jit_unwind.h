@@ -1,3 +1,10 @@
+/*
+ * Owns DWARF .eh_frame encoding and libgcc/gdb registration interfaces for JIT units.
+ * Layer 2 — shared by Method/Trace JIT units and -X perf_jit trampolines over Python/jit/core/unwind.c.
+ * Invariant — hot and cold CIE+FDE records use heap storage and deregister before code memory is freed.
+ * Excludes target-specific register columns and alignment factors in Python/jit/backends/<arch>/unwind.c.
+ */
+
 #ifndef Py_INTERNAL_JIT_UNWIND_H
 #define Py_INTERNAL_JIT_UNWIND_H
 #ifdef __cplusplus
@@ -15,7 +22,7 @@ extern "C" {
 
 /* DWARF call frame information (an .eh_frame) for generated code, written by
    one encoder for both users: the method JIT's and trace JIT's units
-   (Python/jit.c, Python/trace_backend.c), which register their frame with
+   (Python/jit/core/jit.c, Python/jit/target/backend.c), which register their frame with
    libgcc's unwinder, and -X perf_jit's trampolines
    (Python/perf_jit_trampoline.c), which hand theirs to perf.
 

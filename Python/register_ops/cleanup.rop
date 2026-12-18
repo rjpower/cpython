@@ -1,4 +1,4 @@
-// 2E: throw completion, async-for termination and the exceptional exit of a
+// Throw completion, async-for termination, and the exceptional exit of a
 // context manager.
 //
 // The three words run inside exception handlers: the exception they test is

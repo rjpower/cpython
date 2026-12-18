@@ -1,3 +1,10 @@
+/*
+ * Owns the METH_VALUE and value-vectorcall dispatchers and C-API call adapters.
+ * Layer 1 — core calling convention interface atop pycore_value.h and pycore_value_slots.h.
+ * Invariant — callees borrow caller-owned argument windows and return owned PyValue or PyValue_NULL on error.
+ * Excludes interpreter frame-window call lowering, which lives in Python/register_ops/calls.rop.
+ */
+
 #ifndef Py_INTERNAL_VALUE_CALL_H
 #define Py_INTERNAL_VALUE_CALL_H
 #ifdef __cplusplus

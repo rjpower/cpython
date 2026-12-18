@@ -1,3 +1,10 @@
+/*
+ * Owns the mutex-protected registry of builtin C-function-to-ROP bindings.
+ * Layer 1 — connects C module PyMethodDef tables to bound .rop call adapters via pycore_rop_bind.h.
+ * Invariant — registered bindings are static, deduplicated by PyMethodDef pointer, and bounded by MAX_BINDINGS.
+ * Excludes compile-time adapter generation, which lives in Tools/cases_generator/rop_bind.py.
+ */
+
 /* The registry of bindings (pycore_rop_bind.h) */
 
 #include "Python.h"

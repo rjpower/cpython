@@ -29,7 +29,7 @@ const obj.ShapesBuilt: Bool c _PyAttr_SHAPES_BUILT;
 // Compact + ASCII state bits in Unicode.flags on 64-bit GIL builds
 const obj.CompactAsciiMask: U16 c _PyUnicode_STATE_COMPACT_ASCII_MASK;
 
-// Set open-addressing linear probe count (matches LINEAR_PROBES in Objects/setobject.c, P1-8)
+// Set open-addressing linear probe count (matches LINEAR_PROBES in Objects/setobject.c)
 const obj.SetLinearProbes: Size c _PySET_LINEAR_PROBES;
 
 // Ensures the list's item array has room for at least one more element,

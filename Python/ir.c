@@ -1,3 +1,10 @@
+/*
+ * Owns register IR word decoding, executing-copy instantiation, and feedback initialization.
+ * Layer 1 — bridges lowered _PyCodeIR metadata to runtime _PyCodeExec execution images.
+ * Invariant — code-object IR remains immutable while each _PyCodeExec owns mutable handlers and feedback.
+ * Excludes bytecode-to-IR lowering and assembly, which live in Python/regcfg/ and Python/ir_assemble.c.
+ */
+
 /* The executing copies of code objects, and the decoding of IR words.  See
  * InternalDocs/interpreter.md and Include/internal/pycore_ir.h.
  *

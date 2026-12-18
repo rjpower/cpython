@@ -1,6 +1,10 @@
-/* Shared ROP leaf extern declarations and inline helpers:
- * evaluator/frame primitives, recursion, eval-breaker, cells, cleanup,
- * exceptions, functions, namespaces, resume, and suspend. */
+/*
+ * Owns frame, cell, exception, generator, and counter ROP leaf declarations and helpers.
+ * Layer 1 — runtime leaf interface backing cells, cleanup, exceptions, functions, and resume/suspend.
+ * Invariant — frame observation, recursion guards, and eval-breaker gates preserve interpreter state.
+ * Excludes out-of-line frame leaf definitions, which live in Python/rop_externs_frame.c.
+ */
+
 #ifndef Py_INTERNAL_ROP_EXTERNS_FRAME_H
 #define Py_INTERNAL_ROP_EXTERNS_FRAME_H
 #ifdef __cplusplus

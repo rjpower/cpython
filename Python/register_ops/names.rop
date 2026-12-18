@@ -1,4 +1,4 @@
-// 1F1: global lookup (Appendix A, batch GR).  The NULL that a call's
+// Global lookup.  The NULL that a call's
 // LOAD_GLOBAL pushes is the call's absent self, not a value of this
 // family: the translator pushes it as an elided PUSH_NULL.
 

@@ -1,3 +1,10 @@
+/*
+ * Owns static assertions, span/source views, and inline helpers used by generated ROP rows.
+ * Layer 1 — bridge between Python/register_ops/ row bodies and CPython object/frame internals.
+ * Invariant — row-facing enums and masks stay statically verified against Include/opcode.h and pycore_ir.h.
+ * Excludes code generation of row handlers, which lives in Tools/cases_generator/rop_generator.py.
+ */
+
 #ifndef Py_INTERNAL_ROP_ROWS_H
 #define Py_INTERNAL_ROP_ROWS_H
 #ifdef __cplusplus

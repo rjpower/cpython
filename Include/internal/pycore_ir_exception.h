@@ -1,3 +1,10 @@
+/*
+ * Owns the IR semantic exception-table and recovery-event binary record formats.
+ * Layer 1 — shared between RegCFG exception emission and runtime recovery readers.
+ * Invariant — packed 4-byte little-endian fields and varint exception rows decode without allocation.
+ * Excludes optional source line/column maps, which live in pycore_ir_source.h.
+ */
+
 #ifndef Py_INTERNAL_IR_EXCEPTION_H
 #define Py_INTERNAL_IR_EXCEPTION_H
 #ifndef Py_BUILD_CORE

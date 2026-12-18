@@ -1,3 +1,10 @@
+/*
+ * Owns the 64-bit register IR word encoding, slot/feedback layout, and code-exec structures.
+ * Layer 1 — shared interface between RegCFG lowering, the evaluator, and both JITs.
+ * Invariant — 12-bit fields, feedback ordinals, and slot-class flags stay consistent per _PyCodeExec.
+ * Excludes bytecode-to-IR translation, which lives in Python/regcfg/.
+ */
+
 #ifndef Py_INTERNAL_IR_H
 #define Py_INTERNAL_IR_H
 #ifdef __cplusplus
@@ -47,7 +54,7 @@ extern "C" {
  *
  * Slots are numbered as in localsplus, so locals, cells, free variables and
  * temporaries share one numbering; the temporaries take the slots from
- * co_nlocalsplus up, which the register CFG assigns (Python/regcfg.c), and
+ * co_nlocalsplus up, which the register CFG assigns (Python/regcfg/regcfg.c), and
  * the inputs of a window are consecutive.  A register-style instruction
  * names its first output (dst) and its inputs, bottom first, except that a
  * store names the object it stores into first and the value last.  A
@@ -612,7 +619,7 @@ typedef struct _PyCodeExec {
     /* The baseline JIT (Include/internal/pycore_jit.h): the newest unit
      * compiled from these words, valid or not, which chains the older ones;
      * the entry table of that unit while it is valid, else NULL, through
-     * which every frame switch to these words goes (Python/jit.c, publish());
+     * which every frame switch to these words goes (Python/jit/core/jit.c, publish());
      * the warm-up events since the last compile attempt, or since the unit
      * went stale; the compiles; the recompiles that changed words asked
      * for; and those that words newly missing in compiled code asked for. */
@@ -624,7 +631,7 @@ typedef struct _PyCodeExec {
      * _PyEval_VectorValue to a single pointer load. */
     const void *jit_entry0;
     /* Direct native call/ret entry points mirrored from jit_unit while
-     * published, else NULL (Python/jit.c). */
+     * published, else NULL (Python/jit/core/jit.c). */
     const void *jit_fast_entry;
     const void *jit_fast_entry_tuple2;
     const void *jit_leaf_entry;
@@ -642,14 +649,14 @@ typedef struct _PyCodeExec {
      * normal compile cap, triggering bounded repair for hot diverted sites. */
     uint16_t jit_divert_hits;
     /* Doubly-linked list of monomorphic direct call-site patches targeting
-     * this exec's native entry points (Python/method_jit.c). */
+     * this exec's native entry points (Python/jit/method/jit.c). */
     struct MJCallPatchSite *jit_call_sites;
     /* Intrusive per-code chain of trace-manager backedge entries
-     * (_PyTraceEntry.code_next, Include/internal/pycore_trace.h). */
+     * (_PyTraceEntry.code_next, Python/jit/trace/api/jit_trace.h). */
     struct _PyTraceEntry *trace_entries;
     /* Cached interpreter-local 64-bit policy generation
-     * (interp->ceval.jit_policy_gen, P1-3) so _PyJit_TryEnter stays on its
-     * inline fast path across pressure-scaled waiting intervals without 32-bit
+     * (interp->ceval.jit_policy_gen) so _PyJit_TryEnter stays on its inline
+     * fast path across pressure-scaled waiting intervals without 32-bit
      * wraparound collision. */
     uint64_t jit_policy_gen;
     uint32_t jit_heat;
@@ -657,7 +664,7 @@ typedef struct _PyCodeExec {
     uint8_t jit_compiles;
     uint8_t jit_deopts;
     uint8_t jit_miss_recompiles;
-    /* _PyTRACE_F_* (Include/internal/pycore_trace.h) */
+    /* _PyTRACE_F_* (Python/jit/trace/api/jit_trace.h) */
     uint8_t trace_flags;
     /* Pre-expansion compile-cost multiplier (0 = not yet estimated, >= 1 = cached) */
     uint8_t jit_est_mult;
@@ -680,7 +687,7 @@ typedef struct _PyCodeExec {
 #define _PyEXEC_F_FAST_PINNED   2u  /* pinned (frame/observe/compiled): do not replace exec */
 #define _PyEXEC_F_OPT_UPGRADE   4u  /* warm enough to upgrade from FAST to OPT at next entry */
 
-/* Explicit execution-image lifecycle API (P0-01, P0-02, P1-01).
+/* Explicit execution-image lifecycle API.
  * Under Py_GIL_DISABLED, FAST->OPT upgrades are disabled, so these helpers are
  * no-ops with zero unsynchronized RMW on shared execution-image metadata. */
 static inline void

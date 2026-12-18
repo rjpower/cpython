@@ -3,7 +3,7 @@
 
 enum ConvertKind(STR, REPR, ASCII);
 
-// 1G: text.  BuildText joins the pieces of an f-string and builds the
+// Text formatting and conversion.  BuildText joins the pieces of an f-string and builds the
 // interpolation and template objects; Convert applies a conversion flag;
 // Format applies format().  The arm is chosen by the lowering (`select`).
 // Nothing is adaptive: the old handlers had no inline cache and no

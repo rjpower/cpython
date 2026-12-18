@@ -1,3 +1,10 @@
+/*
+ * Owns RegCFG backward liveness dataflow and structural, ownership, and slot verification.
+ * Layer 1 — checks post-pass and post-compaction CFG invariants for Python/regcfg/regcfg.c.
+ * Invariant — exception edges keep live temporaries canonical and folded loads never cross side effects.
+ * Excludes slot assignment and move resolution, which live in Python/regcfg/compact.c.
+ */
+
 /* Register CFG backward liveness dataflow and structural, ownership and
  * physical-slot verification.
  */

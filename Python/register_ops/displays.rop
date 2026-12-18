@@ -1,4 +1,4 @@
-// 1E: displays, element insertion, container updates, keyword merge.
+// Displays, element insertion, container updates, and keyword merge.
 // The arm is the kind of container, chosen by the lowering (`select`).  The
 // sources of Build and the item of AddElement are spent on every outcome:
 // each leaves its home, a temporary's owner moving into the container and a

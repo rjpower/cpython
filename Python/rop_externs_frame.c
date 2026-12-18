@@ -1,3 +1,10 @@
+/*
+ * Owns out-of-line frame, eval-breaker, cell, generator, exception, and span ROP leaves.
+ * Layer 1 — implements pycore_rop_externs_frame.h runtime leaves shared across evaluator and JIT exits.
+ * Invariant — frame links, generator claims, and observer notifications maintain stack and refcount soundness.
+ * Excludes arithmetic, container, and attribute leaves, which live in Python/rop_externs_{ops,attr}.c.
+ */
+
 /* Out-of-line ROP leaf externs for frame, eval-breaker, monitoring events,
  * cells, cleanup, exceptions, functions, namespaces, resume, suspend, and
  * value-span operations. */
@@ -300,7 +307,7 @@ _PyRop_EnterClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyRop_LinkGenerator(tstate, frame, gen, sent);
 }
 
-/* ---- Direct C->JIT generator entry & pinned-chain drain ---------------- */
+/* ---- Direct C-to-JIT generator entry and pinned-chain drain ---- */
 
 #if defined(_PY_JIT_SUPPORTED)
 static inline Py_ALWAYS_INLINE _PyIRTailFn

@@ -1,3 +1,10 @@
+/*
+ * Owns the narrow CPython-runtime facade for the tracing JIT OSR, observation, and recorder hooks.
+ * Layer 2 — exposes evaluator and interpreter lifecycle entry points to Python/jit/trace/.
+ * Invariant — zero dependency on trace IR, generated ops, or compiler-internal headers.
+ * Excludes trace compiler internals, which live in Python/jit/trace/api/jit_trace.h.
+ */
+
 #ifndef Py_INTERNAL_JIT_TRACE_H
 #define Py_INTERNAL_JIT_TRACE_H
 #ifdef __cplusplus

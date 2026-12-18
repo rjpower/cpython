@@ -1,3 +1,10 @@
+/*
+ * Owns the canonical mapping between shared CPython object slot functions and tp_value slots.
+ * Layer 1 — static data table consumed by type inheritance in Objects/typeobject.c.
+ * Invariant — contains only the typed _PyValueSlotPair table and count, with zero function bodies.
+ * Excludes slot inheritance and wrapper generation, which live in Objects/typeobject.c.
+ */
+
 /* The pair table of the value slots (pyjit/design/proposals/
    value-api-v2a0.md, section 4.3): object functions that many types share,
    with their value sides.

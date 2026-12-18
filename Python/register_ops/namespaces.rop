@@ -1,4 +1,4 @@
-// 1F1: namespace reads and writes, annotation setup, import (Appendix A).
+// Namespace reads and writes, annotation setup, and import.
 // Each translated operation names its namespace statically, so the arm is the scope:
 // the word carries no scope operand.  Every source is acquired before the
 // row runs, because every row can run Python (a mapping's __getitem__, a

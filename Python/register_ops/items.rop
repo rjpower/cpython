@@ -1,4 +1,4 @@
-// Batch 1C: item lookup, store and deletion, slices (Appendix A).  Every
+// Item lookup, store, deletion, and slices.  Every
 // family is entered on its Generic arm, which runs the protocol through the
 // call-boundary macros.
 

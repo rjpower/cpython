@@ -1,7 +1,14 @@
+/*
+ * Owns intra-region optimization passes over fresh RegCFG temporaries.
+ * Layer 1 — runs in fixed order after translation and before compaction in Python/regcfg/regcfg.c.
+ * Invariant — passes rewrite only intra-region fresh registers, leaving canonical cross-edge slots intact.
+ * Excludes pass pipeline orchestration and CFG verification, which live in regcfg.c and verify.c.
+ */
+
 /* The passes over the register CFG (InternalDocs/compiler.md).
  *
  * Each pass is a function over the blocks of a _PyRegCfg; the driver in
- * Python/regcfg.c runs them once each, in order, and debug builds verify
+ * Python/regcfg/regcfg.c runs them once each, in order, and debug builds verify
  * the CFG after each.  Passes rewrite fresh temporaries only, which live
  * within one region (Include/internal/pycore_regcfg.h): a canonical
  * temporary carries a value across a block edge or to an exception
@@ -67,7 +74,7 @@ for_each_region_backward(_PyRegCfg *cfg, int (*fn)(_PyRegCfg *, int, int))
  * LOAD_GLOBAL or LOAD_ATTR, a binary op, anything whose family
  * declares _PyIR_RUNS_CODE, and a write that releases the old value of a local.  The
  * verifier checks the same rule (check_folded_load() in
- * Python/regcfg.c).  The load may sit
+ * Python/regcfg/verify.c).  The load may sit
  * under constants, other locals, cells and the like.  A load also keeps its
  * op if the line changes before its reader, so that line events, and the
  * stack that f_lineno assignment sees at a line start, stay where they

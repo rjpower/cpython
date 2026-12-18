@@ -1,3 +1,10 @@
+/*
+ * Owns internal PyValue borrow wrappers, guarded cache handles, and boxing telemetry helpers.
+ * Layer 1 — core internal value representation layer atop Include/internal/pycore_pyvalue.h.
+ * Invariant — compiler-assumed identities and guarded metadata never root objects across C boundaries.
+ * Excludes public PyValue_* slot dispatchers, which live in pycore_value_ops.h and Objects/value_ops.c.
+ */
+
 #ifndef Py_INTERNAL_VALUE_H
 #define Py_INTERNAL_VALUE_H
 #ifdef __cplusplus

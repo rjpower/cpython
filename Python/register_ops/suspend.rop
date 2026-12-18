@@ -1,4 +1,4 @@
-// 2C: await, async iteration, send and yield (suspension).
+// Await, async iteration, send, and yield (suspension).
 
 enum AwaitOrigin(AWAIT, AWAIT_AENTER, AWAIT_AEXIT);
 

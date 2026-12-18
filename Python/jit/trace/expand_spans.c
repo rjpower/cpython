@@ -818,28 +818,82 @@ span_dst_used_as_float(compiler *c, int dst)
     return 0;
 }
 
+static PyTypeObject *
+span_logged_operand_type(compiler *c, int want_operand)
+{
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if ((int)f->operand != want_operand) {
+            continue;
+        }
+        switch (f->tag) {
+            case _PyTrace_TAG_INT:
+            case _PyTrace_TAG_INDEX:
+                return &PyLong_Type;
+            case _PyTrace_TAG_FLOAT:
+                return &PyFloat_Type;
+            case _PyTrace_TAG_OBJECT:
+            case _PyTrace_TAG_IMMORTAL: {
+                if (f->type_version != 0) {
+                    PyTypeObject *tp = _PyType_LookupByVersion(f->type_version);
+                    if (tp != NULL && (uintptr_t)tp == f->type &&
+                        tp->tp_version_tag == f->type_version)
+                    {
+                        return tp;
+                    }
+                    return NULL;
+                }
+                if (f->type == (uintptr_t)&PyBytes_Type ||
+                    f->type == (uintptr_t)&PyByteArray_Type ||
+                    f->type == (uintptr_t)&PyMemoryView_Type ||
+                    f->type == (uintptr_t)&PyLong_Type ||
+                    f->type == (uintptr_t)&PyTuple_Type)
+                {
+                    return (PyTypeObject *)f->type;
+                }
+                return NULL;
+            }
+            default:
+                return NULL;
+        }
+    }
+    return NULL;
+}
+
 static int
 try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
 {
     if ((c->lp.side && c->w.k == 0) || c->w.knext != c->w.k + 1) {
         return 0;
     }
+    PyTypeObject *ltp = NULL;
+    PyTypeObject *rtp = NULL;
     uint32_t fb_idx = (uint32_t)IR_D(w0);
-    if (fb_idx == IR_FB_SHARED) {
-        return 0;
+    if (fb_idx != IR_FB_SHARED) {
+        const _PyFbHeader *fh = _PyIR_FbEntry(c->act.words, fb_idx);
+        if (fh != NULL && fh->kind == FB_BINARY) {
+            const _PyFbBinary *fb = (const _PyFbBinary *)fh;
+            if (fb->lhs_version != 0) {
+                ltp = _PyType_LookupByVersion(fb->lhs_version);
+                if (ltp != NULL && ltp->tp_version_tag != fb->lhs_version) {
+                    ltp = NULL;
+                }
+            }
+            if (fb->rhs_version != 0) {
+                rtp = _PyType_LookupByVersion(fb->rhs_version);
+                if (rtp != NULL && rtp->tp_version_tag != fb->rhs_version) {
+                    rtp = NULL;
+                }
+            }
+        }
     }
-    const _PyFbHeader *fh = _PyIR_FbEntry(c->act.words, fb_idx);
-    if (fh == NULL || fh->kind != FB_BINARY) {
-        return 0;
+    if (ltp == NULL) {
+        ltp = span_logged_operand_type(c, 1);
     }
-    const _PyFbBinary *fb = (const _PyFbBinary *)fh;
-    if (fb->lhs_version == 0 || fb->rhs_version == 0) {
-        return 0;
+    if (rtp == NULL) {
+        rtp = span_logged_operand_type(c, 2);
     }
-    PyTypeObject *ltp = _PyType_LookupByVersion(fb->lhs_version);
-    PyTypeObject *rtp = _PyType_LookupByVersion(fb->rhs_version);
-    if (ltp == NULL || ltp->tp_version_tag != fb->lhs_version ||
-        rtp == NULL || rtp->tp_version_tag != fb->rhs_version) {
+    if (ltp == NULL || rtp == NULL) {
         return 0;
     }
     int is_bytes = (ltp == &PyBytes_Type && rtp == &PyLong_Type);
@@ -848,6 +902,7 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
     int is_mv_2d = (ltp == &PyMemoryView_Type && rtp == &PyTuple_Type);
     int is_native_1d = (!is_bytes && !is_ba && !is_mv_1d && !is_mv_2d &&
                         rtp == &PyLong_Type &&
+                        ltp->tp_version_tag != 0 &&
                         _PyType_IsNativeBufferLoadEligible(ltp));
     if (!is_bytes && !is_ba && !is_mv_1d && !is_mv_2d && !is_native_1d) {
         return 0;
@@ -931,7 +986,7 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
         }
         uint8_t vrep = c->ir->ins[ver].rep;
         _PyJitRef tp_ok = emit_node(
-            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)fb->lhs_version)),
+            c, _PyJitB_arith_Eq(ver, konst(c, vrep, (int64_t)ltp->tp_version_tag)),
             _PyJIT_REP_BOOL, _PyJIT_OWN_NONE,
             _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c) || _PyTraceExpand_GuardWith(c, tp_ok, 1, 0) < 0) {

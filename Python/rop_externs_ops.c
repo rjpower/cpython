@@ -722,16 +722,10 @@ _PyRop_BuildTemplate(PyValueBorrow strings, PyValueBorrow interpolations)
 /* ---- Generic C Buffer Protocol 1D/2D typed scalar indexing helpers ---- */
 
 static int
-rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize,
-                        int allow_std_prefix)
+rop_parse_buffer_format_prefixed(const char *fmt, Py_ssize_t itemsize,
+                                 int allow_std_prefix)
 {
-    if (fmt == NULL) {
-        return itemsize == 1 ? _Py_BUF_FMT_U8 : _Py_BUF_FMT_UNSUPPORTED;
-    }
     char c = fmt[0];
-    if (c == '\0') {
-        return _Py_BUF_FMT_UNSUPPORTED;
-    }
     int native_size = 1;
     if (c == '@') {
         c = fmt[1];
@@ -754,7 +748,7 @@ rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize,
             return _Py_BUF_FMT_UNSUPPORTED;
         }
     }
-    else if (fmt[1] != '\0') {
+    else {
         return _Py_BUF_FMT_UNSUPPORTED;
     }
     switch (c) {
@@ -821,6 +815,71 @@ rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize,
         default:
             return _Py_BUF_FMT_UNSUPPORTED;
     }
+}
+
+static inline Py_ALWAYS_INLINE int
+rop_parse_buffer_format(const char *fmt, Py_ssize_t itemsize,
+                        int allow_std_prefix)
+{
+    if (fmt == NULL) {
+        return itemsize == 1 ? _Py_BUF_FMT_U8 : _Py_BUF_FMT_UNSUPPORTED;
+    }
+    char c = fmt[0];
+    if (c == '\0') {
+        return _Py_BUF_FMT_UNSUPPORTED;
+    }
+    /* Fast path for unprefixed 1-char native formats ("d", "i", "B", ...). */
+    if (fmt[1] == '\0') {
+        switch (c) {
+            case 'd':
+                return itemsize == (Py_ssize_t)sizeof(double)
+                    ? _Py_BUF_FMT_F64 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'f':
+                return itemsize == (Py_ssize_t)sizeof(float)
+                    ? _Py_BUF_FMT_F32 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'q':
+                return (itemsize == (Py_ssize_t)sizeof(long long) &&
+                        sizeof(long long) == 8)
+                    ? _Py_BUF_FMT_I64 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'l':
+                if (itemsize != (Py_ssize_t)sizeof(long)) {
+                    return _Py_BUF_FMT_UNSUPPORTED;
+                }
+                return sizeof(long) == 8 ? _Py_BUF_FMT_I64 :
+                       sizeof(long) == 4 ? _Py_BUF_FMT_I32 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'i':
+                return (itemsize == (Py_ssize_t)sizeof(int) && sizeof(int) == 4)
+                    ? _Py_BUF_FMT_I32 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'h':
+                return (itemsize == (Py_ssize_t)sizeof(short) && sizeof(short) == 2)
+                    ? _Py_BUF_FMT_I16 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'b':
+                return itemsize == 1 ? _Py_BUF_FMT_I8 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'B':
+                return itemsize == 1 ? _Py_BUF_FMT_U8 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'H':
+                return (itemsize == (Py_ssize_t)sizeof(unsigned short) &&
+                        sizeof(unsigned short) == 2)
+                    ? _Py_BUF_FMT_U16 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'I':
+                return (itemsize == (Py_ssize_t)sizeof(unsigned int) &&
+                        sizeof(unsigned int) == 4)
+                    ? _Py_BUF_FMT_U32 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'L':
+                if (itemsize != (Py_ssize_t)sizeof(unsigned long)) {
+                    return _Py_BUF_FMT_UNSUPPORTED;
+                }
+                return sizeof(unsigned long) == 8 ? _Py_BUF_FMT_U64 :
+                       sizeof(unsigned long) == 4 ? _Py_BUF_FMT_U32 : _Py_BUF_FMT_UNSUPPORTED;
+            case 'Q':
+                return (itemsize == (Py_ssize_t)sizeof(unsigned long long) &&
+                        sizeof(unsigned long long) == 8)
+                    ? _Py_BUF_FMT_U64 : _Py_BUF_FMT_UNSUPPORTED;
+            default:
+                return _Py_BUF_FMT_UNSUPPORTED;
+        }
+    }
+    return rop_parse_buffer_format_prefixed(fmt, itemsize, allow_std_prefix);
 }
 
 static int
@@ -975,7 +1034,7 @@ rop_buffer_store_scalar(void *dst, int fmt_code, PyValueBorrow val)
  * Python __buffer__ / __release_buffer__ slots before invoking bf_getbuffer).
  * Safe to call from non-reentrant, no-runs_python JIT/ROP fast paths.
  * Returns 0 on success, -1 on fallback (clearing negotiation errors cleanly). */
-static inline int
+static inline Py_ALWAYS_INLINE int
 rop_get_pure_c_buffer(PyObject *obj, Py_buffer *view, int flags)
 {
     PyTypeObject *tp = Py_TYPE(obj);

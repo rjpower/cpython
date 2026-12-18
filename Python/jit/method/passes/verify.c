@@ -210,7 +210,9 @@ mj_verify_ref_is_uncounted_or_leaf(const _PyJitIR *ir, uint32_t k,
     const _PyJitIns *src_ins = &ir->ins[vref];
     if (src_ins->own == _PyJIT_OWN_UNCOUNTED ||
         src_ins->op == _PyJIT_OP_trace_Const ||
-        src_ins->op == _PyJIT_OP_val_None)
+        src_ins->op == _PyJIT_OP_val_None ||
+        (src_ins->op == _PyJIT_OP_obj_LoadField &&
+         src_ins->field == _PyJIT_FIELD_Interp_common_consts))
     {
         return 1;
     }
@@ -548,6 +550,8 @@ mj_verify_ins_is_direct_leaf(const _PyJitIR *ir, uint32_t j)
     if (ins->own == _PyJIT_OWN_UNCOUNTED ||
         ins->op == _PyJIT_OP_trace_Const ||
         ins->op == _PyJIT_OP_val_None ||
+        (ins->op == _PyJIT_OP_obj_LoadField &&
+         ins->field == _PyJIT_FIELD_Interp_common_consts) ||
         mj_verify_op_result_is_leaf(ins->op))
     {
         return 1;

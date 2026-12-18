@@ -580,10 +580,18 @@ static_assert(sizeof(((PyFloatObject *)0)->ob_fval) == sizeof(double),
               "layout Float.fval: PyFloatObject.ob_fval is not the size of double");
 static_assert(_Generic(((PyFloatObject *)0)->ob_fval, double: 1, default: 0),
               "layout Float.fval: PyFloatObject.ob_fval is not double");
+static_assert(sizeof(((_PyManagedBufferObject *)0)->flags) == sizeof(int32_t),
+              "layout ManagedBuffer.flags: _PyManagedBufferObject.flags is not the size of int32_t");
+static_assert(_Generic(((_PyManagedBufferObject *)0)->flags, int32_t: 1, default: 0),
+              "layout ManagedBuffer.flags: _PyManagedBufferObject.flags is not int32_t");
 static_assert(sizeof(((PyMemoryViewObject *)0)->flags) == sizeof(int32_t),
               "layout MemoryView.flags: PyMemoryViewObject.flags is not the size of int32_t");
 static_assert(_Generic(((PyMemoryViewObject *)0)->flags, int32_t: 1, default: 0),
               "layout MemoryView.flags: PyMemoryViewObject.flags is not int32_t");
+static_assert(sizeof(((PyMemoryViewObject *)0)->mbuf) == sizeof(_PyManagedBufferObject *),
+              "layout MemoryView.mbuf: PyMemoryViewObject.mbuf is not the size of _PyManagedBufferObject *");
+static_assert(_Generic(((PyMemoryViewObject *)0)->mbuf, _PyManagedBufferObject *: 1, const _PyManagedBufferObject *: 1, default: 0),
+              "layout MemoryView.mbuf: PyMemoryViewObject.mbuf is not _PyManagedBufferObject *");
 static_assert(sizeof(((PyMemoryViewObject *)0)->view.readonly) == sizeof(int32_t),
               "layout MemoryView.readonly: PyMemoryViewObject.view.readonly is not the size of int32_t");
 static_assert(_Generic(((PyMemoryViewObject *)0)->view.readonly, int32_t: 1, default: 0),

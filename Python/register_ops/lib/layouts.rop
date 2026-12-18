@@ -469,9 +469,15 @@ layout Float : Object c PyFloatObject {
   fval: F64 init c ob_fval;
 }
 
+// Exact managed buffer object (_PyManagedBufferObject)
+layout ManagedBuffer : Object c _PyManagedBufferObject heap(containers) {
+  flags: I32 mutable c flags;
+}
+
 // Exact memoryview object (PyMemoryViewObject)
 layout MemoryView : Object c PyMemoryViewObject heap(containers) {
   flags: I32 mutable c flags;
+  mbuf: Ptr<ManagedBuffer> mutable c mbuf;
   readonly: I32 init c view.readonly;
   ndim: I32 init c view.ndim;
   itemsize: Size init c view.itemsize;

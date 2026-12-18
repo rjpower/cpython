@@ -2276,6 +2276,7 @@ mj_licm_mv2d_find_meta(const _PyJitIR *ir, _PyJitRef mv_obj,
             switch (ins->field) {
                 case _PyJIT_FIELD_Object_type:           meta->type_ref = k; break;
                 case _PyJIT_FIELD_MemoryView_flags:      meta->flags_ref = k; break;
+                case _PyJIT_FIELD_MemoryView_mbuf:       meta->mbuf_ref = k; break;
                 case _PyJIT_FIELD_MemoryView_readonly:   meta->ro_ref = k; break;
                 case _PyJIT_FIELD_MemoryView_ndim:       meta->ndim_ref = k; break;
                 case _PyJIT_FIELD_MemoryView_suboffsets: meta->suboff_ref = k; break;
@@ -2285,16 +2286,10 @@ mj_licm_mv2d_find_meta(const _PyJitIR *ir, _PyJitRef mv_obj,
                 default: break;
             }
         }
-        else if (ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 &&
-                 _PyJitIR_Operands(ir, ins)[0] == mv_obj &&
-                 ins->imm == (int64_t)offsetof(PyMemoryViewObject, mbuf))
-        {
-            meta->mbuf_ref = k;
-        }
-        else if (ins->op == _PyJIT_OP_mem_Load32 && ins->nargs == 1 &&
+        else if (ins->op == _PyJIT_OP_obj_LoadField && ins->nargs == 1 &&
                  meta->mbuf_ref != _PyJIT_NO_REF &&
                  _PyJitIR_Operands(ir, ins)[0] == meta->mbuf_ref &&
-                 ins->imm == (int64_t)offsetof(_PyManagedBufferObject, flags))
+                 ins->field == _PyJIT_FIELD_ManagedBuffer_flags)
         {
             meta->mbuf_flags_ref = k;
         }
@@ -2844,9 +2839,8 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         {
             return -1;
         }
-        _PyJitRef mbuf = _PyMethodJit_BeEmitOp(
-            be, _PyJIT_OP_mem_Load64, _PyJIT_REP_PTR, 0,
-            (int64_t)offsetof(PyMemoryViewObject, mbuf), &mv_obj, 1);
+        _PyJitRef mbuf = _PyMethodJit_BeLoadFieldCached(
+            be, mv_obj, _PyJIT_FIELD_MemoryView_mbuf, _PyJIT_REP_PTR, -1);
         if (_PyMethodJit_BeEmitGuard(
                 be, _PyMethodJit_BeEmitBinop(
                         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, mbuf, zero_p),
@@ -2854,11 +2848,8 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         {
             return -1;
         }
-        static_assert(sizeof(((_PyManagedBufferObject *)0)->flags) == 4,
-                      "managed buffer flags must be 32-bit for mem.Load32");
-        _PyJitRef mbuf_flags = _PyMethodJit_BeEmitOp(
-            be, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, 0,
-            (int64_t)offsetof(_PyManagedBufferObject, flags), &mbuf, 1);
+        _PyJitRef mbuf_flags = _PyMethodJit_BeLoadFieldCached(
+            be, mbuf, _PyJIT_FIELD_ManagedBuffer_flags, _PyJIT_REP_I64, -1);
         _PyJitRef mbuf_rel = _PyMethodJit_BeEmitBinop(
             be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, mbuf_flags,
             _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
@@ -3237,6 +3228,7 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
         for (int mi = 0; mi < mv2d->nmvs; mi++) {
             if (mv2d->mvs[mi].mv_slot == fguards[fi].slot &&
                 (fguards[fi].field == _PyJIT_FIELD_MemoryView_flags ||
+                 fguards[fi].field == _PyJIT_FIELD_MemoryView_mbuf ||
                  (fguards[fi].field == _PyJIT_FIELD_MemoryView_readonly &&
                   mv2d->mvs[mi].guard_writable) ||
                  fguards[fi].field == _PyJIT_FIELD_MemoryView_ndim ||

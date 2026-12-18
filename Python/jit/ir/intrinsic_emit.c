@@ -2966,16 +2966,14 @@ _pyjit_sink_emit_mv_probe_addr(const _PyJitEmitSink *s, _PyJitRef obj_val,
     }
     /* Match BASE_INACCESSIBLE() in Objects/memoryobject.c: cyclic GC can
      * release the managed buffer before clearing individual view flags. */
-    _PyJitRef mbuf = _pyjit_sink_load64(
-        s, mv, (int64_t)offsetof(PyMemoryViewObject, mbuf), _PyJIT_REP_PTR);
+    _PyJitRef mbuf = _pyjit_sink_load_field(
+        s, mv, _PyJIT_FIELD_MemoryView_mbuf, _PyJIT_REP_PTR, -1);
     if (_pyjit_sink_cmp_guard_to(s, _PyJIT_OP_arith_Ne, mbuf, zptr,
                                  fallback_bid) < 0) {
         return -1;
     }
-    static_assert(sizeof(((_PyManagedBufferObject *)0)->flags) == 4,
-                  "managed buffer flags must be 32-bit for mem.Load32");
-    _PyJitRef mbuf_flags = _pyjit_sink_load_u32(
-        s, mbuf, (int64_t)offsetof(_PyManagedBufferObject, flags));
+    _PyJitRef mbuf_flags = _pyjit_sink_load_field(
+        s, mbuf, _PyJIT_FIELD_ManagedBuffer_flags, _PyJIT_REP_I64, -1);
     _PyJitRef mbuf_rel = _pyjit_sink_and(
         s, _PyJIT_REP_I64, mbuf_flags,
         s->emit_const(s->ctx, _PyJIT_REP_I64,

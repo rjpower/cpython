@@ -231,6 +231,7 @@ extern fb.Tick<K>(%f: Fb<K>)
   effects(reads, writes(Raw.*))
   feedback(read(counter), write(counter))
   adapts(counter)
+  restartable
   c _PyFb_TickQuiet as bool_cases
   evidence(
     review: "Reviewed P2. ceval_macros.h: the old _SPECIALIZE_* ops' test and advance of the"

@@ -1598,6 +1598,51 @@ trace_logged_mv_fmt(compiler *c, _PyJitRef mv_val, int fallback_operand)
     return _PyJIT_BUF_FMT_ANY;
 }
 
+static PyTypeObject *
+trace_logged_operand_type(compiler *c, _PyJitRef val, int fallback_operand)
+{
+    int rpos = _PyTraceExpand_RootOf(c, val);
+    int want = (rpos >= 0) ? rpos : fallback_operand;
+    for (int m = 0; m < c->w.entry->nfacts; m++) {
+        const _PyTraceFact *f = &c->w.entry->facts[m];
+        if ((int)f->operand != want) {
+            continue;
+        }
+        switch (f->tag) {
+            case _PyTrace_TAG_INT:
+            case _PyTrace_TAG_INDEX:
+                return &PyLong_Type;
+            case _PyTrace_TAG_FLOAT:
+                return &PyFloat_Type;
+            case _PyTrace_TAG_OBJECT:
+            case _PyTrace_TAG_IMMORTAL: {
+                if (f->type_version != 0) {
+                    PyTypeObject *tp = _PyType_LookupByVersion(f->type_version);
+                    if (tp != NULL && (uintptr_t)tp == f->type &&
+                        tp->tp_version_tag == f->type_version)
+                    {
+                        return tp;
+                    }
+                    return NULL;
+                }
+                if (f->type == (uintptr_t)&PyDict_Type ||
+                    f->type == (uintptr_t)&PyBytes_Type ||
+                    f->type == (uintptr_t)&PyByteArray_Type ||
+                    f->type == (uintptr_t)&PyMemoryView_Type ||
+                    f->type == (uintptr_t)&PyLong_Type ||
+                    f->type == (uintptr_t)&PyTuple_Type)
+                {
+                    return (PyTypeObject *)f->type;
+                }
+                return NULL;
+            }
+            default:
+                return NULL;
+        }
+    }
+    return NULL;
+}
+
 static int
 trace_try_inline_indexed_step(compiler *c, _PyJitRef iter_v, _PyJitRef cur_v,
                               int chosen, _PyJitRef *out_payload,
@@ -2177,32 +2222,42 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyJitTplOp *op,
                 fh = _PyIR_FbEntry(c->act.words, (uint32_t)IR_D(wp[0]));
             }
         }
+        PyTypeObject *ltp = NULL;
+        PyTypeObject *rtp = NULL;
         if (fh != NULL && fh->kind == FB_BINARY) {
             const _PyFbBinary *fb = (const _PyFbBinary *)fh;
-            PyTypeObject *ltp = fb->lhs_version != 0
+            ltp = fb->lhs_version != 0
                 ? _PyType_LookupByVersion(fb->lhs_version) : NULL;
             if (ltp != NULL && ltp->tp_version_tag != fb->lhs_version) {
                 ltp = NULL;
             }
-            PyTypeObject *rtp = fb->rhs_version != 0
+            rtp = fb->rhs_version != 0
                 ? _PyType_LookupByVersion(fb->rhs_version) : NULL;
             if (rtp != NULL && rtp->tp_version_tag != fb->rhs_version) {
                 rtp = NULL;
             }
-            if (op->op == _PyJIT_OP_obj_ValueSetItem) {
-                if (ltp == &PyDict_Type) {
-                    return trace_try_inline_dict_store(
-                        c, args[0], args[1], args[2], out_payload);
-                }
-                if (ltp != NULL && rtp != NULL) {
-                    return trace_try_inline_buffer_setitem(
-                        c, ltp, rtp, args[0], args[1], args[2], out_payload);
-                }
+        }
+        int obj_fallback = (op->op == _PyJIT_OP_obj_ValueSetItem) ? 0 : 1;
+        int key_fallback = (op->op == _PyJIT_OP_obj_ValueSetItem) ? 1 : 2;
+        if (ltp == NULL) {
+            ltp = trace_logged_operand_type(c, args[0], obj_fallback);
+        }
+        if (rtp == NULL) {
+            rtp = trace_logged_operand_type(c, args[1], key_fallback);
+        }
+        if (op->op == _PyJIT_OP_obj_ValueSetItem) {
+            if (ltp == &PyDict_Type) {
+                return trace_try_inline_dict_store(
+                    c, args[0], args[1], args[2], out_payload);
             }
-            else if (ltp != NULL && rtp != NULL) {
-                return trace_try_inline_buffer_getitem(
-                    c, ltp, rtp, args[0], args[1], out_payload);
+            if (ltp != NULL && rtp != NULL) {
+                return trace_try_inline_buffer_setitem(
+                    c, ltp, rtp, args[0], args[1], args[2], out_payload);
             }
+        }
+        else if (ltp != NULL && rtp != NULL) {
+            return trace_try_inline_buffer_getitem(
+                c, ltp, rtp, args[0], args[1], out_payload);
         }
         return 0;
     }

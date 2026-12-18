@@ -782,7 +782,7 @@ _PyJitField_OwnerMatchesType(uint16_t field, const void *exact_tp)
                   "Unicode layout fields must remain contiguous");
     static_assert(_PyJIT_FIELD_ByteArray_start - _PyJIT_FIELD_ByteArray_size == 1,
                   "ByteArray layout fields must remain contiguous");
-    static_assert(_PyJIT_FIELD_MemoryView_buf - _PyJIT_FIELD_MemoryView_flags == 8,
+    static_assert(_PyJIT_FIELD_MemoryView_buf - _PyJIT_FIELD_MemoryView_flags == 9,
                   "MemoryView layout fields must remain contiguous");
     static_assert(_PyJIT_FIELD_Function_builtins - _PyJIT_FIELD_Function_globals == 1,
                   "Function layout fields must remain contiguous");

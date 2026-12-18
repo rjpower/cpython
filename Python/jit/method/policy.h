@@ -1,11 +1,14 @@
-/* Centralized compile-time budgets, size limits, and heuristic caps for the
- * Method JIT (Python/jit/method/). Included by internal.h so all Method JIT
- * phases share a single source of truth for policy constants. */
+/*
+ * Owns compile-time budgets, table limits, and heuristic caps for the Method JIT.
+ * Layer 1 — shared configuration header included across planning, expansion, and passes.
+ * Invariant — bounds keep transient per-block and per-method tables finite and predictable.
+ * Excludes runtime adaptive warmup thresholds and target-specific ABI limits.
+ */
 
 #ifndef Py_JIT_METHOD_POLICY_H
 #define Py_JIT_METHOD_POLICY_H
 
-/* ---- Plan & EBB expansion caps ---------------------------------------- */
+/* ---- Plan and EBB expansion caps ---- */
 
 /* Maximum IR words fused into one EBB (full vs baseline tier). */
 #define MJ_MAX_EBB_WORDS          64
@@ -37,7 +40,7 @@
 #define MJ_UNPACK_INLINE_BUDGET     128u
 #define MJ_UNPACK_SINGLE_INLINE_MAX 12
 
-/* ---- Entrypoint & leaf-compilation caps ------------------------------- */
+/* ---- Entrypoint and leaf-compilation caps ---- */
 
 /* Maximum C-stack frame bytes (above + frame_size) for a fast_entry callee. */
 #define MJ_FAST_ENTRY_MAX_FRAME 512
@@ -52,7 +55,7 @@
 #define MJ_LEAF_MAX_BLOCKS 32
 #define MJ_LEAF_MAX_FRAME  256
 
-/* ---- Inliner budgets & caps (inline_{plan,vframe,call}.c) ------------- */
+/* ---- Inliner budgets and caps (inline_{plan,vframe,call}.c) ---- */
 
 #define MJ_INLINE_MAX_WORDS       384
 #define MJ_INLINE_MAX_LOOP_WORDS   24
@@ -72,7 +75,7 @@
 #define MJ_INLINE_NONLOOP_POLY_HOT_WORDS  48
 #define MJ_INLINE_MAX_TPL_BLOCKS  MJ_MAX_TPL_BLOCKS
 
-/* ---- Optimization pass caps (dom, licm, pea, rc) ---------------------- */
+/* ---- Optimization pass caps (dom, licm, pea, rc) ---- */
 
 /* Dominator analysis & cross-block fact tracking limits. */
 #define MJ_DOM_MAX_SLOTS        64
@@ -104,7 +107,7 @@
 #define MJ_REG_MAX_BLOCKS 16
 #define MJ_REG_MAX_LOADS   8
 
-/* ---- Codegen & register-allocation caps (codegen.c) ------------------- */
+/* ---- Codegen and register-allocation caps (codegen.c) ---- */
 
 /* Maximum C-stack frame size (bytes) permitted for a compiled method. */
 #define MJ_MAX_FRAME 65536

@@ -1,9 +1,9 @@
-/* Call-arm entry guards, caller commit, nested calls, and public entry points
- * for the method-JIT small-callee inliner (Python/method_inline_call.c).
- *
- * Companion files sharing Python/method_inline_internal.h:
- *   - Python/method_inline_plan.c   (profitability, admissibility, CFG analysis)
- *   - Python/method_inline_vframe.c (vframe slot model & word expansion) */
+/*
+ * Owns call-arm entry guards, caller commit, nested call dispatch, and public inliner entry points.
+ * Layer 1 — lowers inlineable call words using MJInlinePlan and virtual-frame helpers.
+ * Invariant — entry guards validate callee, shape, and C-stack bounds before any caller mutation.
+ * Excludes inline profitability analysis (inline_plan.c) and vframe slot expansion (inline_vframe.c).
+ */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"
@@ -513,7 +513,7 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
     return m->failed ? -1 : 0;
 }
 
-/* ---- Entry guards split per MJInlineCallKind --------------------------- */
+/* ---- Entry guards split per MJInlineCallKind ---- */
 
 static int
 inl_guard_self_presence(MJBlockEmit *be, int has_self, _PyJitRef self_word,
@@ -1153,7 +1153,7 @@ inl_bind_args_and_closure(MJInlineCtx *ic, MJInlineCtx *outer_ic,
 }
 
 /* Retire any distinct scratch slots among {coro_slot, send_rcv_slot..+2} that
- * were not already taken as fn_slot / call operands (P1-2 lifetime fix). */
+ * were not already taken as fn_slot / call operands. */
 static void
 inl_retire_sync_coro_scratch_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
                                    MJBlockEmit *be, const _PyIRWord *head,
@@ -1213,7 +1213,7 @@ inl_retire_sync_coro_scratch_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
     }
 }
 
-/* ---- Callee body expander & nested calls ------------------------------- */
+/* ---- Callee body expander and nested calls ---- */
 
 static int inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw);
 
@@ -1945,7 +1945,7 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
     return outer_ic->m->failed ? -1 : 0;
 }
 
-/* ---- Emit one analyzed call arm (Mode 0 & Mode 1) ---------------------- */
+/* ---- Emit one analyzed call arm (Mode 0 and Mode 1) ---- */
 
 static int
 inl_emit_mode0_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
@@ -2138,7 +2138,7 @@ inl_emit_call_arm(MJMethod *m, uint32_t w, MJInlinePlan *plan,
                               closure_ptr, cls_ptr, next_bid);
 }
 
-/* ---- Public entry points called from method_expand.c / method_special_calls.c */
+/* ---- Public entry points called from expand.c and special_calls.c ---- */
 
 int
 _PyMethodInline_IsCandidateHandler(uint16_t handler)

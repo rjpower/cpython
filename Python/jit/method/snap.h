@@ -1,10 +1,9 @@
-/* Phase-1 Method-JIT Guard Deopt Snapshots (Python/jit/method/snap.h).
- *
- * Defers intra-block temporary Frame.slots[t] (t >= nfixed) writes across
- * pure/guarded hot regions into per-guard _PyJitSnap/_PyJitHome
- * descriptors, eliding hot-path temp stores (and matching zero-clears when
- * the slot is proven zero on entry) and materializing them only in cold
- * guard-exit stubs. */
+/*
+ * Owns guard deopt-snapshot plan types and cold materialization stub interfaces.
+ * Layer 1 — bridges pre-codegen snapshot planning in snap.c with codegen emission.
+ * Invariant — deferred temp stores stay live past every referencing guard and materialize on side exit.
+ * Excludes cross-block dead-store elimination and general frame-slot allocation.
+ */
 
 #ifndef Py_JIT_METHOD_SNAP_H
 #define Py_JIT_METHOD_SNAP_H

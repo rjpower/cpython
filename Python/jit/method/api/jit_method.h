@@ -1,3 +1,10 @@
+/*
+ * Owns the narrow Method JIT interface exposed to the JIT core coordinator.
+ * Layer 1 — defines the public compile, diversion, exec-tracking, and cleanup entry points.
+ * Invariant — callers treat _PyJitUnit method metadata and call-site links as opaque.
+ * Excludes IR lowering, optimization passes, and machine-code emission.
+ */
+
 #ifndef Py_JIT_METHOD_API_H
 #define Py_JIT_METHOD_API_H
 #ifdef __cplusplus

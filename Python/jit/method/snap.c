@@ -1,16 +1,9 @@
-/* Phase-1 Method-JIT Guard Deopt Snapshots (Python/jit/method/snap.c).
- *
- * Within each hot basic block of an optimizing Method-JIT unit, identifies
- * temporary frame-slot writes (Frame.slots[t], nfixed <= t < MJ_DEAD_STORE_SLOTS)
- * that are overwritten or zero-cleared later in the same block with no
- * intervening non-guard observer or frame barrier.
- *
- * Each intervening guard gets real _PyJitHome entries attached to its
- * _PyJitSnap (b->ir->snaps[g]) with _PyJIT_RESTORE_STORE semantics.
- * Hot-path intermediate temp stores (and matching final zero-clears when the
- * temp slot is proven zero on entry to the store chain) are skipped in the
- * hot code stream and materialized exclusively in deduplicated cold exit
- * stubs before jumping to b->guard_targets[g]. */
+/*
+ * Owns intra-block guard deopt-snapshot planning and cold materialization stub emission.
+ * Layer 1 — runs between optimization passes and codegen to defer hot-path temp-slot stores.
+ * Invariant — snapshot homes stay live past every referencing guard and materialize only on cold exits.
+ * Excludes cross-block dead-store elimination and general frame-slot allocation.
+ */
 
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed(), _PyCode_IR()
@@ -27,7 +20,7 @@
 #include "opt.h"
 #include "snap.h"
 
-/* ---- Intra-block barrier and uncounted-close analysis ------------------ */
+/* ---- Intra-block barrier and uncounted-close analysis ---- */
 
 /* Returns:
  *   2 => own.Close is provably closing PyValue_EMPTY (0), safe to skip even
@@ -117,7 +110,7 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
         if (_PyJitOp_IsStore(op)) {
             return _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins);
         }
-        /* P1-02: route raw loads through canonical MJEffects provenance check
+        /* Route raw loads through canonical MJEffects provenance check
          * (recognizes Thread.current_frame, derived Frame.slots pointers, etc.). */
         return _PyMethodEffects_InsMayReadFrameSlots(ir, ins);
     }
@@ -514,7 +507,7 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
     return 0;
 }
 
-/* ---- Liveness extension & debug invariant verification ----------------- */
+/* ---- Liveness extension and debug invariant verification ---- */
 
 void
 _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
@@ -559,7 +552,7 @@ _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
     (void)nfixed;
 }
 
-/* ---- Pass-2 exit capture and cold materialization stubs ---------------- */
+/* ---- Pass-2 exit capture and cold materialization stubs ---- */
 
 MJSnapCaptured *
 _PyMethodSnap_AllocCaptured(_PyJitCodegen *c, _PyJitZone *zone,

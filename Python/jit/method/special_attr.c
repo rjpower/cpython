@@ -1,18 +1,9 @@
-/* Compile-time feedback-driven L1 type-cache probes, polymorphic attribute /
- * method / setattr PIC ladders, and super_cache lookup for the method JIT
- * (Python/jit/method/special_attr.c).
- *
- * Architectural boundary vs. declarative .rop specs:
- *   Monomorphic attribute/method fast paths (GetAttr.{Shape,Instance,ValueSlot,
- *   PointerSlot,Module}, GetMethod.{MethodValues,NoDict,LazyDict,ClassMethod},
- *   AttrWrite.Shape*, and SuperAttr/SuperMethod templates) live in
- *   Python/register_ops/{getattr,attrs}.rop so Interpreter, JIT-M, and JIT-T
- *   share one verified source of truth.
- *   This file intentionally retains ONLY compile-time specializations that
- *   depend on live _PyFbAttr/_PyFbPoly feedback, compile-time interned name
- *   hashing, CHA base-slot dispatch, or enclosing try/except AttributeError
- *   elision (plus _PyMethodSpecial_TryInlineSuperLookup, now reachable via the
- *   declarative Super* templates). */
+/*
+ * Owns feedback-driven L1 type-cache probes, attribute/method/setattr PICs, and super_cache lookup.
+ * Layer 1 — provides compile-time attribute and dict-write specializations during Stage 1 lowering.
+ * Invariant — guards verify type version, shape, and unwatched dict invariants before fast-path writes.
+ * Excludes monomorphic .rop attribute templates and generic container specializers.
+ */
 
 #include "Python.h"
 #include "pycore_code.h"
@@ -1733,7 +1724,7 @@ emit_getmethod_pic_row(const MJInlineSite *site, MJBlockEmit *rbe,
     return site->m->failed ? -1 : 0;
 }
 
-/* Shared dict guard, GC-tracking, and overwrite helpers (A07: unified across
+/* Shared dict guard, GC-tracking, and overwrite helpers (unified across
  * special_attr.c AttrWrite.Hint / materialized __dict__ writes and
  * special_alloc.c fixed-key dict literals). */
 int

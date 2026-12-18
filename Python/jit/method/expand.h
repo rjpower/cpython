@@ -1,7 +1,9 @@
-/* Private cross-TU definitions for the method-JIT expander subsystem
- * (Python/method_ebb.c, Python/method_special_containers.c,
- * Python/method_special_calls.c, Python/method_tpl_analyze.c,
- * Python/method_expand.c). */
+/*
+ * Owns cross-TU template expansion state, recipe packing, and emitter helpers.
+ * Layer 1 — shared between template expansion, EBB emission, and specializers.
+ * Invariant — frame-slot homes are updated eagerly on writes with no cross-block shadow state.
+ * Excludes small-callee virtual-frame expansion and optimization passes.
+ */
 
 #ifndef Py_JIT_METHOD_EXPAND_H
 #define Py_JIT_METHOD_EXPAND_H
@@ -26,7 +28,7 @@ static_assert(MJ_REF_RECIPE >= _PyJIT_MAX_INS,
 static_assert(MJ_REF_RECIPE + MAX_RECIPES <= _PyJIT_REF_VFRAME_BASE,
               "MJ_REF_RECIPE range must stay disjoint from vframe sentinels");
 
-/* ---- Word-level template expansion state ------------------------------- */
+/* ---- Word-level template expansion state ---- */
 
 typedef struct {
     uint16_t field[MAX_RECIPE_FIELDS];
@@ -99,7 +101,7 @@ typedef struct {
     const void *baked_binding;
 } WordCtx;
 
-/* ---- Shared inline helpers --------------------------------------------- */
+/* ---- Shared inline helpers ---- */
 
 static inline MJBlock *
 be_block(MJBlockEmit *be)
@@ -263,8 +265,8 @@ mj_baked_callee_scalar(const _PyFbCallee *ce, uint16_t field, int64_t *out)
     }
 }
 
-/* Compact typed IR-builder helpers shared by method_expand.c and
- * method_special.c to keep inline fast paths concise and readable. */
+/* Compact typed IR-builder helpers shared by expand.c and
+ * special_*.c to keep inline fast paths concise and readable. */
 static inline _PyJitRef
 be_arith_i64(MJBlockEmit *be, uint16_t op, _PyJitRef a, _PyJitRef b)
 {
@@ -391,7 +393,7 @@ extern int _PyMethodSpecial_EmitGcTrackFreshTo(MJBlockEmit *be,
                                                uint16_t obj_tpl_slot,
                                                int32_t next_bid);
 
-/* Canonical AttrRecipe field order shared by method_expand.c and method_inline.c
+/* Canonical AttrRecipe field order shared across template recipe expansion
  * (first 5 fields for shape/instance probes, all 6 for poly-method probes). */
 static const uint16_t _PyMethodJit_AttrRecipeFields[6] = {
     _PyJIT_FIELD_AttrRecipe_type_version,
@@ -417,7 +419,7 @@ _PyMethodJit_PackAttrRecipeFields(uint16_t *dst_fields, _PyJitRef *dst_refs,
     *dst_n = nfields;
 }
 
-/* ---- Python/method_ebb.c: MJEbbState CSE/fact engine & block emitter --- */
+/* ---- MJEbbState CSE/fact engine and block emitter (ebb.c) ---- */
 extern void _PyMethodJit_EbbClearTpl(MJEbbState *ebb);
 extern void _PyMethodJit_BePublishIp(MJBlockEmit *be);
 extern void _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain);
@@ -516,7 +518,7 @@ be_guard_both_compact_ascii(MJBlockEmit *be, _PyJitRef s1, _PyJitRef s2,
 #endif
 }
 
-/* ---- Unified site descriptor for method_expand.c and method_inline_vframe.c */
+/* ---- Unified site descriptor for expand.c and inline_vframe.c ---- */
 struct MJInlineCtx;
 
 typedef struct {
@@ -546,7 +548,7 @@ extern _PyJitRef _PyMethodInline_LoadVSlotFresh(const struct MJInlineCtx *ic,
 extern int _PyMethodInline_ConstWord(const struct MJInlineCtx *ic, int slot,
                                      int64_t *out_word);
 
-/* ---- Python/method_special.c: hand-lowered MJSpecialHandler arms ------- */
+/* ---- Hand-lowered MJSpecialHandler arms (special_*.c) ---- */
 extern int _PyMethodJit_ExpandSpecial(MJMethod *m, uint32_t w,
                                       MJSpecialHandler kind);
 extern int _PyMethodJit_ExpandCallPolyExactAt(MJMethod *m, uint32_t w,
@@ -592,13 +594,13 @@ extern int _PyMethodSpecial_ExpandFusedBufferGet2D(MJMethod *m, uint32_t build_w
 extern int _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w);
 #endif
 
-/* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
+/* ---- Template SCCP, liveness, and tail-duplication analyzer (tpl_analyze.c) ---- */
 extern int _PyMethodJit_TplOpActiveEdges(const _PyJitTplOp *op);
 extern int _PyMethodJit_WcIsInlineEdge(const WordCtx *wc, int bi,
                                        const _PyJitTplOp *op, int ei);
 extern int _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc);
 
-/* ---- Python/method_expand.c: core template expansion ------------------- */
+/* ---- Core template expansion (expand.c) ---- */
 extern void _PyMethodJit_WcDecodeOperands(WordCtx *wc);
 extern int _PyMethodJit_NeedsIpBeforeCall(int op);
 extern int _PyMethodJit_BeEmitInlineShapeGuard(MJBlockEmit *be, _PyJitRef o_ref,

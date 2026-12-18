@@ -1,9 +1,9 @@
-/* Private shared declarations for the method-JIT optimization passes
- * (Python/jit/method/passes/{pass,dom,licm,rc,opt,pea}.c).
- *
- * This header is visible ONLY inside Python/jit/method/ via the
- * directory-scoped -I$(srcdir)/Python/jit/method flag on method-JIT
- * object rules. */
+/*
+ * Owns internal analysis caches, pass descriptors, and cross-pass helper prototypes.
+ * Layer 1 — shared exclusively among Method JIT optimization passes and snapshot planning.
+ * Invariant — passes check MJPassCtx valid_an bits and fail closed on non-convergent analyses.
+ * Excludes CFG construction, template expansion, and backend register allocation.
+ */
 
 #ifndef Py_JIT_METHOD_OPT_H
 #define Py_JIT_METHOD_OPT_H
@@ -118,7 +118,7 @@ typedef struct {
                                                                * and non-immutable exact_tp */
 #define MJ_HEAP_ALL         ((uint8_t)(MJ_HEAP_CONTAINERS | MJ_HEAP_SHAPES | MJ_HEAP_PYTHON))
 
-/* ---- dom.c: dominator tree, natural loops, and block IR cleanup -------- */
+/* ---- Dominator tree, natural loops, and block IR cleanup (passes/dom.c) ---- */
 extern int _PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins);
 extern int _PyMethodOpt_CallMayMutateHeap(uint16_t op);
 extern uint8_t _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins);
@@ -132,7 +132,7 @@ extern int _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be);
 extern int _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags);
 extern uint64_t _PyMethodOpt_ComputeRoSlots(const MJMethod *m);
 
-/* ---- licm.c: loop-invariant code motion -------------------------------- */
+/* ---- Loop-invariant code motion (passes/licm.c) ---- */
 extern void _PyMethodOpt_RedirectColdEdgesTo(MJMethod *m, uint32_t nb_scan,
                                              int32_t old_tgt, int32_t new_tgt);
 extern int _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt,
@@ -140,10 +140,10 @@ extern int _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt,
                                 const MJDomFacts *out_f,
                                 int32_t *licm_ph_of_hdr);
 
-/* ---- rc.c: RC elision, dup/close cancellation, dom-region virtual temps */
+/* ---- RC elision and dominator-region virtual temps (passes/rc.c) ---- */
 extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
-/* ---- opt.c: frame-slot predicates & dominator fact helpers ------------- */
+/* ---- Frame-slot predicates and dominator fact helpers (passes/opt.c) ---- */
 extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
 /* Single canonical known-zero temp-slot forward must-analysis (opt.c).
  * Consumed by both _PyMethodPass_SinkTempCopies (opt.c) and

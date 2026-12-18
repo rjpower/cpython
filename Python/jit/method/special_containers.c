@@ -1,18 +1,9 @@
-/* Compile-time specialized container, unpack, binary, str, and iteration
- * emitters for the method JIT (Python/jit/method/special_containers.c).
- *
- * Architectural boundary vs. declarative .rop specs:
- *   Static, feedback-independent fast paths (CellRead.Get, SetContains probe
- *   0..1, GetMethod.LazyDict, SuperAttr/SuperMethod templates, list/tuple/dict
- *   iteration) live in Python/register_ops/ (.rop) so Interpreter, JIT-M, and
- *   JIT-T share one verified source of truth.
- *   This file intentionally retains ONLY specializations that depend on
- *   compile-time JIT context unavailable to static .rop templates:
- *     - Compile-time constant folding (frozenset 128-bit ASCII bitmaps,
- *       constant str/int/ptr dict keys, constant-str equality/slicing).
- *     - Pure try/except KeyError/IndexError elision targets (_PyMethodJit_FindTryHandler).
- *     - Multi-store C Buffer Protocol lease windows planned across basic blocks.
- *     - Specialized container write sites with inlined GC-tracking / empty insert. */
+/*
+ * Owns compile-time specialized container, unpack, binary, string, buffer, and virtual-iterator emitters.
+ * Layer 1 — emits specialized container and loop IR during Stage 1 lowering and post-expansion finalization.
+ * Invariant — virtual-iterator regions materialize real iterators along all side exits and body gates.
+ * Excludes inline object allocators (special_alloc.c) and builtin intrinsics (special_intrinsics.c).
+ */
 
 #include "Python.h"
 #include "pycore_backoff.h"
@@ -396,7 +387,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
         {
             return PyValue_NULL;
         }
-        /* P0-17: Drain pending finalizers between logical unpack words so
+        /* Drain pending finalizers between logical unpack words so
          * displaced values' __del__ executes strictly before the next unpack
          * reads its source (matching per-word interpreter drain semantics). */
         if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
@@ -1813,7 +1804,7 @@ emit_set_add_linear_probe01(const MJInlineSite *site, uint16_t tpl_base,
 
     /* Linear probe-1: require _PySET_LINEAR_PROBES >= 1,
      * idx + _PySET_LINEAR_PROBES <= mask, ep0->hash != -1 (not dummy,
-     * so freeslot == NULL), and ep0->hash != hash (cannot match key) (P1-8). */
+     * so freeslot == NULL), and ep0->hash != hash (cannot match key). */
     MJBlockEmit p1;
     _PyMethodJit_BeInit(&p1, m, probe1_bid, site->py_word, phase, NULL);
 #if _PySET_LINEAR_PROBES >= 1
@@ -4450,7 +4441,7 @@ emit_inline_equal_strings(const MJInlineSite *site, MJBlockEmit *be,
 }
 
 
-/* ---- Unified dispatchers shared by method_expand.c and method_inline_vframe.c */
+/* ---- Unified dispatchers shared by expand.c and inline_vframe.c ---- */
 
 /* Inline obj.AttrFrameClaimable(tstate, owner, const_name):
  * Fast-path non-object owners, types with _Py_TPATTR_NO_FRAME_TARGET (~95%),
@@ -4635,7 +4626,7 @@ _PyMethodJit_EmitInlineSplitStrOp(const MJInlineSite *site, uint16_t *next_slot,
 }
 
 
-/* ---- ForIter.Generic inline fast-path lowering ------------------------- */
+/* ---- ForIter.Generic inline fast-path lowering ---- */
 
 #if !defined(Py_GIL_DISABLED)
 typedef struct {
@@ -5114,7 +5105,7 @@ _PyMethodSpecial_ExpandForIterRange(MJMethod *m, uint32_t w, int32_t entry_bid)
 #endif
 }
 
-/* ---- Unboxed ForIter.DictItems + Unpack(2) & ForIter.Slot DictKeys/Values -- */
+/* ---- Unboxed ForIter.DictItems + Unpack(2) and ForIter.Slot DictKeys/Values ---- */
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
 typedef struct {
@@ -5715,7 +5706,7 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
  * handled through special_intrinsics.c via the shared intrinsic registry. */
 #endif
 
-/* ---- Generic C Buffer Protocol (1D/2D scalar indexing & lease windows) -- */
+/* ---- Generic C Buffer Protocol (1D/2D scalar indexing and lease windows) ---- */
 
 static inline int
 be_guard_inline_int(MJBlockEmit *be, _PyJitRef v, int32_t fail_bid)
@@ -6904,7 +6895,7 @@ _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
     return 0;
 }
 
-/* ---- Zero-alloc virtual iterators (enumerate, zip, adj-zip, slice) ----- */
+/* ---- Zero-alloc virtual iterators (enumerate, zip, adj-zip, slice) ---- */
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
 
@@ -6947,7 +6938,7 @@ mj_viter_advance_seq_iter(PyValueBorrow seq_v, Py_ssize_t idx)
     if (Py_IS_TYPE(it, &PyListIter_Type)) {
         _PyListIterObject *li = (_PyListIterObject *)it;
         if (li->it_seq != NULL) {
-            /* B04: keep it_seq alive with it_index = idx even when
+            /* Keep it_seq alive with it_index = idx even when
              * idx >= len(seq), matching CPython's listiterator before next()
              * observes exhaustion so regrown lists still yield appended items. */
             li->it_index = idx;
@@ -7245,7 +7236,7 @@ viter_uses_capture_pair(const MJVirtualIterLoop *vl)
            (vl->kind == MJ_VITER_ENUM && !vl->has_const_start);
 }
 
-/* Guard that it_slot holds an exact 2-tuple before reading Tuple_items (P0-12). */
+/* Guard that it_slot holds an exact 2-tuple before reading Tuple_items. */
 static int
 viter_emit_guard_capture_pair(MJBlockEmit *be, int it_slot, int32_t fail_bid)
 {
@@ -7406,7 +7397,7 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
         {
             return -1;
         }
-        /* B05: decline virtualization for ranges whose length cannot fit in
+        /* Decline virtualization for ranges whose length cannot fit in
          * the 45-bit virtual cursor index without overflowing on advance. */
         _PyJitRef rlen_i = _PyMethodJit_BeEmitUnary(
             &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, rlen);
@@ -8007,7 +7998,7 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
                 bail_bid) < 0) {
             return -1;
         }
-        /* Capture validated inline int start before any allocation/guard (P0-10). */
+        /* Capture validated inline int start before any allocation or guard. */
         _PyMethodJit_BeStoreTpl(&be, enum_start_tpl, st);
     }
     be_block(&be)->term = MJ_TERM_JUMP;
@@ -8032,7 +8023,7 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
             be_block(&be)->succ[0] = header_bid;
             return m->failed ? -1 : 0;
         }
-        /* P0-10: Capture both seq1 and dynamic start into an owned immutable
+        /* Capture both seq1 and dynamic start into an owned immutable
          * 2-tuple in vl->it_slot so mutating start_slot via frame.f_locals or
          * rebinding never alters virtual enumerate or materialization. */
         int32_t alloc_bid = _PyMethodJit_NewBlock(m, -1, 0);
@@ -8106,7 +8097,7 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
             m->failed = 1;
             return -1;
         }
-        /* C06: Capture both seq1 and seq2 into an owned 2-tuple in vl->it_slot
+        /* Capture both seq1 and seq2 into an owned 2-tuple in vl->it_slot
          * so mutating seq2_slot via frame.f_locals or rebinding never alters
          * virtual iteration or materialization. */
         _PyMethodJit_BeInit(&be, m, alloc_bid, w, MJ_FRAME_LIVE, NULL);
@@ -8288,7 +8279,7 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
     MJBlock *eb = &m->blocks[err_bid];
     eb->term = MJ_TERM_EXIT_RAISE;
     eb->u.exit_raise.word = exit_w;
-    /* B19: only attach ROP_POINT_ForIter_Failed when raising at vl->for_w;
+    /* Only attach ROP_POINT_ForIter_Failed when raising at vl->for_w;
      * body exit words use generic raise ingress (0) to avoid mismatched
      * checkpoint metadata. */
     eb->u.exit_raise.entry = (exit_w == vl->for_w) ? ROP_POINT_ForIter_Failed : 0;
@@ -8338,7 +8329,7 @@ viter_emit_enum_header(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
         st_i = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_start);
     }
     else {
-        /* P0-10: Load captured immutable start from it_slot 2-tuple (never start_slot). */
+        /* Load captured immutable start from it_slot 2-tuple (never start_slot). */
         _PyJitRef st_w = viter_load_seq_val(&be, vl->it_slot, 1);
         if (_PyMethodJit_BeEmitGuard(
                 &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
@@ -8938,7 +8929,7 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
     if (body_bid < 0 || done_bid < 0 || interp_for < 0) {
         return -1;
     }
-    /* B06: body_entry_bid must be a lowered block, never a direct unlowered
+    /* body_entry_bid must be a lowered block, never a direct unlowered
      * interpreter exit that would bypass virtual-iterator finalization. */
     if (viter_is_exit_to_interp(m->blocks[body_bid].term)) {
         m->failed = 1;
@@ -9025,7 +9016,7 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
     _PyJitRef idx = _PyMethodJit_BeEmitBinop(
         &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, raw,
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK));
-    /* B05: guard 45-bit virtual cursor index against overflow before advancing
+    /* Guard 45-bit virtual cursor index against overflow before advancing
      * (idx == (1<<45)-1 would wrap next_i into bit 45 and decode as 0). */
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, idx,
                      _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK),
@@ -9146,7 +9137,7 @@ _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m)
 
         /* Phase 1: Discover all blocks in the live virtual region (including
          * the post-tag-check header-step subgraph and auxiliary/guard edges on
-         * EXIT_DISPATCH/EXIT_RAISE/EXIT_REDIRECT blocks, P1-2) and all
+         * EXIT_DISPATCH/EXIT_RAISE/EXIT_REDIRECT blocks) and all
          * reachable interpreter exits using shared _PyMethodOpt_BlockForEachEdge. */
         uint32_t qh = 0, qt = 0, n_exits = 0, n_gates = 0;
         MJViterBfsCtx bctx = {
@@ -9180,7 +9171,7 @@ _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m)
                 in_body[step_bid] = 1;
                 queue[qt++] = step_bid;
             }
-            /* P0-11: header_bid itself may carry a body gate (e.g. from fused
+            /* header_bid itself may carry a body gate (e.g. from fused
              * Unpack). If an outer viter already attached viter_divert_bid,
              * seed it into BFS so this viter chains onto the diversion path;
              * otherwise record header_bid in gate_list for new diversion wrap. */
@@ -9245,7 +9236,7 @@ _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m)
             }
         }
 
-        /* Phase 4 (P0-11): Attach materialization trampolines to every body
+        /* Phase 4: Attach materialization trampolines to every body
          * gate in this live virtual region that does not yet have one. */
         for (uint32_t gi = 0; gi < n_gates; gi++) {
             int32_t gbid = gate_list[gi];

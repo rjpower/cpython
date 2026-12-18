@@ -1,9 +1,9 @@
-/* Virtual-frame slot model, lazy materialization, and template word expansion
- * for the method-JIT small-callee inliner (Python/method_inline_vframe.c).
- *
- * Companion files sharing Python/method_inline_internal.h:
- *   - Python/method_inline_plan.c (profitability, admissibility, CFG analysis)
- *   - Python/method_inline_call.c (call-arm guards, commit, entry points) */
+/*
+ * Owns the virtual-frame slot model, lazy materialization, and callee word expansion.
+ * Layer 1 — expands analyzed callee words over virtual-frame slots inside the inliner.
+ * Invariant — Mode-1 virtual slots materialize a real _PyInterpreterFrame before any frame-observing exit.
+ * Excludes inline profitability analysis (inline_plan.c) and call-arm commit (inline_call.c).
+ */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"
@@ -24,7 +24,7 @@
 #include "jit_template.h"
 #include "inline.h"
 
-/* ---- Virtual-frame slot accessors & materialization blocks ------------- */
+/* ---- Virtual-frame slot accessors and materialization blocks ---- */
 
 _PyJitRef
 _PyMethodInline_GetCalleeFunc(MJInlineCtx *ic, MJBlockEmit *be)
@@ -192,7 +192,7 @@ _PyMethodInline_GetMatResume(MJInlineCtx *ic, uint32_t cw, int is_miss)
     return *slot;
 }
 
-/* ---- Single-word template expander inside virtual frame ---------------- */
+/* ---- Single-word template expander inside virtual frame ---- */
 
 typedef struct {
     MJInlineCtx *ic;
@@ -949,7 +949,7 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
 }
 
 /* Watched-dict global baking inside inlined callees (shared helper in
- * method_expand.c).  Returns 1 if emitted, 0 to fall through, -1 on error. */
+ * expand.c).  Returns 1 if emitted, 0 to fall through, -1 on error. */
 static int
 inl_try_baked_global(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw,
                      int eff_h, int32_t bail_miss)
@@ -982,7 +982,7 @@ inl_try_baked_global(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw,
     return m->failed ? -1 : 1;
 }
 
-/* ---- Decomposed word-expansion helpers --------------------------------- */
+/* ---- Decomposed word-expansion helpers ---- */
 
 static int
 iwc_edge_is_cold(const InlWordCtx *iwc, const _PyJitTplEdge *e)
@@ -1337,7 +1337,7 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
 
 /* Expand a Mode-1 non-materializing builtin call word (str.startswith/endswith,
  * len, isinstance, dict.get, list.append, list.pop) using the single-owner
- * intrinsic dispatcher in method_special_calls.c with cold materialization on
+ * intrinsic dispatcher in special_calls.c with cold materialization on
  * any guard miss / fallback. */
 /* Emit a fast cold fallback for inlined len(x) on PyVarObject C containers
  * (bytes, bytearray, and collections.deque guarded by its per-interpreter
@@ -2312,7 +2312,7 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     return -2;
 }
 
-/* ---- Mode 0 two-phase AttrWrite.Shape & object-guard helpers ----------- */
+/* ---- Mode 0 two-phase AttrWrite.Shape and object-guard helpers ---- */
 
 int
 _PyMethodInline_GuardUncounted(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef v)

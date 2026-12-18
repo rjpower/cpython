@@ -1,5 +1,9 @@
-/* Intra-EBB CSE, value/fact propagation, and block-local IR emission helpers
- * for the method JIT (Python/jit/method/ebb.c). */
+/*
+ * Owns intra-EBB CSE, value and fact propagation, and block-local IR emission helpers.
+ * Layer 1 — provides the shared MJBlockEmit and MJEbbState builder used during expansion and specialization.
+ * Invariant — CSE and fact tables invalidate conservatively across aliasing stores, calls, and frame observers.
+ * Excludes cross-block optimization passes and template decoding.
+ */
 
 #include "Python.h"
 #include "pycore_ceval.h"
@@ -270,7 +274,7 @@ _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyJitRef r)
     return ebb->flags[r];
 }
 
-/* ---- Block-local IR emission helpers ----------------------------------- */
+/* ---- Block-local IR emission helpers ---- */
 
 
 void

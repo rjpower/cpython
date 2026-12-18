@@ -1,6 +1,9 @@
-/* Hand-lowered builtin and method intrinsics (len, isinstance, issubclass,
- * getattr, hasattr, list.append, list.pop, dict.get, str.startswith/endswith,
- * int) for the method JIT (Python/jit/method/special_intrinsics.c). */
+/*
+ * Owns table-driven builtin and method intrinsic specializations for the Method JIT.
+ * Layer 1 — matches Call.* targets against builtin/method descriptors during Stage 1 expansion.
+ * Invariant — guards verify exact callee identity, arity, and argument shape before fast-path emission.
+ * Excludes generic call lowering (special_calls.c) and shared intrinsic definitions (jit/ir/).
+ */
 
 #include "Python.h"
 #include "pycore_code.h"
@@ -106,7 +109,7 @@ isinstance_extract_const_types(const MJInlineSite *site, const MJBlockEmit *be,
     return 0;
 }
 
-/* ---- Table-driven C-builtin & method intrinsics ------------------------ */
+/* ---- Table-driven C-builtin and method intrinsics ---- */
 
 typedef struct {
     const MJInlineSite *site;

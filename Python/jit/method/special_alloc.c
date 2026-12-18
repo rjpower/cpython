@@ -1,5 +1,9 @@
-/* Hand-lowered freelist + mimalloc inline allocator pops and compact-ASCII
- * string concat/alloc fast paths for the method JIT (Python/jit/method/special_alloc.c). */
+/*
+ * Owns inline freelist and mimalloc allocation fast paths and short compact-ASCII string concat.
+ * Layer 1 — emits specialized allocation IR during Stage 1 template and call lowering.
+ * Invariant — callers reserve template slots and guard budget before emitting allocation fast paths.
+ * Excludes generic container ops, attribute PICs, and post-PEA tuple lowering.
+ */
 
 #include "Python.h"
 #include "pycore_dict.h"
@@ -24,7 +28,7 @@
 
 #include "special.h"
 
-/* ---- tstate->freelists inline allocation pops -------------------------- */
+/* ---- Thread-state freelist inline allocation pops ---- */
 
 int
 _PyMethodSpecial_TryInlineAllocTuple(const MJInlineSite *site, MJBlockEmit *be,
@@ -56,7 +60,7 @@ _PyMethodSpecial_TryInlineAllocTuple(const MJInlineSite *site, MJBlockEmit *be,
     return m->failed ? -1 : 1;
 }
 
-/* ---- Thread-direct freelist + mimalloc pages_free_direct fast pop ------ */
+/* ---- Thread-direct freelist and mimalloc pages_free_direct fast pop ---- */
 
 #if defined(WITH_MIMALLOC) && \
     !defined(Py_TRACE_REFS) && defined(_Py_NO_GC_HEAD) && \
@@ -476,6 +480,7 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
     MJMethod *m = site->m;
     int16_t items_slot = -1;
     if (n > 0) {
+        /* Enclosing check verified *next_slot + 1u <= MJ_EBB_MAX_TPL when n > 0. */
         items_slot = special_alloc_tpl(m, next_slot);
         _PyMethodJit_BeStoreTpl(be, (uint16_t)items_slot, args[0]);
     }
@@ -1623,6 +1628,8 @@ emit_concat_copy_body(const MJInlineSite *site, uint16_t *next_slot,
         return m->failed ? -1 : 1;
     }
 
+    /* Caller _PyMethodSpecial_TryInlineConcatText reserved 3 tpl slots when
+     * non-const (and the constant-both path returned above). */
     int16_t src_slot = special_alloc_tpl(m, next_slot);
     int16_t dst_slot = special_alloc_tpl(m, next_slot);
     int16_t len_slot = special_alloc_tpl(m, next_slot);
@@ -1842,7 +1849,7 @@ _PyMethodSpecial_TryInlineConcatText(const MJInlineSite *site, uint16_t *next_sl
                                  ok_pslot, ok_bid);
 }
 
-/* ---- Inline GC tracking & tuple2 freelist recycle (single JIT owner) --- */
+/* ---- Inline GC tracking and tuple2 freelist recycle ---- */
 
 #ifdef _Py_NO_GC_HEAD
 static inline _PyJitRef

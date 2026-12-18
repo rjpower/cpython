@@ -1,9 +1,9 @@
-/* Single-source frame-slot bitset (MJSlotSet) and instruction/terminator
- * frame-effect query API (MJEffects) for the method JIT.
- *
- * Included via internal.h so codegen.c and all passes/{opt,dom,licm,rc,verify}.c
- * share one authoritative definition of slot-set saturation and frame-slot
- * observation/mutation semantics (A1, Opus B2, P0-16, P1-10). */
+/*
+ * Owns the saturating frame-slot bitset and instruction frame-effect summary types.
+ * Layer 1 — shared across expansion, optimization passes, snapshots, and codegen.
+ * Invariant — slot sets track slots 0..127 exactly and saturate conservatively outside [0, 128).
+ * Excludes per-instruction effect implementation, which lives in passes/opt.c.
+ */
 
 #ifndef Py_JIT_METHOD_EFFECTS_H
 #define Py_JIT_METHOD_EFFECTS_H
@@ -14,7 +14,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Saturating frame-slot set (Opus B2).
+/* Saturating frame-slot set.
  * Tracks exact membership for slots 0..127 (lo: 0..63, hi: 64..127).
  * Any slot outside [0, 128) or wildcard write saturates (`saturated = 1`),
  * meaning "may contain ANY slot" — eliminating silent drops on slots >= 64. */
@@ -167,7 +167,7 @@ mj_slotset_lo_mask(const MJSlotSet *s)
     return s->saturated ? ~UINT64_C(0) : s->lo;
 }
 
-/* Unified instruction frame-visibility & effect summary (A1). */
+/* Unified instruction frame-visibility and effect summary. */
 typedef struct {
     MJSlotSet reads;
     MJSlotSet writes;

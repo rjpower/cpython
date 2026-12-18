@@ -1,21 +1,9 @@
-/* Generic .rop template expander for the method JIT (Python/method_expand.c).
- *
- * Expands each lowerable IR word of a _PyCodeExec directly from its _PyJitTpl
- * (Python/generated_trace_templates.h) into block-local _PyJitIR blocks
- * connected by flat CFG edges (MJBlock).
- *
- * Canonical memory invariant:
- *   Every Python frame slot lives in frame->slots[s] at every block boundary,
- *   branch, C call, guard, and exit.  Writes (HOME_WRITE, HOME_CLEAR, TAKE,
- *   EVICT) update frame->slots[s] immediately, so guard misses and exceptions
- *   require zero snapshot reconstruction.  Template-internal cross-block SSA
- *   values travel in dedicated stack spill slots via trace.TplLoad /
- *   trace.TplStore.
- *
- * Companion files in this subsystem (sharing Python/method_expand_internal.h):
- *   - Python/method_ebb.c: MJEbbState CSE/fact engine & block-local IR emitter
- *   - Python/method_special.c: hand-lowered MJSpecialHandler arms
- *   - Python/method_tpl_analyze.c: template SCCP/liveness/tail-dup analyzer */
+/*
+ * Owns generic .rop template expansion into flat-CFG _PyJitIR blocks.
+ * Layer 1 — expands planned IR words from generated_jit_templates.h during Stage 1 lowering.
+ * Invariant — every Python frame slot lives in frame->slots[s] at block boundaries, branches, calls, guards, and exits.
+ * Excludes hand-lowered specializer arms, template SCCP analysis, and virtual-frame inlining.
+ */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"
@@ -61,7 +49,14 @@ _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w)
     return _PyMethodJit_GetInterpretBlock(m, target_w);
 }
 
-/* ---- Unified template-walker core parameterized by MJHomeOps ----------- */
+/* ---- Unified template-walker core parameterized by MJHomeOps ---- */
+
+/* Canonical memory invariant: every Python frame slot lives in frame->slots[s]
+ * at every block boundary, branch, C call, guard, and exit. Writes (HOME_WRITE,
+ * HOME_CLEAR, TAKE, EVICT) update frame->slots[s] immediately, so guard misses
+ * and exceptions require zero snapshot reconstruction. Template-internal
+ * cross-block SSA values travel in dedicated stack spill slots via
+ * trace.TplLoad / trace.TplStore. */
 
 static _PyJitRef
 wc_read_val(WordCtx *wc, MJBlockEmit *be, uint16_t v)
@@ -3112,7 +3107,7 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
 /* Resolve a compile-time snapshot for GlobalRead.Module(_T) or
  * GlobalRead.Builtin(_T) from the triggering frame's watched dicts and
  * register the key hash on m->globals_cell / m->builtins_cell.
- * Shared by method_expand.c and method_inline_vframe.c. */
+ * Shared by expand.c and inline_vframe.c. */
 int
 _PyMethodJit_PrepareBakedGlobal(MJMethod *m, PyCodeObject *code,
                                 const _PyIRWord *words, uint32_t w,

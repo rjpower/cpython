@@ -1,4 +1,9 @@
-/* Private definitions shared across Python/jit/method/special_*.c. */
+/*
+ * Owns shared inline IR helpers and cross-TU prototypes for specializers.
+ * Layer 1 — common interface across special_{alloc,attr,calls,containers,intrinsics}.c.
+ * Invariant — callers reserve template slots and guard budget before emitting fast paths.
+ * Excludes generic template walking and optimization passes.
+ */
 
 #ifndef Py_JIT_METHOD_SPECIAL_H
 #define Py_JIT_METHOD_SPECIAL_H
@@ -215,7 +220,7 @@ mj_make_cfg_sink(MJIntrinsicSinkCtx *sctx)
     return s;
 }
 
-/* ---- Unified site operand helpers for outer and inlined frames --------- */
+/* ---- Unified site operand helpers for outer and inlined frames ---- */
 
 static inline _PyJitRef
 site_load_slot(const MJInlineSite *site, MJBlockEmit *be, int slot)
@@ -385,7 +390,7 @@ be_sign_extend_u32_to_i64(MJBlockEmit *be, _PyJitRef u32)
     return be_arith_i64(be, _PyJIT_OP_arith_Sub, xored, sign_bit);
 }
 
-/* ---- Dict Probe-0 shared descriptor ------------------------------------ */
+/* ---- Dict Probe-0 shared descriptor ---- */
 
 typedef enum {
     MJ_DICT_OP_GET = 0,
@@ -421,7 +426,7 @@ typedef struct {
 } MJDictProbeSpec;
 
 /* Explicit disposition of the displaced value on a guarded dict overwrite
- * (A07: shared contract across AttrWrite.Hint, materialized __dict__ writes,
+ * (shared contract across AttrWrite.Hint, materialized __dict__ writes,
  * and fixed-key dict helpers). */
 typedef enum {
     MJ_DICT_OLD_RETURN_OWNED = 0,
@@ -456,7 +461,7 @@ extern void _PyMethodSpecial_EmitDictOverwriteAt(MJBlockEmit *be,
                                                  MJDictOldValueAction old_action,
                                                  int16_t old_pslot);
 
-/* ---- Cross-TU declarations: method_special_containers.c ---------------- */
+/* ---- Cross-TU declarations (special_containers.c) ---- */
 
 extern int _PyMethodSpecial_ResolveConstOrHintWord(const MJInlineSite *site,
                                                    const MJBlockEmit *be,
@@ -508,7 +513,7 @@ extern int _PyMethodSpecial_TryInlineContainerCases(const MJInlineSite *site,
                                                     const int32_t *succ,
                                                     const int16_t *pslot);
 
-/* ---- Cross-TU declarations: special_alloc.c ---------------------------- */
+/* ---- Cross-TU declarations (special_alloc.c) ---- */
 
 extern int _PyMethodSpecial_TryInlineAllocTuple(const MJInlineSite *site,
                                                 MJBlockEmit *be,
@@ -544,7 +549,7 @@ extern int _PyMethodSpecial_TryInlineConcatText(const MJInlineSite *site,
                                                 int16_t ok_pslot,
                                                 int32_t err_bid);
 
-/* ---- L1 type-cache probe & attribute/method PIC (special_attr.c) ------- */
+/* ---- L1 type-cache probe and attribute/method PIC (special_attr.c) ---- */
 
 typedef struct {
     int obj_slot;             /* Frame/tpl slot for reloading tp on way 1..WAYS-1 */
@@ -667,7 +672,7 @@ extern int _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
                                                  int16_t err_pslot,
                                                  int16_t err_sslot);
 
-/* ---- Freelist & mimalloc inline allocators (special_alloc.c) ----------- */
+/* ---- Freelist and mimalloc inline allocators (special_alloc.c) ---- */
 
 typedef struct {
     _PyJitRef fls;
@@ -686,7 +691,7 @@ extern int _PyMethodSpecial_EmitAllocSlotsInit(
     int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
     int32_t post_alloc_bid, int32_t err_bid);
 
-/* ---- Generic container/loop specializers (special_containers.c) -------- */
+/* ---- Generic container and loop specializers (special_containers.c) ---- */
 
 extern int _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
                                                  int32_t entry_bid,
@@ -697,7 +702,7 @@ extern int _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w);
 extern int _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w);
 extern int _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m);
 
-/* ---- Builtin & method intrinsics (special_intrinsics.c) ---------------- */
+/* ---- Builtin and method intrinsics (special_intrinsics.c) ---- */
 
 extern int _PyMethodSpecial_TryDispatchBuiltinIntrinsic(
     const MJInlineSite *site, uint16_t *next_slot, MJBlockEmit *be,

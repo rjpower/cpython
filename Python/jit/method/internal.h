@@ -1,7 +1,9 @@
-/* Private internal definitions for the direct-lowering flat-CFG SSA
- * method JIT (Python/jit/method/{jit,plan,ebb,special_containers,special_calls,
- * tpl_analyze,expand,inline_plan,inline_vframe,inline_call,codegen}.c and
- * Python/jit/method/passes/{pass,dom,licm,rc,opt,pea,verify}.c). */
+/*
+ * Owns shared CFG, IR-builder, and unit-metadata types for the Method JIT.
+ * Layer 1 — internal subsystem header bridging planning, expansion, passes, and codegen.
+ * Invariant — guard indices stay 1:1 paired with b->ir->snaps and auxiliary edges use MJ_BLOCK_AUX_EDGES.
+ * Excludes public JIT-core entry points and backend machine encodings.
+ */
 
 #ifndef Py_JIT_METHOD_INTERNAL_H
 #define Py_JIT_METHOD_INTERNAL_H
@@ -196,7 +198,7 @@ typedef struct MJMatChain {
 } MJMatChain;
 
 /* Collect pointers to every live SSA _PyJitRef slot owned by b's terminator.
- * Single source of truth across method_opt.c and method_pea.c so no pass can
+ * Single source of truth across passes/opt.c and passes/pea.c so no pass can
  * silently omit a terminator kind (such as MJ_TERM_ALLOC_INIT). */
 static inline int
 mj_block_term_refs(MJBlock *b, _PyJitRef **out)
@@ -408,7 +410,7 @@ typedef enum {
     MJ_VITER_ROLE_UNPACK_CONSUMED = 4,
 } MJViterRole;
 
-/* Per-word compilation plan (populated once by Python/method_plan.c) */
+/* Per-word compilation plan (populated once by plan.c) */
 typedef struct {
     uint8_t is_head;
     uint8_t is_leader;
@@ -522,11 +524,11 @@ struct MJMethod {
     /* 1 when total lowered Unpack elements exceed MJ_UNPACK_INLINE_BUDGET */
     uint8_t compact_unpack;
 
-    /* Populated by method_codegen.c for observability dumps */
+    /* Populated by codegen.c for observability dumps */
     uint8_t *reachable;
     uint32_t frame_size;
 
-    /* Set by method_plan.c when at least one feedback entry has executed. */
+    /* Set by plan.c when at least one feedback entry has executed. */
     uint8_t has_profile;
     /* Compilation tier (MJ_TIER_BASELINE or MJ_TIER_OPT) */
     uint8_t tier;
@@ -593,7 +595,7 @@ struct MJMethod {
 };
 
 /* Intra-EBB value, fact, unbox, and object-field forwarding state
- * (shared between method_expand.c and method_inline.c). */
+ * (shared between expand.c and inline_vframe.c). */
 
 #define MJ_FACT_INT       (1u << 0)
 #define MJ_FACT_FLOAT     (1u << 1)
@@ -732,7 +734,7 @@ _PyMethodJit_VerifyRematSlotV54(const MJMethod *Py_UNUSED(m),
 }
 #endif
 
-/* Stage 0 (method_plan.c): single-owner method compilation planner */
+/* Stage 0 (plan.c): single-owner method compilation planner */
 extern MJSpecialHandler _PyMethodPlan_SpecialHandler(uint16_t handler);
 #ifdef _PyJIT_TPL_NTEMPLATES
 extern const _PyJitTpl *_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w,
@@ -748,7 +750,7 @@ extern const _PyCodeExec *_PyMethodPlan_ResolveCallExec(const _PyIRWord *words,
 extern int _PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec);
 extern int _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec);
 
-/* Stage 1 (method_expand.c): expand CFG & EBBs */
+/* Stage 1 (expand.c): expand CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
 extern void _PyMethodJit_BeEmitNodrainClosesPreservingExc(
     MJBlockEmit *be, const _PyJitRef *to_close, int nc, int preserve_exc);
@@ -773,8 +775,8 @@ extern int _PyMethodJit_TryInlineGetAttrL1(MJMethod *m, uint32_t w,
                                            int32_t err_bid, int16_t err_pslot,
                                            int16_t err_sslot);
 
-/* Shared block-emission & EBB helpers (defined in method_ebb.c, used by
- * method_expand.c, method_special.c, and method_inline.c) */
+/* Shared block-emission & EBB helpers (defined in ebb.c, used by
+ * expand.c, special_*.c, and inline_*.c) */
 extern void _PyMethodJit_EbbInitRef(MJEbbState *ebb, _PyJitRef r);
 extern uint8_t _PyMethodJit_EbbFlags(const MJEbbState *ebb, _PyJitRef r);
 extern void _PyMethodJit_BeInit(MJBlockEmit *be, MJMethod *m, int32_t bid,
@@ -853,7 +855,7 @@ extern int _PyMethodSpecial_EmitAllocSlotsInit(
     int publish_ip_on_slow, int16_t cls_slot, int16_t self_slot,
     int32_t post_alloc_bid, int32_t err_bid);
 
-/* Small-callee inliner (method_inline_{plan,vframe,call}.c) */
+/* Small-callee inliner (inline_{plan,vframe,call}.c) */
 extern int _PyMethodInline_IsCandidateHandler(uint16_t handler);
 extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);

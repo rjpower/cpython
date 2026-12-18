@@ -21,7 +21,7 @@
         <a href="/releases">Releases</a>
       </nav>
       <div class="header-right">
-        <span class="iter-pill" id="iter-pill">iter30 · bbf9a744</span>
+        <span class="iter-pill" id="iter-pill">iter36 · 6b99a045</span>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">Theme</button>
       </div>
     </div>
@@ -77,15 +77,15 @@
 
       <div class="grid-2">
         <div class="box box-loss">
-          <h3 style="margin-top:0;">Named Regressions (33 slower in pyperformance)</h3>
+          <h3 style="margin-top:0;" id="home-regressions-heading">Named Regressions (slower in pyperformance)</h3>
           <p class="muted" style="margin:0.2rem 0 0.5rem;font-size:0.86rem;">
-            Generated directly from <code>iter30.json</code> and measured 4-mode telemetry (<code>main-bolt</code> vs <code>JIT=off</code> vs <code>-Tr</code> vs <code>+Tr</code>):
+            Generated directly from <code>latest.json</code> and measured 4-mode telemetry (<code>main-bolt</code> vs <code>JIT=off</code> vs <code>-Tr</code> vs <code>+Tr</code>):
           </p>
           <ul id="home-regressions-list" style="margin:0.35rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:1.6;">
             <li>Loading regression list…</li>
           </ul>
           <p style="margin:0.65rem 0 0;font-size:0.84rem;">
-            <a href="/benchmarks#pyperformance">Inspect all 33 regressions and root causes in /benchmarks →</a>
+            <a id="home-regressions-link" href="/benchmarks#pyperformance">Inspect all regressions and root causes in /benchmarks →</a>
           </p>
         </div>
 
@@ -109,7 +109,7 @@
           <h3 style="margin-top:0;">16-App Pure-Python Suite</h3>
           <p id="home-apps16-summary" style="font-size:0.88rem;margin:0.25rem 0 0.6rem;">Loading…</p>
           <p class="muted" style="font-size:0.83rem;margin:0 0 0.5rem;">
-            <strong>Caveats:</strong> Baselines (<code>iter20_16_main_bolt.json</code>, <code>iter20_16_base_gcc.json</code>) are frozen from Iter 20 while PyJIT numbers are Iter 30. 13 of the 16 benchmarks also appear in <code>pyperformance</code>; each detail page shows both suites side by side.
+            <strong>Caveats:</strong> Baselines (<code>iter20_16_main_bolt.json</code>, <code>iter20_16_base_gcc.json</code>) are frozen from Iter 20 while PyJIT numbers are Iter 36. 13 of the 16 benchmarks also appear in <code>pyperformance</code>; each detail page shows both suites side by side.
           </p>
           <a href="/benchmarks#apps16">Open 16-App results &amp; baseline switcher →</a>
         </div>
@@ -139,10 +139,10 @@
         <div class="box">
           <h3 style="margin-top:0;">Compiler IR &amp; Disassembly Examples (12 benchmarks)</h3>
           <ul style="margin:0.35rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:1.68;">
-            <li><a href="/asm#numpy_seam_carving"><code>_compute_seam_dp</code></a> — Method-JIT Tier-2 loop over 2D float64 memoryviews (13.30×)</li>
-            <li><a href="/asm#spectral_norm"><code>part_A_times_u</code> + <code>eval_A</code></a> — Trace-JIT root trace (13.16×, <code>eval_A</code> inlined)</li>
-            <li><a href="/asm#crypto_pyaes"><code>AES.encrypt</code></a> &amp; <a href="/asm#nbody"><code>nbody.advance</code></a> — Unboxed <code>int51</code> (4.48×) &amp; <code>float64</code> (3.69×) loops</li>
-            <li><a href="/asm#unpack_sequence"><code>do_unpacking</code></a> — 0.16× regression exposed: 284 KiB unrolled hot codegen (8.8× L1i)</li>
+            <li><a href="/asm#numpy_seam_carving"><code>_compute_seam_dp</code></a> — Method-JIT Tier-2 loop over 2D float64 memoryviews (12.85×)</li>
+            <li><a href="/asm#spectral_norm"><code>part_A_times_u</code> + <code>eval_A</code></a> — Trace-JIT root trace (17.40×, <code>eval_A</code> inlined)</li>
+            <li><a href="/asm#crypto_pyaes"><code>AES.encrypt</code></a> &amp; <a href="/asm#nbody"><code>nbody.advance</code></a> — Unboxed <code>int51</code> (4.94×) &amp; <code>float64</code> (3.58×) loops</li>
+            <li><a href="/asm#unpack_sequence"><code>do_unpacking</code></a> — Compact unpack codegen fix (recovered from 0.16× L1i bloat to 1.44×)</li>
             <li><a href="/architecture"><strong>Architecture Reference</strong></a> — Execution pipeline, tiering, Method/Trace-JIT, and <code>PyValue</code> bit decoder</li>
           </ul>
         </div>
@@ -162,7 +162,7 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span data-footer-meta>PyJIT 3.16 · Iter 30 (<code>bbf9a744fa5</code>) · Linux x86-64</span>
+      <span data-footer-meta>PyJIT 3.16 · Iter 36 (<code>6b99a045330</code>) · Linux x86-64</span>
       <span><a href="https://rjp.io">rjp.io</a> · <a href="/data/latest.json">latest.json</a> · <a href="/data/explanations.json">explanations.json</a> · <a href="/releases">Releases</a></span>
     </div>
   </footer>

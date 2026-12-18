@@ -32,6 +32,14 @@
     document.getElementById("home-pyperf-dist").innerHTML = renderDistributionPlot(pp.rows);
 
     // 3. Data-generated named regressions summary (top 8 worst)
+    const regHeading = document.getElementById("home-regressions-heading");
+    if (regHeading) {
+      regHeading.textContent = `Named Regressions (${pp.significant_slower} slower in pyperformance)`;
+    }
+    const regLink = document.getElementById("home-regressions-link");
+    if (regLink) {
+      regLink.textContent = `Inspect all ${pp.significant_slower} regressions and root causes in /benchmarks →`;
+    }
     const worst = (pp.worst_regressions || []).slice(0, 8);
     document.getElementById("home-regressions-list").innerHTML = worst
       .map((w) => {
@@ -43,11 +51,15 @@
 
     // 4. Data-generated memory overhead note
     const mem = data.methodology.memory_summary || {};
+    const maxRssApp = [...(s.real8.rows || [])].sort((a, b) => (b.rss_delta_mb || 0) - (a.rss_delta_mb || 0))[0];
+    const maxRssLabel = maxRssApp
+      ? `<code>${esc(maxRssApp.name)}</code> ${Number(maxRssApp.cpython_rss_mb).toFixed(1)} → ${Number(maxRssApp.pyjit_rss_mb).toFixed(1)} MiB`
+      : `<code>etl_parquet_pipeline</code> 136.7 → 250.9 MiB`;
     document.getElementById("home-memory-note").innerHTML = `
       <p style="margin:0.2rem 0 0.4rem;">
         Peak RSS <strong>increases</strong> on <strong>${mem.real8_higher_count}/${mem.real8_total} Real-8 apps</strong>
         (<code>+${Number(mem.real8_min_delta_mb || 0).toFixed(0)}</code> to <code>+${Number(mem.real8_max_delta_mb || 0).toFixed(0)} MiB</code>;
-        largest: <code>etl_parquet_pipeline</code> 136.7 → 250.2 MiB) and on
+        largest: ${maxRssLabel}) and on
         <strong>${mem.showcase_higher_count}/${mem.showcase_total} Selected Kernels</strong>
         (<code>+${Number(mem.showcase_pos_min_mb || 0).toFixed(0)}</code> to <code>+${Number(mem.showcase_pos_max_mb || 0).toFixed(0)} MiB</code>)
         due to JIT code caches, IR side tables, and inline caches.
@@ -72,8 +84,12 @@
       .join("");
 
     // 6. App suites summaries
+    const slowestA16 = [...(s.apps16.rows || [])].sort((a, b) => a.speedup_vs_main_bolt - b.speedup_vs_main_bolt)[0];
+    const slowestA16Note = slowestA16
+      ? `slowest: <code>${esc(slowestA16.name)}</code> ${fmtX(slowestA16.speedup_vs_main_bolt)}`
+      : `slowest: <code>argparse_many_optionals</code> 0.88×`;
     document.getElementById("home-apps16-summary").innerHTML =
-      `Geomean <strong>${fmtX(s.apps16.geomean_vs_main_bolt)}</strong> (+Tr) and <strong>${fmtX(s.apps16.geomean_vs_main_bolt_off)}</strong> (-Tr) against CPython 3.16 <code>main-bolt</code> (${s.apps16.wins_vs_main_bolt}/${s.apps16.count} &ge; 1.00×; slowest: <code>sqlalchemy_declarative</code> 0.96×).`;
+      `Geomean <strong>${fmtX(s.apps16.geomean_vs_main_bolt)}</strong> (+Tr) and <strong>${fmtX(s.apps16.geomean_vs_main_bolt_off)}</strong> (-Tr) against CPython 3.16 <code>main-bolt</code> (${s.apps16.wins_vs_main_bolt}/${s.apps16.count} &ge; 1.00×; ${slowestA16Note}).`;
 
     document.getElementById("home-real8-summary").innerHTML =
       `End-to-end geomean <strong>${fmtX(s.real8.geomean_trace_on)}</strong> (+Tr) and <strong>${fmtX(s.real8.geomean_trace_off)}</strong> (-Tr) across 8 containerized workloads (${s.real8.wins}/${s.real8.count} &ge; 1.00×; ${s.real8.sha_verified}/${s.real8.count} 3-way digests match). Across 11 name-selected pure-Python stages: <strong>${fmtX(s.real8.pure_python_geomean_trace_on)}</strong>.`;

@@ -62,6 +62,21 @@ def train_capi_extensions() -> int:
         acc += mv_b[0] + mv_b[-1] + len(mv_q[10:200].tolist())
         del mv_b, mv_q
 
+    # Hot 1D array.array('d') / ('i') get+set loops (trains _PyRop_BufferGet1D/Set1D
+    # and array_buffer_relbuf inside PyBuffer_Release).
+    ad_hot = array.array("d", floats[:1024])
+    ai_hot = array.array("i", small_ints[:1024])
+    f_acc = 0.0
+    for _ in range(16):
+        for j in range(1024):
+            v = ad_hot[j] + 0.25
+            ad_hot[j] = v
+            iv = ai_hot[j] + 1
+            ai_hot[j] = iv
+            f_acc += v
+            acc += iv
+    acc += int(f_acc)
+
     ba = bytearray(b"abcdefgh01234567" * 512)
     mv = memoryview(ba)
     for k in range(8000):

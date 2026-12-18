@@ -198,7 +198,7 @@ ASM_KERNELS: list[dict[str, Any]] = [
     {
         "benchmark": "unpack_sequence",
         "suite": "pyperformance",
-        "label": "Unpack Sequence (0.16× L1i Bloat)",
+        "label": "Unpack Sequence (Compact Codegen)",
         "func_name": "do_unpacking",
         "kind": "internal_kernel",
         "module": "unpack_sequence",
@@ -206,7 +206,7 @@ ASM_KERNELS: list[dict[str, Any]] = [
         "needs_numpy": False,
         "mode": "method",
         "hot_loop_lines": [13, 32],
-        "hot_loop_title": "400× copy-pasted 10-element tuple unpack (~284 KiB hot codegen, 8.8× L1i)",
+        "hot_loop_title": "400× unrolled 10-element tuple unpack (compact codegen fix: 0.16× → 1.44×)",
         "source_symbols": ["do_unpacking"],
     },
     {
@@ -1184,13 +1184,17 @@ def extract_code_provenance(fn):
                         t_bytes = bytes(tb[0])
                         t_addr = int(tb[1]) if isinstance(tb[1], int) else 0
                 elif isinstance(tb, dict):
-                    raw_b = tb.get("bytes") or tb.get("code") or tb.get("hot_bytes")
+                    raw_b = tb.get("code_bytes") or tb.get("bytes") or tb.get("code") or tb.get("hot_bytes")
                     if isinstance(raw_b, (bytes, bytearray)):
                         t_bytes = bytes(raw_b)
                     elif isinstance(raw_b, str):
                         t_bytes = bytes.fromhex(raw_b)
-                    t_addr = int(tb.get("addr") or tb.get("base_addr") or 0)
-                    t_meta = {k: _json_safe(v) for k, v in tb.items() if k not in ("bytes", "code", "hot_bytes")}
+                    t_addr = int(tb.get("base_addr") or tb.get("addr") or tb.get("entry_pc") or 0)
+                    t_meta = {
+                        k: _json_safe(v)
+                        for k, v in tb.items()
+                        if k not in ("code_bytes", "cold_bytes", "bytes", "code", "hot_bytes")
+                    }
                 elif isinstance(tb, list) and tb:
                     first = tb[0]
                     if isinstance(first, dict):
@@ -1259,8 +1263,7 @@ elif kind == "internal_kernel":
         prov = extract_code_provenance(hot_fn)
     elif bm == "unpack_sequence":
         t = tuple(range(10))
-        for _ in range(30):
-            mod.do_unpacking(50, t)
+        mod.do_unpacking(8000, t)
         hot_fn = getattr(mod, spec["func_name"])
         prov = extract_code_provenance(hot_fn)
     else:
@@ -1607,6 +1610,43 @@ def normalize_native_annotations(raw_ann: Any) -> list[dict[str, Any]]:
         return []
     for item in items:
         if isinstance(item, dict):
+            # Native Track 31C block schema: {bid, is_cold, role, hot_off_start, hot_off_end, annotations: [...]}
+            if "bid" in item and isinstance(item.get("annotations"), list):
+                bid_str = f"B{item['bid']}"
+                is_cold = bool(item.get("is_cold"))
+                off = item.get("hot_off_start") if not is_cold else None
+                end_off = item.get("hot_off_end") if not is_cold else None
+                role = str(item.get("role") or "")
+                notes = [str(n) for n in item.get("annotations") or [] if n]
+                if not notes and role and role not in ("body", "cold", "cold_deopt"):
+                    notes = [role.replace("_", " ")]
+                for note in notes:
+                    low = note.lower()
+                    if "loop" in low:
+                        kind = "loop"
+                    elif "carry" in low or "sunk" in low or "pinned" in low or "inline" in low or "unbox" in low:
+                        kind = "opt"
+                    elif "writeback" in low or "frame" in low:
+                        kind = "frame"
+                    elif "guard" in low or "deopt" in low:
+                        kind = "guard"
+                    elif "cold" in low:
+                        kind = "cold"
+                    else:
+                        kind = "jit"
+                    out.append(
+                        {
+                            "offset": int(off) if isinstance(off, int) else None,
+                            "end_offset": int(end_off) if isinstance(end_off, int) else None,
+                            "block_id": bid_str,
+                            "tag": note[:48],
+                            "kind": kind,
+                            "detail": f"Compiler-emitted annotation ({bid_str}, role={role}, depth={item.get('loop_depth', 0)}): {note}",
+                            "source": "native_jit",
+                        }
+                    )
+                continue
+
             off = item.get("offset", item.get("off", item.get("start_off", item.get("pc_off"))))
             end_off = item.get("end_offset", item.get("end_off"))
             tag = item.get("label") or item.get("tag") or item.get("annotation") or item.get("kind") or ""
@@ -1910,6 +1950,7 @@ def capture_all_asm_dumps(
 
             env["PYTHONPATH"] = os.pathsep.join(py_paths)
             env["PYTHONHASHSEED"] = "0"
+            env["PYTHON_JIT_ANNOTATE"] = "1"
 
             qual_name = f"{spec['class_name']}.{spec['func_name']}" if spec.get("class_name") else spec["func_name"]
             cmd = [str(pyjit_bin), "-B", "-X", "jit=on", "-X", "trace=on"]

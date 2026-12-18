@@ -120,10 +120,17 @@
     `;
   }
 
-  function renderSuiteCard(m, isPrimary) {
+  function renderSuiteCard(m, isPrimary, meta) {
     const k = m.suiteKey;
     const r = m.row;
     const borderCls = isPrimary ? "box box-accent" : "box";
+    const iterTag = (meta && meta.iter_tag) || "iter36";
+    const iterNum = (meta && meta.iteration) || 36;
+    const rawFiles = new Set(((meta && meta.raw_files) || []).map((f) => f.file));
+    const pickRaw = (suffix, fallback) => {
+      const cand = `${iterTag}_${suffix}`;
+      return rawFiles.has(cand) ? cand : fallback;
+    };
 
     if (k === "pyperformance") {
       return `
@@ -146,8 +153,8 @@
           </div>
           <div style="margin-top:0.5rem;font-size:0.8rem;">
             Category: <span class="badge">${esc(r.category)}</span> ·
-            Raw: <a href="/data/raw/iter30_pyperformance_main_bolt.json">main-bolt JSON</a> ·
-            <a href="/data/raw/iter30_pyperformance_tj95_bolt_on.json">PyJIT +Tr JSON</a>
+            Raw: <a href="/data/raw/${esc(pickRaw("pyperformance_main_bolt.json", "iter30_pyperformance_main_bolt.json"))}">main-bolt JSON</a> ·
+            <a href="/data/raw/${esc(pickRaw("pyperformance_tj95_bolt_on.json", "iter30_pyperformance_tj95_bolt_on.json"))}">PyJIT +Tr JSON</a>
           </div>
         </div>
       `;
@@ -161,7 +168,7 @@
             <span class="mono ${speedupClass(r.speedup_vs_main_bolt)}" style="font-size:1.35rem;font-weight:600;">${fmtX(r.speedup_vs_main_bolt)}</span>
           </div>
           <div class="muted" style="font-size:0.8rem;margin:0.15rem 0 0.55rem;">
-            Iter 20 frozen <code>main-bolt</code> median → Iter 30 PyJIT medians · ${fmtElapsedDelta(r.speedup_vs_main_bolt)}
+            Iter 20 frozen <code>main-bolt</code> median → Iter ${esc(String(iterNum))} PyJIT medians · ${fmtElapsedDelta(r.speedup_vs_main_bolt)}
           </div>
           <div class="table-wrap">
             <table class="data-table" style="font-size:0.82rem;">
@@ -180,8 +187,8 @@
           </div>
           <div style="margin-top:0.5rem;font-size:0.8rem;">
             Raw: <a href="/data/raw/iter20_16_main_bolt.json">iter20_16_main_bolt.json</a> ·
-            <a href="/data/raw/iter30_16_tj95_bolt_on.json">iter30_16_tj95_bolt_on.json</a> ·
-            <a href="/data/raw/iter30_16_tj95_bolt_off.json">iter30_16_tj95_bolt_off.json</a>
+            <a href="/data/raw/${esc(pickRaw("16_tj95_bolt_on.json", "iter30_16_tj95_bolt_on.json"))}">${esc(pickRaw("16_tj95_bolt_on.json", "iter30_16_tj95_bolt_on.json"))}</a> ·
+            <a href="/data/raw/${esc(pickRaw("16_tj95_bolt_off.json", "iter30_16_tj95_bolt_off.json"))}">${esc(pickRaw("16_tj95_bolt_off.json", "iter30_16_tj95_bolt_off.json"))}</a>
           </div>
         </div>
       `;
@@ -444,11 +451,11 @@
           <code>${esc(name)}</code> appears in multiple suites with different harnesses, baselines, and statistics (mean vs median). Both are shown side by side below.
         </p>
         <div class="grid-2">
-          ${matches.map((m, i) => renderSuiteCard(m, i === 0)).join("")}
+          ${matches.map((m, i) => renderSuiteCard(m, i === 0, iterData.meta)).join("")}
         </div>
       `;
     } else {
-      html += renderSuiteCard(primary, true);
+      html += renderSuiteCard(primary, true, iterData.meta);
     }
 
     // Real-8 stage breakdown chart & table
@@ -507,7 +514,7 @@
       reproNote = "Apps-16 uses a dedicated 16-app median harness against frozen Iter 20 baselines (see raw JSON links above).";
     } else {
       reproCmd = `/path/to/python-jit -m pyperformance run --benchmarks ${found.name}`;
-      reproNote = "Iter 30 used pyperformance 1.14.0 and pyperf 2.10.0 on isolated CPU 15 with PYTHONHASHSEED=0.";
+      reproNote = `Iter ${iterData.meta?.iteration || 36} used pyperformance 1.14.0 and pyperf 2.10.0 on isolated CPU 15 with PYTHONHASHSEED=0.`;
     }
 
     html += `

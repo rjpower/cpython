@@ -21,7 +21,7 @@
         <a href="/releases">Releases</a>
       </nav>
       <div class="header-right">
-        <span class="iter-pill" id="iter-pill">iter30 · bbf9a744</span>
+        <span class="iter-pill" id="iter-pill">iter36 · 6b99a045</span>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">Theme</button>
       </div>
     </div>
@@ -117,7 +117,7 @@
               <th>Execution Tier</th>
               <th>Runtime Flag</th>
               <th>What Runs</th>
-              <th>Measured Wins (Iter 30)</th>
+              <th>Measured Wins (Iter 36)</th>
               <th>Measured Costs &amp; Caveats</th>
             </tr>
           </thead>
@@ -133,14 +133,14 @@
               <td><strong>Tier-2 Method-JIT</strong></td>
               <td class="mono"><code>JIT=on, TRACE=off</code></td>
               <td>Per-function SSA compiler with type specialization, LICM, RC elision, PEA, linear-scan RA, and hot/cold x86-64 emission. Primary workhorse.</td>
-              <td><code>numpy_seam_carving</code> <strong class="speedup-pos">13.25×</strong>, <code>nbody</code> <strong class="speedup-pos">3.69×</strong>, <code>float</code> <strong class="speedup-pos">3.67×</strong>, <code>astar_grid_pathfinding</code> <strong class="speedup-pos">3.20×</strong>, <code>richards</code> <strong class="speedup-pos">3.07×</strong>, <code>fixed_key_dict_marshal</code> <strong class="speedup-pos">2.94×</strong>, <code>bpe_tokeniser</code> <strong class="speedup-pos">2.07×</strong>.</td>
-              <td>Cold compile bursts on broad call graphs (<code>2to3</code> <strong class="speedup-neg">0.51×</strong> cold vs ~1.2× warm; <code>sympy_sum</code> <strong class="speedup-neg">0.74×</strong>); giant unrolled bodies blow L1i (<code>unpack_sequence</code> 284 KiB hot code → <strong class="speedup-neg">0.16×</strong>).</td>
+              <td><code>numpy_seam_carving</code> <strong class="speedup-pos">12.85×</strong>, <code>float</code> <strong class="speedup-pos">4.22×</strong>, <code>nbody</code> <strong class="speedup-pos">3.58×</strong>, <code>astar_grid_pathfinding</code> <strong class="speedup-pos">3.34×</strong>, <code>richards</code> <strong class="speedup-pos">3.16×</strong>, <code>fixed_key_dict_marshal</code> <strong class="speedup-pos">3.16×</strong>, <code>bpe_tokeniser</code> <strong class="speedup-pos">2.18×</strong>.</td>
+              <td>Cold compile bursts on broad call graphs (<code>2to3</code> <strong class="speedup-neg">0.59×</strong> cold vs ~1.2× warm; <code>bench_mp_pool</code> <strong class="speedup-neg">0.68×</strong>); compact unpack codegen resolved the earlier <code>unpack_sequence</code> L1i blowout (<code>0.16× →</code> <strong class="speedup-pos">1.44×</strong>).</td>
             </tr>
             <tr>
               <td><strong>Trace-JIT</strong></td>
               <td class="mono"><code>PYTHON_TRACE=on</code></td>
               <td>Linear loop recorder with cross-function call inlining, side-trace linking, and W^X-safe OSR entry from hot backedges.</td>
-              <td>Modest whole-suite lift (<code>+0.09%</code> Real-8 to <code>+1.07%</code> Kernels); massive targeted wins when call inlining kicks in: <a href="/asm#spectral_norm"><code>spectral_norm</code></a> <code>4.45× →</code> <strong class="speedup-pos">13.16×</strong>, <code>mako</code> <strong class="speedup-pos">+12.2%</strong>, <code>tomli_loads</code> <strong class="speedup-pos">+4.4%</strong>.</td>
+              <td>Modest whole-suite lift (<code>+0.09%</code> Real-8 to <code>+0.80%</code> Kernels); massive targeted wins when call inlining kicks in: <a href="/asm#spectral_norm"><code>spectral_norm</code></a> <code>4.45× →</code> <strong class="speedup-pos">17.40×</strong>, <code>mako</code> <strong class="speedup-pos">+5.5%</strong>, <code>tomli_loads</code> <strong class="speedup-pos">+1.3%</strong>.</td>
               <td>Can regress short C-heavy or branching loops: <code>base85_small</code> <code>1.10× →</code> <strong class="speedup-neg">0.89×</strong> (9.4 KiB traces around C <code>binascii</code>), <code>meteor_contest</code> <code>1.26× →</code> <strong class="speedup-neg">1.00×</strong> (backtracking branch thrash).</td>
             </tr>
           </tbody>
@@ -340,7 +340,7 @@
           <ul class="ref-list">
             <li><strong>End-to-end vs Python-stage split:</strong> Across the 8 containerized Real-8 applications, pure-Python stages average <strong>1.53×</strong> speedup, whereas native C/Rust stages (PyArrow Parquet I/O, DuckDB SQL, scikit-learn, regex) stay near 1× (<code>0.83×–1.28×</code>), bounding end-to-end geomean to <strong>1.22×</strong>.</li>
             <li><strong>C-bound pyperformance workloads:</strong> Benchmarks dominated by C extensions (<code>regex_*</code>, <code>pickle_pure_python</code> vs C <code>pickle</code>, <code>xml_etree</code>, <code>sqlite_synth</code>, <code>crypto_pyaes</code> vs native OpenSSL) reflect the fraction of cycles actually spent in Python bytecode rather than native C loops.</li>
-            <li><strong>Inspect the generated code:</strong> Every major codegen pattern above — 2D memoryview PEA, Trace-JIT callee inlining, unboxed int51/float64 loops, fixed-key dict literals, and the <code>unpack_sequence</code> L1i bloat regression — can be inspected directly in the <a href="/asm">IR &amp; Asm Explorer</a>.</li>
+            <li><strong>Inspect the generated code:</strong> Every major codegen pattern above — 2D memoryview PEA, Trace-JIT callee inlining, unboxed int51/float64 loops, fixed-key dict literals, and compact <code>unpack_sequence</code> lowering — can be inspected directly in the <a href="/asm">IR &amp; Asm Explorer</a>.</li>
           </ul>
         </div>
       </div>
@@ -349,7 +349,7 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span data-footer-meta>PyJIT 3.16 · Iter 30 (<code>bbf9a744fa5</code>) · Linux x86-64</span>
+      <span data-footer-meta>PyJIT 3.16 · Iter 36 (<code>6b99a045330</code>) · Linux x86-64</span>
       <span><a href="https://rjp.io">rjp.io</a> · <a href="/asm">IR &amp; Asm</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/releases">Releases</a></span>
     </div>
   </footer>

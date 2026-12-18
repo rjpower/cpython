@@ -47,20 +47,32 @@
     return ordered;
   }
 
-  const SHORT_TAB_LABELS = {
-    numpy_seam_carving: "Seam Carving (13.3×)",
+  const SHORT_TAB_BASES = {
+    numpy_seam_carving: "Seam Carving",
     bytecode_vm_and_expr_eval: "Bytecode VM",
     raytrace_spheres_vec3: "Raytracer Vec3",
     astar_grid_pathfinding: "A* Pathfinding",
     fixed_key_dict_marshal: "Fixed-Key Dict",
-    spectral_norm: "spectral_norm · Trace (13.2×)",
-    crypto_pyaes: "crypto_pyaes (4.5×)",
-    nbody: "nbody (3.7×)",
-    float: "float (3.7×)",
-    richards: "richards (3.1×)",
-    bpe_tokeniser: "bpe_tokeniser (2.1×)",
-    unpack_sequence: "unpack_sequence (0.16×)",
+    spectral_norm: "spectral_norm · Trace",
+    crypto_pyaes: "crypto_pyaes",
+    nbody: "nbody",
+    float: "float",
+    richards: "richards",
+    bpe_tokeniser: "bpe_tokeniser",
+    unpack_sequence: "unpack_sequence",
   };
+
+  let speedupByName = {};
+
+  function getTabLabel(k, d) {
+    const base = SHORT_TAB_BASES[k] || d.label;
+    const sp = speedupByName[k];
+    if (typeof sp === "number" && Number.isFinite(sp)) {
+      const digits = sp >= 10 ? 1 : sp < 1 ? 2 : 2;
+      return `${base} (${sp.toFixed(digits)}×)`;
+    }
+    return base;
+  }
 
   function renderTabs() {
     const container = document.getElementById("kernel-tabs");
@@ -72,7 +84,7 @@
       const btns = keys
         .map((k) => {
           const d = dumps[k];
-          const label = SHORT_TAB_LABELS[k] || d.label;
+          const label = getTabLabel(k, d);
           return `<button type="button" class="tab-btn ${k === activeKernel ? "active" : ""}" role="tab" aria-selected="${k === activeKernel ? "true" : "false"}" data-kernel="${esc(k)}" title="${esc(d.label)}">${esc(label)}</button>`;
         })
         .join("");
@@ -558,6 +570,14 @@
     readHash();
     if (!dumps[activeKernel] && availableKeys.length) {
       activeKernel = availableKeys[0];
+    }
+    if (iterData && iterData.suites) {
+      for (const r of iterData.suites.showcase?.rows || []) {
+        if (typeof r.speedup_trace_on === "number") speedupByName[r.name] = r.speedup_trace_on;
+      }
+      for (const r of iterData.suites.pyperformance?.rows || []) {
+        if (typeof r.speedup === "number") speedupByName[r.name] = r.speedup;
+      }
     }
     if (iterData && iterData.meta) {
       syncChromeMeta(iterData.meta);

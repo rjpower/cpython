@@ -1,3 +1,10 @@
+/*
+ * Owns shared SSA IR data structures, op/field metadata, snapshot records, and walker iterators.
+ * Layer 1 — defines the target-agnostic IR model shared by builders, optimizers, verifiers, and lowering.
+ * Invariant — SSA refs are bounded 16-bit indices and _PyTraceUses_* walks every value reference uniformly.
+ * Excludes fact propagation, constant simplification, and structural verification in sibling ir/ headers.
+ */
+
 #ifndef Py_JIT_IR_API_IR_H
 #define Py_JIT_IR_API_IR_H
 #ifdef __cplusplus
@@ -16,16 +23,16 @@ extern "C" {
 #include "generated_jit_ops.h"      // _PyJitOpId, _PyJitFieldId
 #include "jit_zone.h"               // _PyJitZone
 
-/* The trace IR (Python/trace_ir.c; pyjit/design/jit.md 4.3, 6.4, 6.5).
+/* The trace IR (Python/jit/ir/ir.c; pyjit/design/jit.md 4.3, 6.4, 6.5).
 
    A trace is a sequence of instructions in SSA order: instruction k defines
    the value %k.  Its ops are the body ops and the trace ops of the op table,
    which Tools/cases_generator/rop_jit_ops.py writes from the .rop model
-   (Include/internal/pycore_jit_ops.h, Python/generated_trace_ops.c.h).
+   (Python/jit/generated/generated_jit_ops.h, generated_jit_ops.c.h).
    Each value has a machine form (its rep) and an ownership state (jit.md
    4.7).  What is known of a value (its facts, and the kind of a word's
    class, jit.md 4.6) is no annotation: _PyJitFacts derives it from the
-   trace (pycore_jit_facts.h).
+   trace (Python/jit/ir/api/jit_facts.h).
 
    An op with cases (arith.AddChecked, val.FloatWord, a row called out of
    line that has cases) follows one case, its `ncase`: its result is that case's
@@ -134,7 +141,7 @@ typedef enum {
 
 typedef enum {
     _PyJIT_LOWER_NONE,    // not lowered: a trace that holds it fails to compile
-    _PyJIT_LOWER_MACHINE, // machine code (Python/trace_x64.c)
+    _PyJIT_LOWER_MACHINE, // machine code (Python/jit/backends/<arch>/trace.c)
     _PyJIT_LOWER_CALL,    // a call of the row's C function (_PyJitOpInfo.call)
 } _PyJitLowering;
 
@@ -183,7 +190,7 @@ enum {
 /* What a call may do to the trace's state, from its declared effects
  * (rop_jit_ops.reentry_class; pyjit/design/externs-and-call-backend.md
  * 5.2), in increasing order.  The log compiler materializes by the class
- * alone (trace_expand.c after_call):
+ * alone (Python/jit/trace/expand.c after_call):
  * - NONE: pure, reads, writes, allocates, raises or releases(nodrain):
  *   nothing before or after; the facts its declared writes name die.
  * - FRAME: it takes a call's Args and reads the homes the call names
@@ -274,7 +281,7 @@ typedef enum {
 
 /* The C signature of what a trace calls (pyjit/design/
  * externs-and-call-backend.md 3.1), which the generator writes from the
- * callee's prototype; _PyJitAbi_Classify() (pycore_jit_target.h) maps it
+ * callee's prototype; _PyJitAbi_Classify() (Python/jit/target/api/jit_target.h) maps it
  * to registers and stack slots. */
 typedef enum {
     _PyTRACE_C_INT,         // an integer of width bytes
@@ -305,7 +312,7 @@ typedef struct {
     _PyTraceCScalar args[_PyTRACE_MAX_C_ARGS];
 } _PyTraceCSig;
 
-/* The test externs (Python/trace_abi.c): C functions of the call shapes
+/* The test externs (Python/jit/target/abi.c): C functions of the call shapes
  * that Lib/test/test_trace_abi.py compiles kernels against, through the
  * test-only ops trace.TestArgs7, TestArgs8, TestMixed and TestStructs */
 typedef struct {
@@ -467,8 +474,8 @@ typedef struct {
     /* Its _PyJitReentry, from its declared effects */
     uint8_t reentry;
     /* Its declared `virtual(case)`: the index plus 1 of the case it takes
-     * when its frame operand is a trace's virtual frame (Python/
-     * trace_vframe.c); 0 if none */
+     * when its frame operand is a trace's virtual frame
+     * (Python/jit/trace/passes/vframe.c); 0 if none */
     uint8_t virtual_case;
     /* Compact table-driven op aspects (Tools/cases_generator/rop_jit_ops.py) */
     uint8_t mem_role;       // _PyJitMemRole
@@ -483,7 +490,7 @@ typedef struct {
  * exact type it implies (val.IsInlineInt: int), or NULL.  versioned: a
  * fact of an object's type at its version (lib/facts.rop `reads(...)`),
  * with decider the row that decides it, which the recorder runs to log it.
- * A trace never carries a versioned fact (trace_facts.c establish). */
+ * A trace never carries a versioned fact (Python/jit/ir/facts.c establish). */
 typedef struct {
     const char *name;
     uint32_t implies;
@@ -508,7 +515,7 @@ typedef enum {
 
 /* How a field of a virtual frame derives (`virtual(...)` in
  * lib/layouts.rop; rop_catalog.Derive): a trace's inlined level that has no
- * frame in memory until it materializes (Python/trace_vframe.c).  NONE: the
+ * frame in memory until it materializes (Python/jit/trace/passes/vframe.c).  NONE: the
  * field is not a frame's and no enter links it. */
 typedef enum {
     _PyJIT_DERIVE_NONE,
@@ -558,7 +565,7 @@ PyAPI_DATA(const _PyJitFactInfo) _PyJit_Facts[_PyJIT_FACT_COUNT];
 PyAPI_DATA(const _PyJitExactInfo) _PyJit_ExactTypes[_PyJIT_EXACT_TYPES];
 
 /* Scalar, non-owning, non-WORD `init` fields are immutable once published
- * (matching trace_state.c's constant-folding predicate), so opaque Python
+ * (matching Python/jit/trace/state.c's constant-folding predicate), so opaque Python
  * reentry cannot mutate them on a live object. */
 static inline int
 _PyJitField_IsImmutable(uint16_t field)
@@ -633,7 +640,7 @@ typedef struct {
 } _PyJitIns;
 
 /* Single source of truth for whether an own.Close instruction may invoke a C
- * tp_dealloc that releases the GIL or mutates frame/heap state (P0-9). */
+ * tp_dealloc that releases the GIL or mutates frame/heap state. */
 static inline int
 _PyJitClose_MayInvokeDealloc(const _PyJitIns *ins)
 {
@@ -732,7 +739,7 @@ typedef struct {
     uint16_t nlocals;       // the slots that f_locals and tracebacks see
 } _PyTraceLFrame;
 
-/* A frame of a snapshot's stack.  A virtual frame (Python/trace_vframe.c),
+/* A frame of a snapshot's stack.  A virtual frame (Python/jit/trace/passes/vframe.c),
  * an inlined callee with no frame in memory, has no pointer: the exit
  * materializes it from its logical frame and its function, a home of slot
  * _PyTRACE_SLOT_FUNC.  The real frames are a prefix of the stack. */
@@ -781,7 +788,7 @@ typedef struct {
 
 #define _PyTRACE_MAX_PASSES 16
 
-/* What the passes removed (the registry's counters, Python/trace_pass.c) */
+/* What the passes removed (the registry's counters, Python/jit/trace/passes/pass.c) */
 typedef struct _PyTraceOptStats {
     uint32_t folds;             // ops that fold to a constant
     uint32_t pure_cse;          // pure ops that an earlier one gave
@@ -795,7 +802,7 @@ typedef struct _PyTraceOptStats {
     uint32_t nan_checks;        // NaN checks of doubles that never become words
     uint32_t snaps_shared;      // guards that took the previous snapshot
     uint32_t sunk;              // allocations that no instruction but their fields saw
-    uint32_t materialized;      // virtual frames the trace materializes (trace_vframe.c)
+    uint32_t materialized;      // virtual frames the trace materializes (Python/jit/trace/passes/vframe.c)
     uint32_t zone_bytes;        // what the compilation took from its zone
     /* The work (_PyTraceWork) of emission and of each whole-trace pass, by
      * its index in the registry (_PyTrace_Passes) */
@@ -804,7 +811,7 @@ typedef struct _PyTraceOptStats {
 } _PyTraceOptStats;
 
 typedef struct _PyJitIR {
-    /* The compilation's memory (pycore_jit_zone.h) */
+    /* The compilation's memory (Python/jit/core/api/jit_zone.h) */
     _PyJitZone *zone;
     _PyJitIns *ins;
     uint32_t nins, ins_cap;
@@ -847,7 +854,7 @@ typedef struct _PyJitIR {
      * instance, for its dumps); 0 by default */
     uint32_t *locs;
     uint32_t locs_cap, loc;
-    /* What the optimizer removed from the trace (trace_opt.c) */
+    /* What the optimizer removed from the trace (Python/jit/trace/passes/pass.c) */
     _PyTraceOptStats opt;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
@@ -967,7 +974,7 @@ _PyJitIR_Case(const _PyJitIns *ins)
     return _PyJit_Ops[ins->op].ncases > 1 ? ins->imm : 0;
 }
 
-/* ---- Table-driven op & rep queries ------------------------------------ */
+/* ---- Table-driven op and rep queries ---- */
 
 static inline int
 _PyJitRep_IsInt(uint8_t r)
@@ -1156,7 +1163,7 @@ _PyJitOp_IsInlineCases(uint16_t op)
 /* The operands of an instruction, in order, whatever its op: for the walker,
  * the rewriter, compaction, dumps and the out-of-line call, which treat
  * every op alike.  Code that reads an op's operands takes its view
- * (_PyJitV_<op>_of, pycore_jit_views.h) and reads them by name. */
+ * (_PyJitV_<op>_of, generated_jit_views.h) and reads them by name. */
 static inline const _PyJitRef *
 _PyJitIR_Operands(const _PyJitIR *ir, const _PyJitIns *ins)
 {
@@ -1167,7 +1174,7 @@ _PyJitIR_Operands(const _PyJitIR *ir, const _PyJitIns *ins)
  * spent operand of a row, the value of a store into a field that owns */
 PyAPI_FUNC(int) _PyJitIR_Spends(const _PyJitIR *ir, uint32_t k, int i);
 
-/* ---- The walker ------------------------------------------------------- */
+/* ---- The walker ---- */
 
 /* What the framework's primitives have done, which each pass's work and the
  * scaling test count as differences (InternalDocs/trace_passes.md): steps,
@@ -1382,7 +1389,7 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
     }
 }
 
-/* ---- Fields, for the optimizer and the verifier ------------------------- */
+/* ---- Fields, for the optimizer and the verifier ---- */
 
 /* The memory a field op reaches: field of object obj, element index (a
  * value) or at (a constant; -1 the member itself) */
@@ -1608,8 +1615,9 @@ PyAPI_FUNC(int) _PyTrace_OpNamed(const char *name);
 /* The field named name ("Frame.slots"), or -1 */
 PyAPI_FUNC(int) _PyTrace_FieldNamed(const char *name);
 
-/* Shared metadata for ROP_NUMERIC_NB_* binary operators across trace_reduce.c,
- * method_special.c, and method_inline.c. */
+/* Shared metadata for ROP_NUMERIC_NB_* binary operators across
+ * Python/jit/trace/reduce.c, Python/jit/method/special_*.c, and
+ * Python/jit/method/inline_*.c. */
 typedef struct {
     uint16_t int_op;            // inline int51 IR op, or 0 if none
     uint16_t float_op;          // inline double IR op, or 0 if none

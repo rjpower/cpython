@@ -1,5 +1,9 @@
-/* Linux OS platform implementation for Python/jit/core/memory.c and unwind.c
- * (Python/jit/core/platform.h). */
+/*
+ * Owns the Linux implementation of _PyJitOs_* memory, THP promotion, icache, unwind, and gdb JIT hooks.
+ * Layer 2 — implements core/platform.h via dl_iterate_phdr, mmap/mprotect, madvise, libgcc, and ELF JIT symfiles.
+ * Invariant — fixed-address reservations reject displaced kernel mappings and gdb registration holds jit_debug_mutex.
+ * Excludes cross-platform page allocation policy and DWARF frame generation, which live in memory.c and unwind.c.
+ */
 
 #include "Python.h"
 #include "pycore_lock.h"            // PyMutex
@@ -17,7 +21,7 @@
 #  define MAP_FIXED_NOREPLACE 0x100000
 #endif
 
-/* ---- Text & virtual-memory primitives ----------------------------------- */
+/* ---- Text and virtual-memory primitives ---- */
 
 size_t
 _PyJitOs_PageSize(void)
@@ -186,7 +190,7 @@ _PyJitOs_FreeDataPages(void *addr, size_t size)
     (void)munmap(addr, size);
 }
 
-/* ---- Unwind & gdb JIT primitives ---------------------------------------- */
+/* ---- Unwind and gdb JIT primitives ---- */
 
 void
 _PyJitOs_RegisterEhFrame(const uint8_t *eh_frame)

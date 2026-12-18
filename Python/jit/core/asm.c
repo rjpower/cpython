@@ -1,5 +1,9 @@
-/* Layer A: tier-agnostic JIT assembler buffer, label/fixup/CFI management,
- * and unified W^X code placement (Include/internal/pycore_jit_asm.h). */
+/*
+ * Owns tier-agnostic assembler buffer growth, label/fixup/CFI recording, and W^X placement.
+ * Layer 2 — copies hot and cold streams into JIT code memory, patches fixups, and builds unwind frames.
+ * Invariant — any allocation or relocation failure latches sticky error state and frees partial code memory.
+ * Excludes target-specific relocation encodings and DWARF register numbers, which live in backends.
+ */
 
 #include "Python.h"
 #include "jit_asm.h"

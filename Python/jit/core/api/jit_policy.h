@@ -1,3 +1,10 @@
+/*
+ * Owns cross-tier compilation admission, warmup thresholds, and budget-pressure policy declarations.
+ * Layer 2 — arbitrates lowering modes, Method Tier-1/Tier-2 promotion, and Trace root eligibility.
+ * Invariant — policy decisions read live hot/cold code byte counters and per-code attempt caps deterministically.
+ * Excludes loop-level trace admission and OSR blacklisting, which live in trace/policy.c.
+ */
+
 #ifndef Py_JIT_CORE_API_POLICY_H
 #define Py_JIT_CORE_API_POLICY_H
 #ifdef __cplusplus

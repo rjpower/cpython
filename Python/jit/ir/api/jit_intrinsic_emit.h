@@ -1,7 +1,9 @@
-/* Shared IR emitters for guard-then-commit intrinsics and CFG-capable
- * polymorphic dispatch ladders, parameterized over _PyJitEmitSink /
- * _PyJitCfgSink so both Method JIT and Trace JIT emit identical guards and
- * layout accesses with zero consumer-policy leakage. */
+/*
+ * Owns the shared _PyJitEmitSink abstraction and intrinsic/dispatch IR emitter declarations.
+ * Layer 1 — lets Method JIT and Trace JIT emit identical guard-then-commit fast paths via sink callbacks.
+ * Invariant — emitters check eligibility, guard before observable mutation, and keep consumer policy in callers.
+ * Excludes sink implementations and intrinsic matching, which live in tier frontends and ir/intrinsics.c.
+ */
 
 #ifndef Py_JIT_IR_API_INTRINSIC_EMIT_H
 #define Py_JIT_IR_API_INTRINSIC_EMIT_H

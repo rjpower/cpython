@@ -1,3 +1,10 @@
+/*
+ * Owns monotonic value-fact analysis, root resolution, and fact verification declarations.
+ * Layer 1 — derives tag-class, exact-type, non-NaN, truth, and uncounted facts from shared SSA IR.
+ * Invariant — facts hold monotonically from establishing instruction j < at without memory invalidation.
+ * Excludes heap-version CSE and structural IR verification, which live in trace/passes/ and ir/verify.c.
+ */
+
 #ifndef Py_JIT_IR_API_FACTS_H
 #define Py_JIT_IR_API_FACTS_H
 #ifdef __cplusplus
@@ -10,7 +17,7 @@ extern "C" {
 
 #include "jit_ir.h"                 // _PyJitIR, _PyJitRef
 
-/* The facts of a trace's values (Python/trace_facts.c; jit.md 3.2, 4.6).
+/* The facts of a trace's values (Python/jit/ir/facts.c; jit.md 3.2, 4.6).
 
    One analysis states what is known of each value, and every consumer asks
    it: the compiler as it emits (Add after each instruction it appends), the
@@ -111,7 +118,7 @@ PyAPI_FUNC(int) _PyJitFacts_Decide(const _PyJitFacts *f, int fact, const void *t
  * elided guard's proof) */
 PyAPI_FUNC(int) _PyJitFacts_Test(const _PyJitFacts *f, _PyJitRef cond, uint32_t at);
 
-/* The verifier's proofs (pycore_jit_ir.h, _PyJitIR_VerifyPasses):
+/* The verifier's proofs (Python/jit/ir/api/jit_ir.h, _PyJitIR_VerifyPasses):
  * every row's required facts hold of its operands (in a frame trace: a
  * kernel's caller supplies its operands), every phi's facts hold of its
  * back value at the backedge, and every double a snapshot stores in a home

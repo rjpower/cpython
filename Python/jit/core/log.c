@@ -1,5 +1,9 @@
-/* Unified per-interpreter diagnostic logging for the method JIT, trace JIT,
- * and register CFG compiler (Include/internal/pycore_jit_log.h). */
+/*
+ * Owns per-interpreter diagnostic log formatting, channel filtering, and buffer/stream sinks.
+ * Layer 2 — renders %C/%W/%R/%B format specifiers and perf/DWARF code symbols across JIT tiers.
+ * Invariant — code-object formatting saves and restores any active Python exception without clobbering it.
+ * Excludes startup flag parsing and inline enable-mask fast paths, which live in config.c and jit_log.h.
+ */
 
 #include "Python.h"
 #include "pycore_code.h"
@@ -91,7 +95,7 @@ log_write_pad(log_writer *w, char pad, int count)
     }
 }
 
-/* ---- PyErr-safe Unicode & code-object writers -------------------------- */
+/* ---- PyErr-safe Unicode and code-object writers ---- */
 
 static int
 write_unicode_safe(log_writer *w, PyObject *obj)
@@ -229,7 +233,7 @@ _PyJitLog_FormatCodeSymbol(char *buf, size_t sz, const char *prefix,
     }
 }
 
-/* ---- Channel filter matching & sink control ---------------------------- */
+/* ---- Channel filter matching and sink control ---- */
 
 static const char *
 channel_filter(const _PyJitLogConfig *log, _PyJitLogChannel channel)

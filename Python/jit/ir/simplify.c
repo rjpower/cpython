@@ -1,5 +1,9 @@
-/* Shared pure-IR constant folding, algebraic identities, and fact-driven
- * test evaluation (Python/jit/ir/api/jit_simplify.h). */
+/*
+ * Owns pure-IR constant folding, algebraic identities, and generated pattern matching.
+ * Layer 1 — evaluates constant operands and matches rules from generated_jit_patterns.c.h.
+ * Invariant — constant folds preserve 64-bit wrap, shift-range bounds, and checked arithmetic preconditions.
+ * Excludes pass scheduling and IR rewrite application, which live in method/passes/ and trace/passes/.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

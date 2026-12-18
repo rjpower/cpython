@@ -1,4 +1,9 @@
-/* Code memory of the method and tracing JITs; see pycore_jit_memory.h. */
+/*
+ * Owns W^X executable code memory, 2 MiB THP chunk promotion, slab/whole allocators, and RW data pages.
+ * Layer 2 — manages virtual reservations near interpreter text and delegates OS calls to platform.h.
+ * Invariant — published code pages remain RX except inside lock-held patch scopes that fail closed on error.
+ * Excludes zone scratch allocation and platform-specific mmap/mprotect syscalls.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
@@ -1382,9 +1387,9 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
                 memcpy(at, bytes, n);
                 _PyJitOs_FlushIcache(at, n);
                 _PyJitOs_CodeWriteEnd();
-                /* P0-14: Post-write RX restoration failure on a published THP
-                 * chunk cannot return recoverably without leaving modified
-                 * executable pages non-RX while caller metadata stays stale. */
+                /* Post-write RX restoration failure on a published THP chunk
+                 * cannot return recoverably without leaving modified executable
+                 * pages non-RX while caller metadata stays stale. */
                 if (chunk_ensure_rx(chunk_index(first)) < 0) {
                     PyMutex_Unlock(&memory.lock);
                     Py_FatalError("jit memory: failed to restore RX permissions after THP patch");
@@ -1407,8 +1412,8 @@ _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
             memcpy(at, bytes, n);
             _PyJitOs_FlushIcache(at, n);
             _PyJitOs_CodeWriteEnd();
-            /* P0-14: Strict W^X contract — bytes are already mutated on a
-             * published slab; fail closed if RX restoration fails. */
+            /* Strict W^X contract: bytes are already mutated on a published
+             * slab; fail closed if RX restoration fails. */
             if (_PyJitOs_Protect(slab->page_start, page_size, JIT_PROT_RX) < 0) {
                 slab->is_rx = 0;
                 if (chunk != NULL) {
@@ -1740,7 +1745,7 @@ whole_free_locked(const _PyJitCode *code, size_t first, _PyJitMemPool pool)
         int dropped = _PyJitOs_DiscardPages(code->start, count * page_size) == 0
             && _PyJitOs_Protect(code->start, count * page_size, JIT_PROT_NONE) == 0;
         /* Balance the per-thread W^X write scope opened when this allocation
-         * was left unsealed, even if page discard/protect fails (B16). */
+         * was left unsealed, even if page discard/protect fails. */
         if (was_unsealed) {
             _PyJitOs_CodeWriteEnd();
         }

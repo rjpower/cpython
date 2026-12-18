@@ -1,4 +1,9 @@
-/* The zone of one trace compilation (Include/internal/pycore_jit_zone.h) */
+/*
+ * Owns compilation-scoped bump-pointer chunk allocation, vector growth, and disownable heap blocks.
+ * Layer 2 — implements core/api/jit_zone.h with 16-byte aligned zeroed chunks and a reset retention bound.
+ * Invariant — reset reclaims owned blocks and excess chunks above _PyTRACE_ZONE_RETAIN while keeping the first chunk.
+ * Excludes disowned block lifetime after backend handoff and executable code memory in core/memory.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

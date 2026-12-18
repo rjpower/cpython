@@ -1,5 +1,9 @@
-/* Darwin (macOS) OS platform implementation for Python/jit/core/memory.c and
- * unwind.c (Python/jit/core/platform.h). */
+/*
+ * Owns the Darwin (macOS) implementation of _PyJitOs_* memory, W^X, icache, and unwind hooks.
+ * Layer 2 — implements core/platform.h via MAP_JIT on Apple Silicon, mprotect on x86-64, and libunwind.
+ * Invariant — Apple Silicon MAP_JIT pages track per-thread write-protect nesting via map_jit_rw_depth.
+ * Excludes cross-platform page allocation policy and DWARF frame generation, which live in memory.c and unwind.c.
+ */
 
 #include "Python.h"
 #include "platform.h"
@@ -15,7 +19,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/* ---- Text & virtual-memory primitives ----------------------------------- */
+/* ---- Text and virtual-memory primitives ---- */
 
 size_t
 _PyJitOs_PageSize(void)
@@ -213,7 +217,7 @@ _PyJitOs_FreeDataPages(void *addr, size_t size)
     (void)munmap(addr, size);
 }
 
-/* ---- Unwind & debugger primitives --------------------------------------- */
+/* ---- Unwind and debugger primitives ---- */
 
 /* Unlike libgcc, Apple libunwind's __register_frame / __deregister_frame
  * expect a pointer to a single FDE rather than a zero-terminated CIE+FDE

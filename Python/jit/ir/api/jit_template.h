@@ -1,11 +1,16 @@
-/* The arms' templates, shared by the log compiler (Python/trace_expand.c)
-   and its evaluation mode (Python/trace_eval.c).
-
-   Python/generated_trace_templates.h declares the tables; the file that
-   defines _PyJIT_TPL_TABLES before including this one defines them. */
+/*
+ * Owns template-table accessors, operand/span bitfield decoders, and recipe structures.
+ * Layer 1 — shared by Method and Trace template analysis, expansion, and continuation evaluation.
+ * Invariant — generated template tables are declared by generated_jit_templates.h and read without mutation.
+ * Excludes template lowering and continuation execution, which live in trace/expand.c and trace/eval.c.
+ */
 
 #ifndef Py_JIT_IR_API_TEMPLATE_H
 #define Py_JIT_IR_API_TEMPLATE_H
+
+/* Python/jit/generated/generated_jit_templates.h declares the tables; the
+ * file that defines _PyJIT_TPL_TABLES before including this one defines
+ * them. */
 
 #include "pycore_attr_recipe.h"     // _PyAttr_SHAPES_BUILT, _PyAttr_GIL_BUILT
 #include "pycore_call.h"            // _Py_METH_CALL_FLAGS, _Py_CALL_*, constants of the templates
@@ -87,7 +92,7 @@ typedef struct {
     int n;
 } tpl_recipe;
 
-/* Whether evaluation mode (Python/trace_eval.c) can execute template op. */
+/* Whether evaluation mode (Python/jit/trace/eval.c) can execute template op. */
 extern int _PyTraceEval_CanRunRow(const _PyJitTplOp *op);
 
 #endif /* !Py_JIT_IR_API_TEMPLATE_H */

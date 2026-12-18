@@ -1,5 +1,9 @@
-/* DWARF call frame information for generated code, and its registration
- * with libgcc's unwinder (Include/internal/pycore_jit_unwind.h). */
+/*
+ * Owns DWARF CIE/FDE encoding and runtime registration for JIT code and perf trampolines.
+ * Layer 2 — serializes _PyJitAsm CFI rows into .eh_frame buffers and dispatches OS unwind/gdb hooks.
+ * Invariant — buffer serialization checks remaining capacity before every write and frees buffers on overflow.
+ * Excludes architecture-specific DWARF register numbers and OS unwind/ELF registration.
+ */
 
 #include "Python.h"
 #include "pycore_jit_unwind.h"

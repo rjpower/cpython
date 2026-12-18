@@ -1,3 +1,10 @@
+/*
+ * Owns the tier-agnostic code-emission buffer, label/fixup/CFI tables, and W^X placement API.
+ * Layer 2 — sits above JIT code memory and unwind registration with zero IR or exit dependencies.
+ * Invariant — failed emission latches sticky error state and every label/fixup/CFI vector grows in the zone.
+ * Excludes instruction encoding and relocation patching, which live in the target backends.
+ */
+
 #ifndef Py_JIT_CORE_API_ASM_H
 #define Py_JIT_CORE_API_ASM_H
 #ifdef __cplusplus
@@ -14,10 +21,6 @@ extern "C" {
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* Layer A: tier-agnostic code-emission buffer, label/fixup/CFI tables, and
- * unified W^X code placement (Python/jit_asm.c).  Zero dependency on IR,
- * register allocation, or exit tables. */
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -149,7 +152,7 @@ _PyJitAsm_ResolveOffset(uint32_t off, uint32_t hot_len,
     return off < hot_len ? (hot_base + off) : (cold_base + (off - hot_len));
 }
 
-/* Invalid label sentinel returned by _PyJitAsm_Label() on OOM (B08). */
+/* Invalid label sentinel returned by _PyJitAsm_Label() on OOM. */
 #define _PyJIT_NO_LABEL (-1)
 
 static inline uint8_t *
@@ -244,8 +247,9 @@ _PyJitAsm_RecordWrite(_PyJitAsm *a, int cls, int reg)
 #endif
 }
 
-/* Target-supplied low-level hooks used by jit_asm.c and jit_unwind.c
- * (implemented by the arch MacroAssembler, e.g. Python/jit_x64_masm.c). */
+/* Target-supplied low-level hooks used by Python/jit/core/asm.c and
+ * Python/jit/core/unwind.c (implemented per architecture in
+ * Python/jit/backends/<arch>/masm.c). */
 extern int _PyJitTarget_PatchFixup(uint8_t *code, const _PyJitFixup *f,
                                    uintptr_t target);
 extern uint8_t _PyJitTarget_DwarfReg(uint8_t cls, uint8_t reg);

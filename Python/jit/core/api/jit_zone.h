@@ -1,3 +1,10 @@
+/*
+ * Owns compilation-scoped bump-pointer zone allocators and disownable heap blocks.
+ * Layer 2 — provides transient scratch memory across IR building, passes, verification, and backends.
+ * Invariant — zone allocations are zeroed, 16-byte aligned, and released together on reset up to the retain cap.
+ * Excludes long-lived executable code pages and data pages, which live in core/memory.c.
+ */
+
 #ifndef Py_JIT_CORE_API_ZONE_H
 #define Py_JIT_CORE_API_ZONE_H
 #ifdef __cplusplus
@@ -10,9 +17,7 @@ extern "C" {
 
 #include "Python.h"
 
-/* The memory of one trace compilation (Python/trace_zone.c).
-
-   A compilation's memory has one lifetime, from the closed log to the
+/* A compilation's memory has one lifetime, from the closed log to the
    installed trace: the log compiler's two walks, the emitter, the passes and
    their analyses, the verifier and the backend's scratch allocate from its
    zone, and nothing is freed one by one.  The zone is a chain of chunks that

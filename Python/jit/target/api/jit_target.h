@@ -1,3 +1,10 @@
+/*
+ * Owns the target-neutral codegen, register-file, ABI, frame-layout, and runtime patching interface.
+ * Layer 2 — defines the contract between target/{abi,alloc,backend}.c, tier drivers, and backends/<arch>/.
+ * Invariant — a single target is compiled per build so all target hooks resolve directly to plain tables and functions.
+ * Excludes tier-specific Method and Trace emission hooks, which live in jit_method_target.h and jit_trace_target.h.
+ */
+
 #ifndef Py_JIT_TARGET_API_TARGET_H
 #define Py_JIT_TARGET_API_TARGET_H
 #ifdef __cplusplus
@@ -19,15 +26,14 @@ extern "C" {
    externs-and-call-backend.md 2).
 
    The backend is target-neutral code and one target, compiled per build:
-   - Python/trace_backend.c: the driver (_PyTrace_Compile), the buffer,
+   - Python/jit/target/backend.c: the driver (_PyTrace_Compile), the buffer,
      labels, fixups and unwind rows, the frame's layout, the lowering loop,
      the call sequence, exit sites and their metadata, placement;
-   - Python/trace_alloc.c: liveness, the linear scan, parallel moves;
-   - Python/jit/backends/x86_64/: the x86-64 target backend (jit_x64_asm.h,
-     jit_x64_masm.{h,c}, jit_x64_unwind.c, trace_x64.c, trace_x64_lower.c,
-     method_x64.c): the register file, the ABI tables, the encoder,
-     instruction selection, the prologue, exit stubs, the exit handler,
-     unwind descriptor and patching.
+   - Python/jit/target/alloc.c: liveness, the linear scan, parallel moves;
+   - Python/jit/backends/<arch>/: the target backend (asm.h, masm.{h,c},
+     unwind.c, trace.c, trace_lower.c, method.c): the register file, the ABI
+     tables, the encoder, instruction selection, the prologue, exit stubs, the
+     exit handler, unwind descriptor and patching.
    One target is compiled per build, so the interface is plain functions and
    tables. */
 
@@ -45,7 +51,7 @@ typedef struct {
 enum { _PyJIT_LOC_NONE, _PyJIT_LOC_GPR, _PyJIT_LOC_FPR, _PyJIT_LOC_SPILL,
        _PyJIT_LOC_ARG, _PyJIT_LOC_CONST };
 
-/* ---- Register classes, the register file and ABIs ---------------------- */
+/* ---- Register classes, the register file and ABIs ---- */
 
 typedef enum { _PyJIT_GPR, _PyJIT_FPR, _PyJIT_NCLASSES } _PyJitClass;
 static_assert(_PyJIT_NCLASSES == _PyJIT_ASM_NCLASSES,
@@ -79,7 +85,7 @@ typedef struct {
     const uint8_t *dwarf;       // the DWARF column of each register
 } _PyJitRegFile;
 
-/* ---- Operand constraints (externs-and-call-backend.md 4.1) -------------- */
+/* ---- Operand constraints (externs-and-call-backend.md 4.1) ---- */
 
 /* How a MACHINE op's lowering reads its operands */
 enum {
@@ -99,7 +105,7 @@ enum {
 };
 
 /* What the lowering of a MACHINE op needs of the allocator, declared for
- * every target (lib/machine.rop; _PyJit_Machine).  A build with assertions
+ * every target (Python/register_ops/lib/machine.rop; _PyJit_Machine).  A build with assertions
  * checks every lowering against its row: the registers it writes are its
  * result's, the target's scratch registers and the target row's clobbers. */
 typedef struct {
@@ -127,7 +133,7 @@ typedef struct {
     uint8_t agg_large_by_ref;   // 1 if >16B non-HFA aggregates pass by stack-copy pointer (AAPCS64)
 } _PyJitAbi;
 
-/* ---- Call layouts (Python/trace_abi.c) --------------------------------- */
+/* ---- Call layouts (Python/jit/target/abi.c) ---- */
 
 /* Where one part of a call's arguments or result travels: a scalar, an
  * eightbyte of a struct in registers, or a struct's words in the outgoing
@@ -176,7 +182,7 @@ typedef struct _PyTraceExitState {
     uint64_t out_word;
 } _PyTraceExitState;
 
-/* ---- The neutral half of code generation (Python/trace_backend.c) ------ */
+/* ---- The neutral half of code generation (Python/jit/target/backend.c) ---- */
 
 /* Deferred cold code: own.Close's zero path, or a rejoining cold C helper
  * call (int (*fn)(void *arg0) -> 0 ok, !=0 fail) preserving all live regs. */
@@ -259,7 +265,7 @@ typedef struct _PyJitCodegen {
     int stress;
     _PyJitColdClose *colds;
     int ncolds, colds_cap;
-    /* Allocation (Python/trace_alloc.c).  loc is each value's location for
+    /* Allocation (Python/jit/target/alloc.c).  loc is each value's location for
      * its whole interval, which exits read; cur is where the lowering
      * reads it now: a hold's register inside a hold, else loc. */
     _PyJitLoc *loc;
@@ -457,7 +463,7 @@ _PyJitLoc_Equal(_PyJitLoc a, _PyJitLoc b)
     return a.reg == b.reg;
 }
 
-/* ---- The call sequence ------------------------------------------------- */
+/* ---- The call sequence ---- */
 
 /* Where one argument of a call comes from */
 typedef enum {
@@ -495,7 +501,7 @@ extern int _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op,
                                     const _PyJitRef *operands,
                                     _PyTraceCallLayout *layout);
 
-/* ---- Allocation (Python/trace_alloc.c) --------------------------------- */
+/* ---- Allocation (Python/jit/target/alloc.c) ---- */
 
 /* The intervals of the trace's values (c->end), their uses (c->uses) and
  * its loop (c->loop) */
@@ -516,11 +522,11 @@ extern void _PyJitAlloc_Enter(_PyJitCodegen *c, uint32_t k);
  * is stored to its slot */
 extern void _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k);
 
-/* ---- The target (Python/jit/backends/x86_64/) -------------------------- */
+/* ---- The target (Python/jit/backends/<arch>/) ---- */
 
 extern const _PyJitRegFile _PyJitTarget_Regs[_PyJIT_NCLASSES];
 
-/* What the target declares of a MACHINE op (lib/x64.rop): the fixed registers
+/* What the target declares of a MACHINE op (Python/register_ops/lib/{x64,aarch64}.rop): the fixed registers
  * its lowering writes beyond its result and the scratch registers, and the
  * function that encodes it, its family's */
 typedef void (*_PyJitLowerFn)(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins);
@@ -655,7 +661,7 @@ extern void _PyJitTarget_ExitHandler(_PyJitCodegen *c);
 /* The constants the code reads from memory, after the exits */
 extern void _PyJitTarget_Constants(_PyJitCodegen *c);
 
-/* ---- Target-agnostic traits, runtime close helpers, and code patching -- */
+/* ---- Target-agnostic traits, runtime close helpers, and code patching ---- */
 
 /* Hardware register numbers pinned to invariant (tstate, frame) across a
  * compiled method-JIT unit. */
@@ -699,7 +705,7 @@ extern int _PyJitTarget_TryRestorePatch(void *entry_code,
                                         const _PyJitPatchSaved *saved);
 
 /* Shared runtime close/dealloc/drain helpers called from JIT generated code
- * (defined in Python/trace_exit.c). */
+ * (defined in Python/jit/trace/exit.c). */
 extern void _PyJit_DeallocAndDrain(PyThreadState *tstate, PyObject *op);
 extern void _PyJit_DeallocNoDrain(PyThreadState *tstate, PyObject *op);
 #ifdef Py_REF_DEBUG

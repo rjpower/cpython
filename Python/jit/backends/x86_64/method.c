@@ -1,14 +1,9 @@
-/* Thin x86-64 code generation adapter for the flat-CFG SSA method JIT
- * (Python/jit/backends/x86_64/method_x64.c).
- *
- * Implements the Method-specific _PyMethodTarget_* hooks declared in
- * Python/method_jit_internal.h: entry/body gates, direct compiled dispatch,
- * OSR backedge gates & trampolines, deferred cold-close trampolines,
- * exit trampolines, and external entry stubs.  Shared x64 prologue/epilogue,
- * CFI, caller-saved spill/restore, and runtime patching live in
- * Python/jit/backends/x86_64/jit_x64_masm.c; typed encoding lives in
- * Python/jit/backends/x86_64/jit_x64_asm.h; generic CFG & CASES terminator
- * lowering live in Python/method_codegen.c. */
+/*
+ * Owns x86-64 Method-JIT entry/body gates, fast/leaf entries, OSR stubs, terminators, and trampolines.
+ * Layer 3 — implements the _PyMethodTarget_* contract (jit_method_target.h) using asm.h and masm.h.
+ * Invariant — generated method code maintains 16-byte RSP alignment, pinned R12/R13 registers, and valid DWARF unwind info.
+ * Excludes generic Method-JIT CFG lowering and shared x86-64 prologue/patching primitives, which live in method/codegen.c and masm.c.
+ */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK, _PyEvalActivation
@@ -264,7 +259,7 @@ _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c, uint32_t above)
            above + c->frame_size <= X64_STACK_PROBE_PAGE;
 }
 
-/* ---- Build-mode helpers (stats, debug lltrace) ------------------------- */
+/* ---- Build-mode helpers (stats, debug lltrace) ---- */
 
 static inline void
 emit_dispatch_stats(_PyJitCodegen *c)
@@ -307,7 +302,7 @@ mov_word_idx(_PyJitAsm *a, int dst, uint32_t w)
     }
 }
 
-/* ---- Method prologue, gates, template slot store & drain check --------- */
+/* ---- Method prologue, gates, template slot store & drain check ---- */
 
 uint32_t
 _PyMethodTarget_ComputeFastSavedMask(const _PyJitMethodEmit *m, uint32_t used_gpr_mask)
@@ -1712,7 +1707,7 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
     x64_patch_short_fwd(&c->a, skip);
 }
 
-/* ---- Deferred cold closes ---------------------------------------------- */
+/* ---- Deferred cold closes ---- */
 
 /* Process-wide shared dealloc trampolines (one Hot RX allocation for all
  * method-JIT units).  Eliminates ~300-600 B of duplicate caller-saved spill
@@ -2100,7 +2095,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 }
 
-/* ---- Direct dispatch and shared exit trampolines ----------------------- */
+/* ---- Direct dispatch and shared exit trampolines ---- */
 
 static void
 emit_tramp_word(_PyJitCodegen *c, const _PyJitMethodEmit *m, MJTrampolines *tramps,
@@ -3034,7 +3029,7 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label, uint32_
     x64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
 }
 
-/* ---- Target-specific block terminators --------------------------------- */
+/* ---- Target-specific block terminators ---- */
 
 void
 _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
@@ -3291,7 +3286,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 }
 
-/* ---- Divert stubs, OSR site stubs, trampolines, external entries ------- */
+/* ---- Divert stubs, OSR site stubs, trampolines, external entries ---- */
 
 uint32_t
 _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, const _PyJitMethodEmit *m,

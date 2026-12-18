@@ -1,11 +1,9 @@
-/* AArch64 (ARMv8-A) instruction encoder for Python/jit/backends/aarch64/.
- *
- * Pure 32-bit fixed-width instruction encoding over Layer A's _PyJitAsm
- * buffer.  Register writes are recorded in debug builds via
- * _PyJitAsm_RecordWrite(); writing A64_SCRATCH0 invalidates the constant-base
- * cache.  All cross-section conditional branches expand to a short inverted
- * B.cond over an imm26 B (+-128 MiB) so hot<->cold split placement never
- * overflows imm19 (+-1 MiB). */
+/*
+ * Owns typed AArch64 (ARMv8-A) fixed-width 32-bit instruction encoding over _PyJitAsm and _PyJitCodegen.
+ * Layer 3 — lowest-level ARMv8-A encoder consumed by masm.{h,c}, trace.c, trace_lower.c, and method.c.
+ * Invariant — register writes record via _PyJitAsm_RecordWrite(), writing A64_SCRATCH0 invalidates the const-base cache, and cross-section conditional branches use B.cond+B (+-128 MiB).
+ * Excludes ABI tables, prologue/epilogue layout, and runtime patching, which live in masm.c, trace.c, and method.c.
+ */
 
 #ifndef Py_JIT_AARCH64_ASM_H
 #define Py_JIT_AARCH64_ASM_H
@@ -19,7 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* ---- Hardware registers ------------------------------------------------ */
+/* ---- Hardware registers ---- */
 
 enum {
     A64_X0  = 0,  A64_X1  = 1,  A64_X2  = 2,  A64_X3  = 3,
@@ -41,7 +39,7 @@ enum {
 
 #define BIT(r) (1u << (unsigned)(r))
 
-/* ---- Condition codes --------------------------------------------------- */
+/* ---- Condition codes ---- */
 
 typedef enum {
     A64_CC_EQ = 0x0,  // equal (Z == 1)
@@ -66,7 +64,7 @@ a64_negate_cc(int cc)
     return cc ^ 1;
 }
 
-/* ---- Named ARMv8-A opcode templates & bitfield helpers ----------------- */
+/* ---- Named ARMv8-A opcode templates & bitfield helpers ---- */
 
 enum {
     A64_OP_NOP          = 0xD503201Fu,
@@ -261,7 +259,7 @@ a64_cfi(_PyJitAsm *a, uint8_t op, uint8_t reg, uint32_t value)
     _PyJitAsm_Cfi(a, op, _PyJIT_GPR, reg, value);
 }
 
-/* ---- Logical bitmask immediate encoder --------------------------------- */
+/* ---- Logical bitmask immediate encoder ---- */
 
 /* Encode a 64-bit ARMv8 logical immediate as (N << 12) | (immr << 6) | imms.
  * Returns 1 on success, 0 if val cannot be represented (all-0, all-1, or >1
@@ -309,7 +307,7 @@ a64_encode_logical_imm64(uint64_t val, uint32_t *out_n_immr_imms)
     return 1;
 }
 
-/* ---- Move immediates & register moves ---------------------------------- */
+/* ---- Move immediates & register moves ---- */
 
 static inline void
 a64_movz(_PyJitAsm *a, int rd, uint16_t imm16, int hw)
@@ -424,7 +422,7 @@ a64_mov_rr32(_PyJitAsm *a, int rd, int rm)
     a64_emit32(a, A64_OP_ORR_REG32 | a64_rm(rm) | a64_rn(A64_ZR) | a64_rd(rd));
 }
 
-/* ---- Arithmetic & bitwise instructions --------------------------------- */
+/* ---- Arithmetic & bitwise instructions ---- */
 
 static inline void
 a64_add_imm12(_PyJitAsm *a, int rd, int rn, uint32_t imm12, int shift12)
@@ -666,7 +664,7 @@ a64_eor_imm(_PyJitAsm *a, int rd, int rn, uint64_t imm)
     a64_eor_rr(a, rd, rn, tmp);
 }
 
-/* ---- Compare, test & conditional select -------------------------------- */
+/* ---- Compare, test & conditional select ---- */
 
 static inline void
 a64_cmp_rr(_PyJitAsm *a, int rn, int rm)
@@ -766,7 +764,7 @@ a64_cset(_PyJitAsm *a, int rd, int cc)
                   a64_rn(A64_ZR) | a64_rd(rd));
 }
 
-/* ---- Shifts, bitfields, multiply & divide ------------------------------ */
+/* ---- Shifts, bitfields, multiply & divide ---- */
 
 static inline void
 a64_lsl_imm(_PyJitAsm *a, int rd, int rn, int sh)
@@ -923,7 +921,7 @@ a64_alu_rr(_PyJitAsm *a, A64AluOp op, int rd, int rn, int rm)
     }
 }
 
-/* ---- Loads and stores -------------------------------------------------- */
+/* ---- Loads and stores ---- */
 
 static inline void
 a64_load_raw(_PyJitAsm *a, int rt, int base, int32_t disp, int width, int is_signed)
@@ -969,7 +967,7 @@ a64_load_raw(_PyJitAsm *a, int rt, int base, int32_t disp, int width, int is_sig
     }
     /* Prefer the destination register rt as the address temporary whenever
      * rt != base (and not SP/ZR) so large spill loads into A64_SCRATCH0 never
-     * clobber a live value in A64_SCRATCH1 (B11/B12). */
+     * clobber a live value in A64_SCRATCH1. */
     int addr = (rt != base && rt != A64_SP && rt != A64_ZR) ? rt
                : (base != A64_SCRATCH1 && rt != A64_SCRATCH1) ? A64_SCRATCH1
                : A64_SCRATCH0;
@@ -1097,7 +1095,7 @@ a64_prfm(_PyJitAsm *a, int base, int32_t disp)
     }
 }
 
-/* ---- Scalar FP (64-bit double) ----------------------------------------- */
+/* ---- Scalar FP (64-bit double) ---- */
 
 static inline void
 a64_ldr_d(_PyJitAsm *a, int dt, int base, int32_t disp)
@@ -1257,7 +1255,7 @@ a64_load_f64_const(_PyJitCodegen *c, int dd, uint16_t const_idx)
     a64_fmov_x_to_d(&c->a, dd, A64_SCRATCH0);
 }
 
-/* ---- Control flow, branches, calls & PC-relative ----------------------- */
+/* ---- Control flow, branches, calls & PC-relative ---- */
 
 static inline void
 a64_nop(_PyJitAsm *a)
@@ -1516,7 +1514,7 @@ a64_adrp_add_label(_PyJitAsm *a, int rd, int label)
     a64_emit32(a, A64_OP_ADD_IMM64 | a64_rn(rd) | a64_rd(rd));
 }
 
-/* ---- Location-aware _PyJitCodegen * helpers ---------------------------- */
+/* ---- Location-aware _PyJitCodegen * helpers ---- */
 
 #define NO_INDEX (-1)
 

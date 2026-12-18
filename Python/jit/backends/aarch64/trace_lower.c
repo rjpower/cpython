@@ -1,12 +1,9 @@
-/* Trace JIT AArch64 instruction selection for MACHINE ops
- * (jit_target.h; jit_trace_target.h): the 11 lowering families referenced by
- * Python/jit/generated/generated_jit_aarch64.c.h, cold close emission, and
- * direct/indirect C call helpers.
- *
- * Pure ARMv8-A instruction encoding lives in Python/jit/backends/aarch64/asm.h;
- * shared MacroAssembler & patching live in Python/jit/backends/aarch64/masm.c;
- * register file, ABI tables, moves, prologue, exits, and fast-links live in
- * Python/jit/backends/aarch64/trace.c. */
+/*
+ * Owns AArch64 instruction selection for MACHINE ops, cold-close emission, and direct/indirect C calls.
+ * Layer 3 — implements the _PyJitTarget_Rows lowering families and _PyJitTarget_ColdClose over asm.h and masm.h.
+ * Invariant — every MACHINE lowering writes only its destination, scratch registers (x16/x17/d30/d31), and declared clobbers.
+ * Excludes ABI/register tables, trace prologue, exits, and fast-links, which live in trace.c.
+ */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
@@ -33,7 +30,7 @@ static const _PyTraceCSig DEALLOC_SIG = {
     1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR},
 };
 
-/* ---- Shared lowering helpers ------------------------------------------- */
+/* ---- Shared lowering helpers ---- */
 
 static int const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out);
 static uint32_t next_non_const(const _PyJitIR *ir, uint32_t p);
@@ -267,7 +264,7 @@ compare(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int cc)
     test_done(c, k, cc);
 }
 
-/* ---- Memory and counts ------------------------------------------------- */
+/* ---- Memory and counts ---- */
 
 typedef struct {
     int base;
@@ -422,7 +419,7 @@ lower_mem_store(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     int32_t disp = (int32_t)ins->imm;
     if (c->ir->ins[value].rep == _PyJIT_REP_F64) {
         assert(width == 8);
-        /* B01: materialize FP constant before base because a64_load_f64_const()
+        /* Materialize FP constant before base because a64_load_f64_const()
          * clobbers A64_SCRATCH0. */
         int x = use_xmm(c, value, A64_FPR_SCRATCH0);
         int base = use_gpr(c, base_ref, A64_SCRATCH0);
@@ -430,7 +427,7 @@ lower_mem_store(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         return;
     }
     int base = use_gpr(c, base_ref, A64_SCRATCH0);
-    /* B02: fold large displacements into A64_SCRATCH0 BEFORE loading value into
+    /* Fold large displacements into A64_SCRATCH0 before loading value into
      * A64_SCRATCH1, because a64_add_imm() uses A64_SCRATCH1 as a temporary for
      * displacements outside +-16 MiB. */
     if (!a64_store_fits_imm(disp, width)) {
@@ -480,7 +477,7 @@ lower_store_field(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         emit_list_maintain_tracking(c, access.obj, value);
     }
 #endif
-    /* B01: materialize FP value before field_address() because
+    /* Materialize FP value before field_address() because
      * a64_load_f64_const() clobbers A64_SCRATCH0 (which field_address may hold). */
     int fx = -1;
     if (c->ir->ins[value].rep == _PyJIT_REP_F64) {
@@ -854,7 +851,7 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     a64_b(&c->a, cc->back);
 }
 
-/* ---- Flush, slots and value encoding ----------------------------------- */
+/* ---- Flush, slots and value encoding ---- */
 
 static void
 load_snap_frame(_PyJitCodegen *c, const _PyJitSnap *s, uint32_t i)
@@ -1213,7 +1210,7 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     def_done(c, k, dst);
 }
 
-/* ---- Arithmetic, numeric and family dispatch --------------------------- */
+/* ---- Arithmetic, numeric and family dispatch ---- */
 
 static void
 binary_doubles(_PyJitCodegen *c, _PyJitRef k, _PyJitRef va, _PyJitRef vb,
@@ -1327,7 +1324,8 @@ lower_floor_div_checked(_PyJitCodegen *c, _PyJitRef k,
     int32_t disp_k = _PyJitCodegen_SpillDisp(c, c->cur[k].spill);
     a64_sdiv_rr(&c->a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, disp_k, 8);
-    /* B11: disp_k >= 32768 uses A64_SCRATCH1 as address temp inside a64_store. */
+    /* Large spill offsets (disp_k >= 32768) use A64_SCRATCH1 as address temp inside
+     * a64_store; reload v.b before multiplying. */
     if (disp_k >= 32768) {
         load_into(c, A64_SCRATCH1, v.b);
         a64_asr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
@@ -2502,7 +2500,7 @@ lower_doubles(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     }
 }
 
-/* Each MACHINE op's constraints and lowering family (lib/aarch64.rop). */
+/* Each MACHINE op's constraints and lowering family (Python/register_ops/lib/aarch64.rop). */
 #include "generated_jit_aarch64.c.h"
 
 void

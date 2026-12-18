@@ -1,10 +1,9 @@
-/* Layer C: Shared x86-64 MacroAssembler & runtime patching hooks
- * (Python/jit/backends/x86_64/jit_x64_masm.h, Include/internal/pycore_jit_asm.h,
- * Include/internal/pycore_jit_target.h).
- *
- * Tier-agnostic x86-64 code generation primitives (prologue, epilogue,
- * stack probing with lockstep DWARF CFI, caller-saved register spill/restore)
- * and all runtime code-patching hooks shared across Method JIT and Trace JIT. */
+/*
+ * Owns shared x86-64 prologues, epilogues, stack probing with CFI, caller-saved spills, deallocs, and code patching.
+ * Layer 3 — implements masm.h primitives and _PyJitTarget_* patching hooks across Method JIT and Trace JIT.
+ * Invariant — stack allocations emit lockstep DWARF CFI and 4 KiB guard-page probes, and runtime patches preserve CET ENDBR64.
+ * Excludes tier-specific ABI tables, instruction selection, and entry gates, which live in trace*.c and method.c.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
@@ -61,7 +60,7 @@ assert_scratch_regs_disjoint(const _PyJitAbi *entry_abi)
 #endif
 }
 
-/* ---- Target traits & low-level assembler hooks ------------------------- */
+/* ---- Target traits & low-level assembler hooks ---- */
 
 int
 _PyJitTarget_PinnedThreadReg(void)
@@ -102,7 +101,7 @@ _PyJitTarget_PatchFixup(uint8_t *code, const _PyJitFixup *f, uintptr_t target)
     return 0;
 }
 
-/* ---- Unified prologue, epilogue & stack probing with lockstep CFI ------ */
+/* ---- Unified prologue, epilogue & stack probing with lockstep CFI ---- */
 
 /* Touch [rsp] to trigger stack growth / guard-page fault without clobbering
  * any GPR (or qword [rsp], 0). */
@@ -256,7 +255,7 @@ _PyJitX64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
     x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
 }
 
-/* ---- Unified caller-saved register spill / restore --------------------- */
+/* ---- Unified caller-saved register spill / restore ---- */
 
 uint32_t
 _PyJitX64_CallerSavedBytes(void)
@@ -302,7 +301,7 @@ _PyJitX64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off, int restore)
     }
 }
 
-/* ---- Shared direct tp_dealloc & typed freelist close emitters ---------- */
+/* ---- Shared direct tp_dealloc & typed freelist close emitters ---- */
 
 void
 _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
@@ -669,7 +668,7 @@ _PyJitX64_EmitUnicodeFreelistCloseStub(_PyJitAsm *a)
     x64_ret(a);
 }
 
-/* ---- Runtime code patching hooks (_PyJitTarget_*) ---------------------- */
+/* ---- Runtime code patching hooks (_PyJitTarget_*) ---- */
 
 static int
 x64_encode_jmp5(uint8_t jmp_out[5], const uint8_t *at, const void *dest)

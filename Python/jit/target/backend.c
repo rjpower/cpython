@@ -1,27 +1,9 @@
-/* The trace backend's target-neutral half (Include/internal/
- * pycore_jit_target.h; pyjit/design/jit.md 6.8 pass 8, 6.10;
- * externs-and-call-backend.md 2).
- *
- * A trace is allocated by a forward linear scan over its SSA order
- * (Python/trace_alloc.c) and emitted in one pass into a buffer, which is
- * then placed in the JIT's code memory (Python/jit_memory.c) with its unwind
- * frame after it (Python/jit_unwind.c).  This file holds the driver, the
- * buffer with its labels, fixups and unwind rows, the frame's layout, the
- * lowering loop, the call sequence, the exit sites and their metadata, and
- * placement; the target (Python/trace_x64.c) holds the register file, the
- * ABI tables, the encoder and instruction selection.
- *
- * Frame.  The trace is entered by a tail call, with the stack as at a
- * function's entry.  The prologue saves the registers the entry's
- * convention preserves (none in caller-clobbered tail-call ABI forms),
- * then reserves the frame that pycore_jit_target.h lays out, and the
- * stack pointer stays there until an exit's handler or a kernel's return
- * restores it.  The unwind frame states the saves and the reservation.
- *
- * Exits.  Each guard jumps to a stub that stores its exit number and jumps
- * to the trace's handler, which saves every register in the exit state,
- * calls _PyTrace_Exit() (Python/trace_exit.c) and tail-calls what it
- * returns with the state's outgoing frame, next_instr and word. */
+/*
+ * Owns the target-neutral trace compiler driver, frame layout, call sequencing, exits, and placement.
+ * Layer 2 — drives allocation (alloc.c) and target emission (backends/<arch>/) to produce a _PyCompiledTrace.
+ * Invariant — frame offsets, exit snapshot indices, and hot/cold placement stay aligned with emitted unwind metadata.
+ * Excludes target register files, instruction encodings, and machine lowering, which live in backends/<arch>/.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"         // _Py_popcount32()
@@ -41,6 +23,28 @@
 
 #include "generated_jit_machine.c.h"
 
+/* Architecture overview (jit_target.h; pyjit/design/jit.md 6.8, 6.10):
+ *
+ * A trace is allocated by a forward linear scan over its SSA order
+ * (Python/jit/target/alloc.c) and emitted in one pass into a buffer, then
+ * placed in executable code memory (Python/jit/core/memory.c) with its
+ * unwind frame after it (Python/jit/core/unwind.c).  This file holds the
+ * driver, buffer placement, frame layout, lowering loop, call sequence, and
+ * exit metadata; Python/jit/backends/<arch>/trace.c holds the register
+ * file, ABI tables, encoder hooks, and instruction selection.
+ *
+ * Frame.  The trace is entered by a tail call, with the stack as at a
+ * function's entry.  The prologue saves the registers the entry's
+ * convention preserves (none in caller-clobbered tail-call ABI forms),
+ * then reserves the frame that jit_target.h lays out, and the stack
+ * pointer stays there until an exit's handler or a kernel's return
+ * restores it.  The unwind frame states the saves and the reservation.
+ *
+ * Exits.  Each guard jumps to a stub that stores its exit number and jumps
+ * to the trace's handler, which saves every register in the exit state,
+ * calls _PyTrace_Exit() (Python/jit/trace/exit.c) and tail-calls what it
+ * returns with the state's outgoing frame, next_instr, and word. */
+
 /* Maximum trace stack frame (saved registers included).  Frames above a
  * 4 KiB page are probed page-by-page in _PyJitTarget_Prologue(). */
 #define MAX_FRAME 65536
@@ -51,7 +55,7 @@ _PyJitCodegen_EntryAbi(const _PyJitCodegen *c)
     return c->kernel ? &_PyJitTarget_CAbi : &_PyJitTarget_TailAbi;
 }
 
-/* ---- Exits ------------------------------------------------------------ */
+/* ---- Exits ---- */
 
 int
 _PyJitCodegen_NewExit(_PyJitCodegen *c, uint16_t snap)
@@ -95,7 +99,7 @@ _PyJitCodegen_MovesToPhis(_PyJitCodegen *c, int backedge)
     _PyJitAlloc_ParallelMove(c, moves, n);
 }
 
-/* ---- The call sequence ------------------------------------------------- */
+/* ---- The call sequence ---- */
 
 uint32_t
 _PyJitCodegen_CallArea(const _PyTraceCSig *sig, const _PyTraceCallLayout *layout)
@@ -597,7 +601,7 @@ emit_exits(_PyJitCodegen *c)
     _PyJitTarget_ExitHandler(c);
 }
 
-/* ---- The compiled trace ----------------------------------------------- */
+/* ---- The compiled trace ---- */
 
 /* The next n items of size bytes in the trace's block, zeroed, or NULL if
  * the block is full (it holds what trace_block_size() counted) */
@@ -1144,7 +1148,7 @@ trace_name(char *name, size_t size, const _PyJitIR *ir, PyCodeObject *root, uint
     _PyJitLog_FormatCodeSymbol(name, size, prefix, root, 1, anchor);
 }
 
-/* ---- Secondary loop-reentry entry point for peeled roots -------------- */
+/* ---- Secondary loop-reentry entry point for peeled roots ---- */
 
 #define REENTRY_MAX_PHIS 64
 

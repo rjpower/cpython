@@ -1,12 +1,9 @@
-/* The trace backend's register allocation (pyjit/design/jit.md 6.10;
- * externs-and-call-backend.md 1.2, 2): liveness, a forward linear scan over
- * the trace's SSA order, and parallel moves.
- *
- * Each value has one location for its whole interval, a register of its
- * class (pycore_jit_target.h) or a spill slot, so an exit reads every
- * value of its snapshot from a fixed place.  The register file and the C
- * convention's preserved registers are the target's tables
- * (_PyJitTarget_Regs, _PyJitTarget_CAbi); this file names no register. */
+/*
+ * Owns SSA liveness analysis, forward linear-scan register allocation, and parallel moves.
+ * Layer 2 — target-agnostic allocator parameterized by target register and ABI tables.
+ * Invariant — every SSA value keeps a single register or spill home across its interval so exits read fixed locations.
+ * Excludes target register files and move encoding, which live in backends/<arch>/trace.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
@@ -15,7 +12,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* ---- Allocation ------------------------------------------------------- */
+/* ---- Allocation ---- */
 
 /* Compact 1-byte-per-op metadata table for _PyJitAlloc_Allocate() so the
  * linear scan never strides through the large _PyJit_Ops[] / _PyJit_Machine[]
@@ -1007,7 +1004,7 @@ _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k)
     }
 }
 
-/* ---- Parallel moves ---------------------------------------------------- */
+/* ---- Parallel moves ---- */
 
 /* A cycle goes through the class's cycle register */
 void

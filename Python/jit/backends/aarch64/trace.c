@@ -1,21 +1,9 @@
-/* Trace JIT AArch64 target adapter (jit_target.h; jit_trace_target.h):
- * register file, AAPCS64 and clang preserve_none tail-call ABI tables,
- * location moves, jumps and call-result tests, trace prologue, exit stubs and
- * exit handler, and direct fast-link trampolines.
- *
- * Pure ARMv8-A instruction encoding lives in Python/jit/backends/aarch64/asm.h;
- * shared MacroAssembler & runtime patching live in
- * Python/jit/backends/aarch64/masm.c; MACHINE op instruction selection lives
- * in Python/jit/backends/aarch64/trace_lower.c.
- *
- * Registers:
- *   GPRs: x0-x15 caller-saved allocatable, x19-x28 callee-saved allocatable
- *         (x20=tstate, x21=frame matching preserve_none); x16/x17 scratch
- *         (cycle=x17); x18 reserved (Darwin platform reg); x29=FP, x30=LR,
- *         sp/xzr=31 unallocatable.
- *   FPRs: d0-d7, d16-d29 caller-saved allocatable (22 FPRs); d8-d15 excluded
- *         so preserved[FPR] == 0 (zero FPR prologue saves); d30/d31 scratch
- *         (cycle=d31). */
+/*
+ * Owns AArch64 register-file and AAPCS64/tail-call ABI tables, trace moves, calls, prologue, exits, and fast-links.
+ * Layer 3 — implements the trace-side _PyJitTarget_* and _PyTraceTarget_* contracts over asm.h and masm.h.
+ * Invariant — x16/x17 and d30/d31 remain scratch, x18/x29/x30/sp remain unallocatable, and d8-d15 stay excluded for zero FPR saves.
+ * Excludes MACHINE-op instruction selection and shared AArch64 MacroAssembler primitives, which live in trace_lower.c and masm.c.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
@@ -34,7 +22,16 @@
 
 #include "masm.h"
 
-/* ---- Registers and conventions ----------------------------------------- */
+/* ---- Registers and conventions ---- */
+
+/* Registers:
+ *   GPRs: x0-x15 caller-saved allocatable, x19-x28 callee-saved allocatable
+ *         (x20=tstate, x21=frame matching preserve_none); x16/x17 scratch
+ *         (cycle=x17); x18 reserved (Darwin platform reg); x29=FP, x30=LR,
+ *         sp/xzr=31 unallocatable.
+ *   FPRs: d0-d7, d16-d29 caller-saved allocatable (22 FPRs); d8-d15 excluded
+ *         so preserved[FPR] == 0 (zero FPR prologue saves); d30/d31 scratch
+ *         (cycle=d31). */
 
 static const uint8_t GPR_DWARF[_PyJIT_TARGET_NGPR] = {
      0,  1,  2,  3,  4,  5,  6,  7,
@@ -137,7 +134,7 @@ static const _PyTraceCSig EXIT_SIG = {
      _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_PTR},
 };
 
-/* ---- Locations --------------------------------------------------------- */
+/* ---- Locations ---- */
 
 void
 _PyJitTarget_Constants(_PyJitCodegen *c)
@@ -312,7 +309,7 @@ _PyJitTarget_StressCheck(_PyJitCodegen *c, int e)
     }
 }
 
-/* ---- Jumps and calls --------------------------------------------------- */
+/* ---- Jumps and calls ---- */
 
 void
 _PyJitTarget_Jump(_PyJitCodegen *c, int label)
@@ -502,7 +499,7 @@ _PyJitTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls,
     }
 }
 
-/* ---- Trace prologue, exit stubs and exit handler ----------------------- */
+/* ---- Trace prologue, exit stubs and exit handler ---- */
 
 void
 _PyJitTarget_Prologue(_PyJitCodegen *c)
@@ -719,7 +716,7 @@ _PyJitTarget_ExitHandler(_PyJitCodegen *c)
     _PyJitA64_EmitEpilogueCfiRestore(&c->a, c->frame_size, c->npushes);
 }
 
-/* ---- Direct side-trace linking ----------------------------------------- */
+/* ---- Direct side-trace linking ---- */
 
 static inline int32_t
 fast_frame_disp(uint32_t out_bytes, int32_t at)

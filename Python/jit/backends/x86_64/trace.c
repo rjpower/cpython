@@ -1,18 +1,9 @@
-/* Trace JIT x86-64 target adapter (Include/internal/pycore_jit_target.h;
- * pyjit/design/jit.md 6.10; externs-and-call-backend.md 2): the register
- * file, the C and tail-call conventions as tables, location moves, jumps
- * and call tests, trace prologue, exit stubs/handler, and direct fast-link
- * trampolines.
- *
- * Pure instruction encoding lives in Python/jit/backends/x86_64/jit_x64_asm.h;
- * shared x64 MacroAssembler & runtime patching live in
- * Python/jit/backends/x86_64/jit_x64_masm.c; MACHINE op instruction selection
- * lives in Python/jit/backends/x86_64/trace_x64_lower.c.
- *
- * Registers.  Values that are doubles live in xmm0-13, every other value in
- * rax, rcx, rdx, rsi, rdi, r8, r9, rbx and r12-r15.  r10, r11, xmm14 and
- * xmm15 are the emitter's scratch; rsp and rbp are reserved (rbp keeps the
- * driver's frame record, jit.md 5.3). */
+/*
+ * Owns x86-64 register-file and ABI tables, trace moves, calls, prologue, exits, and side-trace fast-links.
+ * Layer 3 — implements the trace-side _PyJitTarget_* and _PyTraceTarget_* contracts over asm.h and masm.h.
+ * Invariant — R10/R11 and XMM14/XMM15 remain unallocatable emitter scratch; RSP/RBP remain reserved across all traces.
+ * Excludes MACHINE-op instruction selection and shared x86-64 MacroAssembler primitives, which live in trace_lower.c and masm.c.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
@@ -33,7 +24,12 @@
 
 #include "masm.h"
 
-/* ---- Registers and conventions ----------------------------------------- */
+/* ---- Registers and conventions ---- */
+
+/* Values that are doubles live in xmm0-13, every other value in rax, rcx, rdx,
+ * rsi, rdi, r8, r9, rbx and r12-r15.  r10, r11, xmm14 and xmm15 are the
+ * emitter's scratch; rsp and rbp are reserved (rbp keeps the driver's frame
+ * record). */
 
 static const uint8_t GPR_DWARF[_PyJIT_TARGET_NGPR] = {
     DWRF_REG_AX, DWRF_REG_CX, DWRF_REG_DX, DWRF_REG_BX,
@@ -114,7 +110,7 @@ static const _PyTraceCSig EXIT_SIG = {
     5, 1, {_PyTRACE_CS_PTR},
     {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0), _PyTRACE_CS_PTR}};
 
-/* ---- Locations --------------------------------------------------------- */
+/* ---- Locations ---- */
 
 void
 _PyJitTarget_Constants(_PyJitCodegen *c)
@@ -276,7 +272,7 @@ _PyJitTarget_StressCheck(_PyJitCodegen *c, int e)
     }
 }
 
-/* ---- Jumps and calls --------------------------------------------------- */
+/* ---- Jumps and calls ---- */
 
 void
 _PyJitTarget_Jump(_PyJitCodegen *c, int label)
@@ -430,7 +426,7 @@ _PyJitTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls,
     }
 }
 
-/* ---- Trace prologue, exit stubs and exit handler ----------------------- */
+/* ---- Trace prologue, exit stubs and exit handler ---- */
 
 void
 _PyJitTarget_Prologue(_PyJitCodegen *c)
@@ -649,7 +645,7 @@ _PyJitTarget_ExitHandler(_PyJitCodegen *c)
     _PyJitX64_EmitEpilogueCfiRestore(&c->a, c->frame_size, c->npushes, 1);
 }
 
-/* ---- Direct side-trace linking (pure _PyJitAsm + _PyJitAsm_Place) ------ */
+/* ---- Direct side-trace linking (pure _PyJitAsm + _PyJitAsm_Place) ---- */
 
 static inline int32_t
 fast_frame_disp(uint32_t out_bytes, int32_t at)

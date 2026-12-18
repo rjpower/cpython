@@ -1,5 +1,9 @@
-/* AArch64 DWARF/ELF unwind and code-memory target descriptors
- * (Include/internal/pycore_jit_unwind.h, Include/internal/pycore_jit_memory.h). */
+/*
+ * Owns AArch64 DWARF/ELF unwind and executable code-reservation target descriptors.
+ * Layer 3 — supplies _PyJitUnwind_Target and _PyJIT_CODE_{RESERVATION_SIZE,MAX_SPAN} for AArch64.
+ * Invariant — the 128 MiB code reservation guarantees every intra-reservation hot<->cold branch fits in +-128 MiB B/BL.
+ * Excludes ELF/DWARF FDE serialization and virtual memory allocation, which live in Python/jit/core/{unwind,memory}.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_unwind.h"

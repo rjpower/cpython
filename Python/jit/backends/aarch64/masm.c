@@ -1,11 +1,9 @@
-/* Layer C: Shared AArch64 MacroAssembler & runtime patching hooks
- * (Python/jit/backends/aarch64/masm.h, Python/jit/core/api/jit_asm.h,
- * Python/jit/target/api/jit_target.h).
- *
- * Tier-agnostic AArch64 code generation primitives (prologue, epilogue,
- * stack probing with lockstep DWARF CFI, caller-saved register spill/restore,
- * direct tp_dealloc dispatch) and all runtime code-patching hooks shared
- * across Method JIT and Trace JIT. */
+/*
+ * Owns shared AArch64 prologues, epilogues, stack probing with CFI, caller-saved spills, deallocs, and code patching.
+ * Layer 3 — implements masm.h primitives and _PyJitTarget_* patching hooks across Method JIT and Trace JIT.
+ * Invariant — stack allocations preserve 16-byte SP alignment with lockstep DWARF CFI and 4 KiB guard-page probes, and patches flush icache.
+ * Excludes tier-specific ABI tables, instruction selection, and entry gates, which live in trace*.c and method.c.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
@@ -40,7 +38,7 @@ assert_scratch_regs_disjoint(const _PyJitAbi *entry_abi)
 #endif
 }
 
-/* ---- Target traits & low-level assembler hooks ------------------------- */
+/* ---- Target traits & low-level assembler hooks ---- */
 
 int
 _PyJitTarget_PinnedThreadReg(void)
@@ -175,7 +173,7 @@ _PyJitTarget_PatchFixup(uint8_t *code, const _PyJitFixup *f, uintptr_t target)
     }
 }
 
-/* ---- Unified prologue, epilogue & stack probing with lockstep CFI ------ */
+/* ---- Unified prologue, epilogue & stack probing with lockstep CFI ---- */
 
 static inline void
 probe_stack(_PyJitAsm *a)
@@ -383,7 +381,7 @@ _PyJitA64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size, int npushes)
     a64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
 }
 
-/* ---- Unified caller-saved register spill / restore --------------------- */
+/* ---- Unified caller-saved register spill / restore ---- */
 
 uint32_t
 _PyJitA64_CallerSavedBytes(void)
@@ -449,7 +447,7 @@ _PyJitA64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off, int restore)
     }
 }
 
-/* ---- Shared direct tp_dealloc dispatch --------------------------------- */
+/* ---- Shared direct tp_dealloc dispatch ---- */
 
 void
 _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
@@ -544,7 +542,7 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
 #endif
 }
 
-/* ---- Runtime code patching hooks (_PyJitTarget_*) ---------------------- */
+/* ---- Runtime code patching hooks (_PyJitTarget_*) ---- */
 
 int
 _PyJitA64_PatchBranch(void *at, const void *dest)

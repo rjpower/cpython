@@ -1,11 +1,9 @@
-/* AArch64 code generation adapter for the flat-CFG SSA method JIT
- * (Python/jit/backends/aarch64/method.c).
- *
- * Implements the Method-specific _PyMethodTarget_* hooks declared in
- * Python/jit/target/api/jit_method_target.h: entry/body gates, fast_entry,
- * fast_entry_tuple2, leaf_entry, direct compiled dispatch, OSR backedge gates
- * & trampolines, deferred cold-close trampolines, exit trampolines, and
- * external entry stubs. */
+/*
+ * Owns AArch64 Method-JIT entry/body gates, fast/leaf entries, OSR stubs, terminators, and trampolines.
+ * Layer 3 — implements the _PyMethodTarget_* contract (jit_method_target.h) using asm.h and masm.h.
+ * Invariant — generated method code maintains 16-byte SP alignment, FP/LR frame chains, pinned x20/x21 registers, and DWARF CFI.
+ * Excludes generic Method-JIT CFG lowering and shared AArch64 prologue/patching primitives, which live in method/codegen.c and masm.c.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
@@ -81,7 +79,7 @@ mj_fast_deliver_and_close(_PyInterpreterFrame *frame,
     PyValue_XCLOSE(old);
 }
 
-/* ---- Pinned locals & target policy hooks ------------------------------- */
+/* ---- Pinned locals & target policy hooks ---- */
 
 uint32_t
 _PyMethodTarget_MinHelperOutBytes(void)
@@ -279,7 +277,7 @@ _PyMethodTarget_CanInlineRestPrologues(const _PyJitCodegen *c, uint32_t above)
            above + c->frame_size <= A64_STACK_PROBE_PAGE;
 }
 
-/* ---- Build-mode helpers (stats, debug lltrace, small utilities) -------- */
+/* ---- Build-mode helpers (stats, debug lltrace, small utilities) ---- */
 
 static inline void
 emit_dispatch_stats(_PyJitCodegen *c)
@@ -333,7 +331,7 @@ emit_store_imm(_PyJitAsm *a, int64_t imm, int base, int32_t disp, int width)
     }
 }
 
-/* ---- Method prologue, epilogue & entry layout -------------------------- */
+/* ---- Method prologue, epilogue & entry layout ---- */
 
 uint32_t
 _PyMethodTarget_ComputeFastSavedMask(const _PyJitMethodEmit *m,
@@ -929,7 +927,7 @@ _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c, MJTrampolines *tramps,
     a64_patch_fwd(&c->a, skip);
 }
 
-/* ---- Deferred cold closes & cold calls --------------------------------- */
+/* ---- Deferred cold closes & cold calls ---- */
 
 void
 _PyMethodTarget_FiniSharedDealloc(void)
@@ -1084,7 +1082,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 }
 
-/* ---- Direct dispatch and shared exit trampolines ----------------------- */
+/* ---- Direct dispatch and shared exit trampolines ---- */
 
 static void
 emit_tramp_word(_PyJitCodegen *c, const _PyJitMethodEmit *m,
@@ -1409,7 +1407,7 @@ emit_fast_call_post_ret_raw(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 }
 
-/* ---- Speculative frameless leaf_entry ---------------------------------- */
+/* ---- Speculative frameless leaf_entry ---- */
 
 static const int LEAF_ARG_REGS[MJ_LEAF_MAX_ARGS] = {
     A64_X0, A64_X1, A64_X2, A64_X3
@@ -1943,7 +1941,7 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label,
     a64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
 }
 
-/* ---- Target-specific block terminators --------------------------------- */
+/* ---- Target-specific block terminators ---- */
 
 static void
 emit_term_jump_warm(_PyJitCodegen *c, const _PyJitMethodEmit *m,
@@ -2210,7 +2208,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 }
 
-/* ---- Divert stubs, OSR site stubs, trampolines, external entries ------- */
+/* ---- Divert stubs, OSR site stubs, trampolines, external entries ---- */
 
 uint32_t
 _PyMethodTarget_EmitDivertStub(_PyJitCodegen *c, const _PyJitMethodEmit *m,

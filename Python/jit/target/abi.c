@@ -1,27 +1,40 @@
-/* The trace backend's ABI classifier (Include/internal/pycore_jit_target.h;
- * pyjit/design/externs-and-call-backend.md 3): where each argument and
- * result of a C call travels, from the callee's signature (_PyTraceCSig,
- * which the generator writes into the op table) and a convention's tables
- * (_PyJitAbi).
- *
- * The rules are SysV x86-64's, the only C convention the backend has:
- * integers and pointers take the next integer argument register, doubles the
- * next floating-point one, and either goes to the next 8-byte slot of the
- * outgoing area when its class has none left.  A struct of at most two
- * eightbytes travels in registers, each eightbyte by its class, when both
- * classes have the registers it needs; otherwise, and for a larger struct,
- * its words take consecutive slots.  A result of one or two parts comes back
- * in the result registers of their classes; a larger one is written through
- * a pointer that the caller passes as the first integer argument.
- *
- * This file also holds the test externs: C functions of the call shapes
- * that Lib/test/test_trace_abi.py compiles kernels against. */
+/*
+ * Owns C-call ABI layout classification for trace extern calls and test kernels.
+ * Layer 2 — target-neutral classifier driven by per-architecture _PyJitAbi tables.
+ * Invariant — SysV AMD64 and AAPCS64 scalar, aggregate, and sret rules pack deterministically without mutating target state.
+ * Excludes target-specific register tables and call emission, which live in backends/<arch>/trace.c and target/backend.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
+
+/* ABI classification rules for both supported C calling conventions:
+ *
+ * SysV AMD64:
+ *   - Integer/pointer scalars take RDI..R9 and double scalars take XMM0..XMM7,
+ *     spilling to consecutive 8-byte outgoing stack slots once a class is full.
+ *   - Aggregates up to two eightbytes travel in GPR/FPR registers per eightbyte
+ *     when both classes have enough free registers; larger aggregates or those
+ *     lacking registers pass consecutively on the stack.
+ *   - Results up to two parts return in RAX/RDX and XMM0/XMM1; 3-word results
+ *     return via an sret pointer passed as a hidden first GPR argument (RDI).
+ *
+ * AAPCS64:
+ *   - Integer/pointer scalars take X0..X7 and double scalars take D0..D7,
+ *     spilling to 8-byte outgoing stack slots once a class is full.
+ *   - Homogeneous Floating-point Aggregates (HFAs, 1..4 doubles) travel in
+ *     consecutive D registers, and non-HFA aggregates <= 16 bytes travel in
+ *     consecutive X registers; if a class lacks registers, that class is
+ *     exhausted and the aggregate passes on the stack. Non-HFA aggregates
+ *     > 16 bytes pass by pointer (staged in outgoing slots, pointer in GPR or
+ *     outgoing slot).
+ *   - Results up to two scalars or 1..2-double HFAs return in X0/X1 or D0/D1
+ *     (mixed 2-word non-HFA results return in X0/X1); larger in-memory
+ *     results return via the dedicated sret register X8 without consuming X0.
+ */
 
 /* A register of class cls for one more part, or -1 */
 static int
@@ -201,7 +214,7 @@ _PyJitAbi_Classify(const _PyJitAbi *abi, const _PyTraceCSig *sig, _PyTraceCallLa
     return 0;
 }
 
-/* ---- Test externs ------------------------------------------------------ */
+/* ---- Test externs ---- */
 
 /* Each weighs its arguments by position, so an argument in the wrong place
  * changes the result */

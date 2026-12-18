@@ -199,7 +199,7 @@ function_object(compiler *c, int d)
 /* A load of field from virtual frame args[0], by its derivation: 1 with *r
  * set, 0 after an escape (no derivation) */
 static int
-load_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
+load_rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, _PyJitRef *r)
 {
     int d = vframe_level(args[0]);
     const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
@@ -244,7 +244,7 @@ load_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
  * materialization would leave, the sum of their frames' sizes higher (a
  * frame takes its slots above the top and its header below the limit) */
 static int
-arena_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
+arena_rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, _PyJitRef *r)
 {
     int64_t bytes = 0;
     for (int d = 1; d <= c->act.depth; d++) {
@@ -263,7 +263,7 @@ arena_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, _PyJitRef *r)
  * derives; a link of a virtual push or of a virtual level (the enter's,
  * frame.Depart's), which the materialization writes */
 static int
-store_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n)
+store_rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
 {
     _PyJitRef obj = args[0], value = args[n - 1];
     const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
@@ -291,7 +291,7 @@ store_rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n)
 }
 
 int
-_PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n,
+_PyTraceVFrame_Rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n,
                     int64_t imm, _PyJitRef *r)
 {
     (void)imm;

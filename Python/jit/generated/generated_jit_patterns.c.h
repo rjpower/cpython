@@ -337,7 +337,7 @@ _PyJitPattern_truth_object_of_bool_is_true(const _PyJitIR *ir, const _PyJitIns *
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_EXACT, (const void *)&PyBool_Type, v0.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v0.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -377,7 +377,7 @@ _PyJitPattern_from_int_scaled_of_int_scaled(const _PyJitIR *ir, const _PyJitIns 
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v0.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v0.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -417,7 +417,7 @@ _PyJitPattern_from_inline_int_of_int_index(const _PyJitIR *ir, const _PyJitIns *
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v0.k, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v0.k, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -457,7 +457,7 @@ _PyJitPattern_double_word_of_as_double(const _PyJitIR *ir, const _PyJitIns *prot
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_FLOAT, NULL, v0.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v0.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -600,7 +600,7 @@ _PyJitPattern_is_object_when_inline_int(const _PyJitIR *ir, const _PyJitIns *pro
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -624,7 +624,7 @@ _PyJitPattern_is_object_when_inline_float(const _PyJitIR *ir, const _PyJitIns *p
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -648,7 +648,7 @@ _PyJitPattern_is_object_when_tagged_index(const _PyJitIR *ir, const _PyJitIns *p
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_TAGGED_INDEX, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -672,7 +672,7 @@ _PyJitPattern_is_object_when_object(const _PyJitIR *ir, const _PyJitIns *proto, 
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_OBJECT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -696,7 +696,7 @@ _PyJitPattern_is_tagged_index_when_known(const _PyJitIR *ir, const _PyJitIns *pr
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_TAGGED_INDEX, NULL, v.c, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.c, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -720,7 +720,7 @@ _PyJitPattern_is_tagged_index_when_inline_int(const _PyJitIR *ir, const _PyJitIn
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v.c, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.c, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -744,7 +744,7 @@ _PyJitPattern_is_tagged_index_when_object(const _PyJitIR *ir, const _PyJitIns *p
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_OBJECT, NULL, v.c, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.c, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -768,7 +768,7 @@ _PyJitPattern_exact_none_when_none(const _PyJitIR *ir, const _PyJitIns *proto, c
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_EXACT, (const void *)&_PyNone_Type, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -792,7 +792,7 @@ _PyJitPattern_exact_none_when_inline_int(const _PyJitIR *ir, const _PyJitIns *pr
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -816,7 +816,7 @@ _PyJitPattern_exact_none_when_inline_float(const _PyJitIR *ir, const _PyJitIns *
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -840,7 +840,7 @@ _PyJitPattern_exact_none_when_bool(const _PyJitIR *ir, const _PyJitIns *proto, c
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_EXACT, (const void *)&PyBool_Type, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -864,7 +864,7 @@ _PyJitPattern_not_none_when_inline_int(const _PyJitIR *ir, const _PyJitIns *prot
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -888,7 +888,7 @@ _PyJitPattern_not_none_when_inline_float(const _PyJitIR *ir, const _PyJitIns *pr
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -912,7 +912,7 @@ _PyJitPattern_not_none_when_bool(const _PyJitIR *ir, const _PyJitIns *proto, con
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_EXACT, (const void *)&PyBool_Type, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -936,7 +936,7 @@ _PyJitPattern_not_none_when_none(const _PyJitIR *ir, const _PyJitIns *proto, con
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_EXACT, (const void *)&_PyNone_Type, v.v, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -960,14 +960,14 @@ _PyJitPattern_both_inline_int_when_known(const _PyJitIR *ir, const _PyJitIns *pr
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v.a, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.a, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT, NULL, v.b, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.b, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -991,14 +991,14 @@ _PyJitPattern_both_inline_float_when_known(const _PyJitIR *ir, const _PyJitIns *
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.a, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.b, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -4174,7 +4174,7 @@ _PyJitPattern_eq_doubles_self_not_nan(const _PyJitIR *ir, const _PyJitIns *proto
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_NOT_NAN, NULL, v.a, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_NOT_NAN, NULL, v.a, &fi) != 1) {
             return 0;
         }
         used_in |= fi;
@@ -4201,7 +4201,7 @@ _PyJitPattern_le_doubles_self_not_nan(const _PyJitIR *ir, const _PyJitIns *proto
     }
     {
         int fi = 0;
-        if (fq->query(fq->ctx, _PyTRACE_FACT_NOT_NAN, NULL, v.a, &fi) != 1) {
+        if (fq->query(fq->ctx, _PyJIT_FACT_NOT_NAN, NULL, v.a, &fi) != 1) {
             return 0;
         }
         used_in |= fi;

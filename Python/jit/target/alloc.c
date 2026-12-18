@@ -6,11 +6,10 @@
  * class (pycore_jit_target.h) or a spill slot, so an exit reads every
  * value of its snapshot from a fixed place.  The register file and the C
  * convention's preserved registers are the target's tables
- * (_PyTraceTarget_Regs, _PyTraceTarget_CAbi); this file names no register. */
+ * (_PyJitTarget_Regs, _PyJitTarget_CAbi); this file names no register. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_pass.h"      // _PyTrace_Work
 #include "jit_target.h"
 #include "pycore_lock.h"            // PyMutex
 
@@ -18,7 +17,7 @@
 
 /* ---- Allocation ------------------------------------------------------- */
 
-/* Compact 1-byte-per-op metadata table for _PyTraceAlloc_Allocate() so the
+/* Compact 1-byte-per-op metadata table for _PyJitAlloc_Allocate() so the
  * linear scan never strides through the large _PyJit_Ops[] / _PyJit_Machine[]
  * tables in its hot loops. */
 enum {
@@ -62,9 +61,9 @@ init_alloc_op_flags(void)
                 if (_PyJit_Machine[op].in == _PyTRACE_IN_REG) {
                     fl |= AOF_IN_REG;
                 }
-                for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-                    if (_PyTraceTarget_Rows[op].clobbers[cls] &
-                        _PyTraceTarget_Regs[cls].allocatable) {
+                for (int cls = 0; cls < _PyJIT_NCLASSES; cls++) {
+                    if (_PyJitTarget_Rows[op].clobbers[cls] &
+                        _PyJitTarget_Regs[cls].allocatable) {
                         fl |= AOF_CLOBBER;
                         break;
                     }
@@ -117,7 +116,7 @@ count_use(_PyJitCodegen *c, _PyJitRef v)
  * reference; a value defined before the loop and used in it, and a phi,
  * live to the backedge (position nins) */
 void
-_PyTraceAlloc_Intervals(_PyJitCodegen *c)
+_PyJitAlloc_Intervals(_PyJitCodegen *c)
 {
     const _PyJitIR *ir = c->ir;
     uint32_t n = ir->nins;
@@ -217,8 +216,8 @@ is_const(const _PyJitIR *ir, _PyJitRef v)
  * the positions that clobber it */
 #define MAX_FIXED 8
 #define MAX_REGS_PER_CLASS \
-    ((_PyTRACE_TARGET_NGPR > _PyTRACE_TARGET_NFPR) ? _PyTRACE_TARGET_NGPR : _PyTRACE_TARGET_NFPR)
-#define MAX_ACTIVE (_PyTRACE_TARGET_NGPR + _PyTRACE_TARGET_NFPR)
+    ((_PyJIT_TARGET_NGPR > _PyJIT_TARGET_NFPR) ? _PyJIT_TARGET_NGPR : _PyJIT_TARGET_NFPR)
+#define MAX_ACTIVE (_PyJIT_TARGET_NGPR + _PyJIT_TARGET_NFPR)
 #define ALLOC_STACK_N 64
 
 /* The scan's state.  An entry of the active set is a value (an id below n)
@@ -246,12 +245,12 @@ typedef struct {
     uint32_t active_end[MAX_ACTIVE];
     uint8_t active_cls[MAX_ACTIVE];
     uint8_t active_reg[MAX_ACTIVE];
-    uint32_t free_mask[_PyTRACE_NCLASSES];
-    uint32_t alloc_mask[_PyTRACE_NCLASSES];
-    uint32_t caller_mask[_PyTRACE_NCLASSES];
-    uint32_t callee_mask[_PyTRACE_NCLASSES];
-    int owner[_PyTRACE_NCLASSES][MAX_REGS_PER_CLASS];
-    uint8_t active_pos[_PyTRACE_NCLASSES][MAX_REGS_PER_CLASS];
+    uint32_t free_mask[_PyJIT_NCLASSES];
+    uint32_t alloc_mask[_PyJIT_NCLASSES];
+    uint32_t caller_mask[_PyJIT_NCLASSES];
+    uint32_t callee_mask[_PyJIT_NCLASSES];
+    int owner[_PyJIT_NCLASSES][MAX_REGS_PER_CLASS];
+    uint8_t active_pos[_PyJIT_NCLASSES][MAX_REGS_PER_CLASS];
 } Scan;
 
 static inline uint32_t
@@ -299,7 +298,7 @@ activate(Scan *s, uint32_t e, int cls, int reg, uint32_t end)
         s->min_end = end;
     }
     if (e >= s->n) {
-        _PyTraceHold *h = &s->c->holds[e - s->n];
+        _PyJitHold *h = &s->c->holds[e - s->n];
         h->reg = (int8_t)reg;
         s->held[h->value] = e - s->n;
     }
@@ -452,7 +451,7 @@ build_holds(Scan *s, size_t cap)
     uint32_t n = s->n;
     uint32_t seg_buf[ALLOC_STACK_N * 4];
     uint32_t open_buf[ALLOC_STACK_N + 1];
-    c->holds = _PyJitZone_AllocRaw(ir->zone, cap * sizeof(_PyTraceHold));
+    c->holds = _PyJitZone_AllocRaw(ir->zone, cap * sizeof(_PyJitHold));
     uint32_t *seg = cap <= ALLOC_STACK_N * 4
         ? seg_buf : _PyJitZone_AllocRaw(ir->zone, cap * sizeof(uint32_t));
     uint32_t *open = n <= ALLOC_STACK_N
@@ -484,7 +483,7 @@ build_holds(Scan *s, size_t cap)
                     continue;
                 }
                 seg[nholds] = at;
-                c->holds[nholds] = (_PyTraceHold){v, k, k, -1, 0};
+                c->holds[nholds] = (_PyJitHold){v, k, k, -1, 0};
                 open[v] = nholds++;
             }
         }
@@ -492,7 +491,7 @@ build_holds(Scan *s, size_t cap)
             !(fl & AOF_CONST) && pinned_gpr_fast(c, ins->op, fl) < 0 &&
             crosses(s, (_PyJitRef)k)) {
             seg[nholds] = segment(s, k, 1);
-            c->holds[nholds] = (_PyTraceHold){(_PyJitRef)k, k, k, -1, 1};
+            c->holds[nholds] = (_PyJitHold){(_PyJitRef)k, k, k, -1, 1};
             open[k] = nholds++;
         }
     }
@@ -503,7 +502,7 @@ build_holds(Scan *s, size_t cap)
 }
 
 /* Per-op immutable C-ABI call layout cache (avoids running
- * _PyTraceAbi_Classify() on every call instruction of every compiled block). */
+ * _PyJitAbi_Classify() on every call instruction of every compiled block). */
 static _PyTraceCallLayout abi_layout_cache[_PyJIT_OP_COUNT];
 static int abi_layout_status[_PyJIT_OP_COUNT]; /* 0: uninit, 1: ok, -1: err */
 static PyMutex abi_layout_mutex = {0};
@@ -521,7 +520,7 @@ cached_abi_layout(uint16_t op, const _PyJitOpInfo *info)
     PyMutex_Lock(&abi_layout_mutex);
     st = _Py_atomic_load_int_relaxed(&abi_layout_status[op]);
     if (st == 0) {
-        int rc = _PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &info->csig,
+        int rc = _PyJitAbi_Classify(&_PyJitTarget_CAbi, &info->csig,
                                       &abi_layout_cache[op]);
         st = (rc < 0) ? -1 : 1;
         _Py_atomic_store_int_release(&abi_layout_status[op], st);
@@ -555,12 +554,12 @@ hints(Scan *s, const uint32_t *call_pos, uint32_t nlower_calls)
             _PyJitRef v_meth = operands[0];
             _PyJitRef v_self = operands[1];
             if (!is_const(ir, v_meth) && s->c->end[v_meth] == k &&
-                _PyJitCodegen_Class(ir, v_meth) == _PyTRACE_GPR) {
-                s->hint[v_meth] = (int8_t)_PyTraceTarget_CAbi.indirect_call_reg;
+                _PyJitCodegen_Class(ir, v_meth) == _PyJIT_GPR) {
+                s->hint[v_meth] = (int8_t)_PyJitTarget_CAbi.indirect_call_reg;
             }
             if (!is_const(ir, v_self) && s->c->end[v_self] == k &&
-                _PyJitCodegen_Class(ir, v_self) == _PyTRACE_GPR) {
-                s->hint[v_self] = (int8_t)_PyTraceTarget_CAbi.args[_PyTRACE_GPR][0];
+                _PyJitCodegen_Class(ir, v_self) == _PyJIT_GPR) {
+                s->hint[v_self] = (int8_t)_PyJitTarget_CAbi.args[_PyJIT_GPR][0];
             }
         }
         else {
@@ -572,7 +571,7 @@ hints(Scan *s, const uint32_t *call_pos, uint32_t nlower_calls)
                     continue;
                 }
                 _PyJitRef v = operands[p->arg];
-                int cls = p->at.where == _PyJIT_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+                int cls = p->at.where == _PyJIT_LOC_FPR ? _PyJIT_FPR : _PyJIT_GPR;
                 if (!is_const(ir, v) && s->c->end[v] == k && _PyJitCodegen_Class(ir, v) == cls) {
                     s->hint[v] = (int8_t)p->at.reg;
                 }
@@ -585,7 +584,7 @@ hints(Scan *s, const uint32_t *call_pos, uint32_t nlower_calls)
         const _PyTraceCOutcome *o = &info->outcomes[info->ncases > 1 ? _PyJitIR_Case(ins) : 0];
         if (o->payload <= _PyTRACE_PART_R1 && o->payload - _PyTRACE_PART_R0 < layout->nresult) {
             _PyJitLoc at = layout->result[o->payload - _PyTRACE_PART_R0].at;
-            int cls = at.where == _PyJIT_LOC_FPR ? _PyTRACE_FPR : _PyTRACE_GPR;
+            int cls = at.where == _PyJIT_LOC_FPR ? _PyJIT_FPR : _PyJIT_GPR;
             if ((at.where == _PyJIT_LOC_GPR || at.where == _PyJIT_LOC_FPR) &&
                 _PyJitCodegen_Class(ir, (_PyJitRef)k) == cls) {
                 s->hint[k] = (int8_t)at.reg;
@@ -604,8 +603,8 @@ alloc_setup_fixed(Scan *s, uint32_t clob0, uint32_t clob1)
     const uint8_t *op_flags = s->op_flags;
     uint32_t n = s->n;
     _PyJitZone *zone = ir->zone;
-    uint32_t clobs[_PyTRACE_NCLASSES] = {clob0, clob1};
-    for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
+    uint32_t clobs[_PyJIT_NCLASSES] = {clob0, clob1};
+    for (int cls = 0; cls < _PyJIT_NCLASSES; cls++) {
         for (uint32_t cm = clobs[cls]; cm != 0; cm &= cm - 1) {
             int r = __builtin_ctz(cm);
             if (s->nfixed == MAX_FIXED) {
@@ -621,7 +620,7 @@ alloc_setup_fixed(Scan *s, uint32_t clob0, uint32_t clob1)
                 uint16_t op = ir->ins[k].op;
                 count[k + 1] = count[k] +
                     ((op_flags[op] & AOF_CLOBBER) != 0 &&
-                     (_PyTraceTarget_Rows[op].clobbers[cls] & bit) != 0);
+                     (_PyJitTarget_Rows[op].clobbers[cls] & bit) != 0);
             }
             _PyTrace_Work.steps += n;
             count[n + 1] = count[n];
@@ -724,13 +723,13 @@ alloc_init_spills(Scan *s)
  * Results never share an operand's register but by reuse: intervals end
  * strictly before the position they are freed at. */
 void
-_PyTraceAlloc_Allocate(_PyJitCodegen *c)
+_PyJitAlloc_Allocate(_PyJitCodegen *c)
 {
-    _PyTraceAlloc_AllocateWithHints(c, NULL);
+    _PyJitAlloc_AllocateWithHints(c, NULL);
 }
 
 void
-_PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
+_PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
 {
     const _PyJitIR *ir = c->ir;
     uint32_t n = ir->nins;
@@ -758,10 +757,10 @@ _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
             ncalls++;
         }
         if (fl & AOF_CLOBBER) {
-            clob0 |= _PyTraceTarget_Rows[ins->op].clobbers[0] &
-                     _PyTraceTarget_Regs[0].allocatable;
-            clob1 |= _PyTraceTarget_Rows[ins->op].clobbers[1] &
-                     _PyTraceTarget_Regs[1].allocatable;
+            clob0 |= _PyJitTarget_Rows[ins->op].clobbers[0] &
+                     _PyJitTarget_Regs[0].allocatable;
+            clob1 |= _PyJitTarget_Rows[ins->op].clobbers[1] &
+                     _PyJitTarget_Regs[1].allocatable;
         }
         if (fl & AOF_CONST) {
             if (nconsts > UINT16_MAX) {
@@ -779,7 +778,7 @@ _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
                 ? _PyJitCodegen_PinnedThread(c)
                 : _PyJitCodegen_PinnedFrame(c);
             if (pr >= 0) {
-                c->loc[k] = _PyJitLoc_Reg(_PyTRACE_GPR, pr);
+                c->loc[k] = _PyJitLoc_Reg(_PyJIT_GPR, pr);
             }
         }
     }
@@ -851,12 +850,12 @@ _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         s->hint = NULL;
     }
 
-    for (int cls = 0; cls < _PyTRACE_NCLASSES; cls++) {
-        uint32_t alloc = _PyTraceTarget_Regs[cls].allocatable;
-        if (cls == _PyTRACE_GPR) {
+    for (int cls = 0; cls < _PyJIT_NCLASSES; cls++) {
+        uint32_t alloc = _PyJitTarget_Regs[cls].allocatable;
+        if (cls == _PyJIT_GPR) {
             alloc &= ~c->reserved_gprs;
         }
-        uint32_t preserved = _PyTraceTarget_CAbi.preserved[cls];
+        uint32_t preserved = _PyJitTarget_CAbi.preserved[cls];
         s->alloc_mask[cls] = alloc;
         s->callee_mask[cls] = alloc & preserved;
         s->caller_mask[cls] = alloc & ~preserved;
@@ -908,7 +907,7 @@ _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
          * take a free register or none, and evict nothing */
         if (s->has_holds) {
             for (; next < c->nholds && c->holds[next].start == k && !c->holds[next].def; next++) {
-                _PyTraceHold *h = &c->holds[next];
+                _PyJitHold *h = &c->holds[next];
                 queries++;
                 if (c->loc[h->value].where != _PyJIT_LOC_SPILL) {
                     continue;
@@ -951,7 +950,7 @@ _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         /* Its definition's hold, if it is split and used in its first
          * stretch */
         if (s->has_holds && next < c->nholds && c->holds[next].start == k && c->holds[next].def) {
-            _PyTraceHold *dh = &c->holds[next];
+            _PyJitHold *dh = &c->holds[next];
             if (c->loc[k].where == _PyJIT_LOC_SPILL && dh->end > dh->start) {
                 int r = pick(s, (_PyJitRef)k, 1, cls, k + 1, dh->end, 0, h);
                 if (r >= 0) {
@@ -971,11 +970,11 @@ _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
 }
 
 void
-_PyTraceAlloc_Enter(_PyJitCodegen *c, uint32_t k)
+_PyJitAlloc_Enter(_PyJitCodegen *c, uint32_t k)
 {
     const _PyJitIR *ir = c->ir;
     for (int i = 0; i < c->nlive;) {
-        _PyTraceHold *h = &c->holds[c->live[i]];
+        _PyJitHold *h = &c->holds[c->live[i]];
         if (h->end < k) {
             c->cur[h->value] = c->loc[h->value];
             c->live[i] = c->live[--c->nlive];
@@ -984,14 +983,14 @@ _PyTraceAlloc_Enter(_PyJitCodegen *c, uint32_t k)
         i++;
     }
     for (; c->next_hold < c->nholds && c->holds[c->next_hold].start <= k; c->next_hold++) {
-        _PyTraceHold *h = &c->holds[c->next_hold];
+        _PyJitHold *h = &c->holds[c->next_hold];
         if (h->reg < 0) {
             continue;
         }
         int cls = _PyJitCodegen_Class(ir, h->value);
         _PyJitLoc reg = _PyJitLoc_Reg(cls, h->reg);
         if (!h->def) {
-            _PyTraceTarget_Move(c, reg, c->loc[h->value], cls);
+            _PyJitTarget_Move(c, reg, c->loc[h->value], cls);
         }
         c->cur[h->value] = reg;
         c->live[c->nlive++] = c->next_hold;
@@ -1004,7 +1003,7 @@ _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k)
     _PyJitLoc l = c->cur[k];
     if ((l.where == _PyJIT_LOC_GPR || l.where == _PyJIT_LOC_FPR) &&
         c->loc[k].where == _PyJIT_LOC_SPILL) {
-        _PyTraceTarget_Move(c, c->loc[k], l, _PyJitCodegen_Class(c->ir, k));
+        _PyJitTarget_Move(c, c->loc[k], l, _PyJitCodegen_Class(c->ir, k));
     }
 }
 
@@ -1012,7 +1011,7 @@ _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k)
 
 /* A cycle goes through the class's cycle register */
 void
-_PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *m, int n)
+_PyJitAlloc_ParallelMove(_PyJitCodegen *c, _PyJitMove *m, int n)
 {
     for (int i = 0; i < n;) {
         if (_PyJitLoc_Equal(m[i].dst, m[i].src)) {
@@ -1032,7 +1031,7 @@ _PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *m, int n)
                 }
             }
             if (!blocked) {
-                _PyTraceTarget_Move(c, m[i].dst, m[i].src, m[i].cls);
+                _PyJitTarget_Move(c, m[i].dst, m[i].src, m[i].cls);
                 m[i] = m[--n];
                 done = 1;
                 break;
@@ -1044,8 +1043,8 @@ _PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *m, int n)
         /* A cycle: park the first move's destination in scratch */
         _PyJitLoc parked = m[0].dst;
         int cls = m[0].cls;
-        _PyJitLoc scratch = _PyJitLoc_Reg(cls, _PyTraceTarget_Regs[cls].cycle);
-        _PyTraceTarget_Move(c, scratch, parked, cls);
+        _PyJitLoc scratch = _PyJitLoc_Reg(cls, _PyJitTarget_Regs[cls].cycle);
+        _PyJitTarget_Move(c, scratch, parked, cls);
         for (int j = 0; j < n; j++) {
             if (_PyJitLoc_Equal(m[j].src, parked)) {
                 m[j].src = scratch;

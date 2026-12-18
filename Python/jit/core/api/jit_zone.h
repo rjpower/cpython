@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_JIT_ZONE_H
-#define Py_INTERNAL_JIT_ZONE_H
+#ifndef Py_JIT_CORE_API_ZONE_H
+#define Py_JIT_CORE_API_ZONE_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -101,4 +101,4 @@ _PyJitZone_Reserve(_PyJitZone *z, void **items, uint32_t *cap, uint32_t len,
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_ZONE_H */
+#endif /* !Py_JIT_CORE_API_ZONE_H */

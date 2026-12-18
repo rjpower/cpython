@@ -2,7 +2,7 @@
  * pyjit/design/externs-and-call-backend.md 3): where each argument and
  * result of a C call travels, from the callee's signature (_PyTraceCSig,
  * which the generator writes into the op table) and a convention's tables
- * (_PyTraceAbi).
+ * (_PyJitAbi).
  *
  * The rules are SysV x86-64's, the only C convention the backend has:
  * integers and pointers take the next integer argument register, doubles the
@@ -25,7 +25,7 @@
 
 /* A register of class cls for one more part, or -1 */
 static int
-take_reg(const _PyTraceAbi *abi, int cls, uint8_t *next)
+take_reg(const _PyJitAbi *abi, int cls, uint8_t *next)
 {
     if (next[cls] == abi->nargs[cls]) {
         return -1;
@@ -36,7 +36,7 @@ take_reg(const _PyTraceAbi *abi, int cls, uint8_t *next)
 static int
 scalar_class(const _PyTraceCScalar *s)
 {
-    return s->kind == _PyTRACE_C_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
+    return s->kind == _PyTRACE_C_F64 ? _PyJIT_FPR : _PyJIT_GPR;
 }
 
 static int
@@ -58,7 +58,7 @@ slot_loc(uint32_t slot)
 static int
 add_stack_agg(_PyTraceCallLayout *out, uint32_t *slots, int a, int words)
 {
-    if (add_part(out, (_PyTraceCPart){slot_loc(*slots), _PyTRACE_GPR, 8, 0,
+    if (add_part(out, (_PyTraceCPart){slot_loc(*slots), _PyJIT_GPR, 8, 0,
                                       (uint8_t)a, 0, (uint8_t)words, 0}) < 0) {
         return -1;
     }
@@ -67,14 +67,14 @@ add_stack_agg(_PyTraceCallLayout *out, uint32_t *slots, int a, int words)
 }
 
 static int
-classify_agg_aapcs64(const _PyTraceAbi *abi, const _PyTraceCScalar *s, int a,
+classify_agg_aapcs64(const _PyJitAbi *abi, const _PyTraceCScalar *s, int a,
                      int words, uint8_t *next, uint32_t *slots,
                      _PyTraceCallLayout *out)
 {
     int is_hfa = (words >= 1 && words <= 4 &&
                   s->f64_words == ((1u << words) - 1u));
     if (is_hfa || words <= 2) {
-        int cls = is_hfa ? _PyTRACE_FPR : _PyTRACE_GPR;
+        int cls = is_hfa ? _PyJIT_FPR : _PyJIT_GPR;
         if (next[cls] + words <= abi->nargs[cls]) {
             for (int w = 0; w < words; w++) {
                 int reg = take_reg(abi, cls, next);
@@ -91,30 +91,30 @@ classify_agg_aapcs64(const _PyTraceAbi *abi, const _PyTraceCScalar *s, int a,
         return add_stack_agg(out, slots, a, words);
     }
     if (abi->agg_large_by_ref) {
-        int reg = take_reg(abi, _PyTRACE_GPR, next);
-        _PyJitLoc at = reg >= 0 ? _PyJitLoc_Reg(_PyTRACE_GPR, reg)
+        int reg = take_reg(abi, _PyJIT_GPR, next);
+        _PyJitLoc at = reg >= 0 ? _PyJitLoc_Reg(_PyJIT_GPR, reg)
                                 : slot_loc((*slots)++);
-        return add_part(out, (_PyTraceCPart){at, _PyTRACE_GPR, 8, 0,
+        return add_part(out, (_PyTraceCPart){at, _PyJIT_GPR, 8, 0,
                                              (uint8_t)a, 0, (uint8_t)words, 1});
     }
     return add_stack_agg(out, slots, a, words);
 }
 
 static int
-classify_agg_sysv(const _PyTraceAbi *abi, const _PyTraceCScalar *s, int a,
+classify_agg_sysv(const _PyJitAbi *abi, const _PyTraceCScalar *s, int a,
                   int words, uint8_t *next, uint32_t *slots,
                   _PyTraceCallLayout *out)
 {
-    int need[_PyTRACE_NCLASSES] = {0};
+    int need[_PyJIT_NCLASSES] = {0};
     for (int w = 0; w < words; w++) {
-        need[(s->f64_words >> w & 1) ? _PyTRACE_FPR : _PyTRACE_GPR]++;
+        need[(s->f64_words >> w & 1) ? _PyJIT_FPR : _PyJIT_GPR]++;
     }
     if (words <= 2 &&
-        next[_PyTRACE_GPR] + need[_PyTRACE_GPR] <= abi->nargs[_PyTRACE_GPR] &&
-        next[_PyTRACE_FPR] + need[_PyTRACE_FPR] <= abi->nargs[_PyTRACE_FPR])
+        next[_PyJIT_GPR] + need[_PyJIT_GPR] <= abi->nargs[_PyJIT_GPR] &&
+        next[_PyJIT_FPR] + need[_PyJIT_FPR] <= abi->nargs[_PyJIT_FPR])
     {
         for (int w = 0; w < words; w++) {
-            int cls = (s->f64_words >> w & 1) ? _PyTRACE_FPR : _PyTRACE_GPR;
+            int cls = (s->f64_words >> w & 1) ? _PyJIT_FPR : _PyJIT_GPR;
             int reg = take_reg(abi, cls, next);
             if (add_part(out, (_PyTraceCPart){_PyJitLoc_Reg(cls, reg),
                                               (uint8_t)cls, 8, 0,
@@ -129,13 +129,13 @@ classify_agg_sysv(const _PyTraceAbi *abi, const _PyTraceCScalar *s, int a,
 }
 
 int
-_PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig, _PyTraceCallLayout *out)
+_PyJitAbi_Classify(const _PyJitAbi *abi, const _PyTraceCSig *sig, _PyTraceCallLayout *out)
 {
     memset(out, 0, sizeof(*out));
     if (sig->nargs > _PyTRACE_MAX_C_ARGS || sig->nresult > 3) {
         return -1;
     }
-    uint8_t next[_PyTRACE_NCLASSES] = {0};
+    uint8_t next[_PyJIT_NCLASSES] = {0};
     uint32_t slots = 0;
     /* The result */
     out->nresult = sig->nresult;
@@ -153,15 +153,15 @@ _PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig, _PyTraceCa
             return -1;
         }
         out->result_in_memory = 1;
-        if (abi->sret_consumes_arg && take_reg(abi, _PyTRACE_GPR, next) < 0) {
+        if (abi->sret_consumes_arg && take_reg(abi, _PyJIT_GPR, next) < 0) {
             return -1;
         }
     }
-    uint8_t next_result[_PyTRACE_NCLASSES] = {0};
+    uint8_t next_result[_PyJIT_NCLASSES] = {0};
     int force_gpr_result = (abi->agg_hfa_only && sig->nresult == 2 && !result_all_f64);
     for (int i = 0; i < sig->nresult; i++) {
         const _PyTraceCScalar *s = &sig->result[i];
-        int cls = force_gpr_result ? _PyTRACE_GPR : scalar_class(s);
+        int cls = force_gpr_result ? _PyJIT_GPR : scalar_class(s);
         _PyTraceCPart *p = &out->result[i];
         *p = (_PyTraceCPart){{_PyJIT_LOC_NONE, 0, 0}, (uint8_t)cls, s->width,
                              s->is_signed, 0, (uint8_t)i, 1, 0};

@@ -91,7 +91,7 @@ validate_side_frames(_PyInterpreterFrame *const *frames, uint32_t nframes,
         _PyCodeExec *caller_exec = _PyFrame_Exec(caller);
         ptrdiff_t call_off = caller->instr_ptr - caller->ir_words;
         if (call_off < 0 || (uint32_t)call_off >= caller_exec->nwords ||
-            !_PyTrace_IsCallWord(caller_exec->code, (uint32_t)call_off)) {
+            !_PyJitIR_IsCallWord(caller_exec->code, (uint32_t)call_off)) {
             return 0;
         }
         uint16_t complete = 0;
@@ -132,7 +132,7 @@ copy_exit_entry_facts(_PyTraceLog *log, const _PyTraceExitInfo *info)
     log->nkinds = 0;
     for (uint32_t h = 0; h < info->nhomes && log->nkinds < _PyTrace_MAX_KINDS; h++) {
         if (info->homes[h].slot != _PyTRACE_SLOT_FUNC &&
-            info->homes[h].kind != _PyTRACE_KIND_ANY) {
+            info->homes[h].kind != _PyJIT_KIND_ANY) {
             log->kinds[log->nkinds].slot = info->homes[h].slot;
             log->kinds[log->nkinds].frame = info->homes[h].frame;
             log->kinds[log->nkinds].kind = info->homes[h].kind;

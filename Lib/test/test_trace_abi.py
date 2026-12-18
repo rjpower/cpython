@@ -23,7 +23,7 @@ if not hasattr(capi, "trace_abi_classify") or capi.jit_memory_info() is None:
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_check
-    import rop_trace_ops
+    import rop_jit_ops
 
 IS_AARCH64 = platform.machine().lower() in ("aarch64", "arm64")
 GPRS = (
@@ -224,10 +224,10 @@ class OpSignatureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
-        cls.entries = rop_trace_ops.table(program)[0]
+        cls.entries = rop_jit_ops.table(program)[0]
 
     def called(self):
-        return [e for e in self.entries if e.lowering is rop_trace_ops.Lowering.CALL]
+        return [e for e in self.entries if e.lowering is rop_jit_ops.Lowering.CALL]
 
     def test_calls_take_their_c_functions_signatures(self):
         """Each called op's layout is its C function's: an argument per
@@ -238,7 +238,7 @@ class OpSignatureTests(unittest.TestCase):
             with self.subTest(op=e.name):
                 layout = classify_op(e.name)
                 self.assertIsNotNone(layout)
-                nargs = len(e.args) + (e.out_kind is rop_trace_ops.OutKind.AREA)
+                nargs = len(e.args) + (e.out_kind is rop_jit_ops.OutKind.AREA)
                 self.assertEqual(len({p[3] for p in capi.trace_abi_classify(e.name)["args"]}),
                                  nargs)
                 if layout["memory"]:

@@ -29,7 +29,7 @@ import rop_check
 import rop_eval_table
 import rop_machine
 import rop_rules
-import rop_trace_ops
+import rop_jit_ops
 import rop_record
 import rop_templates
 import rop_verify
@@ -1450,7 +1450,7 @@ def write_chain_roles(out: TextIO, prog: Program) -> None:
 
 def write_trace_table(out: TextIO, program: Program, sources: list[str]) -> None:
     """The op table, and after it the identity rules that trace_ir.c reads"""
-    rop_trace_ops.write_table(out, program, sources)
+    rop_jit_ops.write_table(out, program, sources)
     out.write("\n")
     rop_rules.write_identities(out, program)
 
@@ -1507,8 +1507,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.trace_templates:
         with open(args.trace_templates, "w") as out:
             rop_templates.write_templates(out, products, sources)
-    for target, writer in ((args.trace_ops, rop_trace_ops.write_header),
-                           (args.trace_views, rop_trace_ops.write_views),
+    for target, writer in ((args.trace_ops, rop_jit_ops.write_header),
+                           (args.trace_views, rop_jit_ops.write_views),
                            (args.trace_table, write_trace_table),
                            (args.trace_rules, rop_rules.write_rules),
                            (args.trace_patterns, rop_rules.write_patterns),

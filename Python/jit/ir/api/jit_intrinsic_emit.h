@@ -3,8 +3,8 @@
  * _PyJitCfgSink so both Method JIT and Trace JIT emit identical guards and
  * layout accesses with zero consumer-policy leakage. */
 
-#ifndef Py_INTERNAL_JIT_INTRINSIC_EMIT_H
-#define Py_INTERNAL_JIT_INTRINSIC_EMIT_H
+#ifndef Py_JIT_IR_API_INTRINSIC_EMIT_H
+#define Py_JIT_IR_API_INTRINSIC_EMIT_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -328,4 +328,4 @@ extern int _PyJitIntrinsic_EmitSetAdd(
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_INTRINSIC_EMIT_H */
+#endif /* !Py_JIT_IR_API_INTRINSIC_EMIT_H */

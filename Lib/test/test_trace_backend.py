@@ -30,7 +30,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_differential
     import rop_eval
     import rop_machine
-    import rop_trace_ops
+    import rop_jit_ops
     from rop_catalog import Scalar
     from rop_eval import Cases
     from rop_model import HandleType, ScalarType, WrapType
@@ -78,7 +78,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(capi.trace_op("trace.Guard")[1], 0)
 
     def test_table_matches_the_generator(self):
-        entries, _, _ = rop_trace_ops.table(PROGRAM)
+        entries, _, _ = rop_jit_ops.table(PROGRAM)
         for e in entries:
             with self.subTest(op=e.name):
                 info = capi.trace_op(e.name)
@@ -888,7 +888,7 @@ class LoweringTests(unittest.TestCase):
 
     def test_machine_lowerings(self):
         checked = []
-        for name in sorted(rop_trace_ops.machine_ops(PROGRAM)):
+        for name in sorted(rop_jit_ops.machine_ops(PROGRAM)):
             x = PROGRAM.externs.get(name)
             # obj.ListEnsureRoom / obj.ListPlaceItem take a raw Obj<List>
             # pointer (with ListPlaceItem writing past ob_size) and

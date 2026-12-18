@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_JIT_ASM_H
-#define Py_INTERNAL_JIT_ASM_H
+#ifndef Py_JIT_CORE_API_ASM_H
+#define Py_JIT_CORE_API_ASM_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -255,4 +255,4 @@ extern uint8_t _PyJitTarget_DwarfReg(uint8_t cls, uint8_t reg);
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_ASM_H */
+#endif /* !Py_JIT_CORE_API_ASM_H */

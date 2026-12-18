@@ -22,8 +22,8 @@
    This header is theirs alone; the entry points the rest of the runtime
    calls are in Include/internal/pycore_trace.h. */
 
-#ifndef Py_TRACE_BUILD_H
-#define Py_TRACE_BUILD_H
+#ifndef Py_JIT_TRACE_BUILD_H
+#define Py_JIT_TRACE_BUILD_H
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"   // template constants
@@ -33,7 +33,7 @@
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*, _PyRop_Arms
 #include "pycore_value.h"
 #include "jit_ir.h"
-#include "jit_pass.h"            // _PyJitFacts, the emitter, the passes
+#include "jit_trace_pass.h"            // _PyJitFacts, the emitter, the passes
 #include "jit_template.h"
 #include "jit_trace.h"
 #include "internal.h"
@@ -43,13 +43,13 @@
 /* An instruction's location (_PyJitIR.locs): its log entry, the template
  * expanded there (a generic arm's candidate) and the macro instance in it */
 #define LOC(k, tpl, l) \
-    (((uint32_t)(k) << 21) | ((uint32_t)((tpl) - _PyTrace_Templates) << 12) | (uint32_t)(l))
+    (((uint32_t)(k) << 21) | ((uint32_t)((tpl) - _PyJit_Templates) << 12) | (uint32_t)(l))
 #define LOC_ENTRY(loc) ((int)((loc) >> 21))
-#define LOC_TEMPLATE(loc) (&_PyTrace_Templates[((loc) >> 12) & 0x1FF])
+#define LOC_TEMPLATE(loc) (&_PyJit_Templates[((loc) >> 12) & 0x1FF])
 #define LOC_MACRO(loc) ((int)((loc) & 0xFFF))
 /* The loop's entry and header: no log entry */
 #define LOC_HEADER UINT32_MAX
-static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyTRACE_TPL_NTEMPLATES <= 1 << 9,
+static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyJIT_TPL_NTEMPLATES <= 1 << 9,
               "a location holds an entry and a template");
 
 #define MAX_ROOTS 16
@@ -100,10 +100,10 @@ typedef struct {
     int k, knext;
     uint32_t next;
     const _PyTraceLogEntry *entry;
-    const _PyTraceTpl *tpl;
-    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
-    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
-    _PyJitRef val[_PyTRACE_TPL_MAX_VALUES];
+    const _PyJitTpl *tpl;
+    uint64_t opd[_PyJIT_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyJIT_TPL_MAX_OPERANDS];
+    _PyJitRef val[_PyJIT_TPL_MAX_VALUES];
     tpl_recipe recipes[MAX_RECIPES];
     int nrecipes;
     /* The values that are uses of a logged operand: its position */
@@ -133,7 +133,7 @@ typedef struct {
      * word (trace_expand.c expand_completion): the callee's result, which
      * the template's first block takes, and the discard slot it waited in
      * until then.  A guard before the result moves exits to the completion
-     * in the interpreter (_PyTRACE_SNAP_COMPLETE) */
+     * in the interpreter (_PyJIT_SNAP_COMPLETE) */
     int completing;
     _PyJitRef complete_value;
     int complete_slot;
@@ -218,7 +218,7 @@ struct compiler {
     _PyJitIR *ir;
     _PyTraceEmitter *em;    // the emitter (trace_fold.c) of the walk's trace
     _PyJitRef thread;
-    int64_t consts[_PyTRACE_TPL_NCONSTS];
+    int64_t consts[_PyJIT_TPL_NCONSTS];
     char *why;
     size_t whysize;
     const walk_rules *rules;
@@ -267,9 +267,9 @@ extern _PyJitRef _PyTraceState_LoadHome(compiler *c, int slot, int tag, int owne
 extern _PyJitRef _PyTraceState_LoadHomeOf(compiler *c, int lev, int slot, int tag, int owned,
                                             uint32_t word);
 
-extern uint16_t _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word,
+extern uint16_t _PyTraceState_SnapshotOf(compiler *c, _PyJitSnapKind kind, uint32_t word,
                                          int releases);
-extern uint16_t _PyTraceState_Snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word);
+extern uint16_t _PyTraceState_Snapshot(compiler *c, _PyJitSnapKind kind, uint32_t word);
 /* What a call of op, of operands args, needs before it, by its re-entry
  * class: the virtual levels' materialization rewrites args */
 extern int _PyTraceState_BeforeCall(compiler *c, int op, _PyJitRef *args, int n);
@@ -278,7 +278,7 @@ extern int _PyTraceState_BeforeCall(compiler *c, int op, _PyJitRef *args, int n)
 extern int _PyTraceState_AfterPython(compiler *c, uint16_t snap);
 
 /* Inlined calls */
-extern int _PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args,
+extern int _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args,
                                    int n, int64_t imm, _PyJitRef *r);
 extern void _PyTraceState_ClearPush(compiler *c);
 extern _PyJitRef _PyTraceState_PushFrame(compiler *c);
@@ -308,7 +308,7 @@ extern int _PyTraceState_MaterializeLevel(compiler *c, int d);
 /* The rules for a template op that names a virtual frame (its derivations,
  * lib/layouts.rop): 1 with *r set when one applies, 0 when none does, -1
  * on a refusal */
-extern int _PyTraceVFrame_Rule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args,
+extern int _PyTraceVFrame_Rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args,
                                int n, int64_t imm, _PyJitRef *r);
 /* Whether row op, given a virtual frame as operand arg (from 1), writes
  * only fields that the frame's materialization derives: it is dropped */
@@ -347,11 +347,11 @@ extern int _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r);
 /* Helpers shared with trace_expand_calls.c and trace_expand_spans.c */
 extern void _PyTraceExpand_AddRoot(compiler *c, _PyJitRef r, int position);
 extern int _PyTraceExpand_RootOf(compiler *c, _PyJitRef r);
-extern _PyJitRef _PyTraceExpand_ArgRef(compiler *c, const _PyTraceTplArg *a, uint8_t rep);
+extern _PyJitRef _PyTraceExpand_ArgRef(compiler *c, const _PyJitTplArg *a, uint8_t rep);
 extern uint8_t _PyTraceExpand_OwnOf(compiler *c, int value, uint8_t rep, _PyJitRef *keeper);
-extern int _PyTraceExpand_OpArgs(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args,
+extern int _PyTraceExpand_OpArgs(compiler *c, const _PyJitTplOp *op, _PyJitRef *args,
                                  int64_t *imm);
-extern void _PyTraceExpand_Consume(compiler *c, const _PyTraceTplOp *op,
+extern void _PyTraceExpand_Consume(compiler *c, const _PyJitTplOp *op,
                                    const _PyJitRef *args, int nargs);
 extern _PyJitRef _PyTraceExpand_PromoteHomeOwner(compiler *c, int slot, _PyJitRef r);
 
@@ -371,23 +371,23 @@ extern int _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, 
                                     _PyJitRef payload);
 extern int _PyTraceExpand_Require(compiler *c, int op, const _PyJitRef *args, int n);
 extern int _PyTraceExpand_GuardExactType(compiler *c, _PyJitRef v, const PyTypeObject *type);
-extern int _PyTraceExpand_Witness(compiler *c, const _PyTraceTplOp *op, _PyJitRef r);
-extern int _PyTraceExpand_Op(compiler *c, const _PyTraceTplOp *op);
-extern int _PyTraceExpand_View(compiler *c, const _PyTraceTplOp *op);
-extern int _PyTraceExpand_FbLoad(compiler *c, const _PyTraceTplOp *op);
-extern int _PyTraceExpand_Recipe(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_Witness(compiler *c, const _PyJitTplOp *op, _PyJitRef r);
+extern int _PyTraceExpand_Op(compiler *c, const _PyJitTplOp *op);
+extern int _PyTraceExpand_View(compiler *c, const _PyJitTplOp *op);
+extern int _PyTraceExpand_FbLoad(compiler *c, const _PyJitTplOp *op);
+extern int _PyTraceExpand_Recipe(compiler *c, const _PyJitTplOp *op);
 
 /* Spans and call-operand takes (trace_expand_spans.c) */
 extern void _PyTraceExpand_BinderTookOperands(compiler *c);
-extern int _PyTraceExpand_TakeRange(compiler *c, const _PyTraceTplOp *op);
-extern int _PyTraceExpand_TakeSpan(compiler *c, const _PyTraceTplOp *op);
-extern int _PyTraceExpand_RetireSpan(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_TakeRange(compiler *c, const _PyJitTplOp *op);
+extern int _PyTraceExpand_TakeSpan(compiler *c, const _PyJitTplOp *op);
+extern int _PyTraceExpand_RetireSpan(compiler *c, const _PyJitTplOp *op);
 extern int _PyTraceExpand_CloseRetiredSpan(compiler *c);
-extern int _PyTraceExpand_PublishItems(compiler *c, const _PyTraceTplOp *op);
-extern int _PyTraceExpand_MoveHomes(compiler *c, const _PyTraceTplOp *op, int copy);
-extern int _PyTraceExpand_TakeHomes(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op);
+extern int _PyTraceExpand_MoveHomes(compiler *c, const _PyJitTplOp *op, int copy);
+extern int _PyTraceExpand_TakeHomes(compiler *c, const _PyJitTplOp *op);
 extern int _PyTraceExpand_CloseItems(compiler *c);
-extern int _PyTraceExpand_SpendArgs(compiler *c, const _PyTraceTplOp *op);
+extern int _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op);
 
 /* ---- The reducer (trace_reduce.c) ------------------------------------- */
 
@@ -404,7 +404,7 @@ typedef struct {
     int block;
 } _PyTraceReduceTarget;
 
-extern const _PyTraceTpl *_PyTraceReduce_EntryTemplate(compiler *c,
+extern const _PyJitTpl *_PyTraceReduce_EntryTemplate(compiler *c,
                                                        _PyTraceReduceTarget *target);
 extern int _PyTraceReduce_PrepareWord(compiler *c);
 extern int _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target);
@@ -690,13 +690,13 @@ static inline int
 tag_kind(int tag)
 {
     switch (tag) {
-        case _PyTrace_TAG_INT: return _PyTRACE_KIND_INT;
-        case _PyTrace_TAG_FLOAT: return _PyTRACE_KIND_FLOAT;
-        case _PyTrace_TAG_INDEX: return _PyTRACE_KIND_INDEX;
+        case _PyTrace_TAG_INT: return _PyJIT_KIND_INT;
+        case _PyTrace_TAG_FLOAT: return _PyJIT_KIND_FLOAT;
+        case _PyTrace_TAG_INDEX: return _PyJIT_KIND_INDEX;
         case _PyTrace_TAG_IMMORTAL:
-        case _PyTrace_TAG_OBJECT: return _PyTRACE_KIND_OBJECT;
+        case _PyTrace_TAG_OBJECT: return _PyJIT_KIND_OBJECT;
     }
-    return _PyTRACE_KIND_ANY;
+    return _PyJIT_KIND_ANY;
 }
 
 /* The tag class whose guard proves an uncounted kind, or 0 */
@@ -704,9 +704,9 @@ static inline uint8_t
 kind_tag(int kind)
 {
     switch (kind) {
-        case _PyTRACE_KIND_INT: return _PyTrace_TAG_INT;
-        case _PyTRACE_KIND_FLOAT: return _PyTrace_TAG_FLOAT;
-        case _PyTRACE_KIND_INDEX: return _PyTrace_TAG_INDEX;
+        case _PyJIT_KIND_INT: return _PyTrace_TAG_INT;
+        case _PyJIT_KIND_FLOAT: return _PyTrace_TAG_FLOAT;
+        case _PyJIT_KIND_INDEX: return _PyTrace_TAG_INDEX;
     }
     return 0;
 }
@@ -716,10 +716,10 @@ static inline int
 kind_fact(int kind)
 {
     switch (kind) {
-        case _PyTRACE_KIND_INT: return _PyTRACE_FACT_INLINE_INT;
-        case _PyTRACE_KIND_FLOAT: return _PyTRACE_FACT_INLINE_FLOAT;
-        case _PyTRACE_KIND_INDEX: return _PyTRACE_FACT_TAGGED_INDEX;
-        case _PyTRACE_KIND_OBJECT: return _PyTRACE_FACT_OBJECT;
+        case _PyJIT_KIND_INT: return _PyJIT_FACT_INLINE_INT;
+        case _PyJIT_KIND_FLOAT: return _PyJIT_FACT_INLINE_FLOAT;
+        case _PyJIT_KIND_INDEX: return _PyJIT_FACT_TAGGED_INDEX;
+        case _PyJIT_KIND_OBJECT: return _PyJIT_FACT_OBJECT;
     }
     return -1;
 }
@@ -735,27 +735,27 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
     int tag = f->tag;
     int object = tag == _PyTrace_TAG_IMMORTAL || tag == _PyTrace_TAG_OBJECT;
     switch (fact) {
-        case _PyTRACE_FACT_INLINE_INT: return tag == _PyTrace_TAG_INT;
-        case _PyTRACE_FACT_INLINE_FLOAT: return tag == _PyTrace_TAG_FLOAT;
-        case _PyTRACE_FACT_INLINE_NUMBER:
+        case _PyJIT_FACT_INLINE_INT: return tag == _PyTrace_TAG_INT;
+        case _PyJIT_FACT_INLINE_FLOAT: return tag == _PyTrace_TAG_FLOAT;
+        case _PyJIT_FACT_INLINE_NUMBER:
             return tag == _PyTrace_TAG_INT || tag == _PyTrace_TAG_FLOAT;
-        case _PyTRACE_FACT_OBJECT: return object;
-        case _PyTRACE_FACT_TAGGED_INDEX: return tag == _PyTrace_TAG_INDEX;
-        case _PyTRACE_FACT_PRESENT:
+        case _PyJIT_FACT_OBJECT: return object;
+        case _PyJIT_FACT_TAGGED_INDEX: return tag == _PyTrace_TAG_INDEX;
+        case _PyJIT_FACT_PRESENT:
             return tag != _PyTrace_TAG_NULL && tag != _PyTrace_TAG_ABSENT;
-        case _PyTRACE_FACT_EXACT_ANY_SET:
+        case _PyJIT_FACT_EXACT_ANY_SET:
             return object && (f->type == (uintptr_t)&PySet_Type ||
                               f->type == (uintptr_t)&PyFrozenSet_Type);
-        case _PyTRACE_FACT_EXACT_ANY_DICT:
+        case _PyJIT_FACT_EXACT_ANY_DICT:
             return object && (f->type == (uintptr_t)&PyDict_Type ||
                               f->type == (uintptr_t)&PyFrozenDict_Type);
-        case _PyTRACE_FACT_EXACT:
+        case _PyJIT_FACT_EXACT:
             return object ? f->type == type
                    : tag == _PyTrace_TAG_INT ? type == (uintptr_t)&PyLong_Type
                    : tag == _PyTrace_TAG_FLOAT ? type == (uintptr_t)&PyFloat_Type
                    : 0;
     }
-    if (_PyTrace_Facts[fact].versioned) {
+    if (_PyJit_Facts[fact].versioned) {
         /* A fact of the type at the logged version, which the recorder
          * decided */
         return object && ((f->versioned >> fact) & 1);
@@ -763,14 +763,14 @@ fact_holds(const _PyTraceFact *f, int fact, uintptr_t type)
     return -1;
 }
 
-/* Try to inline a shared intrinsic at a _PyTRACE_TPL_CASES call site (e.g.,
+/* Try to inline a shared intrinsic at a _PyJIT_TPL_CASES call site (e.g.,
  * collections.deque.append via _PyJitIntrinsic_Match + EmitDequeAppend, or
  * exact bytes/ASCII str ForIter.Indexed).
  * Returns 1 with *out_payload (and optional *out_second) set if inlined,
  * 0 to fall back, -1 on error. */
-extern int _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyTraceTplOp *op,
+extern int _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyJitTplOp *op,
                                              const _PyJitRef *args, int n,
                                              int chosen, _PyJitRef *out_payload,
                                              _PyJitRef *out_second);
 
-#endif /* !Py_TRACE_BUILD_H */
+#endif /* !Py_JIT_TRACE_BUILD_H */

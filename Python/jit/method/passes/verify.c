@@ -109,10 +109,10 @@ mj_verify_guard_proves_leaf(const _PyJitIR *ir, uint32_t j, _PyJitRef vref)
             continue;
         }
         uint8_t tf = cinfo->tests[ti].fact;
-        const void *ttp = (tf == _PyTRACE_FACT_EXACT)
+        const void *ttp = (tf == _PyJIT_FACT_EXACT)
             ? cinfo->tests[ti].type
-            : _PyTrace_Facts[tf].type;
-        if ((_PyTrace_Facts[tf].implies & _PyTRACE_FACTS_UNCOUNTED) != 0 ||
+            : _PyJit_Facts[tf].type;
+        if ((_PyJit_Facts[tf].implies & _PyJIT_FACTS_UNCOUNTED) != 0 ||
             mj_verify_is_safe_leaf_type(ttp))
         {
             return 1;
@@ -158,14 +158,14 @@ mj_verify_ref_is_uncounted_or_leaf(const _PyJitIR *ir, uint32_t k,
     }
     const _PyJitOpInfo *sinfo = &_PyJit_Ops[src_ins->op];
     for (int ei = 0; ei < sinfo->nensures; ei++) {
-        if (sinfo->ensures[ei].subject != _PyTRACE_FACT_RESULT) {
+        if (sinfo->ensures[ei].subject != _PyJIT_FACT_RESULT) {
             continue;
         }
         uint8_t ef = sinfo->ensures[ei].fact;
-        const void *etp = (ef == _PyTRACE_FACT_EXACT)
+        const void *etp = (ef == _PyJIT_FACT_EXACT)
             ? sinfo->ensures[ei].type
-            : _PyTrace_Facts[ef].type;
-        if ((_PyTrace_Facts[ef].implies & _PyTRACE_FACTS_UNCOUNTED) != 0 ||
+            : _PyJit_Facts[ef].type;
+        if ((_PyJit_Facts[ef].implies & _PyJIT_FACTS_UNCOUNTED) != 0 ||
             mj_verify_is_safe_leaf_type(etp))
         {
             return 1;
@@ -2124,7 +2124,7 @@ _PyMethodJit_VerifyRematSlotV54(const MJMethod *m, uint32_t dom_bid,
 
 /* Rule V61 (strict 1-to-1 guard/snapshot coupling): every guard index gi in
  * [0, b->nguards) is referenced by at most one instruction in b->ir->ins[],
- * and its _PyTraceSnap home slice lies in [0, ir->nhomes]. */
+ * and its _PyJitSnap home slice lies in [0, ir->nhomes]. */
 static void
 mj_verify_block_guard_coupling_v61(const MJMethod *m, const MJBlock *b,
                                    MJVerifyStage stage, const char *detail)
@@ -2143,7 +2143,7 @@ mj_verify_block_guard_coupling_v61(const MJMethod *m, const MJBlock *b,
     uint8_t seen_guard[MJ_MAX_BLOCK_GUARDS];
     memset(seen_guard, 0, b->nguards);
     for (uint16_t g = 0; g < b->nguards; g++) {
-        const _PyTraceSnap *s = _PyMethodJit_GuardSnap(b, g);
+        const _PyJitSnap *s = _PyMethodJit_GuardSnap(b, g);
         MJ_VERIFY_CHECK(s->nhomes == 0 ||
                         (s->homes <= ir->nhomes &&
                          s->nhomes <= ir->nhomes - s->homes),
@@ -2203,11 +2203,11 @@ mj_v66_is_uncounted_at(const MJBlock *b, uint32_t k, uint32_t at,
                 {
                     if (b->always_int_slots & (UINT64_C(1) << fsl)) {
                         _PyJitFacts_SeedFact(facts, (_PyJitRef)fk,
-                                             _PyTRACE_FACT_INLINE_INT);
+                                             _PyJIT_FACT_INLINE_INT);
                     }
                     else if (b->always_float_slots & (UINT64_C(1) << fsl)) {
                         _PyJitFacts_SeedFact(facts, (_PyJitRef)fk,
-                                             _PyTRACE_FACT_INLINE_FLOAT);
+                                             _PyJIT_FACT_INLINE_FLOAT);
                     }
                 }
             }
@@ -2250,7 +2250,7 @@ mj_v66_can_consume(const MJBlock *b, _PyJitRef o, uint32_t at,
 }
 
 static int
-mj_v66_snap_captures_owner(const _PyJitIR *ir, const _PyTraceSnap *sn,
+mj_v66_snap_captures_owner(const _PyJitIR *ir, const _PyJitSnap *sn,
                            uint32_t k, const _PyJitRef *owner_of, _PyJitRef o)
 {
     uint32_t first = sn->homes;
@@ -2282,7 +2282,7 @@ mj_v66_check_guard_departure(const MJMethod *m, const MJBlock *b, uint32_t k,
     if (snap_idx >= ir->nsnaps) {
         return 0;
     }
-    const _PyTraceSnap *sn = &ir->snaps[snap_idx];
+    const _PyJitSnap *sn = &ir->snaps[snap_idx];
     uint32_t first = sn->homes;
     uint32_t end = first + sn->nhomes;
     if (end > ir->nhomes) {

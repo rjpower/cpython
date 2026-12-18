@@ -38,7 +38,7 @@
 #include "pycore_rop_metadata.h"    // _PyRop_Arms
 #include "jit_trace.h"
 #include "jit_simplify.h"  // _PyJitFold_CallRow()
-#include "jit_target.h"    // _PyTraceAbi_Classify()
+#include "jit_target.h"    // _PyJitAbi_Classify()
 #include "jit_zone.h"
 #include "pycore_value.h"           // PyValue_AsObject()
 
@@ -65,7 +65,7 @@ const char *const _PyTestCapi_TraceReps[] = {
 const char *const _PyTestCapi_TraceOwns[] = {
     "none", "owned", "borrowed", "uncounted", NULL};
 const char *const _PyTestCapi_TraceSnaps[] = {"before", "at", "raise", NULL};
-/* _PyTraceRestore's names; a home given none takes its value's */
+/* _PyJitRestore's names; a home given none takes its value's */
 const char *const _PyTestCapi_TraceRestores[] = {
     "keep", "store", "dup", "int", "index", "bool", "double", NULL};
 #define RESTORE_OF_VALUE 0xFF
@@ -173,13 +173,13 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
 {
     int kind;
     long word, raise_entry;
-    if (dict_name(d, "kind", SNAPS, _PyTRACE_SNAP_BEFORE, &kind) < 0 ||
+    if (dict_name(d, "kind", SNAPS, _PyJIT_SNAP_BEFORE, &kind) < 0 ||
         dict_long(d, "word", 0, &word) < 0 ||
         dict_long(d, "raise_entry", 0, &raise_entry) < 0) {
         return -1;
     }
-    _PyTraceSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
-    _PyTraceHome homes[256];
+    _PyJitSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
+    _PyJitHome homes[256];
     _PyJitRef releases[256];
     Py_ssize_t nframes = 0, nhomes = 0, nreleases = 0;
     PyObject *v;
@@ -212,7 +212,7 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
                 Py_DECREF(v);
                 return -1;
             }
-            frames[i] = (_PyTraceSnapFrame){(_PyJitRef)pointer, (uint16_t)lframe, fword};
+            frames[i] = (_PyJitSnapFrame){(_PyJitRef)pointer, (uint16_t)lframe, fword};
         }
         Py_DECREF(v);
     }
@@ -222,7 +222,7 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
         if (lframe < 0) {
             return -1;
         }
-        frames[nframes++] = (_PyTraceSnapFrame){_PyJIT_NO_REF, (uint16_t)lframe,
+        frames[nframes++] = (_PyJitSnapFrame){_PyJIT_NO_REF, (uint16_t)lframe,
                                                 (uint32_t)word};
     }
     if (PyDict_GetItemStringRef(d, "homes", &v) < 0) {
@@ -248,7 +248,7 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
                 return -1;
             }
             Py_DECREF(pair);
-            homes[i] = (_PyTraceHome){.slot = (uint16_t)slot, .frame = (uint8_t)frame,
+            homes[i] = (_PyJitHome){.slot = (uint16_t)slot, .frame = (uint8_t)frame,
                                       .restore = (uint8_t)restore,
                                       .value = (_PyJitRef)value};
         }
@@ -264,7 +264,7 @@ add_snapshot(_PyJitIR *ir, PyObject *d)
             return -1;
         }
     }
-    uint16_t snap = _PyJitIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word,
+    uint16_t snap = _PyJitIR_Snapshot(ir, (_PyJitSnapKind)kind, (uint32_t)word,
                                         (uint32_t)raise_entry, frames, (uint32_t)nframes,
                                         homes, (uint32_t)nhomes, releases,
                                         (uint32_t)nreleases);
@@ -432,7 +432,7 @@ _PyTestCapi_TraceBuild(_PyJitZone *zone, PyObject *instructions, PyObject *snaps
         }
     }
     for (uint32_t i = 0; i < ir->nsnaps; i++) {
-        _PyTraceSnap *s = &ir->snaps[i];
+        _PyJitSnap *s = &ir->snaps[i];
         if (s->nframes > 0 && ir->frames[s->frames].frame == _PyJIT_NO_REF) {
             if (root == _PyJIT_NO_REF) {
                 s->nframes = 0;
@@ -442,10 +442,10 @@ _PyTestCapi_TraceBuild(_PyJitZone *zone, PyObject *instructions, PyObject *snaps
             }
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
-            _PyTraceHome *home = &ir->homes[s->homes + h];
+            _PyJitHome *home = &ir->homes[s->homes + h];
             if (home->restore == RESTORE_OF_VALUE) {
                 home->restore = home->value < ir->nins ? _PyJitIR_RestoreOf(ir, home->value)
-                                                       : _PyTRACE_RESTORE_STORE;
+                                                       : _PyJIT_RESTORE_STORE;
             }
         }
     }
@@ -1154,7 +1154,7 @@ trace_abi_classify(PyObject *module, PyObject *spec)
         }
     }
     _PyTraceCallLayout layout;
-    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, &sig, &layout) < 0) {
+    if (_PyJitAbi_Classify(&_PyJitTarget_CAbi, &sig, &layout) < 0) {
         Py_RETURN_NONE;
     }
     PyObject *args = PyTuple_New(layout.nparts);

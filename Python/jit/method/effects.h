@@ -5,8 +5,8 @@
  * share one authoritative definition of slot-set saturation and frame-slot
  * observation/mutation semantics (A1, Opus B2, P0-16, P1-10). */
 
-#ifndef Py_METHOD_JIT_EFFECTS_H
-#define Py_METHOD_JIT_EFFECTS_H
+#ifndef Py_JIT_METHOD_EFFECTS_H
+#define Py_JIT_METHOD_EFFECTS_H
 
 #include "jit_ir.h"
 #include "jit_method_target.h"
@@ -220,4 +220,4 @@ mj_ins_effects(const _PyJitIR *ir, const _PyJitIns *ins, MJEffects *out)
 }
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_JIT_EFFECTS_H */
+#endif /* !Py_JIT_METHOD_EFFECTS_H */

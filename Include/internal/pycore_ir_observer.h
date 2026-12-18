@@ -50,4 +50,4 @@ _PyIRObserverResult _PyIR_ObserveCommittedBranch(
     PyThreadState *, _PyInterpreterFrame *, _PyInstr *site,
     _PyInstr *reported_source, _PyInstr *next, int event, int edge);
 
-#endif
+#endif /* !Py_INTERNAL_IR_OBSERVER_H */

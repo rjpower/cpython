@@ -1,7 +1,7 @@
 """Regression tests for Iter 26A:
 - Neon #26 F1 (P1): save/clear/restore Thread.current_exception around nodrain
-  closes in both _PyTRACE_TPL_RETIRE_SPAN (op->flags != 0) and
-  _PyTRACE_TPL_RETIRE (and template CLOSE / own.Close inside EXIT_RAISE
+  closes in both _PyJIT_TPL_RETIRE_SPAN (op->flags != 0) and
+  _PyJIT_TPL_RETIRE (and template CLOSE / own.Close inside EXIT_RAISE
   blocks), plus honoring !track_drain in frame_home_close so RETIRE emits
   strictly nodrain closes while CLOSE_ITEMS/ARGS_SPEND keep post-POINT
   draining.
@@ -286,7 +286,7 @@ class TestRetireFailedCallExcPreservationF1(unittest.TestCase):
                 self.assertEqual(out, "OK")
 
     def test_retire_non_span_failed_calls_and_ops_weakref_and_del(self):
-        """Exercise _PyTRACE_TPL_RETIRE across Call.Generic, Binary.*, GetAttr,
+        """Exercise _PyJIT_TPL_RETIRE across Call.Generic, Binary.*, GetAttr,
         and GetItem with temporary objects that have weakref callbacks and
         __del__ finalizers (including ones that raise)."""
         for jit, trace in (("off", "off"), ("always", "off"), ("always", "always")):

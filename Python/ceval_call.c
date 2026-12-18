@@ -3700,7 +3700,7 @@ _PyEval_Vector(PyThreadState *tstate, PyFunctionObject *func,
 
 /* Residual CALL_FUNCTION_EX helper for compiled traces: unpacks *args and **kwargs
  * and runs _PyValue_Call; on error retires temporary operands before returning
- * NULL so the trace can exit via _PyTRACE_SNAP_RAISE. */
+ * NULL so the trace can exit via _PyJIT_SNAP_RAISE. */
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallNativeExDirect(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           PyValueBorrow fn, const _PyIRWord *head)
@@ -3723,7 +3723,7 @@ _PyRop_CallNativeExDirect(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* Residual GetAttr helper for compiled traces (e.g. GetAttr.Property entering
  * an uninlined callee): runs _PyValue_GetAttr and retires a temporary receiver
- * on failure so the trace can exit via _PyTRACE_SNAP_RAISE. */
+ * on failure so the trace can exit via _PyJIT_SNAP_RAISE. */
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_ResidualGetAttr(_PyInterpreterFrame *frame, PyValueBorrow obj,
                        PyObject *name, const _PyIRWord *head)
@@ -3761,7 +3761,7 @@ retire_bc_temps_on_error(_PyInterpreterFrame *frame, _PyIRWord word)
 
 /* Residual GetItem helper for compiled traces (e.g. GetItem.Getitem entering
  * an uninlined callee): runs _PyRop_Subscript and retires temporary operands
- * on failure so the trace can exit via _PyTRACE_SNAP_RAISE. */
+ * on failure so the trace can exit via _PyJIT_SNAP_RAISE. */
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_ResidualGetItem(_PyInterpreterFrame *frame, PyValueBorrow obj,
                        PyValueBorrow key, const _PyIRWord *head)
@@ -3776,7 +3776,7 @@ _PyRop_ResidualGetItem(_PyInterpreterFrame *frame, PyValueBorrow obj,
 /* Residual Binary / Add helper for compiled traces when no specialized
  * candidate admits the logged facts (or a Python dunder is residual): runs
  * _PyEval_value_binary_op and retires temporary operands on failure so the
- * trace can exit via _PyTRACE_SNAP_RAISE. */
+ * trace can exit via _PyJIT_SNAP_RAISE. */
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_ResidualBinary(_PyInterpreterFrame *frame, PyValueBorrow lhs,
                       PyValueBorrow rhs, int64_t op, const _PyIRWord *head)

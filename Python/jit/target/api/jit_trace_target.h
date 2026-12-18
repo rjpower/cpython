@@ -76,8 +76,8 @@ typedef struct {
     uint16_t slot;          // the home's index in its frame's slots
     uint8_t frame;          // its frame: an index in the exit's frames
     uint8_t restore;        // how the value becomes the slot's word
-                            // (_PyTraceRestore; never KEEP)
-    uint8_t kind;           // the kind of the word written (_PyTraceKind): a
+                            // (_PyJitRestore; never KEEP)
+    uint8_t kind;           // the kind of the word written (_PyJitKind): a
                             // side trace's entry fact
     _PyJitLoc loc;
 } _PyTraceExitHome;
@@ -108,7 +108,7 @@ typedef struct {
 } _PyTraceExitFrame;
 
 typedef struct {
-    uint8_t kind;           // _PyTraceSnapKind
+    uint8_t kind;           // _PyJitSnapKind
     uint32_t word;          // the innermost frame's word to resume at, or the
                             // raising word
     uint32_t raise_entry;

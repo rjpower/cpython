@@ -3,8 +3,8 @@
  * Python/method_special_calls.c, Python/method_tpl_analyze.c,
  * Python/method_expand.c). */
 
-#ifndef Py_METHOD_EXPAND_INTERNAL_H
-#define Py_METHOD_EXPAND_INTERNAL_H
+#ifndef Py_JIT_METHOD_EXPAND_H
+#define Py_JIT_METHOD_EXPAND_H
 
 #include "pycore_attr_recipe.h"
 #include "pycore_interp_structs.h"
@@ -42,10 +42,10 @@ typedef struct {
     MJMethod *m;
     uint32_t w;
     uint32_t wlen;
-    const _PyTraceTpl *tpl;
-    int64_t consts[_PyTRACE_TPL_NCONSTS];
-    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
-    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
+    const _PyJitTpl *tpl;
+    int64_t consts[_PyJIT_TPL_NCONSTS];
+    uint64_t opd[_PyJIT_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyJIT_TPL_MAX_OPERANDS];
     uint8_t is_return_arm;
     uint8_t had_effect;
     uint8_t force_cold;
@@ -68,15 +68,15 @@ typedef struct {
     int8_t tb_branch_const[MJ_MAX_TPL_BLOCKS]; /* -1: dynamic, 0/1: constant taken edge */
 
     /* Cross-block template value slots: -1 if local to one block, else 0.. */
-    int16_t val_slot[_PyTRACE_TPL_MAX_VALUES];
-    uint8_t val_rep[_PyTRACE_TPL_MAX_VALUES];
+    int16_t val_slot[_PyJIT_TPL_MAX_VALUES];
+    uint8_t val_rep[_PyJIT_TPL_MAX_VALUES];
     /* Template-level SCCP constant state: 0=undef, 1=const, 2=varying */
-    uint8_t val_cstate[_PyTRACE_TPL_MAX_VALUES];
-    int64_t val_cval[_PyTRACE_TPL_MAX_VALUES];
+    uint8_t val_cstate[_PyJIT_TPL_MAX_VALUES];
+    int64_t val_cval[_PyJIT_TPL_MAX_VALUES];
     /* Block-local SSA ref for each template value (reset per template block) */
-    _PyJitRef cur_val[_PyTRACE_TPL_MAX_VALUES];
+    _PyJitRef cur_val[_PyJIT_TPL_MAX_VALUES];
     /* Which template value is a compile-time recipe (-1 or 0..nrecipes-1) */
-    int8_t val_recipe[_PyTRACE_TPL_MAX_VALUES];
+    int8_t val_recipe[_PyJIT_TPL_MAX_VALUES];
 
     MJRecipe recipes[MAX_RECIPES];
     int nrecipes;
@@ -94,7 +94,7 @@ typedef struct {
     int16_t record_fn_slot;
     int16_t record_fb_slot;
 
-    /* Compile-time pinned feedback for bound .rop templates (_PyTrace_BoundTemplates) */
+    /* Compile-time pinned feedback for bound .rop templates (_PyJit_BoundTemplates) */
     const void *baked_bound_def;
     const void *baked_binding;
 } WordCtx;
@@ -131,9 +131,9 @@ wc_span_slot(const WordCtx *wc, int i, int j)
 }
 
 static inline int
-wc_edge_active(const WordCtx *wc, int bi, const _PyTraceTplOp *op, int ei)
+wc_edge_active(const WordCtx *wc, int bi, const _PyJitTplOp *op, int ei)
 {
-    if (op->code == _PyTRACE_TPL_BRANCH && wc->tb_branch_const[bi] >= 0 &&
+    if (op->code == _PyJIT_TPL_BRANCH && wc->tb_branch_const[bi] >= 0 &&
         ei != wc->tb_branch_const[bi]) {
         return 0;
     }
@@ -593,9 +593,9 @@ extern int _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_
 #endif
 
 /* ---- Python/method_tpl_analyze.c: SCCP/liveness/tail-dup analyzer ------ */
-extern int _PyMethodJit_TplOpActiveEdges(const _PyTraceTplOp *op);
+extern int _PyMethodJit_TplOpActiveEdges(const _PyJitTplOp *op);
 extern int _PyMethodJit_WcIsInlineEdge(const WordCtx *wc, int bi,
-                                       const _PyTraceTplOp *op, int ei);
+                                       const _PyJitTplOp *op, int ei);
 extern int _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc);
 
 /* ---- Python/method_expand.c: core template expansion ------------------- */
@@ -626,4 +626,4 @@ extern int _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
                                               int32_t miss_bid);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_EXPAND_INTERNAL_H */
+#endif /* !Py_JIT_METHOD_EXPAND_H */

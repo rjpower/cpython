@@ -1,8 +1,8 @@
 /* Private cross-TU definitions for the method-JIT small-callee inliner
  * (Python/jit/method/inline_{plan,vframe,call}.c). */
 
-#ifndef Py_METHOD_INLINE_INTERNAL_H
-#define Py_METHOD_INLINE_INTERNAL_H
+#ifndef Py_JIT_METHOD_INLINE_H
+#define Py_JIT_METHOD_INLINE_H
 
 #include "expand.h"
 
@@ -238,13 +238,13 @@ inl_is_call_query_op(uint16_t op)
 
 static inline int
 inl_tpl_arg_static_int(const uint64_t *opd, const int64_t *consts,
-                       const _PyTraceTplArg *a, int64_t *out)
+                       const _PyJitTplArg *a, int64_t *out)
 {
-    if (a->kind == _PyTRACE_TPLARG_IMM) {
+    if (a->kind == _PyJIT_TPLARG_IMM) {
         *out = (int64_t)opd[a->index];
         return 1;
     }
-    if (a->kind == _PyTRACE_TPLARG_CONST) {
+    if (a->kind == _PyJIT_TPLARG_CONST) {
         *out = consts[a->index];
         return 1;
     }
@@ -254,13 +254,13 @@ inl_tpl_arg_static_int(const uint64_t *opd, const int64_t *consts,
 /* ---- Python/method_inline_plan.c --------------------------------------- */
 extern int _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb,
                                            uint16_t field, int64_t *out_val);
-extern int32_t _PyMethodInline_TplTrivialExitWord(const _PyTraceTpl *t,
+extern int32_t _PyMethodInline_TplTrivialExitWord(const _PyJitTpl *t,
                                                   const uint64_t *opd,
                                                   const int64_t *consts,
                                                   uint32_t cw, uint32_t wlen,
                                                   int bi, int depth,
                                                   int allow_retire_ops);
-extern int _PyMethodInline_TplBlockIsCleanRaise(const _PyTraceTpl *t,
+extern int _PyMethodInline_TplBlockIsCleanRaise(const _PyJitTpl *t,
                                                 const int64_t *consts,
                                                 const uint64_t *opd, int bi,
                                                 int depth, uint32_t *out_entry);
@@ -306,4 +306,4 @@ extern int _PyMethodInline_EmitAttrPolyShapeGuard(MJInlineCtx *ic,
                                                   _PyJitRef *out_slot_base);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_INLINE_INTERNAL_H */
+#endif /* !Py_JIT_METHOD_INLINE_H */

@@ -707,15 +707,15 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
         }
     }
     switch (fact) {
-        case _PyTRACE_FACT_INLINE_INT:
+        case _PyJIT_FACT_INLINE_INT:
             return (f & MJ_FACT_INT) ? 1 : -1;
-        case _PyTRACE_FACT_INLINE_FLOAT:
+        case _PyJIT_FACT_INLINE_FLOAT:
             return (f & MJ_FACT_FLOAT) ? 1 : -1;
-        case _PyTRACE_FACT_INLINE_NUMBER:
+        case _PyJIT_FACT_INLINE_NUMBER:
             return (f & MJ_FACT_NUMBER) ? 1 : -1;
-        case _PyTRACE_FACT_OBJECT:
+        case _PyJIT_FACT_OBJECT:
             return (f & MJ_FACT_OBJECT) ? 1 : -1;
-        case _PyTRACE_FACT_TAGGED_INDEX:
+        case _PyJIT_FACT_TAGGED_INDEX:
             if (ins != NULL) {
                 if (ins->op == _PyJIT_OP_val_TagIndex) {
                     return 1;
@@ -727,7 +727,7 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
                 }
             }
             return -1;
-        case _PyTRACE_FACT_NOT_NAN:
+        case _PyJIT_FACT_NOT_NAN:
             if (ins != NULL) {
                 if (ins->op == _PyJIT_OP_val_AsDouble ||
                     ins->op == _PyJIT_OP_arith_IntToDouble) {
@@ -741,7 +741,7 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
                 }
             }
             return -1;
-        case _PyTRACE_FACT_EXACT:
+        case _PyJIT_FACT_EXACT:
             if (type == (const void *)&PyLong_Type && (f & MJ_FACT_INT)) {
                 return 1;
             }
@@ -1055,29 +1055,29 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
                 uint8_t add = 0;
                 for (int ei = 0; ei < info->nensures; ei++) {
                     if (info->ensures[ei].ncase != 0 ||
-                        info->ensures[ei].subject != _PyTRACE_FACT_RESULT) {
+                        info->ensures[ei].subject != _PyJIT_FACT_RESULT) {
                         continue;
                     }
                     switch (info->ensures[ei].fact) {
-                        case _PyTRACE_FACT_IMMORTAL:
-                        case _PyTRACE_FACT_TAGGED_INDEX:
+                        case _PyJIT_FACT_IMMORTAL:
+                        case _PyJIT_FACT_TAGGED_INDEX:
                             add |= MJ_FACT_UNCOUNTED;
                             break;
-                        case _PyTRACE_FACT_INLINE_INT:
+                        case _PyJIT_FACT_INLINE_INT:
                             add |= MJ_FACT_INT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;
                             break;
-                        case _PyTRACE_FACT_INLINE_FLOAT:
+                        case _PyJIT_FACT_INLINE_FLOAT:
                             add |= MJ_FACT_FLOAT | MJ_FACT_NUMBER | MJ_FACT_UNCOUNTED;
                             break;
-                        case _PyTRACE_FACT_EXACT:
+                        case _PyJIT_FACT_EXACT:
                             add |= MJ_FACT_OBJECT;
                             if (info->ensures[ei].type == &PyBool_Type ||
                                 info->ensures[ei].type == &_PyNone_Type) {
                                 add |= MJ_FACT_UNCOUNTED;
                             }
                             break;
-                        case _PyTRACE_FACT_OBJECT:
-                        case _PyTRACE_FACT_COMPACT_ASCII:
+                        case _PyJIT_FACT_OBJECT:
+                        case _PyJIT_FACT_COMPACT_ASCII:
                             add |= MJ_FACT_OBJECT;
                             break;
                         default:

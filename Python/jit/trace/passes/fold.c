@@ -27,7 +27,7 @@
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_object.h"          // _PyNone_Type
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 

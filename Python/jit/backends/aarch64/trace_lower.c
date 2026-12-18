@@ -295,7 +295,7 @@ has_hold_between(const _PyJitCodegen *c, uint32_t p, uint32_t k)
         return 0;
     }
     for (uint32_t i = 0; i < c->nholds; i++) {
-        const _PyTraceHold *h = &c->holds[i];
+        const _PyJitHold *h = &c->holds[i];
         if (h->start > k) {
             break;
         }
@@ -588,7 +588,7 @@ lower_ref_inc(_PyJitCodegen *c, int dst, _PyJitRef v)
     {
         return;
     }
-    _PyTraceTarget_Move(c, gpr_loc(dst), layout.result[0].at, _PyTRACE_GPR);
+    _PyJitTarget_Move(c, gpr_loc(dst), layout.result[0].at, _PyJIT_GPR);
 }
 
 static void
@@ -636,13 +636,13 @@ count_test_of(_PyJitCodegen *c, _PyJitRef v)
     if (uncounted(c, v)) {
         return COUNT_NONE;
     }
-    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED))) {
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED))) {
         return COUNT_BARE;
     }
-    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))) {
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT))) {
         return COUNT_TAG;
     }
-    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT))) {
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT))) {
         return COUNT_PRESENT;
     }
     return COUNT_ANY;
@@ -814,7 +814,7 @@ lower_close(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins, _PyJitRef v)
 }
 
 void
-_PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
+_PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
 {
     assert(_PyJitA64_CallerSavedBytes() <= sizeof(_PyTraceExitState));
     if (cc->kind == _PyJIT_COLD_CALL1) {
@@ -826,8 +826,8 @@ _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
         if (_PyJitCodegen_Call(c, cc->fn, &DEALLOC_SIG, &arg, NULL, &layout) < 0) {
             return;
         }
-        _PyTraceTarget_Move(c, gpr_loc(A64_SCRATCH1), layout.result[0].at,
-                            _PyTRACE_GPR);
+        _PyJitTarget_Move(c, gpr_loc(A64_SCRATCH1), layout.result[0].at,
+                            _PyJIT_GPR);
         _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 1);
         if (cc->exit >= 0) {
             a64_cmp_imm32(&c->a, A64_SCRATCH1, 0);
@@ -846,8 +846,8 @@ _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     {
         return;
     }
-    _PyTraceTarget_Move(c, gpr_loc(A64_SCRATCH1), layout.result[0].at,
-                        _PyTRACE_GPR);
+    _PyJitTarget_Move(c, gpr_loc(A64_SCRATCH1), layout.result[0].at,
+                        _PyJIT_GPR);
     _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 1);
     a64_cmp_imm32(&c->a, A64_SCRATCH1, 0);
     a64_b_cond(&c->a, A64_CC_NE, c->exits[cc->exit].label);
@@ -857,7 +857,7 @@ _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
 /* ---- Flush, slots and value encoding ----------------------------------- */
 
 static void
-load_snap_frame(_PyJitCodegen *c, const _PyTraceSnap *s, uint32_t i)
+load_snap_frame(_PyJitCodegen *c, const _PyJitSnap *s, uint32_t i)
 {
     if (i == 0) {
         int pf = _PyJitCodegen_PinnedFrame(c);
@@ -884,17 +884,17 @@ static void
 lower_flush(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     const _PyJitIR *ir = c->ir;
-    const _PyTraceSnap *s = &ir->snaps[ins->snap];
+    const _PyJitSnap *s = &ir->snaps[ins->snap];
     int window = _PyJitV_trace_Flush_of(ir, k).window;
     for (uint32_t i = 0; i < s->nframes; i++) {
         int based = 0;
         for (uint32_t h = 0; h < s->nhomes; h++) {
-            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            const _PyJitHome *home = &ir->homes[s->homes + h];
             if (home->frame != i || !_PyJitIR_FlushStores(ir, window, s, home)) {
                 continue;
             }
-            if (home->restore != _PyTRACE_RESTORE_STORE &&
-                !(home->restore == _PyTRACE_RESTORE_DUP &&
+            if (home->restore != _PyJIT_RESTORE_STORE &&
+                !(home->restore == _PyJIT_RESTORE_DUP &&
                   uncounted(c, home->value)))
             {
                 _PyTRACE_FAIL(c, "%%%u: a flush of slot %u, which holds no owned word",
@@ -987,14 +987,14 @@ lower_val_as_double(_PyJitCodegen *c, _PyJitRef k)
 {
     _PyJitRef v = _PyJitV_val_AsDouble_of(c->ir, k).v;
     int x = def_reg(c, k);
-    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) {
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) {
         int rv = use_gpr(c, v, A64_SCRATCH0);
         a64_sub_imm(&c->a, A64_SCRATCH0, rv, (int64_t)Py_DOUBLE_OFFSET);
         a64_fmov_x_to_d(&c->a, x, A64_SCRATCH0);
         def_done(c, k, x);
         return;
     }
-    if (_PyJitCodegen_FactHas(c, v, _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT))) {
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT))) {
         int rv = use_gpr(c, v, A64_SCRATCH0);
         a64_sbfx(&c->a, A64_SCRATCH0, rv, 0, 64 - Py_INT_SHIFT);
         a64_scvtf(&c->a, x, A64_SCRATCH0);
@@ -1187,7 +1187,7 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             if (c->a.failed) {
                 return;
             }
-            _PyTraceTarget_StressCheck(c, e);
+            _PyJitTarget_StressCheck(c, e);
             int x = use_xmm(c, v.z, A64_FPR_SCRATCH0);
             a64_fcmp(&c->a, x, x);
             a64_b_cond(&c->a, A64_CC_VS, c->exits[e].label);
@@ -1238,7 +1238,7 @@ case_exit(_PyJitCodegen *c, _PyJitRef k, int64_t ncase)
     if (c->a.failed) {
         return -1;
     }
-    _PyTraceTarget_StressCheck(c, e);
+    _PyJitTarget_StressCheck(c, e);
     return c->exits[e].label;
 }
 
@@ -1942,7 +1942,7 @@ lower_trace_guard(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         a64_b_cond(&c->a, a64_negate_cc(c->fused_cc), c->exits[e].label);
         return;
     }
-    _PyTraceTarget_StressCheck(c, e);
+    _PyJitTarget_StressCheck(c, e);
     int r = use_gpr(c, cond, A64_SCRATCH1);
     a64_cmp_imm(&c->a, r, 0);
     a64_b_cond(&c->a, A64_CC_EQ, c->exits[e].label);
@@ -1955,7 +1955,7 @@ lower_trace_poll_guard(_PyJitCodegen *c, const _PyJitIns *ins)
     if (c->a.failed) {
         return;
     }
-    _PyTraceTarget_StressCheck(c, e);
+    _PyJitTarget_StressCheck(c, e);
     int ts = _PyJitCodegen_PinnedThread(c);
     if (ts < 0) {
         ts = A64_SCRATCH1;
@@ -2042,7 +2042,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     if (op == _PyJIT_OP_trace_Loop) {
         _PyJitCodegen_MovesToPhis(c, 0);
         _PyJitAsm_Bind(&c->a, c->loop_label);
-        _PyTraceTarget_CountPass(c);
+        _PyJitTarget_CountPass(c);
         return;
     }
     if (op == _PyJIT_OP_trace_Result) {
@@ -2506,19 +2506,19 @@ lower_doubles(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 #include "generated_jit_aarch64.c.h"
 
 void
-_PyTraceTarget_CallIndirect(_PyJitCodegen *c)
+_PyJitTarget_CallIndirect(_PyJitCodegen *c)
 {
     a64_blr(&c->a, A64_X9);
 }
 
 void
-_PyTraceTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn)
+_PyJitTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn)
 {
     a64_call_abs(&c->a, fn);
 }
 
 int
-_PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+_PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     (void)c;
     (void)k;
@@ -2527,14 +2527,14 @@ _PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 }
 
 void
-_PyTraceTarget_Lower(_PyJitCodegen *c, _PyJitRef k)
+_PyJitTarget_Lower(_PyJitCodegen *c, _PyJitRef k)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
-    if (_PyTraceTarget_Rows[ins->op].lower == NULL) {
+    if (_PyJitTarget_Rows[ins->op].lower == NULL) {
         _PyTRACE_FAIL(c, "%%%u: %s has no machine lowering", k,
                       _PyJit_Ops[ins->op].name);
     }
-    _PyTraceTarget_Rows[ins->op].lower(c, k, ins);
+    _PyJitTarget_Rows[ins->op].lower(c, k, ins);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

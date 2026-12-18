@@ -1,7 +1,7 @@
 /* Private definitions shared across Python/jit/method/special_*.c. */
 
-#ifndef Py_METHOD_SPECIAL_INTERNAL_H
-#define Py_METHOD_SPECIAL_INTERNAL_H
+#ifndef Py_JIT_METHOD_SPECIAL_H
+#define Py_JIT_METHOD_SPECIAL_H
 
 #include "expand.h"
 #include "jit_intrinsic_emit.h"
@@ -705,4 +705,4 @@ extern int _PyMethodSpecial_TryDispatchBuiltinIntrinsic(
     const _PyFbHeader *fh, const int32_t *succ, const int16_t *pslot);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_SPECIAL_INTERNAL_H */
+#endif /* !Py_JIT_METHOD_SPECIAL_H */

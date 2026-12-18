@@ -25,7 +25,7 @@
 #define A64_STACK_PROBE_PAGE 4096u
 
 static inline uint32_t
-_PyJitA64_SavedRegs(const _PyTraceAbi *entry_abi)
+_PyJitA64_SavedRegs(const _PyJitAbi *entry_abi)
 {
     return _PyJitTarget_SavedRegs(entry_abi);
 }
@@ -35,7 +35,7 @@ _PyJitA64_SavedRegs(const _PyTraceAbi *entry_abi)
  * multiple of 16. */
 extern void _PyJitA64_EmitStackAlloc(_PyJitAsm *a, uint32_t total_bytes,
                                      uint32_t cfa_base,
-                                     const _PyTraceAbi *entry_abi);
+                                     const _PyJitAbi *entry_abi);
 /* Release total_bytes above SP with one DWARF CFI row per SP-modifying
  * instruction (lockstep even when total_bytes > 4096 needs two ADD imm12). */
 extern void _PyJitA64_EmitSpAddCfi(_PyJitAsm *a, uint32_t total_bytes,
@@ -46,18 +46,18 @@ extern void _PyJitA64_EmitSpAddCfi(_PyJitAsm *a, uint32_t total_bytes,
 extern void _PyJitA64_EmitPrologueMask(_PyJitAsm *a, uint32_t saved_mask,
                                        uint32_t frame_size, int npushes,
                                        int remember_entry_cfi,
-                                       const _PyTraceAbi *entry_abi);
+                                       const _PyJitAbi *entry_abi);
 extern void _PyJitA64_EmitEpilogueMask(_PyJitAsm *a, uint32_t saved_mask,
                                        uint32_t frame_size, int npushes);
 
 /* Unified prologue/epilogue for entry_abi. */
-extern void _PyJitA64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+extern void _PyJitA64_EmitPrologue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                                    uint32_t frame_size, int npushes,
                                    int remember_entry_cfi);
 extern void _PyJitA64_EmitBodyFrameCfi(_PyJitAsm *a, uint32_t saved_mask,
                                        uint32_t frame_size, int npushes,
                                        int remember_entry_cfi);
-extern void _PyJitA64_EmitEpilogue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+extern void _PyJitA64_EmitEpilogue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                                    uint32_t frame_size, int npushes);
 extern void _PyJitA64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
                                              int npushes);
@@ -92,4 +92,4 @@ extern void _PyJitA64_FiniDivertVeneer(void);
 
 #endif  /* _PY_JIT_SUPPORTED */
 
-#endif  /* !Py_JIT_AARCH64_MASM_H */
+#endif /* !Py_JIT_AARCH64_MASM_H */

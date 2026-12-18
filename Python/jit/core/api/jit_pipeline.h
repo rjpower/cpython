@@ -4,8 +4,8 @@
  * descriptor struct so every tier keeps strict type checking on its `run`
  * callback while sharing canonical metadata flags and helper predicates. */
 
-#ifndef Py_INTERNAL_JIT_PIPELINE_H
-#define Py_INTERNAL_JIT_PIPELINE_H
+#ifndef Py_JIT_CORE_API_PIPELINE_H
+#define Py_JIT_CORE_API_PIPELINE_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -58,4 +58,4 @@ _PyJitPassMeta_Enabled(const _PyJitPassMeta *m, uint32_t mask)
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_PIPELINE_H */
+#endif /* !Py_JIT_CORE_API_PIPELINE_H */

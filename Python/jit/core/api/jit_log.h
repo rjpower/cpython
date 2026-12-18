@@ -12,8 +12,8 @@
  * Plus standard printf specifiers (%d, %i, %u, %x, %X, %o, %p, %s, %c, %f,
  * %g, %e, width/precision/flags, length modifiers h/hh/l/ll/z/t/j, %%). */
 
-#ifndef Py_INTERNAL_JIT_LOG_H
-#define Py_INTERNAL_JIT_LOG_H
+#ifndef Py_JIT_CORE_API_LOG_H
+#define Py_JIT_CORE_API_LOG_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -126,4 +126,4 @@ extern void _PyJitLog_FormatCodeSymbol(char *buf, size_t sz,
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_LOG_H */
+#endif /* !Py_JIT_CORE_API_LOG_H */

@@ -363,8 +363,8 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         /* The facts of the type at that version: the rows that decide them
          * (lib/facts.rop), run on the operand */
         uint64_t bits = v.bits;
-        for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-            const _PyTraceFactInfo *info = &_PyTrace_Facts[b];
+        for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+            const _PyJitFactInfo *info = &_PyJit_Facts[b];
             _PyTraceRet ret;
             if (info->versioned && _PyJitFold_CallRow(info->decider, &bits, &ret) == 0 &&
                 (ret.payload & 1)) {

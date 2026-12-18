@@ -5,8 +5,8 @@
  * that are overwritten or zero-cleared later in the same block with no
  * intervening non-guard observer or frame barrier.
  *
- * Each intervening guard gets real _PyTraceHome entries attached to its
- * _PyTraceSnap (b->ir->snaps[g]) with _PyTRACE_RESTORE_STORE semantics.
+ * Each intervening guard gets real _PyJitHome entries attached to its
+ * _PyJitSnap (b->ir->snaps[g]) with _PyJIT_RESTORE_STORE semantics.
  * Hot-path intermediate temp stores (and matching final zero-clears when the
  * temp slot is proven zero on entry to the store chain) are skipped in the
  * hot code stream and materialized exclusively in deduplicated cold exit
@@ -153,7 +153,7 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
  * Returns 0 on success, -1 on OOM. */
 static int
 mj_snap_attach_ir_homes(_PyJitIR *ir, uint16_t g,
-                        const _PyTraceHome *homes, uint16_t nhomes)
+                        const _PyJitHome *homes, uint16_t nhomes)
 {
     assert(g < ir->nsnaps);
     assert(ir->snaps[g].nhomes == 0);
@@ -166,10 +166,10 @@ mj_snap_attach_ir_homes(_PyJitIR *ir, uint16_t g,
         while (want < need) {
             want *= 2u;
         }
-        _PyTraceHome *more = _PyJitZone_Grow(
+        _PyJitHome *more = _PyJitZone_Grow(
             ir->zone, ir->homes,
-            (size_t)ir->homes_cap * sizeof(_PyTraceHome),
-            (size_t)want * sizeof(_PyTraceHome));
+            (size_t)ir->homes_cap * sizeof(_PyJitHome),
+            (size_t)want * sizeof(_PyJitHome));
         if (more == NULL) {
             return -1;
         }
@@ -178,14 +178,14 @@ mj_snap_attach_ir_homes(_PyJitIR *ir, uint16_t g,
     }
     ir->snaps[g].homes = ir->nhomes;
     ir->snaps[g].nhomes = nhomes;
-    memcpy(&ir->homes[ir->nhomes], homes, (size_t)nhomes * sizeof(_PyTraceHome));
+    memcpy(&ir->homes[ir->nhomes], homes, (size_t)nhomes * sizeof(_PyJitHome));
     ir->nhomes = need;
     return 0;
 }
 
 typedef struct {
     uint16_t nhomes;
-    _PyTraceHome homes[MJ_SNAP_MAX_HOMES];
+    _PyJitHome homes[MJ_SNAP_MAX_HOMES];
 } MJSnapGuardBuf;
 
 static int
@@ -216,11 +216,11 @@ mj_snap_build_block_barriers(MJMethod *m, const MJBlock *b,
                 {
                     if (b->always_int_slots & (UINT64_C(1) << fsl)) {
                         _PyJitFacts_SeedFact(&facts, (_PyJitRef)fk,
-                                             _PyTRACE_FACT_INLINE_INT);
+                                             _PyJIT_FACT_INLINE_INT);
                     }
                     else if (b->always_float_slots & (UINT64_C(1) << fsl)) {
                         _PyJitFacts_SeedFact(&facts, (_PyJitRef)fk,
-                                             _PyTRACE_FACT_INLINE_FLOAT);
+                                             _PyJIT_FACT_INLINE_FLOAT);
                     }
                 }
             }
@@ -399,10 +399,10 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
                     }
                     uint16_t g = jins->snap;
                     assert(gbuf[g].nhomes < MJ_SNAP_MAX_HOMES);
-                    gbuf[g].homes[gbuf[g].nhomes++] = (_PyTraceHome){
+                    gbuf[g].homes[gbuf[g].nhomes++] = (_PyJitHome){
                         .slot = (uint16_t)sl,
                         .frame = 0,
-                        .restore = _PyTRACE_RESTORE_STORE,
+                        .restore = _PyJIT_RESTORE_STORE,
                         .value = val_k,
                     };
                     any_snap_homes = 1;
@@ -433,7 +433,7 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
         return 0;
     }
 
-    /* Commit collected per-guard _PyTraceHome slices onto b->ir->snaps[]. */
+    /* Commit collected per-guard _PyJitHome slices onto b->ir->snaps[]. */
     if (any_snap_homes) {
         for (uint16_t g = 0; g < b->nguards; g++) {
             if (gbuf[g].nhomes == 0) {
@@ -530,7 +530,7 @@ _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
         if (ins->snap == _PyJIT_NO_SNAP) {
             continue;
         }
-        const _PyTraceSnap *s = _PyMethodJit_GuardSnap(b, ins->snap);
+        const _PyJitSnap *s = _PyMethodJit_GuardSnap(b, ins->snap);
         if (s->nhomes == 0) {
             continue;
         }
@@ -540,11 +540,11 @@ _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
          * the guard exit stub. */
         uint32_t live_until = (k + 1u < nins) ? (k + 1u) : nins;
         for (uint32_t h = 0; h < s->nhomes; h++) {
-            const _PyTraceHome *hm = &ir->homes[s->homes + h];
+            const _PyJitHome *hm = &ir->homes[s->homes + h];
             _PyJitRef v = hm->value;
             assert(v < k);
             assert(hm->frame == 0);
-            assert(hm->restore == _PyTRACE_RESTORE_STORE);
+            assert(hm->restore == _PyJIT_RESTORE_STORE);
             assert((int)hm->slot >= nfixed && hm->slot < MJ_DEAD_STORE_SLOTS);
             assert(ir->ins[v].rep == _PyJIT_REP_WORD);
             if (end[v] < live_until) {
@@ -594,7 +594,7 @@ _PyMethodSnap_CaptureExits(const _PyJitCodegen *c, const MJBlock *b,
             continue;
         }
         uint16_t g = c->exits[ei].snap;
-        const _PyTraceSnap *s = _PyMethodJit_GuardSnap(b, g);
+        const _PyJitSnap *s = _PyMethodJit_GuardSnap(b, g);
         if (s->nhomes == 0) {
             captured[rel].nhomes = 0;
             continue;
@@ -603,11 +603,11 @@ _PyMethodSnap_CaptureExits(const _PyJitCodegen *c, const MJBlock *b,
         MJSnapCaptured *dst = &captured[rel];
         dst->nhomes = (uint16_t)s->nhomes;
         for (uint32_t h = 0; h < s->nhomes; h++) {
-            const _PyTraceHome *hm = &ir->homes[s->homes + h];
+            const _PyJitHome *hm = &ir->homes[s->homes + h];
             _PyJitRef v = hm->value;
             assert(v < k);
             assert((int)hm->slot >= nfixed && hm->slot < MJ_DEAD_STORE_SLOTS);
-            assert(hm->restore == _PyTRACE_RESTORE_STORE);
+            assert(hm->restore == _PyJIT_RESTORE_STORE);
             MJSnapEmitHome eh;
             memset(&eh, 0, sizeof(eh));
             eh.slot = hm->slot;
@@ -718,11 +718,11 @@ _PyMethodSnap_EmitStubs(_PyJitCodegen *c, const MJSnapStubList *list)
         _PyJitAsm_Bind(&c->a, st->stub_label);
         for (uint16_t h = 0; h < st->nhomes; h++) {
             const MJSnapEmitHome *eh = &st->homes[h];
-            assert(eh->restore == _PyTRACE_RESTORE_STORE);
+            assert(eh->restore == _PyJIT_RESTORE_STORE);
             _PyMethodTarget_EmitFrameSlotStoreLoc(
                 c, eh->slot, eh->loc, eh->is_const, eh->const_val);
         }
-        _PyTraceTarget_Jump(c, st->tgt_label);
+        _PyJitTarget_Jump(c, st->tgt_label);
     }
 }
 

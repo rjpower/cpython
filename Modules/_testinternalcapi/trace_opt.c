@@ -15,7 +15,7 @@
 
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "jit_trace.h"           // _PyTrace_Compile()
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 #include "jit_zone.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -49,9 +49,9 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
         if (proto.snap != _PyJIT_NO_SNAP) {
             uint16_t s = proto.snap;
             if (snap_to[s] == _PyJIT_NO_SNAP) {
-                const _PyTraceSnap *snap = &ir->snaps[s];
-                _PyTraceSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
-                _PyTraceHome homes[256];
+                const _PyJitSnap *snap = &ir->snaps[s];
+                _PyJitSnapFrame frames[_PyTrace_MAX_DEPTH + 1];
+                _PyJitHome homes[256];
                 _PyJitRef releases[256];
                 if (snap->nhomes > 256 || snap->nreleases > 256 ||
                     snap->nframes > Py_ARRAY_LENGTH(frames)) {
@@ -65,9 +65,9 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
                     homes[h] = ir->homes[snap->homes + h];
                     homes[h].value = to[homes[h].value];
                     /* A counted home of an owner stays counted */
-                    if (homes[h].restore != _PyTRACE_RESTORE_KEEP &&
+                    if (homes[h].restore != _PyJIT_RESTORE_KEEP &&
                         homes[h].value < out->nins &&
-                        !(homes[h].restore == _PyTRACE_RESTORE_DUP &&
+                        !(homes[h].restore == _PyJIT_RESTORE_DUP &&
                           out->ins[homes[h].value].own == _PyJIT_OWN_OWNED)) {
                         homes[h].restore = _PyJitIR_RestoreOf(out, homes[h].value);
                     }
@@ -137,13 +137,13 @@ describe_ins(const _PyJitIR *ir, uint32_t k)
 static PyObject *
 describe_snap(const _PyJitIR *ir, uint32_t i)
 {
-    const _PyTraceSnap *s = &ir->snaps[i];
+    const _PyJitSnap *s = &ir->snaps[i];
     PyObject *homes = PyTuple_New(s->nhomes);
     if (homes == NULL) {
         return NULL;
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyTraceHome *home = &ir->homes[s->homes + h];
+        const _PyJitHome *home = &ir->homes[s->homes + h];
         PyObject *t = Py_BuildValue("(iiis)", home->slot, home->value, home->frame,
                                     _PyTestCapi_TraceRestores[home->restore]);
         if (t == NULL) {

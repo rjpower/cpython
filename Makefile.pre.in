@@ -532,6 +532,7 @@ PYTHON_OBJS=	\
 		Python/jit/ir/simplify.o \
 		Python/jit/ir/intrinsics.o \
 		Python/jit/ir/intrinsic_emit.o \
+		Python/jit/ir/verify.o \
 		Python/jit/target/abi.o \
 		Python/jit/target/alloc.o \
 		Python/jit/target/backend.o \
@@ -576,6 +577,7 @@ PYTHON_OBJS=	\
 		Python/jit/trace/record.o \
 		Python/jit/trace/exit.o \
 		Python/jit/trace/eval.o \
+		Python/jit/trace/passes/analysis.o \
 		Python/jit/trace/passes/dce.o \
 		Python/jit/trace/passes/fold.o \
 		Python/jit/trace/passes/mem.o \
@@ -3515,7 +3517,6 @@ JIT_IR_API_HEADERS= \
 		$(srcdir)/Python/jit/ir/api/jit_simplify.h \
 		$(srcdir)/Python/jit/ir/api/jit_intrinsics.h \
 		$(srcdir)/Python/jit/ir/api/jit_intrinsic_emit.h \
-		$(srcdir)/Python/jit/ir/api/jit_pass.h \
 		$(srcdir)/Python/jit/generated/generated_jit_ops.h \
 		$(srcdir)/Python/jit/generated/generated_jit_views.h
 
@@ -3536,7 +3537,8 @@ JIT_METHOD_API_HEADERS= \
 		$(srcdir)/Python/jit/method/api/jit_method.h
 
 JIT_TRACE_API_HEADERS= \
-		$(srcdir)/Python/jit/trace/api/jit_trace.h
+		$(srcdir)/Python/jit/trace/api/jit_trace.h \
+		$(srcdir)/Python/jit/trace/api/jit_trace_pass.h
 
 # RegCFG (isolated from flat Python/; only regcfg.c sees core/api for jit_log.h)
 Python/regcfg/regcfg.o: $(srcdir)/Python/regcfg/regcfg.c
@@ -3568,9 +3570,9 @@ Python/jit/core/jit.o: $(srcdir)/Python/jit/core/jit.c \
 Python/jit/core/asm.o: $(srcdir)/Python/jit/core/asm.c $(JIT_CORE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
-Python/jit/core/config.o: $(srcdir)/Python/jit/core/config.c $(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+Python/jit/core/config.o: $(srcdir)/Python/jit/core/config.c $(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TRACE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
-	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_IR_API_INC) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_IR_API_INC) $(JIT_TRACE_API_INC) -o $@ $<
 Python/jit/core/log.o: $(srcdir)/Python/jit/core/log.c $(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) $(JIT_IR_API_INC) -o $@ $<
@@ -3620,6 +3622,10 @@ Python/jit/ir/intrinsics.o: $(srcdir)/Python/jit/ir/intrinsics.c \
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/intrinsic_emit.o: $(srcdir)/Python/jit/ir/intrinsic_emit.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/verify.o: $(srcdir)/Python/jit/ir/verify.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TEMPLATE_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 
@@ -3809,6 +3815,9 @@ Python/jit/trace/reduce.o: $(srcdir)/Python/jit/trace/reduce.c $(JIT_TRACE_BUILD
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/state.o: $(srcdir)/Python/jit/trace/state.c $(JIT_TRACE_BUILD_DEPS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
+Python/jit/trace/passes/analysis.o: $(srcdir)/Python/jit/trace/passes/analysis.c $(JIT_TRACE_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/passes/dce.o: $(srcdir)/Python/jit/trace/passes/dce.c $(JIT_TRACE_BASE_DEPS)

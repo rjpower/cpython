@@ -1,6 +1,6 @@
 """The declarations the trace compiler trusts, tested by running the rows.
 
-The generator's contract table (rop_trace_ops.contract_tests) names every
+The generator's contract table (rop_jit_ops.contract_tests) names every
 leaf or primitive with `test(...) decides` and every one that `ensures`
 facts.  Each row runs through its evaluation adapter, the one the log
 compiler's fold calls, on a corpus of operands, and its declared facts are
@@ -39,14 +39,14 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_check
     import rop_record
     import rop_syntax
-    import rop_trace_ops
+    import rop_jit_ops
     import rop_verify
 
 capi = _testinternalcapi
 ROOT = Path(test_tools.basepath)
-F = rop_trace_ops.Fact
-Rep = rop_trace_ops.Rep
-RESULT = rop_trace_ops.RESULT
+F = rop_jit_ops.Fact
+Rep = rop_jit_ops.Rep
+RESULT = rop_jit_ops.RESULT
 
 INT_MIN, INT_MAX = -2**50, 2**50 - 1    # Py_INT_MIN, Py_INT_MAX
 INT_SHIFT = 13                          # Py_INT_SHIFT
@@ -310,7 +310,7 @@ def check_row(row):
 
 
 def contract_rows(program):
-    return [row for row in rop_trace_ops.contract_tests(program)
+    return [row for row in rop_jit_ops.contract_tests(program)
             if row.excluded is None and row.name not in UNCHECKABLE]
 
 
@@ -333,7 +333,7 @@ class ContractTableTests(unittest.TestCase):
     def setUpClass(cls):
         cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         assert not cls.program.diagnostics
-        cls.table = rop_trace_ops.contract_tests(cls.program)
+        cls.table = rop_jit_ops.contract_tests(cls.program)
 
     def test_the_table_names_the_trusted_rows(self):
         names = {row.name for row in self.table}
@@ -673,45 +673,45 @@ class HonestyScopeTests(unittest.TestCase):
 
 class TraceOpMetadataTests(unittest.TestCase):
     def test_frame_allocate_declares_skip_imm_aspect(self):
-        op = next(o for o in rop_trace_ops.BUILTIN_OPS
+        op = next(o for o in rop_jit_ops.BUILTIN_OPS
                   if o.name == rop_check.FRAME_ALLOCATE)
         self.assertEqual(op.imm, "skip")
-        aspects = rop_trace_ops.op_aspects(op.name, op.cases, op.effects, op.test_only)
-        self.assertTrue(aspects & rop_trace_ops.Aspect.HAS_IMM)
+        aspects = rop_jit_ops.op_aspects(op.name, op.cases, op.effects, op.test_only)
+        self.assertTrue(aspects & rop_jit_ops.Aspect.HAS_IMM)
 
     def test_rejoining_cold_ensure_ops_declare_write_effects_and_dce_root(self):
         program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         self.assertFalse(program.diagnostics)
         ensure = program.externs["obj.ListEnsureRoom"]
         eff_map = {e.effect: set(e.fields) for e in ensure.contract.effects}
-        self.assertEqual(eff_map[rop_trace_ops.Effect.reads], {"List.size", "List.allocated"})
-        self.assertEqual(eff_map[rop_trace_ops.Effect.writes], {"List.items", "List.allocated"})
-        self.assertIn(rop_trace_ops.Effect.allocates, eff_map)
+        self.assertEqual(eff_map[rop_jit_ops.Effect.reads], {"List.size", "List.allocated"})
+        self.assertEqual(eff_map[rop_jit_ops.Effect.writes], {"List.items", "List.allocated"})
+        self.assertIn(rop_jit_ops.Effect.allocates, eff_map)
 
-        machine = rop_trace_ops.machine_ops(program)
+        machine = rop_jit_ops.machine_ops(program)
         self.assertIn("obj.ListEnsureRoom", machine)
         self.assertIn("trace.ColdCallIfFalse", machine)
 
-        cold_op = next(o for o in rop_trace_ops.TRACE_OPS
+        cold_op = next(o for o in rop_jit_ops.TRACE_OPS
                        if o.name == "trace.ColdCallIfFalse")
-        self.assertIn(rop_trace_ops.Effect.writes, cold_op.effects)
-        self.assertIn(rop_trace_ops.Effect.allocates, cold_op.effects)
-        aspects = rop_trace_ops.op_aspects(
+        self.assertIn(rop_jit_ops.Effect.writes, cold_op.effects)
+        self.assertIn(rop_jit_ops.Effect.allocates, cold_op.effects)
+        aspects = rop_jit_ops.op_aspects(
             cold_op.name, cold_op.cases, cold_op.effects, cold_op.test_only)
-        self.assertTrue(aspects & rop_trace_ops.Aspect.DCE_ROOT)
+        self.assertTrue(aspects & rop_jit_ops.Aspect.DCE_ROOT)
 
     def test_field_heap_class_and_op_writes_heap_table(self):
         program = rop_verify.load(rop_check.source_files())
         self.assertFalse(program.diagnostics)
-        HC = rop_trace_ops.HeapClass
-        all_fields = rop_trace_ops.fields(program)
-        field_hc = [rop_trace_ops.field_heap_class(lay, f) for lay, f in all_fields]
-        entries, _, _ = rop_trace_ops.table(program)
+        HC = rop_jit_ops.HeapClass
+        all_fields = rop_jit_ops.fields(program)
+        field_hc = [rop_jit_ops.field_heap_class(lay, f) for lay, f in all_fields]
+        entries, _, _ = rop_jit_ops.table(program)
         by_op = {e.name: e for e in entries}
 
         def op_writes_hc(name):
             e = by_op[name]
-            if e.writes is rop_trace_ops.ALL_FIELDS:
+            if e.writes is rop_jit_ops.ALL_FIELDS:
                 return HC.CONTAINERS | HC.SHAPES | HC.PYTHON
             acc = HC.NONE
             for fi in e.writes:

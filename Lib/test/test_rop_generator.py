@@ -28,7 +28,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_rules
     import rop_syntax
     import rop_templates
-    import rop_trace_ops
+    import rop_jit_ops
     import rop_verify
 
 ROOT = Path(test_tools.basepath)
@@ -86,7 +86,7 @@ def _templates():
 
 @functools.cache
 def _trace_ops_table():
-    return rop_trace_ops.table(_program())
+    return rop_jit_ops.table(_program())
 
 
 @functools.cache
@@ -1888,7 +1888,7 @@ rule fact_guard in fold
         self.assertIn("_PyJIT_REWRITE_TEMP0", patterns)
         self.assertIn("_PyJitSimplify_IsNonNeg(ir,", patterns)
         self.assertIn("_pyjit_pat_is_const(ir, v.b, -1LL)", patterns)
-        self.assertIn("fq->query(fq->ctx, _PyTRACE_FACT_INLINE_INT", patterns)
+        self.assertIn("fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT", patterns)
         self.assertIn("fq->out_from_in", patterns)
         rbuf = io.StringIO()
         rop_rules.write_rules(rbuf, program, ["r.rop"])
@@ -1925,14 +1925,14 @@ class MachineTests(unittest.TestCase):
 
     def test_the_rows_make_the_ops_machine_lowered(self):
         program = rop_check.check([rop_syntax.parse(RULE_ROWS, "m.rop"), LAYOUTS, *FACTS])
-        lowering = {e.name: e.lowering for e in rop_trace_ops.table(program)[0]}
-        self.assertIs(lowering["val.Mix"], rop_trace_ops.Lowering.CALL)
+        lowering = {e.name: e.lowering for e in rop_jit_ops.table(program)[0]}
+        self.assertIs(lowering["val.Mix"], rop_jit_ops.Lowering.CALL)
         program = self.program()
         self.assertEqual(program.diagnostics, ())
         self.assertEqual(rop_machine.check(program), ())
-        lowering = {e.name: e.lowering for e in rop_trace_ops.table(program)[0]}
-        self.assertIs(lowering["val.Mix"], rop_trace_ops.Lowering.MACHINE)
-        self.assertIs(lowering["val.Box"], rop_trace_ops.Lowering.CALL)
+        lowering = {e.name: e.lowering for e in rop_jit_ops.table(program)[0]}
+        self.assertIs(lowering["val.Mix"], rop_jit_ops.Lowering.MACHINE)
+        self.assertIs(lowering["val.Box"], rop_jit_ops.Lowering.CALL)
 
     def test_the_neutral_rows_are_written(self):
         out = io.StringIO()
@@ -1948,16 +1948,16 @@ class MachineTests(unittest.TestCase):
         rop_machine.write_x64(out, self.program(), ["m.rop"])
         rows = [line for line in out.getvalue().splitlines() if line.startswith("    [")]
         self.assertEqual(sorted(rows), [
-            "    [_PyJIT_OP_arith_Widen] = {.clobbers = {[_PyTRACE_GPR] = BIT(RAX), "
-            "[_PyTRACE_FPR] = BIT(3)}, .lower = lower_doubles},",
+            "    [_PyJIT_OP_arith_Widen] = {.clobbers = {[_PyJIT_GPR] = BIT(RAX), "
+            "[_PyJIT_FPR] = BIT(3)}, .lower = lower_doubles},",
             "    [_PyJIT_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
             "    [_PyJIT_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
         out_a64 = io.StringIO()
         rop_machine.write_aarch64(out_a64, self.program(), ["m.rop"])
         rows_a64 = [line for line in out_a64.getvalue().splitlines() if line.startswith("    [")]
         self.assertEqual(sorted(rows_a64), [
-            "    [_PyJIT_OP_arith_Widen] = {.clobbers = {[_PyTRACE_GPR] = BIT(0), "
-            "[_PyTRACE_FPR] = BIT(3)}, .lower = lower_doubles},",
+            "    [_PyJIT_OP_arith_Widen] = {.clobbers = {[_PyJIT_GPR] = BIT(0), "
+            "[_PyJIT_FPR] = BIT(3)}, .lower = lower_doubles},",
             "    [_PyJIT_OP_own_Dup] = {.clobbers = {}, .lower = lower_count},",
             "    [_PyJIT_OP_val_Mix] = {.clobbers = {}, .lower = lower_compare},"])
 
@@ -2031,7 +2031,7 @@ class MachineTests(unittest.TestCase):
         a64_lowers = {lo.op: lo for lo in rop_machine.lower_rows(program) if lo.target == "aarch64"}
         self.assertEqual(set(machines), set(x64_lowers))
         self.assertEqual(set(machines), set(a64_lowers))
-        self.assertEqual(set(machines), rop_trace_ops.machine_ops(program))
+        self.assertEqual(set(machines), rop_jit_ops.machine_ops(program))
         # What an encoding fixes: a variable shift is in cl, a division in rdx:rax
         for op, regs in (("arith.Shl", ("rcx",)), ("arith.Shr", ("rcx",)),
                          ("arith.FloorDivChecked", ("rax", "rdx")),
@@ -2084,8 +2084,8 @@ class SufficientTests(unittest.TestCase):
     def test_the_table_carries_each_set_by_operand(self):
         program = self.program(self.CLAUSE)
         self.assertEqual(program.diagnostics, ())
-        entry = {e.name: e for e in rop_trace_ops.table(program)[0]}["val.Mixed"]
-        F = rop_trace_ops.Fact
+        entry = {e.name: e for e in rop_jit_ops.table(program)[0]}["val.Mixed"]
+        F = rop_jit_ops.Fact
         self.assertEqual(entry.sufficient,
                          ((0, 0, frozenset({F.INLINE_FLOAT})), (0, 1, frozenset({F.INLINE_NUMBER})),
                           (1, 0, frozenset({F.INLINE_NUMBER})), (1, 1, frozenset({F.INLINE_FLOAT}))))
@@ -2101,7 +2101,7 @@ class SufficientTests(unittest.TestCase):
     def test_decides_after_the_sets(self):
         program = self.program(self.CLAUSE + " decides")
         self.assertEqual(program.diagnostics, ())
-        entry = {e.name: e for e in rop_trace_ops.table(program)[0]}["val.Mixed"]
+        entry = {e.name: e for e in rop_jit_ops.table(program)[0]}["val.Mixed"]
         self.assertTrue(entry.sufficient_decides)
         parsed = rop_syntax.parse(SUFFICIENT.replace("TEST", self.CLAUSE + " decides"), "s.rop")
         text = printed(parsed, parsed.decls[0])
@@ -2141,8 +2141,8 @@ class VersionedFactTests(unittest.TestCase):
         self.assertEqual(printed(parsed, parsed.decls[0]), src.rstrip("\n"))
 
     def test_each_is_logged_through_the_row_that_decides_it(self):
-        F = rop_trace_ops.Fact
-        self.assertEqual(rop_trace_ops.versioned_deciders(self.program),
+        F = rop_jit_ops.Fact
+        self.assertEqual(rop_jit_ops.versioned_deciders(self.program),
                          {F.ITER_SELF: "obj.IterSelf", F.ITER_BY_INDEX: "obj.IterByIndex",
                           F.HAS_ITERNEXT_VALUE: "obj.HasIternextValue"})
 
@@ -2172,7 +2172,7 @@ class HasLengthTests(unittest.TestCase):
 
     def test_the_log_selects_by_the_type_only(self):
         program = _program()
-        F = rop_trace_ops.Fact
+        F = rop_jit_ops.Fact
         for arm, ty in (("Unpack.Tuple", "PyTuple_Type"), ("Unpack.List", "PyList_Type")):
             with self.subTest(arm=arm):
                 self.assertTrue(rop_templates.admission_decided(program, program.arms[arm]))
@@ -2615,7 +2615,7 @@ class TraceContractTests(unittest.TestCase):
         cls.products = products()
         tpls, _, _ = _templates()
         cls.tpls = {t.arm: t for t in tpls}
-        cls.entries = {rop_trace_ops.op_id(e.name): e
+        cls.entries = {rop_jit_ops.op_id(e.name): e
                        for e in _trace_ops_table()[0]}
 
     def ops_of(self, tpl):
@@ -2692,7 +2692,7 @@ class TraceContractTests(unittest.TestCase):
             with self.subTest(line=line):
                 products = edited_products("calls.rop", [(line + "\n", line + " inlines\n")],
                                            arms=(name,))
-                with self.assertRaisesRegex(rop_trace_ops.ContractError,
+                with self.assertRaisesRegex(rop_jit_ops.ContractError,
                                             f"{name}: declared inlines, but {why}"):
                     rop_templates.build_all(products)
 
@@ -2719,7 +2719,7 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
 
 // The cached one-character string of an ASCII character at an in-bounds index"""),
         ], arms=("GetItem.UnicodeAsciiChar",))
-        with self.assertRaisesRegex(rop_trace_ops.ContractError,
+        with self.assertRaisesRegex(rop_jit_ops.ContractError,
                                     "obj.UnicodeAsciiChar: requires obj.InBounds"):
             rop_templates.build_all(products)
 
@@ -2770,7 +2770,7 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
         self.assertIn("is not settled by the log", after.reason)
 
     def test_admission_is_decided_by_declared_facts(self):
-        F = rop_trace_ops.Fact
+        F = rop_jit_ops.Fact
         program = self.products.program
         decided = {arm: rop_templates.admission_decided(program, program.arms[arm])
                    for arm in ("TestBranch.Set_CONTAINS", "TestBranch.Dict_CONTAINS",
@@ -2961,7 +2961,7 @@ class TestDecidesTests(unittest.TestCase):
     def entry(self, text):
         program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
-        return {e.name: e for e in rop_trace_ops.table(program)[0]}["val.IsInt"]
+        return {e.name: e for e in rop_jit_ops.table(program)[0]}["val.IsInt"]
 
     def test_the_keyword_sets_tests_decide(self):
         self.assertFalse(self.entry(SHARED).tests_decide)
@@ -2984,13 +2984,13 @@ class TestDecidesTests(unittest.TestCase):
 
     def test_a_kind_guard_decides(self):
         guards = rop_templates.kind_guards(self.program, self.entries)
-        by_id = {rop_trace_ops.op_id(n): e for n, e in self.entries.items()}
+        by_id = {rop_jit_ops.op_id(n): e for n, e in self.entries.items()}
         for tag, (op, n) in guards.items():
             with self.subTest(tag=tag):
                 self.assertTrue(by_id[op].tests_decide)
         program = mutated_program("val.rop", "test(val.IsObject(v)) decides",
                                   "test(val.IsObject(v))")
-        entries = rop_trace_ops.table(program)[0]
+        entries = rop_jit_ops.table(program)[0]
         mutated = rop_templates.kind_guards(program, {e.name: e for e in entries})
         self.assertNotEqual(mutated, guards)
 
@@ -3003,7 +3003,7 @@ class TestDecidesTests(unittest.TestCase):
 
 
 class TraceOpNamesTests(unittest.TestCase):
-    """The trace IR's operand names and views (rop_trace_ops, jit.md §4.3)"""
+    """The trace IR's operand names and views (rop_jit_ops, jit.md §4.3)"""
 
     @classmethod
     def setUpClass(cls):
@@ -3011,10 +3011,10 @@ class TraceOpNamesTests(unittest.TestCase):
         cls.entries = {e.name: e for e in _trace_ops_table()[0]}
 
     def view(self, name):
-        return "\n".join(rop_trace_ops.view_lines(self.entries[name]))
+        return "\n".join(rop_jit_ops.view_lines(self.entries[name]))
 
     def build(self, name):
-        return "\n".join(rop_trace_ops.builder_lines(self.entries[name]))
+        return "\n".join(rop_jit_ops.builder_lines(self.entries[name]))
 
     def test_every_operand_has_a_name(self):
         for e in self.entries.values():
@@ -3033,10 +3033,10 @@ class TraceOpNamesTests(unittest.TestCase):
                 continue
             with self.subTest(op=name):
                 # A value-span parameter expands to (ptr, length), and an out
-                # slot is the last operand (rop_trace_ops).
+                # slot is the last operand (rop_jit_ops).
                 expected = []
-                for p in rop_trace_ops.wired_params(row):
-                    if rop_trace_ops.value_span(p.type) is not None:
+                for p in rop_jit_ops.wired_params(row):
+                    if rop_jit_ops.value_span(p.type) is not None:
                         expected.extend((p.name, f"{p.name}_n"))
                     else:
                         expected.append(p.name)
@@ -3050,9 +3050,9 @@ class TraceOpNamesTests(unittest.TestCase):
                            (("a", "if"), None), (("a", "1b"), None)):
             with self.subTest(names=names, imm=imm):
                 bad = dataclasses.replace(e, names=names, imm=imm)
-                with self.assertRaises(rop_trace_ops.OpNamesError):
-                    rop_trace_ops.check_names([bad])
-        rop_trace_ops.check_names([e])
+                with self.assertRaises(rop_jit_ops.OpNamesError):
+                    rop_jit_ops.check_names([bad])
+        rop_jit_ops.check_names([e])
 
     def test_frame_flags(self):
         """new_frame from a declared NewFrame result; dead_frame, the
@@ -3180,7 +3180,7 @@ class BuildBodyTests(unittest.TestCase):
 
     def test_the_gil_templates_call_no_list_extern(self):
         tpls, _, _ = _templates()
-        entries = {rop_trace_ops.op_id(e.name): e.name
+        entries = {rop_jit_ops.op_id(e.name): e.name
                    for e in _trace_ops_table()[0]}
         for arm in ("ForIter.List", "GetItem.ListIndex", "Unpack.List", "Unpack.Tuple"):
             tpl = next(t for t in tpls if t.arm == arm)
@@ -3195,7 +3195,7 @@ class BuildBodyTests(unittest.TestCase):
 
 
 class TraceCallTests(unittest.TestCase):
-    """How a trace calls a row's C function directly (rop_trace_ops, the
+    """How a trace calls a row's C function directly (rop_jit_ops, the
     module docstring): a struct by value, a span's held case, a struct
     payload or second payload word in the out slot, the outcome table, and
     the C type of every handle a row passes"""
@@ -3208,7 +3208,7 @@ class TraceCallTests(unittest.TestCase):
 
     def adapter(self, row):
         e = self.entries[row]
-        return "\n".join(rop_trace_ops.adapter_lines(self.calls[e.callee], e.callee,
+        return "\n".join(rop_jit_ops.adapter_lines(self.calls[e.callee], e.callee,
                                                      self.program))
 
     def outcomes(self, row):
@@ -3218,39 +3218,39 @@ class TraceCallTests(unittest.TestCase):
 
     def test_struct_payload_is_its_out_slot(self):
         e = self.entries["fb.PolyMethod"]
-        self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
+        self.assertIs(e.lowering, rop_jit_ops.Lowering.CALL)
         self.assertEqual(e.names[-1], "out_slot")
-        self.assertEqual(e.args[-1], rop_trace_ops.Rep.PTR)
+        self.assertEqual(e.args[-1], rop_jit_ops.Rep.PTR)
         self.assertEqual((e.struct, e.out), ("_PyAttrRecipe", "_PyAttrRecipe"))
-        self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE))
-        self.assertIs(e.out_kind, rop_trace_ops.OutKind.SLOT)
+        self.assertEqual(e.cases, (rop_jit_ops.Rep.PTR, rop_jit_ops.Rep.NONE))
+        self.assertIs(e.out_kind, rop_jit_ops.OutKind.SLOT)
         self.assertEqual(self.outcomes("fb.PolyMethod"),
                          [((("TRUE", "R0"),), "SLOT"), ((("FALSE", "R0"),), "NONE")])
         self.assertIn("(_PyAttrRecipe *)(uintptr_t)args[3])", self.adapter("fb.PolyMethod"))
         # The call writes the recipe's fields
-        index = rop_trace_ops.field_index(self.program)
+        index = rop_jit_ops.field_index(self.program)
         self.assertIn(index["AttrRecipe.type_version"], e.writes)
 
     def test_struct_operand_is_by_value(self):
         e = self.entries["obj.ValueGetsetRead"]
-        self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
+        self.assertIs(e.lowering, rop_jit_ops.Lowering.CALL)
         self.assertEqual(e.structs, 0b1)
         self.assertIsNone(e.out)
         self.assertIn("_PyAttr_GetSetRead(*(const _PyAttrRecipe *)(uintptr_t)args[0], "
                       "(PyValueBorrow){args[1]})", self.adapter("obj.ValueGetsetRead"))
         self.assertIn("_PyTRACE_CS_AGG(sizeof(_PyAttrRecipe), 0)",
-                      rop_trace_ops.call_csig(self.calls[e.callee]))
+                      rop_jit_ops.call_csig(self.calls[e.callee]))
 
     def test_span_that_holds_is_the_case_after_the_declared(self):
         e = self.entries["obj.ListCopyItems"]
-        self.assertEqual(e.cases, (rop_trace_ops.Rep.PTR, rop_trace_ops.Rep.NONE,
-                                   rop_trace_ops.Rep.NONE, rop_trace_ops.Rep.WORD))
+        self.assertEqual(e.cases, (rop_jit_ops.Rep.PTR, rop_jit_ops.Rep.NONE,
+                                   rop_jit_ops.Rep.NONE, rop_jit_ops.Rep.WORD))
         self.assertEqual(e.owned, 0b1000)
         self.assertEqual(e.held, (3, 0))
         self.assertEqual(self.entries["obj.TupleItemsHeld"].held, (1, 0))
         # Through the out parameter: the span in the result area, its hold
         # (M1) what tells the held case from the declared one
-        self.assertIs(e.out_kind, rop_trace_ops.OutKind.AREA)
+        self.assertIs(e.out_kind, rop_jit_ops.OutKind.AREA)
         self.assertEqual(self.outcomes("obj.ListCopyItems"), [
             ((("ZERO", "R0"), ("NULL", "M1")), "M0"),
             ((("POSITIVE", "R0"),), "NONE"),
@@ -3267,7 +3267,7 @@ class TraceCallTests(unittest.TestCase):
 
     def test_second_payload_word_is_in_the_out_slot(self):
         e = self.entries["obj.IndexedStep"]
-        self.assertIs(e.lowering, rop_trace_ops.Lowering.CALL)
+        self.assertIs(e.lowering, rop_jit_ops.Lowering.CALL)
         self.assertEqual((e.struct, e.out), (None, "uint64_t"))
         self.assertEqual(e.names, ("it", "c", "out_slot"))
         self.assertIn("(PyValue *)(uintptr_t)args[2])", self.adapter("obj.IndexedStep"))
@@ -3284,7 +3284,7 @@ class TraceCallTests(unittest.TestCase):
                            ("frame.Poll", "(_PyInstr *)(uintptr_t)args[2]")):
             with self.subTest(row=row):
                 self.assertIs(self.entries[row].lowering,
-                              rop_trace_ops.Lowering.CALL)
+                              rop_jit_ops.Lowering.CALL)
                 self.assertIn(ctype, self.adapter(row))
 
     def test_refused_rows_by_class(self):
@@ -3303,8 +3303,8 @@ class TraceCallTests(unittest.TestCase):
     def test_restartable_extern_aspect_and_layouts(self):
         e = self.entries["obj.ListEnsureRoom"]
         self.assertTrue(e.restartable)
-        self.assertIn(rop_trace_ops.Aspect.RESTARTABLE, e.aspects)
-        index = rop_trace_ops.field_index(self.program)
+        self.assertIn(rop_jit_ops.Aspect.RESTARTABLE, e.aspects)
+        index = rop_jit_ops.field_index(self.program)
         for field_name in (
             "DictIter.dict", "DictIter.pos", "DictIter.len", "DictIter.used",
             "Dict.used", "DictKeys.log2_size", "DictKeys.indices",
@@ -3318,9 +3318,9 @@ class TraceCallTests(unittest.TestCase):
             self.assertIn(field_name, index)
 
     def test_static_field_heap_class_and_guard(self):
-        HC = rop_trace_ops.HeapClass
-        by_name = {f"{lay.name}.{f.name}": rop_trace_ops.field_heap_class(lay, f)
-                   for lay, f in rop_trace_ops.fields(self.program)}
+        HC = rop_jit_ops.HeapClass
+        by_name = {f"{lay.name}.{f.name}": rop_jit_ops.field_heap_class(lay, f)
+                   for lay, f in rop_jit_ops.fields(self.program)}
         for name in (
             "List.size", "List.items", "List.allocated",
             "Tuple.items",
@@ -3365,7 +3365,7 @@ class TraceCallTests(unittest.TestCase):
             member="items",
         )
         with self.assertRaisesRegex(ValueError, r"heap\(\.\.\.\) annotation"):
-            rop_trace_ops.field_heap_class(fake_lay, fake_field)
+            rop_jit_ops.field_heap_class(fake_lay, fake_field)
 
     def test_size_inline_is_macro_and_len_inlines_five_containers(self):
         self.assertNotIn("val.SizeInline", self.entries)
@@ -3387,12 +3387,12 @@ class TraceCallTests(unittest.TestCase):
 
     def test_iter22a_rop_templates_and_fastpaths(self):
         # ExceptMatch.Match, ExceptGroupMatch.Split, and GetAttr.PointerSlot
-        # must all lower to traceable templates (no _PyTRACE_TPL_UNSUPPORTED).
+        # must all lower to traceable templates (no _PyJIT_TPL_UNSUPPORTED).
         tpl_path = ROOT / "Python" / "jit" / "generated" / "generated_jit_templates.h"
         tpl_text = tpl_path.read_text(encoding="utf-8")
-        # Only the enum definition itself should mention _PyTRACE_TPL_UNSUPPORTED
+        # Only the enum definition itself should mention _PyJIT_TPL_UNSUPPORTED
         # (zero unsupported ops emitted into any arm template).
-        self.assertEqual(tpl_text.count("_PyTRACE_TPL_UNSUPPORTED"), 1)
+        self.assertEqual(tpl_text.count("_PyJIT_TPL_UNSUPPORTED"), 1)
         for arm_name in ("ExceptMatch.Match", "ExceptGroupMatch.Split",
                          "GetAttr.PointerSlot"):
             self.assertIn(arm_name, self.program.arms)

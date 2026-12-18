@@ -25,12 +25,12 @@
 static int
 is_span_build_arm(int arm)
 {
-    /* Span builders whose ROP op is a 1-outcome _PyTRACE_TPL_OP with an
-     * implicit OOM error case (info->ncases > 1): _PyTRACE_TPL_TAKE_SPAN sets
+    /* Span builders whose ROP op is a 1-outcome _PyJIT_TPL_OP with an
+     * implicit OOM error case (info->ncases > 1): _PyJIT_TPL_TAKE_SPAN sets
      * c->w.effect = 1 before the op, so _PyTraceExpand_Op would refuse the
      * post-effect snapshot, whereas _PyTraceExpand_SpanBuild emits it with
-     * _PyTRACE_SNAP_RAISE.  _PyTRACE_TPL_CASES builders (Build.Map, Build.Set,
-     * Function.Make) expand directly via _PyTRACE_TPL_TAKE_SPAN + expand_cases. */
+     * _PyJIT_SNAP_RAISE.  _PyJIT_TPL_CASES builders (Build.Map, Build.Set,
+     * Function.Make) expand directly via _PyJIT_TPL_TAKE_SPAN + expand_cases. */
     switch (arm) {
         case ROP_HANDLER_Build_List:
         case ROP_HANDLER_BuildText_Join:
@@ -56,9 +56,9 @@ is_residual_op_family(int family)
 const char *
 _PyTrace_TemplateReason(int handler, int *calls)
 {
-    const _PyTraceTpl *t = template_of(handler);
+    const _PyJitTpl *t = template_of(handler);
     *calls = t != NULL && t->calls;
-    return t == NULL ? "no arm" : _PyTrace_TplStrings[t->reason];
+    return t == NULL ? "no arm" : _PyJit_TplStrings[t->reason];
 }
 
 /* Whether candidate t of a generic word stands in for it on the logged
@@ -66,11 +66,11 @@ _PyTrace_TemplateReason(int handler, int *calls)
  * it fixes are the word's, it reads no feedback (its admission is by tag
  * tests alone), its admission facts decide its guards (t->decided: every
  * guard of its entry is a deciding test of what the log records), and the
- * logged facts satisfy every one (_PyTrace_TplAdmits).  A fact the log
+ * logged facts satisfy every one (_PyJit_TplAdmits).  A fact the log
  * lacks does not admit: the generic word stays, which is right for every
  * operand. */
 static int
-admits(compiler *c, const _PyTraceTpl *t)
+admits(compiler *c, const _PyJitTpl *t)
 {
     if (!t->decided) {
         return 0;
@@ -83,17 +83,17 @@ admits(compiler *c, const _PyTraceTpl *t)
         }
     }
     for (int i = 0; i < t->noperands; i++) {
-        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
-        if (o->kind == _PyTRACE_TPLOPD_FB) {
+        const _PyJitTplOperand *o = TPL_OPERAND(t, i);
+        if (o->kind == _PyJIT_TPLOPD_FB) {
             return 0;
         }
-        if (o->kind == _PyTRACE_TPLOPD_HOME && o->local && o->flag &&
+        if (o->kind == _PyJIT_TPLOPD_HOME && o->local && o->flag &&
             (int)((w[0] >> o->flag) & 1) != (o->local == 1)) {
             return 0;
         }
     }
     if (t->member != 0xFF) {
-        const _PyTraceTplOperand *o = TPL_OPERAND(t, t->member);
+        const _PyJitTplOperand *o = TPL_OPERAND(t, t->member);
         if ((int64_t)field_bits(w, o->offset, o->bits) != c->consts[t->member_value]) {
             return 0;
         }
@@ -103,7 +103,7 @@ admits(compiler *c, const _PyTraceTpl *t)
      * of one of its alternatives does */
     int group = 0, alt = 0, alt_holds = 1, group_holds = 0;
     for (int i = 0; i < t->nadmits; i++) {
-        const _PyTraceTplAdmit *a = &_PyTrace_TplAdmits[t->admits + i];
+        const _PyJitTplAdmit *a = &_PyJit_TplAdmits[t->admits + i];
         if (a->group != group || a->alt != alt) {
             group_holds |= alt_holds;
             if (a->group != group) {
@@ -134,10 +134,10 @@ admits(compiler *c, const _PyTraceTpl *t)
 /* Whether the logged facts do not contradict t's admission facts: a word
  * that holds t's arm and whose facts fail them missed (template_for_entry) */
 static int
-facts_admit(compiler *c, const _PyTraceTpl *t)
+facts_admit(compiler *c, const _PyJitTpl *t)
 {
     for (int i = 0; i < t->nadmits; i++) {
-        const _PyTraceTplAdmit *a = &_PyTrace_TplAdmits[t->admits + i];
+        const _PyJitTplAdmit *a = &_PyJit_TplAdmits[t->admits + i];
         if (a->group != 0) {
             /* An alternative is sufficient, not necessary */
             continue;
@@ -154,13 +154,13 @@ facts_admit(compiler *c, const _PyTraceTpl *t)
 
 /* The template of the generic arm of handler's family (the arm with
  * candidates), or NULL */
-static const _PyTraceTpl *
+static const _PyJitTpl *
 generic_template(int handler)
 {
     int family = _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
     for (int i = 0; i < ROP_NUM_ARMS; i++) {
-        if (_PyRop_Arms[i].family == family && _PyTrace_Templates[i].ncands > 0) {
-            return &_PyTrace_Templates[i];
+        if (_PyRop_Arms[i].family == family && _PyJit_Templates[i].ncands > 0) {
+            return &_PyJit_Templates[i];
         }
     }
     return NULL;
@@ -173,14 +173,14 @@ generic_template(int handler)
  * binding's.  t itself when the arm is not bound or the variant is not
  * traceable: it calls the body through the binding.  A word that adapted
  * after the log holds another arm's entry: refused. */
-static const _PyTraceTpl *
-bound_template(compiler *c, const _PyTraceTpl *t)
+static const _PyJitTpl *
+bound_template(compiler *c, const _PyJitTpl *t)
 {
-    int handler = ROP_FIRST_HANDLER + (int)(t - _PyTrace_Templates);
+    int handler = ROP_FIRST_HANDLER + (int)(t - _PyJit_Templates);
     const _PyIRWord *w = &c->act.words[c->w.entry->word];
     const _PyFbCall *fb = NULL;
-    for (int i = 0; i < _PyTRACE_TPL_NBOUND; i++) {
-        if (_PyTrace_BoundTemplates[i].handler != handler) {
+    for (int i = 0; i < _PyJIT_TPL_NBOUND; i++) {
+        if (_PyJit_BoundTemplates[i].handler != handler) {
             continue;
         }
         if (fb == NULL) {
@@ -189,8 +189,8 @@ bound_template(compiler *c, const _PyTraceTpl *t)
                 return NULL;
             }
             for (int j = 0; j < t->noperands && fb == NULL; j++) {
-                const _PyTraceTplOperand *o = TPL_OPERAND(t, j);
-                if (o->kind == _PyTRACE_TPLOPD_FB) {
+                const _PyJitTplOperand *o = TPL_OPERAND(t, j);
+                if (o->kind == _PyJIT_TPLOPD_FB) {
                     uint32_t k = (uint32_t)field_bits(w, o->offset, o->bits);
                     fb = (const _PyFbCall *)_PyIR_FbEntry(c->act.words, k);
                 }
@@ -199,8 +199,8 @@ bound_template(compiler *c, const _PyTraceTpl *t)
                 return t;
             }
         }
-        if (_PyTrace_BoundTemplates[i].binding == fb->bound.binding->id) {
-            const _PyTraceTpl *v = &_PyTrace_Templates[_PyTrace_BoundTemplates[i].slot];
+        if (_PyJit_BoundTemplates[i].binding == fb->bound.binding->id) {
+            const _PyJitTpl *v = &_PyJit_Templates[_PyJit_BoundTemplates[i].slot];
             if (!v->traceable || c->w.entry->missed) {
                 return t;
             }
@@ -223,20 +223,20 @@ bound_template(compiler *c, const _PyTraceTpl *t)
  * admission facts the log contradicts missed: the family's generic arm ran
  * it (as _PyEval_JitMiss does), which the log compiles as that arm's
  * admitted candidate. */
-static const _PyTraceTpl *
+static const _PyJitTpl *
 template_for_entry(compiler *c, int quiet)
 {
-    const _PyTraceTpl *t = template_of(c->w.entry->arm);
+    const _PyJitTpl *t = template_of(c->w.entry->arm);
     if (t == NULL) {
         (void)refuse(c, "handler %u has no arm", (unsigned)c->w.entry->arm);
         return NULL;
     }
-    const _PyTraceTpl *orig = t;
+    const _PyJitTpl *orig = t;
     int fam = _PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family;
     int skip_orig = c->w.entry->missed && t->ncands == 0 &&
                     (fam == ROP_FAMILY_Binary || fam == ROP_FAMILY_Add);
     if (t->traceable && t->ncands == 0 && (skip_orig || !facts_admit(c, t))) {
-        const _PyTraceTpl *g = generic_template(c->w.entry->arm);
+        const _PyJitTpl *g = generic_template(c->w.entry->arm);
         if (g != NULL) {
             t = g;
         }
@@ -246,7 +246,7 @@ template_for_entry(compiler *c, int quiet)
        admission facts do not cover what the call decides */
     for (int calls = 0; calls < 2; calls++) {
         for (int i = 0; i < t->ncands; i++) {
-            const _PyTraceTpl *cand = template_of(_PyTrace_TplCandidates[t->cands + i]);
+            const _PyJitTpl *cand = template_of(_PyJit_TplCandidates[t->cands + i]);
             if (cand != NULL && (!skip_orig || cand != orig) &&
                 cand->traceable && !cand->backedge && cand->calls == calls &&
                 admits(c, cand)) {
@@ -277,7 +277,7 @@ template_for_entry(compiler *c, int quiet)
         (void)refuse(c, "no candidate of the generic arm admits the logged facts");
     }
     else {
-        (void)refuse(c, "the arm is not traceable: %s", _PyTrace_TplStrings[t->reason]);
+        (void)refuse(c, "the arm is not traceable: %s", _PyJit_TplStrings[t->reason]);
     }
     return NULL;
 }
@@ -303,7 +303,7 @@ static const struct {
 };
 
 /* The template and block that run entry's call residually, or NULL */
-static const _PyTraceTpl *
+static const _PyJitTpl *
 residual_template(const _PyTraceLogEntry *entry, int *block)
 {
     int family = _PyRop_Arms[entry->arm - ROP_FIRST_HANDLER].family;
@@ -311,13 +311,13 @@ residual_template(const _PyTraceLogEntry *entry, int *block)
         if (residual_arms[i].family != family) {
             continue;
         }
-        const _PyTraceTpl *t = template_of(residual_arms[i].generic);
+        const _PyJitTpl *t = template_of(residual_arms[i].generic);
         /* The block that calls the native row (after it reads the callable) */
         for (int b = 0; t != NULL && b < t->nblocks; b++) {
-            const _PyTraceTplBlock *tb = TPL_BLOCK(t, b);
+            const _PyJitTplBlock *tb = TPL_BLOCK(t, b);
             for (int j = 0; j < tb->nops; j++) {
-                const _PyTraceTplOp *op = TPL_OP(t, tb->ops + j);
-                if (op->code == _PyTRACE_TPL_CASES && op->op == residual_arms[i].native) {
+                const _PyJitTplOp *op = TPL_OP(t, tb->ops + j);
+                if (op->code == _PyJIT_TPL_CASES && op->op == residual_arms[i].native) {
                     *block = b;
                     return t;
                 }
@@ -331,15 +331,15 @@ residual_template(const _PyTraceLogEntry *entry, int *block)
  * adaptation, so compiling it residually will not freeze an unadapted site
  * before the interpreter specialises it. */
 static int
-generic_tried_adapting(compiler *c, const _PyTraceTpl *own)
+generic_tried_adapting(compiler *c, const _PyJitTpl *own)
 {
     if ((int)IR_HANDLER(c->act.words[c->w.entry->word]) != c->w.entry->arm) {
         return 0;
     }
     const _PyIRWord *w = &c->act.words[c->w.entry->word];
     for (int j = 0; j < own->noperands; j++) {
-        const _PyTraceTplOperand *o = TPL_OPERAND(own, j);
-        if (o->kind == _PyTRACE_TPLOPD_FB) {
+        const _PyJitTplOperand *o = TPL_OPERAND(own, j);
+        if (o->kind == _PyJIT_TPLOPD_FB) {
             uint32_t k = (uint32_t)field_bits(w, o->offset, o->bits);
             const _PyFbHeader *fb = _PyIR_FbEntry(c->act.words, k);
             return _PySpec_FbTriedAdapting(fb);
@@ -376,7 +376,7 @@ can_residual_foriter(compiler *c)
     if (f->type == (uintptr_t)&PyGen_Type) {
         return 0;
     }
-    if (fact_holds(f, _PyTRACE_FACT_ITER_BY_INDEX, 0) == 1) {
+    if (fact_holds(f, _PyJIT_FACT_ITER_BY_INDEX, 0) == 1) {
         return 0;
     }
     return 1;
@@ -384,7 +384,7 @@ can_residual_foriter(compiler *c)
 
 /* The template of entry k and the dispatch target it starts at; for a residual
    call, c->w.knext and c->w.next become the caller's word after it */
-const _PyTraceTpl *
+const _PyJitTpl *
 _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
 {
     const _PyTraceLog *log = c->log;
@@ -405,7 +405,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
     }
     *target = (_PyTraceReduceTarget){_PyTRACE_REDUCE_BLOCK, 0};
     if (r < 0 && is_span_build_arm(e->arm)) {
-        const _PyTraceTpl *own = template_of(e->arm);
+        const _PyJitTpl *own = template_of(e->arm);
         if (own != NULL) {
             c->w.tpl = own;
             target->kind = _PyTRACE_REDUCE_SPAN_BUILD;
@@ -413,7 +413,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
         }
     }
     if (r < 0 && _PyTraceExpand_CanPolyAttr(c)) {
-        const _PyTraceTpl *own = template_of(e->arm);
+        const _PyJitTpl *own = template_of(e->arm);
         if (own != NULL) {
             c->w.tpl = own;
             target->kind = _PyTRACE_REDUCE_POLY_ATTR;
@@ -429,7 +429,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
         !residual) {
         /* An inlined call (its arm declares `inlines`): the word's own
          * template pushes and enters the callee, whose words follow */
-        const _PyTraceTpl *own = template_of(e->arm);
+        const _PyJitTpl *own = template_of(e->arm);
         if (own != NULL && own->traceable) {
             c->w.tpl = own;
             c->w.inlining = 1;
@@ -437,13 +437,13 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
         }
     }
     int native = 0;
-    const _PyTraceTpl *t = residual_template(e, &native);
+    const _PyJitTpl *t = residual_template(e, &native);
     /* The generic call arm runs its own native block: its candidates are
        admitted by the logged facts, which do not decide the word's own
        conditions (a self operand) */
     int generic = t != NULL && template_of(e->arm) == t;
     if (r < 0 && !generic) {
-        const _PyTraceTpl *own = template_for_entry(c, 1);
+        const _PyJitTpl *own = template_for_entry(c, 1);
         if (own != NULL || failed(c)) {
             return own;
         }
@@ -451,7 +451,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
     target->block = native;
     if (t == NULL) {
         int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
-        const _PyTraceTpl *own = template_of(e->arm);
+        const _PyJitTpl *own = template_of(e->arm);
         int generic_fallback =
             own != NULL &&
             (e->arm == ROP_HANDLER_Binary_Generic ||
@@ -598,7 +598,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
             int obj_slot = (int)IR_B(c->act.words[c->w.entry->word]);
             _PyJitRef obj_w = _PyTraceState_ReadSlot(c, obj_slot, 0);
             if (failed(c) ||
-                _PyTraceExpand_KindGuard(c, obj_w, _PyTRACE_KIND_OBJECT,
+                _PyTraceExpand_KindGuard(c, obj_w, _PyJIT_KIND_OBJECT,
                                          c->w.entry->word) < 0) {
                 return -1;
             }
@@ -739,7 +739,7 @@ _PyTraceReduce_CalleeStart(compiler *c)
          * virtual */
         return 0;
     }
-    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyJitB_trace_PollGuard(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
     return 0;
 }
@@ -806,9 +806,9 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
     if (arm == ROP_HANDLER_Call_PolyExact) {
         arm = ROP_HANDLER_Call_Generic;
     }
-    const _PyTraceTplLogged *first = NULL;
-    for (int i = 0; i < _PyTRACE_TPL_NLOGGED && first == NULL; i++) {
-        first = _PyTrace_TplLogged[i].generic == arm ? &_PyTrace_TplLogged[i] : NULL;
+    const _PyJitTplLogged *first = NULL;
+    for (int i = 0; i < _PyJIT_TPL_NLOGGED && first == NULL; i++) {
+        first = _PyJit_TplLogged[i].generic == arm ? &_PyJit_TplLogged[i] : NULL;
     }
     if (first == NULL) {
         return 0;
@@ -819,9 +819,9 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
     PyValue fn = frame->slots[IR_B(word[0])];
     int k = classify((_PyInstr *)word, entry, PyValue_Borrow(fn), word);
     fb_call_assert_unchanged(&snap);
-    for (int i = 0; i < _PyTRACE_TPL_NLOGGED; i++) {
-        if (_PyTrace_TplLogged[i].generic == arm && _PyTrace_TplLogged[i].case_index == k) {
-            return _PyTrace_TplLogged[i].handler;
+    for (int i = 0; i < _PyJIT_TPL_NLOGGED; i++) {
+        if (_PyJit_TplLogged[i].generic == arm && _PyJit_TplLogged[i].case_index == k) {
+            return _PyJit_TplLogged[i].handler;
         }
     }
     return 0;

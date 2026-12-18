@@ -1199,7 +1199,7 @@ def row_spends(x: Extern) -> int:
 
 
 class Fact(enum.IntEnum):
-    """The facts of a value that a trace states (_PyTRACE_FACT_*): facts of
+    """The facts of a value that a trace states (_PyJIT_FACT_*): facts of
     the value itself, never of memory, so none is killed once it holds.
     IMMORTAL is no declared fact: a word that owns no count and is no
     number, what an exact type in rop_facts.UNCOUNTED implies, and NULL.
@@ -1287,7 +1287,7 @@ def row_requires(x: Extern) -> tuple[tuple, tuple, tuple[str, ...]]:
 
 
 def case_names(x: Extern) -> list[str]:
-    """The row's cases by their position in the table (rop_trace_ops.row_outcomes)"""
+    """The row's cases by their position in the table (rop_jit_ops.row_outcomes)"""
     if isinstance(x.result, Cases):
         return [c.name for c in x.result.cases]
     return [RESULT_CASE]
@@ -1796,7 +1796,7 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     entries, _, _ = table(program)
     out.write("#ifndef Py_INTERNAL_JIT_OPS_H\n#define Py_INTERNAL_JIT_OPS_H\n\n"
               "/* The ops a trace may hold and the fields its field ops name\n"
-              " * (Tools/cases_generator/rop_trace_ops.py) */\n\n"
+              " * (Tools/cases_generator/rop_jit_ops.py) */\n\n"
               "typedef enum {\n")
     for e in entries:
         out.write(f"    {op_id(e.name)},\n")
@@ -1804,15 +1804,15 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     for lay, f in fields(program):
         out.write(f"    {field_id(lay.name, f.name)},\n")
     out.write("    _PyJIT_FIELD_COUNT\n} _PyJitFieldId;\n\n")
-    out.write("/* The facts of a value that a trace states (rop_trace_ops.Fact), and\n"
+    out.write("/* The facts of a value that a trace states (rop_jit_ops.Fact), and\n"
               " * their bits in a fact set; the subject of a case's fact that is its\n"
               " * payload; the facts of a value that owns no count */\n"
-              "enum {\n" + "".join(f"    _PyTRACE_FACT_{f.name} = {int(f)},\n" for f in Fact)
-              + f"    _PyTRACE_FACT_COUNT = {max(Fact) + 1},\n"
-              + f"    _PyTRACE_FACT_RESULT = {RESULT:#x},\n"
+              "enum {\n" + "".join(f"    _PyJIT_FACT_{f.name} = {int(f)},\n" for f in Fact)
+              + f"    _PyJIT_FACT_COUNT = {max(Fact) + 1},\n"
+              + f"    _PyJIT_FACT_RESULT = {RESULT:#x},\n"
               + "};\n"
-              + f"#define _PyTRACE_FACTS_UNCOUNTED ({facts_mask(uncounted_facts())})\n\n")
-    out.write("/* Static op effect summary aspects (Tools/cases_generator/rop_trace_ops.py) */\n"
+              + f"#define _PyJIT_FACTS_UNCOUNTED ({facts_mask(uncounted_facts())})\n\n")
+    out.write("/* Static op effect summary aspects (Tools/cases_generator/rop_jit_ops.py) */\n"
               "enum {\n"
               "    _PyJIT_EFF_READS_FRAME_SLOTS    = 1u << 0,\n"
               "    _PyJIT_EFF_WRITES_FRAME_SLOTS   = 1u << 1,\n"
@@ -1925,7 +1925,7 @@ def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
     entries, _, _ = table(program)
     out.write("#ifndef Py_INTERNAL_JIT_VIEWS_H\n#define Py_INTERNAL_JIT_VIEWS_H\n\n"
               "/* The views and builders of the trace ops, which pycore_jit_ir.h\n"
-              " * includes after the IR's types (rop_trace_ops.write_views).\n"
+              " * includes after the IR's types (rop_jit_ops.write_views).\n"
               " *\n"
               " * _PyJitV_<op>_of(ir, k), _in(ir, ins) and _from(ins, operands) read an\n"
               " * instruction as that op: its operands and its immediate by name, and\n"
@@ -1974,7 +1974,7 @@ def reps_text(reps: tuple[Rep, ...]) -> str:
 
 
 def facts_mask(facts) -> str:
-    return " | ".join(f"(1 << _PyTRACE_FACT_{f.name})" for f in sorted(facts)) or "0"
+    return " | ".join(f"(1 << _PyJIT_FACT_{f.name})" for f in sorted(facts)) or "0"
 
 
 def requires_text(requires, homes=()) -> str:
@@ -1983,7 +1983,7 @@ def requires_text(requires, homes=()) -> str:
     if not rows:
         return "{{0}}"
     return "{" + ", ".join(
-        f"{{_PyTRACE_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}, {home}}}"
+        f"{{_PyJIT_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}, {home}}}"
         for (f, i, ty), home in rows) + "}"
 
 
@@ -1991,7 +1991,7 @@ def ensures_text(ensures) -> str:
     if not ensures:
         return "{{0}}"
     return "{" + ", ".join(
-        f"{{{case}, _PyTRACE_FACT_{f.name}, {subject:#x}, "
+        f"{{{case}, _PyJIT_FACT_{f.name}, {subject:#x}, "
         f"{f'(const void *)&{ty}' if ty else 'NULL'}}}"
         for case, f, subject, ty in ensures) + "}"
 
@@ -2000,7 +2000,7 @@ def tests_text(tests) -> str:
     if not tests:
         return "{{0}}"
     return "{" + ", ".join(
-        f"{{_PyTRACE_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}}}"
+        f"{{_PyJIT_FACT_{f.name}, {i}, {f'(const void *)&{ty}' if ty else 'NULL'}}}"
         for f, i, ty in tests) + "}"
 
 
@@ -2035,11 +2035,11 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     entries, calls, refused = table(program)
     recipes = {c for call in calls if isinstance(call, RowCall)
                for k, c in enumerate(call.ctypes) if call.structs & (1 << k)}
-    out.write("\n/* The structs that calls pass and return by value (rop_trace_ops.BY_VALUE,\n"
+    out.write("\n/* The structs that calls pass and return by value (rop_jit_ops.BY_VALUE,\n"
               " * RESULT_STRUCTS) and the recipes they pass in memory */\n")
     out.write("\n".join(by_value_checks(recipes)) + "\n")
-    out.write("\n/* The evaluation adapters (rop_trace_ops.adapter_lines) and each called\n"
-              " * op's outcomes (rop_trace_ops.row_outcomes) */\n\n")
+    out.write("\n/* The evaluation adapters (rop_jit_ops.adapter_lines) and each called\n"
+              " * op's outcomes (rop_jit_ops.row_outcomes) */\n\n")
     for i, call in enumerate(calls):
         out.write("\n".join(adapter_lines(call, i, program)) + "\n\n")
     for e in entries:
@@ -2093,19 +2093,19 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     for ename, ea in eff_aspects_list:
         out.write(f"    [{op_id(ename)}] = {eff_aspects_text(ea)},\n")
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
-              " * and the exact type it implies (rop_trace_ops.fact_implies) */\n"
-              "const _PyTraceFactInfo _PyTrace_Facts[_PyTRACE_FACT_COUNT] = {\n")
+              " * and the exact type it implies (rop_jit_ops.fact_implies) */\n"
+              "const _PyJitFactInfo _PyJit_Facts[_PyJIT_FACT_COUNT] = {\n")
     deciders = versioned_deciders(program)
     for f in Fact:
         facts, exact = fact_implies(program, f)
         ty = f"(const void *)&{exact.value}" if exact is not None else "NULL"
         name = NAMES.get(f, f.name.lower())
         decider = f"1, {op_id(deciders[f])}" if f in deciders else "0, 0"
-        out.write(f'    [_PyTRACE_FACT_{f.name}] = {{"{name}", {facts_mask(facts)}, {ty}, '
+        out.write(f'    [_PyJIT_FACT_{f.name}] = {{"{name}", {facts_mask(facts)}, {ty}, '
                   f'{decider}}},\n')
     out.write("};\n\n/* What obj.IsExact(v, T) implies of the types where it is more than\n"
-              " * an object (rop_trace_ops.exact_implies); every other type: an object */\n"
-              "const _PyTraceExactInfo _PyTrace_ExactTypes[_PyJIT_EXACT_TYPES] = {\n")
+              " * an object (rop_jit_ops.exact_implies); every other type: an object */\n"
+              "const _PyJitExactInfo _PyJit_ExactTypes[_PyJIT_EXACT_TYPES] = {\n")
     for t in exact_types(program):
         out.write(f"    {{(const void *)&{t.value}, {facts_mask(exact_implies(program, t))}}},\n")
     out.write("};\n\nconst _PyJitFieldInfo _PyJit_Fields[_PyJIT_FIELD_COUNT] = {\n")

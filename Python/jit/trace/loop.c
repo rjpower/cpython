@@ -105,7 +105,7 @@ carry_entries(compiler *c)
         }
         v = word_of(c, v);
         int kind = tag_kind(root->tag[slot]);
-        if (kind != _PyTRACE_KIND_ANY && kind_of(c, v) != kind &&
+        if (kind != _PyJIT_KIND_ANY && kind_of(c, v) != kind &&
             _PyTraceExpand_KindGuard(c, v, kind, c->w.entry->word) < 0) {
             return -1;
         }
@@ -124,7 +124,7 @@ static int
 phi_in_releases(const _PyJitIR *ir, _PyJitRef phi)
 {
     for (uint32_t s = 0; s < ir->nsnaps; s++) {
-        const _PyTraceSnap *snap = &ir->snaps[s];
+        const _PyJitSnap *snap = &ir->snaps[s];
         for (uint32_t r = 0; r < snap->nreleases; r++) {
             if (ir->releases[snap->releases + r] == phi) {
                 return 1;
@@ -141,7 +141,7 @@ static int
 expand_backedge(compiler *c, int last)
 {
     if (!last || c->lp.side) {
-        uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
+        uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->w.entry->word);
         emit_node(c, _PyJitB_trace_PollGuard(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
         return failed(c) ? -1 : 0;
     }
@@ -158,7 +158,7 @@ expand_backedge(compiler *c, int last)
         if (carry_entries(c) < 0) {
             return -1;
         }
-        uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
+        uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->w.entry->word);
         emit_node(c, _PyJitB_trace_PollGuard(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
         return failed(c) ? -1 : 0;
     }
@@ -197,7 +197,7 @@ expand_backedge(compiler *c, int last)
          * value's tag class */
         uint8_t phi_kind = (uint8_t)_PyJitFacts_Kind(_PyTraceEmit_Facts(c->em), phi, phi + 1);
         uint8_t phi_own = c->ir->ins[phi].own;
-        if (phi_kind != _PyTRACE_KIND_ANY && kind_of(c, back) != phi_kind) {
+        if (phi_kind != _PyJIT_KIND_ANY && kind_of(c, back) != phi_kind) {
             if (_PyTraceExpand_KindGuard(c, back, phi_kind, c->w.entry->word) < 0) {
                 return -1;
             }
@@ -213,7 +213,7 @@ expand_backedge(compiler *c, int last)
         if (phi_own == _PyJIT_OWN_OWNED) {
             _PyJitRef entry = _PyJitV_trace_Phi_of(c->ir, phi).entry;
             const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
-            _PyTraceFactSet imm = _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL);
+            _PyJitFactSet imm = _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
             if (_PyJitFacts_Has(facts, entry, imm, phi) &&
                 _PyJitFacts_Has(facts, back, imm, c->ir->nins) &&
                 !phi_in_releases(c->ir, phi)) {
@@ -221,7 +221,7 @@ expand_backedge(compiler *c, int last)
             }
         }
     }
-    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word);
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->w.entry->word);
     emit_node(c, _PyJitB_trace_PollGuard(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
     return failed(c) ? -1 : 0;
 }
@@ -369,8 +369,8 @@ emit_header(compiler *c, int peeled)
         uint8_t own = e->own;
         if (e->rep == _PyJIT_REP_WORD) {
             int kind = kind_of(c, v);
-            own = kind == _PyTRACE_KIND_INT || kind == _PyTRACE_KIND_FLOAT ||
-                  kind == _PyTRACE_KIND_INDEX ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_OWNED;
+            own = kind == _PyJIT_KIND_INT || kind == _PyJIT_KIND_FLOAT ||
+                  kind == _PyJIT_KIND_INDEX ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_OWNED;
         }
         /* A double phi claims not NaN, which its entry's unbox and its
          * back value's FloatWord guard prove (the verifier checks both) */
@@ -479,7 +479,7 @@ emit_side(compiler *c)
     if (c->act.depth != 0) {
         return refuse(c, "the side trace did not return to the root frame");
     }
-    uint16_t snap = _PyTraceState_Snapshot(c, _PyTRACE_SNAP_BEFORE, c->log->header);
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->log->header);
     emit_node(c, _PyJitB_trace_Link(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
     return failed(c) ? -1 : 0;
 }
@@ -686,9 +686,9 @@ _PyTrace_CompileLog(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t 
 
 /* The macro chain of template location loc of handler's template */
 static const char *
-loc_chain(const _PyTraceTpl *t, int loc)
+loc_chain(const _PyJitTpl *t, int loc)
 {
-    return loc == 0 ? "" : _PyTrace_TplStrings[_PyTrace_TplLocs[t->locs + loc].chain];
+    return loc == 0 ? "" : _PyJit_TplStrings[_PyJit_TplLocs[t->locs + loc].chain];
 }
 
 int
@@ -737,7 +737,7 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint32_t loc = ir->locs != NULL ? ir->locs[k] : 0;
         int e = -1, l = 0;
-        const _PyTraceTpl *t = NULL;
+        const _PyJitTpl *t = NULL;
         /* The entry, trace.Loop and the phis; a peeled iteration prints by
          * its log entries */
         if (loc != LOC_HEADER && (ir->peeled || k > loop) &&

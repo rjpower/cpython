@@ -3,8 +3,8 @@
  * tpl_analyze,expand,inline_plan,inline_vframe,inline_call,codegen}.c and
  * Python/jit/method/passes/{pass,dom,licm,rc,opt,pea,verify}.c). */
 
-#ifndef Py_METHOD_JIT_INTERNAL_H
-#define Py_METHOD_JIT_INTERNAL_H
+#ifndef Py_JIT_METHOD_INTERNAL_H
+#define Py_JIT_METHOD_INTERNAL_H
 
 #include "pycore_fb_poly.h"
 #include "pycore_ir.h"
@@ -734,8 +734,8 @@ _PyMethodJit_VerifyRematSlotV54(const MJMethod *Py_UNUSED(m),
 
 /* Stage 0 (method_plan.c): single-owner method compilation planner */
 extern MJSpecialHandler _PyMethodPlan_SpecialHandler(uint16_t handler);
-#ifdef _PyTRACE_TPL_NTEMPLATES
-extern const _PyTraceTpl *_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w,
+#ifdef _PyJIT_TPL_NTEMPLATES
+extern const _PyJitTpl *_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w,
                                                        int handler);
 #endif
 extern int _PyMethodPlan_NeedsDrainAfter(int op);
@@ -833,8 +833,8 @@ extern void _PyMethodJit_BeStoreAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
 extern void _PyMethodJit_BeStoreOwnedAtOff(MJBlockEmit *be, _PyJitRef base_ptr,
                                            int64_t byte_off, _PyJitRef val);
 extern int32_t _PyMethodJit_TargetWordBlock(MJMethod *m, uint32_t target_w);
-#ifdef Py_TRACE_TEMPLATE_H
-extern void _PyMethodJit_ComputePureMiss(const _PyTraceTpl *t,
+#ifdef Py_JIT_IR_API_TEMPLATE_H
+extern void _PyMethodJit_ComputePureMiss(const _PyJitTpl *t,
                                          const int64_t *consts,
                                          uint8_t *tb_pure_miss,
                                          int treat_raise_as_miss);
@@ -974,7 +974,7 @@ _PyMethodJit_GuardTarget(const MJBlock *b, uint16_t gi)
     return b->guard_targets[gi];
 }
 
-static inline _PyTraceSnap *
+static inline _PyJitSnap *
 _PyMethodJit_GuardSnap(const MJBlock *b, uint16_t gi)
 {
     assert(b != NULL && b->ir != NULL);
@@ -1081,14 +1081,14 @@ typedef struct MJHomeOps {
     void      (*def_val)(void *ctx, MJBlockEmit *be, uint16_t v, _PyJitRef r);
 } MJHomeOps;
 
-#ifdef Py_TRACE_TEMPLATE_H
+#ifdef Py_JIT_IR_API_TEMPLATE_H
 typedef struct {
     MJMethod *m;
     const _PyIRWord *words;
     PyCodeObject *code;
     uint32_t w;
     uint32_t wlen;
-    const _PyTraceTpl *tpl;
+    const _PyJitTpl *tpl;
     const int64_t *consts;
     uint64_t *opd;
     uint8_t *opd_local;
@@ -1107,34 +1107,34 @@ typedef struct {
 extern void _PyMethodJit_TplDecodeOperands(MJTplWalk *tw,
                                            const _PyFbHeader **out_fb);
 extern _PyJitRef _PyMethodJit_TplArgRef(MJTplWalk *tw, MJBlockEmit *be,
-                                        const _PyTraceTplArg *a, uint8_t rep);
+                                        const _PyJitTplArg *a, uint8_t rep);
 extern _PyJitRef _PyMethodJit_TplStructArg(MJTplWalk *tw, MJBlockEmit *be,
-                                           const _PyTraceTplArg *a,
+                                           const _PyJitTplArg *a,
                                            uint16_t size);
 extern int _PyMethodJit_TplBuildOpArgs(MJTplWalk *tw, MJBlockEmit *be,
-                                       const _PyTraceTplOp *op,
+                                       const _PyJitTplOp *op,
                                        _PyJitRef *args, int64_t *imm,
                                        _PyJitRef *out_slot);
 extern void _PyMethodJit_TplBindEdge(MJTplWalk *tw, MJBlockEmit *be,
                                      int edge_idx, _PyJitRef payload_ref);
 extern int _PyMethodJit_TplExpandRecipe(MJTplWalk *tw, MJBlockEmit *be,
-                                        const _PyTraceTplOp *op);
+                                        const _PyJitTplOp *op);
 extern int _PyMethodJit_TplReadRecipeField(MJTplWalk *tw, MJBlockEmit *be,
-                                           const _PyTraceTplOp *op,
+                                           const _PyJitTplOp *op,
                                            int guarded, int *handled);
 extern int _PyMethodJit_TplExpandHomeOp(MJTplWalk *tw, MJBlockEmit *be,
-                                        const _PyTraceTplOp *op, int *handled);
+                                        const _PyJitTplOp *op, int *handled);
 extern int _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
-                                      const _PyTraceTplOp *op,
-                                      const _PyTraceTplOp *next_op,
+                                      const _PyJitTplOp *op,
+                                      const _PyJitTplOp *next_op,
                                       const _PyJitRef *args, int n, int64_t imm,
                                       int32_t check_bail_bid,
                                       int allow_check_inline);
-#endif  /* Py_TRACE_TEMPLATE_H */
+#endif  /* Py_JIT_IR_API_TEMPLATE_H */
 
 /* Stage 2 (method/codegen.c): allocate, lower, place, and seal into unit.
  * Returns 0 on success, -1 on failure. */
 extern int _PyMethodJit_EmitMethod(MJMethod *m);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_JIT_INTERNAL_H */
+#endif /* !Py_JIT_METHOD_INTERNAL_H */

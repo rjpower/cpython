@@ -7,7 +7,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -23,15 +23,15 @@ static int
 same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
 {
     const _PyJitIR *ir = p->ir;
-    const _PyTraceSnap *s = &ir->snaps[x], *t = &ir->snaps[y];
+    const _PyJitSnap *s = &ir->snaps[x], *t = &ir->snaps[y];
     if (s->kind != t->kind || s->word != t->word || s->raise_entry != t->raise_entry ||
         s->nhomes != t->nhomes || s->nframes != t->nframes ||
-        s->kind == _PyTRACE_SNAP_CONT) {
+        s->kind == _PyJIT_SNAP_CONT) {
         return 0;
     }
     for (uint32_t i = 0; i < s->nframes; i++) {
         _PyTrace_Work.visits++;
-        const _PyTraceSnapFrame *a = &ir->frames[s->frames + i], *b = &ir->frames[t->frames + i];
+        const _PyJitSnapFrame *a = &ir->frames[s->frames + i], *b = &ir->frames[t->frames + i];
         if (a->lframe != b->lframe || a->word != b->word ||
             _PyTraceRw_Resolve(p, a->frame) != _PyTraceRw_Resolve(p, b->frame)) {
             return 0;
@@ -39,7 +39,7 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
     }
     for (uint32_t h = 0; h < s->nhomes; h++) {
         _PyTrace_Work.visits++;
-        const _PyTraceHome *a = &ir->homes[s->homes + h], *b = &ir->homes[t->homes + h];
+        const _PyJitHome *a = &ir->homes[s->homes + h], *b = &ir->homes[t->homes + h];
         if (a->slot != b->slot || a->frame != b->frame || a->restore != b->restore ||
             _PyTraceRw_Resolve(p, a->value) != _PyTraceRw_Resolve(p, b->value)) {
             return 0;

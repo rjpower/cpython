@@ -4011,7 +4011,7 @@ try_inline_dict_put(const MJInlineSite *site, uint16_t *next_slot,
 }
 #endif
 
-/* Inline guard-predicates immediately consumed by _PyTRACE_TPL_CHECK:
+/* Inline guard-predicates immediately consumed by _PyJIT_TPL_CHECK:
  * obj.DictSubscriptSlot, obj.DictAssignSlot, obj.ExactAnyDict,
  * obj.ExactAnySet, obj.ExactSequence, obj.ExactRangeIter,
  * call.CalleeBound, and call.CalleeBoundMethod. */

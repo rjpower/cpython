@@ -11,7 +11,7 @@
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_facts.h"              // _PyTRACE_FACT_*
+#include "jit_facts.h"              // _PyJIT_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal(), _PyRop_ActiveBufferLease
 #include "jit_ir.h"
@@ -190,7 +190,7 @@ mj_licm_slot_not_written_before(const _PyJitIR *ir, int sl, uint32_t limit_k)
             }
             continue;
         }
-        if (_PyMethodOpt_InsCanWriteFrameSlots(ir, &ir->ins[k])) {
+        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, &ir->ins[k])) {
             return 0;
         }
     }
@@ -885,7 +885,7 @@ mj_licm_record_test_guard(const _PyJitIR *ir, const _PyJitIns *ci,
         _PyJitRef r = ca[info->tests[ti].arg];
         uint8_t f = info->tests[ti].fact;
         int sl = -1;
-        if (f == _PyTRACE_FACT_INLINE_INT) {
+        if (f == _PyJIT_FACT_INLINE_INT) {
             uint64_t eff_lws = lws & ~latch_int;
             if (!mj_licm_ref_is_inv_slot(ir, r, eff_lws, &sl)) {
                 continue;
@@ -899,7 +899,7 @@ mj_licm_record_test_guard(const _PyJitIR *ir, const _PyJitIns *ci,
             }
             continue;
         }
-        if (f == _PyTRACE_FACT_INLINE_FLOAT) {
+        if (f == _PyJIT_FACT_INLINE_FLOAT) {
             uint64_t eff_lws = lws & ~latch_flt;
             if (!mj_licm_ref_is_inv_slot(ir, r, eff_lws, &sl)) {
                 continue;
@@ -920,10 +920,10 @@ mj_licm_record_test_guard(const _PyJitIR *ir, const _PyJitIns *ci,
         if ((scalar_mask & bit) != 0) {
             continue;
         }
-        if (f == _PyTRACE_FACT_OBJECT && !(hf->slot_is_obj & bit)) {
+        if (f == _PyJIT_FACT_OBJECT && !(hf->slot_is_obj & bit)) {
             hoist_f->slot_is_obj |= bit;
         }
-        else if (f == _PyTRACE_FACT_EXACT && info->tests[ti].type != NULL) {
+        else if (f == _PyJIT_FACT_EXACT && info->tests[ti].type != NULL) {
             const PyTypeObject *tp = (const PyTypeObject *)info->tests[ti].type;
             const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
             const MJSlotObjFact *lso = _PyMethodOpt_DomFindObjConst(hoist_f, sl);
@@ -2043,7 +2043,7 @@ mj_licm_resolve_inv_row_slot(const MJMethod *m, const MJLicmLoopInfo *li,
             }
             return -1;
         }
-        if (_PyMethodOpt_InsCanWriteFrameSlots(pir, pins)) {
+        if (_PyMethodEffects_InsMayWriteFrameSlots(pir, pins)) {
             return -1;
         }
     }

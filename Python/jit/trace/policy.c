@@ -1657,9 +1657,9 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
                            info->nframes == 1 &&
                            info->word == trace->anchor;
         int ineligible = thresh <= 0 ||
-                         info->kind == _PyTRACE_SNAP_RAISE ||
-                         info->kind == _PyTRACE_SNAP_COMPLETE ||
-                         info->kind == _PyTRACE_SNAP_CONT ||
+                         info->kind == _PyJIT_SNAP_RAISE ||
+                         info->kind == _PyJIT_SNAP_COMPLETE ||
+                         info->kind == _PyJIT_SNAP_CONT ||
                          info->end ||
                          trace->base.depth >= max_depth ||
                          for_iter_end ||
@@ -1895,7 +1895,7 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
             total_unlinked += info->count;
             uint32_t call_word = UINT32_MAX;
             if (info->nframes == 1 &&
-                info->kind == _PyTRACE_SNAP_BEFORE &&
+                info->kind == _PyJIT_SNAP_BEFORE &&
                 is_residualizable_call_word(entry->exec, info->word)) {
                 call_word = info->word;
             }

@@ -6,7 +6,7 @@
  * function that lowers it and the fixed registers it writes, included by
  * Python/trace_x64.c after its family functions */
 
-const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {
+const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_obj_LoadField] = {.clobbers = {}, .lower = lower_memory},
     [_PyJIT_OP_obj_StoreField] = {.clobbers = {}, .lower = lower_memory},
     [_PyJIT_OP_obj_InitField] = {.clobbers = {}, .lower = lower_memory},
@@ -28,9 +28,9 @@ const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_arith_And] = {.clobbers = {}, .lower = lower_alu},
     [_PyJIT_OP_arith_Or] = {.clobbers = {}, .lower = lower_alu},
     [_PyJIT_OP_arith_Xor] = {.clobbers = {}, .lower = lower_alu},
-    [_PyJIT_OP_arith_Shl] = {.clobbers = {[_PyTRACE_GPR] = BIT(RCX)}, .lower = lower_shift},
-    [_PyJIT_OP_arith_Shr] = {.clobbers = {[_PyTRACE_GPR] = BIT(RCX)}, .lower = lower_shift},
-    [_PyJIT_OP_arith_ShrU] = {.clobbers = {[_PyTRACE_GPR] = BIT(RCX)}, .lower = lower_shift},
+    [_PyJIT_OP_arith_Shl] = {.clobbers = {[_PyJIT_GPR] = BIT(RCX)}, .lower = lower_shift},
+    [_PyJIT_OP_arith_Shr] = {.clobbers = {[_PyJIT_GPR] = BIT(RCX)}, .lower = lower_shift},
+    [_PyJIT_OP_arith_ShrU] = {.clobbers = {[_PyJIT_GPR] = BIT(RCX)}, .lower = lower_shift},
     [_PyJIT_OP_arith_Eq] = {.clobbers = {}, .lower = lower_compare},
     [_PyJIT_OP_arith_Le] = {.clobbers = {}, .lower = lower_compare},
     [_PyJIT_OP_arith_Lt] = {.clobbers = {}, .lower = lower_compare},
@@ -65,10 +65,10 @@ const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_arith_SubChecked] = {.clobbers = {}, .lower = lower_checked},
     [_PyJIT_OP_arith_MulChecked] = {.clobbers = {}, .lower = lower_numeric},
     [_PyJIT_OP_arith_NegChecked] = {.clobbers = {}, .lower = lower_numeric},
-    [_PyJIT_OP_arith_LshiftChecked] = {.clobbers = {[_PyTRACE_GPR] = BIT(RCX)}, .lower = lower_scaled},
-    [_PyJIT_OP_arith_RshiftScaled] = {.clobbers = {[_PyTRACE_GPR] = BIT(RCX)}, .lower = lower_scaled},
-    [_PyJIT_OP_arith_FloorDivChecked] = {.clobbers = {[_PyTRACE_GPR] = BIT(RAX) | BIT(RDX)}, .lower = lower_scaled},
-    [_PyJIT_OP_arith_ModScaled] = {.clobbers = {[_PyTRACE_GPR] = BIT(RAX) | BIT(RDX)}, .lower = lower_scaled},
+    [_PyJIT_OP_arith_LshiftChecked] = {.clobbers = {[_PyJIT_GPR] = BIT(RCX)}, .lower = lower_scaled},
+    [_PyJIT_OP_arith_RshiftScaled] = {.clobbers = {[_PyJIT_GPR] = BIT(RCX)}, .lower = lower_scaled},
+    [_PyJIT_OP_arith_FloorDivChecked] = {.clobbers = {[_PyJIT_GPR] = BIT(RAX) | BIT(RDX)}, .lower = lower_scaled},
+    [_PyJIT_OP_arith_ModScaled] = {.clobbers = {[_PyJIT_GPR] = BIT(RAX) | BIT(RDX)}, .lower = lower_scaled},
     [_PyJIT_OP_arith_IntToDouble] = {.clobbers = {}, .lower = lower_numeric},
     [_PyJIT_OP_arith_TruncDoubleToInt51] = {.clobbers = {}, .lower = lower_doubles},
     [_PyJIT_OP_arith_SubDoubles] = {.clobbers = {}, .lower = lower_doubles},

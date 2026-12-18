@@ -8,7 +8,7 @@ words to evaluate the arm (the template evaluation mode, jit.md §7).
 `write_templates` writes `Python/generated_trace_templates.h`.
 
 Each op names the trace op it stands for by the backend's op and field ids
-(`rop_trace_ops`), so that the walker emits the op as written: the trace
+(`rop_jit_ops`), so that the walker emits the op as written: the trace
 lowering of a body op is the op itself, except for `frame.Use`, `own.Take`,
 `frame.Publish` and the `cf` terminators (jit.md 4.3), which become codes
 of the walker's own, and the typed views (`obj.InlineValues`, the slot
@@ -33,7 +33,7 @@ import rop_check
 import rop_layouts
 import rop_record
 import rop_rules
-import rop_trace_ops
+import rop_jit_ops
 from generators_common import write_header
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExitKind, FieldKind, Handle,
                          Wrap, PcRole, RowKind, Scalar, SchemaCtor, Select)
@@ -51,7 +51,7 @@ from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, 
 
 
 class Code(enum.IntEnum):
-    """What a template op does (_PyTRACE_TPL_*)"""
+    """What a template op does (_PyJIT_TPL_*)"""
     OP = 0          # a body op by its op id: emitted as written
     CONST = 1       # dst = a constant of the pool (args[0])
     VIEW = 2        # dst = args[0], a typed view of it
@@ -124,7 +124,7 @@ FB_GUARDED = 1
 
 
 class Arg(enum.IntEnum):
-    """An operand of a template op (_PyTRACE_TPLARG_*)"""
+    """An operand of a template op (_PyJIT_TPLARG_*)"""
     VALUE = 0       # a value of the template
     CONST = 1       # a constant of the shared pool
     IMM = 2         # an immediate family operand, decoded from the word
@@ -279,7 +279,7 @@ class Template:
     edges: list[TplEdge] = field(default_factory=list)
     reps: list[str] = field(default_factory=list)
     owned: list[int] = field(default_factory=list)
-    kinds: list[int] = field(default_factory=list)     # _PyTraceKind a row ensures
+    kinds: list[int] = field(default_factory=list)     # _PyJitKind a row ensures
     operands: list[Operand] = field(default_factory=list)
     locs: list[tuple[str, int]] = field(default_factory=list)   # (chain, parent loc)
     candidates: list[str] = field(default_factory=list)          # handler C names
@@ -291,7 +291,7 @@ class Template:
     # Whether the admission facts decide the candidate's guards
     # (admission_decided): only then do logged facts select it
     decided: bool = False
-    # The witness of each witnessed requirement of a row op (rop_trace_ops
+    # The witness of each witnessed requirement of a row op (rop_jit_ops
     # .Entry.witnessed): (the op, its index among the template's ops; the
     # Bool the check tested, an arg; the truth the check established)
     witnesses: list[tuple] = field(default_factory=list)
@@ -327,7 +327,7 @@ def is_owner(t: Type | None) -> bool:
     return t == HandleType(Handle.O) or t == WrapType(Wrap.Maybe, HandleType(Handle.O))
 
 
-# The kind (_PyTraceKind) of a value that a row's `ensures` fact states
+# The kind (_PyJitKind) of a value that a row's `ensures` fact states
 ENSURED_KINDS = {IS_INLINE_INT: 1, IS_INLINE_FLOAT: 2, IS_TAGGED_INDEX: 3, IS_OBJECT: 4}
 
 
@@ -376,7 +376,7 @@ def adaptation_ticks(program: Program, fg: FlatGraph) -> set[str]:
 
 
 class Builder:
-    def __init__(self, products, table: Mapping[str, rop_trace_ops.Entry], pool: Pool,
+    def __init__(self, products, table: Mapping[str, rop_jit_ops.Entry], pool: Pool,
                  arm: Arm) -> None:
         self.program: Program = products.program
         self.table = table
@@ -427,11 +427,11 @@ class Builder:
             return "NONE"
         if isinstance(t, SchemaType):
             return "NONE"
-        if t == rop_trace_ops.SPAN_O:
+        if t == rop_jit_ops.SPAN_O:
             # Its items, as the row's copy returns them
             return "PTR"
         try:
-            return rop_trace_ops.type_rep(t, c_type(t, self.program.layouts)).name
+            return rop_jit_ops.type_rep(t, c_type(t, self.program.layouts)).name
         except (Unsupported, KeyError, AssertionError):
             return "NONE"
 
@@ -651,8 +651,8 @@ class Builder:
             # The departing frame's own value: the trace's frame of the level
             return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
         if callee == rop_check.FRAME_ALLOCATE:
-            # The new frame of an inlined call (rop_trace_ops.BUILTIN_CALLS)
-            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
+            # The new frame of an inlined call (rop_jit_ops.BUILTIN_CALLS)
+            return [Op(Code.OP, rop_jit_ops.op_id(callee), dst,
                        [self.arg(a) for a in args], rep="PTR")]
         if callee == rop_check.TAKE_RANGE:
             base, ref, span, first, n = args
@@ -662,17 +662,17 @@ class Builder:
                 # their homes from the word, as ARGS_SPEND does
                 return [Op(Code.TAKE_RANGE, args=[self.arg(base), self.arg(ref.index),
                                                   self.arg(first), self.arg(n)],
-                           aux=rop_trace_ops.field_id(ref.layout, ref.field),
+                           aux=rop_jit_ops.field_id(ref.layout, ref.field),
                            flags=NO_OPERAND)]
             if not self.low.is_span_operand(span.name):
                 return [self.unsupported(f"own.TakeRange of {span.name}, which is not a span "
                                          "operand")]
             return [Op(Code.TAKE_RANGE, args=[self.arg(base), self.arg(ref.index),
                                               self.arg(first), self.arg(n)],
-                       aux=rop_trace_ops.field_id(ref.layout, ref.field),
+                       aux=rop_jit_ops.field_id(ref.layout, ref.field),
                        flags=self.operand(span.name))]
         if callee in ("own.Dup", "own.Close"):
-            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, [self.arg(args[0])], rep=rep,
+            return [Op(Code.OP, rop_jit_ops.op_id(callee), dst, [self.arg(args[0])], rep=rep,
                        consume=int(callee == "own.Close"))]
         if callee in (rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD):
             ref = args[1]
@@ -682,12 +682,12 @@ class Builder:
             # A store to an owned field takes the stored value's owner
             f = self.program.layouts.field(ref.layout, ref.field)
             consume = (1 << 2 if callee != rop_layouts.LOAD_FIELD
-                       and rop_trace_ops.owns_elements(f.kind) else 0)
-            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, ops,
-                       rop_trace_ops.field_id(ref.layout, ref.field), rep=rep,
+                       and rop_jit_ops.owns_elements(f.kind) else 0)
+            return [Op(Code.OP, rop_jit_ops.op_id(callee), dst, ops,
+                       rop_jit_ops.field_id(ref.layout, ref.field), rep=rep,
                        consume=consume)]
         if callee in rop_layouts.ARITH or callee in rop_layouts.COMPARES:
-            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
+            return [Op(Code.OP, rop_jit_ops.op_id(callee), dst,
                        [self.arg(a) for a in args], rep=rep)]
         if callee in (rop_layouts.AS, "val.Unwrap"):
             return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
@@ -703,7 +703,7 @@ class Builder:
             pairs = []
             for r, v in zip(args[0::2], args[1::2]):
                 assert isinstance(r, FieldRef)
-                pairs.append(self.const(rop_trace_ops.field_id(r.layout, r.field)))
+                pairs.append(self.const(rop_jit_ops.field_id(r.layout, r.field)))
                 pairs.append(self.arg(v))
             return [Op(Code.RECIPE, dst=dst, args=pairs)]
         if callee == rop_layouts.TYPE_OBJECT:
@@ -740,7 +740,7 @@ class Builder:
         if callee == "own.RetireFailedOperand" and len(args) >= 2 and self.is_home(args[1]):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
         if callee == "frame.RecursionClear":
-            return [Op(Code.OP, rop_trace_ops.op_id("trace.CStackOk"), dst, [], rep="BOOL")]
+            return [Op(Code.OP, rop_jit_ops.op_id("trace.CStackOk"), dst, [], rep="BOOL")]
         x = self.program.externs.get(callee)
         if x is None:
             return [self.unsupported(f"{callee} has no trace lowering")]
@@ -752,12 +752,12 @@ class Builder:
     def row_op(self, code: Code, x, args, dst: int, rep: str) -> Op:
         name = x.name
         entry = self.table.get(name)
-        if entry is None or entry.lowering is rop_trace_ops.Lowering.NONE:
+        if entry is None or entry.lowering is rop_jit_ops.Lowering.NONE:
             return self.unsupported(f"{name} has no lowering")
         effects = x.contract.effect_set
         if Effect.switches_frame in effects:
             return self.unsupported(f"{name} switches frames")
-        wired = {p.name for p in rop_trace_ops.wired_params(x)}
+        wired = {p.name for p in rop_jit_ops.wired_params(x)}
         frame_args = any(rop_check.is_args(p.type) for p in x.params if p.name in wired)
         ops = []
         consume = 0
@@ -775,7 +775,7 @@ class Builder:
                     # The callable of an extern that spends its home
                     # (rop_catalog.CALLEE_TAKERS, RETIRING_EXTERNS)
                     ops.append((Arg.HOME, self.operand(a.name)))
-                elif (p.type == rop_trace_ops.SPAN_O and isinstance(a, Name)
+                elif (p.type == rop_jit_ops.SPAN_O and isinstance(a, Name)
                       and a.name in self.span_counts):
                     ops.append(self.arg(a))
                     ops.append((Arg.VALUE, self.span_counts[a.name]))
@@ -785,7 +785,7 @@ class Builder:
             return self.unsupported(str(e))
         if dst != NO_VALUE:
             self.tpl.kinds[dst] = result_kinds(x).get(RESULT_CASE, 0)
-        return Op(code, rop_trace_ops.op_id(name), dst, ops, rep=rep, consume=consume)
+        return Op(code, rop_jit_ops.op_id(name), dst, ops, rep=rep, consume=consume)
 
     def fb_load(self, s: Let, dst: int, rep: str) -> Op:
         base, name = s.value.args
@@ -799,7 +799,7 @@ class Builder:
         # a recipe holds as the address of the entry's (fb.MakeRecipe)
         flags = FB_GUARDED if isinstance(f.kind, GuardedKind) else 0
         return Op(Code.FB_LOAD, dst=dst, args=[self.arg(base)],
-                  aux=rop_trace_ops.field_id(lay.name, f.name), rep=rep, flags=flags)
+                  aux=rop_jit_ops.field_id(lay.name, f.name), rep=rep, flags=flags)
 
     def dict_entry(self, keys: Operand, index: Operand, dst: int,
                    entry_ctype: str) -> list[Op]:
@@ -809,17 +809,17 @@ class Builder:
         k = self.arg(keys)
 
         def arith(name, dst, a, b):
-            return Op(Code.OP, rop_trace_ops.op_id(name), dst, [a, b], rep="I64")
+            return Op(Code.OP, rop_jit_ops.op_id(name), dst, [a, b], rep="I64")
         return [
-            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), log2, [k, (Arg.NOINDEX, 0)],
-               rop_trace_ops.field_id("DictKeys", "index_bytes"), rep="I64"),
+            Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), log2, [k, (Arg.NOINDEX, 0)],
+               rop_jit_ops.field_id("DictKeys", "index_bytes"), rep="I64"),
             arith("arith.Shl", table, self.const("1"), (Arg.VALUE, log2)),
             arith("arith.Add", at, (Arg.VALUE, table),
                   self.const("(int64_t)offsetof(PyDictKeysObject, dk_indices)")),
             arith("arith.Mul", scaled, self.arg(index),
                   self.const(f"(int64_t)sizeof({entry_ctype})")),
             arith("arith.Add", off, (Arg.VALUE, at), (Arg.VALUE, scaled)),
-            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [k, (Arg.VALUE, off)],
+            Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), dst, [k, (Arg.VALUE, off)],
                rep="PTR"),
         ]
 
@@ -830,10 +830,10 @@ class Builder:
         layout, field = SPAN_VIEWS[callee]
         o = self.arg(base)
         if layout == "List":
-            return [Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
-                       [o, (Arg.NOINDEX, 0)], rop_trace_ops.field_id(layout, field),
+            return [Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                       [o, (Arg.NOINDEX, 0)], rop_jit_ops.field_id(layout, field),
                        rep="PTR")]
-        return [Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [o, self.const(
+        return [Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), dst, [o, self.const(
             "(int64_t)offsetof(PyTupleObject, ob_item)")], rep="PTR")]
 
     def inline_values(self, base: Operand, dst: int) -> list[Op]:
@@ -842,11 +842,11 @@ class Builder:
         t, n = self.temp("PTR"), self.temp("SIZE")
         o = self.arg(base)
         return [
-            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), t, [o, (Arg.NOINDEX, 0)],
-               rop_trace_ops.field_id("Object", "type"), rep="PTR"),
-            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), n, [(Arg.VALUE, t),
-               (Arg.NOINDEX, 0)], rop_trace_ops.field_id("Type", "basicsize"), rep="SIZE"),
-            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [o, (Arg.VALUE, n)],
+            Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), t, [o, (Arg.NOINDEX, 0)],
+               rop_jit_ops.field_id("Object", "type"), rep="PTR"),
+            Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), n, [(Arg.VALUE, t),
+               (Arg.NOINDEX, 0)], rop_jit_ops.field_id("Type", "basicsize"), rep="SIZE"),
+            Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), dst, [o, (Arg.VALUE, n)],
                rep="PTR"),
         ]
 
@@ -856,11 +856,11 @@ class Builder:
         when it has none"""
         addr = self.temp("PTR")
         return [
-            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr, [self.arg(base), self.const(
+            Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), addr, [self.arg(base), self.const(
                 "(int64_t)MANAGED_DICT_OFFSET")], rep="PTR"),
-            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+            Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
-               rop_trace_ops.field_id(*MANAGED_DICT_FIELD), rep=rep),
+               rop_jit_ops.field_id(*MANAGED_DICT_FIELD), rep=rep),
         ]
 
     def mem_op(self, callee: str, args, dst: int, rep: str) -> list[Op]:
@@ -872,29 +872,29 @@ class Builder:
             addr = self.arg(base)
         else:
             a = self.temp("PTR")
-            ops.append(Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), a,
+            ops.append(Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), a,
                           [self.arg(base), self.arg(off)], rep="PTR"))
             addr = (Arg.VALUE, a)
         if callee in rop_layouts.MEM_LOADS:
             width = rop_layouts.MEM_LOADS[callee][0]
             if width < 8:
-                ops.append(Op(Code.OP, rop_trace_ops.op_id(callee), dst, [addr], rep="I64"))
+                ops.append(Op(Code.OP, rop_jit_ops.op_id(callee), dst, [addr], rep="I64"))
             elif rep == "PTR":
-                ops.append(Op(Code.OP, rop_trace_ops.op_id("mem.Load64"), dst, [addr], rep="PTR"))
+                ops.append(Op(Code.OP, rop_jit_ops.op_id("mem.Load64"), dst, [addr], rep="PTR"))
             elif rep == "WORD":
-                ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                ops.append(Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                               [addr, (Arg.NOINDEX, 0)],
-                              rop_trace_ops.field_id("ValueSlot", "value"), rep="WORD"))
+                              rop_jit_ops.field_id("ValueSlot", "value"), rep="WORD"))
             else:
-                ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                ops.append(Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                               [addr, (Arg.NOINDEX, 0)],
-                              rop_trace_ops.field_id("I64Slot", "value"), rep=rep))
+                              rop_jit_ops.field_id("I64Slot", "value"), rep=rep))
             return ops
         if callee in rop_layouts.MEM_STORES:
-            ops.append(Op(Code.OP, rop_trace_ops.op_id(callee), NO_VALUE,
+            ops.append(Op(Code.OP, rop_jit_ops.op_id(callee), NO_VALUE,
                           [addr, self.arg(args[2])], rep="NONE"))
             return ops
-        ops.append(Op(Code.OP, rop_trace_ops.op_id("mem.Prefetch"), NO_VALUE, [addr], rep="NONE"))
+        ops.append(Op(Code.OP, rop_jit_ops.op_id("mem.Prefetch"), NO_VALUE, [addr], rep="NONE"))
         return ops
 
     def slot_address(self, base: Operand, recipe: Operand) -> tuple[list[Op], int]:
@@ -905,11 +905,11 @@ class Builder:
         t = self.low.type_of(recipe)
         lay = self.program.layouts.of_schema_type(t)
         ops = [
-            Op(Code.FB_LOAD, dst=off, args=[r], aux=rop_trace_ops.field_id(lay.name, "offset"),
+            Op(Code.FB_LOAD, dst=off, args=[r], aux=rop_jit_ops.field_id(lay.name, "offset"),
                rep="I64"),
-            Op(Code.OP, rop_trace_ops.op_id("arith.Sub"), at, [(Arg.VALUE, off), self.const(
+            Op(Code.OP, rop_jit_ops.op_id("arith.Sub"), at, [(Arg.VALUE, off), self.const(
                 "(int64_t)offsetof(PyDictValues, values)")], rep="I64"),
-            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr, [self.arg(base),
+            Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), addr, [self.arg(base),
                (Arg.VALUE, at)], rep="PTR"),
         ]
         return ops, addr
@@ -923,12 +923,12 @@ class Builder:
             lay = self.program.layouts.of_schema_type(t)
             return [
                 Op(Code.FB_LOAD, dst=off, args=[r],
-                   aux=rop_trace_ops.field_id(lay.name, "offset"), rep="I64"),
-                Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr,
+                   aux=rop_jit_ops.field_id(lay.name, "offset"), rep="I64"),
+                Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), addr,
                    [self.arg(args[0]), (Arg.VALUE, off)], rep="PTR"),
-                Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                    [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
-                   rop_trace_ops.field_id("PointerSlot", "value"), rep="PTR"),
+                   rop_jit_ops.field_id("PointerSlot", "value"), rep="PTR"),
             ]
         if callee == "obj.DictPointer":
             off, at, addr = self.temp("I64"), self.temp("I64"), self.temp("PTR")
@@ -937,21 +937,21 @@ class Builder:
             lay = self.program.layouts.of_schema_type(t)
             return [
                 Op(Code.FB_LOAD, dst=off, args=[r],
-                   aux=rop_trace_ops.field_id(lay.name, "offset"), rep="I64"),
-                Op(Code.OP, rop_trace_ops.op_id("arith.Add"), at,
+                   aux=rop_jit_ops.field_id(lay.name, "offset"), rep="I64"),
+                Op(Code.OP, rop_jit_ops.op_id("arith.Add"), at,
                    [(Arg.VALUE, off), self.const("(int64_t)MANAGED_DICT_OFFSET")], rep="I64"),
-                Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr,
+                Op(Code.OP, rop_jit_ops.op_id("obj.AddressAt"), addr,
                    [self.arg(args[0]), (Arg.VALUE, at)], rep="PTR"),
-                Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                    [(Arg.VALUE, addr), (Arg.NOINDEX, 0)],
-                   rop_trace_ops.field_id(*MANAGED_DICT_FIELD), rep="PTR"),
+                   rop_jit_ops.field_id(*MANAGED_DICT_FIELD), rep="PTR"),
             ]
         if view.c != rop_layouts._WORD:
             return [self.unsupported(f"{callee} has no trace lowering")]
         ops, addr = self.slot_address(args[0], args[1])
-        ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+        ops.append(Op(Code.OP, rop_jit_ops.op_id(rop_layouts.LOAD_FIELD), dst,
                       [(Arg.VALUE, addr), self.const("0")],
-                      rop_trace_ops.field_id(*VALUES_FIELD), rep="WORD"))
+                      rop_jit_ops.field_id(*VALUES_FIELD), rep="WORD"))
         return ops
 
     def slot_store(self, callee: str, args, dst: int, rep: str) -> list[Op]:
@@ -959,10 +959,10 @@ class Builder:
         # A store to an owned field takes the stored value's owner, as
         # lower_let's field stores do
         f = self.program.layouts.field(*VALUES_FIELD)
-        consume = 1 << 2 if rop_trace_ops.owns_elements(f.kind) else 0
-        ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.STORE_FIELD), dst,
+        consume = 1 << 2 if rop_jit_ops.owns_elements(f.kind) else 0
+        ops.append(Op(Code.OP, rop_jit_ops.op_id(rop_layouts.STORE_FIELD), dst,
                       [(Arg.VALUE, addr), self.const("0"), self.arg(args[2])],
-                      rop_trace_ops.field_id(*VALUES_FIELD), rep="WORD", consume=consume))
+                      rop_jit_ops.field_id(*VALUES_FIELD), rep="WORD", consume=consume))
         return ops
 
     def lower_publish(self, s: Publish, label: str, index: int) -> list[Op]:
@@ -1246,7 +1246,7 @@ class Builder:
                 x = self.program.externs.get(name)
                 if x is not None and (x.contract.effect_set & {Effect.runs_python,
                                                                Effect.switches_frame}
-                                      or rop_trace_ops.row_new_frame(x)):
+                                      or rop_jit_ops.row_new_frame(x)):
                     # A binder's frame (push_plan) is entered too
                     tpl.calls = True
         for label in labels:
@@ -1297,9 +1297,9 @@ class Builder:
 
     def note_row(self, op: Op, label: str, index: int, callee: str, args) -> None:
         x = self.program.externs.get(callee)
-        if x is None or op.op != rop_trace_ops.op_id(x.name):
+        if x is None or op.op != rop_jit_ops.op_id(x.name):
             return
-        facts = [f for f in x.contract.requires if f.fact not in rop_trace_ops.FACTS]
+        facts = [f for f in x.contract.requires if f.fact not in rop_jit_ops.FACTS]
         if facts:
             self.witnessed_rows.append((op, label, index, x, tuple(args)))
 
@@ -1324,9 +1324,9 @@ class Builder:
         for op, label, at, x, args in self.witnessed_rows:
             names = {p.name: a.name for p, a in zip(x.params, args) if isinstance(a, Name)}
             for f in x.contract.requires:
-                if f.fact in rop_trace_ops.FACTS:
+                if f.fact in rop_jit_ops.FACTS:
                     continue
-                text = f"{x.name}: requires {rop_trace_ops.fact_text(f)}"
+                text = f"{x.name}: requires {rop_jit_ops.fact_text(f)}"
                 if not all(s in names for s in f.subjects):
                     self.tpl.unwitnessed.append(f"{text}, of a value that is not a name")
                     continue
@@ -1499,7 +1499,7 @@ def roots(tpl: Template) -> dict[int, int]:
                 if op.code is Code.USE:
                     out[op.dst] = tpl.operands[op.aux].position
                     changed = True
-                elif op.code is Code.VIEW or (op.code is Code.OP and op.op == rop_trace_ops.op_id(
+                elif op.code is Code.VIEW or (op.code is Code.OP and op.op == rop_jit_ops.op_id(
                         "val.AsObject")):
                     a = op.args[0]
                     if a[0] is Arg.VALUE and a[1] in out:
@@ -1671,7 +1671,7 @@ def type_tested(tpl: Template, v: int, defs: dict[int, Op], root: dict[int, int]
     macro's result: `arith.Eq` of the operand's Object.type and a constant
     type), or false where the macro found no object: the logged type decides
     it (trace_expand.c logged_test)"""
-    eq, load = rop_trace_ops.op_id("arith.Eq"), rop_trace_ops.op_id("obj.LoadField")
+    eq, load = rop_jit_ops.op_id("arith.Eq"), rop_jit_ops.op_id("obj.LoadField")
     sources = {(Arg.VALUE, v)}
     if v not in defs:
         # A macro's result: the values that the edges into its block bind
@@ -1759,15 +1759,15 @@ def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str
 
 def test_facts(entries) -> dict[str, tuple]:
     """For each op declared `test(...) decides`, its facts
-    (rop_trace_ops.test_facts): what settles a branch on it from the log"""
-    return {rop_trace_ops.op_id(e.name): e.tests for e in entries
+    (rop_jit_ops.test_facts): what settles a branch on it from the log"""
+    return {rop_jit_ops.op_id(e.name): e.tests for e in entries
             if e.tests and e.tests_decide}
 
 
 def pure_ops(program: Program, table) -> frozenset[str]:
     """The ops that fold when every operand is a constant: the op table's
     pure column (jit.md 3.7's pure rule), which the log compiler reads"""
-    return frozenset(rop_trace_ops.op_id(n) for n, e in table.items() if e.pure)
+    return frozenset(rop_jit_ops.op_id(n) for n, e in table.items() if e.pure)
 
 
 def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
@@ -1780,14 +1780,14 @@ def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
         for x in program.externs.values():
             name = x.name
             if (not x.test_decides or name not in table
-                    or table[name].lowering is not rop_trace_ops.Lowering.MACHINE):
+                    or table[name].lowering is not rop_jit_ops.Lowering.MACHINE):
                 continue
-            wired = [p.name for p in rop_trace_ops.wired_params(x)]
+            wired = [p.name for p in rop_jit_ops.wired_params(x)]
             if sorted(f.subjects[0] for f in x.test if f.fact == fact) != sorted(wired) or \
                     any(f.fact != fact for f in x.test):
                 continue
             if best is None or len(wired) < best[1]:
-                best = (rop_trace_ops.op_id(name), len(wired))
+                best = (rop_jit_ops.op_id(name), len(wired))
         # A tag class with no such row is not guarded at a first read
         out[tag] = best or ("0", 0)
     return out
@@ -1795,18 +1795,18 @@ def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
 
 def build_all(products) -> tuple[list[Template], Pool, dict]:
     program: Program = products.program
-    entries, _, _ = rop_trace_ops.table(program)
+    entries, _, _ = rop_jit_ops.table(program)
     table = {e.name: e for e in entries}
     pool = Pool()
     tests = test_facts(entries)
     pure = pure_ops(program, table)
-    python = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
+    python = frozenset(rop_jit_ops.op_id(n) for n, e in table.items()
                        if e.effects & {Effect.runs_python, Effect.polls} or
                        e.new_frame and n != rop_check.FRAME_ALLOCATE)
-    calls = frozenset(rop_trace_ops.op_id(n) for n, e in table.items()
-                      if e.lowering is rop_trace_ops.Lowering.CALL)
+    calls = frozenset(rop_jit_ops.op_id(n) for n, e in table.items()
+                      if e.lowering is rop_jit_ops.Lowering.CALL)
     out: list[Template] = []
-    constant = frozenset(rop_trace_ops.op_id(r.selector) for r in rop_rules.rules_of(program)
+    constant = frozenset(rop_jit_ops.op_id(r.selector) for r in rop_rules.rules_of(program)
                          if isinstance(r, EngineRule) and r.constant is not None)
     inp = ContractInput(program, frozenset(), tests, pure, python, calls, constant)
 
@@ -1835,7 +1835,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason
         if tpl.traceable and tpl.unwitnessed:
-            raise rop_trace_ops.ContractError("; ".join(tpl.unwitnessed))
+            raise rop_jit_ops.ContractError("; ".join(tpl.unwitnessed))
         return tpl
 
     for name in products.lowered:
@@ -1846,7 +1846,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             # which pushes and enters the callee
             why = "it does not enter a frame" if tpl.traceable else (
                 f"its template is not traceable ({tpl.reason})")
-            raise rop_trace_ops.ContractError(f"{arm.name}: declared inlines, but {why}")
+            raise rop_jit_ops.ContractError(f"{arm.name}: declared inlines, but {why}")
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
                           for c in rop_record.candidate_arms(program, arm, products.lowered)]
         out.append(tpl)
@@ -1878,7 +1878,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
         if tpl.completion != "0":
             done = tails.get(tpl.completion)
             if done is None:
-                raise rop_trace_ops.ContractError(
+                raise rop_jit_ops.ContractError(
                     f"{tpl.arm}: completes at {tpl.completion}, which has no template")
             if not done.traceable and tpl.traceable:
                 tpl.traceable = False
@@ -1901,11 +1901,11 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
                        and all(e.settle is not Settle.TRAIL for e in tpl.edges))
         for fact, ty, position in rop_record.admission_facts(program, arm):
             if fact in LOGGED_FACTS:
-                tpl.admits.append((rop_trace_ops.FACTS[fact], position,
+                tpl.admits.append((rop_jit_ops.FACTS[fact], position,
                                    ty.value if ty is not None else None, 0, 0))
         for g, alternatives in enumerate(admission_alternatives(program, arm) or (), 1):
             for k, facts in enumerate(alternatives):
-                tpl.admits.extend((rop_trace_ops.FACTS[fact], position,
+                tpl.admits.extend((rop_jit_ops.FACTS[fact], position,
                                    ty.value if ty is not None else None, g, k)
                                   for fact, ty, position in facts)
     info = {"tests": tests, "pure": pure, "kind_guards": kind_guards(program, table)}
@@ -2011,42 +2011,42 @@ TYPES = """\
  * admits are relative to the template's first of each. */
 typedef struct {
     uint16_t op;            // _PyJitOpId of OP and CASES
-    uint8_t code;           // _PyTRACE_TPL_*
+    uint8_t code;           // _PyJIT_TPL_*
     uint8_t nargs;
     uint16_t flags;         // CASES: its edges; EXIT other: the string naming it
     uint8_t rep;            // _PyJitRep of dst
     uint8_t consume;        // OP, CASES: the operands whose owner the op takes
-    uint16_t dst;           // the value defined, or _PyTRACE_TPL_NO_VALUE
+    uint16_t dst;           // the value defined, or _PyJIT_TPL_NO_VALUE
     uint16_t args;
     uint16_t aux;           // a field, a home operand, an edge, a string, an exit kind
     uint16_t loc;
-} _PyTraceTplOp;
+} _PyJitTplOp;
 
 typedef struct {
-    uint8_t kind;           // _PyTRACE_TPLARG_*
+    uint8_t kind;           // _PyJIT_TPLARG_*
     uint8_t pad;
     uint16_t index;
-} _PyTraceTplArg;
+} _PyJitTplArg;
 
 typedef struct {
-    uint16_t block;         // or _PyTRACE_TPL_NO_BLOCK: the generic arm (a miss)
+    uint16_t block;         // or _PyJIT_TPL_NO_BLOCK: the generic arm (a miss)
     uint16_t args;          // the target's params after the payload
     uint8_t nargs;
     uint8_t freq;           // 0 normal, 1 likely, 2 cold
     uint8_t resume;         // 0 restartable, 1 post-action
-    uint8_t trail;          // the case trail's number, or _PyTRACE_TPL_NO_TRAIL
-    uint8_t exits;          // _PyTRACE_TPLEXIT_* that the edge reaches
+    uint8_t trail;          // the case trail's number, or _PyJIT_TPL_NO_TRAIL
+    uint8_t exits;          // _PyJIT_TPLEXIT_* that the edge reaches
     uint8_t implicit;       // the generated allocation-failure edge
-    uint8_t settle;         // _PyTRACE_SETTLE_*: what settles its terminator
-} _PyTraceTplEdge;
+    uint8_t settle;         // _PyJIT_SETTLE_*: what settles its terminator
+} _PyJitTplEdge;
 
 typedef struct {
     uint16_t ops, nops;
     uint16_t params, nparams;
-} _PyTraceTplBlock;
+} _PyJitTplBlock;
 
 typedef struct {
-    uint8_t kind;           // _PyTRACE_TPLOPD_*
+    uint8_t kind;           // _PyJIT_TPLOPD_*
     uint8_t position;       // in the family's placements
     uint16_t offset;        // bit offset of its field in the word image
     uint8_t bits;
@@ -2055,22 +2055,22 @@ typedef struct {
     uint8_t flag;           // a head field's home: its IR_F_LOCAL_* bit's number, else 0
     /* SPAN, whose field is its count: the head's element fields and the
      * fixed operand words (_PyIR_SpanElementAt), and the span operand
-     * before it among the word's spans, or _PyTRACE_TPL_NO_OPERAND */
+     * before it among the word's spans, or _PyJIT_TPL_NO_OPERAND */
     uint8_t nhead;
     uint8_t fixed;
     uint8_t prior;
-} _PyTraceTplOperand;
+} _PyJitTplOperand;
 
-/* A value of a template (_PyTrace_TplValues): its _PyJitRep, whether it is an
- * owner, and the _PyTraceKind its row ensures */
-#define _PyTRACE_TPLV_REP(v) ((v) & 15)
-#define _PyTRACE_TPLV_OWNED(v) (((v) >> 4) & 1)
-#define _PyTRACE_TPLV_KIND(v) ((v) >> 5)
+/* A value of a template (_PyJit_TplValues): its _PyJitRep, whether it is an
+ * owner, and the _PyJitKind its row ensures */
+#define _PyJIT_TPLV_REP(v) ((v) & 15)
+#define _PyJIT_TPLV_OWNED(v) (((v) >> 4) & 1)
+#define _PyJIT_TPLV_KIND(v) ((v) >> 5)
 
 typedef struct {
     uint16_t chain;         // the string of the macro chain, outermost first
     uint16_t parent;
-} _PyTraceTplLoc;
+} _PyJitTplLoc;
 
 /* The witness of a witnessed requirement of row op `op` (an index among the
  * template's ops): the Bool `by` that a check established with truth want,
@@ -2078,8 +2078,8 @@ typedef struct {
 typedef struct {
     uint16_t op;
     uint8_t want;
-    _PyTraceTplArg by;
-} _PyTraceTplWitness;
+    _PyJitTplArg by;
+} _PyJitTplWitness;
 
 /* A fact that a candidate arm's guards require of a logged operand before
  * the arm goes on (rop_record.admission_facts): a generic word's candidate
@@ -2088,12 +2088,12 @@ typedef struct {
  * decide it (rop_templates.admission_alternatives); the candidate needs
  * every fact of one alternative `alt` of each group. */
 typedef struct {
-    uint8_t fact;           // _PyTRACE_FACT_*
+    uint8_t fact;           // _PyJIT_FACT_*
     uint8_t position;       // the operand's position in the family's placements
     const void *type;       // EXACT: the type object
     uint8_t group;
     uint8_t alt;
-} _PyTraceTplAdmit;
+} _PyJitTplAdmit;
 
 typedef struct {
     const char *name;
@@ -2110,7 +2110,7 @@ typedef struct {
     uint16_t nblocks, nvalues, noperands, ncands, nadmits, nwitnesses;
     uint32_t ops, args, edges, blocks, params, values, operands, locs, cands, admits,
              witnesses;
-} _PyTraceTpl;
+} _PyJitTpl;
 """
 
 
@@ -2134,7 +2134,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                 "witnesses": len(witnesses)}
         heads.append((t, head))
         cands.extend(t.candidates)
-        admits.extend(f"{{_PyTRACE_FACT_{f.name}, {pos}, "
+        admits.extend(f"{{_PyJIT_FACT_{f.name}, {pos}, "
                       f"{f'(const void *)&{ty}' if ty else 'NULL'}, {g}, {k}}}"
                       for f, pos, ty, g, k in t.admits)
         # Only a traceable arm's template is walked (an arm that is not
@@ -2162,7 +2162,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         for rep, owned, kind in zip(t.reps, t.owned, t.kinds):
             values.append(f"_PyJIT_REP_{rep} | {owned << 4} | {kind << 5}")
         for o in t.operands:
-            operands.append(f"{{_PyTRACE_TPLOPD_{o.kind}, {o.position}, {o.offset}, {o.bits}, "
+            operands.append(f"{{_PyJIT_TPLOPD_{o.kind}, {o.position}, {o.offset}, {o.bits}, "
                             f"{o.part}, {o.local}, {o.flag}, {o.nhead}, {o.fixed}, "
                             f"{o.prior}}}")
         # A trace instruction's location holds the macro instance in 12 bits
@@ -2170,26 +2170,26 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         for chain, parent in t.locs:
             locs.append(f"{{{pool.string(chain)}, {parent}}}")
     out.write("\n/* The templates of the arms (Tools/cases_generator/rop_templates.py) */\n\n")
-    write_enum(out, "_PyTRACE_TPL_", Code)
-    write_enum(out, "_PyTRACE_TPLARG_", Arg)
-    write_enum(out, "_PyTRACE_TPLEXIT_", Exits)
-    write_enum(out, "_PyTRACE_SETTLE_", Settle)
-    out.write("enum {\n" + "".join(f"    _PyTRACE_TPLOPD_{k} = {i},\n" for i, k in
+    write_enum(out, "_PyJIT_TPL_", Code)
+    write_enum(out, "_PyJIT_TPLARG_", Arg)
+    write_enum(out, "_PyJIT_TPLEXIT_", Exits)
+    write_enum(out, "_PyJIT_SETTLE_", Settle)
+    out.write("enum {\n" + "".join(f"    _PyJIT_TPLOPD_{k} = {i},\n" for i, k in
                                    enumerate(OPERAND_KINDS)) + "};\n\n")
-    out.write(f"#define _PyTRACE_TPL_EXIT_RAISE {EXIT_RAISE}\n"
-              f"#define _PyTRACE_TPL_EXIT_REDIRECT {EXIT_REDIRECT}\n"
-              f"#define _PyTRACE_TPL_EXIT_ENTER {EXIT_ENTER}\n"
-              f"#define _PyTRACE_TPL_EXIT_RETURN {EXIT_RETURN}\n")
-    out.write(f"#define _PyTRACE_TPL_NO_VALUE {NO_VALUE:#x}\n"
-              f"#define _PyTRACE_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
-              f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n"
-              f"#define _PyTRACE_TPL_FB_GUARDED {FB_GUARDED}\n"
-              f"#define _PyTRACE_TPL_NO_OPERAND {NO_OPERAND:#x}\n")
+    out.write(f"#define _PyJIT_TPL_EXIT_RAISE {EXIT_RAISE}\n"
+              f"#define _PyJIT_TPL_EXIT_REDIRECT {EXIT_REDIRECT}\n"
+              f"#define _PyJIT_TPL_EXIT_ENTER {EXIT_ENTER}\n"
+              f"#define _PyJIT_TPL_EXIT_RETURN {EXIT_RETURN}\n")
+    out.write(f"#define _PyJIT_TPL_NO_VALUE {NO_VALUE:#x}\n"
+              f"#define _PyJIT_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
+              f"#define _PyJIT_TPL_NO_TRAIL {NO_TRAIL:#x}\n"
+              f"#define _PyJIT_TPL_FB_GUARDED {FB_GUARDED}\n"
+              f"#define _PyJIT_TPL_NO_OPERAND {NO_OPERAND:#x}\n")
     walked = [t for t in tpls if walked_template(t)]
-    out.write(f"#define _PyTRACE_TPL_MAX_VALUES {max(len(t.reps) for t in walked)}\n"
-              f"#define _PyTRACE_TPL_MAX_OPERANDS {max(len(t.operands) for t in walked)}\n\n")
+    out.write(f"#define _PyJIT_TPL_MAX_VALUES {max(len(t.reps) for t in walked)}\n"
+              f"#define _PyJIT_TPL_MAX_OPERANDS {max(len(t.operands) for t in walked)}\n\n")
     out.write(TYPES)
-    out.write(f"\n#define _PyTRACE_TPL_NCONSTS {max(1, len(pool.consts))}\n")
+    out.write(f"\n#define _PyJIT_TPL_NCONSTS {max(1, len(pool.consts))}\n")
     # Only the constants that a walked template names: the others need
     # headers that the compiler does not include
     used = {a[1] for a in args if a[0] is Arg.CONST}
@@ -2203,31 +2203,31 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         # The reasons join the strings before they are written
         pool.string(t.reason)
     # The tables are declared here and defined in the one file that defines
-    # _PyTRACE_TPL_TABLES (Python/trace_expand.c); the evaluation mode
+    # _PyJIT_TPL_TABLES (Python/trace_expand.c); the evaluation mode
     # (Python/trace_eval.c) reads them too
-    tables = [("char *const", "_PyTrace_TplStrings"),
-              ("_PyTraceTplOp", "_PyTrace_TplOps"), ("_PyTraceTplArg", "_PyTrace_TplArgs"),
-              ("_PyTraceTplEdge", "_PyTrace_TplEdges"),
-              ("_PyTraceTplBlock", "_PyTrace_TplBlocks"), ("uint16_t", "_PyTrace_TplParams"),
-              ("uint16_t", "_PyTrace_TplValues"),
-              ("_PyTraceTplOperand", "_PyTrace_TplOperands"),
-              ("_PyTraceTplLoc", "_PyTrace_TplLocs"), ("uint16_t", "_PyTrace_TplCandidates"),
-              ("_PyTraceTplAdmit", "_PyTrace_TplAdmits"),
-              ("_PyTraceTplWitness", "_PyTrace_TplWitnesses")]
+    tables = [("char *const", "_PyJit_TplStrings"),
+              ("_PyJitTplOp", "_PyJit_TplOps"), ("_PyJitTplArg", "_PyJit_TplArgs"),
+              ("_PyJitTplEdge", "_PyJit_TplEdges"),
+              ("_PyJitTplBlock", "_PyJit_TplBlocks"), ("uint16_t", "_PyJit_TplParams"),
+              ("uint16_t", "_PyJit_TplValues"),
+              ("_PyJitTplOperand", "_PyJit_TplOperands"),
+              ("_PyJitTplLoc", "_PyJit_TplLocs"), ("uint16_t", "_PyJit_TplCandidates"),
+              ("_PyJitTplAdmit", "_PyJit_TplAdmits"),
+              ("_PyJitTplWitness", "_PyJit_TplWitnesses")]
     for ctype, name in tables:
         out.write(f"extern const {ctype} {name}[];\n")
     # The bound arms' templates for each binding follow the arms'
-    # (rop_bind.bound_variant); _PyTrace_BoundTemplates names each by its
+    # (rop_bind.bound_variant); _PyJit_BoundTemplates names each by its
     # arm and binding
     bound = [t for t in tpls if t.binding is not None]
     tails = [t for t in tpls if t.tail]
-    out.write(f"#define _PyTRACE_TPL_NBOUND {len(bound)}\n"
-              f"#define _PyTRACE_TPL_NTAIL {len(tails)}\n"
-              "#define _PyTRACE_TPL_NTEMPLATES "
-              "(ROP_NUM_ARMS + _PyTRACE_TPL_NBOUND + _PyTRACE_TPL_NTAIL)\n\n"
+    out.write(f"#define _PyJIT_TPL_NBOUND {len(bound)}\n"
+              f"#define _PyJIT_TPL_NTAIL {len(tails)}\n"
+              "#define _PyJIT_TPL_NTEMPLATES "
+              "(ROP_NUM_ARMS + _PyJIT_TPL_NBOUND + _PyJIT_TPL_NTAIL)\n\n"
               "/* A bound arm's template for one binding */\n"
               "typedef struct {\n    uint16_t handler;\n    uint16_t binding;\n"
-              "    uint16_t slot;\n} _PyTraceBoundTpl;\n\n")
+              "    uint16_t slot;\n} _PyJitBoundTpl;\n\n")
     logged = [rop_record.logged_callees(products.program, a) for a in products.program.arms.values()]
     logged = [x for x in logged if x is not None]
     rows = [(x.generic, case, arm, x.classify) for x in logged for case, arm in x.cases]
@@ -2236,18 +2236,18 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
               " * the classifier row's C function, int (*)(_PyInstr *site, _PyFbCall *fb,\n"
               " * PyValueBorrow fn, const _PyIRWord *head) */\n"
               "typedef struct {\n    uint16_t generic;\n    uint16_t handler;\n"
-              "    uint8_t case_index;\n    const void *classify;\n} _PyTraceTplLogged;\n"
-              f"#define _PyTRACE_TPL_NLOGGED {len(rows)}\n"
-              "extern const _PyTraceTplLogged _PyTrace_TplLogged[_PyTRACE_TPL_NLOGGED];\n\n")
-    out.write("extern const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES];\n"
-              "extern const _PyTraceBoundTpl _PyTrace_BoundTemplates[];\n\n"
-              "#ifdef _PyTRACE_TPL_TABLES\n\n")
-    out.write("const _PyTraceTplLogged _PyTrace_TplLogged[_PyTRACE_TPL_NLOGGED] = {\n")
+              "    uint8_t case_index;\n    const void *classify;\n} _PyJitTplLogged;\n"
+              f"#define _PyJIT_TPL_NLOGGED {len(rows)}\n"
+              "extern const _PyJitTplLogged _PyJit_TplLogged[_PyJIT_TPL_NLOGGED];\n\n")
+    out.write("extern const _PyJitTpl _PyJit_Templates[_PyJIT_TPL_NTEMPLATES];\n"
+              "extern const _PyJitBoundTpl _PyJit_BoundTemplates[];\n\n"
+              "#ifdef _PyJIT_TPL_TABLES\n\n")
+    out.write("const _PyJitTplLogged _PyJit_TplLogged[_PyJIT_TPL_NLOGGED] = {\n")
     for generic, case, arm, classify in rows:
         out.write(f"    {{ROP_HANDLER_{generic.replace('.', '_')}, "
                   f"ROP_HANDLER_{arm.replace('.', '_')}, {case}, (const void *){classify}}},\n")
     out.write("};\n\n")
-    out.write("const char *const _PyTrace_TplStrings[] = {\n")
+    out.write("const char *const _PyJit_TplStrings[] = {\n")
     for s in pool.strings:
         out.write(f'    "{s}",\n')
     out.write("};\n\n")
@@ -2258,20 +2258,20 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
             out.write(f"    {r},\n")
         out.write("};\n\n")
 
-    table_of("_PyTraceTplOp", "_PyTrace_TplOps", ops)
-    table_of("_PyTraceTplArg", "_PyTrace_TplArgs", [arg_text(a) for a in args])
-    table_of("_PyTraceTplEdge", "_PyTrace_TplEdges", edges)
-    table_of("_PyTraceTplBlock", "_PyTrace_TplBlocks", blocks)
-    table_of("uint16_t", "_PyTrace_TplParams", [str(p) for p in params])
-    table_of("uint16_t", "_PyTrace_TplValues", values)
-    table_of("_PyTraceTplOperand", "_PyTrace_TplOperands", operands)
-    table_of("_PyTraceTplLoc", "_PyTrace_TplLocs", locs)
-    table_of("uint16_t", "_PyTrace_TplCandidates", cands)
-    table_of("_PyTraceTplAdmit", "_PyTrace_TplAdmits", admits)
-    table_of("_PyTraceTplWitness", "_PyTrace_TplWitnesses", witnesses)
-    table_of("_PyTraceBoundTpl", "_PyTrace_BoundTemplates",
+    table_of("_PyJitTplOp", "_PyJit_TplOps", ops)
+    table_of("_PyJitTplArg", "_PyJit_TplArgs", [arg_text(a) for a in args])
+    table_of("_PyJitTplEdge", "_PyJit_TplEdges", edges)
+    table_of("_PyJitTplBlock", "_PyJit_TplBlocks", blocks)
+    table_of("uint16_t", "_PyJit_TplParams", [str(p) for p in params])
+    table_of("uint16_t", "_PyJit_TplValues", values)
+    table_of("_PyJitTplOperand", "_PyJit_TplOperands", operands)
+    table_of("_PyJitTplLoc", "_PyJit_TplLocs", locs)
+    table_of("uint16_t", "_PyJit_TplCandidates", cands)
+    table_of("_PyJitTplAdmit", "_PyJit_TplAdmits", admits)
+    table_of("_PyJitTplWitness", "_PyJit_TplWitnesses", witnesses)
+    table_of("_PyJitBoundTpl", "_PyJit_BoundTemplates",
              [f"{{{t.handler}, {t.binding}, ROP_NUM_ARMS + {t.index}}}" for t in bound])
-    out.write("const _PyTraceTpl _PyTrace_Templates[_PyTRACE_TPL_NTEMPLATES] = {\n")
+    out.write("const _PyJitTpl _PyJit_Templates[_PyJIT_TPL_NTEMPLATES] = {\n")
     for t, h in heads:
         walked = walked_template(t)
         slot = (f"{t.handler} - ROP_FIRST_HANDLER" if t.binding is None and not t.tail
@@ -2286,14 +2286,14 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
                   f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "
                   f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}, "
                   f"{h['admits']}, {h['witnesses']}}},\n")
-    out.write("};\n\n#endif  // _PyTRACE_TPL_TABLES\n\n")
+    out.write("};\n\n#endif  // _PyJIT_TPL_TABLES\n\n")
     out.write("/* The kind guard of each tag class: the row and its arity */\n")
     for tag, (op, n) in info["kind_guards"].items():
-        out.write(f"#define _PyTRACE_TPL_GUARD_{tag} {op}\n"
-                  f"#define _PyTRACE_TPL_GUARD_{tag}_ARGS {n}\n")
+        out.write(f"#define _PyJIT_TPL_GUARD_{tag} {op}\n"
+                  f"#define _PyJIT_TPL_GUARD_{tag}_ARGS {n}\n")
     n = sum(t.traceable for t in tpls if t.binding is None and not t.tail)
     out.write(f"\n/* {n} of {len(tpls) - len(bound) - len(tails)} arms are traceable */\n")
-    out.write(f"#define _PyTRACE_TPL_TRACEABLE {n}\n")
+    out.write(f"#define _PyJIT_TPL_TRACEABLE {n}\n")
 
 
 # The row of the block that runs a call of any callable as a nested

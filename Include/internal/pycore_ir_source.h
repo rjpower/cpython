@@ -100,4 +100,4 @@ _PyIRObservation_Event(const _PyIRObservationMap *map, uint32_t index,
 #ifdef __cplusplus
 }
 #endif
-#endif
+#endif /* !Py_INTERNAL_IR_SOURCE_H */

@@ -223,7 +223,7 @@ PyAPI_FUNC(void) _PyTrace_SideInstall(PyInterpreterState *interp,
 #define _PyTrace_MAX_ENTRIES 2000
 #define _PyTrace_FACTS 2
 #define _PyTrace_CASES 4
-#define _PyTrace_MAX_DEPTH 8
+#define _PyTrace_MAX_DEPTH _PyJIT_MAX_FRAME_DEPTH
 #define _PyTrace_MAX_CODES 16
 #define _PyTrace_MAX_CALLEES 16
 #define _PyTrace_NO_CODE 255
@@ -363,7 +363,6 @@ PyAPI_FUNC(int) _PyTrace_EvalContinuation(PyThreadState *tstate,
                                           uint32_t nvalues, uint32_t *next,
                                           uint32_t *entry, char *why,
                                           size_t size);
-PyAPI_FUNC(int) _PyTrace_IsCallWord(PyCodeObject *code, uint32_t word);
 
 /* Evaluation-mode word helpers */
 PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);

@@ -32,13 +32,13 @@ import re
 from dataclasses import dataclass
 from typing import TextIO
 
-import rop_trace_ops
+import rop_jit_ops
 from generators_common import write_header
 from rop_check import Program
 from rop_model import (ConstCond, Diagnostic, EngineRule, FactCond, NonNegCond, PatternApp,
                        PatternNum, PatternTerm, PatternVar, RepCond, RewriteRule, SameCond, SrcSpan)
 from rop_print import Signatures, decl_lines
-from rop_trace_ops import FACTS, Entry, Rep, fact_implies, op_id
+from rop_jit_ops import FACTS, Entry, Rep, fact_implies, op_id
 
 # The passes a rule may name: `mandatory` is no pass (bit 0), the others are
 # the rule passes of the registry (Python/trace_pass.c), whose mask bits are
@@ -90,7 +90,7 @@ def compatible(a: Rep, b: Rep) -> bool:
 class Checker:
     def __init__(self, program: Program) -> None:
         self.program = program
-        self.entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+        self.entries = {e.name: e for e in rop_jit_ops.table(program)[0]}
         self.found: list[Found] = []
 
     def report(self, span: SrcSpan, rule: str, message: str) -> None:
@@ -106,7 +106,7 @@ class Checker:
         """The index of the case a pattern names: None for an op with one
         result"""
         x = self.program.externs.get(e.name)
-        names = rop_trace_ops.case_names(x) if x is not None else [None]
+        names = rop_jit_ops.case_names(x) if x is not None else [None]
         if app.case is None:
             if len(names) > 1:
                 self.report(app.span, rule, f"{app.op} has cases; name the one that gives "
@@ -252,7 +252,7 @@ def check_witness(c: Checker, rule: RewriteRule, app: PatternApp, arg: PatternTe
                 return
     elif isinstance(arg, PatternApp):
         made = c.entries.get(arg.op)
-        if made is not None and any(f == fact and subject == rop_trace_ops.RESULT
+        if made is not None and any(f == fact and subject == rop_jit_ops.RESULT
                                     for _, f, subject, _ in made.ensures):
             return
     c.report(arg.span, rule.name, f"{app.op} requires {fact.name} of this operand; a `when` "
@@ -344,7 +344,7 @@ class Matcher:
         if app.case is None:
             return None
         x = self.program.externs[app.op]
-        return rop_trace_ops.case_names(x).index(app.case)
+        return rop_jit_ops.case_names(x).index(app.case)
 
     def emit(self, line: str) -> None:
         self.lines.append("    " + line)
@@ -420,7 +420,7 @@ class Matcher:
         if isinstance(cond, FactCond):
             f = cond.fact
             ty = f"(const void *)&{f.type_arg.value}" if f.type_arg is not None else "NULL"
-            fact = f"_PyTRACE_FACT_{FACTS[f.fact].name}"
+            fact = f"_PyJIT_FACT_{FACTS[f.fact].name}"
             self.miss(f"_PyJitFacts_Decide(&em->facts, {fact}, {ty}, "
                       f"{self.refs[f.subjects[0]]}, ir->nins) != 1")
         elif isinstance(cond, ConstCond):
@@ -565,7 +565,7 @@ def matchers(program: Program, entries: dict[str, Entry]) -> list[Function]:
 
 def write_rules(out: TextIO, program: Program, sources: list[str]) -> None:
     write_header(__file__, sources, out)
-    entries_list = rop_trace_ops.table(program)[0]
+    entries_list = rop_jit_ops.table(program)[0]
     entries = {e.name: e for e in entries_list}
     fns = matchers(program, entries)
     out.write("/* The emit-time rules (rules.rop), included by Python/trace_fold.c: the\n"
@@ -663,7 +663,7 @@ class PurePatternMatcher:
         if app.case is None:
             return None
         x = self.program.externs[app.op]
-        return rop_trace_ops.case_names(x).index(app.case)
+        return rop_jit_ops.case_names(x).index(app.case)
 
     def emit(self, line: str) -> None:
         self.lines.append("    " + line)
@@ -744,7 +744,7 @@ class PurePatternMatcher:
             f = cond.fact
             r = self.refs[f.subjects[0]]
             ty = f"(const void *)&{f.type_arg.value}" if f.type_arg is not None else "NULL"
-            fact = f"_PyTRACE_FACT_{FACTS[f.fact].name}"
+            fact = f"_PyJIT_FACT_{FACTS[f.fact].name}"
             self.emit("{")
             self.emit("    int fi = 0;")
             self.emit(f"    if (fq->query(fq->ctx, {fact}, {ty}, {r}, &fi) != 1) {{")
@@ -906,7 +906,7 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
     """Write shared pattern matchers and `_pyjit_simplify_pattern()` included by
     `Python/jit/ir/simplify.c` for both Method JIT and Trace JIT."""
     write_header(__file__, sources, out)
-    entries_list = rop_trace_ops.table(program)[0]
+    entries_list = rop_jit_ops.table(program)[0]
     entries = {e.name: e for e in entries_list}
     by_op: dict[str, list[tuple[str, bool]]] = {}
     fn_texts: list[str] = []
@@ -993,7 +993,7 @@ def identities(program: Program) -> list[tuple[str, str, int | None]]:
         inner = p.args[0]
         case = None
         if inner.case is not None:
-            case = rop_trace_ops.case_names(program.externs[inner.op]).index(inner.case)
+            case = rop_jit_ops.case_names(program.externs[inner.op]).index(inner.case)
         out.append((p.op, inner.op, case))
     return out
 

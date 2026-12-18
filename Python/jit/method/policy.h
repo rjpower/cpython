@@ -2,8 +2,8 @@
  * Method JIT (Python/jit/method/). Included by internal.h so all Method JIT
  * phases share a single source of truth for policy constants. */
 
-#ifndef Py_METHOD_JIT_POLICY_H
-#define Py_METHOD_JIT_POLICY_H
+#ifndef Py_JIT_METHOD_POLICY_H
+#define Py_JIT_METHOD_POLICY_H
 
 /* ---- Plan & EBB expansion caps ---------------------------------------- */
 
@@ -117,4 +117,4 @@
 /* Maximum SSA refs owned by a single block terminator (internal.h). */
 #define MJ_MAX_TERM_REFS (_PyJIT_MAX_ARGS + 2)
 
-#endif /* !Py_METHOD_JIT_POLICY_H */
+#endif /* !Py_JIT_METHOD_POLICY_H */

@@ -5,8 +5,8 @@
  * directory-scoped -I$(srcdir)/Python/jit/method flag on method-JIT
  * object rules. */
 
-#ifndef Py_METHOD_OPT_INTERNAL_H
-#define Py_METHOD_OPT_INTERNAL_H
+#ifndef Py_JIT_METHOD_OPT_H
+#define Py_JIT_METHOD_OPT_H
 
 #include "internal.h"
 #include "jit_pipeline.h"
@@ -166,26 +166,6 @@ extern int _PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
                                                 int32_t *out_load_k,
                                                 int32_t *out_clear_k);
 
-/* Legacy compatibility delegates forwarding to single-source MJEffects API. */
-static inline int
-_PyMethodOpt_OpCanObserveFrameSlots(const _PyJitIns *ins)
-{
-    return _PyMethodEffects_OpMayObserveFrameSlots(ins);
-}
-
-static inline int
-_PyMethodOpt_RawMemCanWriteFrameSlots(const _PyJitIR *ir,
-                                      const _PyJitIns *ins)
-{
-    return _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins);
-}
-
-static inline int
-_PyMethodOpt_InsCanWriteFrameSlots(const _PyJitIR *ir,
-                                   const _PyJitIns *ins)
-{
-    return _PyMethodEffects_InsMayWriteFrameSlots(ir, ins);
-}
 extern MJSlotObjFact *_PyMethodOpt_DomFindObj(MJDomFacts *f, int slot,
                                               int create);
 extern const MJSlotObjFact *_PyMethodOpt_DomFindObjConst(const MJDomFacts *f,
@@ -206,4 +186,4 @@ extern int _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be,
                                           int32_t bail_bid);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_OPT_INTERNAL_H */
+#endif /* !Py_JIT_METHOD_OPT_H */

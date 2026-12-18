@@ -22,7 +22,7 @@ test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_cgen
     import rop_check
-    import rop_trace_ops
+    import rop_jit_ops
 
 ROOT = Path(test_tools.basepath)
 
@@ -40,9 +40,9 @@ def inline_symbols() -> list[str]:
 def trace_called_symbols() -> set[str]:
     """The C functions that traces call directly: the op table takes their
     addresses, so each has the one out-of-line instance the call needs"""
-    entries, calls, _ = rop_trace_ops.table(load_program())
-    return {rop_trace_ops.call_symbol(calls[e.callee]) for e in entries
-            if e.lowering is rop_trace_ops.Lowering.CALL}
+    entries, calls, _ = rop_jit_ops.table(load_program())
+    return {rop_jit_ops.call_symbol(calls[e.callee]) for e in entries
+            if e.lowering is rop_jit_ops.Lowering.CALL}
 
 
 # Arms whose only calls were the deallocations of their closes before a

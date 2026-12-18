@@ -36,7 +36,7 @@
 
 /* ---- Registers and conventions ----------------------------------------- */
 
-static const uint8_t GPR_DWARF[_PyTRACE_TARGET_NGPR] = {
+static const uint8_t GPR_DWARF[_PyJIT_TARGET_NGPR] = {
      0,  1,  2,  3,  4,  5,  6,  7,
      8,  9, 10, 11, 12, 13, 14, 15,
     16, 17, 18, 19, 20, 21, 22, 23,
@@ -44,7 +44,7 @@ static const uint8_t GPR_DWARF[_PyTRACE_TARGET_NGPR] = {
 };
 
 /* ARMv8-A DWARF columns 64..95 for v0..v31 / d0..d31. */
-static const uint8_t FPR_DWARF[_PyTRACE_TARGET_NFPR] = {
+static const uint8_t FPR_DWARF[_PyJIT_TARGET_NFPR] = {
     64, 65, 66, 67, 68, 69, 70, 71,
     72, 73, 74, 75, 76, 77, 78, 79,
     80, 81, 82, 83, 84, 85, 86, 87,
@@ -61,16 +61,16 @@ static const uint8_t FPR_DWARF[_PyTRACE_TARGET_NFPR] = {
 #define A64_FPR_ALLOCATABLE \
     (0xFFFFFFFFu & ~(0x0000FF00u | BIT(A64_FPR_SCRATCH0) | BIT(A64_FPR_SCRATCH1)))
 
-const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES] = {
-    [_PyTRACE_GPR] = {
-        .nregs = _PyTRACE_TARGET_NGPR,
+const _PyJitRegFile _PyJitTarget_Regs[_PyJIT_NCLASSES] = {
+    [_PyJIT_GPR] = {
+        .nregs = _PyJIT_TARGET_NGPR,
         .allocatable = A64_GPR_ALLOCATABLE,
         .scratch = BIT(A64_SCRATCH0) | BIT(A64_SCRATCH1),
         .cycle = A64_SCRATCH1,
         .dwarf = GPR_DWARF,
     },
-    [_PyTRACE_FPR] = {
-        .nregs = _PyTRACE_TARGET_NFPR,
+    [_PyJIT_FPR] = {
+        .nregs = _PyJIT_TARGET_NFPR,
         .allocatable = A64_FPR_ALLOCATABLE,
         .scratch = BIT(A64_FPR_SCRATCH0) | BIT(A64_FPR_SCRATCH1),
         .cycle = A64_FPR_SCRATCH1,
@@ -92,7 +92,7 @@ static const uint8_t AAPCS64_FPR_RESULTS[] = {0, 1};
      BIT(A64_SP))
 
 /* AAPCS64 (Linux AArch64 & Apple Silicon arm64-apple-darwin). */
-const _PyTraceAbi _PyTraceTarget_CAbi = {
+const _PyJitAbi _PyJitTarget_CAbi = {
     .nargs = {Py_ARRAY_LENGTH(AAPCS64_GPR_ARGS), Py_ARRAY_LENGTH(AAPCS64_FPR_ARGS)},
     .args = {AAPCS64_GPR_ARGS, AAPCS64_FPR_ARGS},
     .results = {AAPCS64_GPR_RESULTS, AAPCS64_FPR_RESULTS},
@@ -116,7 +116,7 @@ static const uint8_t TAIL_GPR_ARGS[] = {A64_X0, A64_X1, A64_X2, A64_X3};
 #  define TAIL_PRESERVED AAPCS64_PRESERVED_GPR
 #endif
 
-const _PyTraceAbi _PyTraceTarget_TailAbi = {
+const _PyJitAbi _PyJitTarget_TailAbi = {
     .nargs = {Py_ARRAY_LENGTH(TAIL_GPR_ARGS), 0},
     .args = {TAIL_GPR_ARGS, NULL},
     .results = {AAPCS64_GPR_RESULTS, AAPCS64_FPR_RESULTS},
@@ -126,7 +126,7 @@ const _PyTraceAbi _PyTraceTarget_TailAbi = {
     .indirect_call_reg = A64_X9,
 };
 
-#define TAIL_ARG(i) (_PyTraceTarget_TailAbi.args[_PyTRACE_GPR][i])
+#define TAIL_ARG(i) (_PyJitTarget_TailAbi.args[_PyJIT_GPR][i])
 
 /* const void *_PyTrace_Exit(PyThreadState *, _PyInterpreterFrame *,
  *                           _PyCompiledTrace *, uint32_t exit,
@@ -140,7 +140,7 @@ static const _PyTraceCSig EXIT_SIG = {
 /* ---- Locations --------------------------------------------------------- */
 
 void
-_PyTraceTarget_Constants(_PyJitCodegen *c)
+_PyJitTarget_Constants(_PyJitCodegen *c)
 {
     int aligned = 0;
     for (uint32_t i = 0; i < c->nconsts; i++) {
@@ -181,7 +181,7 @@ memory_disp(_PyJitCodegen *c, _PyJitLoc l)
 }
 
 void
-_PyTraceTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
+_PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
 {
     if (_PyJitLoc_Equal(dst, src)) {
         return;
@@ -191,26 +191,26 @@ _PyTraceTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
             a64_load_f64_const(c, dst.reg, src.spill);
         }
         else {
-            _PyTraceTarget_LoadImm(c, dst, (int64_t)c->consts[src.spill]);
+            _PyJitTarget_LoadImm(c, dst, (int64_t)c->consts[src.spill]);
         }
         return;
     }
-    if (cls == _PyTRACE_FPR && src.where == _PyJIT_LOC_GPR) {
+    if (cls == _PyJIT_FPR && src.where == _PyJIT_LOC_GPR) {
         /* Double bits arriving in a GPR (e.g. AAPCS64 mixed 16B struct return). */
         if (dst.where == _PyJIT_LOC_FPR) {
             a64_fmov_x_to_d(&c->a, dst.reg, src.reg);
             return;
         }
-        cls = _PyTRACE_GPR;
+        cls = _PyJIT_GPR;
     }
-    if (cls == _PyTRACE_GPR && src.where == _PyJIT_LOC_FPR) {
+    if (cls == _PyJIT_GPR && src.where == _PyJIT_LOC_FPR) {
         if (dst.where == _PyJIT_LOC_GPR) {
             a64_fmov_d_to_x(&c->a, dst.reg, src.reg);
             return;
         }
-        cls = _PyTRACE_FPR;
+        cls = _PyJIT_FPR;
     }
-    if (cls == _PyTRACE_FPR) {
+    if (cls == _PyJIT_FPR) {
         int s = src.where == _PyJIT_LOC_FPR ? src.reg
                 : dst.where == _PyJIT_LOC_FPR ? dst.reg : A64_FPR_SCRATCH0;
         if (in_memory(src)) {
@@ -238,7 +238,7 @@ _PyTraceTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
 }
 
 void
-_PyTraceTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm)
+_PyJitTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm)
 {
     if (dst.where == _PyJIT_LOC_GPR) {
         a64_mov_imm(&c->a, dst.reg, imm);
@@ -253,7 +253,7 @@ _PyTraceTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm)
 }
 
 void
-_PyTraceTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp, int address)
+_PyJitTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp, int address)
 {
     int r = dst.where == _PyJIT_LOC_GPR ? dst.reg : A64_SCRATCH0;
     if (address) {
@@ -268,7 +268,7 @@ _PyTraceTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp, int addr
 }
 
 void
-_PyTraceTarget_CopyWords(_PyJitCodegen *c, uint32_t slot, _PyJitLoc ptr, int word,
+_PyJitTarget_CopyWords(_PyJitCodegen *c, uint32_t slot, _PyJitLoc ptr, int word,
                          int nwords)
 {
     int p = A64_SCRATCH1;
@@ -285,11 +285,11 @@ _PyTraceTarget_CopyWords(_PyJitCodegen *c, uint32_t slot, _PyJitLoc ptr, int wor
 }
 
 void
-_PyTraceTarget_StressCheck(_PyJitCodegen *c, int e)
+_PyJitTarget_StressCheck(_PyJitCodegen *c, int e)
 {
     uint16_t snap = c->exits[e].snap;
     if (!_PyTrace_IsStress(c->stress) ||
-        c->ir->snaps[snap].kind == _PyTRACE_SNAP_RAISE ||
+        c->ir->snaps[snap].kind == _PyJIT_SNAP_RAISE ||
         _PyJitCodegen_ReturnedCont(c->ir, snap))
     {
         return;
@@ -315,13 +315,13 @@ _PyTraceTarget_StressCheck(_PyJitCodegen *c, int e)
 /* ---- Jumps and calls --------------------------------------------------- */
 
 void
-_PyTraceTarget_Jump(_PyJitCodegen *c, int label)
+_PyJitTarget_Jump(_PyJitCodegen *c, int label)
 {
     a64_b(&c->a, label);
 }
 
 void
-_PyTraceTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond, int label, int on_true)
+_PyJitTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond, int label, int on_true)
 {
     c->fuse_want = _PyJIT_NO_REF;
     if (c->fused_value == cond) {
@@ -335,13 +335,13 @@ _PyTraceTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond, int label, int on_tr
 }
 
 void
-_PyTraceTarget_Call(_PyJitCodegen *c, const void *fn)
+_PyJitTarget_Call(_PyJitCodegen *c, const void *fn)
 {
     a64_call_abs(&c->a, fn);
 }
 
 void
-_PyTraceTarget_CountPass(_PyJitCodegen *c)
+_PyJitTarget_CountPass(_PyJitCodegen *c)
 {
     if (c->trace->iterations != NULL) {
         /* 64-bit address materialization reaches both reservation pages (Linux)
@@ -355,7 +355,7 @@ _PyTraceTarget_CountPass(_PyJitCodegen *c)
 
 #ifdef Py_HONESTY_SCOPES
 void
-_PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, int32_t save)
+_PyJitTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, int32_t save)
 {
     intptr_t tls_off = _PyHonesty_ThreadOffset();
     if (tls_off < 0) {
@@ -376,7 +376,7 @@ _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, in
 }
 
 void
-_PyTraceTarget_ScopeLeave(_PyJitCodegen *c, int32_t save)
+_PyJitTarget_ScopeLeave(_PyJitCodegen *c, int32_t save)
 {
     intptr_t tls_off = _PyHonesty_ThreadOffset();
     if (tls_off < 0) {
@@ -452,7 +452,7 @@ extend_reg_to_64(_PyJitAsm *a, int dst, int src, int width, int is_signed)
 }
 
 void
-_PyTraceTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at, int ncase,
+_PyJitTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at, int ncase,
                     int holds, int label)
 {
     int r = A64_SCRATCH1;
@@ -483,11 +483,11 @@ _PyTraceTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at, int 
 }
 
 void
-_PyTraceTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls,
+_PyJitTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls,
                         int width, int is_signed)
 {
-    if (width >= 8 || cls == _PyTRACE_FPR) {
-        _PyTraceTarget_Move(c, dst, src, cls);
+    if (width >= 8 || cls == _PyJIT_FPR) {
+        _PyJitTarget_Move(c, dst, src, cls);
         return;
     }
     int r = dst.where == _PyJIT_LOC_GPR ? dst.reg : A64_SCRATCH0;
@@ -505,12 +505,12 @@ _PyTraceTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls,
 /* ---- Trace prologue, exit stubs and exit handler ----------------------- */
 
 void
-_PyTraceTarget_Prologue(_PyJitCodegen *c)
+_PyJitTarget_Prologue(_PyJitCodegen *c)
 {
-    const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
+    const _PyJitAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
     _PyJitA64_EmitPrologue(&c->a, entry_abi, c->frame_size, c->npushes,
                            c->kernel ? 0 : 1);
-    const uint8_t *args = entry_abi->args[_PyTRACE_GPR];
+    const uint8_t *args = entry_abi->args[_PyJIT_GPR];
     a64_store(&c->a, args[0], A64_SP,
               _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     a64_store(&c->a, args[1], A64_SP,
@@ -521,10 +521,10 @@ void
 _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c)
 {
     assert(!c->kernel);
-    const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
+    const _PyJitAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
     a64_cfi(&c->a, _PyJIT_CFI_RESTORE, 0, 0);
     _PyJitA64_EmitPrologue(&c->a, entry_abi, c->frame_size, c->npushes, 0);
-    const uint8_t *args = entry_abi->args[_PyTRACE_GPR];
+    const uint8_t *args = entry_abi->args[_PyJIT_GPR];
     a64_store(&c->a, args[0], A64_SP,
               _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     a64_store(&c->a, args[1], A64_SP,
@@ -549,8 +549,8 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
         a64_cmp_imm(&c->a, A64_SCRATCH0, 0);
         a64_b_cond(&c->a, A64_CC_NE, fail_label);
         a64_lsl_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, Py_INT_SHIFT);
-        _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_GPR, A64_SCRATCH1),
-                            _PyTRACE_GPR);
+        _PyJitTarget_Move(c, dst, _PyJitLoc_Reg(_PyJIT_GPR, A64_SCRATCH1),
+                            _PyJIT_GPR);
         return;
     }
     if (rep == _PyJIT_REP_F64) {
@@ -562,7 +562,7 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
         int x = dst.where == _PyJIT_LOC_FPR ? dst.reg : A64_FPR_SCRATCH0;
         a64_fmov_x_to_d(&c->a, x, A64_SCRATCH1);
         if (dst.where != _PyJIT_LOC_FPR) {
-            _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_FPR, x), _PyTRACE_FPR);
+            _PyJitTarget_Move(c, dst, _PyJitLoc_Reg(_PyJIT_FPR, x), _PyJIT_FPR);
         }
         return;
     }
@@ -571,85 +571,85 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
         a64_cmp_imm(&c->a, A64_SCRATCH0, 1);
         a64_b_cond(&c->a, A64_CC_NE, fail_label);
         a64_sbfx(&c->a, A64_SCRATCH1, A64_SCRATCH1, 0, 48);
-        _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_GPR, A64_SCRATCH1),
-                            _PyTRACE_GPR);
+        _PyJitTarget_Move(c, dst, _PyJitLoc_Reg(_PyJIT_GPR, A64_SCRATCH1),
+                            _PyJIT_GPR);
         return;
     }
 
     assert(rep == _PyJIT_REP_WORD);
-    if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT)) {
+    if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT)) {
         a64_mvn_rr(&c->a, A64_SCRATCH0, A64_SCRATCH1);
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 64 - Py_INT_SHIFT);
         a64_cmp_imm(&c->a, A64_SCRATCH0, 0);
         a64_b_cond(&c->a, A64_CC_NE, fail_label);
     }
-    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT)) {
+    else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT)) {
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH1, 49);
         a64_sub_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 1);
         a64_cmp_imm(&c->a, A64_SCRATCH0, (int64_t)((Py_INT_BASE >> 49) - 1));
         a64_b_cond(&c->a, A64_CC_CS, fail_label);
     }
-    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)) {
+    else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX)) {
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH1, 48);
         a64_cmp_imm(&c->a, A64_SCRATCH0, 1);
         a64_b_cond(&c->a, A64_CC_NE, fail_label);
     }
-    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
+    else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT)) {
         a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
         a64_b_cond(&c->a, A64_CC_EQ, fail_label);
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH1, 48);
         a64_cmp_imm(&c->a, A64_SCRATCH0, 0);
         a64_b_cond(&c->a, A64_CC_NE, fail_label);
         if (own == _PyJIT_OWN_UNCOUNTED ||
-            (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL)))
+            (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL)))
         {
             a64_tst_imm(&c->a, A64_SCRATCH1, Py_TAG_REFCNT);
             a64_b_cond(&c->a, A64_CC_EQ, fail_label);
         }
-        else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED)) {
+        else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED)) {
             a64_tst_imm(&c->a, A64_SCRATCH1, Py_TAG_REFCNT);
             a64_b_cond(&c->a, A64_CC_NE, fail_label);
         }
     }
-    else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER)) {
+    else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_NUMBER)) {
         a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH1, 49);
         a64_cmp_imm(&c->a, A64_SCRATCH0, 0);
         a64_b_cond(&c->a, A64_CC_EQ, fail_label);
     }
     else {
-        if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT)) {
+        if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT)) {
             a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
             a64_b_cond(&c->a, A64_CC_EQ, fail_label);
         }
         if (own == _PyJIT_OWN_UNCOUNTED ||
-            (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL)))
+            (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL)))
         {
             uint32_t ok_null = a64_cbz_fwd(&c->a, A64_SCRATCH1);
             a64_tst_imm(&c->a, A64_SCRATCH1, (uint64_t)Py_OWNED_MASK);
             a64_b_cond(&c->a, A64_CC_EQ, fail_label);
             a64_patch_fwd(&c->a, ok_null);
         }
-        else if (facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_COUNTED)) {
+        else if (facts & _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED)) {
             a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
             a64_b_cond(&c->a, A64_CC_EQ, fail_label);
             a64_tst_imm(&c->a, A64_SCRATCH1, (uint64_t)Py_OWNED_MASK);
             a64_b_cond(&c->a, A64_CC_NE, fail_label);
         }
     }
-    _PyTraceTarget_Move(c, dst, _PyJitLoc_Reg(_PyTRACE_GPR, A64_SCRATCH1),
-                        _PyTRACE_GPR);
+    _PyJitTarget_Move(c, dst, _PyJitLoc_Reg(_PyJIT_GPR, A64_SCRATCH1),
+                        _PyJIT_GPR);
 }
 
 void
-_PyTraceTarget_BeginCold(_PyJitCodegen *c)
+_PyJitTarget_BeginCold(_PyJitCodegen *c)
 {
-    const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
+    const _PyJitAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
     _PyJitA64_EmitBodyFrameCfi(&c->a, _PyJitA64_SavedRegs(entry_abi),
                                c->frame_size, c->npushes, 0);
 }
 
 void
-_PyTraceTarget_ExitStub(_PyJitCodegen *c, int exit, int handler)
+_PyJitTarget_ExitStub(_PyJitCodegen *c, int exit, int handler)
 {
     if (!c->kernel) {
         /* 4-byte patchable head: NOP while unlinked, B imm26 to a direct
@@ -663,9 +663,9 @@ _PyTraceTarget_ExitStub(_PyJitCodegen *c, int exit, int handler)
 }
 
 void
-_PyTraceTarget_ExitHandler(_PyJitCodegen *c)
+_PyJitTarget_ExitHandler(_PyJitCodegen *c)
 {
-    const _PyTraceAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
+    const _PyJitAbi *entry_abi = _PyJitCodegen_EntryAbi(c);
     if (c->kernel) {
         a64_load(&c->a, A64_X0, A64_SP,
                  _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_EXIT), 4, 0);
@@ -678,12 +678,12 @@ _PyTraceTarget_ExitHandler(_PyJitCodegen *c)
     int32_t state = (int32_t)c->state_off;
     int32_t gpr = state + (int32_t)offsetof(_PyTraceExitState, gpr);
     int32_t fpr = state + (int32_t)offsetof(_PyTraceExitState, fpr);
-    for (int r = 0; r < _PyTRACE_TARGET_NGPR; r++) {
+    for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
         if (r != A64_SP) {
             a64_store(&c->a, r, A64_SP, gpr + 8 * r, 8);
         }
     }
-    for (int x = 0; x < _PyTRACE_TARGET_NFPR; x++) {
+    for (int x = 0; x < _PyJIT_TARGET_NFPR; x++) {
         a64_str_d(&c->a, x, A64_SP, fpr + 8 * x);
     }
     a64_add_imm(&c->a, A64_SCRATCH1, A64_SP, _PyJitCodegen_SpillDisp(c, 0));
@@ -737,7 +737,7 @@ static int
 fast_link_gpr_ok(_PyJitLoc loc)
 {
     return loc.where == _PyJIT_LOC_GPR &&
-           loc.reg < _PyTRACE_TARGET_NGPR &&
+           loc.reg < _PyJIT_TARGET_NGPR &&
            loc.reg != A64_SCRATCH0 && loc.reg != A64_SCRATCH1 &&
            loc.reg != A64_SP;
 }
@@ -799,7 +799,7 @@ fast_link_eligible(const _PyCompiledTrace *trace, const _PyTraceExitInfo *info)
     {
         return 0;
     }
-    if (info->kind != _PyTRACE_SNAP_BEFORE && info->kind != _PyTRACE_SNAP_AT) {
+    if (info->kind != _PyJIT_SNAP_BEFORE && info->kind != _PyJIT_SNAP_AT) {
         return 0;
     }
     if (info->nreleases != 0 || info->nframes < 1) {
@@ -820,11 +820,11 @@ fast_link_eligible(const _PyCompiledTrace *trace, const _PyTraceExitInfo *info)
             return 0;
         }
         switch (home->restore) {
-            case _PyTRACE_RESTORE_STORE:
-            case _PyTRACE_RESTORE_INT:
-            case _PyTRACE_RESTORE_INDEX:
-            case _PyTRACE_RESTORE_BOOL:
-            case _PyTRACE_RESTORE_DUP:
+            case _PyJIT_RESTORE_STORE:
+            case _PyJIT_RESTORE_INT:
+            case _PyJIT_RESTORE_INDEX:
+            case _PyJIT_RESTORE_BOOL:
+            case _PyJIT_RESTORE_DUP:
                 if (!fast_link_gpr_ok(home->loc) &&
                     home->loc.where != _PyJIT_LOC_SPILL &&
                     home->loc.where != _PyJIT_LOC_CONST)
@@ -832,7 +832,7 @@ fast_link_eligible(const _PyCompiledTrace *trace, const _PyTraceExitInfo *info)
                     return 0;
                 }
                 break;
-            case _PyTRACE_RESTORE_DOUBLE:
+            case _PyJIT_RESTORE_DOUBLE:
                 if (home->loc.where != _PyJIT_LOC_FPR &&
                     home->loc.where != _PyJIT_LOC_SPILL &&
                     home->loc.where != _PyJIT_LOC_CONST)
@@ -920,7 +920,7 @@ fast_emit_nan_checks(_PyJitAsm *a, const _PyTraceExitInfo *info,
 {
     for (uint32_t h = 0; h < info->nhomes; h++) {
         const _PyTraceExitHome *home = &info->homes[h];
-        if (home->restore != _PyTRACE_RESTORE_DOUBLE ||
+        if (home->restore != _PyJIT_RESTORE_DOUBLE ||
             home->loc.where == _PyJIT_LOC_CONST)
         {
             continue;
@@ -945,24 +945,24 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
         const _PyTraceExitHome *home = &info->homes[h];
         int val_reg = A64_SCRATCH0;
         if (home->loc.where == _PyJIT_LOC_CONST &&
-            home->restore != _PyTRACE_RESTORE_DUP)
+            home->restore != _PyJIT_RESTORE_DUP)
         {
             uint64_t bits = trace->consts[home->loc.spill];
             PyValue w;
             switch (home->restore) {
-                case _PyTRACE_RESTORE_STORE:
+                case _PyJIT_RESTORE_STORE:
                     w = (PyValue){bits};
                     break;
-                case _PyTRACE_RESTORE_INT:
+                case _PyJIT_RESTORE_INT:
                     w = _PyValue_FromIntScaled((int64_t)bits);
                     break;
-                case _PyTRACE_RESTORE_INDEX:
+                case _PyJIT_RESTORE_INDEX:
                     w = PyValue_TagIndex((intptr_t)bits);
                     break;
-                case _PyTRACE_RESTORE_BOOL:
+                case _PyJIT_RESTORE_BOOL:
                     w = PyValue_FromBool(bits != 0);
                     break;
-                case _PyTRACE_RESTORE_DOUBLE: {
+                case _PyJIT_RESTORE_DOUBLE: {
                     double d;
                     memcpy(&d, &bits, sizeof(d));
                     w = PyValue_FromDouble(d);
@@ -975,7 +975,7 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
         }
         else {
             switch (home->restore) {
-                case _PyTRACE_RESTORE_STORE:
+                case _PyJIT_RESTORE_STORE:
                     if (home->loc.where == _PyJIT_LOC_GPR) {
                         val_reg = home->loc.reg;
                     }
@@ -983,19 +983,19 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
                         fast_load_scratch0(a, trace, out_bytes, home->loc);
                     }
                     break;
-                case _PyTRACE_RESTORE_INT:
+                case _PyJIT_RESTORE_INT:
                     fast_load_scratch0(a, trace, out_bytes, home->loc);
                     a64_lsr_imm(a, A64_SCRATCH0, A64_SCRATCH0, Py_INT_SHIFT);
                     a64_orr_imm(a, A64_SCRATCH0, A64_SCRATCH0,
                                 (uint64_t)Py_INT_BASE);
                     break;
-                case _PyTRACE_RESTORE_INDEX:
+                case _PyJIT_RESTORE_INDEX:
                     fast_load_scratch0(a, trace, out_bytes, home->loc);
                     a64_ubfx(a, A64_SCRATCH0, A64_SCRATCH0, 0, 48);
                     a64_orr_imm(a, A64_SCRATCH0, A64_SCRATCH0,
                                 (uint64_t)Py_INDEX_BASE);
                     break;
-                case _PyTRACE_RESTORE_BOOL:
+                case _PyJIT_RESTORE_BOOL:
                     fast_load_scratch0(a, trace, out_bytes, home->loc);
                     a64_cmp_imm(a, A64_SCRATCH0, 0);
                     a64_mov_imm(a, A64_SCRATCH0, (int64_t)PyValue_False.bits);
@@ -1004,7 +1004,7 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
                              A64_CC_NE);
                     loaded_frame = -1;
                     break;
-                case _PyTRACE_RESTORE_DOUBLE:
+                case _PyJIT_RESTORE_DOUBLE:
                     if (home->loc.where == _PyJIT_LOC_FPR) {
                         a64_fmov_d_to_x(a, A64_SCRATCH0, home->loc.reg);
                     }
@@ -1017,7 +1017,7 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
                     a64_add_rr(a, A64_SCRATCH0, A64_SCRATCH0, A64_SCRATCH1);
                     loaded_frame = -1;
                     break;
-                case _PyTRACE_RESTORE_DUP:
+                case _PyJIT_RESTORE_DUP:
                     fast_load_scratch0(a, trace, out_bytes, home->loc);
                     fast_link_emit_dup(a, out_bytes);
                     loaded_frame = -1;
@@ -1075,7 +1075,7 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
         .msg_size = sizeof(msg),
     };
     uint32_t out_bytes = trace->out_bytes;
-    int npushes = _Py_popcount32(_PyJitA64_SavedRegs(&_PyTraceTarget_TailAbi));
+    int npushes = _Py_popcount32(_PyJitA64_SavedRegs(&_PyJitTarget_TailAbi));
     uint8_t *slow_stub = info->stub + A64_INSN_SIZE;
     _PyInstr *next_instr = exec != NULL ? exec->words + info->word : NULL;
     int mgr_mode = 0;
@@ -1153,7 +1153,7 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
         a64_mov_imm(&a, TAIL_ARG(2), (int64_t)(uintptr_t)next_instr);
         a64_load(&a, TAIL_ARG(3), TAIL_ARG(2), 0, 8, 0);
     }
-    _PyJitA64_EmitEpilogue(&a, &_PyTraceTarget_TailAbi, trace->frame_size, npushes);
+    _PyJitA64_EmitEpilogue(&a, &_PyJitTarget_TailAbi, trace->frame_size, npushes);
     a64_b_abs(&a, target);
 
     _PyJitCode block = {0};

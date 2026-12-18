@@ -20,8 +20,7 @@
 
    Any other use, such as a snapshot that holds the object, a call that
    takes it, a phi or a load that takes an owner, is an escape: the object
-   stays.  The stage-4 materialization at exits turns a snapshot's use into
-   a rebuild from stores[] (pycore_jit_pass.h) instead of an escape.
+   stays (snapshot uses currently escape rather than rebuilding at exits).
 
    The loads become the stored values.  The close, which ended the owner of
    each item the object held, becomes a close of each item that is not
@@ -35,7 +34,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -328,8 +327,8 @@ sunk_test_proven(const _PyTracePass *p, const _PyJitFacts *facts, _PyJitRef cond
             }
             int dummy = 0;
             _PyJitRef a = sunk_fact_arg(p, args[info->sufficient[i].arg], &dummy);
-            for (int b = 0; b < _PyTRACE_FACT_COUNT && holds; b++) {
-                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+            for (int b = 0; b < _PyJIT_FACT_COUNT && holds; b++) {
+                if (info->sufficient[i].facts & _PyJIT_FACT_BIT(b)) {
                     holds = _PyJitFacts_Decide(facts, b, NULL, a, at) == 1;
                 }
             }

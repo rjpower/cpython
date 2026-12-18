@@ -38,13 +38,13 @@ test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_check
     import rop_rules
-    import rop_trace_ops
+    import rop_jit_ops
 
 ALL = capi.TRACE_PASS_ALL
 # The word of the inline int 1
 W = backend.HARNESS.int_word(1)
-F = rop_trace_ops.Fact
-RESULT = rop_trace_ops.RESULT
+F = rop_jit_ops.Fact
+RESULT = rop_jit_ops.RESULT
 
 
 def type_named(symbol):
@@ -158,8 +158,8 @@ class TableTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
-        cls.entries, _, _ = rop_trace_ops.table(cls.program)
-        cls.fields = [f"{lay.name}.{f.name}" for lay, f in rop_trace_ops.fields(cls.program)]
+        cls.entries, _, _ = rop_jit_ops.table(cls.program)
+        cls.fields = [f"{lay.name}.{f.name}" for lay, f in rop_jit_ops.fields(cls.program)]
 
     def test_rules_of_each_op_are_the_declared_rules_in_order(self):
         entries_by_name = {e.name: e for e in self.entries}
@@ -178,7 +178,7 @@ class TableTests(unittest.TestCase):
             with self.subTest(op=e.name):
                 info = capi.trace_op(e.name)
                 writes, spends, fresh, pure, tests = info[5:10]
-                if e.writes is rop_trace_ops.ALL_FIELDS:
+                if e.writes is rop_jit_ops.ALL_FIELDS:
                     self.assertIsNone(writes)
                 else:
                     self.assertEqual(sorted(writes), sorted(self.fields[i] for i in e.writes))
@@ -203,7 +203,7 @@ class TableTests(unittest.TestCase):
             program = rop_check.load(
                 sorted(rop_check.ROP_DIR.rglob("*.rop")) + [Path(path)])
         self.assertEqual(program.diagnostics, ())
-        entries, _, _ = rop_trace_ops.table(program)
+        entries, _, _ = rop_jit_ops.table(program)
         return next(e for e in entries if e.name in ("val.Probe",))
 
     @support.subTests("row,requires,ensures,witnessed", [
@@ -254,21 +254,21 @@ class TableTests(unittest.TestCase):
         # Every declared fact of a lowered row is a fact of a value, of a
         # home's value, or a witnessed requirement; nothing is left unchecked
         out = io.StringIO()
-        rop_trace_ops.write_table(out, self.program, [])
+        rop_jit_ops.write_table(out, self.program, [])
         self.assertNotIn("does not check", out.getvalue())
 
     def test_implications_from_facts_rop(self):
-        implies, exact = rop_trace_ops.fact_implies(self.program, F.INLINE_INT)
+        implies, exact = rop_jit_ops.fact_implies(self.program, F.INLINE_INT)
         self.assertEqual(implies, {F.INLINE_INT, F.INLINE_NUMBER, F.PRESENT, F.EXACT})
         self.assertEqual(exact.name, "int")
         # An inline type's exact fact is no object; an immortal type's owns no count
-        Builtin = rop_trace_ops.BuiltinType
-        self.assertNotIn(F.OBJECT, rop_trace_ops.exact_implies(self.program, Builtin.int))
-        self.assertIn(F.IMMORTAL, rop_trace_ops.exact_implies(self.program, Builtin.bool))
-        self.assertEqual(rop_trace_ops.exact_implies(self.program, Builtin.str),
+        Builtin = rop_jit_ops.BuiltinType
+        self.assertNotIn(F.OBJECT, rop_jit_ops.exact_implies(self.program, Builtin.int))
+        self.assertIn(F.IMMORTAL, rop_jit_ops.exact_implies(self.program, Builtin.bool))
+        self.assertEqual(rop_jit_ops.exact_implies(self.program, Builtin.str),
                          {F.EXACT, F.PRESENT, F.OBJECT})
         self.assertLessEqual({F.INLINE_INT, F.INLINE_FLOAT, F.TAGGED_INDEX, F.IMMORTAL},
-                             rop_trace_ops.uncounted_facts())
+                             rop_jit_ops.uncounted_facts())
 
     def test_kill_model_from_declarations(self):
         # A field op writes its own field; runs_python writes every field
@@ -1008,7 +1008,7 @@ class TestFoldTests(unittest.TestCase):
     def test_val_from_object_does_not_fold_is_object_on_unknown_ptr(self):
         # val.FromObject(ptr) unboxes inlineable PyLong/PyFloat pointers into
         # inline-tagged PyValues where val.IsObject is False. Having only the
-        # generic _PyTRACE_FACT_OBJECT fact on ptr (without a proven exact
+        # generic _PyJIT_FACT_OBJECT fact on ptr (without a proven exact
         # non-int/non-float type) MUST NOT fold away val.IsObject on the result.
         ins = [
             I("trace.Arg", imm=0, rep="word", own="borrowed"),          # 0
@@ -1048,13 +1048,13 @@ class TestFoldTests(unittest.TestCase):
 @unittest.skipUnless(sys._jit.is_available(), "the JIT is not available")
 class EvaluationAdapterTests(unittest.TestCase):
     """Each called row has an evaluation adapter of one signature that calls
-    its C function under its prototype (rop_trace_ops.adapter_lines)"""
+    its C function under its prototype (rop_jit_ops.adapter_lines)"""
 
     @classmethod
     def setUpClass(cls):
         cls.program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
         assert not cls.program.diagnostics
-        cls.entries, cls.calls, _ = rop_trace_ops.table(cls.program)
+        cls.entries, cls.calls, _ = rop_jit_ops.table(cls.program)
 
     @staticmethod
     def args(text, symbol):
@@ -1074,8 +1074,8 @@ class EvaluationAdapterTests(unittest.TestCase):
         return out + [cur] if cur.strip() else out
 
     def call_line(self, i, call):
-        lines = rop_trace_ops.adapter_lines(call, i, self.program)
-        symbol = rop_trace_ops.call_symbol(call)
+        lines = rop_jit_ops.adapter_lines(call, i, self.program)
+        symbol = rop_jit_ops.call_symbol(call)
         return lines, next(line for line in lines if f"{symbol}(" in line)
 
     def test_every_call_has_an_adapter_that_matches_it(self):
@@ -1085,22 +1085,22 @@ class EvaluationAdapterTests(unittest.TestCase):
                 self.assertEqual(lines[1], f"_PyTraceEval_{i}(const uint64_t *args, "
                                            "uint64_t *parts)")
                 nparams = len(call.ctypes) + (
-                    isinstance(call, rop_trace_ops.RowCall) and call.out is not None)
-                symbol = rop_trace_ops.call_symbol(call)
+                    isinstance(call, rop_jit_ops.RowCall) and call.out is not None)
+                symbol = rop_jit_ops.call_symbol(call)
                 self.assertEqual(len(self.args(line, symbol)), nparams, line)
 
     def test_the_table_names_the_c_function_of_each_called_row(self):
         out = io.StringIO()
-        rop_trace_ops.write_table(out, self.program, [])
+        rop_jit_ops.write_table(out, self.program, [])
         text = out.getvalue()
         self.assertNotIn("_PyTraceRow_", text)
         for e in self.entries:
             with self.subTest(op=e.name):
                 if e.callee is None:
                     continue
-                symbol = rop_trace_ops.call_symbol(self.calls[e.callee])
+                symbol = rop_jit_ops.call_symbol(self.calls[e.callee])
                 callee = f"(const void *){symbol}" if (
-                    e.lowering is rop_trace_ops.Lowering.CALL) else "NULL"
+                    e.lowering is rop_jit_ops.Lowering.CALL) else "NULL"
                 self.assertIn(f", {callee}, _PyTraceEval_{e.callee}, ", text)
 
     def test_each_class_of_operand_converts_from_its_word(self):
@@ -1112,17 +1112,17 @@ class EvaluationAdapterTests(unittest.TestCase):
             ("_PyAttrRecipe", True, "*(const _PyAttrRecipe *)(uintptr_t)args[3]"),
         ):
             with self.subTest(ctype=ctype):
-                self.assertEqual(rop_trace_ops.operand_c(ctype, 3, struct), want)
+                self.assertEqual(rop_jit_ops.operand_c(ctype, 3, struct), want)
 
     def test_an_out_slot_is_the_last_operand(self):
         slotted = [(i, c) for i, c in enumerate(self.calls)
-                   if isinstance(c, rop_trace_ops.RowCall) and c.slot is not None]
+                   if isinstance(c, rop_jit_ops.RowCall) and c.slot is not None]
         self.assertTrue(slotted)
         for i, call in slotted:
             with self.subTest(call=i):
                 lines, line = self.call_line(i, call)
                 n = len(call.ctypes)
-                symbol = rop_trace_ops.call_symbol(call)
+                symbol = rop_jit_ops.call_symbol(call)
                 self.assertEqual(self.args(line, symbol)[-1].strip(),
                                  f"({call.out} *)(uintptr_t)args[{n}]", line)
                 self.assertIn(f"    parts[_PyTRACE_PART_SLOT] = args[{n}];", lines)

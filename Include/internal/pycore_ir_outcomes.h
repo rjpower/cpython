@@ -1161,4 +1161,4 @@ _PyIR_WrittenHomeMask(const _PyIRWord *wp, int handler, int limit)
     (void)_PyIR_WalkHomeAccesses(wp, handler, _PyIR_WrittenMaskVisit, &ctx);
     return ctx.mask;
 }
-#endif
+#endif /* !Py_INTERNAL_IR_OUTCOMES_H */

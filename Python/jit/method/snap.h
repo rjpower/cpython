@@ -1,13 +1,13 @@
 /* Phase-1 Method-JIT Guard Deopt Snapshots (Python/jit/method/snap.h).
  *
  * Defers intra-block temporary Frame.slots[t] (t >= nfixed) writes across
- * pure/guarded hot regions into per-guard _PyTraceSnap/_PyTraceHome
+ * pure/guarded hot regions into per-guard _PyJitSnap/_PyJitHome
  * descriptors, eliding hot-path temp stores (and matching zero-clears when
  * the slot is proven zero on entry) and materializing them only in cold
  * guard-exit stubs. */
 
-#ifndef Py_METHOD_SNAP_INTERNAL_H
-#define Py_METHOD_SNAP_INTERNAL_H
+#ifndef Py_JIT_METHOD_SNAP_H
+#define Py_JIT_METHOD_SNAP_H
 
 #include "internal.h"
 
@@ -30,7 +30,7 @@ typedef struct {
 
 typedef struct {
     uint16_t slot;
-    uint8_t restore;            /* _PyTraceRestore */
+    uint8_t restore;            /* _PyJitRestore */
     uint8_t is_const;
     _PyJitLoc loc;
     int64_t const_val;
@@ -55,7 +55,7 @@ typedef struct {
 } MJSnapStubList;
 
 /* Build Phase-1 intra-block guard snapshots for all eligible hot blocks,
- * populating b->ir->snaps[g] with _PyTraceHome entries and recording
+ * populating b->ir->snaps[g] with _PyJitHome entries and recording
  * deferrable hot-path temp stores/clears in `plan`.
  * Returns 0 on success, -1 on OOM. */
 extern int _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
@@ -74,7 +74,7 @@ extern MJSnapCaptured *_PyMethodSnap_AllocCaptured(_PyJitCodegen *c,
                                                    const MJBlock *b,
                                                    const MJSnapPlan *plan);
 
-/* Capture live register/spill/constant locations for every _PyTraceHome of
+/* Capture live register/spill/constant locations for every _PyJitHome of
  * guard exits `[prev_nexits, cur_nexits)` emitted while lowering instruction
  * `k` in block `b`. */
 extern void _PyMethodSnap_CaptureExits(const _PyJitCodegen *c,
@@ -94,4 +94,4 @@ extern void _PyMethodSnap_EmitStubs(_PyJitCodegen *c,
                                     const MJSnapStubList *list);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_METHOD_SNAP_INTERNAL_H */
+#endif /* !Py_JIT_METHOD_SNAP_H */

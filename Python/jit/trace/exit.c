@@ -65,17 +65,17 @@ static PyValue
 home_word(const _PyTraceExitHome *home, uint64_t bits)
 {
     switch (home->restore) {
-        case _PyTRACE_RESTORE_STORE:
+        case _PyJIT_RESTORE_STORE:
             return (PyValue){bits};
-        case _PyTRACE_RESTORE_DUP:
+        case _PyJIT_RESTORE_DUP:
             return PyValue_XDUP((PyValue){bits});
-        case _PyTRACE_RESTORE_INT:
+        case _PyJIT_RESTORE_INT:
             return _PyValue_FromIntScaled((int64_t)bits);
-        case _PyTRACE_RESTORE_INDEX:
+        case _PyJIT_RESTORE_INDEX:
             return PyValue_TagIndex((intptr_t)bits);
-        case _PyTRACE_RESTORE_BOOL:
+        case _PyJIT_RESTORE_BOOL:
             return PyValue_FromBool(bits != 0);
-        case _PyTRACE_RESTORE_DOUBLE: {
+        case _PyJIT_RESTORE_DOUBLE: {
             double d;
             memcpy(&d, &bits, sizeof(d));
             return PyValue_FromDouble(d);
@@ -294,7 +294,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     state->out_next = next;
     state->out_word = *next;
     _PyTraceManager *mgr = tstate->interp->ceval.trace;
-    if (info->kind == _PyTRACE_SNAP_CONT) {
+    if (info->kind == _PyJIT_SNAP_CONT) {
         /* The rest of the word, then the method unit or evaluator; a
          * continuation exit has no side trace (it starts inside the word) */
         (void)_PyTrace_TreeExit(tstate->interp, trace);
@@ -305,11 +305,11 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
         return run_continuation(tstate, frame, trace, info, state);
     }
-    if (info->kind == _PyTRACE_SNAP_RAISE) {
+    if (info->kind == _PyJIT_SNAP_RAISE) {
         (void)_PyTrace_TreeExit(tstate->interp, trace);
         return raise_at(tstate, frame, info->word, info->raise_entry, state);
     }
-    if (info->kind == _PyTRACE_SNAP_COMPLETE) {
+    if (info->kind == _PyJIT_SNAP_COMPLETE) {
         (void)_PyTrace_TreeExit(tstate->interp, trace);
         return complete_at(frame, state);
     }

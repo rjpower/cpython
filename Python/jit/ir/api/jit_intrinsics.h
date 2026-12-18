@@ -1,8 +1,8 @@
 /* Shared declarative intrinsic registry and O(1) cached matcher for
  * Method JIT and Trace JIT (Python/jit/ir/intrinsics.c, intrinsics.def). */
 
-#ifndef Py_INTERNAL_JIT_INTRINSICS_H
-#define Py_INTERNAL_JIT_INTRINSICS_H
+#ifndef Py_JIT_IR_API_INTRINSICS_H
+#define Py_JIT_IR_API_INTRINSICS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -98,4 +98,4 @@ PyAPI_FUNC(void) _PyJitIntrinsic_FiniInterpreter(PyInterpreterState *interp);
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_INTRINSICS_H */
+#endif /* !Py_JIT_IR_API_INTRINSICS_H */

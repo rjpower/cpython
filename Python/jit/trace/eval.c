@@ -33,14 +33,14 @@ typedef struct {
     _PyInterpreterFrame *frame;
     const _PyIRWord *words;
     uint32_t word;
-    const _PyTraceTpl *tpl;
-    int64_t consts[_PyTRACE_TPL_NCONSTS];
-    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
-    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
+    const _PyJitTpl *tpl;
+    int64_t consts[_PyJIT_TPL_NCONSTS];
+    uint64_t opd[_PyJIT_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyJIT_TPL_MAX_OPERANDS];
     /* The owner of the container that a span of owners holds (a row's
      * held case, _PyJitOpInfo.held), closed after its publish */
     uint64_t hold;
-    uint64_t val[_PyTRACE_TPL_MAX_VALUES];
+    uint64_t val[_PyJIT_TPL_MAX_VALUES];
     tpl_recipe recipes[MAX_RECIPES];
     uint64_t recipe_values[MAX_RECIPES][MAX_RECIPE_FIELDS];
     int nrecipes;
@@ -65,27 +65,27 @@ eval_refuse(evaluator *e, const char *format, ...)
 }
 
 static uint64_t
-eval_arg(evaluator *e, const _PyTraceTplArg *a)
+eval_arg(evaluator *e, const _PyJitTplArg *a)
 {
     switch (a->kind) {
-        case _PyTRACE_TPLARG_VALUE: return e->val[a->index];
-        case _PyTRACE_TPLARG_CONST: return (uint64_t)e->consts[a->index];
-        case _PyTRACE_TPLARG_IMM: return e->opd[a->index];
-        case _PyTRACE_TPLARG_TARGET: return (uint64_t)(uintptr_t)&e->words[e->opd[a->index]];
-        case _PyTRACE_TPLARG_THREAD: return (uint64_t)(uintptr_t)e->tstate;
-        case _PyTRACE_TPLARG_FRAME: return (uint64_t)(uintptr_t)e->frame;
-        case _PyTRACE_TPLARG_SITE: return (uint64_t)(uintptr_t)&e->words[e->word];
-        case _PyTRACE_TPLARG_NAME:
+        case _PyJIT_TPLARG_VALUE: return e->val[a->index];
+        case _PyJIT_TPLARG_CONST: return (uint64_t)e->consts[a->index];
+        case _PyJIT_TPLARG_IMM: return e->opd[a->index];
+        case _PyJIT_TPLARG_TARGET: return (uint64_t)(uintptr_t)&e->words[e->opd[a->index]];
+        case _PyJIT_TPLARG_THREAD: return (uint64_t)(uintptr_t)e->tstate;
+        case _PyJIT_TPLARG_FRAME: return (uint64_t)(uintptr_t)e->frame;
+        case _PyJIT_TPLARG_SITE: return (uint64_t)(uintptr_t)&e->words[e->word];
+        case _PyJIT_TPLARG_NAME:
             return (uint64_t)(uintptr_t)_PyTrace_NameAt(_PyFrame_GetCode(e->frame),
                                                         e->opd[a->index]);
-        case _PyTRACE_TPLARG_HOME:
+        case _PyJIT_TPLARG_HOME:
             return (uint64_t)(uintptr_t)&e->frame->slots[e->opd[a->index]];
-        case _PyTRACE_TPLARG_NEXT:
+        case _PyJIT_TPLARG_NEXT:
             return (uint64_t)(uintptr_t)&e->words[e->word + (e->tpl->size ? e->tpl->size
                 : (uint32_t)_PyIR_WordLength(e->words[e->word]))];
-        case _PyTRACE_TPLARG_FB:
+        case _PyJIT_TPLARG_FB:
             for (int i = 0; i < e->tpl->noperands; i++) {
-                if (TPL_OPERAND(e->tpl, i)->kind == _PyTRACE_TPLOPD_FB) {
+                if (TPL_OPERAND(e->tpl, i)->kind == _PyJIT_TPLOPD_FB) {
                     return (uint64_t)(uintptr_t)_PyIR_FbEntry(e->words, (uint32_t)e->opd[i]);
                 }
             }
@@ -150,14 +150,14 @@ eval_field(int op, int field, uint64_t obj, int64_t index, uint64_t value)
 
 /* The operands of a template op as values, with a field op's index */
 static int
-eval_args(evaluator *e, const _PyTraceTplOp *op, uint64_t *args, int64_t *index)
+eval_args(evaluator *e, const _PyJitTplOp *op, uint64_t *args, int64_t *index)
 {
     int n = 0;
     *index = -1;
     for (int i = 0; i < op->nargs; i++) {
-        const _PyTraceTplArg *a = TPL_ARG(e->tpl, op, i);
+        const _PyJitTplArg *a = TPL_ARG(e->tpl, op, i);
         if (_PyJitOp_IsFieldOp(op->op) && i == 1) {
-            if (a->kind != _PyTRACE_TPLARG_NOINDEX) {
+            if (a->kind != _PyJIT_TPLARG_NOINDEX) {
                 *index = (int64_t)eval_arg(e, a);
             }
             continue;
@@ -198,7 +198,7 @@ eval_close(evaluator *e, uint64_t word)
 /* Whether the evaluation mode runs row op: a builtin it computes, or a row
    with an evaluation adapter that _PyJitFold_CallRow() calls */
 int
-_PyTraceEval_CanRunRow(const _PyTraceTplOp *op)
+_PyTraceEval_CanRunRow(const _PyJitTplOp *op)
 {
     int64_t out;
     switch (op->op) {
@@ -234,7 +234,7 @@ _PyTraceEval_CanRunRow(const _PyTraceTplOp *op)
 }
 
 static int
-eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int64_t field_index,
+eval_row(evaluator *e, const _PyJitTplOp *op, const uint64_t *args, int n, int64_t field_index,
          int64_t *index, uint64_t *out)
 {
     *index = 0;
@@ -308,14 +308,14 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
 static int
 eval_edge(evaluator *e, int edge, uint64_t payload, int *block)
 {
-    const _PyTraceTplEdge *ed = TPL_EDGE(e->tpl, edge);
-    if (ed->block == _PyTRACE_TPL_NO_BLOCK) {
+    const _PyJitTplEdge *ed = TPL_EDGE(e->tpl, edge);
+    if (ed->block == _PyJIT_TPL_NO_BLOCK) {
         *block = -2;            // a miss
         return 0;
     }
-    const _PyTraceTplBlock *b = TPL_BLOCK(e->tpl, ed->block);
+    const _PyJitTplBlock *b = TPL_BLOCK(e->tpl, ed->block);
     int npayload = b->nparams - ed->nargs;
-    uint64_t bound[_PyTRACE_TPL_MAX_VALUES];
+    uint64_t bound[_PyJIT_TPL_MAX_VALUES];
     for (int i = 0; i < ed->nargs; i++) {
         bound[i] = eval_arg(e, TPL_EDGE_ARG(e->tpl, ed, i));
     }
@@ -344,9 +344,9 @@ eval_span_home(evaluator *e, int i, int j)
 }
 
 static int
-eval_take_range(evaluator *e, const _PyTraceTplOp *op)
+eval_take_range(evaluator *e, const _PyJitTplOp *op)
 {
-    const _PyTraceTplArg *a = TPL_ARG(e->tpl, op, 0);
+    const _PyJitTplArg *a = TPL_ARG(e->tpl, op, 0);
     uint64_t o = eval_arg(e, a);
     int64_t d = (int64_t)eval_arg(e, TPL_ARG(e->tpl, op, 1));
     int64_t first = (int64_t)eval_arg(e, TPL_ARG(e->tpl, op, 2));
@@ -368,7 +368,7 @@ eval_take_range(evaluator *e, const _PyTraceTplOp *op)
 }
 
 static int
-eval_publish_items(evaluator *e, const _PyTraceTplOp *op)
+eval_publish_items(evaluator *e, const _PyJitTplOp *op)
 {
     const PyValue *items = (const PyValue *)(uintptr_t)eval_arg(e, TPL_ARG(e->tpl, op, 0));
     int n = (int)e->opd[op->aux];
@@ -392,7 +392,7 @@ eval_publish_items(evaluator *e, const _PyTraceTplOp *op)
 
 /* frame.Publish {d[] = s[]} and {d[] = own.Dup s[]} (expand_move_homes) */
 static void
-eval_move_homes(evaluator *e, const _PyTraceTplOp *op, int copy)
+eval_move_homes(evaluator *e, const _PyJitTplOp *op, int copy)
 {
     int n = (int)e->opd[op->aux];
     for (int i = 0; i < n; i++) {
@@ -413,7 +413,7 @@ eval_move_homes(evaluator *e, const _PyTraceTplOp *op, int copy)
 /* The owners of a span's homes, taken in order for CLOSE_ITEMS
  * (expand_take_homes) */
 static int
-eval_take_homes(evaluator *e, const _PyTraceTplOp *op)
+eval_take_homes(evaluator *e, const _PyJitTplOp *op)
 {
     int n = (int)e->opd[op->aux];
     if (n > MAX_PENDING) {
@@ -429,7 +429,7 @@ eval_take_homes(evaluator *e, const _PyTraceTplOp *op)
 /* Take a span of source homes into evaluator->span_buf: locals are duped,
  * temporaries are moved out of their homes. */
 static int
-eval_take_span(evaluator *e, const _PyTraceTplOp *op, uint64_t *out)
+eval_take_span(evaluator *e, const _PyJitTplOp *op, uint64_t *out)
 {
     int n = (int)e->opd[op->aux];
     if (n == 0) {
@@ -462,7 +462,7 @@ eval_take_span(evaluator *e, const _PyTraceTplOp *op, uint64_t *out)
  * (own.RetireSources: op->flags == 0; own.RetireFailedCall: op->flags != 0,
  * preserving active exception). */
 static int
-eval_retire_span(evaluator *e, const _PyTraceTplOp *op)
+eval_retire_span(evaluator *e, const _PyJitTplOp *op)
 {
     int n = (int)e->opd[op->aux];
     if (n > MAX_PENDING) {
@@ -490,7 +490,7 @@ eval_retire_span(evaluator *e, const _PyTraceTplOp *op)
 /* Decode the operands of the word at index word of frame for template t */
 static void
 eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
-          const _PyTraceTpl *t, char *why, size_t size)
+          const _PyJitTpl *t, char *why, size_t size)
 {
     memset(e, 0, offsetof(evaluator, val));
     e->nrecipes = 0;
@@ -508,18 +508,18 @@ eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
     /* Decode as the compiler does */
     const _PyIRWord *w = &e->words[word];
     for (int i = 0; i < t->noperands; i++) {
-        const _PyTraceTplOperand *o = TPL_OPERAND(t, i);
+        const _PyJitTplOperand *o = TPL_OPERAND(t, i);
         uint64_t v = field_bits(w, o->offset, o->bits);
-        if (o->kind == _PyTRACE_TPLOPD_HOME) {
+        if (o->kind == _PyJIT_TPLOPD_HOME) {
             e->opd[i] = v + o->part;
             e->opd_local[i] = o->local == 1 || (o->local == 0 && ((w[0] >> o->flag) & 1));
         }
-        else if (o->kind == _PyTRACE_TPLOPD_TARGET) {
+        else if (o->kind == _PyJIT_TPLOPD_TARGET) {
             int64_t d = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(v << (64 - o->bits)),
                                                   64 - o->bits);
             e->opd[i] = (uint64_t)((int64_t)word + 1 + d);
         }
-        else if (o->kind == _PyTRACE_TPLOPD_CALL_HOME) {
+        else if (o->kind == _PyJIT_TPLOPD_CALL_HOME) {
             e->opd[i] = (uint64_t)_PyIR_CallOperand(w, _PyIR_CallHasSelf(w[0]) + (int)o->offset - 1);
             e->opd_local[i] = 0;
         }
@@ -537,18 +537,18 @@ eval_init(evaluator *e, PyThreadState *tstate, _PyInterpreterFrame *frame, uint3
 static int
 eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
 {
-    const _PyTraceTpl *t = e->tpl;
+    const _PyJitTpl *t = e->tpl;
     _PyInterpreterFrame *frame = e->frame;
     uint32_t word = e->word;
     for (;;) {
-        const _PyTraceTplBlock *b = TPL_BLOCK(t, block);
+        const _PyJitTplBlock *b = TPL_BLOCK(t, block);
         int to = -1;
         for (int i = first; i < b->nops && to == -1; i++) {
-            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
+            const _PyJitTplOp *op = TPL_OP(t, b->ops + i);
             uint64_t args[_PyJIT_MAX_ARGS + 1] = {0}, out = 0;
             int64_t index, field_index;
             switch (op->code) {
-                case _PyTRACE_TPL_OP: {
+                case _PyJIT_TPL_OP: {
                     int n = eval_args(e, op, args, &field_index);
                     if (eval_row(e, op, args, n, field_index, &index, &out) < 0) {
                         return -1;
@@ -562,60 +562,60 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     }
                     break;
                 }
-                case _PyTRACE_TPL_COUNT:
-                case _PyTRACE_TPL_SLOT:
+                case _PyJIT_TPL_COUNT:
+                case _PyJIT_TPL_SLOT:
                     out = e->opd[op->aux];
                     break;
-                case _PyTRACE_TPL_DISCARD:
+                case _PyJIT_TPL_DISCARD:
                     out = (uint64_t)_PyFrame_DiscardSlot(e->frame);
                     break;
-                case _PyTRACE_TPL_TAKE_RANGE:
+                case _PyJIT_TPL_TAKE_RANGE:
                     eval_take_range(e, op);
                     break;
-                case _PyTRACE_TPL_TAKE_SPAN:
+                case _PyJIT_TPL_TAKE_SPAN:
                     if (eval_take_span(e, op, &out) < 0) {
                         return -1;
                     }
                     break;
-                case _PyTRACE_TPL_PUBLISH_ITEMS:
+                case _PyJIT_TPL_PUBLISH_ITEMS:
                     if (eval_publish_items(e, op) < 0) {
                         return -1;
                     }
                     break;
-                case _PyTRACE_TPL_MOVE_HOMES:
+                case _PyJIT_TPL_MOVE_HOMES:
                     eval_move_homes(e, op, 0);
                     break;
-                case _PyTRACE_TPL_COPY_HOMES:
+                case _PyJIT_TPL_COPY_HOMES:
                     eval_move_homes(e, op, 1);
                     break;
-                case _PyTRACE_TPL_TAKE_HOMES:
+                case _PyJIT_TPL_TAKE_HOMES:
                     if (eval_take_homes(e, op) < 0) {
                         return -1;
                     }
                     break;
-                case _PyTRACE_TPL_CLOSE_ITEMS:
+                case _PyJIT_TPL_CLOSE_ITEMS:
                     for (int k = 0; k < e->nitems_old; k++) {
                         eval_close(e, e->items_old[k]);
                     }
                     e->nitems_old = 0;
                     break;
-                case _PyTRACE_TPL_CONST:
+                case _PyJIT_TPL_CONST:
                     out = eval_arg(e, TPL_ARG(t, op, 0));
                     break;
-                case _PyTRACE_TPL_VIEW: {
-                    const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
+                case _PyJIT_TPL_VIEW: {
+                    const _PyJitTplArg *a = TPL_ARG(t, op, 0);
                     out = eval_arg(e, a);
-                    if (op->rep == _PyJIT_REP_PTR && a->kind == _PyTRACE_TPLARG_VALUE &&
-                        _PyTRACE_TPLV_REP(TPL_VALUE(t, a->index)) == _PyJIT_REP_WORD) {
+                    if (op->rep == _PyJIT_REP_PTR && a->kind == _PyJIT_TPLARG_VALUE &&
+                        _PyJIT_TPLV_REP(TPL_VALUE(t, a->index)) == _PyJIT_REP_WORD) {
                         /* A layout's view of an object's word is its pointer */
                         out = _PyTrace_ObjectOfWord(out);
                     }
                     break;
                 }
-                case _PyTRACE_TPL_USE:
+                case _PyJIT_TPL_USE:
                     out = _PyTrace_HomeWord(eval_home(e, op->aux));
                     break;
-                case _PyTRACE_TPL_TAKE:
+                case _PyJIT_TPL_TAKE:
                     if (e->opd_local[op->aux]) {
                         out = _PyTrace_HomeWord(eval_home(e, op->aux));
                         _PyTrace_RefDup(out);
@@ -624,11 +624,11 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                         out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
                     }
                     break;
-                case _PyTRACE_TPL_EVICT:
+                case _PyJIT_TPL_EVICT:
                     out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
                     break;
-                case _PyTRACE_TPL_FB_LOAD: {
-                    const _PyTraceTplArg *a = TPL_ARG(t, op, 0);
+                case _PyJIT_TPL_FB_LOAD: {
+                    const _PyJitTplArg *a = TPL_ARG(t, op, 0);
                     uint64_t base = eval_arg(e, a);
                     if ((base & (UINT64_C(0xFFFF) << 48)) == EVAL_RECIPE) {
                         int r = (int)(base & 0xFF);
@@ -637,19 +637,19 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                                 out = e->recipe_values[r][k];
                             }
                         }
-                        if (op->flags & _PyTRACE_TPL_FB_GUARDED) {
+                        if (op->flags & _PyJIT_TPL_FB_GUARDED) {
                             out = load_bytes((const char *)(uintptr_t)out, 8, 0);
                         }
                         break;
                     }
                     const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
                     const char *at = (const char *)(uintptr_t)base + f->offset;
-                    out = (op->flags & _PyTRACE_TPL_FB_GUARDED) ? load_bytes(at, 8, 0)
+                    out = (op->flags & _PyJIT_TPL_FB_GUARDED) ? load_bytes(at, 8, 0)
                           : f->shape == _PyJIT_SHAPE_INLINE ? (uint64_t)(uintptr_t)at
                           : load_bytes(at, f->size, f->is_signed);
                     break;
                 }
-                case _PyTRACE_TPL_RECIPE: {
+                case _PyJIT_TPL_RECIPE: {
                     if (e->nrecipes == MAX_RECIPES) {
                         return eval_refuse(e, "too many recipes");
                     }
@@ -663,34 +663,34 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     out = EVAL_RECIPE | (uint64_t)e->nrecipes++;
                     break;
                 }
-                case _PyTRACE_TPL_HOME_WRITE:
+                case _PyJIT_TPL_HOME_WRITE:
                     _PyTrace_WriteHomeWord(frame, eval_home(e, op->aux),
                                            eval_arg(e, TPL_ARG(t, op, 0)));
                     break;
-                case _PyTRACE_TPL_HOME_TAKE:
+                case _PyJIT_TPL_HOME_TAKE:
                     if (!e->opd_local[op->aux]) {
                         out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
                     }
                     break;
-                case _PyTRACE_TPL_HOME_CLEAR:
+                case _PyJIT_TPL_HOME_CLEAR:
                     if (!e->opd_local[op->aux]) {
                         _PyFrame_WriteHome(frame, eval_home(e, op->aux), PyValue_NULL);
                     }
                     break;
-                case _PyTRACE_TPL_HOME_OLD:
+                case _PyJIT_TPL_HOME_OLD:
                     out = _PyTrace_HomeWord(eval_home(e, op->aux));
                     break;
-                case _PyTRACE_TPL_POINT:
+                case _PyJIT_TPL_POINT:
                     break;
-                case _PyTRACE_TPL_CLOSE:
+                case _PyJIT_TPL_CLOSE:
                     eval_close(e, eval_arg(e, TPL_ARG(t, op, 0)));
                     break;
-                case _PyTRACE_TPL_ARGS_SPEND:
+                case _PyJIT_TPL_ARGS_SPEND:
                     _PyRop_SpendArgs(frame, &e->words[word],
-                                     op->aux == _PyTRACE_TPL_NO_VALUE ? NULL
+                                     op->aux == _PyJIT_TPL_NO_VALUE ? NULL
                                                                       : eval_home(e, op->aux));
                     break;
-                case _PyTRACE_TPL_RETIRE: {
+                case _PyJIT_TPL_RETIRE: {
                     uint32_t slots[_PyJIT_MAX_ARGS];
                     uint8_t local[_PyJIT_MAX_ARGS];
                     for (int j = 0; j < op->nargs; j++) {
@@ -701,22 +701,22 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     _PyTrace_RetireFailed(frame, slots, local, op->nargs);
                     break;
                 }
-                case _PyTRACE_TPL_RETIRE_SPAN:
+                case _PyJIT_TPL_RETIRE_SPAN:
                     if (eval_retire_span(e, op) < 0) {
                         return -1;
                     }
                     break;
-                case _PyTRACE_TPL_UNSUPPORTED:
-                    return eval_refuse(e, "%s", _PyTrace_TplStrings[op->aux]);
-                case _PyTRACE_TPL_CHECK:
+                case _PyJIT_TPL_UNSUPPORTED:
+                    return eval_refuse(e, "%s", _PyJit_TplStrings[op->aux]);
+                case _PyJIT_TPL_CHECK:
                     if (eval_arg(e, TPL_ARG(t, op, 0)) == 0) {
                         return 1;
                     }
                     break;
-                case _PyTRACE_TPL_BRANCH:
+                case _PyJIT_TPL_BRANCH:
                     eval_edge(e, op->aux + (eval_arg(e, TPL_ARG(t, op, 0)) ? 0 : 1), 0, &to);
                     break;
-                case _PyTRACE_TPL_CASES: {
+                case _PyJIT_TPL_CASES: {
                     int n = eval_args(e, op, args, &field_index);
                     if (eval_row(e, op, args, n, field_index, &index, &out) < 0) {
                         return -1;
@@ -729,10 +729,10 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                     eval_edge(e, op->aux + (int)index, out, &to);
                     break;
                 }
-                case _PyTRACE_TPL_GOTO:
+                case _PyJIT_TPL_GOTO:
                     eval_edge(e, op->aux, 0, &to);
                     break;
-                case _PyTRACE_TPL_EXIT:
+                case _PyJIT_TPL_EXIT:
                     switch (op->aux) {
                         case 0:
                             *next = word + (t->size ? t->size
@@ -741,21 +741,21 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                         case 1:
                             *next = (uint32_t)e->opd[TPL_ARG(t, op, 0)->index];
                             return 0;
-                        case _PyTRACE_TPL_EXIT_RAISE:
+                        case _PyJIT_TPL_EXIT_RAISE:
                             *entry = (uint32_t)eval_arg(e, TPL_ARG(t, op, 0));
                             *next = eval_arg(e, TPL_ARG(t, op, 1))
                                     ? (uint32_t)(frame->instr_ptr - e->words) : word;
                             return 2;
-                        case _PyTRACE_TPL_EXIT_REDIRECT:
+                        case _PyJIT_TPL_EXIT_REDIRECT:
                             return 3;
                     }
-                    return eval_refuse(e, "%s", _PyTrace_TplStrings[op->flags]);
-                case _PyTRACE_TPL_MISS:
+                    return eval_refuse(e, "%s", _PyJit_TplStrings[op->flags]);
+                case _PyJIT_TPL_MISS:
                     return 1;
                 default:
                     return eval_refuse(e, "template op %u", op->code);
             }
-            if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+            if (op->dst != _PyJIT_TPL_NO_VALUE) {
                 e->val[op->dst] = out;
             }
         }
@@ -774,7 +774,7 @@ int
 _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
                       uint32_t *next, char *why, size_t size)
 {
-    const _PyTraceTpl *t = template_of(IR_HANDLER(frame->ir_words[word]));
+    const _PyJitTpl *t = template_of(IR_HANDLER(frame->ir_words[word]));
     if (t == NULL || !t->traceable || t->backedge) {
         PyOS_snprintf(why, size, "the arm has no template to evaluate");
         return -1;
@@ -792,7 +792,7 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
     return r;
 }
 
-static_assert(_PyTRACE_TPL_MAX_VALUES <= _PyTRACE_MAX_CONT_VALUES,
+static_assert(_PyJIT_TPL_MAX_VALUES <= _PyTRACE_MAX_CONT_VALUES,
               "a continuation exit holds every value of a template");
 
 int
@@ -802,7 +802,7 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
                           const uint64_t *values, uint32_t nvalues, uint32_t *next,
                           uint32_t *entry, char *why, size_t size)
 {
-    const _PyTraceTpl *t = template_of(handler);
+    const _PyJitTpl *t = template_of(handler);
     if (t == NULL) {
         PyOS_snprintf(why, size, "handler %d has no template", handler);
         return -1;
@@ -816,7 +816,7 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
     if (start == _PyTRACE_CONT_AT) {
         return eval_run(e, block, op, next, entry);
     }
-    const _PyTraceTplOp *o = TPL_OP(t, TPL_BLOCK(t, block)->ops + op);
+    const _PyJitTplOp *o = TPL_OP(t, TPL_BLOCK(t, block)->ops + op);
     int64_t taken = (int64_t)index;
     eval_held(e, o->op, &taken, &payload);
     index = (uint64_t)taken;
@@ -830,24 +830,12 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
     }
     /* The edge's second payload word is the word the call left at its out
      * slot; after a CASE start, it is a captured value */
-    const _PyTraceTplEdge *taken_edge = TPL_EDGE(t, o->aux + (int)index);
-    const _PyTraceTplBlock *target = TPL_BLOCK(t, taken_edge->block);
+    const _PyJitTplEdge *taken_edge = TPL_EDGE(t, o->aux + (int)index);
+    const _PyJitTplBlock *target = TPL_BLOCK(t, taken_edge->block);
     if (start == _PyTRACE_CONT_RETURNED && target->nparams - taken_edge->nargs == 2) {
         e->val[TPL_PARAM(t, target, 1)] = payload2;
     }
     return eval_run(e, to, 0, next, entry);
-}
-
-int
-_PyTrace_IsCallWord(PyCodeObject *code, uint32_t word)
-{
-    _PyCodeExec *exec = _PyCode_GetExec(code);
-    if (exec == NULL || word >= exec->nwords) {
-        PyErr_Clear();
-        return 0;
-    }
-    const _PyTraceTpl *tpl = template_of(IR_HANDLER(exec->words[word]));
-    return tpl != NULL && tpl->enters;
 }
 
 #endif

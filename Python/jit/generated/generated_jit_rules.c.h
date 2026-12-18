@@ -251,7 +251,7 @@ _PyTraceRule_truth_object_of_bool_is_true(_PyTraceEmitter *em, _PyJitIns *proto,
     if (!rule_is_const(ir, v.invert, 0)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_EXACT, (const void *)&PyBool_Type, v0.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v0.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
@@ -271,7 +271,7 @@ _PyTraceRule_from_int_scaled_of_int_scaled(_PyTraceEmitter *em, _PyJitIns *proto
         return _PyTRACE_RULE_NEXT;
     }
     _PyJitV_val_IntScaled v0 = _PyJitV_val_IntScaled_in(ir, p0);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v0.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v0.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
@@ -291,7 +291,7 @@ _PyTraceRule_from_inline_int_of_int_index(_PyTraceEmitter *em, _PyJitIns *proto,
         return _PyTRACE_RULE_NEXT;
     }
     _PyJitV_val_IntIndex v0 = _PyJitV_val_IntIndex_in(ir, p0);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v0.k, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v0.k, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.k].own != proto->own) {
@@ -311,7 +311,7 @@ _PyTraceRule_double_word_of_as_double(_PyTraceEmitter *em, _PyJitIns *proto, _Py
         return _PyTRACE_RULE_NEXT;
     }
     _PyJitV_val_AsDouble v0 = _PyJitV_val_AsDouble_in(ir, p0);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_FLOAT, NULL, v0.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v0.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     if (proto->own != _PyJIT_OWN_NONE && ir->ins[v0.v].own != proto->own) {
@@ -408,7 +408,7 @@ _PyTraceRule_is_object_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _P
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -420,7 +420,7 @@ _PyTraceRule_is_object_when_inline_float(_PyTraceEmitter *em, _PyJitIns *proto, 
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -432,7 +432,7 @@ _PyTraceRule_is_object_when_tagged_index(_PyTraceEmitter *em, _PyJitIns *proto, 
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_TAGGED_INDEX, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -444,7 +444,7 @@ _PyTraceRule_is_object_when_object(_PyTraceEmitter *em, _PyJitIns *proto, _PyJit
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_OBJECT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -456,7 +456,7 @@ _PyTraceRule_is_tagged_index_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsTaggedIndex v = _PyJitV_val_IsTaggedIndex_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_TAGGED_INDEX, NULL, v.c, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.c, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -468,7 +468,7 @@ _PyTraceRule_is_tagged_index_when_inline_int(_PyTraceEmitter *em, _PyJitIns *pro
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsTaggedIndex v = _PyJitV_val_IsTaggedIndex_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v.c, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.c, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -480,7 +480,7 @@ _PyTraceRule_is_tagged_index_when_object(_PyTraceEmitter *em, _PyJitIns *proto, 
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_IsTaggedIndex v = _PyJitV_val_IsTaggedIndex_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_OBJECT, NULL, v.c, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.c, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -492,7 +492,7 @@ _PyTraceRule_exact_none_when_none(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitR
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_EXACT, (const void *)&_PyNone_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -504,7 +504,7 @@ _PyTraceRule_exact_none_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -516,7 +516,7 @@ _PyTraceRule_exact_none_when_inline_float(_PyTraceEmitter *em, _PyJitIns *proto,
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -528,7 +528,7 @@ _PyTraceRule_exact_none_when_bool(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitR
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_EXACT, (const void *)&PyBool_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -540,7 +540,7 @@ _PyTraceRule_not_none_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _Py
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -552,7 +552,7 @@ _PyTraceRule_not_none_when_inline_float(_PyTraceEmitter *em, _PyJitIns *proto, _
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -564,7 +564,7 @@ _PyTraceRule_not_none_when_bool(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_EXACT, (const void *)&PyBool_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&PyBool_Type, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -576,7 +576,7 @@ _PyTraceRule_not_none_when_none(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_NotNone v = _PyJitV_val_NotNone_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_EXACT, (const void *)&_PyNone_Type, v.v, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_EXACT, (const void *)&_PyNone_Type, v.v, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -588,10 +588,10 @@ _PyTraceRule_both_inline_int_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -603,10 +603,10 @@ _PyTraceRule_both_inline_float_when_known(_PyTraceEmitter *em, _PyJitIns *proto,
 {
     const _PyJitIR *ir = em->ir;
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -3132,7 +3132,7 @@ _PyTraceRule_eq_doubles_self_not_nan(_PyTraceEmitter *em, _PyJitIns *proto, _PyJ
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_NOT_NAN, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_NOT_NAN, NULL, v.a, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;
@@ -3147,7 +3147,7 @@ _PyTraceRule_le_doubles_self_not_nan(_PyTraceEmitter *em, _PyJitIns *proto, _PyJ
     if (_PyTraceRoots_Word(&em->roots, v.b) != _PyTraceRoots_Word(&em->roots, v.a)) {
         return _PyTRACE_RULE_NEXT;
     }
-    if (_PyJitFacts_Decide(&em->facts, _PyTRACE_FACT_NOT_NAN, NULL, v.a, ir->nins) != 1) {
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_NOT_NAN, NULL, v.a, ir->nins) != 1) {
         return _PyTRACE_RULE_NEXT;
     }
     em->stats.folds++;

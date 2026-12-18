@@ -24,7 +24,7 @@ What's currently here:
   `Include/internal/pycore_rop_metadata.h`, and
   `Include/internal/pycore_rop_macros.h`, the macros declared `c SYMBOL` as
   C functions for the runtime C that calls them
-- `rop_templates.py`, `rop_record.py`, `rop_trace_ops.py`: the tracing JIT's
+- `rop_templates.py`, `rop_record.py`, `rop_jit_ops.py`: the tracing JIT's
   templates (`Python/generated_trace_templates.h`), the path log's entries and
   the trace op table (`Python/generated_trace_ops.c.h`)
 - `rop_differential.py`: compares the reference evaluator with the build's own

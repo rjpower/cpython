@@ -23,7 +23,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -231,8 +231,8 @@ _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     if (load.field == _PyJIT_FIELD_Object_type) {
         const _PyJitOpInfo *info = &_PyJit_Ops[o->op];
         for (int i = 0; i < info->nensures; i++) {
-            if (info->ensures[i].ncase == 0 && info->ensures[i].fact == _PyTRACE_FACT_EXACT &&
-                info->ensures[i].subject == _PyTRACE_FACT_RESULT &&
+            if (info->ensures[i].ncase == 0 && info->ensures[i].fact == _PyJIT_FACT_EXACT &&
+                info->ensures[i].subject == _PyJIT_FACT_RESULT &&
                 info->ensures[i].type != NULL) {
                 return _PyTraceEmit_Const(em, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)info->ensures[i].type);

@@ -13,7 +13,7 @@ Two declarations, in two files so a second target replaces one of them:
 
 This module checks both, and writes `Python/generated_trace_machine.c.h`
 (`_PyJit_Machine`, included by Python/trace_backend.c) and, for the x86-64
-target, `Python/generated_trace_x64.c.h` (`_PyTraceTarget_Rows`, included by
+target, `Python/generated_trace_x64.c.h` (`_PyJitTarget_Rows`, included by
 Python/trace_x64.c after its family functions).
 """
 
@@ -21,11 +21,11 @@ from __future__ import annotations
 
 from typing import TextIO
 
-import rop_trace_ops
+import rop_jit_ops
 from generators_common import write_header
 from rop_check import Program
 from rop_model import Diagnostic, LowerRow, MachineRow
-from rop_trace_ops import Entry, Rep, op_id
+from rop_jit_ops import Entry, Rep, op_id
 
 CLASSES = ("gpr", "fpr", "any", "none")
 READS = {"reg": "_PyTRACE_IN_REG", "any": "_PyTRACE_IN_ANY", "none": "_PyTRACE_IN_NONE"}
@@ -90,7 +90,7 @@ def check(program: Program) -> tuple[Diagnostic, ...]:
     lowers = lower_rows(program)
     if not machines and not lowers:
         return ()
-    entries = {e.name: e for e in rop_trace_ops.table(program)[0]}
+    entries = {e.name: e for e in rop_jit_ops.table(program)[0]}
     found: list[Diagnostic] = []
 
     def report(row: MachineRow | LowerRow, message: str) -> None:
@@ -175,7 +175,7 @@ def write_machine(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f"#ifdef {cond}\n#  define CALLS_{cond} _PyJIT_CON_CALL\n"
                   f"#else\n#  define CALLS_{cond} 0\n#endif\n")
     out.write("\nconst _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT] = {\n")
-    for e in rop_trace_ops.table(program)[0]:
+    for e in rop_jit_ops.table(program)[0]:
         m = rows.get(e.name)
         if m is None:
             continue
@@ -195,11 +195,11 @@ def register_bit(target: str, name: str) -> tuple[str, str]:
     """The class and the bit of a target register, as C of trace_lower.c"""
     if target == "x64":
         if name in GPRS:
-            return "_PyTRACE_GPR", f"BIT({name.upper()})"
-        return "_PyTRACE_FPR", f"BIT({name[3:]})"
+            return "_PyJIT_GPR", f"BIT({name.upper()})"
+        return "_PyJIT_FPR", f"BIT({name[3:]})"
     if name in AARCH64_GPRS:
-        return "_PyTRACE_GPR", f"BIT({name[1:]})"
-    return "_PyTRACE_FPR", f"BIT({name[1:]})"
+        return "_PyJIT_GPR", f"BIT({name[1:]})"
+    return "_PyJIT_FPR", f"BIT({name[1:]})"
 
 
 def _write_target(out: TextIO, program: Program, sources: list[str],
@@ -209,8 +209,8 @@ def _write_target(out: TextIO, program: Program, sources: list[str],
               f" * function that lowers it and the fixed registers it writes, included by\n"
               f" * {c_path} after its family functions */\n\n")
     rows = {lo.op: lo for lo in lower_rows(program) if lo.target == target}
-    out.write("const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {\n")
-    for e in rop_trace_ops.table(program)[0]:
+    out.write("const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT] = {\n")
+    for e in rop_jit_ops.table(program)[0]:
         lo = rows.get(e.name)
         if lo is None:
             continue

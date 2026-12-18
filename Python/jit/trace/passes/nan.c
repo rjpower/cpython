@@ -13,7 +13,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -24,7 +24,7 @@ requires_not_nan(int op, int arg)
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     for (int i = 0; i < info->nrequires; i++) {
         if (info->requires[i].arg == arg && !info->requires[i].home &&
-            info->requires[i].fact == _PyTRACE_FACT_NOT_NAN) {
+            info->requires[i].fact == _PyJIT_FACT_NOT_NAN) {
             return 1;
         }
     }

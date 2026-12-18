@@ -2,8 +2,8 @@
  * and fact-driven test evaluation for both Method JIT and Trace JIT
  * (Python/jit/ir/simplify.c). */
 
-#ifndef Py_INTERNAL_JIT_SIMPLIFY_H
-#define Py_INTERNAL_JIT_SIMPLIFY_H
+#ifndef Py_JIT_IR_API_SIMPLIFY_H
+#define Py_JIT_IR_API_SIMPLIFY_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -138,4 +138,4 @@ PyAPI_FUNC(int) _PyJitFold_TestByFacts(const _PyJitOpInfo *info,
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_SIMPLIFY_H */
+#endif /* !Py_JIT_IR_API_SIMPLIFY_H */

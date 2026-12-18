@@ -25,7 +25,7 @@
 #define X64_STACK_PROBE_PAGE 4096u
 
 static inline uint32_t
-_PyJitX64_SavedRegs(const _PyTraceAbi *entry_abi)
+_PyJitX64_SavedRegs(const _PyJitAbi *entry_abi)
 {
     return _PyJitTarget_SavedRegs(entry_abi);
 }
@@ -34,11 +34,11 @@ _PyJitX64_SavedRegs(const _PyTraceAbi *entry_abi)
  * 4 KiB guard-page probing when above + frame_size > 4 KiB. */
 extern void _PyJitX64_EmitStackAlloc(_PyJitAsm *a, uint32_t frame_size,
                                      uint32_t above, int force_imm32,
-                                     const _PyTraceAbi *entry_abi);
+                                     const _PyJitAbi *entry_abi);
 
 /* Unified prologue: optional CFI_REMEMBER of CIE initial rule, callee-saved
  * GPR pushes with lockstep CFI, and stack frame allocation + probing. */
-extern void _PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+extern void _PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                                    uint32_t frame_size, int npushes,
                                    int remember_entry_cfi, int force_imm32);
 
@@ -46,14 +46,14 @@ extern void _PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
  * bytes emitted): optional CFI_REMEMBER of CIE initial rule, saved GPR
  * offsets, and CFA = rsp + above + frame_size. */
 extern void _PyJitX64_EmitBodyFrameCfi(_PyJitAsm *a,
-                                       const _PyTraceAbi *entry_abi,
+                                       const _PyJitAbi *entry_abi,
                                        uint32_t frame_size, int npushes,
                                        int remember_entry_cfi);
 
 /* Unified epilogue: CFI_REMEMBER, frame pop, and callee-saved GPR pops with
  * lockstep CFI.  Pair with _PyJitX64_EmitEpilogueCfiRestore() after the
  * terminating ret/jmp when more code on the full frame follows. */
-extern void _PyJitX64_EmitEpilogue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+extern void _PyJitX64_EmitEpilogue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                                    uint32_t frame_size, int npushes,
                                    int force_imm32);
 extern void _PyJitX64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
@@ -111,4 +111,4 @@ extern int _PyJitX64_PatchNop5(void *at);
 
 #endif  /* _PY_JIT_SUPPORTED */
 
-#endif  /* !Py_JIT_X64_MASM_H */
+#endif /* !Py_JIT_X64_MASM_H */

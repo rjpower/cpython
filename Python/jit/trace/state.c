@@ -278,15 +278,15 @@ _PyTraceState_LoadHomeOf(compiler *c, int lev, int slot, int tag, int owned, uin
     if (c->act.depth > 0 && c->w.effect) {
         /* A callee's slot read after the word's effects: a guard there
          * would resume before them */
-        kind = _PyTRACE_KIND_ANY;
+        kind = _PyJIT_KIND_ANY;
     }
     if (_PyTraceExpand_KindGuard(c, r, kind, word) < 0) {
         return _PyJIT_NO_REF;
     }
     /* No snapshot holds the value before its guard: the guard's facts hold
      * wherever the value is used, so an inline value owns no count */
-    if (kind != _PyTRACE_KIND_ANY) {
-        if (kind != _PyTRACE_KIND_OBJECT) {
+    if (kind != _PyJIT_KIND_ANY) {
+        if (kind != _PyJIT_KIND_OBJECT) {
             c->ir->ins[r].own = _PyJIT_OWN_UNCOUNTED;
             c->ir->ins[r].keeper = _PyJIT_NO_REF;
         }
@@ -386,20 +386,20 @@ flush_stores(compiler *c, int window, int d, int slot)
  * trace has written, with its value (a committed one marked so), and, with
  * releases, the owners to close after them */
 uint16_t
-_PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int releases)
+_PyTraceState_SnapshotOf(compiler *c, _PyJitSnapKind kind, uint32_t word, int releases)
 {
-    if (kind == _PyTRACE_SNAP_AT && c->w.returned && c->w.published) {
+    if (kind == _PyJIT_SNAP_AT && c->w.returned && c->w.published) {
         /* A point after a return that delivered into a completing call's
          * discard slot: the caller's word has not completed, so the exit
          * runs the completion on the delivered result, not the word after
          * the call */
         const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
         if (lf->complete) {
-            kind = _PyTRACE_SNAP_COMPLETE;
+            kind = _PyJIT_SNAP_COMPLETE;
             word = lf->call_word;
         }
     }
-    if (c->w.completing && kind == _PyTRACE_SNAP_BEFORE) {
+    if (c->w.completing && kind == _PyJIT_SNAP_BEFORE) {
         /* A guard of a completion, before it moved the callee's result: the
          * interpreter runs the completion on the result, which waits in the
          * discard slot again for the exit to write.  The result is no
@@ -416,19 +416,19 @@ _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int 
         }
         pending_remove(c, v);
         _PyTraceState_SetHome(c, c->w.complete_slot, v);
-        uint16_t snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_COMPLETE, word, releases);
+        uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_COMPLETE, word, releases);
         _PyTraceState_SetHome(c, c->w.complete_slot, konst(c, _PyJIT_REP_WORD, 0));
         pending_add(c, v);
         return snap;
     }
-    _PyTraceHome homes[256];
-    _PyTraceSnapFrame frames[MAX_LEVELS];
+    _PyJitHome homes[256];
+    _PyJitSnapFrame frames[MAX_LEVELS];
     int nhomes = 0;
     for (int d = 0; d <= c->act.depth; d++) {
         const level *l = &c->fs->lv[d];
         /* A caller waits at its callee's call word; a virtual level has no
          * pointer, and its function is a home */
-        frames[d] = (_PyTraceSnapFrame){
+        frames[d] = (_PyJitSnapFrame){
             l->virt ? _PyJIT_NO_REF : l->frame, l->lframe,
             d < c->act.depth ? c->ir->lframes[c->fs->lv[d + 1].lframe].call_word : word};
         if (nhomes + l->ndirty + 1 > (int)Py_ARRAY_LENGTH(homes)) {
@@ -436,15 +436,15 @@ _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int 
             return _PyJIT_NO_SNAP;
         }
         if (l->virt) {
-            homes[nhomes++] = (_PyTraceHome){_PyTRACE_SLOT_FUNC, (uint8_t)d,
+            homes[nhomes++] = (_PyJitHome){_PyTRACE_SLOT_FUNC, (uint8_t)d,
                                              _PyJitIR_RestoreOf(c->ir, l->func), l->func};
         }
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
             uint8_t restore = l->dirty[slot] == HOME_COMMITTED
-                              ? _PyTRACE_RESTORE_KEEP
+                              ? _PyJIT_RESTORE_KEEP
                               : _PyJitIR_RestoreOf(c->ir, l->home[slot]);
-            homes[nhomes++] = (_PyTraceHome){(uint16_t)slot, (uint8_t)d, restore,
+            homes[nhomes++] = (_PyJitHome){(uint16_t)slot, (uint8_t)d, restore,
                                              l->home[slot]};
         }
     }
@@ -454,7 +454,7 @@ _PyTraceState_SnapshotOf(compiler *c, _PyTraceSnapKind kind, uint32_t word, int 
 }
 
 uint16_t
-_PyTraceState_Snapshot(compiler *c, _PyTraceSnapKind kind, uint32_t word)
+_PyTraceState_Snapshot(compiler *c, _PyJitSnapKind kind, uint32_t word)
 {
     return _PyTraceState_SnapshotOf(c, kind, word, 1);
 }
@@ -528,7 +528,7 @@ flush(compiler *c, int window)
     if (window != _PyTRACE_FLUSH_ALL && stores == 0) {
         return 0;
     }
-    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyTRACE_SNAP_BEFORE, c->w.entry->word, 1);
+    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_BEFORE, c->w.entry->word, 1);
     if (failed(c)) {
         return -1;
     }
@@ -790,7 +790,7 @@ _PyTraceState_MaterializeLevel(compiler *c, int d)
         c->fs->push_frame = f;
     }
     /* The template's values that stand for the frame */
-    for (int i = 0; i < _PyTRACE_TPL_MAX_VALUES; i++) {
+    for (int i = 0; i < _PyJIT_TPL_MAX_VALUES; i++) {
         if (c->w.val[i] == marker) {
             c->w.val[i] = f;
         }
@@ -852,7 +852,7 @@ retire_virtual(compiler *c)
  * inlined level's.  The callee's homes go to its slots, where the row
  * closes them, then it pops the frame and the level */
 static int
-retire_level(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n)
+retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
     if (c->act.depth == 0 || args[info->dead_frame - 1] != c->act.frame) {
@@ -903,7 +903,7 @@ _PyTraceState_ReturnedLFrame(compiler *c)
 /* The rules for the ops of an inlined call's push and return: 1 with *r
  * set when one applies, 0 when none does, -1 on a refusal */
 int
-_PyTraceState_FrameRule(compiler *c, const _PyTraceTplOp *op, _PyJitRef *args, int n,
+_PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n,
                         int64_t imm, _PyJitRef *r)
 {
     *r = _PyJIT_NO_REF;

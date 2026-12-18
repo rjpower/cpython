@@ -17,19 +17,19 @@
 #define NEVER UINT32_MAX
 
 /* The tag classes of a word, which exclude each other (pycore_value.h) */
-#define CLASSES (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |      \
-                 _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT) |    \
-                 _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX) |    \
-                 _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT))
+#define CLASSES (_PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT) |      \
+                 _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT) |    \
+                 _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX) |    \
+                 _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT))
 
-/* The versioned facts (_PyTraceFactInfo.versioned) */
-static _PyTraceFactSet
+/* The versioned facts (_PyJitFactInfo.versioned) */
+static _PyJitFactSet
 versioned_facts(void)
 {
-    _PyTraceFactSet out = 0;
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-        if (_PyTrace_Facts[b].versioned) {
-            out |= _PyTRACE_FACT_BIT(b);
+    _PyJitFactSet out = 0;
+    for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+        if (_PyJit_Facts[b].versioned) {
+            out |= _PyJIT_FACT_BIT(b);
         }
     }
     return out;
@@ -52,8 +52,8 @@ grow(_PyJitFacts *f, uint32_t n)
         return -1;
     }
     f->root = root;
-    _PyTraceFactRoot *of = _PyJitZone_Grow(zone, f->of, (size_t)f->cap * sizeof(_PyTraceFactRoot),
-                                              (size_t)cap * sizeof(_PyTraceFactRoot));
+    _PyJitFactRoot *of = _PyJitZone_Grow(zone, f->of, (size_t)f->cap * sizeof(_PyJitFactRoot),
+                                              (size_t)cap * sizeof(_PyJitFactRoot));
     if (of == NULL) {
         return -1;
     }
@@ -84,17 +84,17 @@ _PyJitFacts_Build(_PyJitFacts *f, const _PyJitIR *ir)
     return 0;
 }
 
-/* What obj.IsExact(v, type) implies (_PyTrace_ExactTypes) */
-static _PyTraceFactSet
+/* What obj.IsExact(v, type) implies (_PyJit_ExactTypes) */
+static _PyJitFactSet
 exact_implies(const void *type)
 {
     for (int i = 0; i < _PyJIT_EXACT_TYPES; i++) {
-        if (_PyTrace_ExactTypes[i].type == type) {
-            return _PyTrace_ExactTypes[i].implies;
+        if (_PyJit_ExactTypes[i].type == type) {
+            return _PyJit_ExactTypes[i].implies;
         }
     }
-    return _PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT) | _PyTRACE_FACT_BIT(_PyTRACE_FACT_PRESENT) |
-           _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT);
+    return _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT) | _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT) |
+           _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT);
 }
 
 /* Fact (of type, for EXACT) holds of v from instruction k on, with what it
@@ -102,13 +102,13 @@ exact_implies(const void *type)
 static void
 establish(_PyJitFacts *f, _PyJitRef v, int fact, const void *type, uint32_t k)
 {
-    _PyTraceFactRoot *r = &f->of[f->root[v]];
+    _PyJitFactRoot *r = &f->of[f->root[v]];
     /* A versioned fact is of the type at a version, which a write may
      * change: the lattice, which never kills, does not hold it, so each
      * test of it runs (what it implies, an object, still holds) */
-    _PyTraceFactSet add = _PyTrace_Facts[fact].implies & ~versioned_facts();
-    if (fact != _PyTRACE_FACT_EXACT) {
-        type = _PyTrace_Facts[fact].type;
+    _PyJitFactSet add = _PyJit_Facts[fact].implies & ~versioned_facts();
+    if (fact != _PyJIT_FACT_EXACT) {
+        type = _PyJit_Facts[fact].type;
     }
     if (type != NULL) {
         add |= exact_implies(type);
@@ -118,11 +118,11 @@ establish(_PyJitFacts *f, _PyJitRef v, int fact, const void *type, uint32_t k)
     }
     else {
         /* An exact fact names its type */
-        add &= ~_PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT);
+        add &= ~_PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
     }
-    _PyTraceFactSet fresh = add & ~r->facts;
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-        if (fresh & _PyTRACE_FACT_BIT(b)) {
+    _PyJitFactSet fresh = add & ~r->facts;
+    for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+        if (fresh & _PyJIT_FACT_BIT(b)) {
             r->at[b] = k;
         }
     }
@@ -132,7 +132,7 @@ establish(_PyJitFacts *f, _PyJitRef v, int fact, const void *type, uint32_t k)
 void
 _PyJitFacts_SeedFact(_PyJitFacts *f, _PyJitRef v, int fact)
 {
-    if (f == NULL || v >= f->n || fact < 0 || fact >= _PyTRACE_FACT_COUNT) {
+    if (f == NULL || v >= f->n || fact < 0 || fact >= _PyJIT_FACT_COUNT) {
         return;
     }
     establish(f, v, fact, NULL, 0);
@@ -141,7 +141,7 @@ _PyJitFacts_SeedFact(_PyJitFacts *f, _PyJitRef v, int fact)
 static void
 establish_truth(_PyJitFacts *f, _PyJitRef v, int truth, uint32_t k)
 {
-    _PyTraceFactRoot *r = &f->of[f->root[v]];
+    _PyJitFactRoot *r = &f->of[f->root[v]];
     if (r->truth == 0) {
         r->truth = truth ? 2 : 1;
         r->truth_at = k;
@@ -154,25 +154,25 @@ word_facts_on(_PyJitFacts *f, _PyJitRef v, uint64_t bits, uint32_t k)
 {
     PyValue w = {(uintptr_t)bits};
     if (PyValue_IsNull(w)) {
-        establish(f, v, _PyTRACE_FACT_IMMORTAL, NULL, k);
+        establish(f, v, _PyJIT_FACT_IMMORTAL, NULL, k);
     }
     else if (PyValue_IsInlineInt(w)) {
-        establish(f, v, _PyTRACE_FACT_INLINE_INT, NULL, k);
+        establish(f, v, _PyJIT_FACT_INLINE_INT, NULL, k);
     }
     else if (PyValue_IsInlineFloat(w)) {
-        establish(f, v, _PyTRACE_FACT_INLINE_FLOAT, NULL, k);
+        establish(f, v, _PyJIT_FACT_INLINE_FLOAT, NULL, k);
     }
     else if (PyValue_IsTaggedIndex(w)) {
-        establish(f, v, _PyTRACE_FACT_TAGGED_INDEX, NULL, k);
+        establish(f, v, _PyJIT_FACT_TAGGED_INDEX, NULL, k);
     }
     else if (PyValue_IsPointerSpace(w)) {
         PyObject *o = PyValue_AsKnownObjectBorrow(w);
-        establish(f, v, _PyTRACE_FACT_EXACT, Py_TYPE(o), k);
+        establish(f, v, _PyJIT_FACT_EXACT, Py_TYPE(o), k);
         if (_Py_IsImmortal(o)) {
-            establish(f, v, _PyTRACE_FACT_IMMORTAL, NULL, k);
+            establish(f, v, _PyJIT_FACT_IMMORTAL, NULL, k);
         }
         else if (_PyValue_OwnsCountNotNull(w)) {
-            establish(f, v, _PyTRACE_FACT_COUNTED, NULL, k);
+            establish(f, v, _PyJIT_FACT_COUNTED, NULL, k);
         }
     }
 }
@@ -207,7 +207,7 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     if (c->op == _PyJIT_OP_val_Present) {
         _PyJitRef v = _PyJitV_val_Present_in(ir, c).m;
         if (ir->ins[f->root[v]].op == _PyJIT_OP_obj_UnicodeAsciiChar) {
-            establish(f, v, _PyTRACE_FACT_COMPACT_ASCII, NULL, k);
+            establish(f, v, _PyJIT_FACT_COMPACT_ASCII, NULL, k);
         }
         return;
     }
@@ -230,11 +230,11 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         const _PyJitIns *na = &ir->ins[ne.a], *nb = &ir->ins[ne.b];
         if (na->rep == _PyJIT_REP_WORD && nb->op == _PyJIT_OP_trace_Const &&
             _PyJitV_trace_Const_in(ir, nb).value == 0) {
-            establish(f, ne.a, _PyTRACE_FACT_PRESENT, NULL, k);
+            establish(f, ne.a, _PyJIT_FACT_PRESENT, NULL, k);
         }
         else if (nb->rep == _PyJIT_REP_WORD && na->op == _PyJIT_OP_trace_Const &&
                  _PyJitV_trace_Const_in(ir, na).value == 0) {
-            establish(f, ne.b, _PyTRACE_FACT_PRESENT, NULL, k);
+            establish(f, ne.b, _PyJIT_FACT_PRESENT, NULL, k);
         }
         return;
     }
@@ -279,10 +279,10 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         PyTypeObject *type = (PyTypeObject *)(uintptr_t)_PyJitV_trace_Const_in(ir, b).value;
         if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
             _PyJitRef obj_ref = _PyJitV_obj_LoadField_of(ir, eq.a).obj;
-            establish(f, obj_ref, _PyTRACE_FACT_EXACT, type, k);
+            establish(f, obj_ref, _PyJIT_FACT_EXACT, type, k);
             const _PyJitIns *view = &ir->ins[obj_ref];
             if (view->op == _PyJIT_OP_val_AsObject) {
-                establish(f, _PyJitV_val_AsObject_in(ir, view).v, _PyTRACE_FACT_EXACT, type, k);
+                establish(f, _PyJitV_val_AsObject_in(ir, view).v, _PyJIT_FACT_EXACT, type, k);
             }
         }
     }
@@ -295,7 +295,7 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         int64_t tv = _PyJitV_trace_Const_in(ir, b).value;
         if (tv > 0 && tv <= UINT32_MAX) {
             _PyJitRef tp_ref = _PyJitV_obj_LoadField_of(ir, eq.a).obj;
-            _PyTraceFactRoot *tr = &f->of[f->root[tp_ref]];
+            _PyJitFactRoot *tr = &f->of[f->root[tp_ref]];
             if (tr->type_version == 0) {
                 tr->type_version = (uint32_t)tv;
                 tr->type_version_at = k;
@@ -308,7 +308,7 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         int64_t tv = _PyJitV_trace_Const_in(ir, a).value;
         if (tv > 0 && tv <= UINT32_MAX) {
             _PyJitRef tp_ref = _PyJitV_obj_LoadField_of(ir, eq.b).obj;
-            _PyTraceFactRoot *tr = &f->of[f->root[tp_ref]];
+            _PyJitFactRoot *tr = &f->of[f->root[tp_ref]];
             if (tr->type_version == 0) {
                 tr->type_version = (uint32_t)tv;
                 tr->type_version_at = k;
@@ -326,13 +326,13 @@ establish_conditional_return_facts(_PyJitFacts *f, const _PyJitIns *ins,
 {
     if (ins->op == _PyJIT_OP_call_Str1 && ncase == 0 && ins->nargs >= 1) {
         _PyJitRef arg = args[0];
-        _PyTraceFactSet af = f->of[f->root[arg]].facts;
+        _PyJitFactSet af = f->of[f->root[arg]].facts;
         const void *atp = f->of[f->root[arg]].type;
-        if ((af & (_PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT) |
-                   _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT))) ||
+        if ((af & (_PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT) |
+                   _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) ||
             atp == &PyLong_Type || atp == &PyFloat_Type ||
             atp == &PyUnicode_Type || atp == &PyBool_Type) {
-            establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, &PyUnicode_Type, k);
+            establish(f, (_PyJitRef)k, _PyJIT_FACT_EXACT, &PyUnicode_Type, k);
         }
     }
 }
@@ -347,9 +347,9 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
     }
     f->n = k + 1;
     const _PyJitIns *ins = &ir->ins[k];
-    _PyTraceFactRoot *r = &f->of[k];
-    *r = (_PyTraceFactRoot){.truth_at = NEVER, .type_version_at = NEVER};
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
+    _PyJitFactRoot *r = &f->of[k];
+    *r = (_PyJitFactRoot){.truth_at = NEVER, .type_version_at = NEVER};
+    for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
         r->at[b] = NEVER;
     }
     f->root[k] = (_PyJitRef)k;
@@ -374,13 +374,13 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
                 establish_truth(f, (_PyJitRef)k, value != 0, k);
             }
             else if (ins->rep == _PyJIT_REP_I64 && !_PyValue_IntFitsInline(value)) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_INT_OUTSIDE, NULL, k);
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_INT_OUTSIDE, NULL, k);
             }
             else if (ins->rep == _PyJIT_REP_F64) {
                 double d;
                 memcpy(&d, &value, sizeof(d));
                 if (!isnan(d)) {
-                    establish(f, (_PyJitRef)k, _PyTRACE_FACT_NOT_NAN, NULL, k);
+                    establish(f, (_PyJitRef)k, _PyJIT_FACT_NOT_NAN, NULL, k);
                 }
             }
             return 0;
@@ -396,17 +396,17 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
              * the compiler sets on the double phis it selects: the entry's
              * unbox and FloatWord's guard on the back value prove it) */
             _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
-            _PyTraceFactSet entry = f->of[f->root[phi.entry]].facts &
-                                    (CLASSES | _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER));
+            _PyJitFactSet entry = f->of[f->root[phi.entry]].facts &
+                                    (CLASSES | _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_NUMBER));
             if (phi.not_nan) {
-                entry |= _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN);
+                entry |= _PyJIT_FACT_BIT(_PyJIT_FACT_NOT_NAN);
             }
             if (ins->own == _PyJIT_OWN_UNCOUNTED &&
-                (f->of[f->root[phi.entry]].facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL))) {
-                entry |= _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL);
+                (f->of[f->root[phi.entry]].facts & _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL))) {
+                entry |= _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
             }
-            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-                if (entry & _PyTRACE_FACT_BIT(b)) {
+            for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+                if (entry & _PyJIT_FACT_BIT(b)) {
                     establish(f, (_PyJitRef)k, b, NULL, k);
                 }
             }
@@ -423,13 +423,13 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             _PyJitRef obj = _PyJitV_val_FromObject_of(ir, k).o;
             const _PyJitIns *o = &ir->ins[obj];
             if (_PyJit_Ops[o->op].fresh && _PyJitIR_Case(o) == 0) {
-                establish(f, (_PyJitRef)k, _PyTRACE_FACT_COUNTED, NULL, k);
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_COUNTED, NULL, k);
             }
-            const _PyTraceFactRoot *oroot = &f->of[f->root[obj]];
+            const _PyJitFactRoot *oroot = &f->of[f->root[obj]];
             if (oroot->type != NULL) {
                 if (oroot->type != (const void *)&PyLong_Type &&
                     oroot->type != (const void *)&PyFloat_Type) {
-                    establish(f, (_PyJitRef)k, _PyTRACE_FACT_EXACT, oroot->type, k);
+                    establish(f, (_PyJitRef)k, _PyJIT_FACT_EXACT, oroot->type, k);
                 }
             }
             break;
@@ -444,7 +444,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             continue;
         }
         uint8_t subject = info->ensures[i].subject;
-        if (subject == _PyTRACE_FACT_RESULT) {
+        if (subject == _PyJIT_FACT_RESULT) {
             establish(f, (_PyJitRef)k, info->ensures[i].fact, info->ensures[i].type, k);
         }
         else if (subject < ins->nargs) {
@@ -462,26 +462,26 @@ _PyJitFacts_Root(const _PyJitFacts *f, _PyJitRef v)
 }
 
 /* The facts of v that hold at at */
-static _PyTraceFactSet
+static _PyJitFactSet
 facts_at(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
 {
     _PyTrace_Work.queries++;
     if (v >= f->n) {
         return 0;
     }
-    const _PyTraceFactRoot *r = &f->of[f->root[v]];
-    _PyTraceFactSet out = 0;
-    for (_PyTraceFactSet bits = r->facts; bits != 0; bits &= bits - 1) {
+    const _PyJitFactRoot *r = &f->of[f->root[v]];
+    _PyJitFactSet out = 0;
+    for (_PyJitFactSet bits = r->facts; bits != 0; bits &= bits - 1) {
         int b = __builtin_ctz(bits);
         if (r->at[b] < at) {
-            out |= _PyTRACE_FACT_BIT(b);
+            out |= _PyJIT_FACT_BIT(b);
         }
     }
     return out;
 }
 
 int
-_PyJitFacts_Has(const _PyJitFacts *f, _PyJitRef v, _PyTraceFactSet facts, uint32_t at)
+_PyJitFacts_Has(const _PyJitFacts *f, _PyJitRef v, _PyJitFactSet facts, uint32_t at)
 {
     return (facts_at(f, v, at) & facts) == facts;
 }
@@ -492,7 +492,7 @@ _PyJitFacts_Uncounted(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
     if (f->ir->ins[v].rep != _PyJIT_REP_WORD) {
         return 1;
     }
-    return (facts_at(f, v, at) & _PyTRACE_FACTS_UNCOUNTED) != 0;
+    return (facts_at(f, v, at) & _PyJIT_FACTS_UNCOUNTED) != 0;
 }
 
 uint32_t
@@ -505,9 +505,9 @@ _PyJitFacts_UncountedFrom(const _PyJitFacts *f, _PyJitRef v)
     if (v >= f->n) {
         return NEVER;
     }
-    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    const _PyJitFactRoot *r = &f->of[f->root[v]];
     uint32_t from = NEVER;
-    for (_PyTraceFactSet bits = r->facts & _PyTRACE_FACTS_UNCOUNTED; bits != 0; bits &= bits - 1) {
+    for (_PyJitFactSet bits = r->facts & _PyJIT_FACTS_UNCOUNTED; bits != 0; bits &= bits - 1) {
         uint32_t at = r->at[__builtin_ctz(bits)];
         if (at + 1 < from) {
             from = at + 1;
@@ -523,9 +523,9 @@ _PyJitFacts_Type(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
     if (v >= f->n) {
         return NULL;
     }
-    const _PyTraceFactRoot *r = &f->of[f->root[v]];
-    return (r->facts & _PyTRACE_FACT_BIT(_PyTRACE_FACT_EXACT)) &&
-           r->at[_PyTRACE_FACT_EXACT] < at ? r->type : NULL;
+    const _PyJitFactRoot *r = &f->of[f->root[v]];
+    return (r->facts & _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT)) &&
+           r->at[_PyJIT_FACT_EXACT] < at ? r->type : NULL;
 }
 
 uint32_t
@@ -535,7 +535,7 @@ _PyJitFacts_TypeVersion(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
     if (v >= f->n) {
         return 0;
     }
-    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    const _PyJitFactRoot *r = &f->of[f->root[v]];
     return r->type_version != 0 && r->type_version_at < at ? r->type_version : 0;
 }
 
@@ -546,77 +546,77 @@ _PyJitFacts_Truth(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
     if (v >= f->n) {
         return -1;
     }
-    const _PyTraceFactRoot *r = &f->of[f->root[v]];
+    const _PyJitFactRoot *r = &f->of[f->root[v]];
     return r->truth && r->truth_at < at ? r->truth - 1 : -1;
 }
 
-_PyTraceKind
+_PyJitKind
 _PyJitFacts_Kind(const _PyJitFacts *f, _PyJitRef v, uint32_t at)
 {
-    _PyTraceFactSet s = facts_at(f, v, at);
-    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_INT)) {
-        return _PyTRACE_KIND_INT;
+    _PyJitFactSet s = facts_at(f, v, at);
+    if (s & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT)) {
+        return _PyJIT_KIND_INT;
     }
-    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_FLOAT)) {
-        return _PyTRACE_KIND_FLOAT;
+    if (s & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT)) {
+        return _PyJIT_KIND_FLOAT;
     }
-    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)) {
-        return _PyTRACE_KIND_INDEX;
+    if (s & _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX)) {
+        return _PyJIT_KIND_INDEX;
     }
-    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_IMMORTAL)) {
-        return _PyTRACE_KIND_IMMORTAL;
+    if (s & _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL)) {
+        return _PyJIT_KIND_IMMORTAL;
     }
-    if (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_OBJECT)) {
-        return _PyTRACE_KIND_OBJECT;
+    if (s & _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT)) {
+        return _PyJIT_KIND_OBJECT;
     }
-    return _PyTRACE_KIND_ANY;
+    return _PyJIT_KIND_ANY;
 }
 
 int
 _PyJitFacts_Decide(const _PyJitFacts *f, int fact, const void *type, _PyJitRef v,
                      uint32_t at)
 {
-    _PyTraceFactSet s = facts_at(f, v, at);
+    _PyJitFactSet s = facts_at(f, v, at);
     const void *have = _PyJitFacts_Type(f, v, at);
-    if (fact == _PyTRACE_FACT_EXACT) {
+    if (fact == _PyJIT_FACT_EXACT) {
         if (have != NULL) {
             return have == type;
         }
         /* A tagged index is no object and no inline number */
-        return (s & _PyTRACE_FACT_BIT(_PyTRACE_FACT_TAGGED_INDEX)) ? 0 : -1;
+        return (s & _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX)) ? 0 : -1;
     }
-    _PyTraceFactSet want = _PyTRACE_FACT_BIT(fact);
+    _PyJitFactSet want = _PyJIT_FACT_BIT(fact);
     if (s & want) {
         return 1;
     }
     /* A fact that implies an exact type fails of a value of another one
      * (obj.CompactAscii of a list); obj.ExactAnySet and obj.ExactAnyDict
      * are of two types each */
-    if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_SET) {
+    if (have != NULL && fact == _PyJIT_FACT_EXACT_ANY_SET) {
         return have == &PySet_Type || have == &PyFrozenSet_Type;
     }
-    if (have != NULL && fact == _PyTRACE_FACT_EXACT_ANY_DICT) {
+    if (have != NULL && fact == _PyJIT_FACT_EXACT_ANY_DICT) {
         return have == &PyDict_Type || have == &PyFrozenDict_Type;
     }
-    if (have != NULL && fact == _PyTRACE_FACT_ITER_BY_INDEX &&
+    if (have != NULL && fact == _PyJIT_FACT_ITER_BY_INDEX &&
         (have == &PyBytes_Type || have == &PyUnicode_Type ||
          have == &PyList_Type || have == &PyTuple_Type)) {
         return 1;
     }
-    if (have != NULL && _PyTrace_Facts[fact].type != NULL && _PyTrace_Facts[fact].type != have) {
+    if (have != NULL && _PyJit_Facts[fact].type != NULL && _PyJit_Facts[fact].type != have) {
         return 0;
     }
-    _PyTraceFactSet classes = s & CLASSES;
+    _PyJitFactSet classes = s & CLASSES;
     if (classes == 0) {
         return -1;
     }
     /* A word of one tag class: what it implies holds, nothing else does */
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-        if ((classes & _PyTRACE_FACT_BIT(b)) && (_PyTrace_Facts[b].implies & want)) {
+    for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+        if ((classes & _PyJIT_FACT_BIT(b)) && (_PyJit_Facts[b].implies & want)) {
             return 1;
         }
     }
-    if (want & (CLASSES | _PyTRACE_FACT_BIT(_PyTRACE_FACT_INLINE_NUMBER))) {
+    if (want & (CLASSES | _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_NUMBER))) {
         return 0;
     }
     return -1;
@@ -657,8 +657,8 @@ _PyJitFacts_Test(const _PyJitFacts *f, _PyJitRef cond, uint32_t at)
     for (int i = 0; i < info->nsufficient;) {
         int set = info->sufficient[i].set, holds = 1, fails = 0;
         for (; i < info->nsufficient && info->sufficient[i].set == set; i++) {
-            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+            for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+                if (info->sufficient[i].facts & _PyJIT_FACT_BIT(b)) {
                     int v = _PyJitFacts_Decide(f, b, NULL, args[info->sufficient[i].arg], at);
                     holds &= v == 1;
                     fails |= v == 0;
@@ -687,11 +687,11 @@ fail(char *msg, size_t size, const char *format, ...)
 
 /* The first fact of set, by name */
 static const char *
-fact_name(_PyTraceFactSet set)
+fact_name(_PyJitFactSet set)
 {
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-        if (set & _PyTRACE_FACT_BIT(b)) {
-            return _PyTrace_Facts[b].name;
+    for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+        if (set & _PyJIT_FACT_BIT(b)) {
+            return _PyJit_Facts[b].name;
         }
     }
     return "?";
@@ -711,14 +711,14 @@ verify_requires(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
         }
         int fact = info->requires[i].fact;
         _PyJitRef v = args[info->requires[i].arg];
-        int proved = fact == _PyTRACE_FACT_EXACT
+        int proved = fact == _PyJIT_FACT_EXACT
                      ? _PyJitFacts_Type(f, v, k) == info->requires[i].type
-                     : _PyJitFacts_Has(f, v, _PyTRACE_FACT_BIT(fact), k);
+                     : _PyJitFacts_Has(f, v, _PyJIT_FACT_BIT(fact), k);
         if (!proved) {
             return fail(msg, size, "%%%u: %s needs %s(%%%u)%s%s, which nothing before it "
-                        "proves", k, info->name, _PyTrace_Facts[fact].name, v,
-                        fact == _PyTRACE_FACT_EXACT ? " of " : "",
-                        fact == _PyTRACE_FACT_EXACT
+                        "proves", k, info->name, _PyJit_Facts[fact].name, v,
+                        fact == _PyJIT_FACT_EXACT ? " of " : "",
+                        fact == _PyJIT_FACT_EXACT
                         ? ((PyTypeObject *)info->requires[i].type)->tp_name : "");
         }
     }
@@ -730,22 +730,22 @@ verify_requires(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
 static int
 verify_phi(const _PyJitFacts *f, uint32_t p, char *msg, size_t size)
 {
-    const _PyTraceFactRoot *r = &f->of[p];
-    _PyTraceFactSet at_header = 0;
-    for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-        if ((r->facts & _PyTRACE_FACT_BIT(b)) && r->at[b] == p) {
-            at_header |= _PyTRACE_FACT_BIT(b);
+    const _PyJitFactRoot *r = &f->of[p];
+    _PyJitFactSet at_header = 0;
+    for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+        if ((r->facts & _PyJIT_FACT_BIT(b)) && r->at[b] == p) {
+            at_header |= _PyJIT_FACT_BIT(b);
         }
     }
     _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(f->ir, p);
     _PyJitRef back = phi.back;
     if (phi.not_nan &&
-        !_PyJitFacts_Has(f, phi.entry, _PyTRACE_FACT_BIT(_PyTRACE_FACT_NOT_NAN), p)) {
+        !_PyJitFacts_Has(f, phi.entry, _PyJIT_FACT_BIT(_PyJIT_FACT_NOT_NAN), p)) {
         return fail(msg, size, "the phi %%%u claims not NaN, which its entry value %%%u is "
                     "not", p, phi.entry);
     }
-    _PyTraceFactSet missing = at_header & ~facts_at(f, back, f->n);
-    if (missing == 0 && (r->type == NULL || r->at[_PyTRACE_FACT_EXACT] != p ||
+    _PyJitFactSet missing = at_header & ~facts_at(f, back, f->n);
+    if (missing == 0 && (r->type == NULL || r->at[_PyJIT_FACT_EXACT] != p ||
                          _PyJitFacts_Type(f, back, f->n) == r->type)) {
         return 0;
     }
@@ -808,10 +808,10 @@ verify_claims(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
     if (ins->snap == _PyJIT_NO_SNAP || ins->snap >= ir->nsnaps) {
         return 0;
     }
-    const _PyTraceSnap *s = &ir->snaps[ins->snap];
+    const _PyJitSnap *s = &ir->snaps[ins->snap];
     for (uint32_t h = 0; h < s->nhomes; h++) {
-        const _PyTraceHome *home = &ir->homes[s->homes + h];
-        if (home->restore != _PyTRACE_RESTORE_KEEP && !claim_holds(f, home->value, k)) {
+        const _PyJitHome *home = &ir->homes[s->homes + h];
+        if (home->restore != _PyJIT_RESTORE_KEEP && !claim_holds(f, home->value, k)) {
             return claim_fails(msg, size, k, home->value, "in a snapshot's home");
         }
     }

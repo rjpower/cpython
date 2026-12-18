@@ -49,7 +49,7 @@ _PyTrace_BitsDouble(uint64_t bits)
 }
 
 /* The op table, the field table, the calls' evaluation adapters and
- * outcomes (Tools/cases_generator/rop_trace_ops.py) */
+ * outcomes (Tools/cases_generator/rop_jit_ops.py) */
 #include "generated_jit_ops.c.h"
 
 /* Part word w at its C width: the bits above it are undefined */
@@ -200,32 +200,32 @@ _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 }
 
 uint16_t
-_PyJitIR_Snapshot(_PyJitIR *ir, _PyTraceSnapKind kind, uint32_t word,
-                    uint32_t raise_entry, const _PyTraceSnapFrame *frames, uint32_t nframes,
-                    const _PyTraceHome *homes, uint32_t nhomes,
+_PyJitIR_Snapshot(_PyJitIR *ir, _PyJitSnapKind kind, uint32_t word,
+                    uint32_t raise_entry, const _PyJitSnapFrame *frames, uint32_t nframes,
+                    const _PyJitHome *homes, uint32_t nhomes,
                     const _PyJitRef *releases, uint32_t nreleases)
 {
     if (ir->error || ir->nsnaps >= _PyJIT_NO_SNAP ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1,
-                             sizeof(_PyTraceSnap)) < 0 ||
+                             sizeof(_PyJitSnap)) < 0 ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->frames, &ir->frames_cap, ir->nframes,
-                             nframes, sizeof(_PyTraceSnapFrame)) < 0 ||
+                             nframes, sizeof(_PyJitSnapFrame)) < 0 ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->homes, &ir->homes_cap, ir->nhomes,
-                             nhomes, sizeof(_PyTraceHome)) < 0 ||
+                             nhomes, sizeof(_PyJitHome)) < 0 ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->releases, &ir->releases_cap,
                              ir->nreleases, nreleases, sizeof(_PyJitRef)) < 0)
     {
         ir->error = 1;
         return _PyJIT_NO_SNAP;
     }
-    ir->snaps[ir->nsnaps] = (_PyTraceSnap){
+    ir->snaps[ir->nsnaps] = (_PyJitSnap){
         .kind = (uint8_t)kind, .word = word, .raise_entry = raise_entry,
         .frames = ir->nframes, .nframes = nframes,
         .homes = ir->nhomes, .nhomes = nhomes,
         .releases = ir->nreleases, .nreleases = nreleases};
-    memcpy(&ir->frames[ir->nframes], frames, nframes * sizeof(_PyTraceSnapFrame));
+    memcpy(&ir->frames[ir->nframes], frames, nframes * sizeof(_PyJitSnapFrame));
     ir->nframes += nframes;
-    memcpy(&ir->homes[ir->nhomes], homes, nhomes * sizeof(_PyTraceHome));
+    memcpy(&ir->homes[ir->nhomes], homes, nhomes * sizeof(_PyJitHome));
     ir->nhomes += nhomes;
     memcpy(&ir->releases[ir->nreleases], releases, nreleases * sizeof(_PyJitRef));
     ir->nreleases += nreleases;
@@ -297,10 +297,10 @@ _PyJitIR_InCallWindow(const _PyIRWord *head, int slot)
 }
 
 int
-_PyJitIR_FlushStores(const _PyJitIR *ir, int kind, const _PyTraceSnap *s,
-                       const _PyTraceHome *home)
+_PyJitIR_FlushStores(const _PyJitIR *ir, int kind, const _PyJitSnap *s,
+                       const _PyJitHome *home)
 {
-    if (home->restore == _PyTRACE_RESTORE_KEEP) {
+    if (home->restore == _PyJIT_RESTORE_KEEP) {
         return 0;
     }
     if (kind == _PyTRACE_FLUSH_ALL) {
@@ -312,7 +312,7 @@ _PyJitIR_FlushStores(const _PyJitIR *ir, int kind, const _PyTraceSnap *s,
     if (kind == _PyTRACE_FLUSH_FRAME) {
         return 1;
     }
-    const _PyTraceSnapFrame *f = &ir->frames[s->frames + home->frame];
+    const _PyJitSnapFrame *f = &ir->frames[s->frames + home->frame];
     PyCodeObject *code = (PyCodeObject *)ir->codes[ir->lframes[f->lframe].code];
     return _PyJitIR_InCallWindow(&code->_co_exec->words[f->word], home->slot);
 }
@@ -323,26 +323,26 @@ _PyJitIR_RestoreOf(const _PyJitIR *ir, _PyJitRef v)
     const _PyJitIns *ins = &ir->ins[v];
     switch (ins->rep) {
         case _PyJIT_REP_SCALED:
-            return _PyTRACE_RESTORE_INT;
+            return _PyJIT_RESTORE_INT;
         case _PyJIT_REP_SIZE:
-            return _PyTRACE_RESTORE_INDEX;
+            return _PyJIT_RESTORE_INDEX;
         case _PyJIT_REP_BOOL:
-            return _PyTRACE_RESTORE_BOOL;
+            return _PyJIT_RESTORE_BOOL;
         case _PyJIT_REP_F64:
-            return _PyTRACE_RESTORE_DOUBLE;
+            return _PyJIT_RESTORE_DOUBLE;
     }
-    return ins->own == _PyJIT_OWN_BORROWED ? _PyTRACE_RESTORE_DUP : _PyTRACE_RESTORE_STORE;
+    return ins->own == _PyJIT_OWN_BORROWED ? _PyJIT_RESTORE_DUP : _PyJIT_RESTORE_STORE;
 }
 
 /* The unboxed reps (jit.md 4.6): the box rows are the reps' words as the
  * exit's restore actions make them (_PyTrace_Exit's home_word) */
 static const _PyJitRepInfo rep_infos[] = {
-    {_PyJIT_REP_SCALED, _PyTRACE_RESTORE_INT, _PyJIT_OP_val_FromIntScaled,
-     _PyJIT_OP_val_IntScaled, _PyTRACE_KIND_INT},
-    {_PyJIT_REP_F64, _PyTRACE_RESTORE_DOUBLE, _PyJIT_OP_val_DoubleWord,
-     _PyJIT_OP_val_AsDouble, _PyTRACE_KIND_FLOAT},
-    {_PyJIT_REP_SIZE, _PyTRACE_RESTORE_INDEX, _PyJIT_OP_val_TagIndex,
-     _PyJIT_OP_val_UntagIndex, _PyTRACE_KIND_INDEX},
+    {_PyJIT_REP_SCALED, _PyJIT_RESTORE_INT, _PyJIT_OP_val_FromIntScaled,
+     _PyJIT_OP_val_IntScaled, _PyJIT_KIND_INT},
+    {_PyJIT_REP_F64, _PyJIT_RESTORE_DOUBLE, _PyJIT_OP_val_DoubleWord,
+     _PyJIT_OP_val_AsDouble, _PyJIT_KIND_FLOAT},
+    {_PyJIT_REP_SIZE, _PyJIT_RESTORE_INDEX, _PyJIT_OP_val_TagIndex,
+     _PyJIT_OP_val_UntagIndex, _PyJIT_KIND_INDEX},
 };
 
 const _PyJitRepInfo *
@@ -407,7 +407,7 @@ _PyJitIR_Continue(_PyJitIR *ir, uint16_t snap, const _PyTraceCont *cont,
     c->nvalues = nvalues;
     memcpy(&ir->cont_values[ir->ncont_values], values, nvalues * sizeof(_PyTraceContValue));
     ir->ncont_values += nvalues;
-    ir->snaps[snap].kind = _PyTRACE_SNAP_CONT;
+    ir->snaps[snap].kind = _PyJIT_SNAP_CONT;
     ir->snaps[snap].cont = ir->nconts++;
     return 0;
 }
@@ -488,7 +488,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
     if (ins->op == _PyJIT_OP_trace_Phi && ins->rep == _PyJIT_REP_WORD) {
         static const char *const kinds[] = {"any", "int", "float", "index", "object", "immortal"};
         static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
-        int kind = facts == NULL ? _PyTRACE_KIND_ANY : _PyJitFacts_Kind(facts, k, k + 1);
+        int kind = facts == NULL ? _PyJIT_KIND_ANY : _PyJitFacts_Kind(facts, k, k + 1);
         if (fprintf(out, " : %s %s", kinds[kind % 6], owns[ins->own % 4]) < 0) {
             return -1;
         }
@@ -520,7 +520,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
         }
     }
     if (ins->snap != _PyJIT_NO_SNAP) {
-        const _PyTraceSnap *s = &ir->snaps[ins->snap];
+        const _PyJitSnap *s = &ir->snaps[ins->snap];
         static const char *const kinds[] = {"before", "at", "raise", "cont", "complete"};
         if (fprintf(out, " [%s w%u", kinds[s->kind % 5], (unsigned)s->word) < 0) {
             return -1;
@@ -530,7 +530,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
          * f<i>.s<slot>, a virtual frame's function f<i>.fn, and a committed
          * home (stored by a trace.Flush) is s<slot>~ */
         for (uint32_t i = 1; i < s->nframes; i++) {
-            const _PyTraceSnapFrame *f = &ir->frames[s->frames + i];
+            const _PyJitSnapFrame *f = &ir->frames[s->frames + i];
             int r = f->frame == _PyJIT_NO_REF
                     ? fprintf(out, " f%u:virtual@w%u", (unsigned)i, (unsigned)f->word)
                     : fprintf(out, " f%u:%%%u@w%u", (unsigned)i, (unsigned)f->frame,
@@ -540,7 +540,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
             }
         }
         for (uint32_t h = 0; h < s->nhomes; h++) {
-            const _PyTraceHome *home = &ir->homes[s->homes + h];
+            const _PyJitHome *home = &ir->homes[s->homes + h];
             if (home->frame != 0 && fprintf(out, " f%u.", (unsigned)home->frame) < 0) {
                 return -1;
             }
@@ -552,7 +552,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
             }
             if (fprintf(out, "%ss%u%s%%%u", home->frame != 0 ? "" : " ",
                         (unsigned)home->slot,
-                        home->restore == _PyTRACE_RESTORE_KEEP ? "~" : "=",
+                        home->restore == _PyJIT_RESTORE_KEEP ? "~" : "=",
                         (unsigned)home->value) < 0) {
                 return -1;
             }
@@ -562,7 +562,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
                 return -1;
             }
         }
-        if (s->kind == _PyTRACE_SNAP_CONT) {
+        if (s->kind == _PyJIT_SNAP_CONT) {
             /* The template op it runs from, and its values: v<index>=%ref */
             const _PyTraceCont *ct = &ir->conts[s->cont];
             static const char *const starts[] = {"at", "case", "returned"};

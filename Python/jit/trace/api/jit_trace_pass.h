@@ -1,5 +1,12 @@
-#ifndef Py_INTERNAL_JIT_PASS_H
-#define Py_INTERNAL_JIT_PASS_H
+/*
+ * Owns the trace-JIT pass framework, lazy analyses, deferred rewriter, and emit-time rule driver API.
+ * Layer 1 — defines contracts for trace/passes/ optimization passes and rule emission over shared IR.
+ * Invariant — passes read immutable trace IR through counted walks and O(1)/O(log n) analysis queries.
+ * Excludes method-JIT CFG optimization passes, which live under Python/jit/method/passes/.
+ */
+
+#ifndef Py_JIT_TRACE_API_TRACE_PASS_H
+#define Py_JIT_TRACE_API_TRACE_PASS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -33,7 +40,7 @@ extern "C" {
    those primitives, and the scaling test (Lib/test/test_trace_passes.py)
    fails a registered pass whose work grows faster than n log n. */
 
-/* ---- Analyses --------------------------------------------------------- */
+/* ---- Analyses ---- */
 
 /* The analyses a pass asks for (_PyTracePassInfo.meta.requires, .preserves) */
 enum {
@@ -170,7 +177,7 @@ PyAPI_FUNC(uint32_t) _PyTraceWrites_MemBetween(const _PyTraceWrites *w,
                                                uint32_t from, uint32_t to, uint32_t loop,
                                                const uint8_t *removed);
 
-/* ---- Whole-trace passes, the rewriter and the driver ------------------- */
+/* ---- Whole-trace passes, rewriter, and driver ---- */
 
 /* What a whole-trace pass works on: the trace, read-only while the pass
  * runs; the rewriter's edits, in side tables until the driver commits
@@ -299,7 +306,7 @@ extern int _PyTracePass_Nan(_PyTracePass *p);          // trace/passes/nan.c
 extern int _PyTracePass_Share(_PyTracePass *p);        // trace/passes/share.c
 extern int _PyTracePass_Sink(_PyTracePass *p);         // trace/passes/sink.c
 
-/* A virtual object (Python/trace_sink.c): an allocation, here an op whose
+/* A virtual object (Python/jit/trace/passes/sink.c): an allocation, here an op whose
  * table entry is fresh, that no instruction sees but its own field stores
  * (obj.InitField), field loads, the collector link writers of its layout
  * and the close that spends it.  Its stores are all its state, so an
@@ -337,8 +344,8 @@ typedef struct {
 /* Whether the allocation at alloc is virtual: 1 with *v filled, else 0 */
 PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v);
 
-/* Shared stopping rule for elided-guard load walks (Python/trace_verify.c
- * and Python/trace_sink.c): elided guards walk operands through pure ops,
+/* Shared stopping rule for elided-guard load walks (Python/jit/trace/passes/verify.c
+ * and Python/jit/trace/passes/sink.c): elided guards walk operands through pure ops,
  * obj.LoadField, and own.Dup, stopping at phis and impure/effectful ops
  * whose results are already fixed SSA values. */
 static inline int
@@ -368,7 +375,7 @@ PyAPI_FUNC(int) _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStat
 PyAPI_FUNC(int) _PyTracePasses_RunOne(_PyJitIR **ir, const char *name,
                                       _PyTraceOptStats *stats);
 
-/* ---- The emitter and its rules (Python/trace_fold.c, Python/trace_mem.c) -- */
+/* ---- Emitter and emit-time rules ---- */
 
 /* A builder appends every instruction through _PyTraceEmit(), which runs
  * the rules for its op in the rule table's order, then appends it if no
@@ -516,4 +523,4 @@ extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k);
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_PASS_H */
+#endif /* !Py_JIT_TRACE_API_TRACE_PASS_H */

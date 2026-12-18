@@ -765,7 +765,7 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(delta, 0)
 
 
-# Loops whose words call rows that pass more than a word (rop_trace_ops):
+# Loops whose words call rows that pass more than a word (rop_jit_ops):
 # each is recorded once its words have adapted (the threshold is 40)
 COPIES = COVERAGE + """
     t.trace_configure(40, 0)
@@ -895,7 +895,7 @@ def check_loop(case, call, balance, arm):
 class CallTests(unittest.TestCase):
     """Rows that write a struct to a slot, take one by value, give a span
     that may hold its container, a second payload word or a name compile,
-    give the interpreter's result and keep counts balanced (rop_trace_ops)"""
+    give the interpreter's result and keep counts balanced (rop_jit_ops)"""
 
     def check(self, call, balance, arm):
         check_loop(self, call, balance, arm)

@@ -1240,7 +1240,7 @@ _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block)
     }
     int idx = (int)b->nguards++;
     b->guard_targets[idx] = target_block;
-    uint16_t snap = _PyJitIR_Snapshot(b->ir, _PyTRACE_SNAP_BEFORE, 0, 0,
+    uint16_t snap = _PyJitIR_Snapshot(b->ir, _PyJIT_SNAP_BEFORE, 0, 0,
                                         NULL, 0, NULL, 0, NULL, 0);
     if (snap == _PyJIT_NO_SNAP || (int)snap != idx) {
         m->failed = 1;

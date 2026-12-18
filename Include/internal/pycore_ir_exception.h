@@ -255,4 +255,4 @@ _PyIR_ExceptionTableValid(const _PyCodeIR *ir, const unsigned char *cursor,
     }
     return 1;
 }
-#endif
+#endif /* !Py_INTERNAL_IR_EXCEPTION_H */

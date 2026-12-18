@@ -8,7 +8,7 @@
 #include "Python.h"
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
-#include "jit_facts.h"              // _PyTRACE_FACT_*
+#include "jit_facts.h"              // _PyJIT_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_ir.h"
@@ -2337,10 +2337,10 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
                     sl >= 0 && sl < 64)
                 {
                     if (b->always_int_slots & (1ULL << sl)) {
-                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyTRACE_FACT_INLINE_INT);
+                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyJIT_FACT_INLINE_INT);
                     }
                     else if (b->always_float_slots & (1ULL << sl)) {
-                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyTRACE_FACT_INLINE_FLOAT);
+                        _PyJitFacts_SeedFact(&facts, (_PyJitRef)k, _PyJIT_FACT_INLINE_FLOAT);
                     }
                 }
             }

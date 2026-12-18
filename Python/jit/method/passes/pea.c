@@ -1293,13 +1293,13 @@ mj_pea_clone_block(MJMethod *m, uint32_t src_bid)
     }
     if (dir->error || m->failed) return -1;
     if (sir->nframes > 0) {
-        _PyTraceSnapFrame *nf = _PyJitZone_Alloc(
-            &m->zone, (size_t)sir->nframes * sizeof(_PyTraceSnapFrame));
+        _PyJitSnapFrame *nf = _PyJitZone_Alloc(
+            &m->zone, (size_t)sir->nframes * sizeof(_PyJitSnapFrame));
         if (nf == NULL) {
             m->failed = 1;
             return -1;
         }
-        memcpy(nf, sir->frames, (size_t)sir->nframes * sizeof(_PyTraceSnapFrame));
+        memcpy(nf, sir->frames, (size_t)sir->nframes * sizeof(_PyJitSnapFrame));
         dir->frames = nf;
         dir->nframes = sir->nframes;
         dir->frames_cap = sir->nframes;
@@ -6570,9 +6570,9 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
             else {
                 const _PyJitOpInfo *oinfo = &_PyJit_Ops[oins->op];
                 for (int ei = 0; ei < oinfo->nensures; ei++) {
-                    if (oinfo->ensures[ei].subject == _PyTRACE_FACT_RESULT &&
-                        (oinfo->ensures[ei].fact == _PyTRACE_FACT_INLINE_INT ||
-                         oinfo->ensures[ei].fact == _PyTRACE_FACT_INLINE_FLOAT))
+                    if (oinfo->ensures[ei].subject == _PyJIT_FACT_RESULT &&
+                        (oinfo->ensures[ei].fact == _PyJIT_FACT_INLINE_INT ||
+                         oinfo->ensures[ei].fact == _PyJIT_FACT_INLINE_FLOAT))
                     {
                         has_num_hint = 1;
                         break;

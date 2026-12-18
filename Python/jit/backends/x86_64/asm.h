@@ -1184,7 +1184,7 @@ x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, int label)
 
 /* ---- Location-aware _PyJitCodegen * helpers -------------------------- */
 
-#ifdef Py_INTERNAL_JIT_TARGET_H
+#ifdef Py_JIT_TARGET_API_TARGET_H
 
 static inline _PyTraceCallArg
 value_arg(_PyJitLoc loc)
@@ -1195,7 +1195,7 @@ value_arg(_PyJitLoc loc)
 static inline _PyJitLoc
 gpr_loc(int reg)
 {
-    return _PyJitLoc_Reg(_PyTRACE_GPR, reg);
+    return _PyJitLoc_Reg(_PyJIT_GPR, reg);
 }
 
 static inline int
@@ -1289,8 +1289,8 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
     }
 }
 
-#endif  /* Py_INTERNAL_JIT_TARGET_H */
+#endif  /* Py_JIT_TARGET_API_TARGET_H */
 
 #endif  /* _PY_JIT_SUPPORTED */
 
-#endif  /* !Py_JIT_X64_ASM_H */
+#endif /* !Py_JIT_X64_ASM_H */

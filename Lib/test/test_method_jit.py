@@ -5161,7 +5161,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
                           f"expected {expected_op} in {fn_name}:\n{section}")
 
     def test_rop_bound_templates_builtins_and_math(self):
-        # Verify JIT-M expands _PyTrace_BoundTemplates[] directly from .rop
+        # Verify JIT-M expands _PyJit_BoundTemplates[] directly from .rop
         # for Call.Bound1 (abs, math.sqrt/fabs/floor/ceil) and Call.Bound2[_TT]
         # (min, max) with zero call.Bound* calls on the fast path, while
         # preserving refusal fallbacks and binding-identity guards.

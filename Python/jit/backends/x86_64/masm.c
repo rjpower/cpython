@@ -48,13 +48,13 @@ x64_assert_endbr64(const uint8_t *start)
 #endif
 
 static inline void
-assert_scratch_regs_disjoint(const _PyTraceAbi *entry_abi)
+assert_scratch_regs_disjoint(const _PyJitAbi *entry_abi)
 {
 #ifndef NDEBUG
-    assert(!(entry_abi->preserved[_PyTRACE_GPR] & (BIT(R10) | BIT(R11))));
-    for (int i = 0; i < entry_abi->nargs[_PyTRACE_GPR]; i++) {
-        assert(entry_abi->args[_PyTRACE_GPR][i] != R10 &&
-               entry_abi->args[_PyTRACE_GPR][i] != R11);
+    assert(!(entry_abi->preserved[_PyJIT_GPR] & (BIT(R10) | BIT(R11))));
+    for (int i = 0; i < entry_abi->nargs[_PyJIT_GPR]; i++) {
+        assert(entry_abi->args[_PyJIT_GPR][i] != R10 &&
+               entry_abi->args[_PyJIT_GPR][i] != R11);
     }
 #else
     (void)entry_abi;
@@ -78,16 +78,16 @@ _PyJitTarget_PinnedFrameReg(void)
 uint8_t
 _PyJitTarget_DwarfReg(uint8_t cls, uint8_t reg)
 {
-    assert(cls < _PyTRACE_NCLASSES);
-    assert(reg < _PyTraceTarget_Regs[cls].nregs);
-    return _PyTraceTarget_Regs[cls].dwarf[reg];
+    assert(cls < _PyJIT_NCLASSES);
+    assert(reg < _PyJitTarget_Regs[cls].nregs);
+    return _PyJitTarget_Regs[cls].dwarf[reg];
 }
 
 uint32_t
-_PyJitTarget_SavedRegs(const _PyTraceAbi *entry_abi)
+_PyJitTarget_SavedRegs(const _PyJitAbi *entry_abi)
 {
-    return entry_abi->preserved[_PyTRACE_GPR] &
-           _PyTraceTarget_Regs[_PyTRACE_GPR].allocatable;
+    return entry_abi->preserved[_PyJIT_GPR] &
+           _PyJitTarget_Regs[_PyJIT_GPR].allocatable;
 }
 
 int
@@ -114,7 +114,7 @@ probe_stack(_PyJitAsm *a)
 
 void
 _PyJitX64_EmitStackAlloc(_PyJitAsm *a, uint32_t frame_size, uint32_t above,
-                         int force_imm32, const _PyTraceAbi *entry_abi)
+                         int force_imm32, const _PyJitAbi *entry_abi)
 {
     if (frame_size == 0 && !force_imm32) {
         return;
@@ -170,7 +170,7 @@ _PyJitX64_EmitStackAlloc(_PyJitAsm *a, uint32_t frame_size, uint32_t above,
 }
 
 void
-_PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+_PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                        uint32_t frame_size, int npushes,
                        int remember_entry_cfi, int force_imm32)
 {
@@ -180,21 +180,21 @@ _PyJitX64_EmitPrologue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
     uint32_t saved = _PyJitX64_SavedRegs(entry_abi);
     assert(npushes == _Py_popcount32(saved));
     int i = 0;
-    for (int r = 0; r < _PyTRACE_TARGET_NGPR; r++) {
+    for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
         if (saved & BIT(r)) {
             x64_push(a, r);
             i++;
             x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0,
-                    (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * i));
+                    (uint32_t)(_PyJIT_TARGET_ENTRY_BYTES + 8 * i));
             x64_cfi(a, _PyJIT_CFI_SAVED, (uint8_t)r, (uint32_t)(i + 1));
         }
     }
-    uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
+    uint32_t above = _PyJIT_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
     _PyJitX64_EmitStackAlloc(a, frame_size, above, force_imm32, entry_abi);
 }
 
 void
-_PyJitX64_EmitBodyFrameCfi(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+_PyJitX64_EmitBodyFrameCfi(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                            uint32_t frame_size, int npushes,
                            int remember_entry_cfi)
 {
@@ -204,20 +204,20 @@ _PyJitX64_EmitBodyFrameCfi(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
     uint32_t saved = _PyJitX64_SavedRegs(entry_abi);
     assert(npushes == _Py_popcount32(saved));
     int i = 0;
-    for (int r = 0; r < _PyTRACE_TARGET_NGPR; r++) {
+    for (int r = 0; r < _PyJIT_TARGET_NGPR; r++) {
         if (saved & BIT(r)) {
             i++;
             x64_cfi(a, _PyJIT_CFI_SAVED, (uint8_t)r, (uint32_t)(i + 1));
         }
     }
-    uint32_t above = _PyTRACE_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
+    uint32_t above = _PyJIT_TARGET_ENTRY_BYTES + 8 * (uint32_t)npushes;
     if (npushes > 0 || frame_size > 0) {
         x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, above + frame_size);
     }
 }
 
 void
-_PyJitX64_EmitEpilogue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
+_PyJitX64_EmitEpilogue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
                        uint32_t frame_size, int npushes, int force_imm32)
 {
     if (frame_size == 0 && npushes == 0 && !force_imm32) {
@@ -232,16 +232,16 @@ _PyJitX64_EmitEpilogue(_PyJitAsm *a, const _PyTraceAbi *entry_abi,
             x64_add_imm(a, RSP, (int32_t)frame_size);
         }
         x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0,
-                (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * npushes));
+                (uint32_t)(_PyJIT_TARGET_ENTRY_BYTES + 8 * npushes));
     }
     uint32_t saved = _PyJitX64_SavedRegs(entry_abi);
     int i = npushes;
-    for (int r = _PyTRACE_TARGET_NGPR - 1; r >= 0; r--) {
+    for (int r = _PyJIT_TARGET_NGPR - 1; r >= 0; r--) {
         if (saved & BIT(r)) {
             x64_pop(a, r);
             i--;
             x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0,
-                    (uint32_t)(_PyTRACE_TARGET_ENTRY_BYTES + 8 * i));
+                    (uint32_t)(_PyJIT_TARGET_ENTRY_BYTES + 8 * i));
         }
     }
 }
@@ -261,23 +261,23 @@ _PyJitX64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
 uint32_t
 _PyJitX64_CallerSavedBytes(void)
 {
-    const _PyTraceRegFile *regs = _PyTraceTarget_Regs;
-    const uint32_t *preserved = _PyTraceTarget_CAbi.preserved;
+    const _PyJitRegFile *regs = _PyJitTarget_Regs;
+    const uint32_t *preserved = _PyJitTarget_CAbi.preserved;
     uint32_t ngpr = (uint32_t)_Py_popcount32(
-        regs[_PyTRACE_GPR].allocatable & ~preserved[_PyTRACE_GPR]);
+        regs[_PyJIT_GPR].allocatable & ~preserved[_PyJIT_GPR]);
     uint32_t nfpr = (uint32_t)_Py_popcount32(
-        regs[_PyTRACE_FPR].allocatable & ~preserved[_PyTRACE_FPR]);
+        regs[_PyJIT_FPR].allocatable & ~preserved[_PyJIT_FPR]);
     return 8u * (ngpr + nfpr);
 }
 
 void
 _PyJitX64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off, int restore)
 {
-    const _PyTraceRegFile *regs = _PyTraceTarget_Regs;
-    const uint32_t *preserved = _PyTraceTarget_CAbi.preserved;
+    const _PyJitRegFile *regs = _PyJitTarget_Regs;
+    const uint32_t *preserved = _PyJitTarget_CAbi.preserved;
     int32_t off = base_off;
-    for (int r = 0; r < regs[_PyTRACE_GPR].nregs; r++) {
-        if (!(regs[_PyTRACE_GPR].allocatable & ~preserved[_PyTRACE_GPR] & BIT(r))) {
+    for (int r = 0; r < regs[_PyJIT_GPR].nregs; r++) {
+        if (!(regs[_PyJIT_GPR].allocatable & ~preserved[_PyJIT_GPR] & BIT(r))) {
             continue;
         }
         if (restore) {
@@ -288,8 +288,8 @@ _PyJitX64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off, int restore)
         }
         off += 8;
     }
-    for (int x = 0; x < regs[_PyTRACE_FPR].nregs; x++) {
-        if (!(regs[_PyTRACE_FPR].allocatable & ~preserved[_PyTRACE_FPR] & BIT(x))) {
+    for (int x = 0; x < regs[_PyJIT_FPR].nregs; x++) {
+        if (!(regs[_PyJIT_FPR].allocatable & ~preserved[_PyJIT_FPR] & BIT(x))) {
             continue;
         }
         if (restore) {

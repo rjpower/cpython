@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_JIT_IR_H
-#define Py_INTERNAL_JIT_IR_H
+#ifndef Py_JIT_IR_API_IR_H
+#define Py_JIT_IR_API_IR_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,7 +20,7 @@ extern "C" {
 
    A trace is a sequence of instructions in SSA order: instruction k defines
    the value %k.  Its ops are the body ops and the trace ops of the op table,
-   which Tools/cases_generator/rop_trace_ops.py writes from the .rop model
+   which Tools/cases_generator/rop_jit_ops.py writes from the .rop model
    (Include/internal/pycore_jit_ops.h, Python/generated_trace_ops.c.h).
    Each value has a machine form (its rep) and an ownership state (jit.md
    4.7).  What is known of a value (its facts, and the kind of a word's
@@ -40,7 +40,7 @@ extern "C" {
    code and the word it resumes at: the innermost at the snapshot's word, a
    caller at its call word), the homes of those frames the trace has written
    since its entry, each with its value and the explicit action that makes
-   the slot's word of it (_PyTraceRestore), and the owners the trace holds
+   the slot's word of it (_PyJitRestore), and the owners the trace holds
    that the interpreter state does not, closed after the homes are written.
 
    The dirty homes: between the trace's write of a home and the exit that
@@ -60,7 +60,7 @@ extern "C" {
    home it stored is committed until the trace writes it again: the
    frame's slot holds the value, and the slot's count is the value's
    owner, as a dirty home's is.  Later snapshots list it with the action
-   _PyTRACE_RESTORE_KEEP (role _PyTRACE_USE_COMMITTED): pass 7 counts
+   _PyJIT_RESTORE_KEEP (role _PyTRACE_USE_COMMITTED): pass 7 counts
    it as the home's owner, the verifier checks that the last trace.Flush
    before the snapshot stored that value there, and no exit stores it, so
    an exit after a call keeps a write that a frame-locals proxy made during
@@ -116,13 +116,13 @@ typedef enum {
 
 /* What is known of a word's class (jit.md 4.6) */
 typedef enum {
-    _PyTRACE_KIND_ANY,
-    _PyTRACE_KIND_INT,      // an inline int
-    _PyTRACE_KIND_FLOAT,    // an inline float
-    _PyTRACE_KIND_INDEX,    // a tagged index
-    _PyTRACE_KIND_OBJECT,   // an object pointer
-    _PyTRACE_KIND_IMMORTAL, // an immortal object, or NULL
-} _PyTraceKind;
+    _PyJIT_KIND_ANY,
+    _PyJIT_KIND_INT,      // an inline int
+    _PyJIT_KIND_FLOAT,    // an inline float
+    _PyJIT_KIND_INDEX,    // a tagged index
+    _PyJIT_KIND_OBJECT,   // an object pointer
+    _PyJIT_KIND_IMMORTAL, // an immortal object, or NULL
+} _PyJitKind;
 
 /* The ownership of a word (jit.md 4.7) */
 typedef enum {
@@ -181,7 +181,7 @@ enum {
 };
 
 /* What a call may do to the trace's state, from its declared effects
- * (rop_trace_ops.reentry_class; pyjit/design/externs-and-call-backend.md
+ * (rop_jit_ops.reentry_class; pyjit/design/externs-and-call-backend.md
  * 5.2), in increasing order.  The log compiler materializes by the class
  * alone (trace_expand.c after_call):
  * - NONE: pure, reads, writes, allocates, raises or releases(nodrain):
@@ -274,7 +274,7 @@ typedef enum {
 
 /* The C signature of what a trace calls (pyjit/design/
  * externs-and-call-backend.md 3.1), which the generator writes from the
- * callee's prototype; _PyTraceAbi_Classify() (pycore_jit_target.h) maps it
+ * callee's prototype; _PyJitAbi_Classify() (pycore_jit_target.h) maps it
  * to registers and stack slots. */
 typedef enum {
     _PyTRACE_C_INT,         // an integer of width bytes
@@ -346,7 +346,7 @@ typedef struct {
     /* The row's C function, which _PyJIT_LOWER_CALL calls */
     const void *call;
     /* Its evaluation adapter: one signature for every row.  It takes the
-     * operands as words (rop_trace_ops.adapter_lines), calls the C function
+     * operands as words (rop_jit_ops.adapter_lines), calls the C function
      * under its prototype and writes the parts the call leaves; the log
      * compiler's fold and evaluation mode call it, through
      * _PyJitFold_CallRow() */
@@ -369,7 +369,7 @@ typedef struct {
      * with its type (the log compiler's fold, the optimizer) */
     uint8_t ntests;
     struct {
-        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t fact;       // _PyJIT_FACT_*
         uint8_t arg;        // the operand it is of
         const void *type;   // EXACT: the type object
     } tests[_PyJIT_MAX_TESTS];
@@ -414,7 +414,7 @@ typedef struct {
     /* Its facts, from the row's declarations (jit.md 3.2; the trace facts,
      * _PyJitFacts).  requires: what each operand must be before it runs,
      * which the verifier proves.  ensures: what case `case` guarantees of
-     * subject, its payload (_PyTRACE_FACT_RESULT) whenever the row gives
+     * subject, its payload (_PyJIT_FACT_RESULT) whenever the row gives
      * it, or an operand, which the case's fused guard establishes from the
      * instruction on.  A fact of a type, EXACT, names it.  A required fact
      * of a home the row takes by address (push_plan's callable, `home`) is
@@ -424,7 +424,7 @@ typedef struct {
      * (_PyTraceDep, from the template's witnesses). */
     uint8_t nrequires;
     struct {
-        uint8_t fact;       // _PyTRACE_FACT_*
+        uint8_t fact;       // _PyJIT_FACT_*
         uint8_t arg;        // the operand it is of
         const void *type;   // EXACT: the type object
         uint8_t home;       // arg is a home's address: the fact is of its value
@@ -433,11 +433,11 @@ typedef struct {
     uint8_t nensures;
     struct {
         uint8_t ncase;      // the case that ensures it
-        uint8_t fact;       // _PyTRACE_FACT_*
-        uint8_t subject;    // the operand, or _PyTRACE_FACT_RESULT: the payload
+        uint8_t fact;       // _PyJIT_FACT_*
+        uint8_t subject;    // the operand, or _PyJIT_FACT_RESULT: the payload
         const void *type;   // EXACT: the type object
     } ensures[_PyJIT_MAX_ENSURES];
-    /* What its copy passes by pointer (rop_trace_ops): structs, bit i,
+    /* What its copy passes by pointer (rop_jit_ops): structs, bit i,
      * operand i points to a struct of struct_size bytes (a recipe), which
      * the copy reads; out_size, its last operand is its out slot
      * (trace.Slot) of that many bytes, which the copy writes: a struct
@@ -452,7 +452,7 @@ typedef struct {
     uint8_t held_of;
     /* Its declared sufficient(...) sets: the facts that make the row true
      * together, where its tests are necessary only.  Each entry is of one
-     * set and one operand: the facts (bit f: _PyTRACE_FACT_f) the operand
+     * set and one operand: the facts (bit f: _PyJIT_FACT_f) the operand
      * must have.  sufficient_decides, from `decides` after the last set:
      * the row is true exactly when one set holds, so it is false when every
      * set has a fact that fails.  The fold rule fold_test, the fact
@@ -470,7 +470,7 @@ typedef struct {
      * when its frame operand is a trace's virtual frame (Python/
      * trace_vframe.c); 0 if none */
     uint8_t virtual_case;
-    /* Compact table-driven op aspects (Tools/cases_generator/rop_trace_ops.py) */
+    /* Compact table-driven op aspects (Tools/cases_generator/rop_jit_ops.py) */
     uint8_t mem_role;       // _PyJitMemRole
     uint8_t mem_kind;       // _PyJitMemKind
     uint8_t mem_width;      // bytes (1/2/4/8), or 0 for field-dependent / non-mem
@@ -478,8 +478,8 @@ typedef struct {
     uint8_t writes_heap;    // bitwise OR of _PyJitHeapClass across writes[]
 } _PyJitOpInfo;
 
-/* A fact of a value (_PyTRACE_FACT_*): its name in lib/facts.rop, the facts
- * it implies as a set (bit f: _PyTRACE_FACT_f), itself included, and the
+/* A fact of a value (_PyJIT_FACT_*): its name in lib/facts.rop, the facts
+ * it implies as a set (bit f: _PyJIT_FACT_f), itself included, and the
  * exact type it implies (val.IsInlineInt: int), or NULL.  versioned: a
  * fact of an object's type at its version (lib/facts.rop `reads(...)`),
  * with decider the row that decides it, which the recorder runs to log it.
@@ -490,14 +490,14 @@ typedef struct {
     const void *type;
     uint8_t versioned;
     uint16_t decider;
-} _PyTraceFactInfo;
+} _PyJitFactInfo;
 
 /* An exact type whose obj.IsExact implies more or less than an object:
  * an inline one (an inline int is exactly int) or an immortal one */
 typedef struct {
     const void *type;
     uint32_t implies;
-} _PyTraceExactInfo;
+} _PyJitExactInfo;
 
 /* How a field is reached */
 typedef enum {
@@ -554,8 +554,8 @@ PyAPI_DATA(const _PyJitOpInfo) _PyJit_Ops[_PyJIT_OP_COUNT];
  * (_PyTRACE_PART_*): -1 if no case's tests hold */
 PyAPI_FUNC(int) _PyTrace_CallOutcome(int op, const uint64_t *parts, _PyTraceRet *ret);
 PyAPI_DATA(const _PyJitFieldInfo) _PyJit_Fields[_PyJIT_FIELD_COUNT];
-PyAPI_DATA(const _PyTraceFactInfo) _PyTrace_Facts[_PyTRACE_FACT_COUNT];
-PyAPI_DATA(const _PyTraceExactInfo) _PyTrace_ExactTypes[_PyJIT_EXACT_TYPES];
+PyAPI_DATA(const _PyJitFactInfo) _PyJit_Facts[_PyJIT_FACT_COUNT];
+PyAPI_DATA(const _PyJitExactInfo) _PyJit_ExactTypes[_PyJIT_EXACT_TYPES];
 
 /* Scalar, non-owning, non-WORD `init` fields are immutable once published
  * (matching trace_state.c's constant-folding predicate), so opaque Python
@@ -643,13 +643,13 @@ _PyJitClose_MayInvokeDealloc(const _PyJitIns *ins)
 
 /* The interpreter state an exit restores */
 typedef enum {
-    _PyTRACE_SNAP_BEFORE,   // before word: the word runs again
-    _PyTRACE_SNAP_AT,       // at a point: execution goes on at word
-    _PyTRACE_SNAP_RAISE,    // at a raise point of word, with the exception set
-    _PyTRACE_SNAP_CONT,     // inside word: the rest of its template runs (cont)
-    _PyTRACE_SNAP_COMPLETE, // after word's callee returned: its completion runs
+    _PyJIT_SNAP_BEFORE,   // before word: the word runs again
+    _PyJIT_SNAP_AT,       // at a point: execution goes on at word
+    _PyJIT_SNAP_RAISE,    // at a raise point of word, with the exception set
+    _PyJIT_SNAP_CONT,     // inside word: the rest of its template runs (cont)
+    _PyJIT_SNAP_COMPLETE, // after word's callee returned: its completion runs
                             // in the interpreter, the result in the discard slot
-} _PyTraceSnapKind;
+} _PyJitSnapKind;
 
 /* How a continuation starts at template op (block, op) */
 typedef enum {
@@ -680,16 +680,16 @@ typedef struct {
 /* What an exit does to make a home's slot word of its value.  The slot's
  * old content is never closed: the trace closed a dirty home's old owner. */
 typedef enum {
-    _PyTRACE_RESTORE_KEEP,      // committed (stored by a trace.Flush, or by the
+    _PyJIT_RESTORE_KEEP,      // committed (stored by a trace.Flush, or by the
                                 // push into a new frame, since its last
                                 // write): the slot holds the value and its count
-    _PyTRACE_RESTORE_STORE,     // an owned or uncounted word: stored as it is
-    _PyTRACE_RESTORE_DUP,       // a borrowed word: counted, then stored
-    _PyTRACE_RESTORE_INT,       // a scaled int: its inline int word
-    _PyTRACE_RESTORE_INDEX,     // a size: its tagged index
-    _PyTRACE_RESTORE_BOOL,      // a Bool: True or False
-    _PyTRACE_RESTORE_DOUBLE,    // a double: PyValue_FromDouble, which cannot fail
-} _PyTraceRestore;
+    _PyJIT_RESTORE_STORE,     // an owned or uncounted word: stored as it is
+    _PyJIT_RESTORE_DUP,       // a borrowed word: counted, then stored
+    _PyJIT_RESTORE_INT,       // a scaled int: its inline int word
+    _PyJIT_RESTORE_INDEX,     // a size: its tagged index
+    _PyJIT_RESTORE_BOOL,      // a Bool: True or False
+    _PyJIT_RESTORE_DOUBLE,    // a double: PyValue_FromDouble, which cannot fail
+} _PyJitRestore;
 
 /* The slot of a virtual frame's home that is its function (Frame.funcobj),
  * which the exit's materialization takes */
@@ -699,9 +699,9 @@ typedef struct {
     uint16_t slot;          // the home's index in its frame's slots, or
                             // _PyTRACE_SLOT_FUNC
     uint8_t frame;          // its frame: an index in the snapshot's frames (0: the root)
-    uint8_t restore;        // _PyTraceRestore, checked against the value by the verifier
+    uint8_t restore;        // _PyJitRestore, checked against the value by the verifier
     _PyJitRef value;
-} _PyTraceHome;
+} _PyJitHome;
 
 typedef enum {
     _PyTRACE_LFRAME_ROOT,   // the trace's frame
@@ -743,10 +743,10 @@ typedef struct {
     uint16_t lframe;        // its activation: an index in _PyJitIR.lframes
     uint32_t word;          // where it resumes: the innermost frame at the
                             // snapshot's word, a caller at its callee's call word
-} _PyTraceSnapFrame;
+} _PyJitSnapFrame;
 
 typedef struct {
-    uint8_t kind;           // _PyTraceSnapKind
+    uint8_t kind;           // _PyJitSnapKind
     uint32_t word;          // the innermost frame's word to resume at, or the raising word
     uint32_t raise_entry;   // _PYTRACE_SNAP_RAISE: the error entry (_PyIR_ERROR_ENTRY)
     uint32_t frames;        // the root's entry in _PyJitIR.frames
@@ -756,7 +756,7 @@ typedef struct {
     uint32_t releases;      // the first release in _PyJitIR.releases
     uint32_t nreleases;
     uint32_t cont;          // CONT: its _PyJitIR.conts entry
-} _PyTraceSnap;
+} _PyJitSnap;
 
 /* A row's dependence on the check that establishes one of its witnessed
  * requirements (_PyJitOpInfo.nwitness): instruction at needs Bool by to
@@ -810,13 +810,13 @@ typedef struct _PyJitIR {
     uint32_t nins, ins_cap;
     _PyJitRef *operands;
     uint32_t noperands, operands_cap;
-    _PyTraceSnap *snaps;
+    _PyJitSnap *snaps;
     uint32_t nsnaps, snaps_cap;
-    _PyTraceSnapFrame *frames;
+    _PyJitSnapFrame *frames;
     uint32_t nframes, frames_cap;
     _PyTraceLFrame *lframes;
     uint32_t nlframes, lframes_cap;
-    _PyTraceHome *homes;
+    _PyJitHome *homes;
     uint32_t nhomes, homes_cap;
     _PyJitRef *releases;
     uint32_t nreleases, releases_cap;
@@ -884,10 +884,10 @@ PyAPI_FUNC(uint8_t) _PyJitIR_DeclaredRep(const _PyJitIR *ir, const _PyJitIns *in
 
 /* Append a snapshot of the nframes frames (root first; 0 in a kernel);
  * returns its index, or _PyJIT_NO_SNAP with ir->error set */
-PyAPI_FUNC(uint16_t) _PyJitIR_Snapshot(_PyJitIR *ir, _PyTraceSnapKind kind,
+PyAPI_FUNC(uint16_t) _PyJitIR_Snapshot(_PyJitIR *ir, _PyJitSnapKind kind,
                                          uint32_t word, uint32_t raise_entry,
-                                         const _PyTraceSnapFrame *frames, uint32_t nframes,
-                                         const _PyTraceHome *homes, uint32_t nhomes,
+                                         const _PyJitSnapFrame *frames, uint32_t nframes,
+                                         const _PyJitHome *homes, uint32_t nhomes,
                                          const _PyJitRef *releases, uint32_t nreleases);
 
 /* The index of code in ir->codes, appended if new; -1 with ir->error set
@@ -916,11 +916,11 @@ typedef enum {
 /* Whether a trace.Flush of kind (_PyTraceFlushKind) whose snapshot is s
  * stores home.  The snapshot lists every home, as any snapshot of the
  * trace's state does; the kind decides only the stores */
-PyAPI_FUNC(int) _PyJitIR_FlushStores(const _PyJitIR *ir, int kind, const _PyTraceSnap *s,
-                                       const _PyTraceHome *home);
+PyAPI_FUNC(int) _PyJitIR_FlushStores(const _PyJitIR *ir, int kind, const _PyJitSnap *s,
+                                       const _PyJitHome *home);
 
 /* The action that makes a dirty home's slot word of value v, from its rep
- * and ownership (_PyTRACE_RESTORE_STORE .. DOUBLE) */
+ * and ownership (_PyJIT_RESTORE_STORE .. DOUBLE) */
 PyAPI_FUNC(uint8_t) _PyJitIR_RestoreOf(const _PyJitIR *ir, _PyJitRef v);
 
 /* An unboxed rep (jit.md 4.6): the action that restores its value's word, the
@@ -929,16 +929,16 @@ PyAPI_FUNC(uint8_t) _PyJitIR_RestoreOf(const _PyJitIR *ir, _PyJitRef v);
  * that unbox requires */
 typedef struct {
     uint8_t rep;            // _PyJitRep
-    uint8_t restore;        // _PyTraceRestore
+    uint8_t restore;        // _PyJitRestore
     uint16_t box, unbox;    // _PyJitOpId
-    uint8_t kind;           // _PyTraceKind
+    uint8_t kind;           // _PyJitKind
 } _PyJitRepInfo;
 
 /* rep's row of the table, or NULL for a rep a home holds as a word or not at
  * all */
 PyAPI_FUNC(const _PyJitRepInfo *) _PyJitIR_RepInfo(uint8_t rep);
 
-/* The row of the unboxed rep whose word is of kind (_PyTraceKind), or NULL */
+/* The row of the unboxed rep whose word is of kind (_PyJitKind), or NULL */
 PyAPI_FUNC(const _PyJitRepInfo *) _PyJitIR_RepOfKind(int kind);
 
 /* The unboxed value that word w holds when its op is a producer that an
@@ -1233,7 +1233,7 @@ enum {
 typedef struct {
     const _PyJitIR *ir;
     uint32_t k;             // the instruction, or UINT32_MAX for a snapshot
-    const _PyTraceSnap *snap;
+    const _PyJitSnap *snap;
     uint8_t stage;
     uint32_t i;
 } _PyTraceUses;
@@ -1290,7 +1290,7 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
 {
     /* The trace's owner may store through u->at */
     _PyJitIR *ir = (_PyJitIR *)it->ir;
-    const _PyTraceSnap *s = it->snap;
+    const _PyJitSnap *s = it->snap;
     for (;;) {
         switch (it->stage) {
             case _PyTRACE_USES_STAGE_ARGS: {
@@ -1331,9 +1331,9 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
                 continue;
             case _PyTRACE_USES_STAGE_HOMES:
                 if (it->i < s->nhomes) {
-                    _PyTraceHome *h = &ir->homes[s->homes + it->i];
+                    _PyJitHome *h = &ir->homes[s->homes + it->i];
                     return _PyTraceUses_Yield(
-                        u, &h->value, h->restore == _PyTRACE_RESTORE_KEEP
+                        u, &h->value, h->restore == _PyJIT_RESTORE_KEEP
                                       ? _PyTRACE_USE_COMMITTED : _PyTRACE_USE_HOME,
                         it->i++, 0);
                 }
@@ -1346,7 +1346,7 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
                     return _PyTraceUses_Yield(u, &ir->releases[s->releases + i],
                                               _PyTRACE_USE_RELEASE, i, 0);
                 }
-                it->stage = s->kind == _PyTRACE_SNAP_CONT ? _PyTRACE_USES_STAGE_PAYLOAD
+                it->stage = s->kind == _PyJIT_SNAP_CONT ? _PyTRACE_USES_STAGE_PAYLOAD
                                                           : _PyTRACE_USES_STAGE_DONE;
                 it->i = 0;
                 continue;
@@ -1501,6 +1501,40 @@ PyAPI_FUNC(int) _PyJitIR_MayWrite(const _PyJitIR *ir, uint32_t k,
 /* Whether instruction k writes any field */
 PyAPI_FUNC(int) _PyJitIR_Writes(const _PyJitIR *ir, uint32_t k);
 
+/* Maximum inlined call depth above the root frame (shared by IR verification
+ * and trace recording/execution). */
+#define _PyJIT_MAX_FRAME_DEPTH 8
+
+/* Object pointer root (through val.AsObject / obj.AddressAt) and fresh-object
+ * non-aliasing query, shared by IR alias helpers and trace write indexing. */
+PyAPI_FUNC(_PyJitRef) _PyJitIR_ObjectRoot(const _PyJitIR *ir, _PyJitRef p);
+PyAPI_FUNC(int) _PyJitIR_RootsMayAlias(const _PyJitIR *ir, _PyJitRef ra,
+                                       _PyJitRef rb);
+
+/* Whether word `word` of `code` has an entering call template. */
+PyAPI_FUNC(int) _PyJitIR_IsCallWord(PyCodeObject *code, uint32_t word);
+
+/* Dense per-(frame-value, slot) key index shared by structural IR verification
+ * (Python/jit/ir/verify.c) and trace-pass verification
+ * (Python/jit/trace/passes/verify.c). */
+typedef struct {
+    uint32_t *base;         // by instruction: its first key, or UINT32_MAX
+    uint32_t *size;         // by instruction: its slots
+    uint32_t kernel_slots;  // frameless kernel home keys [0, kernel_slots)
+    uint32_t total;
+} _PyJitFrameKeys;
+
+PyAPI_FUNC(int) _PyJitFrameKeys_Build(_PyJitFrameKeys *fk, const _PyJitIR *ir);
+PyAPI_FUNC(int64_t) _PyJitFrameKeys_Key(const _PyJitFrameKeys *fk,
+                                        const _PyJitIR *ir, _PyJitRef v,
+                                        int64_t slot);
+PyAPI_FUNC(int64_t) _PyJitFrameKeys_HomeKey(const _PyJitFrameKeys *fk,
+                                            const _PyJitIR *ir,
+                                            const _PyJitSnap *s,
+                                            const _PyJitHome *home);
+PyAPI_FUNC(int64_t) _PyJitFrameKeys_FieldKey(const _PyJitFrameKeys *fk,
+                                             const _PyJitIR *ir, uint32_t k);
+
 /* Structural verification flags for _PyJitIR_VerifyBlockStruct() */
 enum {
     _PyJIT_VERIFY_LINEAR = 1u << 0,   // whole linear trace (allows trace.Phi backedge)
@@ -1602,4 +1636,4 @@ _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_IR_H */
+#endif /* !Py_JIT_IR_API_IR_H */

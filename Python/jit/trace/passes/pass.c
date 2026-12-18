@@ -16,7 +16,7 @@
 #include "pycore_interp.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 

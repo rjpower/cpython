@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_JIT_FACTS_H
-#define Py_INTERNAL_JIT_FACTS_H
+#ifndef Py_JIT_IR_API_FACTS_H
+#define Py_JIT_IR_API_FACTS_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -18,7 +18,7 @@ extern "C" {
    instruction annotation is a fact.
 
    A fact is of a value's word, so it is of its root: an own.Dup is its
-   operand's word.  The facts are the op table's (_PyTRACE_FACT_*: tag
+   operand's word.  The facts are the op table's (_PyJIT_FACT_*: tag
    classes, an exact type, a double that is not NaN, an integer outside the
    inline range, an immortal object or NULL, an object word with clear tag
    bits) and a Bool's truth.  None is of
@@ -49,26 +49,26 @@ extern "C" {
    at `at` when j < at.  A query after the last instruction passes
    ir->nins. */
 
-/* A set of facts: bit f is _PyTRACE_FACT_f */
-typedef uint32_t _PyTraceFactSet;
-#define _PyTRACE_FACT_BIT(f) ((_PyTraceFactSet)(1u << (f)))
+/* A set of facts: bit f is _PyJIT_FACT_f */
+typedef uint32_t _PyJitFactSet;
+#define _PyJIT_FACT_BIT(f) ((_PyJitFactSet)(1u << (f)))
 
 /* What is known of one root, and where each fact starts */
 typedef struct {
-    _PyTraceFactSet facts;
+    _PyJitFactSet facts;
     uint8_t truth;                          // a Bool: 0 unknown, 1 false, 2 true
-    uint32_t at[_PyTRACE_FACT_COUNT];       // the instruction that establishes fact f
+    uint32_t at[_PyJIT_FACT_COUNT];       // the instruction that establishes fact f
     uint32_t truth_at;
     uint32_t type_version;                  // Type.version guarded equal to nonzero imm
     uint32_t type_version_at;
     const void *type;                       // EXACT: the type object
-} _PyTraceFactRoot;
+} _PyJitFactRoot;
 
 typedef struct _PyJitFacts {
     const _PyJitIR *ir;
     uint32_t n, cap;            // the instructions added, the capacity
     _PyJitRef *root;          // each value's root
-    _PyTraceFactRoot *of;       // by root
+    _PyJitFactRoot *of;       // by root
     uint32_t loop;              // trace.Loop, or UINT32_MAX
 } _PyJitFacts;
 
@@ -85,10 +85,10 @@ PyAPI_FUNC(void) _PyJitFacts_SeedFact(_PyJitFacts *f, _PyJitRef v, int fact);
 /* The root of v (own.Dup chains) */
 PyAPI_FUNC(_PyJitRef) _PyJitFacts_Root(const _PyJitFacts *f, _PyJitRef v);
 /* Whether every fact of facts holds of v at at */
-PyAPI_FUNC(int) _PyJitFacts_Has(const _PyJitFacts *f, _PyJitRef v, _PyTraceFactSet facts,
+PyAPI_FUNC(int) _PyJitFacts_Has(const _PyJitFacts *f, _PyJitRef v, _PyJitFactSet facts,
                                   uint32_t at);
 /* Whether v owns no count at at: not a word, or a word of an uncounted fact
- * (_PyTRACE_FACTS_UNCOUNTED) */
+ * (_PyJIT_FACTS_UNCOUNTED) */
 PyAPI_FUNC(int) _PyJitFacts_Uncounted(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* The first position at which _PyJitFacts_Uncounted(v) holds, or
  * UINT32_MAX (the verifier's buckets) */
@@ -100,7 +100,7 @@ PyAPI_FUNC(uint32_t) _PyJitFacts_TypeVersion(const _PyJitFacts *f, _PyJitRef v, 
 /* The truth of Bool v at at: 1, 0, or -1 if unknown */
 PyAPI_FUNC(int) _PyJitFacts_Truth(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* The kind (jit.md 4.6) of v at at: a tag class, IMMORTAL, or ANY */
-PyAPI_FUNC(_PyTraceKind) _PyJitFacts_Kind(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
+PyAPI_FUNC(_PyJitKind) _PyJitFacts_Kind(const _PyJitFacts *f, _PyJitRef v, uint32_t at);
 /* Whether fact (of type, for EXACT) holds of v at at: 1, 0 when v's facts
  * exclude it (the tag classes are disjoint; an exact type is one type), or
  * -1 if unknown */
@@ -122,4 +122,4 @@ PyAPI_FUNC(int) _PyJitFacts_Verify(const _PyJitFacts *f, char *msg, size_t size)
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_FACTS_H */
+#endif /* !Py_JIT_IR_API_FACTS_H */

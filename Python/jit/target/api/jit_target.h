@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_JIT_TARGET_H
-#define Py_INTERNAL_JIT_TARGET_H
+#ifndef Py_JIT_TARGET_API_TARGET_H
+#define Py_JIT_TARGET_API_TARGET_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -47,28 +47,28 @@ enum { _PyJIT_LOC_NONE, _PyJIT_LOC_GPR, _PyJIT_LOC_FPR, _PyJIT_LOC_SPILL,
 
 /* ---- Register classes, the register file and ABIs ---------------------- */
 
-typedef enum { _PyTRACE_GPR, _PyTRACE_FPR, _PyTRACE_NCLASSES } _PyTraceClass;
-static_assert(_PyTRACE_NCLASSES == _PyJIT_ASM_NCLASSES,
-              "_PyJitAsm register class count must match _PyTRACE_NCLASSES");
+typedef enum { _PyJIT_GPR, _PyJIT_FPR, _PyJIT_NCLASSES } _PyJitClass;
+static_assert(_PyJIT_NCLASSES == _PyJIT_ASM_NCLASSES,
+              "_PyJitAsm register class count must match _PyJIT_NCLASSES");
 
 #if defined(__x86_64__)
-#  define _PyTRACE_TARGET_NGPR 16
-#  define _PyTRACE_TARGET_NFPR 16
+#  define _PyJIT_TARGET_NGPR 16
+#  define _PyJIT_TARGET_NFPR 16
 /* What a call leaves on the stack at the callee's entry: the return
  * address */
-#  define _PyTRACE_TARGET_ENTRY_BYTES 8
+#  define _PyJIT_TARGET_ENTRY_BYTES 8
 #elif defined(__aarch64__)
-#  define _PyTRACE_TARGET_NGPR 32
-#  define _PyTRACE_TARGET_NFPR 32
+#  define _PyJIT_TARGET_NGPR 32
+#  define _PyJIT_TARGET_NFPR 32
 /* AArch64 BL puts the return address in x30 (LR), not on the stack. */
-#  define _PyTRACE_TARGET_ENTRY_BYTES 0
+#  define _PyJIT_TARGET_ENTRY_BYTES 0
 #else
 #  error "the trace backend has no target for this architecture"
 #endif
 
 /* One class of registers, numbered by hardware number.  The scan takes the
  * allocatable registers that a C call clobbers first, then the ones it
- * preserves (_PyTraceTarget_CAbi.preserved), each by number; the target's
+ * preserves (_PyJitTarget_CAbi.preserved), each by number; the target's
  * scratch registers are not allocatable. */
 typedef struct {
     uint8_t nregs;
@@ -77,7 +77,7 @@ typedef struct {
     uint8_t cycle;              // the scratch register a parallel move parks
                                 // a cycle in
     const uint8_t *dwarf;       // the DWARF column of each register
-} _PyTraceRegFile;
+} _PyJitRegFile;
 
 /* ---- Operand constraints (externs-and-call-backend.md 4.1) -------------- */
 
@@ -115,17 +115,17 @@ extern const _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT];
 
 /* A calling convention */
 typedef struct {
-    uint8_t nargs[_PyTRACE_NCLASSES];
-    const uint8_t *args[_PyTRACE_NCLASSES];     // argument registers in order
-    const uint8_t *results[_PyTRACE_NCLASSES];  // two per class
-    uint32_t preserved[_PyTRACE_NCLASSES];      // callee-saved
+    uint8_t nargs[_PyJIT_NCLASSES];
+    const uint8_t *args[_PyJIT_NCLASSES];     // argument registers in order
+    const uint8_t *results[_PyJIT_NCLASSES];  // two per class
+    uint32_t preserved[_PyJIT_NCLASSES];      // callee-saved
     uint8_t stack_align;        // the stack pointer's alignment at a call
     uint8_t sret_reg;           // GPR holding indirect-return buffer pointer
     uint8_t indirect_call_reg;  // caller-saved GPR disjoint from arg regs for CallIndirect
     uint8_t sret_consumes_arg;  // 1 if sret consumes args[GPR][0] (SysV), 0 if dedicated (AAPCS64 x8)
     uint8_t agg_hfa_only;       // 1 if only all-F64 aggregates use FPRs (AAPCS64)
     uint8_t agg_large_by_ref;   // 1 if >16B non-HFA aggregates pass by stack-copy pointer (AAPCS64)
-} _PyTraceAbi;
+} _PyJitAbi;
 
 /* ---- Call layouts (Python/trace_abi.c) --------------------------------- */
 
@@ -162,14 +162,14 @@ typedef struct {
 
 /* The layout of a call of signature sig in convention abi; -1 if abi cannot
  * pass it */
-PyAPI_FUNC(int) _PyTraceAbi_Classify(const _PyTraceAbi *abi, const _PyTraceCSig *sig,
+PyAPI_FUNC(int) _PyJitAbi_Classify(const _PyJitAbi *abi, const _PyTraceCSig *sig,
                                      _PyTraceCallLayout *out);
 
 /* The registers of a trace at an exit, which its handler saves, and what
  * _PyTrace_Exit() hands back to the handler */
 typedef struct _PyTraceExitState {
-    uint64_t gpr[_PyTRACE_TARGET_NGPR];     // by hardware number
-    uint64_t fpr[_PyTRACE_TARGET_NFPR];     // the low halves
+    uint64_t gpr[_PyJIT_TARGET_NGPR];     // by hardware number
+    uint64_t fpr[_PyJIT_TARGET_NFPR];     // the low halves
     uint64_t *spills;       // the trace's spill slots
     _PyInterpreterFrame *out_frame;
     _PyInstr *out_next;
@@ -215,7 +215,7 @@ typedef struct {
 typedef struct {
     _PyJitLoc dst, src;
     uint8_t cls;
-} _PyTraceMove;
+} _PyJitMove;
 
 /* The frame below the stack pointer after the prologue's reservation:
  *
@@ -249,7 +249,7 @@ typedef struct {
     uint32_t start, end;
     int8_t reg;             // -1: none (its uses read the slot)
     uint8_t def;
-} _PyTraceHold;
+} _PyJitHold;
 
 typedef struct _PyJitCodegen {
     /* Pure assembler state (code buffer, labels, fixups, CFI, errors, cache) */
@@ -264,7 +264,7 @@ typedef struct _PyJitCodegen {
      * reads it now: a hold's register inside a hold, else loc. */
     _PyJitLoc *loc;
     _PyJitLoc *cur;
-    _PyTraceHold *holds;
+    _PyJitHold *holds;
     uint32_t nholds;
     uint32_t next_hold;     // the lowering's next hold by start
     uint32_t *live;         // the lowering's holds with a register
@@ -298,7 +298,7 @@ typedef struct _PyJitCodegen {
     /* Linear-trace vs CFG lowering controls: has_facts enables queries into
      * c->facts; linear_fuse enables compare+trace.Guard fusion across k and
      * k + 1; fuse_want lets a CFG driver opt one compare instruction into
-     * leaving its result in CPU flags for _PyTraceTarget_BranchCond(). */
+     * leaving its result in CPU flags for _PyJitTarget_BranchCond(). */
     uint8_t has_facts;
     uint8_t linear_fuse;
     _PyJitRef fuse_want;
@@ -342,7 +342,7 @@ extern int _PyJitCodegen_ReturnedCont(const _PyJitIR *ir, uint16_t snap);
 /* The moves into the loop's phis at its entry or its backedge */
 extern void _PyJitCodegen_MovesToPhis(_PyJitCodegen *c, int backedge);
 /* The convention the trace's entry is called in: C for a kernel */
-extern const _PyTraceAbi *_PyJitCodegen_EntryAbi(const _PyJitCodegen *c);
+extern const _PyJitAbi *_PyJitCodegen_EntryAbi(const _PyJitCodegen *c);
 /* Lower one instruction (CALL or MACHINE, with debug write checks) */
 extern void _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k);
 
@@ -434,13 +434,13 @@ _PyJitCodegen_HasResult(const _PyJitIns *ins)
 static inline int
 _PyJitCodegen_Class(const _PyJitIR *ir, _PyJitRef v)
 {
-    return ir->ins[v].rep == _PyJIT_REP_F64 ? _PyTRACE_FPR : _PyTRACE_GPR;
+    return ir->ins[v].rep == _PyJIT_REP_F64 ? _PyJIT_FPR : _PyJIT_GPR;
 }
 
 static inline _PyJitLoc
 _PyJitLoc_Reg(int cls, int reg)
 {
-    return (_PyJitLoc){cls == _PyTRACE_FPR ? _PyJIT_LOC_FPR : _PyJIT_LOC_GPR,
+    return (_PyJitLoc){cls == _PyJIT_FPR ? _PyJIT_LOC_FPR : _PyJIT_LOC_GPR,
                          (uint8_t)reg, 0};
 }
 
@@ -499,39 +499,39 @@ extern int _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op,
 
 /* The intervals of the trace's values (c->end), their uses (c->uses) and
  * its loop (c->loop) */
-extern void _PyTraceAlloc_Intervals(_PyJitCodegen *c);
+extern void _PyJitAlloc_Intervals(_PyJitCodegen *c);
 /* Each value's location (c->loc) and the spill slots (c->nspills) */
-extern void _PyTraceAlloc_Allocate(_PyJitCodegen *c);
-/* Same as _PyTraceAlloc_Allocate, with optional per-instruction preferred
+extern void _PyJitAlloc_Allocate(_PyJitCodegen *c);
+/* Same as _PyJitAlloc_Allocate, with optional per-instruction preferred
  * register hints (int8_t[ir->nins], -1 for none) from cross-block carries. */
-extern void _PyTraceAlloc_AllocateWithHints(_PyJitCodegen *c,
+extern void _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c,
                                             const int8_t *ext_hint);
 /* Every destination gets its source's value as it was before any of them
  * (moves is clobbered) */
-extern void _PyTraceAlloc_ParallelMove(_PyJitCodegen *c, _PyTraceMove *moves, int n);
+extern void _PyJitAlloc_ParallelMove(_PyJitCodegen *c, _PyJitMove *moves, int n);
 /* Before the lowering at k: end the holds that ended, load those that start
  * (c->cur) */
-extern void _PyTraceAlloc_Enter(_PyJitCodegen *c, uint32_t k);
+extern void _PyJitAlloc_Enter(_PyJitCodegen *c, uint32_t k);
 /* After a call wrote value k at c->cur[k]: a split value's definition hold
  * is stored to its slot */
 extern void _PyJitCodegen_Define(_PyJitCodegen *c, _PyJitRef k);
 
 /* ---- The target (Python/jit/backends/x86_64/) -------------------------- */
 
-extern const _PyTraceRegFile _PyTraceTarget_Regs[_PyTRACE_NCLASSES];
+extern const _PyJitRegFile _PyJitTarget_Regs[_PyJIT_NCLASSES];
 
 /* What the target declares of a MACHINE op (lib/x64.rop): the fixed registers
  * its lowering writes beyond its result and the scratch registers, and the
  * function that encodes it, its family's */
-typedef void (*_PyTraceLowerFn)(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins);
+typedef void (*_PyJitLowerFn)(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins);
 typedef struct {
-    uint32_t clobbers[_PyTRACE_NCLASSES];
-    _PyTraceLowerFn lower;
-} _PyTraceTargetRow;
+    uint32_t clobbers[_PyJIT_NCLASSES];
+    _PyJitLowerFn lower;
+} _PyJitTargetRow;
 
-extern const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT];
-PyAPI_DATA(const _PyTraceAbi) _PyTraceTarget_CAbi;    // calls to C
-extern const _PyTraceAbi _PyTraceTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
+extern const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT];
+PyAPI_DATA(const _PyJitAbi) _PyJitTarget_CAbi;    // calls to C
+extern const _PyJitAbi _PyJitTarget_TailAbi;   // Py_IR_TAIL_CC in this build's form
 
 /* Outgoing call area bytes needed for C signature sig under the target C ABI,
  * or UINT32_MAX if the signature cannot be classified. */
@@ -539,7 +539,7 @@ static inline uint32_t
 _PyJitCodegen_SigOutBytes(const _PyTraceCSig *sig)
 {
     _PyTraceCallLayout layout;
-    if (_PyTraceAbi_Classify(&_PyTraceTarget_CAbi, sig, &layout) < 0) {
+    if (_PyJitAbi_Classify(&_PyJitTarget_CAbi, sig, &layout) < 0) {
         return UINT32_MAX;
     }
     return _PyJitCodegen_CallArea(sig, &layout);
@@ -548,30 +548,30 @@ _PyJitCodegen_SigOutBytes(const _PyTraceCSig *sig)
 /* Move a value of class cls between locations, either of which may be an
  * outgoing slot.  A GPR source of an FPR value is a call's result part: its
  * bits move.  A constant source is loaded. */
-extern void _PyTraceTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
+extern void _PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
                                 int cls);
 /* dst (a GPR or an outgoing slot) = imm */
-extern void _PyTraceTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm);
+extern void _PyJitTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm);
 /* dst (a GPR or an outgoing slot) = the stack pointer's word at disp, or its
  * address */
-extern void _PyTraceTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp,
+extern void _PyJitTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp,
                                      int address);
 /* Copy nwords words from the address in ptr, from its word `word` on, to
  * the outgoing slots from slot on */
-extern void _PyTraceTarget_CopyWords(_PyJitCodegen *c, uint32_t slot, _PyJitLoc ptr,
+extern void _PyJitTarget_CopyWords(_PyJitCodegen *c, uint32_t slot, _PyJitLoc ptr,
                                      int word, int nwords);
-extern void _PyTraceTarget_Jump(_PyJitCodegen *c, int label);
+extern void _PyJitTarget_Jump(_PyJitCodegen *c, int label);
 /* Conditional branch on Bool value cond: jump to label if cond is nonzero
  * (on_true != 0) or zero (on_true == 0).  Reuses CPU flags when
  * c->fused_value == cond. */
-extern void _PyTraceTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond,
+extern void _PyJitTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond,
                                       int label, int on_true);
-extern void _PyTraceTarget_Call(_PyJitCodegen *c, const void *fn);
+extern void _PyJitTarget_Call(_PyJitCodegen *c, const void *fn);
 /* Call the function pointer held in the C ABI's integer return register. */
-extern void _PyTraceTarget_CallIndirect(_PyJitCodegen *c);
+extern void _PyJitTarget_CallIndirect(_PyJitCodegen *c);
 /* Direct rel32 call when fn is within reach of the JIT reservation, else
  * load fn into the return register and emit an indirect call. */
-extern void _PyTraceTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn);
+extern void _PyJitTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn);
 /* The result area's word where an assert build saves the honesty scope that
  * a call's replaces (two words), past the three a call uses. */
 #define _PyTRACE_SCOPE_WORD 3
@@ -580,9 +580,9 @@ extern void _PyTraceTarget_CallDirectOrIndirect(_PyJitCodegen *c, const void *fn
 /* An extern call's honesty scope (pycore_honesty.h) around it, using only a
  * target scratch register: the scope it replaces is saved at [sp + save],
  * two words */
-extern void _PyTraceTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name,
+extern void _PyJitTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name,
                                       int32_t save);
-extern void _PyTraceTarget_ScopeLeave(_PyJitCodegen *c, int32_t save);
+extern void _PyJitTarget_ScopeLeave(_PyJitCodegen *c, int32_t save);
 
 static inline uint32_t
 _PyJitCodegen_HonestyAreaBytes(const _PyJitOpInfo *info)
@@ -595,7 +595,7 @@ _PyJitCodegen_EmitHonestyEnter(_PyJitCodegen *c, const _PyJitOpInfo *info)
 {
     if (info->scope & _PyTRACE_SCOPED) {
         int32_t save = (int32_t)c->area_off + 8 * _PyTRACE_SCOPE_WORD;
-        _PyTraceTarget_ScopeEnter(c, info->scope & ~_PyTRACE_SCOPED, info->name, save);
+        _PyJitTarget_ScopeEnter(c, info->scope & ~_PyTRACE_SCOPED, info->name, save);
     }
 }
 
@@ -604,7 +604,7 @@ _PyJitCodegen_EmitHonestyLeave(_PyJitCodegen *c, const _PyJitOpInfo *info)
 {
     if (info->scope & _PyTRACE_SCOPED) {
         int32_t save = (int32_t)c->area_off + 8 * _PyTRACE_SCOPE_WORD;
-        _PyTraceTarget_ScopeLeave(c, save);
+        _PyJitTarget_ScopeLeave(c, save);
     }
 }
 #else
@@ -632,28 +632,28 @@ _PyJitCodegen_EmitHonestyLeave(_PyJitCodegen *c, const _PyJitOpInfo *info)
 /* After a call of a row: go to label when test t of the part at `at` (a
  * register, or a word of the result area) holds (holds 1) or fails (holds
  * 0); an INDEX test compares with ncase */
-extern void _PyTraceTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at,
+extern void _PyJitTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at,
                                 int ncase, int holds, int label);
 /* dst = the part at src, of class cls, extended from width bytes */
-extern void _PyTraceTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
+extern void _PyJitTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
                                     int cls, int width, int is_signed);
 /* The stress modes' test before exit number exit */
-extern void _PyTraceTarget_StressCheck(_PyJitCodegen *c, int exit);
+extern void _PyJitTarget_StressCheck(_PyJitCodegen *c, int exit);
 /* A MACHINE op */
-extern void _PyTraceTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
+extern void _PyJitTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
 /* Optional target-specific inline lowering of a CALL op; returns 1 if handled. */
-extern int _PyTraceTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
+extern int _PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
                                        const _PyJitIns *ins);
 /* One pass of a root's loop header */
-extern void _PyTraceTarget_CountPass(_PyJitCodegen *c);
-extern void _PyTraceTarget_Prologue(_PyJitCodegen *c);
-extern void _PyTraceTarget_BeginCold(_PyJitCodegen *c);
-extern void _PyTraceTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc);
+extern void _PyJitTarget_CountPass(_PyJitCodegen *c);
+extern void _PyJitTarget_Prologue(_PyJitCodegen *c);
+extern void _PyJitTarget_BeginCold(_PyJitCodegen *c);
+extern void _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc);
 /* An exit's stub: record its number and go to the handler */
-extern void _PyTraceTarget_ExitStub(_PyJitCodegen *c, int exit, int handler);
-extern void _PyTraceTarget_ExitHandler(_PyJitCodegen *c);
+extern void _PyJitTarget_ExitStub(_PyJitCodegen *c, int exit, int handler);
+extern void _PyJitTarget_ExitHandler(_PyJitCodegen *c);
 /* The constants the code reads from memory, after the exits */
-extern void _PyTraceTarget_Constants(_PyJitCodegen *c);
+extern void _PyJitTarget_Constants(_PyJitCodegen *c);
 
 /* ---- Target-agnostic traits, runtime close helpers, and code patching -- */
 
@@ -663,7 +663,7 @@ extern int _PyJitTarget_PinnedThreadReg(void);
 extern int _PyJitTarget_PinnedFrameReg(void);
 
 /* Bitmask of allocatable GPRs that entry_abi preserves (pushed by prologue). */
-extern uint32_t _PyJitTarget_SavedRegs(const _PyTraceAbi *entry_abi);
+extern uint32_t _PyJitTarget_SavedRegs(const _PyJitAbi *entry_abi);
 
 /* Cached target CPU feature check: non-zero if SSE4.1 (roundsd) is available. */
 extern int _PyJitTarget_HasSse41(void);
@@ -713,4 +713,4 @@ extern void _PyJit_DrainFinalizers(PyThreadState *tstate);
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_JIT_TARGET_H */
+#endif /* !Py_JIT_TARGET_API_TARGET_H */

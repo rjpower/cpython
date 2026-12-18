@@ -198,15 +198,15 @@ typedef struct {
     MJInlineCtx *ic;
     uint32_t cw;
     uint32_t wlen;
-    const _PyTraceTpl *tpl;
+    const _PyJitTpl *tpl;
     const _PyFbHeader *fb;
-    int64_t consts[_PyTRACE_TPL_NCONSTS];
-    uint64_t opd[_PyTRACE_TPL_MAX_OPERANDS];
-    uint8_t opd_local[_PyTRACE_TPL_MAX_OPERANDS];
-    _PyJitRef cur_val[_PyTRACE_TPL_MAX_VALUES];
-    int16_t val_tpl[_PyTRACE_TPL_MAX_VALUES];
-    uint8_t val_rep[_PyTRACE_TPL_MAX_VALUES];
-    int8_t val_recipe[_PyTRACE_TPL_MAX_VALUES];
+    int64_t consts[_PyJIT_TPL_NCONSTS];
+    uint64_t opd[_PyJIT_TPL_MAX_OPERANDS];
+    uint8_t opd_local[_PyJIT_TPL_MAX_OPERANDS];
+    _PyJitRef cur_val[_PyJIT_TPL_MAX_VALUES];
+    int16_t val_tpl[_PyJIT_TPL_MAX_VALUES];
+    uint8_t val_rep[_PyJIT_TPL_MAX_VALUES];
+    int8_t val_recipe[_PyJIT_TPL_MAX_VALUES];
     uint8_t tb_pure_miss[MJ_INLINE_MAX_TPL_BLOCKS];
     uint8_t did_close;
     MJRecipe recipes[MAX_RECIPES];
@@ -453,7 +453,7 @@ iwc_walk(InlWordCtx *iwc)
 }
 
 static inline _PyJitRef
-iwc_arg_ref(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplArg *a, uint8_t rep)
+iwc_arg_ref(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplArg *a, uint8_t rep)
 {
     MJTplWalk tw = iwc_walk(iwc);
     return _PyMethodJit_TplArgRef(&tw, be, a, rep);
@@ -469,7 +469,7 @@ iwc_bind_edge(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx, _PyJitRef payload_
 static void
 iwc_spill_live_vals(InlWordCtx *iwc, MJBlockEmit *be)
 {
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     for (int v = 0; v < t->nvalues; v++) {
         if (iwc->cur_val[v] != _PyJIT_NO_REF && iwc->val_recipe[v] < 0) {
             if (iwc->val_tpl[v] < 0) {
@@ -496,20 +496,20 @@ static void
 iwc_spill_for_split(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx,
                     int16_t *out_payload_slot)
 {
-    const _PyTraceTpl *t = iwc->tpl;
-    const _PyTraceTplEdge *e = TPL_EDGE(t, edge_idx);
-    const _PyTraceTplBlock *tb = TPL_BLOCK(t, e->block);
+    const _PyJitTpl *t = iwc->tpl;
+    const _PyJitTplEdge *e = TPL_EDGE(t, edge_idx);
+    const _PyJitTplBlock *tb = TPL_BLOCK(t, e->block);
     int npayload = tb->nparams - e->nargs;
 
     iwc_spill_live_vals(iwc, be);
     for (int i = 0; i < e->nargs; i++) {
         uint16_t pv = TPL_PARAM(t, tb, npayload + i);
-        const _PyTraceTplArg *ea = TPL_EDGE_ARG(t, e, i);
-        if (ea->kind == _PyTRACE_TPLARG_VALUE && iwc->val_recipe[ea->index] >= 0) {
+        const _PyJitTplArg *ea = TPL_EDGE_ARG(t, e, i);
+        if (ea->kind == _PyJIT_TPLARG_VALUE && iwc->val_recipe[ea->index] >= 0) {
             iwc->val_recipe[pv] = iwc->val_recipe[ea->index];
         }
         else {
-            _PyJitRef v = iwc_arg_ref(iwc, be, ea, _PyTRACE_TPLV_REP(TPL_VALUE(t, pv)));
+            _PyJitRef v = iwc_arg_ref(iwc, be, ea, _PyJIT_TPLV_REP(TPL_VALUE(t, pv)));
             if (iwc->val_tpl[pv] < 0) {
                 iwc->val_tpl[pv] = inl_alloc_tpl(iwc->ic);
             }
@@ -538,7 +538,7 @@ iwc_reset_block_refs(InlWordCtx *iwc)
 }
 
 static int
-iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
+iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                 int32_t bail_bid, int *out_next_bi)
 {
     _PyFbPolySnap ps;
@@ -550,7 +550,7 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         iwc->ic->m->failed = 1;
         return -1;
     }
-    const _PyTraceTplEdge *e0 = TPL_EDGE(iwc->tpl, op->aux + 0);
+    const _PyJitTplEdge *e0 = TPL_EDGE(iwc->tpl, op->aux + 0);
     _PyJitRef o_ref = iwc_arg_ref(iwc, be, TPL_ARG(iwc->tpl, op, 2), _PyJIT_REP_PTR);
     if (iwc->ic->m->failed) {
         return -1;
@@ -565,7 +565,7 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                                          &rec->n) < 0) {
         return -1;
     }
-    const _PyTraceTplBlock *tb = TPL_BLOCK(iwc->tpl, e0->block);
+    const _PyJitTplBlock *tb = TPL_BLOCK(iwc->tpl, e0->block);
     if (tb->nparams >= 1) {
         uint16_t pv0 = TPL_PARAM(iwc->tpl, tb, 0);
         iwc->val_recipe[pv0] = (int8_t)ridx;
@@ -591,11 +591,11 @@ iwc_init(InlWordCtx *iwc, MJInlineCtx *ic, uint32_t cw, int eff_h)
 
     MJTplWalk tw = iwc_walk(iwc);
     _PyMethodJit_TplDecodeOperands(&tw, &iwc->fb);
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     for (int v = 0; v < t->nvalues; v++) {
         iwc->cur_val[v] = _PyJIT_NO_REF;
         iwc->val_tpl[v] = -1;
-        iwc->val_rep[v] = _PyTRACE_TPLV_REP(TPL_VALUE(t, v));
+        iwc->val_rep[v] = _PyJIT_TPLV_REP(TPL_VALUE(t, v));
         iwc->val_recipe[v] = -1;
     }
     _PyMethodJit_ComputePureMiss(t, iwc->consts, iwc->tb_pure_miss, !plan->use_owned);
@@ -641,11 +641,11 @@ inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
 }
 
 static int
-iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
-                  const _PyTraceTplOp *next_op, int32_t bail_miss)
+iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
+                  const _PyJitTplOp *next_op, int32_t bail_miss)
 {
     MJInlineCtx *ic = iwc->ic;
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     int owned = ic->plan->use_owned;
 
     if (op->op == _PyJIT_OP_own_Dup) {
@@ -653,7 +653,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         if (owned) {
             v = _PyMethodJit_BeDup(be, v);
         }
-        if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        if (op->dst != _PyJIT_TPL_NO_VALUE) {
             iwc->cur_val[op->dst] = v;
             iwc->val_recipe[op->dst] = -1;
         }
@@ -690,14 +690,14 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 break;
             }
         }
-        if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        if (op->dst != _PyJIT_TPL_NO_VALUE) {
             iwc->cur_val[op->dst] = r;
             iwc->val_recipe[op->dst] = -1;
         }
         return ic->m->failed ? -1 : 0;
     }
     if (op->op == _PyJIT_OP_obj_LoadField && op->nargs >= 1 &&
-        TPL_ARG(t, op, 0)->kind == _PyTRACE_TPLARG_FRAME) {
+        TPL_ARG(t, op, 0)->kind == _PyJIT_TPLARG_FRAME) {
         const _PyJitFieldInfo *fi = &_PyJit_Fields[op->aux];
         _PyJitRef fn = _PyMethodInline_GetCalleeFunc(ic, be);
         _PyJitRef r = _PyJIT_NO_REF;
@@ -714,7 +714,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             ic->m->failed = 1;
             return -1;
         }
-        if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+        if (op->dst != _PyJIT_TPL_NO_VALUE) {
             iwc->cur_val[op->dst] = r;
             iwc->val_recipe[op->dst] = -1;
         }
@@ -727,12 +727,12 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
     int n = _PyMethodJit_TplBuildOpArgs(&tw, be, op, args, &imm, NULL);
     if (n < 0) return -1;
 
-    if (op->op == _PyJIT_OP_val_NullBorrow && n == 0 && op->dst != _PyTRACE_TPL_NO_VALUE) {
+    if (op->op == _PyJIT_OP_val_NullBorrow && n == 0 && op->dst != _PyJIT_TPL_NO_VALUE) {
         iwc->cur_val[op->dst] = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
         iwc->val_recipe[op->dst] = -1;
         return ic->m->failed ? -1 : 0;
     }
-    if (op->op == _PyJIT_OP_val_MaybeBorrow && n == 1 && op->dst != _PyTRACE_TPL_NO_VALUE) {
+    if (op->op == _PyJIT_OP_val_MaybeBorrow && n == 1 && op->dst != _PyJIT_TPL_NO_VALUE) {
         iwc->cur_val[op->dst] = args[0];
         iwc->val_recipe[op->dst] = -1;
         return ic->m->failed ? -1 : 0;
@@ -742,11 +742,11 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
      * obj.TupleTrack) with cold fallback. */
     if (owned) {
         MJInlineSite site = iwc_site(iwc);
-        uint8_t res_rep = op->dst == _PyTRACE_TPL_NO_VALUE
+        uint8_t res_rep = op->dst == _PyJIT_TPL_NO_VALUE
             ? _PyJIT_REP_NONE : _PyJIT_REP_WORD;
         if (_PyMethodJit_CanInlineSplitStrOp(&site, be, op->op, args, n, &res_rep)) {
             int16_t res_slot = -1;
-            if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+            if (op->dst != _PyJIT_TPL_NO_VALUE) {
                 res_slot = iwc->val_tpl[op->dst] >= 0
                     ? iwc->val_tpl[op->dst] : inl_alloc_tpl(ic);
             }
@@ -765,7 +765,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
                 _PyMethodJit_BeInit(be, ic->m, cont_bid, ic->root_call_w,
                                     MJ_FRAME_LIVE, ebb);
                 iwc_reset_block_refs(iwc);
-                if (op->dst != _PyTRACE_TPL_NO_VALUE) {
+                if (op->dst != _PyJIT_TPL_NO_VALUE) {
                     iwc->cur_val[op->dst] = _PyMethodJit_BeLoadTpl(
                         be, (uint16_t)res_slot, res_rep);
                     iwc->val_recipe[op->dst] = -1;
@@ -785,19 +785,19 @@ static int32_t
 iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
 {
     MJInlineCtx *ic = iwc->ic;
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     uint32_t entry = 0;
     if (!_PyMethodInline_TplBlockIsCleanRaise(
             t, iwc->consts, iwc->opd, raise_bi, 0, &entry)) {
         ic->m->failed = 1;
         return -1;
     }
-    const _PyTraceTplBlock *rb = TPL_BLOCK(t, raise_bi);
+    const _PyJitTplBlock *rb = TPL_BLOCK(t, raise_bi);
     int has_cleanup = 0;
     for (int i = 0; i < rb->nops; i++) {
         uint8_t c = TPL_OP(t, rb->ops + i)->code;
-        if (c == _PyTRACE_TPL_CLOSE || c == _PyTRACE_TPL_HOME_CLEAR ||
-            c == _PyTRACE_TPL_RETIRE || c == _PyTRACE_TPL_OP) {
+        if (c == _PyJIT_TPL_CLOSE || c == _PyJIT_TPL_HOME_CLEAR ||
+            c == _PyJIT_TPL_RETIRE || c == _PyJIT_TPL_OP) {
             has_cleanup = 1;
             break;
         }
@@ -822,23 +822,23 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
     MJTplWalk tw = iwc_walk(&tmp);
     int cur = raise_bi;
     while (cur >= 0 && !ic->m->failed) {
-        const _PyTraceTplBlock *b = TPL_BLOCK(t, cur);
+        const _PyJitTplBlock *b = TPL_BLOCK(t, cur);
         int nxt = -1;
         for (int i = 0; i < b->nops; i++) {
-            const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
-            if (op->code == _PyTRACE_TPL_CLOSE ||
-                op->code == _PyTRACE_TPL_HOME_CLEAR ||
-                op->code == _PyTRACE_TPL_RETIRE) {
+            const _PyJitTplOp *op = TPL_OP(t, b->ops + i);
+            if (op->code == _PyJIT_TPL_CLOSE ||
+                op->code == _PyJIT_TPL_HOME_CLEAR ||
+                op->code == _PyJIT_TPL_RETIRE) {
                 int handled = 0;
                 (void)_PyMethodJit_TplExpandHomeOp(&tw, &cbe, op, &handled);
             }
-            else if (op->code == _PyTRACE_TPL_OP && op->op == _PyJIT_OP_own_Close) {
+            else if (op->code == _PyJIT_TPL_OP && op->op == _PyJIT_OP_own_Close) {
                 _PyJitRef v = iwc_arg_ref(&tmp, &cbe, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
                 if (v != _PyJIT_NO_REF) {
                     _PyMethodJit_BeCloseEx(&cbe, v, 1);
                 }
             }
-            else if (op->code == _PyTRACE_TPL_GOTO) {
+            else if (op->code == _PyJIT_TPL_GOTO) {
                 nxt = TPL_EDGE(t, op->aux)->block;
             }
         }
@@ -852,11 +852,11 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
 }
 
 static int
-iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
+iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                  int32_t bail_bid, int *out_next_bi)
 {
     MJInlineCtx *ic = iwc->ic;
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     if (_PyJitOp_PolyKind(op->op) != _PyFB_POLY_NONE) {
         return iwc_expand_poly(iwc, be, op, bail_bid, out_next_bi);
     }
@@ -879,7 +879,7 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         _PyJitRef r = _PyMethodJit_BeEmit(be, &ins, args);
         _PyMethodJit_BeRecordOpResult(be, op->op, info->cases[0],
                                       0, 0, args, nargs, r);
-        const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
+        const _PyJitTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
         iwc_bind_edge(iwc, be, op->aux + 0, r);
         *out_next_bi = e0->block;
         return ic->m->failed ? -1 : 0;
@@ -896,16 +896,16 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
     int32_t case_succ[MJ_MAX_CASES];
     case_succ[0] = cont_bid;
     for (int ci = 1; ci < op->flags; ci++) {
-        const _PyTraceTplEdge *ec = TPL_EDGE(t, op->aux + ci);
+        const _PyJitTplEdge *ec = TPL_EDGE(t, op->aux + ci);
         uint32_t dummy = 0;
         int32_t tgt;
-        if (ec->block != _PyTRACE_TPL_NO_BLOCK &&
+        if (ec->block != _PyJIT_TPL_NO_BLOCK &&
             _PyMethodInline_TplBlockIsCleanRaise(
                 t, iwc->consts, iwc->opd, ec->block, 0, &dummy)) {
             tgt = iwc_emit_raise_block(iwc, ec->block);
         }
         else {
-            int is_miss = (ec->block == _PyTRACE_TPL_NO_BLOCK || iwc->tb_pure_miss[ec->block]);
+            int is_miss = (ec->block == _PyJIT_TPL_NO_BLOCK || iwc->tb_pure_miss[ec->block]);
             tgt = _PyMethodInline_GetMatResume(ic, iwc->cw, is_miss);
         }
         if (tgt < 0) return -1;
@@ -985,19 +985,19 @@ inl_try_baked_global(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw,
 /* ---- Decomposed word-expansion helpers --------------------------------- */
 
 static int
-iwc_edge_is_cold(const InlWordCtx *iwc, const _PyTraceTplEdge *e)
+iwc_edge_is_cold(const InlWordCtx *iwc, const _PyJitTplEdge *e)
 {
-    return e->block == _PyTRACE_TPL_NO_BLOCK || e->freq == 2 ||
+    return e->block == _PyJIT_TPL_NO_BLOCK || e->freq == 2 ||
            iwc->tb_pure_miss[e->block];
 }
 
 static int32_t
-iwc_resolve_cold_edge(InlWordCtx *iwc, const _PyTraceTplEdge *e,
+iwc_resolve_cold_edge(InlWordCtx *iwc, const _PyJitTplEdge *e,
                       int32_t bail_miss, int32_t bail_interp)
 {
-    int32_t fb = (e->block == _PyTRACE_TPL_NO_BLOCK || iwc->tb_pure_miss[e->block])
+    int32_t fb = (e->block == _PyJIT_TPL_NO_BLOCK || iwc->tb_pure_miss[e->block])
         ? bail_miss : bail_interp;
-    if (iwc->ic->plan->use_owned && e->block != _PyTRACE_TPL_NO_BLOCK) {
+    if (iwc->ic->plan->use_owned && e->block != _PyJIT_TPL_NO_BLOCK) {
         uint32_t dummy = 0;
         if (_PyMethodInline_TplBlockIsCleanRaise(
                 iwc->tpl, iwc->consts, iwc->opd, e->block, 0, &dummy)) {
@@ -1008,7 +1008,7 @@ iwc_resolve_cold_edge(InlWordCtx *iwc, const _PyTraceTplEdge *e,
 }
 
 static int
-iwc_expand_fb_load(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op)
+iwc_expand_fb_load(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op)
 {
     int handled = 0;
     MJTplWalk tw = iwc_walk(iwc);
@@ -1016,14 +1016,14 @@ iwc_expand_fb_load(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op)
     if (handled) {
         return rrc;
     }
-    const _PyTraceTplArg *a0 = TPL_ARG(iwc->tpl, op, 0);
-    if (a0->kind == _PyTRACE_TPLARG_FB) {
+    const _PyJitTplArg *a0 = TPL_ARG(iwc->tpl, op, 0);
+    if (a0->kind == _PyJIT_TPLARG_FB) {
         int64_t val = 0;
         if (!_PyMethodInline_SnapshotFbField(iwc->fb, op->aux, &val)) {
             iwc->ic->m->failed = 1;
             return -1;
         }
-        uint8_t rep = ((op->flags & _PyTRACE_TPL_FB_GUARDED) ||
+        uint8_t rep = ((op->flags & _PyJIT_TPL_FB_GUARDED) ||
                        op->aux == _PyJIT_FIELD_AttrEntry_class_value)
             ? _PyJIT_REP_WORD : op->rep;
         iwc->cur_val[op->dst] = _PyMethodJit_BeConst(be, rep, val);
@@ -1041,7 +1041,7 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
                            int bi0, int bi1, int32_t w0, int32_t w1)
 {
     MJInlineCtx *ic = iwc->ic;
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     int32_t arm_bid[2];
     int arm_bi[2] = {bi0, bi1};
     int32_t arm_w[2] = {w0, w1};
@@ -1063,30 +1063,30 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
         int cur = arm_bi[ai];
         int depth = 0;
         while (cur >= 0 && depth++ <= 8 && !ic->m->failed) {
-            const _PyTraceTplBlock *ab = TPL_BLOCK(t, cur);
+            const _PyJitTplBlock *ab = TPL_BLOCK(t, cur);
             int nxt = -1;
-            uint16_t eq_dst = _PyTRACE_TPL_NO_VALUE;
+            uint16_t eq_dst = _PyJIT_TPL_NO_VALUE;
             int8_t eq_val = -1;
             for (int k = 0; k < ab->nops; k++) {
-                const _PyTraceTplOp *aop = TPL_OP(t, ab->ops + k);
-                if (aop->code == _PyTRACE_TPL_RETIRE ||
-                    aop->code == _PyTRACE_TPL_HOME_CLEAR ||
-                    aop->code == _PyTRACE_TPL_HOME_TAKE ||
-                    aop->code == _PyTRACE_TPL_CLOSE) {
+                const _PyJitTplOp *aop = TPL_OP(t, ab->ops + k);
+                if (aop->code == _PyJIT_TPL_RETIRE ||
+                    aop->code == _PyJIT_TPL_HOME_CLEAR ||
+                    aop->code == _PyJIT_TPL_HOME_TAKE ||
+                    aop->code == _PyJIT_TPL_CLOSE) {
                     int handled = 0;
                     MJTplWalk atw = iwc_walk(&tmp);
                     (void)_PyMethodJit_TplExpandHomeOp(&atw, &abe, aop, &handled);
                 }
-                else if (aop->code == _PyTRACE_TPL_OP &&
+                else if (aop->code == _PyJIT_TPL_OP &&
                          aop->op == _PyJIT_OP_own_Close) {
                     _PyJitRef v = iwc_arg_ref(&tmp, &abe, TPL_ARG(t, aop, 0), _PyJIT_REP_WORD);
                     if (v != _PyJIT_NO_REF) {
                         _PyMethodJit_BeCloseEx(&abe, v, 1);
                     }
                 }
-                else if (aop->code == _PyTRACE_TPL_OP &&
+                else if (aop->code == _PyJIT_TPL_OP &&
                          aop->op == _PyJIT_OP_arith_Eq && aop->nargs == 2 &&
-                         aop->dst != _PyTRACE_TPL_NO_VALUE) {
+                         aop->dst != _PyJIT_TPL_NO_VALUE) {
                     int64_t v0, v1;
                     if (inl_tpl_arg_static_int(tmp.opd, tmp.consts, TPL_ARG(t, aop, 0), &v0) &&
                         inl_tpl_arg_static_int(tmp.opd, tmp.consts, TPL_ARG(t, aop, 1), &v1)) {
@@ -1094,12 +1094,12 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
                         eq_val = (v0 == v1) ? 1 : 0;
                     }
                 }
-                else if (aop->code == _PyTRACE_TPL_GOTO) {
+                else if (aop->code == _PyJIT_TPL_GOTO) {
                     nxt = TPL_EDGE(t, aop->aux)->block;
                 }
-                else if (aop->code == _PyTRACE_TPL_BRANCH) {
-                    const _PyTraceTplArg *a0 = TPL_ARG(t, aop, 0);
-                    if (a0->kind == _PyTRACE_TPLARG_VALUE &&
+                else if (aop->code == _PyJIT_TPL_BRANCH) {
+                    const _PyJitTplArg *a0 = TPL_ARG(t, aop, 0);
+                    if (a0->kind == _PyJIT_TPLARG_VALUE &&
                         a0->index == eq_dst && eq_val >= 0) {
                         nxt = TPL_EDGE(t, aop->aux + (eq_val ? 0 : 1))->block;
                     }
@@ -1119,23 +1119,23 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
     return ic->m->failed ? -1 : 0;
 }
 
-/* Expand _PyTRACE_TPL_BRANCH.  Returns 1 if block terminated, 0 if continuing
+/* Expand _PyJIT_TPL_BRANCH.  Returns 1 if block terminated, 0 if continuing
  * to *out_next_bi, -1 on error. */
 static int
-iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
+iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                   int32_t bail_miss, int32_t bail_interp, int *out_next_bi)
 {
     MJInlineCtx *ic = iwc->ic;
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
     int owned = ic->plan->use_owned;
     _PyJitRef cond = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
-    const _PyTraceTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
-    const _PyTraceTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
+    const _PyJitTplEdge *e0 = TPL_EDGE(t, op->aux + 0);
+    const _PyJitTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
 
     if (cond < inl_block(be)->ir->nins &&
         inl_block(be)->ir->ins[cond].op == _PyJIT_OP_trace_Const) {
         int taken = inl_block(be)->ir->ins[cond].imm != 0 ? 0 : 1;
-        const _PyTraceTplEdge *te = TPL_EDGE(t, op->aux + taken);
+        const _PyJitTplEdge *te = TPL_EDGE(t, op->aux + taken);
         if (iwc_edge_is_cold(iwc, te)) {
             int32_t fb = iwc_resolve_cold_edge(iwc, te, bail_miss, bail_interp);
             if (fb < 0) return -1;
@@ -1217,7 +1217,7 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
 }
 
 static int32_t
-iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
+iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                 int32_t bail_interp)
 {
     MJInlineCtx *ic = iwc->ic;
@@ -1247,9 +1247,9 @@ iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         inl_block(be)->succ[0] = ic->word_bid[tw];
         return -1;
     }
-    if (plan->use_owned && op->aux == _PyTRACE_TPL_EXIT_RAISE) {
-        const _PyTraceTplArg *a0 = TPL_ARG(iwc->tpl, op, 0);
-        uint32_t entry = (uint32_t)(a0->kind == _PyTRACE_TPLARG_CONST
+    if (plan->use_owned && op->aux == _PyJIT_TPL_EXIT_RAISE) {
+        const _PyJitTplArg *a0 = TPL_ARG(iwc->tpl, op, 0);
+        uint32_t entry = (uint32_t)(a0->kind == _PyJIT_TPLARG_CONST
             ? iwc->consts[a0->index] : (int64_t)iwc->opd[a0->index]);
         int32_t rb = _PyMethodInline_NewMatBlock(ic, iwc->cw, entry, MJ_MAT_F_RAISE);
         if (rb < 0) return -2;
@@ -1266,13 +1266,13 @@ iwc_expand_exit(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
  * Returns: 0 to continue in block, 1 if *out_ret is ready to return from
  * _PyMethodInline_ExpandWord, 2 if next_op was also consumed, -1 on error. */
 static int
-iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
-                    const _PyTraceTplOp *next_op,
+iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
+                    const _PyJitTplOp *next_op,
                     int32_t bail_miss, int32_t bail_interp,
                     int *out_next_bi, int32_t *out_ret)
 {
     MJInlineCtx *ic = iwc->ic;
-    const _PyTraceTpl *t = iwc->tpl;
+    const _PyJitTpl *t = iwc->tpl;
 
     int handled = 0;
     MJTplWalk tw = iwc_walk(iwc);
@@ -1281,25 +1281,25 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
         return hrc;
     }
     switch (op->code) {
-        case _PyTRACE_TPL_FB_LOAD:
+        case _PyJIT_TPL_FB_LOAD:
             return iwc_expand_fb_load(iwc, be, op);
-        case _PyTRACE_TPL_RECIPE:
+        case _PyJIT_TPL_RECIPE:
             return _PyMethodJit_TplExpandRecipe(&tw, be, op);
-        case _PyTRACE_TPL_OP: {
+        case _PyJIT_TPL_OP: {
             int orc = iwc_expand_op_ins(iwc, be, op, next_op, bail_miss);
             if (orc < 0) {
                 return -1;
             }
             return orc > 0 ? 2 : 0;
         }
-        case _PyTRACE_TPL_CHECK: {
+        case _PyJIT_TPL_CHECK: {
             _PyJitRef cond = iwc_arg_ref(iwc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
             return _PyMethodJit_BeEmitGuard(be, cond, bail_miss);
         }
-        case _PyTRACE_TPL_CASES:
+        case _PyJIT_TPL_CASES:
             return iwc_expand_cases(iwc, be, op, bail_miss, out_next_bi);
-        case _PyTRACE_TPL_GOTO: {
-            const _PyTraceTplEdge *ge = TPL_EDGE(t, op->aux);
+        case _PyJIT_TPL_GOTO: {
+            const _PyJitTplEdge *ge = TPL_EDGE(t, op->aux);
             if (iwc_edge_is_cold(iwc, ge)) {
                 int32_t fb = iwc_resolve_cold_edge(iwc, ge, bail_miss, bail_interp);
                 if (fb < 0) return -1;
@@ -1312,7 +1312,7 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             *out_next_bi = ge->block;
             return 0;
         }
-        case _PyTRACE_TPL_BRANCH: {
+        case _PyJIT_TPL_BRANCH: {
             int br = iwc_expand_branch(iwc, be, op, bail_miss, bail_interp, out_next_bi);
             if (br < 0) return -1;
             if (br > 0) {
@@ -1321,12 +1321,12 @@ iwc_expand_block_op(InlWordCtx *iwc, MJBlockEmit *be, const _PyTraceTplOp *op,
             }
             return 0;
         }
-        case _PyTRACE_TPL_MISS:
+        case _PyJIT_TPL_MISS:
             inl_block(be)->term = MJ_TERM_JUMP;
             inl_block(be)->succ[0] = bail_miss;
             *out_ret = -1;
             return 1;
-        case _PyTRACE_TPL_EXIT:
+        case _PyJIT_TPL_EXIT:
             *out_ret = iwc_expand_exit(iwc, be, op, bail_interp);
             return *out_ret == -2 ? -1 : 1;
         default:
@@ -2285,11 +2285,11 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     int cur_bi = 0;
     int steps = 0;
     while (cur_bi >= 0 && !ic->m->failed && steps++ < iwc.tpl->nblocks) {
-        const _PyTraceTplBlock *tb = TPL_BLOCK(iwc.tpl, cur_bi);
+        const _PyJitTplBlock *tb = TPL_BLOCK(iwc.tpl, cur_bi);
         int next_bi = -1;
         for (int i = 0; i < tb->nops && !ic->m->failed; i++) {
-            const _PyTraceTplOp *op = TPL_OP(iwc.tpl, tb->ops + i);
-            const _PyTraceTplOp *next_op = (i + 1 < tb->nops)
+            const _PyJitTplOp *op = TPL_OP(iwc.tpl, tb->ops + i);
+            const _PyJitTplOp *next_op = (i + 1 < tb->nops)
                 ? TPL_OP(iwc.tpl, tb->ops + i + 1) : NULL;
             int32_t ret = -2;
             int status = iwc_expand_block_op(

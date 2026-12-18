@@ -11,7 +11,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_pass.h"
+#include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -244,7 +244,7 @@ commit_ins(committer *c, _PyJitIns proto, const _PyJitRef *args, uint16_t snap,
     if (snap != _PyJIT_NO_SNAP && c->snap_to[snap] == _PyJIT_NO_SNAP) {
         /* The snapshot as it was, less the releases of replaced values,
          * then each of its references mapped */
-        const _PyTraceSnap *s = &ir->snaps[snap];
+        const _PyJitSnap *s = &ir->snaps[snap];
         uint32_t nreleases = 0;
         for (uint32_t r = 0; r < s->nreleases; r++) {
             _PyJitRef v = ir->releases[s->releases + r];
@@ -259,7 +259,7 @@ commit_ins(committer *c, _PyJitIns proto, const _PyJitRef *args, uint16_t snap,
         if (to_snap == _PyJIT_NO_SNAP) {
             return _PyJIT_NO_REF;
         }
-        if (s->kind == _PyTRACE_SNAP_CONT) {
+        if (s->kind == _PyJIT_SNAP_CONT) {
             const _PyTraceCont *ct = &ir->conts[s->cont];
             if (_PyJitIR_Continue(c->out, to_snap, ct, &ir->cont_values[ct->values],
                                     ct->nvalues) < 0) {
@@ -275,19 +275,19 @@ commit_ins(committer *c, _PyJitIns proto, const _PyJitRef *args, uint16_t snap,
         /* A home whose value was replaced takes the action of its new
          * value; an owner that stands for a cancelled duplicate keeps its
          * count where it is, so the home is stored counted */
-        const _PyTraceSnap *t = &c->out->snaps[to_snap];
+        const _PyJitSnap *t = &c->out->snaps[to_snap];
         for (uint32_t h = 0; h < t->nhomes; h++) {
-            _PyTraceHome *home = &c->out->homes[t->homes + h];
-            const _PyTraceHome *was = &ir->homes[s->homes + h];
-            if (home->restore == _PyTRACE_RESTORE_KEEP) {
+            _PyJitHome *home = &c->out->homes[t->homes + h];
+            const _PyJitHome *was = &ir->homes[s->homes + h];
+            if (home->restore == _PyJIT_RESTORE_KEEP) {
                 continue;
             }
             home->restore = _PyJitIR_RestoreOf(c->out, home->value);
-            if (home->restore == _PyTRACE_RESTORE_STORE &&
-                (was->restore == _PyTRACE_RESTORE_DUP ||
+            if (home->restore == _PyJIT_RESTORE_STORE &&
+                (was->restore == _PyJIT_RESTORE_DUP ||
                  _PyTraceRw_Resolve(p, was->value) != was->value) &&
                 c->out->ins[home->value].own == _PyJIT_OWN_OWNED) {
-                home->restore = _PyTRACE_RESTORE_DUP;
+                home->restore = _PyJIT_RESTORE_DUP;
             }
         }
         c->snap_to[snap] = to_snap;

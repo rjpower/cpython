@@ -553,4 +553,4 @@ PyAPI_FUNC(PyObject *) _PyValue_MappingValues(PyValueBorrow o);
 #ifdef __cplusplus
 }
 #endif
-#endif
+#endif /* !Py_INTERNAL_VALUE_OPS_H */

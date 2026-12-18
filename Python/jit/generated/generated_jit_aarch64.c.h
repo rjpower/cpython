@@ -6,7 +6,7 @@
  * function that lowers it and the fixed registers it writes, included by
  * Python/jit/backends/aarch64/trace_lower.c after its family functions */
 
-const _PyTraceTargetRow _PyTraceTarget_Rows[_PyJIT_OP_COUNT] = {
+const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_obj_LoadField] = {.clobbers = {}, .lower = lower_memory},
     [_PyJIT_OP_obj_StoreField] = {.clobbers = {}, .lower = lower_memory},
     [_PyJIT_OP_obj_InitField] = {.clobbers = {}, .lower = lower_memory},

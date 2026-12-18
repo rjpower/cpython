@@ -234,7 +234,7 @@ static inline void
 a64_mark_gpr(_PyJitAsm *a, int r)
 {
     if (r >= 0 && r < 31) {
-        _PyJitAsm_RecordWrite(a, _PyTRACE_GPR, r);
+        _PyJitAsm_RecordWrite(a, _PyJIT_GPR, r);
         if (r == A64_SCRATCH0) {
             _PyJitAsm_InvalidateCache(a);
         }
@@ -245,7 +245,7 @@ static inline void
 a64_mark_fpr(_PyJitAsm *a, int d)
 {
     if (d >= 0 && d < 32) {
-        _PyJitAsm_RecordWrite(a, _PyTRACE_FPR, d);
+        _PyJitAsm_RecordWrite(a, _PyJIT_FPR, d);
     }
 }
 
@@ -258,7 +258,7 @@ a64_emit32(_PyJitAsm *a, uint32_t insn)
 static inline void
 a64_cfi(_PyJitAsm *a, uint8_t op, uint8_t reg, uint32_t value)
 {
-    _PyJitAsm_Cfi(a, op, _PyTRACE_GPR, reg, value);
+    _PyJitAsm_Cfi(a, op, _PyJIT_GPR, reg, value);
 }
 
 /* ---- Logical bitmask immediate encoder --------------------------------- */
@@ -1520,7 +1520,7 @@ a64_adrp_add_label(_PyJitAsm *a, int rd, int label)
 
 #define NO_INDEX (-1)
 
-#ifdef Py_INTERNAL_JIT_TARGET_H
+#ifdef Py_JIT_TARGET_API_TARGET_H
 
 static inline _PyTraceCallArg
 value_arg(_PyJitLoc loc)
@@ -1531,7 +1531,7 @@ value_arg(_PyJitLoc loc)
 static inline _PyJitLoc
 gpr_loc(int reg)
 {
-    return _PyJitLoc_Reg(_PyTRACE_GPR, reg);
+    return _PyJitLoc_Reg(_PyJIT_GPR, reg);
 }
 
 static inline int
@@ -1597,8 +1597,8 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
     }
 }
 
-#endif  /* Py_INTERNAL_JIT_TARGET_H */
+#endif  /* Py_JIT_TARGET_API_TARGET_H */
 
 #endif  /* _PY_JIT_SUPPORTED */
 
-#endif  /* !Py_JIT_AARCH64_ASM_H */
+#endif /* !Py_JIT_AARCH64_ASM_H */

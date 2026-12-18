@@ -107,4 +107,4 @@ extern void _PyJitOs_GdbAfterForkChild(void);
 #ifdef __cplusplus
 }
 #endif
-#endif  /* !Py_JIT_CORE_PLATFORM_H */
+#endif /* !Py_JIT_CORE_PLATFORM_H */

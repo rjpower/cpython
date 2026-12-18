@@ -504,8 +504,8 @@ _PyJitFold_TestByFacts(const _PyJitOpInfo *info, const _PyJitRef *args,
                 holds = 0;
                 continue;
             }
-            for (int b = 0; b < _PyTRACE_FACT_COUNT; b++) {
-                if (info->sufficient[i].facts & _PyTRACE_FACT_BIT(b)) {
+            for (int b = 0; b < _PyJIT_FACT_COUNT; b++) {
+                if (info->sufficient[i].facts & _PyJIT_FACT_BIT(b)) {
                     int fi = 0;
                     int v = query(ctx, (uint8_t)b, NULL,
                                   args[info->sufficient[i].arg], &fi);

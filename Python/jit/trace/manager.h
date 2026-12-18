@@ -1,7 +1,7 @@
 /* Private header shared exclusively among Python/trace_manager.c,
  * Python/trace_policy.c, Python/trace_tree.c, and Python/trace_telemetry.c. */
-#ifndef Py_TRACE_MANAGER_INTERNAL_H
-#define Py_TRACE_MANAGER_INTERNAL_H
+#ifndef Py_JIT_TRACE_MANAGER_H
+#define Py_JIT_TRACE_MANAGER_H
 
 #include "Python.h"
 #include "pycore_interp.h"          // PyInterpreterState
@@ -144,4 +144,4 @@ extern void _PyTrace_DumpSummary(FILE *out, const _PyTraceManager *mgr);
 extern void _PyTrace_FreeRetiredSummary(_PyTraceManager *mgr);
 
 #endif  /* _PY_JIT_SUPPORTED */
-#endif  /* !Py_TRACE_MANAGER_INTERNAL_H */
+#endif /* !Py_JIT_TRACE_MANAGER_H */

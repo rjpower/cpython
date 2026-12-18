@@ -1,6 +1,7 @@
 # Development Process
 
-How PyJIT changes are designed, verified, and landed. See [HANDOFF.md](HANDOFF.md) for paths and
+How PyJIT changes are designed, verified, and landed. See [STYLE.md](STYLE.md) for
+PyJIT coding conventions, [HANDOFF.md](HANDOFF.md) for paths and
 commands, [design/validation.md](design/validation.md) for test matrices, and
 [design/measurement.md](design/measurement.md) for benchmark methodology.
 
@@ -16,6 +17,9 @@ commands, [design/validation.md](design/validation.md) for test matrices, and
 - **Correctness gates; timing is recorded**: Never gate a merge on noisy intermediate timing or
   generated-output digests. Only default execution (`PYTHON_JIT=on PYTHON_TRACE=on`) counts for
   headline performance.
+- **Single-author style**: All PyJIT-owned `.c`, `.h`, `.rop`, and `.def` files must follow
+  [STYLE.md](STYLE.md) (file contract banners, section dividers, pass/specialization structure,
+  naming, include guards, and timeless invariant comments).
 - **Declarative contracts**: Every `.rop` handler, layout field, stub, and extern declares its
   effects and ownership explicitly; the generator verifies them rather than inferring them.
 
@@ -25,7 +29,7 @@ Every runtime change must pass all static and build checks before landing on `py
 
 | Gate | Command / Config | Requirement |
 | --- | --- | --- |
-| **Static lint (25 rules)** | `python3 pyjit/tools/lint_static.py --strict` | `0` findings (`<2s`); pairs with [lint/catalog.yaml](lint/catalog.yaml) |
+| **Static lint (83 rules)** | `python3 pyjit/tools/lint_static.py --strict` | `0` findings; pairs with [lint/catalog.yaml](lint/catalog.yaml) and [STYLE.md](STYLE.md) |
 | **Header deps** | `python3 Tools/build/check_header_deps.py <builddir>` | Exit `0` (all Makefile header prerequisites present) |
 | **`.rop` / Clinic regen** | `make regen-cases` | Clean regeneration with zero drift |
 | **4-config builds** | `assert`, `release`, `clang`, `pgo` | Zero warnings/errors across GCC 15.2 and Clang 21 |

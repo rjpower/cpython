@@ -18,12 +18,24 @@ When acting on this repository, apply the policy's core principles:
 ## PyJIT rebuild coordination
 
 Start with [pyjit/README.md](pyjit/README.md), [STATUS](pyjit/STATUS.md),
-[GOAL](pyjit/GOAL.md) and [HANDOFF](pyjit/HANDOFF.md). The
-[roadmap](pyjit/ROADMAP.md) lists the stages and [process](pyjit/PROCESS.md)
-says how a change lands. The canonical documentation is in this checkout, not
+[GOAL](pyjit/GOAL.md), [HANDOFF](pyjit/HANDOFF.md) and [STYLE](pyjit/STYLE.md).
+The [roadmap](pyjit/ROADMAP.md) lists the stages and [process](pyjit/PROCESS.md)
+says how a change lands. Follow [pyjit/STYLE.md](pyjit/STYLE.md) for all
+PyJIT-owned code. The canonical documentation is in this checkout, not
 in copies in runtime worktrees.
 
 This project rebuilds and ports extensions; hard backward source/binary
 compatibility is not an admission gate and needs no further approval. Preserve
 Python behavior and explicit ownership. Keep unrelated work and sealed evidence
 unchanged. The coordinator owns integration, merged validation and status.
+
+## Command & debugger hygiene
+
+- Wrap every `gdb`, `python`, `make`, `docker`, `codex`, or `claude` command in
+  `timeout -k 5 <seconds> ... </dev/null` (prevents infinite loops and PTY
+  `SIGTTIN` stops when `timeout` puts children in a new process group), and set
+  `NotificationTimeoutSeconds` on long-running commands.
+- Never invoke `gdb` without `-batch` and a short timeout (e.g. `timeout -k 5 30`).
+  Never split `while ... end` across separate `-ex` flags in `gdb -batch`
+  (it loops forever); use `PYTHON_JIT_DUMP`, single-shot `-ex` commands, or a
+  script file with `-x`.

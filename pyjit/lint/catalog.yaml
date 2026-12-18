@@ -10,16 +10,16 @@ shared_prompt: |-
   `Include/internal/pycore_{jit,rop,ir,gc,methodobject,descrobject}*.h`).
 
   Each rule has a short code (`pj-...`), the condition, why it matters under
-  `pyjit/design/coding-guide.md`, when an exception is acceptable, and a
-  concrete PyJIT bad-pattern example. The 75 rules marked `static_check: true`
-  are enforced deterministically in `<2s` by `pyjit/tools/lint_static.py
+  `pyjit/design/coding-guide.md` and `pyjit/STYLE.md`, when an exception is
+  acceptable, and a concrete PyJIT bad-pattern example. The 83 rules marked
+  `static_check: true` are enforced deterministically by `pyjit/tools/lint_static.py
   --strict`; the remaining rules are advisory review-lane guidelines.
 
   ## Audience
 
   - **Reviewer / agent**: scan a diff (or a scheduled cleanup audit) and emit
     findings in the Output Format below. Always run `pyjit/tools/lint_static.py
-    --strict` first so all 75 mechanical checks run deterministically in `<2s`.
+    --strict` first so all 83 mechanical checks run deterministically.
   - **Author**: look up the `pj-...` code here (and the corresponding rule in
     `pyjit/design/coding-guide.md`) to see why the pattern hurts maintainability,
     soundness, or performance and when a `/* noqa: pj-... */` exception is
@@ -130,6 +130,9 @@ lanes:
   - pj-cold-call-via-helper
   - pj-ifdef-inline-leak
   - pj-sentinel-overload
+  - pj-header-guard-spelling
+  - pj-pass-support-gate-include
+  - pj-header-guard-terminator
 
 - name: meta
   prompt: |-
@@ -157,6 +160,10 @@ lanes:
   - pj-reinvents-helper
   - pj-asymmetric-pair
   - pj-there-must-be-a-better-way
+  - pj-file-contract-banner
+  - pj-no-patch-ticket-comments
+  - pj-no-stale-source-paths
+  - pj-no-rop-batch-headings
 
 - name: complexity
   prompt: |-
@@ -174,6 +181,7 @@ lanes:
   - pj-missing-fast-path-debug-parity
   - pj-duplicate-logic-block
   - pj-dead-or-vestigial
+  - pj-section-divider-style
 
 rules:
   # ---- Lane: interfaces -----------------------------------------------------
@@ -662,7 +670,7 @@ rules:
     static_check: true
     title: Frame-slot cmask narrowing omits _PyJitOp_IsRawMem full ~0ULL kill
     condition: >-
-      A `_PyMethodOpt_InsCanWriteFrameSlots()` check in
+      A `_PyMethodEffects_InsMayWriteFrameSlots()` check in
       `Python/jit/method/passes/{dom,opt}.c` computes a narrowed `cmask` within
       16 lines without checking `_PyJitOp_IsRawMem()` to apply full `~0ULL`
       invalidation.
@@ -675,7 +683,7 @@ rules:
       falling back to `~0ULL`.
     bad_example: |-
       // Python/jit/method/passes/dom.c
-      if (_PyMethodOpt_InsCanWriteFrameSlots(ins)) {
+      if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
           uint64_t cmask = local_mask;  // misses raw mem.Store* aliasing!
       }
 
@@ -1009,7 +1017,7 @@ rules:
     condition: >-
       Code in `special_*.c` allocates `tpl_slot` indices without checking
       `MJ_EBB_MAX_TPL` (via `special_try_alloc_tpl`), or `inline_vframe.c`
-      duplicates `_PyTRACE_TPL_{HOME,TAKE}_*` outside shared `MJHomeOps`.
+      duplicates `_PyJIT_TPL_{HOME,TAKE}_*` outside shared `MJHomeOps`.
     why_bad: >-
       Overflows the 64-slot template bitmask or splits virtual-frame home
       transfer semantics.
@@ -1266,16 +1274,16 @@ rules:
     title: Indirect-call allocation hint uses ABI result register array
     condition: >-
       `Python/jit/target/alloc.c` assigns `hint[v_meth]` from
-      `_PyTraceTarget_CAbi.results[]` instead of
-      `_PyTraceTarget_CAbi.indirect_call_reg`.
+      `_PyJitTarget_CAbi.results[]` instead of
+      `_PyJitTarget_CAbi.indirect_call_reg`.
     why_bad: >-
       Encodes an x86-64 assumption (`RAX == results[0] == indirect_call_reg`)
       that breaks AArch64 where `results[0]` is `X0` (colliding with `self`)
       while `indirect_call_reg` is `X9` (A06).
     acceptable_when: >-
-      Never; always use `_PyTraceTarget_CAbi.indirect_call_reg`.
+      Never; always use `_PyJitTarget_CAbi.indirect_call_reg`.
     bad_example: |-
-      s->hint[v_meth] = (int8_t)_PyTraceTarget_CAbi.results[_PyTRACE_GPR][0];
+      s->hint[v_meth] = (int8_t)_PyJitTarget_CAbi.results[_PyJIT_GPR][0];
 
   pj-target-token-parity:
     lane: interfaces
@@ -1613,6 +1621,146 @@ rules:
       unregister_exec(old_exec);
       _PyMem_NoScanFree(base);
       _PyIR_Free(old_ir);
+
+  pj-file-contract-banner:
+    lane: meta
+    static_check: true
+    title: Missing or non-canonical 6-line file contract banner at top of PyJIT C/H file
+    condition: >-
+      A handwritten PyJIT C source or header does not start at byte 0 with the
+      exact 6-line ownership contract (`Owns ...`, `Layer {1|2|3} — ...`,
+      `Invariant — ...`, `Excludes ...`) followed by one blank line (STYLE.md §1).
+    why_bad: >-
+      Leaves module ownership, architectural layer, principal invariant, and
+      adjacent exclusions implicit, encouraging scope creep and layering drift.
+    acceptable_when: >-
+      Generated files (`Python/jit/generated/**` or files with a `generated by` /
+      `Do not edit` notice), `.rop`, `.def`, and textual pass templates.
+    bad_example: |-
+      /* Helper functions for method JIT. */
+      #include "Python.h"
+
+  pj-header-guard-spelling:
+    lane: interfaces
+    static_check: true
+    title: Header include guard does not match canonical path-derived spelling
+    condition: >-
+      A handwritten PyJIT header's opening `#ifndef` / `#define` guard does not
+      match the deterministic path transform (`Py_INTERNAL_<STEM>_H`,
+      `Py_REGCFG_INTERNAL_H`, or `Py_JIT_<PATH>_H` per STYLE.md §5).
+    why_bad: >-
+      Competing guard families make include guards unpredictable and risk
+      collisions or missed `#ifdef` checks across subsystems.
+    acceptable_when: >-
+      Generated headers and X-macro `.def` / `.c.h` files without include guards.
+    bad_example: |-
+      #ifndef Py_METHOD_JIT_EFFECTS_H
+      #define Py_METHOD_JIT_EFFECTS_H
+
+  pj-section-divider-style:
+    lane: complexity
+    static_check: true
+    title: Non-canonical decorative section divider comment in PyJIT C/H file
+    condition: >-
+      A decorative comment opening (`/* ---`, `/* ===`, `/* ***`, `// ---`, etc.)
+      in a handwritten PyJIT C/H file does not match the canonical single-line
+      format `/* ---- Section title ---- */` (STYLE.md §2).
+    why_bad: >-
+      Mixed column-padded, equal-sign, and line-comment dividers fragment visual
+      hierarchy across files authored in the same compiler subsystem.
+    acceptable_when: >-
+      Ordinary explanatory comments and ASCII layout diagrams without decorative
+      openings; small files may omit dividers altogether.
+    bad_example: |-
+      /* ---- Constant-TplStore jump folding ------------------------------------ */
+
+  pj-no-patch-ticket-comments:
+    lane: meta
+    static_check: true
+    title: Patch ticket or audit breadcrumb left in a production comment
+    condition: >-
+      A comment in a handwritten PyJIT source file contains a patch or audit
+      marker (`P0-14`, `P1-8`, `B21:`, `Opus B2`, `tj95`) instead of stating the
+      timeless engineering invariant (STYLE.md §6).
+    why_bad: >-
+      Commit-diary archaeology rots as code evolves and obscures the actual
+      precondition or soundness proof for future maintainers.
+    acceptable_when: >-
+      Quoted string literals (e.g., `.rop` `evidence(...)` strings), testable
+      verifier IDs (`V56`, `V66`), and CFG node labels (`B9 -> B12`).
+    bad_example: |-
+      /* Opus B2: saturating MJSlotSet tracks 0..127 and saturates >=128. */
+
+  pj-no-stale-source-paths:
+    lane: meta
+    static_check: true
+    title: Obsolete PyJIT source or internal-header path in a production comment
+    condition: >-
+      A comment in a handwritten PyJIT source file or pass template references a
+      legacy pre-reorg source or internal-header path (e.g., `Python/trace_fold.c`,
+      `Python/method_codegen.c`, `Include/internal/pycore_trace.h`) that does not
+      exist in the audited checkout (STYLE.md §6).
+    why_bad: >-
+      Broken navigation directs contributors and AI agents to nonexistent files
+      and propagates obsolete conventions into new compiler passes.
+    acceptable_when: >-
+      Generated output or files that actually exist at the referenced path.
+    bad_example: |-
+      /* See Python/trace_fold.c for the emission rules. */
+
+  pj-no-rop-batch-headings:
+    lane: meta
+    static_check: true
+    title: Porting-batch label heading in a handwritten .rop file
+    condition: >-
+      A line-comment heading in a handwritten `.rop` file starts with a legacy
+      porting batch prefix (`// 1D: `, `// 1F1: `, `// 2C: `, `// Batch 1C: `,
+      `// P4: `) (STYLE.md §6).
+    why_bad: >-
+      Leaves historical porting-sequence noise and orphan headings inside the
+      declarative instruction specification.
+    acceptable_when: >-
+      Descriptive semantic headings without batch labels, and quoted
+      `evidence(...)` / `review:` strings.
+    bad_example: |-
+      // Batch 1C: item lookup, store and deletion, slices (Appendix A).
+
+  pj-pass-support-gate-include:
+    lane: interfaces
+    static_check: true
+    title: Pass implementation tests _PY_JIT_SUPPORTED without including pycore_jit_memory.h first
+    condition: >-
+      A pass implementation under `Python/jit/{method,trace}/passes/*.c` tests
+      `_PY_JIT_SUPPORTED` in a preprocessor conditional without explicitly
+      including `pycore_jit_memory.h` (the macro owner) on an earlier line
+      (STYLE.md §3).
+    why_bad: >-
+      Relies on transitive header inclusion for the top-of-TU JIT capability
+      gate, risking silent miscompilation when header dependencies change.
+    acceptable_when: >-
+      Pass files that do not test `_PY_JIT_SUPPORTED` (e.g., recording-only
+      `vframe.c`).
+    bad_example: |-
+      #include "Python.h"
+      #include "jit_method.h"
+      #ifdef _PY_JIT_SUPPORTED
+
+  pj-header-guard-terminator:
+    lane: interfaces
+    static_check: true
+    title: Header missing exact closing `#endif /* !GUARD */` terminator on final line
+    condition: >-
+      A handwritten PyJIT header does not end on its final line with
+      `#endif /* !<OPENING_GUARD> */` (single space before `/*`) matching its
+      opening `#ifndef` guard (STYLE.md §5).
+    why_bad: >-
+      Unlabelled or inconsistently spaced closing `#endif` directives make
+      nested feature/linkage fences harder to audit and break single-author
+      uniformity.
+    acceptable_when: >-
+      Generated headers and X-macro `.def` / `.c.h` files without include guards.
+    bad_example: |-
+      #endif  /* !Py_JIT_METHOD_EFFECTS_H */
 
   pj-duplicate-logic-block:
     lane: complexity

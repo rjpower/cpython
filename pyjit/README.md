@@ -86,6 +86,7 @@ See [HANDOFF.md](HANDOFF.md) for full paths, build commands, CPU-15 timing, and 
 | [ROADMAP.md](ROADMAP.md) | Forward-looking workstreams from current state toward `<0.50×` (`2×`) and wider ecosystem |
 | [HANDOFF.md](HANDOFF.md) | Operational quick-reference: worktrees, build configs, flags, tests, lint, ports, timing |
 | [PROCESS.md](PROCESS.md) | Development workflow, verification gates, crash policy, and local golden tagging |
+| [STYLE.md](STYLE.md) | Single-author coding, banner, pass, specialization, naming, and comment guide for all PyJIT-owned code |
 | [ports/README.md](ports/README.md) | Containerized ports tree, shared Cython/PyO3/pybind11/nanobind patches, 89-wheel inventory |
 | [design/runtime-architecture.md](design/runtime-architecture.md) | Runtime subsystem map and shared invariants |
 | [design/jit.md](design/jit.md) | Method JIT, Trace JIT, shared `_PyJitIR`, W^X arenas, and tier hand-offs |

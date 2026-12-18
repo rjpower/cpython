@@ -1,65 +1,20 @@
 #!/usr/bin/env python3
-"""Fast (<2s) deterministic static lint checks for PyJIT runtime trees.
+"""Fast deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 50 mechanical checks paired with `pyjit/lint/catalog.yaml`:
-  1. pj-raw-x64-outside-asm
-  2. pj-consumer-policy-in-shared
-  3. pj-target-leak
-  4. pj-missing-fast-path-debug-parity
-  5. pj-shotgun-op-enum
-  6. pj-overloaded-function
-  7. pj-rop-init-drift
-  8. pj-include-firewall
-  9. pj-facade-bloat
-  10. pj-header-linkage-and-bloat
-  11. pj-raw-layout-magic
-  12. pj-raw-datastack-guard
-  13. pj-cfunction-meth-value-boundary
-  14. pj-mimalloc-internals-boundary
-  15. pj-api-header-inline-bloat
-  16. pj-declared-field-offsetof
-  17. pj-method-policy-location
-  18. pj-intrinsic-emit-purity
-  19. pj-gc-link-boundary
-  20. pj-no-duplicate-gc-may-be-tracked
-  21. pj-cold-call-via-helper
-  22. pj-entry0-sync-parity
-  23. pj-freelist-gc-bits-safety
-  24. pj-no-string-field-classify
-  25. pj-raw-mem-frame-slot-cmask
-  26. pj-no-type-name-dispatch
-  27. pj-no-raw-cvalue-rop-helper
-  28. pj-no-adhoc-method-intrinsic
-  29. pj-freelist-uncounted-gc-registry
-  30. pj-no-direct-type-version-cache
-  31. pj-bf-getbuffer-no-python
-  32. pj-no-hardcoded-nargs
-  33. pj-no-anon-pyobject-overlay
-  34. pj-freelist-uncounted-single-gateway
-  35. pj-no-raw-succ-rewire-in-passes
-  36. pj-no-raw-eval-activation-assign
-  37. pj-no-draining-close-in-retire-lowering
-  38. pj-no-handcoded-arm-effect-switches
-  39. pj-tpl-slot-bounds-and-homeops-boundary
-  40. pj-no-extern-func-decl-in-c
-  41. pj-declared-field-store-offsetof
-  42. pj-pass-newblock-dom-invalidation
-  43. pj-pass-preserves-honesty
-  44. pj-silent-local-cap
-  45. pj-method-use-walk-keeper-aware
-  46. pj-aux-edge-single-source
-  47. pj-verify-stage-enum
-  48. pj-asm-bind-oom-guard
-  49. pj-liveness-idom-convergence
-  50. pj-no-zero-tls-offset-sentinel
+Implements the 83 mechanical checks paired with `pyjit/lint/catalog.yaml`
+and `pyjit/STYLE.md` (see `ALL_RULES` for the authoritative numbered list,
+including Rules 76-83 for PyJIT single-author style).
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
+                                       [--rules <id[,id...]|style>] [--rule <id>]
+                                       [--files <path_or_glob[,...]>]
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import glob
 import json
 import os
@@ -150,6 +105,25 @@ ALL_RULES = (
     "pj-complete-hot-edge-walk",
     "pj-close-effect-no-bitpack",
     "pj-exec-image-no-eager-free",
+    "pj-file-contract-banner",
+    "pj-header-guard-spelling",
+    "pj-section-divider-style",
+    "pj-no-patch-ticket-comments",
+    "pj-no-stale-source-paths",
+    "pj-no-rop-batch-headings",
+    "pj-pass-support-gate-include",
+    "pj-header-guard-terminator",
+)
+
+STYLE_RULES = (
+    "pj-file-contract-banner",
+    "pj-header-guard-spelling",
+    "pj-section-divider-style",
+    "pj-no-patch-ticket-comments",
+    "pj-no-stale-source-paths",
+    "pj-no-rop-batch-headings",
+    "pj-pass-support-gate-include",
+    "pj-header-guard-terminator",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -272,17 +246,99 @@ def expand_globs(repo: Path, patterns: tuple[str, ...]) -> list[str]:
     return sorted(found)
 
 
+_COMMENT_TOKEN_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*[\s\S]*?\*/"
+    r"|\"(?:\\.|[^\"\\])*\""
+    r"|'(?:\\.|[^'\\\n])*'"
+)
+
+_STYLE_C_H_GLOBS = (
+    "Python/jit/core/*.c",
+    "Python/jit/core/platform.h",
+    "Python/jit/core/platform/*.c",
+    "Python/jit/core/api/*.h",
+    "Python/jit/ir/*.c",
+    "Python/jit/ir/api/*.h",
+    "Python/jit/target/*.c",
+    "Python/jit/target/api/*.h",
+    "Python/jit/backends/x86_64/*.c",
+    "Python/jit/backends/x86_64/*.h",
+    "Python/jit/backends/aarch64/*.c",
+    "Python/jit/backends/aarch64/*.h",
+    "Python/jit/method/*.c",
+    "Python/jit/method/*.h",
+    "Python/jit/method/api/*.h",
+    "Python/jit/method/passes/*.c",
+    "Python/jit/trace/*.c",
+    "Python/jit/trace/*.h",
+    "Python/jit/trace/api/*.h",
+    "Python/jit/trace/passes/*.c",
+    "Python/regcfg/*.c",
+    "Python/regcfg/internal.h",
+    "Python/ir.c",
+    "Python/ir_assemble.c",
+    "Python/frozen_ir.c",
+    "Python/rop_bind.c",
+    "Python/rop_externs_attr.c",
+    "Python/rop_externs_frame.c",
+    "Python/rop_externs_ops.c",
+    "Objects/value_ops.c",
+    "Objects/value_pairs.c",
+    "Include/internal/pycore_jit*.h",
+    "Include/internal/pycore_ir*.h",
+    "Include/internal/pycore_rop*.h",
+    "Include/internal/pycore_value*.h",
+)
+
+_STYLE_ROP_GLOBS = (
+    "Python/register_ops/*.rop",
+    "Python/register_ops/lib/*.rop",
+    "Objects/listobject.rop",
+)
+
+_STYLE_PASS_GLOBS = (
+    "Python/jit/method/passes/*.c",
+    "Python/jit/trace/passes/*.c",
+)
+
+_STYLE_EXTRA_FILES = (
+    "Python/jit/ir/intrinsics.def",
+    "Python/jit/trace/passes/pass_template.c.txt",
+)
+
+_STYLE_GENERATED_RE = re.compile(r"generated by|Do not edit", re.IGNORECASE)
+
+
+def _matches_file_filter(rel: str, file_filter: tuple[str, ...] | None) -> bool:
+    if not file_filter:
+        return True
+    for spec in file_filter:
+        if rel == spec:
+            return True
+        if spec.endswith("/") and rel.startswith(spec):
+            return True
+        if rel.startswith(spec + "/"):
+            return True
+        if fnmatch.fnmatch(rel, spec):
+            return True
+    return False
+
+
 class FileCache:
     """Read and pre-strip each file at most once."""
 
-    def __init__(self, repo: Path) -> None:
+    def __init__(self, repo: Path, file_filter: tuple[str, ...] | None = None) -> None:
         self.repo = repo
+        self.file_filter = file_filter
         self._raw: dict[str, str] = {}
         self._raw_lines: dict[str, list[str]] = {}
         self._noqa: dict[str, dict[int, set[str]]] = {}
         self._code: dict[str, str] = {}
         self._code_lines: dict[str, list[str]] = {}
         self._code_keep_strings_lines: dict[str, list[str]] = {}
+        self._comment_lines: dict[str, list[tuple[int, str]]] = {}
+        self._style_sets: dict[str, list[str]] = {}
 
     def raw(self, rel: str) -> str:
         if rel not in self._raw:
@@ -317,6 +373,82 @@ class FileCache:
             stripped = strip_c_comments_and_strings(self.raw(rel), keep_strings=True)
             self._code_keep_strings_lines[rel] = stripped.splitlines()
         return self._code_keep_strings_lines[rel]
+
+    def comment_lines(self, rel: str) -> list[tuple[int, str]]:
+        """Return (1-based lineno, fragment) pairs for C/ROP comments, skipping string literals."""
+        if rel not in self._comment_lines:
+            text = self.raw(rel)
+            out: list[tuple[int, str]] = []
+            lineno = 1
+            last_pos = 0
+            for m in _COMMENT_TOKEN_RE.finditer(text):
+                start = m.start()
+                lineno += text.count("\n", last_pos, start)
+                last_pos = start
+                tok = m.group(0)
+                if tok[0] == "/":
+                    if tok.startswith("//"):
+                        out.append((lineno, tok))
+                    else:
+                        for offset, frag in enumerate(tok.split("\n")):
+                            out.append((lineno + offset, frag))
+            self._comment_lines[rel] = out
+        return self._comment_lines[rel]
+
+    def is_style_generated(self, rel: str) -> bool:
+        return (
+            rel.startswith("Python/jit/generated/")
+            or _STYLE_GENERATED_RE.search(self.raw(rel)[:180]) is not None
+        )
+
+    def _filter_style(self, rels: list[str]) -> list[str]:
+        return [
+            r
+            for r in rels
+            if _matches_file_filter(r, self.file_filter) and not self.is_style_generated(r)
+        ]
+
+    def style_c_h(self) -> list[str]:
+        if "c_h" not in self._style_sets:
+            self._style_sets["c_h"] = self._filter_style(
+                expand_globs(self.repo, _STYLE_C_H_GLOBS)
+            )
+        return self._style_sets["c_h"]
+
+    def style_headers(self) -> list[str]:
+        if "headers" not in self._style_sets:
+            self._style_sets["headers"] = [
+                r for r in self.style_c_h() if r.endswith(".h")
+            ]
+        return self._style_sets["headers"]
+
+    def style_rop(self) -> list[str]:
+        if "rop" not in self._style_sets:
+            self._style_sets["rop"] = self._filter_style(
+                expand_globs(self.repo, _STYLE_ROP_GLOBS)
+            )
+        return self._style_sets["rop"]
+
+    def style_passes(self) -> list[str]:
+        if "passes" not in self._style_sets:
+            self._style_sets["passes"] = self._filter_style(
+                expand_globs(self.repo, _STYLE_PASS_GLOBS)
+            )
+        return self._style_sets["passes"]
+
+    def style_all(self) -> list[str]:
+        if "all" not in self._style_sets:
+            extras = [
+                r
+                for r in _STYLE_EXTRA_FILES
+                if (self.repo / r).is_file()
+                and _matches_file_filter(r, self.file_filter)
+                and not self.is_style_generated(r)
+            ]
+            self._style_sets["all"] = sorted(
+                set(self.style_c_h()) | set(self.style_rop()) | set(extras)
+            )
+        return self._style_sets["all"]
 
 
 # ---------------------------------------------------------------------------
@@ -542,6 +674,7 @@ def check_missing_fast_path_debug_parity(repo: Path, cache: FileCache) -> list[F
     for rel in files:
         # Debug/assert-only IR verifiers have no production fast path to bypass.
         if rel in (
+            "Python/jit/ir/verify.c",
             "Python/jit/trace/passes/verify.c",
             "Python/jit/method/passes/verify.c",
             # Legacy paths
@@ -610,7 +743,9 @@ def _pipeline_role(rel: str) -> str:
         name in ("trace_verify.c", "trace_ir.c", "trace_eval.c")
         or rel in (
             "Python/jit/ir/ir.c",
+            "Python/jit/ir/verify.c",
             "Python/jit/trace/eval.c",
+            "Python/jit/trace/passes/analysis.c",
             "Python/jit/method/passes/verify.c",
             "Python/jit/trace/passes/verify.c",
         )
@@ -1145,6 +1280,7 @@ _JIT_INTERNAL_HEADERS = frozenset(
         "jit_intrinsics.h",
         "jit_intrinsic_emit.h",
         "jit_pass.h",
+        "jit_trace_pass.h",
         "jit_template.h",
         "jit_target.h",
         "jit_method_target.h",
@@ -1259,7 +1395,7 @@ def check_include_firewall(repo: Path, cache: FileCache) -> list[Finding]:
 
             # 4. Backends must never include method/ or trace/ private or api headers
             if rel.startswith("Python/jit/backends/") and (
-                base in ("internal.h", "jit_method.h", "jit_trace.h")
+                base in ("internal.h", "jit_method.h", "jit_trace.h", "jit_trace_pass.h")
                 or inc.startswith("method/")
                 or inc.startswith("trace/")
             ):
@@ -1276,7 +1412,7 @@ def check_include_firewall(repo: Path, cache: FileCache) -> list[Finding]:
 
             # 5. Method-JIT / Trace-JIT mutual isolation
             if rel.startswith("Python/jit/method/") and (
-                base in ("jit_trace.h", "asm.h", "masm.h")
+                base in ("jit_trace.h", "jit_trace_pass.h", "asm.h", "masm.h")
                 or inc.startswith("trace/")
                 or inc.startswith("backends/")
             ):
@@ -1335,6 +1471,7 @@ _FACADE_FORBIDDEN = frozenset(
         "jit_intrinsics.h",
         "jit_intrinsic_emit.h",
         "jit_pass.h",
+        "jit_trace_pass.h",
         "jit_target.h",
         "jit_method_target.h",
         "jit_trace_target.h",
@@ -2306,7 +2443,9 @@ def check_no_string_field_classify(repo: Path, cache: FileCache) -> list[Finding
 # ---------------------------------------------------------------------------
 # Check 25: pj-raw-mem-frame-slot-cmask
 # ---------------------------------------------------------------------------
-_INS_WRITE_SLOTS_CALL_RE = re.compile(r"\b_PyMethodOpt_InsCanWriteFrameSlots\s*\(")
+_INS_WRITE_SLOTS_CALL_RE = re.compile(
+    r"\b(?:_PyMethodOpt_InsCanWriteFrameSlots|_PyMethodEffects_InsMayWriteFrameSlots)\s*\("
+)
 _CMASK_REF_RE = re.compile(r"\bcmask\b")
 _RAW_MEM_GUARD_RE = re.compile(r"\b_PyJitOp_IsRawMem\s*\(")
 
@@ -2896,7 +3035,9 @@ def check_no_handcoded_arm_effect_switches(repo: Path, cache: FileCache) -> list
 # Check 39: pj-tpl-slot-bounds-and-homeops-boundary
 # ---------------------------------------------------------------------------
 _RAW_NEXT_SLOT_INC_RE = re.compile(r"\(\s*\*\s*next_slot\s*\)\s*\+\+|\*\s*next_slot\s*\+=")
-_INLINE_VFRAME_DUP_TPL_RE = re.compile(r"\bcase\s+_PyTRACE_TPL_(?:HOME|TAKE)_[A-Z0-9_]+\s*:")
+_INLINE_VFRAME_DUP_TPL_RE = re.compile(
+    r"\bcase\s+_Py(?:TRACE|JIT)_TPL_(?:HOME|TAKE)_[A-Z0-9_]+\s*:"
+)
 
 
 def check_tpl_slot_bounds_and_homeops_boundary(repo: Path, cache: FileCache) -> list[Finding]:
@@ -3905,7 +4046,7 @@ def check_no_numeric_viter_role(repo: Path, cache: FileCache) -> list[Finding]:
 # Check 55: pj-indirect-call-hint-abi
 # ---------------------------------------------------------------------------
 _CVALUE_HINT_RESULT_RE = re.compile(
-    r"hint\s*\[\s*v_meth\s*\]\s*=\s*[^;]*_PyTraceTarget_CAbi\s*\.\s*results\s*\["
+    r"hint\s*\[\s*v_meth\s*\]\s*=\s*[^;]*_Py(?:Trace|Jit)Target_CAbi\s*\.\s*results\s*\["
 )
 
 
@@ -5022,6 +5163,341 @@ def check_exec_image_no_eager_free(repo: Path, cache: FileCache) -> list[Finding
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 76: pj-file-contract-banner
+# ---------------------------------------------------------------------------
+_FILE_CONTRACT_RE = re.compile(
+    r"/\*\n"
+    r" \* Owns [^\n]+\.\n"
+    r" \* Layer [123] — [^\n]+\.\n"
+    r" \* Invariant — [^\n]+\.\n"
+    r" \* Excludes [^\n]+\.\n"
+    r" \*/\n\n"
+)
+
+
+def check_file_contract_banner(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require the exact 6-line PyJIT file contract banner followed by a blank
+    line at byte offset 0 of every handwritten PyJIT C/H file (STYLE.md §1)."""
+    rule = "pj-file-contract-banner"
+    findings: list[Finding] = []
+    for rel in cache.style_c_h():
+        if not _FILE_CONTRACT_RE.match(cache.raw(rel)):
+            if not is_suppressed(cache.noqa(rel), 1, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=1,
+                        rule=rule,
+                        confidence=0.98,
+                        message=(
+                            "missing or non-canonical 6-line file contract banner "
+                            "(Owns / Layer {1|2|3} — / Invariant — / Excludes + blank line)"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 77: pj-header-guard-spelling
+# ---------------------------------------------------------------------------
+_OPEN_GUARD_RE = re.compile(r"^#ifndef (\w+)", re.MULTILINE)
+
+
+def _expected_header_guard(rel: str) -> str:
+    path = Path(rel)
+    if rel.startswith("Include/internal/"):
+        stem = path.stem.removeprefix("pycore_")
+        return f"Py_INTERNAL_{stem.upper()}_H"
+    if rel == "Python/regcfg/internal.h":
+        return "Py_REGCFG_INTERNAL_H"
+    name = path.relative_to("Python/jit").with_suffix("").as_posix()
+    name = name.replace("backends/x86_64/", "x64/")
+    name = name.replace("backends/aarch64/", "aarch64/")
+    name = name.replace("/api/jit_", "/api/")
+    if name in ("method/api/method", "trace/api/trace"):
+        name = name.rsplit("/", 1)[0]
+    return "Py_JIT_" + name.replace("/", "_").upper() + "_H"
+
+
+def check_header_guard_spelling(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require every handwritten PyJIT header to use the canonical path-derived
+    `#ifndef` / `#define` include guard spelling (STYLE.md §5)."""
+    rule = "pj-header-guard-spelling"
+    findings: list[Finding] = []
+    for rel in cache.style_headers():
+        code = cache.code(rel)
+        match = _OPEN_GUARD_RE.search(code)
+        expected = _expected_header_guard(rel)
+        lineno = code.count("\n", 0, match.start()) + 1 if match is not None else 1
+        has_define = bool(
+            re.search(rf"^#define {re.escape(expected)}\s*$", code, re.MULTILINE)
+        )
+        if match is None or match.group(1) != expected or not has_define:
+            if not is_suppressed(cache.noqa(rel), lineno, rule):
+                found = match.group(1) if match is not None else "<missing>"
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            f"header include guard `{found}` does not match "
+                            f"canonical `{expected}`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 78: pj-section-divider-style
+# ---------------------------------------------------------------------------
+_SECTION_START_RE = re.compile(r"^(?:/\*|//)\s*(?:-{3,}|={3,}|\*{3,})")
+_SECTION_CANONICAL_RE = re.compile(r"/\* ---- \S(?:.*\S)? ---- \*/")
+
+
+def check_section_divider_style(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require decorative section dividers in handwritten PyJIT C/H files to
+    use the canonical `/* ---- Section title ---- */` style (STYLE.md §2)."""
+    rule = "pj-section-divider-style"
+    findings: list[Finding] = []
+    for rel in cache.style_c_h():
+        noqa = cache.noqa(rel)
+        seen_lines: set[int] = set()
+        for lineno, fragment in cache.comment_lines(rel):
+            if lineno in seen_lines:
+                continue
+            text = fragment.strip()
+            if _SECTION_START_RE.match(text) and not _SECTION_CANONICAL_RE.fullmatch(
+                text
+            ):
+                seen_lines.add(lineno)
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.96,
+                            message=(
+                                "non-canonical decorative section divider; "
+                                "use `/* ---- Section title ---- */`"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 79: pj-no-patch-ticket-comments
+# ---------------------------------------------------------------------------
+_PATCH_TICKET_RE = re.compile(r"\b(?:P[012]-\d+|B\d{2}(?=:)|Opus B\d+|tj95)\b")
+
+
+def check_no_patch_ticket_comments(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid patch ticket IDs and audit breadcrumbs (`P0-14`, `B21:`,
+    `Opus B2`, `tj95`) inside production comments (STYLE.md §6)."""
+    rule = "pj-no-patch-ticket-comments"
+    findings: list[Finding] = []
+    for rel in cache.style_all():
+        noqa = cache.noqa(rel)
+        seen_lines: set[int] = set()
+        for lineno, fragment in cache.comment_lines(rel):
+            if lineno in seen_lines:
+                continue
+            m = _PATCH_TICKET_RE.search(fragment)
+            if m:
+                seen_lines.add(lineno)
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.97,
+                            message=(
+                                f"patch/audit marker `{m.group(0)}` in comment; "
+                                "keep the invariant and remove the ticket tag"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 80: pj-no-stale-source-paths
+# ---------------------------------------------------------------------------
+_LEGACY_SOURCE_PATH_RE = re.compile(
+    r"\b(?:"
+    r"Include/internal/pycore_(?:trace|jit_\w+)\.h"
+    r"|Python/(?:"
+    r"(?:method|trace|jit|regcfg"
+    r"|jit/backends/x86_64/(?:jit|method|trace)"
+    r")_[a-zA-Z0-9_]+"
+    r"|jit|regcfg"
+    r")\.[ch]"
+    r")\b(?!\.\w)"
+)
+
+
+def check_no_stale_source_paths(repo: Path, cache: FileCache) -> list[Finding]:
+    """Catch stale pre-reorg PyJIT source and internal-header paths referenced
+    in comments or pass templates (STYLE.md §6)."""
+    rule = "pj-no-stale-source-paths"
+    findings: list[Finding] = []
+    missing_cache: dict[str, bool] = {}
+
+    def _source_missing(path: str) -> bool:
+        if path not in missing_cache:
+            missing_cache[path] = not (repo / path).exists()
+        return missing_cache[path]
+
+    for rel in cache.style_all():
+        noqa = cache.noqa(rel)
+        seen_lines: set[int] = set()
+        for lineno, fragment in cache.comment_lines(rel):
+            if lineno in seen_lines:
+                continue
+            missing = [
+                m.group(0)
+                for m in _LEGACY_SOURCE_PATH_RE.finditer(fragment)
+                if _source_missing(m.group(0))
+            ]
+            if missing:
+                seen_lines.add(lineno)
+                if not is_suppressed(noqa, lineno, rule):
+                    sample = ", ".join(dict.fromkeys(missing))
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.99,
+                            message=(
+                                f"obsolete source path `{sample}` in comment "
+                                "does not exist in checkout"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 81: pj-no-rop-batch-headings
+# ---------------------------------------------------------------------------
+_ROP_BATCH_HEADING_RE = re.compile(r"^// (?:Batch )?(?:[12][A-Z]\d*|P\d+): ")
+
+
+def check_no_rop_batch_headings(repo: Path, cache: FileCache) -> list[Finding]:
+    """Remove legacy porting batch headings (`// 1D: `, `// Batch 1C: `,
+    `// P4: `) from handwritten `.rop` files (STYLE.md §6)."""
+    rule = "pj-no-rop-batch-headings"
+    findings: list[Finding] = []
+    for rel in cache.style_rop():
+        noqa = cache.noqa(rel)
+        seen_lines: set[int] = set()
+        for lineno, fragment in cache.comment_lines(rel):
+            if lineno in seen_lines:
+                continue
+            m = _ROP_BATCH_HEADING_RE.match(fragment)
+            if m:
+                seen_lines.add(lineno)
+                if not is_suppressed(noqa, lineno, rule):
+                    findings.append(
+                        Finding(
+                            path=rel,
+                            line=lineno,
+                            rule=rule,
+                            confidence=0.98,
+                            message=(
+                                f"legacy ROP batch heading `{m.group(0).strip()}`; "
+                                "replace with a semantic heading or delete if orphan"
+                            ),
+                        )
+                    )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 82: pj-pass-support-gate-include
+# ---------------------------------------------------------------------------
+_SUPPORT_GATE_RE = re.compile(
+    r"^#\s*if(?:def|ndef)?\b.*\b_PY_JIT_SUPPORTED\b",
+    re.MULTILINE,
+)
+_SUPPORT_HEADER_RE = re.compile(r'^\s*#\s*include\s+[<"]pycore_jit_memory\.h[>"]')
+
+
+def check_pass_support_gate_include(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require pass implementations that test `_PY_JIT_SUPPORTED` to explicitly
+    include `pycore_jit_memory.h` before that conditional (STYLE.md §3)."""
+    rule = "pj-pass-support-gate-include"
+    findings: list[Finding] = []
+    for rel in cache.style_passes():
+        code = cache.code(rel)
+        gate = _SUPPORT_GATE_RE.search(code)
+        if gate is None:
+            continue
+        before = code.count("\n", 0, gate.start())
+        included = any(
+            _SUPPORT_HEADER_RE.match(raw) and stripped.lstrip().startswith("#")
+            for raw, stripped in zip(
+                cache.raw_lines(rel)[:before],
+                cache.code_lines(rel)[:before],
+            )
+        )
+        if not included:
+            lineno = before + 1
+            if not is_suppressed(cache.noqa(rel), lineno, rule):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "tests `_PY_JIT_SUPPORTED` without explicitly including "
+                            "`pycore_jit_memory.h` first"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 83: pj-header-guard-terminator
+# ---------------------------------------------------------------------------
+def check_header_guard_terminator(repo: Path, cache: FileCache) -> list[Finding]:
+    """Require every handwritten PyJIT header to end on its final line with
+    `#endif /* !<OPENING_GUARD> */` (STYLE.md §5)."""
+    rule = "pj-header-guard-terminator"
+    findings: list[Finding] = []
+    for rel in cache.style_headers():
+        match = _OPEN_GUARD_RE.search(cache.code(rel))
+        lines = cache.raw_lines(rel)
+        expected = f"#endif /* !{match.group(1)} */" if match is not None else None
+        if expected is None or not lines or lines[-1] != expected:
+            lineno = max(1, len(lines))
+            if not is_suppressed(cache.noqa(rel), lineno, rule):
+                want = expected or "#endif /* !<GUARD> */"
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            f"final line does not match closing guard terminator "
+                            f"`{want}`"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -5098,24 +5574,57 @@ CHECK_DISPATCH = {
     "pj-complete-hot-edge-walk": check_complete_hot_edge_walk,
     "pj-close-effect-no-bitpack": check_close_effect_no_bitpack,
     "pj-exec-image-no-eager-free": check_exec_image_no_eager_free,
+    "pj-file-contract-banner": check_file_contract_banner,
+    "pj-header-guard-spelling": check_header_guard_spelling,
+    "pj-section-divider-style": check_section_divider_style,
+    "pj-no-patch-ticket-comments": check_no_patch_ticket_comments,
+    "pj-no-stale-source-paths": check_no_stale_source_paths,
+    "pj-no-rop-batch-headings": check_no_rop_batch_headings,
+    "pj-pass-support-gate-include": check_pass_support_gate_include,
+    "pj-header-guard-terminator": check_header_guard_terminator,
 }
 
 
-def run_checks(repo: Path, selected_rules: list[str] | None = None) -> tuple[list[Finding], float]:
+def run_checks(
+    repo: Path,
+    selected_rules: list[str] | None = None,
+    file_filter: tuple[str, ...] | None = None,
+) -> tuple[list[Finding], float]:
     t0 = time.perf_counter()
-    cache = FileCache(repo)
+    cache = FileCache(repo, file_filter=file_filter)
     rules = selected_rules if selected_rules else list(ALL_RULES)
     findings: list[Finding] = []
     for r in rules:
         findings.extend(CHECK_DISPATCH[r](repo, cache))
+    if file_filter:
+        findings = [f for f in findings if _matches_file_filter(f.path, file_filter)]
     findings.sort(key=lambda f: (f.rule, f.path, f.line))
     elapsed = time.perf_counter() - t0
     return findings, elapsed
 
 
+def _normalize_file_specs(repo: Path, raw_specs: list[str]) -> tuple[str, ...]:
+    out: list[str] = []
+    for entry in raw_specs:
+        for tok in entry.split(","):
+            spec = tok.strip()
+            if not spec:
+                continue
+            p = Path(spec)
+            if p.is_absolute():
+                try:
+                    spec = p.resolve().relative_to(repo).as_posix()
+                except ValueError:
+                    spec = p.as_posix()
+            else:
+                spec = spec.removeprefix("./")
+            out.append(spec)
+    return tuple(out)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Fast (<2s) mechanical static lint checks for PyJIT runtime trees."
+        description="Fast deterministic mechanical static lint checks for PyJIT runtime trees."
     )
     parser.add_argument(
         "--repo",
@@ -5134,7 +5643,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--rules",
-        help="Comma-separated subset of rules to run",
+        "--rule",
+        dest="rules",
+        action="append",
+        help="Rule ID(s) to run (comma-separated or repeatable; `style` runs Rules 76-83)",
+    )
+    parser.add_argument(
+        "--files",
+        "--file",
+        dest="files",
+        action="append",
+        help="Filter to repo-relative file path(s), directory prefix(es), or glob(s) (comma-separated or repeatable)",
     )
     args = parser.parse_args(argv)
 
@@ -5145,13 +5664,25 @@ def main(argv: list[str] | None = None) -> int:
 
     selected: list[str] | None = None
     if args.rules:
-        selected = [r.strip() for r in args.rules.split(",") if r.strip()]
+        expanded: list[str] = []
+        for entry in args.rules:
+            for tok in entry.split(","):
+                name = tok.strip()
+                if not name:
+                    continue
+                if name == "style":
+                    expanded.extend(STYLE_RULES)
+                else:
+                    expanded.append(name)
+        selected = list(dict.fromkeys(expanded))
         unknown = [r for r in selected if r not in CHECK_DISPATCH]
         if unknown:
             print(f"error: unknown rule(s): {', '.join(unknown)}", file=sys.stderr)
             return 2
 
-    findings, elapsed = run_checks(repo, selected)
+    file_filter = _normalize_file_specs(repo, args.files) if args.files else None
+
+    findings, elapsed = run_checks(repo, selected, file_filter=file_filter)
     by_rule: dict[str, int] = {r: 0 for r in (selected or ALL_RULES)}
     for f in findings:
         by_rule[f.rule] = by_rule.get(f.rule, 0) + 1

@@ -1,8 +1,9 @@
-/* Trace trees and side-trace mechanics (Include/internal/pycore_trace.h):
- * tree metrics, pre-existing inlined-frame validation, side-trace recording
- * setup, side-parent resolution, and side-trace installation/linking
- * (jit.md 6.11).  All admission, budget, heat, abort, and thrash policy lives
- * in Python/trace_policy.c. */
+/*
+ * Owns trace trees, side-trace recording setup, parent resolution, and exit linking.
+ * Layer 2 — manages tree code-byte accounting, pre-existing frame checks, and side installation.
+ * Invariant — side traces link only to validated parent exits within tree and global budgets.
+ * Excludes admission, budget, heat, abort, and thrash policy, which live in policy.c.
+ */
 
 #include "Python.h"
 #include "manager.h"

@@ -1,13 +1,15 @@
-/* NAME (pyjit/design/jit.md 6.8), a whole-trace pass: say what goes or
-   changes, and why that is safe from the op table's effects and facts.
-   Say what it costs: "one forward sweep and one query per load: n log n".
+/*
+ * Owns <single responsibility of whole-trace pass NAME>.
+ * Layer 1 — runs as a whole-trace optimization pass registered in Python/jit/trace/passes/pass.c.
+ * Invariant — <soundness proof from op effects/facts and O(n log n) cost bound via counted walks>.
+ * Excludes emit-time local reductions, which live as rules in Python/jit/trace/passes/fold.c.
+ */
 
-   Copy this file to Python/trace_NAME.c and follow the checklist in
-   InternalDocs/trace_passes.md.  A reduction that needs only an
-   instruction's operands and what is known before it is a rule in
-   Python/trace_fold.c instead.
-
-   Tracing is compiled out where the JIT is not supported. */
+/* Copy this file to Python/jit/trace/passes/NAME.c and follow the checklist
+ * in InternalDocs/trace_passes.md (and pyjit/STYLE.md §3).  Register the pass
+ * declaration in jit_trace_pass.h, its pipeline row in
+ * Python/jit/trace/passes/pass.c, and its counters in _PyTraceOptStats.
+ * Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

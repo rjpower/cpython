@@ -1,6 +1,9 @@
-/* Trace JIT telemetry and observability (Include/internal/pycore_trace.h):
- * -X jit_perf_map / PYTHON_JIT_PERF_MAP / -X perf support, -X trace_dump=summary
- * reporting, retired-tree tracking, and the _PyTrace_Summary() dict builder. */
+/*
+ * Owns Trace-JIT perf-map hooks, retired-tree tracking, and summary reporting.
+ * Layer 2 — implements -X jit_perf_map, -X trace_dump=summary, and _PyTrace_Summary().
+ * Invariant — summary snapshots preserve retired tree metrics in bounded top-N storage.
+ * Excludes trace lifecycle management and budget policy, which live in manager.c and policy.c.
+ */
 
 #include "Python.h"
 #include "manager.h"
@@ -10,7 +13,7 @@
 #include <string.h>
 
 /* Perf map configuration (-X perf / -X jit_perf_map / PYTHON_JIT_PERF_MAP),
- * parsed once in Python/jit_config.c. */
+ * parsed once in Python/jit/core/config.c. */
 
 int
 _PyJit_PerfMapEnabled(PyInterpreterState *interp)

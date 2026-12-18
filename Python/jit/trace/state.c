@@ -1,22 +1,16 @@
-/* The log compiler's frame model (pyjit/design/jit.md §6.5, §6.6).
+/*
+ * Owns the log compiler's abstract frame stack, home values, flushes, and snapshots.
+ * Layer 1 — tracks dirty/committed slots and inlined frame push, enter, and retirement.
+ * Invariant — snapshots and flushes emit the exact dirty homes and release sets required at each exit.
+ * Excludes virtual-frame derivation and materialization rules, which live in passes/vframe.c.
+ */
 
-   The trace's frames, root first: level 0 is the root's, a level d > 0 the
-   frame of a callee that the trace pushed.  Each level holds the value the
-   trace has for each of its slots (its homes), whether a home is dirty
-   (written by the trace and not stored: an exit stores it) or committed
-   (stored by a trace.Flush), and the slots the trace has written in the
-   order it first wrote them.  From them the model makes snapshots, flushes
-   before calls that read or run Python, and pushes, enters and retires
-   inlined frames.
-
-   Every other module reaches frames through this file's interface
-   (Python/trace_build.h); only the innermost activation (compiler.act) is
-   visible to them, read-only.  A level whose frame a binder row returns is
-   a real frame from that row on.  A level that the push of an exact call
-   enters is virtual: it has no frame in memory, its pointer is a marker
-   (VFRAME), and the model holds its homes and its function until the
-   placement (Python/trace_vframe.c) materializes it; an exit's snapshot
-   lists it with its function as a home (_PyTRACE_SLOT_FUNC). */
+/* Frame model overview (pyjit/design/jit.md §6.5, §6.6; build.h):
+ * Level 0 is the root frame and levels d > 0 are inlined callees.  Each level
+ * tracks per-slot values (homes), dirty/committed status, and first-write
+ * order.  External modules access only the read-only innermost activation
+ * (compiler.act); virtual levels hold a VFRAME marker and function until
+ * Python/jit/trace/passes/vframe.c materializes them. */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // IR_COMPLETE_HEAD
@@ -229,7 +223,7 @@ _PyTraceState_CallEntry(compiler *c)
     return c->act.depth > 0 ? c->fs->lv[c->act.depth - 1].call_entry : -1;
 }
 
-/* ---- Homes ------------------------------------------------------------ */
+/* ---- Homes ---- */
 
 /* Write home slot.  The home map holds a value of any rep (jit.md 4.6): a
  * word that a box made is held as the unboxed value it boxes, which a
@@ -366,7 +360,7 @@ _PyTraceState_ReadSlot(compiler *c, int slot, int tag)
     return word_of(c, l->home[slot]);
 }
 
-/* ---- Snapshots -------------------------------------------------------- */
+/* ---- Snapshots ---- */
 
 /* Whether a flush of kind window (_PyTraceFlushKind) stores the dirty home
  * of frame d's slot, as _PyJitIR_FlushStores() decides from its snapshot */
@@ -459,9 +453,9 @@ _PyTraceState_Snapshot(compiler *c, _PyJitSnapKind kind, uint32_t word)
     return _PyTraceState_SnapshotOf(c, kind, word, 1);
 }
 
-/* ---- Calls: materialization by re-entry class ---------------------------
+/* ---- Calls: materialization by re-entry class ---- */
 
-   What a call may do to the trace's state is its op's re-entry class
+/* What a call may do to the trace's state is its op's re-entry class
    (_PyJitOpInfo.reentry, which the generator writes from the declared
    effects; pyjit/design/externs-and-call-backend.md 5.2).  The compiler
    materializes by the class alone: _PyTraceState_BeforeCall() before the
@@ -602,9 +596,9 @@ _PyTraceState_AfterPython(compiler *c, uint16_t snap)
     return failed(c) ? -1 : 0;
 }
 
-/* ---- Inlined calls (jit.md 6.6) ----------------------------------------
+/* ---- Inlined calls (jit.md 6.6) ---- */
 
-   A call word whose callee the log entered compiles from its template: the
+/* A call word whose callee the log entered compiles from its template: the
    push allocates the callee's frame (frame.Allocate) and fills it, or a
    binder row returns the frame it bound; then frame.EnterLinks
    (lib/thread.rop, which the generator expands before every enter) links it

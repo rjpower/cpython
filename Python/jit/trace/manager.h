@@ -1,5 +1,10 @@
-/* Private header shared exclusively among Python/trace_manager.c,
- * Python/trace_policy.c, Python/trace_tree.c, and Python/trace_telemetry.c. */
+/*
+ * Owns inline helpers and cross-TU contracts for trace lifecycle management.
+ * Layer 2 — shared exclusively among manager.c, policy.c, tree.c, and telemetry.c.
+ * Invariant — dead-list draining and OSR gate arming preserve single-owner manager invariants.
+ * Excludes log compilation, template expansion, and optimization pass interfaces.
+ */
+
 #ifndef Py_JIT_TRACE_MANAGER_H
 #define Py_JIT_TRACE_MANAGER_H
 
@@ -73,7 +78,7 @@ _PyTrace_NoteCodeBytes(_PyTraceManager *mgr, size_t delta)
 
 /* Traces are made only by recordings, and a recording starts at a hot backedge
  * or at a hot side exit: draining the dead list at both bounds it by the
- * recording rate, as a compile bounds the dead units (Python/jit.c).  A thread
+ * recording rate, as a compile bounds the dead units (Python/jit/core/jit.c).  A thread
  * that never leaves its outermost activation never reaches the other point at
  * which the list drains (_PyJit_Reclaim()). */
 static inline void
@@ -84,7 +89,7 @@ _PyTrace_DrainDead(PyInterpreterState *interp)
     }
 }
 
-/* Single-owner trace policy (Python/trace_policy.c) */
+/* Single-owner trace policy (Python/jit/trace/policy.c) */
 extern void _PyTracePolicy_Init(_PyTraceManager *mgr, const _PyJitConfig *cfg);
 extern int _PyTracePolicy_IsEnabled(const _PyTraceManager *mgr);
 extern uint16_t _PyTracePolicy_MaxSides(const _PyTraceManager *mgr);
@@ -132,12 +137,12 @@ extern int _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr,
                                          size_t side_bytes);
 extern void _PyTracePolicy_OnSideInstalled(_PyTrace *root);
 
-/* Tree & side-trace metrics (Python/trace_tree.c) */
+/* Tree & side-trace metrics (Python/jit/trace/tree.c) */
 extern size_t _PyTrace_OwnCodeBytes(const _PyCompiledTrace *ct);
 extern uint64_t _PyTrace_TreeCompletedIterations(const _PyTrace *root);
 extern uint64_t _PyTrace_TreeLinkedExits(const _PyTrace *root);
 
-/* Telemetry & summary helpers (Python/trace_telemetry.c) */
+/* Telemetry & summary helpers (Python/jit/trace/telemetry.c) */
 extern void _PyTrace_RecordRetiredSummary(_PyTraceManager *mgr,
                                           const _PyTrace *root);
 extern void _PyTrace_DumpSummary(FILE *out, const _PyTraceManager *mgr);

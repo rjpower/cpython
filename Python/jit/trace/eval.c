@@ -1,11 +1,15 @@
-/* The log compiler's evaluation mode (pyjit/design/jit.md §6.3, §7).
+/*
+ * Owns concrete template evaluation for differential testing and continuation exits.
+ * Layer 1 — executes one word's template over frame homes through row evaluation adapters.
+ * Invariant — continuation exits finish the interrupted word and resume at next, target, or raise.
+ * Excludes abstract trace emission and guard elision, which live in expand.c.
+ */
 
-   The walker's concrete form: it runs one word's template on the frame's
-   homes, calling the rows through their evaluation adapters, so that a
-   differential test compares each traceable arm's template with the
-   interpreter's own arm on the same state (Tools/cases_generator/rop_differential.py), and a
-   continuation exit (Python/trace_exit.c) finishes the word the trace left
-   inside. */
+/* Concrete evaluation mode (pyjit/design/jit.md §6.3, §7):
+ * Runs one word's template on the frame's homes so differential tests
+ * (Tools/cases_generator/rop_differential.py) can compare traceable arms
+ * against the interpreter and continuation exits (Python/jit/trace/exit.c)
+ * can finish a word the trace left mid-template. */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // template constants

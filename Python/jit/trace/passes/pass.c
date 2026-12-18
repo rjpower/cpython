@@ -1,16 +1,9 @@
-/* The registry of the trace compiler's passes and the driver that runs the
-   whole-trace ones (Python/jit/ir/api/jit_pass.h,
-   InternalDocs/trace_passes.md).
-
-   The registry is a static table in pipeline order: the emitter's rule
-   passes, which run as the builder emits, then the whole-trace passes,
-   then the mandatory compaction and verification.  A pass with a mask bit
-   is optional and runs when its bit is set; mask 0 runs only the mandatory
-   steps.  From the table, the driver gives every pass a commit of its
-   edits, a dump after it (-X trace_dump=passes) and, in assert builds, the
-   verifier after it, and the scaling test gives it its cost check.
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns the ordered trace-JIT pass registry and the whole-trace pass driver.
+ * Layer 1 — drives optional and mandatory whole-trace passes with compaction and verification.
+ * Invariant — passes execute in pipeline order with per-pass commit, optional dump, and assert verification.
+ * Excludes emit-time lowering rules, which run inline in fold.c and mem.c.
+ */
 
 #include "Python.h"
 #include "pycore_interp.h"

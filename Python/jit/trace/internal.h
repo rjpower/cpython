@@ -1,3 +1,10 @@
+/*
+ * Owns private cross-TU declarations shared exclusively inside Python/jit/trace/.
+ * Layer 2 — bridges trace policy, recorder, and log compiler without exposing internal hooks.
+ * Invariant — declarations remain private to Python/jit/trace/ and never leak to core/, method/, or tests.
+ * Excludes manager-only helpers (manager.h) and log-compiler structures (build.h).
+ */
+
 #ifndef Py_JIT_TRACE_INTERNAL_H
 #define Py_JIT_TRACE_INTERNAL_H
 #ifdef __cplusplus

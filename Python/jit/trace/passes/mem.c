@@ -1,25 +1,16 @@
-/* The emitter's memory rules (Include/internal/pycore_jit_pass.h; passes
-   5 and 6 of jit.md 6.8): load CSE and store-to-load forwarding, keyed on
-   field ids.
+/*
+ * Owns emit-time load CSE and store-to-load forwarding keyed on field IDs.
+ * Layer 1 — executes as emitter rules alongside folding and guard elision in fold.c.
+ * Invariant — owned home loads keep the trace's single count; stores never forward across trace.Loop.
+ * Excludes loop-invariant load hoisting across peeled loops, which lives in fold.c.
+ */
 
-   The emitter notes each load and store it appends: per access (field,
-   object, index), the value the last one left there and where.  A later
-   load of the same access is that value unless a write that may reach it
-   came in between (WRITES, whose alias rule is _PyJitIR_MayAlias()).  A
-   load that takes the home's owner is the trace's one count and is never
-   replaced.  trace.Loop drops what the loads know: a store later in the
-   body changes a field for the next iteration.  In a peeled loop a load
-   from before trace.Loop stays known where it is invariant: no write of
-   the peeled iteration, and so none of the loop, may reach it
-   (trace_fold.c).  A stored value never crosses trace.Loop.
-
-   A store that gives the field's old owner, where the trace knows the
-   load (borrowed or uncounted) the field still holds, names it as its
-   keeper: its
-   result is the load's word with the field's count (FACTS, ROOTS), which
-   pass 7 checks.
-
-   Tracing is compiled out where the JIT is not supported. */
+/* Memory rule details (jit_trace_pass.h; pyjit/design/jit.md §6.8):
+ * The emitter notes each load and store it appends per access (field,
+ * object, index).  A later load of the same access reuses the stored or
+ * loaded value unless an aliasing write (WRITES, _PyJitIR_MayAlias()) came
+ * in between.  A store that releases a field's old owner names the still-live
+ * borrowed or uncounted load as its keeper (FACTS, ROOTS). */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

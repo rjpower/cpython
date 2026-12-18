@@ -157,7 +157,7 @@ owner(const _PyJitIR *ir, _PyJitRef v)
 /* The home whose count owner v is, by key, if v is an owned load of a
  * slot of a snapshot's frame (any frame of the stack), which stays in the
  * frame until the trace writes the home (the dirty homes,
- * pycore_jit_ir.h); else -1 */
+ * jit_ir.h); else -1 */
 static int64_t
 home_slot(const pass_check *pc, _PyJitRef v)
 {
@@ -667,7 +667,7 @@ release_callable_owner(pass_check *pc, uint32_t k)
     }
 }
 
-/* A store whose keeper names the load its old owner is (trace_mem.c):
+/* A store whose keeper names the load its old owner is (mem.c):
  * the keeper is a load of the same access that takes no count, and no
  * write between it and the store may reach the access, so the field still
  * holds the load's word */

@@ -1,48 +1,19 @@
-/* The log compiler's loops and driver (pyjit/design/jit.md §6.3).
+/*
+ * Owns loop/side-trace emission, peeling, pass orchestration, and trace dumping.
+ * Layer 1 — drives carry analysis, peeled/steady loop lowering, optimization, and backend compile.
+ * Invariant — loop-carried phi entry values take home ownership while slots remain dirty in loop.
+ * Excludes peeling policy thresholds, which live in Python/jit/trace/policy.c.
+ */
 
-   A closed log lists the words that one iteration of a loop ran, each with
-   the arm that ran it, the word it went to, its case trail and the facts of
-   the operands its guards test (Python/trace_record.c).  The compiler
-   expands each word's template (Python/generated_trace_templates.h, which
-   Tools/cases_generator/rop_templates.py writes from the arm's own .rop
-   body) with abstract values.  An op whose operands are constants folds; a
-   test whose facts the trace knows folds; every other op becomes a trace
-   instruction (Include/internal/pycore_jit_ir.h).  At each case edge the
-   compiler follows the edge the log took, and the edges it did not take
-   become guards whose snapshot resumes before the word.
-
-   A loop compiles in two walks of the log.  The first finds the homes that
-   the iteration reads before it writes them and the homes it writes.  The
-   second loads those homes and guards their logged kinds, expands the
-   iteration once (the peeled iteration), gives each written home's value
-   the phi's rep and kind as the backedge does, emits trace.Loop with a phi
-   for each written home, expands the iteration again, and closes the loop
-   at the backedge word with trace.PollGuard.  The emitter's tables carry
-   across trace.Loop, so the loop's instructions that the peeled iteration
-   already computed, invariantly, are not emitted again: the loop keeps only
-   what varies (jit.md 6.8, LuaJIT's loop optimization).  A loop whose
-   iteration is longer than _PyTRACE_PEEL_MAX_INS, or compiled without the
-   peel pass, is not peeled: trace.Loop and its phis follow the loads.
-
-   A side trace's log (jit.md 6.11) starts at its parent's exit word and
-   ends where the next word is the root's header.  It compiles in the same
-   two walks with no loop: the homes are loaded and their kinds guarded at
-   the start (the log's entry facts are not folded: the exit drains
-   finalizers after it writes the homes); the written homes are dirty from
-   there on; every
-   backedge in the log is a poll; and the trace ends with trace.Link, whose
-   snapshot resumes before the header, where the manager links it to the
-   root.
-
-   Ownership of the loop-carried homes: the phi's entry value takes the
-   home's ownership, and the frame's slot is dirty from the header on,
-   exactly as the backend's dirty-home invariant states (pycore_jit_ir.h).
-   Every snapshot in the loop writes each dirty home with its current value,
-   so an exit taken before the iteration writes a home stores the entry
-   value back, and the home keeps its one count.
-
-   Tracing is compiled out where recording is (the free-threaded build) and
-   where the baseline JIT is not supported. */
+/* Loop and side-trace compilation overview (pyjit/design/jit.md §6.3, §6.11):
+ * A closed log from Python/jit/trace/record.c lists one loop iteration's
+ * words and facts.  Each word expands its template from
+ * Python/jit/generated/generated_jit_templates.h into trace IR
+ * (Python/jit/ir/api/jit_ir.h).  Compilation runs in two walks: carry
+ * analysis finds read-first and written homes, then emission loads entry
+ * homes, optionally emits a peeled iteration, emits trace.Loop and phis,
+ * emits the steady loop body, and closes with trace.PollGuard (or
+ * trace.Link for side traces). */
 
 #include "Python.h"
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
@@ -57,7 +28,7 @@
 
 #include "build.h"
 
-/* Peeling eligibility and length caps are owned by Python/trace_policy.c
+/* Peeling eligibility and length caps are owned by Python/jit/trace/policy.c
  * (_PyTracePolicy_ShouldPeel). */
 
 /* Whether a loop-carried home's phi is of an unboxed rep: its word is of
@@ -533,8 +504,8 @@ check_log(compiler *c)
 }
 
 /* The whole-trace passes on the emitted trace, then the verifier
- * (Python/trace_pass.c).  An assert build verifies after emission and
- * after each pass, so that a refusal names the emitter or the pass. */
+ * (Python/jit/trace/passes/pass.c).  An assert build verifies after emission
+ * and after each pass, so that a refusal names the emitter or the pass. */
 static int
 optimize(_PyJitIR **ir, char *why, size_t size)
 {
@@ -557,7 +528,7 @@ optimize(_PyJitIR **ir, char *why, size_t size)
     return 0;
 }
 
-/* The log in two parts: the carry analysis (Python/trace_carry.c), then the
+/* The log in two parts: the carry analysis (Python/jit/trace/carry.c), then the
  * emission of the loop, the peeled loop or the side trace */
 static _PyJitIR *
 compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
@@ -682,7 +653,7 @@ _PyTrace_CompileLog(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t 
     }
 }
 
-/* ---- Dumps ------------------------------------------------------------ */
+/* ---- Dumps ---- */
 
 /* The macro chain of template location loc of handler's template */
 static const char *

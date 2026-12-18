@@ -1,29 +1,26 @@
-/* The log compiler's shared interface (pyjit/design/jit.md §6.3).
-
-   The log compiler turns a closed path log into a trace.  Its modules:
-
-   - Python/trace_reduce.c: what a logged word becomes: its template (an
-     arm's, a generic arm's admitted candidate, a binding's body), and for
-     a call, whether the trace inlines the callee or runs it residually;
-   - Python/trace_expand.c, trace_expand_calls.c, trace_expand_spans.c:
-     the template walker, which expands a word's template into trace
-     instructions through the emitter, with the guards for the edges the
-     log did not take, plus calls/continuations and span operations;
-   - Python/trace_state.c: the frame model: the trace's frames, their homes
-     and dirty sets, snapshots, flushes, and the push, enter and retirement
-     of inlined frames;
-   - Python/trace_vframe.c: virtual inlined frames, derivations and
-     escape-driven materialization;
-   - Python/trace_carry.c: the carry analysis, what one iteration does to
-     the root frame's homes;
-   - Python/trace_loop.c: the log walker, the loop's entry, peel, header and
-     backedge, and the driver.
-
-   This header is theirs alone; the entry points the rest of the runtime
-   calls are in Include/internal/pycore_trace.h. */
+/*
+ * Owns the shared structures and cross-TU interface of the trace log compiler.
+ * Layer 1 — connects reduction, template expansion, frame state, carry analysis, and loop lowering.
+ * Invariant — compilation allocates transient state from c->zone and exposes read-only active frames.
+ * Excludes runtime trace lifecycle and public entry points, which live in Include/internal/pycore_jit_trace.h.
+ */
 
 #ifndef Py_JIT_TRACE_BUILD_H
 #define Py_JIT_TRACE_BUILD_H
+
+/* The log compiler turns a closed path log into a trace (pyjit/design/jit.md §6.3):
+   - Python/jit/trace/reduce.c: what a logged word becomes (arm template,
+     generic candidate, binding body, and inline-vs-residual call choice);
+   - Python/jit/trace/expand.c, expand_calls.c, expand_spans.c: template
+     walker expanding words into trace IR with unfollowed-edge guards, calls,
+     continuations, and spans;
+   - Python/jit/trace/state.c: frame model (homes, dirty sets, snapshots,
+     flushes, and push/enter/retirement of inlined frames);
+   - Python/jit/trace/passes/vframe.c: virtual inlined frames, field
+     derivations, and escape-driven materialization;
+   - Python/jit/trace/carry.c: carry analysis over root frame homes;
+   - Python/jit/trace/loop.c: log walker, loop entry, peel, header, backedge,
+     and driver. */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"   // template constants
@@ -62,12 +59,12 @@ static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyJIT_TPL_NTEMPLATES <= 1 << 9
 
 /* The calls a compilation runs residually though it could inline them:
  * after a refusal inside an inlined callee, the compilation runs again with
- * that callee's call residual (trace_reduce.c) */
+ * that callee's call residual (reduce.c) */
 #define MAX_RESIDUAL_RETRIES 4
 
 typedef struct compiler compiler;
 
-/* The pointer of virtual level d (Python/trace_vframe.c), an inlined
+/* The pointer of virtual level d (Python/jit/trace/passes/vframe.c), an inlined
  * callee that has no frame in memory: a marker that stands for it in the
  * frame model and the template's values, which no instruction takes */
 #define VFRAME(d) ((_PyJitRef)(_PyJIT_REF_VFRAME_BASE + (d)))
@@ -91,7 +88,7 @@ is_vframe(_PyJitRef r)
     return r >= _PyJIT_REF_VFRAME_BASE && r <= VFRAME(MAX_LEVELS);
 }
 
-/* The word being expanded (trace_expand.c).  The frame model reads the
+/* The word being expanded (expand.c).  The frame model reads the
  * owners it holds (a snapshot's releases) and ends its effects at a
  * retirement; the reducer decides whether it inlines. */
 typedef struct {
@@ -130,7 +127,7 @@ typedef struct {
     int returned;           // the word's callee level returned: the frame is its caller
     int inlining;           // the word is a call whose callee the trace inlines
     /* The word is the completion of a callee that returned into its call
-     * word (trace_expand.c expand_completion): the callee's result, which
+     * word (expand.c expand_completion): the callee's result, which
      * the template's first block takes, and the discard slot it waited in
      * until then.  A guard before the result moves exits to the completion
      * in the interpreter (_PyJIT_SNAP_COMPLETE) */
@@ -156,7 +153,7 @@ typedef struct {
 } activation;
 
 /* The calls a compilation runs residually though it could inline them, and
- * whether a refusal may retry (trace_reduce.c) */
+ * whether a refusal may retry (reduce.c) */
 typedef struct {
     int residual[MAX_RESIDUAL_RETRIES];
     int nresidual;
@@ -173,7 +170,7 @@ typedef struct {
 } reduce_state;
 
 /* What one iteration (or a side trace) does to one pre-existing frame's
- * homes (trace_carry.c), by slot: read before written, written, the logged
+ * homes (carry.c), by slot: read before written, written, the logged
  * tag at the first read (or the kind the iteration leaves), NULL at the
  * end (a temporary that is written and cleared), and the rep of the home's
  * value at the end, which selects an unboxed phi (jit.md 4.6) */
@@ -189,7 +186,7 @@ typedef struct {
     uint32_t length;        // the iteration's instructions
 } carry_result;
 
-/* The loop's state (trace_loop.c) */
+/* The loop's state (loop.c) */
 typedef struct {
     int side;               // a side trace's log
     uint32_t start;         // the word the trace starts at, where its entry
@@ -202,7 +199,7 @@ typedef struct {
 /* What a walk of the log does where a pre-existing frame's slot has no
  * value yet, when a pre-existing inlined frame retires, at a backedge word,
  * and at an inlined callee's Start word and entry RESUME: the emission's
- * rules (trace_loop.c) or the carry analysis's (trace_carry.c) */
+ * rules (loop.c) or the carry analysis's (carry.c) */
 typedef struct {
     _PyJitRef (*entry_read)(compiler *c, int lev, int slot, int tag);
     void (*level_retire)(compiler *c, int lev);
@@ -216,7 +213,7 @@ struct compiler {
     _PyJitZone *zone;     // the compilation's memory, the levels' homes too
     const _PyTraceLog *log;
     _PyJitIR *ir;
-    _PyTraceEmitter *em;    // the emitter (trace_fold.c) of the walk's trace
+    _PyTraceEmitter *em;    // the emitter (passes/fold.c) of the walk's trace
     _PyJitRef thread;
     int64_t consts[_PyJIT_TPL_NCONSTS];
     char *why;
@@ -230,7 +227,7 @@ struct compiler {
     loop_state lp;
 };
 
-/* ---- The frame model (trace_state.c) ---------------------------------- */
+/* ---- Frame model ---- */
 
 /* The frame model of a compilation with root code: 0, or -1 (no memory) */
 extern int _PyTraceState_New(compiler *c, PyCodeObject *code);
@@ -290,7 +287,7 @@ extern const _PyTraceLFrame *_PyTraceState_ReturnedLFrame(compiler *c);
 extern int _PyTraceState_EnterCallee(compiler *c, _PyJitRef f, int dst, int complete);
 extern int _PyTraceState_ReturnHeadGuard(compiler *c);
 
-/* Virtual levels (trace_state.c's part): the marker of the push in
+/* Virtual levels (state.c's part): the marker of the push in
  * progress, now virtual; the function its header takes; whether level d is
  * virtual; level d's frame and logical frame; its materialization, which
  * emits frame.Materialize and its caller's links */
@@ -303,7 +300,7 @@ extern PyCodeObject *_PyTraceState_LevelCode(compiler *c, int d);
 extern _PyJitRef _PyTraceState_LevelFunction(compiler *c, int d);
 extern int _PyTraceState_MaterializeLevel(compiler *c, int d);
 
-/* ---- Virtual frames (trace_vframe.c) ---------------------------------- */
+/* ---- Virtual frames ---- */
 
 /* The rules for a template op that names a virtual frame (its derivations,
  * lib/layouts.rop): 1 with *r set when one applies, 0 when none does, -1
@@ -333,7 +330,7 @@ extern int _PyTraceVFrame_Cases(compiler *c, int op, _PyJitRef *args, int n);
 /* Level d's Frame.depth: its nearest real level's plus the distance */
 extern _PyJitRef _PyTraceVFrame_Depth(compiler *c, int d);
 
-/* ---- The template walker (trace_expand*.c) ---------------------------- */
+/* ---- Template walker ---- */
 
 extern int _PyTraceExpand_From(compiler *c, int block);
 extern void _PyTraceExpand_DecodeOperands(compiler *c);
@@ -344,7 +341,7 @@ extern int _PyTraceExpand_KindGuard(compiler *c, _PyJitRef r, int kind, uint32_t
 /* The close of owner r, with its snapshot at the word's continuation */
 extern int _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r);
 
-/* Helpers shared with trace_expand_calls.c and trace_expand_spans.c */
+/* Helpers shared with expand_calls.c and expand_spans.c */
 extern void _PyTraceExpand_AddRoot(compiler *c, _PyJitRef r, int position);
 extern int _PyTraceExpand_RootOf(compiler *c, _PyJitRef r);
 extern _PyJitRef _PyTraceExpand_ArgRef(compiler *c, const _PyJitTplArg *a, uint8_t rep);
@@ -355,13 +352,13 @@ extern void _PyTraceExpand_Consume(compiler *c, const _PyJitTplOp *op,
                                    const _PyJitRef *args, int nargs);
 extern _PyJitRef _PyTraceExpand_PromoteHomeOwner(compiler *c, int slot, _PyJitRef r);
 
-/* Calls, continuations and row expansion (trace_expand_calls.c) */
+/* Calls, continuations and row expansion (expand_calls.c) */
 extern int _PyTraceExpand_SecondUnfollowed(compiler *c, int first, int n, int chosen);
 extern uint16_t _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase,
                                             _PyJitRef payload);
 extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 
-/* Span builders, inline poly attr/method and residual-op expansion (trace_expand_spans.c) */
+/* Span builders, inline poly attr/method and residual-op expansion (expand_spans.c) */
 extern int _PyTraceExpand_SpanBuild(compiler *c);
 extern int _PyTraceExpand_ResidualOp(compiler *c);
 extern int _PyTraceExpand_ResidualForIter(compiler *c);
@@ -377,7 +374,7 @@ extern int _PyTraceExpand_View(compiler *c, const _PyJitTplOp *op);
 extern int _PyTraceExpand_FbLoad(compiler *c, const _PyJitTplOp *op);
 extern int _PyTraceExpand_Recipe(compiler *c, const _PyJitTplOp *op);
 
-/* Spans and call-operand takes (trace_expand_spans.c) */
+/* Spans and call-operand takes (expand_spans.c) */
 extern void _PyTraceExpand_BinderTookOperands(compiler *c);
 extern int _PyTraceExpand_TakeRange(compiler *c, const _PyJitTplOp *op);
 extern int _PyTraceExpand_TakeSpan(compiler *c, const _PyJitTplOp *op);
@@ -389,7 +386,7 @@ extern int _PyTraceExpand_TakeHomes(compiler *c, const _PyJitTplOp *op);
 extern int _PyTraceExpand_CloseItems(compiler *c);
 extern int _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op);
 
-/* ---- The reducer (trace_reduce.c) ------------------------------------- */
+/* ---- Reducer ---- */
 
 typedef enum {
     _PyTRACE_REDUCE_BLOCK = 0,
@@ -412,12 +409,12 @@ extern int _PyTraceReduce_CalleeStart(compiler *c);
 extern void _PyTraceReduce_PlanInit(residual_plan *plan);
 extern int _PyTraceReduce_Retry(residual_plan *plan, int refused_call);
 
-/* ---- The loop and the carry analysis ---------------------------------- */
+/* ---- Loop and carry analysis ---- */
 
 extern int _PyTraceLoop_Walk(compiler *c);
 extern int _PyTraceCarry_Analyze(compiler *c);
 
-/* ---- Refusals and emission -------------------------------------------- */
+/* ---- Refusals and emission ---- */
 
 /* Refuse the compilation, with the cause in c->why (the first refusal's
  * stays), and the inlined call it happened in for the residual retry */
@@ -684,7 +681,7 @@ pending_remove(compiler *c, _PyJitRef r)
     }
 }
 
-/* ---- Kinds and logged facts ------------------------------------------- */
+/* ---- Kinds and logged facts ---- */
 
 static inline int
 tag_kind(int tag)

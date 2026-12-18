@@ -1,11 +1,9 @@
-/* Single-owner trace JIT policy (Include/internal/pycore_trace.h):
- * mode/threshold initialization and test configuration, root & side admission,
- * global and per-tree code-byte budgets, cold-tree eviction, exit-state
- * arming and heat gating, unified root/side abort classification and backoff,
- * thrash retirement, residual-callee policy, and unlink-cause accounting.
- *
- * All other trace_* modules are pure executors that delegate policy decisions
- * to this module. */
+/*
+ * Owns single-owner Trace-JIT admission, budget, eviction, backoff, and retirement policy.
+ * Layer 2 — centralizes all root/side admission, code-byte budget, and thrash decisions.
+ * Invariant — all other trace modules act as pure executors delegating policy choices here.
+ * Excludes trace entry storage and OSR site patching, which live in manager.c.
+ */
 
 #include "Python.h"
 #include "manager.h"
@@ -68,7 +66,7 @@ static const _PyTraceRootCostPolicy TRACE_ROOT_COST_POLICY = {
     .foriter_max_range_short_trips   = 8u,
 };
 
-/* ---- Names for diagnostics & telemetry -------------------------------- */
+/* ---- Names for diagnostics & telemetry ---- */
 
 static const char *const unlink_names[_PyTRACE_UNLINK_COUNT] = {
     [_PyTRACE_UNLINK_ROOT_DEAD]        = "root_dead",
@@ -107,7 +105,7 @@ _PyTrace_SideStateName(int state)
     return side_state_names[state];
 }
 
-/* ---- Initialization, configuration & mode predicates ------------------ */
+/* ---- Initialization, configuration & mode predicates ---- */
 
 void
 _PyTracePolicy_Init(_PyTraceManager *mgr, const _PyJitConfig *cfg)
@@ -164,7 +162,7 @@ _PyTracePolicy_MaxSideDepth(const _PyTraceManager *mgr)
            ? _PyTRACE_MAX_SIDE_DEPTH : _PyTRACE_TEST_MAX_SIDE_DEPTH;
 }
 
-/* ---- Recorder & reducer inlining/residual policies -------------------- */
+/* ---- Recorder & reducer inlining/residual policies ---- */
 
 /* A callee that dominated an over-long log stays opaque in default mode; test
  * modes record it again so its own loops can still be exercised. */
@@ -429,8 +427,7 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
          * frame.Materialize / frame.InitImage + own.RetireFixed) or residual
          * Python calls exceeding the uninlined Python calls left in the
          * Method-JIT loop.  Retain the cost summary on trace->base so unit
-         * republication in _PyTrace_UnitTransition re-applies the same gate
-         * (P2-01). */
+         * republication in _PyTrace_UnitTransition re-applies the same gate. */
         uint32_t trace_frames = real_frames;
         if (frame_pushes > 0 && trace_frames == 0) {
             trace_frames = 1;
@@ -543,7 +540,7 @@ _PyTracePolicy_OnUnitRepublished(_PyTraceEntry *entry)
     }
 }
 
-/* ---- Unified abort classification, rules & backoff -------------------- */
+/* ---- Unified abort classification, rules & backoff ---- */
 
 typedef struct {
     uint8_t at_first;       // first abort blacklists in _PyTRACE_ON
@@ -648,7 +645,7 @@ _PyTracePolicy_OnSideAbort(_PyTraceManager *mgr, _PyTraceExitInfo *info,
     info->side_count = info->side_threshold;
 }
 
-/* ---- Unified global & per-tree code-byte budgets and eviction --------- */
+/* ---- Unified global & per-tree code-byte budgets and eviction ---- */
 
 static inline int
 global_budget_enforced(const _PyTraceManager *mgr)
@@ -1629,7 +1626,7 @@ _PyTracePolicy_OnPostInstallBudget(PyInterpreterState *interp,
     }
 }
 
-/* ---- Side-exit arming, heat gating & admission ------------------------ */
+/* ---- Side-exit arming, heat gating & admission ---- */
 
 /* Arm the exits of trace, a new node of a tree, for side recordings: mark
  * raise, complete, continuation, end, max-depth, disabled-side, or
@@ -1794,7 +1791,7 @@ _PyTracePolicy_OnSideInstalled(_PyTrace *root)
     }
 }
 
-/* ---- Thrash retirement & unlink accounting ---------------------------- */
+/* ---- Thrash retirement & unlink accounting ---- */
 
 /* Propagate thrash retirement or blacklisting to sibling backedges of the
  * same loop header so multi-backedge loops (`continue` paths) share a single

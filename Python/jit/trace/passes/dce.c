@@ -1,10 +1,9 @@
-/* Dead code elimination (pyjit/design/jit.md 6.8, pass 6), a whole-trace
-   pass: an instruction that is no root and that nothing live uses goes.
-   Roots: guards, the loop and its phis, effects, cases, snapshots, own.Dup
-   and the frame's values.  A snapshot's references are uses, and a home's
-   borrow keeps its keeper.  Two backward sweeps: linear.
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns dead instruction elimination on a finished trace.
+ * Layer 1 — runs after refcount simplification and before NaN placement (pass 6).
+ * Invariant — snapshot uses, phi backedges, and borrow keepers stay live in two backward sweeps.
+ * Excludes compaction, which the pass driver performs at commit.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

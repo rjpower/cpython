@@ -1,10 +1,12 @@
-/* CFG/IR optimization passes for the method JIT (Python/jit/method/passes/opt.c):
- *   - Empty-jump threading and empty-exit block deduplication
- *   - Constant-TplStore jump folding & dead/redundant Frame.slots stores
- *   - Cross-block dominator dataflow, constant/guard folding, fact propagation
- *   - Frame-slot forwarding and ForIter index rewrite */
+/*
+ * Owns CFG threading, constant-TplStore jump folding, dominator dataflow optimization, slot forwarding, copy sinking, and dead-store cleanup.
+ * Layer 1 — target-agnostic IR and CFG optimization passes driven by the method pass pipeline.
+ * Invariant — observation barriers, guard departure points, and own.Close effect boundaries are preserved across all rewrites.
+ * Excludes dominator-tree construction, LICM hoisting, refcount elision, and PEA scalarization, which live in sibling passes.
+ */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_bitutils.h"        // _Py_popcount64()
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
@@ -295,7 +297,7 @@ _PyMethodJit_ComputeReachability(const MJMethod *m, uint8_t *reachable,
     }
 }
 
-/* ---- Constant-TplStore jump folding ------------------------------------ */
+/* ---- Constant-TplStore jump folding ---- */
 
 /* Fold constant-TplStore jump adapters into pure MJ_TERM_BRANCH targets:
  * e.g. B_yes: TplStore(1, #0); jump(B_test) + B_test: Eq(TplLoad #0, 0) ? F : T
@@ -416,7 +418,7 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
     return changed;
 }
 
-/* ---- Frame-slot helpers & dead/redundant store elimination ------------- */
+/* ---- Frame-slot helpers & dead/redundant store elimination ---- */
 
 static uint8_t *
 mj_ensure_skip_buf(_PyJitZone *zone, uint8_t **skip_ptr, uint32_t nins)
@@ -476,7 +478,7 @@ mj_ptr_may_alias_cur_frame_slots(const _PyJitIR *ir, _PyJitRef r, int depth)
                 return 1;
             }
             if (ins->field == _PyJIT_FIELD_Frame_slots) {
-                /* P1-10: obj.LoadField(frame, Frame.slots, -1) yields a pointer
+                /* obj.LoadField(frame, Frame.slots, -1) yields a pointer
                  * directly to Frame.slots[]; only a fresh child frame cannot alias. */
                 if (ins->nargs >= 1) {
                     _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
@@ -544,9 +546,9 @@ _PyMethodEffects_InsMayReadFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
         if (_PyJitOp_IsStore(op)) {
             return 0;
         }
-        /* P1-10: raw memory loads (mem.Load*) may read through direct or
-         * derived Frame.slots pointers (LoadField Frame.slots + AddressAt);
-         * prove non-aliasing via mj_ptr_may_alias_cur_frame_slots(). */
+        /* Raw memory loads (mem.Load*) may read through direct or derived
+         * Frame.slots pointers (LoadField Frame.slots + AddressAt); prove
+         * non-aliasing via mj_ptr_may_alias_cur_frame_slots(). */
         if (ir != NULL && ins->nargs >= 1) {
             _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
             if (ins->nargs == 1 && base < ir->nins &&
@@ -2305,8 +2307,8 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
         mj_dom_step_own_close(st, k, local_mask, rewrite, changed, used_in);
         if (ir->ins[k].op == _PyJIT_OP_own_Close) {
-            /* Honor P0-9: any surviving own.Close (even with _PyJIT_CLOSE_NODRAIN)
-             * must not be assumed to preserve local slot type facts. */
+            /* Any surviving own.Close (even with _PyJIT_CLOSE_NODRAIN) must not
+             * be assumed to preserve local slot type facts. */
             st->always_int &= ~local_mask;
             st->always_flt &= ~local_mask;
         }
@@ -4778,7 +4780,7 @@ mj_kz_collect_edge_cb(const MJBlockEdge *edge, void *vctx)
     else {
         /* MJ_EDGE_AUX (body-gate diversion, fast-call continuations, etc.) or
          * unattached guard edge (depart_ins < 0): conservatively transfer
-         * empty known-zero state (P1-11). */
+         * empty known-zero state. */
         mj_kz_meet_target(ec->kz_in, ec->nb, edge->target,
                           empty_kz, &ec->changed);
     }
@@ -4857,8 +4859,8 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
     const _PyJitIR *ir = b->ir;
     int gi = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
-        /* P1-11 + Consolidation 1: Guard edges depart BEFORE instruction k
-         * completes, routed directly via MJBlockEdge.depart_ins. */
+        /* Guard edges depart BEFORE instruction k completes, routed directly
+         * via MJBlockEdge.depart_ins. */
         while (gi < ectx.nguards && ectx.guards[gi].depart_ins == (int)k) {
             mj_kz_meet_target(kz_in, nb, ectx.guards[gi].target,
                               out_kz, changed);
@@ -4990,8 +4992,8 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
         }
     }
     if (!kz_converged) {
-        /* P1-11: optimistic known-zero must-analysis failed to converge;
-         * fail closed by clearing all known-zero facts so no clear is erased. */
+        /* Optimistic known-zero must-analysis failed to converge; fail closed
+         * by clearing all known-zero facts so no clear is erased. */
         memset(kz_in, 0, (size_t)nb * sizeof(uint64_t[2]));
     }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
@@ -5487,9 +5489,8 @@ mj_sink_compute_tpl_alias_mask(const MJMethod *m, const uint8_t *reach,
     return tpl_may_alias_frame;
 }
 
-/* Recovery-aware dead temp-copy store sinking.
- * Honors P0-9: never treats own.Close (even with _PyJIT_CLOSE_NODRAIN) as
- * frame-stable or non-observing. */
+/* Recovery-aware dead temp-copy store sinking; never treats own.Close (even
+ * with _PyJIT_CLOSE_NODRAIN) as frame-stable or non-observing. */
 int
 _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
 {

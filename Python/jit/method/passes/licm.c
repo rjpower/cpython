@@ -1,13 +1,12 @@
-/* Loop-invariant code motion (LICM) for the method JIT
- * (Python/jit/method/passes/licm.c):
- *   - Hoists loop-invariant guards (including metadata-driven
- *     MJ_GFACT_FIELD_CONST guards) and multi-load field chains into a hot
- *     preheader block with cold-edge redirection.
- *   - Hoists natural-loop 2D Py_buffer leases (BufferLeaseAcquire2D /
- *     BufferLeaseRelease) across pure non-reentrant loops with balanced
- *     release on every loop exit and eval-breaker poll edge. */
+/*
+ * Owns loop-invariant code motion of guards, multi-load field chains, and 2D buffer leases for the method JIT.
+ * Layer 1 — target-agnostic loop optimization invoked by the dominator pass after dominator and loop analysis.
+ * Invariant — hoisted guards redirect cold exits and 2D buffer leases balance releases across all exits and eval-breaker polls.
+ * Excludes dominator construction, natural-loop detection, and scalar fact propagation, which live in dom.c and opt.c.
+ */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
@@ -555,7 +554,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
      * and have at least one non-NODRAIN close.  Any slot already known at loop
      * header `h` to hold a counted heap object cannot pass a preheader
      * no-object-close guard, so seed `non_leaf_written` with those slots.
-     * P1-12: iterate to explicit fixpoint convergence (up to MJ_DOM_MAX_SLOTS+1
+     * Iterate to explicit fixpoint convergence (up to MJ_DOM_MAX_SLOTS+1
      * sweeps for a 64-bit monotone bitset) and fail closed if unconverged. */
     uint64_t closed_slots = 0;
     uint64_t non_leaf_written = in_f[h].slot_is_obj & ~in_f[h].slot_is_uncounted;
@@ -576,7 +575,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
         }
     }
     /* Every slot copied into a leaf_close slot must also be guarded at preheader
-     * entry (collect complete transitive closure of copy sources; P1-12). */
+     * entry (collect complete transitive closure of copy sources). */
     uint64_t leaf_close_slots = (loop_can_tpl && nlw_converged)
         ? (closed_slots & ~non_leaf_written) : 0ULL;
     uint64_t need_guard_set = leaf_close_slots;
@@ -635,8 +634,8 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
     }
     uint64_t need_guard = need_guard_set & ~in_f[h].slot_is_uncounted;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-    /* Verifier V63 (P1-12): confirm transitive copy-source closure of
-     * leaf_close_slots is complete and every non-uncounted source is guarded. */
+    /* V63: confirm transitive copy-source closure of leaf_close_slots is
+     * complete and every non-uncounted source is guarded. */
     if (leaf_close_slots != 0) {
         assert((leaf_close_slots & non_leaf_written) == 0);
         assert((leaf_close_slots & ~need_guard_set) == 0);
@@ -685,7 +684,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             const _PyJitIns *ins = &ir->ins[k];
             int sl = -1;
             if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-                /* Opus B2: saturating MJSlotSet tracks 0..127 and saturates >=128. */
+                /* MJSlotSet tracks slots 0..127 and saturates conservatively for >=128. */
                 mj_slotset_add(&ws, sl);
                 continue;
             }

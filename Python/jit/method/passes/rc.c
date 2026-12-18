@@ -1,11 +1,12 @@
-/* Method-JIT refcount / borrow / own.Dup / own.Close optimization passes
- * (Python/jit/method/passes/rc.c):
- *   - Stage 1: borrowed-RC elision & intra/cross-block own.Dup/own.Close
- *     cancellation
- *   - Stage 2: frame-slot liveness, dominator-scoped virtual temps, and
- *     dead-local move elision */
+/*
+ * Owns borrowed-RC elision, own.Dup/own.Close cancellation, and frame-slot virtual-temp lowering for the method JIT.
+ * Layer 1 — target-agnostic ownership and frame-liveness passes run in pre-opt and post-opt stages of the method pipeline.
+ * Invariant — borrowed keepers and frame-slot liveness stay sound across memory-writing instructions, guards, and unconverged liveness.
+ * Excludes IR-level ownership verification, which lives in Python/jit/method/passes/verify.c.
+ */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
 #include "jit_facts.h"              // _PyJIT_FACT_*
@@ -18,7 +19,7 @@
 
 #include "opt.h"
 
-/* ---- Borrowed-RC elision & own.Dup/own.Close cancellation -------------- */
+/* ---- Borrowed-RC elision & own.Dup/own.Close cancellation ---- */
 
 typedef enum {
     MJ_FIXUP_INPLACE_DUP = 0,   // Frame.slots[slot] already holds s; dup in place
@@ -1020,7 +1021,7 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
 }
 
 
-/* ---- Stage 2: Frame-slot liveness, dominator virtual temps & dead-local moves */
+/* ---- Stage 2: Frame-slot liveness, dominator virtual temps & dead-local moves ---- */
 
 typedef struct {
     uint32_t bid;
@@ -1800,7 +1801,7 @@ mj_alloc_reach(MJMethod *m)
 /* Precompute per-block (gen, kill) bitvectors once, then iterate only over
  * 64-bit masks so whole-method liveness is O(N_ins + iters * N_blocks). */
 /* Compute backward frame-local value liveness.  Returns 1 if the fixed point
- * converged, 0 if unconverged or OOM (B07: callers must fail closed on 0 and
+ * converged, 0 if unconverged or OOM (callers must fail closed on 0 and
  * never treat unconverged zero bits as dead). */
 static int
 mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
@@ -2114,7 +2115,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                         if (!mj_compute_frame_liveness(m, live_reach, live_reach_nb,
                                                        nfixed, live_in, live_out, cur_nb))
                         {
-                            /* B07: fail closed when backward liveness does not converge. */
+                            /* Fail closed when backward liveness does not converge. */
                             live_in = NULL;
                             live_out = NULL;
                         }
@@ -2175,7 +2176,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
     return changed;
 }
 
-/* ---- Whole-method CFG/IR optimization entry point ---------------------- */
+/* ---- Whole-method CFG/IR optimization entry point ---- */
 
 static int
 mj_has_any_hot_dup(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,

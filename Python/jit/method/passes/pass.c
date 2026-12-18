@@ -1,5 +1,9 @@
-/* Declarative optimization pass registry and pipeline driver for the method JIT
- * (Python/jit/method/passes/pass.c). */
+/*
+ * Owns the declarative optimization pass registry and pipeline driver for the method JIT.
+ * Layer 1 — orchestrates method CFG/IR passes, cached dominator lifetimes, and per-pass verification.
+ * Invariant — passes claiming no CFG change or dominator preservation are verified against CFG fingerprints and fresh dominator builds.
+ * Excludes individual pass implementations, which live in sibling files under Python/jit/method/passes/.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
@@ -98,7 +102,7 @@ mj_pass_ensure_requires(MJMethod *m, MJPassCtx *ctx, uint16_t requires)
             ctx->valid_an |= MJ_AN_DOM_IDOM;
         }
         else {
-            /* B21: fail closed when dominator fixed point did not converge. */
+            /* Fail closed when dominator fixed point did not converge. */
             ctx->dt.idom[ctx->dt.root] = -1;
             ctx->valid_an &= ~(uint16_t)(MJ_AN_DOM | MJ_AN_DOM_IDOM);
         }

@@ -1,9 +1,9 @@
-/* Assert/debug-mode CFG-SSA and ownership verifier for the method JIT
- * (Python/jit/method/passes/verify.c).
- *
- * Compiled as a full structural verifier when assertions or Py_DEBUG are
- * enabled (!defined(NDEBUG) || defined(Py_DEBUG)); release builds use an
- * inline no-op stub in Python/jit/method/internal.h. */
+/*
+ * Owns assert-mode CFG-SSA, template-slot, virtual-iterator, guard-coupling, and ownership verification for the method JIT.
+ * Layer 1 — debug-gated structural verifier invoked after expansion, each pipeline pass, and before codegen.
+ * Invariant — every reachable block, guard edge, viter region, and owned SSA ref is checked without mutating the IR.
+ * Excludes the release-build no-op stub, which lives in Python/jit/method/internal.h.
+ */
 
 #include "Python.h"
 #include "jit_facts.h"
@@ -571,9 +571,9 @@ mj_verify_block_ir(const MJMethod *m, const MJBlock *b,
                                 bi, k, (long long)cimm);
                 /* Rule V58 & V63: _PyJIT_CLOSE_SAFE_DEALLOC must always imply
                  * _PyJIT_CLOSE_NODRAIN and an independently reconstructible
-                 * non-deallocating operand proof (P1-05).  Any own.Close
-                 * without SAFE_DEALLOC (including plain NODRAIN) must be
-                 * classified as a frame-slot and heap effect barrier (P0-9). */
+                 * non-deallocating operand proof.  Any own.Close without
+                 * SAFE_DEALLOC (including plain NODRAIN) must be classified
+                 * as a frame-slot and heap effect barrier. */
                 if ((cimm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0) {
                     MJ_VERIFY_CHECK((cimm & _PyJIT_CLOSE_NODRAIN) != 0,
                                     "B%u %%%u (V58): own.Close SAFE_DEALLOC without NODRAIN (imm=%lld)",
@@ -1261,7 +1261,7 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 mj_tpl_bits_set(&cur, ins->imm);
             }
         }
-        /* B23: check implicit fast-return tpl_slot reads at block exit. */
+        /* Check implicit fast-return tpl_slot reads at block exit. */
         if (b->has_fast_ret >= 1) {
             MJ_VERIFY_CHECK(
                 mj_tpl_bits_has(cur, b->fast_ret_slot0),
@@ -1408,7 +1408,7 @@ mj_verify_ref_only_closed(const MJBlock *b, uint32_t def_k)
     return saw_close;
 }
 
-/* P2-10: Check whether block `b` contains actual def-use guard chains verifying
+/* Check whether block `b` contains actual def-use guard chains verifying
  * `it_slot` holds an exact PyTuple_Type (out_type) and Tuple_size == 2 (out_size). */
 static void
 mj_verify_capture_pair_guards_in_block(const MJBlock *b, int16_t it_slot,
@@ -1478,9 +1478,9 @@ mj_verify_capture_pair_guards_in_block(const MJBlock *b, int16_t it_slot,
  *            virtual region (including header_bid) routes through
  *            has_viter_divert -> viter_mat_id == vid before any interpreter
  *            exit, and pair-captured viters guard exact PyTuple_Type +
- *            Tuple_size == 2 on it_slot via a real def-use guard chain (P2-10).
+ *            Tuple_size == 2 on it_slot via a real def-use guard chain.
  *   V62:     verify retained-result loop target immutability for MJ_VITER_ZIP2
- *            (dst0_slot, dst1_slot) and MJ_VITER_ENUM (dst1_slot) (P1-13). */
+ *            (dst0_slot, dst1_slot) and MJ_VITER_ENUM (dst1_slot). */
 static void
 mj_verify_viter_region_v55(const MJMethod *m, int vid,
                            const MJVirtualIterLoop *vl,
@@ -1549,8 +1549,8 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
         }
     }
 
-    /* V57a (P2-10): Pair-captured viter headers must guard exact PyTuple_Type
-     * and Tuple_size == 2 on it_slot via an actual def-use guard chain before
+    /* V57a: Pair-captured viter headers must guard exact PyTuple_Type and
+     * Tuple_size == 2 on it_slot via an actual def-use guard chain before
      * entering step_bid (also checks LICM preheader if hoisted post-expand). */
     if (uses_pair) {
         const MJBlock *hb = &m->blocks[vl->header_bid];
@@ -1575,7 +1575,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
                         has_tuple_guard, has_size_guard);
     }
 
-    /* V62 (P1-13): Retained-result target immutability for ZIP2 and ENUM. */
+    /* V62: Retained-result target immutability for ZIP2 and ENUM. */
     if (vl->has_unpack2 &&
         (vl->kind == MJ_VITER_ZIP2 || vl->kind == MJ_VITER_ENUM))
     {
@@ -1693,7 +1693,7 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
             return;
         }
         /* V59: Always traverse _PyMethodOpt_BlockForEachEdge including on
-         * EXIT_DISPATCH, EXIT_RAISE, and EXIT_REDIRECT blocks (P1-2). */
+         * EXIT_DISPATCH, EXIT_RAISE, and EXIT_REDIRECT blocks. */
         _PyMethodOpt_BlockForEachEdge(b, mj_verify_viter_edge_cb, &vctx);
         if (vctx.bad_to >= 0) {
             vctx.bad_from = (int32_t)bi;

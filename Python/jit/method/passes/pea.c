@@ -1,13 +1,12 @@
-/* Partial Escape Analysis (PEA) — non-escaping tuple, list, and shaped
- * instance sinking + post-PEA inline 2/3-tuple lowering
- * (Python/jit/method/passes/pea.c).
- *
- * Unified MJPeaRegion / MJPeaCtx engine parameterized by MJPeaKind:
- *   - PEA-1  (MJ_PEA_KIND_TUPLE): obj.AllocTuple + Tuple.items scalarization
- *   - PEA-2B (MJ_PEA_KIND_LIST):  fixed-length BuildList / embedded list
- *   - PEA-2A (MJ_PEA_KIND_INST):  MJ_TERM_ALLOC_INIT small shaped instances */
+/*
+ * Owns partial escape analysis and scalarization for tuples, fixed-length lists, and shaped instances, plus post-PEA 2/3-tuple lowering.
+ * Layer 1 — target-agnostic escape region discovery, cold-exit materialization, and block rebuilding in the method pass pipeline.
+ * Invariant — every escaping edge or dropped spill is proven unreachable or materialized before any frame observation or cold exit.
+ * Excludes generic container specialization during expansion, which lives in Python/jit/method/special_containers.c.
+ */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_ceval.h"
 #include "pycore_code.h"
 #include "pycore_dict.h"
@@ -32,7 +31,7 @@
 #include "expand.h"
 #include "opt.h"
 
-/* ---- Unified PEA Types & Tag Model ------------------------------------- */
+/* ---- Unified PEA Types & Tag Model ---- */
 
 #define MJ_PEA_TERM_EXIT0  (UINT16_MAX - 1)
 #define MJ_PEA_TERM_EXIT   UINT16_MAX
@@ -231,7 +230,7 @@ typedef struct {
     uint8_t *has_afb_off;
     _PyJitRef *guard_off_ref;
     int64_t *guard_off_val;
-    int32_t *guard_off_gidx;    /* exact shape guard_idx (fixes P1-1) */
+    int32_t *guard_off_gidx;    /* exact shape guard_idx for shape-check binding */
     int record_exits;
 
     MJPeaBlkState bs;
@@ -424,7 +423,7 @@ mj_pea_patch_exit_edge(MJMethod *m, const MJPeaExit *ge, int32_t new_tgt)
     }
 }
 
-/* ---- Compact IR Emit & Block Rebuild Helpers --------------------------- */
+/* ---- Compact IR Emit & Block Rebuild Helpers ---- */
 
 static inline _PyJitRef
 mj_pea_emit_const(_PyJitIR *nir, uint8_t rep, int64_t imm)
@@ -597,7 +596,7 @@ _PyMethodJit_HoistBodyGate(MJMethod *m, uint32_t src_bid, int32_t host_bid)
     }
 }
 
-/* ---- Shared CFG, Gate-Host, Cold-Exit, and Clone Helpers --------------- */
+/* ---- Shared CFG, Gate-Host, Cold-Exit, and Clone Helpers ---- */
 
 static int32_t
 mj_pea_find_internal_gate_host(const MJMethod *m, uint32_t prod_bid)
@@ -1321,7 +1320,7 @@ mj_pea_clone_block(MJMethod *m, uint32_t src_bid)
     return dst_bid;
 }
 
-/* ---- Unified Region Ops (can_enter, add_blk, add_exit, verify, clone) -- */
+/* ---- Unified Region Ops (can_enter, add_blk, add_exit, verify, clone) ---- */
 
 typedef struct {
     const MJMethod *m;
@@ -1358,7 +1357,7 @@ mj_pea_hot_reach_edge_cb(const MJBlockEdge *edge, void *vctx)
 /* Helper: test if hot CFG (including hot guard edges, ignoring edges through
  * `avoid_bid`) reaches `dst_bid` from `src_bid`.
  * Returns 1 if reachable, 0 if not reachable, -1 on allocation failure so
- * callers fail closed (P1-04). */
+ * callers fail closed. */
 static int
 mj_pea_hot_reaches_avoid(const MJMethod *m, uint32_t src_bid, uint32_t dst_bid,
                          int32_t avoid_bid)
@@ -2353,9 +2352,9 @@ mj_pea_spill_prop_term_edges(MJPeaSpillCtx *sc, const MJBlock *bb,
     mj_pea_spill_prop(sc, aux[MJ_AUX_DIVERT], cur);
 }
 
-/* P1-3: exact forward reachability proof that no dropped dead-spill tpl_slot
- * can reach any TplLoad, fast_ret_slot*, or MJ_TERM_MATERIALIZE in ANY
- * reachable successor block (region, non-region, or cold) before overwrite. */
+/* Exact forward reachability proof that no dropped dead-spill tpl_slot can
+ * reach any TplLoad, fast_ret_slot*, or MJ_TERM_MATERIALIZE in any reachable
+ * successor block (region, non-region, or cold) before overwrite. */
 static int
 mj_pea_verify_dead_spills(const MJPeaCtx *ctx)
 {
@@ -2800,7 +2799,7 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
     return 0;
 }
 
-/* ---- Unified Instruction Stepping (Common + Per-Kind Object Rules) ----- */
+/* ---- Unified Instruction Stepping (Common + Per-Kind Object Rules) ---- */
 
 /* Return: 1 handled, 0 not handled (fall through), -1 reject candidate. */
 static int
@@ -4240,7 +4239,7 @@ mj_pea_classify_block(MJPeaCtx *ctx, MJPeaBlk *rb,
     return 1;
 }
 
-/* ---- Unified Block Rebuilder (Tuple, List, Instance) ------------------- */
+/* ---- Unified Block Rebuilder (Tuple, List, Instance) ---- */
 
 static int
 mj_pea_inst_emit_off_guard(MJPeaCtx *ctx, MJBlock *b, uint32_t bid,
@@ -4601,7 +4600,7 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
     return 0;
 }
 
-/* ---- Adapter 1: Tuple Parse + Cold Materialization + Commit ------------ */
+/* ---- Adapter 1: Tuple Parse + Cold Materialization + Commit ---- */
 
 static int
 mj_pea_tuple_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
@@ -4938,7 +4937,7 @@ mj_pea_tuple_rewrite_producer(MJPeaCtx *ctx, const uint16_t *elem_tpl)
     }
 }
 
-/* ---- Adapter 2: List Parse + Cold Materialization + Producer Rewrite --- */
+/* ---- Adapter 2: List Parse + Cold Materialization + Producer Rewrite ---- */
 
 static int
 mj_pea_list_find_slot_stores(const _PyJitIR *ir, int32_t slot_k,
@@ -5378,7 +5377,7 @@ mj_pea_list_rewrite_producer(MJPeaCtx *ctx, const uint16_t *elem_tpl)
     }
 }
 
-/* ---- Adapter 3: Shaped Instance Parse + Cold Materialization ----------- */
+/* ---- Adapter 3: Shaped Instance Parse + Cold Materialization ---- */
 
 static PyValue
 mj_pea_alloc_shaped_instance(PyValueBorrow tp_word,
@@ -6015,7 +6014,7 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
     return 0;
 }
 
-/* ---- Unified Commit + Driver ------------------------------------------- */
+/* ---- Unified Commit + Driver ---- */
 
 static int
 mj_pea_commit(MJPeaCtx *ctx)
@@ -6437,7 +6436,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
     else if (eb->term == MJ_TERM_MATERIALIZE) {
         /* Inlined callee: reuse a compatible non-raise MJ_TERM_MATERIALIZE exit
          * from every hot predecessor's counter/guard cold path, verifying exact
-         * frame-chain, resume_cw, ownership, and template-layout match (P1-03). */
+         * frame-chain, resume_cw, ownership, and template-layout match. */
         const MJMatDesc *ref_md = eb->u.materialize.desc;
         if (ref_md == NULL) {
             return 0;
@@ -6722,7 +6721,7 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
                     : MJ_PASS_UNCHANGED;
 }
 
-/* ---- Post-PEA inline lowering for escaping 2/3-tuple alloc & track ----- */
+/* ---- Post-PEA inline lowering for escaping 2/3-tuple alloc & track ---- */
 
 static void
 mark_term_live_refs(const MJBlock *b, uint32_t limit, uint8_t *live)

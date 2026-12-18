@@ -1,8 +1,12 @@
-/* CFG dominator tree, natural loop detection, cold-rejoin analysis,
- * block guard compaction, and local DCE for the method JIT
- * (Python/jit/method/passes/dom.c). */
+/*
+ * Owns CFG edge helpers, dominator/loop/cold-rejoin analysis, guard compaction, and local DCE for the method JIT.
+ * Layer 1 — shared target-agnostic CFG infrastructure and cached dominator queries for method optimization passes.
+ * Invariant — CFG rewrites go through unified edge helpers and dominator fixed-point analysis fails closed on non-convergence.
+ * Excludes cross-block IR optimization, refcount elision, and LICM, which live in sibling pass files.
+ */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
 #include "pycore_ir_outcomes.h"
@@ -888,7 +892,7 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         const _PyJitIns *ins = &ir->ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-            /* Opus B2: saturating MJSlotSet tracks 0..127 and saturates >=128. */
+            /* MJSlotSet tracks slots 0..127 and saturates conservatively for >=128. */
             mj_slotset_add(&ws, sl);
             continue;
         }
@@ -1723,7 +1727,7 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     }
     if ((flags & MJ_DOM_F_IDOM) || has_be || has_cold_rejoin) {
         if (!_PyMethodOpt_DomComputeIdom(dt, cfg_has_be)) {
-            /* B21: fail closed when dominator fixed point does not converge. */
+            /* Fail closed when dominator fixed point does not converge. */
             dt->idom[dt->root] = -1;
             return 0;
         }

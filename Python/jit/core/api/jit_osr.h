@@ -1,3 +1,10 @@
+/*
+ * Owns shared OSR backedge counter slots, patch-site records, and cross-tier OSR queries.
+ * Layer 2 — bridges Method JIT, Trace JIT, and Target patching without coupling Method and Trace internals.
+ * Invariant — backedge sites record counter, gate, trampoline, and bypass addresses before hot-code sealing.
+ * Excludes trace admission policy, counter allocation, and trace linking, which live in trace/manager.c.
+ */
+
 #ifndef Py_JIT_CORE_API_OSR_H
 #define Py_JIT_CORE_API_OSR_H
 #ifdef __cplusplus

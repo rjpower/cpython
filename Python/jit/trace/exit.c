@@ -1,27 +1,20 @@
-/* A compiled trace's exits, its stress modes and its test entry
- * (Include/internal/pycore_trace.h; pyjit/design/jit.md 6.5, 6.10).
- *
- * An exit's handler (Python/trace_x64.c) saves the trace's registers and
- * calls _PyTrace_Exit(), which turns the values of the exit's snapshot into
- * the interpreter state of the word the exit resumes at.
- *
- * The dirty homes: a home the trace writes stays in its value's register or
- * spill slot until an exit stores it; meanwhile the frame's slot still holds
- * the old owner, which the trace has already closed.  That is sound because
- * nothing reads the homes in that window: the collector runs only at polls
- * (jit.md 2.8), which exit first, Python runs only after trace.Flush, and a
- * deallocator reads no home and runs no Python.  What a deallocation would
- * run goes to the finalizer queue, whose pushes from a release never run
- * their entry, even when the queue cannot grow (Python/finalizer_queue.c),
- * so _PyTrace_Dealloc() can test the queue after the deallocation.  The exit stores every dirty home over its
- * slot without closing what the slot held; a committed home (stored by a
- * trace.Flush since its last write) is not stored again, so that a write
- * through f_locals during a call stays.
- *
- * A continuation exit (CONT) then runs the rest of the word's template in
- * the evaluation mode and resumes where the template leaves: the next word,
- * a target, the frame's return_pc, or the error routine at a raise.  The
- * frame's disturbed bit is taken first: the template reads the homes. */
+/*
+ * Owns compiled trace exit handling, dirty-home restoration, and test entry.
+ * Layer 1 — reconstructs interpreter frame state from exit snapshots and continuation exits.
+ * Invariant — dirty homes store over old slots without closing them; committed homes are skipped.
+ * Excludes backend exit stub register saving, which lives under Python/jit/backends/.
+ */
+
+/* Exit reconstruction notes (Include/internal/pycore_jit_trace.h;
+ * pyjit/design/jit.md 6.5, 6.10):
+ * An exit handler (Python/jit/backends/<arch>/trace.c) saves trace
+ * registers and calls _PyTrace_Exit(), turning the exit snapshot into the
+ * interpreter state at the resume word.  Dirty homes remain in registers or
+ * spill slots while the frame slot still holds the closed old owner; this is
+ * sound because GC polls exit first, Python runs only after trace.Flush,
+ * and finalizers pushed from releases queue into Python/finalizer_queue.c
+ * without running during deallocation.  CONT exits finish the word's
+ * template in evaluation mode after taking the frame's disturbed bit. */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
@@ -84,7 +77,7 @@ home_word(const _PyTraceExitHome *home, uint64_t bits)
     Py_UNREACHABLE();
 }
 
-/* A virtual frame of an exit's stack (Python/trace_vframe.c): its frame
+/* A virtual frame of an exit's stack (Python/jit/trace/passes/vframe.c): its frame
  * under prev, which the trace's guards gave room, with the function (an
  * owner it takes), then prev's links to it: prev waits at its call word,
  * the frame's result goes to its return slot and prev goes on at its return
@@ -475,7 +468,7 @@ _PyTrace_OwnedObjectOfWord(uint64_t word)
     return (uint64_t)(uintptr_t)_PyValue_ObjectOwnerSteal(owner);
 }
 
-/* ---- Test entry --------------------------------------------------------- */
+/* ---- Test entry ---- */
 
 Py_IR_TAIL_CC PyValue _PyTrace_TestEnter(Py_IR_TAIL_PARAMS);
 

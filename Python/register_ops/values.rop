@@ -1,4 +1,4 @@
-// P1: constants, local bindings, saved locals, residual moves, origins
+// Constants, local bindings, saved locals, residual moves, and origins.
 
 // The arm is the kind of constant, chosen by the lowering: Pool, the
 // code's constant `index`; Small, the immediate int `index`; Common, the

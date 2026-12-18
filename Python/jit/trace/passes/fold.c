@@ -1,28 +1,17 @@
-/* The emitter (Include/internal/pycore_jit_pass.h): the rule driver
-   that every instruction a builder emits passes through, the analyses it
-   keeps as it appends, and the fold, CSE and guard rules (jit.md 6.8).
+/*
+ * Owns the emit-time rule driver for folding, CSE, guard elision, and loop-invariant hoisting.
+ * Layer 1 — runs incrementally as builders append instructions to trace IR.
+ * Invariant — every earlier instruction dominates later ones; pure values and facts carry across trace.Loop.
+ * Excludes load CSE and store-to-load forwarding, which live in Python/jit/trace/passes/mem.c.
+ */
 
-   A trace is a line with one loop, so every earlier instruction dominates
-   a later one, and these rules run as the trace is emitted, as LuaJIT's
-   FOLD, CSE and forwarding do:
-   - fold: a pure op on constants is the constant it computes (the
-     builtin arithmetic as the backend computes it, else the row's
-     out-of-line copy); a test row whose operands' facts decide it is the
-     Bool it gives;
-   - cse: an op the op table declares pure (and a constant) is the earlier
-     instruction that computes the same;
-   - guards: a trace.Guard on a Bool that the trace has proven (an earlier
-     guard on it or on its negation, or its test facts) is dropped and
-     recorded for the verifier.  A guard is a compare over loads, so this
-     is guard elimination as CSE of compares: a write to a field in a
-     fact's definition makes the next load of it new, the compare new, and
-     the guard stay;
-   - load CSE and forwarding (Python/trace_mem.c).
-   Pure values and facts survive trace.Loop; what loads know does not,
-   unless the loop is peeled: then the loop takes a value from before
-   trace.Loop, pure or loaded, only where it is invariant (below).
-
-   Tracing is compiled out where the JIT is not supported. */
+/* Rule overview (pyjit/design/jit.md §6.8; jit_trace_pass.h):
+ * - fold: pure ops on constants and test rows decided by facts;
+ * - cse: pure ops matching an earlier identical instruction;
+ * - guards: trace.Guard on a Bool already proven by an earlier guard or facts;
+ * - load CSE and forwarding: Python/jit/trace/passes/mem.c.
+ * Pure values and facts survive trace.Loop; what loads know does not unless
+ * the loop is peeled, in which case invariant loads carry across trace.Loop. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
@@ -33,7 +22,7 @@
 
 #include <string.h>
 
-/* ---- Constant arithmetic ---------------------------------------------- */
+/* ---- Constant arithmetic ---- */
 
 static int
 is_const(const _PyJitIR *ir, _PyJitRef r)
@@ -87,7 +76,7 @@ _PyTraceEmit_FoldCases(const _PyTraceEmitter *em, int op, const _PyJitRef *args,
     return fold_const(em->ir, op, args, nargs, index, value);
 }
 
-/* ---- The rules --------------------------------------------------------- */
+/* ---- The rules ---- */
 
 /* The rep of a pure op's result: its row's, or its first operand's */
 static uint8_t
@@ -473,7 +462,7 @@ _PyTraceRule_Guard(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     return _PyTRACE_DROPPED;
 }
 
-/* ---- Invariants of a peeled loop -------------------------------------- */
+/* ---- Invariants of a peeled loop ---- */
 
 static int
 heap_load_written(const _PyTraceEmitter *em, uint32_t x, uint32_t from, uint32_t to)
@@ -598,7 +587,7 @@ _PyTraceEmit_Rule(int op, int i)
     return &_PyTrace_Rules[_PyTrace_RuleOrder[_PyTrace_RuleStart[op] + i]];
 }
 
-/* ---- The emitter ------------------------------------------------------- */
+/* ---- The emitter ---- */
 
 _PyTraceEmitter *
 _PyTraceEmit_New(_PyJitIR *ir, unsigned passes)
@@ -749,7 +738,7 @@ _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v)
     }
     /* Only a word that owns no count is a constant: NULL, or the result of
      * a pure row (an inline number or an immortal object), which its bits
-     * prove (trace_facts.c) */
+     * prove (Python/jit/ir/facts.c) */
     _PyJitNode n = _PyJitB_trace_Const(v);
     n.ins.rep = rep;
     n.ins.own = rep == _PyJIT_REP_WORD ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_NONE;

@@ -1,6 +1,9 @@
-/* Single-owner per-interpreter configuration parsing for the Method JIT,
- * Trace JIT, Register CFG compiler, and diagnostic logger
- * (Include/internal/pycore_jit_config.h). */
+/*
+ * Owns per-interpreter JIT, trace, RegCFG, and logging option parsing at startup.
+ * Layer 2 — validates -X options and environment variables into _PyJitConfig on interpreter init.
+ * Invariant — invalid option values fail closed with a PyStatus error and respect config->use_environment.
+ * Excludes runtime admission decisions and diagnostic emission, which live in core/policy.c and core/log.c.
+ */
 
 #include "Python.h"
 #include "pycore_initconfig.h"      // _Py_GetEnv(), _Py_get_xoption(), _PyStatus_ERR()

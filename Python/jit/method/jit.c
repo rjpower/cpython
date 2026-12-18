@@ -1,9 +1,9 @@
-/* The direct-lowering flat-CFG SSA method JIT driver (Python/method_jit.c).
- *
- * Drives method planning (Python/method_plan.c), generic .rop template
- * expansion (Python/method_expand.c), and CFG code generation
- * (Python/method_codegen.c), manages _PyTraceSite OSR slots, word diversion,
- * and provides compact runtime helpers called from method-JIT native code. */
+/*
+ * Owns the Method JIT compilation driver, OSR site tracking, word diversion, and runtime helpers.
+ * Layer 1 — orchestrates planning, expansion, passes, and Layer 2 codegen for a _PyCodeExec unit.
+ * Invariant — watched-dict cells and direct-call site links remain consistent across invalidation and unit teardown.
+ * Excludes target-specific machine emission and generic core memory management.
+ */
 
 #include "Python.h"
 #include "pycore_ceval.h"
@@ -31,7 +31,7 @@
 #include "jit_intrinsic_emit.h"
 #include "internal.h"
 
-/* ---- Runtime helpers called from method-JIT generated code ------------- */
+/* ---- Runtime helpers called from method-JIT generated code ---- */
 
 PyValue
 _PyMethodJit_BoxTuple2(PyThreadState *Py_UNUSED(tstate),
@@ -264,7 +264,7 @@ _PyMethodJit_AllocInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return self_o;
 }
 
-/* ---- Per-interpreter watched-dict invalidation registry ---------------- */
+/* ---- Per-interpreter watched-dict invalidation registry ---- */
 
 #define MJ_GLOBAL_WATCH_BUCKETS 256
 
@@ -656,7 +656,7 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
     }
 }
 
-/* ---- Monomorphic direct-call site patching lifecycle ------------------- */
+/* ---- Monomorphic direct-call site patching lifecycle ---- */
 
 static const void *
 mj_call_site_target(const _PyCodeExec *exec, uint8_t kind)
@@ -821,7 +821,7 @@ _PyMethodJit_UnlinkCallSites(_PyJitUnit *unit)
     meta->ncall_sites = 0;
 }
 
-/* ---- Diversion and metadata lifecycle ---------------------------------- */
+/* ---- Diversion and metadata lifecycle ---- */
 
 int
 _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
@@ -1173,7 +1173,7 @@ fail:
     return NULL;
 }
 
-/* ---- CFG construction helpers ------------------------------------------ */
+/* ---- CFG construction helpers ---- */
 
 int32_t
 _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
@@ -1369,7 +1369,7 @@ annotate_osr_site_inline_flags(MJMethod *m)
     }
 }
 
-/* ---- Diagnostic dumping via _PyJitLog_* -------------------------------- */
+/* ---- Diagnostic dumping via _PyJitLog_* ---- */
 
 static void
 mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)

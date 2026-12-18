@@ -1,4 +1,9 @@
-/* The facts of a trace's values (Python/jit/ir/api/jit_facts.h). */
+/*
+ * Owns monotonic value-fact propagation, fact queries, and fact-consistency verification.
+ * Layer 1 — implements ir/api/jit_facts.h over shared SSA IR instructions and snapshot homes.
+ * Invariant — facts grow monotonically per value root and every verifier check fails closed with a message.
+ * Excludes heap-version CSE and trace-pass ownership checks, which live in trace/passes/.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
@@ -673,7 +678,7 @@ _PyJitFacts_Test(const _PyJitFacts *f, _PyJitRef cond, uint32_t at)
     return none && info->sufficient_decides ? 0 : -1;
 }
 
-/* ---- The verifier's proofs -------------------------------------------- */
+/* ---- The verifier's proofs ---- */
 
 static int
 fail(char *msg, size_t size, const char *format, ...)

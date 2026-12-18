@@ -1,5 +1,5 @@
 // What the x86-64 backend adds to each machine op (machine.rop): the family
-// function in Python/trace_x64.c that encodes it, and the fixed registers it
+// function in Python/jit/backends/x86_64/trace.c that encodes it, and the fixed registers it
 // writes beyond its result and the emitter's scratch registers (r10, r11,
 // xmm14, xmm15).
 //

@@ -1,5 +1,9 @@
-/* x86-64 DWARF/ELF unwind and code-memory target descriptors
- * (Include/internal/pycore_jit_unwind.h, Include/internal/pycore_jit_memory.h). */
+/*
+ * Owns x86-64 DWARF/ELF unwind and executable code-reservation target descriptors.
+ * Layer 3 — supplies _PyJitUnwind_Target and _PyJIT_CODE_{RESERVATION_SIZE,MAX_SPAN} for x86-64.
+ * Invariant — the 512 MiB code reservation and < 2 GiB max span keep all text-to-JIT calls within signed rel32 reach.
+ * Excludes ELF/DWARF FDE serialization and virtual memory allocation, which live in Python/jit/core/{unwind,memory}.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_unwind.h"

@@ -1,3 +1,10 @@
+/*
+ * Owns internal PyValue arithmetic, comparison, container, and attribute protocol dispatchers.
+ * Layer 1 — value-native equivalents of CPython abstract object protocol functions.
+ * Invariant — callers keep all borrowed operands alive across potential Python slot execution.
+ * Excludes out-of-line dispatcher bodies, which live in Objects/value_ops.c.
+ */
+
 #ifndef Py_INTERNAL_VALUE_OPS_H
 #define Py_INTERNAL_VALUE_OPS_H
 #ifdef __cplusplus

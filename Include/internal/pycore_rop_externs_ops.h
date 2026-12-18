@@ -1,6 +1,10 @@
-/* Shared ROP leaf extern declarations and inline helpers:
- * numeric.rop, add.rop, items.rop, iteration.rop, displays.rop, tests.rop,
- * truth.rop, text.rop, values.rop, patterns.rop, lib/arith.rop, lib/val.rop. */
+/*
+ * Owns arithmetic, container, iteration, and slicing ROP leaf declarations and helpers.
+ * Layer 1 — runtime leaf interface backing numeric, item, iteration, display, and pattern .rop files.
+ * Invariant — every fast inline path either returns an owned PyValue or falls back cleanly with error state intact.
+ * Excludes out-of-line operator leaves, which live in Python/rop_externs_ops.c.
+ */
+
 #ifndef Py_INTERNAL_ROP_EXTERNS_OPS_H
 #define Py_INTERNAL_ROP_EXTERNS_OPS_H
 #ifdef __cplusplus

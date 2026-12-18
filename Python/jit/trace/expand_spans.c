@@ -1,8 +1,9 @@
-/* Span and call-operand expansion for the log compiler's template walker
- * (Python/trace_expand.c, Python/trace_build.h; pyjit/design/jit.md §6.3).
- *
- * A span operand's count is a constant of the word, so the compiler expands
- * a span's ops once per element, with the homes the word names. */
+/*
+ * Owns span-operand, residual-op, and polymorphic attribute/method expansion.
+ * Layer 1 — lowers constant-count spans, span builders, and poly snapshots into trace IR.
+ * Invariant — span counts are compile-time constants and poly tables are snapshotted safely.
+ * Excludes core template control flow (expand.c) and call continuations (expand_calls.c).
+ */
 
 #include "Python.h"
 #include "pycore_dict.h"         // PyDictValues
@@ -440,7 +441,7 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op)
     return 0;
 }
 
-/* ---- Value-span gathering & residual helpers -------------------------- */
+/* ---- Value-span gathering & residual helpers ---- */
 
 /* Find a block in template t that takes 1 parameter (%z: O) and writes dst
  * (_PyJIT_TPL_HOME_WRITE), returning its block index and param value id. */
@@ -1136,9 +1137,9 @@ _PyTraceExpand_ResidualOp(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
-/* ---- Inline polymorphic attribute & method expansion ------------------
- *
- * Expand GetAttr.PolyShape[_TL], GetAttr.PolyInstance[_TL], and
+/* ---- Inline polymorphic attribute & method expansion ---- */
+
+/* Expand GetAttr.PolyShape[_TL], GetAttr.PolyInstance[_TL], and
  * GetMethod.PolyMethod[_TTL] directly into branchless polymorphic trace IR
  * from a compile-time snapshot of the site's poly table.  This avoids both
  * the out-of-line C helper call and the false virtual-frame escape caused by

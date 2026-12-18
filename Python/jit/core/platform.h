@@ -1,3 +1,10 @@
+/*
+ * Owns the OS abstraction boundary for JIT virtual memory, W^X protection, icache flush, unwind, and gdb.
+ * Layer 2 — isolates OS-specific syscalls behind _PyJitOs_* hooks consumed by memory.c and unwind.c.
+ * Invariant — per-thread hardware W^X write scopes nest symmetrically on the calling thread.
+ * Excludes page/slab allocation policy and DWARF encoding, which live in memory.c and unwind.c.
+ */
+
 #ifndef Py_JIT_CORE_PLATFORM_H
 #define Py_JIT_CORE_PLATFORM_H
 #ifdef __cplusplus
@@ -16,9 +23,6 @@ extern "C" {
 #include <stddef.h>
 #include <stdint.h>
 
-/* OS-platform primitives for Python/jit/core/memory.c and unwind.c,
- * implemented per OS in Python/jit/core/platform/<os>.c. */
-
 /* Protection flags passed to _PyJitOs_Protect(). */
 enum {
     _PyJIT_OS_PROT_NONE  = 0,
@@ -29,7 +33,7 @@ enum {
 
 struct jit_code_entry;
 
-/* ---- Text & virtual-memory primitives ----------------------------------- */
+/* ---- Text and virtual-memory primitives ---- */
 
 /* Return the OS virtual memory page size in bytes, or 0 on failure. */
 extern size_t _PyJitOs_PageSize(void);
@@ -84,7 +88,7 @@ extern int _PyJitOs_NeedsSeparateDataPages(void);
 extern void *_PyJitOs_AllocDataPages(size_t size);
 extern void _PyJitOs_FreeDataPages(void *addr, size_t size);
 
-/* ---- Unwind & debugger primitives --------------------------------------- */
+/* ---- Unwind and debugger primitives ---- */
 
 /* Register / deregister a zero-terminated CIE+FDE .eh_frame buffer with the
  * platform unwinder (libgcc table pointer on Linux; Apple libunwind FDE

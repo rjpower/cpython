@@ -1,8 +1,10 @@
-/* Shared ROP leaf declarations and minimal inline leaf helpers used by both
- * the evaluator (Python/ceval_shared.h) and the trace IR op table
- * (Python/trace_ir.c -> Python/generated_trace_ops.c.h).
- *
- * Domain extern headers are included in dependency order. */
+/*
+ * Owns the ordered umbrella include of all domain ROP leaf headers.
+ * Layer 1 — shared by the interpreter evaluator and Python/jit/ir/ir.c via generated_jit_ops.c.h.
+ * Invariant — domain extern headers are included in strict dependency order with zero circularity.
+ * Excludes individual leaf definitions, which live in Python/rop_externs_*.c and pycore_rop_externs_*.h.
+ */
+
 #ifndef Py_INTERNAL_ROP_LEAVES_H
 #define Py_INTERNAL_ROP_LEAVES_H
 #ifdef __cplusplus

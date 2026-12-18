@@ -1,7 +1,8 @@
-/* Single-owner cross-tier optimization policy (jit_policy.h):
- *   - Register-IR lowering tier (fast 1-pass vs full optimization)
- *   - Method-JIT eligibility, warmup, Tier-1/Tier-2 promotion, budget scaling
- *   - Cross-tier Trace-JIT root admission gate
+/*
+ * Owns cross-tier lowering mode selection, Method warmup/promotion decisions, and Trace root gating.
+ * Layer 2 — implements core/api/jit_policy.h using code flags, live code-byte budgets, and compile caps.
+ * Invariant — policy state increments jit_policy_gen monotonically and scales warmup cleanly under budget pressure.
+ * Excludes loop-level trace admission and OSR blacklisting, which live in trace/policy.c.
  */
 
 #include "Python.h"

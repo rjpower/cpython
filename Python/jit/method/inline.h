@@ -1,5 +1,9 @@
-/* Private cross-TU definitions for the method-JIT small-callee inliner
- * (Python/jit/method/inline_{plan,vframe,call}.c). */
+/*
+ * Owns cross-TU virtual-frame state and interfaces for the small-callee inliner.
+ * Layer 1 — shared by inline planning, virtual-frame expansion, and call-arm emission.
+ * Invariant — Mode-0 calls remain pure until commit while Mode-1 calls materialize lazily on exit.
+ * Excludes outer method CFG expansion and target-specific call-site patching.
+ */
 
 #ifndef Py_JIT_METHOD_INLINE_H
 #define Py_JIT_METHOD_INLINE_H
@@ -251,7 +255,7 @@ inl_tpl_arg_static_int(const uint64_t *opd, const int64_t *consts,
     return 0;
 }
 
-/* ---- Python/method_inline_plan.c --------------------------------------- */
+/* ---- Inline profitability, admissibility, and CFG analysis (inline_plan.c) ---- */
 extern int _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb,
                                            uint16_t field, int64_t *out_val);
 extern int32_t _PyMethodInline_TplTrivialExitWord(const _PyJitTpl *t,
@@ -276,7 +280,7 @@ extern int _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words,
                                          const _PyCodeExec *const *ancestors,
                                          MJInlinePlan *plan);
 
-/* ---- Python/method_inline_vframe.c ------------------------------------- */
+/* ---- Virtual-frame slot model and word expansion (inline_vframe.c) ---- */
 extern _PyJitRef _PyMethodInline_GetCalleeFunc(MJInlineCtx *ic, MJBlockEmit *be);
 extern _PyJitRef _PyMethodInline_ReadVSlot(MJInlineCtx *ic, MJBlockEmit *be,
                                            int slot);

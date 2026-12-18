@@ -1,5 +1,9 @@
-/* Hand-lowered frame/generator/poly-call/Call.Init specializations and
- * top-level special dispatchers for the method JIT (Python/jit/method/special_calls.c). */
+/*
+ * Owns special call, frame, generator, and Call.Init specializations plus top-level special dispatch.
+ * Layer 1 — dispatches MJSpecialHandler arms and call-case fast paths during Stage 1 expansion.
+ * Invariant — entry guards validate receiver, arity, and slot budget before mutating caller homes.
+ * Excludes general template walking (expand.c) and small-callee frame inlining (inline_*.c).
+ */
 
 #include "Python.h"
 #include "pycore_backoff.h"
@@ -31,7 +35,7 @@
 
 #include "special.h"
 
-/* ---- Special fast lowerings: Jump.Warm and Start.Frame ----------------- */
+/* ---- Special fast lowerings for Jump.Warm and Start.Frame ---- */
 
 static int
 expand_jump_warm(MJMethod *m, uint32_t w)
@@ -637,7 +641,7 @@ _PyMethodJit_ExpandGenericFallback(MJMethod *m, uint32_t w, int generic,
     return d->expand_generic(m, w, entry_bid, 1, raw_miss_bid);
 }
 
-/* ---- Native generator enter, send, yield, and return lowerings --------- */
+/* ---- Native generator enter, send, yield, and return lowerings ---- */
 
 static int
 expand_for_iter_gen(MJMethod *m, uint32_t w)
@@ -2088,6 +2092,7 @@ emit_push_init_body(const MJInlineSite *site, uint16_t *next_slot,
     }
 
     _PyMethodJit_BeStoreTpl(&ibe, (uint16_t)ok_pslot, child);
+    /* Caller try_inline_push_init reserved 2 tpl slots (alloc_slot + obj_slot here). */
     int16_t obj_slot = special_alloc_tpl(m, next_slot);
     _PyMethodJit_BeStoreTpl(&ibe, (uint16_t)obj_slot, obj);
     if (_PyMethodSpecial_EmitGcTrackFreshTo(&ibe, obj, (uint16_t)obj_slot, ok_bid) < 0) {
@@ -2239,6 +2244,7 @@ try_inline_push_init(const MJInlineSite *site, uint16_t *next_slot,
     if (init_bid < 0) {
         return -1;
     }
+    /* Function entry reserved 2 tpl slots (alloc_slot here + obj_slot in emit_push_init_body). */
     int16_t alloc_slot = special_alloc_tpl(m, next_slot);
     if (_PyMethodSpecial_EmitFreelistOrMiHeapPop(
             m, site->py_word, be->frame_phase, be, fl_off, mi_heap_id,
@@ -2715,6 +2721,7 @@ try_inline_slot_truth_deque(const MJInlineSite *site, uint16_t *next_slot,
     if (fallback_bid < 0) {
         return -1;
     }
+    /* Enclosing entry check reserved 1 tpl slot (*next_slot + 1u <= MJ_EBB_MAX_TPL). */
     uint16_t v_slot = (uint16_t)special_alloc_tpl(m, next_slot);
     _PyMethodJit_BeStoreTpl(be, v_slot, args[0]);
 

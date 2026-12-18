@@ -1,5 +1,12 @@
+/*
+ * Owns per-opcode stack-to-register translation rules for RegCFG lowering.
+ * Layer 1 — opcode dispatch table invoked by the translation engine in Python/regcfg/translate.c.
+ * Invariant — each rule preserves unique stack value identities so edges and retirements see each owner once.
+ * Excludes CFG block discovery, stack-depth traversal, and TestBranch fusion in translate.c.
+ */
+
 /* Per-opcode stack-to-register translation rules for the register CFG
- * (Python/regcfg_translate.c).  Each rule consumes value identities from the
+ * (Python/regcfg/translate.c).  Each rule consumes value identities from the
  * translator's stack, emits register ops naming them, and pushes the
  * identities it produces.
  */

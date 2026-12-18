@@ -1,9 +1,9 @@
-/* Profitability, admissibility, and CFG analysis for the method-JIT
- * small-callee inliner (Python/method_inline_plan.c).
- *
- * Companion files sharing Python/method_inline_internal.h:
- *   - Python/method_inline_vframe.c (vframe slot model & word expansion)
- *   - Python/method_inline_call.c   (call-arm guards, commit, entry points) */
+/*
+ * Owns profitability, admissibility, and CFG analysis for the small-callee inliner.
+ * Layer 1 — runs during call expansion to produce MJInlinePlan before IR emission.
+ * Invariant — Mode-0 calls allow zero observable side effects while Mode-1 calls bound materialization depth.
+ * Excludes virtual-frame slot expansion (inline_vframe.c) and call-arm emission (inline_call.c).
+ */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"
@@ -31,7 +31,7 @@
 #include "jit_template.h"
 #include "inline.h"
 
-/* ---- Snapshot & eligibility classification ----------------------------- */
+/* ---- Snapshot and eligibility classification ---- */
 
 static int
 is_attrwrite_shape_handler(int h)
@@ -389,7 +389,7 @@ _PyMethodInline_TplBlockIsCleanRaise(const _PyJitTpl *t, const int64_t *consts,
     return 0;
 }
 
-/* ---- Word-level admissibility helpers (decomposed can_inline_word) ----- */
+/* ---- Word-level admissibility helpers ---- */
 
 typedef struct {
     const _PyCodeExec *exec;
@@ -939,7 +939,7 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
     return 1;
 }
 
-/* ---- Callee target extraction & CFG analysis --------------------------- */
+/* ---- Callee target extraction and CFG analysis ---- */
 
 static int
 can_inline_pointer_slot(const _PyCodeExec *exec, uint32_t cw)

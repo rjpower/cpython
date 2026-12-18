@@ -1,15 +1,9 @@
-/* NaN at the boundary (pyjit/design/jit.md 6.8), a whole-trace pass: a
-   double needs its NaN check only where it becomes a word, so a
-   val.FloatWord whose word nothing uses is dropped when its double needs
-   no val.NotNaN.  A double needs it as an operand of an op that requires
-   it (val.DoubleWord: a box, a flush's box, a word argument) and as a
-   `not_nan` phi's entry or back value.  A snapshot's home needs none: an
-   exit's DOUBLE restore turns a NaN into an immortal float and cannot fail
-   (_PyTrace_Exit).  Double arithmetic, compares and truth tests compute on
-   a NaN as the float arms do.  So a chain such as a * b + c keeps the check
-   of the value it boxes and none inside it.  Two sweeps: linear.
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns boundary NaN-check placement for unboxed doubles converted to words.
+ * Layer 1 — runs as a whole-trace pass after DCE over finished trace IR.
+ * Invariant — val.FloatWord drops its NaN check unless its double feeds a val.DoubleWord or not_nan phi.
+ * Excludes exit DOUBLE restores, which map NaNs to immortal floats in exit.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

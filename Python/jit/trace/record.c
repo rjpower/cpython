@@ -1,21 +1,16 @@
-/* Trace recording: the path log (pyjit/design/jit.md §6.2).
- *
- * Recording is a mode of the observing evaluator.  _PyTrace_StartRecording()
- * arms the thread's recorder for a loop of one frame and sets the thread's
- * recording bit; the caller resumes the frame at the loop header in the
- * observing evaluator, whose dispatch then sends every word to observe_word
- * and so to _PyTrace_RecordWord().  The recorder writes one entry per word of
- * the recording activation: the word, its arm, the frame event against the
- * previous entry, and the facts of the operands that the arm's guards test
- * (the generated table _PyRop_ArmLog).  Arms append case trails through
- * IR_LOG_CASE.  Recording ends when the root frame reaches the header again
- * at depth 0 (a closed log) or at an abort of §6.2's table, and the log goes
- * to _PyTrace_Recorded().
- *
- * The frames of the recording activation stay in the observing evaluator
- * (_PyEval_SwitchesLoop() reads trace_activation); a nested activation that C
- * starts has another activation, runs in the normal evaluator unless its code
- * is observed, and is never recorded. */
+/*
+ * Owns trace recording over the observing evaluator and path-log construction.
+ * Layer 1 — captures executed words, arms, frame transitions, case trails, and operand tags.
+ * Invariant — recording stays bound to a single activation and closes at depth 0 or aborts cleanly.
+ * Excludes admission thresholds and backoff policy, which live in policy.c.
+ */
+
+/* Trace recording notes (pyjit/design/jit.md §6.2):
+ * _PyTrace_StartRecording() arms the thread's recorder for a loop frame and
+ * sets the recording bit so the observing evaluator routes words to
+ * _PyTrace_RecordWord().  Nested C activations run outside the recording
+ * activation and are never recorded.  When the root frame returns to the
+ * header at depth 0 (or aborts per §6.2), the log goes to _PyTrace_Recorded(). */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()

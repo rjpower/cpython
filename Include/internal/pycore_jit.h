@@ -1,3 +1,10 @@
+/*
+ * Owns the CPython-runtime facade for Method-JIT units, warm-up policy, and reclamation.
+ * Layer 2 — bridges _PyCodeExec and evaluator transfer hooks to Python/jit/core/ and method/.
+ * Invariant — frames enter a unit only via published _PyCodeExec entries and reclaim only when quiescent.
+ * Excludes Method-JIT IR expansion and machine codegen, which live in Python/jit/method/.
+ */
+
 #ifndef Py_INTERNAL_JIT_H
 #define Py_INTERNAL_JIT_H
 #ifdef __cplusplus
@@ -14,12 +21,12 @@ extern "C" {
 
 struct _PyTraceSite;
 
-/* The method JIT (Python/jit.c, Python/method_jit.c).
+/* The method JIT (Python/jit/core/jit.c, Python/jit/method/jit.c).
 
    A unit is the native machine code of one executing copy (_PyCodeExec),
    compiled directly from .rop templates through flat-CFG SSA IR and
-   target lowering (Python/method_expand.c, Python/method_codegen.c,
-   Python/method_x64.c).
+   target lowering (Python/jit/method/expand.c, Python/jit/method/codegen.c,
+   Python/jit/backends/x86_64/method.c).
    Units run in the evaluator's tail-call convention on the driver's native
    frame; exits to the evaluator go through _PyEval_JitDispatch() and the
    other exits in Python/ceval_evaluator.h.
@@ -27,7 +34,7 @@ struct _PyTraceSite;
    The transfer protocol is one rule: a frame switch goes to the target
    frame's word through its executing copy's entry table,
    _PyCodeExec.jit_entries, which is the entry table of the code's newest
-   unit while that unit is valid, else NULL (Python/jit.c, publish()).  So
+   unit while that unit is valid, else NULL (Python/jit/core/jit.c, publish()).  So
    a frame runs compiled whenever its code has live entries.  Compiled code
    switches through _PyEval_JitDispatch(); the evaluator tests the table at
    its own switches (IR_JIT_SWITCH()) and its warm-up events (Resume.Warm,
@@ -50,7 +57,7 @@ struct _PyTraceSite;
    word (a return or a yield) clears its frame, which may drop the code's
    last reference, and the copy runs on until it leaves the unit: the
    thread is in a departure window.  The word opens it by setting the
-   thread's jit_departing flag (frame.MarkDeparture in method_expand.c);
+   thread's jit_departing flag (frame.MarkDeparture in Python/jit/method/expand.c);
    every exit into the evaluator closes it.  A dead code's unit waits on the
    interpreter's dead list (_PyJit_FreeUnits()), which is freed once no
    thread is in a window (_PyJit_Reclaim()): at a compile, when a thread
@@ -83,7 +90,7 @@ typedef enum {
 
 /* Warm-up events (frame entries and backward transfers) before jit=on
  * compiles a code object.  A stale unit recompiles after as many more
- * (Python/jit.c, _PyJit_Event()).  A code repays its copy by passes over
+ * (Python/jit/core/jit.c, _PyJit_Event()).  A code repays its copy by passes over
  * it, so the count is of passes, whatever the code's size.  On application
  * code the copies cost fetch stalls and iTLB walks, not instructions
  * (the evaluator's arms are shared; every unit is its own footprint), so
@@ -156,7 +163,7 @@ typedef struct _PyJitUnit {
     uint8_t invalid;
     /* Its compile rewrote the code's Resume.Warm heads to Resume.Poll, which
      * publish() and unpublish() keep in step with the entries
-     * (Python/jit.c) */
+     * (Python/jit/core/jit.c) */
     uint8_t warm_heads;
     /* Set when a lowered word without an internal body gate changed its arm:
      * this unit must never be reprieved at the compile cap. */
@@ -181,7 +188,7 @@ typedef struct _PyJitUnit {
     _PyJitUnwindEntry unwind;
 #endif
     /* The backedge copies (Jump.Warm) and their counters, which the trace
-     * manager binds (Python/trace_manager.c); the slots are the
+     * manager binds (Python/jit/trace/manager.c); the slots are the
      * interpreter's, returned when the unit is freed */
     struct _PyTraceSite *sites;
     uint32_t nsites;
@@ -200,9 +207,9 @@ typedef struct _PyJitUnit {
     uint64_t rejoin_inline;
     uint64_t *rejoin_bits;
     /* A recompile replaced it: it waits on the dead list until no frame
-     * of its code runs (Python/jit.c, may_run()) */
+     * of its code runs (Python/jit/core/jit.c, may_run()) */
     uint8_t superseded;
-    /* Private method-JIT metadata (Python/method_jit.c), or NULL */
+    /* Private method-JIT metadata (Python/jit/method/jit.c), or NULL */
     void *method_meta;
     struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;
@@ -216,7 +223,7 @@ _PyJitUnit_CanRejoin(const _PyJitUnit *unit, uint32_t idx)
 }
 
 /* Initialize interp->ceval.jit_config and method-JIT warm-up state from -X
- * options and environment variables (Python/jit_config.c).  An unknown value
+ * options and environment variables (Python/jit/core/config.c).  An unknown value
  * is an error; a mode other than off on a process whose code memory cannot be
  * reserved leaves the JIT off. */
 extern PyStatus _PyJit_InitInterpreter(PyInterpreterState *interp);
@@ -274,7 +281,7 @@ _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
 extern _PyJitUnit *_PyJit_PromoteTier2(PyThreadState *tstate,
                                        struct _PyInterpreterFrame *frame);
 
-/* Warm backedge re-entry policy (Python/jit.c): when a published unit has an
+/* Warm backedge re-entry policy (Python/jit/core/jit.c): when a published unit has an
  * unlowered word in the loop body, re-enter at the backedge word itself so its
  * OSR counter advances; otherwise fall back to _PyJit_Event() at next_instr. */
 extern _PyJitUnit *_PyJit_WarmBackedge(PyThreadState *tstate,
@@ -298,7 +305,7 @@ extern void _PyJit_RetireUnitForUpgrade(_PyCodeExec *exec);
 
 /* Whether a thread of interp may be running a frame of one of the codes
  * whose words are words[0..nwords), or be in a departure window: a trace
- * of those codes may not be freed yet (Python/trace_manager.c). */
+ * of those codes may not be freed yet (Python/jit/trace/manager.c). */
 extern int _PyJit_ThreadsMayRun(PyInterpreterState *interp,
                                 const _PyIRWord *const *words, Py_ssize_t nwords);
 

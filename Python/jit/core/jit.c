@@ -1,9 +1,9 @@
-/* The method JIT lifecycle: units, warm-up, diversion, and reclamation
- * (Include/internal/pycore_jit.h).
- *
- * Units are compiled directly by the flat-CFG SSA method JIT
- * (Python/method_jit.c, Python/method_expand.c, Python/method_inline.c,
- * Python/method_codegen.c) into code memory managed by Python/jit_memory.c. */
+/*
+ * Owns compiled unit lifecycle, entry warmup/diversion, interpreter init/fini, and deferred reclamation.
+ * Layer 2 — coordinates Method JIT compilation, OSR synchronization, and code-memory release across threads.
+ * Invariant — superseded units stay on jit_dead until no thread frame or departure window can still enter them.
+ * Excludes IR building, lowering, and code emission, which live in method/ and backends/.
+ */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation

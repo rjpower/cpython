@@ -1,10 +1,9 @@
-/* Layer B: Pure typed x86-64 instruction encoder operating on _PyJitAsm *
- * (with small _PyJitCodegen * location-aware helpers at the bottom when
- * pycore_jit_target.h is included).
- *
- * Raw opcode bytes and ModRM digits are encapsulated strictly inside this
- * header; callers (jit_x64_masm.c, trace_x64.c, trace_x64_lower.c,
- * method_x64.c) use only typed x64_* helpers. */
+/*
+ * Owns typed x86-64 machine instruction encoding over _PyJitAsm and _PyJitCodegen.
+ * Layer 3 — lowest-level x86-64 encoder consumed by masm.{h,c}, trace.c, trace_lower.c, and method.c.
+ * Invariant — raw opcode bytes and ModRM/REX digits stay encapsulated here and every write records via X64_WROTE.
+ * Excludes ABI tables, prologue/epilogue layout, and runtime patching, which live in masm.c, trace.c, and method.c.
+ */
 
 #ifndef Py_JIT_X64_ASM_H
 #define Py_JIT_X64_ASM_H
@@ -13,7 +12,7 @@
 
 #include "jit_asm.h"
 
-/* ---- Registers, condition codes, and typed opcode enums ---------------- */
+/* ---- Registers, condition codes, and typed opcode enums ---- */
 
 enum {
     RAX, RCX, RDX, RBX, RSP, RBP, RSI, RDI, R8, R9, R10, R11, R12, R13, R14, R15
@@ -58,7 +57,7 @@ x64_negate_cc(int cc)
     return cc ^ 1;
 }
 
-/* ---- Private low-level encoding primitives (do not call outside file) -- */
+/* ---- Private low-level encoding primitives (do not call outside file) ---- */
 
 /* Record register writes for debug row checking and invalidate the R10
  * constant-base cache whenever R10 is written. */
@@ -241,7 +240,7 @@ x64_enc_sd_rip_label(_PyJitAsm *a, uint8_t opcode, int x, int label)
     x64_rel32_to(a, label, 0);
 }
 
-/* ---- Typed x86-64 Data Movement & Memory ------------------------------- */
+/* ---- Typed x86-64 Data Movement & Memory ---- */
 
 static inline void
 x64_mov_rr(_PyJitAsm *a, int dst, int src)
@@ -459,7 +458,7 @@ x64_pop(_PyJitAsm *a, int r)
     _PyJitAsm_Byte(a, (uint8_t)(0x58 | (r & 7)));
 }
 
-/* ---- Typed x86-64 GPR Arithmetic, Logic, Compare & Test ---------------- */
+/* ---- Typed x86-64 GPR Arithmetic, Logic, Compare & Test ---- */
 
 static inline void x64_add_rr(_PyJitAsm *a, int dst, int src)  { x64_enc_rr(a, 0x01, src, dst); }
 static inline void x64_or_rr(_PyJitAsm *a, int dst, int src)   { x64_enc_rr(a, 0x09, src, dst); }
@@ -813,7 +812,7 @@ x64_idiv_r(_PyJitAsm *a, int r)
     x64_enc_modrm_rr(a, 7, r);
 }
 
-/* ---- Typed x86-64 Shifts & Memory Inc/Dec ------------------------------ */
+/* ---- Typed x86-64 Shifts & Memory Inc/Dec ---- */
 
 static inline void x64_shl_imm(_PyJitAsm *a, int dst, int n) { x64_enc_shift_imm(a, 4, dst, n); }
 static inline void x64_shr_imm(_PyJitAsm *a, int dst, int n) { x64_enc_shift_imm(a, 5, dst, n); }
@@ -861,7 +860,7 @@ x64_inc_rip_mem32(_PyJitAsm *a, const void *target)
     x64_rel32_to(a, -1, (uintptr_t)target);
 }
 
-/* ---- Typed x86-64 Conditionals, Branches & Control --------------------- */
+/* ---- Typed x86-64 Conditionals, Branches & Control ---- */
 
 static inline void
 x64_cmov(_PyJitAsm *a, int cc, int dst, int src)
@@ -1049,7 +1048,7 @@ x64_ret(_PyJitAsm *a)
     _PyJitAsm_Byte(a, 0xC3);
 }
 
-/* ---- Typed x86-64 SSE / Double Instructions ---------------------------- */
+/* ---- Typed x86-64 SSE / Double Instructions ---- */
 
 static inline void
 x64_movsd_load(_PyJitAsm *a, int dst_xmm, int base, int32_t disp)
@@ -1182,7 +1181,7 @@ x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, int label)
     x64_enc_sd_rip_label(a, x64_enc_sd_opcode(op), dst_xmm, label);
 }
 
-/* ---- Location-aware _PyJitCodegen * helpers -------------------------- */
+/* ---- Location-aware _PyJitCodegen * helpers ---- */
 
 #ifdef Py_JIT_TARGET_API_TARGET_H
 

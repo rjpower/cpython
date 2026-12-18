@@ -1,4 +1,4 @@
-// 2B: iteration.  GET_ITER, FOR_ITER and the early-exit POP_ITER (the
+// Iteration: GET_ITER, FOR_ITER, and the early-exit POP_ITER (the
 // exhaustion edge's END_FOR and POP_ITER are the completion of ForIter and
 // have no word).  The receiver and the cursor of one loop are an IterPair:
 // two adjacent temporaries for the life of the loop.  The cursor holds a
@@ -508,7 +508,7 @@ extern obj.SetMaterializeIter(%s: B, %pos: Size, %exp_used: Size)
     contract: "item: new item and materialized set_iterator; end: None; err: RuntimeError or MemoryError.");
 
 // Whether a dictionary is dense, combined, and fits the 22-bit packed cursor
-// (used < 2**22 keeps bit 46 clear and disjoint from MJ_VITER_TAG_BIT, P0-12)
+// (used < 2**22 keeps bit 46 clear and disjoint from MJ_VITER_TAG_BIT)
 macro obj.DictDenseReady(%d: Obj<Dict>)
   -> Bool
   effects(reads(Dict.values, Dict.used, Dict.keys, DictKeys.nentries))
@@ -824,7 +824,7 @@ extern obj.RefillPair(%t: O, %index: O, %item: O)
 // enumerate's own, refilled in place, when nothing else holds it, as the
 // iterator of the C step recycled it; otherwise a new one.  A trace never
 // recycles (obj.PairIdle is false there, rules.rop): it builds the pair, and
-// allocation sinking (Python/trace_sink.c) removes it when the loop unpacks
+// allocation sinking (Python/jit/trace/passes/sink.c) removes it when the loop unpacks
 // the pair at once.
 macro obj.EnumerateListStep(%it: B)
   cases(item(%pair: O), cold other())

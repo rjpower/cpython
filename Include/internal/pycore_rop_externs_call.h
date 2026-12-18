@@ -1,5 +1,10 @@
-/* Shared ROP leaf extern declarations and inline helpers:
- * calls.rop, lib/call.rop, and call-protocol helpers. */
+/*
+ * Owns call-protocol ROP leaf declarations and operand-gather inline helpers.
+ * Layer 1 — shared leaf interface backing calls.rop and lib/call.rop across evaluator and JITs.
+ * Invariant — call operands stay owned in frame slots until retired or spent exactly once.
+ * Excludes call-dispatch policy and lowering, which live in Python/jit/ and evaluator call handlers.
+ */
+
 #ifndef Py_INTERNAL_ROP_EXTERNS_CALL_H
 #define Py_INTERNAL_ROP_EXTERNS_CALL_H
 #ifdef __cplusplus

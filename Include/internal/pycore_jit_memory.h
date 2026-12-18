@@ -1,3 +1,10 @@
+/*
+ * Owns the process-wide JIT executable code and writable data allocation interface.
+ * Layer 2 — manages W^X code pools and _PY_JIT_SUPPORTED platform gating in Python/jit/core/memory.c.
+ * Invariant — no page is simultaneously writable and executable, and all code stays within rel32 reach.
+ * Excludes target reservation constants, which are supplied by Python/jit/backends/<arch>/unwind.c.
+ */
+
 #ifndef Py_INTERNAL_JIT_MEMORY_H
 #define Py_INTERNAL_JIT_MEMORY_H
 #ifdef __cplusplus

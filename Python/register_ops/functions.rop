@@ -1,4 +1,4 @@
-// 1I: function construction and the finite intrinsic catalog.
+// Function construction and the finite intrinsic catalog.
 //
 // A function is made by Function.Make: the code, and the attributes that the
 // compiler's SET_FUNCTION_ATTRIBUTEs install (defaults, keyword defaults,

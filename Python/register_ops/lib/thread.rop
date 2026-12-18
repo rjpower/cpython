@@ -132,7 +132,7 @@ macro frame.Depart(%t: Thread, %f: Frame)
 }
 
 // The frame of a trace's virtual level, an inlined callee that has had no
-// frame in memory (Python/trace_vframe.c): the frame of code's executing copy
+// frame in memory (Python/jit/trace/passes/vframe.c): the frame of code's executing copy
 // under prev that the allocation and the start would build (_PyFrame_Materialize),
 // the function moved in.  It is not yet current and its caller's links are
 // unwritten: the trace writes the fields declared virtual(link) after it.

@@ -1,3 +1,10 @@
+/*
+ * Owns PyTypeObject.tp_value slot typedefs, the master slot table, and typed slot accessors.
+ * Layer 1 — defines value-form slots parallel to CPython object slots for types and adapters.
+ * Invariant — _Py_VALUE_SLOT_TABLE rows align with PyHeapTypeObject member paths and Objects/value_pairs.c.
+ * Excludes slot inheritance and thunk generation, which live in Objects/typeobject.c and value_pairs.c.
+ */
+
 #ifndef Py_INTERNAL_VALUE_SLOTS_H
 #define Py_INTERNAL_VALUE_SLOTS_H
 #ifdef __cplusplus

@@ -1,16 +1,9 @@
-/* Unified per-interpreter diagnostic logging for the method JIT, trace JIT,
- * and register CFG compiler (Python/jit_log.c).
- *
- * Fast path: _PyJitLog_ChannelOn() and _PyJitLog_Enabled() short-circuit via
- * a single inline bitmask test on interp->ceval.jit_config.log.enabled_mask.
- *
- * Custom domain format specifiers supported by _PyJitLog_Printf / JIT_LOG:
- *   %C  (const PyCodeObject *) -> qualname (fallback co_name or "?"), PyErr-safe
- *   %W  (_PyIRWord)            -> IR handler name (or "?")
- *   %R  (unsigned/_PyJitRef) -> "%u" (or "none" for _PyJIT_NO_REF)
- *   %B  (int)                  -> "B%d" (or "B?" if < 0)
- * Plus standard printf specifiers (%d, %i, %u, %x, %X, %o, %p, %s, %c, %f,
- * %g, %e, width/precision/flags, length modifiers h/hh/l/ll/z/t/j, %%). */
+/*
+ * Owns per-interpreter diagnostic logging channels, code filters, and PyErr-safe formatters.
+ * Layer 2 — shared telemetry surface across RegCFG, Method JIT, and Trace JIT pipelines.
+ * Invariant — disabled channels short-circuit on a single inline bitmask load without evaluating log arguments.
+ * Excludes option parsing and environment configuration, which live in core/config.c.
+ */
 
 #ifndef Py_JIT_CORE_API_LOG_H
 #define Py_JIT_CORE_API_LOG_H
@@ -73,7 +66,15 @@ extern void _PyJitLogBuf_Fini(_PyJitLogBuf *buf);
 
 /* Formatted diagnostic write to interp's mem_buf (if set) or sink.  No-op if
  * channel is disabled globally; callers filtering by code should use JIT_LOG()
- * or check _PyJitLog_Enabled() first. */
+ * or check _PyJitLog_Enabled() first.
+ *
+ * Custom domain format specifiers supported by _PyJitLog_Printf / JIT_LOG:
+ *   %C  (const PyCodeObject *) -> qualname (fallback co_name or "?"), PyErr-safe
+ *   %W  (_PyIRWord)            -> IR handler name (or "?")
+ *   %R  (unsigned/_PyJitRef)   -> "%u" (or "none" for _PyJIT_NO_REF)
+ *   %B  (int)                  -> "B%d" (or "B?" if < 0)
+ * Plus standard printf specifiers (%d, %i, %u, %x, %X, %o, %p, %s, %c, %f,
+ * %g, %e, width/precision/flags, length modifiers h/hh/l/ll/z/t/j, %%). */
 extern void _PyJitLog_VPrintf(const PyInterpreterState *interp,
                               _PyJitLogChannel channel,
                               const char *fmt, va_list ap);

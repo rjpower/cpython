@@ -1442,7 +1442,7 @@ arm py.Jump.Observed split observes
   cf.Exit redirect(%ps)
 }
 
-// P5: truth, jumps, conditional retention, None branches
+// Truth, jumps, conditional retention, and None branches.
 
 family py.Truth(dst: Dst, value: Src, invert: Bool, fb: Fb<Truth>)
   exits(next, raise, miss, again, redirect) generic(Generic);

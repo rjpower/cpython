@@ -1,3 +1,10 @@
+/*
+ * Owns the internal Trace-JIT manager, recording, compiler, and exit API contract.
+ * Layer 2 — interfaces between Python/jit/core/jit.c, Python/jit/trace/, and white-box tests.
+ * Invariant — trace entry states, side-exit states, and manager ownership preserve single-owner rules.
+ * Excludes pass-pipeline internals (jit_trace_pass.h) and log-compiler state (build.h).
+ */
+
 #ifndef Py_JIT_TRACE_API_H
 #define Py_JIT_TRACE_API_H
 #ifdef __cplusplus

@@ -1,3 +1,10 @@
+/*
+ * Owns internal declarations shared across the Python/regcfg/ translation, pass, and compaction units.
+ * Layer 1 — private subsystem header for stack-to-register CFG lowering before Python/ir_assemble.c.
+ * Invariant — _PyRegTr holds transient per-function translation state freed on _PyRegCfg_Translate exit.
+ * Excludes public RegCFG types and entry points, which live in Include/internal/pycore_regcfg.h.
+ */
+
 #ifndef Py_REGCFG_INTERNAL_H
 #define Py_REGCFG_INTERNAL_H
 
@@ -17,8 +24,8 @@
         return ERROR;       \
     }
 
-/* The translator's per-function working state (Python/regcfg_translate.c,
- * Python/regcfg_rules.c).  It keeps, only while translation runs, the stack
+/* The translator's per-function working state (Python/regcfg/translate.c,
+ * Python/regcfg/rules.c).  It keeps, only while translation runs, the stack
  * of value identities: the virtual register at each stack position. */
 struct _PyRegTr {
     _PyRegCfg *cfg;
@@ -125,7 +132,7 @@ _PyRegTr_MaybeAbsent(const _PyRegTr *t, int v)
            && t->maybe_pos[v - cfg->nlocalsplus];
 }
 
-/* Python/regcfg.c */
+/* Python/regcfg/regcfg.c */
 int _PyRegCfg_GrowSlow(void **array, int *alloc, int needed, size_t item);
 int _PyRegCfg_GrowOpsSlow(_PyRegOp **ops, _PyRegOpCold **cold,
                           int *alloc, int needed);
@@ -171,11 +178,11 @@ int _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
                                const int *pos, int nuses, int ntaken,
                                int nstack);
 
-/* Python/regcfg_rules.c */
+/* Python/regcfg/rules.c */
 extern const _PyRegRule _PyRegCfg_Rules[256];
 int _PyRegCfg_RuleRefuse(_PyRegTr *t, const _PyRegOp *src);
 
-/* Python/regcfg_compact.c */
+/* Python/regcfg/compact.c */
 int _PyRegCfg_ResolveMoves(_PyRegCfg *cfg);
 
 #endif /* !Py_REGCFG_INTERNAL_H */

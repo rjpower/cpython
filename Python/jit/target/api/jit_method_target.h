@@ -1,3 +1,10 @@
+/*
+ * Owns the architecture-neutral Method-JIT backend emission, gate, OSR, and trampoline contract.
+ * Layer 2 — isolates Python/jit/backends/<arch>/method.c from Python/jit/method/internal.h.
+ * Invariant — backend method emitters depend only on core/api, ir/api, and target/api contracts.
+ * Excludes Method-JIT CFG construction, passes, and generic block codegen, which live in Python/jit/method/.
+ */
+
 #ifndef Py_JIT_TARGET_API_METHOD_TARGET_H
 #define Py_JIT_TARGET_API_METHOD_TARGET_H
 #ifdef __cplusplus

@@ -1,9 +1,9 @@
-/* The trace manager (Include/internal/pycore_trace.h): interpreter lifecycle,
- * backedge counter slab pool, O(1) entry hash table & per-code entry chains,
- * backedge OSR site patching, trace installation, unlinking, invalidation, and
- * reclamation.  Policy lives in Python/trace_policy.c, tree/side-trace
- * mechanics live in Python/trace_tree.c, and summary/observability lives in
- * Python/trace_telemetry.c. */
+/*
+ * Owns trace manager lifecycle, entry table, OSR gate patching, and reclamation.
+ * Layer 2 — manages backedge counter slabs, per-code entry chains, installation, and unlinking.
+ * Invariant — trace installation, unlinking, and dead-list reclamation maintain single-owner manager state.
+ * Excludes admission/budget policy (policy.c), tree mechanics (tree.c), and telemetry (telemetry.c).
+ */
 
 #include "Python.h"
 #include "manager.h"
@@ -450,7 +450,7 @@ unlink_jump(_PyTraceEntry *entry)
     }
 }
 
-/* Recording abort delegation (policy in Python/trace_policy.c) */
+/* Recording abort delegation (policy in Python/jit/trace/policy.c) */
 
 void
 _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,

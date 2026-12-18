@@ -1,9 +1,9 @@
-/* Target-agnostic CFG code generator, register allocator driver, unwind
- * assembly, and placement for the method JIT (Python/method_codegen.c).
- *
- * Reuses _PyJitAlloc_Intervals, _PyJitAlloc_Allocate, _PyJitCodegen_Lower,
- * _PyTraceTarget_*, _PyMethodTarget_* (Python/method_x64.c), _PyJitMemory_*,
- * and _PyJitUnwind_*. */
+/*
+ * Owns target-agnostic CFG codegen, register-allocation driving, unwind assembly, and placement.
+ * Layer 2 — lowers finished method-JIT CFG blocks into sealed executable code via target and core APIs.
+ * Invariant — cold exits carry exact live homes and fast/leaf stack usage stays within C-stack headroom.
+ * Excludes IR optimization passes and backend instruction encodings.
+ */
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
@@ -333,7 +333,7 @@ mj_verify_body_gates(const MJMethod *m, const uint32_t *body_gate_off,
 #endif
 }
 
-/* ---- Block lowering & CFG simplification ------------------------------- */
+/* ---- Block lowering and CFG simplification ---- */
 
 static int32_t
 mj_cases_out_slot_off(const _PyJitCodegen *c, const MJBlock *b,
@@ -542,7 +542,7 @@ mj_cases_wb_flush_mask(const MJBlock *b, uint8_t cur_dirty, uint8_t unc_mask)
 }
 
 /* Generic multi-way C call terminator (1..3 cases), sharing the same
- * _PyJitCodegen_Call / _PyJitTarget_Test contract as trace_backend.c. */
+ * _PyJitCodegen_Call / _PyJitTarget_Test contract as Python/jit/target/backend.c. */
 static void
 emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
                       const _PyJitMethodEmit *me, const MJBlock *b,
@@ -890,7 +890,7 @@ mj_ins_preserves_flags(const _PyJitCodegen *c, const _PyJitIR *ir,
         }
 #ifndef Py_REF_DEBUG
         if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const) {
-            /* B10: only zero or Py_OWNED_MASK-tagged (inline/immortal)
+            /* Only zero or Py_OWNED_MASK-tagged (inline/immortal)
              * constants are uncounted; counted heap constants emit dec/test
              * which clobber EFLAGS. */
             uint64_t bits = (uint64_t)ir->ins[v].imm;
@@ -908,7 +908,7 @@ mj_ins_preserves_flags(const _PyJitCodegen *c, const _PyJitIR *ir,
         }
 #ifndef Py_REF_DEBUG
         if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const) {
-            /* B10: counted nonzero heap constants emit x64_inc_mem() in
+            /* Counted nonzero heap constants emit x64_inc_mem() in
              * lower_mj_dup(), which clobbers EFLAGS. */
             uint64_t bits = (uint64_t)ir->ins[v].imm;
             if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
@@ -1156,9 +1156,9 @@ mj_annot_classify_ins(const _PyJitIR *ir, uint32_t k,
     if (op == _PyJIT_OP_arith_FloorDivChecked || op == _PyJIT_OP_arith_ModScaled ||
         op == _PyJIT_OP_arith_LshiftChecked || op == _PyJIT_OP_arith_RshiftScaled)
     {
-        /* P2-12: Only set MJ_ANNOT_F_CONST_SHIFT_DIV when the constant RHS
+        /* Only set MJ_ANNOT_F_CONST_SHIFT_DIV when the constant RHS
          * actually qualifies for the backend's constant power-of-2 / shift
-         * fast lowering (matches x86_64/aarch64 trace_lower.c eligibility). */
+         * fast lowering (matches backends/{x86_64,aarch64}/trace_lower.c eligibility). */
         if (ins->imm == 0 && ins->nargs >= 2) {
             _PyJitRef rhs = _PyJitIR_Operands(ir, ins)[1];
             if (rhs < ir->nins && ir->ins[rhs].op == _PyJIT_OP_trace_Const) {
@@ -1515,7 +1515,7 @@ mj_fill_unit_tables(const MJMethod *m, uint32_t hot_len,
     }
 }
 
-/* Delegates exact backward template-slot liveness to Python/method_tpl_analyze.c. */
+/* Delegates exact backward template-slot liveness to tpl_analyze.c. */
 static inline void
 mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
                         uint64_t *tpl_live_in, uint64_t *tpl_live_out)
@@ -1688,7 +1688,7 @@ mj_ensure_skip(_PyJitZone *zone, BlockAlloc *ba, uint32_t nins)
     return ba->skip;
 }
 
-/* ---- Whole-method emission phases & driver ----------------------------- */
+/* ---- Whole-method emission phases and driver ---- */
 
 typedef struct {
     int32_t orig_bid;
@@ -2851,7 +2851,7 @@ mj_collect_leading_loads(const MJMethod *m, const MJBlock *b,
 
 /* Prove that Frame.slots[fslot] is overwritten in successor block `b` (or its
  * single unconditional jump follow-on at depth 1) with ZERO intervening guards,
- * snapshots, closes, or frame-slot observers from instruction 0 onward (P0-16).
+ * snapshots, closes, or frame-slot observers from instruction 0 onward.
  * Only instruction `skip_load_k` (the carried load being elided) is exempted
  * from being treated as a read of `fslot` (and must still have no snapshot). */
 static int
@@ -3849,7 +3849,7 @@ mj_skip_dead_pure_ops(MJEmitCtx *ec, uint32_t bi)
 
 /* Cross-block backward dead frame-store elimination: skip any non-pinned
  * Frame.slots[s] store in a hot block that is must-overwritten on all
- * successor paths before any load, guard, own.Close (P0-9), body gate, or
+ * successor paths before any load, guard, own.Close, body gate, or
  * frame-observing op. */
 static void
 mj_dse_cross_block_frame_stores(MJEmitCtx *ec)

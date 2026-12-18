@@ -1,6 +1,9 @@
-/* Template-level SCCP, reachability, hot/cold classification, liveness,
- * and tail-duplication analyzer for the method JIT
- * (Python/method_tpl_analyze.c). */
+/*
+ * Owns template-level SCCP, reachability, hot/cold classification, liveness, and tail-duplication analysis.
+ * Layer 1 — analyzes _PyJitTpl blocks before expansion and computes whole-method tpl-slot liveness.
+ * Invariant — cross-block template values allocate tpl slots iff live across an un-inlined edge.
+ * Excludes IR emission, virtual-frame slot modeling, and CFG optimization passes.
+ */
 
 #include "Python.h"
 #include "pycore_code.h"
@@ -119,7 +122,7 @@ pure_miss_resolve_const(const _PyJitTpl *t, const _PyJitTplBlock *b,
 }
 
 /* Compute which template blocks unconditionally reach a miss (and optionally
- * an EXIT_RAISE when treat_raise_as_miss is set, used by method_inline.c so
+ * an EXIT_RAISE when treat_raise_as_miss is set, used by inline_plan.c so
  * pre-commit raises bail to the un-inlined callee fallback). */
 static int
 pure_miss_edge_arg_of_param(const _PyJitTpl *t, const _PyJitTplEdge *e,
@@ -301,7 +304,7 @@ compute_pure_miss_raw(const _PyJitTpl *t, const int64_t *consts,
     }
 }
 
-/* ---- Per-template immutable analysis cache ----------------------------- */
+/* ---- Per-template immutable analysis cache ---- */
 
 #define TPL_MAX_DYN_CONSTS 32
 
@@ -1326,7 +1329,7 @@ wc_alloc_standalone_blocks(WordCtx *wc)
     return 0;
 }
 
-/* ---- Static per-template cache builder & applier ----------------------- */
+/* ---- Static per-template cache builder and applier ---- */
 
 typedef struct {
     WordCtx *wc;
@@ -2013,7 +2016,7 @@ _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc)
     return wc_alloc_standalone_blocks(wc);
 }
 
-/* ---- Whole-method template-slot backward liveness ---------------------- */
+/* ---- Whole-method template-slot backward liveness ---- */
 
 static_assert(_PyJIT_OP_trace_TplStore == _PyJIT_OP_trace_TplLoad + 1,
               "TplLoad and TplStore must be adjacent opcodes");

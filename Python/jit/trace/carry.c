@@ -1,31 +1,17 @@
-/* The carry analysis of a path log (pyjit/design/jit.md §6.3, §6.8).
+/*
+ * Owns the carry analysis over a path log before loop or side-trace emission.
+ * Layer 1 — walks the log into a scratch trace using the template expander and frame model.
+ * Invariant — identifies read-first homes, loop-carried phis, final reps, and flush behavior.
+ * Excludes final trace IR emission and loop peeling, which live in loop.c.
+ */
 
-   Before the log compiler emits a loop it needs to know what one iteration
-   does to the root frame's homes: which it reads before it writes them
-   (the entry loads them and guards their logged kinds), which it writes
-   (each is carried by a phi whose entry value takes the home's count),
-   which it leaves NULL (a temporary, with no phi), and in which rep it
-   leaves each written home (an unboxed rep there selects an unboxed phi).
-   A side trace needs the same, without the loop.  It also needs whether
-   the iteration flushes, and the iteration's length, which decides whether
-   the loop is peeled.
-
-   The analysis walks the log with the log compiler's own expansion, into a
-   scratch trace that is then dropped.  The rep and the kind that an
-   iteration leaves in a home are values the expansion makes, with the
-   emitter's folding and facts (a float add leaves an unboxed double, an
-   extern a word), so only the expansion decides them; an analysis of the
-   log alone would restate each template's effect on homes, a second
-   statement of the semantics.  The walk's rules (walk_rules) are the
-   analysis's: a root slot the trace has not touched is loaded where the
-   iteration first reads it, which records the read and its logged tag; no
-   loop is closed and no poll is emitted, since a poll would change the
-   facts and the length.  The rest comes from the frame model after the
-   walk: the homes the trace wrote and their values at the end.
-
-   When representation selection is a pass, phis can be words and that pass
-   unboxes them; the rep then leaves this analysis, which can become one of
-   the log alone over declared home effects. */
+/* Carry analysis notes (pyjit/design/jit.md §6.3, §6.8):
+ * Before emitting a loop, the compiler finds which root-frame homes an
+ * iteration reads before writing (entry loads and kind guards), which it
+ * writes (phis taking the home's count), which it leaves NULL, and in which
+ * rep it leaves each written home.  Walking the log with walk_rules into a
+ * scratch trace lets the emitter's folding and facts decide final reps and
+ * kinds without duplicating template semantics. */
 
 #include "Python.h"
 

@@ -1,11 +1,9 @@
-/* The trace backend's x86-64 instruction selection for MACHINE ops
- * (Include/internal/pycore_jit_target.h; pyjit/design/jit.md 6.10):
- * the family lowerings referenced by Python/generated_trace_x64.c.h and
- * the cold close helper.  The register file, ABI tables, moves, trace
- * prologue, exits and fast-link live in Python/jit/backends/x86_64/trace_x64.c;
- * shared x64 MacroAssembler & patching live in
- * Python/jit/backends/x86_64/jit_x64_masm.c; the pure typed encoder lives in
- * Python/jit/backends/x86_64/jit_x64_asm.h. */
+/*
+ * Owns x86-64 instruction selection for MACHINE ops, cold-close emission, and direct CValue calls.
+ * Layer 3 — implements the _PyJitTarget_Rows lowering families and _PyJitTarget_ColdClose over asm.h and masm.h.
+ * Invariant — every MACHINE lowering writes only its destination, scratch registers (R10/R11/XMM14/XMM15), and declared clobbers.
+ * Excludes ABI/register tables, trace prologue, exits, and fast-links, which live in trace.c.
+ */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
@@ -35,11 +33,11 @@
    _Py_ReachedRecursionLimitWithMargin() counts in, four times over */
 #define RESIDUAL_STACK (4 * (int32_t)_PyOS_STACK_MARGIN_BYTES)
 
-/* The signatures of the count helpers the lowerings call (pycore_trace.h) */
+/* Signatures of the count/dealloc helpers the lowerings call (jit_trace_target.h) */
 /* int _PyTrace_Dealloc(PyObject *op) */
 static const _PyTraceCSig DEALLOC_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRACE_CS_PTR}};
 
-/* ---- Shared lowering helpers ------------------------------------------- */
+/* ---- Shared lowering helpers ---- */
 
 static int const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out);
 static uint32_t next_non_const(const _PyJitIR *ir, uint32_t p);
@@ -310,7 +308,7 @@ compare(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int cc)
     test_done(c, k, cc);
 }
 
-/* ---- Memory and counts ------------------------------------------------- */
+/* ---- Memory and counts ---- */
 
 /* The address of a field op's operand: [base + index * scale + disp] */
 typedef struct {
@@ -1007,7 +1005,7 @@ emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item
 
 /* Process-global leaf r12->freelists push stubs (used by pinned-R12 inline
  * tuple close) and shared Trace-JIT direct r12 tp_dealloc + typed freelist
- * close trampolines, built via shared jit_x64_masm helpers.
+ * close trampolines, built via shared masm.c helpers.
  *
  * Leaf stub ABI (typed_close_fl_fn[1..2]):
  *   R10 = PyObject *op (ob_refcnt == 0), R12 = PyThreadState *tstate.
@@ -1358,7 +1356,7 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     x64_jmp(&c->a, cc->back);
 }
 
-/* ---- Flush, slots and value encoding ----------------------------------- */
+/* ---- Flush, slots and value encoding ---- */
 
 /* r11 = the pointer of frame i of snapshot s: the root's is the trace's
  * frame, saved at [rsp + FRAME_FRAME]; a callee's is its push's result */
@@ -1744,7 +1742,7 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     def_done(c, k, dst);
 }
 
-/* ---- Arithmetic, numeric and family dispatch --------------------------- */
+/* ---- Arithmetic, numeric and family dispatch ---- */
 
 /* x = a OP b on doubles */
 static void
@@ -1836,7 +1834,7 @@ divide_scratch(_PyJitCodegen *c)
     x64_mov_rr(&c->a, R10, RAX);
 }
 
-/* The rows of lib/arith.rop whose C needs idiv or a variable-count shift,
+/* The rows of Python/register_ops/lib/arith.rop whose C needs idiv or a variable-count shift,
  * arith.FoldFromEnd and val.CursorIsVacant: the instructions of their C
  * definitions, which test_trace_backend compares them with.  Every
  * unfollowed case leaves through the one exit, taken with nothing pushed. */
@@ -2110,8 +2108,8 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     def_done(c, k, dst);
 }
 
-/* The numeric primitives of lib/arith.rop and the truth tests of truth.rop
- * on words and Bools */
+/* The numeric primitives of Python/register_ops/lib/arith.rop and the truth tests
+ * of Python/register_ops/truth.rop on words and Bools */
 static void
 lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
@@ -2955,7 +2953,7 @@ lower_doubles(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 }
 
 /* Each MACHINE op's row of constraints and its family's function, declared
- * in lib/machine.rop and lib/x64.rop */
+ * in Python/register_ops/lib/machine.rop and Python/register_ops/lib/x64.rop */
 #include "generated_jit_x64.c.h"
 
 typedef struct {

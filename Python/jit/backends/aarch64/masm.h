@@ -1,10 +1,9 @@
-/* Layer C: Shared AArch64 MacroAssembler & runtime patching interface
- * (Python/jit/backends/aarch64/masm.c).
- *
- * Owns single-sourced AArch64 architectural constants, callee-saved register
- * queries, unified prologue/epilogue/stack-probe+CFI emission, unified
- * caller-saved register spill/restore, direct tp_dealloc / freelist close
- * emitters, and ALL _PyJitTarget_* runtime code patching hooks. */
+/*
+ * Owns shared AArch64 MacroAssembler declarations, pinned-GPR constants, and dealloc helpers.
+ * Layer 3 — tier-agnostic AArch64 codegen and patching interface consumed by method.c, trace.c, and trace_lower.c.
+ * Invariant — A64_PIN_TSTATE (x20) and A64_PIN_FRAME (x21) match preserve_none TAIL_ARG(0..1) and AAPCS64 callee-saved GPRs.
+ * Excludes raw ARMv8-A instruction encoding, which lives in asm.h, and tier-specific lowering, which lives in method.c/trace*.c.
+ */
 
 #ifndef Py_JIT_AARCH64_MASM_H
 #define Py_JIT_AARCH64_MASM_H

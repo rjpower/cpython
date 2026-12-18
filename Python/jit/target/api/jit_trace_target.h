@@ -1,3 +1,10 @@
+/*
+ * Owns the Trace-JIT compiled trace layout, exit metadata, runtime exit helpers, and direct side-trace linking contract.
+ * Layer 2 — isolates target/ and backends/<arch>/ from Trace-JIT policy, recording, and tree-management internals.
+ * Invariant — _PyTrace.entry stays at _PyTRACE_ENTRY_OFFSET and _PyTrace leads _PyCompiledTrace.
+ * Excludes trace recording, optimization passes, and tree eviction policy, which live in Python/jit/trace/.
+ */
+
 #ifndef Py_JIT_TARGET_API_TRACE_TARGET_H
 #define Py_JIT_TARGET_API_TRACE_TARGET_H
 #ifdef __cplusplus

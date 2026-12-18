@@ -1,10 +1,9 @@
-/* Layer C: Shared x86-64 MacroAssembler & runtime patching interface
- * (Python/jit/backends/x86_64/jit_x64_masm.c).
- *
- * Owns single-sourced x64 architectural constants, callee-saved register
- * queries, unified prologue/epilogue/stack-probe+CFI emission, unified
- * caller-saved register spill/restore, and ALL _PyJitTarget_* runtime code
- * patching hooks. */
+/*
+ * Owns shared x86-64 MacroAssembler declarations, pinned-GPR constants, and dealloc helpers.
+ * Layer 3 — tier-agnostic x86-64 codegen and patching interface consumed by method.c, trace.c, and trace_lower.c.
+ * Invariant — X64_PIN_TSTATE (R12) and X64_PIN_FRAME (R13) match preserve_none TAIL_ARG(0..1) and SysV callee-saved GPRs.
+ * Excludes raw x86-64 instruction encoding, which lives in asm.h, and tier-specific lowering, which lives in method.c/trace*.c.
+ */
 
 #ifndef Py_JIT_X64_MASM_H
 #define Py_JIT_X64_MASM_H

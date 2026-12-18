@@ -1,6 +1,9 @@
-/* Shared pure-IR simplification, constant folding, algebraic identities,
- * and fact-driven test evaluation for both Method JIT and Trace JIT
- * (Python/jit/ir/simplify.c). */
+/*
+ * Owns shared constant-folding, pure-op evaluation, and pattern-rewrite declarations.
+ * Layer 1 — provides target-agnostic algebraic simplifications consumed by Method JIT and Trace JIT.
+ * Invariant — pattern matching accepts an optional fact-query oracle and leaves *out untouched on miss.
+ * Excludes CFG/trace rewrite application and pass scheduling, which live in method/ and trace/passes/.
+ */
 
 #ifndef Py_JIT_IR_API_SIMPLIFY_H
 #define Py_JIT_IR_API_SIMPLIFY_H

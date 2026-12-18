@@ -1,13 +1,9 @@
-/* The log compiler's reducer: what a logged word becomes (pyjit/design/jit.md
-   §6.3, §6.6).
-
-   A word expands its arm's template; a generic arm's word expands the
-   first candidate that the logged facts admit, and a bound arm's word its
-   binding's body.  A call whose callee the log entered is inlined when its
-   arm inlines the callee: the word's template pushes and enters the
-   callee's frame, whose words follow.  Any other call runs residually.  A
-   refusal inside an inlined callee compiles the log again with that call
-   residual (_PyTraceReduce_Retry()). */
+/*
+ * Owns word reduction from logged arms to templates, inlined callees, or residual calls.
+ * Layer 1 — selects generic candidates, bound bodies, and retry-on-refusal residual plans.
+ * Invariant — call classification inspects feedback read-only without adapting sites or mutating state.
+ * Excludes template expansion into trace IR, which lives in expand.c, expand_calls.c, and expand_spans.c.
+ */
 
 #include "Python.h"
 #include "pycore_feedback.h"      // _PySpec_FbTriedAdapting()
@@ -51,7 +47,7 @@ is_residual_op_family(int family)
            family == ROP_FAMILY_Add;
 }
 
-/* ---- Templates -------------------------------------------------------- */
+/* ---- Templates ---- */
 
 const char *
 _PyTrace_TemplateReason(int handler, int *calls)
@@ -282,9 +278,9 @@ template_for_entry(compiler *c, int quiet)
     return NULL;
 }
 
-/* ---- Residual calls ---------------------------------------------------
+/* ---- Residual calls ---- */
 
-   A call whose callee the log entered (ENTER .. RETURN) or ran unrecorded
+/* A call whose callee the log entered (ENTER .. RETURN) or ran unrecorded
    (RESIDUAL), or whose arm has no template, runs as a nested activation
    (§6.6): the family's generic arm from its block that calls a native
    callable, which calls a Python function through its vectorcall as it
@@ -721,7 +717,7 @@ _PyTraceReduce_CalleeStart(compiler *c)
     if (_PyRop_Arms[c->w.entry->arm - ROP_FIRST_HANDLER].family == ROP_FAMILY_Start) {
         /* The guard's exit resumes the frame at its Start word, which the
          * interpreter runs: the header is written after it.  A virtual
-         * frame's materialization writes it (trace_vframe.c) */
+         * frame's materialization writes it (passes/vframe.c) */
         if (is_vframe(c->act.frame) &&
             _PyTraceVFrame_Derived(_PyJIT_OP_frame_InitImage, 1)) {
             return 0;
@@ -744,7 +740,7 @@ _PyTraceReduce_CalleeStart(compiler *c)
     return 0;
 }
 
-/* ---- The callee a generic call word enters ----------------------------- */
+/* ---- The callee a generic call word enters ---- */
 
 /* The arm that the generic call word (arm) at word of frame stands for if
  * it enters a Python callee that the log compiler can inline, and in *entry
@@ -827,7 +823,7 @@ _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame, const _PyInstr *wor
     return 0;
 }
 
-/* ---- The residual retry ----------------------------------------------- */
+/* ---- The residual retry ---- */
 
 /* A refusal inside an inlined callee: retry with that call running residually
  * up to the policy's bounded retry budget. */

@@ -1,3 +1,10 @@
+/*
+ * Owns _PyRegCfg allocation, debug dumping, and the build-translate-pass-compact driver.
+ * Layer 1 — top-level coordinator of bytecode-to-register-CFG lowering in Python/regcfg/.
+ * Invariant — passes run in fixed order with debug-time CFG verification after each transformation.
+ * Excludes final IR word encoding and jump relaxation, which live in Python/ir_assemble.c.
+ */
+
 /* The register CFG (InternalDocs/compiler.md): construction, formats,
  * debug dump and pipeline driver.  Translation is in Python/regcfg/translate.c
  * and Python/regcfg/rules.c, the passes in Python/regcfg/passes.c, compaction
@@ -641,7 +648,7 @@ _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts)
 }
 
 
-/* ---- Pure-catch exception handler scanner ------------------------------ */
+/* ---- Pure-catch exception handler scanner ---- */
 
 /* Read a named operand field from an encoded IR word using the generated
  * _PyRop_Families[] operand descriptors (zero hardcoded IR_A/IR_B/IR_C). */

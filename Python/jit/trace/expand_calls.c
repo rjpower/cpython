@@ -1,12 +1,9 @@
-/* Calls, continuations and row expansion for the log compiler's template
- * walker (Python/trace_expand.c, Python/trace_build.h; pyjit/design/jit.md §6.3).
- *
- * What a call needs before it is the frame model's (_PyTraceState_BeforeCall(),
- * by its re-entry class); after a row of class DRAINS or PYTHON,
- * _PyTraceExpand_AfterCall() tests the finalizer queue and, for PYTHON,
- * guards each frame, and the edges such a row does not follow leave through
- * continuations, which run the rest of the word's template concretely
- * (_PyTrace_EvalContinuation()). */
+/*
+ * Owns call, continuation, and row expansion for the log compiler's template walker.
+ * Layer 1 — emits pre/post-call finalizer and frame guards and builds continuation snapshots.
+ * Invariant — unfollowed post-DRAINS or post-PYTHON edges leave via concrete continuation exits.
+ * Excludes span operations (expand_spans.c) and core operand/case walking (expand.c).
+ */
 
 #include "Python.h"
 #include "pycore_dict.h"

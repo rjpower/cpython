@@ -1,3 +1,10 @@
+/*
+ * Owns module-function-to-ROP binding descriptors and bound-call inline adapters.
+ * Layer 1 — connects C module PyMethodDef entries to bound .rop call arms via Python/rop_bind.c.
+ * Invariant — static binding tables are registered once per method def and called with borrowed args.
+ * Excludes binding table generation, which lives in Tools/cases_generator/rop_bind.py.
+ */
+
 /* Bindings of a module's functions to bodies of its module file
  * (Python/bltinmodule.rop; Tools/cases_generator/rop_bind.py;
  * pyjit/design/externs-and-call-backend.md §6).

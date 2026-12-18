@@ -1,3 +1,10 @@
+/*
+ * Owns out-of-line PyValue hash and operator protocol dispatchers over tp_value slots.
+ * Layer 1 — core value-adapter unit implementing pycore_value_ops.h declarations.
+ * Invariant — inline scalars dispatch directly by encoded tag without heap boxing.
+ * Excludes slot-pair registration tables, which live in Objects/value_pairs.c.
+ */
+
 /* This file holds the hash dispatcher, so it is an adapter unit:
    Tools/build/check_value_api.py does not list its slot-field reads. */
 #define Py_VALUE_ADAPTER 1

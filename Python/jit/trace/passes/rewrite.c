@@ -1,13 +1,9 @@
-/* The rewriter of whole-trace passes (Include/internal/pycore_jit_pass.h):
-   the pass context, its analyses on request, edits in side tables, and the
-   commit that applies them in one compaction.
-
-   The trace is read-only while a pass runs, so the walker's pointers and
-   every analysis stay valid; Replace and Erase keep USES consistent
-   (a value's uses include those of the values replaced by it), and the
-   driver commits after the pass.
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns the whole-trace pass rewriter, lazy analysis dispatch, and compaction commit.
+ * Layer 1 — provides _PyTracePass side-table edits and commits them after each pass.
+ * Invariant — trace IR remains immutable during a pass while Replace and Erase maintain USES.
+ * Excludes individual pass logic and pipeline ordering, which live in pass.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
@@ -59,7 +55,7 @@ _PyTracePass_Begin(_PyTracePass *p, const _PyJitIR *ir, unsigned mask,
     return 0;
 }
 
-/* ---- Analyses on request ----------------------------------------------- */
+/* ---- Analyses on request ---- */
 
 const _PyTraceRoots *
 _PyTracePass_Roots(_PyTracePass *p)
@@ -146,7 +142,7 @@ _PyTracePass_NextUse(_PyTraceUsesOf *it, _PyTraceUseOf *u)
     }
 }
 
-/* ---- Edits ------------------------------------------------------------- */
+/* ---- Edits ---- */
 
 void
 _PyTraceRw_Replace(_PyTracePass *p, _PyJitRef old, _PyJitRef new_value)
@@ -206,7 +202,7 @@ _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k, const _PyJitIns *proto,
     return (_PyJitRef)(p->n + p->ninserts++);
 }
 
-/* ---- The commit -------------------------------------------------------- */
+/* ---- The commit ---- */
 
 /* A release of a value that a pass replaced is a count the trace no longer
  * takes: the substitute is a borrow or uncounted */

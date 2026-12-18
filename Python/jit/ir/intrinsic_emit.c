@@ -1,6 +1,9 @@
-/* Shared straight-line IR emitters for guard-then-commit intrinsics,
- * parameterized over _PyJitEmitSink so both Method JIT and Trace JIT emit
- * identical guards and layout accesses with zero consumer-policy leakage. */
+/*
+ * Owns shared straight-line and CFG-capable IR emitters for builtin and container intrinsics.
+ * Layer 1 — lowers matched intrinsics through _PyJitEmitSink callbacks identically for Method and Trace JIT.
+ * Invariant — every emitter validates preconditions and guards before emitting observable mutations.
+ * Excludes intrinsic recognition and sink implementations, which live in ir/intrinsics.c and tier frontends.
+ */
 
 #include "Python.h"
 
@@ -1640,7 +1643,7 @@ _PyJitIntrinsic_EmitPicLadder(
     return 0;
 }
 
-/* ---- Shared Dict SetItem (straight-line + CFG) ------------------------ */
+/* ---- Shared Dict SetItem (straight-line and CFG) ---- */
 
 static int
 _pyjit_sink_dict_setup_key(const _PyJitEmitSink *s, int key_kind,
@@ -2643,7 +2646,7 @@ _PyJitIntrinsic_EmitDictSetItemCfg(const _PyJitCfgSink *s,
         p1_u8, p1_u16, p1_u32, empty_u8, empty_u16, empty_u32);
 }
 
-/* ---- Shared Native Buffer Scalar Get/Set ------------------------------ */
+/* ---- Shared Native Buffer Scalar Get/Set ---- */
 
 int
 _PyJitIntrinsic_ClassifyMemViewFormat(PyObject *obj, int req_ndim)
@@ -3308,7 +3311,7 @@ _PyJitIntrinsic_EmitBufferScalarSet(
     return 0;
 }
 
-/* ---- Shared Set Inline-Int Contains & Set Add ------------------------- */
+/* ---- Shared Set Inline-Int Contains and Set Add ---- */
 
 int
 _PyJitIntrinsic_GuardNonNegInlineInt(const _PyJitEmitSink *s,
@@ -3419,7 +3422,7 @@ _PyJitIntrinsic_EmitSetContainsIntCfg(
     s->branch(s->ctx, is_empty0, no_bid, probe1_bid);
 
     /* Probe 1: require _PySET_LINEAR_PROBES >= 1, idx + _PySET_LINEAR_PROBES <= mask,
-     * and ehash0 != hash (so True/1.0 bail to C) (P1-8). */
+     * and ehash0 != hash (so True/1.0 bail to C). */
     s->set_block(s->ctx, probe1_bid);
 #if _PySET_LINEAR_PROBES >= 1
     _PyJitRef p_idx = s->load_tpl(s->ctx, idx_tpl, _PyJIT_REP_I64);

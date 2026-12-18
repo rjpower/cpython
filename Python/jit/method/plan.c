@@ -1,10 +1,9 @@
-/* Single-owner compilation planner for the direct-lowering flat-CFG SSA
- * method JIT (Python/method_plan.c).
- *
- * Computes one immutable per-word MJWordInfo plan before any IR expansion
- * runs: CFG leaders (using _PyIR_ExceptionNext()), lowerability, the single
- * MJSpecialHandler table, body-gate ownership, miss-fallback eligibility,
- * OSR Jump.Warm site numbering, and straight-line EBB grouping. */
+/*
+ * Owns pre-expansion per-word planning, EBB grouping, and virtual-iterator loop discovery.
+ * Layer 1 — runs as Stage 0 before IR expansion to build immutable MJWordInfo descriptors.
+ * Invariant — CFG leaders, lowerability, body gates, and special-handler arms are fixed before expansion.
+ * Excludes IR emission, optimization passes, and callee inlining profitability.
+ */
 
 #include "Python.h"
 #include "pycore_backoff.h"
@@ -55,7 +54,7 @@ _PyMethodPlan_NeedsDrainAfter(int op)
     return (_PyJit_OpEffectAspects[op] & _PyJIT_EFF_NEEDS_DRAIN_AFTER) != 0;
 }
 
-/* ---- Per-template immutable plan cache --------------------------------- */
+/* ---- Per-template immutable plan cache ---- */
 
 typedef struct {
     uint16_t max_opd_end_bit;
@@ -1669,7 +1668,7 @@ plan_buffer_set2d(MJMethod *m)
 #endif
 }
 
-/* ---- Zero-alloc virtual iterator loop planning (enumerate/zip/slice) --- */
+/* ---- Zero-alloc virtual iterator loop planning (enumerate/zip/slice) ---- */
 
 static int
 viter_resolve_builtin(MJMethod *m, uint32_t glob_w, PyTypeObject *expected_tp,
@@ -2036,7 +2035,7 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
         }
     }
 
-    /* Pattern B: zip(seq1, seq2) with Unpack(2) (P0-13: non-unpack zip
+    /* Pattern B: zip(seq1, seq2) with Unpack(2) (non-unpack zip
      * already reuses lz->result in CPython without allocating per step). */
     if (cand->kind == MJ_VITER_NONE && cand->has_unpack2 &&
         viter_is_call_noself(m->winfo[p1].handler, words[p1], open_src, 2, 2))
@@ -2115,7 +2114,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         }
         u += ulen;
     }
-    /* B06: require body_start_w itself to be a lowered word head so
+    /* Require body_start_w itself to be a lowered word head so
      * body_entry_bid can never resolve to an unlowered interpreter exit. */
     if (cand->body_start_w >= nwords ||
         !m->winfo[cand->body_start_w].is_head ||
@@ -2204,7 +2203,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         {
             return 0;
         }
-        /* P0-13 / P1-13: Builtin zip retains the previous yielded pair in
+        /* Builtin zip retains the previous yielded pair in
          * lz->result, and builtin enumerate retains the previous yielded item
          * in en->en_result until after the next step fetches the next item.
          * Fused ZIP2/ENUM rely on dst0_slot/dst1_slot keeping those owners
@@ -2258,7 +2257,7 @@ viter_enum_trace_unviable(const MJMethod *m, PyInterpreterState *interp,
         return 0;
     }
     const _PyIRWord *words = m->words;
-    /* P1-9: Match trace policy's exact loop extent (last backedge targeting
+    /* Match trace policy's exact loop extent (last backedge targeting
      * for_w minus for_w) instead of done_w - for_w. */
     uint32_t last_be = for_w;
     for (uint32_t u = for_w; u < done_w; ) {

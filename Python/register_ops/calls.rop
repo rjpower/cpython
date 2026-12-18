@@ -7,7 +7,7 @@
 // body without a pending signal or collection running first.
 enum Interrupt(INTERRUPTIBLE, UNINTERRUPTED);
 
-// P4: positional calls, init cleanup, return
+// Positional calls, init cleanup, and return.
 
 family py.Call(dst: Dst, fn: Src, args: Args, fb: Fb<Call>, interrupt: Enum<Interrupt>)
   exits(next, enter, raise, redirect, miss, again) generic(Generic) events(CALL, C_RETURN, C_RAISE) hot;
@@ -573,7 +573,7 @@ extern call.Classify(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
               "Writes: the site's entry (memset, func_version, type_version, plan, callee), the callee type's version tag, the type's cached __init__ (_PyType_CacheInitForSpecialization), a function version and the lowering of the callee's code (prepare_function_exec).");
 
 // The path log's classification of the callee a generic call word is about
-// to enter (Python/trace_record.c): the exact cases of call.Classify, answered
+// to enter (Python/jit/trace/record.c): the exact cases of call.Classify, answered
 // without its effects.  The recorder runs it before the word, on its own
 // scratch entry, so it writes nothing the program can see: not the site's
 // entry, no version, no cache; it lowers no code (a callee without its
@@ -1736,7 +1736,7 @@ arm py.Completion.Call split trailing
   cf.Raise py.Completion.Failed, %e
 }
 
-// 2A: keyword and expanded calls
+// Keyword and expanded calls.
 
 // The operand block of a CallKw is Call's, with the constant tuple of the
 // keyword names as its last operand (the elided LOAD_CONST); the arms share
@@ -3508,7 +3508,7 @@ arm py.CallEx.Observed split observes
 }
 
 // Trace-compiler helpers for residual CallEx, GetAttr, GetItem, and gathered
-// Span<O> builders (invoked from Python/trace_expand_spans.c & trace_reduce.c).
+// Span<O> builders (invoked from Python/jit/trace/expand_spans.c and reduce.c).
 
 extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
@@ -3550,6 +3550,4 @@ extern call.ResidualBinary(%f: Frame, %x: B, %y: B, %op: I64, a: Args)
     contract: "Borrows x and y; returns a new owner on success, or NULL with temporaries"
               "retired and exception set on failure.");
 
-// 2C: async iteration, await, send, yield
-
-// Send is in suspend.rop
+// Async iteration, await, send, and yield live in suspend.rop.

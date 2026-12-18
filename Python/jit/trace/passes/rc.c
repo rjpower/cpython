@@ -1,13 +1,9 @@
-/* Refcount elision (pyjit/design/jit.md 6.8, pass 5), a whole-trace pass:
-   no own.Dup or own.Close on a value that is uncounted where it runs, and
-   an own.Dup/own.Close pair on a value that stays alive in between (a
-   borrow whose keeper holds, an owner nothing takes) cancels, the
-   duplicate becoming its source.
-
-   Requires ROOTS, FACTS, USES and WRITES; linear in the trace and its
-   snapshots' references, with WRITES' bounded queries (n log n).
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns trace refcount simplification and own.Dup / own.Close pair elision.
+ * Layer 1 — runs as a whole-trace pass using ROOTS, FACTS, USES, and WRITES (pass 5).
+ * Invariant — pairs elide only when the value stays alive across the span in O(n log n) time.
+ * Excludes dead-code cleanup of unused duplicates, which runs in dce.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
@@ -343,7 +339,7 @@ _PyTracePass_Refcount(_PyTracePass *p)
     if (roots == NULL || facts == NULL || _PyTracePass_DefUse(p) == NULL) {
         return -1;
     }
-    /* Match trace_verify.c's write model (skip_home_keepers = 1) so borrows of
+    /* Match verify.c's write model (skip_home_keepers = 1) so borrows of
      * untouched Frame.slots survive flushes and keeps_homes calls, guarded by
      * owned_slots for any slot whose ownership was explicitly taken. */
     _PyTraceWrites writes_rc;

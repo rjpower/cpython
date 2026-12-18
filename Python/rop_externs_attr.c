@@ -1,3 +1,10 @@
+/*
+ * Owns out-of-line attribute, super(), and special-method ROP runtime leaf functions.
+ * Layer 1 — implements pycore_rop_externs_attr.h leaves called by generated ROP handlers.
+ * Invariant — every lookup and store leaves either a valid owned result or a clean pending exception.
+ * Excludes fast inline shape guards and call-site helpers, which live in pycore_rop_externs_attr.h.
+ */
+
 /* Out-of-line ROP leaf externs for attribute, super, and special-method lookup
  * (attrs.rop, getattr.rop). */
 

@@ -1,5 +1,10 @@
-/* Shared ROP leaf extern declarations and inline helpers:
- * attrs.rop, getattr.rop, and names.rop. */
+/*
+ * Owns attribute, super, and special-method ROP leaf declarations and inline helpers.
+ * Layer 1 — runtime leaf interface backing attrs.rop, getattr.rop, and names.rop.
+ * Invariant — hinted stores and super lookups validate shape/type invariants before publishing values.
+ * Excludes out-of-line implementations, which live in Python/rop_externs_attr.c.
+ */
+
 #ifndef Py_INTERNAL_ROP_EXTERNS_ATTR_H
 #define Py_INTERNAL_ROP_EXTERNS_ATTR_H
 #ifdef __cplusplus

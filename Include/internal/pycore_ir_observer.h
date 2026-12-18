@@ -1,3 +1,10 @@
+/*
+ * Owns the synchronous IR observer phase, coordinate, and branch-redirect types.
+ * Layer 1 — interface between the observing evaluator, monitoring, and trace recording.
+ * Invariant — borrowed observer coordinates keep provider intent stable across all tools on an event.
+ * Excludes observer dispatch implementation, which lives in the evaluator runtime.
+ */
+
 #ifndef Py_INTERNAL_IR_OBSERVER_H
 #define Py_INTERNAL_IR_OBSERVER_H
 #ifndef Py_BUILD_CORE

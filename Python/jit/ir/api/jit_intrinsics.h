@@ -1,5 +1,9 @@
-/* Shared declarative intrinsic registry and O(1) cached matcher for
- * Method JIT and Trace JIT (Python/jit/ir/intrinsics.c, intrinsics.def). */
+/*
+ * Owns the declarative intrinsic descriptor table, match result types, and O(1) matcher API.
+ * Layer 1 — unifies builtin and container intrinsic recognition across Method expand/inline and Trace expand.
+ * Invariant — static builtin method and binding pointers are resolved once via _PyOnceFlag per interpreter.
+ * Excludes IR sequence emission and X-macro table definitions, which live in intrinsic_emit.c and intrinsics.def.
+ */
 
 #ifndef Py_JIT_IR_API_INTRINSICS_H
 #define Py_JIT_IR_API_INTRINSICS_H

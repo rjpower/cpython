@@ -1,36 +1,9 @@
-/* Allocation sinking, a whole-trace pass: an object that a trace allocates
-   and that nothing sees but its own field stores, its field loads and the
-   close that spends it is never built.  `for i, x in enumerate(a_list)`
-   allocates the pair that the next word unpacks and closes; with the pass
-   the loop makes no tuple.
-
-   An allocation is any instruction whose table entry is fresh (an
-   obj.Allocate of a layout that names its allocator), so the pass knows no
-   layout.  Its uses are followed through the views of the object
-   (val.AsObject, obj.AddressAt of a constant).  They may be:
-
-   - obj.InitField: the stores are the object's whole state, recorded with
-     their byte offsets (_PyTraceVirtual);
-   - obj.LoadField of a field, borrowed: it is the value stored at its
-     offset, or, for the field that the allocator sets from its size
-     operand, that operand;
-   - a collector link writer of the layout (obj.TupleTrack), which has
-     nothing to link once the object is gone;
-   - the one own.Close that takes the owner.
-
-   Any other use, such as a snapshot that holds the object, a call that
-   takes it, a phi or a load that takes an owner, is an escape: the object
-   stays (snapshot uses currently escape rather than rebuilding at exits).
-
-   The loads become the stored values.  The close, which ended the owner of
-   each item the object held, becomes a close of each item that is not
-   uncounted, where it stood, so every owner ends where it did.  The
-   allocator's own failure (MemoryError) is gone with it.
-
-   Requires FACTS and USES; each use of each allocation is visited once, so
-   the pass is linear in the trace.
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns allocation sinking for non-escaping objects within a finished trace.
+ * Layer 1 — runs as a whole-trace pass requiring FACTS and USES over trace IR.
+ * Invariant — stores, borrowed field loads, GC track links, and closing own.Close dissolve together.
+ * Excludes rebuilding escaped allocations at exit snapshots, so snapshot uses force escape.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
@@ -378,7 +351,7 @@ elide_sunk_guards(_PyTracePass *p)
 }
 
 /* Seed reach[] with the operands of elided guard `cond` that are NOT direct
- * operands of `at`, matching trace_verify.c's elided_reads() stopping rule. */
+ * operands of `at`, matching verify.c's elided_reads() stopping rule. */
 static void
 mark_elided_roots(const _PyJitIR *ir, uint8_t *reach, uint32_t at, _PyJitRef cond, uint32_t n)
 {
@@ -444,7 +417,7 @@ is_dead_elided_cond(_PyTracePass *p, _PyJitRef cond, const uint8_t *is_dep)
  * - dirty_load[x]: 1 if x walks to an obj.LoadField of a field written later
  *   (or written in the loop body when x is before the loop).
  * Replacing a load reachable from an elided guard with a dirty_load value
- * would cause trace_verify.c's check_elided() to see that write. */
+ * would cause verify.c's check_elided() to see that write. */
 static int
 build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty_load_out,
                     uint8_t **is_dep_out)

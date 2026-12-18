@@ -1,5 +1,9 @@
-/* Shared declarative intrinsic registry and O(1) cached matcher
- * (Python/jit/ir/api/jit_intrinsics.h, Python/jit/ir/intrinsics.def). */
+/*
+ * Owns the declarative intrinsic table and O(1) per-interpreter cached intrinsic matcher.
+ * Layer 1 — resolves builtin PyMethodDef/PyCFunction and _PyRopBinding targets once via _PyOnceFlag.
+ * Invariant — matched descriptors validate tier bitmask, call kind, and argument arity before returning.
+ * Excludes intrinsic IR emission and X-macro table rows, which live in intrinsic_emit.c and intrinsics.def.
+ */
 
 #include "Python.h"
 #include "pycore_collections.h"

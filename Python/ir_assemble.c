@@ -1,3 +1,10 @@
+/*
+ * Owns assembly of compacted RegCFG blocks into dense _PyCodeIR words, feedback, and tables.
+ * Layer 1 — final emission stage of bytecode lowering after Python/regcfg/compact.c.
+ * Invariant — relaxes long jumps, sorts feedback ordinals, and aligns semantic recovery and source rows.
+ * Excludes CFG translation, optimization passes, and slot compaction, which live in Python/regcfg/.
+ */
+
 #include "Python.h"
 #include "pycore_code.h"            // PyCodeObject
 #include "pycore_flowgraph.h"
@@ -23,7 +30,7 @@
         return ERROR;       \
     }
 
-/* The IR assembler lowers the ops of the register CFG (Python/regcfg.c),
+/* The IR assembler lowers the ops of the register CFG (Python/regcfg/regcfg.c),
  * whose slots compaction has assigned, to the _PyCodeIR of a code object.
  * It sets each op's handler, the generic one before relaxation; its feedback
  * index, or -1; the index of its word, or of the next for an op without one;
@@ -673,7 +680,7 @@ encode_spans(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
 }
 
 /* The call-role flags of op's word, which the CallRoles pass proved
- * (Python/regcfg_passes.c): IR_F_NO_SELF for CALL and CALL_KW,
+ * (Python/regcfg/passes.c): IR_F_NO_SELF for CALL and CALL_KW,
  * IR_F_NO_KW for CALL_FUNCTION_EX. */
 static int
 call_role_flags(const _PyRegOp *op)
@@ -871,7 +878,7 @@ done:
     return res;
 }
 
-/* The translator's Resume words (the rule of RESUME in Python/regcfg.c) */
+/* The translator's Resume words (the rule of RESUME in Python/regcfg/rules.c) */
 static inline int
 is_resume_word(int opcode)
 {

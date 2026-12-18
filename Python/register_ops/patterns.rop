@@ -189,7 +189,3 @@ arm py.PatternKeys.Match(keys: Src<tuple>) shared
 ^Failed(%e: Err):
   cf.Raise py.PatternKeys.Failed, %e
 }
-
-// 1E: displays, updates, comprehension insertion, keyword merge, unpack
-
-// 1F: namespaces, cells, globals, annotations, import

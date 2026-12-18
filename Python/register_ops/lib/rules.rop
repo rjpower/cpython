@@ -1,7 +1,7 @@
-// The emit-time rules of the trace compiler (Python/trace_fold.c).  The
+// The emit-time rules of the trace compiler (Python/jit/trace/passes/fold.c).  The
 // emitter runs every instruction through the rules of its op, in the order
 // of this file; the first that answers wins.  A rule is in a pass of the
-// registry (Python/trace_pass.c), which a mask bit turns off; `mandatory`
+// registry (Python/jit/trace/passes/pass.c), which a mask bit turns off; `mandatory`
 // rules always run.
 //
 // An engine rule is a C function, bound to the ops its selector names: the

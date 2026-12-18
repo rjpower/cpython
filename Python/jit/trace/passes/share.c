@@ -1,9 +1,9 @@
-/* Snapshot sharing, a whole-trace pass: a guard whose snapshot equals the
-   previous kept one (the same resume point, homes with the same values,
-   the same releases) exits through that one.  It compares each snapshot
-   with the previous kept one only: linear in the snapshots' references.
-
-   Tracing is compiled out where the JIT is not supported. */
+/*
+ * Owns snapshot sharing across consecutive guards with identical resume state.
+ * Layer 1 — runs as a whole-trace pass after NaN placement over finished trace IR.
+ * Invariant — only adjacent kept snapshots with matching frames, homes, and live releases share.
+ * Excludes snapshot construction and release-set generation, which live in state.c.
+ */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

@@ -1,4 +1,4 @@
-// 2D: raising, reraising, the handled-exception state and exception matching.
+// Raising, reraising, the handled-exception state, and exception matching.
 //
 // None of these has an instrumented word.  RAISE and the unwinder's
 // events fire in the unwinder; the RERAISE event fires in a row, which tests

@@ -1,4 +1,4 @@
-// 1D: attribute writes, super and special-method resolution (batch AW).
+// Attribute writes, super(), and special-method resolution.
 //
 // Every source of these families is read by a row that can run Python, so
 // each arm reads its sources in their homes before the call and retires

@@ -1,5 +1,9 @@
-/* The trace IR: its op table, building and verification
- * (Include/internal/pycore_jit_ir.h). */
+/*
+ * Owns shared SSA IR construction, instruction/snapshot append helpers, op/field lookup, and IR dumps.
+ * Layer 1 — manages zone-backed _PyJitIR buffers and shared metadata tables for both JIT tiers.
+ * Invariant — allocation failure or exceeding _PyJIT_MAX_INS sets ir->error and returns _PyJIT_NO_REF safely.
+ * Excludes fact inference, simplification, and structural verification, which live in sibling ir/ units.
+ */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"
@@ -456,7 +460,7 @@ _PyJitIR_Count(const _PyJitIR *ir, _PyTraceCounts *counts)
     }
 }
 
-/* ---- Dumps ------------------------------------------------------------ */
+/* ---- Dumps ---- */
 
 int
 _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,

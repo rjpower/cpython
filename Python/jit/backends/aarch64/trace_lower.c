@@ -2031,7 +2031,16 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     if (op == _PyJIT_OP_trace_Loop) {
         _PyJitCodegen_MovesToPhis(c, 0);
         _PyJitAsm_Bind(&c->a, c->loop_label);
-        _PyJitTarget_CountPass(c);
+        if (ins->imm > 1 && ins->imm <= 127 && c->trace->iterations != NULL) {
+            a64_mov_imm(&c->a, A64_SCRATCH1,
+                        (int64_t)(uintptr_t)c->trace->iterations);
+            a64_load(&c->a, A64_SCRATCH0, A64_SCRATCH1, 0, 4, 0);
+            a64_add_imm32(&c->a, A64_SCRATCH0, A64_SCRATCH0, (uint32_t)ins->imm);
+            a64_store(&c->a, A64_SCRATCH0, A64_SCRATCH1, 0, 4);
+        }
+        else {
+            _PyJitTarget_CountPass(c);
+        }
         return;
     }
     if (op == _PyJIT_OP_trace_Result) {

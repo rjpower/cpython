@@ -167,7 +167,7 @@ typedef struct {
  * value at the end, which selects an unboxed phi (jit.md 4.6) */
 typedef struct {
     int nslots;
-    uint8_t *read_first, *written, *tag, *cleared, *back_rep;
+    uint8_t *read_first, *written, *tag, *cleared, *back_rep, *flushed_nonzero;
 } carry_level;
 
 typedef struct {
@@ -240,6 +240,15 @@ extern void _PyTraceState_DirtyLevelHome(compiler *c, int lev, int slot);
 /* Whether the trace has written a pre-existing level's slot */
 extern int _PyTraceState_RootWritten(compiler *c, int slot);
 extern int _PyTraceState_LevelWritten(compiler *c, int lev, int slot);
+/* Whether a trace.Flush wrote a non-zero value to root slot during the walk */
+extern int _PyTraceState_RootFlushedNonZero(compiler *c, int slot);
+/* Frame-memory state lattice helpers for trace.Flush dead-store elimination */
+extern void _PyTraceState_InitMemZero(compiler *c, int slot);
+extern void _PyTraceState_InvalidateMemSlot(compiler *c, int slot);
+extern void _PyTraceState_InvalidateRootMem(compiler *c, int keep_cleared_zero,
+                                            const uint8_t *cleared,
+                                            const uint8_t *flushed_nonzero);
+extern int _PyTraceState_RootMemIsZero(compiler *c, int slot);
 /* The trace.Flush instructions emitted so far */
 extern int _PyTraceState_Flushes(compiler *c);
 /* The peeled iteration's walk (on) and the loop's after it share the
@@ -353,6 +362,13 @@ extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 extern int _PyTraceExpand_SpanBuild(compiler *c);
 extern int _PyTraceExpand_ResidualOp(compiler *c);
 extern int _PyTraceExpand_ResidualForIter(compiler *c);
+extern int _PyTraceExpand_EmitBuffer1DGet(compiler *c, PyTypeObject *ltp,
+                                          int scalar_fmt, _PyJitRef obj_v,
+                                          _PyJitRef key_v, int dst,
+                                          _PyJitRef *out_res);
+extern int _PyTraceExpand_EmitBuffer1DSet(compiler *c, PyTypeObject *ltp,
+                                          int scalar_fmt, _PyJitRef obj_v,
+                                          _PyJitRef key_v, _PyJitRef val_v);
 extern int _PyTraceExpand_CanPolyAttr(compiler *c);
 extern int _PyTraceExpand_PolyAttr(compiler *c);
 extern int _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int ncase,

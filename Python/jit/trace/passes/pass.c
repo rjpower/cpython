@@ -60,6 +60,8 @@ const _PyTracePassInfo _PyTrace_Passes[] = {
       0, 0}, _PyTracePass_Nan, "nan_checks"},
     {{"share", _PyTRACE_PASS_SHARE, 0,
       0, 0}, _PyTracePass_Share, "snaps_shared"},
+    {{"unroll", _PyTRACE_PASS_UNROLL, 0,
+      0, 0}, _PyTracePass_Unroll, ""},
     /* Mandatory: the trace without unused snapshots, then the checks */
     {{"compact", 0, _PyJIT_PASS_F_REQUIRED, 0, 0}, NULL, ""},
     {{"verify", 0, _PyJIT_PASS_F_REQUIRED | _PyJIT_PASS_F_COST_NLOGN,
@@ -128,8 +130,12 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     if (edited != NULL) {
         *edited = p.edited;
     }
-    /* A pass that edited, and the compaction, commit */
-    if (p.edited || info->run == NULL) {
+    /* A pass that built a full replacement IR adopts it directly; a pass
+     * that queued rewrites, and the compaction, commit. */
+    if (p.replacement != NULL) {
+        *ir = p.replacement;
+    }
+    else if (p.edited || info->run == NULL) {
         _PyJitIR *out = _PyTraceRw_Commit(&p);
         if (out == NULL) {
             PyOS_snprintf(why, size, "%s: out of memory", info->meta.name);

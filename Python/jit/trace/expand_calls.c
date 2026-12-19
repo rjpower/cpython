@@ -1810,12 +1810,10 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
                                 _PyJitRef *out_payload)
 {
     if (ltp == &PyByteArray_Type && rtp == &PyLong_Type) {
-        _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
-        if (_PyJitIntrinsic_EmitBufferScalarSet(
-                &sink, _PyJIT_BUF_KIND_BYTEARRAY, _PyJIT_BUF_FMT_U8,
-                obj_val, key_val, val_val,
-                _PyJIT_NO_REF, _PyJIT_NO_REF, -1, -1) < 0 || failed(c)) {
-            return -1;
+        int r1d = _PyTraceExpand_EmitBuffer1DSet(
+            c, ltp, _PyJIT_BUF_FMT_U8, obj_val, key_val, val_val);
+        if (r1d <= 0 || failed(c)) {
+            return r1d < 0 ? -1 : 0;
         }
         c->w.effect = 1;
         *out_payload = _PyJIT_NO_REF;
@@ -1823,8 +1821,6 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
     }
     if (ltp == &PyMemoryView_Type &&
         (rtp == &PyLong_Type || rtp == &PyTuple_Type)) {
-        int buf_kind = (rtp == &PyTuple_Type)
-            ? _PyJIT_BUF_KIND_MEMVIEW_2D : _PyJIT_BUF_KIND_MEMVIEW_1D;
         int scalar_fmt = trace_classify_const_mv_fmt(c, obj_val);
         if (scalar_fmt == _PyJIT_BUF_FMT_ANY) {
             scalar_fmt = trace_logged_mv_fmt(c, obj_val, 0);
@@ -1833,12 +1829,21 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
             scalar_fmt = _PyJIT_BUF_FMT_F64;
         }
         if (scalar_fmt != _PyJIT_BUF_FMT_ANY) {
-            _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
-            if (_PyJitIntrinsic_EmitBufferScalarSet(
-                    &sink, buf_kind, scalar_fmt,
-                    obj_val, key_val, val_val,
-                    _PyJIT_NO_REF, _PyJIT_NO_REF, -1, -1) < 0 || failed(c)) {
-                return -1;
+            if (rtp == &PyLong_Type) {
+                int r1d = _PyTraceExpand_EmitBuffer1DSet(
+                    c, ltp, scalar_fmt, obj_val, key_val, val_val);
+                if (r1d <= 0 || failed(c)) {
+                    return r1d < 0 ? -1 : 0;
+                }
+            }
+            else {
+                _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+                if (_PyJitIntrinsic_EmitBufferScalarSet(
+                        &sink, _PyJIT_BUF_KIND_MEMVIEW_2D, scalar_fmt,
+                        obj_val, key_val, val_val,
+                        _PyJIT_NO_REF, _PyJIT_NO_REF, -1, -1) < 0 || failed(c)) {
+                    return -1;
+                }
             }
             c->w.effect = 1;
             *out_payload = _PyJIT_NO_REF;
@@ -1849,6 +1854,16 @@ trace_try_inline_buffer_setitem(compiler *c, PyTypeObject *ltp,
     if (_PyType_IsNativeBufferStoreEligible(ltp) && rtp == &PyLong_Type &&
         ltp->tp_version_tag != 0)
     {
+        int r1d = _PyTraceExpand_EmitBuffer1DSet(
+            c, ltp, _PyJIT_BUF_FMT_ANY, obj_val, key_val, val_val);
+        if (r1d < 0 || failed(c)) {
+            return -1;
+        }
+        if (r1d > 0) {
+            c->w.effect = 1;
+            *out_payload = _PyJIT_NO_REF;
+            return 1;
+        }
         /* Guard exact receiver type/version before calling obj.BufferSet1D so
          * pure-C buffer subclasses overriding __setitem__ are never bypassed. */
         if (_PyTraceExpand_KindGuard(c, obj_val, _PyJIT_KIND_OBJECT,
@@ -1905,14 +1920,11 @@ trace_try_inline_buffer_getitem(compiler *c, PyTypeObject *ltp,
 {
     if ((ltp == &PyBytes_Type || ltp == &PyByteArray_Type) &&
         rtp == &PyLong_Type) {
-        _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
-        int buf_kind = (ltp == &PyBytes_Type)
-            ? _PyJIT_BUF_KIND_BYTES : _PyJIT_BUF_KIND_BYTEARRAY;
         _PyJitRef res = _PyJIT_NO_REF;
-        if (_PyJitIntrinsic_EmitBufferScalarGet(
-                &sink, buf_kind, _PyJIT_BUF_FMT_U8,
-                obj_val, key_val, -1, -1, -1, &res) < 0 || failed(c)) {
-            return -1;
+        int r1d = _PyTraceExpand_EmitBuffer1DGet(
+            c, ltp, _PyJIT_BUF_FMT_U8, obj_val, key_val, -1, &res);
+        if (r1d <= 0 || failed(c)) {
+            return r1d < 0 ? -1 : 0;
         }
         *out_payload = res;
         return 1;
@@ -1924,14 +1936,21 @@ trace_try_inline_buffer_getitem(compiler *c, PyTypeObject *ltp,
             scalar_fmt = trace_logged_mv_fmt(c, obj_val, 1);
         }
         if (scalar_fmt != _PyJIT_BUF_FMT_ANY) {
-            _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
-            int buf_kind = (rtp == &PyTuple_Type)
-                ? _PyJIT_BUF_KIND_MEMVIEW_2D : _PyJIT_BUF_KIND_MEMVIEW_1D;
             _PyJitRef res = _PyJIT_NO_REF;
-            if (_PyJitIntrinsic_EmitBufferScalarGet(
-                    &sink, buf_kind, scalar_fmt,
-                    obj_val, key_val, -1, -1, -1, &res) < 0 || failed(c)) {
-                return -1;
+            if (rtp == &PyLong_Type) {
+                int r1d = _PyTraceExpand_EmitBuffer1DGet(
+                    c, ltp, scalar_fmt, obj_val, key_val, -1, &res);
+                if (r1d <= 0 || failed(c)) {
+                    return r1d < 0 ? -1 : 0;
+                }
+            }
+            else {
+                _PyJitEmitSink sink = trace_make_intrinsic_sink(c);
+                if (_PyJitIntrinsic_EmitBufferScalarGet(
+                        &sink, _PyJIT_BUF_KIND_MEMVIEW_2D, scalar_fmt,
+                        obj_val, key_val, -1, -1, -1, &res) < 0 || failed(c)) {
+                    return -1;
+                }
             }
             *out_payload = res;
             return 1;

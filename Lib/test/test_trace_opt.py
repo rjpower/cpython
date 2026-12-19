@@ -60,8 +60,8 @@ def type_named(symbol):
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]
 
 
-LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, NAN, PEEL, SINK, VFRAME = (
-    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048)
+LOAD_CSE, FORWARD, REFCOUNT, DCE, SHARE, FOLD, CSE, GUARDS, NAN, PEEL, SINK, VFRAME, UNROLL = (
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096)
 
 
 def optimize(ins, snaps=(), passes=ALL, kernel=True):
@@ -898,7 +898,8 @@ PASS_STEPS = [("peel", PEEL), ("fold", PEEL | FOLD), ("CSE", PEEL | FOLD | CSE),
               ("guards", _EMIT), ("load CSE", _EMIT | LOAD_CSE),
               ("forwarding", _EMIT | LOAD_CSE | FORWARD),
               ("refcount", _EMIT | LOAD_CSE | FORWARD | REFCOUNT),
-              ("DCE", _EMIT | LOAD_CSE | FORWARD | REFCOUNT | DCE), ("sharing", ALL)]
+              ("DCE", _EMIT | LOAD_CSE | FORWARD | REFCOUNT | DCE),
+              ("sharing", ALL & ~UNROLL)]
 
 
 def child(source, mode, sides=False):

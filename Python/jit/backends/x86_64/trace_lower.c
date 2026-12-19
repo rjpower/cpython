@@ -2693,7 +2693,17 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             _PyJitCodegen_MovesToPhis(c, 0);
             _PyJitAsm_Bind(&c->a, c->loop_label);
             _PyJitCodegen_ClearScratchCache(c);
-            _PyJitTarget_CountPass(c);
+            if (ins->imm > 1 && ins->imm <= 127 && c->trace->iterations != NULL) {
+                /* Unrolled loop body executes ins->imm logical iterations per
+                 * backedge; R10/R11 are scratch registers outside regalloc. */
+                x64_mov_imm(&c->a, R10, (int64_t)(uintptr_t)c->trace->iterations);
+                x64_load(&c->a, R11, R10, NO_INDEX, 1, 0, 4, 0);
+                x64_add_imm32(&c->a, R11, (int32_t)ins->imm);
+                x64_store(&c->a, R11, R10, NO_INDEX, 1, 0, 4);
+            }
+            else {
+                _PyJitTarget_CountPass(c);
+            }
             return;
         case _PyJIT_OP_trace_Phi:
             return;

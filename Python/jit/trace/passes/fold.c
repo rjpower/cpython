@@ -697,6 +697,22 @@ _PyTraceEmit(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
         memcpy(a, args, p.nargs * sizeof(_PyJitRef));
     }
     _PyJitRef r = run_rules(em, &p, a, 0);
+    if (r == _PyTRACE_RULE_NEXT && (em->passes & _PyTRACE_PASS_LOAD_CSE)) {
+        r = _PyTraceMem_RawLoadCse(em, &p, a);
+        if (r != _PyTRACE_RULE_NEXT && em->inv != NULL && r < em->loop) {
+            int takes = loop_takes(em, r);
+            if (takes < 0) {
+                em->ir->error = 1;
+                return _PyJIT_NO_REF;
+            }
+            if (!takes) {
+                r = _PyTRACE_RULE_NEXT;
+            }
+            else if (r >= em->peel) {
+                em->stats.hoisted++;
+            }
+        }
+    }
     if (r != _PyTRACE_RULE_NEXT) {
         if (r == _PyJIT_NO_REF) {
             em->ir->error = 1;

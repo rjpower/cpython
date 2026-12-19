@@ -275,14 +275,11 @@ emit_entry(compiler *c)
     for (int slot = 0; slot < c->act.nslots; slot++) {
         if (root->cleared[slot]) {
             /* Not loop-carried: NULL at the header as at the iteration's
-             * end, with no phi.  A flush in the body may have stored a
-             * value there that the iteration's end cleared in the trace
-             * only: the exits store the NULL. */
+             * end, with no phi.  Frame memory holds NULL at trace entry, so
+             * seed MEM_ZERO instead of marking the slot dirty eagerly. */
             _PyJitRef null = konst(c, _PyJIT_REP_WORD, 0);
             _PyTraceState_SetEntryHome(c, slot, null);
-            if (carry->flushes) {
-                _PyTraceState_SetHome(c, slot, null);
-            }
+            _PyTraceState_InitMemZero(c, slot);
         }
         else if (root->read_first[slot] || root->written[slot]) {
             _PyJitRef v = _PyTraceState_LoadHome(c, slot, root->tag[slot],
@@ -318,11 +315,16 @@ emit_header(compiler *c, int peeled)
               _PyJIT_NO_SNAP);
     const carry_result *carry = &c->lp.carry;
     const carry_level *root = &carry->lv[0];
+    /* Non-cleared slots change across backedge phis; cleared slots that never
+     * flushed a non-zero value remain MEM_ZERO across steady-state iterations. */
+    _PyTraceState_InvalidateRootMem(c, 1, root->cleared, root->flushed_nonzero);
     for (int slot = 0; slot < c->act.nslots; slot++) {
-        if (root->cleared[slot] && carry->flushes) {
+        if (root->cleared[slot] && carry->flushes &&
+            (root->flushed_nonzero[slot] || !_PyTraceState_RootMemIsZero(c, slot)))
+        {
             /* NULL at the header, and dirty there: the backedge comes from
-             * an iteration whose flush may have stored a value in the slot
-             * that its end cleared in the trace only */
+             * an iteration whose flush may have stored a non-zero value in
+             * the slot that its end cleared in the trace only */
             _PyTraceState_SetHome(c, slot, _PyTraceState_Home(c, slot));
         }
         if (!root->written[slot] || root->cleared[slot]) {
@@ -368,15 +370,33 @@ dirty_written(compiler *c)
     }
 }
 
+static int
+verify_cleared_mem_zero(compiler *c)
+{
+    const carry_result *carry = &c->lp.carry;
+    const carry_level *root = &carry->lv[0];
+    if (!carry->flushes) {
+        return 0;
+    }
+    for (int slot = 0; slot < c->act.nslots; slot++) {
+        if (root->cleared[slot] && !root->flushed_nonzero[slot] &&
+            !_PyTraceState_RootMemIsZero(c, slot))
+        {
+            return refuse(c, "slot %d flushed non-zero despite carry analysis", slot);
+        }
+    }
+    return 0;
+}
+
 /* A loop not peeled: the entry, trace.Loop, a phi per written home, then
  * the iteration */
 static int
 emit_loop(compiler *c)
 {
-    if (emit_entry(c) < 0 || emit_header(c, 0) < 0) {
+    if (emit_entry(c) < 0 || emit_header(c, 0) < 0 || _PyTraceLoop_Walk(c) < 0) {
         return -1;
     }
-    return _PyTraceLoop_Walk(c);
+    return verify_cleared_mem_zero(c);
 }
 
 /* A peeled loop: the entry; the peeled iteration, from the entry's homes,
@@ -397,6 +417,9 @@ emit_peeled(compiler *c)
     c->lp.peeling = 0;
     _PyTraceState_Peeling(c, 0);
     if (status < 0 || emit_header(c, 1) < 0 || _PyTraceLoop_Walk(c) < 0) {
+        return -1;
+    }
+    if (verify_cleared_mem_zero(c) < 0) {
         return -1;
     }
     _PyJitRef x = _PyTraceEmit_Hoisted(c->em);
@@ -575,7 +598,7 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
     for (int lev = 0; lev < c.lp.carry.nlevels; lev++) {
         PyCodeObject *lcode = lev == 0 ? code : log->codes[log->side_frames[lev - 1].code].code;
         int lslots = _PyFrame_NumSlotsForCodeObject(lcode);
-        char *lmem = _PyJitZone_Alloc(zone, (size_t)lslots * 5 + 16);
+        char *lmem = _PyJitZone_Alloc(zone, (size_t)lslots * 6 + 16);
         if (lmem == NULL) {
             (void)refuse(&c, "no memory");
             goto fail;
@@ -587,6 +610,7 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
         cl->tag = cl->written + lslots;
         cl->cleared = cl->tag + lslots;
         cl->back_rep = cl->cleared + lslots;
+        cl->flushed_nonzero = cl->back_rep + lslots;
     }
     c.lp.side = log->side;
     c.lp.start = log->side ? log->entries[0].word : log->header;

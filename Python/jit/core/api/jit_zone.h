@@ -1,8 +1,15 @@
 /*
- * Owns compilation-scoped bump-pointer zone allocators and disownable heap blocks.
- * Layer 2 — provides transient scratch memory across IR building, passes, verification, and backends.
- * Invariant — zone allocations are zeroed, 16-byte aligned, and released together on reset up to the retain cap.
- * Excludes long-lived executable code pages and data pages, which live in core/memory.c.
+ * Compilation-scoped bump-pointer scratch zones and disownable heap blocks.
+ *
+ * _PyJitZone supplies 16-byte aligned scratch storage for IR construction,
+ * optimization passes, verification, and code generation.  Alloc clears its
+ * result; AllocRaw and GrowRaw leave new storage uninitialized.  Reset frees
+ * excess chunks beyond _PyTRACE_ZONE_RETAIN while retaining regular chunks for
+ * reuse across compilations, invalidating every prior zone pointer.
+ *
+ * Allocate metadata referenced by published traces via AllocOwned; the zone
+ * frees it on failure, and Disown transfers ownership to the compiled trace.
+ * Long-lived executable and data pages are managed in core/memory.c.
  */
 
 #ifndef Py_JIT_CORE_API_ZONE_H
@@ -65,6 +72,10 @@ PyAPI_FUNC(void *) _PyJitZone_AllocRaw(_PyJitZone *z, size_t size);
  * on failure, with p intact. */
 PyAPI_FUNC(void *) _PyJitZone_Grow(_PyJitZone *z, void *p, size_t old, size_t new);
 
+/* Like _PyJitZone_Grow, but leaves the extended tail [old, new) uninitialized
+ * for callers whose element constructors initialize every newly-live entry. */
+PyAPI_FUNC(void *) _PyJitZone_GrowRaw(_PyJitZone *z, void *p, size_t old, size_t new);
+
 /* size bytes of zeroed memory outside the chunks, for something that outlives
  * the compilation, or NULL */
 PyAPI_FUNC(void *) _PyJitZone_AllocOwned(_PyJitZone *z, size_t size);
@@ -81,18 +92,54 @@ PyAPI_FUNC(void) _PyJitZone_Reset(_PyJitZone *z);
 /* Free every chunk */
 PyAPI_FUNC(void) _PyJitZone_Fini(_PyJitZone *z);
 
+/* Overflow-checked zeroed array allocation of n items of elem_size bytes.
+ * Returns NULL on size_t multiplication overflow or allocation failure. */
+static inline void *
+_PyJitZone_ReserveArray(_PyJitZone *z, size_t n, size_t elem_size)
+{
+    if (elem_size != 0 && n > SIZE_MAX / elem_size) {
+        return NULL;
+    }
+    return _PyJitZone_Alloc(z, n * elem_size);
+}
+
+/* Overflow-checked uninitialized array allocation of n items of elem_size
+ * bytes.  Returns NULL on size_t multiplication overflow or allocation failure. */
+static inline void *
+_PyJitZone_ReserveArrayRaw(_PyJitZone *z, size_t n, size_t elem_size)
+{
+    if (elem_size != 0 && n > SIZE_MAX / elem_size) {
+        return NULL;
+    }
+    return _PyJitZone_AllocRaw(z, n * elem_size);
+}
+
 /* Make room for n more items of size bytes in the vector *items (len used,
- * *cap allocated), doubling from 16; -1 on failure */
+ * *cap allocated), doubling from 16 with checked uint32_t and size_t
+ * arithmetic; leaves *items and *cap intact and returns -1 on failure. */
 static inline int
 _PyJitZone_Reserve(_PyJitZone *z, void **items, uint32_t *cap, uint32_t len,
                      uint32_t n, size_t size)
 {
-    if (len + n <= *cap) {
+    if (n > UINT32_MAX - len) {
+        return -1;
+    }
+    uint32_t need = len + n;
+    if (need <= *cap) {
         return 0;
     }
-    uint32_t want = *cap ? *cap : 16;
-    while (want < len + n) {
-        want *= 2;
+    uint32_t want = *cap ? *cap : 16u;
+    while (want < need) {
+        if (want > UINT32_MAX / 2u) {
+            want = need;
+            break;
+        }
+        want *= 2u;
+    }
+    if (size != 0 &&
+        ((size_t)*cap > SIZE_MAX / size || (size_t)want > SIZE_MAX / size))
+    {
+        return -1;
     }
     void *more = _PyJitZone_Grow(z, *items, (size_t)*cap * size, (size_t)want * size);
     if (more == NULL) {

@@ -664,8 +664,11 @@ typedef struct {
 } MJBlockEmit;
 
 /* Shared helpers in method/jit.c */
+extern const void *_PyMethodJit_CallSiteTarget(const _PyCodeExec *exec,
+                                               uint8_t kind);
 extern void _PyMethodJit_AttachCallSites(_PyJitUnit *unit,
-                                         const _PyCodeExec *self_exec);
+                                         const _PyCodeExec *self_exec,
+                                         int pre_patched);
 extern MJDictCell *_PyMethodJit_AcquireDictCell(PyInterpreterState *interp,
                                                 PyObject *dict);
 extern int _PyMethodJit_DictCellAddKey(MJDictCell *cell, Py_hash_t hash);

@@ -72,8 +72,9 @@ typedef struct {
     uint16_t hot_pages;           // allocated _PyJIT_MEM_HOT pages in this chunk
     uint16_t cold_pages;          // allocated _PyJIT_MEM_COLD pages in this chunk
     uint16_t data_pages;          // permanently-RW single-page cold data pages
-    uint8_t is_thp;               // 1 if chunk is managed as a unified 2 MiB THP VMA
+    uint8_t is_thp;               // 1 if chunk is managed as a unified 2 MiB RW/RX region
     uint8_t thp_is_rx;            // when is_thp: 1 if PROT_READ|PROT_EXEC, 0 if RW
+    uint8_t thp_advised;          // 1 if _PyJitOs_PromoteThp() succeeded (does not prove collapse)
 } JitChunk;
 
 typedef struct {
@@ -294,7 +295,7 @@ chunk_try_promote(size_t c)
     }
     uint8_t *base = chunk_base_ptr(c);
     if (_PyJitOs_Protect(base, THP_CHUNK_SIZE, JIT_PROT_RX) == 0) {
-        (void)_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE);
+        chunk->thp_advised = (_PyJitOs_PromoteThp(base, THP_CHUNK_SIZE) == 0) ? 1 : 0;
         chunk->is_thp = 1;
         chunk->thp_is_rx = 1;
     }
@@ -1506,6 +1507,7 @@ chunk_drop_if_empty(size_t c, JitChunk *chunk)
     if (dropped) {
         chunk->is_thp = 0;
         chunk->thp_is_rx = 0;
+        chunk->thp_advised = 0;
     }
     return dropped;
 }

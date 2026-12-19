@@ -2164,6 +2164,29 @@ _PyMethodInline_IsCandidateHandler(uint16_t handler)
     }
 }
 
+/* Estimate effective caller-budget cost of inlining `plan`, charging both
+ * hot words and the expanded cold fallback template + mat_only cold stubs so
+ * wide non-loop callers cannot accumulate unbounded cold-stream bloat. */
+static uint32_t
+inl_plan_budget_cost(const MJInlinePlan *plan, int in_loop)
+{
+    uint32_t cold_mat_w = 0;
+    if (plan->exec != NULL) {
+        uint32_t nw = plan->exec->nwords;
+        if (nw > MJ_INLINE_MAX_WORDS) {
+            nw = MJ_INLINE_MAX_WORDS;
+        }
+        for (uint32_t cw = plan->start_w; cw < nw; cw++) {
+            if (plan->reach[cw] && plan->mat_only[cw]) {
+                cold_mat_w += plan->wlen[cw];
+            }
+        }
+    }
+    uint32_t fallback_charge = in_loop ? 2u : 6u;
+    uint32_t cold_charge = fallback_charge + ((cold_mat_w + 1u) >> 1);
+    return (uint32_t)plan->hot_words + cold_charge;
+}
+
 int
 _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_be)
 {
@@ -2182,10 +2205,11 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan)) {
         return 0;
     }
-    if (m->inline_words_used + plan.hot_words > MJ_INLINE_CALLER_BUDGET) {
+    int in_loop = (w < m->nwords && m->winfo[w].in_loop);
+    uint32_t eff_cost = inl_plan_budget_cost(&plan, in_loop);
+    if (m->inline_words_used + eff_cost > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
-    int in_loop = (w < m->nwords && m->winfo[w].in_loop);
     int high_value = (plan.call_kind == MJ_INL_INIT ||
                       plan.call_kind == MJ_INL_SYNC_CORO ||
                       (plan.returns_tuple && plan.caller_unpacks) ||
@@ -2198,7 +2222,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
             nonloop_limit = MJ_INLINE_NONLOOP_POLY_HOT_WORDS;
         }
         if (plan.hot_words > nonloop_limit ||
-            m->inline_words_used + plan.hot_words > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
+            m->inline_words_used + eff_cost > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
             m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS)
         {
             return 0;
@@ -2218,7 +2242,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
     if (inl_emit_call_arm(m, w, &plan, ebb_be, fallback_bid, next_bid, ancestors) < 0) {
         return -1;
     }
-    m->inline_words_used += plan.hot_words;
+    m->inline_words_used += eff_cost;
     if (w < m->nwords) {
         m->winfo[w].inlined_call = 1;
     }
@@ -2276,18 +2300,22 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
             }
         }
     }
+    int in_loop = (w < m->nwords && m->winfo[w].in_loop);
+    uint32_t total_cost = 0;
+    for (int ai = 0; ai < nplans; ai++) {
+        total_cost += inl_plan_budget_cost(&plans[ai], in_loop);
+    }
     /* Inline 1-3 arm Call.PolyExact (or 4-arm when >=2 arms inline within
      * a small hot-word budget; never inline a 1-of-4 sparse poly site). */
     if (nplans == 0 ||
         (total_entries > 3 && !(total_entries <= 4 && nplans >= 2 && total_hot <= 64)) ||
         total_hot > MJ_INLINE_POLY_HOT_WORDS ||
-        m->inline_words_used + total_hot > MJ_INLINE_CALLER_BUDGET) {
+        m->inline_words_used + total_cost > MJ_INLINE_CALLER_BUDGET) {
         return 0;
     }
-    int in_loop = (w < m->nwords && m->winfo[w].in_loop);
     if (!in_loop &&
         (total_hot > MJ_INLINE_NONLOOP_POLY_HOT_WORDS ||
-         m->inline_words_used + total_hot > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
+         m->inline_words_used + total_cost > MJ_INLINE_NONLOOP_CALLER_BUDGET ||
          m->nblocks >= MJ_INLINE_NONLOOP_MAX_BLKS))
     {
         return 0;
@@ -2324,7 +2352,7 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
                 (unsigned)plans[ai].hot_words, plans[ai].exec->nwords,
                 (unsigned)plans[ai].use_owned);
     }
-    m->inline_words_used += total_hot;
+    m->inline_words_used += total_cost;
     if (w < m->nwords) {
         m->winfo[w].inlined_call = 1;
     }

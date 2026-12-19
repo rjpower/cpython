@@ -2945,20 +2945,13 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
         if (len == 0) {
             break;
         }
-        int h = IR_HANDLER(words[w]);
-        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
-        if (fmt->fb == _PyIR_LOC_D) {
-            uint32_t fb_idx = (uint32_t)IR_D(words[w]);
-            if (fb_idx != IR_FB_SHARED) {
-                const _PyFbHeader *fb = _PyIR_FbEntry(words, fb_idx);
-                if (fb != NULL && fb != shared_fb &&
-                    (fb->state != FB_COLD || fb->jit_missed ||
-                     fb->counter.value_and_backoff != warmup))
-                {
-                    has_profile = 1;
-                    break;
-                }
-            }
+        const _PyFbHeader *fb = _PyIR_InstrFeedback(exec->code, exec, &words[w]);
+        if (fb != NULL && fb != shared_fb &&
+            (fb->state != FB_COLD || fb->jit_missed ||
+             fb->counter.value_and_backoff != warmup))
+        {
+            has_profile = 1;
+            break;
         }
         w += len;
     }
@@ -2970,16 +2963,9 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
             break;
         }
         int h = IR_HANDLER(words[w]);
-        const _PyIRFormat *fmt = _PyIR_FormatOf(h);
-        const _PyFbHeader *fb = NULL;
-        if (fmt->fb == _PyIR_LOC_D) {
-            uint32_t fb_idx = (uint32_t)IR_D(words[w]);
-            if (fb_idx != IR_FB_SHARED) {
-                fb = _PyIR_FbEntry(words, fb_idx);
-                if (fb == shared_fb) {
-                    fb = NULL;
-                }
-            }
+        const _PyFbHeader *fb = _PyIR_InstrFeedback(exec->code, exec, &words[w]);
+        if (fb == shared_fb) {
+            fb = NULL;
         }
         /* Match _PyMethodPlan_Build's cold-word pruning when profiled. */
         if (has_profile && fb != NULL &&
@@ -2995,6 +2981,42 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
             pred_blocks += 4u;
             if (out->loop_headers < UINT16_MAX) {
                 out->loop_headers++;
+            }
+            /* Classify a loop header as active unless the function has
+             * profile data and every feedback site inside the loop body is
+             * still untouched FB_COLD (meaning heat came only from entries,
+             * not backedge execution). */
+            int loop_active = 1;
+            if (has_profile) {
+                int hdr = _PyIR_StaticTarget(words, w);
+                if (hdr >= 0 && (uint32_t)hdr < w) {
+                    int saw_fb = 0;
+                    int body_warm = 0;
+                    for (uint32_t u = (uint32_t)hdr; u < w; ) {
+                        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+                        if (ulen == 0) {
+                            break;
+                        }
+                        const _PyFbHeader *ufb = _PyIR_InstrFeedback(
+                            exec->code, exec, &words[u]);
+                        if (ufb != NULL && ufb != shared_fb) {
+                            saw_fb = 1;
+                            if (ufb->state != FB_COLD || ufb->jit_missed ||
+                                ufb->counter.value_and_backoff != warmup)
+                            {
+                                body_warm = 1;
+                                break;
+                            }
+                        }
+                        u += ulen;
+                    }
+                    if (saw_fb && !body_warm) {
+                        loop_active = 0;
+                    }
+                }
+            }
+            if (loop_active && out->active_loop_headers < UINT16_MAX) {
+                out->active_loop_headers++;
             }
         }
         else if (special == MJ_SPECIAL_UNPACK_GENERIC ||

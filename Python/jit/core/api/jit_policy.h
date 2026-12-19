@@ -51,6 +51,7 @@ typedef struct {
     uint16_t generic_fallbacks;
     uint16_t unstable_sites;
     uint16_t loop_headers;
+    uint16_t active_loop_headers;
 } _PyJitCompileEstimate;
 
 /* Register-IR lowering tier for `co`. */

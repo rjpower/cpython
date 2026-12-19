@@ -477,12 +477,11 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
         return 0;
     }
 
-    MJSnapBlockPlan *blocks = _PyJitZone_Alloc(
-        &m->zone, (size_t)nb * sizeof(MJSnapBlockPlan));
+    MJSnapBlockPlan *blocks = _PyJitZone_ReserveArray(
+        &m->zone, nb, sizeof(MJSnapBlockPlan));
     if (blocks == NULL) {
         return -1;
     }
-    memset(blocks, 0, (size_t)nb * sizeof(MJSnapBlockPlan));
 
     uint64_t (*kz_in)[2] = _PyMethodOpt_ComputeKnownZero(
         m, reachable, nb, w0_entry_block, NULL, nfixed, nslots);

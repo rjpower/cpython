@@ -105,11 +105,19 @@ typedef struct _PyJitAsm {
 #endif
 } _PyJitAsm;
 
+/* Optional callback invoked during placement after relocations are applied
+ * and before W^X sealing transitions hot/cold pages from RW to RX.  Return 0
+ * on success or -1 to abort placement and free allocated code memory. */
+typedef int (*_PyJitPreSealFn)(const _PyJitCode *hot, const _PyJitCode *cold,
+                               void *ctx);
+
 /* Options for _PyJitAsm_Place() / _PyJitAsm_PlaceSplit().  NULL means hot
- * pool with no unwind metadata. */
+ * pool with no unwind metadata and no pre-seal callback. */
 typedef struct {
-    _PyJitMemPool pool;     // single-stream target pool (default _PyJIT_MEM_HOT)
+    _PyJitMemPool pool;         // single-stream target pool (default _PyJIT_MEM_HOT)
     int with_unwind;
+    _PyJitPreSealFn pre_seal;   // optional callback while hot/cold are RW
+    void *pre_seal_ctx;
 } _PyJitPlaceOpts;
 
 extern void _PyJitAsm_Error(_PyJitAsm *a, const char *format, ...);

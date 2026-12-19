@@ -711,8 +711,69 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
 
 #define MJ_DOM_STACK_NB 32
 
+/* Materialize compact hot-successor CSR arrays once per DomBuild so RPO DFS,
+ * predecessor construction, and natural-loop latch detection read cached edges
+ * directly instead of reconstructing deduplicated successor lists per visit. */
+static int
+mj_dom_build_hot_succs(MJMethod *m, const MJDomTree *dt,
+                       const uint8_t *is_cold,
+                       uint32_t **out_off, int32_t **out_edges)
+{
+    uint32_t nb = dt->nb;
+    uint32_t *off = _PyJitZone_ReserveArray(&m->zone, (size_t)nb + 1u, sizeof(uint32_t));
+    if (off == NULL) {
+        return -1;
+    }
+    uint32_t cap = nb * 2u + 16u;
+    int32_t *edges = _PyJitZone_ReserveArrayRaw(&m->zone, cap, sizeof(int32_t));
+    if (edges == NULL) {
+        return -1;
+    }
+    uint32_t total = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        off[bi] = total;
+        if (!dt->reach[bi]) {
+            continue;
+        }
+        int32_t tmp[MJ_DOM_MAX_HOT_SUCCS];
+        int ns = mj_dom_block_hot_succs(&m->blocks[bi], is_cold, tmp, NULL);
+        if (ns > 0) {
+            if (total + (uint32_t)ns > cap) {
+                uint32_t want = cap;
+                while (want < total + (uint32_t)ns) {
+                    if (want > UINT32_MAX / 2u) {
+                        want = total + (uint32_t)ns;
+                        break;
+                    }
+                    want *= 2u;
+                }
+                size_t want_n = (size_t)want;
+                if (want_n > SIZE_MAX / sizeof(int32_t)) {
+                    return -1;
+                }
+                int32_t *more = _PyJitZone_GrowRaw(
+                    &m->zone, edges,
+                    (size_t)total * sizeof(int32_t),
+                    want_n * sizeof(int32_t));
+                if (more == NULL) {
+                    return -1;
+                }
+                edges = more;
+                cap = want;
+            }
+            memcpy(edges + total, tmp, (size_t)ns * sizeof(int32_t));
+            total += (uint32_t)ns;
+        }
+    }
+    off[nb] = total;
+    *out_off = off;
+    *out_edges = edges;
+    return 0;
+}
+
 static void
-mj_dom_compute_rpo(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
+mj_dom_compute_rpo(MJDomTree *dt, const uint8_t *is_cold,
+                   const uint32_t *hsucc_off, const int32_t *hsucc_edges,
                    uint8_t *scratch)
 {
     uint32_t nb = dt->nb;
@@ -750,13 +811,11 @@ mj_dom_compute_rpo(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                 }
             }
             else {
-                const MJBlock *b = &m->blocks[u];
-                int32_t hsuccs[MJ_DOM_MAX_HOT_SUCCS];
-                uint32_t ns = (uint32_t)mj_dom_block_hot_succs(
-                    b, is_cold, hsuccs, NULL);
+                uint32_t s0 = hsucc_off[u];
+                uint32_t ns = hsucc_off[u + 1] - s0;
                 if (ei < ns) {
                     stk_edge[sp - 1] = ei + 1;
-                    int32_t v = hsuccs[ei];
+                    int32_t v = hsucc_edges[s0 + ei];
                     if (!vis[v]) {
                         vis[v] = 1;
                         stk_node[sp] = (uint32_t)v;
@@ -807,44 +866,39 @@ mj_dom_intersect(const MJDomTree *dt, int32_t b1, int32_t b2)
 
 static int
 mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
+                   const uint32_t *hsucc_off, const int32_t *hsucc_edges,
                    uint8_t *scratch, int *out_has_be)
 {
     uint32_t nb = dt->nb;
     size_t n1 = (size_t)(nb + 1);
     uint32_t *deg = (uint32_t *)scratch;
     uint32_t *cur = deg + n1;
-    uint8_t *has_out = (uint8_t *)(cur + n1);
     memset(deg, 0, n1 * sizeof(uint32_t));
     uint32_t total = 0;
     int has_be = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!dt->reach[bi]) {
-            has_out[bi] = 0;
             continue;
         }
         if (dt->is_must_ext[bi]) {
             deg[bi]++;
             total++;
         }
-        const MJBlock *b = &m->blocks[bi];
-        int32_t succs[MJ_DOM_MAX_HOT_SUCCS];
-        int ns = mj_dom_block_hot_succs(b, is_cold, succs, NULL);
+        uint32_t s0 = hsucc_off[bi];
+        uint32_t s1 = hsucc_off[bi + 1];
         int32_t bi_rpo = !is_cold[bi] ? dt->rpo_idx[bi] : -1;
-        uint8_t out_flag = 0;
-        for (int i = 0; i < ns; i++) {
-            int32_t s = succs[i];
+        for (uint32_t si = s0; si < s1; si++) {
+            int32_t s = hsucc_edges[si];
             deg[s]++;
             total++;
-            out_flag = 1;
             if (bi_rpo >= 0 && dt->rpo_idx[s] >= 0 &&
                 dt->rpo_idx[s] <= bi_rpo) {
                 has_be = 1;
             }
         }
-        has_out[bi] = out_flag;
     }
     *out_has_be = has_be;
-    dt->pred_edges = _PyJitZone_Alloc(&m->zone, (size_t)(total + 1) * sizeof(uint32_t));
+    dt->pred_edges = _PyJitZone_ReserveArray(&m->zone, (size_t)total + 1u, sizeof(uint32_t));
     if (dt->pred_edges == NULL) {
         return -1;
     }
@@ -863,14 +917,10 @@ mj_dom_build_preds(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
             uint32_t pos = cur[bi]++;
             dt->pred_edges[pos] = dt->root;
         }
-        if (!has_out[bi]) {
-            continue;
-        }
-        const MJBlock *b = &m->blocks[bi];
-        int32_t succs[MJ_DOM_MAX_HOT_SUCCS];
-        int ns = mj_dom_block_hot_succs(b, is_cold, succs, NULL);
-        for (int i = 0; i < ns; i++) {
-            uint32_t pos = cur[succs[i]]++;
+        uint32_t s0 = hsucc_off[bi];
+        uint32_t s1 = hsucc_off[bi + 1];
+        for (uint32_t si = s0; si < s1; si++) {
+            uint32_t pos = cur[hsucc_edges[si]]++;
             dt->pred_edges[pos] = bi;
         }
     }
@@ -1038,6 +1088,7 @@ mj_dom_loop_cold_effects(const MJMethod *m, MJDomTree *dt, uint32_t h,
 
 static void
 mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
+                    const uint32_t *hsucc_off, const int32_t *hsucc_edges,
                     const uint32_t *ap_off, const uint32_t *ap_edges,
                     MJSlotSet local_set, uint8_t *sum_done,
                     uint8_t *scratch)
@@ -1054,11 +1105,10 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     dt->nloops = 0;
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
-        const MJBlock *b = &m->blocks[bi];
-        int32_t succs[MJ_DOM_MAX_HOT_SUCCS];
-        int ns = mj_dom_block_hot_succs(b, is_cold, succs, NULL);
-        for (int i = 0; i < ns; i++) {
-            uint32_t h = (uint32_t)succs[i];
+        uint32_t s0 = hsucc_off[bi];
+        uint32_t s1 = hsucc_off[bi + 1];
+        for (uint32_t si = s0; si < s1; si++) {
+            uint32_t h = (uint32_t)hsucc_edges[si];
             if (dt->rpo_idx[h] >= 0 && mj_dom_dominates(dt, h, bi)) {
                 has_latch[h] = 1;
             }
@@ -1704,10 +1754,16 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     int any_cold_rejoin = mj_dom_mark_must_ext(
         m, dt->reach, dt->nb, is_cold, dt->is_must_ext, dt->is_cold_rejoin,
         dt->is_jw_hdr);
-    mj_dom_compute_rpo(m, dt, is_cold, scratch);
+    uint32_t *hsucc_off = NULL;
+    int32_t *hsucc_edges = NULL;
+    if (mj_dom_build_hot_succs(m, dt, is_cold, &hsucc_off, &hsucc_edges) < 0) {
+        return -1;
+    }
+    mj_dom_compute_rpo(dt, is_cold, hsucc_off, hsucc_edges, scratch);
     int cfg_has_be = 0;
     if (dt->nrpo < 4 ||
-        mj_dom_build_preds(m, dt, is_cold, scratch, &cfg_has_be) < 0) {
+        mj_dom_build_preds(m, dt, is_cold, hsucc_off, hsucc_edges,
+                           scratch, &cfg_has_be) < 0) {
         return 0;
     }
 
@@ -1776,8 +1832,8 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         }
     }
     if (has_be) {
-        mj_dom_detect_loops(m, dt, is_cold, ap_off, ap_edges,
-                            local_set, sum_done, scratch);
+        mj_dom_detect_loops(m, dt, is_cold, hsucc_off, hsucc_edges,
+                            ap_off, ap_edges, local_set, sum_done, scratch);
     }
     if (has_cold_rejoin) {
         if (mj_dom_compute_cold_rejoins(m, dt, is_cold, ap_off, ap_edges,

@@ -128,6 +128,29 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 #define _PyJIT_LARGE_LOOP_SCALE_WORDS   256u
 #define _PyJIT_HOT_PRESSURE_MED         (512ULL * 1024ULL)
 #define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
+#define _PyJIT_SPEND_COMPILES_MED       48ULL
+#define _PyJIT_SPEND_COMPILES_HIGH      96ULL
+#define _PyJIT_SPEND_BYTES_MED          (512ULL * 1024ULL)
+#define _PyJIT_SPEND_BYTES_HIGH         (1536ULL * 1024ULL)
+
+static inline uint32_t
+compile_spend_band(const PyInterpreterState *interp)
+{
+    uint64_t total_emitted = interp->ceval.jit_hot_bytes +
+                             interp->ceval.jit_cold_bytes;
+    uint64_t compiles = interp->ceval.jit_compiles;
+    if (compiles >= _PyJIT_SPEND_COMPILES_HIGH ||
+        total_emitted >= _PyJIT_SPEND_BYTES_HIGH)
+    {
+        return 2u;
+    }
+    if (compiles >= _PyJIT_SPEND_COMPILES_MED ||
+        total_emitted >= _PyJIT_SPEND_BYTES_MED)
+    {
+        return 1u;
+    }
+    return 0u;
+}
 
 static uint32_t
 policy_pressure_band(const PyInterpreterState *interp)
@@ -158,6 +181,7 @@ policy_pressure_band(const PyInterpreterState *interp)
             band |= 8u;
         }
     }
+    band |= compile_spend_band(interp) << 4;
     return band;
 }
 
@@ -264,20 +288,26 @@ default_pressure_policy_active(const PyInterpreterState *interp)
            cfg->trace_mode < _PyTRACE_ALWAYS;
 }
 
+/* Cost-, loop-, and compile-spend-aware Tier-2 warmup scaling for default
+ * jit=on mode:
+ * - Active-loop methods amortize compile cost across many backedges per call
+ *   and compile eagerly at base warmup (1024) unless very large or under live
+ *   code-cache pressure.
+ * - Entry-driven methods (loop-free or with only cold/unexecuted loops) scale
+ *   smoothly with their pre-expansion cost estimate (jit_est_mult) and recent
+ *   cumulative compile spend so broad call graphs defer lukewarm compiles
+ *   without delaying tiny clean leaf helpers or steady-state hot callees. */
 static uint64_t
 pressure_scaled_warmup(const PyInterpreterState *interp,
                        const _PyCodeExec *exec,
                        uint64_t base_warmup)
 {
     uint64_t live_hot = interp->ceval.jit_live_hot_bytes;
-    if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS) {
-        if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
-            return base_warmup * 2ULL;
-        }
-        return base_warmup;
-    }
+    uint32_t spend = compile_spend_band(interp);
+    int has_loop = exec_has_loop(exec);
+
     uint32_t mult = 1u;
-    if (!exec_has_loop(exec) && exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
+    if (!has_loop && exec->nwords > _PyJIT_LOOPFREE_SCALE_WORDS) {
         mult = (exec->nwords + _PyJIT_LOOPFREE_SCALE_WORDS - 1u) /
                _PyJIT_LOOPFREE_SCALE_WORDS;
         if (mult < 2u) {
@@ -287,7 +317,7 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
             mult = 4u;
         }
     }
-    else if (exec_has_loop(exec) && exec->nwords > _PyJIT_LARGE_LOOP_SCALE_WORDS) {
+    else if (has_loop && exec->nwords > _PyJIT_LARGE_LOOP_SCALE_WORDS) {
         mult = (exec->nwords + _PyJIT_LARGE_LOOP_SCALE_WORDS - 1u) /
                _PyJIT_LARGE_LOOP_SCALE_WORDS;
         if (mult < 2u) {
@@ -297,42 +327,91 @@ pressure_scaled_warmup(const PyInterpreterState *interp,
             mult = 4u;
         }
     }
+
+    if (exec->jit_est_mult > mult) {
+        mult = exec->jit_est_mult;
+    }
+
+    /* Tiny clean leaves (<= 48 words and cost mult == 1) emit minimal hot
+     * bytes per avoided JIT<->interpreter transition; cap them at 2x even
+     * under pressure so hot-loop helpers stay compiled. */
+    if (exec->nwords <= _PyJIT_SMALL_METHOD_WORDS && exec->jit_est_mult <= 1u) {
+        if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
+            return base_warmup * 2ULL;
+        }
+        return base_warmup;
+    }
+
     if (live_hot >= _PyJIT_HOT_PRESSURE_HIGH) {
         mult *= 4u;
     }
     else if (live_hot >= _PyJIT_HOT_PRESSURE_MED) {
         mult *= 2u;
     }
-    if (exec->jit_est_mult > mult) {
-        mult = exec->jit_est_mult;
+
+    /* Elevated cumulative compile spend tightens admission on entry-driven
+     * and high-cost candidates while leaving small active-loop kernels eager. */
+    if (spend >= 2u && (!has_loop || exec->jit_est_mult >= 2u)) {
+        mult *= 2u;
     }
-    if (mult > 12u) {
-        mult = 12u;
+    else if (spend >= 1u && !has_loop && exec->jit_est_mult >= 2u) {
+        mult += 1u;
+    }
+
+    if (mult > 16u) {
+        mult = 16u;
     }
     return base_warmup * (uint64_t)mult;
 }
 
-/* Map pre-expansion compile estimate to a smooth warmup multiplier so huge
- * expansion candidates (hundreds of blocks / tens of KiB) defer cleanly on
- * cold runs while compiling promptly if they prove hot in steady state. */
+/* Map pre-expansion compile estimate to a smooth warmup multiplier with no
+ * dead zone: active-loop methods stay eager (1x up to 220 cost units), tiny
+ * clean leaf helpers stay at 1x, and larger entry-driven methods require
+ * heat proportional to predicted blocks, call sites, fallbacks, and unstable
+ * polymorphic/megamorphic sites. */
 static uint8_t
 estimate_warmup_mult(const _PyJitCompileEstimate *est)
 {
+    /* predicted_blocks from _PyMethodPlan_EstimateCompile() already accounts
+     * for call sites (+8..12), generic fallbacks (+5..6), and poly/mega sites
+     * (+6..10); add a modest instability surcharge so actively polymorphic
+     * functions settle before paying for Tier-2 compilation. */
+    uint32_t cost = est->predicted_blocks + (uint32_t)est->unstable_sites * 4u;
+
     uint32_t mult = 1u;
-    if (est->predicted_blocks > 320u) {
-        mult = (est->predicted_blocks + 127u) / 128u;
-        if (mult < 2u) {
-            mult = 2u;
+    if (est->active_loop_headers > 0) {
+        if (cost > 220u) {
+            mult = (cost + 159u) / 160u;
+            if (mult < 2u) {
+                mult = 2u;
+            }
+            if (mult > 8u) {
+                mult = 8u;
+            }
         }
-        if (est->unstable_sites >= 4u) {
-            mult += 2u;
-        }
+        return (uint8_t)mult;
+    }
+
+    /* Entry-driven candidate (loop-free or only cold/unexecuted loops). */
+    if (cost <= 40u && est->call_sites == 0 &&
+        est->unstable_sites == 0 && est->generic_fallbacks == 0)
+    {
+        return 1u;
+    }
+    if (cost <= 64u) {
+        mult = 2u;
+    }
+    else if (cost <= 104u) {
+        mult = 3u;
+    }
+    else if (cost <= 160u) {
+        mult = 4u;
+    }
+    else {
+        mult = 4u + (cost - 160u + 47u) / 48u;
         if (mult > 12u) {
             mult = 12u;
         }
-    }
-    else if (est->predicted_blocks > 240u && est->unstable_sites >= 4u) {
-        mult = 2u;
     }
     return (uint8_t)mult;
 }
@@ -487,7 +566,7 @@ _PyJitPolicy_AcceptCompileEstimate(PyInterpreterState *interp,
     exec->jit_est_mult = mult;
     exec->jit_est_blocks = est->predicted_blocks > UINT16_MAX
         ? UINT16_MAX : (uint16_t)est->predicted_blocks;
-    if (mult > 1u && default_pressure_policy_active(interp)) {
+    if (default_pressure_policy_active(interp)) {
         uint32_t base = _PyJitPolicy_MethodWarmup(interp, co);
         if (base != UINT32_MAX) {
             uint64_t scaled = pressure_scaled_warmup(interp, exec, (uint64_t)base);

@@ -12,6 +12,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#include <limits.h>
 #include <stdarg.h>
 #include <string.h>
 
@@ -36,7 +37,23 @@ _PyJitAsm_Grow(_PyJitAsm *a, void **items, int *cap, int len, size_t size)
     if (len < *cap) {
         return 0;
     }
-    int want = *cap ? *cap * 2 : 32;
+    int want;
+    if (*cap == 0) {
+        want = 32;
+    }
+    else if (*cap <= INT_MAX / 2) {
+        want = *cap * 2;
+    }
+    else {
+        _PyJitAsm_Error(a, "out of memory");
+        return -1;
+    }
+    if (size != 0 &&
+        ((size_t)*cap > SIZE_MAX / size || (size_t)want > SIZE_MAX / size))
+    {
+        _PyJitAsm_Error(a, "out of memory");
+        return -1;
+    }
     void *more = _PyJitZone_Grow(a->zone, *items, (size_t)*cap * size,
                                    (size_t)want * size);
     if (more == NULL) {
@@ -51,7 +68,18 @@ _PyJitAsm_Grow(_PyJitAsm *a, void **items, int *cap, int len, size_t size)
 void
 _PyJitAsm_GrowCode(_PyJitAsm *a)
 {
-    uint32_t want = a->cap ? a->cap * 2 : 4096;
+    uint32_t want;
+    if (a->cap == 0) {
+        want = 4096u;
+    }
+    else if (a->cap <= UINT32_MAX / 2u) {
+        want = a->cap * 2u;
+    }
+    else {
+        _PyJitAsm_Error(a, "out of memory");
+        a->len = 0;
+        return;
+    }
     uint8_t *more = _PyJitZone_Grow(a->zone, a->code, a->cap, want);
     if (more == NULL) {
         _PyJitAsm_Error(a, "out of memory");
@@ -122,6 +150,7 @@ _PyJitAsm_Cfi(_PyJitAsm *a, uint8_t op, uint8_t cls, uint8_t reg, uint32_t value
 
 static int
 place_impl(_PyJitAsm *a, _PyJitMemPool hot_pool, int with_unwind,
+           _PyJitPreSealFn pre_seal, void *pre_seal_ctx,
            _PyJitCode *out_hot, _PyJitCode *out_cold,
            _PyJitUnwindEntry *out_unwind)
 {
@@ -195,6 +224,14 @@ place_impl(_PyJitAsm *a, _PyJitMemPool hot_pool, int with_unwind,
         }
     }
 
+    /* Run optional pre-seal patches (e.g. monomorphic direct calls to already
+     * compiled callees) while hot/cold pages are still RW so each compile
+     * performs a single W^X seal transition. */
+    if (pre_seal != NULL && pre_seal(&hot, &cold, pre_seal_ctx) < 0) {
+        _PyJitAsm_Error(a, "pre-seal patch failed");
+        goto fail;
+    }
+
     if (hot.start != NULL && _PyJitMemory_Seal(&hot) < 0) {
         _PyJitAsm_Error(a, "code memory cannot be sealed");
         goto fail;
@@ -229,7 +266,10 @@ _PyJitAsm_Place(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
     assert(!a->in_cold);
     _PyJitMemPool pool = opts != NULL ? opts->pool : _PyJIT_MEM_HOT;
     int with_unwind = opts != NULL ? opts->with_unwind : 0;
-    return place_impl(a, pool, with_unwind, out_code, NULL, out_unwind);
+    _PyJitPreSealFn pre_seal = opts != NULL ? opts->pre_seal : NULL;
+    void *pre_seal_ctx = opts != NULL ? opts->pre_seal_ctx : NULL;
+    return place_impl(a, pool, with_unwind, pre_seal, pre_seal_ctx,
+                      out_code, NULL, out_unwind);
 }
 
 int
@@ -240,8 +280,10 @@ _PyJitAsm_PlaceSplit(_PyJitAsm *a, const _PyJitPlaceOpts *opts,
     _PyJitMemPool pool = opts != NULL ? opts->pool : _PyJIT_MEM_HOT;
     assert(pool == _PyJIT_MEM_HOT);
     int with_unwind = opts != NULL ? opts->with_unwind : 0;
-    return place_impl(a, pool, with_unwind, out_hot, out_cold,
-                      out_unwind);
+    _PyJitPreSealFn pre_seal = opts != NULL ? opts->pre_seal : NULL;
+    void *pre_seal_ctx = opts != NULL ? opts->pre_seal_ctx : NULL;
+    return place_impl(a, pool, with_unwind, pre_seal, pre_seal_ctx,
+                      out_hot, out_cold, out_unwind);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

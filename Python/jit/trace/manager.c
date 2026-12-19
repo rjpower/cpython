@@ -52,6 +52,26 @@ _PyJitOsr_BackedgeHasActiveTrace(const _PyCodeExec *exec, uint32_t word)
     return 0;
 }
 
+static inline int32_t
+thrash_cooldown_delay(const _PyTraceEntry *e)
+{
+    uint8_t step = e->temp_resamples > 0 ? (uint8_t)(e->temp_resamples - 1) : 0;
+    if (step > 5) {
+        step = 5;
+    }
+    return (int32_t)(16384u << (step * 2u));
+}
+
+static inline void
+arm_entry(_PyTraceEntry *entry)
+{
+    int32_t count = (entry->state == _PyTRACE_BLACKLISTED &&
+                     entry->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK)
+        ? thrash_cooldown_delay(entry)
+        : _PyTrace_ArmedCount(entry);
+    _PyTrace_Arm(entry, count);
+}
+
 static inline int
 entry_is_permanently_blacklisted(const _PyTraceEntry *e)
 {
@@ -59,6 +79,9 @@ entry_is_permanently_blacklisted(const _PyTraceEntry *e)
         return 0;
     }
     if (e->observed_aborted) {
+        return 0;
+    }
+    if (e->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK) {
         return 0;
     }
     if (e->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
@@ -599,7 +622,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
             if (!_PyInterpreterState_CallsHooked(interp) &&
                 _PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
                 entry->state = _PyTRACE_RECORDING;
-                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                arm_entry(entry);
                 return _PyTRACE_RECORD;
             }
             _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
@@ -608,13 +631,45 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
         case _PyTRACE_COMPILED:
             /* The slot ran out while the trace is linked (it counts
              * entries from the copy: 2**31 of them) */
-            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            arm_entry(entry);
             *trace = entry->trace;
             return _PyTRACE_ENTER;
         case _PyTRACE_RECORDING:
-            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            arm_entry(entry);
             return _PyTRACE_RESUME;
         case _PyTRACE_BLACKLISTED: {
+            if (entry->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK) {
+                /* Thrash exponential-backoff cooldown expired: re-enter
+                 * admission so phase-change loops can recover while retaining
+                 * temp_resamples for continued backoff if thrash recurs. */
+                _PyTrace_DrainDead(interp);
+                _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
+                entry->state = _PyTRACE_COUNTING;
+                entry->reject_reason = _PyTRACE_REJECT_NONE;
+                entry->retired = 0;
+                entry->short_trip_probing = 0;
+                entry->threshold = mgr->t_loop;
+                entry->window_backedges = 0;
+                entry->window_entries = 0;
+                if (entry->site.slot != NULL) {
+                    entry->site.slot->entries = 0;
+                }
+                if (!_PyTracePolicy_CanAdmitRoot(interp, mgr, entry,
+                                                 frame, target))
+                {
+                    return _PyTRACE_RESUME;
+                }
+                if (!_PyInterpreterState_CallsHooked(interp) &&
+                    _PyTrace_StartRecording(tstate, frame, target,
+                                            slot->word) == 0)
+                {
+                    entry->state = _PyTRACE_RECORDING;
+                    _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                    return _PyTRACE_RECORD;
+                }
+                _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
+                return _PyTRACE_RESUME;
+            }
             if (entry->reject_reason == _PyTRACE_REJECT_SHORT_TRIP &&
                 entry->temp_resamples < _PyTRACE_SHORT_TRIP_MAX_RESAMPLES)
             {
@@ -632,7 +687,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
                                                 slot->word) == 0)
                     {
                         entry->state = _PyTRACE_RECORDING;
-                        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                        arm_entry(entry);
                         return _PyTRACE_RECORD;
                     }
                     _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
@@ -640,7 +695,7 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
                 }
                 return _PyTRACE_RESUME;
             }
-            _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+            arm_entry(entry);
             return _PyTRACE_RESUME;
         }
     }
@@ -734,7 +789,7 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
         else if (entry->trace != NULL) {
             link_trace(entry);
         }
-        _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+        arm_entry(entry);
     }
     /* 3. Withdraw any trace whose backedge no longer has a site in the new unit. */
     _Py_DLIST_FOR_EACH(e, exec->trace_entries, code_next) {

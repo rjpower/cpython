@@ -1279,6 +1279,12 @@ _PyFrame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev,
         tstate, nslots, first);
     _PyFrame_InitPushed(frame, prev, func, exec);
     _PyRop_frame_InitImage(frame);
+    if ((exec->code->co_flags & CO_VARKEYWORDS) &&
+        exec->code->_co_ir != NULL &&
+        (exec->code->_co_ir->flags & _PyIR_CODE_VIRTUAL_KWARGS))
+    {
+        _PyFrame_SetPendingKwargs(frame);
+    }
     return frame;
 }
 

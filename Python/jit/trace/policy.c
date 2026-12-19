@@ -20,6 +20,7 @@
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
+#include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
 #include "pycore_setobject.h"       // _PySetIterObject
@@ -887,6 +888,33 @@ static const int32_t SHORT_TRIP_RESAMPLE_DELAYS[_PyTRACE_SHORT_TRIP_MAX_RESAMPLE
     4096, 16384, 65536,
 };
 
+/* Exponential backoff cooldown for thrash-retired entries: quadruples from
+ * 16384 up to 16777216 backedges (never permanently blacklisting) so genuinely
+ * unstable loops stay cool while phase-change loops can recover. */
+#define _PyTRACE_THRASH_COOLDOWN_BASE 16384u
+#define _PyTRACE_THRASH_COOLDOWN_MAX_STEP 5u
+
+static inline int32_t
+thrash_cooldown_delay(const _PyTraceEntry *entry)
+{
+    uint8_t step = entry->temp_resamples > 0
+        ? (uint8_t)(entry->temp_resamples - 1) : 0;
+    if (step > _PyTRACE_THRASH_COOLDOWN_MAX_STEP) {
+        step = _PyTRACE_THRASH_COOLDOWN_MAX_STEP;
+    }
+    return (int32_t)(_PyTRACE_THRASH_COOLDOWN_BASE << (step * 2u));
+}
+
+static inline void
+arm_entry_for_state(_PyTraceEntry *entry)
+{
+    int32_t count = (entry->state == _PyTRACE_BLACKLISTED &&
+                     entry->reject_reason == _PyTRACE_REJECT_UNSTABLE_FEEDBACK)
+        ? thrash_cooldown_delay(entry)
+        : _PyTrace_ArmedCount(entry);
+    _PyTrace_Arm(entry, count);
+}
+
 int32_t
 _PyTracePolicy_ShortTripDelay(const _PyTraceEntry *entry)
 {
@@ -1589,7 +1617,7 @@ _PyTracePolicy_CanAdmitRoot(PyInterpreterState *interp, _PyTraceManager *mgr,
                 entry->temp_resamples = sib->temp_resamples;
                 entry->short_trip_probing = 0;
                 entry->retired = sib->retired;
-                _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
+                arm_entry_for_state(entry);
                 return 0;
             }
             if (sib->trace != NULL) {
@@ -1633,9 +1661,73 @@ _PyTracePolicy_OnPostInstallBudget(PyInterpreterState *interp,
 
 /* ---- Side-exit arming, heat gating & admission ---- */
 
+/* Find the furthest backedge targeting `anchor` in `exec` so provably
+ * loop-leaving exits (word < anchor or word > loop_end) can be pre-linked
+ * directly to Method-JIT continuations at trace installation. */
+static uint32_t
+find_loop_end_word(const _PyCodeExec *exec, uint32_t anchor, uint32_t fallback)
+{
+    uint32_t loop_end = fallback;
+    if (exec == NULL || exec->words == NULL) {
+        return loop_end;
+    }
+    for (uint32_t w = anchor; w < exec->nwords; ) {
+        _PyIRWord word = exec->words[w];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        if (wlen == 0) {
+            break;
+        }
+        int tgt = _PyIR_StaticTarget(exec->words, w);
+        if (tgt >= 0 && (uint32_t)tgt == anchor && w > loop_end) {
+            loop_end = w;
+        }
+        w += wlen;
+    }
+    return loop_end;
+}
+
+static void
+try_prelink_method_exit(_PyTraceManager *mgr, _PyCompiledTrace *trace,
+                        uint32_t exit, _PyCodeExec *exec)
+{
+    _PyTraceExitInfo *info = &trace->exits[exit];
+    if (trace->kernel || trace->stress_state != NULL ||
+        info->nframes != 1 || info->nreleases != 0 ||
+        (info->kind != _PyJIT_SNAP_BEFORE && info->kind != _PyJIT_SNAP_AT) ||
+        info->link != NULL || info->fast_link.start != NULL ||
+        info->stub == NULL || exec == NULL || exec->jit_entries == NULL ||
+        exec->jit_unit == NULL || info->word >= exec->nwords)
+    {
+        return;
+    }
+    if (!_PyJitUnit_CanRejoin(exec->jit_unit, info->word)) {
+        return;
+    }
+    const void *dest = exec->jit_entries[info->word];
+    if (dest == NULL) {
+        return;
+    }
+    if (trace->base.tree != NULL &&
+        (_PyTracePolicy_GlobalBudgetFull(mgr, _PyTRACE_METHOD_EXIT_EST_BYTES) ||
+         _PyTracePolicy_TreeBudgetFull(mgr, trace->base.tree,
+                                       _PyTRACE_METHOD_EXIT_EST_BYTES)))
+    {
+        return;
+    }
+    _PyTraceTarget_LinkMethodExit(mgr, trace, exit, exec, dest);
+    if (info->fast_link.size > 0) {
+        if (trace->base.tree != NULL) {
+            trace->base.tree->method_links++;
+        }
+        _PyTrace_AccountExitCode(mgr, trace, info->fast_link.size);
+    }
+}
+
 /* Arm the exits of trace, a new node of a tree, for side recordings: mark
- * raise, complete, continuation, end, max-depth, disabled-side, or
- * default-mode peeled loop-header exits INELIGIBLE; arm all others COUNTING. */
+ * raise, complete, continuation, end, max-depth, disabled-side, loop-leaving,
+ * or default-mode peeled loop-header exits INELIGIBLE; proactively pre-link
+ * eligible loop-leaving exits to Method-JIT continuations; arm all others
+ * COUNTING. */
 void
 _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
 {
@@ -1645,19 +1737,38 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
         t_side = t_side <= (INT32_MAX / mult) ? (t_side * mult) : INT32_MAX;
     }
     uint8_t max_depth = _PyTracePolicy_MaxSideDepth(mgr);
-    int root_anchor_for_iter = mgr->mode == _PyTRACE_ON &&
-                               trace->base.depth == 0 &&
-                               is_for_iter_word(trace->root, trace->anchor) &&
-                               !for_iter_has_enclosing_loop(trace->root,
-                                                            trace->anchor);
+    _PyCodeExec *root_exec = (trace->base.tree != NULL &&
+                              trace->base.tree->owner != NULL)
+        ? trace->base.tree->owner->exec : NULL;
+    int is_root_on = (mgr->mode == _PyTRACE_ON && trace->base.depth == 0);
+    int enclosed = is_root_on &&
+                   for_iter_has_enclosing_loop(trace->root, trace->anchor);
+    int root_anchor_for_iter = is_root_on && !enclosed &&
+                               is_for_iter_word(trace->root, trace->anchor);
+    uint32_t loop_end = 0;
+    if (is_root_on && !enclosed && trace->base.tree != NULL &&
+        trace->base.tree->owner != NULL)
+    {
+        loop_end = find_loop_end_word(root_exec, trace->anchor,
+                                      trace->base.tree->owner->word);
+    }
+    int saw_peeled_anchor = 0;
+    int prelinked = 0;
     for (uint32_t e = 0; e < trace->nexits; e++) {
         _PyTraceExitInfo *info = &trace->exits[e];
         int32_t thresh = t_side;
         info->side_threshold = thresh;
         info->side_return_aborts = 0;
+        if (info->peeled_dup && info->word == trace->anchor) {
+            saw_peeled_anchor = 1;
+        }
         int for_iter_end = root_anchor_for_iter &&
                            info->nframes == 1 &&
                            info->word == trace->anchor;
+        int leaves_loop = is_root_on && !enclosed &&
+                          info->nframes == 1 &&
+                          (info->word < trace->anchor ||
+                           (loop_end > trace->anchor && info->word > loop_end));
         int ineligible = thresh <= 0 ||
                          info->kind == _PyJIT_SNAP_RAISE ||
                          info->kind == _PyJIT_SNAP_COMPLETE ||
@@ -1665,11 +1776,25 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
                          info->end ||
                          trace->base.depth >= max_depth ||
                          for_iter_end ||
+                         leaves_loop ||
                          (mgr->mode == _PyTRACE_ON && info->peeled_dup &&
                           info->word == trace->anchor);
         if (ineligible) {
             info->side_state = _PyTRACE_SIDE_INELIGIBLE;
             info->side_count = 0;
+            /* Pre-link steady-state loop-leaving exits (post-peel anchor
+             * exhaustion or non-peeled post-loop exits) rather than cold
+             * entry-prologue type guards, capping cold stub bloat per root. */
+            int want_prelink = root_exec != NULL && !info->peeled_dup &&
+                               prelinked < 2 &&
+                               ((for_iter_end && saw_peeled_anchor) ||
+                                leaves_loop);
+            if (want_prelink) {
+                try_prelink_method_exit(mgr, trace, e, root_exec);
+                if (info->fast_link.size > 0) {
+                    prelinked++;
+                }
+            }
         }
         else {
             info->side_state = _PyTRACE_SIDE_COUNTING;
@@ -1830,7 +1955,7 @@ propagate_header_retirement(PyInterpreterState *interp, _PyTraceEntry *entry,
         {
             sib->threshold = entry->threshold;
         }
-        _PyTrace_Arm(sib, _PyTrace_ArmedCount(sib));
+        arm_entry_for_state(sib);
         if (sib->site.slot == NULL) {
             sib->window_entries = 0;
             sib->window_backedges = 0;
@@ -1942,11 +2067,8 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
     return 1;
 }
 
-/* Under default heat gating, a tree earning fewer than this many completed
- * iterations per unlinked exit is severely unprofitable (short-trip or heavy
- * guard-exit thrash) and blacklists on its first retirement rather than
- * spending a second compile. */
-#define _PyTRACE_SEVERE_THRASH_ITERS    18
+/* Early-thrash windows under default heat gating retire severely unprofitable
+ * trees (heavy guard-exit thrash before the full 256-exit window) promptly. */
 #define _PyTRACE_FAST_THRASH_WINDOW     32
 #define _PyTRACE_FAST_THRASH_ZERO_ITERS 8
 #define _PyTRACE_EARLY_THRASH_WINDOW    64
@@ -1965,12 +2087,41 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 #define _PyTRACE_MEAN_TRIP_WINDOW       128
 #define _PyTRACE_MEAN_TRIP_MIN_ITERS    12
 /* Steady-state Tier-2 profitability thresholds (default heat-gated mode only):
- * a tree must earn at least 20 completed iterations per unlinked exit to beat
- * Tier-2 Method JIT's zero-OSR loop execution, or 28 iterations per unlinked
- * exit when a tree with side traces (nsides >= 1) also churns heavily across
- * linked side exits (> 50% linked exits per completed iteration). */
-#define _PyTRACE_HEAT_THRASH_ITERS      20
-#define _PyTRACE_HEAT_SIDE_THRASH_ITERS 28
+ * expensive interpreter-recovery / frame-materialization exits must earn at
+ * least 20 completed iterations per exit (28 when a tree with side traces
+ * churns >50% linked exits), whereas cheap method-linked fast-exits that jump
+ * directly to a compiled Method-JIT continuation require only 5 completed
+ * iterations per exit. */
+#define _PyTRACE_HEAT_THRASH_ITERS        20
+#define _PyTRACE_HEAT_SIDE_THRASH_ITERS   28
+#define _PyTRACE_METHOD_EXIT_THRASH_ITERS 5
+
+static void
+tree_unlinked_exit_counts(const _PyTrace *root,
+                          uint64_t *out_method,
+                          uint64_t *out_expensive)
+{
+    uint64_t method_exits = 0, expensive_exits = 0;
+    for (const _PyTrace *t = root; t != NULL;
+         t = (t == root) ? root->sides : t->next_side)
+    {
+        const _PyCompiledTrace *ct = (const _PyCompiledTrace *)t;
+        for (uint32_t e = 0; e < ct->nexits; e++) {
+            const _PyTraceExitInfo *info = &ct->exits[e];
+            if (info->link != NULL || info->count == 0) {
+                continue;
+            }
+            if (info->fast_link.start != NULL) {
+                method_exits += info->count;
+            }
+            else {
+                expensive_exits += info->count;
+            }
+        }
+    }
+    *out_method = method_exits;
+    *out_expensive = expensive_exits;
+}
 
 int
 _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
@@ -2032,9 +2183,23 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     uint64_t min_iters = (uint64_t)_PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
     int linked_churn = 0;
     if (mgr->use_heat_gate) {
-        if (prev_seen < 65536u) {
-            min_iters = (uint64_t)_PyTRACE_HEAT_THRASH_ITERS *
-                        _PyTRACE_THRASH_WINDOW;
+        uint64_t method_exits = 0, expensive_exits = 0;
+        tree_unlinked_exit_counts(&root->base, &method_exits, &expensive_exits);
+        uint64_t total_unlinked = method_exits + expensive_exits;
+        uint64_t exp_req = (prev_seen < 65536u)
+            ? (uint64_t)_PyTRACE_HEAT_THRASH_ITERS
+            : (uint64_t)_PyTRACE_THRASH_ITERS;
+        uint64_t meth_req = (uint64_t)_PyTRACE_METHOD_EXIT_THRASH_ITERS;
+        if (total_unlinked > 0 && method_exits > 0) {
+            uint64_t weighted = (expensive_exits * exp_req +
+                                 method_exits * meth_req) / total_unlinked;
+            if (weighted < meth_req) {
+                weighted = meth_req;
+            }
+            min_iters = weighted * _PyTRACE_THRASH_WINDOW;
+        }
+        else {
+            min_iters = exp_req * _PyTRACE_THRASH_WINDOW;
         }
         if (root->base.nsides >= 1) {
             /* After the initial 65536-iteration probation window, retire
@@ -2050,12 +2215,20 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
                 linked_churn = 1;
             }
             if (window_linked * 2u > iterations) {
-                min_iters = (uint64_t)_PyTRACE_HEAT_SIDE_THRASH_ITERS *
-                            _PyTRACE_THRASH_WINDOW;
+                uint64_t side_min = (uint64_t)_PyTRACE_HEAT_SIDE_THRASH_ITERS *
+                                    _PyTRACE_THRASH_WINDOW;
+                if (side_min > min_iters) {
+                    min_iters = side_min;
+                }
             }
         }
     }
     if (!early_thrash && !linked_churn && iterations >= min_iters) {
+        if (root->base.owner != NULL && root->base.owner->temp_resamples > 0 &&
+            now >= 65536u)
+        {
+            root->base.owner->temp_resamples = 0;
+        }
         return 0;
     }
     _PyTraceEntry *entry = root->base.owner;
@@ -2067,18 +2240,31 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     if (demoted) {
         /* Reactive polymorphic call/callee demotion: mark the offending root
          * call word residual on this loop entry and retrace promptly instead
-         * of permanently blacklisting the loop. */
+         * of cooling down the loop. */
         entry->residual_words[entry->nresidual_words++] = demote_word;
         entry->state = _PyTRACE_COUNTING;
         _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));
         return 1;
     }
-    int severe = mgr->use_heat_gate &&
-                 (early_thrash ||
-                  linked_churn ||
-                  root->base.nsides >= 2 ||
-                  iterations < _PyTRACE_SEVERE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW);
-    if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS || severe) {
+    if (mgr->use_heat_gate) {
+        /* Replace permanent thrash blacklists with exponential backoff
+         * cooldown (16384 -> 65536 -> ... -> 16777216 backedges) so genuinely
+         * unstable loops stay out of compilation while phase-change loops
+         * recover automatically. */
+        if (entry->retired < UINT8_MAX) {
+            entry->retired++;
+        }
+        if (entry->temp_resamples <= _PyTRACE_THRASH_COOLDOWN_MAX_STEP) {
+            entry->temp_resamples++;
+        }
+        entry->state = _PyTRACE_BLACKLISTED;
+        entry->reject_reason = _PyTRACE_REJECT_UNSTABLE_FEEDBACK;
+        entry->short_trip_probing = 0;
+        propagate_header_retirement(interp, entry, 1);
+        arm_entry_for_state(entry);
+        return 1;
+    }
+    if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS) {
         entry->state = _PyTRACE_BLACKLISTED;
         entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
         entry->short_trip_probing = 0;
@@ -2086,9 +2272,6 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     }
     else {
         entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-        if (mgr->use_heat_gate) {
-            entry->threshold = _PyTracePolicy_Backoff(entry->threshold);
-        }
         propagate_header_retirement(interp, entry, 0);
     }
     _PyTrace_Arm(entry, _PyTrace_ArmedCount(entry));

@@ -18,6 +18,7 @@
 #include "pycore_dict.h"          // PyDictValues
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
 #include "pycore_ir.h"            // IR_HANDLER()
+#include "pycore_jit.h"           // _PyJitUnit_CanRejoin()
 #include "jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
 #include "pycore_object.h"        // _PyObject_InlineValues()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
@@ -400,6 +401,36 @@ is_residual_word(const _PyTraceRecorder *rec, uint32_t word)
     return 0;
 }
 
+/* Return 1 if word is the header of another loop in exec that does not enclose
+ * own_header (a sibling or nested inner loop).  Enclosing outer loops remain
+ * open so a bridging side trace can step through one outer iteration and close
+ * directly back to own_header. */
+static int
+is_sibling_loop_header(const _PyCodeExec *exec, uint32_t word,
+                       uint32_t own_header)
+{
+    if (exec == NULL || word == own_header) {
+        return 0;
+    }
+    int is_header = 0;
+    int encloses = 0;
+    for (const _PyTraceEntry *e = exec->trace_entries;
+         e != NULL; e = e->code_next)
+    {
+        uint32_t eh = e->header;
+        if (eh == UINT32_MAX && e->site.slot != NULL) {
+            eh = e->site.slot->header;
+        }
+        if (eh == word) {
+            is_header = 1;
+            if (word < own_header && e->word >= own_header) {
+                encloses = 1;
+            }
+        }
+    }
+    return is_header && !encloses;
+}
+
 /* The frame event of the word at next_instr of frame against the recorded
  * stack, which it updates.  Returns the status that ends recording, or
  * _PyTrace_RECORDING with *event and *code set; *code is -1 for a word that
@@ -575,9 +606,48 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
         log->entries[log->nentries - 1].next = word;
         return end_recording(tstate, rec, _PyTrace_CLOSED);
     }
-    /* Abort outer-loop recordings that unroll a nested inner loop (> 1 inner
-     * backedge strictly inside the loop without returning to rec->header). */
-    if (log->nentries > 0 && rec->depth == 0) {
+    /* When a side trace leaves its loop and reaches a non-enclosing sibling or
+     * nested loop header (or repeats a backedge), close cleanly at that header
+     * so SideInstall links directly to its Method-JIT entry instead of
+     * unrolling a sibling loop.  An enclosing outer loop is allowed one
+     * iteration so a bridging side trace can close back to log->header. */
+    if (log->side && log->nentries > 0 && rec->depth == 0 &&
+        _PyTracePolicy_ForbidInnerLoopUnroll(tstate->interp))
+    {
+        const _PyTraceLogEntry *prev = &log->entries[log->nentries - 1];
+        int is_backedge = (prev->depth == 0 && prev->code == code &&
+                           word <= prev->word);
+        _PyCodeExec *exec = _PyFrame_Exec(frame);
+        int stitch = 0;
+        if (word != log->header && word != log->entries[0].word) {
+            if (is_sibling_loop_header(exec, word, log->header)) {
+                stitch = 1;
+            }
+            else if (is_backedge) {
+                int enclosing = (word < log->header && prev->word >= log->header);
+                if (!enclosing || ++rec->inner_backedges > 1) {
+                    stitch = 1;
+                }
+            }
+        }
+        if (stitch) {
+            if (exec != NULL && exec->jit_entries != NULL &&
+                exec->jit_unit != NULL &&
+                _PyJitUnit_CanRejoin(exec->jit_unit, word) &&
+                exec->jit_entries[word] != NULL)
+            {
+                log->entries[log->nentries - 1].next = word;
+                log->header = word;
+                return end_recording(tstate, rec, _PyTrace_CLOSED);
+            }
+            if (is_backedge) {
+                return end_recording(tstate, rec, _PyTrace_ABORT_LEAVES);
+            }
+        }
+    }
+    /* Abort outer-loop root recordings that unroll a nested inner loop (> 1
+     * inner backedge strictly inside the loop without returning to header). */
+    if (!log->side && log->nentries > 0 && rec->depth == 0) {
         const _PyTraceLogEntry *prev = &log->entries[log->nentries - 1];
         if (prev->depth == 0 && prev->code == code &&
             word > log->header && word <= prev->word &&

@@ -4146,7 +4146,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
     size_t count4;
     _PyRopItems out6;
     int ret7;
+    PyValue src_own;
+    _PyRopSpan span8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items_ft1_vals;
     _PyRopItems tuple_items;
@@ -4360,10 +4363,8 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
       ir_in->source_v = source_v;
     }
     IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape3_Other);
-    rop_Unpack_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 206, this_instr);
     rop_Unpack_Generic_list_items_ft1_Failed:
-    goto rop_Unpack_Generic_Failed;
+    PROCESS_ERROR_AT(RAISE, 206, this_instr);
     rop_Unpack_Generic_list_items_ft1_Changed:
     { rop_in_Cold_Unpack_Generic_list_items_ft1_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items_ft1_Changed);
       ir_in->source_v = source_v;
@@ -4438,7 +4439,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
     size_t count4;
     _PyRopItems out6;
     int ret7;
+    PyValue src_own;
+    _PyRopSpan span8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items_ft1_vals;
     _PyRopItems tuple_items;
@@ -4454,27 +4458,21 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
       source_v = ir_in->source_v;
     }
     goto rop_Unpack_Generic_unpack_shape3_Other;
-    rop_Unpack_Generic_Finish:
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        own_source = IR_HOME_TAKE(home_source, B, 0);
-    }
-    IR_PUBLISH_IP();
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals);
-    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-    IR_OUTLINE_DISPATCH();
-    rop_Unpack_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(own_source);
-    ROP_TAIL_DISPATCH();
     rop_Unpack_Generic_unpack_shape3_Other:
     count4 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
     ret7 = _PyRop_Extern(0, "obj.UnpackIterable", _PyRop_UnpackIterable(source_v, count4, &out6));
     ROP_LEAF_DRAIN();
-    if (ret7 == 0) {
-        vals = out6;
-        goto rop_Unpack_Generic_Finish;
+    if (Py_UNLIKELY(ret7 < 0)) {
+        goto rop_Unpack_Generic_Failed;
     }
+    vals_iter = out6;
+    src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
+    _PyValue_XCloseDraining(src_own);
+    span8 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span8, &vals_iter);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 206, this_instr);
 }
 
@@ -4539,7 +4537,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items_ft1_Changed) {
     size_t count4;
     _PyRopItems out6;
     int ret7;
+    PyValue src_own;
+    _PyRopSpan span8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items_ft1_vals;
     _PyRopItems tuple_items;
@@ -4555,27 +4556,21 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items_ft1_Changed) {
       source_v = ir_in->source_v;
     }
     goto rop_Unpack_Generic_list_items_ft1_Changed;
-    rop_Unpack_Generic_Finish:
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        own_source = IR_HOME_TAKE(home_source, B, 0);
-    }
-    IR_PUBLISH_IP();
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals);
-    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-    IR_OUTLINE_DISPATCH();
-    rop_Unpack_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(own_source);
-    ROP_TAIL_DISPATCH();
     rop_Unpack_Generic_Iterable:
     count4 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
     ret7 = _PyRop_Extern(0, "obj.UnpackIterable", _PyRop_UnpackIterable(source_v, count4, &out6));
     ROP_LEAF_DRAIN();
-    if (ret7 == 0) {
-        vals = out6;
-        goto rop_Unpack_Generic_Finish;
+    if (Py_UNLIKELY(ret7 < 0)) {
+        goto rop_Unpack_Generic_Failed;
     }
+    vals_iter = out6;
+    src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
+    _PyValue_XCloseDraining(src_own);
+    span8 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span8, &vals_iter);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 206, this_instr);
     rop_Unpack_Generic_list_items_ft1_Changed:
     goto rop_Unpack_Generic_Iterable;
@@ -4642,7 +4637,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
     size_t count4;
     _PyRopItems out6;
     int ret7;
+    PyValue src_own;
+    _PyRopSpan span8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items_ft1_vals;
     _PyRopItems tuple_items;
@@ -4741,7 +4739,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
             size_t count4;
             _PyRopItems out6;
             int ret7;
+            PyValue src_own;
+            _PyRopSpan span8;
             _PyRopItems tuple_items2_held;
+            _PyRopItems vals_iter;
             _PyRopItems vals;
             _PyRopItems list_items_ft1_vals;
             _PyRopItems tuple_items;
@@ -4868,10 +4869,8 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
               ir_in->source_v = source_v;
             }
             IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape3_Other);
-            rop_Unpack_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 206, this_instr);
             rop_Unpack_Generic_list_items_ft1_Failed:
-            goto rop_Unpack_Generic_Failed;
+            PROCESS_ERROR_AT(RAISE, 206, this_instr);
             rop_Unpack_Generic_list_items_ft1_Changed:
             { rop_in_Cold_Unpack_Generic_list_items_ft1_Changed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_list_items_ft1_Changed);
               ir_in->source_v = source_v;
@@ -4976,9 +4975,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
     size_t count4;
     _PyRopItems out4;
     int ret5;
-    _PyRopItems out6;
-    int ret7;
+    PyValue src_own;
+    _PyRopSpan span6;
+    _PyRopItems out7;
+    int ret8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items1_vals;
     _PyRopItems tuple_items;
@@ -5267,9 +5269,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
     size_t count4;
     _PyRopItems out4;
     int ret5;
-    _PyRopItems out6;
-    int ret7;
+    PyValue src_own;
+    _PyRopSpan span6;
+    _PyRopItems out7;
+    int ret8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items1_vals;
     _PyRopItems tuple_items;
@@ -5285,27 +5290,21 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
       source_v = ir_in->source_v;
     }
     goto rop_Unpack_Generic_unpack_shape3_Other;
-    rop_Unpack_Generic_Finish:
-    if (!(ir_word & IR_F_LOCAL_B)) {
-        own_source = IR_HOME_TAKE(home_source, B, 0);
-    }
-    IR_PUBLISH_IP();
-    span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals);
-    ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-    IR_OUTLINE_DISPATCH();
-    rop_Unpack_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(own_source);
-    ROP_TAIL_DISPATCH();
     rop_Unpack_Generic_unpack_shape3_Other:
     count4 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
     ret5 = _PyRop_Extern(0, "obj.UnpackIterable", _PyRop_UnpackIterable(source_v, count4, &out4));
     ROP_LEAF_DRAIN();
-    if (ret5 == 0) {
-        vals = out4;
-        goto rop_Unpack_Generic_Finish;
+    if (Py_UNLIKELY(ret5 < 0)) {
+        goto rop_Unpack_Generic_Failed;
     }
+    vals_iter = out4;
+    src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
+    _PyValue_XCloseDraining(src_own);
+    span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span6, &vals_iter);
+    IR_OUTLINE_DISPATCH();
+    rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 206, this_instr);
 }
 
@@ -5372,9 +5371,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy) {
     size_t count4;
     _PyRopItems out4;
     int ret5;
-    _PyRopItems out6;
-    int ret7;
+    PyValue src_own;
+    _PyRopSpan span6;
+    _PyRopItems out7;
+    int ret8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items1_vals;
     _PyRopItems tuple_items;
@@ -5408,26 +5410,30 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy) {
     IR_PUBLISH_IP();
     ret5 = _PyRop_Extern(0, "obj.UnpackIterable", _PyRop_UnpackIterable(source_v, count4, &out4));
     ROP_LEAF_DRAIN();
-    if (ret5 == 0) {
-        vals = out4;
-        goto rop_Unpack_Generic_Finish;
+    if (Py_UNLIKELY(ret5 < 0)) {
+        goto rop_Unpack_Generic_Failed;
     }
-    rop_Unpack_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 206, this_instr);
+    vals_iter = out4;
+    src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
+    _PyValue_XCloseDraining(src_own);
+    span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
+    _PyRop_PublishItems(&span6, &vals_iter);
+    IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_list_items1_Copy:
     IR_PUBLISH_IP();
-    ret7 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListCopyItems", _PyRop_ListCopyItems(source_v, count3, &out6));
-    if (Py_UNLIKELY(ret7 > 0)) {
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON, "obj.ListCopyItems", _PyRop_ListCopyItems(source_v, count3, &out7));
+    if (Py_UNLIKELY(ret8 > 0)) {
         goto rop_Unpack_Generic_list_items1_Changed;
     }
-    if (Py_UNLIKELY(ret7 < 0)) {
+    if (Py_UNLIKELY(ret8 < 0)) {
         goto rop_Unpack_Generic_list_items1_Failed;
     }
-    list_items1_vals = out6;
+    list_items1_vals = out7;
     vals = list_items1_vals;
     goto rop_Unpack_Generic_Finish;
     rop_Unpack_Generic_list_items1_Failed:
-    goto rop_Unpack_Generic_Failed;
+    rop_Unpack_Generic_Failed:
+    PROCESS_ERROR_AT(RAISE, 206, this_instr);
     rop_Unpack_Generic_list_items1_Changed:
     goto rop_Unpack_Generic_Iterable;
 }
@@ -5495,9 +5501,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
     size_t count4;
     _PyRopItems out4;
     int ret5;
-    _PyRopItems out6;
-    int ret7;
+    PyValue src_own;
+    _PyRopSpan span6;
+    _PyRopItems out7;
+    int ret8;
     _PyRopItems tuple_items2_held;
+    _PyRopItems vals_iter;
     _PyRopItems vals;
     _PyRopItems list_items1_vals;
     _PyRopItems tuple_items;
@@ -5598,9 +5607,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
             size_t count4;
             _PyRopItems out4;
             int ret5;
-            _PyRopItems out6;
-            int ret7;
+            PyValue src_own;
+            _PyRopSpan span6;
+            _PyRopItems out7;
+            int ret8;
             _PyRopItems tuple_items2_held;
+            _PyRopItems vals_iter;
             _PyRopItems vals;
             _PyRopItems list_items1_vals;
             _PyRopItems tuple_items;
@@ -42122,7 +42134,7 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
             PyValueBorrow source_v;
             _PyRopItems out1;
             int ret2;
-            PyValue own_source = PyValue_NULL;
+            PyValue src_own;
             _PyRopSpan span3;
             _PyRopItems vals;
             source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
@@ -42133,16 +42145,11 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
                 goto rop_UnpackStar_Iterable_Failed;
             }
             vals = out1;
-            if (!(ir_word & IR_F_LOCAL_B)) {
-                own_source = IR_HOME_TAKE(home_source, B, 0);
-            }
+            src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
+            _PyValue_XCloseDraining(src_own);
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 0, 0};
             _PyRop_PublishItems(&span3, &vals);
-            ROP_TAIL_CLOSE(own_source, rop_UnpackStar_Iterable_Tail0_0);
             IR_OUTLINE_DISPATCH();
-            rop_UnpackStar_Iterable_Tail0_0:
-            ROP_TAIL_PARK_FIRST(own_source);
-            ROP_TAIL_DISPATCH();
             rop_UnpackStar_Iterable_Failed:
             PROCESS_ERROR_AT(RAISE, 208, this_instr);
         }

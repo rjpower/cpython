@@ -378,17 +378,24 @@ eval_publish_items(evaluator *e, const _PyJitTplOp *op)
     if (n > MAX_PENDING) {
         return eval_refuse(e, "a span of more than %d homes", MAX_PENDING);
     }
+    uint64_t dups[MAX_PENDING];
     for (int i = 0; i < n; i++) {
-        PyValue *home = eval_span_home(e, op->aux, i);
-        e->items_old[e->nitems_old++] = _PyTrace_HomeWord(home);
         uint64_t w = _PyTrace_HomeWord(&items[i]);
         _PyTrace_RefDup(w);
-        _PyTrace_WriteHomeWord(e->frame, home, w);
+        dups[i] = w;
     }
     if (e->hold != 0) {
         /* Every item has a count of its own: the container can go */
         eval_close(e, e->hold);
         e->hold = 0;
+    }
+    /* Publish each destination and close its displaced owner sequentially so
+     * finalizers observe earlier targets updated and later targets unchanged. */
+    for (int i = 0; i < n; i++) {
+        PyValue *home = eval_span_home(e, op->aux, i);
+        uint64_t old = _PyTrace_HomeWord(home);
+        _PyTrace_WriteHomeWord(e->frame, home, dups[i]);
+        eval_close(e, old);
     }
     return 0;
 }

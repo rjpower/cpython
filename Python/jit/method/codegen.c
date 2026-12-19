@@ -2059,15 +2059,18 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
                 }
                 MJBlockEmit ube;
                 _PyMethodJit_BeInit(&ube, m, ret2_bid, ret_w, MJ_FRAME_LIVE, NULL);
+                /* Publish slot 0 and close its displaced owner before reading
+                 * slot 1 so a finalizer on old0 observes slot 1's prior value
+                 * and any f_locals mutation to slot 1 stays coherent. */
                 _PyJitRef rv0 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
-                _PyJitRef rv1 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s1), _PyJIT_REP_WORD);
                 _PyJitRef old0 = s0_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s0);
                 _PyMethodJit_BeStoreHome(&ube, u_s0, rv0);
-                _PyJitRef old1 = s1_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s1);
-                _PyMethodJit_BeStoreHome(&ube, u_s1, rv1);
                 if (!s0_temp) {
                     _PyMethodJit_BeClose(&ube, old0);
                 }
+                _PyJitRef rv1 = _PyMethodJit_BeLoadTpl(&ube, (uint16_t)(*fc_s1), _PyJIT_REP_WORD);
+                _PyJitRef old1 = s1_temp ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&ube, u_s1);
+                _PyMethodJit_BeStoreHome(&ube, u_s1, rv1);
                 if (!s1_temp) {
                     _PyMethodJit_BeClose(&ube, old1);
                 }

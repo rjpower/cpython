@@ -599,9 +599,14 @@ arm py.Unpack.Generic shared
   obj.ListItems %source_v, %count3 -> ok ^Finish, cold changed ^Iterable, cold err ^Failed
 ^Iterable:
   %count4 = val.Count dsts : Size
-  obj.UnpackIterable %source_v, %count4 -> ok ^Finish, cold err ^Failed
+  obj.UnpackIterable %source_v, %count4 -> ok ^FinishIter, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
+^FinishIter(%vals_iter: Span<O>):
+  %src_own = own.Take source : O
+  own.Close %src_own
+  frame.Publish {dsts[] = %vals_iter} retire [old dsts, spent source] at py.Unpack.Done
+  cf.Exit next
 ^Finish(%vals: Span<O>):
   frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
   cf.Exit next
@@ -675,6 +680,8 @@ arm py.UnpackStar.Iterable shared
 ^Failed(%e: Err):
   cf.Raise py.UnpackStar.Failed, %e
 ^Finish(%vals: Span<O>):
+  %src_own = own.Take source : O
+  own.Close %src_own
   frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.UnpackStar.Done
   cf.Exit next
 }

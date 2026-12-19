@@ -2037,19 +2037,29 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
             _PyJitRef items = _PyMethodJit_TplArgRef(
                 tw, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
             int n = (int)tw->opd[op->aux];
+            if (n > MAX_PENDING) {
+                tw->m->failed = 1;
+                return -1;
+            }
+            /* Duplicate all n items up front, then publish and close each
+             * destination sequentially so a finalizer on target k observes
+             * targets k+1..n-1 unchanged and cannot invalidate remaining items. */
+            int16_t dup_slot[MAX_PENDING];
+            for (int k = 0; k < n; k++) {
+                _PyJitRef item = _PyMethodJit_BeLoadAtOff(
+                    be, items, (int64_t)((size_t)k * sizeof(PyValue)), _PyJIT_REP_WORD);
+                _PyJitRef dup = _PyMethodJit_BeDup(be, item);
+                int16_t ts = h->alloc_tpl(ctx);
+                _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, dup);
+                dup_slot[k] = ts;
+            }
             for (int k = 0; k < n; k++) {
                 int sl = tpl_span_slot(t, tw->opd, wp, op->aux, k);
                 _PyJitRef old = h->load_slot(ctx, be, sl);
-                if (*tw->nitems_old >= MAX_PENDING) {
-                    tw->m->failed = 1;
-                    return -1;
-                }
-                int16_t ts = h->alloc_tpl(ctx);
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, old);
-                tw->items_old_slot[(*tw->nitems_old)++] = ts;
-                _PyJitRef item = _PyMethodJit_BeLoadAtOff(
-                    be, items, (int64_t)((size_t)k * sizeof(PyValue)), _PyJIT_REP_WORD);
-                h->store_slot(ctx, be, sl, _PyMethodJit_BeDup(be, item));
+                _PyJitRef nv = _PyMethodJit_BeLoadTpl(
+                    be, (uint16_t)dup_slot[k], _PyJIT_REP_WORD);
+                h->store_slot(ctx, be, sl, nv);
+                h->close_val(ctx, be, old, 1);
             }
             return tw->m->failed ? -1 : 0;
         }

@@ -321,14 +321,17 @@ class SoundnessAndParityTests(unittest.TestCase):
         self.assertTrue(check_loop(4000))
 
         gc.collect()
-        tracemalloc.start()
+        was_tracing = tracemalloc.is_tracing()
+        if not was_tracing:
+            tracemalloc.start()
         try:
             snap1 = tracemalloc.take_snapshot()
             self.assertTrue(check_loop(5000))
             gc.collect()
             snap2 = tracemalloc.take_snapshot()
         finally:
-            tracemalloc.stop()
+            if not was_tracing:
+                tracemalloc.stop()
 
         diff = snap2.compare_to(snap1, "lineno")
         total_delta = sum(stat.size_diff for stat in diff if stat.size_diff > 0)
@@ -338,25 +341,28 @@ class SoundnessAndParityTests(unittest.TestCase):
     # ---- Constant NaN across trace exits / fast-links ----
 
     def test_constant_nan_across_trace_exits(self):
-        def loop_with_nan(n, stop_at):
-            x = 0.0
+        # Carry a constant NaN in a float local across a trace exit boundary
+        # (fast-link / deopt) and verify every returned NaN is well-formed.
+        def loop_carrying_const_nan(n, stop_at):
+            nan_val = float("nan")
+            acc = 0.0
             i = 0
             while i < n:
+                acc = acc + 1.0
                 if i == stop_at:
-                    x = float("nan")
-                    break
-                x = float(i) * 0.5
+                    return nan_val, acc
                 i += 1
-            return x
+            return acc, acc
 
         seen = []
         for _ in range(500):
-            v = loop_with_nan(100, 80)
+            v, acc = loop_carrying_const_nan(100, 80)
             self.assertTrue(math.isnan(v))
+            self.assertNotEqual(v, v)
+            self.assertEqual(acc, 81.0)
             seen.append(v)
-        # Ensure distinct computed NaNs survive repeated trace exits without
-        # refcount corruption or bogus shared pointers.
         self.assertEqual(len(seen), 500)
+        self.assertTrue(all(math.isnan(x) for x in seen))
 
 
 if __name__ == "__main__":

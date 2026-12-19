@@ -1224,12 +1224,17 @@ static int
 lower_mj_dup(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
 {
     _PyJitRef v = _PyJitV_own_Dup_of(c->ir, k).value;
+    int uncounted = _PyJitCodegen_Uncounted(c, v);
     int cst = is_const(c, v);
-    if (!cst && m->pinned_owned_mask_reg == 0) {
+    if (!uncounted && !cst && m->pinned_owned_mask_reg == 0) {
         return 0;
     }
     int dst = def_reg(c, k);
     mj_load_into(c, dst, v);
+    if (uncounted) {
+        def_done(c, k, dst);
+        return 1;
+    }
     if (cst) {
         uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
         if (bits != 0 && (bits & (uint64_t)Py_OWNED_MASK) == 0) {
@@ -1239,14 +1244,12 @@ lower_mj_dup(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
         def_done(c, k, dst);
         return 1;
     }
-    if (!_PyJitCodegen_Uncounted(c, v)) {
-        uint32_t sk[2];
-        int nsk = mj_emit_skip_uncounted(c, m, v, dst, sk);
-        x64_inc_mem(&c->a, dst, (int32_t)offsetof(PyObject, ob_refcnt),
-                    (int)sizeof(((PyObject *)0)->ob_refcnt));
-        for (int i = 0; i < nsk; i++) {
-            x64_patch_short_fwd(&c->a, sk[i]);
-        }
+    uint32_t sk[2];
+    int nsk = mj_emit_skip_uncounted(c, m, v, dst, sk);
+    x64_inc_mem(&c->a, dst, (int32_t)offsetof(PyObject, ob_refcnt),
+                (int)sizeof(((PyObject *)0)->ob_refcnt));
+    for (int i = 0; i < nsk; i++) {
+        x64_patch_short_fwd(&c->a, sk[i]);
     }
     def_done(c, k, dst);
     return 1;
@@ -1345,8 +1348,8 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
             if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
                 return 1;
             }
-            if (!_PyTrace_OpRefDebugCalls(op) && v < ir->nins &&
-                _PyJitOp_IsConst(ir->ins[v].op))
+            if (!_PyTrace_OpRefDebugCalls(op) && ins->snap == _PyJIT_NO_SNAP &&
+                v < ir->nins && _PyJitOp_IsConst(ir->ins[v].op))
             {
                 /* Only zero or Py_OWNED_MASK-tagged (inline/immortal) constants
                  * are uncounted; counted heap constants emit dec/test in

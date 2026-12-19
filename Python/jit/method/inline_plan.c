@@ -3019,6 +3019,37 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     return inl_finalize_plan_budget(plan, owned_mode, depth);
 }
 
+/* Unpack instructions must retire temporary sources and drain displaced
+ * destination finalizers sequentially between targets; Mode-1 virtual-frame
+ * closes defer draining until word exit, so decline Mode-1 inlining for any
+ * callee whose reachable non-materialized body executes an unpack with targets. */
+static int
+inl_plan_has_deferred_unpack(const MJInlinePlan *plan)
+{
+    if (!plan->use_owned) {
+        return 0;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; ) {
+        uint32_t wl = plan->wlen[cw] ? plan->wlen[cw] : 1u;
+        if (plan->reach[cw] && !plan->mat_only[cw]) {
+            uint16_t eh = plan->eff_handler[cw];
+            if (eh >= ROP_FIRST_HANDLER &&
+                eh - ROP_FIRST_HANDLER < ROP_NUM_ARMS)
+            {
+                int fam = _PyRop_Arms[eh - ROP_FIRST_HANDLER].family;
+                if ((fam == ROP_FAMILY_Unpack || fam == ROP_FAMILY_UnpackStar) &&
+                    IR_A(exec->words[cw]) > 0)
+                {
+                    return 1;
+                }
+            }
+        }
+        cw += wl;
+    }
+    return 0;
+}
+
 int
 _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
                                        uint32_t call_w, int call_handler,
@@ -3062,7 +3093,8 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
      * BinaryAfterFirst on a live caller frame. */
     if (allow_owned && depth <= 1 && call_w <= 0xFFFFFu &&
         !(plan->call_kind == MJ_INL_BINARY && depth > 0) &&
-        analyze_callee_cfg(plan, depth, ancestors, 1, tried_mode0)) {
+        analyze_callee_cfg(plan, depth, ancestors, 1, tried_mode0) &&
+        !inl_plan_has_deferred_unpack(plan)) {
         return 1;
     }
     return 0;

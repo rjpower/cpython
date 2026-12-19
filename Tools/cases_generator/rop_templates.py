@@ -1023,8 +1023,17 @@ class Builder:
             self.tpl.owned[k] = 1
             olds[d.subject] = k
             ops.append(Op(Code.HOME_OLD, dst=k, aux=self.operand(d.subject), rep="WORD"))
+        consumed_spent: set[str] = set()
         for target, value in stored.items():
-            ops.append(Op(Code.PUBLISH_ITEMS, args=[self.arg(value)],
+            pargs = [self.arg(value)]
+            for d in s_debts:
+                if (d.kind is DebtKind.spent and d.subject not in moved and
+                        d.subject not in consumed_spent and
+                        owners.get(d.subject) is not None):
+                    pargs.append((Arg.VALUE, owners[d.subject]))
+                    consumed_spent.add(d.subject)
+                    break
+            ops.append(Op(Code.PUBLISH_ITEMS, args=pargs,
                           aux=self.operand(target)))
         for b in s.bindings:
             if b.owners or b.vector:
@@ -1043,7 +1052,8 @@ class Builder:
                 ops.append(Op(Code.CLOSE, args=[self.arg(Name(d.subject))]))
             elif d.kind is DebtKind.spent and low.is_span_operand(d.subject):
                 ops.append(Op(Code.CLOSE_ITEMS, aux=self.operand(d.subject)))
-            elif d.kind is DebtKind.spent and owners.get(d.subject) is not None:
+            elif (d.kind is DebtKind.spent and d.subject not in consumed_spent and
+                  owners.get(d.subject) is not None):
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, owners[d.subject])]))
             elif d.kind is DebtKind.old and d.subject in olds:
                 ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, olds[d.subject])]))

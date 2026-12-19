@@ -2127,9 +2127,18 @@ class ArmLowerer:
                 continue
             self.declare("old_" + cname(d.subject), "PyValue")
             self.emit(f"old_{cname(d.subject)} = {self.home_load(d.subject)};")
+        consumed_spent: set[str] = set()
         for target, value in stored.items():
             self.escape()
-            self.emit(f"_PyRop_PublishItems({self.span(target)}, &{value});")
+            own_src = "PyValue_NULL"
+            for d in s.debts:
+                if (d.kind is DebtKind.spent and d.subject not in moved and
+                        d.subject not in consumed_spent and
+                        owners.get(d.subject) is not None):
+                    own_src = owners[d.subject]
+                    consumed_spent.add(d.subject)
+                    break
+            self.emit(f"_PyRop_PublishItems({self.span(target)}, &{value}, {own_src});")
         for b in s.bindings:
             if b.vector:
                 continue
@@ -2153,7 +2162,8 @@ class ArmLowerer:
             elif d.kind is DebtKind.spent and self.is_vector(d.subject):
                 self.escape()
                 self.emit_spend_args(kept)
-            elif d.kind is DebtKind.spent and owners[d.subject] is not None:
+            elif (d.kind is DebtKind.spent and d.subject not in consumed_spent and
+                  owners[d.subject] is not None):
                 self.close(owners[d.subject])
             elif d.kind is DebtKind.old and d.subject in stored:
                 pass

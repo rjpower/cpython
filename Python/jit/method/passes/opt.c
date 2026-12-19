@@ -4157,7 +4157,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 static int
 mj_ref_carries_owned(const _PyJitIR *ir, _PyJitRef r)
 {
-    for (int depth = 0; depth < 8 && r < ir->nins; depth++) {
+    while (r < ir->nins) {
         const _PyJitIns *ins = &ir->ins[r];
         if (ins->own == _PyJIT_OWN_OWNED) {
             return 1;
@@ -4166,7 +4166,11 @@ mj_ref_carries_owned(const _PyJitIR *ir, _PyJitRef r)
              ins->op == _PyJIT_OP_val_FromObject) &&
             ins->nargs == 1)
         {
-            r = _PyJitIR_Operands(ir, ins)[0];
+            _PyJitRef next = _PyJitIR_Operands(ir, ins)[0];
+            if (next >= r) {
+                return 1;
+            }
+            r = next;
             continue;
         }
         return 0;

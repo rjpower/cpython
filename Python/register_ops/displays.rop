@@ -605,10 +605,10 @@ arm py.Unpack.Generic shared
 ^FinishIter(%vals_iter: Span<O>):
   %src_own = own.Take source : O
   own.Close %src_own
-  frame.Publish {dsts[] = %vals_iter} retire [old dsts, spent source] at py.Unpack.Done
+  frame.Publish {dsts[] = %vals_iter} retire [spent source, old dsts] at py.Unpack.Done
   cf.Exit next
 ^Finish(%vals: Span<O>):
-  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
+  frame.Publish {dsts[] = %vals} retire [spent source, old dsts] at py.Unpack.Done
   cf.Exit next
 }
 
@@ -624,7 +624,7 @@ arm py.Unpack.Tuple shared entry(tuple)
   cf.Check %tuple_has_length
   %count1 = val.Count dsts : Size
   %vals = obj.TupleItems %v, %count1 : Span<O>
-  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
+  frame.Publish {dsts[] = %vals} retire [spent source, old dsts] at py.Unpack.Done
   cf.Exit next
 }
 
@@ -642,11 +642,16 @@ arm py.Unpack.List shared entry(list)
   obj.ListItems %v, %count1 -> ok ^Finish, cold changed ^Changed, cold err ^Failed
 ^Changed:
   %count2 = val.Count dsts : Size
-  obj.UnpackIterable %v, %count2 -> ok ^Finish, cold err ^Failed
+  obj.UnpackIterable %v, %count2 -> ok ^FinishIter, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
+^FinishIter(%vals_iter: Span<O>):
+  %src_own = own.Take source : O
+  own.Close %src_own
+  frame.Publish {dsts[] = %vals_iter} retire [spent source, old dsts] at py.Unpack.Done
+  cf.Exit next
 ^Finish(%vals: Span<O>):
-  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
+  frame.Publish {dsts[] = %vals} retire [spent source, old dsts] at py.Unpack.Done
   cf.Exit next
 }
 
@@ -682,6 +687,6 @@ arm py.UnpackStar.Iterable shared
 ^Finish(%vals: Span<O>):
   %src_own = own.Take source : O
   own.Close %src_own
-  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.UnpackStar.Done
+  frame.Publish {dsts[] = %vals} retire [spent source, old dsts] at py.UnpackStar.Done
   cf.Exit next
 }

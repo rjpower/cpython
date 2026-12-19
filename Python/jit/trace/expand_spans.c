@@ -324,8 +324,9 @@ seq_owner_of_items(compiler *c, _PyJitRef items, int *is_list)
 
 /* Return 1 when no instruction strictly after `from` up to the current IR end
  * `to` can mutate a live PyListObject's ob_item array (bounded window to keep
- * compilation O(n)).  own.Close exits the trace if any Python finalizer is
- * queued, so only pure ops, reads, guards, and refcount ops may intervene. */
+ * compilation O(n)).  Only pure ops, reads, guards, own.Dup, and proven
+ * non-deallocating own.Close may intervene; a C deallocator can release the
+ * GIL or mutate heap state without queuing a Python finalizer. */
 static int
 list_unmodified_between(compiler *c, uint32_t from, uint32_t to)
 {
@@ -334,8 +335,14 @@ list_unmodified_between(compiler *c, uint32_t from, uint32_t to)
     }
     for (uint32_t k = from + 1; k < to; k++) {
         uint16_t op = c->ir->ins[k].op;
-        if (op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close ||
+        if (op == _PyJIT_OP_own_Dup ||
             op == _PyJIT_OP_trace_Guard || op == _PyJIT_OP_trace_PollGuard) {
+            continue;
+        }
+        if (op == _PyJIT_OP_own_Close) {
+            if (_PyJitClose_MayInvokeDealloc(&c->ir->ins[k])) {
+                return 0;
+            }
             continue;
         }
         uint32_t eff = _PyJit_Ops[op].effects;
@@ -435,10 +442,15 @@ unpack_old_safe_cond(compiler *c, _PyJitRef old, int n)
  * eval_publish_items(), which publishes and closes each home sequentially. */
 static int
 guard_unpack_olds_no_dealloc(compiler *c, const _PyJitRef *olds, int n,
-                             _PyJitRef items)
+                             _PyJitRef items, _PyJitRef own_src)
 {
     int cur_is_list = 0;
     _PyJitRef cur_seq = seq_owner_of_items(c, items, &cur_is_list);
+    if (cur_seq == own_src) {
+        /* A temporary source will be closed before olds[0..n-1] are closed,
+         * so it does not pin any displaced owner across those closes. */
+        cur_seq = _PyJIT_NO_REF;
+    }
     _PyJitRef all_safe = _PyJIT_NO_REF;
     for (int i = 0; i < n - 1; i++) {
         if (uncounted(c, olds[i]) ||
@@ -469,7 +481,8 @@ guard_unpack_olds_no_dealloc(compiler *c, const _PyJitRef *olds, int n,
 /* frame.Publish {d[] = %v} of a Span<O>: verify that displaced owners 0..n-2
  * cannot invoke a finalizer before home n-1 is written (exiting into
  * eval_publish_items() otherwise), then publish each item with its own count
- * and queue displaced owners for CLOSE_ITEMS after POINT. */
+ * and queue any taken temporary source followed by displaced owners for
+ * CLOSE_ITEMS after POINT. */
 int
 _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
 {
@@ -477,11 +490,24 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
     if (failed(c)) {
         return -1;
     }
+    _PyJitRef own_src = _PyJIT_NO_REF;
+    if (op->nargs > 1) {
+        const _PyJitTplArg *sa = TPL_ARG(c->w.tpl, op, 1);
+        assert(sa->kind == _PyJIT_TPLARG_VALUE);
+        own_src = c->w.val[sa->index];
+    }
     int n = (int)c->w.opd[op->aux];
+    int extra = (own_src != _PyJIT_NO_REF) ? 1 : 0;
     if (n == 0) {
+        if (extra) {
+            if (c->w.nitems_old + 1 > MAX_PENDING) {
+                return refuse(c, "a span of more than %d homes", MAX_PENDING);
+            }
+            c->w.items_old[c->w.nitems_old++] = own_src;
+        }
         return 0;
     }
-    if (c->w.nitems_old + n > MAX_PENDING) {
+    if (c->w.nitems_old + n + extra > MAX_PENDING) {
         return refuse(c, "a span of more than %d homes", MAX_PENDING);
     }
     int slots[MAX_PENDING];
@@ -503,8 +529,14 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
         }
         olds[i] = old;
     }
-    if (guard_unpack_olds_no_dealloc(c, olds, n, items) < 0) {
+    if (guard_unpack_olds_no_dealloc(c, olds, n, items, own_src) < 0) {
         return -1;
+    }
+    if (own_src != _PyJIT_NO_REF) {
+        /* Close the taken temporary source before displaced destinations once
+         * all n items have independent own.Dup references (own_src is already
+         * in c->w.pending from HOME_TAKE). */
+        c->w.items_old[c->w.nitems_old++] = own_src;
     }
     for (int i = 0; i < n; i++) {
         c->w.items_old[c->w.nitems_old++] = olds[i];

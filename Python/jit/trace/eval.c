@@ -41,13 +41,14 @@ typedef struct {
     uint64_t opd[_PyJIT_TPL_MAX_OPERANDS];
     uint8_t opd_local[_PyJIT_TPL_MAX_OPERANDS];
     /* The owner of the container that a span of owners holds (a row's
-     * held case, _PyJitOpInfo.held), closed after its publish */
+     * held case, _PyJitOpInfo.held), closed in eval_publish_items() once
+     * independent element references are duplicated and before publishing. */
     uint64_t hold;
     uint64_t val[_PyJIT_TPL_MAX_VALUES];
     tpl_recipe recipes[MAX_RECIPES];
     uint64_t recipe_values[MAX_RECIPES][MAX_RECIPE_FIELDS];
     int nrecipes;
-    uint64_t items_old[MAX_PENDING];    // the values PUBLISH_ITEMS and TAKE_HOMES keep
+    uint64_t items_old[MAX_PENDING];    // the values TAKE_HOMES keeps for CLOSE_ITEMS
     int nitems_old;
     uint64_t span_buf[MAX_PENDING];     // stack staging for TAKE_SPAN
     int nspan_buf;
@@ -172,7 +173,8 @@ eval_args(evaluator *e, const _PyJitTplOp *op, uint64_t *args, int64_t *index)
 
 /* A row's case `index` with payload *out, as the template names it: a
  * span that holds its container (the row's held case) is the span's case
- * with the container's items, the hold kept to close after the publish */
+ * with the container's items, the hold kept until eval_publish_items()
+ * duplicates the items and closes it before publishing destinations. */
 static void
 eval_held(evaluator *e, int op, int64_t *index, uint64_t *out)
 {
@@ -374,8 +376,18 @@ static int
 eval_publish_items(evaluator *e, const _PyJitTplOp *op)
 {
     const PyValue *items = (const PyValue *)(uintptr_t)eval_arg(e, TPL_ARG(e->tpl, op, 0));
+    uint64_t own_src = (op->nargs > 1)
+        ? eval_arg(e, TPL_ARG(e->tpl, op, 1))
+        : 0;
     int n = (int)e->opd[op->aux];
     if (n > MAX_PENDING) {
+        if (e->hold != 0) {
+            eval_close(e, e->hold);
+            e->hold = 0;
+        }
+        if (own_src != 0) {
+            eval_close(e, own_src);
+        }
         return eval_refuse(e, "a span of more than %d homes", MAX_PENDING);
     }
     uint64_t dups[MAX_PENDING];
@@ -385,9 +397,13 @@ eval_publish_items(evaluator *e, const _PyJitTplOp *op)
         dups[i] = w;
     }
     if (e->hold != 0) {
-        /* Every item has a count of its own: the container can go */
+        /* Every item has a count of its own: release the held container before
+         * closing any temporary source or overwriting destinations. */
         eval_close(e, e->hold);
         e->hold = 0;
+    }
+    if (own_src != 0) {
+        eval_close(e, own_src);
     }
     /* Publish each destination and close its displaced owner sequentially so
      * finalizers observe earlier targets updated and later targets unchanged. */
@@ -780,6 +796,29 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
     }
 }
 
+/* Refuse unsupported span widths before executing any template op so
+ * _PyTrace_EvalTemplate() never strands e->hold or a taken source home. */
+static int
+eval_check_span_limits(evaluator *e)
+{
+    const _PyJitTpl *t = e->tpl;
+    for (int bi = 0; bi < t->nblocks; bi++) {
+        const _PyJitTplBlock *b = TPL_BLOCK(t, bi);
+        for (int oi = 0; oi < b->nops; oi++) {
+            const _PyJitTplOp *op = TPL_OP(t, b->ops + oi);
+            if ((op->code == _PyJIT_TPL_PUBLISH_ITEMS ||
+                 op->code == _PyJIT_TPL_TAKE_HOMES ||
+                 op->code == _PyJIT_TPL_TAKE_SPAN ||
+                 op->code == _PyJIT_TPL_RETIRE_SPAN) &&
+                e->opd[op->aux] > MAX_PENDING)
+            {
+                return eval_refuse(e, "a span of more than %d homes", MAX_PENDING);
+            }
+        }
+    }
+    return 0;
+}
+
 int
 _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
                       uint32_t *next, char *why, size_t size)
@@ -791,6 +830,9 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
     }
     evaluator ev;
     eval_init(&ev, tstate, frame, word, t, why, size);
+    if (eval_check_span_limits(&ev) < 0) {
+        return -1;
+    }
     uint32_t entry = 0;
     int r = eval_run(&ev, 0, 0, next, &entry);
     if (r == 2) {

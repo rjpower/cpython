@@ -86,7 +86,7 @@ typedef struct {
     MJRecipe recipes[MAX_RECIPES];
     int nrecipes;
 
-    /* Pending old owners from PUBLISH_ITEMS / TAKE_HOMES for CLOSE_ITEMS */
+    /* Pending owners from TAKE_HOMES for CLOSE_ITEMS */
     int16_t items_old_slot[MAX_PENDING];
     int nitems_old;
 

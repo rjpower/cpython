@@ -106,10 +106,11 @@ be_emit_fb_tick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
 }
 
 /* Shared Unpack publish/retire epilogue: take temp source, duplicate all n
- * items from items[0..n-1] up front, close temp source and optional staging
- * tuple before overwriting destinations (so a dying source iterable's __del__
- * observes pre-assignment locals and runs before old-target __del__s), then
- * publish each destination home and close its displaced owner sequentially. */
+ * items from items[0..n-1] up front, close optional staging tuple first and
+ * temp source second before overwriting destinations (so a dying source
+ * iterable's __del__ sees exact element refcounts and pre-assignment locals,
+ * and runs before old-target __del__s), then publish each destination home
+ * and close its displaced owner sequentially. */
 static void
 be_emit_unpack_publish(MJBlockEmit *be, uint32_t w, int src_slot, int src_local,
                        int n, _PyJitRef items, _PyJitRef held_ref,
@@ -130,11 +131,11 @@ be_emit_unpack_publish(MJBlockEmit *be, uint32_t w, int src_slot, int src_local,
         new_refs[k] = _PyMethodJit_BeDup(be, item);
     }
 
-    if (taken_src != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(be, taken_src);
-    }
     if (held_ref != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(be, held_ref);
+    }
+    if (taken_src != _PyJIT_NO_REF) {
+        _PyMethodJit_BeClose(be, taken_src);
     }
     for (int k = 0; k < n; k++) {
         int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
@@ -207,6 +208,19 @@ mj_unpack_one_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
         _PyValue_XCloseDraining(taken);
     }
+    /* A local source rebound via f_locals during iteration can drop to
+     * refcount 0 in PyValue_CLOSE(seq) above; drain before publishing dst 0. */
+    if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
+        if (mark_disturbed && !disturbed) {
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+            frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+            disturbed = 1;
+        }
+        _PyFinalizerQueue_Drain(tstate);
+    }
     if (n == 0) {
         return 0;
     }
@@ -264,7 +278,8 @@ static inline Py_ALWAYS_INLINE int
 mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    const _PyIRWord *head, PyValueBorrow src_v,
                    PyValue *slots, int nhead, int fixed,
-                   int mark_disturbed, int publish_ip_on_slow)
+                   int mark_disturbed, int publish_ip_on_slow,
+                   int known_local)
 {
     int n = (int)IR_A(*head);
     assert(n >= 0 && n <= _PY_ROP_PARK);
@@ -290,6 +305,35 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return mj_unpack_one_slow(tstate, frame, head, src_v, slots, n,
                                   nhead, fixed, mark_disturbed,
                                   publish_ip_on_slow);
+    }
+    if (!known_local && (head[0] & IR_F_LOCAL_B) == 0) {
+        PyValue tmp_items[_PY_ROP_PARK];
+        for (int k = 0; k < n; k++) {
+            tmp_items[k] = PyValue_DUP(items[k]);
+        }
+        int src_slot = (int)IR_B(head[0]);
+        PyValue taken = _PyFrame_TakeHome(frame, &slots[src_slot]);
+        _PyValue_XCloseDraining(taken);
+        for (int k = 0; k < n; k++) {
+            int dst = _PyIR_SpanElementAt(head, nhead, fixed, k);
+            PyValue o = slots[dst];
+            slots[dst] = tmp_items[k];
+            if (Py_UNLIKELY(_PyValue_DropNoDealloc(o))) {
+                _PyValue_RestoreLast(o);
+                if (publish_ip_on_slow) {
+                    frame->instr_ptr = (_PyInstr *)head;
+                }
+                if (mark_disturbed) {
+#ifdef Py_GIL_DISABLED
+                    _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+                    frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+                }
+                _PyValue_XCloseDraining(o);
+            }
+        }
+        return 0;
     }
     if (n == 0) {
         return 0;
@@ -392,7 +436,7 @@ mj_unpack_compact_impl(PyValueBorrow src_v, int mark_disturbed)
     int nhead = _PyIR_SpanHeadElements(fmt);
     int fixed = fmt->fixed_words;
     if (mj_unpack_one_word(tstate, frame, head, src_v, slots,
-                           nhead, fixed, mark_disturbed, 0) < 0)
+                           nhead, fixed, mark_disturbed, 0, 0) < 0)
     {
         return PyValue_NULL;
     }
@@ -422,7 +466,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
         int src_slot = (int)IR_B(*head);
         if (mj_unpack_one_word(tstate, frame, head,
                                PyValue_Borrow(slots[src_slot]), slots,
-                               nhead, fixed, mark_disturbed, 1) < 0)
+                               nhead, fixed, mark_disturbed, 1, 1) < 0)
         {
             return PyValue_NULL;
         }
@@ -572,12 +616,6 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
             return -1;
         }
     }
-    else if (!src_local) {
-        ok_bid = _PyMethodJit_NewBlock(m, -1, be_block(be)->is_cold);
-        if (ok_bid < 0) {
-            return -1;
-        }
-    }
 
     _PyJitRef v = _PyMethodJit_BeLoadHome(be, src_slot);
     _PyMethodJit_BePublishIp(be);
@@ -616,17 +654,6 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
     cb->u.cases.payload_slot[1] = -1;
     cb->u.cases.second_slot[0] = -1;
     cb->u.cases.second_slot[1] = -1;
-
-    if (run_count == 1 && !src_local) {
-        MJBlockEmit obe;
-        _PyMethodJit_BeInit(&obe, m, ok_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-        _PyJitRef taken_src = _PyMethodJit_BeLoadHome(&obe, src_slot);
-        _PyMethodJit_BeStoreHome(&obe, src_slot,
-                                 _PyMethodJit_BeConst(&obe, _PyJIT_REP_WORD, 0));
-        _PyMethodJit_BeClose(&obe, taken_src);
-        be_block(&obe)->term = MJ_TERM_JUMP;
-        be_block(&obe)->succ[0] = next_bid;
-    }
 
     MJBlock *fb_blk = &m->blocks[failed_bid];
     fb_blk->term = MJ_TERM_EXIT_RAISE;
@@ -8924,13 +8951,13 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
         &be, _PyMethodJit_BeLoadFieldIndexed(
             &be, obj, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1),
             _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
+    _PyMethodJit_BeClose(&be, item);
     _PyJitRef old0 = _PyMethodJit_BeLoadHome(&be, vl->dst0_slot);
     _PyMethodJit_BeStoreHome(&be, vl->dst0_slot, e0);
     _PyMethodJit_BeClose(&be, old0);
     _PyJitRef old1 = _PyMethodJit_BeLoadHome(&be, vl->dst1_slot);
     _PyMethodJit_BeStoreHome(&be, vl->dst1_slot, e1);
     _PyMethodJit_BeClose(&be, old1);
-    _PyMethodJit_BeClose(&be, item);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->body_bid;
     return m->failed ? -1 : slot_step_bid;

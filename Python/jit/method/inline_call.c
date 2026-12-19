@@ -34,36 +34,6 @@
 #include "inline.h"
 #include "special.h"
 
-/* Multi-target unpacks must drain displaced destination finalizers between
- * targets; Mode-1 virtual-frame closes defer draining until word exit, so
- * decline inlining callees that execute an unpack with more than one target. */
-static int
-inl_plan_has_multi_unpack(const MJInlinePlan *plan)
-{
-    if (!plan->use_owned) {
-        return 0;
-    }
-    const _PyCodeExec *exec = plan->exec;
-    for (uint32_t cw = plan->start_w; cw < exec->nwords; ) {
-        uint32_t wl = plan->wlen[cw] ? plan->wlen[cw] : 1u;
-        if (plan->reach[cw] && !plan->mat_only[cw]) {
-            uint16_t eh = plan->eff_handler[cw];
-            if (eh >= ROP_FIRST_HANDLER &&
-                eh - ROP_FIRST_HANDLER < ROP_NUM_ARMS)
-            {
-                int fam = _PyRop_Arms[eh - ROP_FIRST_HANDLER].family;
-                if ((fam == ROP_FAMILY_Unpack || fam == ROP_FAMILY_UnpackStar) &&
-                    IR_A(exec->words[cw]) > 1)
-                {
-                    return 1;
-                }
-            }
-        }
-        cw += wl;
-    }
-    return 0;
-}
-
 static int
 inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
 {
@@ -105,8 +75,12 @@ inl_block_needs_vframe_drain_after(const MJBlock *b, uint32_t start_ins)
             }
         }
         else if (ins->op == _PyJIT_OP_arith_And && ins->nargs == 2) {
-            _PyJitRef rhs = _PyJitIR_Operands(ir, ins)[1];
-            if (rhs < k && ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
+            const _PyJitRef *ops = _PyJitIR_Operands(ir, ins);
+            _PyJitRef lhs = ops[0], rhs = ops[1];
+            if (lhs < k && rhs < k &&
+                ir->ins[lhs].op == _PyJIT_OP_obj_LoadField &&
+                ir->ins[lhs].field == _PyJIT_FIELD_Thread_eval_breaker &&
+                ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
                 ir->ins[rhs].imm == (int64_t)_PY_FINALIZERS_PENDING_BIT)
             {
                 pending = 0;
@@ -2414,8 +2388,7 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
 
     const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 2] = { m->exec, NULL, NULL, NULL, NULL };
     MJInlinePlan plan;
-    if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan) ||
-        inl_plan_has_multi_unpack(&plan))
+    if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan))
     {
         return 0;
     }
@@ -2508,8 +2481,7 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
             _PyFbCallee ce_snap = poly->payload[i].callee;
             if (_PyMethodInline_AnalyzeCalleeFromParts(
                     m->words, w, (int)ph, pver, tv, NULL, &ce_snap,
-                    NULL, NULL, 0, 1, ancestors, &plans[nplans]) &&
-                !inl_plan_has_multi_unpack(&plans[nplans]))
+                    NULL, NULL, 0, 1, ancestors, &plans[nplans]))
             {
                 total_hot += plans[nplans].hot_words;
                 nplans++;

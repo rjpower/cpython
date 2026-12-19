@@ -2041,7 +2041,8 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                 tw->m->failed = 1;
                 return -1;
             }
-            /* Duplicate all n items up front, then publish and close each
+            /* Duplicate all n items up front, close any taken temporary source
+             * before overwriting destinations, then publish and close each
              * destination sequentially so a finalizer on target k observes
              * targets k+1..n-1 unchanged and cannot invalidate remaining items. */
             int16_t dup_slot[MAX_PENDING];
@@ -2052,6 +2053,16 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                 int16_t ts = h->alloc_tpl(ctx);
                 _PyMethodJit_BeStoreTpl(be, (uint16_t)ts, dup);
                 dup_slot[k] = ts;
+            }
+            if (op->nargs > 1) {
+                const _PyJitTplArg *sa = TPL_ARG(t, op, 1);
+                if (sa->kind == _PyJIT_TPLARG_VALUE &&
+                    tw->cur_val[sa->index] != _PyJIT_NO_REF)
+                {
+                    _PyJitRef own_src = _PyMethodJit_TplArgRef(
+                        tw, be, sa, _PyJIT_REP_WORD);
+                    h->close_val(ctx, be, own_src, 1);
+                }
             }
             for (int k = 0; k < n; k++) {
                 int sl = tpl_span_slot(t, tw->opd, wp, op->aux, k);

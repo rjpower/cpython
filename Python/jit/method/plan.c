@@ -571,10 +571,17 @@ plan_resolve_watched_global(MJMethod *m, uint32_t name_idx,
     if (hash == -1) {
         return 0;
     }
+    if (m->compile_globals == NULL || !PyDict_CheckExact(m->compile_globals)) {
+        return 0;
+    }
+    PyDictObject *gd = (PyDictObject *)m->compile_globals;
+    PyDictKeysObject *gk = FT_ATOMIC_LOAD_PTR_ACQUIRE(gd->ma_keys);
+    if (gk == NULL || !DK_IS_UNICODE(gk)) {
+        return 0;
+    }
     PyValue val = PyValue_NULL;
     PyValueBorrow key_v = PyValue_FromObjectBorrow(name);
-    int rc = _PyDict_GetValue_KnownHash(
-        (PyDictObject *)m->compile_globals, key_v, hash, &val);
+    int rc = _PyDict_GetValue_KnownHash(gd, key_v, hash, &val);
     if (rc < 0) {
         PyErr_Clear();
         return 0;
@@ -584,8 +591,12 @@ plan_resolve_watched_global(MJMethod *m, uint32_t name_idx,
         if (m->compile_builtins == NULL || !PyDict_CheckExact(m->compile_builtins)) {
             return 0;
         }
-        rc = _PyDict_GetValue_KnownHash(
-            (PyDictObject *)m->compile_builtins, key_v, hash, &val);
+        PyDictObject *bd = (PyDictObject *)m->compile_builtins;
+        PyDictKeysObject *bk = FT_ATOMIC_LOAD_PTR_ACQUIRE(bd->ma_keys);
+        if (bk == NULL || !DK_IS_UNICODE(bk)) {
+            return 0;
+        }
+        rc = _PyDict_GetValue_KnownHash(bd, key_v, hash, &val);
         if (rc <= 0) {
             if (rc < 0) {
                 PyErr_Clear();

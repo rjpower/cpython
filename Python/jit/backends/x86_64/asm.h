@@ -1,8 +1,11 @@
 /*
- * Owns typed x86-64 machine instruction encoding over _PyJitAsm and _PyJitCodegen.
- * Layer 3 — lowest-level x86-64 encoder consumed by masm.{h,c}, trace.c, trace_lower.c, and method.c.
- * Invariant — raw opcode bytes and ModRM/REX digits stay encapsulated here and every write records via X64_WROTE.
- * Excludes ABI tables, prologue/epilogue layout, and runtime patching, which live in masm.c, trace.c, and method.c.
+ * Low-level typed x86-64 instruction encoder built over _PyJitAsm, consumed by
+ * masm.{h,c}, trace.c, trace_lower.c, and method.c.
+ *
+ * Raw opcode bytes and ModRM/REX digits stay encapsulated here, and every
+ * destination register write reports through X64_WROTE / X64_WROTE_X so
+ * scratch/const-base tracking stays accurate. ABI tables, prologues, and
+ * runtime patching live in masm.c, trace.c, and method.c.
  */
 
 #ifndef Py_JIT_X64_ASM_H

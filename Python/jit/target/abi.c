@@ -1,8 +1,12 @@
 /*
- * Owns C-call ABI layout classification for trace extern calls and test kernels.
- * Layer 2 — target-neutral classifier driven by per-architecture _PyJitAbi tables.
- * Invariant — SysV AMD64 and AAPCS64 scalar, aggregate, and sret rules pack deterministically without mutating target state.
- * Excludes target-specific register tables and call emission, which live in backends/<arch>/trace.c and target/backend.c.
+ * Target-neutral C-call ABI layout classifier (_PyJitAbi_Classify) driven by
+ * per-architecture _PyJitAbi register and aggregate-passing tables. Maps a
+ * _PyTraceCSig into register and stack-slot _PyTraceCPart descriptors for
+ * target/backend.c call emission and test extern kernels.
+ *
+ * Implements SysV AMD64 and AAPCS64 scalar, aggregate, and sret packing
+ * deterministically without mutating target state. Target register tables and
+ * call emission live in backends/<arch>/trace.c and target/backend.c.
  */
 
 #include "Python.h"

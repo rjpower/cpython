@@ -1,8 +1,11 @@
 /*
- * Owns x86-64 DWARF/ELF unwind and executable code-reservation target descriptors.
- * Layer 3 — supplies _PyJitUnwind_Target and _PyJIT_CODE_{RESERVATION_SIZE,MAX_SPAN} for x86-64.
- * Invariant — the 512 MiB code reservation and < 2 GiB max span keep all text-to-JIT calls within signed rel32 reach.
- * Excludes ELF/DWARF FDE serialization and virtual memory allocation, which live in Python/jit/core/{unwind,memory}.c.
+ * x86-64 DWARF/ELF unwind descriptor (_PyJitUnwind_Target) and executable
+ * code-reservation sizing (_PyJIT_CODE_RESERVATION_SIZE, _PyJIT_CODE_MAX_SPAN)
+ * consumed by core/unwind.c and core/memory.c.
+ *
+ * The 512 MiB reservation and < 2 GiB max span keep all JIT-to-text calls
+ * within signed rel32 reach; ELF/DWARF FDE serialization and virtual memory
+ * management live in Python/jit/core/{unwind,memory}.c.
  */
 
 #include "Python.h"

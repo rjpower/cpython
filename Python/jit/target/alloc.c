@@ -1,8 +1,13 @@
 /*
- * Owns SSA liveness analysis, forward linear-scan register allocation, and parallel moves.
- * Layer 2 — target-agnostic allocator parameterized by target register and ABI tables.
- * Invariant — every SSA value keeps a single register or spill home across its interval so exits read fixed locations.
- * Excludes target register files and move encoding, which live in backends/<arch>/trace.c.
+ * Target-neutral SSA liveness interval builder (_PyJitAlloc_Intervals),
+ * forward linear-scan register allocator (_PyJitAlloc_Allocate and
+ * _PyJitAlloc_AllocateWithHints), and parallel-move scheduler
+ * (_PyJitAlloc_ParallelMove), parameterized by the target's _PyJitRegFile and
+ * _PyJitAbi tables.
+ *
+ * Every SSA value keeps a single register or spill home across its live
+ * interval so guard-exit snapshots always read fixed locations. Target
+ * register files and move encoding live in backends/<arch>/trace.c.
  */
 
 #include "Python.h"

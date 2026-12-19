@@ -1,8 +1,12 @@
 /*
- * Owns shared x86-64 MacroAssembler declarations, pinned-GPR constants, and dealloc helpers.
- * Layer 3 — tier-agnostic x86-64 codegen and patching interface consumed by method.c, trace.c, and trace_lower.c.
- * Invariant — X64_PIN_TSTATE (R12) and X64_PIN_FRAME (R13) match preserve_none TAIL_ARG(0..1) and SysV callee-saved GPRs.
- * Excludes raw x86-64 instruction encoding, which lives in asm.h, and tier-specific lowering, which lives in method.c/trace*.c.
+ * Shared x86-64 MacroAssembler declarations, pinned-GPR constants, direct
+ * dealloc/freelist helpers, and runtime code-patching interfaces consumed by
+ * method.c, trace.c, and trace_lower.c.
+ *
+ * X64_PIN_TSTATE (R12) and X64_PIN_FRAME (R13) match preserve_none
+ * TAIL_ARG(0..1) while remaining SysV callee-saved across C helper calls.
+ * Raw x86-64 encoding lives in asm.h; tier lowering lives in method.c and
+ * trace*.c.
  */
 
 #ifndef Py_JIT_X64_MASM_H

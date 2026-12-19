@@ -1,8 +1,13 @@
 /*
- * Owns AArch64 register-file and AAPCS64/tail-call ABI tables, trace moves, calls, prologue, exits, and fast-links.
- * Layer 3 — implements the trace-side _PyJitTarget_* and _PyTraceTarget_* contracts over asm.h and masm.h.
- * Invariant — x16/x17 and d30/d31 remain scratch, x18/x29/x30/sp remain unallocatable, and d8-d15 stay excluded for zero FPR saves.
- * Excludes MACHINE-op instruction selection and shared AArch64 MacroAssembler primitives, which live in trace_lower.c and masm.c.
+ * AArch64 implementation of the trace-side _PyJitTarget_* and _PyTraceTarget_*
+ * contracts (jit_target.h, jit_trace_target.h) over asm.h and masm.h: register
+ * file and AAPCS64/tail ABI tables, trace moves, C calls, prologues, exit
+ * stubs, peeled loop reentry, and side-trace fast-links.
+ *
+ * x16/x17 and d30/d31 remain scratch, x18/x29/x30/sp remain unallocatable, and
+ * d8-d15 stay excluded so traces incur zero FPR prologue saves. MACHINE-op
+ * lowering and shared AArch64 MacroAssembler primitives live in trace_lower.c
+ * and masm.c.
  */
 
 #include "Python.h"

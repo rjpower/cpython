@@ -1720,8 +1720,11 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         return;
     }
 
-    /* Fast-call AArch64 ABI: X0 = callee frame, A64_SCRATCH0 = callee ir_words
-     * (when indirect), return in X0 (and X1 for tuple2); X0 == 0 signals bailout. */
+    /* Stage 1 (ABI setup): X0 = callee frame; A64_SCRATCH0 (x16) = callee
+     * ir_words for indirect calls (if pc is already in X0, copy it to
+     * A64_SCRATCH0 first). Direct calls omit ir_words because call_patches
+     * patches the call target directly. Return arrives in X0 (and X1 for
+     * tuple2); X0 == 0 signals bailout with reason in X1. */
     if (plan.direct_callee != NULL) {
         _PyJitTarget_Move(c, gpr_loc(A64_X0), c->cur[b->u.dispatch.frame], _PyJIT_GPR);
     }
@@ -1742,6 +1745,8 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         a64_load(&c->a, A64_SCRATCH0, A64_X0,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     }
+    /* Stage 2 (pre-call guards): bound native fast-call recursion depth and
+     * bypass fast entry when lltrace is active so slow dispatch handles it. */
     a64_load(&c->a, A64_SCRATCH1, A64_X0,
              (int32_t)offsetof(_PyInterpreterFrame, depth), 4, 0);
     a64_cmp_imm32(&c->a, A64_SCRATCH1, MJ_FAST_CALL_MAX_DEPTH);
@@ -1753,9 +1758,13 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     a64_b_cond(&c->a, A64_CC_NE, plan.fallback_lbl);
 #endif
 
+    /* Stage 3 (mode dispatch): ir_words points immediately past the _PyCodeExec
+     * header, so negative t2_disp/fe_disp read jit_fast_entry[_tuple2]. */
     int32_t t2_disp = (int32_t)offsetof(_PyCodeExec, jit_fast_entry_tuple2) -
                       (int32_t)sizeof(_PyCodeExec);
     if (plan.has_tail_t2) {
+        /* Only emit an unboxed tuple2 call when this frame itself was entered
+         * with fast_mode == 2; otherwise fall back to single-value fast1. */
         emit_test_fast_mode_eq(&c->a, m->fast_mode_off, 2);
         a64_b_cond(&c->a, A64_CC_NE, plan.try_fast1_lbl);
         if (plan.direct_callee != NULL) {
@@ -1772,6 +1781,9 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         a64_cmp_imm(&c->a, A64_X0, 0);
         a64_b_cond(&c->a, A64_CC_EQ, plan.bail_lbl);
+        /* Re-check caller's tuple2 entry after return: if unit invalidation
+         * cleared it during the call, box (X0, X1) at box_t2_lbl instead of
+         * forwarding unboxed slots to tail_t2_bid. */
         a64_load(&c->a, A64_SCRATCH0, MJ_PIN_FRAME,
                  (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
         a64_load(&c->a, A64_SCRATCH1, A64_SCRATCH0, t2_disp, 8, 0);
@@ -1786,6 +1798,8 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
     }
     else if (plan.has_u2) {
+        /* Unpack-2 path: call tuple2 fast entry (falling back to fast1 if the
+         * callee lacks one) and unpack (X0, X1) into the two target slots. */
         if (plan.direct_callee != NULL) {
             uint32_t call_off = c->a.len;
             a64_bl(&c->a, tramps->fast2_fb_ret0_lbl);
@@ -1811,6 +1825,8 @@ emit_fast_call_terminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                     b->u.dispatch.ret2_bid, next_bid);
     }
     else {
+        /* Single-value fast1 path: invoke jit_fast_entry or fall back to
+         * tramp_dispatch if the indirect callee has no fast entry yet. */
         if (plan.direct_callee != NULL) {
             uint32_t call_off = c->a.len;
             a64_bl(&c->a, tramps->fast1_fb_ret0_lbl);

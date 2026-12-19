@@ -149,13 +149,27 @@ be_load_refcnt(MJBlockEmit *be, _PyJitRef obj)
 static int
 be_guard_no_ref_tracer(MJBlockEmit *be, int32_t slow_bid)
 {
+    static_assert(sizeof(_PyRuntime.tracemalloc.config.tracing) == 4,
+                  "tracemalloc tracing guard assumes 32-bit int flag");
     _PyJitRef tracer_addr = _PyMethodJit_BeConst(
         be, _PyJIT_REP_PTR,
         (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     _PyJitRef tracer = _PyMethodJit_BeLoadAtOff(
         be, tracer_addr, 0, _PyJIT_REP_PTR);
-    return be_guard_cmp(be, _PyJIT_OP_arith_Eq, tracer,
-                        _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tracer,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
+                     slow_bid) < 0)
+    {
+        return -1;
+    }
+    /* When tracemalloc is active, inline freelist pops must fall back to the
+     * C allocator so _PyTraceMalloc_NewReference records the live traceback. */
+    _PyJitRef tm_addr = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)&_PyRuntime.tracemalloc.config.tracing);
+    _PyJitRef tm = _PyMethodJit_BeLoadU32At(be, tm_addr, 0);
+    return be_guard_cmp(be, _PyJIT_OP_arith_Eq, tm,
+                        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
                         slow_bid);
 }
 
@@ -174,12 +188,15 @@ be_load_freelist_ptr(MJBlockEmit *be, size_t fl_offset)
 }
 
 static void
-init_alloc_slow_cases_block(MJMethod *m, int32_t slow_bid,
+init_alloc_slow_cases_block(MJBlockEmit *sbe,
                             uint16_t call_op, uint8_t drain_after,
                             const _PyJitRef *call_args, int nargs,
                             int32_t ok_bid, int16_t ok_pslot, int32_t err_bid)
 {
-    MJBlock *sb = &m->blocks[slow_bid];
+    /* Publish frame->instr_ptr on the cold allocation fallback so tracemalloc
+     * records the allocation's current line number when tracing is enabled. */
+    _PyMethodJit_BePublishIp(sbe);
+    MJBlock *sb = be_block(sbe);
     sb->term = MJ_TERM_CASES;
     sb->u.cases.call_op = call_op;
     sb->u.cases.call_nargs = (uint8_t)nargs;
@@ -511,7 +528,7 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
         _PyMethodJit_BeConst(&sbe, _PyJIT_REP_SIZE, n),
     };
     init_alloc_slow_cases_block(
-        m, slow_bid, _PyJIT_OP_obj_BuildList, 0, slow_args, 2,
+        &sbe, _PyJIT_OP_obj_BuildList, 0, slow_args, 2,
         ok_bid, ok_pslot, err_bid);
 
     MJAllocLayoutDesc desc = {
@@ -1189,7 +1206,7 @@ try_inline_build_map_fixed_keys(const MJInlineSite *site, MJBlockEmit *be,
         _PyMethodJit_BeConst(&sbe, _PyJIT_REP_SIZE, npairs * 2),
     };
     init_alloc_slow_cases_block(
-        m, slow_bid, _PyJIT_OP_obj_BuildMap,
+        &sbe, _PyJIT_OP_obj_BuildMap,
         site_needs_drain(site, _PyJIT_OP_obj_BuildMap), slow_args, 2,
         ok_bid, ok_pslot, err_bid);
 
@@ -1315,7 +1332,7 @@ _PyMethodSpecial_TryInlineBuildMapEmpty(const MJInlineSite *site, MJBlockEmit *b
         _PyMethodJit_BeConst(&sbe, _PyJIT_REP_SIZE, 0),
     };
     init_alloc_slow_cases_block(
-        m, slow_bid, _PyJIT_OP_obj_BuildMap,
+        &sbe, _PyJIT_OP_obj_BuildMap,
         site_needs_drain(site, _PyJIT_OP_obj_BuildMap), slow_args, 2,
         ok_bid, ok_pslot, err_bid);
 
@@ -1429,7 +1446,7 @@ _PyMethodSpecial_TryInlineAllocSetEmpty(const MJInlineSite *site, MJBlockEmit *b
             &sbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)wp);
     }
     init_alloc_slow_cases_block(
-        m, slow_bid, call_op, site_needs_drain(site, call_op),
+        &sbe, call_op, site_needs_drain(site, call_op),
         slow_args, slow_nargs, ok_bid, ok_pslot, err_bid);
 
     if (is_ctor) {
@@ -1860,7 +1877,7 @@ _PyMethodSpecial_TryInlineConcatText(const MJInlineSite *site, uint16_t *next_sl
         site_load_slot(site, &sbe, rhs_slot),
     };
     init_alloc_slow_cases_block(
-        m, slow_bid, _PyJIT_OP_arith_ConcatText, 0, slow_args, 2,
+        &sbe, _PyJIT_OP_arith_ConcatText, 0, slow_args, 2,
         ok_bid, ok_pslot, err_bid);
 
     _PyJitRef s1 = _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_AsObject,
@@ -2243,7 +2260,7 @@ _PyMethodSpecial_EmitAllocSlotsInit(MJMethod *m, uint32_t py_word,
                              (int64_t)(uintptr_t)&m->words[alloc_word]),
     };
     init_alloc_slow_cases_block(
-        m, slow_bid, _PyJIT_OP_call_AllocInit, 0, slow_args, 4,
+        &sbe, _PyJIT_OP_call_AllocInit, 0, slow_args, 4,
         post_alloc_bid, self_slot, err_bid);
 
     if (emit_mi_heap_pop_in_block(be, (int)_Py_MIMALLOC_HEAP_GC, alloc_bytes, 1,

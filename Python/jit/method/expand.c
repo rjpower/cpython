@@ -583,10 +583,12 @@ _PyMethodJit_NeedsIpBeforeCall(int op)
     if (info->pure) {
         return 0;
     }
-    /* Calls that can reenter Python, poll, switch frames, or inspect the
-     * caller's frame window require frame->instr_ptr published beforehand.
-     * Pure C allocating/raising helpers publish instr_ptr lazily on the cold
-     * EXIT_RAISE trampoline. */
+    /* Calls that can reenter Python, poll, switch frames, retire a frame with
+     * a live PyFrameObject, or inspect the caller's frame window require
+     * frame->instr_ptr published beforehand. */
+    if (op == _PyJIT_OP_own_RetireFrame) {
+        return 1;
+    }
     if (info->reentry >= _PyJIT_REENTRY_FRAME) {
         return 1;
     }
@@ -596,6 +598,16 @@ _PyMethodJit_NeedsIpBeforeCall(int op)
         return 1;
     }
     return 0;
+}
+
+/* Pure C-allocator calls also need frame->instr_ptr published so tracemalloc
+ * records the allocating line, but cases ops that inline a fast path publish
+ * instr_ptr only on their cold fallback or if inlining declines them. */
+static inline int
+mj_op_needs_ip_for_alloc(int op)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    return !info->pure && (info->effects & _PyJIT_EFFECT_allocates) != 0;
 }
 
 /* Bind edge arguments (and optional payload ref) directly into tw->cur_val[]
@@ -1715,7 +1727,8 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         return str_rc < 0 ? -1 : 0;
     }
 
-    if (info->lowering == _PyJIT_LOWER_CALL && _PyMethodJit_NeedsIpBeforeCall(op->op)) {
+    if (info->lowering == _PyJIT_LOWER_CALL &&
+        (_PyMethodJit_NeedsIpBeforeCall(op->op) || mj_op_needs_ip_for_alloc(op->op))) {
         _PyMethodJit_BePublishIp(be);
     }
 
@@ -1838,7 +1851,7 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
                              (!is_shape_get || afb->read_kind == _Py_FB_READ_SHAPE) &&
                              (!is_shape_add || afb->shape_to != 0));
                 int64_t cval = 0;
-                if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, &cval)) {
+                if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, h, &cval)) {
                     wc_def_val(wc, be, op->dst,
                                _PyMethodJit_BeConst(be, op->rep, cval));
                     return wc->m->failed ? -1 : 0;
@@ -3035,6 +3048,9 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
             return handled < 0 ? -1 : 0;
         }
     }
+    if (mj_op_needs_ip_for_alloc(op->op)) {
+        _PyMethodJit_BePublishIp(be);
+    }
     if (op->op == _PyJIT_OP_fb_Tick && wc->pending_record_call) {
         wc->pending_record_call = 0;
         int32_t rec_bid = _PyMethodJit_NewBlock(wc->m, -1, be_block(be)->is_cold);
@@ -3841,29 +3857,25 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
             _PyMethodJit_BePublishIp(be);
             _PyJitRef child = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_PTR);
             int h = m->winfo[w].handler;
-            uint8_t is_entry_zero = (
-                h == ROP_HANDLER_Call_Exact ||
-                h == ROP_HANDLER_Call_BoundExact ||
-                h == ROP_HANDLER_Call_PolyExact ||
-                h == ROP_HANDLER_Call_Init ||
-                h == ROP_HANDLER_Call_PyGeneral ||
-                h == ROP_HANDLER_Call_BoundGeneral ||
-                h == ROP_HANDLER_CallKw_Plan ||
-                h == ROP_HANDLER_CallKw_BoundMethod ||
-                h == ROP_HANDLER_CallEx_Py ||
-                h == ROP_HANDLER_CallEx_NonPy) ? 1 : 0;
-            MJBlock *b = be_block(be);
-            _PyMethodJit_InitExitDispatch(b, child, _PyJIT_NO_REF, is_entry_zero);
-            if (m->tier == MJ_TIER_OPT && !b->is_cold && wc->raw_miss_bid < 0 &&
+            /* Only non-miss-copy expansions whose push helper always leaves
+             * child->instr_ptr == child->ir_words (word 0, before Start.Frame)
+             * may use entry_zero or fast_call.  Generic/plan/ex push helpers
+             * (PushPython, PushPlan, PushPythonEx) and miss copies can fall
+             * back to _PyFrame_InitEntryOwningCode, which runs InitImage and
+             * advances child->instr_ptr past Start.Frame; treating those as
+             * entry_zero would misread _PyCodeExec fields or re-run InitImage
+             * and leak closure cells and constants. */
+            int guaranteed_entry_zero = (
+                wc->raw_miss_bid < 0 &&
                 (h == ROP_HANDLER_Call_Exact ||
                  h == ROP_HANDLER_Call_BoundExact ||
                  h == ROP_HANDLER_Call_PolyExact ||
-                 h == ROP_HANDLER_Call_PyGeneral ||
-                 h == ROP_HANDLER_Call_BoundGeneral ||
-                 h == ROP_HANDLER_CallKw_Plan ||
-                 h == ROP_HANDLER_CallKw_BoundMethod ||
-                 h == ROP_HANDLER_CallEx_Py ||
-                 h == ROP_HANDLER_CallEx_NonPy)) {
+                 h == ROP_HANDLER_Call_Init));
+            uint8_t is_entry_zero = guaranteed_entry_zero ? 1 : 0;
+            MJBlock *b = be_block(be);
+            _PyMethodJit_InitExitDispatch(b, child, _PyJIT_NO_REF, is_entry_zero);
+            if (m->tier == MJ_TIER_OPT && !b->is_cold && guaranteed_entry_zero &&
+                h != ROP_HANDLER_Call_Init) {
                 const _PyCodeExec *callee_exec = _PyMethodPlan_ResolveCallExec(m->words, w);
                 if (callee_exec != NULL && !_PyMethodPlan_CodeCanFastEntry(callee_exec)) {
                     return 0;
@@ -5847,6 +5859,7 @@ _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
     }
     _PyJitRef odying;
     t2_emit_depart(&obe, &odying);
+    _PyMethodJit_BePublishIp(&obe);
     _PyJitRef ra[2] = { _PyMethodJit_BeThread(&obe), odying };
     (void)_PyMethodJit_BeEmitOp(&obe, _PyJIT_OP_own_RetireFrame,
                                 _PyJIT_REP_NONE, 0, 0, ra, 2);

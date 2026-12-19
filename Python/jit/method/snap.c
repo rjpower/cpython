@@ -324,36 +324,87 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
     int any_snap_homes = 0;
     uint8_t slot_chain_zero[MJ_DEAD_STORE_SLOTS];
     uint8_t slot_in_chain[MJ_DEAD_STORE_SLOTS];
+    _PyJitRef slot_owner[MJ_DEAD_STORE_SLOTS];
     memset(slot_chain_zero, 0, sizeof(slot_chain_zero));
     memset(slot_in_chain, 0, sizeof(slot_in_chain));
+    for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
+        slot_owner[s] = _PyJIT_NO_REF;
+    }
+    _PyJitRef owner_stack[512];
+    _PyJitRef *owner_of = (nins <= 512)
+        ? owner_stack
+        : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(_PyJitRef));
+    if (owner_of == NULL) {
+        return -1;
+    }
 
     for (uint32_t k = 0; k < nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        if (ins->rep == _PyJIT_REP_WORD && ins->own == _PyJIT_OWN_OWNED) {
+            owner_of[k] = (_PyJitRef)k;
+        }
+        else if ((ins->op == _PyJIT_OP_val_AsObject ||
+                  ins->op == _PyJIT_OP_val_FromObject) &&
+                 ins->nargs == 1 && args[0] < k)
+        {
+            owner_of[k] = owner_of[args[0]];
+        }
+        else {
+            owner_of[k] = _PyJIT_NO_REF;
+        }
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots)
+        {
+            if (ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS) {
+                slot_owner[ins->imm] = _PyJIT_NO_REF;
+            }
+            else {
+                for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
+                    slot_owner[s] = _PyJIT_NO_REF;
+                }
+            }
+        }
         if (is_barrier[k]) {
             memset(slot_in_chain, 0, sizeof(slot_in_chain));
             memset(slot_chain_zero, 0, sizeof(slot_chain_zero));
             continue;
         }
-        const _PyJitIns *ins = &ir->ins[k];
         int sl = -1;
         if (mj_is_cur_frame_slot_load(ir, ins, &sl)) {
+            if (sl >= 0 && sl < MJ_DEAD_STORE_SLOTS) {
+                slot_owner[sl] = _PyJIT_NO_REF;
+            }
             if (sl >= nfixed && sl < nslots) {
                 slot_in_chain[sl] = 0;
                 slot_chain_zero[sl] = 0;
             }
             continue;
         }
-        if (!mj_is_cur_frame_slot_store(ir, ins, &sl) ||
-            sl < nfixed || sl >= nslots)
-        {
+        if (!mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+            continue;
+        }
+        _PyJitRef val_k = args[1];
+        _PyJitRef val_owner = (val_k < k) ? owner_of[val_k] : _PyJIT_NO_REF;
+        if (sl < nfixed || sl >= nslots) {
+            if (sl >= 0 && sl < MJ_DEAD_STORE_SLOTS) {
+                slot_owner[sl] = val_owner;
+            }
             continue;
         }
 
-        _PyJitRef val_k = _PyJitIR_Operands(ir, ins)[1];
         if (val_k >= k || ir->ins[val_k].rep != _PyJIT_REP_WORD) {
             slot_in_chain[sl] = 0;
             slot_chain_zero[sl] = 0;
+            slot_owner[sl] = val_owner;
             continue;
         }
+        /* A store that overwrites a temp slot holding an owned SSA temp from
+         * an unskipped earlier store in this block reclaims that owner so a
+         * later instruction can transfer or close it.  Keep the store on the
+         * hot path so two frame slots never own the same reference at once. */
+        int reclaims_owner = (slot_owner[sl] != _PyJIT_NO_REF &&
+                              slot_owner[sl] != val_owner);
         int val_is_zero = (ir->ins[val_k].op == _PyJIT_OP_trace_Const &&
                            ir->ins[val_k].imm == 0);
 
@@ -364,8 +415,8 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
         /* Look forward for the next store to the same slot `sl` before any
          * global barrier or non-guard load of `sl`. */
         uint32_t k_next = UINT32_MAX;
-        int can_defer = 1;
-        for (uint32_t j = k + 1; j < nins; j++) {
+        int can_defer = !reclaims_owner;
+        for (uint32_t j = k + 1; can_defer && j < nins; j++) {
             if (is_barrier[j]) {
                 break;
             }
@@ -415,7 +466,8 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
             slot_in_chain[sl] = 1;
             slot_chain_zero[sl] = (uint8_t)starts_zero;
         }
-        else if (val_is_zero && slot_in_chain[sl] && slot_chain_zero[sl]) {
+        else if (!reclaims_owner && val_is_zero &&
+                 slot_in_chain[sl] && slot_chain_zero[sl]) {
             /* Final zero-clear of a temp slot that has remained 0 in memory
              * across the entire deferred chain in this block: skip the
              * redundant hot-path zero-fill! */
@@ -428,6 +480,7 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
             /* Store executes normally on the hot path; chain terminates. */
             slot_in_chain[sl] = 0;
             slot_chain_zero[sl] = 0;
+            slot_owner[sl] = val_owner;
         }
     }
 

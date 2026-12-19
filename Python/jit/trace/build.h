@@ -320,6 +320,13 @@ extern int _PyTraceVFrame_Escape(compiler *c, int op, _PyJitRef *args, int n);
 extern int _PyTraceVFrame_Cases(compiler *c, int op, _PyJitRef *args, int n);
 /* Level d's Frame.depth: its nearest real level's plus the distance */
 extern _PyJitRef _PyTraceVFrame_Depth(compiler *c, int d);
+/* Try to virtualize an inlined call.PushPlan (positional, keyword, positional
+ * defaults, *args, and pending empty **kwargs) without allocating a real
+ * frame. Returns 1 with *out_payload set to VFRAME(d), 0 to fall back to
+ * call.PushPlan, -1 on error. */
+extern int _PyTraceVFrame_TryPushPlan(compiler *c, const _PyJitTplOp *op,
+                                      const _PyJitRef *args, int n,
+                                      _PyJitRef *out_payload);
 
 /* ---- Template walker ---- */
 

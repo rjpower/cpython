@@ -14,6 +14,7 @@
 #include "pycore_ceval.h"           // IR_COMPLETE_HEAD
 #include "pycore_code.h"            // _PyCode_IsObserved(), _PyCode_GetExec()
 #include "pycore_interpframe.h"     // _PyFrame_Exec(), _PyFrame_GetCode()
+#include "pycore_jit.h"             // _PyJitUnit_CanRejoin()
 #include "jit_target.h"    // _PyTraceTarget_LinkExit()
 
 #ifdef _PY_JIT_SUPPORTED
@@ -50,7 +51,7 @@ _PyTrace_TreeCompletedIterations(const _PyTrace *root)
     for (const _PyTrace *s = root->sides; s != NULL; s = s->next_side) {
         const _PyCompiledTrace *cs = (const _PyCompiledTrace *)s;
         for (uint32_t e = 0; e < cs->nexits; e++) {
-            if (cs->exits[e].end) {
+            if (cs->exits[e].end && cs->exits[e].link != NULL) {
                 total += cs->exits[e].count;
             }
         }
@@ -289,12 +290,37 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     }
     const void *reentry_target = can_reenter_loop ? root->loop_reentry : root->entry;
     size_t parent_fl_before = parent->exits[exit].fast_link.size;
+    uint32_t root_anchor = ((_PyCompiledTrace *)root)->anchor;
+    _PyCodeExec *root_exec = root->owner != NULL ? root->owner->exec : NULL;
     for (uint32_t e = 0; e < side->nexits; e++) {
-        if (side->exits[e].end) {
+        if (!side->exits[e].end) {
+            continue;
+        }
+        if (side->exits[e].word == root_anchor) {
             side->exits[e].link = reentry_target;
             side->exits[e].side_state = _PyTRACE_SIDE_LINKED;
             side->exits[e].side_count = 0;
             _PyTraceTarget_LinkExit(mgr, side, e, reentry_target);
+        }
+        else {
+            /* Side trace closed at an enclosing or sibling loop header: link
+             * its end exit directly to that header's Method-JIT entry. */
+            side->exits[e].side_state = _PyTRACE_SIDE_INELIGIBLE;
+            side->exits[e].side_count = 0;
+            uint32_t tw = side->exits[e].word;
+            if (!side->kernel && side->stress_state == NULL &&
+                side->exits[e].nframes == 1 && side->exits[e].nreleases == 0 &&
+                root_exec != NULL && root_exec->jit_entries != NULL &&
+                root_exec->jit_unit != NULL &&
+                _PyJitUnit_CanRejoin(root_exec->jit_unit, tw) &&
+                root_exec->jit_entries[tw] != NULL)
+            {
+                _PyTraceTarget_LinkMethodExit(mgr, side, e, root_exec,
+                                              root_exec->jit_entries[tw]);
+                if (side->exits[e].fast_link.size > 0) {
+                    root->method_links++;
+                }
+            }
         }
     }
     /* Last: the parent's exit enters the side trace from now on */

@@ -411,9 +411,10 @@ class TestDefaultModeRules(unittest.TestCase):
         # An exact call, a keyword call that the site's plan binds, and a
         # class whose __init__ the compiler inlines, with the call's
         # completion after it: the recording goes on in the callee, and the loop compiles.
-        # Under default trace="on", Iter 32B L3 declines replacing Method-JIT's
-        # frameless keyword-call inline with a frame-materializing PushPlan trace;
-        # trace="always" verifies keyword-call recording & compilation end-to-end.
+        # Under default trace="on", keyword calls bound by a virtualized
+        # PushPlan frame stay frameless and compile, whereas class construction
+        # (Call.ClassInit) still materializes __init__'s frame and is declined
+        # by L3; trace="always" verifies both end-to-end.
         got = run(self.SHAPES, """
             print((drive(calls_python), drive(calls_builtin), drive(calls_with_keyword),
                    drive(constructs)))
@@ -423,8 +424,8 @@ class TestDefaultModeRules(unittest.TestCase):
         self.assertEqual(entries, [(COMPILED, 0, True)])
         self.assertNotIn("call", aborts)
         self.assertNotIn("call", kw_aborts)
-        self.assertEqual(kw_entries, [(BLACKLISTED, 0, False)])
-        self.assertGreaterEqual(kw_aborts.get("declined", 0), 1)
+        self.assertEqual(kw_entries, [(COMPILED, 0, True)])
+        self.assertNotIn("declined", kw_aborts)
         self.assertNotIn("call", init_aborts)
         self.assertEqual(init_entries, [(BLACKLISTED, 0, False)])
         self.assertGreaterEqual(init_aborts.get("declined", 0), 1)

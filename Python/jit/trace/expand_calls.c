@@ -2216,6 +2216,9 @@ _PyTraceExpand_TryInlineCallCases(compiler *c, const _PyJitTplOp *op,
     if (chosen != 0) {
         return 0;
     }
+    if (op->op == _PyJIT_OP_call_PushPlan && c->w.inlining) {
+        return _PyTraceVFrame_TryPushPlan(c, op, args, n, out_payload);
+    }
     if (op->op == _PyJIT_OP_obj_DictStore && n == 3 &&
         arm == ROP_HANDLER_SetItem_Dict) {
         return trace_try_inline_dict_store(c, args[0], args[1], args[2],

@@ -13,38 +13,37 @@ window.PyJIT = (function () {
   }
 
   async function loadLatestData() {
-    try {
-      return await loadJson("/data/latest.json");
-    } catch {
-      return await loadJson("/data/iter30.json");
-    }
+    return loadJson("/data/latest.json");
+  }
+
+  function benchmarkKey(suite, name) {
+    return `${suite}__${name}`;
+  }
+
+  function benchmarkUrl(suite, name, section = "") {
+    const query = new URLSearchParams({ suite });
+    const path = `/benchmarks/${encodeURIComponent(name)}`;
+    return `${path}?${query}${section ? `#${section}` : ""}`;
   }
 
   function syncChromeMeta(meta) {
     if (!meta) return;
-    const iterNum = meta.iteration ?? 30;
-    const commit = String(meta.commit || "bbf9a744fa5");
+    const iterNum = meta.iteration ?? "";
+    const commit = String(meta.commit || "");
     const shortCommit = commit.slice(0, 8);
     const pill = document.getElementById("iter-pill") || document.querySelector(".iter-pill");
-    if (pill) {
+    if (pill && iterNum) {
       pill.textContent = `iter${iterNum} · ${shortCommit}`;
       pill.title = `Iter ${iterNum} commit ${commit}`;
     }
     document.querySelectorAll("[data-footer-meta]").forEach((el) => {
       el.innerHTML = `PyJIT 3.16 · Iter ${esc(iterNum)} (<code>${esc(commit)}</code>) · Linux x86-64`;
     });
+    document.querySelectorAll("[data-build-subline]").forEach((el) => {
+      el.innerHTML = `CPython 3.16 fork: NaN-boxed <code>PyValue</code>, register interpreter, method and trace JITs. Build <code>iter${esc(iterNum)}</code> · <code>${esc(commit)}</code>.`;
+    });
   }
 
-  function renderAnnotationChips(annotations) {
-    if (!annotations || !annotations.length) return "";
-    return annotations
-      .map((a) => {
-        const kind = esc(a.kind || "jit");
-        const srcTag = a.source === "native_jit" ? " [JIT]" : "";
-        return `<span class="ann-chip ann-${kind}" title="${esc((a.detail || a.tag) + srcTag)}">${esc(a.tag)}</span>`;
-      })
-      .join("");
-  }
   function esc(s) {
     return String(s ?? "")
       .replace(/&/g, "&amp;")
@@ -58,7 +57,6 @@ window.PyJIT = (function () {
     return `${Number(v).toFixed(d)}×`;
   }
 
-  // Adaptive time formatter: ns (<1 us), us (<1 ms), ms (<1 s), s (>=1 s)
   function pickTimeUnit(seconds) {
     const a = Math.abs(Number(seconds));
     if (!Number.isFinite(a) || a === 0) return { scale: 1e3, unit: "ms", digits: 2 };
@@ -83,16 +81,11 @@ window.PyJIT = (function () {
     return `${base} ± ${(Number(sdS) * u.scale).toFixed(u.digits)} ${u.unit}`;
   }
 
-  // Elapsed time change: negative is faster, positive is slower
   function fmtElapsedDelta(speedup) {
     if (!speedup || Number.isNaN(Number(speedup)) || Number(speedup) <= 0) return "—";
     const pct = (1 / Number(speedup) - 1) * 100;
     const sign = pct > 0 ? "+" : "";
     return `${sign}${pct.toFixed(1)}% time`;
-  }
-
-  function fmtPct(speedup) {
-    return fmtElapsedDelta(speedup);
   }
 
   function fmtBytes(n) {
@@ -101,11 +94,6 @@ window.PyJIT = (function () {
     if (v >= 1024 * 1024) return `${(v / (1024 * 1024)).toFixed(2)} MiB`;
     if (v >= 1024) return `${(v / 1024).toFixed(1)} KiB`;
     return `${v} B`;
-  }
-
-  function fmtMiB(v, digits = 1) {
-    if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
-    return `${Number(v).toFixed(digits)} MiB`;
   }
 
   function speedupClass(v) {
@@ -181,133 +169,384 @@ window.PyJIT = (function () {
       .join("")}</div>`;
   }
 
-  // Log-scale diverging bar chart anchored at 1.0x baseline
-  function renderBarChart(items, opts = {}) {
-    if (!items || !items.length) return `<p class="muted">No data to plot.</p>`;
-    const {
-      width = 820,
-      rowH = 26,
-      labelW = 225,
-      valW = 74,
-    } = opts;
-    const padL = labelW;
-    const padR = valW + 14;
-    const plotW = Math.max(220, width - padL - padR);
+  /**
+   * Unified 4-lane aligned log2 speedup chart across all suites,
+   * grouped honestly by baseline (NO combined geomean across baselines).
+   * Every single benchmark dot links to /benchmarks/<name>?suite=<suite>.
+   */
+  function renderSuiteLanes(container, suites, opts = {}) {
+    if (!container || !suites) return;
+    const { showControls = true, highlightSuite = null } = opts;
 
-    const vals = items.map((x) => Math.max(0.05, Number(x.value || 1.0)));
-    const minV = Math.min(0.8, ...vals);
-    const maxV = Math.max(1.25, ...vals);
-    const minLog = Math.log2(minV) - 0.15;
-    const maxLog = Math.log2(maxV) + 0.2;
-    const xOf = (v) => padL + ((Math.log2(Math.max(0.05, v)) - minLog) / (maxLog - minLog)) * plotW;
-    const baseX = xOf(1.0);
-    const height = items.length * rowH + 30;
+    const pp = suites.pyperformance;
+    const a16 = suites.apps16;
+    const r8 = suites.real8;
+    const sc = suites.showcase;
 
-    const candidateTicks = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 8.0, 16.0];
-    const ticks = candidateTicks.filter((t) => Math.log2(t) >= minLog + 0.02 && Math.log2(t) <= maxLog - 0.02);
-    const tickSvg = ticks
-      .map((t) => {
-        const x = xOf(t);
-        const isBase = t === 1.0;
-        return `<line x1="${x.toFixed(1)}" y1="4" x2="${x.toFixed(1)}" y2="${height - 20}" stroke="${isBase ? "var(--border-strong)" : "var(--border)"}" stroke-dasharray="${isBase ? "3,2" : "2,4"}" stroke-width="${isBase ? "1.3" : "1"}" />
-          <text x="${x.toFixed(1)}" y="${height - 5}" text-anchor="middle" fill="var(--text-muted)" font-family="var(--mono)" font-size="10">${t}×</text>`;
-      })
-      .join("");
+    const lanes = [
+      {
+        group: "vs frozen CPython 3.16 main-bolt (3a440b65695)",
+        id: "pyperformance",
+        label: `pyperformance (${pp.completed})`,
+        sub: pp.baseline_date ? `baseline ${pp.baseline_date}` : "Iter 30 baseline",
+        geomean: pp.geomean,
+        height: 82,
+        shape: "circle",
+        muted: false,
+        rows: (pp.rows || []).map((r) => ({
+          key: r.key || benchmarkKey("pyperformance", r.name),
+          suite: "pyperformance",
+          name: r.name,
+          label: r.name,
+          ratio: Number(r.ratio ?? r.speedup),
+          baseline_s: r.baseline_s ?? r.main_bolt_s,
+          pyjit_s: r.pyjit_s ?? r.pyjit_bolt_on_s,
+          pyjit_sd_s: r.pyjit_sd_s ?? r.pyjit_bolt_on_stdev_s,
+          has_asm: Boolean(r.has_asm),
+          asm_units: r.asm_units || 0,
+          profiled: Boolean(r.profiled),
+          category: r.category || "",
+          url: r.url || benchmarkUrl("pyperformance", r.name),
+        })),
+      },
+      {
+        group: "vs frozen CPython 3.16 main-bolt (3a440b65695)",
+        id: "apps16",
+        label: `Apps-16 (${a16.count})`,
+        sub: "Iter 20 baseline · 13 overlap",
+        geomean: a16.geomean_vs_main_bolt,
+        height: 44,
+        shape: "diamond",
+        muted: false,
+        rows: (a16.rows || []).map((r) => ({
+          key: r.key || benchmarkKey("apps16", r.name),
+          suite: "apps16",
+          name: r.name,
+          label: r.name,
+          ratio: Number(r.ratio ?? r.speedup_vs_main_bolt),
+          baseline_s: r.baseline_s ?? r.main_bolt_s,
+          pyjit_s: r.pyjit_s ?? r.pyjit_bolt_on_s,
+          pyjit_sd_s: null,
+          has_asm: Boolean(r.has_asm),
+          asm_units: r.asm_units || 0,
+          profiled: Boolean(r.profiled),
+          category: "",
+          url: r.url || benchmarkUrl("apps16", r.name),
+        })),
+      },
+      {
+        group: "vs frozen official CPython 3.15.1 BOLT (older release)",
+        id: "real8",
+        label: `Real-8 (${r8.count})`,
+        sub: "containerized apps",
+        geomean: r8.geomean_trace_on,
+        height: 48,
+        shape: "square",
+        muted: false,
+        rows: (r8.rows || []).map((r) => ({
+          key: r.key || benchmarkKey("real8", r.name),
+          suite: "real8",
+          name: r.name,
+          label: r.label || r.name,
+          ratio: Number(r.ratio ?? r.speedup_trace_on),
+          baseline_s: r.baseline_s ?? r.cpython_s,
+          pyjit_s: r.pyjit_s ?? r.pyjit_on_s,
+          pyjit_sd_s: null,
+          has_asm: Boolean(r.has_asm),
+          asm_units: r.asm_units || 0,
+          profiled: Boolean(r.profiled),
+          category: "",
+          url: r.url || benchmarkUrl("real8", r.name),
+        })),
+      },
+      {
+        group: "vs frozen official CPython 3.15.1 BOLT (older release)",
+        id: "showcase",
+        label: `Showcase (${sc.count})`,
+        sub: "selected loops, not representative",
+        geomean: sc.geomean_trace_on,
+        height: 48,
+        shape: "triangle",
+        muted: true,
+        rows: (sc.rows || []).map((r) => ({
+          key: r.key || benchmarkKey("showcase", r.name),
+          suite: "showcase",
+          name: r.name,
+          label: r.label || r.name,
+          ratio: Number(r.ratio ?? r.speedup_trace_on),
+          baseline_s: r.baseline_s ?? r.cpython_s,
+          pyjit_s: r.pyjit_s ?? r.pyjit_on_s,
+          pyjit_sd_s: null,
+          has_asm: Boolean(r.has_asm),
+          asm_units: r.asm_units || 0,
+          profiled: Boolean(r.profiled),
+          category: r.category || "",
+          url: r.url || benchmarkUrl("showcase", r.name),
+        })),
+      },
+    ];
 
-    const rowsSvg = items
-      .map((item, idx) => {
-        const y = idx * rowH + 6;
-        const v = Number(item.value || 1.0);
-        const vx = xOf(v);
-        const rx = Math.min(baseX, vx);
-        const rw = Math.max(2, Math.abs(vx - baseX));
-        const color = v >= 1.0 ? (item.accent || "var(--accent)") : "var(--loss)";
-        const shortLabel = esc(item.label.length > 30 ? item.label.slice(0, 29) + "…" : item.label);
-        const valX = v >= 1.0 ? vx + 6 : baseX + 6;
-        const inner = `
-          <text x="${padL - 8}" y="${y + 15}" text-anchor="end" fill="${item.href ? "var(--accent)" : "var(--text)"}" font-family="var(--mono)" font-size="11">${shortLabel}</text>
-          <rect x="${rx.toFixed(1)}" y="${y + 4}" width="${rw.toFixed(1)}" height="14" rx="2" fill="${color}" opacity="0.88" />
-          <text x="${valX.toFixed(1)}" y="${y + 15}" fill="var(--text)" font-family="var(--mono)" font-size="11" font-weight="500">${esc(fmtX(v))}</text>
-        `;
-        return item.href ? `<a href="${esc(item.href)}">${inner}</a>` : inner;
-      })
-      .join("");
+    const state = { filter: "all", q: "" };
 
-    return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Log-scale speedup bar chart relative to 1.0x baseline">
-      ${tickSvg}
-      ${rowsSvg}
-    </svg>`;
-  }
-
-  // Dynamic unclamped log-scale beeswarm/strip distribution plot
-  function renderDistributionPlot(rows) {
-    if (!rows || !rows.length) return `<p class="muted" style="margin:0;">No matching benchmarks to plot.</p>`;
-    const width = 920;
-    const height = 132;
-    const padL = 44;
-    const padR = 26;
+    const width = 960;
+    const padL = 178;
+    const padR = 68;
     const plotW = width - padL - padR;
+    const minLog = Math.log2(0.125);
+    const maxLog = Math.log2(32);
+    const xOf = (v) => padL + ((Math.log2(Math.max(0.125, Math.min(32, v))) - minLog) / (maxLog - minLog)) * plotW;
 
-    const minVal = Math.min(...rows.map((r) => r.speedup));
-    const maxVal = Math.max(...rows.map((r) => r.speedup));
-    const loBound = Math.min(0.14, minVal * 0.9);
-    const hiBound = Math.max(14.5, maxVal * 1.12);
-    const minLog = Math.log2(loBound);
-    const maxLog = Math.log2(hiBound);
-    const xOf = (s) => padL + ((Math.log2(s) - minLog) / (maxLog - minLog)) * plotW;
+    // Layout lanes vertically with explicit baseline group headers
+    let curY = 22;
+    let lastGroup = null;
+    const layoutLanes = [];
+    const groupHeaders = [];
+    for (const lane of lanes) {
+      if (lane.group !== lastGroup) {
+        if (lastGroup !== null) curY += 10;
+        groupHeaders.push({ y: curY + 11, text: lane.group });
+        curY += 20;
+        lastGroup = lane.group;
+      }
+      layoutLanes.push({ ...lane, y0: curY, midY: curY + lane.height / 2 });
+      curY += lane.height + 6;
+    }
+    const axisY = curY + 4;
+    const totalH = axisY + 26;
 
-    const allTicks = [0.15, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0];
-    const ticks = allTicks.filter((t) => t >= loBound * 0.98 && t <= hiBound * 1.02);
-    const tickSvg = ticks
+    const ticks = [0.125, 0.25, 0.5, 1, 2, 4, 8, 16, 32];
+    const gridSvg = ticks
       .map((t) => {
         const x = xOf(t);
-        const isBase = t === 1.0;
-        return `<line x1="${x.toFixed(1)}" y1="14" x2="${x.toFixed(1)}" y2="${height - 26}" stroke="${isBase ? "var(--border-strong)" : "var(--border)"}" stroke-dasharray="${isBase ? "4,3" : "2,4"}" stroke-width="${isBase ? "1.3" : "1"}" />
-          <text x="${x.toFixed(1)}" y="${height - 9}" text-anchor="middle" fill="var(--text-muted)" font-family="var(--mono)" font-size="10.5">${t}×</text>`;
+        const isOne = t === 1;
+        return `<line x1="${x.toFixed(1)}" y1="18" x2="${x.toFixed(1)}" y2="${axisY}" stroke="${isOne ? "var(--border-strong)" : "var(--border)"}" stroke-dasharray="${isOne ? "4,2" : "2,4"}" stroke-width="${isOne ? "1.4" : "1"}" />
+          <text x="${x.toFixed(1)}" y="${axisY + 14}" text-anchor="middle" fill="${isOne ? "var(--text)" : "var(--text-muted)"}" font-family="var(--mono)" font-size="10" font-weight="${isOne ? "600" : "400"}">${t}×</text>`;
       })
       .join("");
 
-    // Simple deterministic beeswarm packing (no diagonal stripe artifacts)
-    const sorted = [...rows].sort((a, b) => a.speedup - b.speedup);
-    const placed = [];
-    const midY = 56;
-    const rDot = 4.2;
-    const minDist = rDot * 2.15;
-    for (const r of sorted) {
-      const x = xOf(r.speedup);
-      let bestY = midY;
-      for (let step = 0; step < 30; step++) {
-        const dy = step === 0 ? 0 : (step % 2 === 1 ? 1 : -1) * Math.ceil(step / 2) * 5.5;
-        const candY = midY + dy;
-        if (candY < 18 || candY > height - 32) continue;
-        let collides = false;
-        for (let k = placed.length - 1; k >= 0; k--) {
-          const p = placed[k];
-          if (x - p.x > minDist) break;
-          if (Math.hypot(x - p.x, candY - p.y) < minDist) {
-            collides = true;
-            break;
-          }
-        }
-        if (!collides) {
-          bestY = candY;
-          break;
-        }
+    const groupSvg = groupHeaders
+      .map(
+        (g) =>
+          `<text x="6" y="${g.y}" fill="var(--text-muted)" font-family="var(--sans)" font-size="10.5" font-weight="600">${esc(g.text)}</text>
+           <line x1="6" y1="${g.y + 4}" x2="${width - 6}" y2="${g.y + 4}" stroke="var(--border)" stroke-width="0.8" />`,
+      )
+      .join("");
+
+    const rowMap = new Map();
+
+    function shapeMarkup(shape, x, y, r, fill, hasAsm, muted) {
+      const op = muted ? "0.78" : "0.9";
+      const ring = hasAsm ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(r + 2.1).toFixed(1)}" fill="none" stroke="${fill}" stroke-width="0.8" opacity="0.45" />` : "";
+      let body = "";
+      if (shape === "diamond") {
+        const d = r + 1.1;
+        body = `<polygon points="${x.toFixed(1)},${(y - d).toFixed(1)} ${(x + d).toFixed(1)},${y.toFixed(1)} ${x.toFixed(1)},${(y + d).toFixed(1)} ${(x - d).toFixed(1)},${y.toFixed(1)}" fill="${fill}" opacity="${op}" />`;
+      } else if (shape === "square") {
+        const s = r * 1.85;
+        body = `<rect x="${(x - s / 2).toFixed(1)}" y="${(y - s / 2).toFixed(1)}" width="${s.toFixed(1)}" height="${s.toFixed(1)}" rx="1" fill="${fill}" opacity="${op}" />`;
+      } else if (shape === "triangle") {
+        const h = r + 1.5;
+        body = `<polygon points="${x.toFixed(1)},${(y - h).toFixed(1)} ${(x + h).toFixed(1)},${(y + h * 0.85).toFixed(1)} ${(x - h).toFixed(1)},${(y + h * 0.85).toFixed(1)}" fill="${fill}" opacity="${op}" />`;
+      } else {
+        body = `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r}" fill="${fill}" opacity="${op}" />`;
       }
-      placed.push({ x, y: bestY, row: r });
+      return `${ring}${body}<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="8" fill="transparent" />`;
     }
 
-    const dots = placed
-      .map(({ x, y, row }) => {
-        const fill = row.speedup >= 1.0 ? "var(--win)" : "var(--loss)";
-        return `<a href="${esc(row.url)}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${rDot}" fill="${fill}" opacity="0.84"><title>${esc(row.name)}: ${fmtX(row.speedup)} (${esc(row.category)})</title></circle></a>`;
+    const lanesSvg = layoutLanes
+      .map((lane) => {
+        const sorted = [...lane.rows].sort((a, b) => a.ratio - b.ratio);
+        const placed = [];
+        const rDot = lane.id === "pyperformance" ? 3.5 : 4.2;
+        const minDist = rDot * 2.25;
+        const maxOffset = lane.height / 2 - 8;
+
+        for (const r of sorted) {
+          const x = xOf(r.ratio);
+          let bestY = lane.midY;
+          for (let step = 0; step < 30; step++) {
+            const dy = step === 0 ? 0 : (step % 2 === 1 ? 1 : -1) * Math.ceil(step / 2) * (rDot * 1.45);
+            const candY = lane.midY + dy;
+            if (Math.abs(candY - lane.midY) > maxOffset) continue;
+            let collides = false;
+            for (let k = placed.length - 1; k >= 0; k--) {
+              const p = placed[k];
+              if (x - p.x > minDist) break;
+              if (Math.hypot(x - p.x, candY - p.y) < minDist) {
+                collides = true;
+                break;
+              }
+            }
+            if (!collides) {
+              bestY = candY;
+              break;
+            }
+          }
+          placed.push({ x, y: bestY, row: r });
+          rowMap.set(r.key, r);
+        }
+
+        // Geomean tick
+        const gmX = xOf(lane.geomean);
+        const gmTick = `<line x1="${gmX.toFixed(1)}" y1="${(lane.midY - 12).toFixed(1)}" x2="${gmX.toFixed(1)}" y2="${(lane.midY + 12).toFixed(1)}" stroke="var(--accent)" stroke-width="2.2" />`;
+
+        // Short edge labels (worst 2 & best 2 on pyperf; all on showcase)
+        let dotLabels = "";
+        if (lane.id === "pyperformance" && placed.length >= 4) {
+          const labelPts = [placed[0], placed[1], placed[placed.length - 2], placed[placed.length - 1]];
+          dotLabels = labelPts
+            .map((p, idx) => {
+              const anchor = idx < 2 ? "start" : "end";
+              const dx = idx < 2 ? 6 : -6;
+              const dy = idx % 2 === 0 ? -7 : 12;
+              return `<text x="${(p.x + dx).toFixed(1)}" y="${(p.y + dy).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-muted)" font-family="var(--mono)" font-size="9" pointer-events="none">${esc(p.row.name)}</text>`;
+            })
+            .join("");
+        } else if (lane.id === "showcase") {
+          dotLabels = placed
+            .map((p, idx) => {
+              const dy = idx % 2 === 0 ? -9 : 14;
+              const anchor = idx === 0 ? "end" : idx === 2 ? "start" : "middle";
+              const dx = idx === 0 ? -4 : idx === 2 ? 4 : 0;
+              const short = p.row.name.replace(/_and_expr_eval|_grid_pathfinding|_spheres_vec3|_dict_marshal|numpy_/, "");
+              return `<text x="${(p.x + dx).toFixed(1)}" y="${(p.y + dy).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-muted)" font-family="var(--mono)" font-size="8.5" pointer-events="none">${esc(short)}</text>`;
+            })
+            .join("");
+        }
+
+        const dotsSvg = placed
+          .map(({ x, y, row }) => {
+            const fill = row.ratio < 1.0 ? "var(--loss)" : lane.muted ? "var(--text-muted)" : "var(--win)";
+            const aria = `${row.name}, ${row.suite}, ${fmtX(row.ratio)}`;
+            return `<a class="lane-dot" href="${esc(row.url)}" data-benchmark-key="${esc(row.key)}" data-suite="${esc(row.suite)}" data-name="${esc(row.name)}" data-ratio="${row.ratio.toFixed(4)}" data-has-asm="${row.has_asm ? "1" : "0"}" aria-label="${esc(aria)}">${shapeMarkup(lane.shape, x, y, rDot, fill, row.has_asm, lane.muted)}</a>`;
+          })
+          .join("");
+
+        const isActiveSuite = highlightSuite && highlightSuite === lane.id;
+        return `
+          <g class="lane-group ${isActiveSuite ? "lane-active" : ""}" data-lane="${esc(lane.id)}">
+            <rect x="0" y="${lane.y0}" width="${width}" height="${lane.height}" fill="${isActiveSuite ? "var(--accent-soft)" : "transparent"}" opacity="${isActiveSuite ? "0.32" : "0"}" rx="4" />
+            <text x="6" y="${(lane.midY - 2).toFixed(1)}" fill="var(--text)" font-family="var(--sans)" font-size="11.5" font-weight="600">${esc(lane.label)}</text>
+            <text x="6" y="${(lane.midY + 11).toFixed(1)}" fill="var(--text-muted)" font-family="var(--sans)" font-size="9.5">${esc(lane.sub)}</text>
+            <line x1="${padL}" y1="${lane.midY.toFixed(1)}" x2="${width - padR}" y2="${lane.midY.toFixed(1)}" stroke="var(--border)" stroke-width="0.8" />
+            ${gmTick}
+            ${dotsSvg}
+            ${dotLabels}
+            <text x="${width - 6}" y="${(lane.midY + 4).toFixed(1)}" text-anchor="end" fill="var(--accent)" font-family="var(--mono)" font-size="11" font-weight="600">${fmtX(lane.geomean)}</text>
+          </g>
+        `;
       })
       .join("");
 
-    return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Unclamped log-scale speedup distribution across benchmarks">
-      ${tickSvg}
-      ${dots}
-    </svg>`;
+    const controlsHtml = showControls
+      ? `<div class="lanes-toolbar">
+          <div class="pill-bar" style="margin:0;">
+            <button type="button" class="pill active" data-lfilter="all">All (150)</button>
+            <button type="button" class="pill" data-lfilter="slower">Slower (&lt; 1×)</button>
+            <button type="button" class="pill" data-lfilter="asm">Has ASM</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <input type="search" class="search-input lanes-search" placeholder="Highlight benchmark…" aria-label="Highlight benchmark in chart" style="min-width:170px;max-width:220px;padding:0.24rem 0.5rem;font-size:0.78rem;" />
+            <span class="muted mono" style="font-size:0.72rem;">ring = ASM captured · vertical bar = lane geomean</span>
+          </div>
+        </div>`
+      : "";
+
+    container.innerHTML = `
+      <div class="lanes-wrap">
+        ${controlsHtml}
+        <div class="lanes-svg-box">
+          <svg viewBox="0 0 ${width} ${totalH}" role="img" aria-label="Speedup relative to CPython across all 4 benchmark suites on a shared log2 scale">
+            <text x="${width - padR}" y="12" text-anchor="end" fill="var(--text-muted)" font-family="var(--sans)" font-size="9.5">faster →</text>
+            <text x="${width - 6}" y="12" text-anchor="end" fill="var(--text-muted)" font-family="var(--sans)" font-size="9.5">geomean</text>
+            ${gridSvg}
+            ${groupSvg}
+            ${lanesSvg}
+          </svg>
+          <div class="lanes-tooltip" style="display:none;" role="status"></div>
+        </div>
+      </div>
+    `;
+
+    const svgBox = container.querySelector(".lanes-svg-box");
+    const tip = container.querySelector(".lanes-tooltip");
+
+    function applyFilter() {
+      const q = state.q.trim().toLowerCase();
+      container.querySelectorAll(".lane-dot").forEach((el) => {
+        const ratio = Number(el.dataset.ratio || 1);
+        const hasAsm = el.dataset.hasAsm === "1";
+        const name = (el.dataset.name || "").toLowerCase();
+        const suite = (el.dataset.suite || "").toLowerCase();
+        let match = true;
+        if (state.filter === "slower" && ratio >= 1.0) match = false;
+        if (state.filter === "asm" && !hasAsm) match = false;
+        if (q && !name.includes(q) && !suite.includes(q)) match = false;
+        el.classList.toggle("is-dimmed", !match);
+      });
+    }
+
+    container.querySelectorAll("[data-lfilter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.filter = btn.dataset.lfilter;
+        container.querySelectorAll("[data-lfilter]").forEach((b) => b.classList.toggle("active", b === btn));
+        applyFilter();
+      });
+    });
+
+    const searchInput = container.querySelector(".lanes-search");
+    if (searchInput) {
+      searchInput.addEventListener("input", (e) => {
+        state.q = e.target.value;
+        applyFilter();
+      });
+    }
+
+    function showTip(el, evt) {
+      const r = rowMap.get(el.dataset.benchmarkKey);
+      if (!r || !tip || !svgBox) return;
+      const sdStr = r.pyjit_sd_s ? ` ± ${fmtTime(r.pyjit_sd_s)}` : "";
+      tip.innerHTML = `
+        <div style="display:flex;justify-content:space-between;gap:0.75rem;">
+          <strong><code>${esc(r.name)}</code></strong>
+          <span class="mono ${speedupClass(r.ratio)}">${fmtX(r.ratio)}</span>
+        </div>
+        <div class="muted mono" style="font-size:0.72rem;margin-top:0.12rem;">
+          ${esc(r.suite)} · ${fmtTime(r.baseline_s)} → ${fmtTime(r.pyjit_s)}${sdStr} · ${fmtElapsedDelta(r.ratio)}
+        </div>
+        <div class="muted" style="font-size:0.72rem;margin-top:0.1rem;">
+          ${r.has_asm ? `ASM captured (${r.asm_units} unit${r.asm_units === 1 ? "" : "s"})` : "0 compiled units"}${r.profiled ? " · profiled" : ""} · click to inspect
+        </div>
+      `;
+      tip.style.display = "block";
+      const boxRect = svgBox.getBoundingClientRect();
+      let left = 12;
+      let top = 12;
+      if (evt && typeof evt.clientX === "number") {
+        left = evt.clientX - boxRect.left + 12;
+        top = evt.clientY - boxRect.top - 12;
+      } else {
+        const er = el.getBoundingClientRect();
+        left = er.left - boxRect.left + 12;
+        top = er.top - boxRect.top - 12;
+      }
+      if (left + 280 > boxRect.width) left = Math.max(8, left - 295);
+      if (top < 6) top = 6;
+      tip.style.left = `${left}px`;
+      tip.style.top = `${top}px`;
+    }
+
+    function hideTip() {
+      if (tip) tip.style.display = "none";
+    }
+
+    container.querySelectorAll(".lane-dot").forEach((el) => {
+      el.addEventListener("mouseenter", (e) => showTip(el, e));
+      el.addEventListener("mousemove", (e) => showTip(el, e));
+      el.addEventListener("mouseleave", hideTip);
+      el.addEventListener("focus", () => showTip(el, null));
+      el.addEventListener("blur", hideTip);
+    });
   }
 
   function bindCopyButtons(root = document) {
@@ -366,22 +605,20 @@ window.PyJIT = (function () {
   return {
     loadJson,
     loadLatestData,
+    benchmarkKey,
+    benchmarkUrl,
     syncChromeMeta,
-    renderAnnotationChips,
     esc,
     fmtX,
     fmtTime,
     fmtMs: fmtTime,
     fmtTimeWithSd,
     fmtElapsedDelta,
-    fmtPct,
     fmtBytes,
-    fmtMiB,
     speedupClass,
     highlightPyLine,
     renderCodeBlock,
-    renderBarChart,
-    renderDistributionPlot,
+    renderSuiteLanes,
     bindCopyButtons,
   };
 })();

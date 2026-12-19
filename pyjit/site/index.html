@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>PyJIT — CPython 3.16 Fork with Register Interpreter &amp; Two-Tier JIT (Iter 30)</title>
-  <meta name="description" content="Iter 30 benchmarks, measured root-cause telemetry, compiler-backed JIT IR and x86-64 disassembly, NaN-boxed PyValue layout, and 70 rebuilt Linux x86-64 wheels." />
+  <title>PyJIT — CPython 3.16 Fork with Register Interpreter &amp; Two-Tier JIT</title>
+  <meta name="description" content="Benchmark timings, empirical telemetry, compiler-emitted native annotations, and x86-64 disassembly for PyJIT 3.16 on Linux x86-64." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/assets/style.css" />
   <script src="/assets/theme.js"></script>
@@ -16,12 +16,11 @@
       <nav class="nav" aria-label="Primary">
         <a href="/" class="active">Overview</a>
         <a href="/benchmarks">Benchmarks</a>
-        <a href="/asm">IR &amp; Asm</a>
         <a href="/architecture">Architecture</a>
         <a href="/releases">Releases</a>
       </nav>
       <div class="header-right">
-        <span class="iter-pill" id="iter-pill">iter36 · 6b99a045</span>
+        <span class="iter-pill" id="iter-pill">—</span>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">Theme</button>
       </div>
     </div>
@@ -29,131 +28,68 @@
 
   <main class="wrap page-main">
     <div class="status-banner">
-      <strong>Status:</strong> Research CPython 3.16 fork with NaN-boxed <code>PyValue</code>, register interpreter, and two-tier JIT.
-      Linux <code>x86_64</code> only (<code>GLIBC &ge; 2.34</code>); dedicated SOABI (<code>boilvalrc3-316</code>, 70 rebuilt wheels); not a binary-compatible replacement for upstream <code>.so</code> extensions.
+      Research fork of CPython 3.16. Linux <code>x86_64</code>, <code>glibc &ge; 2.34</code>. C extensions must be rebuilt (SOABI <code>boilvalrc3-316</code>).
     </div>
 
-    <section class="hero">
-      <h1>PyJIT 3.16 · Iteration 30</h1>
-      <p class="hero-lead">
-        Benchmark measurements, root-cause telemetry, compiler-backed IR and x86-64 captures, and runtime build metadata for the
-        <a href="https://rjp.io/blog/2026-12-16-building-a-python-jit-with-ai">Building a Python JIT with AI</a> write-up.
-        All raw <code>pyperf</code> and harness JSON files are linked directly from this site.
+    <section class="hero" style="margin-bottom:1rem;padding-bottom:0.6rem;border-bottom:none;">
+      <h1 style="margin-bottom:0.25rem;">PyJIT</h1>
+      <p class="hero-lead" data-build-subline style="margin:0.15rem 0 0.5rem;">
+        CPython 3.16 fork: NaN-boxed <code>PyValue</code>, register interpreter, method and trace JITs.
+      </p>
+      <p class="muted" style="margin:0 0 0.85rem;font-size:0.86rem;">
+        Artifact for <a href="https://rjp.io/blog/2026-12-16-building-a-python-jit-with-ai">Building a Python JIT with AI</a> ·
+        <a href="/benchmarks#raw">Raw JSON</a> ·
+        <a href="/benchmarks#method">Methodology</a> ·
+        <a href="/releases">Runtime tarball &amp; rebuilt wheels</a>
       </p>
 
-      <div id="hero-kpis" class="kpi-grid">
-        <a class="kpi-card" href="/benchmarks#pyperformance">
-          <div class="kpi-label">pyperformance 1.14.0 (121 benchmarks)</div>
-          <div class="kpi-value" id="kpi-pyperf">1.21×</div>
-          <div class="kpi-sub" id="kpi-pyperf-sub">vs same-commit CPython 3.16 main-bolt · 87 faster, 1 tie, 33 slower</div>
-        </a>
-        <a class="kpi-card" href="/benchmarks#apps16">
-          <div class="kpi-label">16-App Pure-Python Suite</div>
-          <div class="kpi-value" id="kpi-apps16">1.42×</div>
-          <div class="kpi-sub" id="kpi-apps16-sub">vs main-bolt (Iter 20 frozen baseline) · 15/16 &ge; 1.00×</div>
-        </a>
-        <a class="kpi-card" href="/benchmarks#real8">
-          <div class="kpi-label">Real-8 Containerized Apps</div>
-          <div class="kpi-value" id="kpi-real8">1.22×</div>
-          <div class="kpi-sub" id="kpi-real8-sub">1.53× across 11 pure-Python stages · vs CPython 3.15.1 BOLT (version skew)</div>
-        </a>
-        <a class="kpi-card kpi-card-muted" href="/benchmarks#showcase">
-          <div class="kpi-label">Selected Compute Kernels (5)</div>
-          <div class="kpi-value" id="kpi-showcase">4.73×</div>
-          <div class="kpi-sub" id="kpi-showcase-sub">Python-loop micro-workloads vs CPython 3.15.1 BOLT</div>
-        </a>
+      <div class="table-wrap academic-summary-wrap">
+        <table class="data-table academic-summary-table" id="home-summary-table">
+          <caption class="academic-caption">
+            <strong>Table 1.</strong> Benchmark suite summary relative to frozen upstream CPython baselines (geometric mean speedup; &gt;1.00&times; is faster).
+          </caption>
+          <thead>
+            <tr>
+              <th>Suite</th>
+              <th>Benchmarks</th>
+              <th>Baseline</th>
+              <th class="num">Geomean</th>
+              <th class="num">Faster / Tie / Slower</th>
+            </tr>
+          </thead>
+          <tbody id="home-summary-tbody">
+            <tr><td colspan="5" class="muted">Loading benchmark summary…</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
     <section>
-      <h2>1. Full pyperformance 1.14.0 &amp; Named Regressions</h2>
-      <p class="muted" style="margin-top:-0.25rem;font-size:0.92rem;">
-        Same-session, same-toolchain comparison (Clang 21.1.8 + Full-LTO + PGO + BOLT) against CPython 3.16 <code>main-bolt</code> across 121 common results (95 of 97 benchmark targets; <code>fastapi_http</code> skipped for pydantic-core version mismatch, <code>genshi</code> failed on both builds).
-      </p>
-      <div class="chart-box">
-        <div class="chart-title">Unclamped Log-Scale Speedup Distribution (121 benchmarks) <span class="chart-sub">Hover or click any dot for its detail &amp; diagnosis page</span></div>
-        <div id="home-pyperf-dist" class="muted">Loading distribution…</div>
-      </div>
+      <figure class="chart-box academic-figure" style="margin-top:0;">
+        <div id="home-suite-lanes" class="muted">Loading benchmark chart…</div>
+        <figcaption class="academic-figcaption" id="home-chart-caption">
+          <strong>Figure 1.</strong> Per-benchmark speedup relative to frozen upstream CPython baselines (log₂ scale, &gt;1× faster). Click any point to inspect timings, JIT telemetry, and disassembled code.
+        </figcaption>
+      </figure>
 
       <div class="grid-2">
-        <div class="box box-loss">
-          <h3 style="margin-top:0;" id="home-regressions-heading">Named Regressions (slower in pyperformance)</h3>
-          <p class="muted" style="margin:0.2rem 0 0.5rem;font-size:0.86rem;">
-            Generated directly from <code>latest.json</code> and measured 4-mode telemetry (<code>main-bolt</code> vs <code>JIT=off</code> vs <code>-Tr</code> vs <code>+Tr</code>):
-          </p>
-          <ul id="home-regressions-list" style="margin:0.35rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:1.6;">
-            <li>Loading regression list…</li>
+        <div class="box" style="margin-top:0;">
+          <h3 style="margin-top:0;" id="home-regressions-heading">Slowest 8 (pyperformance)</h3>
+          <ul id="home-regressions-list" style="margin:0.35rem 0 0;padding-left:1.2rem;font-size:0.86rem;line-height:1.58;">
+            <li>Loading…</li>
           </ul>
-          <p style="margin:0.65rem 0 0;font-size:0.84rem;">
-            <a id="home-regressions-link" href="/benchmarks#pyperformance">Inspect all regressions and root causes in /benchmarks →</a>
+          <p style="margin:0.55rem 0 0;font-size:0.83rem;">
+            <a id="home-regressions-link" href="/benchmarks?suite=pyperformance&amp;result=slower&amp;sort=speedup-asc">View slower benchmarks →</a>
           </p>
         </div>
 
-        <div class="box box-warn">
-          <h3 style="margin-top:0;">Memory Overhead (Peak RSS)</h3>
-          <div id="home-memory-note" style="font-size:0.88rem;line-height:1.6;">
-            Loading memory measurements…
-          </div>
-          <h3 style="margin-top:0.9rem;">Measurement Methodology</h3>
-          <ul id="methodology-list" style="margin:0.3rem 0 0;padding-left:1.2rem;font-size:0.86rem;line-height:1.58;">
-            <li>Loading methodology…</li>
-          </ul>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>2. Application Suites (16-App &amp; Real-8)</h2>
-      <div class="grid-2">
-        <div class="box">
-          <h3 style="margin-top:0;">16-App Pure-Python Suite</h3>
-          <p id="home-apps16-summary" style="font-size:0.88rem;margin:0.25rem 0 0.6rem;">Loading…</p>
-          <p class="muted" style="font-size:0.83rem;margin:0 0 0.5rem;">
-            <strong>Caveats:</strong> Baselines (<code>iter20_16_main_bolt.json</code>, <code>iter20_16_base_gcc.json</code>) are frozen from Iter 20 while PyJIT numbers are Iter 36. 13 of the 16 benchmarks also appear in <code>pyperformance</code>; each detail page shows both suites side by side.
-          </p>
-          <a href="/benchmarks#apps16">Open 16-App results &amp; baseline switcher →</a>
-        </div>
-
-        <div class="box">
-          <h3 style="margin-top:0;">Real-8 Containerized Applications</h3>
-          <p id="home-real8-summary" style="font-size:0.88rem;margin:0.25rem 0 0.6rem;">Loading…</p>
-          <p class="muted" style="font-size:0.83rem;margin:0 0 0.5rem;">
-            <strong>Caveats:</strong> Compared against CPython 3.15.1 BOLT (version skew vs PyJIT 3.16). C/Rust stages vary from 0.83× (<code>native_pyarrow_parquet_rw</code>) to 1.28×; Python-loop stages average 1.53×. Peak RSS increases on 8/8 apps (+20 to +113 MiB).
-          </p>
-          <a href="/benchmarks#real8">Open Real-8 stage breakdowns &amp; digests →</a>
-        </div>
-      </div>
-    </section>
-
-    <section>
-      <h2>3. Selected Compute Kernels (5 micro-workloads)</h2>
-      <p class="muted" style="margin-top:-0.25rem;font-size:0.9rem;">
-        Compute-kernel micro-workloads chosen to exercise specific Method-JIT paths where Python loops dominate rather than C-heavy pipelines (compared against CPython 3.15.1 BOLT; 0 linked traces on these 5 kernels). Select any kernel to inspect its compiler-backed IR and x86-64 disassembly.
-      </p>
-      <div class="chart-box">
-        <div class="chart-title">Selected Kernels — Speedup vs CPython 3.15.1 BOLT (Log scale, PYTHON_JIT=on PYTHON_TRACE=on)</div>
-        <div id="home-showcase-svg" class="muted">Loading chart…</div>
-      </div>
-
-      <div class="grid-2">
-        <div class="box">
-          <h3 style="margin-top:0;">Compiler IR &amp; Disassembly Examples (12 benchmarks)</h3>
-          <ul style="margin:0.35rem 0 0;padding-left:1.2rem;font-size:0.88rem;line-height:1.68;">
-            <li><a href="/asm#numpy_seam_carving"><code>_compute_seam_dp</code></a> — Method-JIT Tier-2 loop over 2D float64 memoryviews (12.85×)</li>
-            <li><a href="/asm#spectral_norm"><code>part_A_times_u</code> + <code>eval_A</code></a> — Trace-JIT root trace (17.40×, <code>eval_A</code> inlined)</li>
-            <li><a href="/asm#crypto_pyaes"><code>AES.encrypt</code></a> &amp; <a href="/asm#nbody"><code>nbody.advance</code></a> — Unboxed <code>int51</code> (4.94×) &amp; <code>float64</code> (3.58×) loops</li>
-            <li><a href="/asm#unpack_sequence"><code>do_unpacking</code></a> — Compact unpack codegen fix (recovered from 0.16× L1i bloat to 1.44×)</li>
-            <li><a href="/architecture"><strong>Architecture Reference</strong></a> — Execution pipeline, tiering, Method/Trace-JIT, and <code>PyValue</code> bit decoder</li>
-          </ul>
-        </div>
-
-        <div class="box">
-          <h3 style="margin-top:0;">Runtime &amp; Rebuilt Wheels (Linux x86-64)</h3>
-          <p style="font-size:0.88rem;margin:0.25rem 0 0.6rem;">
-            Standalone <code>manylinux_2_34</code> runtime tarball (<code>GLIBC &ge; 2.34</code>) and 70 native extension wheels rebuilt against PyJIT's dedicated SOABI (<code>boilvalrc3-316</code>).
-          </p>
-          <p style="margin:0.4rem 0 0;font-size:0.86rem;">
-            <a href="/releases">Download runtime tarball &amp; browse 70 rebuilt wheels →</a>
+        <div class="box" style="margin-top:0;">
+          <h3 style="margin-top:0;">Memory &amp; Coverage</h3>
+          <div id="home-memory-note" style="font-size:0.86rem;line-height:1.58;">Loading…</div>
+          <p style="margin:0.55rem 0 0;font-size:0.83rem;">
+            <a href="/benchmarks">All benchmarks &amp; disassembly →</a> ·
+            <a href="/architecture">Architecture →</a> ·
+            <a href="/benchmarks#method">Methodology →</a>
           </p>
         </div>
       </div>
@@ -162,8 +98,8 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span data-footer-meta>PyJIT 3.16 · Iter 36 (<code>6b99a045330</code>) · Linux x86-64</span>
-      <span><a href="https://rjp.io">rjp.io</a> · <a href="/data/latest.json">latest.json</a> · <a href="/data/explanations.json">explanations.json</a> · <a href="/releases">Releases</a></span>
+      <span data-footer-meta>PyJIT 3.16 · Linux x86-64</span>
+      <span><a href="https://rjp.io">rjp.io</a> · <a href="/data/latest.json">latest.json</a> · <a href="/data/asm_index.json">asm_index.json</a> · <a href="/releases">Releases</a></span>
     </div>
   </footer>
   <script src="/assets/common.js"></script>

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Releases &amp; Wheels — PyJIT (Linux x86-64)</title>
-  <meta name="description" content="Standalone Linux x86-64 (manylinux_2_34) PyJIT runtime tarball, uvx/uv/pip quickstart commands, and the 70 rebuilt wheels provided at pyjit.rjp.io." />
+  <title>Releases — PyJIT (Linux x86-64)</title>
+  <meta name="description" content="Standalone Linux x86-64 PyJIT runtime tarball, install commands, and 70 rebuilt wheels for SOABI boilvalrc3-316." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/assets/style.css" />
   <script src="/assets/theme.js"></script>
@@ -16,27 +16,26 @@
       <nav class="nav" aria-label="Primary">
         <a href="/">Overview</a>
         <a href="/benchmarks">Benchmarks</a>
-        <a href="/asm">IR &amp; Asm</a>
         <a href="/architecture">Architecture</a>
         <a href="/releases" class="active">Releases</a>
       </nav>
       <div class="header-right">
-        <span class="iter-pill" id="iter-pill">iter36 · 6b99a045</span>
+        <span class="iter-pill" id="iter-pill">—</span>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">Theme</button>
       </div>
     </div>
   </header>
 
   <main class="wrap page-main">
-    <h1>Releases &amp; Provided Wheels</h1>
+    <h1>Releases</h1>
     <p class="hero-lead">
-      Standalone Linux <code>x86_64</code> (<code>manylinux_2_34</code>, <code>GLIBC &ge; 2.34</code>) runtime tarball and rebuilt wheels for PyJIT's dedicated SOABI (<code>boilvalrc3-316</code>).
+      Linux <code>x86_64</code> (<code>manylinux_2_34</code>, <code>glibc &ge; 2.34</code>) standalone runtime and rebuilt wheels for SOABI <code>boilvalrc3-316</code>.
     </p>
 
     <div id="rel-status-banner" class="box box-warn" style="display:none;"></div>
 
     <section>
-      <h2>Standalone Runtime Tarball</h2>
+      <h2>Runtime Archive</h2>
       <div id="tarball-table" class="table-wrap">
         <p class="muted" style="padding:0.9rem;">Loading runtime metadata…</p>
       </div>
@@ -44,14 +43,14 @@
 
     <section id="rel-setup-section" class="box">
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
-        <h2 style="margin:0;font-size:1.18rem;">Quickstart (<code>uvx</code> / <code>uv</code> / <code>pip</code>)</h2>
-        <span class="mono" style="font-size:0.78rem;">Source: <span id="rel-source-badge" class="badge">checking…</span></span>
+        <h2 style="margin:0;font-size:1.15rem;">Install</h2>
+        <span class="mono" style="font-size:0.78rem;"><span id="rel-source-badge" class="badge">checking…</span></span>
       </div>
-      <p id="rel-setup-note" class="muted" style="margin:0 0 0.55rem;font-size:0.86rem;"></p>
+      <p id="rel-setup-note" class="muted" style="margin:0 0 0.55rem;font-size:0.84rem;"></p>
       <div class="grid-2">
         <div class="cmd-block">
           <div class="cmd-head">
-            <span>1. Run with <code>uvx python-jit</code></span>
+            <span><code>uvx python-jit</code></span>
             <button class="copy-btn rel-cmd-copy" type="button" data-copy="uvx python-jit doctor
 uvx python-jit python --with numpy --with scipy -c 'import sys, numpy; print(sys._git, numpy.__version__)'">Copy</button>
           </div>
@@ -61,7 +60,7 @@ uvx python-jit python --with numpy --with scipy \
         </div>
         <div class="cmd-block">
           <div class="cmd-head">
-            <span>2. Install wheels via <code>uv pip</code> / <code>python -m pip</code></span>
+            <span><code>uv pip</code> / <code>pip</code></span>
             <button class="copy-btn rel-cmd-copy" type="button" data-copy="uv pip install --python /path/to/python-jit --index-url https://pyjit.rjp.io/simple/ --only-binary :all: numpy pyarrow duckdb">Copy</button>
           </div>
           <pre><code>uv pip install --python /path/to/python-jit \
@@ -72,13 +71,13 @@ uvx python-jit python --with numpy --with scipy \
     </section>
 
     <section>
-      <h2>Provided Wheels (<span id="wheel-count">…</span>)</h2>
+      <h2>Wheels (<span id="wheel-count">…</span>)</h2>
       <div class="controls">
-        <input id="wheel-search" class="search-input" type="search" placeholder="Filter wheels by package or version…" aria-label="Filter wheels" />
+        <input id="wheel-search" class="search-input" type="search" placeholder="Filter wheels…" aria-label="Filter wheels" />
         <select id="wheel-sort" class="select-input" aria-label="Sort wheels">
-          <option value="pkg:asc">Sort: Package A–Z</option>
-          <option value="size:desc">Sort: Largest first</option>
-          <option value="size:asc">Sort: Smallest first</option>
+          <option value="pkg:asc">Package A–Z</option>
+          <option value="size:desc">Largest first</option>
+          <option value="size:asc">Smallest first</option>
         </select>
       </div>
       <div id="wheel-table" class="table-wrap">
@@ -89,8 +88,8 @@ uvx python-jit python --with numpy --with scipy \
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span data-footer-meta>PyJIT 3.16 · Iter 36 (<code>6b99a045330</code>) · Linux x86-64</span>
-      <span><a href="https://rjp.io">rjp.io</a> · <a href="/data/latest.json">latest.json</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/asm">IR &amp; Asm</a></span>
+      <span data-footer-meta>PyJIT 3.16 · Linux x86-64</span>
+      <span><a href="https://rjp.io">rjp.io</a> · <a href="/data/latest.json">latest.json</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/architecture">Architecture</a></span>
     </div>
   </footer>
   <script src="/assets/common.js"></script>

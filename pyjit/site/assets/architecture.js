@@ -317,10 +317,107 @@
     if (e.key === "Enter") handleCustomDecode();
   });
 
-  // Sync iter pill and footer from latest.json
+  // Sync iter pill, footer, and live Iter metrics from latest.json (zero hardcoded stale numbers!)
   loadLatestData()
     .then((d) => {
-      if (d && d.meta) syncChromeMeta(d.meta);
+      if (!d) return;
+      if (d.meta) syncChromeMeta(d.meta);
+      const { fmtX } = window.PyJIT;
+      const s = d.suites || {};
+      const ppRows = (s.pyperformance && s.pyperformance.rows) || [];
+      const a16Rows = (s.apps16 && s.apps16.rows) || [];
+      const scRows = (s.showcase && s.showcase.rows) || [];
+      const r8 = s.real8 || {};
+      const byName = (arr, n) => arr.find((r) => r.name === n);
+
+      const lead = document.getElementById("arch-lead");
+      if (lead && d.meta) {
+        lead.innerHTML = `How PyJIT executes Python on Linux <code>x86_64</code>. Numbers below come from <code>${esc(d.meta.iter_tag)}</code> (<code>${esc(String(d.meta.commit || "").slice(0, 11))}</code>).`;
+      }
+
+      const startup = byName(ppRows, "python_startup");
+      const startupNoSite = byName(ppRows, "python_startup_no_site");
+      const seam = byName(scRows, "numpy_seam_carving");
+      const flt = byName(ppRows, "float");
+      const nbody = byName(ppRows, "nbody");
+      const astar = byName(scRows, "astar_grid_pathfinding");
+      const fk = byName(scRows, "fixed_key_dict_marshal");
+      const spec = byName(ppRows, "spectral_norm");
+      const b2to3 = byName(ppRows, "2to3");
+      const unpack = byName(ppRows, "unpack_sequence");
+      const sympySum = byName(ppRows, "sympy_sum");
+
+      const tiersEl = document.getElementById("arch-tiers-table");
+      if (tiersEl) {
+        tiersEl.innerHTML = `
+          <table class="data-table" style="font-size:0.83rem;">
+            <thead>
+              <tr><th>Tier</th><th>Flag</th><th>What Runs</th><th>Measured Effects (${esc(d.meta.iter_tag)})</th><th>Known Costs</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Register Interpreter</strong></td>
+                <td class="mono"><code>JIT=off</code></td>
+                <td>64-bit <code>.rop</code> dispatch over unboxed <code>PyValue</code> slots + feedback ICs.</td>
+                <td>Avoids scalar heap allocation before any JIT compile runs.</td>
+                <td>Cold startup: <a href="/benchmarks/python_startup?suite=pyperformance"><code>python_startup</code></a> <strong class="speedup-neg">${fmtX(startup?.speedup)}</strong>, <code>no_site</code> <strong class="speedup-neg">${fmtX(startupNoSite?.speedup)}</strong> (0 JIT compiles).</td>
+              </tr>
+              <tr>
+                <td><strong>Tier-2 Method-JIT</strong></td>
+                <td class="mono"><code>JIT=on, TRACE=off</code></td>
+                <td>Per-function SSA compiler with LICM, RC elision, PEA, linear-scan RA, hot/cold split.</td>
+                <td><a href="/benchmarks/numpy_seam_carving?suite=showcase#asm"><code>numpy_seam_carving</code></a> <strong class="speedup-pos">${fmtX(seam?.speedup_trace_on)}</strong>, <a href="/benchmarks/float?suite=pyperformance#asm"><code>float</code></a> <strong class="speedup-pos">${fmtX(flt?.speedup)}</strong>, <a href="/benchmarks/nbody?suite=pyperformance#asm"><code>nbody</code></a> <strong class="speedup-pos">${fmtX(nbody?.speedup)}</strong>, <a href="/benchmarks/astar_grid_pathfinding?suite=showcase#asm"><code>astar</code></a> <strong class="speedup-pos">${fmtX(astar?.speedup_trace_on)}</strong>, <a href="/benchmarks/unpack_sequence?suite=pyperformance#asm"><code>unpack_sequence</code></a> <strong class="speedup-pos">${fmtX(unpack?.speedup)}</strong>.</td>
+                <td>Compile storms on broad call graphs: <a href="/benchmarks/2to3?suite=pyperformance#asm"><code>2to3</code></a> <strong class="speedup-neg">${fmtX(b2to3?.speedup)}</strong>, <a href="/benchmarks/sympy_sum?suite=pyperformance#asm"><code>sympy_sum</code></a> <strong class="speedup-neg">${fmtX(sympySum?.speedup)}</strong>.</td>
+              </tr>
+              <tr>
+                <td><strong>Trace-JIT</strong></td>
+                <td class="mono"><code>PYTHON_TRACE=on</code></td>
+                <td>Linear loop recorder with callee inlining, side-traces, and W^X OSR entry.</td>
+                <td>Large gains where inlining applies: <a href="/benchmarks/spectral_norm?suite=pyperformance#asm"><code>spectral_norm</code></a> <strong class="speedup-pos">${fmtX(spec?.speedup)}</strong> (<code>eval_A</code> inlined).</td>
+                <td>Small whole-suite delta across Apps-16, Real-8, and Showcase (table below).</td>
+              </tr>
+            </tbody>
+          </table>
+        `;
+      }
+
+      const traceEl = document.getElementById("arch-trace-table");
+      if (traceEl && s.apps16 && s.real8 && s.showcase) {
+        const mako = byName(a16Rows, "mako");
+        const tomli = byName(a16Rows, "tomli_loads");
+        const deltaStr = (a, b) => {
+          if (!a || !b) return "—";
+          const pct = (a / b - 1) * 100;
+          return `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`;
+        };
+        const rows = [
+          ["Apps-16 (16 medians)", s.apps16.geomean_vs_main_bolt_off, s.apps16.geomean_vs_main_bolt],
+          ["Real-8 (8 apps)", s.real8.geomean_trace_off, s.real8.geomean_trace_on],
+          ["Showcase (5 kernels)", s.showcase.geomean_trace_off, s.showcase.geomean_trace_on],
+          ["mako (Apps-16)", mako?.speedup_vs_main_bolt_off, mako?.speedup_vs_main_bolt],
+          ["tomli_loads (Apps-16)", tomli?.speedup_vs_main_bolt_off, tomli?.speedup_vs_main_bolt],
+        ];
+        traceEl.innerHTML = `
+          <table class="data-table" style="font-size:0.8rem;">
+            <thead><tr><th>Workload (${esc(d.meta.iter_tag)})</th><th class="num">Method (−Tr)</th><th class="num">+Trace (+Tr)</th><th class="num">Delta</th></tr></thead>
+            <tbody>
+              ${rows.map(([lbl, off, on]) => `<tr><td>${esc(lbl)}</td><td class="num">${fmtX(off, 3)}</td><td class="num">${fmtX(on, 3)}</td><td class="num">${esc(deltaStr(on, off))}</td></tr>`).join("")}
+            </tbody>
+          </table>
+        `;
+      }
+
+      const memEl = document.getElementById("arch-memory-block");
+      const mem = (d.methodology && d.methodology.memory_summary) || {};
+      if (memEl && fk) {
+        memEl.innerHTML = `
+          <ul class="ref-list">
+            <li><strong>Peak RSS:</strong> +${Number(mem.real8_min_delta_mb || 0).toFixed(0)} to +${Number(mem.real8_max_delta_mb || 0).toFixed(0)} MiB on ${mem.real8_higher_count}/${mem.real8_total} Real-8 apps; +${Number(mem.showcase_pos_min_mb || 0).toFixed(0)} to +${Number(mem.showcase_pos_max_mb || 0).toFixed(0)} MiB on ${mem.showcase_higher_count}/${mem.showcase_total} showcase kernels.</li>
+            <li><strong>Fixed-key dict savings:</strong> <a href="/benchmarks/fixed_key_dict_marshal?suite=showcase#asm"><code>fixed_key_dict_marshal</code></a> drops from ${Number(fk.cpython_rss_mb).toFixed(1)} to ${Number(fk.pyjit_rss_mb).toFixed(1)} MiB (${Number(fk.rss_delta_mb).toFixed(1)} MiB) at ${fmtX(fk.speedup_trace_on)}.</li>
+            <li><strong>Real-8 Python vs native split:</strong> ${r8.pure_python_stage_count} Python stages average <strong>${fmtX(r8.pure_python_geomean_trace_on)}</strong>; end-to-end geomean is <strong>${fmtX(r8.geomean_trace_on)}</strong> across C/Rust-heavy stages.</li>
+          </ul>
+        `;
+      }
     })
     .catch(() => {});
 

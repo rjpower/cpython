@@ -1,5 +1,20 @@
 (async function () {
-  const { loadJson, loadLatestData, syncChromeMeta, fmtX, esc, renderBarChart, renderDistributionPlot } = window.PyJIT;
+  const { loadJson, loadLatestData, syncChromeMeta, fmtX, esc, renderSuiteLanes, speedupClass } = window.PyJIT;
+
+  function countOutcomes(rows, ratioFn) {
+    let faster = 0;
+    let tie = 0;
+    let slower = 0;
+    for (const r of rows || []) {
+      const v = Number(ratioFn(r));
+      if (!Number.isFinite(v) || v <= 0) continue;
+      if (v > 1.01) faster++;
+      else if (v < 0.99) slower++;
+      else tie++;
+    }
+    return { faster, tie, slower };
+  }
+
   try {
     const [data, expl] = await Promise.all([
       loadLatestData(),
@@ -7,104 +22,114 @@
     ]);
     const s = data.suites;
     const pp = s.pyperformance;
+    const a16 = s.apps16;
+    const r8 = s.real8;
+    const sc = s.showcase;
     const exMap = expl.by_name || {};
 
     syncChromeMeta(data.meta);
 
-    // 1. KPI strip (pyperformance first, selected kernels last)
-    document.getElementById("kpi-pyperf").textContent = fmtX(pp.geomean);
-    document.getElementById("kpi-pyperf-sub").textContent =
-      `vs same-commit CPython 3.16 main-bolt · ${pp.significant_faster} faster, ${pp.ties} tie, ${pp.significant_slower} slower`;
+    // 1. Clean academic benchmark summary table (Table 1)
+    const ppOut = {
+      faster: pp.faster ?? countOutcomes(pp.rows, (r) => r.speedup).faster,
+      tie: pp.tie ?? Math.max(0, (pp.completed || 0) - (pp.faster || 0) - (pp.slower || 0)),
+      slower: pp.slower ?? countOutcomes(pp.rows, (r) => r.speedup).slower,
+    };
+    const a16Out = countOutcomes(a16.rows, (r) => r.speedup_vs_main_bolt ?? r.ratio);
+    const r8Out = countOutcomes(r8.rows, (r) => r.speedup_trace_on ?? r.ratio);
+    const scOut = countOutcomes(sc.rows, (r) => r.speedup_trace_on ?? r.ratio);
 
-    document.getElementById("kpi-apps16").textContent = fmtX(s.apps16.geomean_vs_main_bolt);
-    document.getElementById("kpi-apps16-sub").textContent =
-      `vs main-bolt (Iter 20 frozen baseline) · ${s.apps16.wins_vs_main_bolt}/${s.apps16.count} ≥ 1.00×`;
+    const summaryRows = [
+      {
+        suite: "pyperformance 1.14.0",
+        href: "/benchmarks?suite=pyperformance",
+        n: `${pp.completed} results (${pp.targets_completed}/${pp.targets_total} targets)`,
+        baseline: `CPython 3.16 main-bolt (${pp.baseline_iter || "iter30"})`,
+        geomean: pp.geomean,
+        geomeanNote: "",
+        outcomes: ppOut,
+      },
+      {
+        suite: "Apps-16",
+        href: "/benchmarks?suite=apps16",
+        n: `${(a16.rows || []).length} held-out apps`,
+        baseline: "CPython 3.16 main-bolt (iter20)",
+        geomean: a16.geomean_vs_main_bolt ?? a16.geomean_bolt_on_vs_main_bolt,
+        geomeanNote: "",
+        outcomes: a16Out,
+      },
+      {
+        suite: "Real-8 Containers",
+        href: "/benchmarks?suite=real8",
+        n: `${r8.count} apps (${r8.sha_verified}/${r8.count} SHA match)`,
+        baseline: "CPython 3.15.1 BOLT",
+        geomean: r8.geomean_trace_on,
+        geomeanNote: r8.pure_python_geomean_trace_on ? ` (${fmtX(r8.pure_python_geomean_trace_on)} Python stages)` : "",
+        outcomes: r8Out,
+      },
+      {
+        suite: "Pure JIT Showcase (selected)",
+        href: "/benchmarks?suite=showcase",
+        n: `${sc.count} kernels (${sc.sha_verified}/${sc.count} SHA match)`,
+        baseline: "CPython 3.15.1 BOLT",
+        geomean: sc.geomean_trace_on,
+        geomeanNote: "",
+        outcomes: scOut,
+      },
+    ];
 
-    document.getElementById("kpi-real8").textContent = fmtX(s.real8.geomean_trace_on);
-    document.getElementById("kpi-real8-sub").textContent =
-      `${fmtX(s.real8.pure_python_geomean_trace_on)} across ${s.real8.pure_python_stage_count} pure-Python stages · vs CPython 3.15.1 BOLT`;
+    const tbody = document.getElementById("home-summary-tbody");
+    if (tbody) {
+      tbody.innerHTML = summaryRows
+        .map(
+          (row) => `<tr>
+            <td><a href="${esc(row.href)}"><strong>${esc(row.suite)}</strong></a></td>
+            <td>${esc(row.n)}</td>
+            <td class="muted">${esc(row.baseline)}</td>
+            <td class="num"><span class="${speedupClass(row.geomean)}">${fmtX(row.geomean)}</span><span class="muted" style="font-size:0.78rem;font-family:var(--sans);">${esc(row.geomeanNote)}</span></td>
+            <td class="num">${row.outcomes.faster} / ${row.outcomes.tie} / ${row.outcomes.slower}</td>
+          </tr>`,
+        )
+        .join("");
+    }
 
-    document.getElementById("kpi-showcase").textContent = fmtX(s.showcase.geomean_trace_on);
-    document.getElementById("kpi-showcase-sub").textContent =
-      `Python-loop micro-workloads vs CPython 3.15.1 BOLT · ${s.showcase.sha_verified}/${s.showcase.count} digests match`;
+    // 2. Unified 4-lane aligned chart (Figure 1)
+    renderSuiteLanes(document.getElementById("home-suite-lanes"), s, { showControls: true });
 
-    // 2. pyperformance unclamped distribution plot
-    document.getElementById("home-pyperf-dist").innerHTML = renderDistributionPlot(pp.rows);
-
-    // 3. Data-generated named regressions summary (top 8 worst)
+    // 3. Slowest 8 in pyperformance
     const regHeading = document.getElementById("home-regressions-heading");
-    if (regHeading) {
-      regHeading.textContent = `Named Regressions (${pp.significant_slower} slower in pyperformance)`;
-    }
+    if (regHeading) regHeading.textContent = `Slowest 8 (${pp.slower} slower in pyperformance)`;
     const regLink = document.getElementById("home-regressions-link");
-    if (regLink) {
-      regLink.textContent = `Inspect all ${pp.significant_slower} regressions and root causes in /benchmarks →`;
-    }
+    if (regLink) regLink.textContent = `View all ${pp.slower} slower benchmarks →`;
+
     const worst = (pp.worst_regressions || []).slice(0, 8);
     document.getElementById("home-regressions-list").innerHTML = worst
       .map((w) => {
         const ex = exMap[w.name];
-        const shortCause = ex ? ` — ${esc(ex.short_cause)}` : "";
+        const shortCause = ex && ex.short_cause ? ` — ${esc(ex.short_cause)}` : "";
         return `<li><a href="${esc(w.url)}"><code>${esc(w.name)}</code></a> <strong class="speedup-neg">${fmtX(w.speedup)}</strong>${shortCause}</li>`;
       })
       .join("");
 
-    // 4. Data-generated memory overhead note
-    const mem = data.methodology.memory_summary || {};
-    const maxRssApp = [...(s.real8.rows || [])].sort((a, b) => (b.rss_delta_mb || 0) - (a.rss_delta_mb || 0))[0];
-    const maxRssLabel = maxRssApp
-      ? `<code>${esc(maxRssApp.name)}</code> ${Number(maxRssApp.cpython_rss_mb).toFixed(1)} → ${Number(maxRssApp.pyjit_rss_mb).toFixed(1)} MiB`
-      : `<code>etl_parquet_pipeline</code> 136.7 → 250.9 MiB`;
+    // 4. Memory & ASM coverage (strictly from data)
+    const mem = (data.methodology && data.methodology.memory_summary) || {};
+    const cov = (data.meta && data.meta.asm_coverage) || {};
     document.getElementById("home-memory-note").innerHTML = `
-      <p style="margin:0.2rem 0 0.4rem;">
-        Peak RSS <strong>increases</strong> on <strong>${mem.real8_higher_count}/${mem.real8_total} Real-8 apps</strong>
-        (<code>+${Number(mem.real8_min_delta_mb || 0).toFixed(0)}</code> to <code>+${Number(mem.real8_max_delta_mb || 0).toFixed(0)} MiB</code>;
-        largest: ${maxRssLabel}) and on
-        <strong>${mem.showcase_higher_count}/${mem.showcase_total} Selected Kernels</strong>
-        (<code>+${Number(mem.showcase_pos_min_mb || 0).toFixed(0)}</code> to <code>+${Number(mem.showcase_pos_max_mb || 0).toFixed(0)} MiB</code>)
-        due to JIT code caches, IR side tables, and inline caches.
+      <p style="margin:0.15rem 0 0.45rem;">
+        Peak RSS: <strong>+${Number(mem.real8_min_delta_mb || 0).toFixed(0)} to +${Number(mem.real8_max_delta_mb || 0).toFixed(0)} MiB</strong>
+        on ${mem.real8_higher_count}/${mem.real8_total} Real-8 apps;
+        <strong>+${Number(mem.showcase_pos_min_mb || 0).toFixed(0)} to +${Number(mem.showcase_pos_max_mb || 0).toFixed(0)} MiB</strong>
+        on ${mem.showcase_higher_count}/${mem.showcase_total} showcase kernels;
+        <strong>${Number(mem.fixed_key_delta_mb || 0).toFixed(1)} MiB</strong> on <code>fixed_key_dict_marshal</code>
+        (${Number(mem.fixed_key_cpython_mb || 0).toFixed(1)} → ${Number(mem.fixed_key_pyjit_mb || 0).toFixed(1)} MiB).
       </p>
       <p style="margin:0;">
-        Peak RSS decreases only on <code>fixed_key_dict_marshal</code>
-        (<code>${Number(mem.fixed_key_cpython_mb || 583.7).toFixed(1)} → ${Number(mem.fixed_key_pyjit_mb || 488.5).toFixed(1)} MiB</code>,
-        <strong>${Number(mem.fixed_key_delta_mb || -95.2).toFixed(1)} MiB</strong>), where inline <code>PyValue</code> storage avoids heap boxing across 260,000 records.
+        Disassembly and JIT telemetry captured for <strong>${cov.captured ?? 0}/${cov.total ?? 150}</strong> suite entries
+        (${cov.no_compiled_units ?? 0} with 0 compiled units).
       </p>
     `;
-
-    // 5. Methodology list
-    const m = data.methodology;
-    document.getElementById("methodology-list").innerHTML = [
-      `<strong>Host &amp; isolation:</strong> ${esc(m.cpu)} · <code>${esc(m.hashseed)}</code>`,
-      `<strong>Same-version baseline:</strong> ${esc(m.baseline_main_bolt)}`,
-      `<strong>Release-build baseline:</strong> ${esc(m.baseline_315_bolt)}`,
-      `<strong>PyJIT build:</strong> ${esc(m.pyjit_build)}`,
-      `<strong>Output digests:</strong> ${esc(m.verification)}`,
-    ]
-      .map((x) => `<li>${x}</li>`)
-      .join("");
-
-    // 6. App suites summaries
-    const slowestA16 = [...(s.apps16.rows || [])].sort((a, b) => a.speedup_vs_main_bolt - b.speedup_vs_main_bolt)[0];
-    const slowestA16Note = slowestA16
-      ? `slowest: <code>${esc(slowestA16.name)}</code> ${fmtX(slowestA16.speedup_vs_main_bolt)}`
-      : `slowest: <code>argparse_many_optionals</code> 0.88×`;
-    document.getElementById("home-apps16-summary").innerHTML =
-      `Geomean <strong>${fmtX(s.apps16.geomean_vs_main_bolt)}</strong> (+Tr) and <strong>${fmtX(s.apps16.geomean_vs_main_bolt_off)}</strong> (-Tr) against CPython 3.16 <code>main-bolt</code> (${s.apps16.wins_vs_main_bolt}/${s.apps16.count} &ge; 1.00×; ${slowestA16Note}).`;
-
-    document.getElementById("home-real8-summary").innerHTML =
-      `End-to-end geomean <strong>${fmtX(s.real8.geomean_trace_on)}</strong> (+Tr) and <strong>${fmtX(s.real8.geomean_trace_off)}</strong> (-Tr) across 8 containerized workloads (${s.real8.wins}/${s.real8.count} &ge; 1.00×; ${s.real8.sha_verified}/${s.real8.count} 3-way digests match). Across 11 name-selected pure-Python stages: <strong>${fmtX(s.real8.pure_python_geomean_trace_on)}</strong>.`;
-
-    // 7. Selected Compute Kernels chart (placed last)
-    document.getElementById("home-showcase-svg").innerHTML = renderBarChart(
-      s.showcase.rows.map((r) => ({
-        label: r.label,
-        value: r.speedup_trace_on,
-        href: r.asm_url,
-      })),
-      { width: 840, labelW: 245 },
-    );
   } catch (err) {
-    const root = document.getElementById("home-pyperf-dist");
+    const root = document.getElementById("home-suite-lanes");
     if (root) root.innerHTML = `<div class="box box-warn">Failed to load benchmark data: ${esc(err.message)}</div>`;
   }
 })();

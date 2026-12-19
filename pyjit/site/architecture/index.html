@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Architecture Reference — PyJIT Execution Pipeline, Tiers &amp; Runtime Internals</title>
-  <meta name="description" content="Systems engineering reference for PyJIT 3.16: execution pipeline and tiering, Register-IR (.rop) and Method-JIT passes, Trace-JIT admission and OSR, 64-bit NaN-boxed PyValue decoder, inline fixed-key dicts, and C-API source-compat boundary." />
+  <title>Architecture — PyJIT</title>
+  <meta name="description" content="How PyJIT executes Python: Register-IR (.rop), Method-JIT, Trace-JIT, 64-bit NaN-boxed PyValue, fixed-key dicts, and C-API boundary." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/assets/style.css" />
   <script src="/assets/theme.js"></script>
@@ -16,93 +16,71 @@
       <nav class="nav" aria-label="Primary">
         <a href="/">Overview</a>
         <a href="/benchmarks">Benchmarks</a>
-        <a href="/asm">IR &amp; Asm</a>
         <a href="/architecture" class="active">Architecture</a>
         <a href="/releases">Releases</a>
       </nav>
       <div class="header-right">
-        <span class="iter-pill" id="iter-pill">iter36 · 6b99a045</span>
+        <span class="iter-pill" id="iter-pill">—</span>
         <button id="theme-toggle" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle light/dark mode">Theme</button>
       </div>
     </div>
   </header>
 
   <main class="wrap page-main">
-    <h1>PyJIT Architecture Reference</h1>
-    <p class="hero-lead">
-      Technical reference for PyJIT 3.16 (Linux <code>x86_64</code>): execution tiers from CPython bytecode to native machine code, IR lowering and optimization passes, tracing admission, 64-bit <code>PyValue</code> encoding, object/dict layouts, and the C-API boundary. Every mechanism is paired with its measured Iter 30 effect.
+    <h1>Architecture</h1>
+    <p class="hero-lead" id="arch-lead">
+      How PyJIT executes Python on Linux <code>x86_64</code>. Numbers below are hydrated from the current build's <code>latest.json</code>.
     </p>
 
     <nav class="pill-bar arch-toc" aria-label="Architecture sections">
-      <a class="pill" href="#pipeline">1. Execution Pipeline &amp; Tiering</a>
-      <a class="pill" href="#method-jit">2. Register-IR &amp; Method-JIT</a>
-      <a class="pill" href="#trace-jit">3. Tracing JIT &amp; OSR</a>
-      <a class="pill" href="#pyvalue">4. PyValue 64-Bit NaN-Boxing</a>
-      <a class="pill" href="#objects">5. Object Layout &amp; Fixed-Key Dicts</a>
-      <a class="pill" href="#capi">6. C-API Boundary &amp; Wheelhouse</a>
+      <a class="pill" href="#pipeline">Execution Pipeline</a>
+      <a class="pill" href="#method-jit">Register-IR &amp; Method-JIT</a>
+      <a class="pill" href="#trace-jit">Trace-JIT &amp; OSR</a>
+      <a class="pill" href="#pyvalue">PyValue Encoding</a>
+      <a class="pill" href="#objects">Objects &amp; Dicts</a>
+      <a class="pill" href="#capi">C-API &amp; Memory</a>
     </nav>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 1: EXECUTION PIPELINE & TIERING REFERENCE (TOP OF PAGE)     -->
-    <!-- =================================================================== -->
     <section id="pipeline" class="arch-section">
-      <h2>1. Execution Pipeline &amp; Tiering Reference</h2>
+      <h2>Execution Pipeline</h2>
       <p>
-        Every Python code object follows the same five-stage execution pipeline: CPython's compiler emits standard 3.16 stack bytecode, which PyJIT lowers into fixed-width 64-bit Register-IR (<code>.rop</code>) words executed by a register interpreter. Warm functions promote to the Tier-1/Tier-2 Method-JIT, while tight polymorphic or call-heavy loops can promote further into the linear Trace-JIT. Guard failures in either JIT tier deoptimize cleanly back to the register interpreter at the exact <code>.rop</code> word boundary.
+        CPython's compiler emits 3.16 stack bytecode. PyJIT lowers each code object into fixed-width 64-bit Register-IR (<code>.rop</code>) words executed by a register interpreter. Warm functions promote to the Tier-1/Tier-2 Method-JIT; hot loop backedges can promote further into the linear Trace-JIT. A failed guard resumes in the register interpreter at the matching <code>.rop</code> word.
       </p>
 
       <div class="arch-svg-wrap">
-        <svg viewBox="0 0 980 250" role="img" aria-label="PyJIT execution pipeline: CPython bytecode to Register-IR (.rop) to Register Interpreter, Tier-2 Method-JIT, Trace-JIT, and C/Rust extensions">
+        <svg viewBox="0 0 980 250" role="img" aria-label="PyJIT execution pipeline: Bytecode to Register-IR to Register Interpreter, Method-JIT, Trace-JIT, and C/Rust extensions">
           <defs>
             <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--border-strong)" />
             </marker>
           </defs>
-          <!-- Stage 1: CPython Bytecode -->
           <rect x="8" y="88" width="128" height="62" rx="6" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.5"/>
           <text x="72" y="114" text-anchor="middle" font-family="var(--sans)" font-size="12" font-weight="600" fill="var(--text)">CPython Bytecode</text>
           <text x="72" y="133" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text-muted)">3.16 stack ops</text>
-
           <line x1="136" y1="119" x2="166" y2="119" stroke="var(--border-strong)" stroke-width="1.5" marker-end="url(#arr)"/>
-
-          <!-- Stage 2: Register-IR (.rop) -->
           <rect x="170" y="88" width="146" height="62" rx="6" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.8"/>
           <text x="243" y="114" text-anchor="middle" font-family="var(--sans)" font-size="12" font-weight="600" fill="var(--accent)">Register-IR (.rop)</text>
           <text x="243" y="133" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text-muted)">64b words + pcmap</text>
-
           <line x1="316" y1="119" x2="346" y2="119" stroke="var(--border-strong)" stroke-width="1.5" marker-end="url(#arr)"/>
-
-          <!-- Stage 3: Register Interpreter -->
           <rect x="350" y="88" width="154" height="62" rx="6" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.5"/>
           <text x="427" y="114" text-anchor="middle" font-family="var(--sans)" font-size="12" font-weight="600" fill="var(--text)">Reg Interpreter</text>
           <text x="427" y="133" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text-muted)">JIT=off · feedback ICs</text>
-
-          <!-- Warmup -> Method-JIT -->
           <path d="M 504 102 C 528 102, 532 46, 560 46" fill="none" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arr)"/>
           <text x="526" y="34" text-anchor="middle" font-family="var(--sans)" font-size="10" font-weight="600" fill="var(--accent)">heat gate</text>
-
           <rect x="564" y="12" width="236" height="72" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.8"/>
           <text x="682" y="35" text-anchor="middle" font-family="var(--sans)" font-size="12.5" font-weight="600" fill="var(--accent)">Tier-2 Method-JIT</text>
           <text x="682" y="53" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text)">SSA · LICM · RC Elision · PEA</text>
           <text x="682" y="70" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text-muted)">Linear-scan RA · Hot/Cold split</text>
-
-          <!-- Hot loop -> Trace-JIT -->
           <path d="M 504 136 C 528 136, 532 196, 560 196" fill="none" stroke="var(--win)" stroke-width="1.8" marker-end="url(#arr)"/>
           <text x="526" y="218" text-anchor="middle" font-family="var(--sans)" font-size="10" font-weight="600" fill="var(--win)">hot backedge</text>
-
           <rect x="564" y="160" width="236" height="72" rx="6" fill="var(--win-bg)" stroke="var(--win)" stroke-width="1.8"/>
           <text x="682" y="183" text-anchor="middle" font-family="var(--sans)" font-size="12.5" font-weight="600" fill="var(--win)">Trace-JIT (PYTHON_TRACE=on)</text>
           <text x="682" y="201" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text)">Callee inlining + side-traces</text>
           <text x="682" y="218" text-anchor="middle" font-family="var(--mono)" font-size="10" fill="var(--text-muted)">W^X-safe OSR · thrash retirement</text>
-
-          <!-- Guard exit / deopt back to interpreter -->
           <path d="M 622 84 C 622 119, 542 119, 508 119" fill="none" stroke="var(--border-strong)" stroke-dasharray="4,3" stroke-width="1.3" marker-end="url(#arr)"/>
           <text x="600" y="135" text-anchor="middle" font-family="var(--sans)" font-size="10" fill="var(--text-muted)">cold deopt / side exit</text>
-
-          <!-- C-API / Extension boundary -->
           <line x1="800" y1="48" x2="836" y2="100" stroke="var(--border-strong)" stroke-width="1.5" marker-end="url(#arr)"/>
           <line x1="800" y1="196" x2="836" y2="140" stroke="var(--border-strong)" stroke-width="1.5" marker-end="url(#arr)"/>
-
           <rect x="840" y="82" width="132" height="74" rx="6" fill="var(--bg)" stroke="var(--asm-int)" stroke-width="1.8"/>
           <text x="906" y="106" text-anchor="middle" font-family="var(--sans)" font-size="12" font-weight="600" fill="var(--asm-int)">C / Rust Exts</text>
           <text x="906" y="124" text-anchor="middle" font-family="var(--mono)" font-size="9.5" fill="var(--text)">boilvalrc3-316</text>
@@ -110,238 +88,137 @@
         </svg>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table" style="font-size:0.84rem;">
-          <thead>
-            <tr>
-              <th>Execution Tier</th>
-              <th>Runtime Flag</th>
-              <th>What Runs</th>
-              <th>Measured Wins (Iter 36)</th>
-              <th>Measured Costs &amp; Caveats</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Register Interpreter</strong></td>
-              <td class="mono"><code>JIT=off</code></td>
-              <td>Lowered 64-bit <code>.rop</code> dispatch over unboxed <code>PyValue</code> register slots + inline feedback caches.</td>
-              <td><code>crypto_pyaes</code> <strong class="speedup-pos">2.23×</strong>, <code>scimark_fft</code> <strong class="speedup-pos">2.14×</strong>, <code>spectral_norm</code> <strong class="speedup-pos">1.60×</strong>, <code>nbody</code> <strong class="speedup-pos">1.46×</strong> — before a single JIT compile runs.</td>
-              <td>Cold startup <strong class="speedup-neg">0.50×</strong> (<code>python_startup</code>): eager RegCFG lowering on imported stdlib (<code>site</code> <code>3.55 → 7.50 ms</code>) + larger <code>64 MB</code> BOLT binary.</td>
-            </tr>
-            <tr>
-              <td><strong>Tier-2 Method-JIT</strong></td>
-              <td class="mono"><code>JIT=on, TRACE=off</code></td>
-              <td>Per-function SSA compiler with type specialization, LICM, RC elision, PEA, linear-scan RA, and hot/cold x86-64 emission. Primary workhorse.</td>
-              <td><code>numpy_seam_carving</code> <strong class="speedup-pos">12.85×</strong>, <code>float</code> <strong class="speedup-pos">4.22×</strong>, <code>nbody</code> <strong class="speedup-pos">3.58×</strong>, <code>astar_grid_pathfinding</code> <strong class="speedup-pos">3.34×</strong>, <code>richards</code> <strong class="speedup-pos">3.16×</strong>, <code>fixed_key_dict_marshal</code> <strong class="speedup-pos">3.16×</strong>, <code>bpe_tokeniser</code> <strong class="speedup-pos">2.18×</strong>.</td>
-              <td>Cold compile bursts on broad call graphs (<code>2to3</code> <strong class="speedup-neg">0.59×</strong> cold vs ~1.2× warm; <code>bench_mp_pool</code> <strong class="speedup-neg">0.68×</strong>); compact unpack codegen resolved the earlier <code>unpack_sequence</code> L1i blowout (<code>0.16× →</code> <strong class="speedup-pos">1.44×</strong>).</td>
-            </tr>
-            <tr>
-              <td><strong>Trace-JIT</strong></td>
-              <td class="mono"><code>PYTHON_TRACE=on</code></td>
-              <td>Linear loop recorder with cross-function call inlining, side-trace linking, and W^X-safe OSR entry from hot backedges.</td>
-              <td>Modest whole-suite lift (<code>+0.09%</code> Real-8 to <code>+0.80%</code> Kernels); massive targeted wins when call inlining kicks in: <a href="/asm#spectral_norm"><code>spectral_norm</code></a> <code>4.45× →</code> <strong class="speedup-pos">17.40×</strong>, <code>mako</code> <strong class="speedup-pos">+5.5%</strong>, <code>tomli_loads</code> <strong class="speedup-pos">+1.3%</strong>.</td>
-              <td>Can regress short C-heavy or branching loops: <code>base85_small</code> <code>1.10× →</code> <strong class="speedup-neg">0.89×</strong> (9.4 KiB traces around C <code>binascii</code>), <code>meteor_contest</code> <code>1.26× →</code> <strong class="speedup-neg">1.00×</strong> (backtracking branch thrash).</td>
-            </tr>
-          </tbody>
-        </table>
+      <div class="table-wrap" id="arch-tiers-table">
+        <p class="muted" style="padding:0.8rem;">Loading tier effects from latest.json…</p>
       </div>
     </section>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 2: REGISTER-IR (.rop) & METHOD-JIT COMPILATION PIPELINE     -->
-    <!-- =================================================================== -->
     <section id="method-jit" class="arch-section">
-      <h2>2. Register-IR (<code>.rop</code>) &amp; Method-JIT Compilation Pipeline</h2>
-      <p>
-        CPython's stack bytecode is lowered once per code object into a flat array of 64-bit Register-IR instructions (<code>.rop</code>) plus a <code>pcmap</code> mapping every <code>.rop</code> word back to its bytecode offset and Python source line. Eliminating explicit operand-stack pushes/pops cuts dispatch traffic and exposes explicit virtual register lifetimes before JIT compilation even starts.
-      </p>
-
+      <h2>Register-IR (<code>.rop</code>) &amp; Method-JIT</h2>
       <div class="grid-2">
         <div class="box">
-          <h3 style="margin-top:0;">Lowering &amp; Feedback Inline Caches</h3>
+          <h3 style="margin-top:0;">Lowering &amp; Inline Caches</h3>
           <ul class="ref-list">
-            <li><strong>Dense 64-bit <code>.rop</code> encoding:</strong> Each word packs opcode, destination vreg, up to two source operands, and an inline-cache / feedback index. Frame slots hold raw 64-bit <code>PyValue</code> words directly.</li>
-            <li><strong>Ownership-aware operand modes:</strong> Variants like <code>_TL</code>, <code>_TTL</code>, <code>_LLL</code> encode whether inputs are borrowed temporaries (<code>T</code>) or frame locals (<code>L</code>), avoiding redundant refcount bumps on every expression.</li>
-            <li><strong>Feedback specialization in the interpreter:</strong> Cold <code>Generic</code> ops collect type, dict-keys-version, type-version, and call-target feedback inside <code>FbHeader</code> entries. Once hot, ops specialize in place (e.g., <code>Add.Float</code>, <code>GetItem.ListIndex_LLL</code>, <code>GetAttr.ValueSlot_TL</code>, <code>Call.Exact</code>).</li>
+            <li><strong>64-bit <code>.rop</code> words:</strong> Pack opcode, destination vreg, source operands, and inline-cache index. A parallel <code>pcmap</code> maps each word back to its bytecode offset and Python line.</li>
+            <li><strong>Operand ownership modes:</strong> Suffixes (<code>_TL</code>, <code>_TTL</code>, <code>_LLL</code>) distinguish borrowed temporaries (<code>T</code>) from frame locals (<code>L</code>) to avoid redundant refcount operations.</li>
+            <li><strong>Interpreter specialization:</strong> Cold <code>Generic</code> ops record type, dict-keys-version, and call-target feedback in <code>FbHeader</code> entries and specialize in place.</li>
           </ul>
         </div>
 
         <div class="box">
-          <h3 style="margin-top:0;">Tier-2 SSA Optimization &amp; Codegen Passes</h3>
+          <h3 style="margin-top:0;">Tier-2 SSA Passes</h3>
           <ol class="ref-list">
-            <li><strong>SSA expansion:</strong> Translates specialized <code>.rop</code> ops into guarded micro-ops (<code>val.BothInlineInt</code>, <code>val.FloatWord</code>, <code>obj.LoadField</code>, <code>trace.Guard</code>) over a hot/cold CFG.</li>
-            <li><strong>Forwarding &amp; dominance CSE:</strong> Propagates frame slot loads, type guards, and invariant object field loads across dominated basic blocks.</li>
-            <li><strong>LICM (Loop-Invariant Code Motion):</strong> Hoists type-version checks, module global loads, and constant unboxes out of natural loops.</li>
-            <li><strong>RC elision &amp; Partial Escape Analysis (PEA):</strong> Eliminates paired <code>own.Dup</code>/<code>own.Close</code> traffic on non-escaping values and scalarizes short-lived index tuples (e.g. <code>(r, c)</code> in 2D memoryview indexing — see <a href="/asm#numpy_seam_carving"><code>_compute_seam_dp</code></a>).</li>
-            <li><strong>Linear-scan register allocation &amp; hot/cold emission:</strong> Allocates GPRs (with <code>R15</code> pinned for ownership/tag masking) and XMM registers for unboxed <code>float64</code>, placing cold deopt stubs in a separate out-of-line cold section so hot loops stay dense in L1i.</li>
+            <li><strong>SSA expansion:</strong> Translates specialized <code>.rop</code> ops into guarded micro-ops over a hot/cold CFG.</li>
+            <li><strong>Forwarding &amp; CSE:</strong> Propagates frame slot loads, type guards, and invariant field loads across dominated blocks.</li>
+            <li><strong>LICM:</strong> Hoists type-version checks, module global loads, and constant unboxes out of loops.</li>
+            <li><strong>RC elision &amp; PEA:</strong> Removes paired refcount traffic on non-escaping values and scalarizes short-lived index tuples (see <a href="/benchmarks/numpy_seam_carving?suite=showcase#asm"><code>_compute_seam_dp</code></a>).</li>
+            <li><strong>Linear-scan RA &amp; hot/cold emission:</strong> Allocates GPRs (with <code>R15</code> reserved for tag/ownership masking) and XMM registers, placing cold recovery stubs out of line.</li>
           </ol>
         </div>
       </div>
     </section>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 3: TRACING JIT ADMISSION & OSR                              -->
-    <!-- =================================================================== -->
     <section id="trace-jit" class="arch-section">
-      <h2>3. Tracing JIT Admission &amp; OSR</h2>
-      <p>
-        While the Method-JIT compiles one function body at a time, the Trace-JIT records a linear hot path across loop iterations and inlines Python callees directly into the trace body. Because unrestricted tracing can hurt code with frequent branch divergence or C-boundary churn, Iter 29–30 enforces strict admission, side-trace linking, and thrash retirement policies.
-      </p>
-
+      <h2>Trace-JIT &amp; OSR</h2>
       <div class="grid-2">
         <div class="box">
-          <h3 style="margin-top:0;">Admission, Side-Traces &amp; W^X-Safe OSR</h3>
+          <h3 style="margin-top:0;">Admission &amp; W^X OSR</h3>
           <ul class="ref-list">
-            <li><strong>Heat gate &amp; selective admission:</strong> Hot <code>Jump.Warm</code> backedges accumulate execution counts before arming a trace recorder. Loops already well-served by flat Method-JIT loops (like the 5 showcase compute kernels) remain blacklisted (<code>0</code> linked traces) to avoid redundant codegen.</li>
-            <li><strong>Cross-call inlining &amp; side-trace linking:</strong> Recorded traces inline exact Python callees (e.g. <code>eval_A</code> inside <code>part_A_times_u</code>), eliminate call-frame overhead, and attach side-traces to hot guard exits up to a per-root budget.</li>
-            <li><strong>Early-thrash retirement:</strong> Sites that abort repeatedly or bounce across guard exits trip early blacklisting so backtracking/branchy workloads do not waste compile time.</li>
-            <li><strong>W^X-safe OSR gate bypass:</strong> Method-JIT backedge gates dispatch to linked traces via an indirect function pointer table rather than self-modifying code patching, keeping JIT pages strictly <code>W^X</code> without re-protecting executable memory on link/unlink.</li>
+            <li><strong>Selective admission:</strong> Tracing is admitted only at hot <code>Jump.Warm</code> backedges; sites that abort repeatedly are blacklisted.</li>
+            <li><strong>Callee inlining &amp; side-traces:</strong> Recorded loops inline exact Python callees (such as <code>eval_A</code> in <a href="/benchmarks/spectral_norm?suite=pyperformance#asm"><code>spectral_norm</code></a>) and attach side-traces to hot guard exits.</li>
+            <li><strong>W^X-safe dispatch:</strong> Backedge gates dispatch via an indirect table so JIT pages stay <code>W^X</code> without runtime re-protection on link/unlink.</li>
           </ul>
         </div>
 
         <div class="box">
-          <h3 style="margin-top:0;">Measured <code>+Tr</code> vs <code>−Tr</code> Impact (Iter 30)</h3>
-          <div class="table-wrap" style="margin-top:0.35rem;">
-            <table class="data-table" style="font-size:0.8rem;">
-              <thead>
-                <tr><th>Workload</th><th class="num">Method (−Tr)</th><th class="num">+Trace (+Tr)</th><th class="num">Delta</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>Apps-16 (16 medians)</td><td class="num">1.413×</td><td class="num">1.422×</td><td class="num speedup-pos">+0.66%</td></tr>
-                <tr><td>Real-8 (8 apps)</td><td class="num">1.214×</td><td class="num">1.215×</td><td class="num speedup-flat">+0.09%</td></tr>
-                <tr><td>Selected Kernels (5)</td><td class="num">4.682×</td><td class="num">4.732×</td><td class="num speedup-pos">+1.07%</td></tr>
-                <tr><td><a href="/asm#spectral_norm"><code>spectral_norm</code></a></td><td class="num">4.45×</td><td class="num speedup-pos">13.16×</td><td class="num speedup-pos">+195%</td></tr>
-                <tr><td><a href="/benchmarks/mako?suite=apps16"><code>mako</code></a></td><td class="num">1.69×</td><td class="num speedup-pos">1.89×</td><td class="num speedup-pos">+12.2%</td></tr>
-                <tr><td><a href="/benchmarks/tomli_loads?suite=apps16"><code>tomli_loads</code></a></td><td class="num">1.98×</td><td class="num speedup-pos">2.06×</td><td class="num speedup-pos">+4.4%</td></tr>
-                <tr><td><a href="/benchmarks/base85_small"><code>base85_small</code></a></td><td class="num speedup-pos">1.10×</td><td class="num speedup-neg">0.89×</td><td class="num speedup-neg">−19%</td></tr>
-                <tr><td><a href="/benchmarks/meteor_contest"><code>meteor_contest</code></a></td><td class="num speedup-pos">1.26×</td><td class="num speedup-flat">1.00×</td><td class="num speedup-neg">−21%</td></tr>
-              </tbody>
-            </table>
+          <h3 style="margin-top:0;">Measured <code>+Tr</code> vs <code>−Tr</code> Impact</h3>
+          <div id="arch-trace-table" class="table-wrap" style="margin-top:0.35rem;">
+            <p class="muted" style="padding:0.7rem;">Loading from latest.json…</p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 4: VALUE REPRESENTATION (PyValue 64-BIT NaN-BOXING)         -->
-    <!-- =================================================================== -->
     <section id="pyvalue" class="arch-section">
-      <h2>4. Value Representation (<code>PyValue</code> 64-Bit NaN-Boxing)</h2>
+      <h2><code>PyValue</code> 64-Bit NaN-Boxing</h2>
       <p>
-        Every register slot, list element, tuple item, and inline dict value stores a 64-bit <code>PyValue</code> word (<code>Include/pytypedefs.h</code>, <code>Include/internal/pycore_pyvalue.h</code>) instead of a boxed <code>PyObject*</code>. Small integers (<code>int51</code>) and non-NaN IEEE-754 <code>float64</code> values live inline with zero heap allocation and zero reference counting.
+        Register slots, list items, tuple elements, and inline dict values store a 64-bit <code>PyValue</code> word (<code>Include/internal/pycore_pyvalue.h</code>). Signed 51-bit integers (<code>[-2^50, 2^50 − 1]</code>, tag <code>0xFFF8 &lt;&lt; 48</code>) and non-NaN IEEE-754 <code>float64</code> values (biased by <code>+ 2^49</code>) require no heap allocation and no reference counting. Heap pointers occupy <code>(2, 2^48)</code> with bit 0 marking immortal (<code>1</code>) vs mortal refcounted (<code>0</code>).
       </p>
 
-      <!-- Compact single-row 64-bit PyValue register strip (<= 240px tall on desktop) -->
-      <div id="pyvalue-explorer" class="box pv-explorer">
-        <div class="pv-top-bar">
-          <div style="display:flex;align-items:baseline;gap:0.5rem;flex-wrap:wrap;">
-            <strong style="font-family:var(--serif);font-size:1.02rem;">Interactive 64-Bit <code>PyValue</code> Bit Decoder</strong>
+      <details class="disclosure" id="pyvalue-disclosure">
+        <summary>Interactive 64-bit <code>PyValue</code> Bit Decoder</summary>
+        <div id="pyvalue-explorer" class="pv-explorer" style="margin-top:0.5rem;">
+          <div class="pv-top-bar">
             <span class="muted mono" style="font-size:0.73rem;">bit 0 = immortal (1) / mortal refcounted (0) · borrows copy exact bits</span>
+            <div class="pv-controls-inline">
+              <input id="pv-custom-input" class="pv-input" type="text" value="42" placeholder="int, float, or 0x..." aria-label="Custom int, float, or 64-bit hex PyValue" />
+              <button type="button" id="pv-decode-btn" class="copy-btn">Encode / Decode</button>
+            </div>
           </div>
-          <div class="pv-controls-inline">
-            <input id="pv-custom-input" class="pv-input" type="text" value="42" placeholder="int, float, or 0x..." aria-label="Custom int, float, or 64-bit hex PyValue" />
-            <button type="button" id="pv-decode-btn" class="copy-btn">Encode / Decode</button>
+          <div class="pill-bar" id="pv-presets" style="margin:0 0 0.35rem;">
+            <button type="button" class="pill active" data-preset="int42">int51(42)</button>
+            <button type="button" class="pill" data-preset="intneg">int51(-1)</button>
+            <button type="button" class="pill" data-preset="floatpi">float(π)</button>
+            <button type="button" class="pill" data-preset="floatneg0">float(-0.0)</button>
+            <button type="button" class="pill" data-preset="mortal">mortal ptr (b0=0)</button>
+            <button type="button" class="pill" data-preset="immortal">immortal ptr (b0=1)</button>
+            <button type="button" class="pill" data-preset="index">int48 index</button>
+            <button type="button" class="pill" data-preset="null">NULL (0x0)</button>
           </div>
+          <div class="pv-strip-wrap">
+            <div id="pv-brackets" class="pv-brackets"></div>
+            <div id="pv-nibbles" class="pv-nibbles"></div>
+          </div>
+          <div id="pv-readout" class="pv-readout"></div>
+          <div id="pv-error" class="pv-error" role="alert" style="display:none;"></div>
         </div>
+      </details>
 
-        <div class="pill-bar" id="pv-presets" style="margin:0 0 0.35rem;">
-          <button type="button" class="pill active" data-preset="int42">int51(42)</button>
-          <button type="button" class="pill" data-preset="intneg">int51(-1)</button>
-          <button type="button" class="pill" data-preset="floatpi">float(π)</button>
-          <button type="button" class="pill" data-preset="floatneg0">float(-0.0)</button>
-          <button type="button" class="pill" data-preset="mortal">mortal PyObject* (b0=0)</button>
-          <button type="button" class="pill" data-preset="immortal">immortal ptr (b0=1)</button>
-          <button type="button" class="pill" data-preset="index">int48 index</button>
-          <button type="button" class="pill" data-preset="null">NULL (0x0)</button>
-        </div>
-
-        <div class="pv-strip-wrap">
-          <div id="pv-brackets" class="pv-brackets"></div>
-          <div id="pv-nibbles" class="pv-nibbles"></div>
-        </div>
-
-        <div id="pv-readout" class="pv-readout"></div>
-        <div id="pv-error" class="pv-error" role="alert" style="display:none;"></div>
-      </div>
-
-      <div class="grid-2">
-        <div class="box">
-          <h3 style="margin-top:0;">Where Unboxed <code>int51</code> / <code>float64</code> Moves the Needle</h3>
-          <ul class="ref-list">
-            <li><strong>Zero heap traffic for scalars:</strong> Integers in <code>[-2^50, 2^50 − 1]</code> use top tag <code>0xFFF8 &lt;&lt; 48</code>; IEEE-754 doubles add bias <code>+ 2^49</code>, keeping their range strictly disjoint from 48-bit pointers and <code>int51</code>.</li>
-            <li><strong>Measured interpreter-only gains (<code>JIT=off</code>):</strong> <a href="/asm#crypto_pyaes"><code>crypto_pyaes</code></a> runs <strong>2.23×</strong> faster and <code>scimark_fft</code> runs <strong>2.14×</strong> faster over CPython 3.16 <code>main-bolt</code> with zero JIT compilation, purely from eliminating <code>PyLongObject</code> / <code>PyFloatObject</code> allocation and refcounting.</li>
-            <li><strong>Pointer ownership tag (bit 0):</strong> Heap pointers live in <code>(2, 2^48)</code> with bit 1 clear. Bit 0 = <code>0</code> marks mortal refcounted objects; bit 0 = <code>1</code> marks immortals (<code>Py_None</code>, <code>Py_True</code>, small interned objects) so <code>DUP</code>/<code>CLOSE</code> become a single bit-test no-op.</li>
-          </ul>
-        </div>
-
-        <div class="box">
-          <h3 style="margin-top:0;">Concrete Costs of the Encoding</h3>
-          <ul class="ref-list">
-            <li><strong>Dedicated register pressure (<code>R15</code>):</strong> Pinning <code>R15</code> to hold the <code>Py_OWNED_MASK</code> / tag-check constant reduces the general-purpose register pool available to linear-scan RA by one GPR.</li>
-            <li><strong>Overflow &amp; NaN boxing boundaries:</strong> Arithmetic overflowing signed 51 bits exits to a heap <code>PyLongObject*</code> slow path. Computed NaNs map to immortal <code>_PyFloat_NaN[sign] | 1</code>, while stored NaNs (e.g. <code>marshal</code>, <code>memoryview</code>) box a heap <code>PyFloatObject*</code> to preserve exact payload bits.</li>
-            <li><strong>Legacy C-API materialization:</strong> Crossing any legacy <code>PyObject*</code> C-API call with an inline scalar requires boxing via <code>pyvalue_borrow_compat.h</code> unless the extension uses unboxed extractors (Section 6).</li>
-          </ul>
-        </div>
+      <div class="box" style="margin-top:0.65rem;">
+        <h3 style="margin-top:0;">Encoding Costs</h3>
+        <ul class="ref-list">
+          <li><strong>Register pressure:</strong> Pinning <code>R15</code> for tag/ownership checks removes one GPR from linear-scan allocation.</li>
+          <li><strong>Overflow &amp; NaNs:</strong> Integers outside 51 signed bits fall back to heap <code>PyLongObject*</code>; stored NaNs box a <code>PyFloatObject*</code> to preserve payload bits.</li>
+          <li><strong>Legacy C-API boundary:</strong> Passing an inline scalar to a legacy <code>PyObject*</code> C-API call materializes a boxed wrapper.</li>
+        </ul>
       </div>
     </section>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 5: OBJECT LAYOUT, SHAPES & INLINE FIXED-KEY DICTS           -->
-    <!-- =================================================================== -->
     <section id="objects" class="arch-section">
-      <h2>5. Object Layout, Shapes &amp; Inline Fixed-Key Dicts</h2>
-      <p>
-        Containers and instances store 64-bit <code>PyValue</code> entries directly instead of <code>PyObject*</code> pointers, avoiding secondary allocations for numeric attributes and dictionary values.
-      </p>
-
+      <h2>Objects &amp; Fixed-Key Dicts</h2>
       <div class="grid-2">
         <div class="box">
-          <h3 style="margin-top:0;">Inline Attribute Storage &amp; Integer Dicts</h3>
+          <h3 style="margin-top:0;">Inline Attributes &amp; Integer Dicts</h3>
           <ul class="ref-list">
-            <li><strong>Compact inline attributes &amp; slots:</strong> Instance value arrays (<code>PyDictValues</code>) and <code>__slots__</code> descriptors store raw 64-bit <code>PyValue</code> words, so attribute reads/writes on numeric objects (like <code>Point.x/y/z</code> in <a href="/asm#float"><code>float</code></a> or <code>Vec3</code> in <a href="/asm#raytrace_spheres_vec3"><code>raytrace_spheres_vec3</code></a>) stay completely unboxed.</li>
-            <li><strong>4-byte integer dicts &amp; <code>_PyHash_MixIndex</code>:</strong> Dense integer-keyed dictionaries (heavily exercised by <a href="/asm#astar_grid_pathfinding"><code>astar_grid_pathfinding</code></a>) use compact 4-byte index tables mixed with <code>_PyHash_MixIndex</code> to cut cache misses and avoid sequential clustering collisions on grid coordinates.</li>
-            <li><strong>Container GC bypass:</strong> Lists, tuples, and fixed-key dicts containing exclusively inline scalars skip cyclic-GC list tracking until a mortal heap pointer is stored.</li>
+            <li><strong>Inline slots:</strong> <code>PyDictValues</code> and <code>__slots__</code> store raw 64-bit <code>PyValue</code> words so numeric fields stay unboxed (<a href="/benchmarks/float?suite=pyperformance#asm"><code>float</code></a>, <a href="/benchmarks/raytrace_spheres_vec3?suite=showcase#asm"><code>raytrace_spheres_vec3</code></a>).</li>
+            <li><strong>4-byte integer dicts:</strong> Dense integer-keyed dicts use 4-byte index tables mixed with <code>_PyHash_MixIndex</code> (<a href="/benchmarks/astar_grid_pathfinding?suite=showcase#asm"><code>astar_grid_pathfinding</code></a>).</li>
+            <li><strong>GC tracking bypass:</strong> Containers holding only inline scalars skip cyclic-GC registration until a mortal heap pointer is stored.</li>
           </ul>
         </div>
-
         <div class="box">
-          <h3 style="margin-top:0;">Fixed-Key Dicts (<code>_PyDictFixedKeysDesc</code>) &amp; RSS Reality</h3>
+          <h3 style="margin-top:0;">Fixed-Key Dict Literals</h3>
           <ul class="ref-list">
-            <li><strong>Precomputed 1–8 key literal template:</strong> For dict literals with 1–8 distinct exact-<code>str</code> keys (<code>Include/internal/pycore_dict.h</code>), the compiler attaches an immutable <code>_PyDictFixedKeysDesc</code> holding key count, table sizing, precomputed <code>int8_t indices[16]</code>, and key pointers.</li>
-            <li><strong>Zero-materialization fallback:</strong> Construction memcpy-initializes a real combined <code>PyDictObject</code> whose <code>PyDictUnicodeEntry</code> slots hold inline <code>PyValue</code> payloads. Adding a 9th key, deleting keys, or calling <code>PyDict_*</code> C-APIs falls back transparently to normal dict resizing.</li>
-            <li><strong>Measured RSS tradeoff:</strong> On <a href="/asm#fixed_key_dict_marshal"><code>fixed_key_dict_marshal</code></a> (260,000 records), peak RSS drops <strong>583.7 → 488.5 MiB</strong> (<strong>−95.2 MiB</strong>, −16.3%) at <strong>3.03×</strong> speedup. Across the rest of the suite, JIT code caches and inline caches <em>increase</em> peak RSS: +29 to +39 MiB on the other 4 kernels and <strong>+20 to +113 MiB on 8/8 Real-8 apps</strong> (largest: <code>etl_parquet_pipeline</code> <code>136.7 → 250.2 MiB</code>).</li>
+            <li><strong>Precomputed descriptors:</strong> Dict literals with 1–8 distinct <code>str</code> keys attach an immutable <code>_PyDictFixedKeysDesc</code> with precomputed <code>int8_t indices[16]</code>.</li>
+            <li><strong>Fallback:</strong> Adding a 9th key, deleting keys, or calling <code>PyDict_*</code> C-APIs falls back to normal dict resizing.</li>
           </ul>
         </div>
       </div>
     </section>
 
-    <!-- =================================================================== -->
-    <!-- SECTION 6: C-API SOURCE-COMPAT BOUNDARY & WHEELHOUSE                -->
-    <!-- =================================================================== -->
     <section id="capi" class="arch-section">
-      <h2>6. C-API Source-Compat Boundary &amp; Wheelhouse</h2>
-      <p>
-        Because <code>PyValue</code> changes container item layout and value representation, PyJIT is <strong>source-compatible, not binary-compatible</strong> with upstream CPython extensions. Extensions recompile cleanly against PyJIT's headers and private SOABI (<code>boilvalrc3-316</code>).
-      </p>
-
+      <h2>C-API Boundary &amp; Memory Usage</h2>
       <div class="grid-2">
         <div class="box">
-          <h3 style="margin-top:0;">Private SOABI &amp; Zero-PLT Inline Scalar Extractors</h3>
+          <h3 style="margin-top:0;">Source-Compatible Private SOABI</h3>
           <ul class="ref-list">
-            <li><strong>Dedicated SOABI (<code>boilvalrc3-316</code>):</strong> Prevents accidental loading of incompatible upstream <code>cp3*</code> or <code>.abi3.so</code> binaries. The <a href="/releases">wheelhouse</a> provides 70 rebuilt Linux <code>x86_64</code> native wheels (<code>numpy</code>, <code>scipy</code>, <code>torch</code>, <code>pyarrow</code>, <code>duckdb</code>, <code>polars</code>, <code>pydantic-core</code>, <code>sqlalchemy</code>, <code>greenlet</code>, etc.).</li>
-            <li><strong>Heap pass-through vs scalar boxing:</strong> Heap <code>PyValue</code> words clear bit 0 to yield a native <code>PyObject*</code> with zero allocation. Inline <code>int51</code>/<code>float64</code> scalars materialize a heap wrapper only when crossing legacy <code>PyObject*</code> C-API calls.</li>
-            <li><strong>Zero-PLT inline scalar extractors:</strong> Extensions and Cython loops can read inline scalars directly out of containers via inline header macros <code>PyList_GET_DOUBLE</code> and <code>PyList_GET_INT64</code> (avoiding both boxing and PLT call overhead), delivering <strong>21.7×–51.6×</strong> speedups in Cython numeric inner loops.</li>
+            <li><strong>Rebuilt extensions required:</strong> Extensions must be recompiled against PyJIT headers under SOABI <code>boilvalrc3-316</code>. Upstream <code>cp3*</code> and <code>.abi3.so</code> wheels will not load.</li>
+            <li><strong>Wheelhouse:</strong> 70 rebuilt Linux <code>x86_64</code> wheels are hosted at <a href="/releases">/releases</a> (<code>numpy</code>, <code>scipy</code>, <code>torch</code>, <code>pyarrow</code>, <code>duckdb</code>, <code>polars</code>, <code>pydantic-core</code>, <code>sqlalchemy</code>, <code>greenlet</code>).</li>
+            <li><strong>Inline extractors:</strong> Extensions can read inline scalars directly via <code>PyList_GET_DOUBLE</code> and <code>PyList_GET_INT64</code> without boxing.</li>
           </ul>
         </div>
-
         <div class="box">
-          <h3 style="margin-top:0;">Amdahl's Law on C/Rust-Heavy Pipelines</h3>
-          <ul class="ref-list">
-            <li><strong>End-to-end vs Python-stage split:</strong> Across the 8 containerized Real-8 applications, pure-Python stages average <strong>1.53×</strong> speedup, whereas native C/Rust stages (PyArrow Parquet I/O, DuckDB SQL, scikit-learn, regex) stay near 1× (<code>0.83×–1.28×</code>), bounding end-to-end geomean to <strong>1.22×</strong>.</li>
-            <li><strong>C-bound pyperformance workloads:</strong> Benchmarks dominated by C extensions (<code>regex_*</code>, <code>pickle_pure_python</code> vs C <code>pickle</code>, <code>xml_etree</code>, <code>sqlite_synth</code>, <code>crypto_pyaes</code> vs native OpenSSL) reflect the fraction of cycles actually spent in Python bytecode rather than native C loops.</li>
-            <li><strong>Inspect the generated code:</strong> Every major codegen pattern above — 2D memoryview PEA, Trace-JIT callee inlining, unboxed int51/float64 loops, fixed-key dict literals, and compact <code>unpack_sequence</code> lowering — can be inspected directly in the <a href="/asm">IR &amp; Asm Explorer</a>.</li>
-          </ul>
+          <h3 style="margin-top:0;">Memory Usage &amp; Amdahl's Law</h3>
+          <div id="arch-memory-block" style="font-size:0.86rem;line-height:1.58;">Loading from latest.json…</div>
         </div>
       </div>
     </section>
@@ -349,8 +226,8 @@
 
   <footer class="site-footer">
     <div class="wrap footer-inner">
-      <span data-footer-meta>PyJIT 3.16 · Iter 36 (<code>6b99a045330</code>) · Linux x86-64</span>
-      <span><a href="https://rjp.io">rjp.io</a> · <a href="/asm">IR &amp; Asm</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/releases">Releases</a></span>
+      <span data-footer-meta>PyJIT 3.16 · Linux x86-64</span>
+      <span><a href="https://rjp.io">rjp.io</a> · <a href="/benchmarks">Benchmarks</a> · <a href="/releases">Releases</a> · <a href="/data/latest.json">latest.json</a></span>
     </div>
   </footer>
   <script src="/assets/common.js"></script>

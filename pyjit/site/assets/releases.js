@@ -47,12 +47,13 @@
       manifest = liveM;
       downloads = liveD;
       livePublished = true;
-      sourceLabel = `live manifest (${liveM.generated_at || "published"})`;
+      const dtStr = String(liveM.generated_at || "").slice(0, 10);
+      sourceLabel = dtStr ? `updated ${dtStr}` : "live manifest";
     } else if (snap && snap.manifest) {
       manifest = snap.manifest;
       downloads = snap.python_downloads || {};
       livePublished = false;
-      sourceLabel = `build snapshot (${manifest.generated_at || "unpublished"})`;
+      sourceLabel = `snapshot (${String(manifest.generated_at || "").slice(0, 10) || "local"})`;
       snapshotMeta = snap;
     } else {
       manifest = { packages: {}, releases: [] };
@@ -69,16 +70,11 @@
     if (!livePublished) {
       banner.style.display = "block";
       banner.innerHTML =
-        `<strong>Local preview / snapshot mode:</strong> <code>/manifest.json</code> is not served on this origin, so direct download links are shown as disabled until synced to <code>https://pyjit.rjp.io</code>.` +
-        (snapshotMeta.tarball_consistency === "pending_manifest_rebuild"
-          ? ` <span class="muted">(Displaying consistent manifest record.)</span>`
-          : "");
-      setupNote.textContent =
-        "Point uvx / uv / pip at https://pyjit.rjp.io/simple/ on Linux x86_64 (GLIBC >= 2.34).";
+        `<strong>Local preview:</strong> <code>/manifest.json</code> is not served on this origin; direct download links require <code>https://pyjit.rjp.io</code>.`;
+      setupNote.textContent = "Index: https://pyjit.rjp.io/simple/ · Linux x86_64 (glibc >= 2.34).";
     } else {
       banner.style.display = "none";
-      setupNote.textContent =
-        "Live package index active on this origin. Requires Linux x86_64 (manylinux_2_34 / GLIBC >= 2.34).";
+      setupNote.textContent = "Index: https://pyjit.rjp.io/simple/ · Linux x86_64 (glibc >= 2.34).";
     }
   }
 
@@ -111,7 +107,7 @@
           ? `<code>${esc(sha.slice(0, 16))}…</code> <button type="button" class="copy-btn" style="margin-left:0.25rem;" data-copy="${esc(sha)}">Copy SHA</button>`
           : "—";
         return `<tr>
-          <td class="break-any"><strong><code>${esc(key)}</code></strong><br><span class="muted mono" style="font-size:0.75rem;">${esc(fname)}</span></td>
+          <td class="break-any"><strong><code>${esc(fname)}</code></strong></td>
           <td class="mono"><code>${esc(commitStr.slice(0, 11))}</code></td>
           <td><span class="badge">manylinux_2_34</span></td>
           <td class="num">${exactSize}</td>

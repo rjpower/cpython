@@ -1,8 +1,12 @@
 /*
- * Owns AArch64 instruction selection for MACHINE ops, cold-close emission, and direct/indirect C calls.
- * Layer 3 — implements the _PyJitTarget_Rows lowering families and _PyJitTarget_ColdClose over asm.h and masm.h.
- * Invariant — every MACHINE lowering writes only its destination, scratch registers (x16/x17/d30/d31), and declared clobbers.
- * Excludes ABI/register tables, trace prologue, exits, and fast-links, which live in trace.c.
+ * AArch64 instruction selection for shared SSA MACHINE ops, deferred cold-close
+ * stubs (_PyJitTarget_ColdClose), and direct/indirect C helper calls over asm.h
+ * and masm.h.
+ *
+ * Every lowering writes only its assigned destination register, target scratch
+ * registers (x16, x17, d30, d31), and the clobber set declared in
+ * _PyJitTarget_Rows so the linear-scan allocator in target/alloc.c stays sound.
+ * ABI tables, prologues, exits, and fast-links live in trace.c.
  */
 
 #include "Python.h"
@@ -781,32 +785,14 @@ lower_dup(_PyJitCodegen *c, _PyJitRef k, _PyJitRef v)
 static void
 lower_close(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins, _PyJitRef v)
 {
-    if (uncounted(c, v)) {
+    JitClosePlan plan = _PyJitCodegen_PlanClose(c, k, ins, v);
+    if (plan.skip) {
         return;
     }
-    int e = -1;
-    if (ins->snap != _PyJIT_NO_SNAP) {
-        e = _PyJitCodegen_NewExit(c, ins->snap);
-        if (c->a.failed) {
-            return;
-        }
-    }
-    uint8_t nodrain = (ins->imm & _PyJIT_CLOSE_NODRAIN) ? 1 : 0;
 #if defined(Py_REF_DEBUG) || defined(Py_TRACE_REFS)
-    (void)k;
-    lower_ref_dec(c, v, e, nodrain);
+    lower_ref_dec(c, v, plan.exit_index, plan.nodrain);
 #else
-    uint8_t typed = _PyJitClose_TypeHint(ins->imm);
-    if (typed == 0 && c->has_facts) {
-        const void *tp = _PyJitFacts_Type(&c->facts, v, k);
-        if (tp == (const void *)&PyTuple_Type) {
-            typed = _PyJIT_CLOSE_TYPE_TUPLE;
-        }
-        else if (tp == (const void *)&PyUnicode_Type) {
-            typed = _PyJIT_CLOSE_TYPE_UNICODE;
-        }
-    }
-    lower_ref_dec(c, v, e, nodrain, typed);
+    lower_ref_dec(c, v, plan.exit_index, plan.nodrain, plan.type_hint);
 #endif
 }
 

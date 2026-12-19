@@ -1,8 +1,12 @@
 /*
- * Owns the target-neutral trace compiler driver, frame layout, call sequencing, exits, and placement.
- * Layer 2 — drives allocation (alloc.c) and target emission (backends/<arch>/) to produce a _PyCompiledTrace.
- * Invariant — frame offsets, exit snapshot indices, and hot/cold placement stay aligned with emitted unwind metadata.
- * Excludes target register files, instruction encodings, and machine lowering, which live in backends/<arch>/.
+ * Target-neutral trace compilation driver (_PyTrace_Compile): orchestrates
+ * register allocation (alloc.c), stack-frame layout, C call sequencing, exit
+ * snapshot metadata interning, and hot/cold executable placement via the
+ * target hooks in backends/<arch>/ to produce a _PyCompiledTrace.
+ *
+ * Frame offsets, deduplicated exit snapshot slices, and hot/cold stream
+ * placements must stay consistent with emitted DWARF unwind metadata. Target
+ * register files and machine encodings live in backends/<arch>/.
  */
 
 #include "Python.h"
@@ -527,7 +531,7 @@ verify_before_compile(const _PyJitIR *ir, char *msg, size_t size)
 {
 #ifndef NDEBUG
     /* Release builds trust the verifier the passes ran (assert builds run it
-     * after each, trace_pass.c); the backend's tests call it themselves */
+     * after each pass in trace/passes/pass.c); backend tests call it directly */
     if (_PyJitIR_Verify(ir, msg, size) < 0) {
         PyErr_Format(PyExc_ValueError, "trace does not verify: %s", msg);
         return -1;
@@ -619,7 +623,7 @@ take(_PyJitCodegen *c, size_t n, size_t size, size_t align)
 #define TAKE(c, n, T) ((T *)take((c), (n), sizeof(T), _Alignof(T)))
 
 /* The kind of the word an exit at instruction at writes for v (home_word()
- * in trace_exit.c): what a side trace from the exit knows of the home at its
+ * in trace/exit.c): what a side trace from the exit knows of the home at its
  * start.  A double's word is an inline float where it is not NaN; a NaN's is
  * an immortal float, so a double that may be NaN gives no kind.  An immortal
  * kind includes NULL. */
@@ -792,6 +796,148 @@ slice_set_add(_PyJitCodegen *c, exit_slice_set *set, const void *data, size_t by
     return 0;
 }
 
+/* Record a deduplicated slice during exits_size(): returns 1 if the slice is
+ * new (and the caller should account for its pool bytes), 0 if already seen,
+ * or -1 on zone/vector OOM. */
+static int
+size_exit_slice(_PyJitCodegen *c, exit_slice_set *set, const void *src,
+                size_t bytes)
+{
+    uint64_t hash = slice_hash(src, bytes);
+    if (slice_set_find(set, src, bytes, hash) != NULL) {
+        return 0;
+    }
+    void *copy = _PyJitZone_Alloc(c->ir->zone, bytes);
+    if (copy == NULL) {
+        _PyJitAsm_Error(&c->a, "out of memory");
+        return -1;
+    }
+    memcpy(copy, src, bytes);
+    if (slice_set_add(c, set, copy, bytes, hash) < 0) {
+        return -1;
+    }
+    return 1;
+}
+
+/* Intern an alignment-preserving slice into the trace's exit pool: returns
+ * the existing slice pointer if identical bytes were already interned in set,
+ * otherwise allocates from the pool via take(), copies src, and inserts it. */
+static void *
+intern_exit_slice(_PyJitCodegen *c, exit_slice_set *set, const void *src,
+                  size_t count, size_t elem_size, size_t align)
+{
+    size_t bytes = count * elem_size;
+    uint64_t hash = slice_hash(src, bytes);
+    const void *existing = slice_set_find(set, src, bytes, hash);
+    if (existing != NULL) {
+        return (void *)existing;
+    }
+    void *dst = take(c, count, elem_size, align);
+    if (dst == NULL) {
+        return NULL;
+    }
+    memcpy(dst, src, bytes);
+    if (slice_set_add(c, set, dst, bytes, hash) < 0) {
+        return NULL;
+    }
+    return dst;
+}
+#define INTERN_SLICE(c, set, src, count, T) \
+    ((T *)intern_exit_slice((c), (set), (src), (count), sizeof(T), _Alignof(T)))
+
+typedef struct {
+    uint32_t word;
+    uint32_t nframes;
+    uint8_t used;
+} steady_exit_key;
+
+static inline uint32_t
+steady_exit_hash(uint32_t word, uint32_t nframes)
+{
+    uint64_t k = ((uint64_t)word << 32) | (uint64_t)nframes;
+    k ^= k >> 33;
+    k *= 0xff51afd7ed558ccdULL;
+    k ^= k >> 33;
+    return (uint32_t)k;
+}
+
+static inline int
+is_eligible_steady_exit(const _PyTraceExitInfo *x)
+{
+    return !x->peeled &&
+           x->kind != _PyJIT_SNAP_RAISE &&
+           x->kind != _PyJIT_SNAP_COMPLETE &&
+           x->kind != _PyJIT_SNAP_CONT;
+}
+
+/* Mark each peeled exit whose (word, nframes) also appears on an eligible
+ * steady-state loop exit (excluding raise, complete, and continuation
+ * snapshots). Trace policy uses peeled_dup as a profitability heuristic so
+ * peeled duplicates do not skew anchor/side-exit admission ratios (not a test
+ * of full snapshot equivalence). Runs in O(P + S) expected time via a
+ * zone-backed open-addressed set of steady-state keys. */
+static int
+classify_peeled_exit_dups(_PyJitCodegen *c, _PyTraceExitInfo *exits)
+{
+    uint32_t n_steady = 0;
+    uint32_t n_peeled = 0;
+    for (int i = 0; i < c->nexits; i++) {
+        if (exits[i].peeled) {
+            n_peeled++;
+        }
+        else if (is_eligible_steady_exit(&exits[i])) {
+            n_steady++;
+        }
+    }
+    if (n_peeled == 0 || n_steady == 0) {
+        return 0;
+    }
+    uint32_t cap = 16;
+    while (cap < n_steady * 2) {
+        cap *= 2;
+    }
+    steady_exit_key *tab = _PyJitZone_Alloc(
+        c->ir->zone, (size_t)cap * sizeof(steady_exit_key));
+    if (tab == NULL) {
+        _PyJitAsm_Error(&c->a, "out of memory");
+        return -1;
+    }
+    uint32_t mask = cap - 1;
+    for (int i = 0; i < c->nexits; i++) {
+        if (!is_eligible_steady_exit(&exits[i])) {
+            continue;
+        }
+        uint32_t word = exits[i].word;
+        uint32_t nframes = exits[i].nframes;
+        uint32_t slot = steady_exit_hash(word, nframes) & mask;
+        while (tab[slot].used) {
+            if (tab[slot].word == word && tab[slot].nframes == nframes) {
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+        if (!tab[slot].used) {
+            tab[slot] = (steady_exit_key){word, nframes, 1};
+        }
+    }
+    for (int i = 0; i < c->nexits; i++) {
+        if (!exits[i].peeled) {
+            continue;
+        }
+        uint32_t word = exits[i].word;
+        uint32_t nframes = exits[i].nframes;
+        uint32_t slot = steady_exit_hash(word, nframes) & mask;
+        while (tab[slot].used) {
+            if (tab[slot].word == word && tab[slot].nframes == nframes) {
+                exits[i].peeled_dup = 1;
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+    return 0;
+}
+
 static int
 alloc_exit_scratch(_PyJitCodegen *c, _PyTraceExitFrame **fbuf, _PyTraceExitHome **hbuf,
                    _PyJitLoc **rbuf)
@@ -854,58 +1000,37 @@ exits_size(_PyJitCodegen *c, int *max_exits)
         n++;
         if (s->nframes != 0) {
             fill_exit_frames(c, s, fbuf);
-            size_t fb = (size_t)s->nframes * sizeof(_PyTraceExitFrame);
-            uint64_t fh = slice_hash(fbuf, fb);
-            if (slice_set_find(&frame_set, fbuf, fb, fh) == NULL) {
-                void *copy = _PyJitZone_Alloc(ir->zone, fb);
-                if (copy == NULL) {
-                    _PyJitAsm_Error(&c->a, "out of memory");
-                    *max_exits = 0;
-                    return 0;
-                }
-                memcpy(copy, fbuf, fb);
-                if (slice_set_add(c, &frame_set, copy, fb, fh) < 0) {
-                    *max_exits = 0;
-                    return 0;
-                }
+            int added = size_exit_slice(c, &frame_set, fbuf,
+                                        (size_t)s->nframes * sizeof(_PyTraceExitFrame));
+            if (added < 0) {
+                *max_exits = 0;
+                return 0;
+            }
+            if (added > 0) {
                 NEED(s->nframes, _PyTraceExitFrame);
             }
         }
         uint32_t nh = fill_exit_homes(c, s, k, hbuf);
         if (nh != 0) {
-            size_t hb = (size_t)nh * sizeof(_PyTraceExitHome);
-            uint64_t hh = slice_hash(hbuf, hb);
-            if (slice_set_find(&home_set, hbuf, hb, hh) == NULL) {
-                void *copy = _PyJitZone_Alloc(ir->zone, hb);
-                if (copy == NULL) {
-                    _PyJitAsm_Error(&c->a, "out of memory");
-                    *max_exits = 0;
-                    return 0;
-                }
-                memcpy(copy, hbuf, hb);
-                if (slice_set_add(c, &home_set, copy, hb, hh) < 0) {
-                    *max_exits = 0;
-                    return 0;
-                }
+            int added = size_exit_slice(c, &home_set, hbuf,
+                                        (size_t)nh * sizeof(_PyTraceExitHome));
+            if (added < 0) {
+                *max_exits = 0;
+                return 0;
+            }
+            if (added > 0) {
                 NEED(nh, _PyTraceExitHome);
             }
         }
         if (s->nreleases != 0) {
             fill_exit_releases(c, s, rbuf);
-            size_t rb = (size_t)s->nreleases * sizeof(_PyJitLoc);
-            uint64_t rh = slice_hash(rbuf, rb);
-            if (slice_set_find(&rel_set, rbuf, rb, rh) == NULL) {
-                void *copy = _PyJitZone_Alloc(ir->zone, rb);
-                if (copy == NULL) {
-                    _PyJitAsm_Error(&c->a, "out of memory");
-                    *max_exits = 0;
-                    return 0;
-                }
-                memcpy(copy, rbuf, rb);
-                if (slice_set_add(c, &rel_set, copy, rb, rh) < 0) {
-                    *max_exits = 0;
-                    return 0;
-                }
+            int added = size_exit_slice(c, &rel_set, rbuf,
+                                        (size_t)s->nreleases * sizeof(_PyJitLoc));
+            if (added < 0) {
+                *max_exits = 0;
+                return 0;
+            }
+            if (added > 0) {
                 NEED(s->nreleases, _PyJitLoc);
             }
         }
@@ -1005,85 +1130,34 @@ exit_infos(_PyJitCodegen *c, uint32_t peel_inv_end)
         x->nframes = s->nframes;
         if (s->nframes != 0) {
             fill_exit_frames(c, s, fbuf);
-            size_t fb = (size_t)s->nframes * sizeof(_PyTraceExitFrame);
-            uint64_t fh = slice_hash(fbuf, fb);
-            const void *existing = slice_set_find(&frame_set, fbuf, fb, fh);
-            if (existing != NULL) {
-                x->frames = (_PyTraceExitFrame *)existing;
-            }
-            else {
-                x->frames = TAKE(c, s->nframes, _PyTraceExitFrame);
-                if (x->frames == NULL) {
-                    return -1;
-                }
-                memcpy(x->frames, fbuf, fb);
-                if (slice_set_add(c, &frame_set, x->frames, fb, fh) < 0) {
-                    return -1;
-                }
+            x->frames = INTERN_SLICE(c, &frame_set, fbuf, s->nframes,
+                                     _PyTraceExitFrame);
+            if (x->frames == NULL) {
+                return -1;
             }
         }
         uint32_t nh = fill_exit_homes(c, s, c->exits[e].at, hbuf);
         x->nhomes = nh;
         if (nh != 0) {
-            size_t hb = (size_t)nh * sizeof(_PyTraceExitHome);
-            uint64_t hh = slice_hash(hbuf, hb);
-            const void *existing = slice_set_find(&home_set, hbuf, hb, hh);
-            if (existing != NULL) {
-                x->homes = (_PyTraceExitHome *)existing;
-            }
-            else {
-                x->homes = TAKE(c, nh, _PyTraceExitHome);
-                if (x->homes == NULL) {
-                    return -1;
-                }
-                memcpy(x->homes, hbuf, hb);
-                if (slice_set_add(c, &home_set, x->homes, hb, hh) < 0) {
-                    return -1;
-                }
+            x->homes = INTERN_SLICE(c, &home_set, hbuf, nh, _PyTraceExitHome);
+            if (x->homes == NULL) {
+                return -1;
             }
         }
         if (s->nreleases != 0) {
             fill_exit_releases(c, s, rbuf);
-            size_t rb = (size_t)s->nreleases * sizeof(_PyJitLoc);
-            uint64_t rh = slice_hash(rbuf, rb);
-            const void *existing = slice_set_find(&rel_set, rbuf, rb, rh);
-            if (existing != NULL) {
-                x->releases = (_PyJitLoc *)existing;
-            }
-            else {
-                x->releases = TAKE(c, s->nreleases, _PyJitLoc);
-                if (x->releases == NULL) {
-                    return -1;
-                }
-                memcpy(x->releases, rbuf, rb);
-                if (slice_set_add(c, &rel_set, x->releases, rb, rh) < 0) {
-                    return -1;
-                }
+            x->releases = INTERN_SLICE(c, &rel_set, rbuf, s->nreleases,
+                                       _PyJitLoc);
+            if (x->releases == NULL) {
+                return -1;
             }
         }
         if (exit_cont(c, &c->exits[e], s, x) < 0) {
             return -1;
         }
     }
-    if (c->loop != UINT32_MAX) {
-        for (int e = 0; e < c->nexits; e++) {
-            if (!exits[e].peeled) {
-                continue;
-            }
-            for (int j = 0; j < c->nexits; j++) {
-                if (exits[j].peeled) {
-                    continue;
-                }
-                if (exits[j].word == exits[e].word &&
-                    exits[j].nframes == exits[e].nframes &&
-                    exits[j].kind != _PyJIT_SNAP_RAISE &&
-                    exits[j].kind != _PyJIT_SNAP_COMPLETE &&
-                    exits[j].kind != _PyJIT_SNAP_CONT) {
-                    exits[e].peeled_dup = 1;
-                    break;
-                }
-            }
-        }
+    if (c->loop != UINT32_MAX && classify_peeled_exit_dups(c, exits) < 0) {
+        return -1;
     }
     return 0;
 }

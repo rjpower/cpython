@@ -1,8 +1,12 @@
 /*
- * Owns the virtual-frame slot model, lazy materialization, and callee word expansion.
- * Layer 1 — expands analyzed callee words over virtual-frame slots inside the inliner.
- * Invariant — Mode-1 virtual slots materialize a real _PyInterpreterFrame before any frame-observing exit.
- * Excludes inline profitability analysis (inline_plan.c) and call-arm commit (inline_call.c).
+ * Virtual-frame slot model, lazy frame materialization, and callee word
+ * expansion for the Method-JIT inliner.
+ *
+ * Expands analyzed callee words directly over caller-owned virtual slots while
+ * enforcing alias-safe result publication and slot retirement; any exit that
+ * can observe a real _PyInterpreterFrame must materialize the virtual frame
+ * first. Profitability analysis lives in inline_plan.c and call-arm commit
+ * lives in inline_call.c.
  */
 
 #include "Python.h"
@@ -1434,6 +1438,46 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
     return fb_bid;
 }
 
+/* Ordered deduplicated set of nonlocal virtual-frame slots retired after an
+ * inlined builtin publishes its result. Excludes dst_slot so an aliasing
+ * argument cannot clobber the published result, clears every retired virtual
+ * slot before any close runs (so finalizers observe the post-call vframe),
+ * and emits closes in reverse order after closing old_dst. */
+typedef struct {
+    int slots[MJ_INLINE_MAX_ARGS + 2];
+    _PyJitRef values[MJ_INLINE_MAX_ARGS + 2];
+    int count;
+} MJInlineRetireList;
+
+static void
+inl_retire_take_slot(MJInlineRetireList *list, MJInlineCtx *ic,
+                     MJBlockEmit *be, int slot, int dst_slot,
+                     _PyJitRef zero_w)
+{
+    if (slot == dst_slot) {
+        return;
+    }
+    for (int i = 0; i < list->count; i++) {
+        if (list->slots[i] == slot) {
+            return;
+        }
+    }
+    assert(list->count < MJ_INLINE_MAX_ARGS + 2);
+    list->values[list->count] = _PyMethodInline_ReadVSlot(ic, be, slot);
+    list->slots[list->count++] = slot;
+    _PyMethodInline_WriteVSlot(ic, be, slot, zero_w);
+}
+
+static void
+inl_retire_close_all(const MJInlineRetireList *list, MJBlockEmit *be,
+                     _PyJitRef old_dst)
+{
+    _PyMethodJit_BeCloseEx(be, old_dst, 1);
+    for (int i = list->count - 1; i >= 0; i--) {
+        _PyMethodJit_BeCloseEx(be, list->values[i], 1);
+    }
+}
+
 static int32_t
 inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
 {
@@ -1634,45 +1678,26 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
     }
     else {
+        /* Publish the result before closing displaced owners so finalizers
+         * observe the updated destination slot; exclude dst_slot from operand
+         * retirement whenever an argument aliases the destination. */
         _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
         _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
 
-        _PyJitRef closes[MJ_INLINE_MAX_ARGS + 2];
-        int closed_slots[MJ_INLINE_MAX_ARGS + 2];
-        int ncloses = 0;
+        MJInlineRetireList retire = { .count = 0 };
         _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-        if (!fn_local && fn_slot != dst_slot) {
-            closes[ncloses] = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
-            closed_slots[ncloses++] = fn_slot;
-            _PyMethodInline_WriteVSlot(ic, be, fn_slot, zero_w);
+        if (!fn_local) {
+            inl_retire_take_slot(&retire, ic, be, fn_slot, dst_slot, zero_w);
         }
         int nops = _PyIR_CallSlotOperands(head[0]);
         for (int oi = 0; oi < nops; oi++) {
-            if (_PyIR_CallOperandIsLocal(head, oi)) {
-                continue;
+            if (!_PyIR_CallOperandIsLocal(head, oi)) {
+                inl_retire_take_slot(&retire, ic, be,
+                                     _PyIR_CallOperand(head, oi),
+                                     dst_slot, zero_w);
             }
-            int sl = _PyIR_CallOperand(head, oi);
-            if (sl == dst_slot) {
-                continue;
-            }
-            int dup = 0;
-            for (int ci = 0; ci < ncloses; ci++) {
-                if (closed_slots[ci] == sl) {
-                    dup = 1;
-                    break;
-                }
-            }
-            if (dup) {
-                continue;
-            }
-            closes[ncloses] = _PyMethodInline_ReadVSlot(ic, be, sl);
-            closed_slots[ncloses++] = sl;
-            _PyMethodInline_WriteVSlot(ic, be, sl, zero_w);
         }
-        _PyMethodJit_BeCloseEx(be, old_dst, 1);
-        for (int i = ncloses - 1; i >= 0; i--) {
-            _PyMethodJit_BeCloseEx(be, closes[i], 1);
-        }
+        inl_retire_close_all(&retire, be, old_dst);
     }
     if (m->failed) {
         return -2;

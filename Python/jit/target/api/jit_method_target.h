@@ -1,8 +1,13 @@
 /*
- * Owns the architecture-neutral Method-JIT backend emission, gate, OSR, and trampoline contract.
- * Layer 2 — isolates Python/jit/backends/<arch>/method.c from Python/jit/method/internal.h.
- * Invariant — backend method emitters depend only on core/api, ir/api, and target/api contracts.
- * Excludes Method-JIT CFG construction, passes, and generic block codegen, which live in Python/jit/method/.
+ * Architecture-neutral Method-JIT backend emission contract between
+ * method/codegen.c and backends/<arch>/method.c, covering word entries,
+ * fast/leaf entries, body gates, OSR stubs, terminators, call-patch planning,
+ * and shared exit trampolines.
+ *
+ * Keeps backend method emitters decoupled from Python/jit/method/internal.h:
+ * backends depend only on core/api, ir/api, and target/api headers. CFG
+ * construction, optimization passes, and generic block lowering live in
+ * Python/jit/method/.
  */
 
 #ifndef Py_JIT_TARGET_API_METHOD_TARGET_H
@@ -15,6 +20,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_ceval_jit.h"            // Py_IR_TAIL_CC, Py_IR_TAIL_PARAMS
 #include "pycore_interpframe_structs.h"  // _PyInterpreterFrame
 #include "pycore_ir.h"                   // _PyCodeExec, _PyIRWord
 #include "pycore_jit.h"                  // _PyJitUnit
@@ -411,6 +417,10 @@ extern int _PyMethodJit_FastDrain(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame,
                                   const _PyIRWord *resume_pc);
 
+/* Proven-null jit_entries handoff into the normal interpreter
+ * (defined in Python/ceval_evaluator.h). */
+extern Py_IR_TAIL_CC PyValue _PyEval_JitDispatchInterp(Py_IR_TAIL_PARAMS);
+
 /* Target-specific method-JIT codegen hooks (Python/jit/backends/<arch>/method.c) */
 enum {
     MJ_TRAMP_INTERPRET      = 1u << 0,
@@ -487,6 +497,132 @@ typedef struct {
     uint32_t ncall_patches;
     uint32_t call_patches_cap;
 } MJTrampolines;
+
+/* Append a direct-call patch site record to tramps->call_patches; the backend
+ * owns the architecture-specific branch/call instruction encoding and offset. */
+static inline void
+mj_record_call_patch(_PyJitCodegen *c, MJTrampolines *tramps,
+                     uint32_t call_off, int fb_lbl,
+                     _PyCodeExec *callee, MJCallPatchKind kind)
+{
+    if (tramps->ncall_patches == tramps->call_patches_cap) {
+        uint32_t want = tramps->call_patches_cap ? tramps->call_patches_cap * 2 : 8;
+        MJCallPatchEmit *more = _PyJitZone_Grow(
+            c->a.zone, tramps->call_patches,
+            (size_t)tramps->call_patches_cap * sizeof(MJCallPatchEmit),
+            (size_t)want * sizeof(MJCallPatchEmit));
+        if (more == NULL) {
+            _PyJitAsm_Error(&c->a, "out of memory");
+            return;
+        }
+        tramps->call_patches = more;
+        tramps->call_patches_cap = want;
+    }
+    tramps->call_patches[tramps->ncall_patches++] = (MJCallPatchEmit){
+        .call_off = call_off,
+        .fb_lbl = fb_lbl,
+        .callee = callee,
+        .kind = (uint8_t)kind,
+    };
+}
+
+/* Shared control-flow plan for MJ_TERM_EXIT_DISPATCH with fast_call == 1.
+ *
+ * State transitions shared by x86-64 and AArch64 fast-call lowering:
+ *   entry -> depth/lltrace guard -> [fallback_lbl]
+ *         -> tail_t2 mode: fast_mode == 2 check -> [try_fast1_lbl]
+ *                          call fast2 -> zero ret -> [bail_lbl]
+ *                          caller still tuple2? -> [box_t2_lbl] -> tail_t2_bid
+ *         -> unpack2 mode: call fast2 -> zero ret -> [bail_lbl]
+ *                          store 2 results (+ [reload_lbl] if pinned locals) -> ret2_bid
+ *         -> fast1 mode:   call fast1 -> zero ret -> [bail_lbl]
+ *                          store 1 result (+ [reload_lbl] if pinned locals) -> ret1_bid
+ *
+ * Allocates all required cold stub labels, appends the MJFastCallStub record,
+ * and marks required shared trampolines; backends consume the plan using their
+ * own calling conventions. Returns 0 on success, -1 on zone OOM. */
+typedef struct {
+    int has_tail_t2;
+    int has_u2;
+    _PyCodeExec *direct_callee;
+    int fallback_lbl;
+    int bail_lbl;
+    int try_fast1_lbl;
+    int reload_lbl;
+    int reload_back_lbl;
+    int box_t2_lbl;
+} MJFastCallPlan;
+
+static inline int
+_PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
+                             const MJBlock *b, MJTrampolines *tramps,
+                             MJFastCallPlan *out)
+{
+    if (tramps->nfast_stubs == tramps->fast_stubs_cap) {
+        uint32_t want = tramps->fast_stubs_cap ? tramps->fast_stubs_cap * 2 : 8;
+        MJFastCallStub *more = _PyJitZone_Grow(
+            c->a.zone, tramps->fast_stubs,
+            (size_t)tramps->fast_stubs_cap * sizeof(MJFastCallStub),
+            (size_t)want * sizeof(MJFastCallStub));
+        if (more == NULL) {
+            _PyJitAsm_Error(&c->a, "out of memory");
+            return -1;
+        }
+        tramps->fast_stubs = more;
+        tramps->fast_stubs_cap = want;
+    }
+    int has_tail_t2 = b->u.dispatch.tail_tuple2 &&
+                      b->u.dispatch.tail_t2_bid >= 0 && m->has_fast_tuple2;
+    int has_u2 = !has_tail_t2 && b->u.dispatch.has_unpack2 &&
+                 b->u.dispatch.ret2_bid >= 0;
+    _PyCodeExec *direct_callee = b->u.dispatch.direct_callee;
+    int fallback_lbl = _PyJitAsm_Label(&c->a);
+    int bail_lbl = _PyJitAsm_Label(&c->a);
+    int try_fast1_lbl = (has_u2 || has_tail_t2) ? _PyJitAsm_Label(&c->a) : -1;
+    if (direct_callee != NULL) {
+        if (tramps->fast1_fb_ret0_lbl < 0) {
+            tramps->fast1_fb_ret0_lbl = _PyJitAsm_Label(&c->a);
+        }
+        if ((has_u2 || has_tail_t2) && tramps->fast2_fb_ret0_lbl < 0) {
+            tramps->fast2_fb_ret0_lbl = _PyJitAsm_Label(&c->a);
+        }
+    }
+    int reload_lbl = (!has_tail_t2 && m->npinned_locals > 0)
+        ? _PyJitAsm_Label(&c->a) : -1;
+    int reload_back_lbl = (reload_lbl >= 0) ? _PyJitAsm_Label(&c->a) : -1;
+    int box_t2_lbl = (has_tail_t2 || has_u2) ? _PyJitAsm_Label(&c->a) : -1;
+    tramps->fast_stubs[tramps->nfast_stubs++] = (MJFastCallStub){
+        .fallback_lbl = fallback_lbl,
+        .bail_lbl = bail_lbl,
+        .try_fast1_lbl = try_fast1_lbl,
+        .reload_lbl = reload_lbl,
+        .reload_back_lbl = reload_back_lbl,
+        .box_t2_lbl = box_t2_lbl,
+        .direct_callee = direct_callee,
+        .ret_w = b->u.dispatch.ret_w,
+        .dst_slot = b->u.dispatch.dst_slot,
+        .direct_ret1 = b->u.dispatch.direct_ret1,
+        .ret1_bid = b->u.dispatch.ret1_bid,
+        .ret_tpl0 = b->u.dispatch.ret_tpl0,
+    };
+    tramps->used |= MJ_TRAMP_DISPATCH | MJ_TRAMP_FAST_BAIL |
+                    MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
+    if (box_t2_lbl >= 0) {
+        tramps->used |= MJ_TRAMP_RAISE_WORD;
+    }
+    *out = (MJFastCallPlan){
+        .has_tail_t2 = has_tail_t2,
+        .has_u2 = has_u2,
+        .direct_callee = direct_callee,
+        .fallback_lbl = fallback_lbl,
+        .bail_lbl = bail_lbl,
+        .try_fast1_lbl = try_fast1_lbl,
+        .reload_lbl = reload_lbl,
+        .reload_back_lbl = reload_back_lbl,
+        .box_t2_lbl = box_t2_lbl,
+    };
+    return 0;
+}
 
 typedef struct {
     int poll_lbl;

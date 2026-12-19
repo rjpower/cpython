@@ -1,8 +1,11 @@
 /*
- * Owns the target-neutral codegen, register-file, ABI, frame-layout, and runtime patching interface.
- * Layer 2 — defines the contract between target/{abi,alloc,backend}.c, tier drivers, and backends/<arch>/.
- * Invariant — a single target is compiled per build so all target hooks resolve directly to plain tables and functions.
- * Excludes tier-specific Method and Trace emission hooks, which live in jit_method_target.h and jit_trace_target.h.
+ * Target-neutral code generation contract connecting target/{abi,alloc,backend}.c,
+ * the Method and Trace drivers, and backends/<arch>/ (register file, calling
+ * conventions, _PyJitCodegen state, close-lowering plans, and code patching).
+ *
+ * Exactly one target architecture is compiled per build, so all target hooks
+ * resolve directly to plain functions and tables without indirect dispatch.
+ * Tier-specific hooks live in jit_method_target.h and jit_trace_target.h.
  */
 
 #ifndef Py_JIT_TARGET_API_TARGET_H
@@ -365,6 +368,52 @@ _PyJitCodegen_Uncounted(const _PyJitCodegen *c, _PyJitRef v)
 {
     return c->has_facts ? _PyJitFacts_Uncounted(&c->facts, v, c->at)
                         : (c->ir->ins[v].rep != _PyJIT_REP_WORD);
+}
+
+/* Shared close-lowering decision for own.Close across trace backends.
+ * Decides whether the value is uncounted (skip), creates the post-close
+ * finalizer-drain exit if the instruction carries a snapshot, and selects
+ * any type-specialized deallocator hint from IR flags or proven type facts. */
+typedef struct {
+    int exit_index;
+    uint8_t skip;
+    uint8_t nodrain;
+    uint8_t type_hint;
+} JitClosePlan;
+
+static inline JitClosePlan
+_PyJitCodegen_PlanClose(_PyJitCodegen *c, _PyJitRef k,
+                        const _PyJitIns *ins, _PyJitRef v)
+{
+    JitClosePlan plan = { .exit_index = -1, .skip = 0, .nodrain = 0, .type_hint = 0 };
+    if (_PyJitCodegen_Uncounted(c, v)) {
+        plan.skip = 1;
+        return plan;
+    }
+    if (ins->snap != _PyJIT_NO_SNAP) {
+        plan.exit_index = _PyJitCodegen_NewExit(c, ins->snap);
+        if (c->a.failed) {
+            plan.skip = 1;
+            return plan;
+        }
+    }
+    plan.nodrain = (ins->imm & _PyJIT_CLOSE_NODRAIN) ? 1 : 0;
+#if defined(Py_REF_DEBUG) || defined(Py_TRACE_REFS)
+    (void)k;
+#else
+    uint8_t typed = _PyJitClose_TypeHint(ins->imm);
+    if (typed == 0 && c->has_facts) {
+        const void *tp = _PyJitFacts_Type(&c->facts, v, k);
+        if (tp == (const void *)&PyTuple_Type) {
+            typed = _PyJIT_CLOSE_TYPE_TUPLE;
+        }
+        else if (tp == (const void *)&PyUnicode_Type) {
+            typed = _PyJIT_CLOSE_TYPE_UNICODE;
+        }
+    }
+    plan.type_hint = typed;
+#endif
+    return plan;
 }
 
 /* Whether a flag-producing instruction k may leave its result in CPU flags

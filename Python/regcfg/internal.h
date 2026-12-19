@@ -27,9 +27,20 @@
         return ERROR;       \
     }
 
+typedef struct {
+    int container;          // virtual register holding the staged tuple
+    int refcnt;             // lazy stack entries still referencing container
+} _PyRegLazyContainer;
+
+typedef struct {
+    int cid;                // index into lazy_containers
+    int index;              // element index in target order (0 .. count - 1)
+} _PyRegLazyItem;
+
 /* The translator's per-function working state (Python/regcfg/translate.c,
  * Python/regcfg/rules.c).  It keeps, only while translation runs, the stack
- * of value identities: the virtual register at each stack position. */
+ * of value identities: the virtual register at each stack position, or a
+ * negative sentinel -(lazy_idx + 1) for a deferred wide-unpack element. */
 struct _PyRegTr {
     _PyRegCfg *cfg;
     _PyRegOp *ops;          // the translated ops
@@ -75,6 +86,17 @@ struct _PyRegTr {
     int *copies;
     int ncopies;
     int acopies;
+    /* Deferred wide-unpack state: staged tuple containers and lazy entries
+     * pushed onto stack[] as negative sentinels -(idx + 1). */
+    _PyRegLazyContainer *lazy_containers;
+    int nlazy_containers;
+    int alazy_containers;
+    int nlazy_containers_live;
+    _PyRegLazyItem *lazy_items;
+    int nlazy_items;
+    int alazy_items;
+    int nlazy_live;
+    int suppress_recipe;    // nonzero while materializing below handler base
 };
 
 /* Whether op jumps to its target.  END_ASYNC_FOR names the SEND of its
@@ -180,6 +202,12 @@ void _PyRegTr_NoteOp(_PyRegTr *t, const _PyRegOp *op);
 int _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
                                const int *pos, int nuses, int ntaken,
                                int nstack);
+int _PyRegTr_EmitIntConst(_PyRegTr *t, const _PyRegOp *src, int64_t val,
+                          int *dst);
+int _PyRegTr_PushLazyUnpack(_PyRegTr *t, int container, int count);
+int _PyRegTr_DupLazy(_PyRegTr *t, int sentinel);
+int _PyRegTr_PopLazy(_PyRegTr *t, const _PyRegOp *src);
+int _PyRegTr_MaterializePos(_PyRegTr *t, const _PyRegOp *src, int pos);
 
 /* Python/regcfg/rules.c */
 extern const _PyRegRule _PyRegCfg_Rules[256];

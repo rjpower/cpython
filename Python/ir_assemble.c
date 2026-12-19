@@ -1199,10 +1199,13 @@ prepare_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
             }
             else if (fmt->operands == _PyIR_OPERANDS_SPANS) {
                 int n = span_nelems(cfg, op);
-                if (n > 2 * IR_FIELD_MAX) {
+                if (n < 0 || n > 2 * IR_FIELD_MAX) {
                     return too_large("parallel move", n);
                 }
                 nw = span_word_count(fmt, n);
+            }
+            if (nw < 0 || nw > INT16_MAX) {
+                return too_large("instruction words", nw);
             }
             op->nwords = (int16_t)nw;
             word += nw;

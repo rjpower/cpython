@@ -522,6 +522,10 @@ _PyRegTr_Push(_PyRegTr *t, int id)
     const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     RETURN_IF_ERROR(tr_grow((void **)&t->stack, &t->astack, t->sp + 2,
                             sizeof(int), sbuf->stack));
+    if (id < 0) {
+        t->stack[t->sp++] = id;
+        return SUCCESS;
+    }
     if (t->sp + 1 > t->apos && t->sp < IR_MAX_SLOTS) {
         RETURN_IF_ERROR(tr_ensure_pos(t, t->sp + 1));
     }
@@ -699,6 +703,13 @@ bind_edge(_PyRegTr *t, int depth, const _PyRegOp *src)
     const RegTrStackBuf *sbuf = (const RegTrStackBuf *)t->sbuf;
     // Code that never runs may name a handler deeper than its stack
     int n = Py_MIN(depth, t->sp);
+    if (t->nlazy_live > 0) {
+        for (int k = 0; k < n; k++) {
+            if (t->stack[k] < 0) {
+                RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, k));
+            }
+        }
+    }
     RETURN_IF_ERROR(tr_grow((void **)&t->mv, &t->amv, Py_MAX(2 * n, 1),
                             sizeof(int), sbuf->mv));
     t->nmv = 0;
@@ -766,6 +777,13 @@ static int
 new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
        _PyRegOp **result)
 {
+    if (nuses < 0 || nuses > INT16_MAX || ndefs < 0 || ndefs > INT16_MAX) {
+        PyErr_Format(PyExc_RuntimeError,
+                     "code object too large: instruction operand count "
+                     "(%d inputs, %d outputs) exceeds the register IR limit",
+                     nuses, ndefs);
+        return ERROR;
+    }
     _PyRegCfg *cfg = t->cfg;
     int in, out;
     int total = nuses + ndefs;
@@ -793,7 +811,9 @@ new_op(_PyRegTr *t, const _PyRegOp *src, int nuses, int ndefs,
     op->nout = (int16_t)ndefs;
     op->nrecipe = 0;
     cold->recipe = 0;
-    op->depth = t->sp;
+    op->depth = t->nlazy_live
+        ? (t->sp - t->nlazy_live + t->nlazy_containers_live)
+        : t->sp;
     *result = op;
     return SUCCESS;
 }
@@ -894,11 +914,20 @@ _PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
                     const int *uses, int nuses, int ntaken, const int *defs,
                     int ndefs, _PyRegOp **result)
 {
+    if (nuses < 0 || ntaken < 0 || ntaken > nuses || ndefs < 0) {
+        PyErr_SetString(PyExc_SystemError, "invalid register op operand count");
+        return ERROR;
+    }
+#ifndef NDEBUG
+    for (int k = 0; k < nuses; k++) {
+        assert(uses[k] >= 0);
+    }
+#endif
     _PyRegCfg *cfg = t->cfg;
     regtr_assert_uses_live(t, uses, nuses);
     // An op that may raise carries its handler's recipe
     t->nrec = 0;
-    if (src->except >= 0) {
+    if (src->except >= 0 && !t->suppress_recipe) {
         RETURN_IF_ERROR(handler_recipe(t, _PyRegCfg_HandlerBase(cfg, src->except)));
     }
     int nrec = t->nrec;
@@ -927,6 +956,228 @@ _PyRegTr_EmitTaking(_PyRegTr *t, const _PyRegOp *src, int opcode,
     op->nrecipe = (int16_t)nrec;
     if (result != NULL) {
         *result = op;
+    }
+    return SUCCESS;
+}
+
+/* Materialize a non-negative integer constant (up to 48 bits) using
+ * Const.Small and 16-bit shift/or ops without mutating co_consts. */
+int
+_PyRegTr_EmitIntConst(_PyRegTr *t, const _PyRegOp *src, int64_t val, int *dst)
+{
+    assert(val >= 0);
+    int shifts[3];
+    int chunks[3];
+    int nchunks = 0;
+    uint64_t u = (uint64_t)val;
+    if (u > 0xFFFFFFFFULL) {
+        chunks[nchunks] = (int)((u >> 32) & 0xFFFFu);
+        shifts[nchunks++] = 32;
+    }
+    if (u > 0xFFFFULL) {
+        chunks[nchunks] = (int)((u >> 16) & 0xFFFFu);
+        shifts[nchunks++] = 16;
+    }
+    chunks[nchunks] = (int)(u & 0xFFFFu);
+    shifts[nchunks++] = 0;
+
+    int acc;
+    _PyRegOp *op;
+    RETURN_IF_ERROR(_PyRegTr_Fresh(t, &acc));
+    RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_SELECT_Const_small,
+                                  NULL, 0, &acc, 1, &op));
+    op->oparg = chunks[0];
+    op->target = -1;
+    op->flags = 0;
+    for (int c = 1; c < nchunks; c++) {
+        (void)shifts[c];
+        int sh_reg, shifted;
+        RETURN_IF_ERROR(_PyRegTr_Fresh(t, &sh_reg));
+        RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_SELECT_Const_small,
+                                      NULL, 0, &sh_reg, 1, &op));
+        op->oparg = 16;
+        op->target = -1;
+        op->flags = 0;
+        int sh_uses[2] = {acc, sh_reg};
+        RETURN_IF_ERROR(_PyRegTr_Fresh(t, &shifted));
+        RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_Binary_Generic,
+                                      sh_uses, 2, &shifted, 1, &op));
+        op->oparg = NB_LSHIFT;
+        op->target = -1;
+        op->flags = 0;
+        acc = shifted;
+        if (chunks[c] != 0) {
+            int lo_reg, combined;
+            RETURN_IF_ERROR(_PyRegTr_Fresh(t, &lo_reg));
+            RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_SELECT_Const_small,
+                                          NULL, 0, &lo_reg, 1, &op));
+            op->oparg = chunks[c];
+            op->target = -1;
+            op->flags = 0;
+            int or_uses[2] = {acc, lo_reg};
+            RETURN_IF_ERROR(_PyRegTr_Fresh(t, &combined));
+            RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_Binary_Generic,
+                                          or_uses, 2, &combined, 1, &op));
+            op->oparg = NB_OR;
+            op->target = -1;
+            op->flags = 0;
+            acc = combined;
+        }
+    }
+    *dst = acc;
+    return SUCCESS;
+}
+
+int
+_PyRegTr_PushLazyUnpack(_PyRegTr *t, int container, int count)
+{
+    assert(count > 0);
+    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->lazy_containers,
+                                   &t->alazy_containers,
+                                   t->nlazy_containers + 1,
+                                   sizeof(_PyRegLazyContainer)));
+    int cid = t->nlazy_containers++;
+    t->lazy_containers[cid] = (_PyRegLazyContainer){
+        .container = container,
+        .refcnt = count,
+    };
+    t->nlazy_containers_live++;
+    RETURN_IF_ERROR(_PyRegCfg_Grow((void **)&t->lazy_items,
+                                   &t->alazy_items,
+                                   t->nlazy_items + count,
+                                   sizeof(_PyRegLazyItem)));
+    int base = t->nlazy_items;
+    t->nlazy_items += count;
+    for (int k = 0; k < count; k++) {
+        t->lazy_items[base + k] = (_PyRegLazyItem){
+            .cid = cid,
+            .index = count - 1 - k,
+        };
+        RETURN_IF_ERROR(_PyRegTr_Push(t, -(base + k + 1)));
+    }
+    t->nlazy_live += count;
+    return SUCCESS;
+}
+
+int
+_PyRegTr_DupLazy(_PyRegTr *t, int sentinel)
+{
+    assert(sentinel < 0);
+    int idx = -(sentinel + 1);
+    assert(idx >= 0 && idx < t->nlazy_items);
+    int cid = t->lazy_items[idx].cid;
+    t->lazy_containers[cid].refcnt++;
+    t->nlazy_live++;
+    return _PyRegTr_Push(t, sentinel);
+}
+
+int
+_PyRegTr_PopLazy(_PyRegTr *t, const _PyRegOp *src)
+{
+    assert(t->sp >= 1 && t->stack[t->sp - 1] < 0);
+    int sentinel = t->stack[t->sp - 1];
+    int idx = -(sentinel + 1);
+    assert(idx >= 0 && idx < t->nlazy_items);
+    _PyRegLazyContainer *c = &t->lazy_containers[t->lazy_items[idx].cid];
+    assert(c->refcnt > 0);
+    c->refcnt--;
+    t->nlazy_live--;
+    if (c->refcnt == 0) {
+        t->nlazy_containers_live--;
+        _PyRegOp *op;
+        RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_Retire_Close,
+                                      &c->container, 1, NULL, 0, &op));
+        op->oparg = 0;
+        op->target = -1;
+        op->flags = 0;
+    }
+    else {
+        int src_lineno = _PyRegTr_SrcCold(t, src)->loc.lineno;
+        int redundant = t->nops > t->block_op &&
+                        t->ops[t->nops - 1].opcode == NOP &&
+                        t->ops[t->nops - 1].except == src->except &&
+                        t->op_cold[t->nops - 1].loc.lineno == src_lineno;
+        if (!redundant) {
+            _PyRegOp *op;
+            RETURN_IF_ERROR(_PyRegTr_Emit(t, src, NOP, NULL, 0, NULL, 0, &op));
+            op->oparg = 0;
+            op->target = -1;
+            op->flags = 0;
+        }
+    }
+    return _PyRegTr_Pop(t, 1, NULL);
+}
+
+int
+_PyRegTr_MaterializePos(_PyRegTr *t, const _PyRegOp *src, int pos)
+{
+    if (pos < 0 || pos >= t->sp || t->stack[pos] >= 0) {
+        return SUCCESS;
+    }
+    int sentinel = t->stack[pos];
+    int idx = -(sentinel + 1);
+    assert(idx >= 0 && idx < t->nlazy_items);
+    _PyRegLazyItem item = t->lazy_items[idx];
+    _PyRegLazyContainer *c = &t->lazy_containers[item.cid];
+    assert(c->refcnt > 0);
+    int saved_suppress = t->suppress_recipe;
+    if (src->except >= 0) {
+        int hbase = Py_MIN(_PyRegCfg_HandlerBase(t->cfg, src->except), t->sp);
+        for (int k = 0; k < hbase; k++) {
+            if (t->stack[k] < 0) {
+                t->suppress_recipe = 1;
+                break;
+            }
+        }
+    }
+    c->refcnt--;
+    if (c->refcnt == 0) {
+        t->nlazy_containers_live--;
+    }
+    int src_container = c->container;
+    int err = SUCCESS;
+    if (c->refcnt > 0) {
+        int copy_reg;
+        _PyRegOp *copy_op;
+        err = _PyRegTr_Fresh(t, &copy_reg);
+        if (err == SUCCESS) {
+            err = _PyRegTr_EmitTaking(t, src, ROP_SELECT_Move_copy,
+                                      &c->container, 1, 0, &copy_reg, 1, &copy_op);
+            if (err == SUCCESS) {
+                copy_op->oparg = 0;
+                copy_op->target = -1;
+                copy_op->flags = 0;
+                src_container = copy_reg;
+            }
+        }
+    }
+    int idx_reg = -1;
+    if (err == SUCCESS) {
+        err = _PyRegTr_EmitIntConst(t, src, (int64_t)item.index, &idx_reg);
+    }
+    int val_reg = -1;
+    if (err == SUCCESS) {
+        err = _PyRegTr_Fresh(t, &val_reg);
+    }
+    if (err == SUCCESS) {
+        int uses[2] = {src_container, idx_reg};
+        _PyRegOp *get_op;
+        err = _PyRegTr_Emit(t, src, ROP_OP_GetItem_Generic,
+                            uses, 2, &val_reg, 1, &get_op);
+        if (err == SUCCESS) {
+            get_op->oparg = 0;
+            get_op->target = -1;
+            get_op->flags = 0;
+        }
+    }
+    t->suppress_recipe = saved_suppress;
+    if (err != SUCCESS) {
+        return err;
+    }
+    t->stack[pos] = val_reg;
+    t->nlazy_live--;
+    if (pos < IR_MAX_SLOTS && val_reg >= _PyReg_FRESH0(t->cfg)) {
+        t->natural[val_reg - _PyReg_FRESH0(t->cfg)] = pos;
     }
     return SUCCESS;
 }
@@ -1049,6 +1300,13 @@ int
 _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
                     const int *pos, int nuses, int ntaken, int nstack)
 {
+    if (t->nlazy_live > 0) {
+        for (int k = 0; k < t->sp; k++) {
+            if (t->stack[k] < 0) {
+                RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, k));
+            }
+        }
+    }
     _PyRegCfg *cfg = t->cfg;
     int depth = t->sp;
     // Every handler finds its parameters before the op can raise: renamed
@@ -1236,8 +1494,53 @@ static void
 mark_maybe(_PyRegTr *t, int depth)
 {
     for (int k = 0; k < depth && k < t->sp && k < IR_MAX_SLOTS; k++) {
-        if (_PyRegTr_MaybeAbsent(t, t->stack[k])) {
+        if (t->stack[k] >= 0 && _PyRegTr_MaybeAbsent(t, t->stack[k])) {
             t->maybe_pos[k] = 1;
+        }
+    }
+}
+
+static int
+materialize_instr_inputs(_PyRegTr *t, const _PyRegOp *instr)
+{
+    int op = instr->opcode;
+    if (op == POP_TOP || op == SWAP || op == COPY) {
+        return SUCCESS;
+    }
+    switch (op) {
+        case LIST_APPEND:
+        case SET_ADD:
+        case MAP_ADD:
+        case LIST_EXTEND:
+        case SET_UPDATE:
+        case DICT_UPDATE:
+        case DICT_MERGE: {
+            int popped = op == MAP_ADD ? 2 : 1;
+            int container = t->sp - popped - instr->oparg;
+            if (op == DICT_MERGE) {
+                RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, container - 3));
+            }
+            RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, container));
+            for (int k = 0; k < popped; k++) {
+                RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, t->sp - 1 - k));
+            }
+            return SUCCESS;
+        }
+        case WITH_EXCEPT_START:
+            RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, t->sp - 5));
+            RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, t->sp - 4));
+            return _PyRegTr_MaterializePos(t, instr, t->sp - 1);
+        default: {
+            int popped = tr_num_popped(op, instr->oparg);
+            int ninputs = _PyRegCfg_FormatOf(op)->ninputs;
+            int nread = Py_MAX(popped, ninputs);
+            int lo = Py_MAX(0, t->sp - nread);
+            for (int k = t->sp - 1; k >= lo; k--) {
+                if (t->stack[k] < 0) {
+                    RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, instr, k));
+                }
+            }
+            return SUCCESS;
         }
     }
 }
@@ -1248,6 +1551,9 @@ translate_instr(_PyRegTr *t, const _PyRegOp *instr)
     _PyRegRule rule = instr->opcode > 255 ? NULL : _PyRegCfg_Rules[instr->opcode];
     if (rule == NULL) {
         rule = _PyRegCfg_RuleRefuse;
+    }
+    if (t->nlazy_live > 0) {
+        RETURN_IF_ERROR(materialize_instr_inputs(t, instr));
     }
     t->src_sp = t->sp;
     // The edges of instr: its handler's, and its jump's
@@ -1303,6 +1609,9 @@ hoist_edge(_PyRegTr *t, const _PyRegOp *cmp, const _PyRegOp *branch,
 {
     _PyRegCfg *cfg = t->cfg;
     *stood = 0;
+    if (t->nlazy_live > 0) {
+        return SUCCESS;
+    }
     int below = Py_MIN(t->sp - _PyOpcode_num_popped(cmp->opcode, cmp->oparg),
                        t->sp);
     for (int j = below; j < t->sp; j++) {
@@ -1451,6 +1760,8 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
             t.region_op = t.nops;
             t.permuted = 0;
             t.ncopies = 0;
+            t.nlazy_live = 0;
+            t.nlazy_containers_live = 0;
             int used = Py_MIN(Py_MAX(t.touched, blk->startdepth) + 1,
                               IR_MAX_SLOTS);
             if (used > t.apos) {
@@ -1541,6 +1852,8 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
         PyMem_Free(t.maybe_pos);
     }
     PyMem_Free(t.copies);
+    PyMem_Free(t.lazy_containers);
+    PyMem_Free(t.lazy_items);
     if (err != SUCCESS) {
         PyMem_Free(t.ops);
         PyMem_Free(t.op_cold);

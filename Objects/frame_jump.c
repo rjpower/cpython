@@ -1915,6 +1915,309 @@ register_saved_locals_plan(_PyInterpreterFrame *frame, int target,
     return 1;
 }
 
+enum {
+    DEF_ORIGIN_UNREACHED = -2,
+    DEF_ORIGIN_AMBIGUOUS = -1,
+    DEF_ORIGIN_NONE = 0,
+};
+
+static int
+register_def_origin_join(int *stored, const int *incoming, int nt)
+{
+    int changed = 0;
+    for (int j = 0; j < nt; j++) {
+        if (stored[j] == DEF_ORIGIN_UNREACHED) {
+            stored[j] = incoming[j];
+            changed = 1;
+        }
+        else if (stored[j] != incoming[j] && stored[j] != DEF_ORIGIN_AMBIGUOUS) {
+            stored[j] = DEF_ORIGIN_AMBIGUOUS;
+            changed = 1;
+        }
+    }
+    return changed;
+}
+
+static int
+register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
+                           int *origins, int *scratch)
+{
+    const _PyIRWord *wp = &_PyCode_IRWords(code)[pc];
+    _PyIRWord word = *wp;
+    if (_PyIR_IsMoveWord(word)) {
+        int copy = IR_HANDLER(word) == ROP_SELECT_Move_copy;
+        for (int j = 0; j < nt; j++) {
+            int home = nl + j;
+            int from = _PyIR_MoveGives(wp, home) - nl;
+            scratch[j] = from >= 0 && from < nt ? origins[from]
+                       : (!copy && _PyIR_MoveReads(wp, home)) ? DEF_ORIGIN_NONE
+                       : origins[j];
+        }
+        memcpy(origins, scratch, (size_t)nt * sizeof(int));
+        return 0;
+    }
+    int handler = IR_HANDLER(word);
+    int family = _PyIR_HandlerFamily[handler];
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    if (family == IR_FAMILY_ForIter) {
+        int base = (int)IR_B(word) - nl;
+        int item = (int)IR_A(word) - nl;
+        if (edge == 0) {
+            if (base >= 0 && base + 1 < nt) {
+                origins[base + 1] = origins[base] > 0 ? (pc + 1) : DEF_ORIGIN_AMBIGUOUS;
+            }
+            if (item >= 0 && item < nt) {
+                origins[item] = pc + 1;
+            }
+        }
+        else {
+            if (base >= 0 && base < nt) {
+                origins[base] = DEF_ORIGIN_NONE;
+            }
+            if (base + 1 >= 0 && base + 1 < nt) {
+                origins[base + 1] = DEF_ORIGIN_NONE;
+            }
+        }
+        return 0;
+    }
+    if (_PyIR_IsCallWord(word)) {
+        for (int j = 0; j < nt; j++) {
+            int nullable;
+            if (_PyIR_CallReadsOperandHome(wp, nl + j, &nullable)) {
+                origins[j] = DEF_ORIGIN_NONE;
+            }
+        }
+    }
+    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+        int nspans = _PyIR_SpanCountFields(fmt);
+        for (int k = 0; k < nspans; k++) {
+            int first, is_source;
+            int count = _PyIR_SpanBounds(wp, handler, k, &first, &is_source);
+            if (!is_source) {
+                continue;
+            }
+            for (int q = 0; q < count; q++) {
+                int j = _PyIR_SpanElement(wp, handler, first + q) - nl;
+                if (j >= 0 && j < nt) {
+                    origins[j] = DEF_ORIGIN_NONE;
+                }
+            }
+        }
+    }
+    _PyIRHomes view;
+    _PyIR_WordHomes(word, &view);
+    for (int h = 0; h < _PyIR_HOMES; h++) {
+        int home = view.slot[h];
+        int j = home - nl;
+        if (j < 0 || j >= nt) {
+            continue;
+        }
+        int after = _PyIR_HomeAfter(&view, edge, home);
+        if (after == _PyIR_HOME_DEFINE) {
+            origins[j] = pc + 1;
+        }
+        else if (after == _PyIR_HOME_VACATE) {
+            origins[j] = DEF_ORIGIN_NONE;
+        }
+        else if (after == _PyIR_HOME_UNKNOWN) {
+            origins[j] = DEF_ORIGIN_AMBIGUOUS;
+        }
+    }
+    if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+        int nspans = _PyIR_SpanCountFields(fmt);
+        for (int k = 0; k < nspans; k++) {
+            int first, is_source;
+            int count = _PyIR_SpanBounds(wp, handler, k, &first, &is_source);
+            if (is_source) {
+                continue;
+            }
+            for (int q = 0; q < count; q++) {
+                int j = _PyIR_SpanElement(wp, handler, first + q) - nl;
+                if (j >= 0 && j < nt) {
+                    origins[j] = pc + 1;
+                }
+            }
+        }
+    }
+    if ((fmt->effects & _PyIR_PUSHES_FRAME) &&
+        !_PyIR_CALL_SHAPED(fmt->operands) &&
+        !register_operator_frame(word))
+    {
+        int window = _PyIR_HomeGroup(&view);
+        int start = window < 0 ? 0 : Py_MAX(window - nl, 0);
+        for (int j = start; j < nt; j++) {
+            origins[j] = DEF_ORIGIN_AMBIGUOUS;
+        }
+    }
+    return 0;
+}
+
+static void
+register_def_origin_unwind(_PyFrameJumpAnalysis *analysis, int *origins,
+                           int slot, int lasti, const int32_t *recipe)
+{
+    int nl = analysis->nl, nt = analysis->nt;
+    if (recipe != NULL) {
+        register_apply_recipe(origins, nl, recipe);
+    }
+    for (int j = Py_MAX(slot - lasti - nl, 0); j < nt; j++) {
+        origins[j] = DEF_ORIGIN_NONE;
+    }
+    if (slot - nl >= 0 && slot - nl < nt) {
+        origins[slot - nl] = DEF_ORIGIN_AMBIGUOUS;
+    }
+    if (lasti && slot - 1 - nl >= 0 && slot - 1 - nl < nt) {
+        origins[slot - 1 - nl] = DEF_ORIGIN_AMBIGUOUS;
+    }
+}
+
+/* Prove that every temporary register required at `target` (and not already
+ * preserved by an enclosing exception-context proof) holds the exact same
+ * definite producer owner at `current`, such as a `for` loop iterator pair
+ * or a `with` block's `__exit__` method and receiver, within the same
+ * enclosing exception-handler region. */
+static int
+register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
+                              int target, _PyFrameJumpAnalysis *analysis,
+                              _PyFrameJumpPlan *plan)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    int n = analysis->n, nl = analysis->nl, nt = analysis->nt;
+    if (nt <= 0) {
+        return 1;
+    }
+    _PyIRExceptionEntry cur_h = analysis->handlers[current];
+    _PyIRExceptionEntry tgt_h = analysis->handlers[target];
+    if (cur_h.target != tgt_h.target ||
+        (cur_h.target >= 0 &&
+         (cur_h.slot != tgt_h.slot || cur_h.lasti != tgt_h.lasti ||
+          cur_h.recipe != tgt_h.recipe)))
+    {
+        return 0;
+    }
+    for (size_t w = 0; w < analysis->stride; w++) {
+        if (analysis->required[(size_t)current * analysis->stride + w] !=
+            analysis->required[(size_t)target * analysis->stride + w])
+        {
+            return 0;
+        }
+    }
+    if ((size_t)nt > (16 * 1024 * 1024) / sizeof(int) ||
+        (size_t)Py_MAX(n, 1) > (16 * 1024 * 1024) / (sizeof(int) * (size_t)nt))
+    {
+        return 0;
+    }
+    size_t total = (size_t)Py_MAX(n, 1) * (size_t)nt;
+    int *def_origins = PyMem_New(int, total);
+    int *work = PyMem_New(int, (size_t)nt);
+    int *scratch = PyMem_New(int, (size_t)nt);
+    int *err_work = PyMem_New(int, (size_t)nt);
+    if (def_origins == NULL || work == NULL || scratch == NULL || err_work == NULL) {
+        PyMem_Free(def_origins);
+        PyMem_Free(work);
+        PyMem_Free(scratch);
+        PyMem_Free(err_work);
+        PyErr_NoMemory();
+        return -1;
+    }
+    for (size_t idx = 0; idx < total; idx++) {
+        def_origins[idx] = DEF_ORIGIN_UNREACHED;
+    }
+    for (int j = 0; j < nt; j++) {
+        def_origins[j] = DEF_ORIGIN_NONE;
+    }
+    bool changed;
+    do {
+        changed = false;
+        for (int i = 0; i < n; i++) {
+            const int *before = def_origins + (size_t)i * nt;
+            if (before[0] == DEF_ORIGIN_UNREACHED) {
+                continue;
+            }
+            _PyIRExceptionEntry handler = analysis->handlers[i];
+            if (handler.target >= 0) {
+                memcpy(err_work, before, (size_t)nt * sizeof(int));
+                register_def_origin_unwind(analysis, err_work, handler.slot,
+                                           handler.lasti,
+                                           _PyIR_Recipe(_PyCode_IR(code), handler.recipe));
+                changed |= register_def_origin_join(
+                    def_origins + (size_t)handler.target * nt, err_work, nt);
+            }
+            int next[2];
+            register_resume_successors(code, i, next);
+            for (int k = 0; k < 2; k++) {
+                if (next[k] < 0 || next[k] >= n) {
+                    continue;
+                }
+                memcpy(work, before, (size_t)nt * sizeof(int));
+                register_def_origin_normal(code, i, k, nl, nt, work, scratch);
+                changed |= register_def_origin_join(
+                    def_origins + (size_t)next[k] * nt, work, nt);
+                for (int r = analysis->source_heads[i]; r >= 0;
+                     r = analysis->source_next[r])
+                {
+                    _PyIRRecoveryEvent event = analysis->source_events[r];
+                    if (event.edge == k && event.handler >= 0) {
+                        memcpy(err_work, work, (size_t)nt * sizeof(int));
+                        register_def_origin_unwind(analysis, err_work,
+                                                   event.exc_slot, event.lasti,
+                                                   _PyIR_Recipe(_PyCode_IR(code), event.recipe));
+                        changed |= register_def_origin_join(
+                            def_origins + (size_t)event.handler * nt, err_work, nt);
+                    }
+                }
+            }
+        }
+    } while (changed);
+
+    const int *cur_defs = def_origins + (size_t)current * nt;
+    const int *tgt_defs = def_origins + (size_t)target * nt;
+    int ok = 1;
+    if (cur_defs[0] == DEF_ORIGIN_UNREACHED || tgt_defs[0] == DEF_ORIGIN_UNREACHED) {
+        ok = 0;
+    }
+    for (int j = 0; ok && j < nt; j++) {
+        uint64_t bit = (uint64_t)1 << (j % 64);
+        if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit)) {
+            continue;
+        }
+        if (_PyFrameJump_PlanHas(plan, j)) {
+            continue;
+        }
+        if (analysis->null_states != NULL && analysis->null_required != NULL &&
+            analysis->value_required != NULL &&
+            !(analysis->value_required[(size_t)target * analysis->stride + j / 64] & bit) &&
+            (analysis->null_required[(size_t)target * analysis->stride + j / 64] & bit))
+        {
+            if (PyValue_IsNull(frame->slots[nl + j]) &&
+                (analysis->null_states[(size_t)current * analysis->stride + j / 64] & bit))
+            {
+                continue;
+            }
+            ok = 0;
+            break;
+        }
+        int origin = tgt_defs[j];
+        if (origin <= 0 || cur_defs[j] != origin) {
+            ok = 0;
+            break;
+        }
+        int producer_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[origin - 1])];
+        if (producer_fam == IR_FAMILY_ExceptEnter ||
+            producer_fam == IR_FAMILY_SaveLocal)
+        {
+            ok = 0;
+            break;
+        }
+        plan->preserve[j / 64] |= bit;
+    }
+    PyMem_Free(def_origins);
+    PyMem_Free(work);
+    PyMem_Free(scratch);
+    PyMem_Free(err_work);
+    return ok;
+}
+
 int
 _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
                      _PyFrameJumpAnalysis *analysis,
@@ -1982,6 +2285,14 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
              * Every target input and protocol obligation was proved above. */
             return 1;
         }
+        if (phase.kind == _PY_FRAME_JUMP_PRE_WORD && phase.pc == current) {
+            int preserved = register_preserved_temps_plan(
+                frame, current, target, analysis, plan);
+            if (preserved != 0) {
+                return preserved;
+            }
+            memset(plan->preserve, 0, plan->stride * sizeof(uint64_t));
+        }
         int pair;
         /* The existing FOR dynamic-phase proof has ordinary edges only.
          * Keep that adapter bounded until its own exceptional survival proof
@@ -2034,6 +2345,23 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         }
         if (!found) {
             return 0;
+        }
+    }
+    if (phase.kind == _PY_FRAME_JUMP_PRE_WORD && phase.pc == current) {
+        bool extra_needed = false;
+        for (size_t j = 0; j < analysis->stride; j++) {
+            uint64_t needs = analysis->required[(size_t)target * analysis->stride + j];
+            if (needs & ~plan->preserve[j]) {
+                extra_needed = true;
+                break;
+            }
+        }
+        if (extra_needed) {
+            int preserved = register_preserved_temps_plan(
+                frame, current, target, analysis, plan);
+            if (preserved <= 0) {
+                return preserved;
+            }
         }
     }
     for (size_t j = 0; j < analysis->stride; j++) {

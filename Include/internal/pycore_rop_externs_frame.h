@@ -481,6 +481,12 @@ PyAPI_FUNC(PyValue) _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id, PyValue x);
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicImportStar(PyThreadState *tstate, PyValue x);
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicStopIteration(PyThreadState *tstate, PyValue x);
+/* Private Intrinsic.Unary selector used by wide-unpack lowering in
+ * Python/regcfg/rules.c to stage an arbitrary iterable (passed as a 2-tuple
+ * (source, spec)) into a single exact tuple of unpacked elements without
+ * allocating N simultaneous temp slots. */
+#define _PyROP_INTRINSIC_UNPACK_STAGE 20
+
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicBinary(PyThreadState *tstate, uint32_t id, PyValue x, PyValue y);
 PyAPI_FUNC(PyValue) _PyRop_IntrinsicAttr(PyThreadState *tstate, uint32_t id, PyValue x, PyValue y);
 

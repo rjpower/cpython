@@ -241,9 +241,58 @@ _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
     return PyValue_FromObjectSteal((PyObject *)func_obj);
 }
 
+/* Wide unpack staging helper invoked via Intrinsic.Unary with
+ * id == _PyROP_INTRINSIC_UNPACK_STAGE.  `pair_v` is an exact 2-tuple
+ * (source, spec) where `spec` encodes (is_star, before, after):
+ *   bit 0 == 0: UNPACK_SEQUENCE, count = spec >> 1
+ *   bit 0 == 1: UNPACK_EX, before = (spec >> 1) & 0xFF, after = spec >> 9
+ * Returns an exact tuple of unpacked elements in target order, or NULL with
+ * the exact CPython TypeError/ValueError set. */
+static PyValue
+rop_unpack_stage_pair(PyThreadState *tstate, PyValueBorrow pair_v)
+{
+    PyObject *pair_o = PyValue_ObjectOrNull(pair_v);
+    assert(pair_o != NULL && PyTuple_CheckExact(pair_o) &&
+           PyTuple_GET_SIZE(pair_o) == 2);
+    PyValueBorrow source = PyTuple_GET_VALUE(pair_o, 0);
+    PyValueBorrow spec_v = PyTuple_GET_VALUE(pair_o, 1);
+    int64_t spec;
+    if (PyValue_IsInlineInt(spec_v)) {
+        spec = PyValue_InlineInt64(spec_v);
+    }
+    else {
+        spec = _PyValue_AsLongLong(spec_v);
+        if (spec == -1 && _PyErr_Occurred(tstate)) {
+            return PyValue_NULL;
+        }
+    }
+    int before, after;
+    Py_ssize_t count;
+    if (spec & 1) {
+        before = (int)((spec >> 1) & 0xFF);
+        after = (int)(spec >> 9);
+        count = (Py_ssize_t)before + 1 + (Py_ssize_t)after;
+    }
+    else {
+        before = (int)(spec >> 1);
+        after = -1;
+        count = (Py_ssize_t)before;
+    }
+    PyObject *staged = _PyRop_StageIterable(source, before, after, count);
+    if (staged == NULL) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromNonNumberSteal(staged);
+}
+
 PyValue
 _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id, PyValue x)
 {
+    if (id == _PyROP_INTRINSIC_UNPACK_STAGE) {
+        PyValue res = rop_unpack_stage_pair(tstate, PyValue_Borrow(x));
+        PyValue_XCLOSE(x);
+        return res;
+    }
     if (id == ROP_INTRINSICID_INTRINSIC_ASYNC_GEN_WRAP) {
         PyObject *res_o = _PyAsyncGenValueWrapperNewValueSteal(tstate, x);
         return res_o == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res_o);

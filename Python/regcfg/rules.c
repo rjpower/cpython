@@ -17,6 +17,7 @@
 #include "pycore_opcode_utils.h"
 #include "pycore_pystate.h"           // _PyInterpreterState_GET()
 #include "pycore_regcfg.h"
+#include "pycore_rop_externs_frame.h" // _PyROP_INTRINSIC_UNPACK_STAGE
 #include "pycore_rop_metadata.h"      // ROP_OP_*
 
 #include "internal.h"
@@ -134,6 +135,9 @@ rule_copy(_PyRegTr *t, const _PyRegOp *src)
         return _PyRegTr_StackUnderflow(t, src);
     }
     int v = t->stack[t->sp - n];
+    if (v < 0) {
+        return _PyRegTr_DupLazy(t, v);
+    }
     int x = stable_local(t, v, src);
     if (x >= 0) {
         return read_local(t, src, x, ROP_SELECT_LocalRead_bound);
@@ -392,6 +396,9 @@ rule_pop_top(_PyRegTr *t, const _PyRegOp *src)
         return _PyRegTr_StackUnderflow(t, src);
     }
     int v = t->stack[t->sp - 1];
+    if (v < 0) {
+        return _PyRegTr_PopLazy(t, src);
+    }
     _PyRegOp *prod = sole_producer(t, v);
     _PyRegOp *retire = NULL;
     int emitted = NOP;  // a CFG op number: NOP or the tagged Retire.Close
@@ -1603,6 +1610,11 @@ rule_build(_PyRegTr *t, const _PyRegOp *src)
     return _PyRegTr_Push(t, dst);
 }
 
+/* Wide unpacks above this threshold stage the iterable into a single
+ * temporary tuple and materialize elements lazily on demand so peak register
+ * slot usage stays O(1) instead of hitting IR_MAX_SLOTS or int16_t limits. */
+#define WIDE_UNPACK_THRESHOLD 255
+
 /* UNPACK_SEQUENCE and UNPACK_EX: the Unpack and UnpackStar families
  * (Python/register_ops/displays.rop).  The one input is the source.  The
  * outputs are the registers the op pushes, bottom first, as the allocator
@@ -1615,7 +1627,45 @@ rule_unpack(_PyRegTr *t, const _PyRegOp *src)
         return _PyRegTr_StackUnderflow(t, src);
     }
     int star = src->opcode == UNPACK_EX;
-    int n = star ? (src->oparg & 0xFF) + 1 + (src->oparg >> 8) : src->oparg;
+    if (src->oparg < 0) {
+        PyErr_SetString(PyExc_SystemError, "negative unpack operand");
+        return ERROR;
+    }
+    int before = star ? (src->oparg & 0xFF) : src->oparg;
+    int after = star ? (src->oparg >> 8) : -1;
+    int64_t total = star ? ((int64_t)before + 1 + (int64_t)after) : (int64_t)before;
+    if (total > INT_MAX) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "code object too large: unpack count exceeds limit");
+        return ERROR;
+    }
+    int n = (int)total;
+    if (n > WIDE_UNPACK_THRESHOLD) {
+        int64_t spec = star
+            ? (1LL | ((int64_t)before << 1) | ((int64_t)after << 9))
+            : ((int64_t)n << 1);
+        int spec_reg;
+        RETURN_IF_ERROR(_PyRegTr_EmitIntConst(t, src, spec, &spec_reg));
+        int pair_reg;
+        RETURN_IF_ERROR(_PyRegTr_Fresh(t, &pair_reg));
+        int pair_uses[2] = {t->stack[t->sp - 1], spec_reg};
+        _PyRegOp *pair_op;
+        RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_SELECT_Build_tuple,
+                                      pair_uses, 2, &pair_reg, 1, &pair_op));
+        pair_op->oparg = 0;
+        pair_op->target = -1;
+        pair_op->flags = 0;
+        int container;
+        RETURN_IF_ERROR(_PyRegTr_Fresh(t, &container));
+        _PyRegOp *op;
+        RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_Intrinsic_Unary,
+                                      &pair_reg, 1, &container, 1, &op));
+        op->oparg = _PyROP_INTRINSIC_UNPACK_STAGE;
+        op->target = -1;
+        op->flags = 0;
+        RETURN_IF_ERROR(_PyRegTr_Pop(t, 1, NULL));
+        return _PyRegTr_PushLazyUnpack(t, container, n);
+    }
     int *outs = n ? PyMem_Malloc(n * sizeof(int)) : NULL;
     if (n && outs == NULL) {
         PyErr_NoMemory();

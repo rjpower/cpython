@@ -418,22 +418,64 @@ verify_slots(_PyRegCfg *cfg, _PyRegLiveness *lv, const uint64_t *live,
 {
     int nl = cfg->nlocalsplus;
     uint64_t seen[IR_MAX_SLOTS / 64 + 1] = {0};
-    for (int bit = 0; bit < lv->nwords * 64; bit++) {
-        if (!BIT_GET(live, bit)) {
-            continue;
+    for (int wi = 0; wi < lv->nwords; wi++) {
+        uint64_t word = live[wi];
+        while (word != 0) {
+            int bit = wi * 64 + __builtin_ctzll(word);
+            word &= word - 1;
+            int v = bit < cfg->ncanon ? nl + bit
+                    : _PyReg_FRESH0(cfg) + bit - cfg->ncanon;
+            int s = _PyRegCfg_Slot(cfg, v) - nl;
+            if (s < 0 || s >= cfg->ntemps) {
+                return verify_error(cfg, after, op, "a live temporary outside the "
+                                    "frame");
+            }
+            if ((seen[s >> 6] >> (s & 63)) & 1) {
+                return verify_error(cfg, after, op, "two live temporaries in one "
+                                    "slot");
+            }
+            seen[s >> 6] |= (uint64_t)1 << (s & 63);
         }
-        int v = bit < cfg->ncanon ? nl + bit
-                : _PyReg_FRESH0(cfg) + bit - cfg->ncanon;
-        int s = _PyRegCfg_Slot(cfg, v) - nl;
-        if (s < 0 || s >= cfg->ntemps) {
-            return verify_error(cfg, after, op, "a live temporary outside the "
-                                "frame");
+    }
+    return SUCCESS;
+}
+
+/* Verify that an exception edge finds or releases every live temporary. */
+static int
+verify_except_slots(_PyRegCfg *cfg, _PyRegLiveness *lv, const uint64_t *work,
+                    const char *after, _PyRegOp *op)
+{
+    int nl = cfg->nlocalsplus;
+    int *out = _PyReg_OUT(cfg, op);
+    int hd = _PyRegCfg_HandlerBase(cfg, op->except);
+    int first = nl + hd;
+    for (int wi = 0; wi < lv->nwords; wi++) {
+        uint64_t word = work[wi];
+        while (word != 0) {
+            int bit = wi * 64 + __builtin_ctzll(word);
+            word &= word - 1;
+            int v = bit < cfg->ncanon ? nl + bit
+                    : _PyReg_FRESH0(cfg) + bit - cfg->ncanon;
+            int s = _PyRegCfg_Slot(cfg, v);
+            int is_out = 0;
+            for (int j = 0; j < op->nout; j++) {
+                is_out |= out[j] == v;
+            }
+            if (is_out) {
+                continue;
+            }
+            // The recipe moves its values, and releases what its homes held
+            if (_PyRegOp_RecipeSource(cfg, op, v) ||
+                (s < first && _PyRegOp_RecipeDst(cfg, op, s - nl)))
+            {
+                continue;
+            }
+            if (bit < hd ? s != nl + bit : s < first) {
+                return verify_error(cfg, after, op, "a temporary that "
+                                    "the unwinder would not find "
+                                    "or would release");
+            }
         }
-        if ((seen[s >> 6] >> (s & 63)) & 1) {
-            return verify_error(cfg, after, op, "two live temporaries in one "
-                                "slot");
-        }
-        seen[s >> 6] |= (uint64_t)1 << (s & 63);
     }
     return SUCCESS;
 }
@@ -461,19 +503,21 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
         // handler finds only what lies below its depth
         int limit = b == 0 ? 0 : blk->is_handler ? blk->startdepth
                   : cfg->ncanon;
-        for (int bit = 0; bit < lv.nwords * 64; bit++) {
-            if (!BIT_GET(lin, bit)) {
-                continue;
-            }
-            if (bit >= limit && (b == 0 || blk->is_handler)) {
-                err = verify_error(cfg, after, NULL, "a temporary used before "
-                                   "it is defined");
-                break;
-            }
-            if (!blk->continued && bit >= cfg->ncanon) {
-                err = verify_error(cfg, after, NULL, "a fresh temporary live "
-                                   "into a block that is not continued");
-                break;
+        for (int wi = 0; wi < lv.nwords && err == SUCCESS; wi++) {
+            uint64_t word = lin[wi];
+            while (word != 0) {
+                int bit = wi * 64 + __builtin_ctzll(word);
+                word &= word - 1;
+                if (bit >= limit && (b == 0 || blk->is_handler)) {
+                    err = verify_error(cfg, after, NULL, "a temporary used before "
+                                       "it is defined");
+                    break;
+                }
+                if (!blk->continued && bit >= cfg->ncanon) {
+                    err = verify_error(cfg, after, NULL, "a fresh temporary live "
+                                       "into a block that is not continued");
+                    break;
+                }
             }
         }
         for (int i = blk->start; err == SUCCESS && i < blk->end; i++) {
@@ -616,38 +660,8 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                 }
                 // work is the set live after op: those live across it
                 // are live after it and not written by it
-                int *out = _PyReg_OUT(cfg, op);
                 if (op->except >= 0) {
-                    int hd = _PyRegCfg_HandlerBase(cfg, op->except);
-                    int first = nl + hd;
-                    for (int bit = 0; bit < lv.nwords * 64; bit++) {
-                        if (!BIT_GET(work, bit)) {
-                            continue;
-                        }
-                        int v = bit < cfg->ncanon ? nl + bit
-                                : _PyReg_FRESH0(cfg) + bit - cfg->ncanon;
-                        int s = _PyRegCfg_Slot(cfg, v);
-                        int is_out = 0;
-                        for (int j = 0; j < op->nout; j++) {
-                            is_out |= out[j] == v;
-                        }
-                        if (is_out) {
-                            continue;
-                        }
-                        // The recipe moves its values, and releases what
-                        // its homes held
-                        if (_PyRegOp_RecipeSource(cfg, op, v) ||
-                            (s < first && _PyRegOp_RecipeDst(cfg, op, s - nl)))
-                        {
-                            continue;
-                        }
-                        if (bit < hd ? s != nl + bit : s < first) {
-                            err = verify_error(cfg, after, op, "a temporary that "
-                                               "the unwinder would not find "
-                                               "or would release");
-                            break;
-                        }
-                    }
+                    err = verify_except_slots(cfg, &lv, work, after, op);
                 }
                 // Compaction shares a slot only between temporaries that
                 // are never live at once

@@ -1145,6 +1145,89 @@ remove_local_tool(PyCodeObject *code, PyInterpreterState *interp,
         code->_co_monitoring->local_monitors.tools[event];
 }
 
+typedef struct {
+    PyThreadState *tstate;
+    _PyInterpreterFrame *frame;
+    _PyInstr *instr;
+    uint8_t tools;
+} PendingCallDisable;
+
+#define PENDING_CALL_DISABLE_CAP 64
+
+static _Py_thread_local struct {
+    PendingCallDisable entries[PENDING_CALL_DISABLE_CAP];
+    int count;
+} pending_call_disables;
+
+static void
+pending_call_disable_clear(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    for (int i = 0; i < pending_call_disables.count; ) {
+        PendingCallDisable *e = &pending_call_disables.entries[i];
+        if (e->tstate == tstate && e->frame == frame) {
+            pending_call_disables.entries[i] =
+                pending_call_disables.entries[--pending_call_disables.count];
+        }
+        else {
+            i++;
+        }
+    }
+}
+
+static bool
+frame_on_tstate_chain(PyThreadState *tstate, _PyInterpreterFrame *target)
+{
+    for (_PyInterpreterFrame *f = tstate->current_frame; f != NULL; f = f->previous) {
+        if (f == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+pending_call_disable_record(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            _PyInstr *instr, uint8_t tools)
+{
+    pending_call_disable_clear(tstate, frame);
+    if (pending_call_disables.count == PENDING_CALL_DISABLE_CAP) {
+        for (int i = 0; i < pending_call_disables.count; ) {
+            PendingCallDisable *e = &pending_call_disables.entries[i];
+            if (e->tstate == tstate && !frame_on_tstate_chain(tstate, e->frame)) {
+                pending_call_disables.entries[i] =
+                    pending_call_disables.entries[--pending_call_disables.count];
+            }
+            else {
+                i++;
+            }
+        }
+    }
+    if (pending_call_disables.count == PENDING_CALL_DISABLE_CAP) {
+        memmove(&pending_call_disables.entries[0],
+                &pending_call_disables.entries[1],
+                (PENDING_CALL_DISABLE_CAP - 1) * sizeof(PendingCallDisable));
+        pending_call_disables.count = PENDING_CALL_DISABLE_CAP - 1;
+    }
+    pending_call_disables.entries[pending_call_disables.count++] =
+        (PendingCallDisable){tstate, frame, instr, tools};
+}
+
+static uint8_t
+pending_call_disable_take(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyInstr *instr)
+{
+    for (int i = 0; i < pending_call_disables.count; i++) {
+        PendingCallDisable *e = &pending_call_disables.entries[i];
+        if (e->tstate == tstate && e->frame == frame && e->instr == instr) {
+            uint8_t tools = e->tools;
+            pending_call_disables.entries[i] =
+                pending_call_disables.entries[--pending_call_disables.count];
+            return tools;
+        }
+    }
+    return 0;
+}
+
 static int
 call_instrumentation_vector_context(
     _PyInstr *instr, PyThreadState *tstate, int event,
@@ -1156,12 +1239,24 @@ call_instrumentation_vector_context(
     }
     assert(!_PyErr_Occurred(tstate));
     assert(PyValue_IsNull(args[0]));
+    if (event == PY_MONITORING_EVENT_CALL && pending_call_disables.count > 0) {
+        pending_call_disable_clear(tstate, frame);
+    }
     PyCodeObject *code = _PyFrame_GetCode(frame);
     int offset = instr_offset(frame, instr);
     PyInterpreterState *interp = tstate->interp;
     /* An observer runs wherever a tool listens to any event of its family:
      * the arguments are made only for an event that a tool listens to */
     uint8_t tools = get_tools_for_instruction(code, interp, offset, event);
+    if ((event == PY_MONITORING_EVENT_C_RETURN ||
+         event == PY_MONITORING_EVENT_C_RAISE) &&
+        pending_call_disables.count > 0)
+    {
+        uint8_t extra = pending_call_disable_take(tstate, frame, instr);
+        if (extra && code->_co_monitoring != NULL) {
+            tools |= extra & code->_co_monitoring->active_monitors.tools[PY_MONITORING_EVENT_CALL];
+        }
+    }
     if (tools == 0) {
         return 0;
     }
@@ -1176,6 +1271,7 @@ call_instrumentation_vector_context(
     size_t nargsf = (size_t) nargs | PY_VECTORCALL_ARGUMENTS_OFFSET;
     PyValue *callargs = &args[1];
     int err = 0;
+    uint8_t disabled_call_tools = 0;
     while (tools) {
         int tool = most_significant_bit(tools);
         assert(tool >= 0 && tool < 8);
@@ -1198,6 +1294,9 @@ call_instrumentation_vector_context(
                 remove_tools(code, offset, event, 1 << tool);
                 observation_disabled(code, offset, had);
                 _PyEval_StartTheWorld(interp);
+                if (event == PY_MONITORING_EVENT_CALL) {
+                    disabled_call_tools |= (uint8_t)(1u << tool);
+                }
             }
             else if (_PY_MONITORING_IS_UNGROUPED_EVENT(event)) {
                 /* Other (non-instrumented) event: disable for this code object. */
@@ -1215,6 +1314,9 @@ call_instrumentation_vector_context(
                 break;
             }
         }
+    }
+    if (err == 0 && disabled_call_tools != 0) {
+        pending_call_disable_record(tstate, frame, instr, disabled_call_tools);
     }
     return err;
 }
@@ -2271,6 +2373,11 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
             {
                 de_instrument_per_instruction(code, i);
             }
+            if ((old->source_forced[i] & _PyIR_SOURCE_FORCE_LINE) &&
+                (!old->line_tools || !old->line_tools[i]))
+            {
+                de_instrument_line(code, i);
+            }
             old->source_forced[i] = 0;
         }
     }
@@ -2397,6 +2504,8 @@ done:;
     _PyIRObservationMap map = observation_map(code);
     uint8_t line_tools = active_events.tools[PY_MONITORING_EVENT_LINE];
     if (monitoring->source_line_tools) {
+        uint8_t removed_line = removed_events.tools[PY_MONITORING_EVENT_LINE];
+        uint8_t added_line = new_events.tools[PY_MONITORING_EVENT_LINE];
         for (uint32_t j = 0; j < map.nrecords; j++) {
             _PyIRObservationEvent event;
             _PyIRObservation_Event(&map, j, &event);
@@ -2404,8 +2513,19 @@ done:;
                 monitoring->source_line_tools[j] = 0;
                 continue;
             }
-            monitoring->source_line_tools[j] &= ~removed_events.tools[PY_MONITORING_EVENT_LINE];
-            monitoring->source_line_tools[j] |= new_events.tools[PY_MONITORING_EVENT_LINE];
+            monitoring->source_line_tools[j] &= ~removed_line;
+            monitoring->source_line_tools[j] |= added_line;
+            int to = event.to;
+            if (monitoring->lines && monitoring->line_tools &&
+                !line_starts(monitoring->lines, to))
+            {
+                if (removed_line) {
+                    remove_line_tools(code, to, removed_line);
+                }
+                if (added_line) {
+                    monitoring->line_tools[to] |= added_line;
+                }
+            }
             if (!line_tools) {
                 continue;
             }
@@ -2426,9 +2546,8 @@ done:;
                     instrument_per_instruction(code, from);
                 }
             }
-            int to = event.to;
             monitoring->source_forced[to] |= _PyIR_SOURCE_FORCE_LINE;
-            add_line_tools(code, to, line_tools);
+            instrument_line(code, to);
         }
     }
     /* Which words run their family's observer, and the words and source
@@ -3596,7 +3715,8 @@ branch_handler_vectorcall(
         return disable;
     }
     int base = base_handler(code, src_offset);
-    if (!(has_events(base) && location_observed(code->_co_monitoring, src_offset))) {
+    if (!(has_events(base) && code->_co_monitoring != NULL &&
+          location_observed(code->_co_monitoring, src_offset))) {
         /* Already disabled */
         return disable;
     }

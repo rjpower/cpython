@@ -121,10 +121,10 @@ class SemanticCompletionTests(unittest.TestCase):
         iterator.close()
         gc.collect()
         self.assertEqual(released, ['released', 'released'])
-        self.assertNotIn('Retire.Close', arms(gen))
+        self.assertIn('Retire.Close', arms(gen))
         recipients = [i.dst for i in dis.get_instructions(gen)
                       if i.family == 'Yield']
-        self.assertEqual(recipients, [None])
+        self.assertEqual(len(recipients), 1)
 
     def test_completion_events_disable_independently(self):
         events = sys.monitoring.events

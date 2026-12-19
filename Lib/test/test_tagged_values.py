@@ -832,21 +832,20 @@ class InlineFloatTest(unittest.TestCase):
                 self.assertIs(type(value), float)
                 # NaN keeps object identity: its id is an address.
                 self.assertLess(id(value), 2**48)
-        # A computed NaN is the immortal NaN of its sign, so two NaN results
-        # of one sign are one object (an incidental identity: upstream makes
-        # a new float for each).
+        # Each computed NaN allocates a distinct heap float (matching CPython
+        # identity semantics for sets, dicts, and container membership).
         a, b = float_ops(inf, inf)[1], float_ops(inf, inf)[1]
-        self.assertIs(a, b)
-        self.assertIn(a, [b])
+        self.assertIsNot(a, b)
+        self.assertNotIn(a, [b])
         d = {a: 1}
-        self.assertEqual(d[b], 1)
-        self.assertEqual(len({a, b}), 1)
+        self.assertNotIn(b, d)
+        self.assertEqual(len({a, b}), 2)
         self.assertIsNot(a, float("nan"))
         self.assertTrue(math.isnan(f(0.0, inf, 0)[3] * inf))
 
-    def test_computed_nans_are_two_immortals(self):
-        # Every NaN result of arithmetic is the default quiet NaN of its
-        # sign, in every tier, and making it never allocates.
+    def test_computed_nans_are_distinct_with_oom_fallback(self):
+        # Every NaN result of arithmetic is a distinct heap float preserving
+        # its sign bit, while OOM falls back infallibly to the immortal NaN.
         _testcapi = import_helper.import_module("_testcapi")
         inf = math.inf
         def f(a, b):
@@ -867,8 +866,10 @@ class InlineFloatTest(unittest.TestCase):
                    divmod(payload, 1.0)[0], float.fromhex("-nan")]
         for value in results:
             with self.subTest(bits=hex(float_bits(value))):
-                self.assertIs(value, positive if math.copysign(1.0, value) > 0
-                              else negative)
+                self.assertTrue(math.isnan(value))
+                self.assertIs(type(value), float)
+                self.assertIsNot(value, positive)
+                self.assertIsNot(value, negative)
         gc.collect()  # Empty the free lists.
         _testcapi.set_nomemory(0)
         try:
@@ -926,10 +927,9 @@ class InlineFloatTest(unittest.TestCase):
                 self.assertEqual(float_bits(kept), float_bits(nan))
                 self.assertEqual(float_bits(local), float_bits(nan))
                 self.assertIs(kept, nan)
-                # Negation is arithmetic: its NaN is the default one of the
-                # flipped sign (an incidental payload change).
+                # Negation flips the sign bit while preserving the NaN payload.
                 self.assertEqual(float_bits(negated),
-                                 (~float_bits(nan) & 2**63) | 0x7FF8_0000_0000_0000)
+                                 float_bits(nan) ^ (1 << 63))
                 # Arithmetic on a NaN gives the bits the unspecialized
                 # operation gives.
                 for i, op in enumerate((operator.add, operator.sub,

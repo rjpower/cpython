@@ -1386,12 +1386,13 @@ class FrameTraceTests(unittest.TestCase):
 
     def test_an_exit_at_a_word_restores_a_nan_home(self):
         """A double that may be NaN is checked where it becomes a word: an
-        exit restores a NaN home as the float arms make a NaN result, the
-        immortal NaN of its sign"""
+        exit restores a NaN home as a distinct NaN float with matching sign"""
         result, t = self.run_h(self.NAN_SUM)
         want = math.inf + -math.inf
         self.assertEqual(result[0], 10)
-        self.assertIs(result[1], want)
+        self.assertTrue(math.isnan(result[1]))
+        self.assertEqual(math.copysign(1.0, result[1]), math.copysign(1.0, want))
+        self.assertIsNot(result[1], want)
 
     def test_any_snapshot_may_store_a_nan_double(self):
         """A snapshot that goes on inside a word (RAISE, CONT) may store a

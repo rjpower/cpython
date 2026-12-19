@@ -141,7 +141,7 @@ class GeneratedTests(unittest.TestCase):
                          "  effects()",
                          "macro builtins.Min2(%a: B, %b: B)\n"
                          "  cases(int(%s: Scaled51), float(%d: F64), refused())\n"
-                         "  effects(allocates)")
+                         "  effects(writes)")
         self.assertTrue(any("which call.Bound2 does not" in m for m in found), found)
 
     def test_each_bound_arm_has_a_template_per_binding(self):

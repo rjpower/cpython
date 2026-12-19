@@ -1309,6 +1309,7 @@ class TestLineAndInstructionEvents(CheckEvents):
             ("instruction", "func2", 8),
             ("instruction", "func2", 10),
             ("instruction", "func2", 32),
+            ("instruction", "func2", 40),
             ("line", "func2", 3),
             ("instruction", "func2", 42),
             ("instruction", "func2", 48),

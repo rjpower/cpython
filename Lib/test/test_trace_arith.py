@@ -443,7 +443,8 @@ n = int(sys.argv[1])
 sub(n, [1.5], [0.25])
 inf = float("inf")
 xs, ys = [inf], [inf]
-want = inf - inf
+import math
+want_sign = math.copysign(1.0, inf - inf)
 r = None
 for k in range(3):
     gc.collect()  # Empty the free lists.
@@ -452,12 +453,13 @@ for k in range(3):
         r = sub(n, xs, ys)
     finally:
         _testcapi.remove_mem_hooks()
-    print(repr(r is want))
+    print(repr(isinstance(r, float) and math.isnan(r) and
+               math.copysign(1.0, r) == want_sign))
 """
 
     def test_an_exit_holding_a_nan_never_allocates(self):
-        # An exit restores a NaN home as the immortal NaN: under allocation
-        # failure the local is bound and nothing is raised
+        # An exit restores a NaN home infallibly: under allocation failure
+        # it falls back to the immortal NaN and nothing is raised.
         import_helper.import_module("_testcapi")
         for trace, n in (("always", 20), ("on", 2000)):
             with self.subTest(trace=trace):

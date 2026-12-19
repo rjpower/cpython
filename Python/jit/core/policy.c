@@ -40,6 +40,17 @@ is_importing(const PyInterpreterState *interp)
     return interp != NULL && interp->imports.find_and_load.import_level > 0;
 }
 
+static inline int
+has_global_monitors(const PyInterpreterState *interp)
+{
+    for (int e = 0; e < _PY_MONITORING_UNGROUPED_EVENTS; e++) {
+        if (interp->monitors.tools[e] != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* Frozen importlib bootstrap modules run import plumbing during startup and
  * rarely dominate steady-state user workloads; under default jit=on we skip
  * JIT-compiling them so cold startup avoids ~30 Tier-2 compiles & W^X page
@@ -86,7 +97,8 @@ _PyJitPolicy_LowerMode(const PyInterpreterState *interp, const PyCodeObject *co)
         interp->ceval.jit_config.jit == _PyJIT_ON &&
         (co->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) == 0 &&
         co->_co_monitoring == NULL &&
-        !_PyCode_IsObserved((PyCodeObject *)co))
+        !_PyCode_IsObserved((PyCodeObject *)co) &&
+        !has_global_monitors(interp))
     {
         /* Frozen importlib bootstrap functions are never JIT-compiled under
          * jit=on: keep them on pinned FAST lowering with zero double-lowering. */
@@ -462,6 +474,11 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         }
         return _PyJIT_DECISION_STAY;
     }
+    /* Do not compile or re-enter Method-JIT units while a PEP 523 eval-frame
+     * hook is active: compiled direct and inlined call paths bypass the hook. */
+    if (interp->eval_frame != NULL) {
+        return _PyJIT_DECISION_STAY;
+    }
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == _PyJIT_STALE &&
         !unit->stale_nongated && !_PyJitPolicy_CompilesLeft(exec))
@@ -633,7 +650,7 @@ _PyJitPolicy_AllowTraceRoot(const PyInterpreterState *interp,
                             const PyCodeObject *co)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    if (cfg->jit == _PyJIT_OFF) {
+    if (cfg->jit == _PyJIT_OFF || interp->eval_frame != NULL) {
         return 0;
     }
     if (cfg->jit == _PyJIT_ON && cfg->trace_mode == _PyTRACE_ON &&

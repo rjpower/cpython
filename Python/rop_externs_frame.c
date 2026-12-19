@@ -284,7 +284,10 @@ Py_NO_INLINE PyAPI_FUNC(bool)
 _PyRop_ClaimGenerator(PyThreadState *tstate, PyValueBorrow receiver,
                       PyValueBorrow sent)
 {
-    if (IS_PEP523_HOOKED(tstate) || !PyValue_IsObject(receiver)) {
+    if (IS_PEP523_HOOKED(tstate) || !PyValue_IsObject(receiver) ||
+        Py_UNLIKELY(tstate->current_frame != NULL &&
+                    tstate->current_frame->depth >= tstate->py_recursion_limit))
+    {
         return false;
     }
     PyObject *object = PyValue_AsKnownObjectBorrow(receiver);

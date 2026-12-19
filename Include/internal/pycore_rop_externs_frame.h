@@ -652,6 +652,20 @@ _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyErr_SetRaisedException(error);
         return NULL;
     }
+    /* Compiled Send.Gen dispatches directly to the generator's Resume entry
+     * without passing through IR_START_FRAME(); enforce the Python recursion
+     * limit here and clear the claimed generator on overflow. */
+    if (Py_UNLIKELY(frame->depth >= tstate->py_recursion_limit) &&
+        _Py_CheckRecursiveCallPy(tstate, frame->depth + 1))
+    {
+        PyObject *error = PyErr_GetRaisedException();
+        PyValue_XCLOSE(sent);
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        _PyEval_FrameClearAndPop(tstate, &gen->gi_iframe);
+        PyErr_SetRaisedException(error);
+        return NULL;
+    }
     _PyInterpreterFrame *child = _PyRop_EnterChain(
         tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(sent));
     _PyFrame_SetReturnValue(child, sent);

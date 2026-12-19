@@ -228,10 +228,10 @@ _PyRop_UnpackIterable(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
 
 /* UnpackStar: before values, a list of the rest, then after values */
 static inline Py_ALWAYS_INLINE int
-_PyRop_UnpackStar(PyValueBorrow source, uint16_t shape, _PyRopItems *out)
+_PyRop_UnpackStar(PyValueBorrow source, uint32_t shape, _PyRopItems *out)
 {
-    int before = shape & 0xFF, after = (int)(shape >> 8);
-    Py_ssize_t count = before + 1 + after;
+    int before = (int)(shape & 0xFFu), after = (int)(shape >> 8);
+    Py_ssize_t count = (Py_ssize_t)before + 1 + (Py_ssize_t)after;
     return _PyRop_StagedItems(
         _PyRop_StageIterable(source, before, after, count), count, out);
 }

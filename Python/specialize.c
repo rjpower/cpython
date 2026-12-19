@@ -646,7 +646,15 @@ _PySpec_PrepareFunctionExec(PyCodeObject *code)
             (interp->imports.find_and_load.import_level == 0 ||
              (exec->jit_lower_flags & _PyEXEC_F_OPT_UPGRADE) != 0))
         {
-            (void)_PyCode_TryUpgradeToOpt(interp, code);
+            exec = _PyCode_TryUpgradeToOpt(interp, code);
+        }
+        /* Do not specialize against an unpinned FAST execution image that can
+         * still be replaced on a subsequent call: call-site feedback and
+         * compiled planned calls assume a stable callee _PyCodeExec. */
+        if ((exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED)
+        {
+            return false;
         }
     }
     return true;

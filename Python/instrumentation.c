@@ -2219,7 +2219,6 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
 {
     ASSERT_WORLD_STOPPED_OR_LOCKED(code);
 
-    int code_len = (int)_PyCode_IRSize(code);
     /* Exit early to avoid creating instrumentation
      * data for potential statically allocated code
      * objects.
@@ -2231,7 +2230,12 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
     if (exec == NULL) {
         return -1;
     }
+    /* Upgrade an unpinned FAST-lowered image to OPT before pinning and
+     * sizing instrumentation tables so monitored instruction events match
+     * the canonical optimized IR. */
+    exec = _PyCode_TryUpgradeToOpt(interp, code);
     _PyCode_PinExecImage(exec);
+    int code_len = (int)_PyCode_IRSize(code);
     /* Source edges force branch observers only while LINE observation is
      * enabled. Remove that private forcing before updating ordinary tools. */
     _PyCoMonitoringData *old = code->_co_monitoring;

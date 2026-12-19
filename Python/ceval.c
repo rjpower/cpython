@@ -1273,6 +1273,19 @@ _PyEval_MarkAsyncGenExhausted(PyThreadState *tstate, _PyInterpreterFrame *frame)
     return 1;
 }
 
+void
+_PyEval_MaterializeAsyncGenFastStop(PyThreadState *tstate)
+{
+    if (Py_UNLIKELY(fast_asyncgen_stop.frame != NULL &&
+                    fast_asyncgen_stop.tstate == tstate))
+    {
+        fast_asyncgen_stop.frame = NULL;
+        if (!_PyErr_Occurred(tstate)) {
+            _PyErr_SetNone(tstate, PyExc_StopAsyncIteration);
+        }
+    }
+}
+
 /* All descriptors are local to this reached cold scope; no successful handler
  * gains an owner record. */
 Py_NO_INLINE _PyIRErrorResult

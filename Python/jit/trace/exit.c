@@ -218,6 +218,10 @@ const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
 {
+    /* Convert any deferred fast asyncgen-exhaustion handoff into a real
+     * StopAsyncIteration before releasing values, draining finalizers, or
+     * evaluating a continuation/raise exit. */
+    _PyEval_MaterializeAsyncGenFastStop(tstate);
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
     info->count++;

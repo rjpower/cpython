@@ -249,8 +249,13 @@ emit_mi_heap_pop_in_block(MJBlockEmit *mbe, int heap_id, size_t alloc_bytes,
     }
 
     /* Mirror _PyObject_GC_Link before mutating page->free: guard
-     * 0 <= count < threshold < 0x80000000 so count + 1 <= threshold. */
-    if (is_gc && be_emit_gc_count_bump_or_slow(mbe, slow_bid) < 0) {
+     * 0 <= count < threshold < 0x80000000 so count + 1 <= threshold.
+     * is_gc == 1 increments eagerly; is_gc == 2 checks the threshold now and
+     * defers the increment to a dynamic-tracking block. */
+    if (is_gc == 1 && be_emit_gc_count_bump_or_slow(mbe, slow_bid) < 0) {
+        return -1;
+    }
+    if (is_gc == 2 && be_guard_gc_count_below_thr(mbe, slow_bid) < 0) {
         return -1;
     }
 
@@ -317,9 +322,13 @@ emit_freelist_or_mi_heap_pop_ex(MJMethod *m, uint32_t py_word,
         be_guard_no_ref_tracer(be, slow_bid) < 0) {
         return -1;
     }
-    /* When popping from an uncounted container freelist for an immediately
-     * tracked allocation, bump generations[0].count before committing pop. */
-    if (fl_uncounted_gc && be_emit_gc_count_bump_or_slow(be, slow_bid) < 0) {
+    /* When popping from an uncounted container freelist for a tracked
+     * allocation, verify (and for eager tracking, bump) generations[0].count
+     * before committing the pop. */
+    if (fl_uncounted_gc == 1 && be_emit_gc_count_bump_or_slow(be, slow_bid) < 0) {
+        return -1;
+    }
+    if (fl_uncounted_gc == 2 && be_guard_gc_count_below_thr(be, slow_bid) < 0) {
         return -1;
     }
     _PyJitRef fl_next = _PyMethodJit_BeLoadFieldCached(
@@ -370,6 +379,7 @@ typedef struct {
     PyTypeObject *type;
     uint16_t extra_obj_flags;
     uint8_t uncounted_gc;
+    uint8_t dyn_track;
     uint8_t nfields;
     uint16_t zero_tail_off;
     uint16_t zero_tail_qwords;
@@ -388,11 +398,11 @@ emit_inline_gc_alloc_desc(const MJInlineSite *site, MJBlockEmit *be,
 {
     MJMethod *m = site->m;
 #ifdef _Py_NO_GC_HEAD
-    int is_counted = desc->uncounted_gc ? 0 : 1;
+    int gc_mode = desc->uncounted_gc ? 0 : (desc->dyn_track ? 2 : 1);
     if (emit_freelist_or_mi_heap_pop_ex(
             m, site->py_word, be->frame_phase, be,
             desc->fl_offset, (int)_Py_MIMALLOC_HEAP_GC, desc->alloc_bytes,
-            is_counted, is_counted, ok_pslot, init_bid, slow_bid) < 0) {
+            gc_mode, gc_mode, ok_pslot, init_bid, slow_bid) < 0) {
         return -1;
     }
 #else
@@ -411,7 +421,7 @@ emit_inline_gc_alloc_desc(const MJInlineSite *site, MJBlockEmit *be,
     int64_t rc_full = mj_pack_refcnt_full(
         1, (uint16_t)(_Py_OBJ_HAVE_GC | desc->extra_obj_flags));
 #ifdef _Py_NO_GC_HEAD
-    if (desc->uncounted_gc) {
+    if (desc->uncounted_gc || desc->dyn_track) {
         rc_full |= ((int64_t)_PyGC_BITS_UNCOUNTED << 40);
     }
 #endif
@@ -511,6 +521,9 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
         .type = &PyList_Type,
         .extra_obj_flags = _Py_OBJ_LIST_EMBEDDED,
         .uncounted_gc = (n == 0) ? 1 : 0,
+#if defined(_Py_NO_GC_HEAD) && SIZEOF_VOID_P == 8 && !defined(WORDS_BIGENDIAN) && !defined(Py_GIL_DISABLED)
+        .dyn_track = (n > 0) ? 1 : 0,
+#endif
         .nfields = 3,
         .fields = {
             { _PyJIT_FIELD_List_size, MJ_INIT_CONST_I64, n },
@@ -535,10 +548,74 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
             _PyJitRef v = _PyMethodJit_BeLoadAtOff(&ibe, src_items, src_off, _PyJIT_REP_WORD);
             _PyMethodJit_BeStoreOwnedAtOff(&ibe, emb, dst_off, v);
         }
+#if defined(_Py_NO_GC_HEAD) && SIZEOF_VOID_P == 8 && !defined(WORDS_BIGENDIAN) && !defined(Py_GIL_DISABLED)
+        /* Match _PyList_FromValueStealOnSuccess: leave lists of non-GC values
+         * (inline ints/floats, immortals, strings, etc.) untracked and
+         * uncounted; only track when an element is a mortal GC object. */
+        int32_t track_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        if (track_bid < 0) {
+            return -1;
+        }
+        MJBlockEmit tbe;
+        _PyMethodJit_BeInit(&tbe, m, track_bid, site->py_word, be->frame_phase, NULL);
+        _PyJitRef tlist = _PyMethodJit_BeLoadTpl(&tbe, (uint16_t)ok_pslot, _PyJIT_REP_PTR);
+        be_store_refcnt_full(
+            &tbe, tlist,
+            mj_pack_refcnt_full(1, (uint16_t)(_Py_OBJ_HAVE_GC | _Py_OBJ_LIST_EMBEDDED)));
+        be_emit_gc_count_inc_unchecked(&tbe);
+        if (_PyMethodSpecial_EmitGcTrackFreshTo(
+                &tbe, tlist, (uint16_t)ok_pslot, ok_bid) < 0)
+        {
+            return -1;
+        }
+
+        MJBlockEmit cur_be = ibe;
+        for (int64_t k = 0; k < n; k++) {
+            int32_t next_bid = (k + 1 < n)
+                ? _PyMethodJit_NewBlock(m, -1, 0) : ok_bid;
+            int32_t chk_gc_bid = _PyMethodJit_NewBlock(m, -1, 0);
+            if (next_bid < 0 || chk_gc_bid < 0) {
+                return -1;
+            }
+            int64_t src_off = k * (int64_t)sizeof(PyValue);
+            _PyJitRef dv = _PyMethodJit_BeLoadAtOff(
+                &cur_be,
+                (k == 0) ? src_items
+                         : _PyMethodJit_BeLoadTpl(&cur_be, (uint16_t)items_slot, _PyJIT_REP_PTR),
+                src_off, _PyJIT_REP_I64);
+            _PyJitRef tag_bits = be_arith_i64(
+                &cur_be, _PyJIT_OP_arith_And, dv,
+                _PyMethodJit_BeConst(&cur_be, _PyJIT_REP_I64, (int64_t)Py_OWNED_MASK));
+            _PyJitRef is_mortal = be_cmp_bool(
+                &cur_be, _PyJIT_OP_arith_Eq, tag_bits,
+                _PyMethodJit_BeConst(&cur_be, _PyJIT_REP_I64, 0));
+            be_block(&cur_be)->term = MJ_TERM_BRANCH;
+            be_block(&cur_be)->u.branch.cond = is_mortal;
+            be_block(&cur_be)->succ[0] = chk_gc_bid;
+            be_block(&cur_be)->succ[1] = next_bid;
+
+            MJBlockEmit cbe;
+            _PyMethodJit_BeInit(&cbe, m, chk_gc_bid, site->py_word, be->frame_phase, NULL);
+            _PyJitRef obj_w = _PyMethodJit_BeLoadAtOff(
+                &cbe,
+                _PyMethodJit_BeLoadTpl(&cbe, (uint16_t)items_slot, _PyJIT_REP_PTR),
+                src_off, _PyJIT_REP_PTR);
+            _PyJitRef need_trk = _PyMethodSpecial_EmitObjHasGcFlag(&cbe, obj_w);
+            be_block(&cbe)->term = MJ_TERM_BRANCH;
+            be_block(&cbe)->u.branch.cond = need_trk;
+            be_block(&cbe)->succ[0] = track_bid;
+            be_block(&cbe)->succ[1] = next_bid;
+
+            if (k + 1 < n) {
+                _PyMethodJit_BeInit(&cur_be, m, next_bid, site->py_word, be->frame_phase, NULL);
+            }
+        }
+#else
         if (_PyMethodSpecial_EmitGcTrackFreshTo(
                 &ibe, emb, (uint16_t)ok_pslot, ok_bid) < 0) {
             return -1;
         }
+#endif
     }
     return m->failed ? -1 : 1;
 }

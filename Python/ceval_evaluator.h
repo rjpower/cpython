@@ -270,6 +270,17 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
 {
     IR_JIT_LEAVE();
     IR_JIT_SWITCH_STAT();
+    /* Entering or resuming a generator/coroutine from compiled Send.Gen skips
+     * Start.Frame and IR_START_FRAME(); enforce the Python recursion limit here
+     * before dispatching into either JIT entries or the interpreter. */
+    if (Py_UNLIKELY(frame->depth > tstate->py_recursion_limit) &&
+        frame->owner == FRAME_OWNED_BY_GENERATOR &&
+        !IR_IS_STATIC_WORD(next_instr) &&
+        _PyIR_HandlerFamily[IR_HANDLER(*next_instr)] == IR_FAMILY_Resume &&
+        _Py_EnterRecursivePy(tstate, frame))
+    {
+        PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+    }
     const void *const *ir_entries = _PyFrame_JitEntries(frame);
     if (ir_entries != NULL && !IR_JIT_TRACED()) {
         if (!IR_IS_STATIC_WORD(next_instr)) {
@@ -298,6 +309,14 @@ _PyEval_JitDispatchInterp(Py_IR_TAIL_PARAMS)
     assert(_PyFrame_JitEntries(frame) == NULL);
     IR_JIT_LEAVE();
     IR_JIT_SWITCH_STAT();
+    if (Py_UNLIKELY(frame->depth > tstate->py_recursion_limit) &&
+        frame->owner == FRAME_OWNED_BY_GENERATOR &&
+        !IR_IS_STATIC_WORD(next_instr) &&
+        _PyIR_HandlerFamily[IR_HANDLER(*next_instr)] == IR_FAMILY_Resume &&
+        _Py_EnterRecursivePy(tstate, frame))
+    {
+        PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+    }
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
     int opcode;
     DISPATCH_INTERP();

@@ -16,6 +16,7 @@ class Scalar(enum.Enum):
     U8 = "U8"
     U12 = "U12"
     U16 = "U16"
+    U24 = "U24"
     U32 = "U32"
     U64 = "U64"
     I8 = "I8"
@@ -33,7 +34,8 @@ class Scalar(enum.Enum):
 
 
 SCALAR_BITS = {
-    Scalar.Unit: 0, Scalar.Bool: 1, Scalar.U8: 8, Scalar.U12: 12, Scalar.U16: 16, Scalar.U32: 32,
+    Scalar.Unit: 0, Scalar.Bool: 1, Scalar.U8: 8, Scalar.U12: 12, Scalar.U16: 16, Scalar.U24: 24,
+    Scalar.U32: 32,
     Scalar.U64: 64, Scalar.I8: 8, Scalar.I32: 32, Scalar.I64: 64, Scalar.F64: 64, Scalar.I51: 51,
     Scalar.Scaled51: 64, Scalar.Size: 64,
 }

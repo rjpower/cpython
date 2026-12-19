@@ -918,7 +918,7 @@ static Py_ALWAYS_INLINE bool _PyRop_NotPyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValueBorrow, Py_ssize_t, _PyRopItems *);
 static Py_ALWAYS_INLINE _PyRopItems _PyRop_TupleItemsHeld(PyValueBorrow, Py_ssize_t);
 static Py_ALWAYS_INLINE int _PyRop_ListCopyItems(PyValueBorrow, Py_ssize_t, _PyRopItems *);
-static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint16_t, _PyRopItems *);
+static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValueBorrow, uint32_t, _PyRopItems *);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 static Py_ALWAYS_INLINE PyValueBorrow _PyRop_NullBorrow(void);
 static Py_ALWAYS_INLINE PyValueBorrow _PyRop_MaybeBorrow(PyValueBorrow);

@@ -1747,7 +1747,7 @@ static const _PyRopOperand _PyRop_Operands_Unpack[] = {
 static const _PyRopOperand _PyRop_Operands_UnpackStar[] = {
     {"dsts", ROP_FIELD_VECTOR, ROP_ROLE_DST, 1, 12, 16, 0},  /* Span<Dst> */
     {"source", ROP_FIELD_HOME, ROP_ROLE_SRC, 0, 12, 28, IR_F_LOCAL_B},  /* Src */
-    {"shape", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 16, 40, 0},  /* U16 */
+    {"shape", ROP_FIELD_IMM, ROP_ROLE_NONE, 0, 24, 40, 0},  /* U24 */
 };
 static const _PyRopOperand _PyRop_Operands_UpdateContainer[] = {
     {"container", ROP_FIELD_HOME, ROP_ROLE_SRC, 0, 12, 16, IR_F_LOCAL_A},  /* Src */

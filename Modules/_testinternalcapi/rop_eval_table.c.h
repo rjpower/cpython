@@ -2078,7 +2078,7 @@ static int rop_leaf_136(const uint64_t *in, uint64_t *out)
 {
     _PyRopItems o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(0, "obj.UnpackStar", _PyRop_UnpackStar((PyValueBorrow){.bits = in[0]}, (uint16_t)in[1], &o));
+    int r = _PyRop_Extern(0, "obj.UnpackStar", _PyRop_UnpackStar((PyValueBorrow){.bits = in[0]}, (uint32_t)in[1], &o));
     if (r == 0) {
         out[0] = rop_struct_word(&o, sizeof(o));
         return 0;

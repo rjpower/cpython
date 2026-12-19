@@ -399,6 +399,13 @@ _PyIR_DespecializeInPlace(PyInterpreterState *interp)
             }
 #endif
         }
+#ifdef _PY_JIT_SUPPORTED
+        /* Retire live Method-JIT units so inlined or direct call paths (such as
+         * inlined Call.Generic sites) cannot bypass an active PEP 523 hook. */
+        if (exec->jit_unit != NULL) {
+            _PyJit_Retire(exec);
+        }
+#endif
     }
     HEAD_UNLOCK(interp->runtime);
 }

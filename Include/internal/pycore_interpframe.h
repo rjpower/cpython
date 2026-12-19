@@ -1306,6 +1306,11 @@ _PyFrame_MoveArgs(_PyInterpreterFrame *child, PyValue *args, int n)
     }
 }
 
+/* Materialize any deferred StopAsyncIteration handoff armed by
+ * _PyEval_MarkAsyncGenExhausted() into a real exception on tstate before
+ * code that may run finalizers or take a trace error exit. */
+extern void _PyEval_MaterializeAsyncGenFastStop(PyThreadState *tstate);
+
 #ifdef __cplusplus
 }
 #endif

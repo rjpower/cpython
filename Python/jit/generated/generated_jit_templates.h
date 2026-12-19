@@ -49930,7 +49930,7 @@ const _PyJitTplOperand _PyJit_TplOperands[] = {
     {_PyJIT_TPLOPD_HOME, 1, 28, 12, 0, 0, 10, 0, 0, 255},
     {_PyJIT_TPLOPD_SPAN, 0, 16, 12, 0, 0, 0, 1, 0, 255},
     {_PyJIT_TPLOPD_HOME, 1, 28, 12, 0, 0, 10, 0, 0, 255},
-    {_PyJIT_TPLOPD_IMM, 2, 40, 16, 0, 0, 0, 0, 0, 255},
+    {_PyJIT_TPLOPD_IMM, 2, 40, 24, 0, 0, 0, 0, 0, 255},
     {_PyJIT_TPLOPD_SPAN, 0, 16, 12, 0, 0, 0, 0, 0, 255},
     {_PyJIT_TPLOPD_HOME, 2, 40, 12, 0, 0, 11, 0, 0, 255},
     {_PyJIT_TPLOPD_HOME, 0, 16, 12, 0, 0, 9, 0, 0, 255},

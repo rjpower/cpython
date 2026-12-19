@@ -655,17 +655,18 @@ arm py.Unpack.List shared entry(list)
   cf.Exit next
 }
 
-// Unpack with a starred target.  `shape` is the oparg: the count before the
-// star, and in the next byte the count after it.
+// Unpack with a starred target.  `shape` is the UNPACK_EX oparg: the count
+// before the star in the low byte, and the count after it in the upper bits
+// (which can exceed 255 via EXTENDED_ARG, up to the 24-bit CD field).
 
-family py.UnpackStar(dsts: Span<Dst>, source: Src, shape: U16)
+family py.UnpackStar(dsts: Span<Dst>, source: Src, shape: U24)
   exits(next, raise);
 
 point py.UnpackStar.Failed(current, site, pending) keep(source) spent() defs();
 
 point py.UnpackStar.Done(current, next_head, clear) keep() spent(source) defs(dsts);
 
-extern obj.UnpackStar(%v: B, %shape: U16)
+extern obj.UnpackStar(%v: B, %shape: U24)
   cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackStar as items_or_raised inline

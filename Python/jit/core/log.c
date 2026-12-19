@@ -1,8 +1,15 @@
 /*
- * Owns per-interpreter diagnostic log formatting, channel filtering, and buffer/stream sinks.
- * Layer 2 — renders %C/%W/%R/%B format specifiers and perf/DWARF code symbols across JIT tiers.
- * Invariant — code-object formatting saves and restores any active Python exception without clobbering it.
- * Excludes startup flag parsing and inline enable-mask fast paths, which live in config.c and jit_log.h.
+ * Per-interpreter diagnostic log formatting, code-filter matching, and
+ * FILE * or _PyJitLogBuf output sinks implementing core/api/jit_log.h.
+ *
+ * _PyJitLog_VPrintf() formats standard printf specifiers alongside PyJIT's
+ * %C (code qualname), %W (IR word handler), %R (SSA ref), and %B (block ID)
+ * extensions into either an in-memory _PyJitLogBuf or the configured stream.
+ * Formatting code names saves and restores any active Python exception so
+ * diagnostics never clobber live error state.
+ *
+ * Startup option parsing and inline channel bitmask checks live in
+ * core/config.c and core/api/jit_log.h.
  */
 
 #include "Python.h"

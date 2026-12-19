@@ -1,8 +1,11 @@
 /*
- * Owns the CPython-runtime facade for Method-JIT units, warm-up policy, and reclamation.
- * Layer 2 — bridges _PyCodeExec and evaluator transfer hooks to Python/jit/core/ and method/.
- * Invariant — frames enter a unit only via published _PyCodeExec entries and reclaim only when quiescent.
- * Excludes Method-JIT IR expansion and machine codegen, which live in Python/jit/method/.
+ * CPython-runtime facade for Method-JIT units, warm-up policy, and quiescent
+ * reclamation, bridging _PyCodeExec and evaluator transfer hooks to
+ * Python/jit/core/ and Python/jit/method/.
+ *
+ * Frames enter a unit only through published _PyCodeExec.jit_entries, and
+ * retired units are reclaimed only after every active departure window closes.
+ * Method-JIT IR expansion and native code generation live in Python/jit/method/.
  */
 
 #ifndef Py_INTERNAL_JIT_H
@@ -250,10 +253,10 @@ extern _PyJitUnit *_PyJit_Event(PyThreadState *tstate,
  * warmup settings change (Python/jit/core/policy.c). */
 PyAPI_FUNC(void) _PyJit_BumpPolicyGen(PyInterpreterState *interp);
 
-/* Fast-path warm-up check: suppresses heat accumulation during imports under
- * jit=on (C13), increments cold-code heat inline up to the cached effective
- * threshold when the exact interpreter-local policy generation matches
- * (C11/C12), and delegates policy evaluation/compilation to _PyJit_Event(). */
+/* Fast-path warm-up check: suppresses heat accumulation when suppress_heat
+ * is set (for example during imports under jit=on), increments cold-code heat
+ * inline up to the cached effective threshold when the interpreter's policy
+ * generation matches, and delegates compilation/policy to _PyJit_Event(). */
 static inline _PyJitUnit *
 _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
                 _PyCodeExec *exec, uint64_t policy_gen, int suppress_heat)

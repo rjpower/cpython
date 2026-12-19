@@ -1,8 +1,12 @@
 /*
- * Owns shared AArch64 MacroAssembler declarations, pinned-GPR constants, and dealloc helpers.
- * Layer 3 — tier-agnostic AArch64 codegen and patching interface consumed by method.c, trace.c, and trace_lower.c.
- * Invariant — A64_PIN_TSTATE (x20) and A64_PIN_FRAME (x21) match preserve_none TAIL_ARG(0..1) and AAPCS64 callee-saved GPRs.
- * Excludes raw ARMv8-A instruction encoding, which lives in asm.h, and tier-specific lowering, which lives in method.c/trace*.c.
+ * Shared AArch64 MacroAssembler declarations, pinned-GPR constants, direct
+ * dealloc helpers, and runtime branch-patching interfaces consumed by
+ * method.c, trace.c, and trace_lower.c.
+ *
+ * A64_PIN_TSTATE (x20) and A64_PIN_FRAME (x21) match preserve_none
+ * TAIL_ARG(0..1) while remaining AAPCS64 callee-saved across C helper calls.
+ * Raw ARMv8-A encoding lives in asm.h; tier lowering lives in method.c and
+ * trace*.c.
  */
 
 #ifndef Py_JIT_AARCH64_MASM_H

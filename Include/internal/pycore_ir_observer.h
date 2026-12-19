@@ -1,8 +1,11 @@
 /*
- * Owns the synchronous IR observer phase, coordinate, and branch-redirect types.
- * Layer 1 — interface between the observing evaluator, monitoring, and trace recording.
- * Invariant — borrowed observer coordinates keep provider intent stable across all tools on an event.
- * Excludes observer dispatch implementation, which lives in the evaluator runtime.
+ * Synchronous IR observer phase, coordinate (_PyIRObserverSpec), and
+ * branch-redirect (_PyIRObserverResult) contracts connecting the observing
+ * evaluator, sys.monitoring, and trace recording.
+ *
+ * Borrowed observer coordinates retain the provider's intent snapshot across
+ * all tools invoked for a single event. Observer dispatch lives in the
+ * evaluator runtime.
  */
 
 #ifndef Py_INTERNAL_IR_OBSERVER_H

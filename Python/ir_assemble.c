@@ -1,8 +1,11 @@
 /*
- * Owns assembly of compacted RegCFG blocks into dense _PyCodeIR words, feedback, and tables.
- * Layer 1 — final emission stage of bytecode lowering after Python/regcfg/compact.c.
- * Invariant — relaxes long jumps, sorts feedback ordinals, and aligns semantic recovery and source rows.
- * Excludes CFG translation, optimization passes, and slot compaction, which live in Python/regcfg/.
+ * Final IR assembly (_PyIR_Assemble()): lowers compacted _PyRegCfg blocks from
+ * Python/regcfg/compact.c into dense _PyCodeIR words, initial feedback,
+ * semantic recovery rows, ingress recipes, and source-position tables.
+ *
+ * Sets each op's generic handler and word count (0 for deleted ops, >1 when
+ * backward-loop relaxation adds helper words), allocates feedback ordinals in
+ * priority order, relaxes long jumps, and aligns recovery/source rows.
  */
 
 #include "Python.h"
@@ -29,13 +32,6 @@
     if ((X) < 0) {          \
         return ERROR;       \
     }
-
-/* The IR assembler lowers the ops of the register CFG (Python/regcfg/regcfg.c),
- * whose slots compaction has assigned, to the _PyCodeIR of a code object.
- * It sets each op's handler, the generic one before relaxation; its feedback
- * index, or -1; the index of its word, or of the next for an op without one;
- * and its number of words: 1, 0 for an op that a pass deleted, or with the
- * words that a relaxed loop adds more. */
 
 #define ALIGN8(N) (((N) + 7) & ~(size_t)7)
 

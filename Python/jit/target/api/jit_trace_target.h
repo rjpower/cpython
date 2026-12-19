@@ -1,8 +1,13 @@
 /*
- * Owns the Trace-JIT compiled trace layout, exit metadata, runtime exit helpers, and direct side-trace linking contract.
- * Layer 2 — isolates target/ and backends/<arch>/ from Trace-JIT policy, recording, and tree-management internals.
- * Invariant — _PyTrace.entry stays at _PyTRACE_ENTRY_OFFSET and _PyTrace leads _PyCompiledTrace.
- * Excludes trace recording, optimization passes, and tree eviction policy, which live in Python/jit/trace/.
+ * Trace-JIT compilation and runtime contract shared between Python/jit/trace/,
+ * target/backend.c, and backends/<arch>/trace.c: defines _PyTrace,
+ * _PyCompiledTrace, exit snapshot metadata (_PyTraceExitInfo), runtime
+ * exit/drop helpers, and direct side-trace linking hooks.
+ *
+ * _PyTrace.entry must stay at _PyTRACE_ENTRY_OFFSET and _PyTrace must remain
+ * the leading field of _PyCompiledTrace so generated code and entry
+ * trampolines index both directly. Trace recording, optimization passes, and
+ * tree eviction policy live in Python/jit/trace/.
  */
 
 #ifndef Py_JIT_TARGET_API_TRACE_TARGET_H
@@ -27,10 +32,6 @@ extern "C" {
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* Trace-JIT <-> Target/Backend contract (compiled trace layout, exit metadata,
- * runtime exit/drop helpers, and direct side-trace linking).  Target and
- * backend TUs include this instead of Trace-JIT private headers. */
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -63,8 +64,8 @@ typedef struct _PyTrace {
     uint8_t from_peeled;            // side: descends from a peeled exit of its root
     uint8_t has_inlined;            // a root: any trace in the tree has nwords > 1
     uint8_t has_mat_residual;       // a root: loop materializes a frame AND calls call.Native*
-    uint8_t l3_trace_frames;        // a root: L3 summary of materialized frames (saturated)
-    uint8_t l3_residual_calls;      // a root: L3 summary of residual Python calls (saturated)
+    uint8_t l3_trace_frames;        // a root: saturated materialized frames (Method-vs-Trace gate)
+    uint8_t l3_residual_calls;      // a root: saturated residual Python calls (Method-vs-Trace gate)
     size_t tree_code_bytes;         // a root: live code bytes of root + sides + fast-links
     uint64_t last_iters;            // eviction: completed iterations at last scan
     uint64_t last_exits;            // eviction: linked exits at last scan

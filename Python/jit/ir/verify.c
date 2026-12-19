@@ -1,8 +1,14 @@
 /*
- * Owns shared SSA IR structural verification, frame-slot key indexing, and call-word lookup.
- * Layer 1 — validates block and linear JIT IR against the op table before optimization or lowering.
- * Invariant — every check is linear in instruction and snapshot count and fails closed with a diagnostic.
- * Excludes trace-pass ownership, borrow, and elided-guard verification in trace/passes/verify.c.
+ * Shared SSA IR structural verification, frame-slot key indexing
+ * (_PyJitFrameKeys_Build), and call-word lookup implementing ir/api/jit_ir.h.
+ *
+ * Validates block-structured and linear IR invariants against _PyJit_Ops
+ * (op/field bounds, SSA operand dominance, rep compatibility, snapshot
+ * validity, frame retirement, trace.Flush windows, and committed homes) in
+ * linear time and fails closed with a diagnostic message on violation.
+ *
+ * Value-fact verification lives in ir/facts.c; trace-pass ownership,
+ * borrow, and elided-guard checks live in trace/passes/verify.c.
  */
 
 #include "Python.h"

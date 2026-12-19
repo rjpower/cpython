@@ -1,15 +1,14 @@
 /*
- * Owns concrete template evaluation for differential testing and continuation exits.
- * Layer 1 — executes one word's template over frame homes through row evaluation adapters.
- * Invariant — continuation exits finish the interrupted word and resume at next, target, or raise.
- * Excludes abstract trace emission and guard elision, which live in expand.c.
+ * Concrete template evaluation (_PyTrace_EvalTemplate,
+ * _PyTrace_EvalContinuation) over live _PyInterpreterFrame slots through
+ * row evaluation adapters.
+ *
+ * Differential testing (Tools/cases_generator/rop_differential.py) uses this
+ * path to compare traceable arms against the interpreter, and continuation
+ * exits in exit.c call _PyTrace_EvalContinuation() to finish a word left
+ * mid-template and resume at next, target, or raise. Abstract trace IR
+ * emission and guard elision live in expand.c.
  */
-
-/* Concrete evaluation mode (pyjit/design/jit.md §6.3, §7):
- * Runs one word's template on the frame's homes so differential tests
- * (Tools/cases_generator/rop_differential.py) can compare traceable arms
- * against the interpreter and continuation exits (Python/jit/trace/exit.c)
- * can finish a word the trace left mid-template. */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // template constants

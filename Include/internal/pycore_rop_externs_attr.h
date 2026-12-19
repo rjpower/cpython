@@ -1,8 +1,10 @@
 /*
- * Owns attribute, super, and special-method ROP leaf declarations and inline helpers.
- * Layer 1 — runtime leaf interface backing attrs.rop, getattr.rop, and names.rop.
- * Invariant — hinted stores and super lookups validate shape/type invariants before publishing values.
- * Excludes out-of-line implementations, which live in Python/rop_externs_attr.c.
+ * Attribute, super(), and special-method ROP leaf declarations and inline fast
+ * helpers backing Python/register_ops/{attrs,getattr,names}.rop.
+ *
+ * Hinted attribute stores and super() lookups validate shape, exact type, and
+ * version invariants before publishing or storing values. Out-of-line slow
+ * paths live in Python/rop_externs_attr.c.
  */
 
 #ifndef Py_INTERNAL_ROP_EXTERNS_ATTR_H

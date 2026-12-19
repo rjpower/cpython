@@ -1,8 +1,13 @@
 /*
- * Owns trace-pass lazy analyses for ROOTS, USES, and WRITES indices.
- * Layer 1 — backs emit-time rule queries and whole-trace optimization passes.
- * Invariant — each index builds in linear time and queries in O(1) or O(log n + k) across skipped writes.
- * Excludes shared IR alias and effect primitives, which live in Python/jit/ir/analysis.c.
+ * Linear-time trace analyses (_PyTraceRoots_*, _PyTraceDefUse_Build,
+ * _PyTraceWrites_*) backing emit-time rules (fold.c, mem.c), whole-trace
+ * passes, and verify.c.
+ *
+ * ROOTS tracks word/object/source view chains, USES indexes value uses in
+ * trace order, and WRITES indexes field writes into per-object runs for
+ * O(log n) alias queries (capping off-object scans at _PyTRACE_WRITES_BUDGET
+ * and treating scalar `init` fields as immutable across `runs_python` calls).
+ * Shared IR alias and effect primitives live in Python/jit/ir/analysis.c.
  */
 
 #include "Python.h"

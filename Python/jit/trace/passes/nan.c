@@ -1,8 +1,12 @@
 /*
- * Owns boundary NaN-check placement for unboxed doubles converted to words.
- * Layer 1 — runs as a whole-trace pass after DCE over finished trace IR.
- * Invariant — val.FloatWord drops its NaN check unless its double feeds a val.DoubleWord or not_nan phi.
- * Excludes exit DOUBLE restores, which map NaNs to immortal floats in exit.c.
+ * Boundary NaN-check elimination (_PyTracePass_Nan) on finished trace IR,
+ * running after dead-code elimination (dce.c) and before snapshot sharing
+ * (share.c) in passes/pass.c.
+ *
+ * Marks doubles flowing into instructions that require val.NotNaN or into
+ * not_nan trace.Phi nodes, and erases unused case-0 val.FloatWord checks
+ * whose double operand is unmarked. Exit DOUBLE restores in exit.c map
+ * NaNs to immortal floats independently.
  */
 
 #include "Python.h"

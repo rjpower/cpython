@@ -1,8 +1,14 @@
 /*
- * Owns inline helpers and cross-TU contracts for trace lifecycle management.
- * Layer 2 — shared exclusively among manager.c, policy.c, tree.c, and telemetry.c.
- * Invariant — dead-list draining and OSR gate arming preserve single-owner manager invariants.
- * Excludes log compilation, template expansion, and optimization pass interfaces.
+ * Shared operations on a _PyTraceManager and its _PyTraceEntry records.
+ * manager.c changes an entry's recording state; policy.c decides when
+ * the entry should become eligible to record again.
+ *
+ * Arm an entry through _PyTrace_Arm so its saved countdown, installed
+ * counter slot, and compiled OSR gate agree. A fresh sampling window
+ * must also discard the previous entry and backedge counts.
+ *
+ * Recording sites drain retired traces because a thread can remain
+ * inside its outermost evaluator activation indefinitely.
  */
 
 #ifndef Py_JIT_TRACE_MANAGER_H

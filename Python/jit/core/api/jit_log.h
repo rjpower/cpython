@@ -1,8 +1,14 @@
 /*
- * Owns per-interpreter diagnostic logging channels, code filters, and PyErr-safe formatters.
- * Layer 2 — shared telemetry surface across RegCFG, Method JIT, and Trace JIT pipelines.
- * Invariant — disabled channels short-circuit on a single inline bitmask load without evaluating log arguments.
- * Excludes option parsing and environment configuration, which live in core/config.c.
+ * Per-interpreter diagnostic logging channels, code-object filters, and
+ * PyErr-safe formatters shared across RegCFG, Method JIT, and Trace JIT.
+ *
+ * Callers guard logging with JIT_LOG() or _PyJitLog_Enabled(), which
+ * short-circuit on a single inline bitmask load when the channel is off
+ * without evaluating format arguments. Custom %C, %W, %R, and %B specifiers
+ * format code objects, IR words, SSA refs, and block IDs without clobbering
+ * any active Python exception.
+ *
+ * Startup flag parsing and enable-mask computation live in core/config.c.
  */
 
 #ifndef Py_JIT_CORE_API_LOG_H

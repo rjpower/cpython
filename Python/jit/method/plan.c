@@ -1,8 +1,12 @@
 /*
- * Owns pre-expansion per-word planning, EBB grouping, and virtual-iterator loop discovery.
- * Layer 1 — runs as Stage 0 before IR expansion to build immutable MJWordInfo descriptors.
- * Invariant — CFG leaders, lowerability, body gates, and special-handler arms are fixed before expansion.
- * Excludes IR emission, optimization passes, and callee inlining profitability.
+ * Pre-expansion compilation planner and cost estimator for the Method JIT.
+ * Walks _PyCodeExec words to build immutable MJWordInfo descriptors recording
+ * word heads, CFG block leaders, lowerability, special-handler arms, OSR
+ * sites, and virtual-iterator loops before expand.c emits _PyJitIR blocks.
+ *
+ * _PyMethodPlan_EstimateCompile exposes a lightweight pre-expansion size and
+ * loop-activity summary to jit_policy.c without allocating IR blocks. Callee
+ * inlining profitability lives separately in inline_plan.c.
  */
 
 #include "Python.h"

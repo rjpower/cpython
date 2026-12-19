@@ -1,8 +1,13 @@
 /*
- * Owns trace manager lifecycle, entry table, OSR gate patching, and reclamation.
- * Layer 2 — manages backedge counter slabs, per-code entry chains, installation, and unlinking.
- * Invariant — trace installation, unlinking, and dead-list reclamation maintain single-owner manager state.
- * Excludes admission/budget policy (policy.c), tree mechanics (tree.c), and telemetry (telemetry.c).
+ * Trace manager lifecycle, backedge counter slab allocation, hash lookup,
+ * per-_PyCodeExec entry chains, OSR gate/site patching, trace installation
+ * (_PyTrace_Install), unlinking (_PyTrace_Unlink), and dead-list reclamation
+ * (_PyTrace_Reclaim, _PyTrace_CodeDied, _PyTrace_UnitTransition).
+ *
+ * Maintains single-owner state transitions across counting, recording,
+ * compiled, and blacklisted _PyTraceEntry records. Admission, budget, and
+ * thrash policy decisions live in policy.c, side-trace trees in tree.c, and
+ * summaries in telemetry.c.
  */
 
 #include "Python.h"

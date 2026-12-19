@@ -1,31 +1,15 @@
 /*
- * Owns _PyRegCfg allocation, debug dumping, and the build-translate-pass-compact driver.
- * Layer 1 — top-level coordinator of bytecode-to-register-CFG lowering in Python/regcfg/.
- * Invariant — passes run in fixed order with debug-time CFG verification after each transformation.
- * Excludes final IR word encoding and jump relaxation, which live in Python/ir_assemble.c.
- */
-
-/* The register CFG (InternalDocs/compiler.md): construction, formats,
- * debug dump and pipeline driver.  Translation is in Python/regcfg/translate.c
- * and Python/regcfg/rules.c, the passes in Python/regcfg/passes.c, compaction
- * and move resolution in Python/regcfg/compact.c, and liveness and
- * verification in Python/regcfg/verify.c.  Include/internal/pycore_regcfg.h
- * describes the representation.
+ * Register CFG construction, debug dumping, and the lowering pipeline driver.
  *
- * The flowgraph optimiser hands over its blocks in layout order after it
- * has finished (_PyCfg_OptimizedCfgToRegCfg() in Python/flowgraph.c): the
- * pseudo-instructions are gone, the jumps are normalised and
- * optimize_load_fast() has decided which loads borrow.  _PyRegCfg_Build()
- * then
+ * Python/flowgraph.c hands over optimized bytecode blocks in layout order
+ * (_PyCfg_OptimizedCfgToRegCfg()). _PyRegCfg_Build() then translates stack ops
+ * into register ops over virtual identities (_PyRegCfg_Translate() in
+ * translate.c + rules.c), runs optimization passes in fixed order (passes.c),
+ * and computes liveness to assign physical frame slots (_PyRegCfg_Compact() in
+ * compact.c) before Python/ir_assemble.c encodes dense _PyCodeIR words.
  *
- *   1. translates every stack op into register ops over value identities
- *      (_PyRegCfg_Translate());
- *   2. runs the passes, once each, in a fixed order (run_passes());
- *   3. computes liveness and assigns each temporary a frame slot
- *      (_PyRegCfg_Compact()).
- *
- * Debug builds verify the CFG after each pass, and every build checks what
- * the encoding relies on after compaction.
+ * Debug builds verify CFG invariants after each pass (verify.c), and all
+ * builds verify post-compaction slot and move invariants that assembly relies on.
  */
 
 #include "Python.h"

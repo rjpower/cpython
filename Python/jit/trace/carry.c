@@ -1,17 +1,14 @@
 /*
- * Owns the carry analysis over a path log before loop or side-trace emission.
- * Layer 1 — walks the log into a scratch trace using the template expander and frame model.
- * Invariant — identifies read-first homes, loop-carried phis, final reps, and flush behavior.
- * Excludes final trace IR emission and loop peeling, which live in loop.c.
+ * Pre-emission carry analysis (_PyTraceCarry_Analyze) over a closed
+ * _PyTraceLog for loop.c. Walks the log into a scratch _PyJitIR using
+ * expand.c and state.c so emit-time folding and facts decide final
+ * representations and kinds without duplicating template semantics.
+ *
+ * Identifies which root-frame homes are read before written, which written
+ * homes require loop-carried phis, which slots end NULL (cleared), and
+ * pre-existing side-trace frame state before retirement. Final trace IR
+ * emission and loop peeling live in loop.c.
  */
-
-/* Carry analysis notes (pyjit/design/jit.md §6.3, §6.8):
- * Before emitting a loop, the compiler finds which root-frame homes an
- * iteration reads before writing (entry loads and kind guards), which it
- * writes (phis taking the home's count), which it leaves NULL, and in which
- * rep it leaves each written home.  Walking the log with walk_rules into a
- * scratch trace lets the emitter's folding and facts decide final reps and
- * kinds without duplicating template semantics. */
 
 #include "Python.h"
 

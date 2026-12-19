@@ -1,8 +1,11 @@
 /*
- * Owns the METH_VALUE and value-vectorcall dispatchers and C-API call adapters.
- * Layer 1 — core calling convention interface atop pycore_value.h and pycore_value_slots.h.
- * Invariant — callees borrow caller-owned argument windows and return owned PyValue or PyValue_NULL on error.
- * Excludes interpreter frame-window call lowering, which lives in Python/register_ops/calls.rop.
+ * METH_VALUE and value-vectorcall calling conventions, dispatchers, and C-API
+ * call-scratch window adapters built atop pycore_value.h and
+ * pycore_value_slots.h.
+ *
+ * Callees borrow caller-owned argument windows and return an owned PyValue, or
+ * PyValue_NULL with an exception set. Interpreter frame-window call lowering
+ * lives in Python/register_ops/calls.rop.
  */
 
 #ifndef Py_INTERNAL_VALUE_CALL_H
@@ -21,7 +24,7 @@ extern "C" {
 #include "pycore_value.h"         // PyValue_Borrow()
 #include "pycore_value_slots.h"   // _Py_vectorcallvaluefunc
 
-/* The value vectorcall (pyjit/design/proposals/value-api-m3.md, step M3a).
+/* The value vectorcall (pyjit/design/proposals/value-api-m3.md).
  *
  * A value vectorcall (_Py_vectorcallvaluefunc) takes a window of words that
  * the caller owns for the call: in the interpreter the frame's call window,
@@ -232,7 +235,7 @@ PyAPI_FUNC(PyValue) _PyValue_CallMethodOneArg(PyValueBorrow self,
  * mutate a dict that other code shares. Returns the window (element 0, not
  * the reserved slot) or NULL with an exception set. Free it with
  * _PyValue_StackUnpackDict_Free(). */
-// Export for shared extensions with Clinic value emission (M3b).
+// Export for shared extension modules using Clinic value call emission.
 PyAPI_FUNC(PyValue *) _PyValue_StackUnpackDict(
     PyThreadState *tstate, const PyValue *args, Py_ssize_t nargs,
     PyObject *kwargs, PyObject **p_kwnames);
@@ -241,8 +244,8 @@ PyAPI_FUNC(void) _PyValue_StackUnpackDict_Free(
 
 /* A new dict of kwnames[i] -> values[i] (owners taken, no box): the
  * keyword dict of an object-form callee that takes one. */
-// Export for '_testinternalcapi' and shared extensions with Clinic value
-// emission (M3b).
+// Export for '_testinternalcapi' and shared extension modules using Clinic
+// value call emission.
 PyAPI_FUNC(PyObject *) _PyValue_StackAsDict(const PyValue *values,
                                             PyObject *kwnames);
 

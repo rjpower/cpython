@@ -1,8 +1,12 @@
 /*
- * Owns typed AArch64 (ARMv8-A) fixed-width 32-bit instruction encoding over _PyJitAsm and _PyJitCodegen.
- * Layer 3 — lowest-level ARMv8-A encoder consumed by masm.{h,c}, trace.c, trace_lower.c, and method.c.
- * Invariant — register writes record via _PyJitAsm_RecordWrite(), writing A64_SCRATCH0 invalidates the const-base cache, and cross-section conditional branches use B.cond+B (+-128 MiB).
- * Excludes ABI tables, prologue/epilogue layout, and runtime patching, which live in masm.c, trace.c, and method.c.
+ * Low-level typed AArch64 (ARMv8-A) fixed-width 32-bit instruction encoder
+ * built over _PyJitAsm, consumed by masm.{h,c}, trace.c, trace_lower.c, and
+ * method.c.
+ *
+ * Register writes record through _PyJitAsm_RecordWrite(), writing A64_SCRATCH0
+ * invalidates the const-base cache, and cross-section conditional branches
+ * pair B.cond + B to cover +-128 MiB. ABI tables, prologues, and runtime
+ * patching live in masm.c, trace.c, and method.c.
  */
 
 #ifndef Py_JIT_AARCH64_ASM_H

@@ -1,18 +1,11 @@
 /*
- * Owns intra-region optimization passes over fresh RegCFG temporaries.
- * Layer 1 — runs in fixed order after translation and before compaction in Python/regcfg/regcfg.c.
- * Invariant — passes rewrite only intra-region fresh registers, leaving canonical cross-edge slots intact.
- * Excludes pass pipeline orchestration and CFG verification, which live in regcfg.c and verify.c.
- */
-
-/* The passes over the register CFG (InternalDocs/compiler.md).
+ * Intra-region optimization passes over _PyRegCfg, run once each in fixed order
+ * by regcfg.c after translation and before slot compaction.
  *
- * Each pass is a function over the blocks of a _PyRegCfg; the driver in
- * Python/regcfg/regcfg.c runs them once each, in order, and debug builds verify
- * the CFG after each.  Passes rewrite fresh temporaries only, which live
- * within one region (Include/internal/pycore_regcfg.h): a canonical
- * temporary carries a value across a block edge or to an exception
- * handler, so its definitions and uses stay as the conversion made them.
+ * Passes rewrite fresh temporaries only, which live within a single region. A
+ * canonical temporary carries a value across a block edge or to an exception
+ * handler, so its definitions and uses stay as translation created them. Debug
+ * builds verify CFG invariants (verify.c) after each pass.
  */
 
 #include "Python.h"

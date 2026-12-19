@@ -1,8 +1,14 @@
 /*
- * Owns the declarative intrinsic table and O(1) per-interpreter cached intrinsic matcher.
- * Layer 1 — resolves builtin PyMethodDef/PyCFunction and _PyRopBinding targets once via _PyOnceFlag.
- * Invariant — matched descriptors validate tier bitmask, call kind, and argument arity before returning.
- * Excludes intrinsic IR emission and X-macro table rows, which live in intrinsic_emit.c and intrinsics.def.
+ * Declarative intrinsic descriptor table (_PyJit_Intrinsics) and O(1)
+ * per-interpreter cached matcher implementing ir/api/jit_intrinsics.h.
+ *
+ * Expands rows from ir/intrinsics.def, resolves process-static PyMethodDef,
+ * PyCFunction, and _PyRopBinding targets once via _PyOnceFlag, and caches
+ * per-interpreter callable words under g_intrin_cache_lock.
+ *
+ * _PyJitIntrinsic_Match() checks tier bitmask, call kind, argument arity,
+ * and resolved target/feedback identity before returning a match; IR
+ * sequence emission lives in ir/intrinsic_emit.c.
  */
 
 #include "Python.h"

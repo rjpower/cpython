@@ -1,8 +1,11 @@
 /*
- * Owns table-driven builtin and method intrinsic specializations for the Method JIT.
- * Layer 1 — matches Call.* targets against builtin/method descriptors during Stage 1 expansion.
- * Invariant — guards verify exact callee identity, arity, and argument shape before fast-path emission.
- * Excludes generic call lowering (special_calls.c) and shared intrinsic definitions (jit/ir/).
+ * Table-driven builtin and method intrinsic specializations (isinstance, len,
+ * frozen set membership, getattr, and JIT_INTRINSIC targets) matched against
+ * Call.* words during Method JIT expansion.
+ *
+ * Emits fast-path IR through MJIntrinsicSinkCtx after guarding exact callee
+ * identity, arity, and argument shape; declines cleanly (returning 0) before
+ * any observable effect so generic call lowering handles unmatched cases.
  */
 
 #include "Python.h"

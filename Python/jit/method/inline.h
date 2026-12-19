@@ -1,8 +1,12 @@
 /*
- * Owns cross-TU virtual-frame state and interfaces for the small-callee inliner.
- * Layer 1 — shared by inline planning, virtual-frame expansion, and call-arm emission.
- * Invariant — Mode-0 calls remain pure until commit while Mode-1 calls materialize lazily on exit.
- * Excludes outer method CFG expansion and target-specific call-site patching.
+ * Shared plan and virtual-frame state (MJInlinePlan, MJInlineCtx) for the
+ * small-callee inliner across inline_plan.c, inline_vframe.c, and
+ * inline_call.c.
+ *
+ * Mode-0 callees have no observable side effects (or defer them into a
+ * verified commit tail) so guard misses abort straight to the caller fallback
+ * without modifying caller state; Mode-1 callees own virtual-frame slots and
+ * materialize a real _PyInterpreterFrame lazily on cold exits.
  */
 
 #ifndef Py_JIT_METHOD_INLINE_H

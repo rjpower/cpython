@@ -1,8 +1,15 @@
 /*
- * Owns shared OSR backedge counter slots, patch-site records, and cross-tier OSR queries.
- * Layer 2 — bridges Method JIT, Trace JIT, and Target patching without coupling Method and Trace internals.
- * Invariant — backedge sites record counter, gate, trampoline, and bypass addresses before hot-code sealing.
- * Excludes trace admission policy, counter allocation, and trace linking, which live in trace/manager.c.
+ * Shared OSR backedge counter slots (_PyTraceSlot), patch-site records
+ * (_PyTraceSite), and cross-tier OSR query hooks bridging Method JIT, Trace
+ * JIT, Target backends, and core/jit.c without coupling Method and Trace
+ * internals.
+ *
+ * Method codegen records each backedge's permanently-RW counter slot, hot
+ * gate, trampoline, bypass address, and loop optimization flags before code
+ * sealing so trace/manager.c can arm or bypass OSR exits safely.
+ *
+ * Trace admission policy, slot allocation, and trace linking live in
+ * trace/manager.c and trace/policy.c.
  */
 
 #ifndef Py_JIT_CORE_API_OSR_H
@@ -19,9 +26,6 @@ extern "C" {
 #include "pycore_jit_config.h"      // _PY_JIT_SUPPORTED
 
 #include <stdint.h>
-
-/* Shared OSR backedge site & patching types bridging Method JIT, Trace JIT,
- * Target backends, and the Core coordinator without coupling Method <-> Trace. */
 
 /* A backedge's counter, in a unit's counter block (never sealed).  The
  * copy decrements count and calls the manager at zero; the manager finds

@@ -1,8 +1,15 @@
 /*
- * Owns the shared _PyJitEmitSink abstraction and intrinsic/dispatch IR emitter declarations.
- * Layer 1 — lets Method JIT and Trace JIT emit identical guard-then-commit fast paths via sink callbacks.
- * Invariant — emitters check eligibility, guard before observable mutation, and keep consumer policy in callers.
- * Excludes sink implementations and intrinsic matching, which live in tier frontends and ir/intrinsics.c.
+ * Shared _PyJitEmitSink callback interface and builtin/container intrinsic
+ * emitter declarations shared by Method JIT and Trace JIT.
+ *
+ * Emitters (implemented in ir/intrinsic_emit.c) accept matched targets from
+ * ir/intrinsics.c and emit uniform guard-then-commit fast paths via the
+ * caller's sink callbacks (straight-line trace sinks or CFG-capable
+ * _PyJitCfgSink method sinks).
+ *
+ * Each emitter validates shape, layout, and guard preconditions before any
+ * observable mutation, leaving sink implementations and admission policy in
+ * method/ and trace/.
  */
 
 #ifndef Py_JIT_IR_API_INTRINSIC_EMIT_H

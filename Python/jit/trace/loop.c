@@ -1,19 +1,15 @@
 /*
- * Owns loop/side-trace emission, peeling, pass orchestration, and trace dumping.
- * Layer 1 — drives carry analysis, peeled/steady loop lowering, optimization, and backend compile.
- * Invariant — loop-carried phi entry values take home ownership while slots remain dirty in loop.
- * Excludes peeling policy thresholds, which live in Python/jit/trace/policy.c.
+ * Log compiler entry point (_PyTrace_CompileLog), log walker
+ * (_PyTraceLoop_Walk), and trace IR printer (_PyTrace_WriteTrace).
+ *
+ * Turns a closed _PyTraceLog from record.c into optimized _PyJitIR by
+ * running carry analysis (carry.c), loading entry homes, optionally
+ * emitting a peeled prefix iteration, emitting trace.Loop and trace.Phi
+ * nodes, lowering the steady loop body via expand.c, closing with
+ * trace.PollGuard (or trace.Link for side traces), and running
+ * _PyTracePasses_Run(). Loop-carried phi entry values take ownership of
+ * dirty loop homes. Peeling thresholds live in policy.c.
  */
-
-/* Loop and side-trace compilation overview (pyjit/design/jit.md §6.3, §6.11):
- * A closed log from Python/jit/trace/record.c lists one loop iteration's
- * words and facts.  Each word expands its template from
- * Python/jit/generated/generated_jit_templates.h into trace IR
- * (Python/jit/ir/api/jit_ir.h).  Compilation runs in two walks: carry
- * analysis finds read-first and written homes, then emission loads entry
- * homes, optionally emits a peeled iteration, emits trace.Loop and phis,
- * emits the steady loop body, and closes with trace.PollGuard (or
- * trace.Link for side traces). */
 
 #include "Python.h"
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()

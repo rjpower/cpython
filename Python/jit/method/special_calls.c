@@ -1,8 +1,12 @@
 /*
- * Owns special call, frame, generator, and Call.Init specializations plus top-level special dispatch.
- * Layer 1 — dispatches MJSpecialHandler arms and call-case fast paths during Stage 1 expansion.
- * Invariant — entry guards validate receiver, arity, and slot budget before mutating caller homes.
- * Excludes general template walking (expand.c) and small-callee frame inlining (inline_*.c).
+ * Top-level MJSpecialHandler dispatch and specialized lowerings for Jump.Warm,
+ * Start.Frame, generator suspend/return, Call.Init, and direct/polymorphic
+ * call arms during Method JIT expansion.
+ *
+ * Entry guards validate callee identity, arity, C-stack depth, and slot
+ * reservation before mutating caller frame homes or pushing a child frame.
+ * Generic template walking lives in expand.c and small-callee virtual-frame
+ * inlining lives in inline_{plan,vframe,call}.c.
  */
 
 #include "Python.h"

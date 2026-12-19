@@ -477,7 +477,7 @@ release_callable(compiler *c)
 /* Row instruction r, which template op op emitted, depends on the check
  * that establishes each of its witnessed requirements (jit.md 3.2): the
  * template names the Bool and its truth, and the IR records the dependence
- * that pass 7 proves (_PyTraceDep) */
+ * that _PyJitIR_VerifyPasses() proves (_PyTraceDep) */
 int
 _PyTraceExpand_Witness(compiler *c, const _PyJitTplOp *op, _PyJitRef r)
 {

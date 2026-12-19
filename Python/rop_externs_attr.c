@@ -1,12 +1,12 @@
 /*
- * Owns out-of-line attribute, super(), and special-method ROP runtime leaf functions.
- * Layer 1 — implements pycore_rop_externs_attr.h leaves called by generated ROP handlers.
- * Invariant — every lookup and store leaves either a valid owned result or a clean pending exception.
- * Excludes fast inline shape guards and call-site helpers, which live in pycore_rop_externs_attr.h.
+ * Out-of-line runtime leaves for attribute stores/deletes, super() lookup, and
+ * special-method lookup backing attrs.rop, getattr.rop, and names.rop, as
+ * declared in Include/internal/pycore_rop_externs_attr.h.
+ *
+ * Every leaf leaves either a valid owned result (or 0 status) or a clean
+ * pending exception. Fast inline shape guards and call-site helpers live in
+ * pycore_rop_externs_attr.h.
  */
-
-/* Out-of-line ROP leaf externs for attribute, super, and special-method lookup
- * (attrs.rop, getattr.rop). */
 
 #include "ceval_shared.h"
 

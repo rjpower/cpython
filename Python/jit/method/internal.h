@@ -1,8 +1,12 @@
 /*
- * Owns shared CFG, IR-builder, and unit-metadata types for the Method JIT.
- * Layer 1 — internal subsystem header bridging planning, expansion, passes, and codegen.
- * Invariant — guard indices stay 1:1 paired with b->ir->snaps and auxiliary edges use MJ_BLOCK_AUX_EDGES.
- * Excludes public JIT-core entry points and backend machine encodings.
+ * Shared CFG, IR-builder, and unit-metadata types bridging Method JIT planning,
+ * template/inline expansion, optimization passes, and codegen. Defines
+ * MJMethod, MJBlock, MJEbbState, MJBlockEmit, MJWordInfo, and cross-module
+ * helper prototypes.
+ *
+ * Guard indices stay paired 1:1 with b->ir->snaps and auxiliary cold/resume
+ * edges must be visited through MJ_BLOCK_AUX_EDGES so CFG transformations keep
+ * every target valid. Public JIT-core entry points live in api/jit_method.h.
  */
 
 #ifndef Py_JIT_METHOD_INTERNAL_H
@@ -737,7 +741,7 @@ _PyMethodJit_VerifyRematSlotV54(const MJMethod *Py_UNUSED(m),
 }
 #endif
 
-/* Stage 0 (plan.c): single-owner method compilation planner */
+/* Method compilation planning (plan.c): single-owner MJWordInfo builder */
 extern MJSpecialHandler _PyMethodPlan_SpecialHandler(uint16_t handler);
 #ifdef _PyJIT_TPL_NTEMPLATES
 extern const _PyJitTpl *_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t w,
@@ -753,7 +757,7 @@ extern const _PyCodeExec *_PyMethodPlan_ResolveCallExec(const _PyIRWord *words,
 extern int _PyMethodPlan_CodeCanFastEntry(const _PyCodeExec *exec);
 extern int _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec);
 
-/* Stage 1 (expand.c): expand CFG & EBBs */
+/* Word and EBB expansion (expand.c): lower planned words to CFG & EBBs */
 extern int _PyMethodJit_ExpandMethod(MJMethod *m);
 extern void _PyMethodJit_BeEmitNodrainClosesPreservingExc(
     MJBlockEmit *be, const _PyJitRef *to_close, int nc, int preserve_exc);
@@ -864,7 +868,7 @@ extern int _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler,
                                       MJBlockEmit *ebb_be);
 extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
-/* Stage 1.5 (Python/jit/method/passes/): CFG/IR optimization & PEA passes */
+/* CFG/IR optimization & PEA passes (Python/jit/method/passes/) */
 
 typedef struct {
     uint32_t nb;
@@ -1137,8 +1141,8 @@ extern int _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
                                       int allow_check_inline);
 #endif  /* Py_JIT_IR_API_TEMPLATE_H */
 
-/* Stage 2 (method/codegen.c): allocate, lower, place, and seal into unit.
- * Returns 0 on success, -1 on failure. */
+/* Native code generation (method/codegen.c): allocate, lower, place, and seal
+ * into unit. Returns 0 on success, -1 on failure. */
 extern int _PyMethodJit_EmitMethod(MJMethod *m);
 
 #endif  /* _PY_JIT_SUPPORTED */

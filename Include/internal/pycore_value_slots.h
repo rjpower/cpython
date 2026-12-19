@@ -1,8 +1,10 @@
 /*
- * Owns PyTypeObject.tp_value slot typedefs, the master slot table, and typed slot accessors.
- * Layer 1 — defines value-form slots parallel to CPython object slots for types and adapters.
- * Invariant — _Py_VALUE_SLOT_TABLE rows align with PyHeapTypeObject member paths and Objects/value_pairs.c.
- * Excludes slot inheritance and thunk generation, which live in Objects/typeobject.c and value_pairs.c.
+ * PyTypeObject.tp_value slot typedefs, the master _Py_VALUE_SLOT_TABLE, and
+ * typed slot accessors/initializers for types and protocol adapters.
+ *
+ * _Py_VALUE_SLOT_TABLE rows must align with PyHeapTypeObject slot paths and
+ * Objects/value_pairs.c. Slot inheritance and wrapper generation live in
+ * Objects/typeobject.c and Objects/value_pairs.c.
  */
 
 #ifndef Py_INTERNAL_VALUE_SLOTS_H
@@ -222,9 +224,9 @@ _Py_VALUE_SLOT_TABLE(_Py_VALUE_SLOT_TYPEDEF)
 /* The pair table (value-api-v2a0.md, section 4.3): object functions that
  * many types share, with their value sides. A type whose object slot of
  * row is object, and whose value field is 0, gets value in PyType_Ready.
- * It lives in Objects/value_pairs.c, the one unit that may name a marked
- * function (value-api-m1b-m2.md, A8). A row whose value side is NULL waits
- * for the step that writes it: M1b (iteration), M3 (calls). */
+ * It lives in Objects/value_pairs.c, the one unit that defines
+ * Py_VALUE_PAIR_TABLE to take the addresses of compatibility-marked
+ * functions through their type-checked declarations. */
 typedef struct {
     int row;
     void *object;

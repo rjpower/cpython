@@ -1,8 +1,10 @@
 /*
- * Owns the narrow CPython-runtime facade for Method-JIT generator suspend and return helpers.
- * Layer 2 — bridges generated Method-JIT machine code to generator helpers in Python/ceval_steps.c.
- * Invariant — only compiled frames under _PY_JIT_SUPPORTED invoke these ABI entry points.
- * Excludes internal Method-JIT orchestration, which lives in Python/jit/method/api/jit_method.h.
+ * Narrow CPython-runtime facade for Method-JIT generator suspend and return
+ * helpers defined in Python/ceval_steps.c.
+ *
+ * Only compiled Method-JIT frames enabled under _PY_JIT_SUPPORTED invoke
+ * these ABI entry points; internal Method-JIT orchestration APIs live in
+ * Python/jit/method/api/jit_method.h.
  */
 
 #ifndef Py_INTERNAL_JIT_METHOD_H
@@ -19,10 +21,6 @@ extern "C" {
 #include "pycore_structs.h"         // _PyInstr
 
 #include <stdint.h>
-
-/* Narrow CPython-runtime facade for Method-JIT generator helpers defined in
- * Python/ceval_steps.c.  Internal Method-JIT orchestration APIs live in
- * Python/jit/method/api/jit_method.h. */
 
 #ifdef _PY_JIT_SUPPORTED
 

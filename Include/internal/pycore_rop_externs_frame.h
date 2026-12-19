@@ -1,8 +1,11 @@
 /*
- * Owns frame, cell, exception, generator, and counter ROP leaf declarations and helpers.
- * Layer 1 — runtime leaf interface backing cells, cleanup, exceptions, functions, and resume/suspend.
- * Invariant — frame observation, recursion guards, and eval-breaker gates preserve interpreter state.
- * Excludes out-of-line frame leaf definitions, which live in Python/rop_externs_frame.c.
+ * Frame, eval-breaker, cell, exception, generator, and counter ROP leaf
+ * declarations and inline primitives backing Python/register_ops/{cells,
+ * cleanup,exceptions,functions,resume,suspend}.rop.
+ *
+ * Frame observation, recursion guards, eval-breaker gates, and locking
+ * primitives preserve interpreter state across evaluator and JIT boundaries.
+ * Out-of-line frame leaf definitions live in Python/rop_externs_frame.c.
  */
 
 #ifndef Py_INTERNAL_ROP_EXTERNS_FRAME_H

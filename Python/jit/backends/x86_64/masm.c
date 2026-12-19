@@ -1,8 +1,13 @@
 /*
- * Owns shared x86-64 prologues, epilogues, stack probing with CFI, caller-saved spills, deallocs, and code patching.
- * Layer 3 — implements masm.h primitives and _PyJitTarget_* patching hooks across Method JIT and Trace JIT.
- * Invariant — stack allocations emit lockstep DWARF CFI and 4 KiB guard-page probes, and runtime patches preserve CET ENDBR64.
- * Excludes tier-specific ABI tables, instruction selection, and entry gates, which live in trace*.c and method.c.
+ * Shared x86-64 MacroAssembler implementation (masm.h) and target patching
+ * hooks used across Method JIT and Trace JIT: prologues, epilogues, stack
+ * probing, caller-saved spills, direct tp_dealloc / freelist closes, and
+ * 5-byte jmp/nop site patching.
+ *
+ * Stack allocations emit lockstep DWARF CFI rows and 4 KiB guard-page probes,
+ * and runtime entry patches preserve the leading CET ENDBR64 landing pad.
+ * Tier-specific ABI tables, instruction selection, and entry gates live in
+ * trace*.c and method.c.
  */
 
 #include "Python.h"

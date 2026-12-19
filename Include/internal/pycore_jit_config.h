@@ -1,17 +1,13 @@
 /*
- * Owns per-interpreter configuration structs and option definitions for all JIT tiers.
- * Layer 2 — centralizes -X and environment settings consumed by Method, Trace, and RegCFG.
- * Invariant — _PyJitConfig_Init parses and validates all options once per interpreter startup.
- * Excludes option parsing logic, which lives in Python/jit/core/config.c.
- */
-
-/* Single-owner per-interpreter configuration for the Method JIT, Trace JIT,
- * Register CFG compiler, and diagnostic logger (Python/jit/core/config.c).
+ * Per-interpreter configuration structs and option definitions (_PyJitConfig)
+ * shared by the Method JIT, Trace JIT, Register CFG compiler, and diagnostic
+ * logger. Option parsing lives in Python/jit/core/config.c.
  *
- * All PyJIT/Trace/RegCFG -X options and PYTHON_* environment variables are
- * parsed and validated once during interpreter initialization in
- * _PyJitConfig_Init().  No other compiler, trace, regcfg, or runtime module
- * should call getenv(), _Py_GetEnv(), or _Py_get_xoption(). */
+ * All -X options and PYTHON_* environment settings are parsed and validated
+ * once during interpreter initialization in _PyJitConfig_Init(); no other JIT,
+ * trace, RegCFG, or runtime unit should call getenv(), _Py_GetEnv(), or
+ * _Py_get_xoption().
+ */
 
 #ifndef Py_INTERNAL_JIT_CONFIG_H
 #define Py_INTERNAL_JIT_CONFIG_H

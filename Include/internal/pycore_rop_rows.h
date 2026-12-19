@@ -1,8 +1,11 @@
 /*
- * Owns static assertions, span/source views, and inline helpers used by generated ROP rows.
- * Layer 1 — bridge between Python/register_ops/ row bodies and CPython object/frame internals.
- * Invariant — row-facing enums and masks stay statically verified against Include/opcode.h and pycore_ir.h.
- * Excludes code generation of row handlers, which lives in Tools/cases_generator/rop_generator.py.
+ * Static assertions, span/source views, and inline row helpers bridging
+ * Python/register_ops/ row bodies to CPython object and frame internals.
+ *
+ * Row-facing enum values and bitmasks (e.g., _Py_FB_READ_SHAPE, NB_* numeric
+ * codes, eval-breaker masks) are statically asserted against Include/opcode.h
+ * and pycore_ir.h. Code generation of row handlers lives in
+ * Tools/cases_generator/.
  */
 
 #ifndef Py_INTERNAL_ROP_ROWS_H

@@ -1,8 +1,13 @@
 /*
- * Owns the whole-trace pass rewriter, lazy analysis dispatch, and compaction commit.
- * Layer 1 — provides _PyTracePass side-table edits and commits them after each pass.
- * Invariant — trace IR remains immutable during a pass while Replace and Erase maintain USES.
- * Excludes individual pass logic and pipeline ordering, which live in pass.c.
+ * Whole-trace pass rewriter (_PyTracePass_Begin, _PyTraceRw_*), lazy
+ * analysis dispatch (_PyTracePass_{Roots,Facts,Writes,DefUse}), and
+ * compaction commit (_PyTraceRw_Commit).
+ *
+ * Keeps _PyJitIR immutable during a pass while recording substitutions,
+ * erasures, snapshot sharing, and pre-insertions in side tables, and keeps
+ * _PyTracePass_UsesOf() consistent across Replace and Erase until pass.c
+ * commits edits in one linear pass. Individual pass logic and pipeline order
+ * live in pass.c and sibling passes/ files.
  */
 
 #include "Python.h"

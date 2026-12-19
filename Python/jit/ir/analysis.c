@@ -1,8 +1,15 @@
 /*
- * Owns shared SSA IR field-access decoding, fresh-object aliasing, effect queries, and assert sink-ownership checks.
- * Layer 1 — provides target-agnostic IR memory and ownership queries consumed by both tiers.
- * Invariant — queries are read-only and run in O(1), chain-depth, or field-word time without mutating IR.
- * Excludes trace-pass ROOTS, USES, and WRITES indices, which live in trace/passes/analysis.c.
+ * Read-only SSA IR field-access decoding, fresh-object aliasing, write/spend
+ * effect queries, and debug sink-ownership inference shared by Method and
+ * Trace optimizers.
+ *
+ * _PyJitIR_Access(), _PyJitIR_ObjectRoot(), _PyJitIR_RootsMayAlias(),
+ * _PyJitIR_MayAlias(), and _PyJitIR_MayWrite() inspect field ops and
+ * trace.Slot bases without mutating IR; _PyJitOp_SinkOwn() computes
+ * expected word ownership for debug verifier checks.
+ *
+ * Trace-pass ROOTS, USES, and WRITES indices live in
+ * trace/passes/analysis.c.
  */
 
 #include "Python.h"

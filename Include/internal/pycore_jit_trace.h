@@ -1,8 +1,10 @@
 /*
- * Owns the narrow CPython-runtime facade for the tracing JIT OSR, observation, and recorder hooks.
- * Layer 2 — exposes evaluator and interpreter lifecycle entry points to Python/jit/trace/.
- * Invariant — zero dependency on trace IR, generated ops, or compiler-internal headers.
- * Excludes trace compiler internals, which live in Python/jit/trace/api/jit_trace.h.
+ * Narrow CPython-runtime facade exposing tracing-JIT OSR, observation,
+ * invalidation, and interpreter lifecycle hooks to Python/jit/trace/ and the
+ * evaluator.
+ *
+ * Keeps zero dependency on trace IR, generated ops, or compiler-internal
+ * headers; trace compiler internals live in Python/jit/trace/api/jit_trace.h.
  */
 
 #ifndef Py_INTERNAL_JIT_TRACE_H
@@ -22,10 +24,6 @@ extern "C" {
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* Narrow CPython-runtime facade for the tracing JIT (Python/jit/trace/).
- * Zero dependency on JIT IR, generated views/ops, or trace compiler internals.
- * Full trace internals live in Python/jit/trace/api/jit_trace.h. */
 
 /* What the evaluator does after _PyTrace_Hot()'s decision */
 typedef enum {

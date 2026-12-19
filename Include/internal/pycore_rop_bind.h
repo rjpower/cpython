@@ -1,23 +1,13 @@
 /*
- * Owns module-function-to-ROP binding descriptors and bound-call inline adapters.
- * Layer 1 — connects C module PyMethodDef entries to bound .rop call arms via Python/rop_bind.c.
- * Invariant — static binding tables are registered once per method def and called with borrowed args.
- * Excludes binding table generation, which lives in Tools/cases_generator/rop_bind.py.
- */
-
-/* Bindings of a module's functions to bodies of its module file
- * (Python/bltinmodule.rop; Tools/cases_generator/rop_bind.py;
- * pyjit/design/externs-and-call-backend.md §6).
+ * Module-function-to-ROP binding descriptors (_PyRopBinding) and inline
+ * bound-call adapters connecting C PyMethodDef entries to generated binding
+ * tables (Python/generated_rop_bindings_<module>.h) via Python/rop_bind.c.
  *
- * A binding names a function of the module's PyMethodDef table and the
- * adapter that runs its bound body: the binding macro's C function, which
- * returns _PyRop_BOUND_VALUE with a new owner in *out, or
- * _PyRop_BOUND_REFUSED, having done nothing, when the generic call is to
- * compute the language's answer.  The generator writes each module's table
- * (Python/generated_rop_bindings_<module>.h); the module registers it when it is
- * created, which sets each binding's definition.  A call site whose callee
- * is a builtin function with a binding of its arity adapts to
- * py.Call.Bound<n>, whose entry holds the binding (_PyFbBound). */
+ * Modules register their static binding tables at creation. Adapters borrow
+ * arguments and return _PyRop_BOUND_VALUE with a new owner in *out, or
+ * _PyRop_BOUND_REFUSED (without side effects) to fall back to the generic
+ * call. Compile-time table generation lives in Tools/cases_generator/.
+ */
 
 #ifndef Py_INTERNAL_ROP_BIND_H
 #define Py_INTERNAL_ROP_BIND_H

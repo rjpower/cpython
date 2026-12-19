@@ -1,8 +1,15 @@
 /*
- * Owns the Darwin (macOS) implementation of _PyJitOs_* memory, W^X, icache, and unwind hooks.
- * Layer 2 — implements core/platform.h via MAP_JIT on Apple Silicon, mprotect on x86-64, and libunwind.
- * Invariant — Apple Silicon MAP_JIT pages track per-thread write-protect nesting via map_jit_rw_depth.
- * Excludes cross-platform page allocation policy and DWARF frame generation, which live in memory.c and unwind.c.
+ * Darwin (macOS) implementation of the _PyJitOs_* primitives declared in
+ * core/platform.h, consumed by core/memory.c and core/unwind.c.
+ *
+ * Locates __TEXT via dladdr/getsegmentdata, manages mmap/mprotect/madvise
+ * and sys_icache_invalidate, and passes the inner FDE pointer to Apple
+ * libunwind's __register_frame/__deregister_frame.
+ *
+ * On Apple Silicon (__aarch64__), code pages use a single MAP_JIT region
+ * guarded per thread by map_jit_rw_depth and pthread_jit_write_protect_np(),
+ * while data pages allocate separate RW mappings outside MAP_JIT; gdb
+ * symbol hooks are no-ops.
  */
 
 #include "Python.h"

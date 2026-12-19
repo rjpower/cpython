@@ -1,8 +1,11 @@
 /*
- * Owns shared inline IR helpers and cross-TU prototypes for specializers.
- * Layer 1 — common interface across special_{alloc,attr,calls,containers,intrinsics}.c.
- * Invariant — callers reserve template slots and guard budget before emitting fast paths.
- * Excludes generic template walking and optimization passes.
+ * Shared inline IR builders, sink adapters, and cross-TU prototypes for the
+ * Method JIT specializers (special_alloc.c, special_attr.c, special_calls.c,
+ * special_containers.c, special_intrinsics.c).
+ *
+ * Callers must check or reserve template-slot and guard budgets before emitting
+ * speculative fast paths so bailout edges and slow fallbacks never overflow
+ * MJ_EBB_MAX_TPL or MJ_MAX_BLOCK_GUARDS.
  */
 
 #ifndef Py_JIT_METHOD_SPECIAL_H

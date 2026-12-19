@@ -1,8 +1,18 @@
 /*
- * Owns shared SSA IR construction, instruction/snapshot append helpers, op/field lookup, and IR dumps.
- * Layer 1 — manages zone-backed _PyJitIR buffers and shared metadata tables for both JIT tiers.
- * Invariant — allocation failure or exceeding _PyJIT_MAX_INS sets ir->error and returns _PyJIT_NO_REF safely.
- * Excludes fact inference, simplification, and structural verification, which live in sibling ir/ units.
+ * Shared SSA IR construction, snapshot/table helpers, generated op/field
+ * metadata lookup, flush/restore queries, and IR dumps for Method and Trace
+ * pipelines.
+ *
+ * _PyJitIR_New() allocates the IR state in a _PyJitZone (returning NULL on
+ * OOM). On sticky ir->error, capacity overflow, or zone OOM: instruction
+ * emission (_PyJitIR_Emit()) sets ir->error and returns _PyJIT_NO_REF;
+ * snapshot allocation (_PyJitIR_Snapshot()) sets ir->error and returns
+ * _PyJIT_NO_SNAP; and array-growth/table helpers (_PyJitIR_Code(),
+ * _PyJitIR_LFrame(), _PyJitIR_CopyFrames(), _PyJitIR_Continue(),
+ * _PyJitIR_Elide(), _PyJitIR_Depend()) set ir->error and return -1.
+ *
+ * Fact propagation, simplification, and structural verification live in
+ * ir/facts.c, ir/simplify.c, and ir/verify.c.
  */
 
 #include "Python.h"

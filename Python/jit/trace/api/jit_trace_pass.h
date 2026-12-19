@@ -1,8 +1,16 @@
 /*
- * Owns the trace-JIT pass framework, lazy analyses, deferred rewriter, and emit-time rule driver API.
- * Layer 1 — defines contracts for trace/passes/ optimization passes and rule emission over shared IR.
- * Invariant — passes read immutable trace IR through counted walks and O(1)/O(log n) analysis queries.
- * Excludes method-JIT CFG optimization passes, which live under Python/jit/method/passes/.
+ * Trace-JIT pass framework, lazy analyses, deferred rewriter, and emit-time
+ * rule driver API (passes under Python/jit/trace/passes/).
+ *
+ * A trace is linear with at most one loop, so every earlier instruction
+ * dominates every later one. Emit-time rules run on each instruction as a
+ * builder appends it (passes/fold.c, passes/mem.c); whole-trace passes run
+ * in registry order on the finished trace (passes/pass.c), query analyses
+ * rather than scanning, and queue edits via _PyTraceRw_* for one compaction
+ * commit. Every pass stays O(n log n) by walking only through
+ * _PyTracePass_ForIns() and _PyTraceUses, with O(1) or O(log n) analysis
+ * queries tracked by _PyTrace_Work (enforced by test_trace_passes.py).
+ * Method-JIT CFG optimization passes live under Python/jit/method/passes/.
  */
 
 #ifndef Py_JIT_TRACE_API_TRACE_PASS_H
@@ -19,26 +27,6 @@ extern "C" {
 #include "jit_ir.h"
 #include "jit_pipeline.h"           // _PyJitPassMeta
 #include "jit_simplify.h"           // _PyJitFold_*
-
-/* The trace compiler's pass framework (InternalDocs/trace_passes.md,
-   pyjit/design/jit.md 6.8).
-
-   A trace is a line with at most one loop, so every earlier instruction
-   dominates every later one.  Passes are of two forms in one registry:
-   rules, which the emitter runs on each instruction as a builder emits it
-   (Python/jit/trace/passes/fold.c, Python/jit/trace/passes/mem.c), and
-   whole-trace passes, which the driver runs in the registry's order on the
-   finished trace (Python/jit/trace/passes/pass.c).  A whole-trace pass reads
-   the trace, asks the analyses below rather than scanning, and edits through
-   the rewriter, whose edits the driver commits in one compaction after the
-   pass.
-
-   Every pass is linear or n log n in the trace's length and its recovery
-   payload, by construction: a pass reaches instructions only through
-   _PyTracePass_ForIns() and the walker (_PyTraceUses), and asks the
-   analyses, whose queries cost O(1) or O(log n).  _PyTrace_Work counts
-   those primitives, and the scaling test (Lib/test/test_trace_passes.py)
-   fails a registered pass whose work grows faster than n log n. */
 
 /* ---- Analyses ---- */
 
@@ -133,7 +121,7 @@ PyAPI_FUNC(int) _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir);
  *
  * skip_home_keepers leaves out the writes of Frame.slots that leave the
  * homes a trace reads by borrow (trace.Flush, a row that runs Python), for
- * the verifier's borrow checks (pass 7). */
+ * the verifier's borrow checks (_PyJitIR_VerifyPasses()). */
 #define _PyTRACE_WRITES_BUDGET 64
 
 typedef struct {
@@ -363,7 +351,7 @@ PyAPI_FUNC(void) _PyTraceOpt_SetPasses(unsigned passes);
 
 /* The whole-trace passes that mask selects on *ir, in the registry's order,
  * each followed by its commit; then the verifier.  dump, if not NULL, gets
- * the trace after each pass that ran; assert builds verify (with pass 7)
+ * the trace after each pass that ran; assert builds verify (_PyJitIR_Verify())
  * after each pass.  *ir is replaced by the result and stats counts what
  * went.  Returns 0, or -1 with why set (*ir is then a valid trace or the
  * original). */

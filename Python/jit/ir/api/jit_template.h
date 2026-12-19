@@ -1,8 +1,11 @@
 /*
- * Owns template-table accessors, operand/span bitfield decoders, and recipe structures.
- * Layer 1 — shared by Method and Trace template analysis, expansion, and continuation evaluation.
- * Invariant — generated template tables are declared by generated_jit_templates.h and read without mutation.
- * Excludes template lowering and continuation execution, which live in trace/expand.c and trace/eval.c.
+ * Read-only accessors for generated ROP template tables (_PyJit_Templates),
+ * IR-word bitfield and span-slot decoders, and continuation recipe structs.
+ *
+ * Shared by Method and Trace template analysis, expansion (trace/expand.c),
+ * and continuation evaluation (trace/eval.c); a single translation unit
+ * defines _PyJIT_TPL_TABLES before including this header to emit table
+ * definitions from generated_jit_templates.h.
  */
 
 #ifndef Py_JIT_IR_API_TEMPLATE_H

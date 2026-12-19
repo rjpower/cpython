@@ -1,8 +1,12 @@
 /*
- * Owns the ordered trace-JIT pass registry and the whole-trace pass driver.
- * Layer 1 — drives optional and mandatory whole-trace passes with compaction and verification.
- * Invariant — passes execute in pipeline order with per-pass commit, optional dump, and assert verification.
- * Excludes emit-time lowering rules, which run inline in fold.c and mem.c.
+ * Ordered trace-JIT pass registry (_PyTrace_Passes[]) and whole-trace pass
+ * driver (_PyTracePasses_Run, _PyTracePasses_RunOne, _PyTraceOpt_Passes).
+ *
+ * Lists emit-time rule rows (fold.c, mem.c, vframe.c) and whole-trace pass
+ * callbacks (sink, refcount, dce, nan, share, mandatory compact and verify).
+ * Executes enabled whole-trace passes in registry order, committing deferred
+ * rewrites (rewrite.c), writing optional dumps, and running _PyJitIR_Verify()
+ * in debug builds after each pass.
  */
 
 #include "Python.h"
@@ -136,7 +140,7 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
     return 0;
 }
 
-/* The verifier (with pass 7) after a pass, naming it (no-op in release) */
+/* Run _PyJitIR_Verify() after a pass, naming it in errors (no-op in release). */
 static inline int
 verify_after(const char *name, const _PyJitIR *ir, char *why, size_t size)
 {

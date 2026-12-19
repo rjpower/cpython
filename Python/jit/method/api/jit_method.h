@@ -1,8 +1,12 @@
 /*
- * Owns the narrow Method JIT interface exposed to the JIT core coordinator.
- * Layer 1 — defines the public compile, diversion, exec-tracking, and cleanup entry points.
- * Invariant — callers treat _PyJitUnit method metadata and call-site links as opaque.
- * Excludes IR lowering, optimization passes, and machine-code emission.
+ * Narrow internal interface of the Method JIT exposed to the JIT core
+ * coordinator (Python/jit/core/jit.c). Defines pre-expansion cost estimation,
+ * compilation, per-word and whole-unit diversion, live _PyCodeExec tracking,
+ * direct call-site rel32 patch lifecycle, and unit/interpreter teardown.
+ *
+ * Callers treat _PyJitUnit method metadata and call-site links as opaque; IR
+ * lowering, optimization passes, and machine-code emission remain private to
+ * Python/jit/method/.
  */
 
 #ifndef Py_JIT_METHOD_API_H
@@ -18,9 +22,6 @@ extern "C" {
 #include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit.h"             // _PyJitUnit
 #include "jit_policy.h"             // _PyJitCompileEstimate
-
-/* Narrow internal API of the Method JIT (Python/jit/method/), called by the
- * JIT core coordinator (Python/jit/core/jit.c). */
 
 #ifdef _PY_JIT_SUPPORTED
 

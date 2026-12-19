@@ -1,11 +1,12 @@
 /*
- * Owns the mutex-protected registry of builtin C-function-to-ROP bindings.
- * Layer 1 — connects C module PyMethodDef tables to bound .rop call adapters via pycore_rop_bind.h.
- * Invariant — registered bindings are static, idempotent per binding record, and bounded by MAX_BINDINGS.
- * Excludes compile-time adapter generation, which lives in Tools/cases_generator/rop_bind.py.
+ * Mutex-protected registry of C-module PyMethodDef entries to bound .rop call
+ * adapters, implementing the declarations in Include/internal/pycore_rop_bind.h.
+ *
+ * Modules register their generated binding tables at module creation; call
+ * specialization queries _PyRop_FindBinding() by PyMethodDef pointer and arity.
+ * Registered entries are static, idempotent per binding record, and bounded by
+ * MAX_BINDINGS. Compile-time table generation lives in Tools/cases_generator/.
  */
-
-/* The registry of bindings (pycore_rop_bind.h) */
 
 #include "Python.h"
 #include "pycore_lock.h"          // PyMutex

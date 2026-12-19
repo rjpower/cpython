@@ -1,8 +1,12 @@
 /*
- * Owns trace refcount simplification and own.Dup / own.Close pair elision.
- * Layer 1 — runs as a whole-trace pass using ROOTS, FACTS, USES, and WRITES (pass 5).
- * Invariant — pairs elide only when the value stays alive across the span in O(n log n) time.
- * Excludes dead-code cleanup of unused duplicates, which runs in dce.c.
+ * Trace refcount simplification (_PyTracePass_Refcount), running after
+ * allocation sinking (sink.c) and before dead-code elimination (dce.c) in
+ * passes/pass.c using ROOTS, FACTS, USES, and WRITES.
+ *
+ * Eliminates own.Dup, own.Close, and trace.Phi operations on uncounted
+ * values, and cancels matched own.Dup / own.Close pairs in two forward sweeps
+ * when WRITES and owned_slot_map prove the value stays alive across the span
+ * in O(n log n) time. Dead duplicates left behind are erased by dce.c.
  */
 
 #include "Python.h"

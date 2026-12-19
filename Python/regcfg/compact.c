@@ -1,12 +1,17 @@
 /*
- * Owns RegCFG physical slot compaction, call-window staging, and edge move resolution.
- * Layer 1 — assigns frame slots to temporaries after optimization passes and before Python/ir_assemble.c.
- * Invariant — live temporaries stay isolated from canonical handler bases and call windows until retired.
- * Excludes liveness dataflow computation, which lives in Python/regcfg/verify.c.
- */
-
-/* Register CFG slot allocation (compaction), staging, parallel-move
- * sequencing and ingress-recipe resolution.
+ * Physical frame-slot allocation (compaction), call-window staging,
+ * parallel-move sequencing, and ingress-recipe resolution (_PyRegCfg_Compact(),
+ * _PyRegCfg_ResolveMoves()) before Python/ir_assemble.c encodes _PyCodeIR.
+ *
+ * A temporary holds its slot from its definition until an op takes it (dead
+ * slots stay NULL so an unexited loop still holds owned values until consumed).
+ * Temporaries defined later take slots above all currently held slots;
+ * canonical temporaries use their stack position; window outputs go at their
+ * window. Thus window inputs are consecutive, temporaries live across a call lie
+ * below its window, and non-canonical temporaries live in an exception handler's
+ * range lie at or above the handler's base where the unwinder releases them.
+ *
+ * Liveness dataflow and verification of these invariants live in verify.c.
  */
 
 #include "Python.h"
@@ -18,26 +23,6 @@
 #include "pycore_rop_metadata.h"      // ROP_OP_Rotate_Cycle, ROP_SELECT_Move_transfer
 
 #include "internal.h"
-
-/* Compaction: a slot for every temporary.  A temporary holds its slot
- * from its definition until an op takes it, since the slots of dead
- * temporaries are NULL and an owned value stays until its consumer
- * releases it; liveness alone would free the slot of a value that a loop
- * without an exit keeps.  A temporary defined later takes a slot above
- * every temporary held at its definition; a canonical temporary has the
- * slot of its stack position.  Window outputs go where their window is.
- * Hence
- *
- *   - a window's inputs, the stack top when it runs, are consecutive;
- *   - the temporaries live across an exception handler's range, which the
- *     handler finds below its depth, are canonical, and every other
- *     temporary live in the range was defined after them, so it lies at or
- *     above the handler's first slot, where the unwinder releases it;
- *   - a temporary live across a call was defined before the call's
- *     window, so it lies below it.
- *
- * The verifier checks all three. */
-
 
 static int
 slot_error(const _PyRegCfg *cfg, const _PyRegOp *op, const char *what)

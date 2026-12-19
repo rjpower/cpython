@@ -1,8 +1,13 @@
 /*
- * Owns span-operand, residual-op, and polymorphic attribute/method expansion.
- * Layer 1 — lowers constant-count spans, span builders, and poly snapshots into trace IR.
- * Invariant — span counts are compile-time constants and poly tables are snapshotted safely.
- * Excludes core template control flow (expand.c) and call continuations (expand_calls.c).
+ * Span-operand, span-builder, residual-op, and polymorphic attribute/method
+ * expansion (_PyTraceExpand_TakeSpan, _PyTraceExpand_SpanBuild,
+ * _PyTraceExpand_ResidualOp, _PyTraceExpand_PolyAttr,
+ * _PyTraceExpand_ResidualForIter) called by expand.c.
+ *
+ * Span counts and indices must resolve to compile-time constants, and poly
+ * feedback tables are snapshotted safely before emitting guards and fast
+ * paths. Core template control flow lives in expand.c and call/continuation
+ * expansion lives in expand_calls.c.
  */
 
 #include "Python.h"

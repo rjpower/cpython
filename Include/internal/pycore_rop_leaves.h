@@ -1,8 +1,10 @@
 /*
- * Owns the ordered umbrella include of all domain ROP leaf headers.
- * Layer 1 — shared by the interpreter evaluator and Python/jit/ir/ir.c via generated_jit_ops.c.h.
- * Invariant — domain extern headers are included in strict dependency order with zero circularity.
- * Excludes individual leaf definitions, which live in Python/rop_externs_*.c and pycore_rop_externs_*.h.
+ * Ordered umbrella include of the four domain ROP leaf headers
+ * (pycore_rop_externs_{frame,call,attr,ops}.h), shared by the interpreter
+ * evaluator and Python/jit/ir/ir.c via generated_jit_ops.c.h.
+ *
+ * Keep the include order acyclic; individual leaf declarations and bodies live
+ * in pycore_rop_externs_*.h and Python/rop_externs_*.c.
  */
 
 #ifndef Py_INTERNAL_ROP_LEAVES_H

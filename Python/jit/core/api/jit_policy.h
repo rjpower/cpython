@@ -1,8 +1,15 @@
 /*
- * Owns cross-tier compilation admission, warmup thresholds, and budget-pressure policy declarations.
- * Layer 2 — arbitrates lowering modes, Method Tier-1/Tier-2 promotion, and Trace root eligibility.
- * Invariant — policy decisions read live hot/cold code byte counters and per-code attempt caps deterministically.
- * Excludes loop-level trace admission and OSR blacklisting, which live in trace/policy.c.
+ * Cross-tier compilation admission, warmup thresholds, and code-budget
+ * pressure declarations implemented in core/policy.c.
+ *
+ * Arbitrates Tier-0 RegCFG lowering (_PyJitPolicy_LowerMode), Method JIT
+ * Tier-1/Tier-2 warmup and promotion (_PyJitPolicy_OnMethodEvent,
+ * _PyJitPolicy_AcceptCompileEstimate, _PyJitPolicy_CanPromoteTier2,
+ * _PyJitPolicy_UpdateWarmup), and Trace root eligibility
+ * (_PyJitPolicy_AllowTraceRoot) from live hot/cold code byte counters and
+ * per-code compile caps.
+ *
+ * Loop-level trace admission and OSR blacklisting live in trace/policy.c.
  */
 
 #ifndef Py_JIT_CORE_API_POLICY_H
@@ -16,16 +23,6 @@ extern "C" {
 #endif
 
 #include "pycore_jit.h"
-
-/* Single-owner cross-tier optimization policy (Python/jit/core/policy.c).
- *
- * Centralizes tier admission and warmup decisions across all compilation tiers:
- *   Tier 0 (RegCFG lowering):  _PyJitPolicy_LowerMode()
- *   Tier 1/2 (Method JIT):     _PyJitPolicy_OnMethodEvent(),
- *                              _PyJitPolicy_CanPromoteTier2(),
- *                              _PyJitPolicy_UpdateWarmup()
- *   Tier 3 (Trace JIT gate):   _PyJitPolicy_AllowTraceRoot()
- */
 
 typedef enum {
     _PyJIT_LOWER_FAST          = 0, /* skip opt passes for 1-shot module/class/bootstrap */

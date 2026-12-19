@@ -1,17 +1,14 @@
 /*
  * Out-of-line runtime leaves for frame lifecycle, eval-breaker checks, cells,
- * generators, exception delivery, monitoring events, and value-span helpers
- * declared in pycore_rop_externs_frame.h.
+ * cleanup, exceptions, functions, namespaces, generators (resume/suspend),
+ * monitoring events, and value-span helpers declared in
+ * Include/internal/pycore_rop_externs_frame.h.
  *
  * Frame links, stack-owned RopGenEvalScope activations, borrow floors, and
  * generator claim states must stay consistent across evaluator entries, JIT
  * handoffs, and re-entrant Python callbacks. Arithmetic, container, and
  * attribute leaves live in Python/rop_externs_{ops,attr}.c.
  */
-
-/* Out-of-line ROP leaf externs for frame, eval-breaker, monitoring events,
- * cells, cleanup, exceptions, functions, namespaces, resume, suspend, and
- * value-span operations. */
 
 #include "ceval_shared.h"
 #include "ceval_tail.h"           // _PyEval_StartFrame(), _PyIRTailFn

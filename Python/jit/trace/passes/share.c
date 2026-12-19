@@ -1,8 +1,11 @@
 /*
- * Owns snapshot sharing across consecutive guards with identical resume state.
- * Layer 1 — runs as a whole-trace pass after NaN placement over finished trace IR.
- * Invariant — only adjacent kept snapshots with matching frames, homes, and live releases share.
- * Excludes snapshot construction and release-set generation, which live in state.c.
+ * Snapshot sharing (_PyTracePass_Share) on finished trace IR, running after
+ * NaN-check placement (nan.c) and before mandatory compaction in passes/pass.c.
+ *
+ * Shares kept adjacent snapshots (excluding _PyJIT_SNAP_CONT) via
+ * _PyTraceRw_ShareSnap() when their kind, resume word, raise entry, resolved
+ * frames, resolved homes, and live release sets match. Snapshot construction
+ * and release-set generation live in state.c.
  */
 
 #include "Python.h"

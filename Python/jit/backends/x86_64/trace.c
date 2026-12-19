@@ -1,8 +1,12 @@
 /*
- * Owns x86-64 register-file and ABI tables, trace moves, calls, prologue, exits, and side-trace fast-links.
- * Layer 3 — implements the trace-side _PyJitTarget_* and _PyTraceTarget_* contracts over asm.h and masm.h.
- * Invariant — R10/R11 and XMM14/XMM15 remain unallocatable emitter scratch; RSP/RBP remain reserved across all traces.
- * Excludes MACHINE-op instruction selection and shared x86-64 MacroAssembler primitives, which live in trace_lower.c and masm.c.
+ * x86-64 implementation of the trace-side _PyJitTarget_* and _PyTraceTarget_*
+ * contracts (jit_target.h, jit_trace_target.h) over asm.h and masm.h: register
+ * file and SysV/tail ABI tables, trace moves, C calls, prologues, exit stubs,
+ * peeled loop reentry, and side-trace fast-links.
+ *
+ * R10/R11 and XMM14/XMM15 remain unallocatable emitter scratch, and RSP/RBP
+ * stay reserved across all traces. MACHINE-op lowering and shared x86-64
+ * MacroAssembler primitives live in trace_lower.c and masm.c.
  */
 
 #include "Python.h"

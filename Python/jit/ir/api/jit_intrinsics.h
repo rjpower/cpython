@@ -1,8 +1,14 @@
 /*
- * Owns the declarative intrinsic descriptor table, match result types, and O(1) matcher API.
- * Layer 1 — unifies builtin and container intrinsic recognition across Method expand/inline and Trace expand.
- * Invariant — static builtin method and binding pointers are resolved once via _PyOnceFlag per interpreter.
- * Excludes IR sequence emission and X-macro table definitions, which live in intrinsic_emit.c and intrinsics.def.
+ * Declarative intrinsic descriptor table (_PyJit_Intrinsics), match
+ * record (_PyJitIntrinsicMatch), and O(1) matcher API for Method and Trace
+ * call expansion.
+ *
+ * Resolves static builtin PyMethodDef/PyCFunction and _PyRopBinding targets
+ * once via _PyOnceFlag and caches per-interpreter callable words so
+ * _PyJitIntrinsic_Match() avoids per-compile tp_methods walks.
+ *
+ * Descriptor rows come from ir/intrinsics.def; shared IR sequence emission
+ * lives in ir/intrinsic_emit.c.
  */
 
 #ifndef Py_JIT_IR_API_INTRINSICS_H

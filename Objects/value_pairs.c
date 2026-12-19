@@ -1,20 +1,14 @@
 /*
- * Owns the canonical mapping between shared CPython object slot functions and tp_value slots.
- * Layer 1 — static data table consumed by type inheritance in Objects/typeobject.c.
- * Invariant — contains only the typed _PyValueSlotPair table and count, with zero function bodies.
- * Excludes slot inheritance and wrapper generation, which live in Objects/typeobject.c.
+ * Canonical _PyValueSlot_Pairs[] table mapping shared CPython object slot
+ * functions to their tp_value counterparts for type inheritance in
+ * Objects/typeobject.c.
+ *
+ * Contains only the typed pair table and _PyValueSlot_PairCount with zero
+ * function bodies (enforced by Tools/build/check_value_api.py, pair-table).
+ * Defines Py_VALUE_PAIR_TABLE so Py_VALUE_COMPAT (Include/pyport.h) leaves
+ * declarations unmarked here, allowing this unit to take the address of
+ * compatibility-marked functions through their type-checked headers.
  */
-
-/* The pair table of the value slots (pyjit/design/proposals/
-   value-api-v2a0.md, section 4.3): object functions that many types share,
-   with their value sides.
-
-   This unit holds the table and nothing else: no function body
-   (Tools/build/check_value_api.py, rule pair-table). It defines
-   Py_VALUE_PAIR_TABLE, so that Py_VALUE_COMPAT (Include/pyport.h) marks
-   nothing here: it is the one unit that takes the address of a function
-   that the waves mark, and it does so through the real, type-checked
-   declarations (value-api-m1b-m2.md, A8). */
 
 #define Py_VALUE_PAIR_TABLE 1
 
@@ -42,7 +36,7 @@ const _PyValueSlotPair _PyValueSlot_Pairs[] = {
     {_Py_VALUE_SLOT_INDEX_setattro, (void *)PyObject_GenericSetAttr,
      _Py_VALUE_SLOT_INIT(setattro, _PyObject_GenericSetAttrValue)},
     /* The getattr hook of a Python class (Objects/typeobject.c) installs
-       this pair in place of itself (A7). */
+       this pair in place of itself. */
     {_Py_VALUE_SLOT_INDEX_getattro, (void *)_Py_slot_tp_getattro,
      _Py_VALUE_SLOT_INIT(getattro, _Py_slot_tp_getattro_value)},
     {_Py_VALUE_SLOT_INDEX_iternext, (void *)_PyObject_NextNotImplemented,

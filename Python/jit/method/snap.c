@@ -1,8 +1,17 @@
 /*
- * Owns intra-block guard deopt-snapshot planning and cold materialization stub emission.
- * Layer 1 — runs between optimization passes and codegen to defer hot-path temp-slot stores.
- * Invariant — snapshot homes stay live past every referencing guard and materialize only on cold exits.
- * Excludes cross-block dead-store elimination and general frame-slot allocation.
+ * Defer temporary frame-slot stores in optimized Method JIT blocks.
+ * For each eligible guard, record the SSA values needed to reconstruct
+ * its frame slots if execution takes the cold exit.
+ *
+ * codegen.c builds the plan before allocating registers. A home used by
+ * instruction k must remain live through k + 1 because a checked
+ * instruction can overwrite its destination before branching to its
+ * failure stub.
+ *
+ * During lowering, capture the actual register, spill, or constant for
+ * each home. The cold stub restores those homes before continuing to
+ * the guard target. Cross-block store elimination is handled elsewhere
+ * in the Method optimizer.
  */
 
 #include "Python.h"
@@ -551,7 +560,7 @@ _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
     (void)nfixed;
 }
 
-/* ---- Pass-2 exit capture and cold materialization stubs ---- */
+/* ---- Lowering-time exit capture and cold materialization stubs ---- */
 
 MJSnapCaptured *
 _PyMethodSnap_AllocCaptured(_PyJitCodegen *c, _PyJitZone *zone,

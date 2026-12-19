@@ -1,8 +1,12 @@
 /*
- * Owns generic .rop template expansion into flat-CFG _PyJitIR blocks.
- * Layer 1 — expands planned IR words from generated_jit_templates.h during Stage 1 lowering.
- * Invariant — every Python frame slot lives in frame->slots[s] at block boundaries, branches, calls, guards, and exits.
- * Excludes hand-lowered specializer arms, template SCCP analysis, and virtual-frame inlining.
+ * Generic .rop template expansion driver lowering planned _PyCodeExec words
+ * from generated_jit_templates.h into flat-CFG _PyJitIR blocks (MJMethod).
+ *
+ * Frame-slot writes update Frame.slots[s] immediately at every block boundary,
+ * branch, C call, guard, and exit so guard misses and exceptions see canonical
+ * frame memory without cross-block shadow state; intra-word cross-block SSA
+ * values travel through dedicated tpl spill slots. Hand-lowered fast paths
+ * live in special_*.c and small-callee virtual-frame expansion in inline_*.c.
  */
 
 #include "Python.h"

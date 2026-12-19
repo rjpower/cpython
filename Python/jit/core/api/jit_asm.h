@@ -1,8 +1,15 @@
 /*
- * Owns the tier-agnostic code-emission buffer, label/fixup/CFI tables, and W^X placement API.
- * Layer 2 — sits above JIT code memory and unwind registration with zero IR or exit dependencies.
- * Invariant — failed emission latches sticky error state and every label/fixup/CFI vector grows in the zone.
- * Excludes instruction encoding and relocation patching, which live in the target backends.
+ * Tier-agnostic code-emission buffer, label/fixup/CFI tables, and W^X
+ * placement interface for the Method and Trace JIT backends.
+ *
+ * Backends emit bytes into _PyJitAsm via inline writers, record _PyJitLabel
+ * targets, _PyJitFixup relocations, and _PyJitCfiRow unwind entries in the
+ * compilation's _PyJitZone, and publish RX code via _PyJitAsm_Place() or
+ * _PyJitAsm_PlaceSplit().
+ *
+ * Any OOM or invalid label latches a->failed so callers can check once at
+ * placement instead of guarding every byte emission. Instruction encodings
+ * and relocation patching live in Python/jit/target/ and backends/.
  */
 
 #ifndef Py_JIT_CORE_API_ASM_H

@@ -1,8 +1,13 @@
 /*
- * Owns allocation sinking for non-escaping objects within a finished trace.
- * Layer 1 — runs as a whole-trace pass requiring FACTS and USES over trace IR.
- * Invariant — stores, borrowed field loads, GC track links, and closing own.Close dissolve together.
- * Excludes rebuilding escaped allocations at exit snapshots, so snapshot uses force escape.
+ * Allocation sinking (_PyTracePass_Sink, _PyTraceVirtual_Find) for
+ * non-escaping fresh allocations in finished _PyJitIR, running before
+ * refcount simplification (rc.c) in passes/pass.c using FACTS and USES.
+ *
+ * Tracks val.AsObject / obj.AddressAt views, field stores, non-owned loads,
+ * GC link writers, and the closing own.Close. When an allocation never
+ * escapes (including into exit snapshots or elided-guard dependencies),
+ * forwards loads and dissolves the allocation, stores, links, and close
+ * together; escaped allocations remain materialized for snapshots.
  */
 
 #include "Python.h"

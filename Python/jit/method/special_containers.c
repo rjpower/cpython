@@ -1,8 +1,11 @@
 /*
- * Owns compile-time specialized container, unpack, binary, string, buffer, and virtual-iterator emitters.
- * Layer 1 — emits specialized container and loop IR during Stage 1 lowering and post-expansion finalization.
- * Invariant — virtual-iterator regions materialize real iterators along all side exits and body gates.
- * Excludes inline object allocators (special_alloc.c) and builtin intrinsics (special_intrinsics.c).
+ * Specialized container, sequence-unpack, binary/subscript, string/buffer,
+ * and virtual-iterator emitters for the Method JIT.
+ *
+ * Lowered during word expansion (expand.c) and finalized post-expansion when
+ * virtual-iterator loop regions are rewritten; any side exit or body gate
+ * leaving a virtual-iterator region must route through a materialization
+ * trampoline that constructs the real iterator before entering cold code.
  */
 
 #include "Python.h"

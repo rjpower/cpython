@@ -24,6 +24,7 @@
 #include "pycore_ir_exception.h"     // _PyIR_RECOVERY_RECORD
 #include "pycore_ir_source.h"        // _PyIR_POSITION_RECORD
 #include "pycore_jit.h"              // _PyJit_FreeUnits()
+#include "pycore_jit_trace.h"        // _PyTrace_CodeObserved()
 #include "pycore_opcode_metadata.h" // _PyOpcode_Deopt
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
@@ -724,6 +725,8 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
     {
         _PyJit_RetireUnitForUpgrade(old_exec);
     }
+    /* Unlink any traces that inlined old_exec->words before replacing it. */
+    _PyTrace_CodeObserved(interp, old_exec);
     /* Retain retired FAST exec + IR on new_exec until code_dealloc
      * (_PyCode_ClearExec) so execution-image storage outlives any pointer
      * derived from old_exec->words. */

@@ -183,6 +183,16 @@ def binding_text(b: BoundFunction, target: Macro | Extern,
             reads.append("reads(Object.type)")
         else:
             reads[i] = effect_text(replace(effects[i], fields=(*effects[i].fields, "Object.type")))
+    # Boxing an F64 result via obj.FloatResult allocates on the cold NaN path
+    # (allocates(absorbed)); add it when the target does not already allocate.
+    boxes_f64 = any(
+        len(case.params) == 1
+        and isinstance(case.params[0].type, ScalarType)
+        and case.params[0].type.scalar is Scalar.F64
+        for case in target.result.cases
+    )
+    if boxes_f64 and not any(e.effect is Effect.allocates for e in effects):
+        reads.append("allocates(absorbed)")
     names = [p.name for p in bind.params]
     head = [f"// The binding of {b.module}.{bind.function} (rop_bind): "
             f"{bind.target} on admitted arguments, boxed",

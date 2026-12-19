@@ -198,7 +198,10 @@ rule_swap(_PyRegTr *t, const _PyRegOp *src)
  *      temporary, and nothing else read the value: the producer goes too.
  *      It must share the POP_TOP's line and handler, so no line event goes.
  *   2. The producer absorbs it: an op that may discard its result
- *      (_PyStack_DISCARDS), which nothing else read, writes it nowhere
+ *      (_PyStack_DISCARDS), which nothing else read, and whose result is
+ *      guaranteed to be an uncounted/immortal value (never a heap object
+ *      whose finalization or reference-cycle lifetime would be delayed in
+ *      the frame's discard slot) writes it to the discard slot
  *      (_PyReg_DISCARD).
  *   3. A retirement: Retire.Close of the value, which closes it and may run
  *      Python.  A retirement right after another on the same line and
@@ -363,6 +366,28 @@ spend_import_module(_PyRegTr *t, int v)
     return 0;
 }
 
+/* Whether an opcode's sole result is guaranteed to be an uncounted or
+ * immortal value (so parking it in the frame's discard slot can never delay
+ * a finalizer or pin a reference cycle). */
+static int
+result_is_always_uncounted(int opcode)
+{
+    switch (opcode) {
+        case RETURN_GENERATOR:
+        case ROP_OP_ExceptMatch_Match:
+        case ROP_OP_Identity_Test:
+        case ROP_OP_Contains_Generic:
+        case ROP_OP_Truth_Generic:
+        case ROP_OP_Pattern_Flag:
+        case PUSH_NULL:
+        case ROP_OP_Const_Small:
+        case ROP_OP_Const_Common:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static int
 rule_pop_top(_PyRegTr *t, const _PyRegOp *src)
 {
@@ -386,8 +411,8 @@ rule_pop_top(_PyRegTr *t, const _PyRegOp *src)
         has_dead = 1;
     }
     else if (prod != NULL &&
-             (_PyRegCfg_FormatOf(prod->opcode)->flags
-              & _PyStack_DISCARDS))
+             (_PyRegCfg_FormatOf(prod->opcode)->flags & _PyStack_DISCARDS) &&
+             result_is_always_uncounted(prod->opcode))
     {
         prod->flags |= _PyReg_DISCARD;
     }

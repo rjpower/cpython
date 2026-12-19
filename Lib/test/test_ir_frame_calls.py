@@ -314,17 +314,18 @@ class FrameCallTests(unittest.TestCase):
         rows = _testinternalcapi.get_ir(read.__code__)
         attributes = [row for row in rows if row[0] in ("GetAttr.Generic", "GetMethod.Generic")]
         self.assertEqual(len(attributes), 2)
-        self.assertEqual(attributes[0][1], 4095)
+        self.assertNotEqual(attributes[0][1], 4095)
         self.assertNotEqual(attributes[1][1], 4095)
+        self.assertTrue(any(row[0] == "Retire.Close" for row in rows), rows)
         reader = Reader()
         reader.value = object()
         for _ in range(ROUNDS):
             read(reader)
         self.assertEqual(events, ["method"] * ROUNDS)
-        # The executing copy names a discard slot, a scratch register past
-        # the locals
+        # The discarded attribute result lands in a temporary slot past the
+        # locals and is closed immediately before reader.method().
         nlocals = len(_testinternalcapi.get_co_localskinds(read.__code__))
-        self.assertTrue(any(row[0] == "GetAttr.ValueSlot" and
+        self.assertTrue(any(row[0].startswith("GetAttr.ValueSlot") and
                             nlocals <= row[1] != 4095
                             for row in _testinternalcapi.get_ir(read.__code__, True)))
 
@@ -346,8 +347,9 @@ class FrameCallTests(unittest.TestCase):
 
         rows = _testinternalcapi.get_ir(read.__code__)
         for opcode in ("GetAttr.Generic", "GetItem.Generic"):
-            self.assertTrue(any(row[0] == opcode and row[1] == 4095
+            self.assertTrue(any(row[0] == opcode and row[1] != 4095
                                 for row in rows), rows)
+        self.assertEqual(sum(1 for row in rows if row[0] == "Retire.Close"), 2, rows)
         reader = Reader()
         for _ in range(ROUNDS):
             read(reader)

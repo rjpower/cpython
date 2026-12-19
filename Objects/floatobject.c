@@ -136,12 +136,31 @@ PyFloat_GetInfo(void)
     return floatinfo;
 }
 
-/* The NaN of float arithmetic, by sign (PyValue_FromDouble()): static and
-   immortal, so turning a computed double into a value never allocates. */
+/* Fallback immortal NaNs used only if cold NaN boxing hits OOM. */
 PyFloatObject _PyFloat_NaN[2] = {
     { PyObject_HEAD_INIT(&PyFloat_Type) Py_NAN },
     { PyObject_HEAD_INIT(&PyFloat_Type) -Py_NAN },
 };
+
+/* Allocate a distinct heap float for a computed NaN so arithmetic NaNs keep
+   distinct object identities (sets, dicts, membership, container equality).
+   Preserves the NaN sign bit and payload; falls back to the immortal NaN
+   singleton only on OOM so PyValue_FromDouble() remains infallible. */
+PyValue
+_PyValue_FromDoubleNaN(double value)
+{
+    assert(isnan(value));
+    PyFloatObject *op = _Py_FREELIST_POP_KNOWN_GC(PyFloatObject, floats, false);
+    if (op == NULL) {
+        op = PyObject_Malloc(sizeof(PyFloatObject));
+        if (op == NULL) {
+            return (PyValue){ (uintptr_t)&_PyFloat_NaN[signbit(value) != 0] | Py_TAG_REFCNT };
+        }
+        _PyObject_InitKnownGC((PyObject *)op, &PyFloat_Type, false);
+    }
+    op->ob_fval = value;
+    return _PyValue_PointerSteal((PyObject *)op);
+}
 
 PyObject *
 PyFloat_FromDouble(double fval)

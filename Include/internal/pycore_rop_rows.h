@@ -303,17 +303,53 @@ PyAPI_FUNC(void) _PyRop_PublishItemsRest(_PyInterpreterFrame *frame,
                                          const PyValue *items, PyValue hold,
                                          int i, PyValue last);
 
+/* Sequential tail of a span publish whose element i displaced `last`, a value
+ * that _PyValue_DropNoDealloc() left with refcount 0.  Before closing `last`,
+ * if no immutable staging tuple (`hold`) owns the remaining items, duplicate
+ * items[i+1..count-1] onto the stack (count <= _PY_ROP_PARK) so a finalizer
+ * that frees a displaced source or mutates a source list cannot invalidate
+ * them.  Then close `last` and drain finalizers before writing each subsequent
+ * home i+1..count-1 and closing its displaced value in strict target order. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((unused))
+#endif
+static Py_NO_INLINE void
+_PyRop_PublishItemsSequential(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                              int first, int count, int nhead, int fixed,
+                              const PyValue *items, PyValue hold, int i,
+                              PyValue last)
+{
+    _PyRopSpan d = {frame, head, first, count, nhead, fixed};
+    _PyValue_RestoreLast(last);
+    PyValue rem[_PY_ROP_PARK];
+    int owned_rem = 0;
+    if (PyValue_IsNull(hold) && i + 1 < count) {
+        assert(count <= _PY_ROP_PARK);
+        for (int k = i + 1; k < count; k++) {
+            rem[k - (i + 1)] = PyValue_DUP(PyValue_Borrow(items[k]));
+        }
+        owned_rem = 1;
+    }
+    _PyValue_XCloseDraining(last);
+    for (int k = i + 1; k < count; k++) {
+        PyValue *home = &frame->slots[_PyRopSpan_Slot(&d, k)];
+        PyValue old = *home;
+        PyValue val = owned_rem
+            ? rem[k - (i + 1)]
+            : PyValue_DUP(PyValue_Borrow(items[k]));
+        _PyFrame_WriteHome(frame, home, val);
+        _PyValue_XCloseDraining(old);
+    }
+    _PyValue_XCloseDraining(hold);
+}
+
 /* The publish `d[] = v` of a Span<O>: item i goes to home i of d, straight
  * through the word's element fields with the arm's constant layout (the
  * head's elements, then four to an operand word), and the value each home
- * held loses its count at once.  A value that would lose its last count
- * hands the rest of the publish to _PyRop_PublishItemsRest(), which parks
- * it and the values the later homes displace and closes them after the
- * last write: no code runs before every home is written, so a finalizer
- * sees the publish done and the items, a tuple's or a list's, cannot change
- * under it (a span longer than a park holds a count: a park's closes may
- * close a local source that a destination displaced).  A vacant home
- * displaces NULL. */
+ * held loses its count at once.  When a displaced value loses its last count,
+ * _PyRop_PublishItemsSequential() finishes the publish sequentially so each
+ * finalizer observes homes 0..i updated and homes i+1..count-1 still holding
+ * their prior values.  A vacant home displaces NULL. */
 static inline Py_ALWAYS_INLINE void
 _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
 {
@@ -328,9 +364,9 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
         PyValue old = *home;
         _PyFrame_WriteHome(d->frame, home, PyValue_DUP(PyValue_Borrow(v->items[i])));
         if (_PyValue_DropNoDealloc(old)) {
-            _PyRop_PublishItemsRest(d->frame, d->head, d->first, d->count,
-                                    d->nhead, d->fixed, v->items, v->hold,
-                                    i, old);
+            _PyRop_PublishItemsSequential(d->frame, d->head, d->first, d->count,
+                                          d->nhead, d->fixed, v->items, v->hold,
+                                          i, old);
             v->hold = PyValue_NULL;
             return;
         }
@@ -355,9 +391,9 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
         PyValue old = *home;
         _PyFrame_WriteHome(d->frame, home, PyValue_DUP(PyValue_Borrow(v->items[i])));
         if (_PyValue_DropNoDealloc(old)) {
-            _PyRop_PublishItemsRest(d->frame, d->head, d->first, d->count,
-                                    d->nhead, d->fixed, v->items, v->hold,
-                                    i, old);
+            _PyRop_PublishItemsSequential(d->frame, d->head, d->first, d->count,
+                                          d->nhead, d->fixed, v->items, v->hold,
+                                          i, old);
             v->hold = PyValue_NULL;
             return;
         }

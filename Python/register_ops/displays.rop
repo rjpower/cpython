@@ -352,9 +352,10 @@ arm py.MergeKeywords.Merge shared
 // Unpack: the values of the source, in the order of the targets, go to the
 // destination homes, whose order the translator fixes (the first target
 // first).  The row gives the items (a Span<O>: those of a tuple or list the
-// arm holds); one publish writes a count of each into its home, and only
-// then closes what the homes held (_PyRop_PublishItems).  Every row that can
-// fail does so before the publish, so a failure leaves every home as it was.
+// arm holds); the publish writes a count of each item into its home and
+// closes what that home held before writing the next home (_PyRop_PublishItems).
+// Every row that can fail does so before the publish, so a failure leaves
+// every home as it was.
 
 family py.Unpack(dsts: Span<Dst>, source: Src, fb: Fb<Unpack>)
   exits(next, raise, miss, again) generic(Generic) hot;

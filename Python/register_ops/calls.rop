@@ -709,7 +709,7 @@ pure extern call.CalleeBoundMethod(%fn: B, %def: Obj<Raw>)
 // adapter is the body's C; its effects are within these
 extern call.Bound1(%b: Obj<Binding>, %a0: B)
   cases(value(%z: O), refused())
-  effects(reads)
+  effects(reads, allocates(absorbed))
   c _PyRop_CallBound1 as case_index
   evidence(
     review: "pycore_rop_bind.h _PyRop_CallBound1: the binding's adapter, the binding macro's C"
@@ -719,7 +719,7 @@ extern call.Bound1(%b: Obj<Binding>, %a0: B)
 
 extern call.Bound2(%b: Obj<Binding>, %a0: B, %a1: B)
   cases(value(%z: O), refused())
-  effects(reads)
+  effects(reads, allocates(absorbed))
   c _PyRop_CallBound2 as case_index
   evidence(
     review: "pycore_rop_bind.h _PyRop_CallBound2: the binding's adapter on the two borrowed"
@@ -2495,7 +2495,7 @@ arm py.Call.BuiltinFastKeywords split
 // generic arm makes the call, and the function's wrapper runs the generic
 // path.
 arm py.Call.Bound1(args: [a0: Src]) split
-  effects(writes(Frame.slots), reads, releases on (dst))
+  effects(writes(Frame.slots), reads, allocates(absorbed), releases on (dst))
   feedback(read(entry.bound_def), read(entry.binding))
   exits(next, miss)
 {
@@ -2515,7 +2515,7 @@ arm py.Call.Bound1(args: [a0: Src]) split
 }
 
 arm py.Call.Bound2(args: [a0: Src, a1: Src]) split over(locals: TT; rest)
-  effects(writes(Frame.slots), reads, releases on (dst))
+  effects(writes(Frame.slots), reads, allocates(absorbed), releases on (dst))
   feedback(read(entry.bound_def), read(entry.binding))
   exits(next, miss)
 {

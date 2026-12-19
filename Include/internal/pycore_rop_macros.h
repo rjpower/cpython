@@ -408,7 +408,7 @@ _PyRop_Bind_math_sqrt(PyValueBorrow x, PyValue *out)
     float_result1_z = out3;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -494,7 +494,7 @@ _PyRop_Bind_math_sin(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -580,7 +580,7 @@ _PyRop_Bind_math_cos(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -666,7 +666,7 @@ _PyRop_Bind_math_tan(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -752,7 +752,7 @@ _PyRop_Bind_math_atan(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -838,7 +838,7 @@ _PyRop_Bind_math_exp(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -924,7 +924,7 @@ _PyRop_Bind_math_log(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -1010,7 +1010,7 @@ _PyRop_Bind_math_log2(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -1096,7 +1096,7 @@ _PyRop_Bind_math_log10(PyValueBorrow x, PyValue *out)
     float_result1_z = out2;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -1174,7 +1174,7 @@ _PyRop_Bind_math_fabs(PyValueBorrow x, PyValue *out)
     float_result1_z = out1;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r0));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r0));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -1967,7 +1967,7 @@ _PyRop_Bind_builtins_abs(PyValueBorrow x, PyValue *out)
     float_result1_z = out1;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r1));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r1));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -2057,7 +2057,7 @@ _PyRop_Bind_builtins_min(PyValueBorrow a, PyValueBorrow b, PyValue *out)
     float_result1_z = out1;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r1));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r1));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:
@@ -2137,7 +2137,7 @@ _PyRop_Bind_builtins_max(PyValueBorrow a, PyValueBorrow b, PyValue *out)
     float_result1_z = out1;
     goto L_float_result1_Done;
     L_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(r1));
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(r1));
     float_result1_z = float_result1_box_float;
     goto L_float_result1_Done;
     L_float_result1_Done:

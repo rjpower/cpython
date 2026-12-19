@@ -335,30 +335,38 @@ class Unpack(unittest.TestCase):
         self.assertEqual(f((9, 10)), (9, 10))
 
     def test_finalizers_see_the_publish_done(self):
-        # The values the destinations held die only after every destination
-        # is written (_PyRop_PublishItems): each finalizer sees all the new
-        # values, and one that empties the source list changes none of them.
+        # Each destination home is written and its displaced value is closed
+        # sequentially (_PyRop_PublishItems): each finalizer sees earlier
+        # targets updated and later targets still holding their old values,
+        # while mutating the source list changes none of the unpacked items.
         # Six targets: the head's element and two operand words.
         seen = []
         class Old:
-            def __init__(self, source):
+            def __init__(self, tag, source):
+                self.tag = tag
                 self.source = source
             def __del__(self):
                 f_locals = sys._getframe(1).f_locals
-                seen.append(tuple(f_locals[n] for n in "abcdef"))
+                seen.append(tuple(getattr(f_locals[n], "tag", f_locals[n]) for n in "abcdef"))
                 if isinstance(self.source, list):
                     self.source[:] = ["x"] * len(self.source)
+        expected = [
+            (0, "b", "c", 0, "e", 0),
+            (0, 1, "c", 0, "e", 0),
+            (0, 1, 2, 0, "e", 0),
+            (0, 1, 2, 3, 4, 0),
+        ]
         for make, arm in ((tuple, "Unpack.Tuple"), (list, "Unpack.List")):
             def f(p):
                 d = f = 0
-                a, b, c, e = Old(p), Old(p), Old(p), Old(p)
+                a, b, c, e = Old("a", p), Old("b", p), Old("c", p), Old("e", p)
                 a, b, c, d, e, f = p
                 return a, b, c, d, e, f
             for _ in range(300):
                 seen.clear()
                 p = make(range(6))
                 self.assertEqual(f(p), tuple(range(6)))
-                self.assertEqual(seen[-4:], [tuple(range(6))] * 4)
+                self.assertEqual(seen[-4:], expected)
             self.assertIn(arm, self.arms(f))
 
     def test_a_destination_displaces_the_source(self):

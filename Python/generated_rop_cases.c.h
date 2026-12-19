@@ -12344,7 +12344,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     inline_result = float_result;
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_float_result6_NaN:
-    float_result6_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result6_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result6_z = float_result6_box_float;
     goto rop_Binary_Generic_float_result6_Done;
 }
@@ -17553,7 +17554,8 @@ IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Add_Float_TTT_NaN:
-    box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(s));
+    IR_PUBLISH_IP();
+    box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(s));
     z = box_float;
     goto rop_Add_Float_TTT_Finish;
 }
@@ -17653,7 +17655,8 @@ IR_OUTLINED_FN(Cold_Add_Float_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Add_Float_NaN:
-    box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(s));
+    IR_PUBLISH_IP();
+    box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(s));
     z = box_float;
     goto rop_Add_Float_Finish;
 }
@@ -25964,6 +25967,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
     bool invoke_c_value3_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -26069,7 +26073,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
     rop_Call_BuiltinFast_TT_invoke_c_value3_Ok:
     z = invoke_c_value3_z;
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -26099,6 +26103,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
             _PyRop_SpendArgs(frame, this_instr, home_dst);
     }
     _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
     polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
     polls = polls2_polls;
     if (polls) {
@@ -26235,6 +26240,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value3_Fallback) {
     bool invoke_c_value3_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -26372,6 +26378,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
     bool invoke_c_value3_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -26458,7 +26465,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
     goto rop_Call_BuiltinFast_TT_Fallback;
     rop_Call_BuiltinFast_TT_Result:
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -26488,6 +26495,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
             _PyRop_SpendArgs(frame, this_instr, home_dst);
     }
     _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
     polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
     polls = polls2_polls;
     if (polls) {
@@ -26568,6 +26576,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
     bool invoke_c_value3_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -26658,7 +26667,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
     goto rop_Call_BuiltinFast_TT_Static0;
     rop_Call_BuiltinFast_TT_Result:
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -26688,6 +26697,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
             _PyRop_SpendArgs(frame, this_instr, home_dst);
     }
     _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
     polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
     polls = polls2_polls;
     if (polls) {
@@ -26841,6 +26851,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback) {
     bool invoke_c_value3_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -26982,6 +26993,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback) {
             bool invoke_c_value3_is0;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
+            PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool polls2_polls;
             uint64_t events_pending1_breaker;
@@ -27162,7 +27174,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback) {
             z = invoke_c_value3_z;
             rop_Call_BuiltinFast_TT_Result:
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
-            assert(PyValue_IsNull(*home_dst));
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -27192,6 +27204,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value5_Fallback) {
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
             }
             _PyValue_XCloseDraining(own_fn);
+            _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
             polls = polls2_polls;
             if (polls) {
@@ -30266,7 +30279,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
             }
             binding = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->bound.binding;
             x0 = PyValue_Borrow((*home_a0));
-            ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Bound1", _PyRop_CallBound1(binding, x0, &out1));
+            ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.Bound1", _PyRop_CallBound1(binding, x0, &out1));
             if (Py_UNLIKELY(ret2 == 1)) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
@@ -30348,6 +30361,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
             PyValue out1;
             int ret2;
             PyValue own_fn = PyValue_NULL;
+            PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             bool self_absent;
@@ -30383,13 +30397,13 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
             binding = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->bound.binding;
             x0 = PyValue_Borrow((*home_a0));
             x1 = PyValue_Borrow((*home_a1));
-            ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Bound2", _PyRop_CallBound2(binding, x0, x1, &out1));
+            ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.Bound2", _PyRop_CallBound2(binding, x0, x1, &out1));
             if (Py_UNLIKELY(ret2 == 1)) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             z = out1;
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
-            assert(PyValue_IsNull(*home_dst));
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -30419,9 +30433,17 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
             }
             ROP_TAIL_CLOSE(own_fn, rop_Call_Bound2_TT_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_Call_Bound2_TT_Tail0_1);
             DISPATCH();
             rop_Call_Bound2_TT_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_fn);
+            goto rop_Call_Bound2_TT_Tail0_Rest1;
+            rop_Call_Bound2_TT_Tail0_1:
+            ROP_TAIL_PARK_FIRST(old_dst);
+            goto rop_Call_Bound2_TT_Tail0_Rest2;
+            rop_Call_Bound2_TT_Tail0_Rest1:
+            ROP_TAIL_PARK(old_dst);
+            rop_Call_Bound2_TT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Call_Bound2_TT_self_present2_No:
             self_absent1_self_present = false;
@@ -30490,7 +30512,7 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value4_Fallback) {
             binding = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->bound.binding;
             x0 = PyValue_Borrow((*home_a0));
             x1 = PyValue_Borrow((*home_a1));
-            ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Bound2", _PyRop_CallBound2(binding, x0, x1, &out1));
+            ret2 = _PyRop_Extern(_PyHonesty_PYTHON, "call.Bound2", _PyRop_CallBound2(binding, x0, x1, &out1));
             if (Py_UNLIKELY(ret2 == 1)) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
@@ -31243,6 +31265,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_SelfAbsent) {
     bool invoke_c_value5_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -31464,6 +31487,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
     bool invoke_c_value5_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -31543,7 +31567,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
     goto rop_Call_DescriptorFast_TT_Fallback;
     rop_Call_DescriptorFast_TT_Result:
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -31573,6 +31597,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
             _PyRop_SpendArgs(frame, this_instr, home_dst);
     }
     _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
     polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
     polls = polls2_polls;
     if (polls) {
@@ -31654,6 +31679,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline) {
     bool invoke_c_value5_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -31769,7 +31795,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline) {
     rop_Call_DescriptorFast_TT_invoke_c_value5_Ok:
     z = invoke_c_value5_z;
     own_fn = IR_HOME_TAKE(home_fn, B, 0);
-    assert(PyValue_IsNull(*home_dst));
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
     switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -31799,6 +31825,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type7_Inline) {
             _PyRop_SpendArgs(frame, this_instr, home_dst);
     }
     _PyValue_XCloseDraining(own_fn);
+    _PyValue_XCloseDraining(old_dst);
     polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
     polls = polls2_polls;
     if (polls) {
@@ -31959,6 +31986,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_invoke_c_value5_Fallback) {
     bool invoke_c_value5_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -32094,6 +32122,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
     bool invoke_c_value5_is0;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
+    PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool polls2_polls;
     uint64_t events_pending1_breaker;
@@ -32241,6 +32270,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             bool invoke_c_value5_is0;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
+            PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool polls2_polls;
             uint64_t events_pending1_breaker;
@@ -32422,7 +32452,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
             rop_Call_DescriptorFast_TT_invoke_c_value5_Ok:
             z = invoke_c_value5_z;
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
-            assert(PyValue_IsNull(*home_dst));
+            old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             switch (_PyIR_CallSlotOperands(ir_word)) {
@@ -32452,6 +32482,7 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
             }
             _PyValue_XCloseDraining(own_fn);
+            _PyValue_XCloseDraining(old_dst);
             polls2_polls = ((((uint32_t)(ir_word) >> 15) & 1u) == ROP_INTERRUPT_INTERRUPTIBLE);
             polls = polls2_polls;
             if (polls) {
@@ -57006,7 +57037,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_Done;
 }
@@ -57113,7 +57145,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_Done;
 }
@@ -57230,7 +57263,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Float_NB_INPLACE_ADD_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_INPLACE_ADD_float_result1_Done;
 }
@@ -57398,7 +57432,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
     rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_SUBTRACT_LLL_float_result1_Done;
 }
@@ -57627,7 +57662,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_MULTIPLY_TLL_float_result1_Done;
 }
@@ -57779,7 +57815,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_MULTIPLY_TTL_float_result1_Done;
 }
@@ -58006,7 +58043,8 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
     _PyValue_CheckHome(*home_dst);
     IR_OUTLINE_DISPATCH();
     rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(v));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
     float_result1_z = float_result1_box_float;
     goto rop_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_Done;
 }
@@ -58835,7 +58873,8 @@ IR_OUTLINED_FN(Cold_Unary_Generic_float_result1_NaN) {
     r = float_result;
     goto rop_Unary_Generic_Inline;
     rop_Unary_Generic_float_result1_NaN:
-    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(negated));
+    IR_PUBLISH_IP();
+    float_result1_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(negated));
     float_result1_z = float_result1_box_float;
     goto rop_Unary_Generic_float_result1_Done;
 }

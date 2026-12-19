@@ -374,15 +374,16 @@ macro fb.AdmittedHintSlot(%f: Fb<Attr>)
   cf.Exit absent
 }
 
-// The float of an admitted result: for NaN, the immortal NaN of its sign
+// The float of an admitted result: inline unless NaN, which allocates a
+// distinct float object (falling back to _PyFloat_NaN on OOM).
 pure extern arith.BoxFloat(%z: F64)
   -> O
-  effects()
+  effects(allocates(absorbed))
   ensures(result.obj.IsExact(result, float))
   c PyValue_FromDouble as value inline
   evidence(
-    review: "AR. pycore_value.h PyValue_FromDouble: a NaN is _PyFloat_NaN[signbit].",
-    contract: "No memory, no count, no failure: a NaN's word is an immortal float.");
+    review: "AR. pycore_value.h PyValue_FromDouble: inline non-NaN; NaN allocates via _PyValue_FromDoubleNaN with OOM fallback to _PyFloat_NaN[signbit].",
+    contract: "No failure: non-NaN is inline, NaN allocates a distinct float (OOM absorbed via immortal fallback).");
 
 // The branch event of an observed word: BRANCH_RIGHT where the jump is
 // taken, BRANCH_LEFT where it falls through.  The callbacks run Python,

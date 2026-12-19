@@ -1015,8 +1015,13 @@ class ArmLowerer:
         """Whether the member arm fixes the operand's home as a temporary:
         a destination temporary is vacant by construction
         (rop_check.check_contract), so it has no old value to close.  A
-        projection is a temporary too, but not a vacant one."""
-        return self.fixed_local.get(operand) is False
+        projection is a temporary too, but not a vacant one.  An arm with a
+        call argument vector (Args) retires temporary arguments after writing
+        dst (_PyRop_SpendArgs skips home_dst), so a destination temporary may
+        still hold a spent argument and must save and close it."""
+        if self.fixed_local.get(operand) is not False:
+            return False
+        return not any(self.is_vector(name) for name in self.placements)
 
     def flag_test(self, operand: str) -> str:
         """The C condition that the operand's home is a local"""

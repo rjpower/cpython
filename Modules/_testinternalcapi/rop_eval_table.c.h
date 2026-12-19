@@ -1240,7 +1240,7 @@ static int rop_leaf_67(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Bound1", _PyRop_CallBound1((const _PyRopBinding *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, &o));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.Bound1", _PyRop_CallBound1((const _PyRopBinding *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, &o));
     out[0] = (uint64_t)(o).bits;
     return (int)r;
 }
@@ -1249,7 +1249,7 @@ static int rop_leaf_68(const uint64_t *in, uint64_t *out)
 {
     PyValue o;
     memset(&o, 0, sizeof o);
-    int r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.Bound2", _PyRop_CallBound2((const _PyRopBinding *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, &o));
+    int r = _PyRop_Extern(_PyHonesty_PYTHON, "call.Bound2", _PyRop_CallBound2((const _PyRopBinding *)(uintptr_t)in[0], (PyValueBorrow){.bits = in[1]}, (PyValueBorrow){.bits = in[2]}, &o));
     out[0] = (uint64_t)(o).bits;
     return (int)r;
 }
@@ -3473,7 +3473,7 @@ static int rop_leaf_253(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_254(const uint64_t *in, uint64_t *out)
 {
-    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.BoxFloat", PyValue_FromDouble(rop_double(in[0])));
+    PyValue r = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(rop_double(in[0])));
     if (1) {
         out[0] = (uint64_t)(r).bits;
         return 0;

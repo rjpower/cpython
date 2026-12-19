@@ -60,8 +60,10 @@ class CanonicalHomeTests(unittest.TestCase):
         # Temporaries follow the fixed slots (locals, constants, discard)
         self.assertGreaterEqual(routes[temporary][1], IRCode(temporary.__code__).nfixed)
         self.assertLess(routes[temporary][1], 4095)
-        # The executing copy names the discard slot, the last local
-        self.assertEqual(routes[discard][1], IRCode(discard.__code__).nfixed - 1)
+        # Discarded indexing may yield a counted object, so it lands in a
+        # temporary slot and is closed immediately by Retire.Close.
+        self.assertGreaterEqual(routes[discard][1], IRCode(discard.__code__).nfixed)
+        self.assertLess(routes[discard][1], 4095)
         for value in (2, 2.5, 1 << 100, -0.0, float('inf'), float('nan')):
             with self.subTest(value=value):
                 result = local([value], -1)

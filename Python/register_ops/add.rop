@@ -155,7 +155,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
 
 // Two admitted float or inline numbers: the sum is a float
 arm py.Add.Float shared over(locals: TTT; rest)
-  effects(writes(Frame.slots), releases on (dst))
+  effects(writes(Frame.slots), allocates(absorbed), releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, float))

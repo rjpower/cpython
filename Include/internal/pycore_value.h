@@ -1524,9 +1524,14 @@ PyValue_FloatOperandValues(PyValueBorrow a, PyValueBorrow b, double *da, double 
 }
 #define PyValue_FloatOperandValues(V0, V1, V2, V3) (PyValue_FloatOperandValues)(PyValue_Borrow(V0), PyValue_Borrow(V1), V2, V3)
 
-/* The NaN of float arithmetic (Objects/floatobject.c): the default quiet NaN,
-   positive ([0]) and negative ([1]), static and immortal. */
+/* Fallback immortal NaNs (Objects/floatobject.c), positive ([0]) and negative
+   ([1]), used only if cold NaN allocation fails on OOM. */
 PyAPI_DATA(PyFloatObject) _PyFloat_NaN[2];
+
+/* Cold-path allocator for a computed NaN (Objects/floatobject.c): returns a
+   fresh heap PyFloatObject preserving the NaN bits, or falls back to
+   _PyFloat_NaN[signbit(value) != 0] on OOM so PyValue_FromDouble() cannot fail. */
+PyAPI_FUNC(PyValue) _PyValue_FromDoubleNaN(double value);
 
 /* The word of value if it is not NaN, which owns no count: true, and the
  * word written through out; false for NaN, which has no inline word
@@ -1543,9 +1548,8 @@ _PyValue_FloatWord(double value, PyValue *out)
 
 /* The value of a double that an operation computes: float arithmetic in every
    tier, a trace exit's DOUBLE restore, math. Inline unless it is NaN, which
-   is _PyFloat_NaN of its sign: a payload becomes the default one. It never
-   allocates and never fails, so an exit that restores a double cannot fail
-   (pyjit/design/jit.md 6.5). */
+   allocates a distinct heap float on the cold path (falling back to the
+   immortal _PyFloat_NaN singleton only on OOM so callers remain infallible). */
 static inline Py_ALWAYS_INLINE PyValue
 PyValue_FromDouble(double value)
 {
@@ -1557,7 +1561,7 @@ PyValue_FromDouble(double value)
         }
         return ref;
     }
-    return (PyValue){ (uintptr_t)&_PyFloat_NaN[signbit(value) != 0] | Py_TAG_REFCNT };
+    return _PyValue_FromDoubleNaN(value);
 }
 
 // A new float for a NaN, which keeps its bits, or PyValue_NULL with an

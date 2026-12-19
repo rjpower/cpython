@@ -982,15 +982,16 @@ lower_completions(_PyRegCfg *cfg)
             cfg->op_cold[i].completion = target + 1;
             cfg->ops[target].flags |= _PyReg_COMPLETED;
         }
-        else if (op->opcode == RETURN_GENERATOR ||
-                 op->opcode == ROP_OP_Yield_Ordinary)
+        else if (op->opcode == RETURN_GENERATOR)
         {
             if (op->flags & _PyReg_DISCARD) {
-                /* The ordinary fresh-result sink pass already proved the
-                 * sole resume-input consumer and preserved its source span. */
+                /* The initial resume input is always immortal None, so routing
+                 * it to the discard slot cannot delay finalization or create a
+                 * reference cycle.  Ordinary yields keep their Retire.Close so
+                 * values sent into a bare yield are released immediately. */
                 continue;
             }
-            // The retirement of the resume input alone (rule_pop_top)
+            // The retirement of the initial resume input alone (rule_pop_top)
             int pop = next_frontend_op(cfg, i + 1, 1);
             if (pop >= 0 && cfg->ops[pop].opcode == ROP_OP_Retire_Close &&
                 op->nout == 1 && cfg->ops[pop].nout == 0 &&
@@ -1000,7 +1001,7 @@ lower_completions(_PyRegCfg *cfg)
                 op->flags |= _PyReg_DISCARD;
                 cfg->ops[pop].flags |= _PyReg_COMPLETED | _PyReg_ELIDED_NOP;
             }
-            else if (op->opcode == RETURN_GENERATOR) {
+            else {
                 return completion_error(cfg, op, "initial resume input is consumed");
             }
         }

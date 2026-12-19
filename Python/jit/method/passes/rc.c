@@ -1,8 +1,18 @@
 /*
- * Owns borrowed-RC elision, own.Dup/own.Close cancellation, and frame-slot virtual-temp lowering for the method JIT.
- * Layer 1 — target-agnostic ownership and frame-liveness passes run in pre-opt and post-opt stages of the method pipeline.
- * Invariant — borrowed keepers and frame-slot liveness stay sound across memory-writing instructions, guards, and unconverged liveness.
- * Excludes IR-level ownership verification, which lives in Python/jit/method/passes/verify.c.
+ * Borrowed reference-count elision and virtual-temp / dominator-tree RC
+ * optimization for the Method JIT, invoked by pass.c.
+ *
+ * _PyMethodPass_ElideRc cancels intra- and cross-block borrowed own.Dup /
+ * own.Close pairs and defers uncounted-guarded dups to cold guard fixups.
+ * _PyMethodPass_Stage2Temps promotes temporary Frame.slots traffic into
+ * dominator-region virtual temps and eliminates dead local moves.
+ * _PyMethodPass_ElideRcPost removes remaining RC ops exposed by dom_opt
+ * slot-type proofs and PEA/fwd_slots.
+ *
+ * Borrowed keepers, cold guard rematerializations, and observation barriers
+ * are preserved across non-frame memory writes, and dominator-region passes
+ * fail closed if liveness or dominance does not converge. IR ownership
+ * balance checks live in verify.c.
  */
 
 #include "Python.h"
@@ -1021,7 +1031,7 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
 }
 
 
-/* ---- Stage 2: Frame-slot liveness, dominator virtual temps & dead-local moves ---- */
+/* ---- Virtual-temp / dominator-tree RC elision & dead-local moves ---- */
 
 typedef struct {
     uint32_t bid;

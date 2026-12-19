@@ -1,8 +1,15 @@
 /*
- * Owns partial escape analysis and scalarization for tuples, fixed-length lists, and shaped instances, plus post-PEA 2/3-tuple lowering.
- * Layer 1 — target-agnostic escape region discovery, cold-exit materialization, and block rebuilding in the method pass pipeline.
- * Invariant — every escaping edge or dropped spill is proven unreachable or materialized before any frame observation or cold exit.
- * Excludes generic container specialization during expansion, which lives in Python/jit/method/special_containers.c.
+ * Partial escape analysis, scalarization, and post-PEA 2/3-tuple inline
+ * lowering for the Method JIT (_PyMethodPass_Pea, _PyMethodPass_LowerTuple).
+ * Transforms short-lived tuples, fixed-length lists, and shaped instances
+ * from heap allocations into trace.TplSlot scalar temporaries across
+ * discovered CFG regions, cloning join blocks up to budget when needed.
+ *
+ * Every escaping edge, guard failure, or frame observation either is proven
+ * unreachable or receives a cold materialization stub that reconstructs the
+ * object, its shape/elements, and any live aliases before continuing. Draining
+ * own.Close steps on virtual fields defer or guard against frame observation.
+ * Expansion-time container specialization lives in special_containers.c.
  */
 
 #include "Python.h"
@@ -1901,11 +1908,16 @@ mj_pea_record_guard_exit(MJPeaStep *st, uint16_t g, int32_t exit_tgt,
                                     g, exit_tgt, close_only);
 }
 
+/* Propagate the block-exit virtual-object state `out_st` across `b`'s
+ * terminator into region successors, or record cold/deopt exit edges for
+ * later materialization.  `is_const`/`cval` hold intra-block constant-fold
+ * results used to collapse constant branches. */
 static int
 mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
                     uint32_t nins, const uint8_t *is_const,
                     const int64_t *cval, const MJPeaBlkState *out_st)
 {
+    /* Pending own.Dup SSA temps cannot cross CFG edges in MJPeaBlkState. */
     if (out_st->pending_dups != 0) {
         return 0;
     }
@@ -1914,6 +1926,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
     int ntargets = 0;
     int allow_clone = 1;
     if (b->term == MJ_TERM_JUMP) {
+        /* Loop backedges require a clean FRAME instance overwritten at init. */
         if (ctx->kind == MJ_PEA_KIND_INST && ctx->loop_hdr_bid >= 0 &&
             b->succ[0] == ctx->loop_hdr_bid) {
             if (out_st->loc_kind != MJ_PEA_LOC_FRAME ||
@@ -1931,6 +1944,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
         ntargets = 1;
     }
     else if (b->term == MJ_TERM_JUMP_WARM) {
+        /* Lower JUMP_WARM on inst loop backedges to an eval-breaker guard. */
         if (ctx->kind != MJ_PEA_KIND_INST || ctx->loop_hdr_bid < 0 ||
             b->succ[0] != ctx->loop_hdr_bid ||
             out_st->loc_kind != MJ_PEA_LOC_FRAME ||
@@ -1971,12 +1985,14 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
                 const MJBlock *cb = &ctx->m->blocks[b->succ[cold_i]];
                 if (b->is_cold &&
                     (cb->term == MJ_TERM_BRANCH || cb->term == MJ_TERM_JUMP)) {
+                    /* Cold-internal diamond: keep both arms without cloning. */
                     targets[0] = b->succ[0];
                     targets[1] = b->succ[1];
                     ntargets = 2;
                     allow_clone = 0;
                 }
                 else {
+                    /* Hot->cold split: materialize out_st on cold exit edge. */
                     if (out_st->departed || out_st->cleared) {
                         return 0;
                     }
@@ -1994,6 +2010,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
                 }
             }
             else {
+                /* Dual-hot/cold split: disallow tail cloning across arms. */
                 targets[0] = b->succ[0];
                 targets[1] = b->succ[1];
                 ntargets = 2;
@@ -2002,6 +2019,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
         }
     }
     else if (b->term == MJ_TERM_ALLOC_INIT) {
+        /* Materialize out_st on succ[1]; invalidate result_slot ctpl for succ[0]. */
         if (out_st->departed || out_st->cleared || out_st->pending_dups != 0) {
             return 0;
         }
@@ -2061,6 +2079,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
         }
         if (b->succ[1] >= 0 && (uint32_t)b->succ[1] < ctx->m->nblocks &&
             !ctx->m->blocks[b->succ[1]].is_cold) {
+            /* Hot miss path: keep both arms in-region without cloning. */
             targets[0] = b->succ[0];
             targets[1] = b->succ[1];
             ntargets = 2;
@@ -2091,6 +2110,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
               b->u.cases.call_op == _PyJIT_OP_obj_CellGet ||
               b->u.cases.call_op == _PyJIT_OP_obj_MakeCell ||
               b->u.cases.call_op == _PyJIT_OP_obj_BuildMap)) {
+        /* Non-draining CASES: ensure slots don't alias obj; materialize succ[1]. */
         if (out_st->departed || out_st->cleared || out_st->pending_dups != 0) {
             return 0;
         }
@@ -2122,6 +2142,7 @@ mj_pea_follow_succs(MJPeaCtx *ctx, MJPeaBlk *rb, const MJBlock *b,
     else {
         return 0;
     }
+    /* Cold entry requires folded const branch or cold pred; obey allow_clone. */
     int allow_cold = (rb->const_branch_succ >= 0 || b->is_cold);
     for (int si = 0; si < ntargets; si++) {
         int need_clone = 0;
@@ -3482,6 +3503,9 @@ mj_pea_list_step_obj(MJPeaStep *st, uint32_t k)
     return 0;
 }
 
+/* Step one IR instruction `k` against a virtual shaped instance in `st`.
+ * Updates `tag[]`/`cval[]` and `st->bs` (`shape`, `filled`, `order[]`),
+ * returning 1 if handled, 0 if unrelated, or -1 on escaping/invalid use. */
 static int
 mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
 {
@@ -3491,9 +3515,14 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
     uint8_t *is_const = st->is_const;
     int64_t *cval = st->cval;
     int is_slots = st->ctx->is_slots_type;
+    /* Inline-values instances embed PyDictValues before slot 0, whereas
+     * __slots__ types place slot 0 directly after PyObject; `ibase` is the
+     * base offset expected by AddressAt displacements. */
     int64_t attr0 = is_slots ? (int64_t)sizeof(PyObject) : MJ_PEA_INST_ATTR0_OFF;
     int64_t ibase = attr0 - MJ_PEA_INST_VALS_OFF;
 
+    /* Cache feedback-proven AttrEntry offsets matching expected_tv so later
+     * dynamic AddressAt accesses can be tied to the active shape guard. */
     if (ins->op == _PyJIT_OP_obj_LoadField &&
         ins->field == _PyJIT_FIELD_AttrEntry_offset && ins->nargs == 1 &&
         a[0] < k && is_const[a[0]] && cval[a[0]] != 0) {
@@ -3509,6 +3538,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
         }
         return 1;
     }
+    /* Track stack-allocated _PyAttrRecipe setup so obj.AppendShapeSlot can
+     * fold shape transitions without materializing the recipe or object. */
     if (ins->op == _PyJIT_OP_trace_Slot &&
         ins->imm == (int64_t)sizeof(_PyAttrRecipe)) {
         st->active_recipe_k = (int32_t)k;
@@ -3531,6 +3562,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
     if (ins->op == _PyJIT_OP_obj_AppendShapeSlot && ins->nargs == 2 &&
         a[0] < k && tag[a[0]] == MJ_PEA_TAG_WORD &&
         st->active_recipe_k >= 0 && a[1] == (_PyJitRef)st->active_recipe_k) {
+        /* Shape transition is only valid after the target attribute slot has
+         * already been filled; drop the recipe slot, its stores, and call. */
         if (st->recipe_off < MJ_PEA_INST_ATTR0_OFF ||
             ((st->recipe_off - MJ_PEA_INST_ATTR0_OFF) % MJ_PEA_INST_SLOT_STRIDE) != 0 ||
             st->recipe_shape_to < 0 || st->recipe_shape_to > 255 ||
@@ -3558,6 +3591,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
         a[1] < k && !mj_pea_is_obj_tag(tag[a[1]])) {
         return 1;
     }
+    /* Fold metadata loads on the virtual object/type/inline-values pointer
+     * and translate inline-slot loads into TplLoad or zero word if unfilled. */
     if (ins->op == _PyJIT_OP_obj_LoadField && ins->nargs == 1 && a[0] < k) {
         if (tag[a[0]] == MJ_PEA_TAG_OBJ &&
             ins->field == _PyJIT_FIELD_Object_type) {
@@ -3610,6 +3645,9 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
         }
         return mj_pea_is_obj_tag(tag[a[0]]) ? -1 : 1;
     }
+    /* Map interior AddressAt pointers either to InlineValues (tp_basicsize),
+     * a constant attribute slot, or a feedback-cached AttrEntry offset whose
+     * equality guard rebuild will emit against last_shape_guard_idx. */
     if (ins->op == _PyJIT_OP_obj_AddressAt && ins->nargs == 2 &&
         a[0] < k && tag[a[0]] == MJ_PEA_TAG_OBJ) {
         _PyJitRef disp_r = a[1];
@@ -3646,6 +3684,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
         }
         return -1;
     }
+    /* __slots__ types bypass InlineValues and emit direct mem_Load64 /
+     * mem_Store64 at PyObject + slot*8; refuse self-referential stores. */
     if (is_slots && ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 &&
         a[0] < k && tag[a[0]] == MJ_PEA_TAG_OBJ) {
         if (ins->rep == _PyJIT_REP_WORD &&
@@ -3678,6 +3718,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
         }
         return -1;
     }
+    /* InlineValues attribute store: first write produces a zero-word init
+     * (no prior owner), while an overwrite swaps out the old value first. */
     int store_islot_idx = -1;
     if (ins->op == _PyJIT_OP_obj_StoreField &&
         ins->field == _PyJIT_FIELD_InlineValues_values && ins->nargs == 2 &&
@@ -4469,6 +4511,10 @@ mj_pea_rebuild_jump_warm_backedge(MJPeaCtx *ctx, const MJPeaBlk *rb)
     return 0;
 }
 
+/* Rewrite one verified region block `rb` in place, replacing virtual object
+ * allocations and field/element accesses with `slot_tpl[]` scalar operations.
+ * `transferred_mask` marks tuple elements whose own.Dup moved directly to a
+ * consumer so retirement closes skip them without double-closing. */
 static int
 mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
                      uint8_t transferred_mask)
@@ -4478,6 +4524,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
     _PyJitIR *old_ir = b->ir;
     uint32_t old_n = old_ir->nins;
     if (old_n == 0) {
+        /* Empty-IR region blocks still require external-entry locking, loop
+         * retirement closes, and JUMP_WARM poll lowering. */
         if (rb->bid != ctx->init_bid && b->py_word >= 0) {
             b->no_ext_entry = 1;
             int32_t eb = m->winfo[b->py_word].entry_block;
@@ -4498,6 +4546,9 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
         return 0;
     }
 
+    /* Re-run classification in rewrite mode (record_exits=0) to recover exact
+     * per-instruction tags, folded constants, and instance offset-guard
+     * anchors without mutating ctx->exits. */
     uint8_t *tag = _PyJitZone_Alloc(&m->zone, (size_t)old_n);
     uint8_t *is_const = _PyJitZone_Alloc(&m->zone, (size_t)old_n);
     int64_t *cval = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(int64_t));
@@ -4527,6 +4578,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             return -1;
         }
     }
+    /* Seal non-init blocks against external interpreter entry so no path can
+     * jump into scalarized code without passing through init_bid. */
     if (rb->bid != ctx->init_bid && b->py_word >= 0) {
         b->no_ext_entry = 1;
         int32_t eb = m->winfo[b->py_word].entry_block;
@@ -4541,6 +4594,9 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
         map[k] = _PyJIT_NO_REF;
         const _PyJitIns *ins = &old_ir->ins[k];
         if (ctx->kind == MJ_PEA_KIND_INST && rb->bid == ctx->init_bid) {
+            /* In init_bid, zero all scalar attribute TplSlots at allocation
+             * time and stash the class reference in ctx->cls_tpl so both
+             * retirement and cold materialization have a valid owner. */
             if ((int32_t)k == ctx->tw_k) {
                 _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
                 for (int i = 0; i < ctx->n; i++) {
@@ -4565,6 +4621,9 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             continue;
         }
         if ((int32_t)k == rb->close_k) {
+            /* Virtual-object own.Close retires scalarized fields; tuples skip
+             * slots already moved via transferred_mask, while lists and
+             * instances clear their TplSlots so cold exits cannot double-close. */
             uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
                 ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
             int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
@@ -4584,6 +4643,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
         }
         if (ctx->kind == MJ_PEA_KIND_INST &&
             g_oref[k] != _PyJIT_NO_REF && g_ogidx[k] >= 0) {
+            /* Guard the dynamic AttrEntry_offset against the scalarized slot
+             * offset before dropping the AddressAt that consumed it. */
             if (mj_pea_inst_emit_off_guard(ctx, b, rb->bid, nir, map[g_oref[k]],
                                            g_oval[k], g_ogidx[k]) < 0) {
                 return -1;
@@ -4620,6 +4681,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             continue;
         }
         if (mj_pea_decode_swap(tag[k], &ai)) {
+            /* Load the displaced old attribute/element value into map[k]
+             * before overwriting slot_tpl[ai] with the new value. */
             const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
             _PyJitRef vsrc = oa[ins->nargs - 1];
             _PyJitRef nv = (vsrc < old_n) ? map[vsrc] : vsrc;
@@ -4638,6 +4701,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
         }
         if (ctx->kind == MJ_PEA_KIND_TUPLE && rb->retired &&
             transferred_mask != 0 && ins->op == _PyJIT_OP_own_Dup) {
+            /* Consumer dup for a transferred tuple element: reuse the loaded
+             * element ref directly instead of duping and closing at retire. */
             int elided = 0;
             for (int ei = 0; ei < ctx->n; ei++) {
                 if ((transferred_mask & (1u << ei)) &&
@@ -4657,6 +4722,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             }
         }
         if ((int32_t)k == rb->retire_fixed_k) {
+            /* Fixed-slot overwrite retires the scalarized object immediately
+             * BEFORE instruction `k` executes using non-draining closes. */
             uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
                 ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
             int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);

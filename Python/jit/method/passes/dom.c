@@ -1,8 +1,17 @@
 /*
- * Owns CFG edge helpers, dominator/loop/cold-rejoin analysis, guard compaction, and local DCE for the method JIT.
- * Layer 1 — shared target-agnostic CFG infrastructure and cached dominator queries for method optimization passes.
- * Invariant — CFG rewrites go through unified edge helpers and dominator fixed-point analysis fails closed on non-convergence.
- * Excludes cross-block IR optimization, refcount elision, and LICM, which live in sibling pass files.
+ * Shared CFG, heap-effect, and dominator-tree infrastructure for Method JIT
+ * optimization passes. Provides unified edge inspection and rewiring helpers,
+ * stratified heap-mutation queries, guard compaction, local DCE, and
+ * MJDomTree / natural-loop / cold-rejoin / read-only parameter analysis.
+ *
+ * pass.c caches MJDomTree across passes in MJPassCtx, while opt.c, licm.c,
+ * pea.c, and rc.c consume these CFG, effect, and dominance queries.
+ *
+ * All pass-level CFG edits must route through the edge helpers here so
+ * succ[], guard_targets[], and auxiliary edges stay synchronized.
+ * Cooper-Harvey-Kennedy immediate-dominator computation fails closed on
+ * budget exhaustion so callers never act on an unconverged dominator tree.
+ * Cross-block IR transforms and LICM live in opt.c and licm.c.
  */
 
 #include "Python.h"

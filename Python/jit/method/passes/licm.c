@@ -1,8 +1,16 @@
 /*
- * Owns loop-invariant code motion of guards, multi-load field chains, and 2D buffer leases for the method JIT.
- * Layer 1 — target-agnostic loop optimization invoked by the dominator pass after dominator and loop analysis.
- * Invariant — hoisted guards redirect cold exits and 2D buffer leases balance releases across all exits and eval-breaker polls.
- * Excludes dominator construction, natural-loop detection, and scalar fact propagation, which live in dom.c and opt.c.
+ * Dominator-driven loop-invariant code motion for the Method JIT.
+ * _PyMethodPass_DomOpt (opt.c) invokes _PyMethodOpt_DomLicm after building
+ * MJDomTree and propagating forward MJDomFacts to hoist invariant guards,
+ * multi-load field/global chains, and pure 2D MemoryView buffer leases into a
+ * hot preheader block.
+ *
+ * Loops are scanned innermost-first and claimed once so inner 2D buffer
+ * loops hoist before enclosing loops. Hoisted guards route failures to cold
+ * exits, and hoisted 2D buffer leases place matching releases on every loop
+ * exit and eval-breaker poll (bailing out if Python execution or aliasing
+ * stores intervene). Dominator/loop detection and scalar fact transfer live
+ * in dom.c and opt.c.
  */
 
 #include "Python.h"

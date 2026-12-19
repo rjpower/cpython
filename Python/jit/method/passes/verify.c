@@ -1,8 +1,15 @@
 /*
- * Owns assert-mode CFG-SSA, template-slot, virtual-iterator, guard-coupling, and ownership verification for the method JIT.
- * Layer 1 — debug-gated structural verifier invoked after expansion, each pipeline pass, and before codegen.
- * Invariant — every reachable block, guard edge, viter region, and owned SSA ref is checked without mutating the IR.
- * Excludes the release-build no-op stub, which lives in Python/jit/method/internal.h.
+ * Debug-only structural CFG and IR verifier for the Method JIT.
+ * _PyMethodJit_VerifyIR, _PyMethodJit_VerifyRematSlotV54, and
+ * _PyMethodJit_VerifySnapPlanV66 are called from jit.c after expansion,
+ * pass.c after optimization passes, rc.c after remat edits, and codegen.c
+ * before lowering and after snapshot planning.
+ *
+ * Validates CFG target/auxiliary edges, SSA ordering and reps, template-slot
+ * bounds and definitions, virtual-iterator regions, guard-snapshot coupling,
+ * 2D buffer-lease balance, must-raise exits, and local SSA owner balance
+ * (Rule V66) without mutating the MJMethod. Release builds compile to
+ * static inline no-op stubs in internal.h and snap.h.
  */
 
 #include "Python.h"
@@ -2639,7 +2646,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         mj_verify_virtual_iters(m, stage, detail);
     }
 
-    /* Rule V61 (strict guard-coupling) & Rule V66 (B3 local SSA owner balance)
+    /* Rule V61 (strict guard-coupling) & Rule V66 (local SSA owner balance)
      * across all reachable blocks. */
     mj_verify_guard_and_owner_balance_v66(m, reach, nb, stage, detail);
 
@@ -3187,7 +3194,7 @@ mj_v66_step_consume(const MJMethod *m, const MJBlock *b, uint32_t k,
     return 0;
 }
 
-/* Rule V66 (B3 Method-JIT local SSA owner-balance verifier):
+/* Rule V66 (Method-JIT local SSA owner-balance verifier):
  * Every owned SSA temp (rep == WORD && own == _PyJIT_OWN_OWNED, e.g., own.Dup)
  * produced in a block is consumed exactly once (closed via own.Close, stored
  * into an owned field / Frame.slots / trace.TplStore / owning mem.Store64, or

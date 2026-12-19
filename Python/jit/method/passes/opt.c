@@ -1,8 +1,18 @@
 /*
- * Owns CFG threading, constant-TplStore jump folding, dominator dataflow optimization, slot forwarding, copy sinking, and dead-store cleanup.
- * Layer 1 — target-agnostic IR and CFG optimization passes driven by the method pass pipeline.
- * Invariant — observation barriers, guard departure points, and own.Close effect boundaries are preserved across all rewrites.
- * Excludes dominator-tree construction, LICM hoisting, refcount elision, and PEA scalarization, which live in sibling passes.
+ * Core CFG and IR optimization passes for the Method JIT, driven by pass.c:
+ * CFG threading and exit deduplication (_PyMethodPass_ThreadCfg), constant
+ * TplStore jump folding (_PyMethodPass_FoldTplJumps), forward dominator-fact
+ * propagation and simplification (_PyMethodPass_DomOpt), ForIter range
+ * specialization (_PyMethodPass_ForIterIdx), slot forwarding and dead-store
+ * cleanup (_PyMethodPass_ForwardSlots, _PyMethodPass_LateCleanup), and
+ * known-zero temp-copy sinking (_PyMethodPass_SinkTempCopies).
+ *
+ * Also provides frame-slot alias/observation queries and the canonical
+ * known-zero must-analysis (_PyMethodOpt_ComputeKnownZero) shared with
+ * snap.c. Frame observation barriers, guard departure points, and own.Close
+ * boundaries are preserved across every rewrite, and known-zero analysis
+ * fails closed if fixed-point iteration does not converge. Dominator setup,
+ * LICM, RC elision, and PEA live in dom.c, licm.c, rc.c, and pea.c.
  */
 
 #include "Python.h"

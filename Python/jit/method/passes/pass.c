@@ -1,8 +1,15 @@
 /*
- * Owns the declarative optimization pass registry and pipeline driver for the method JIT.
- * Layer 1 — orchestrates method CFG/IR passes, cached dominator lifetimes, and per-pass verification.
- * Invariant — passes claiming no CFG change or dominator preservation are verified against CFG fingerprints and fresh dominator builds.
- * Excludes individual pass implementations, which live in sibling files under Python/jit/method/passes/.
+ * Declarative optimization pass registry and pipeline driver for the Method
+ * JIT. _PyMethodJit_OptimizeCFG (called from codegen.c) executes the ordered
+ * mj_passes[] table over an MJMethod and returns the optimized CFG/IR.
+ *
+ * The driver lazily builds and caches MJDomTree / idom[] in MJPassCtx
+ * according to each pass's requires/preserves masks, invalidating cached
+ * analyses on CFG edits. Under debug builds, CFG fingerprints and fresh
+ * dominator checks enforce that passes claiming no CFG change or dominator
+ * preservation are honest, and _PyMethodJit_VerifyIR checks every changed IR.
+ * Pass implementations live in sibling pass files (dom.c, licm.c, opt.c,
+ * pea.c, rc.c).
  */
 
 #include "Python.h"

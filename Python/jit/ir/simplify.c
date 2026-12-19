@@ -1,8 +1,16 @@
 /*
- * Owns pure-IR constant folding, algebraic identities, and generated pattern matching.
- * Layer 1 — evaluates constant operands and matches rules from generated_jit_patterns.c.h.
- * Invariant — constant folds preserve 64-bit wrap, shift-range bounds, and checked arithmetic preconditions.
- * Excludes pass scheduling and IR rewrite application, which live in method/passes/ and trace/passes/.
+ * Pure-IR constant folding, algebraic identities, comparison inversion,
+ * and generated pattern matching implementing ir/api/jit_simplify.h.
+ *
+ * Evaluates constant integer/boolean ops (_PyJitFold_Builtin()), pure
+ * single-case ops (_PyJitFold_EvalPureOp()), and outcome-table rows
+ * (_PyJitFold_CallRow()) while preserving 64-bit wrap, 0..63 shift bounds,
+ * and checked tag/untag preconditions. _PyJitSimplify_Pattern() matches
+ * rules compiled from lib/rules.rop into generated_jit_patterns.c.h
+ * using an optional _PyJitFactQuery oracle.
+ *
+ * Pass scheduling and IR rewrite application live in method/ and
+ * trace/passes/.
  */
 
 #include "Python.h"

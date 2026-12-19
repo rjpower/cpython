@@ -1,8 +1,15 @@
 /*
- * Owns shared SSA IR data structures, op/field metadata, snapshot records, and walker iterators.
- * Layer 1 — defines the target-agnostic IR model shared by builders, optimizers, verifiers, and lowering.
- * Invariant — SSA refs are bounded 16-bit indices and _PyTraceUses_* walks every value reference uniformly.
- * Excludes fact propagation, constant simplification, and structural verification in sibling ir/ headers.
+ * Shared SSA IR model (_PyJitIR, _PyJitIns, _PyJitSnap), op/field metadata
+ * views, snapshot/continuation records, and uniform operand/use iterators.
+ *
+ * Consumed across ir/, method/, trace/, and backends/ for IR construction,
+ * optimization passes, structural verification, and machine lowering. SSA
+ * values are 16-bit indices (_PyJitRef, bounded by _PyJIT_MAX_INS), and
+ * _PyTraceUses_* walks instruction, frame, home, release, and continuation
+ * references uniformly.
+ *
+ * Fact analysis, constant simplification, and structural verification live
+ * in sibling ir/api/ headers.
  */
 
 #ifndef Py_JIT_IR_API_IR_H

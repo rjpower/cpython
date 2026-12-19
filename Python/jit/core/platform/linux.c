@@ -1,8 +1,12 @@
 /*
- * Owns the Linux implementation of _PyJitOs_* memory, THP promotion, icache, unwind, and gdb JIT hooks.
- * Layer 2 — implements core/platform.h via dl_iterate_phdr, mmap/mprotect, madvise, libgcc, and ELF JIT symfiles.
- * Invariant — fixed-address reservations reject displaced kernel mappings and gdb registration holds jit_debug_mutex.
- * Excludes cross-platform page allocation policy and DWARF frame generation, which live in memory.c and unwind.c.
+ * Linux implementation of the _PyJitOs_* primitives declared in
+ * core/platform.h, consumed by core/memory.c and core/unwind.c.
+ *
+ * Discovers interpreter PT_LOAD bounds via dl_iterate_phdr(), maps fixed
+ * PROT_NONE ranges with MAP_FIXED_NOREPLACE (rejecting displaced mappings),
+ * advises MADV_HUGEPAGE for 2 MiB THP promotion, registers zero-terminated
+ * .eh_frame tables with libgcc, and emits in-memory ELF debug objects for
+ * gdb under jit_debug_mutex.
  */
 
 #include "Python.h"

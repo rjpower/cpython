@@ -1,8 +1,15 @@
 /*
- * Owns per-interpreter JIT, trace, RegCFG, and logging option parsing at startup.
- * Layer 2 — validates -X options and environment variables into _PyJitConfig on interpreter init.
- * Invariant — invalid option values fail closed with a PyStatus error and respect config->use_environment.
- * Excludes runtime admission decisions and diagnostic emission, which live in core/policy.c and core/log.c.
+ * Startup option parsing for JIT, Trace, RegCFG, and diagnostic logging
+ * flags into per-interpreter _PyJitConfig.
+ *
+ * Called during interpreter initialization (_PyJitConfig_Init), this file
+ * reads -X options and environment variables (honoring
+ * config->use_environment), validates integer bounds and named modes, and
+ * computes the initial log channel bitmask. Invalid values fail closed with
+ * a PyStatus error.
+ *
+ * Runtime tier admission and diagnostic formatting live in core/policy.c
+ * and core/log.c.
  */
 
 #include "Python.h"

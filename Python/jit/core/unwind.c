@@ -1,8 +1,14 @@
 /*
- * Owns DWARF CIE/FDE encoding and runtime registration for JIT code and perf trampolines.
- * Layer 2 — serializes _PyJitAsm CFI rows into .eh_frame buffers and dispatches OS unwind/gdb hooks.
- * Invariant — buffer serialization checks remaining capacity before every write and frees buffers on overflow.
- * Excludes architecture-specific DWARF register numbers and OS unwind/ELF registration.
+ * DWARF CIE/FDE serialization and platform unwind/gdb registration for
+ * compiled JIT units and perf trampolines.
+ *
+ * _PyJitUnwind_Build() encodes _PyJitAsm CFI rows into heap .eh_frame
+ * buffers using _PyJitUnwind_Target (from target/) and DW_EH_PE_absptr
+ * code ranges; _PyJitUnwind_Register() and _PyJitUnwind_Deregister()
+ * dispatch OS hooks in core/platform.h.
+ *
+ * Every writer checks remaining buffer capacity before writing, sets
+ * u->overflow on truncation, and frees partial buffers on failure.
  */
 
 #include "Python.h"

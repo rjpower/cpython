@@ -1,8 +1,11 @@
 /*
- * Owns shared pass-descriptor metadata flags and enable predicates across compiler tiers.
- * Layer 2 — embedded as the first struct field by RegCFG, Method JIT, and Trace JIT pass descriptors.
- * Invariant — required passes always run regardless of mask and each tier keeps typed run callbacks.
- * Excludes tier-specific pass registries, analysis bitmasks, and driver loops.
+ * Shared pass-descriptor metadata (_PyJitPassMeta), enable-flag constants,
+ * and enablement predicates embedded as the first struct member by RegCFG,
+ * Method JIT, and Trace JIT pass tables.
+ *
+ * Required passes (_PyJIT_PASS_F_REQUIRED) and passes with bit == 0 always
+ * run even when the tier pass mask is zero; each tier keeps its own typed
+ * pass callback signature, analysis bitmasks, and driver loop.
  */
 
 #ifndef Py_JIT_CORE_API_PIPELINE_H

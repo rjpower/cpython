@@ -1,8 +1,16 @@
 /*
- * Owns cross-tier lowering mode selection, Method warmup/promotion decisions, and Trace root gating.
- * Layer 2 — implements core/api/jit_policy.h using code flags, live code-byte budgets, and compile caps.
- * Invariant — policy state increments jit_policy_gen monotonically and scales warmup cleanly under budget pressure.
- * Excludes loop-level trace admission and OSR blacklisting, which live in trace/policy.c.
+ * Cross-tier compilation admission, warmup thresholds, and code-budget
+ * pressure policy implementing core/api/jit_policy.h.
+ *
+ * Reads live hot/cold code byte counters, RegCFG flags, and per-code
+ * compile caps to select Tier-0 lowering mode (_PyJitPolicy_LowerMode),
+ * Method Tier-1/Tier-2 transitions (_PyJitPolicy_OnMethodEvent,
+ * _PyJitPolicy_AcceptCompileEstimate, _PyJitPolicy_CanPromoteTier2), and
+ * Trace root gating (_PyJitPolicy_AllowTraceRoot).
+ *
+ * Updates interp->ceval.jit_warmup and increments jit_policy_gen whenever
+ * budget pressure changes bands; loop-level trace admission and OSR
+ * blacklisting live in trace/policy.c.
  */
 
 #include "Python.h"

@@ -1,8 +1,16 @@
 /*
- * Owns W^X executable code memory, 2 MiB THP chunk promotion, slab/whole allocators, and RW data pages.
- * Layer 2 — manages virtual reservations near interpreter text and delegates OS calls to platform.h.
- * Invariant — published code pages remain RX except inside lock-held patch scopes that fail closed on error.
- * Excludes zone scratch allocation and platform-specific mmap/mprotect syscalls.
+ * W^X executable code memory, 2 MiB THP chunk promotion, sub-page slab and
+ * whole-page allocators, and RW data-page allocation for JIT units and
+ * trace slots.
+ *
+ * Reserves a contiguous virtual range near interpreter text so rel32 calls
+ * stay in range, partitions it into hot code, cold code, and permanently-RW
+ * data bands, and delegates OS syscalls to core/platform.h.
+ *
+ * Published code pages stay RX except inside mutex-held patch scopes that
+ * restore RX and flush icache before returning; platforms requiring separate
+ * RW data pages (Apple Silicon MAP_JIT) allocate data outside the code
+ * reservation via _PyJitOs_AllocDataPages().
  */
 
 #include "Python.h"

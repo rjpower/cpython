@@ -1,8 +1,16 @@
 /*
- * Owns monotonic value-fact propagation, fact queries, and fact-consistency verification.
- * Layer 1 — implements ir/api/jit_facts.h over shared SSA IR instructions and snapshot homes.
- * Invariant — facts grow monotonically per value root and every verifier check fails closed with a message.
- * Excludes heap-version CSE and trace-pass ownership checks, which live in trace/passes/.
+ * Monotonic value-fact propagation, fact queries, and fact-consistency
+ * verification implementing ir/api/jit_facts.h.
+ *
+ * Walks shared SSA instructions via _PyJitFacts_Add() or
+ * _PyJitFacts_Build(), resolving own.Dup chains to value roots and
+ * recording tag-class, exact-type, Type.version, non-NaN, inline-int,
+ * immortal/NULL, and Bool-truth facts in zone-grown arrays.
+ *
+ * _PyJitFacts_Verify() fails closed with a diagnostic message whenever an
+ * op's required facts, loop-phi back-value facts, or snapshot double-home
+ * non-NaN preconditions are unproven. Heap-version CSE lives in
+ * trace/passes/.
  */
 
 #include "Python.h"

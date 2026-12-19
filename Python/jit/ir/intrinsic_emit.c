@@ -1,8 +1,14 @@
 /*
- * Owns shared straight-line and CFG-capable IR emitters for builtin and container intrinsics.
- * Layer 1 — lowers matched intrinsics through _PyJitEmitSink callbacks identically for Method and Trace JIT.
- * Invariant — every emitter validates preconditions and guards before emitting observable mutations.
- * Excludes intrinsic recognition and sink implementations, which live in ir/intrinsics.c and tier frontends.
+ * Shared straight-line and CFG-capable IR emitters for builtin, attribute,
+ * and container intrinsics implementing ir/api/jit_intrinsic_emit.h.
+ *
+ * Given an intrinsic matched by ir/intrinsics.c, each emitter validates
+ * shape, layout, capacity, and watcher preconditions and guards before
+ * emitting any observable mutation, using the caller's _PyJitEmitSink
+ * callbacks (Method CFG sinks or Trace straight-line sinks).
+ *
+ * Sink adapters and tier-specific admission/fallback policy live in
+ * method/ and trace/.
  */
 
 #include "Python.h"

@@ -1,8 +1,15 @@
 /*
- * Owns shared constant-folding, pure-op evaluation, and pattern-rewrite declarations.
- * Layer 1 — provides target-agnostic algebraic simplifications consumed by Method JIT and Trace JIT.
- * Invariant — pattern matching accepts an optional fact-query oracle and leaves *out untouched on miss.
- * Excludes CFG/trace rewrite application and pass scheduling, which live in method/ and trace/passes/.
+ * Target-agnostic constant folding, pure-op evaluation, comparison
+ * inversion, and declarative pattern matching (_PyJitSimplify_Pattern)
+ * shared by Method JIT and Trace JIT.
+ *
+ * Evaluates constant arithmetic and pure single-case ops matching backend
+ * semantics, evaluates test ops against an optional _PyJitFactQueryFn
+ * oracle (_PyJitFold_TestByFacts), and matches generated rules from
+ * lib/rules.rop without mutating the IR or overwriting *out on a miss.
+ *
+ * Applying rewrites to CFGs or trace rewrite queues lives in method/ and
+ * trace/passes/.
  */
 
 #ifndef Py_JIT_IR_API_SIMPLIFY_H

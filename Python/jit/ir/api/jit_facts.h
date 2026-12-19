@@ -1,8 +1,16 @@
 /*
- * Owns monotonic value-fact analysis, root resolution, and fact verification declarations.
- * Layer 1 — derives tag-class, exact-type, non-NaN, truth, and uncounted facts from shared SSA IR.
- * Invariant — facts hold monotonically from establishing instruction j < at without memory invalidation.
- * Excludes heap-version CSE and structural IR verification, which live in trace/passes/ and ir/verify.c.
+ * Monotonic value-fact analysis (_PyJitFacts), root resolution, and fact
+ * verification declarations for shared SSA IR (implemented in ir/facts.c).
+ *
+ * Builders feed instructions incrementally via _PyJitFacts_Add(), while
+ * passes, ir/verify.c, and trace backends materialize facts via
+ * _PyJitFacts_Build(). Facts track tag classes, exact types, guarded
+ * Type.version values, non-NaN doubles, inline-int range, immortal/NULL
+ * bits, and Bool truth per value root.
+ *
+ * Facts are purely value-word properties established at j < at and never
+ * die from memory stores; heap-version CSE lives in trace/passes/, and
+ * structural IR verification lives in ir/verify.c.
  */
 
 #ifndef Py_JIT_IR_API_FACTS_H

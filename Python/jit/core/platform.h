@@ -1,8 +1,15 @@
 /*
- * Owns the OS abstraction boundary for JIT virtual memory, W^X protection, icache flush, unwind, and gdb.
- * Layer 2 — isolates OS-specific syscalls behind _PyJitOs_* hooks consumed by memory.c and unwind.c.
- * Invariant — per-thread hardware W^X write scopes nest symmetrically on the calling thread.
- * Excludes page/slab allocation policy and DWARF encoding, which live in memory.c and unwind.c.
+ * OS abstraction boundary for JIT virtual memory reservations, W^X page
+ * protection, icache invalidation, THP promotion, .eh_frame unwind
+ * registration, and gdb JIT symbol registration.
+ *
+ * Consumed by core/memory.c and core/unwind.c and implemented per OS in
+ * core/platform/linux.c and core/platform/darwin.c.
+ *
+ * On platforms with per-thread hardware W^X (Apple Silicon MAP_JIT), write
+ * scopes nest per thread via _PyJitOs_CodeWriteBegin() /
+ * _PyJitOs_CodeWriteEnd() and must pair symmetrically on the same thread;
+ * data pages use separate RW mappings outside MAP_JIT.
  */
 
 #ifndef Py_JIT_CORE_PLATFORM_H

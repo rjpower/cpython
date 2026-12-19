@@ -2,10 +2,11 @@
  * Compilation-scoped bump-pointer scratch zones and disownable heap blocks.
  *
  * _PyJitZone supplies 16-byte aligned scratch storage for IR construction,
- * optimization passes, verification, and code generation.  Alloc clears its
- * result; AllocRaw and GrowRaw leave new storage uninitialized.  Reset frees
- * excess chunks beyond _PyTRACE_ZONE_RETAIN while retaining regular chunks for
- * reuse across compilations, invalidating every prior zone pointer.
+ * optimization passes, verification, and code generation.  Alloc, Grow,
+ * Reserve, and ReserveArray zero-fill new storage; AllocRaw, GrowRaw, and
+ * ReserveArrayRaw leave new storage uninitialized.  Reset frees excess
+ * chunks beyond _PyTRACE_ZONE_RETAIN while retaining regular chunks for reuse
+ * across compilations, invalidating every prior zone pointer.
  *
  * Allocate metadata referenced by published traces via AllocOwned; the zone
  * frees it on failure, and Disown transfers ownership to the compiled trace.

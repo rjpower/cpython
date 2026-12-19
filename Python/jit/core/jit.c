@@ -1,8 +1,17 @@
 /*
- * Owns compiled unit lifecycle, entry warmup/diversion, interpreter init/fini, and deferred reclamation.
- * Layer 2 — coordinates Method JIT compilation, OSR synchronization, and code-memory release across threads.
- * Invariant — superseded units stay on jit_dead until no thread frame or departure window can still enter them.
- * Excludes IR building, lowering, and code emission, which live in method/ and backends/.
+ * Compiled Method-JIT unit lifecycle, entry warmup/promotion/diversion, and
+ * deferred unit reclamation across interpreter threads.
+ *
+ * Coordinates interpreter init/fini, _PyJit_Event() / _PyJit_WarmBackedge()
+ * warmup and Tier-2 promotion, _PyJit_MissReached() / _PyJit_DivertReached()
+ * / _PyJit_MarkWordChanged() invalidation and diversion, and
+ * _PyJit_Reclaim() deferred freeing.
+ *
+ * Superseded or retired units move to interp->ceval.jit_dead with their
+ * entries diverted to _PyEval_JitDiverted and are freed only when no thread
+ * is in a departure window, holds suspended activations, or has a live frame
+ * still executing unit->words. IR building and codegen live in method/ and
+ * backends/.
  */
 
 #include "Python.h"

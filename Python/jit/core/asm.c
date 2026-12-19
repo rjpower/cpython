@@ -1,8 +1,16 @@
 /*
- * Owns tier-agnostic assembler buffer growth, label/fixup/CFI recording, and W^X placement.
- * Layer 2 — copies hot and cold streams into JIT code memory, patches fixups, and builds unwind frames.
- * Invariant — any allocation or relocation failure latches sticky error state and frees partial code memory.
- * Excludes target-specific relocation encodings and DWARF register numbers, which live in backends.
+ * Tier-agnostic assembler buffer growth, label/fixup/CFI recording, and
+ * W^X code placement implementing core/api/jit_asm.h.
+ *
+ * _PyJitAsm_Place() and _PyJitAsm_PlaceSplit() allocate hot/cold JIT memory
+ * via _PyJitMemory_Alloc(), resolve label and absolute relocations through
+ * _PyJitTarget_PatchFixup(), build heap .eh_frame tables via
+ * _PyJitUnwind_Build(), run any pre-seal callback while pages are RW, and
+ * seal the pages RX. Any failure latches a->failed and frees partial code
+ * and unwind buffers.
+ *
+ * Target relocation encodings and DWARF register numbers live in target/
+ * and backends/.
  */
 
 #include "Python.h"

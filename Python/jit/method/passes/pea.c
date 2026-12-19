@@ -54,32 +54,125 @@ enum {
     MJ_PEA_LOC_TPL_OBJ = 3,
 };
 
+/* Compact 1-byte per-instruction rewrite tags.  Attribute-indexed ranges derive
+ * their base offsets from MJ_PEA_MAX_ATTRS so changing attribute budgets cannot
+ * silently overlap neighboring tag ranges. */
 enum {
     MJ_PEA_TAG_NONE        = 0,
     MJ_PEA_TAG_WORD        = 1,   /* virtual object word -> Const(WORD, 0) */
     MJ_PEA_TAG_OBJ         = 2,   /* virtual PyObject* -> drop */
     MJ_PEA_TAG_AUX_OBJ     = 3,   /* tuple/list items ptr, inline-values ptr -> drop */
-    MJ_PEA_TAG_ISLOT0      = 4,   /* 4..9: instance inline attr slot ptr -> drop */
-    MJ_PEA_TAG_DROP        = 10,  /* dead non-obj ins (recipe, dead spill, drop close) */
-    MJ_PEA_TAG_CONST_PTR   = 11,  /* -> Const(PTR, cval[k]) */
-    MJ_PEA_TAG_CONST_SIZE  = 12,  /* -> Const(SIZE, cval[k]) */
-    MJ_PEA_TAG_CONST_I64   = 13,  /* -> Const(I64, cval[k]) */
-    MJ_PEA_TAG_CONST_BOOL  = 14,  /* -> Const(BOOL, cval[k]) */
-    MJ_PEA_TAG_CONST_WORD0 = 15,  /* -> Const(WORD, 0) (uninit attr read) */
-    MJ_PEA_TAG_LOAD0       = 16,  /* 16..21: -> TplLoad(slot_tpl[i]) */
-    MJ_PEA_TAG_INIT0       = 22,  /* 22..27: -> TplStore(slot_tpl[i], nv) + Const(WORD, 0) */
-    MJ_PEA_TAG_SWAP0       = 28,  /* 28..33: -> old=TplLoad + TplStore(nv) */
-    MJ_PEA_TAG_CLOSE_DEFER = 34,  /* own.Close -> NODRAIN */
-    MJ_PEA_TAG_CLOSE_GUARD = 35,  /* own.Close -> NODRAIN + drain guard */
+    MJ_PEA_TAG_ISLOT0      = 4,   /* instance inline attr slot ptr -> drop */
+    MJ_PEA_TAG_DROP        = MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS,
+    MJ_PEA_TAG_CONST_PTR,         /* -> Const(PTR, cval[k]) */
+    MJ_PEA_TAG_CONST_SIZE,        /* -> Const(SIZE, cval[k]) */
+    MJ_PEA_TAG_CONST_I64,         /* -> Const(I64, cval[k]) */
+    MJ_PEA_TAG_CONST_BOOL,        /* -> Const(BOOL, cval[k]) */
+    MJ_PEA_TAG_CONST_WORD0,       /* -> Const(WORD, 0) (uninit attr read) */
+    MJ_PEA_TAG_LOAD0,             /* -> TplLoad(slot_tpl[i]) */
+    MJ_PEA_TAG_INIT0       = MJ_PEA_TAG_LOAD0 + MJ_PEA_MAX_ATTRS,
+    MJ_PEA_TAG_SWAP0       = MJ_PEA_TAG_INIT0 + MJ_PEA_MAX_ATTRS,
+    MJ_PEA_TAG_CLOSE_DEFER = MJ_PEA_TAG_SWAP0 + MJ_PEA_MAX_ATTRS,
+    MJ_PEA_TAG_CLOSE_GUARD,       /* own.Close -> NODRAIN + drain guard */
+    MJ_PEA_TAG_LIMIT,
 };
+
+static_assert(MJ_PEA_MAX_ELEMS <= MJ_PEA_MAX_ATTRS,
+              "PEA tuple/list element tags fit inside MJ_PEA_MAX_ATTRS range");
+static_assert(MJ_PEA_MAX_ATTRS <= 8,
+              "PEA attribute bitmasks (filled_mask) must fit in uint8_t");
+static_assert(MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS <= MJ_PEA_TAG_DROP,
+              "PEA instance slot tags must not overlap scalar tags");
+static_assert(MJ_PEA_TAG_LOAD0 + MJ_PEA_MAX_ATTRS <= MJ_PEA_TAG_INIT0,
+              "PEA load tags must not overlap initialization tags");
+static_assert(MJ_PEA_TAG_INIT0 + MJ_PEA_MAX_ATTRS <= MJ_PEA_TAG_SWAP0,
+              "PEA initialization tags must not overlap swap tags");
+static_assert(MJ_PEA_TAG_SWAP0 + MJ_PEA_MAX_ATTRS <= MJ_PEA_TAG_CLOSE_DEFER,
+              "PEA swap tags must not overlap close tags");
+static_assert(MJ_PEA_TAG_LIMIT <= UINT8_MAX,
+              "PEA instruction rewrite tags must fit in uint8_t");
+
+static inline uint8_t
+mj_pea_tag_islot(int idx)
+{
+    assert(idx >= 0 && idx < MJ_PEA_MAX_ATTRS);
+    return (uint8_t)(MJ_PEA_TAG_ISLOT0 + idx);
+}
+
+static inline uint8_t
+mj_pea_tag_load(int idx)
+{
+    assert(idx >= 0 && idx < MJ_PEA_MAX_ATTRS);
+    return (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+}
+
+static inline uint8_t
+mj_pea_tag_init(int idx)
+{
+    assert(idx >= 0 && idx < MJ_PEA_MAX_ATTRS);
+    return (uint8_t)(MJ_PEA_TAG_INIT0 + idx);
+}
+
+static inline uint8_t
+mj_pea_tag_swap(int idx)
+{
+    assert(idx >= 0 && idx < MJ_PEA_MAX_ATTRS);
+    return (uint8_t)(MJ_PEA_TAG_SWAP0 + idx);
+}
+
+static inline int
+mj_pea_decode_islot(uint8_t tg, int *idx_out)
+{
+    if (tg >= MJ_PEA_TAG_ISLOT0 && tg < MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS) {
+        if (idx_out != NULL) {
+            *idx_out = (int)(tg - MJ_PEA_TAG_ISLOT0);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static inline int
+mj_pea_decode_load(uint8_t tg, int *idx_out)
+{
+    if (tg >= MJ_PEA_TAG_LOAD0 && tg < MJ_PEA_TAG_LOAD0 + MJ_PEA_MAX_ATTRS) {
+        if (idx_out != NULL) {
+            *idx_out = (int)(tg - MJ_PEA_TAG_LOAD0);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static inline int
+mj_pea_decode_init(uint8_t tg, int *idx_out)
+{
+    if (tg >= MJ_PEA_TAG_INIT0 && tg < MJ_PEA_TAG_INIT0 + MJ_PEA_MAX_ATTRS) {
+        if (idx_out != NULL) {
+            *idx_out = (int)(tg - MJ_PEA_TAG_INIT0);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static inline int
+mj_pea_decode_swap(uint8_t tg, int *idx_out)
+{
+    if (tg >= MJ_PEA_TAG_SWAP0 && tg < MJ_PEA_TAG_SWAP0 + MJ_PEA_MAX_ATTRS) {
+        if (idx_out != NULL) {
+            *idx_out = (int)(tg - MJ_PEA_TAG_SWAP0);
+        }
+        return 1;
+    }
+    return 0;
+}
 
 static inline int
 mj_pea_is_obj_tag(uint8_t tg)
 {
     return tg == MJ_PEA_TAG_WORD || tg == MJ_PEA_TAG_OBJ ||
-           tg == MJ_PEA_TAG_AUX_OBJ ||
-           (tg >= MJ_PEA_TAG_ISLOT0 &&
-            tg < MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS);
+           tg == MJ_PEA_TAG_AUX_OBJ || mj_pea_decode_islot(tg, NULL);
 }
 
 typedef struct {
@@ -3218,7 +3311,7 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
                 : ((ins->nargs == 2 && a[1] < k && st->is_const[a[1]])
                    ? st->cval[a[1]] : -1);
             if (idx >= 0 && idx < ctx->n) {
-                st->tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+                st->tag[k] = mj_pea_tag_load((int)idx);
                 rb->elem_reads[idx]++;
                 rb->elem_k[idx] = (int32_t)k;
                 st->elem_seen_mask |= (uint8_t)(1u << idx);
@@ -3248,7 +3341,7 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
         if (st->tag[a[0]] == MJ_PEA_TAG_AUX_OBJ) {
             if (ins->imm >= 0 && (ins->imm & 7) == 0 && (ins->imm >> 3) < ctx->n) {
                 int idx = (int)(ins->imm >> 3);
-                st->tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+                st->tag[k] = mj_pea_tag_load(idx);
                 rb->elem_reads[idx]++;
                 rb->elem_k[idx] = (int32_t)k;
                 st->elem_seen_mask |= (uint8_t)(1u << idx);
@@ -3277,7 +3370,7 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
             ((ins->imm - (int64_t)offsetof(PyTupleObject, ob_item)) & 7) == 0) {
             int64_t idx = (ins->imm - (int64_t)offsetof(PyTupleObject, ob_item)) >> 3;
             if (idx >= 0 && idx < ctx->n) {
-                st->tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+                st->tag[k] = mj_pea_tag_load((int)idx);
                 rb->elem_reads[idx]++;
                 rb->elem_k[idx] = (int32_t)k;
                 st->elem_seen_mask |= (uint8_t)(1u << idx);
@@ -3301,8 +3394,9 @@ mj_pea_tuple_step_obj(MJPeaStep *st, uint32_t k)
     if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1 && a[0] < k) {
         uint8_t vtg = st->tag[a[0]];
         if (mj_pea_is_obj_tag(vtg)) return -1;
-        if (vtg >= MJ_PEA_TAG_LOAD0 && vtg < MJ_PEA_TAG_LOAD0 + ctx->n) {
-            rb->elem_dup_k[vtg - MJ_PEA_TAG_LOAD0] = (int32_t)k;
+        int load_idx = -1;
+        if (mj_pea_decode_load(vtg, &load_idx) && load_idx < ctx->n) {
+            rb->elem_dup_k[load_idx] = (int32_t)k;
         }
         return 1;
     }
@@ -3348,7 +3442,7 @@ mj_pea_list_step_obj(MJPeaStep *st, uint32_t k)
         if (ins->field == _PyJIT_FIELD_List_items && ins->nargs == 2 &&
             a[1] < k && st->is_const[a[1]] &&
             cval[a[1]] >= 0 && cval[a[1]] < st->ctx->n) {
-            tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + cval[a[1]]);
+            tag[k] = mj_pea_tag_load((int)cval[a[1]]);
             return 1;
         }
         return -1;
@@ -3356,7 +3450,7 @@ mj_pea_list_step_obj(MJPeaStep *st, uint32_t k)
     if (ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 && a[0] < k) {
         if (tag[a[0]] == MJ_PEA_TAG_AUX_OBJ && ins->imm >= 0 &&
             (ins->imm % 8) == 0 && ins->imm / 8 < st->ctx->n) {
-            tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + (ins->imm / 8));
+            tag[k] = mj_pea_tag_load((int)(ins->imm / 8));
             return 1;
         }
         if (tag[a[0]] == MJ_PEA_TAG_OBJ &&
@@ -3382,7 +3476,7 @@ mj_pea_list_step_obj(MJPeaStep *st, uint32_t k)
         a[1] < k && st->is_const[a[1]] &&
         cval[a[1]] >= 0 && cval[a[1]] < st->ctx->n) {
         if (a[2] < k && mj_pea_is_obj_tag(tag[a[2]])) return -1;
-        tag[k] = (uint8_t)(MJ_PEA_TAG_SWAP0 + cval[a[1]]);
+        tag[k] = mj_pea_tag_swap((int)cval[a[1]]);
         return 1;
     }
     return 0;
@@ -3501,17 +3595,16 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
             cval[k] = 1;
             return 1;
         }
-        if (tag[a[0]] >= MJ_PEA_TAG_ISLOT0 &&
-            tag[a[0]] < MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS &&
+        int islot_idx = -1;
+        if (mj_pea_decode_islot(tag[a[0]], &islot_idx) &&
             ins->field == _PyJIT_FIELD_InlineValues_values) {
-            int idx = (int)(tag[a[0]] - MJ_PEA_TAG_ISLOT0);
-            if (!(st->bs.filled & (1u << idx))) {
+            if (!(st->bs.filled & (1u << islot_idx))) {
                 tag[k] = MJ_PEA_TAG_CONST_WORD0;
                 is_const[k] = 1;
                 cval[k] = 0;
             }
             else {
-                tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+                tag[k] = mj_pea_tag_load(islot_idx);
             }
             return 1;
         }
@@ -3530,8 +3623,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
             if (disp >= ibase &&
                 ((disp - ibase) % MJ_PEA_INST_SLOT_STRIDE) == 0 &&
                 (disp - ibase) / MJ_PEA_INST_SLOT_STRIDE < st->ctx->n) {
-                tag[k] = (uint8_t)(MJ_PEA_TAG_ISLOT0 +
-                    ((disp - ibase) / MJ_PEA_INST_SLOT_STRIDE));
+                tag[k] = mj_pea_tag_islot(
+                    (int)((disp - ibase) / MJ_PEA_INST_SLOT_STRIDE));
                 return 1;
             }
             return -1;
@@ -3543,8 +3636,8 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
                 sa[1] < disp_r && is_const[sa[1]] &&
                 cval[sa[1]] == MJ_PEA_INST_VALS_OFF) {
                 int64_t aoff = st->afb_off[sa[0]];
-                tag[k] = (uint8_t)(MJ_PEA_TAG_ISLOT0 +
-                    ((aoff - attr0) / MJ_PEA_INST_SLOT_STRIDE));
+                tag[k] = mj_pea_tag_islot(
+                    (int)((aoff - attr0) / MJ_PEA_INST_SLOT_STRIDE));
                 st->guard_off_ref[k] = sa[0];
                 st->guard_off_val[k] = aoff;
                 st->guard_off_gidx[k] = st->last_shape_guard_idx;
@@ -3566,7 +3659,7 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
                 cval[k] = 0;
             }
             else {
-                tag[k] = (uint8_t)(MJ_PEA_TAG_LOAD0 + idx);
+                tag[k] = mj_pea_tag_load(idx);
             }
             return 1;
         }
@@ -3580,23 +3673,22 @@ mj_pea_inst_step_obj(MJPeaStep *st, uint32_t k)
             (ins->imm - attr0) / MJ_PEA_INST_SLOT_STRIDE < (int64_t)st->ctx->n) {
             int idx = (int)((ins->imm - attr0) / MJ_PEA_INST_SLOT_STRIDE);
             st->bs.filled |= (uint8_t)(1u << idx);
-            tag[k] = (uint8_t)(MJ_PEA_TAG_INIT0 + idx);
+            tag[k] = mj_pea_tag_init(idx);
             return 1;
         }
         return -1;
     }
+    int store_islot_idx = -1;
     if (ins->op == _PyJIT_OP_obj_StoreField &&
         ins->field == _PyJIT_FIELD_InlineValues_values && ins->nargs == 2 &&
-        a[0] < k && tag[a[0]] >= MJ_PEA_TAG_ISLOT0 &&
-        tag[a[0]] < MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS) {
+        a[0] < k && mj_pea_decode_islot(tag[a[0]], &store_islot_idx)) {
         if (a[1] < k && mj_pea_is_obj_tag(tag[a[1]])) return -1;
-        int idx = (int)(tag[a[0]] - MJ_PEA_TAG_ISLOT0);
-        if (!(st->bs.filled & (1u << idx))) {
-            st->bs.filled |= (uint8_t)(1u << idx);
-            tag[k] = (uint8_t)(MJ_PEA_TAG_INIT0 + idx);
+        if (!(st->bs.filled & (1u << store_islot_idx))) {
+            st->bs.filled |= (uint8_t)(1u << store_islot_idx);
+            tag[k] = mj_pea_tag_init(store_islot_idx);
         }
         else {
-            tag[k] = (uint8_t)(MJ_PEA_TAG_SWAP0 + idx);
+            tag[k] = mj_pea_tag_swap(store_islot_idx);
         }
         return 1;
     }
@@ -4500,9 +4592,7 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
         }
         if ((int32_t)k == rb->clr_store_k ||
             tag[k] == MJ_PEA_TAG_OBJ || tag[k] == MJ_PEA_TAG_AUX_OBJ ||
-            tag[k] == MJ_PEA_TAG_DROP ||
-            (tag[k] >= MJ_PEA_TAG_ISLOT0 &&
-             tag[k] < MJ_PEA_TAG_ISLOT0 + MJ_PEA_MAX_ATTRS)) {
+            tag[k] == MJ_PEA_TAG_DROP || mj_pea_decode_islot(tag[k], NULL)) {
             continue;
         }
         if (tag[k] == MJ_PEA_TAG_WORD || tag[k] == MJ_PEA_TAG_CONST_WORD0) {
@@ -4517,23 +4607,19 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             map[k] = mj_pea_emit_const(nir, rep, cval[k]);
             continue;
         }
-        if (tag[k] >= MJ_PEA_TAG_LOAD0 &&
-            tag[k] < MJ_PEA_TAG_LOAD0 + MJ_PEA_MAX_ATTRS) {
-            map[k] = mj_pea_emit_tpl_load(nir, slot_tpl[tag[k] - MJ_PEA_TAG_LOAD0]);
+        int ai = -1;
+        if (mj_pea_decode_load(tag[k], &ai)) {
+            map[k] = mj_pea_emit_tpl_load(nir, slot_tpl[ai]);
             continue;
         }
-        if (tag[k] >= MJ_PEA_TAG_INIT0 &&
-            tag[k] < MJ_PEA_TAG_INIT0 + MJ_PEA_MAX_ATTRS) {
-            int ai = (int)(tag[k] - MJ_PEA_TAG_INIT0);
+        if (mj_pea_decode_init(tag[k], &ai)) {
             const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
             _PyJitRef nv = (oa[1] < old_n) ? map[oa[1]] : oa[1];
             mj_pea_emit_tpl_store(nir, slot_tpl[ai], nv);
             map[k] = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
             continue;
         }
-        if (tag[k] >= MJ_PEA_TAG_SWAP0 &&
-            tag[k] < MJ_PEA_TAG_SWAP0 + MJ_PEA_MAX_ATTRS) {
-            int ai = (int)(tag[k] - MJ_PEA_TAG_SWAP0);
+        if (mj_pea_decode_swap(tag[k], &ai)) {
             const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
             _PyJitRef vsrc = oa[ins->nargs - 1];
             _PyJitRef nv = (vsrc < old_n) ? map[vsrc] : vsrc;
@@ -6689,26 +6775,52 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
 int
 _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
 {
+    /* Scan for PEA candidates BEFORE paying for dominator/idom construction:
+     * methods with zero alloc candidates skip domtree work altogether. */
     if (!ctx->tuple_scanned) {
         mj_scan_tuple_ops(m, ctx);
     }
     if (!ctx->has_pea_cand || m->code == NULL || m->nblocks < 2) {
         return 0;
     }
-    const MJDomTree *cur_dt =
-        ((ctx->valid_an & (MJ_AN_DOM | MJ_AN_DOM_IDOM)) ==
-         (MJ_AN_DOM | MJ_AN_DOM_IDOM)) ? &ctx->dt : NULL;
     int any_sunk = 0;
     int cmp_changed = mj_pea_lower_scalar_compare_cases(m);
     if (cmp_changed < 0) return -1;
     if (cmp_changed > 0) {
         any_sunk = 1;
-        cur_dt = NULL;
     }
-    int nfixed = _PyCode_IRFixed(m->code);
     static const MJPeaKind order[3] = {
         MJ_PEA_KIND_TUPLE, MJ_PEA_KIND_INST, MJ_PEA_KIND_LIST
     };
+    const MJDomTree *cur_dt = NULL;
+    if (!cmp_changed && (ctx->valid_an & MJ_AN_DOM)) {
+        int any_kind_cand = 0;
+        for (int i = 0; i < 3; i++) {
+            if (mj_pea_has_cand(m, order[i])) {
+                any_kind_cand = 1;
+                break;
+            }
+        }
+        if (any_kind_cand) {
+            if (!(ctx->valid_an & MJ_AN_DOM_IDOM)) {
+                if (_PyMethodOpt_DomComputeIdom(
+                        &ctx->dt, ctx->dt.idom[ctx->dt.root] == -2))
+                {
+                    ctx->valid_an |= MJ_AN_DOM_IDOM;
+                }
+                else {
+                    ctx->dt.idom[ctx->dt.root] = -1;
+                    ctx->valid_an &= ~(uint16_t)(MJ_AN_DOM | MJ_AN_DOM_IDOM);
+                }
+            }
+            if ((ctx->valid_an & (MJ_AN_DOM | MJ_AN_DOM_IDOM)) ==
+                (MJ_AN_DOM | MJ_AN_DOM_IDOM))
+            {
+                cur_dt = &ctx->dt;
+            }
+        }
+    }
+    int nfixed = _PyCode_IRFixed(m->code);
     for (int i = 0; i < 3; i++) {
         int r = mj_pea_run_pass(m, cur_dt, nfixed, order[i]);
         if (r < 0) return -1;

@@ -4724,18 +4724,44 @@ typedef struct {
 } MJKzGuardEdge;
 
 typedef struct {
+    const uint8_t *reachable;
+    uint32_t *queue;
+    uint8_t *in_queue;
+    uint32_t cap;
+    uint32_t head;
+    uint32_t tail;
+    uint32_t count;
+} MJKzWorklist;
+
+static inline void
+mj_kz_wl_push(MJKzWorklist *wl, uint32_t b)
+{
+    if (wl == NULL || !wl->reachable[b] || wl->in_queue[b]) {
+        return;
+    }
+    wl->in_queue[b] = 1;
+    wl->queue[wl->tail] = b;
+    wl->tail++;
+    if (wl->tail == wl->cap) {
+        wl->tail = 0;
+    }
+    wl->count++;
+}
+
+typedef struct {
     int32_t succs[MJ_MAX_CASES];
     int nsuccs;
     MJKzGuardEdge guards[MJ_MAX_BLOCK_GUARDS];
     int nguards;
     uint64_t (*kz_in)[2];
     uint32_t nb;
+    MJKzWorklist *wl;
     int changed;
 } MJKzEdgeCtx;
 
 static inline void
 mj_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
-                  const uint64_t src[2], int *changed)
+                  const uint64_t src[2], MJKzWorklist *wl, int *changed)
 {
     if (target < 0 || (uint32_t)target >= nb) {
         return;
@@ -4746,6 +4772,7 @@ mj_kz_meet_target(uint64_t (*kz_in)[2], uint32_t nb, int32_t target,
     kz_in[t][1] &= src[1];
     if (kz_in[t][0] != o0 || kz_in[t][1] != o1) {
         *changed = 1;
+        mj_kz_wl_push(wl, t);
     }
 }
 
@@ -4763,7 +4790,7 @@ mj_kz_collect_edge_cb(const MJBlockEdge *edge, void *vctx)
         }
         else {
             mj_kz_meet_target(ec->kz_in, ec->nb, edge->target,
-                              empty_kz, &ec->changed);
+                              empty_kz, ec->wl, &ec->changed);
         }
     }
     else if (edge->kind == MJ_EDGE_GUARD && edge->depart_ins >= 0 &&
@@ -4782,7 +4809,7 @@ mj_kz_collect_edge_cb(const MJBlockEdge *edge, void *vctx)
          * unattached guard edge (depart_ins < 0): conservatively transfer
          * empty known-zero state. */
         mj_kz_meet_target(ec->kz_in, ec->nb, edge->target,
-                          empty_kz, &ec->changed);
+                          empty_kz, ec->wl, &ec->changed);
     }
 }
 
@@ -4844,7 +4871,7 @@ static void
 mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
                         const uint64_t in_kz[2],
                         uint64_t (*kz_in)[2], uint32_t nb,
-                        int *changed)
+                        MJKzWorklist *wl, int *changed)
 {
     uint64_t out_kz[2] = { in_kz[0], in_kz[1] };
     MJKzEdgeCtx ectx;
@@ -4852,6 +4879,7 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
     ectx.nguards = 0;
     ectx.kz_in = kz_in;
     ectx.nb = nb;
+    ectx.wl = wl;
     ectx.changed = 0;
     _PyMethodOpt_BlockForEachEdge(b, mj_kz_collect_edge_cb, &ectx);
     *changed |= ectx.changed;
@@ -4863,7 +4891,7 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
          * via MJBlockEdge.depart_ins. */
         while (gi < ectx.nguards && ectx.guards[gi].depart_ins == (int)k) {
             mj_kz_meet_target(kz_in, nb, ectx.guards[gi].target,
-                              out_kz, changed);
+                              out_kz, wl, changed);
             gi++;
         }
         _PyMethodOpt_KnownZeroTransferIns(ir, &ir->ins[k], nfixed, out_kz);
@@ -4871,7 +4899,7 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
     while (gi < ectx.nguards) {
         static const uint64_t empty_kz[2] = {0, 0};
         mj_kz_meet_target(kz_in, nb, ectx.guards[gi].target,
-                          empty_kz, changed);
+                          empty_kz, wl, changed);
         gi++;
     }
     if (b->term == MJ_TERM_CASES) {
@@ -4888,7 +4916,7 @@ mj_kz_transfer_and_meet(const MJBlock *b, int nfixed,
         out_kz[1] = 0;
     }
     for (int si = 0; si < ectx.nsuccs; si++) {
-        mj_kz_meet_target(kz_in, nb, ectx.succs[si], out_kz, changed);
+        mj_kz_meet_target(kz_in, nb, ectx.succs[si], out_kz, wl, changed);
     }
 }
 
@@ -4898,9 +4926,12 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
                               const MJDomTree *dt_opt,
                               int nfixed, int nslots))[2]
 {
-    uint64_t (*kz_in)[2] = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t[2]));
+    uint64_t (*kz_in)[2] = _PyJitZone_ReserveArray(&m->zone, nb, sizeof(uint64_t[2]));
     if (kz_in == NULL) {
         return NULL;
+    }
+    if (nb == 0) {
+        return kz_in;
     }
     uint64_t temp_mask[2] = {0, 0};
     for (int s = nfixed; s < nslots; s++) {
@@ -4910,8 +4941,11 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
     MJDomTree local_dt;
     const MJDomTree *dt = dt_opt;
     if (dt == NULL) {
+        /* Only need reachability, external-entry classification (is_must_ext),
+         * warm-header marks (is_jw_hdr), and RPO order; skip IDOM, loops,
+         * cold-rejoin analysis, and block summaries. */
         memset(&local_dt, 0, sizeof(local_dt));
-        if (_PyMethodOpt_DomBuild(m, &local_dt, MJ_DOM_F_FULL) > 0) {
+        if (_PyMethodOpt_DomBuild(m, &local_dt, 0) > 0) {
             dt = &local_dt;
         }
     }
@@ -4921,7 +4955,6 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
     if (!have_dom) {
         ext_entry = _PyJitZone_Alloc(&m->zone, (size_t)nb);
         if (ext_entry != NULL) {
-            memset(ext_entry, 0, (size_t)nb);
             for (uint32_t w = 0; w < m->nwords; w++) {
                 if (m->winfo[w].is_head && m->winfo[w].lowered &&
                     m->winfo[w].entry_block >= 0)
@@ -4935,11 +4968,14 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
         }
     }
 
+    uint32_t nreach = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!reachable[bi]) {
             kz_in[bi][0] = kz_in[bi][1] = 0;
+            continue;
         }
-        else if ((int32_t)bi == w0_entry_block) {
+        nreach++;
+        if ((int32_t)bi == w0_entry_block) {
             kz_in[bi][0] = temp_mask[0];
             kz_in[bi][1] = temp_mask[1];
         }
@@ -4972,25 +5008,55 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
         }
     }
 
-    int max_iters = (nb + 2u > 64u) ? (int)(nb + 2u) : 64;
-    if (max_iters > 256) {
-        max_iters = 256;
+    /* Worklist fixpoint: seed every reachable block once (in RPO order when
+     * available so forward facts settle in ~1 pass) and re-enqueue a target
+     * block only when its incoming known-zero bitset strictly shrinks. */
+    uint32_t *wl_q = _PyJitZone_ReserveArrayRaw(&m->zone, nb, sizeof(uint32_t));
+    uint8_t *in_wl = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    if (wl_q == NULL || in_wl == NULL) {
+        return NULL;
     }
-    int kz_converged = 0;
-    for (int iter = 0; iter < max_iters; iter++) {
-        int changed = 0;
-        for (uint32_t bi = 0; bi < nb; bi++) {
-            if (!reachable[bi]) {
-                continue;
+    MJKzWorklist wl = {
+        .reachable = reachable,
+        .queue = wl_q,
+        .in_queue = in_wl,
+        .cap = nb,
+        .head = 0,
+        .tail = 0,
+        .count = 0,
+    };
+    if (have_dom && dt->rpo_order != NULL) {
+        for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+            uint32_t bi = dt->rpo_order[ri];
+            if (bi < nb) {
+                mj_kz_wl_push(&wl, bi);
             }
-            mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
-                                    kz_in, nb, &changed);
-        }
-        if (!changed) {
-            kz_converged = 1;
-            break;
         }
     }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        mj_kz_wl_push(&wl, bi);
+    }
+
+    uint64_t max_iters = (nb + 2u > 64u) ? (uint64_t)(nb + 2u) : 64u;
+    if (max_iters > 256u) {
+        max_iters = 256u;
+    }
+    uint64_t max_pops = (uint64_t)(nreach ? nreach : 1u) * max_iters;
+    uint64_t pops = 0;
+    while (wl.count > 0 && pops < max_pops) {
+        uint32_t bi = wl.queue[wl.head];
+        wl.head++;
+        if (wl.head == wl.cap) {
+            wl.head = 0;
+        }
+        wl.count--;
+        wl.in_queue[bi] = 0;
+        pops++;
+        int dummy_changed = 0;
+        mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
+                                kz_in, nb, &wl, &dummy_changed);
+    }
+    int kz_converged = (wl.count == 0);
     if (!kz_converged) {
         /* Optimistic known-zero must-analysis failed to converge; fail closed
          * by clearing all known-zero facts so no clear is erased. */
@@ -5006,7 +5072,7 @@ _PyMethodOpt_ComputeKnownZero(MJMethod *m, const uint8_t *reachable,
                 continue;
             }
             mj_kz_transfer_and_meet(&m->blocks[bi], nfixed, kz_in[bi],
-                                    kz_in, nb, &verify_changed);
+                                    kz_in, nb, NULL, &verify_changed);
         }
         assert(!verify_changed);
     }
@@ -5508,14 +5574,26 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         return MJ_PASS_UNCHANGED;
     }
 
-    uint8_t *reach = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
-    uint32_t *bfs_q = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(uint32_t));
-    uint32_t *pred_count = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(uint32_t));
-    if (reach == NULL || bfs_q == NULL || pred_count == NULL) {
+    const MJDomTree *dt = (ctx != NULL && (ctx->valid_an & MJ_AN_DOM) &&
+                           ctx->dt.nb == orig_nb && ctx->dt.reach != NULL)
+        ? &ctx->dt : NULL;
+    const uint8_t *reach;
+    if (dt != NULL) {
+        reach = dt->reach;
+    }
+    else {
+        uint8_t *reach_buf = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
+        uint32_t *bfs_q = _PyJitZone_ReserveArrayRaw(&m->zone, orig_nb, sizeof(uint32_t));
+        if (reach_buf == NULL || bfs_q == NULL) {
+            return -1;
+        }
+        _PyMethodJit_ComputeReachability(m, reach_buf, bfs_q);
+        reach = reach_buf;
+    }
+    uint32_t *pred_count = _PyJitZone_ReserveArray(&m->zone, orig_nb, sizeof(uint32_t));
+    if (pred_count == NULL) {
         return -1;
     }
-    _PyMethodJit_ComputeReachability(m, reach, bfs_q);
-    memset(pred_count, 0, (size_t)orig_nb * sizeof(uint32_t));
 
     int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
         ? m->winfo[0].entry_block : -1;
@@ -5536,8 +5614,6 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
         }
     }
 
-    const MJDomTree *dt = (ctx != NULL && (ctx->valid_an & MJ_AN_DOM))
-        ? &ctx->dt : NULL;
     uint64_t (*kz_in)[2] = _PyMethodOpt_ComputeKnownZero(
         m, reach, orig_nb, w0_entry, dt, nfixed, nslots);
     if (kz_in == NULL) {

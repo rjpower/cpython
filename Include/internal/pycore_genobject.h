@@ -124,6 +124,21 @@ extern PyTypeObject _PyAsyncGenAThrow_Type;
 
 PyAPI_FUNC(PySendResult) _PyAsyncGenASend_Send(PyObject *iter, PyObject *arg, PyObject **result);
 
+/* Internal direct send for exact PyAsyncGenASend receivers in _PyRop_SendStep.
+ * When the async generator reaches normal completion (PYGEN_RETURN), closes
+ * the awaitable and generator without creating a StopAsyncIteration object,
+ * sets *out_exhausted = 1, and returns {PYGEN_ERROR, PyValue_NULL}. */
+extern _PyStatusValue _PyAsyncGenASend_SendDirect(
+    PyObject *self, PyValueBorrow arg, int *out_exhausted);
+
+/* Attempt to hand off a proven normal PyAsyncGenASend exhaustion directly to
+ * _PyEval_ProcessError without allocating StopAsyncIteration. Returns 1 if
+ * the enclosing handler is canonical EndAsyncFor.Generic and no monitoring or
+ * tracing observes the exception; otherwise returns 0 so the caller sets
+ * StopAsyncIteration normally. */
+extern int _PyEval_MarkAsyncGenExhausted(
+    PyThreadState *tstate, _PyInterpreterFrame *frame);
+
 #ifdef __cplusplus
 }
 #endif

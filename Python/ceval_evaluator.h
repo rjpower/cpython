@@ -286,6 +286,23 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
     DISPATCH_INTERP();
 }
 
+/* Proven-null jit_entries handoff from compiled Method-JIT dispatch: the
+ * caller already loaded frame's _PyCodeExec.jit_entries and branched here
+ * only when it was NULL, so skip the redundant reload and NULL/static checks
+ * while preserving the departure-window close and switch accounting. */
+extern Py_IR_TAIL_CC PyValue _PyEval_JitDispatchInterp(Py_IR_TAIL_PARAMS);
+
+Py_IR_TAIL_CC PyValue
+_PyEval_JitDispatchInterp(Py_IR_TAIL_PARAMS)
+{
+    assert(_PyFrame_JitEntries(frame) == NULL);
+    IR_JIT_LEAVE();
+    IR_JIT_SWITCH_STAT();
+    IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
+    int opcode;
+    DISPATCH_INTERP();
+}
+
 /* A redirect, or a word that runs again under the arm that it now names:
  * the word at next_instr, in this evaluator */
 Py_IR_TAIL_CC PyValue

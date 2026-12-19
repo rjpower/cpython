@@ -283,6 +283,11 @@ typedef struct MJLiveExecNode {
 struct _PyMJGlobalWatchState {
     MJWatchedDict *buckets[MJ_GLOBAL_WATCH_BUCKETS];
     MJLiveExecNode *live_execs[MJ_GLOBAL_WATCH_BUCKETS];
+    /* Reusable Method-JIT compiler scratch zone bounded by _PyTRACE_ZONE_RETAIN
+     * across compiles via _PyJitZone_Reset().  Owned by the interpreter and
+     * freed in _PyMethodJit_FiniInterpreter(). */
+    _PyJitZone scratch_zone;
+    uint8_t scratch_checked_out;
 };
 
 static inline size_t
@@ -649,6 +654,8 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
                 ln = next_ln;
             }
         }
+        assert(!ws->scratch_checked_out);
+        _PyJitZone_Fini(&ws->scratch_zone);
         PyMem_RawFree(ws);
     }
     if (_Py_IsMainInterpreter(interp)) {
@@ -658,8 +665,8 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
 
 /* ---- Monomorphic direct-call site patching lifecycle ---- */
 
-static const void *
-mj_call_site_target(const _PyCodeExec *exec, uint8_t kind)
+const void *
+_PyMethodJit_CallSiteTarget(const _PyCodeExec *exec, uint8_t kind)
 {
     if (exec == NULL) {
         return NULL;
@@ -681,7 +688,8 @@ mj_call_site_target(const _PyCodeExec *exec, uint8_t kind)
 }
 
 void
-_PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
+_PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec,
+                             int pre_patched)
 {
     MJUnitMeta *meta = (MJUnitMeta *)unit->method_meta;
     if (meta == NULL || meta->call_sites == NULL || meta->ncall_sites == 0) {
@@ -701,7 +709,9 @@ _PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
         }
         callee->jit_call_sites = s;
         s->linked = 1;
-        if (callee != self_exec && mj_call_site_target(callee, s->kind) != NULL) {
+        if (!pre_patched && callee != self_exec &&
+            _PyMethodJit_CallSiteTarget(callee, s->kind) != NULL)
+        {
             if (unit->code.start != NULL &&
                 s->call_at >= unit->code.start &&
                 s->call_at < unit->code.start + unit->code.size) {
@@ -722,7 +732,7 @@ _PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
             }
             if (s->call_at >= unit->code.start &&
                 s->call_at < unit->code.start + unit->code.size) {
-                const void *tgt = mj_call_site_target(s->callee, s->kind);
+                const void *tgt = _PyMethodJit_CallSiteTarget(s->callee, s->kind);
                 if (tgt != NULL) {
                     (void)_PyMethodTarget_PatchDirectCallUnsealed(s->call_at, tgt);
                 }
@@ -740,7 +750,7 @@ _PyMethodJit_AttachCallSites(_PyJitUnit *unit, const _PyCodeExec *self_exec)
             }
             if (s->call_at >= unit->cold_code.start &&
                 s->call_at < unit->cold_code.start + unit->cold_code.size) {
-                const void *tgt = mj_call_site_target(s->callee, s->kind);
+                const void *tgt = _PyMethodJit_CallSiteTarget(s->callee, s->kind);
                 if (tgt != NULL) {
                     (void)_PyMethodTarget_PatchDirectCallUnsealed(s->call_at, tgt);
                 }
@@ -759,7 +769,7 @@ _PyMethodJit_SyncCallSites(_PyCodeExec *exec)
         return;
     }
     for (MJCallPatchSite *s = exec->jit_call_sites; s != NULL; s = s->next) {
-        const void *tgt = mj_call_site_target(exec, s->kind);
+        const void *tgt = _PyMethodJit_CallSiteTarget(exec, s->kind);
         const void *dest = (tgt != NULL) ? tgt : s->fallback;
         if (_PyMethodTarget_PatchDirectCall(s->call_at, dest) < 0) {
             (void)_PyMethodTarget_PatchDirectCall(s->call_at, s->fallback);
@@ -1175,6 +1185,28 @@ fail:
 
 /* ---- CFG construction helpers ---- */
 
+static uint32_t
+mj_initial_blocks_cap(const MJMethod *m)
+{
+    uint32_t est = 0;
+    if (m->exec != NULL && m->exec->jit_est_blocks > 0) {
+        est = (uint32_t)m->exec->jit_est_blocks + 32u;
+    }
+    else {
+        uint32_t nw = m->nwords;
+        est = (nw <= 2048u) ? (nw * 2u) : 4096u;
+    }
+    if (est < 32u) {
+        est = 32u;
+    }
+    else if (est > 4096u) {
+        est = 4096u;
+    }
+    /* Round up to a multiple of 32 while staying within the cap. */
+    est = (est + 31u) & ~31u;
+    return est;
+}
+
 int32_t
 _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
 {
@@ -1182,10 +1214,27 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
         return -1;
     }
     if (m->nblocks == m->blocks_cap) {
-        uint32_t want = m->blocks_cap ? m->blocks_cap * 2 : 32;
-        MJBlock *more = _PyJitZone_Grow(&m->zone, m->blocks,
-                                          (size_t)m->blocks_cap * sizeof(MJBlock),
-                                          (size_t)want * sizeof(MJBlock));
+        uint32_t want;
+        if (m->blocks_cap == 0) {
+            want = mj_initial_blocks_cap(m);
+        }
+        else if (m->blocks_cap <= UINT32_MAX / 2u) {
+            want = m->blocks_cap * 2u;
+        }
+        else {
+            m->failed = 1;
+            return -1;
+        }
+        size_t want_n = (size_t)want;
+        if (want_n > SIZE_MAX / sizeof(MJBlock)) {
+            m->failed = 1;
+            return -1;
+        }
+        /* Each newly live MJBlock is zeroed immediately below, so leave unused
+         * tail capacity uninitialized to avoid touching pages unnecessarily. */
+        MJBlock *more = _PyJitZone_GrowRaw(&m->zone, m->blocks,
+                                           (size_t)m->blocks_cap * sizeof(MJBlock),
+                                           want_n * sizeof(MJBlock));
         if (more == NULL) {
             m->failed = 1;
             return -1;
@@ -1639,7 +1688,19 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             }
         }
 #endif
-        _PyJitZone_Init(&m.zone);
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        struct _PyMJGlobalWatchState *ws =
+            (interp != NULL) ? mj_ensure_watch_state(interp) : NULL;
+        int borrowed_zone = 0;
+        if (ws != NULL && !ws->scratch_checked_out) {
+            ws->scratch_checked_out = 1;
+            borrowed_zone = 1;
+            m.zone = ws->scratch_zone;
+            _PyJitZone_Init(&ws->scratch_zone);
+        }
+        else {
+            _PyJitZone_Init(&m.zone);
+        }
 
         rc = -1;
         if (_PyMethodPlan_Build(&m) < 0) {
@@ -1661,7 +1722,6 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
         if (rc == 0) {
-            PyInterpreterState *interp = _PyInterpreterState_GET();
             if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
                 mj_dump_method(interp, &m);
             }
@@ -1671,7 +1731,14 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         mj_free_mat_chains(m.mat_chains);
         _PyMethodJit_ReleaseDictCell(m.globals_cell);
         _PyMethodJit_ReleaseDictCell(m.builtins_cell);
-        _PyJitZone_Fini(&m.zone);
+        if (borrowed_zone) {
+            _PyJitZone_Reset(&m.zone);
+            ws->scratch_zone = m.zone;
+            ws->scratch_checked_out = 0;
+        }
+        else {
+            _PyJitZone_Fini(&m.zone);
+        }
         if (rc == 0 || !m.leaf_self_rejected || force_no_leaf) {
             break;
         }

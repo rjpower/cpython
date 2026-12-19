@@ -2467,9 +2467,13 @@ async_gen_asend_traverse(PyObject *self, visitproc visit, void *arg)
 }
 
 
-/* The value send slot of asend() awaitables. */
-static _PyStatusValue
-async_gen_asend_send_value(PyObject *self, PyValueBorrow arg)
+/* The value send slot of asend() awaitables. When allow_fast_exhaust is set
+ * and the async generator reaches normal completion (PYGEN_RETURN), close the
+ * awaitable/generator and signal *out_exhausted = 1 without allocating a
+ * StopAsyncIteration exception so async-for loops can bypass error unwinding. */
+static inline _PyStatusValue
+async_gen_asend_send_value_ex(PyObject *self, PyValueBorrow arg,
+                              int allow_fast_exhaust, int *out_exhausted)
 {
     PyAsyncGenASend *o = _PyAsyncGenASend_CAST(self);
 
@@ -2507,6 +2511,15 @@ async_gen_asend_send_value(PyObject *self, PyValueBorrow arg)
     _PyStatusValue res;
 do_send:
     res = gen_send_value((PyGenObject *)o->ags_gen, arg);
+    if (allow_fast_exhaust && res.status == PYGEN_RETURN) {
+        assert(!PyErr_Occurred());
+        PyValue_XCLOSE(res.value);
+        FT_ATOMIC_STORE_INT8_RELAXED(o->ags_gen->ag_closed, 1);
+        FT_ATOMIC_STORE_INT8_RELAXED(o->ags_state, AWAITABLE_STATE_CLOSED);
+        FT_ATOMIC_STORE_INT8_RELEASE(o->ags_gen->ag_running_async, 0);
+        *out_exhausted = 1;
+        return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+    }
     res = async_gen_unwrap_send(o->ags_gen, res);
 
     if (res.status != PYGEN_NEXT) {
@@ -2515,6 +2528,22 @@ do_send:
     }
 
     return res;
+}
+
+static _PyStatusValue
+async_gen_asend_send_value(PyObject *self, PyValueBorrow arg)
+{
+    int unused_exhausted = 0;
+    return async_gen_asend_send_value_ex(self, arg, 0, &unused_exhausted);
+}
+
+_PyStatusValue
+_PyAsyncGenASend_SendDirect(PyObject *self, PyValueBorrow arg,
+                            int *out_exhausted)
+{
+    assert(PyAsyncGenASend_CheckExact(self));
+    *out_exhausted = 0;
+    return async_gen_asend_send_value_ex(self, arg, 1, out_exhausted);
 }
 
 /* The object side of async_gen_asend_send_value(), as _Py_VALUE_THUNK_SEND

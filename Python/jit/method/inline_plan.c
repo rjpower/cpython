@@ -2594,6 +2594,7 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
     }
     const _PyCodeExec *exec = plan->exec;
     uint32_t hot_w = 0;
+    uint32_t cold_mat_w = 0;
     uint32_t non_err_w = 0;
     int has_non_err_mat = 0;
     uint8_t nret = 0;
@@ -2606,6 +2607,7 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
             continue;
         }
         if (plan->mat_only[cw]) {
+            cold_mat_w += plan->wlen[cw];
             if (raw_live[cw]) {
                 has_non_err_mat = 1;
             }
@@ -2640,7 +2642,11 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
         ? 64u
         : (MJ_INLINE_MAX_HOT_WORDS +
            ((ret_tup && plan->caller_unpacks) ? MJ_INLINE_PEA_BONUS : 0));
+    /* Charge cold materialization stubs at half weight against the callee
+     * expansion cap so callees with massive cold tails do not bloat callers. */
+    uint32_t weighted_words = hot_w + (cold_mat_w >> 1);
     if (nret == 0 || hot_w == 0 || hot_w > max_hot ||
+        (!plan->is_sync_coro && weighted_words > max_hot) ||
         (!plan->is_sync_coro && !(has_non_err_mat && hot_w <= 6u) &&
          non_err_w > max_hot)) {
         return 0;

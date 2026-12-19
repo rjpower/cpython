@@ -1,8 +1,12 @@
 /*
- * Owns call, continuation, and row expansion for the log compiler's template walker.
- * Layer 1 — emits pre/post-call finalizer and frame guards and builds continuation snapshots.
- * Invariant — unfollowed post-DRAINS or post-PYTHON edges leave via concrete continuation exits.
- * Excludes span operations (expand_spans.c) and core operand/case walking (expand.c).
+ * Call, continuation, intrinsic-sink, and row-extern expansion for the trace
+ * compiler's template walker, invoked by trace/expand.c.
+ *
+ * Emits pre/post-call finalizer and frame-validity guards, tracks pending
+ * owned SSA values across intrinsic sinks, and guarantees that every unfollowed
+ * edge after a Python-running or finalizer-draining call exits through a
+ * concrete continuation snapshot. Span ops live in expand_spans.c and core
+ * operand/case walking lives in expand.c.
  */
 
 #include "Python.h"
@@ -960,6 +964,21 @@ trace_sink_emit_load_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off)
     return r;
 }
 
+/* Consume a pending owned SSA value from the current word's release set.
+ * When owned_val is a val.AsObject projection of an owned word, also remove
+ * its underlying word operand so both representations are retired together. */
+static void
+pending_consume_owned(compiler *c, _PyJitRef owned_val)
+{
+    pending_remove(c, owned_val);
+    if (owned_val < c->ir->nins &&
+        c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
+        c->ir->ins[owned_val].nargs == 1)
+    {
+        pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
+    }
+}
+
 static void
 trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
                             _PyJitRef owned_val)
@@ -974,13 +993,7 @@ trace_sink_emit_store_owned(void *ctx, _PyJitRef base_ptr, int64_t byte_off,
     (void)emit_node(c, _PyJitB_mem_Store64(base_ptr, owned_val, byte_off),
                     _PyJIT_REP_NONE, own,
                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    pending_remove(c, owned_val);
-    if (owned_val < c->ir->nins &&
-        c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
-        c->ir->ins[owned_val].nargs == 1)
-    {
-        pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
-    }
+    pending_consume_owned(c, owned_val);
 }
 
 static int
@@ -991,15 +1004,12 @@ trace_sink_emit_close(void *ctx, _PyJitRef owned_val)
         return -1;
     }
     if (uncounted(c, owned_val)) {
-        pending_remove(c, owned_val);
-        if (owned_val < c->ir->nins &&
-            c->ir->ins[owned_val].op == _PyJIT_OP_val_AsObject &&
-            c->ir->ins[owned_val].nargs == 1)
-        {
-            pending_remove(c, _PyJitIR_Operands(c->ir, &c->ir->ins[owned_val])[0]);
-        }
+        pending_consume_owned(c, owned_val);
         return 0;
     }
+    /* Before publication, a counted close must defer into retired_span so an
+     * intervening guard exit still observes the pre-word owner; removing it
+     * from pending here would leak it on a guard abort. */
     if (!c->w.published) {
         if (c->w.nretired_span >= MAX_PENDING) {
             return refuse(c, "too many deferred closes in intrinsic");

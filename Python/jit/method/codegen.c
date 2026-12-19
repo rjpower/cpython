@@ -5474,6 +5474,32 @@ mj_emit_divert_stubs(MJEmitCtx *ec, MJTrampolines *tramps, const MJWbEmit *wb)
 {
     MJMethod *m = ec->m;
     _PyJitCodegen *c = &ec->c;
+    /* Precompute word -> viter_divert_bid in a single O(nblocks) pass so the
+     * per-word divert loop below never falls back to O(nwords * nblocks). */
+    int32_t *word_viter_divert = NULL;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        const MJBlock *blk = &m->blocks[bi];
+        if (!ec->reachable[bi] || !blk->has_body_gate || !blk->has_viter_divert ||
+            blk->py_word < 0 || (uint32_t)blk->py_word >= m->nwords)
+        {
+            continue;
+        }
+        if (word_viter_divert == NULL) {
+            word_viter_divert = _PyJitZone_ReserveArrayRaw(
+                &m->zone, m->nwords, sizeof(int32_t));
+            if (word_viter_divert == NULL) {
+                _PyJitAsm_Error(&c->a, "out of memory");
+                return;
+            }
+            for (uint32_t wi = 0; wi < m->nwords; wi++) {
+                word_viter_divert[wi] = -1;
+            }
+        }
+        uint32_t pw = (uint32_t)blk->py_word;
+        if (word_viter_divert[pw] < 0) {
+            word_viter_divert[pw] = blk->viter_divert_bid;
+        }
+    }
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {
         if (ec->body_gate_off[w] == UINT32_MAX) {
             continue;
@@ -5488,16 +5514,8 @@ mj_emit_divert_stubs(MJEmitCtx *ec, MJTrampolines *tramps, const MJWbEmit *wb)
         {
             dbid = m->blocks[ebid].viter_divert_bid;
         }
-        else {
-            for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-                const MJBlock *blk = &m->blocks[bi];
-                if (ec->reachable[bi] && blk->has_body_gate &&
-                    blk->py_word == (int32_t)w && blk->has_viter_divert)
-                {
-                    dbid = blk->viter_divert_bid;
-                    break;
-                }
-            }
+        else if (word_viter_divert != NULL) {
+            dbid = word_viter_divert[w];
         }
         int32_t gbid = wb->divert_gate_bid[w];
         if (gbid >= 0 && (uint32_t)gbid < m->nblocks &&
@@ -6159,8 +6177,33 @@ mj_emit_code_streams(MJEmitCtx *ec)
     return 0;
 }
 
-/* Phase 5: split W^X placement into hot/cold pools and attach dispatch tables
- * and method-JIT metadata to m->unit. */
+/* Patch direct-call sites targeting already-compiled callees while hot/cold
+ * pages are still RW inside _PyJitAsm_PlaceSplit(), avoiding an immediate
+ * post-seal unseal/reseal pair on every compile with live direct callees. */
+static int
+mj_pre_seal_direct_calls(const _PyJitCode *hot, const _PyJitCode *cold,
+                         void *vctx)
+{
+    MJEmitCtx *ec = (MJEmitCtx *)vctx;
+    const _PyCodeExec *self_exec = ec->m->exec;
+    for (uint32_t pi = 0; pi < ec->ncall_patches; pi++) {
+        const MJCallPatchEmit *pe = &ec->call_patches[pi];
+        if (pe->callee == NULL || pe->callee == self_exec) {
+            continue;
+        }
+        const void *tgt = _PyMethodJit_CallSiteTarget(pe->callee, pe->kind);
+        if (tgt == NULL) {
+            continue;
+        }
+        uint8_t *call_at = _PyJitAsm_ResolveOffset(
+            pe->call_off, ec->hot_bytes, hot->start, cold->start);
+        (void)_PyMethodTarget_PatchDirectCallUnsealed(call_at, tgt);
+    }
+    return 0;
+}
+
+/* Split W^X placement into hot/cold pools and attach dispatch tables and
+ * method-JIT metadata to m->unit. */
 static int
 mj_emit_place_and_attach(MJEmitCtx *ec)
 {
@@ -6169,6 +6212,8 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     _PyJitPlaceOpts place_opts = {
         .pool = _PyJIT_MEM_HOT,
         .with_unwind = 1,
+        .pre_seal = ec->ncall_patches > 0 ? mj_pre_seal_direct_calls : NULL,
+        .pre_seal_ctx = ec->ncall_patches > 0 ? ec : NULL,
     };
     if (_PyJitAsm_PlaceSplit(&ec->c.a, &place_opts, &unit->code, &unit->cold_code,
                              &unit->unwind) < 0) {
@@ -6276,7 +6321,7 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     unit->hot_bytes = ec->hot_bytes;
     unit->cold_bytes = ec->cold_bytes;
     if (meta->ncall_sites > 0) {
-        _PyMethodJit_AttachCallSites(unit, m->exec);
+        _PyMethodJit_AttachCallSites(unit, m->exec, /*pre_patched=*/1);
     }
     return 0;
 }

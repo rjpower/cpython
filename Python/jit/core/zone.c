@@ -1,8 +1,12 @@
 /*
- * Owns compilation-scoped bump-pointer chunk allocation, vector growth, and disownable heap blocks.
- * Layer 2 — implements core/api/jit_zone.h with 16-byte aligned zeroed chunks and a reset retention bound.
- * Invariant — reset reclaims owned blocks and excess chunks above _PyTRACE_ZONE_RETAIN while keeping the first chunk.
- * Excludes disowned block lifetime after backend handoff and executable code memory in core/memory.c.
+ * Bump-pointer chunk allocator, vector growth, and disownable heap blocks
+ * backing _PyJitZone (core/api/jit_zone.h).
+ *
+ * Regular allocations bump-allocate 16-byte aligned slices inside 64 KiB
+ * chunks; oversized requests receive a dedicated chunk inserted behind cur so
+ * regular chunk filling continues uninterrupted.  Reset reclaims un-disowned
+ * AllocOwned blocks, oversized chunks, and regular chunks beyond
+ * _PyTRACE_ZONE_RETAIN while retaining the remaining regular chunks for reuse.
  */
 
 #include "Python.h"
@@ -11,11 +15,25 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define ALIGN 16
 #define ROUND(n) (((n) + ALIGN - 1) & ~(size_t)(ALIGN - 1))
+
+static inline int
+zone_round_size(size_t n, size_t *out)
+{
+    if (n == 0) {
+        n = 1;
+    }
+    if (n > SIZE_MAX - (ALIGN - 1)) {
+        return 0;
+    }
+    *out = ROUND(n);
+    return 1;
+}
 
 struct _PyTraceChunk {
     _PyTraceChunk *next;
@@ -44,6 +62,9 @@ struct _PyTraceOwned {
 void *
 _PyJitZone_AllocOwned(_PyJitZone *z, size_t size)
 {
+    if (size > SIZE_MAX - OWNED_HEADER) {
+        return NULL;
+    }
     struct _PyTraceOwned *o = calloc(1, OWNED_HEADER + size);
     if (o == NULL) {
         return NULL;
@@ -93,6 +114,9 @@ _PyJitZone_Init(_PyJitZone *z)
 static _PyTraceChunk *
 new_chunk(_PyJitZone *z, size_t size)
 {
+    if (size > SIZE_MAX - HEADER) {
+        return NULL;
+    }
     _PyTraceChunk *c = malloc(HEADER + size);
     if (c == NULL) {
         return NULL;
@@ -108,7 +132,9 @@ new_chunk(_PyJitZone *z, size_t size)
 void *
 _PyJitZone_AllocRaw(_PyJitZone *z, size_t size)
 {
-    size = ROUND(size ? size : 1);
+    if (!zone_round_size(size, &size)) {
+        return NULL;
+    }
     if (size > _PyTRACE_ZONE_CHUNK) {
         /* Its own chunk, behind the current one, which keeps filling; the
            first chunk is a regular one */
@@ -161,7 +187,10 @@ _PyJitZone_AllocRaw(_PyJitZone *z, size_t size)
 void *
 _PyJitZone_Alloc(_PyJitZone *z, size_t size)
 {
-    size_t rounded = ROUND(size ? size : 1);
+    size_t rounded;
+    if (!zone_round_size(size, &rounded)) {
+        return NULL;
+    }
     void *p = _PyJitZone_AllocRaw(z, rounded);
     if (p == NULL) {
         return NULL;
@@ -169,16 +198,19 @@ _PyJitZone_Alloc(_PyJitZone *z, size_t size)
     return memset(p, 0, rounded);
 }
 
-void *
-_PyJitZone_Grow(_PyJitZone *z, void *p, size_t old, size_t new)
+static void *
+zone_grow_impl(_PyJitZone *z, void *p, size_t old, size_t new, int zero_tail)
 {
     if (p == NULL || old == 0) {
-        return _PyJitZone_Alloc(z, new);
+        return zero_tail ? _PyJitZone_Alloc(z, new) : _PyJitZone_AllocRaw(z, new);
     }
     if (new <= old) {
         return p;
     }
-    size_t rounded = ROUND(new);
+    size_t rounded;
+    if (!zone_round_size(new, &rounded)) {
+        return NULL;
+    }
     if (p == z->last) {
         _PyTraceChunk *c = z->cur;
         size_t more = rounded - z->last_size;
@@ -186,15 +218,29 @@ _PyJitZone_Grow(_PyJitZone *z, void *p, size_t old, size_t new)
             c->used += more;
             z->used += more;
             z->last_size = rounded;
-            memset((char *)p + old, 0, rounded - old);
+            if (zero_tail) {
+                memset((char *)p + old, 0, rounded - old);
+            }
             return p;
         }
     }
-    void *q = _PyJitZone_Alloc(z, new);
+    void *q = zero_tail ? _PyJitZone_Alloc(z, new) : _PyJitZone_AllocRaw(z, new);
     if (q == NULL) {
         return NULL;
     }
     return memcpy(q, p, old);
+}
+
+void *
+_PyJitZone_Grow(_PyJitZone *z, void *p, size_t old, size_t new)
+{
+    return zone_grow_impl(z, p, old, new, 1);
+}
+
+void *
+_PyJitZone_GrowRaw(_PyJitZone *z, void *p, size_t old, size_t new)
+{
+    return zone_grow_impl(z, p, old, new, 0);
 }
 
 void

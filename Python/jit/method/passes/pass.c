@@ -54,7 +54,7 @@ static const MJPassDesc mj_passes[] = {
       _PyJIT_PASS_F_MODIFIES_CFG,  MJ_AN_DOM,              0},
      _PyMethodPass_ForIterIdx},
     {{"pea",          MJ_PASS_PEA,
-      _PyJIT_PASS_F_MODIFIES_CFG,  MJ_AN_DOM | MJ_AN_DOM_IDOM, 0},
+      _PyJIT_PASS_F_MODIFIES_CFG,  0,                      0},
      _PyMethodPass_Pea},
     {{"lower_tuple",  MJ_PASS_LOWER_TUP,
       _PyJIT_PASS_F_MODIFIES_CFG,                          0,          0},

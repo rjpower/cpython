@@ -1184,6 +1184,95 @@ error_apply_recipe(_PyInterpreterFrame *frame, int index)
         _PyCode_IR(_PyFrame_GetCode(frame)), index));
 }
 
+/* Thread-local handoff for proven normal PyAsyncGenASend exhaustion.
+ * Written by _PyEval_MarkAsyncGenExhausted() immediately before _PyRop_SendStep
+ * returns -1 (after draining pending finalizers) and consumed on immediate
+ * entry into _PyEval_ProcessError() for the matching (tstate, frame, origin).
+ * Because no Python code runs between the two calls, a single per-thread slot
+ * cannot collide with nested evaluations or other threads. */
+typedef struct {
+    PyThreadState *tstate;
+    _PyInterpreterFrame *frame;
+    _PyInstr *origin;
+    _PyExceptionHandler handler;
+} _PyAsyncGenFastStop;
+
+static _Py_thread_local _PyAsyncGenFastStop fast_asyncgen_stop;
+
+int
+_PyEval_MarkAsyncGenExhausted(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    /* Drain finalizers before publishing the handoff so the caller's
+     * ROP_LEAF_DRAIN() is a no-op and any side effects from finalizers are
+     * reflected in the eligibility checks below. */
+    _PyFinalizerQueue_DrainPending(tstate);
+    if (Py_UNLIKELY(fast_asyncgen_stop.frame != NULL ||
+                    tstate->current_frame != frame ||
+                    _PyErr_Occurred(tstate) ||
+                    frame->owner == FRAME_OWNED_BY_INTERPRETER ||
+                    _PyFrame_IsIncomplete(frame)))
+    {
+        return 0;
+    }
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyEvalActivation *activation = tstate_impl->eval_activation;
+    if (Py_UNLIKELY(activation == NULL ||
+                    activation->source_error_frame == frame ||
+                    tstate_impl->trace_recording != 0 ||
+                    tstate->tracing != 0))
+    {
+        return 0;
+    }
+#ifdef Py_DEBUG
+    if (Py_UNLIKELY(_PyFrame_HasLLTraceFull(frame))) {
+        return 0;
+    }
+#endif
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (Py_UNLIKELY((FT_ATOMIC_LOAD_UINTPTR_RELAXED(
+                         code->_co_instrumentation_version) &
+                     _PyCode_OBSERVED_MARK) != 0))
+    {
+        return 0;
+    }
+    if (Py_UNLIKELY(!no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_RAISE) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_EXCEPTION_HANDLED) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_BRANCH_RIGHT) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_LINE) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_INSTRUCTION)))
+    {
+        return 0;
+    }
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyInstr *origin = frame->instr_ptr;
+    if (Py_UNLIKELY(origin < frame->ir_words ||
+                    (uint32_t)(origin - frame->ir_words) >= exec->nwords))
+    {
+        return 0;
+    }
+    _PyExceptionHandler found = get_exception_handler(
+        code, (int)_PyFrame_InstrOffset(frame, origin));
+    if (!found.handled || found.lasti ||
+        found.handler < 0 || (uint32_t)found.handler + 1 >= exec->nwords)
+    {
+        return 0;
+    }
+    _PyIRWord end_w = *_PyFrame_InstrAt(frame, found.handler);
+    if (IR_HANDLER(end_w) != ROP_HANDLER_EndAsyncFor_Generic ||
+        (int)IR_B(end_w) != found.exc_slot ||
+        (end_w & IR_F_LOCAL_B) != 0)
+    {
+        return 0;
+    }
+    fast_asyncgen_stop = (_PyAsyncGenFastStop){
+        .tstate = tstate,
+        .frame = frame,
+        .origin = origin,
+        .handler = found,
+    };
+    return 1;
+}
+
 /* All descriptors are local to this reached cold scope; no successful handler
  * gains an owner record. */
 Py_NO_INLINE _PyIRErrorResult
@@ -1197,6 +1286,44 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
          ingress != _PyIR_ERROR_INGRESS_UNWIND))
     {
         Py_FatalError("invalid or unsupported emitted error checkpoint");
+    }
+    if (Py_UNLIKELY(fast_asyncgen_stop.frame != NULL)) {
+        if (fast_asyncgen_stop.tstate == tstate &&
+            fast_asyncgen_stop.frame == frame &&
+            fast_asyncgen_stop.origin == origin &&
+            ingress == _PyIR_ERROR_INGRESS_RAISE &&
+            !_PyErr_Occurred(tstate))
+        {
+            _PyExceptionHandler found = fast_asyncgen_stop.handler;
+            fast_asyncgen_stop.frame = NULL;
+            assert(frame == tstate->current_frame);
+            assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+            assert(found.handled && !found.lasti);
+            consume_frame_source_error(tstate, frame);
+            if (found.recipe) {
+                error_apply_recipe(frame, found.recipe);
+            }
+            error_clear_slots(frame, found.exc_slot);
+            _PyInstr *handler_instr = _PyFrame_InstrAt(frame, found.handler);
+            _PyIRWord end_w = *handler_instr;
+            assert(IR_HANDLER(end_w) == ROP_HANDLER_EndAsyncFor_Generic);
+            frame->instr_ptr = handler_instr;
+            if (!(end_w & IR_F_LOCAL_A)) {
+                PyValue *home_iter = &frame->slots[IR_A(end_w)];
+                if (!PyValue_IsNull(*home_iter)) {
+                    PyValue own_iter = _PyFrame_TakeHome(frame, home_iter);
+                    PyValue_XCLOSE(own_iter);
+                }
+            }
+            _PyFinalizerQueue_DrainPending(tstate);
+            return (_PyIRErrorResult){handler_instr + 1, _PyIR_ERROR_HANDLED};
+        }
+        /* Unexpected entry while a fast-stop handoff was armed: clear it and
+         * materialize StopAsyncIteration so standard error unwinding proceeds. */
+        fast_asyncgen_stop.frame = NULL;
+        if (!_PyErr_Occurred(tstate)) {
+            _PyErr_SetNone(tstate, PyExc_StopAsyncIteration);
+        }
     }
     for (;;) {
         assert(frame == tstate->current_frame);

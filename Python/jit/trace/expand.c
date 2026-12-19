@@ -895,17 +895,33 @@ expand_branch(compiler *c, const _PyJitTplOp *op, int *block)
             return refuse(c, "the trace settles a branch the log took the other way");
         }
     }
-    /* After the proofs (a constant, a guarded or known condition), the
-     * source the template declares for the branch (check_contract): the
-     * condition's deciding facts on the logged operands, or the log's edge */
+    /* After compile-time proofs (constant, guarded, or known condition),
+     * consult recorded operand facts before falling back to frequency-based
+     * non-cold defaults in settle().  This keeps exact-type and tag branches
+     * (e.g. SetContainsFast's ExactStr / BothInlineInt checks on tuple/float
+     * keys) aligned with the logged slow path while still emitting the runtime
+     * guard on the chosen direction. */
     if (chosen < 0 && TPL_EDGE(c->w.tpl, op->aux)->settle == _PyJIT_SETTLE_FACTS) {
         int t = logged_test(c, cond);
         chosen = t < 0 ? -1 : !t;
     }
     else if (chosen < 0) {
         int t = logged_isinstance_test(c, cond);
+        if (t < 0) {
+            t = logged_test(c, cond);
+        }
         if (t >= 0) {
-            chosen = !t;
+            int cand = !t;
+            const _PyJitTplEdge *e0 = TPL_EDGE(c->w.tpl, op->aux);
+            const _PyJitTplEdge *ec = TPL_EDGE(c->w.tpl, op->aux + cand);
+            if (e0->trail != _PyJIT_TPL_NO_TRAIL) {
+                if (c->w.ncases >= c->w.entry->ncases ||
+                    c->w.entry->cases[c->w.ncases++] != ec->trail)
+                {
+                    return refuse(c, "the trace settles a branch the log took the other way");
+                }
+            }
+            chosen = cand;
         }
         else {
             chosen = settle(c, op->aux, 2);

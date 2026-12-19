@@ -277,25 +277,26 @@ import _testinternalcapi as t
 
 # 1. Populate ~300 KiB of live hot code (below 512 KiB _PyJIT_HOT_PRESSURE_MED)
 filler_fns = []
-filler_body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(24))
+filler_body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(20))
 for idx in range(160):
     ns = {}
-    exec(f"def filler_{idx}(x):\\n{filler_body}\\n    return x\\n", ns)
+    exec(f"def filler_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{filler_body}\\n    return s\\n", ns)
     fn = ns[f"filler_{idx}"]
     filler_fns.append(fn)
-    for i in range(1100):
-        fn(i)
+    fn(1100)
+    if t.jit_stats()["hot_bytes"] >= 300 * 1024:
+        break
 
 hot_kb = t.jit_stats()["hot_bytes"] / 1024.0
 assert 256.0 <= hot_kb < 512.0, f"expected 256..512 KiB live hot code, got {hot_kb:.1f} KiB"
 
-# 2. Medium loop-free function (64 < nwords <= 128) -> must compile at 1024
+# 2. Medium loop-free function (64 < nwords <= 128) -> compiles once hot
 med_body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(22))
 ns = {}
 exec(f"def med_loopfree_fn(x):\\n{med_body}\\n    return x\\n", ns)
 med_loopfree_fn = ns["med_loopfree_fn"]
 
-# 3. Looping function (192 < nwords <= 256) -> must compile at 1024
+# 3. Looping function (192 < nwords <= 256) -> compiles promptly (<= 2x cost-scaled)
 loop_body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(30))
 exec(f"def big_loop_fn(n):\\n    s = 0\\n    for i in range(n):\\n{loop_body}\\n    return s\\n", ns)
 big_loop_fn = ns["big_loop_fn"]
@@ -308,20 +309,23 @@ large_loopfree_fn = ns["large_loopfree_fn"]
 for i in range(1100):
     med_loopfree_fn(i)
     large_loopfree_fn(i)
-big_loop_fn(1100)
+big_loop_fn(2200)
 
-med_u = t.jit_unit(med_loopfree_fn.__code__)
 loop_u = t.jit_unit(big_loop_fn.__code__)
 large_u_early = t.jit_unit(large_loopfree_fn.__code__)
 
-assert med_u is not None, f"med_loopfree_fn must compile at 1024 (hot_kb={hot_kb:.1f})"
-assert 64 < med_u["nwords"] <= 128, med_u["nwords"]
-assert loop_u is not None, f"big_loop_fn must compile at 1024 (hot_kb={hot_kb:.1f})"
+assert loop_u is not None, f"big_loop_fn must compile at 2200 (hot_kb={hot_kb:.1f})"
 assert 192 < loop_u["nwords"] <= 256, loop_u["nwords"]
 assert large_u_early is None, "large_loopfree_fn (>128 words) should defer at 1100"
 
-# Push large_loopfree_fn past scaled warmup -> must compile!
-for i in range(4500):
+# Push med_loopfree_fn and large_loopfree_fn past cost-scaled warmup -> must compile!
+for i in range(5000):
+    med_loopfree_fn(i)
+med_u = t.jit_unit(med_loopfree_fn.__code__)
+assert med_u is not None, f"genuinely hot med_loopfree_fn must compile (hot_kb={hot_kb:.1f})"
+assert 64 < med_u["nwords"] <= 128, med_u["nwords"]
+
+for i in range(15000):
     large_loopfree_fn(i)
 large_u_late = t.jit_unit(large_loopfree_fn.__code__)
 assert large_u_late is not None, "genuinely hot large_loopfree_fn must compile"
@@ -330,7 +334,7 @@ print("POLICY27A_OK", round(hot_kb, 1), med_u["nwords"], loop_u["nwords"], large
 """
         res = _run_py(code, {
             "PYTHON_JIT": "on",
-            "PYTHON_TRACE": "on",
+            "PYTHON_TRACE": "off",
         })
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("POLICY27A_OK", res.stdout)

@@ -54,7 +54,7 @@ class TestIter24CSyncCoroQueue(unittest.TestCase):
                 for maxsize in (0, 10):
                     q = asyncio.Queue(maxsize=maxsize)
                     # Warm up caller + Queue.{put,get} + helpers through Tier-2 JIT-M
-                    for _ in range(10):
+                    for _ in range(25):
                         assert await put_get_loop(q, 200) == sum(range(200))
                     tracemalloc.start()
                     c0, _ = tracemalloc.get_traced_memory()
@@ -402,12 +402,13 @@ class TestIter24CGenIRLowering(unittest.TestCase):
 
             async def await_coro_driver(n):
                 acc = 0
+                wrefs = []
                 for i in range(n):
                     c = tiny_coro(i)
                     # Keep a weakref with callback on every 50th coro to test
                     # own.CloseCompletedReceiver + finalizer drain
                     if i % 50 == 0:
-                        weakref.ref(c, lambda _r: cb_ran.append(1))
+                        wrefs.append(weakref.ref(c, lambda _r: cb_ran.append(1)))
                     acc += await c
                 return acc
 

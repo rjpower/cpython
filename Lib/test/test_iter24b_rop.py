@@ -70,7 +70,7 @@ class SubAttr(BaseAttr):
 
 def bench():
     total = 0
-    for i in range(1200):
+    for i in range(2500):
         m = Markup("ab")
         e = ExplicitSub("CD")
         s = SubAttr()
@@ -81,7 +81,7 @@ def bench():
         total += s.get_base_x() + s.get_base_x_explicit()
     return total
 
-assert bench() == 1200 * 82
+assert bench() == 2500 * 82
 print("OK")
 """
         proc = run_jit_script(code, {"PYTHON_JIT": "on",

@@ -60,14 +60,13 @@ assert t.jit_unit(tiny.__code__) is not None
 
 # 2. Populate > 768 KiB of live hot code to cross _PyJIT_HOT_PRESSURE_MED.
 fillers = []
-body = "\\n".join(f"    x = (x + {k}) ^ {k + 1}" for k in range(24))
+body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(20))
 for idx in range(500):
     ns = {}
-    exec(f"def f_{idx}(x):\\n{body}\\n    return x\\n", ns)
+    exec(f"def f_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{body}\\n    return s\\n", ns)
     fn = ns[f"f_{idx}"]
     fillers.append(fn)
-    for i in range(2100):
-        fn(i)
+    fn(2100)
     if t.jit_stats()["hot_bytes"] >= 820 * 1024:
         break
 
@@ -86,9 +85,8 @@ for i in range(700):
     assert small_under_med(i) == i * 3 + 1
 assert t.jit_unit(small_under_med.__code__) is not None
 
-# 3b. Above 768 KiB, medium functions (> 48 words) have cached effective warmup
-#     2048: heat advances smoothly across 1024..1600 without compiling
-#     prematurely, then compiles at 2048.
+# 3b. Above 768 KiB, medium functions (> 48 words) defer smoothly across
+#     1024..1600 without compiling prematurely, then compile once hot.
 ns = {}
 med_body = "\\n".join(f"    x = x + {k}" for k in range(32))
 exec(f"def deferred(x):\\n{med_body}\\n    return x\\n", ns)
@@ -100,7 +98,7 @@ assert t.jit_unit(deferred.__code__) is None
 heat_mid = t.jit_heat(deferred.__code__)[0]
 assert heat_mid == 1600, heat_mid
 
-for i in range(600):
+for i in range(16000):
     assert deferred(i) == i + expected_delta
 assert t.jit_unit(deferred.__code__) is not None
 

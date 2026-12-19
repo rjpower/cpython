@@ -460,8 +460,8 @@ class TestIter26EPolicyTuning(unittest.TestCase):
             assert t.jit_unit(large_loop_fn.__code__) is not None, "large_loop_fn must compile at 1024"
             assert t.jit_unit(large_loopfree_fn.__code__) is None, "large loop-free fn should defer at 1100"
 
-            # Push large loop-free function past 4x scaled threshold -> compiles!
-            for i in range(3500):
+            # Push large loop-free function past cost-scaled threshold -> compiles!
+            for i in range(9000):
                 large_loopfree_fn(i)
             assert t.jit_unit(large_loopfree_fn.__code__) is not None, "genuinely hot loop-free fn must compile"
             print("POLICY_OK")

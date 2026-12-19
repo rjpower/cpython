@@ -214,10 +214,11 @@ class TestIter25CCompactGenIR(unittest.TestCase):
 
             async def drive_coros(n):
                 acc = 0
+                wrefs = []
                 for i in range(n):
                     c = tiny_inc(i)
                     if i % 25 == 0:
-                        weakref.ref(c, lambda _r: cb.append(1))
+                        wrefs.append(weakref.ref(c, lambda _r: cb.append(1)))
                     acc += await c
                 return acc
 
@@ -396,7 +397,7 @@ class TestIter25CDequeCommitPinningF2(unittest.TestCase):
             async def main():
                 for maxsize in (0, 8):
                     q = asyncio.Queue(maxsize=maxsize)
-                    for _ in range(10):
+                    for _ in range(25):
                         assert await put_get_loop(q, 200) == sum(range(200))
                     tracemalloc.start()
                     c0, _ = tracemalloc.get_traced_memory()

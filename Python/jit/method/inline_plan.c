@@ -1667,8 +1667,28 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
     if (can_commit_tail_deque_call(exec, cw, IR_HANDLER(exec->words[cw]), &dkind)) {
         uint32_t tlen = plan->wlen[cw];
         uint32_t rw = cw + tlen;
+        uint32_t retire_w = UINT32_MAX;
+        /* deque.append (dkind == 1) always returns immortal None, so a
+         * trailing single-slot Retire.Close on its discarded destination slot
+         * is a no-op before Return.Empty. */
+        if (dkind == 1 && rw < exec->nwords && plan->is_head[rw] &&
+            IR_HANDLER(exec->words[rw]) == ROP_HANDLER_Retire_Close) {
+            int first = 0, count = 0;
+            if (_PyIR_SpanBounds(&exec->words[rw], ROP_HANDLER_Retire_Close,
+                                 0, &first, &count) &&
+                count == 1 &&
+                _PyIR_SpanElement(&exec->words[rw], ROP_HANDLER_Retire_Close, 0) ==
+                    (int)IR_A(exec->words[cw])) {
+                retire_w = rw;
+                rw += plan->wlen[rw];
+            }
+        }
         if (rw >= exec->nwords || !plan->is_head[rw] ||
             IR_HANDLER(exec->words[rw]) != ROP_HANDLER_Return_Empty) {
+            return 0;
+        }
+        if (retire_w != UINT32_MAX &&
+            IR_A(exec->words[rw]) == IR_A(exec->words[cw])) {
             return 0;
         }
         if (dkind == 2 && IR_A(exec->words[rw]) != IR_A(exec->words[cw])) {
@@ -1677,6 +1697,11 @@ analyze_commit_tail(const _PyCodeExec *exec, uint32_t cw, MJInlinePlan *plan)
         plan->is_commit_tail[cw] = 1;
         plan->reach[cw] = 1;
         plan->eff_handler[cw] = (uint16_t)IR_HANDLER(exec->words[cw]);
+        if (retire_w != UINT32_MAX) {
+            plan->is_commit_tail[retire_w] = 1;
+            plan->reach[retire_w] = 1;
+            plan->eff_handler[retire_w] = ROP_HANDLER_Retire_Close;
+        }
         plan->is_commit_tail[rw] = 1;
         plan->reach[rw] = 1;
         plan->eff_handler[rw] = ROP_HANDLER_Return_Empty;

@@ -205,6 +205,7 @@ _PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
         x64_mov_rr(&c->a, dst.reg, s);
     }
     else {
+        _PyJitCodegen_ClearScratchCache(c);
         x64_store(&c->a, s, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
     }
 }
@@ -213,7 +214,18 @@ void
 _PyJitTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm)
 {
     if (dst.where == _PyJIT_LOC_GPR) {
-        x64_mov_imm(&c->a, dst.reg, imm);
+        if (c->fused_value == _PyJIT_NO_REF) {
+            x64_mov_imm_clobber_flags(&c->a, dst.reg, imm);
+        }
+        else {
+            x64_mov_imm(&c->a, dst.reg, imm);
+        }
+        return;
+    }
+    _PyJitCodegen_ClearScratchCache(c);
+    if (imm == (int32_t)imm) {
+        x64_store_imm32(&c->a, (int32_t)imm, RSP, NO_INDEX, 1,
+                        memory_disp(c, dst), 8);
         return;
     }
     x64_mov_imm(&c->a, R10, imm);
@@ -443,6 +455,14 @@ _PyJitTarget_Prologue(_PyJitCodegen *c)
     const uint8_t *args = entry_abi->args[_PyJIT_GPR];
     x64_store(&c->a, args[0], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     x64_store(&c->a, args[1], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+    int pt = _PyJitCodegen_PinnedThread(c);
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    if (pt >= 0) {
+        assert(pf >= 0 && pt != pf && pt != args[1]);
+        x64_mov_rr(&c->a, pt, args[0]);
+        x64_mov_rr(&c->a, pf, args[1]);
+    }
+    _PyJitCodegen_ClearScratchCache(c);
 }
 
 void
@@ -456,6 +476,14 @@ _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c)
     const uint8_t *args = entry_abi->args[_PyJIT_GPR];
     x64_store(&c->a, args[0], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     x64_store(&c->a, args[1], RSP, NO_INDEX, 1, _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+    int pt = _PyJitCodegen_PinnedThread(c);
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    if (pt >= 0) {
+        assert(pf >= 0 && pt != pf && pt != args[1]);
+        x64_mov_rr(&c->a, pt, args[0]);
+        x64_mov_rr(&c->a, pf, args[1]);
+    }
+    _PyJitCodegen_ClearScratchCache(c);
 }
 
 void
@@ -464,9 +492,13 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
                               int fail_label)
 {
     /* Load canonical PyValue word from frame->slots[slot] into R11. */
-    x64_load(&c->a, R11, RSP, NO_INDEX, 1,
-             _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
-    x64_load(&c->a, R11, R11, NO_INDEX, 1,
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    int fbase = pf >= 0 ? pf : R11;
+    if (pf < 0) {
+        x64_load(&c->a, R11, RSP, NO_INDEX, 1,
+                 _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
+    }
+    x64_load(&c->a, R11, fbase, NO_INDEX, 1,
              (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8 * (size_t)slot), 8, 0);
 
     if (rep == _PyJIT_REP_SCALED) {
@@ -890,6 +922,14 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
                 }
                 default:
                     Py_UNREACHABLE();
+            }
+            if ((int64_t)w.bits == (int32_t)(int64_t)w.bits) {
+                fast_ensure_frame(a, info, out_bytes, home->frame, &loaded_frame);
+                x64_store_imm32(a, (int32_t)(int64_t)w.bits, R11, NO_INDEX, 1,
+                                (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                                          sizeof(PyValue) * home->slot),
+                                8);
+                continue;
             }
             x64_mov_imm(a, R10, (int64_t)w.bits);
         }

@@ -863,12 +863,6 @@ emit_ref_debug_close_ip(_PyJitCodegen *c, const _PyJitMethodEmit *m, int32_t pub
 #endif
 }
 
-static inline void
-x64_movupd_store(_PyJitAsm *a, int src_xmm, int base, int32_t disp)
-{
-    x64_enc_sse_mem(a, 0x66, 0x11, src_xmm, base, disp);
-}
-
 /* Scan instructions after frame.Allocate(tstate, nslots) in the same block to
  * find the leading contiguous prefix of child->slots[0..first-1] that is
  * unconditionally written before any guard, call, or safepoint. */
@@ -930,61 +924,8 @@ static void
 mj_emit_zero_slot_range(_PyJitCodegen *c, int child_reg, int32_t slots_off,
                         int start, int end, int r10_is_end, int *xorpd_emitted)
 {
-    int rem = end - start;
-    if (rem <= 0) {
-        return;
-    }
-    if (rem == 1) {
-        x64_store_imm32(&c->a, 0, child_reg, NO_INDEX, 1,
-                        slots_off + start * 8, 8);
-        return;
-    }
-    if (!*xorpd_emitted) {
-        x64_xorpd_rr(&c->a, XMM_SCRATCH_A, XMM_SCRATCH_A);
-        *xorpd_emitted = 1;
-    }
-    if (rem <= 12) {
-        for (int s = start; s + 2 <= end; s += 2) {
-            x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                             slots_off + s * 8);
-        }
-        if ((rem & 1) != 0) {
-            x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                             slots_off + (end - 2) * 8);
-        }
-        return;
-    }
-    int cur = start;
-    int end_slot = end;
-    if (((end_slot - cur) & 1) != 0) {
-        x64_movsd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                        slots_off + (end_slot - 1) * 8);
-        end_slot--;
-    }
-    if (((end_slot - cur) & 2) != 0) {
-        x64_movupd_store(&c->a, XMM_SCRATCH_A, child_reg,
-                         slots_off + cur * 8);
-        cur += 2;
-    }
-    x64_lea(&c->a, R11, child_reg, NO_INDEX, 1,
-            slots_off + cur * 8);
-    if (r10_is_end && end_slot == end) {
-        /* R10 already holds child_reg + slots_off + end * 8. */
-    }
-    else if (r10_is_end && end_slot < end) {
-        x64_sub_imm(&c->a, R10, (int32_t)((end - end_slot) * 8));
-    }
-    else {
-        x64_lea(&c->a, R10, child_reg, NO_INDEX, 1,
-                slots_off + end_slot * 8);
-    }
-    int loop_lbl = _PyJitAsm_Label(&c->a);
-    _PyJitAsm_Bind(&c->a, loop_lbl);
-    x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 0);
-    x64_movupd_store(&c->a, XMM_SCRATCH_A, R11, 16);
-    x64_add_imm(&c->a, R11, 32);
-    x64_cmp_rr(&c->a, R11, R10);
-    x64_jcc(&c->a, CC_B, loop_lbl);
+    x64_emit_zero_slot_range(&c->a, child_reg, slots_off, start, end,
+                             r10_is_end, xorpd_emitted);
 }
 
 /* Inline _PyThreadState_PushFrameUnchecked(tstate, const_nslots) on hot blocks:
@@ -1101,29 +1042,11 @@ mj_int_base_label(_PyJitCodegen *c, MJTrampolines *tramps)
     return tramps->int_base_lbl;
 }
 
-static inline int
-mj_const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out)
-{
-    if (!is_const(c, v)) {
-        return 0;
-    }
-    int64_t imm = _PyJitV_trace_Const_of(c->ir, v).value;
-    if (imm != (int32_t)imm) {
-        return 0;
-    }
-    *out = (int32_t)imm;
-    return 1;
-}
-
 static inline void
 mj_load_into(_PyJitCodegen *c, int dst, _PyJitRef a)
 {
-    if (c->cur[a].where == _PyJIT_LOC_GPR) {
-        x64_mov_rr(&c->a, dst, c->cur[a].reg);
-    }
-    else {
-        use_gpr(c, a, dst);
-    }
+    int r = use_gpr(c, a, dst);
+    x64_mov_rr(&c->a, dst, r);
 }
 
 static inline void
@@ -1570,57 +1493,6 @@ lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
     }
 }
 
-static int
-lower_mj_lhs_const_cmp(_PyJitCodegen *c, _PyJitRef k)
-{
-    const _PyJitIR *ir = c->ir;
-    const _PyJitIns *ins = &ir->ins[k];
-    _PyJitRef a, b;
-    int swapped_cc;
-    switch (ins->op) {
-        case _PyJIT_OP_arith_Eq:
-            a = _PyJitV_arith_Eq_of(ir, k).a;
-            b = _PyJitV_arith_Eq_of(ir, k).b;
-            swapped_cc = CC_E;
-            break;
-        case _PyJIT_OP_arith_Ne:
-            a = _PyJitV_arith_Ne_of(ir, k).a;
-            b = _PyJitV_arith_Ne_of(ir, k).b;
-            swapped_cc = CC_NE;
-            break;
-        case _PyJIT_OP_arith_Lt:
-            a = _PyJitV_arith_Lt_of(ir, k).a;
-            b = _PyJitV_arith_Lt_of(ir, k).b;
-            swapped_cc = CC_G;
-            break;
-        case _PyJIT_OP_arith_Le:
-            a = _PyJitV_arith_Le_of(ir, k).a;
-            b = _PyJitV_arith_Le_of(ir, k).b;
-            swapped_cc = CC_GE;
-            break;
-        case _PyJIT_OP_arith_LtU:
-            a = _PyJitV_arith_LtU_of(ir, k).a;
-            b = _PyJitV_arith_LtU_of(ir, k).b;
-            swapped_cc = CC_A;
-            break;
-        default:
-            return 0;
-    }
-    int32_t imm = 0, imm_b = 0;
-    if (!mj_const_imm32(c, a, &imm) || mj_const_imm32(c, b, &imm_b)) {
-        return 0;
-    }
-    int rb = use_gpr(c, b, R11);
-    if (imm == 0) {
-        x64_test_rr(&c->a, rb, rb);
-    }
-    else {
-        x64_cmp_imm(&c->a, rb, imm);
-    }
-    mj_test_done(c, k, swapped_cc);
-    return 1;
-}
-
 int
 _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                         const MJBlock *b, _PyJitRef k,
@@ -1688,11 +1560,6 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         ins->op == _PyJIT_OP_val_FromIntScaled ||
         ins->op == _PyJIT_OP_val_FromInlineInt) {
         return lower_mj_float_and_int_box(c, k, tramps);
-    }
-    if (ins->op == _PyJIT_OP_arith_Eq || ins->op == _PyJIT_OP_arith_Ne ||
-        ins->op == _PyJIT_OP_arith_Lt || ins->op == _PyJIT_OP_arith_Le ||
-        ins->op == _PyJIT_OP_arith_LtU) {
-        return lower_mj_lhs_const_cmp(c, k);
     }
     if (ins->op == _PyJIT_OP_frame_Allocate) {
         return lower_inline_frame_allocate(c, b, k);

@@ -60,6 +60,24 @@ x64_negate_cc(int cc)
     return cc ^ 1;
 }
 
+static inline int
+x64_reverse_cc(int cc)
+{
+    switch (cc) {
+        case CC_E:  return CC_E;
+        case CC_NE: return CC_NE;
+        case CC_L:  return CC_G;
+        case CC_LE: return CC_GE;
+        case CC_G:  return CC_L;
+        case CC_GE: return CC_LE;
+        case CC_B:  return CC_A;
+        case CC_BE: return CC_AE;
+        case CC_A:  return CC_B;
+        case CC_AE: return CC_BE;
+        default:    Py_UNREACHABLE();
+    }
+}
+
 /* ---- Private low-level encoding primitives (do not call outside file) ---- */
 
 /* Record register writes for debug row checking and invalidate the R10
@@ -315,6 +333,18 @@ x64_mov_imm(_PyJitAsm *a, int dst, int64_t v)
         _PyJitAsm_Byte(a, (uint8_t)(0xB8 | (dst & 7)));
         _PyJitAsm_Emit64(a, (uint64_t)v);
     }
+}
+
+/* Load immediate into dst, using zero-idiom `xor r32, r32` when v == 0.
+ * Clobbers EFLAGS when v == 0; callers with live flags must use x64_mov_imm. */
+static inline void
+x64_mov_imm_clobber_flags(_PyJitAsm *a, int dst, int64_t v)
+{
+    if (v == 0) {
+        x64_xor_rr32(a, dst, dst);
+        return;
+    }
+    x64_mov_imm(a, dst, v);
 }
 
 /* Load width bytes (1, 2, 4, 8) from [base + index*scale + disp] into dst. */
@@ -614,10 +644,14 @@ x64_cmp_r_mem(_PyJitAsm *a, int reg, int base, int32_t disp)
     x64_alu_rm_mem(a, X64_ALU_CMP, reg, base, disp);
 }
 
-/* cmp word r, 64-bit constant w (through r11) */
+/* cmp word r, 64-bit constant w (direct imm32 when sign-extendable, else r11) */
 static inline void
 x64_cmp_word(_PyJitAsm *a, int r, uint64_t w)
 {
+    if ((int64_t)w == (int32_t)(int64_t)w) {
+        x64_cmp_imm(a, r, (int32_t)(int64_t)w);
+        return;
+    }
     x64_mov_imm(a, R11, (int64_t)w);
     x64_cmp_rr(a, r, R11);
 }
@@ -658,6 +692,49 @@ x64_cmp_mem64_imm8(_PyJitAsm *a, int base, int32_t disp, int8_t imm)
     _PyJitAsm_Byte(a, 0x83);
     x64_enc_mem(a, 7, base, NO_INDEX, 1, disp);
     _PyJitAsm_Byte(a, (uint8_t)imm);
+}
+
+/* cmp [base + index*scale + disp], imm (width 1, 2, 4, or 8 sign-extended) */
+static inline void
+x64_cmp_mem_imm(_PyJitAsm *a, int base, int index, int scale, int32_t disp,
+                int width, int32_t imm)
+{
+    int x = index == NO_INDEX ? 0 : index;
+    if (width == 1) {
+        x64_enc_rex(a, 0, 0, x, base, 0);
+        _PyJitAsm_Byte(a, 0x80);
+        x64_enc_mem(a, 7, base, index, scale, disp);
+        _PyJitAsm_Byte(a, (uint8_t)imm);
+        return;
+    }
+    if (width == 2) {
+        _PyJitAsm_Byte(a, 0x66);
+        x64_enc_rex(a, 0, 0, x, base, 0);
+        if (imm == (int8_t)imm) {
+            _PyJitAsm_Byte(a, 0x83);
+            x64_enc_mem(a, 7, base, index, scale, disp);
+            _PyJitAsm_Byte(a, (uint8_t)imm);
+        }
+        else {
+            _PyJitAsm_Byte(a, 0x81);
+            x64_enc_mem(a, 7, base, index, scale, disp);
+            _PyJitAsm_Byte(a, (uint8_t)imm);
+            _PyJitAsm_Byte(a, (uint8_t)((uint32_t)imm >> 8));
+        }
+        return;
+    }
+    assert(width == 4 || width == 8);
+    x64_enc_rex(a, width == 8, 0, x, base, 0);
+    if (imm == (int8_t)imm) {
+        _PyJitAsm_Byte(a, 0x83);
+        x64_enc_mem(a, 7, base, index, scale, disp);
+        _PyJitAsm_Byte(a, (uint8_t)imm);
+    }
+    else {
+        _PyJitAsm_Byte(a, 0x81);
+        x64_enc_mem(a, 7, base, index, scale, disp);
+        _PyJitAsm_Emit32(a, (uint32_t)imm);
+    }
 }
 
 /* test r, imm32 (shortest valid encoding for 8/32/64-bit imm) */
@@ -1066,6 +1143,12 @@ x64_movsd_store(_PyJitAsm *a, int src_xmm, int base, int32_t disp)
 }
 
 static inline void
+x64_movupd_store(_PyJitAsm *a, int src_xmm, int base, int32_t disp)
+{
+    x64_enc_sse_mem(a, 0x66, 0x11, src_xmm, base, disp);
+}
+
+static inline void
 x64_movsd_rr(_PyJitAsm *a, int dst_xmm, int src_xmm)
 {
     if (dst_xmm != src_xmm) {
@@ -1184,6 +1267,70 @@ x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, int label)
     x64_enc_sd_rip_label(a, x64_enc_sd_opcode(op), dst_xmm, label);
 }
 
+/* Zero contiguous 8-byte slots [start, end) at [base_reg + slots_off + s*8]
+ * using a direct imm32 store for a singleton, unrolled 16B movupd stores
+ * (with an overlapping final movupd for odd lengths) for up to 16 slots or
+ * when base_reg aliases R10/R11, and a 32B/iter loop for larger ranges. */
+static inline void
+x64_emit_zero_slot_range(_PyJitAsm *a, int base_reg, int32_t slots_off,
+                         int start, int end, int r10_is_end,
+                         int *xorpd_emitted)
+{
+    int rem = end - start;
+    if (rem <= 0) {
+        return;
+    }
+    if (rem == 1) {
+        x64_store_imm32(a, 0, base_reg, NO_INDEX, 1,
+                        slots_off + start * 8, 8);
+        return;
+    }
+    if (!*xorpd_emitted) {
+        x64_xorpd_rr(a, XMM_SCRATCH_A, XMM_SCRATCH_A);
+        *xorpd_emitted = 1;
+    }
+    if (rem <= 16 || base_reg == R10 || base_reg == R11) {
+        for (int s = start; s + 2 <= end; s += 2) {
+            x64_movupd_store(a, XMM_SCRATCH_A, base_reg,
+                             slots_off + s * 8);
+        }
+        if ((rem & 1) != 0) {
+            x64_movupd_store(a, XMM_SCRATCH_A, base_reg,
+                             slots_off + (end - 2) * 8);
+        }
+        return;
+    }
+    int cur = start;
+    int end_slot = end;
+    if (((end_slot - cur) & 1) != 0) {
+        x64_movsd_store(a, XMM_SCRATCH_A, base_reg,
+                        slots_off + (end_slot - 1) * 8);
+        end_slot--;
+    }
+    if (((end_slot - cur) & 2) != 0) {
+        x64_movupd_store(a, XMM_SCRATCH_A, base_reg,
+                         slots_off + cur * 8);
+        cur += 2;
+    }
+    x64_lea(a, R11, base_reg, NO_INDEX, 1, slots_off + cur * 8);
+    if (r10_is_end && end_slot == end) {
+        /* R10 already holds base_reg + slots_off + end * 8. */
+    }
+    else if (r10_is_end && end_slot < end) {
+        x64_sub_imm(a, R10, (int32_t)((end - end_slot) * 8));
+    }
+    else {
+        x64_lea(a, R10, base_reg, NO_INDEX, 1, slots_off + end_slot * 8);
+    }
+    int loop_lbl = _PyJitAsm_Label(a);
+    _PyJitAsm_Bind(a, loop_lbl);
+    x64_movupd_store(a, XMM_SCRATCH_A, R11, 0);
+    x64_movupd_store(a, XMM_SCRATCH_A, R11, 16);
+    x64_add_imm(a, R11, 32);
+    x64_cmp_rr(a, R11, R10);
+    x64_jcc(a, CC_B, loop_lbl);
+}
+
 /* ---- Location-aware _PyJitCodegen * helpers ---- */
 
 #ifdef Py_JIT_TARGET_API_TARGET_H
@@ -1242,11 +1389,42 @@ use_gpr(_PyJitCodegen *c, _PyJitRef v, int scratch)
         return l.reg;
     }
     if (l.where == _PyJIT_LOC_CONST) {
-        x64_mov_imm(&c->a, scratch, (int64_t)c->consts[l.spill]);
+        int64_t val = (int64_t)c->consts[l.spill];
+        if (c->fused_value == _PyJIT_NO_REF) {
+            x64_mov_imm_clobber_flags(&c->a, scratch, val);
+        }
+        else {
+            x64_mov_imm(&c->a, scratch, val);
+        }
         return scratch;
     }
     assert(l.where == _PyJIT_LOC_SPILL);
-    x64_load(&c->a, scratch, RSP, NO_INDEX, 1, _PyJitCodegen_SpillDisp(c, l.spill), 8, 0);
+    int32_t disp = _PyJitCodegen_SpillDisp(c, l.spill);
+    if (c->scratch_spill_valid &&
+        c->scratch_spill_ir == c->ir &&
+        c->scratch_spill_in_cold == c->a.in_cold &&
+        c->scratch_spill_end_len == c->a.len &&
+        c->scratch_spill_disp == disp)
+    {
+        int cached = (int)c->scratch_spill_reg;
+        if (cached == scratch ||
+            ((scratch == R10 || scratch == R11) &&
+             cached != R10 && cached != R11))
+        {
+            return cached;
+        }
+        x64_mov_rr(&c->a, scratch, cached);
+        c->scratch_spill_reg = (uint8_t)scratch;
+        c->scratch_spill_end_len = c->a.len;
+        return scratch;
+    }
+    x64_load(&c->a, scratch, RSP, NO_INDEX, 1, disp, 8, 0);
+    c->scratch_spill_ir = c->ir;
+    c->scratch_spill_in_cold = c->a.in_cold;
+    c->scratch_spill_end_len = c->a.len;
+    c->scratch_spill_disp = disp;
+    c->scratch_spill_reg = (uint8_t)scratch;
+    c->scratch_spill_valid = 1;
     return scratch;
 }
 
@@ -1283,11 +1461,18 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
     if (l.where != _PyJIT_LOC_SPILL) {
         return;
     }
+    int32_t disp = _PyJitCodegen_SpillDisp(c, l.spill);
     if (c->ir->ins[k].rep == _PyJIT_REP_F64) {
-        x64_movsd_store(&c->a, reg, RSP, _PyJitCodegen_SpillDisp(c, l.spill));
+        x64_movsd_store(&c->a, reg, RSP, disp);
     }
     else {
-        x64_store(&c->a, reg, RSP, NO_INDEX, 1, _PyJitCodegen_SpillDisp(c, l.spill), 8);
+        x64_store(&c->a, reg, RSP, NO_INDEX, 1, disp, 8);
+        c->scratch_spill_ir = c->ir;
+        c->scratch_spill_in_cold = c->a.in_cold;
+        c->scratch_spill_end_len = c->a.len;
+        c->scratch_spill_disp = disp;
+        c->scratch_spill_reg = (uint8_t)reg;
+        c->scratch_spill_valid = 1;
     }
 }
 

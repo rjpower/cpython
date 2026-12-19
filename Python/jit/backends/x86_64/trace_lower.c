@@ -46,6 +46,10 @@ static const _PyTraceCSig DEALLOC_SIG = {1, 1, {_PyTRACE_CS_INT(4, 1)}, {_PyTRAC
 static int const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out);
 static uint32_t next_non_const(const _PyJitIR *ir, uint32_t p);
 static int has_hold_between(const _PyJitCodegen *c, uint32_t p, uint32_t k);
+static int is_folded_load_cmp(const _PyJitCodegen *c, _PyJitRef p,
+                              int *cc_out, int32_t *imm_out);
+static void lower_folded_load_cmp(_PyJitCodegen *c, _PyJitRef k,
+                                  _PyJitRef load_ref, int cc, int32_t imm);
 #ifdef _Py_NO_GC_HEAD
 static void emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item_ref);
 #endif
@@ -179,12 +183,8 @@ const_imm32(_PyJitCodegen *c, _PyJitRef v, int32_t *out)
 static void
 load_into(_PyJitCodegen *c, int dst, _PyJitRef a)
 {
-    if (c->cur[a].where == _PyJIT_LOC_GPR) {
-        x64_mov_rr(&c->a, dst, c->cur[a].reg);
-    }
-    else {
-        use_gpr(c, a, dst);
-    }
+    int r = use_gpr(c, a, dst);
+    x64_mov_rr(&c->a, dst, r);
 }
 
 /* dst OP= b for a two-operand ALU op: b as an immediate, from its register,
@@ -280,34 +280,48 @@ is_folded_and_zero_test(_PyJitCodegen *c, _PyJitRef p)
         ? _PyJitV_arith_Eq_of(ir, (_PyJitRef)k).b
         : _PyJitV_arith_Ne_of(ir, (_PyJitRef)k).b;
     int32_t zero;
-    return ka == p && const_imm32(c, kb, &zero) && zero == 0;
+    return (ka == p && const_imm32(c, kb, &zero) && zero == 0) ||
+           (kb == p && const_imm32(c, ka, &zero) && zero == 0);
 }
 
 static void
 compare(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int cc)
 {
-    int32_t imm;
+    int mem_cc = 0;
+    int32_t mem_imm = 0;
+    if (is_folded_load_cmp(c, a, &mem_cc, &mem_imm)) {
+        lower_folded_load_cmp(c, k, a, mem_cc, mem_imm);
+        return;
+    }
+    if (is_folded_load_cmp(c, b, &mem_cc, &mem_imm)) {
+        lower_folded_load_cmp(c, k, b, mem_cc, mem_imm);
+        return;
+    }
+    int32_t imm, imm_b;
+    if (const_imm32(c, a, &imm) && !const_imm32(c, b, &imm_b)) {
+        _PyJitRef tmp = a;
+        a = b;
+        b = tmp;
+        cc = x64_reverse_cc(cc);
+    }
     if (const_imm32(c, b, &imm) && imm == 0) {
         if ((cc == CC_E || cc == CC_NE) && is_folded_and_zero_test(c, a)) {
             _PyJitV_arith_And va = _PyJitV_arith_And_of(c->ir, a);
             int32_t mask = 0;
             (void)const_imm32(c, va.b, &mask);
-            int ra = use_gpr(c, va.a, R11);
+            int ra = use_gpr(c, va.a, R10);
             x64_test_imm32(&c->a, ra, mask);
             test_done(c, k, cc);
             return;
         }
-        int ra = use_gpr(c, a, R11);
+        int ra = use_gpr(c, a, R10);
         x64_test_rr(&c->a, ra, ra);
         test_done(c, k, cc);
         return;
     }
-    int ra = use_gpr(c, a, R11);
-    if (ra == R11) {
-        /* alu_operand may use R11 for b; keep a in R10 when a needed scratch */
-        x64_mov_rr(&c->a, R10, R11);
-        ra = R10;
-    }
+    /* Load a into R10 (not R11) when spilled/constant so alu_operand can
+     * freely use R11 for b without an intermediate mov r10, r11 copy. */
+    int ra = use_gpr(c, a, R10);
     alu_operand(c, X64_ALU_CMP, ra, b);
     test_done(c, k, cc);
 }
@@ -636,9 +650,173 @@ raw_mem_address(_PyJitCodegen *c, _PyJitRef base_ref, int64_t offset, int width)
     return a;
 }
 
+static int
+is_folded_load_cmp(const _PyJitCodegen *c, _PyJitRef p,
+                   int *cc_out, int32_t *imm_out)
+{
+    const _PyJitIR *ir = c->ir;
+    if (c->uses == NULL || p >= ir->nins || c->uses[p] != 1 ||
+        c->end[p] >= ir->nins || ir->ins[p].rep == _PyJIT_REP_F64)
+    {
+        return 0;
+    }
+    uint16_t op = ir->ins[p].op;
+    int width = 0;
+    int is_signed = 0;
+    if (op == _PyJIT_OP_obj_LoadField) {
+        _PyTraceAccess acc = _PyJitIR_Access(ir, p);
+        const _PyJitFieldInfo *f = &_PyJit_Fields[acc.field];
+        if (f->shape != _PyJIT_SHAPE_SCALAR &&
+            acc.index == _PyJIT_NO_REF && acc.at < 0)
+        {
+            return 0;
+        }
+        /* Method JIT intercepts pinned Frame.slots loads before trace_lower. */
+        if (acc.field == _PyJIT_FIELD_Frame_slots) {
+            return 0;
+        }
+        width = f->size;
+        is_signed = f->is_signed;
+    }
+    else if (_PyJitOp_IsRawMem(op) && _PyJitOp_IsLoad(op)) {
+        width = _PyJitOp_MemWidth(op);
+        is_signed = 0;
+    }
+    else {
+        return 0;
+    }
+    if (width != 1 && width != 2 && width != 4 && width != 8) {
+        return 0;
+    }
+    uint32_t k = next_non_const(ir, p);
+    if (k != c->end[p] || k >= ir->nins || has_hold_between(c, p, k)) {
+        return 0;
+    }
+    /* On x86-64 (Intel & AMD), cmp [mem], imm cannot macro-fuse with a
+     * following jcc and consumes extra op-cache entries when both disp and
+     * imm are present.  Keep the macro-fusable load + cmp/test + jcc sequence
+     * when p already has a GPR and k feeds a guard or block-end branch; fold
+     * when p would spill (eliminating stack spill traffic) or when k is not
+     * branch-fused (setcc path).  Uses only immutable IR and c->loc[p] so
+     * producer (p) and consumer (k) always agree. */
+    int likely_branch_fused =
+        (k + 1 == ir->nins) ||
+        (k + 1 < ir->nins && ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
+         _PyJitV_trace_Guard_of(ir, k + 1).cond == k);
+    if (c->loc != NULL && c->loc[p].where != _PyJIT_LOC_SPILL &&
+        likely_branch_fused)
+    {
+        return 0;
+    }
+    _PyJitRef ka, kb;
+    int cc;
+    switch (ir->ins[k].op) {
+        case _PyJIT_OP_arith_Eq:
+            ka = _PyJitV_arith_Eq_of(ir, (_PyJitRef)k).a;
+            kb = _PyJitV_arith_Eq_of(ir, (_PyJitRef)k).b;
+            cc = CC_E;
+            break;
+        case _PyJIT_OP_arith_Ne:
+            ka = _PyJitV_arith_Ne_of(ir, (_PyJitRef)k).a;
+            kb = _PyJitV_arith_Ne_of(ir, (_PyJitRef)k).b;
+            cc = CC_NE;
+            break;
+        case _PyJIT_OP_arith_Lt:
+            ka = _PyJitV_arith_Lt_of(ir, (_PyJitRef)k).a;
+            kb = _PyJitV_arith_Lt_of(ir, (_PyJitRef)k).b;
+            cc = CC_L;
+            break;
+        case _PyJIT_OP_arith_Le:
+            ka = _PyJitV_arith_Le_of(ir, (_PyJitRef)k).a;
+            kb = _PyJitV_arith_Le_of(ir, (_PyJitRef)k).b;
+            cc = CC_LE;
+            break;
+        case _PyJIT_OP_arith_LtU:
+            ka = _PyJitV_arith_LtU_of(ir, (_PyJitRef)k).a;
+            kb = _PyJitV_arith_LtU_of(ir, (_PyJitRef)k).b;
+            cc = CC_B;
+            break;
+        default:
+            return 0;
+    }
+    _PyJitRef other;
+    if (ka == p && kb != p) {
+        other = kb;
+    }
+    else if (kb == p && ka != p) {
+        other = ka;
+        cc = x64_reverse_cc(cc);
+    }
+    else {
+        return 0;
+    }
+    if (ir->ins[other].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t imm64 = _PyJitV_trace_Const_of(ir, other).value;
+    int is_signed_cc = (cc == CC_L || cc == CC_LE || cc == CC_G || cc == CC_GE);
+    if (width == 8) {
+        if (imm64 != (int32_t)imm64) {
+            return 0;
+        }
+    }
+    else if (is_signed) {
+        int64_t lo = (width == 1) ? INT8_MIN : (width == 2) ? INT16_MIN : INT32_MIN;
+        int64_t hi = (width == 1) ? INT8_MAX : (width == 2) ? INT16_MAX : INT32_MAX;
+        if (imm64 < lo || imm64 > hi) {
+            return 0;
+        }
+    }
+    else {
+        /* Zero-extended narrow load compared in 64-bit: signed CCs would
+         * misinterpret the narrow sign bit, so only allow equality and
+         * unsigned orderings within the unsigned width range. */
+        if (is_signed_cc) {
+            return 0;
+        }
+        int64_t uhi = (width == 1) ? (int64_t)UINT8_MAX
+                    : (width == 2) ? (int64_t)UINT16_MAX
+                                   : (int64_t)UINT32_MAX;
+        if (imm64 < 0 || imm64 > uhi) {
+            return 0;
+        }
+    }
+    if (cc_out != NULL) {
+        *cc_out = cc;
+    }
+    if (imm_out != NULL) {
+        *imm_out = (int32_t)(uint32_t)(uint64_t)imm64;
+    }
+    return 1;
+}
+
+static void
+lower_folded_load_cmp(_PyJitCodegen *c, _PyJitRef k, _PyJitRef load_ref,
+                      int cc, int32_t imm)
+{
+    const _PyJitIR *ir = c->ir;
+    const _PyJitIns *lins = &ir->ins[load_ref];
+    address a;
+    if (lins->op == _PyJIT_OP_obj_LoadField) {
+        _PyTraceAccess access = _PyJitIR_Access(ir, load_ref);
+        int member = 0;
+        a = field_address(c, &access, &member);
+        assert(!member);
+    }
+    else {
+        _PyJitRef base_ref = _PyJitIR_Operands(ir, lins)[0];
+        a = raw_mem_address(c, base_ref, lins->imm, _PyJitOp_MemWidth(lins->op));
+    }
+    x64_cmp_mem_imm(&c->a, a.base, a.index, a.scale, a.disp, a.width, imm);
+    test_done(c, k, cc);
+}
+
 static void
 lower_mem_load(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
+    if (is_folded_load_cmp(c, k, NULL, NULL)) {
+        return;
+    }
     _PyJitRef base_ref = _PyJitIR_Operands(c->ir, ins)[0];
     int width = _PyJitOp_MemWidth(ins->op);
     address a = raw_mem_address(c, base_ref, ins->imm, width);
@@ -700,7 +878,7 @@ lower_mem_store(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 static void
 lower_load_field(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
-    if (is_folded_inline_member(c, k)) {
+    if (is_folded_inline_member(c, k) || is_folded_load_cmp(c, k, NULL, NULL)) {
         return;
     }
     _PyTraceAccess access = _PyJitIR_Access(c->ir, k);
@@ -1384,9 +1562,15 @@ lower_flush(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     const _PyJitIR *ir = c->ir;
     const _PyJitSnap *s = &ir->snaps[ins->snap];
     int window = _PyJitV_trace_Flush_of(ir, k).window;
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    int xorpd_emitted = 0;
+    const int32_t slots_off = (int32_t)offsetof(_PyInterpreterFrame, slots);
     /* The homes by frame: at most _PyTrace_MAX_DEPTH + 1 passes */
     for (uint32_t i = 0; i < s->nframes; i++) {
         int based = 0;
+        int base_reg = (i == 0 && pf >= 0) ? pf : R11;
+        int zero_start = -1;
+        int zero_end = -1;
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyJitHome *home = &ir->homes[s->homes + h];
             if (home->frame != i || !_PyJitIR_FlushStores(ir, window, s, home)) {
@@ -1401,12 +1585,50 @@ lower_flush(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                      (unsigned)home->slot);
             }
             if (!based) {
-                load_snap_frame(c, s, i);
+                if (base_reg == R11) {
+                    load_snap_frame(c, s, i);
+                }
                 based = 1;
             }
-            int r = use_gpr(c, home->value, R10);
-            x64_store(&c->a, r, R11, NO_INDEX, 1,
-                      (int32_t)(offsetof(_PyInterpreterFrame, slots) + sizeof(PyValue) * home->slot), 8);
+            int32_t imm = 0;
+            if (const_imm32(c, home->value, &imm) && imm == 0) {
+                int slot = (int)home->slot;
+                if (zero_start < 0) {
+                    zero_start = slot;
+                    zero_end = slot + 1;
+                }
+                else if (slot == zero_end) {
+                    zero_end = slot + 1;
+                }
+                else {
+                    x64_emit_zero_slot_range(&c->a, base_reg, slots_off,
+                                             zero_start, zero_end, 0,
+                                             &xorpd_emitted);
+                    zero_start = slot;
+                    zero_end = slot + 1;
+                }
+                continue;
+            }
+            if (zero_start >= 0) {
+                x64_emit_zero_slot_range(&c->a, base_reg, slots_off,
+                                         zero_start, zero_end, 0,
+                                         &xorpd_emitted);
+                zero_start = -1;
+                zero_end = -1;
+            }
+            int32_t off = slots_off + (int32_t)(sizeof(PyValue) * home->slot);
+            if (const_imm32(c, home->value, &imm)) {
+                x64_store_imm32(&c->a, imm, base_reg, NO_INDEX, 1, off, 8);
+            }
+            else {
+                int r = use_gpr(c, home->value, R10);
+                x64_store(&c->a, r, base_reg, NO_INDEX, 1, off, 8);
+            }
+        }
+        if (zero_start >= 0) {
+            x64_emit_zero_slot_range(&c->a, base_reg, slots_off,
+                                     zero_start, zero_end, 0,
+                                     &xorpd_emitted);
         }
     }
     /* A window flush is a frame reader's (_PyJIT_REENTRY_FRAME), which
@@ -1415,15 +1637,18 @@ lower_flush(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     if (window != _PyTRACE_FLUSH_ALL) {
         return;
     }
-    load_snap_frame(c, s, s->nframes - 1);
-    x64_load(&c->a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
+    int top_reg = (s->nframes == 1 && pf >= 0) ? pf : R11;
+    if (top_reg == R11) {
+        load_snap_frame(c, s, s->nframes - 1);
+    }
+    x64_load(&c->a, R10, top_reg, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     x64_lea(&c->a, R10, R10, NO_INDEX, 1, (int32_t)(sizeof(_PyInstr) * s->word));
-    x64_store(&c->a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
+    x64_store(&c->a, R10, top_reg, NO_INDEX, 1, (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8);
 }
 
-/* trace.Slot: the next region of the frame's struct slots, zeroed, and
- * its address.  Each slot has its own region: a slot lives until the
- * trace's frame does */
+/* trace.Slot: the next region of the frame's struct slots, zeroed for any
+ * bytes not definitely overwritten before first observation, and its address.
+ * Each slot has its own region: a slot lives until the trace's frame does */
 static void
 lower_slot(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
@@ -1431,9 +1656,25 @@ lower_slot(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     int32_t at = (int32_t)(c->slots_off + c->slot_next);
     c->slot_next += (uint32_t)_Py_SIZE_ROUND_UP(size, 16);
     assert(c->slot_next <= c->slots_size);
-    for (int64_t i = 0; i < size; i += 8) {
-        /* mov qword [rsp + at + i], 0 */
-        x64_store_imm32(&c->a, 0, RSP, NO_INDEX, 1, at + (int32_t)i, 8);
+    int nqwords = (int)((size + 7) / 8);
+    int xorpd_emitted = 0;
+    uint64_t needs_zero = 0;
+    if (_PyJitCodegen_SlotZeroMask(c->ir, k, size, &needs_zero)) {
+        int w = 0;
+        while (w < nqwords) {
+            if (!(needs_zero & ((uint64_t)1 << (uint32_t)w))) {
+                w++;
+                continue;
+            }
+            int start = w;
+            while (w < nqwords && (needs_zero & ((uint64_t)1 << (uint32_t)w))) {
+                w++;
+            }
+            x64_emit_zero_slot_range(&c->a, RSP, at, start, w, 0, &xorpd_emitted);
+        }
+    }
+    else {
+        x64_emit_zero_slot_range(&c->a, RSP, at, 0, nqwords, 0, &xorpd_emitted);
     }
     int dst = def_reg(c, k);
     x64_lea(&c->a, dst, RSP, NO_INDEX, 1, at);
@@ -1461,6 +1702,7 @@ lower_tpl_store(_PyJitCodegen *c, const _PyJitIns *ins)
 {
     _PyJitV_trace_TplStore v = _PyJitV_trace_TplStore_in(c->ir, ins);
     int32_t disp = (int32_t)(c->spill_base_off + 8 * v.slot);
+    _PyJitCodegen_ClearScratchCache(c);
     if (c->ir->ins[v.value].rep == _PyJIT_REP_F64) {
         int x = use_xmm(c, v.value, XMM_SCRATCH_A);
         x64_movsd_store(&c->a, x, RSP, disp);
@@ -1555,13 +1797,13 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             return;
         }
         case _PyJIT_OP_val_Present: {
-            int r = use_gpr(c, _PyJitV_val_Present_of(ir, k).m, R11);
+            int r = use_gpr(c, _PyJitV_val_Present_of(ir, k).m, R10);
             x64_test_rr(&c->a, r, r);
             test_done(c, k, CC_NE);
             return;
         }
         case _PyJIT_OP_val_OwnerPresent: {
-            int r = use_gpr(c, _PyJitV_val_OwnerPresent_of(ir, k).m, R11);
+            int r = use_gpr(c, _PyJitV_val_OwnerPresent_of(ir, k).m, R10);
             x64_test_rr(&c->a, r, r);
             test_done(c, k, CC_NE);
             return;
@@ -1576,6 +1818,54 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             static_assert(Py_TAG_REFCNT == 1,
                           "val.Same assumes Py_TAG_REFCNT is bit 0");
             _PyJitV_val_Same v = _PyJitV_val_Same_of(ir, k);
+            int known_ptr = 0;
+            int known_nonptr = 0;
+            if (c->facts.ir != NULL) {
+                const _PyJitFactSet obj_bit = _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT);
+                if (_PyJitFacts_Has(&c->facts, v.a, obj_bit, k) ||
+                    _PyJitFacts_Has(&c->facts, v.b, obj_bit, k))
+                {
+                    known_ptr = 1;
+                }
+                else if (_PyJitFacts_Has(&c->facts, v.a,
+                             _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT), k) ||
+                         _PyJitFacts_Has(&c->facts, v.a,
+                             _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT), k) ||
+                         _PyJitFacts_Has(&c->facts, v.a,
+                             _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX), k) ||
+                         _PyJitFacts_Has(&c->facts, v.b,
+                             _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT), k) ||
+                         _PyJitFacts_Has(&c->facts, v.b,
+                             _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT), k) ||
+                         _PyJitFacts_Has(&c->facts, v.b,
+                             _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX), k))
+                {
+                    known_nonptr = 1;
+                }
+            }
+            if (!known_ptr && !known_nonptr) {
+                if (is_const(c, v.a)) {
+                    uint64_t ca = (uint64_t)_PyJitV_trace_Const_of(ir, v.a).value;
+                    known_ptr = ca < Py_PTR_LIMIT;
+                    known_nonptr = !known_ptr;
+                }
+                else if (is_const(c, v.b)) {
+                    uint64_t cb = (uint64_t)_PyJitV_trace_Const_of(ir, v.b).value;
+                    known_ptr = cb < Py_PTR_LIMIT;
+                    known_nonptr = !known_ptr;
+                }
+            }
+            if (known_nonptr) {
+                compare(c, k, v.a, v.b, CC_E);
+                return;
+            }
+            if (known_ptr) {
+                load_into(c, R11, v.b);
+                x64_xor_rr(&c->a, R11, use_gpr(c, v.a, R10));
+                x64_and_imm(&c->a, R11, ~(int32_t)Py_TAG_REFCNT);
+                test_done(c, k, CC_E);
+                return;
+            }
             load_into(c, R10, v.a);
             load_into(c, R11, v.b);
             x64_xor_rr(&c->a, R11, R10);    // r11 = a ^ b
@@ -2261,7 +2551,9 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_cmp_word(&c->a, r, tbits);
             uint32_t yes = x64_jcc_short_fwd(&c->a, CC_E);
             int64_t delta = (int64_t)(fbits - tbits);
-            if (delta >= INT32_MIN && delta <= INT32_MAX) {
+            if ((int64_t)tbits != (int32_t)(int64_t)tbits &&
+                (int64_t)fbits != (int32_t)(int64_t)fbits &&
+                delta >= INT32_MIN && delta <= INT32_MAX) {
                 x64_add_imm(&c->a, R11, (int32_t)delta);
                 x64_cmp_rr(&c->a, r, R11);
             }
@@ -2379,8 +2671,14 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 x64_movsd_store(&c->a, use_xmm(c, v.value, XMM_SCRATCH_A), R11, (int32_t)(8 * v.index));
             }
             else {
-                x64_store(&c->a, use_gpr(c, v.value, R10), R11, NO_INDEX, 1,
-                          (int32_t)(8 * v.index), 8);
+                int32_t imm;
+                if (const_imm32(c, v.value, &imm)) {
+                    x64_store_imm32(&c->a, imm, R11, NO_INDEX, 1, (int32_t)(8 * v.index), 8);
+                }
+                else {
+                    x64_store(&c->a, use_gpr(c, v.value, R10), R11, NO_INDEX, 1,
+                              (int32_t)(8 * v.index), 8);
+                }
             }
             return;
         }
@@ -2394,6 +2692,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         case _PyJIT_OP_trace_Loop:
             _PyJitCodegen_MovesToPhis(c, 0);
             _PyJitAsm_Bind(&c->a, c->loop_label);
+            _PyJitCodegen_ClearScratchCache(c);
             _PyJitTarget_CountPass(c);
             return;
         case _PyJIT_OP_trace_Phi:
@@ -2434,7 +2733,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 return;
             }
             _PyJitTarget_StressCheck(c, e);
-            int r = use_gpr(c, cond, R11);
+            int r = use_gpr(c, cond, R10);
             x64_test_rr(&c->a, r, r);
             x64_jcc(&c->a, CC_E, c->exits[e].label);
             return;
@@ -2573,14 +2872,24 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 #ifdef _Py_NO_GC_HEAD
             emit_list_maintain_tracking(c, v.l, v.item);
 #endif
-            int32_t imm;
+            int32_t imm, item_imm;
             int list = use_gpr(c, v.l, R10);
             x64_load(&c->a, R10, list, NO_INDEX, 1, (int32_t)offsetof(PyListObject, ob_item), 8, 0);
             if (const_imm32(c, v.i, &imm)) {
-                x64_store(&c->a, use_gpr(c, v.item, R11), R10, NO_INDEX, 1, imm * 8, 8);
+                if (const_imm32(c, v.item, &item_imm)) {
+                    x64_store_imm32(&c->a, item_imm, R10, NO_INDEX, 1, imm * 8, 8);
+                }
+                else {
+                    x64_store(&c->a, use_gpr(c, v.item, R11), R10, NO_INDEX, 1, imm * 8, 8);
+                }
             }
             else if (c->cur[v.i].where == _PyJIT_LOC_GPR) {
-                x64_store(&c->a, use_gpr(c, v.item, R11), R10, c->cur[v.i].reg, 8, 0, 8);
+                if (const_imm32(c, v.item, &item_imm)) {
+                    x64_store_imm32(&c->a, item_imm, R10, c->cur[v.i].reg, 8, 0, 8);
+                }
+                else {
+                    x64_store(&c->a, use_gpr(c, v.item, R11), R10, c->cur[v.i].reg, 8, 0, 8);
+                }
             }
             else {
                 _PyTRACE_FAIL(c, "%%%u: obj.ListPlaceItem at an index outside a register", k);

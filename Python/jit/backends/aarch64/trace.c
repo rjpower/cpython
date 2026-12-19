@@ -517,6 +517,13 @@ _PyJitTarget_Prologue(_PyJitCodegen *c)
               _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     a64_store(&c->a, args[1], A64_SP,
               _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+    int pt = _PyJitCodegen_PinnedThread(c);
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    if (pt >= 0) {
+        assert(pf >= 0 && pt != pf && pt != args[1]);
+        a64_mov_rr(&c->a, pt, args[0]);
+        a64_mov_rr(&c->a, pf, args[1]);
+    }
 }
 
 void
@@ -531,6 +538,13 @@ _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c)
               _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE), 8);
     a64_store(&c->a, args[1], A64_SP,
               _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8);
+    int pt = _PyJitCodegen_PinnedThread(c);
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    if (pt >= 0) {
+        assert(pf >= 0 && pt != pf && pt != args[1]);
+        a64_mov_rr(&c->a, pt, args[0]);
+        a64_mov_rr(&c->a, pf, args[1]);
+    }
 }
 
 void
@@ -539,9 +553,13 @@ _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
                               int fail_label)
 {
     /* Load canonical PyValue word from frame->slots[slot] into x17. */
-    a64_load(&c->a, A64_SCRATCH1, A64_SP,
-             _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
-    a64_load(&c->a, A64_SCRATCH1, A64_SCRATCH1,
+    int pf = _PyJitCodegen_PinnedFrame(c);
+    int fbase = pf >= 0 ? pf : A64_SCRATCH1;
+    if (pf < 0) {
+        a64_load(&c->a, A64_SCRATCH1, A64_SP,
+                 _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_FRAME), 8, 0);
+    }
+    a64_load(&c->a, A64_SCRATCH1, fbase,
              (int32_t)(offsetof(_PyInterpreterFrame, slots) + 8 * (size_t)slot),
              8, 0);
 

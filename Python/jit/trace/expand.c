@@ -11,7 +11,9 @@
  */
 
 #include "Python.h"
+#include "pycore_backoff.h"       // MAX_BACKOFF, BACKOFF_MASK, backoff_counter_is_unreachable
 #include "pycore_ceval.h"         // IR_COMPLETE_HEAD
+#include "pycore_feedback.h"      // FB_MEGA
 #include "pycore_frame.h"
 #include "pycore_object.h"
 #include "pycore_setobject.h"     // _PySet_Dummy
@@ -1168,6 +1170,29 @@ expand_cases(compiler *c, const _PyJitTplOp *op, int *block)
         }
         if (chosen >= info->ncases) {
             return refuse(c, "%s has no case %d", info->name, chosen);
+        }
+        /* Skip interpreter adaptive-specialization ticking inside compiled
+         * traces once feedback is shared, unreachable, megamorphic, or
+         * saturated at MAX_BACKOFF (or in production _PyTRACE_ON loops after
+         * warmup), avoiding an opaque C call and writes(Raw.*) alias barrier
+         * on every iteration while keeping early adaptation active in tests. */
+        if (op->op == _PyJIT_OP_fb_Tick && chosen == 0) {
+            const _PyFbHeader *fh = _PyTraceExpand_FbEntry(c);
+            if (fh != NULL) {
+                uint16_t cur_cnt = FT_ATOMIC_LOAD_UINT16_RELAXED(
+                    fh->counter.value_and_backoff);
+                PyInterpreterState *interp = _PyInterpreterState_GET();
+                int prod_trace = interp != NULL &&
+                    interp->ceval.jit_config.trace_mode == _PyTRACE_ON;
+                if (fh == _PyIR_FbEntry(c->act.words, IR_FB_SHARED) ||
+                    backoff_counter_is_unreachable(fh->counter) ||
+                    fh->state == FB_MEGA ||
+                    (cur_cnt & BACKOFF_MASK) >= MAX_BACKOFF ||
+                    prod_trace)
+                {
+                    return take_edge(c, op->aux + chosen, _PyJIT_NO_REF, block);
+                }
+            }
         }
 #if SIZEOF_VOID_P > 4 && defined(_Py_COMPACT_ASCII_OBJECT)
         if (op->op == _PyJIT_OP_obj_SetContains && n == 2) {

@@ -870,8 +870,8 @@ mj_record_cold_wb_flush(_PyJitCodegen *c, _PyJitZone *zone, MJWbEmit *wb,
 
 /* Return 1 if lowering instruction j preserves CPU flags (used to fuse
  * single-use flag-producing compares with a following Guard, SameBool, or
- * MJ_TERM_BRANCH across skipped ops, constants, uncounted RC ops, and
- * non-returning stores). */
+ * MJ_TERM_BRANCH across skipped ops, leaf-mode RC elision, and target-owned
+ * flag-preserving ops). */
 static int
 mj_ins_preserves_flags(const _PyJitCodegen *c, const _PyJitIR *ir,
                        const BlockAlloc *ba, uint32_t j, int leaf_mode)
@@ -879,58 +879,10 @@ mj_ins_preserves_flags(const _PyJitCodegen *c, const _PyJitIR *ir,
     if (ba != NULL && ba->skip != NULL && ba->skip[j]) {
         return 1;
     }
-    const _PyJitIns *ins = &ir->ins[j];
-    uint16_t op = ins->op;
-    if (op == _PyJIT_OP_trace_Const || op == _PyJIT_OP_trace_Phi ||
-        op == _PyJIT_OP_trace_Frame || op == _PyJIT_OP_trace_Thread) {
+    if (leaf_mode && (_PyJit_Ops[ir->ins[j].op].aspects & _PyJIT_ASPECT_RC) != 0) {
         return 1;
     }
-    if (leaf_mode && (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_RC) != 0) {
-        return 1;
-    }
-    if (op == _PyJIT_OP_own_Close) {
-        _PyJitRef v = _PyJitV_own_Close_of(ir, j).value;
-        if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
-            return 1;
-        }
-#ifndef Py_REF_DEBUG
-        if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const) {
-            /* Only zero or Py_OWNED_MASK-tagged (inline/immortal)
-             * constants are uncounted; counted heap constants emit dec/test
-             * which clobber EFLAGS. */
-            uint64_t bits = (uint64_t)ir->ins[v].imm;
-            if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
-                return 1;
-            }
-        }
-#endif
-        return 0;
-    }
-    if (op == _PyJIT_OP_own_Dup) {
-        _PyJitRef v = _PyJitV_own_Dup_of(ir, j).value;
-        if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
-            return 1;
-        }
-#ifndef Py_REF_DEBUG
-        if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const) {
-            /* Counted nonzero heap constants emit x64_inc_mem() in
-             * lower_mj_dup(), which clobbers EFLAGS. */
-            uint64_t bits = (uint64_t)ir->ins[v].imm;
-            if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
-                return 1;
-            }
-        }
-#endif
-        return 0;
-    }
-    if (op == _PyJIT_OP_trace_TplStore) {
-        return 1;
-    }
-    int wslot = -1;
-    if (mj_is_cur_frame_slot_store(ir, ins, &wslot) && !_PyJitCodegen_HasResult(ins)) {
-        return 1;
-    }
-    return 0;
+    return _PyMethodTarget_InsPreservesFlags(c, ir, j);
 }
 
 static int

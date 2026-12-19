@@ -587,6 +587,7 @@ PYTHON_OBJS=	\
 		Python/jit/trace/passes/rewrite.o \
 		Python/jit/trace/passes/share.o \
 		Python/jit/trace/passes/sink.o \
+		Python/jit/trace/passes/unroll.o \
 		Python/jit/trace/passes/verify.o \
 		Python/jit/trace/passes/vframe.o \
 		Python/interpconfig.o \
@@ -3845,6 +3846,9 @@ Python/jit/trace/passes/share.o: $(srcdir)/Python/jit/trace/passes/share.c $(JIT
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/passes/sink.o: $(srcdir)/Python/jit/trace/passes/sink.c $(JIT_TRACE_BASE_DEPS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
+Python/jit/trace/passes/unroll.o: $(srcdir)/Python/jit/trace/passes/unroll.c $(JIT_TRACE_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/passes/vframe.o: $(srcdir)/Python/jit/trace/passes/vframe.c $(JIT_TRACE_BUILD_DEPS)

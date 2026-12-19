@@ -32,8 +32,12 @@ typedef struct {
     const _PyIRWord *words;
     int nslots;
     _PyJitRef *home;
-    uint8_t *dirty;
+    _PyJitRef *mem_val;
     uint16_t *dirty_list;
+    uint8_t *dirty;
+    uint8_t *ever_written;
+    uint8_t *flushed_nonzero;
+    uint8_t *mem_state;
     int ndirty;
     /* A caller's: whether a row that ran Python since the enter may have
      * moved its return head (a monitoring walk) */
@@ -49,6 +53,10 @@ typedef struct {
      * owner the level holds until its materialization takes it */
     int virt;
     _PyJitRef func;
+    /* Whether any dirty owned word was recorded on this level since its last
+     * frame/full flush (so retire_level emits a clean flush snapshot even if
+     * all slots were later cleared back to MEM_ZERO). */
+    uint8_t had_dirty_owner;
 } level;
 
 struct frame_state {
@@ -87,6 +95,92 @@ enum {
     HOME_COMMITTED,         // stored by a trace.Flush since the trace wrote it
 };
 
+/* What frame memory currently holds for a slot (level.mem_state), used to
+ * elide redundant trace.Flush and exit stores when memory already matches. */
+enum {
+    MEM_UNKNOWN = 0,        // unknown contents in frame memory
+    MEM_ZERO = 1,           // frame slot in memory is provably PyValue_NULL (0)
+    MEM_VAL = 2,            // frame slot in memory holds uncounted non-object mem_val[slot]
+};
+
+static inline int
+is_const_zero_word(compiler *c, _PyJitRef r)
+{
+    return r < c->ir->nins && is_const(c, r) &&
+           c->ir->ins[r].rep == _PyJIT_REP_WORD && const_value(c, r) == 0;
+}
+
+static int
+is_dse_safe_val(compiler *c, _PyJitRef r)
+{
+    if (r == _PyJIT_NO_REF || r >= c->ir->nins) {
+        return 0;
+    }
+    if (c->ir->ins[r].rep != _PyJIT_REP_WORD || !uncounted(c, r)) {
+        return 0;
+    }
+    int k = kind_of(c, r);
+    return k == _PyJIT_KIND_INT || k == _PyJIT_KIND_FLOAT ||
+           k == _PyJIT_KIND_INDEX;
+}
+
+static int
+same_dse_val(compiler *c, _PyJitRef a, _PyJitRef b)
+{
+    if (a == _PyJIT_NO_REF || b == _PyJIT_NO_REF ||
+        a >= c->ir->nins || b >= c->ir->nins)
+    {
+        return 0;
+    }
+    if (a == b) {
+        return 1;
+    }
+    return is_const(c, a) && is_const(c, b) &&
+           c->ir->ins[a].rep == c->ir->ins[b].rep &&
+           const_value(c, a) == const_value(c, b);
+}
+
+static void
+dirty_remove(level *l, int slot)
+{
+    if (l->dirty[slot] == HOME_UNTOUCHED) {
+        return;
+    }
+    l->dirty[slot] = HOME_UNTOUCHED;
+    for (int i = 0; i < l->ndirty; i++) {
+        if (l->dirty_list[i] == (uint16_t)slot) {
+            for (int j = i; j + 1 < l->ndirty; j++) {
+                l->dirty_list[j] = l->dirty_list[j + 1];
+            }
+            l->ndirty--;
+            return;
+        }
+    }
+}
+
+static int
+alloc_level_slots(_PyJitZone *zone, level *l, int nslots)
+{
+    size_t bytes = (size_t)nslots * (2 * sizeof(_PyJitRef) + sizeof(uint16_t) + 4) + 32;
+    char *mem = _PyJitZone_Alloc(zone, bytes);
+    if (mem == NULL) {
+        return -1;
+    }
+    l->nslots = nslots;
+    l->home = (_PyJitRef *)mem;
+    l->mem_val = l->home + nslots;
+    l->dirty_list = (uint16_t *)(l->mem_val + nslots);
+    l->dirty = (uint8_t *)(l->dirty_list + nslots);
+    l->ever_written = l->dirty + nslots;
+    l->flushed_nonzero = l->ever_written + nslots;
+    l->mem_state = l->flushed_nonzero + nslots;
+    for (int i = 0; i < nslots; i++) {
+        l->home[i] = _PyJIT_NO_REF;
+        l->mem_val[i] = _PyJIT_NO_REF;
+    }
+    return 0;
+}
+
 /* The innermost level */
 #define TOP(c) (&(c)->fs->lv[(c)->act.depth])
 
@@ -106,20 +200,17 @@ _PyTraceState_New(compiler *c, PyCodeObject *code)
 {
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
     c->fs = _PyJitZone_Alloc(c->zone, sizeof(struct frame_state));
-    char *mem = _PyJitZone_Alloc(
-        c->zone, (size_t)nslots * (sizeof(_PyJitRef) + sizeof(uint16_t) + 1) + 16);
-    if (c->fs == NULL || mem == NULL) {
-        c->fs = NULL;
+    if (c->fs == NULL) {
         return -1;
     }
     memset(c->fs, 0, sizeof(*c->fs));
     level *root = &c->fs->lv[0];
     root->code = code;
     root->words = code->_co_exec->words;
-    root->nslots = nslots;
-    root->home = (_PyJitRef *)mem;
-    root->dirty_list = (uint16_t *)(root->home + nslots);
-    root->dirty = (uint8_t *)(root->dirty_list + nslots);
+    if (alloc_level_slots(c->zone, root, nslots) < 0) {
+        c->fs = NULL;
+        return -1;
+    }
     c->act.depth = 0;
     sync_act(c);
     return 0;
@@ -145,8 +236,12 @@ _PyTraceState_Begin(compiler *c)
     c->fs->push_frame = _PyJIT_NO_REF;
     for (int i = 0; i < c->act.nslots; i++) {
         TOP(c)->home[i] = _PyJIT_NO_REF;
+        TOP(c)->mem_val[i] = _PyJIT_NO_REF;
     }
     memset(TOP(c)->dirty, 0, c->act.nslots);
+    memset(TOP(c)->ever_written, 0, c->act.nslots);
+    memset(TOP(c)->flushed_nonzero, 0, c->act.nslots);
+    memset(TOP(c)->mem_state, 0, c->act.nslots);
     TOP(c)->ndirty = 0;
 }
 
@@ -185,22 +280,76 @@ void
 _PyTraceState_DirtyLevelHome(compiler *c, int lev, int slot)
 {
     level *l = &c->fs->lv[lev];
+    l->ever_written[slot] = 1;
     if (l->dirty[slot] == HOME_UNTOUCHED) {
         l->dirty_list[l->ndirty++] = (uint16_t)slot;
     }
     l->dirty[slot] = HOME_DIRTY;
+    _PyJitRef hv = l->home[slot];
+    if (hv < c->ir->nins && c->ir->ins[hv].rep == _PyJIT_REP_WORD &&
+        c->ir->ins[hv].own == _PyJIT_OWN_OWNED)
+    {
+        l->had_dirty_owner = 1;
+    }
 }
 
 int
 _PyTraceState_LevelWritten(compiler *c, int lev, int slot)
 {
-    return c->fs->lv[lev].dirty[slot] != HOME_UNTOUCHED;
+    return c->fs->lv[lev].ever_written[slot] != 0;
 }
 
 int
 _PyTraceState_RootWritten(compiler *c, int slot)
 {
     return _PyTraceState_LevelWritten(c, 0, slot);
+}
+
+int
+_PyTraceState_RootFlushedNonZero(compiler *c, int slot)
+{
+    return c->fs->lv[0].flushed_nonzero[slot] != 0;
+}
+
+void
+_PyTraceState_InitMemZero(compiler *c, int slot)
+{
+    level *l = &c->fs->lv[0];
+    l->mem_state[slot] = MEM_ZERO;
+    l->mem_val[slot] = _PyJIT_NO_REF;
+}
+
+void
+_PyTraceState_InvalidateMemSlot(compiler *c, int slot)
+{
+    level *l = TOP(c);
+    if (slot >= 0 && slot < l->nslots) {
+        l->mem_state[slot] = MEM_UNKNOWN;
+        l->mem_val[slot] = _PyJIT_NO_REF;
+    }
+}
+
+void
+_PyTraceState_InvalidateRootMem(compiler *c, int keep_cleared_zero,
+                                const uint8_t *cleared,
+                                const uint8_t *flushed_nonzero)
+{
+    level *l = &c->fs->lv[0];
+    for (int slot = 0; slot < l->nslots; slot++) {
+        if (keep_cleared_zero && cleared[slot] && !flushed_nonzero[slot] &&
+            l->mem_state[slot] == MEM_ZERO)
+        {
+            continue;
+        }
+        l->mem_state[slot] = MEM_UNKNOWN;
+        l->mem_val[slot] = _PyJIT_NO_REF;
+    }
+}
+
+int
+_PyTraceState_RootMemIsZero(compiler *c, int slot)
+{
+    return c->fs->lv[0].mem_state[slot] == MEM_ZERO;
 }
 
 int
@@ -236,13 +385,26 @@ _PyTraceState_SetHome(compiler *c, int slot, _PyJitRef r)
     }
     level *l = TOP(c);
     l->home[slot] = r;
+    l->ever_written[slot] = 1;
     if (c->w.nwrote < MAX_PENDING) {
         c->w.wrote[c->w.nwrote++] = (uint16_t)slot;
+    }
+    if ((l->mem_state[slot] == MEM_ZERO && is_const_zero_word(c, r)) ||
+        (l->mem_state[slot] == MEM_VAL && same_dse_val(c, r, l->mem_val[slot])))
+    {
+        dirty_remove(l, slot);
+        return;
     }
     if (l->dirty[slot] == HOME_UNTOUCHED) {
         l->dirty_list[l->ndirty++] = (uint16_t)slot;
     }
     l->dirty[slot] = HOME_DIRTY;
+    _PyJitRef hv = l->home[slot];
+    if (hv < c->ir->nins && c->ir->ins[hv].rep == _PyJIT_REP_WORD &&
+        c->ir->ins[hv].own == _PyJIT_OWN_OWNED)
+    {
+        l->had_dirty_owner = 1;
+    }
 }
 
 /* Load slot's value from level lev's frame and guard the kind of its logged
@@ -500,13 +662,12 @@ flush(compiler *c, int window)
     }
     int stores = 0;
     for (int d = 0; d <= c->act.depth; d++) {
-        const level *l = &c->fs->lv[d];
-        for (int i = 0; i < l->ndirty; i++) {
+        level *l = &c->fs->lv[d];
+        for (int i = 0; i < l->ndirty; ) {
             int slot = l->dirty_list[i];
             /* The slot is to hold the word: the flush stores the box,
              * and the committed home is that word */
             if (l->dirty[slot] == HOME_DIRTY && flush_stores(c, window, d, slot)) {
-                stores++;
                 l->home[slot] = word_of(c, l->home[slot]);
                 if (failed(c)) {
                     return -1;
@@ -515,10 +676,24 @@ flush(compiler *c, int window)
                     return refuse(c, "a flush of slot %d of frame %d, whose value is not "
                                   "a word", slot, d);
                 }
+                _PyJitRef w = l->home[slot];
+                if ((l->mem_state[slot] == MEM_ZERO && is_const_zero_word(c, w)) ||
+                    (l->mem_state[slot] == MEM_VAL && same_dse_val(c, w, l->mem_val[slot])))
+                {
+                    dirty_remove(l, slot);
+                    continue;
+                }
+                if (!is_const_zero_word(c, w)) {
+                    l->flushed_nonzero[slot] = 1;
+                }
+                stores++;
             }
+            i++;
         }
     }
-    if (window != _PyTRACE_FLUSH_ALL && stores == 0) {
+    int need_retire_sync = (window == _PyTRACE_FLUSH_FRAME &&
+                            TOP(c)->had_dirty_owner);
+    if (window != _PyTRACE_FLUSH_ALL && stores == 0 && !need_retire_sync) {
         return 0;
     }
     uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_BEFORE, c->w.entry->word, 1);
@@ -528,11 +703,29 @@ flush(compiler *c, int window)
     emit_node(c, _PyJitB_trace_Flush(window), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
     c->fs->nflush++;
     for (int d = 0; d <= c->act.depth; d++) {
-        const level *l = &c->fs->lv[d];
+        level *l = &c->fs->lv[d];
+        if (window == _PyTRACE_FLUSH_ALL ||
+            (window == _PyTRACE_FLUSH_FRAME && d == c->act.depth))
+        {
+            l->had_dirty_owner = 0;
+        }
         for (int i = 0; i < l->ndirty; i++) {
             int slot = l->dirty_list[i];
             if (l->dirty[slot] == HOME_DIRTY && flush_stores(c, window, d, slot)) {
                 l->dirty[slot] = HOME_COMMITTED;
+                _PyJitRef w = l->home[slot];
+                if (is_const_zero_word(c, w)) {
+                    l->mem_state[slot] = MEM_ZERO;
+                    l->mem_val[slot] = _PyJIT_NO_REF;
+                }
+                else if (is_dse_safe_val(c, w)) {
+                    l->mem_state[slot] = MEM_VAL;
+                    l->mem_val[slot] = w;
+                }
+                else {
+                    l->mem_state[slot] = MEM_UNKNOWN;
+                    l->mem_val[slot] = _PyJIT_NO_REF;
+                }
             }
         }
     }
@@ -568,8 +761,20 @@ int
 _PyTraceState_AfterPython(compiler *c, uint16_t snap)
 {
     for (int lev = c->act.depth; lev >= 0; lev--) {
+        level *lv = &c->fs->lv[lev];
         if (lev < c->act.depth) {
-            c->fs->lv[lev].python = 1;
+            lv->python = 1;
+        }
+        /* Conservatively invalidate frame-memory knowledge for locals that
+         * reentrant Python could observe or modify via f_locals. */
+        int nloc = lv->code->co_nlocalsplus;
+        if (nloc > lv->nslots) {
+            nloc = lv->nslots;
+        }
+        for (int s = 0; s < nloc; s++) {
+            lv->mem_state[s] = MEM_UNKNOWN;
+            lv->mem_val[s] = _PyJIT_NO_REF;
+            lv->flushed_nonzero[s] = 1;
         }
         _PyJitRef d = emit_node(c, _PyJitB_obj_LoadField(c->fs->lv[lev].frame,
                                                              _PyJIT_NO_REF,
@@ -1094,9 +1299,7 @@ push_level(compiler *c, _PyJitRef f, PyCodeObject *code, int bound,
         .return_slot = return_slot, .call_word = call_word, .ret_word = ret_word,
         .complete = complete, .nlocals = (uint16_t)code->co_nlocalsplus});
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
-    char *mem = lframe < 0 ? NULL : _PyJitZone_Alloc(
-        c->zone, (size_t)nslots * (sizeof(_PyJitRef) + sizeof(uint16_t) + 1) + 16);
-    if (mem == NULL) {
+    if (lframe < 0) {
         (void)refuse(c, "no memory");
         return NULL;
     }
@@ -1107,13 +1310,11 @@ push_level(compiler *c, _PyJitRef f, PyCodeObject *code, int bound,
     nl->bound = bound;
     nl->code = code;
     nl->words = code->_co_exec->words;
-    nl->nslots = nslots;
     nl->lframe = (uint16_t)lframe;
-    nl->home = (_PyJitRef *)mem;
-    nl->dirty_list = (uint16_t *)(nl->home + nslots);
-    nl->dirty = (uint8_t *)(nl->dirty_list + nslots);
-    for (int i = 0; i < nslots; i++) {
-        nl->home[i] = _PyJIT_NO_REF;
+    if (alloc_level_slots(c->zone, nl, nslots) < 0) {
+        c->act.depth--;
+        (void)refuse(c, "no memory");
+        return NULL;
     }
     sync_act(c);
     return nl;
@@ -1227,6 +1428,19 @@ _PyTraceState_EnterCallee(compiler *c, _PyJitRef f, int dst, int complete)
     }
     nl->virt = virt;
     nl->func = virt ? c->fs->push_func : _PyJIT_NO_REF;
+    /* Freshly allocated frames start with non-const, non-free, non-bound slots
+     * zeroed in memory (frame.Allocate / frame.Materialize). */
+    const _PyCodeExec *exec = code->_co_exec;
+    int bslots = nl->bound ? bound_slots(code) : 0;
+    for (int slot = 0; slot < nl->nslots; slot++) {
+        int is_const_slot = slot >= exec->const_first &&
+                            slot < exec->const_first + exec->nconst;
+        int is_free = slot < code->co_nlocalsplus &&
+                      (_PyLocals_GetKind(code->co_localspluskinds, slot) & CO_FAST_FREE) != 0;
+        if (!is_const_slot && !is_free && slot >= bslots) {
+            nl->mem_state[slot] = MEM_ZERO;
+        }
+    }
     /* The pushed arguments of an exact call are dirty homes */
     for (int i = 0; i < c->fs->npush; i++) {
         int slot = c->fs->push_slot[i];
@@ -1238,6 +1452,7 @@ _PyTraceState_EnterCallee(compiler *c, _PyJitRef f, int dst, int complete)
         }
         nl->home[slot] = c->fs->push_value[i];
         nl->dirty[slot] = HOME_DIRTY;
+        nl->ever_written[slot] = 1;
     }
     _PyTraceState_ClearPush(c);
     c->fs->recursion_left = _PyJIT_NO_REF;

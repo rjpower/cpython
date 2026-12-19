@@ -418,7 +418,14 @@ elided_reads(pass_check *pc, _PyJitRef cond, uint32_t k)
         const _PyJitIns *ins = &ir->ins[x];
         _PyJitMemAccess ma;
         if (_PyJitIR_MemAccess(ir, x, &ma) && ma.role == _PyJIT_MEM_LOAD) {
-            uint32_t w = mem_write_between(pc, &ma, x, x, k, pc->loop);
+            /* A write between x and cond happened before cond was even
+             * computed/guarded (e.g. RangeIter.start loaded as local i, then
+             * updated by ForIter before any bounds guard on i).  Only writes
+             * after cond (or after x when x crosses trace.Loop) can invalidate
+             * an elided guard on cond. */
+            uint32_t from = (pc->loop != UINT32_MAX && x < pc->loop && k >= pc->loop)
+                ? x : (cond > x ? cond : x);
+            uint32_t w = mem_write_between(pc, &ma, x, from, k, pc->loop);
             if (w != UINT32_MAX) {
                 const char *name = ma.kind == _PyJIT_MEMKIND_FIELD
                     ? _PyJit_Fields[ma.field].name : _PyJit_Ops[ins->op].name;

@@ -270,9 +270,10 @@ class FoldTests(unittest.TestCase):
                 body = [ins for _, line in loop_lines(trace) for ins in line]
                 made = [ins.split(" = ")[0] for ins in body if f"= {product} " in ins]
                 summed = [ins for ins in body if f"= {total} " in ins]
-                self.assertEqual(len(made), 1, trace)
-                self.assertEqual(len(summed), 1, trace)
-                self.assertIn(f"{total} {made[0]},", summed[0])
+                self.assertIn(len(made), (1, 2, 4), trace)
+                self.assertEqual(len(summed), len(made), trace)
+                for m, s in zip(made, summed):
+                    self.assertIn(f"{total} {m},", s)
 
 
 FLOAT_LOOPS = """

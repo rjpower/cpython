@@ -102,6 +102,7 @@ _PyTraceCarry_Analyze(compiler *c)
     carry_level *root = &carry->lv[0];
     for (int slot = 0; slot < root->nslots; slot++) {
         root->written[slot] = (uint8_t)_PyTraceState_RootWritten(c, slot);
+        root->flushed_nonzero[slot] = (uint8_t)_PyTraceState_RootFlushedNonZero(c, slot);
         _PyJitRef h = _PyTraceState_Home(c, slot);
         if (!root->written[slot] || h == _PyJIT_NO_REF) {
             continue;

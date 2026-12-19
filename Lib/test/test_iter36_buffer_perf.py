@@ -217,9 +217,17 @@ class TestUnadaptedTraceBufferSetItem(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
         combined = res.stdout + res.stderr
-        self.assertIn("obj.BufferGet1D", combined)
-        self.assertIn("obj.BufferSet1D", combined)
-        self.assertIn("Type.version", combined)
+        has_inline = (
+            "mem.Load64" in combined
+            and "mem.Store64" in combined
+            and "Object.type" in combined
+        )
+        has_helper = (
+            "obj.BufferGet1D" in combined
+            and "obj.BufferSet1D" in combined
+            and "Type.version" in combined
+        )
+        self.assertTrue(has_inline or has_helper, combined)
 
 
 class TestBufferFormatFastAndPrefixedPaths(unittest.TestCase):

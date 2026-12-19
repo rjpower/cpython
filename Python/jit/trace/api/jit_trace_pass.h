@@ -144,6 +144,9 @@ typedef struct {
     const _PyTraceRoots *roots;
     int skip_home_keepers;
     _PyTraceFieldWrites field[_PyJIT_FIELD_COUNT];
+    /* Raw buffer element stores (mem.Store* outside trace.Slot) and
+     * wholesale container-mutating calls that may alias raw buffer loads. */
+    _PyTraceWriteList raw_writes;
     /* Open addressing by (field, object, index key) */
     _PyTraceWriteKey *keys;
     uint32_t nkeys, keys_cap;
@@ -186,6 +189,7 @@ typedef struct _PyTracePass {
     _PyJitRef *members, *members_next, *members_tail;
     void *inserts;              // InsertBefore's instructions
     uint32_t ninserts, inserts_cap;
+    _PyJitIR *replacement;      // optional full-IR replacement (e.g. passes/unroll.c)
     int edited;
     /* Why the pass failed: a memory failure, or the verifier's message */
     char *why;
@@ -275,7 +279,8 @@ enum {
     _PyTRACE_PASS_PEEL = 1 << 9,        // loop peeling: invariant code motion
     _PyTRACE_PASS_SINK = 1 << 10,       // allocations that nothing but their fields sees
     _PyTRACE_PASS_VFRAME = 1 << 11,     // inlined frames that stay virtual until an escape
-    _PyTRACE_PASS_ALL = (1 << 12) - 1,
+    _PyTRACE_PASS_UNROLL = 1 << 12,     // cost-directed steady-state loop unrolling
+    _PyTRACE_PASS_ALL = (1 << 13) - 1,
 };
 
 /* A pass in the registry (Python/jit/trace/passes/pass.c) */
@@ -293,6 +298,7 @@ extern int _PyTracePass_Dce(_PyTracePass *p);          // trace/passes/dce.c
 extern int _PyTracePass_Nan(_PyTracePass *p);          // trace/passes/nan.c
 extern int _PyTracePass_Share(_PyTracePass *p);        // trace/passes/share.c
 extern int _PyTracePass_Sink(_PyTracePass *p);         // trace/passes/sink.c
+extern int _PyTracePass_Unroll(_PyTracePass *p);       // trace/passes/unroll.c
 
 /* A virtual object (Python/jit/trace/passes/sink.c): an allocation, here an op whose
  * table entry is fresh, that no instruction sees but its own field stores
@@ -414,6 +420,18 @@ typedef struct {
     uint8_t used, dead;
 } _PyTraceMemEntry;
 
+/* Cached raw memory load (mem.Load{8,16,32,64}) keyed by (op, rep, base,
+ * offset) for emit-time load CSE and peeled-loop invariant hoisting. */
+typedef struct {
+    uint16_t op;
+    uint8_t rep;
+    uint8_t used, dead;
+    _PyJitRef base;
+    int64_t offset;
+    _PyJitRef value;
+    uint32_t at;
+} _PyTraceRawMemEntry;
+
 /* An instruction before a peeled loop's trace.Loop: invariant, and read by
  * a value the loop took */
 #define _PyTRACE_INV_YES 1
@@ -431,6 +449,8 @@ typedef struct _PyTraceEmitter {
     uint32_t cse_cap, cse_used;
     _PyTraceMemEntry *mem;      // open addressing by access
     uint32_t mem_cap, mem_used;
+    _PyTraceRawMemEntry *raw_mem;  // open addressing by raw load (op, rep, base, offset)
+    uint32_t raw_mem_cap, raw_mem_used;
     /* A peeled loop: the peeled iteration's first instruction, or
      * UINT32_MAX; from trace.Loop, by instruction before it, _PyTRACE_INV_*
      * bits */
@@ -503,6 +523,9 @@ extern _PyJitRef _PyTraceRule_Forward(_PyTraceEmitter *em, _PyJitIns *proto,
                                         _PyJitRef *args);
 extern _PyJitRef _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto,
                                         _PyJitRef *args);
+extern _PyJitRef _PyTraceMem_RawLoadCse(_PyTraceEmitter *em,
+                                        const _PyJitIns *proto,
+                                        const _PyJitRef *args);
 extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k);
 /* Before the analyses add store k: its keeper, the borrowed load of the
  * same access that the field still holds, if the trace knows one */

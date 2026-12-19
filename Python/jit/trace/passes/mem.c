@@ -254,10 +254,114 @@ _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k)
     }
 }
 
+static inline int
+is_raw_load_op(uint16_t op)
+{
+    return _PyJit_Ops[op].mem_kind == _PyJIT_MEMKIND_RAW &&
+           _PyJit_Ops[op].mem_role == _PyJIT_MEM_LOAD;
+}
+
+static uint32_t
+hash_raw_load(uint16_t op, uint8_t rep, _PyJitRef base, int64_t offset)
+{
+    uint64_t h = ((uint64_t)op << 24 | (uint64_t)rep << 16 | base) * 0x9E3779B97F4A7C15ULL;
+    h ^= (uint64_t)offset * 0xC2B2AE3D27D4EB4FULL;
+    return (uint32_t)(h ^ (h >> 29));
+}
+
+static _PyTraceRawMemEntry *
+raw_mem_slot(_PyTraceEmitter *em, uint16_t op, uint8_t rep, _PyJitRef base,
+             int64_t offset)
+{
+    uint32_t h = hash_raw_load(op, rep, base, offset) & (em->raw_mem_cap - 1);
+    while (em->raw_mem[h].used &&
+           !(em->raw_mem[h].op == op && em->raw_mem[h].rep == rep &&
+             em->raw_mem[h].base == base && em->raw_mem[h].offset == offset))
+    {
+        h = (h + 1) & (em->raw_mem_cap - 1);
+    }
+    return &em->raw_mem[h];
+}
+
+static int
+raw_mem_grow(_PyTraceEmitter *em)
+{
+    uint32_t old_cap = em->raw_mem_cap;
+    _PyTraceRawMemEntry *old = em->raw_mem;
+    uint32_t cap = old_cap ? old_cap * 2 : 128;
+    em->raw_mem = _PyJitZone_Alloc(em->ir->zone, cap * sizeof(_PyTraceRawMemEntry));
+    if (em->raw_mem == NULL) {
+        em->raw_mem = old;
+        return -1;
+    }
+    em->raw_mem_cap = cap;
+    for (uint32_t i = 0; i < old_cap; i++) {
+        if (old[i].used) {
+            *raw_mem_slot(em, old[i].op, old[i].rep, old[i].base, old[i].offset) = old[i];
+        }
+    }
+    return 0;
+}
+
+static int
+raw_mem_add(_PyTraceEmitter *em, uint16_t op, uint8_t rep, _PyJitRef base,
+            int64_t offset, _PyJitRef value, uint32_t at)
+{
+    if (em->raw_mem_used * 2 >= em->raw_mem_cap && raw_mem_grow(em) < 0) {
+        return -1;
+    }
+    _PyTraceRawMemEntry *e = raw_mem_slot(em, op, rep, base, offset);
+    em->raw_mem_used += !e->used;
+    *e = (_PyTraceRawMemEntry){op, rep, 1, 0, base, offset, value, at};
+    return 0;
+}
+
+_PyJitRef
+_PyTraceMem_RawLoadCse(_PyTraceEmitter *em, const _PyJitIns *proto,
+                       const _PyJitRef *args)
+{
+    if (!is_raw_load_op(proto->op) || proto->own == _PyJIT_OWN_OWNED ||
+        proto->nargs != 1 || em->raw_mem_cap == 0)
+    {
+        return _PyTRACE_RULE_NEXT;
+    }
+    uint8_t rep = proto->rep != _PyJIT_REP_NONE
+        ? proto->rep : _PyJitIR_DeclaredRep(em->ir, proto, args);
+    _PyJitRef base = _PyTraceRoots_Word(&em->roots, args[0]);
+    _PyTraceRawMemEntry *e = raw_mem_slot(em, proto->op, rep, base, proto->imm);
+    if (!e->used || e->dead) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    if (em->loop != UINT32_MAX && e->at < em->loop &&
+        !(em->inv != NULL && (em->inv[e->at] & _PyTRACE_INV_YES)))
+    {
+        e->dead = 1;
+        return _PyTRACE_RULE_NEXT;
+    }
+    _PyJitMemAccess ma;
+    if (!_PyJitIR_MemAccess(em->ir, e->at, &ma) || ma.role != _PyJIT_MEM_LOAD ||
+        _PyTraceWrites_MemBetween(&em->writes, &ma, e->at, e->at, UINT32_MAX,
+                                  UINT32_MAX, NULL) != UINT32_MAX)
+    {
+        e->dead = 1;
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.loads_cse++;
+    return e->value;
+}
+
 int
 _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k)
 {
     const _PyJitIns *ins = &em->ir->ins[k];
+    if (is_raw_load_op(ins->op)) {
+        if (ins->own == _PyJIT_OWN_OWNED || ins->nargs != 1) {
+            return 0;
+        }
+        _PyJitRef base = _PyTraceRoots_Word(
+            &em->roots, _PyJitIR_Operands(em->ir, ins)[0]);
+        return raw_mem_add(em, ins->op, ins->rep, base, ins->imm, k, k);
+    }
     switch (ins->op) {
         case _PyJIT_OP_trace_Loop:
             em->loop = k;

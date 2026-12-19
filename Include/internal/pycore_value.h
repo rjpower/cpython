@@ -1922,6 +1922,54 @@ _Py_TryIncrefCompareValue(PyValue *src, PyValueBorrow v, PyValue *out)
 }
 #endif
 
+/* The count that ref owns is dropped, as PyValue_XCLOSE() drops it, but an
+ * object that this leaves with no count is not deallocated: the result is
+ * true, and the caller gives the object its last count back
+ * (_PyValue_RestoreLast()) before any code runs, then closes it once no
+ * code that the close could run may observe a half-done write.  The count
+ * must be back before any code runs: a finalizer may collect garbage, which
+ * must not find an object with no count.  The fast path is the decrement
+ * and test of PyValue_XCLOSE().  The free-threaded build closes at once. */
+static inline Py_ALWAYS_INLINE bool
+_PyValue_DropNoDealloc(PyValue ref)
+{
+#ifdef Py_GIL_DISABLED
+    PyValue_XCLOSE(ref);
+    return false;
+#else
+    if (!PyValue_RefcountOnObject(ref)) {
+        return false;
+    }
+    PyObject *op = BITS_TO_PTR(ref);
+    assert(!_Py_IsStaticImmortal(op));
+#ifdef Py_REF_DEBUG
+    if (op->ob_refcnt <= 0) {
+        _Py_NegativeRefcount(__FILE__, __LINE__, op);
+    }
+#endif
+    if (Py_UNLIKELY(--op->ob_refcnt == 0)) {
+        return true;
+    }
+#ifdef Py_REF_DEBUG
+    if (!_Py_IsImmortal(op)) {
+        _Py_DECREF_DecRefTotal();
+    }
+#endif
+    _Py_DECREF_STAT_INC();
+    return false;
+#endif
+}
+
+/* The last count of an object that _PyValue_DropNoDealloc() left with none,
+ * which ref owns again */
+static inline void
+_PyValue_RestoreLast(PyValue ref)
+{
+    PyObject *op = BITS_TO_PTR(ref);
+    assert(op->ob_refcnt == 0);
+    op->ob_refcnt = 1;
+}
+
 #ifdef __cplusplus
 }
 #endif

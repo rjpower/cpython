@@ -2926,6 +2926,39 @@ _PyMethodPlan_CodeMayFastTuple2(const _PyCodeExec *exec)
     return code_may_fast_tuple2_rec(exec, 0);
 }
 
+/* Classify a loop header as active unless the function has profile data and
+ * every feedback site inside the loop body is still untouched FB_COLD
+ * (meaning heat came only from entries, not backedge execution). */
+static int
+estimate_loop_is_active(const _PyCodeExec *exec, const _PyIRWord *words,
+                        const _PyFbHeader *shared_fb, uint16_t warmup,
+                        uint32_t w)
+{
+    int hdr = _PyIR_StaticTarget(words, w);
+    if (hdr < 0 || (uint32_t)hdr >= w) {
+        return 1;
+    }
+    int saw_fb = 0;
+    for (uint32_t u = (uint32_t)hdr; u < w; ) {
+        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
+        if (ulen == 0) {
+            break;
+        }
+        const _PyFbHeader *ufb = _PyIR_InstrFeedback(
+            exec->code, exec, &words[u]);
+        if (ufb != NULL && ufb != shared_fb) {
+            saw_fb = 1;
+            if (ufb->state != FB_COLD || ufb->jit_missed ||
+                ufb->counter.value_and_backoff != warmup)
+            {
+                return 1;
+            }
+        }
+        u += ulen;
+    }
+    return !saw_fb;
+}
+
 /* Lightweight O(nwords) pre-expansion compilation cost estimate over
  * exec->words.  Runs without constructing an expanded CFG or allocating zone
  * memory, so core/policy.c can detect functions whose RegCFG word mix will
@@ -2986,39 +3019,8 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
             if (out->loop_headers < UINT16_MAX) {
                 out->loop_headers++;
             }
-            /* Classify a loop header as active unless the function has
-             * profile data and every feedback site inside the loop body is
-             * still untouched FB_COLD (meaning heat came only from entries,
-             * not backedge execution). */
-            int loop_active = 1;
-            if (has_profile) {
-                int hdr = _PyIR_StaticTarget(words, w);
-                if (hdr >= 0 && (uint32_t)hdr < w) {
-                    int saw_fb = 0;
-                    int body_warm = 0;
-                    for (uint32_t u = (uint32_t)hdr; u < w; ) {
-                        uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
-                        if (ulen == 0) {
-                            break;
-                        }
-                        const _PyFbHeader *ufb = _PyIR_InstrFeedback(
-                            exec->code, exec, &words[u]);
-                        if (ufb != NULL && ufb != shared_fb) {
-                            saw_fb = 1;
-                            if (ufb->state != FB_COLD || ufb->jit_missed ||
-                                ufb->counter.value_and_backoff != warmup)
-                            {
-                                body_warm = 1;
-                                break;
-                            }
-                        }
-                        u += ulen;
-                    }
-                    if (saw_fb && !body_warm) {
-                        loop_active = 0;
-                    }
-                }
-            }
+            int loop_active = !has_profile ||
+                estimate_loop_is_active(exec, words, shared_fb, warmup, w);
             if (loop_active && out->active_loop_headers < UINT16_MAX) {
                 out->active_loop_headers++;
             }

@@ -34,7 +34,6 @@
 #include "pycore_pyhash.h"
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
-#include "pycore_rop_rows.h"
 #include "pycore_runtime.h"
 #include "pycore_setobject.h"
 #include "pycore_tuple.h"

@@ -154,7 +154,8 @@ _PyValue_FromDoubleNaN(double value)
     if (op == NULL) {
         op = PyObject_Malloc(sizeof(PyFloatObject));
         if (op == NULL) {
-            return (PyValue){ (uintptr_t)&_PyFloat_NaN[signbit(value) != 0] | Py_TAG_REFCNT };
+            return _PyValue_PointerSteal(
+                (PyObject *)&_PyFloat_NaN[signbit(value) != 0]);
         }
         _PyObject_InitKnownGC((PyObject *)op, &PyFloat_Type, false);
     }

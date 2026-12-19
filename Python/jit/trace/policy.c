@@ -338,7 +338,7 @@ is_residual_call_op(uint16_t op)
 #  define _PyTRACE_CODE_LEN_SCALE 1u
 #endif
 #define _PyTRACE_MAX_ROOT_CODE_LEN      (36864u * _PyTRACE_CODE_LEN_SCALE)
-#define _PyTRACE_HEAVY_SPILLS           48u
+#define _PyTRACE_HEAVY_SPILLS           36u
 #define _PyTRACE_MAX_REAL_FRAMES        3u
 #define _PyTRACE_REAL_FRAME_CODE_LEN        (16384u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_MAT_RESIDUAL_CODE_LEN      (8192u * _PyTRACE_CODE_LEN_SCALE)
@@ -2025,23 +2025,42 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     uint64_t now = _PyTrace_TreeCompletedIterations(&root->base);
     uint64_t iterations = now - prev_seen;
     root->seen_iters = now;
+    uint64_t prev_linked = root->seen_linked;
+    uint64_t linked = _PyTrace_TreeLinkedExits(&root->base);
+    uint64_t window_linked = linked >= prev_linked ? (linked - prev_linked) : 0;
+    root->seen_linked = linked;
     uint64_t min_iters = (uint64_t)_PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
-    if (mgr->use_heat_gate && prev_seen < 65536u) {
-        min_iters = (uint64_t)_PyTRACE_HEAT_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
+    int linked_churn = 0;
+    if (mgr->use_heat_gate) {
+        if (prev_seen < 65536u) {
+            min_iters = (uint64_t)_PyTRACE_HEAT_THRASH_ITERS *
+                        _PyTRACE_THRASH_WINDOW;
+        }
         if (root->base.nsides >= 1) {
-            uint64_t linked = _PyTrace_TreeLinkedExits(&root->base);
-            if (linked * 2u > now) {
+            /* After the initial 65536-iteration probation window, retire
+             * non-inlined trace trees that exit to linked side traces on >80%
+             * of completed iterations: each linked exit pays a frame
+             * transition where displaced Method JIT executes an in-loop
+             * branch. */
+            if (!root->base.has_inlined &&
+                prev_seen >= 65536u &&
+                iterations >= _PyTRACE_THRASH_WINDOW &&
+                window_linked * 5u > iterations * 4u)
+            {
+                linked_churn = 1;
+            }
+            if (window_linked * 2u > iterations) {
                 min_iters = (uint64_t)_PyTRACE_HEAT_SIDE_THRASH_ITERS *
                             _PyTRACE_THRASH_WINDOW;
             }
         }
     }
-    if (!early_thrash && iterations >= min_iters) {
+    if (!early_thrash && !linked_churn && iterations >= min_iters) {
         return 0;
     }
     _PyTraceEntry *entry = root->base.owner;
     uint32_t demote_word = UINT32_MAX;
-    int demoted = !early_thrash
+    int demoted = (!early_thrash && !linked_churn)
                   ? find_thrashing_call_word(root, entry, &demote_word) : 0;
     mgr->aborts[_PyTrace_ABORT_THRASH]++;
     _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_EXITS);
@@ -2056,6 +2075,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     }
     int severe = mgr->use_heat_gate &&
                  (early_thrash ||
+                  linked_churn ||
                   root->base.nsides >= 2 ||
                   iterations < _PyTRACE_SEVERE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW);
     if (++entry->retired >= _PyTRACE_MAX_RETIREMENTS || severe) {

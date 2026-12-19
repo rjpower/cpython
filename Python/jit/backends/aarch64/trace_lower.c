@@ -913,7 +913,12 @@ lower_slot(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     int32_t at = (int32_t)(c->slots_off + c->slot_next);
     c->slot_next += (uint32_t)_Py_SIZE_ROUND_UP(size, 16);
     assert(c->slot_next <= c->slots_size);
+    uint64_t needs_zero = 0;
+    int have_mask = _PyJitCodegen_SlotZeroMask(c->ir, k, size, &needs_zero);
     for (int64_t i = 0; i < size; i += 8) {
+        if (have_mask && !(needs_zero & ((uint64_t)1 << (uint32_t)(i / 8)))) {
+            continue;
+        }
         a64_store(&c->a, A64_ZR, A64_SP, at + (int32_t)i, 8);
     }
     int dst = def_reg(c, k);

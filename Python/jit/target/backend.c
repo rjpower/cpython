@@ -536,6 +536,78 @@ verify_before_compile(const _PyJitIR *ir, char *msg, size_t size)
     return 0;
 }
 
+int
+_PyJitCodegen_SlotZeroMask(const _PyJitIR *ir, _PyJitRef slot_ref,
+                           int64_t size, uint64_t *needs_zero_out)
+{
+    if (size <= 0) {
+        *needs_zero_out = 0;
+        return 1;
+    }
+    if (size > 512) {
+        return 0;
+    }
+    uint8_t written[512];
+    memset(written, 0, (size_t)size);
+    for (uint32_t j = (uint32_t)slot_ref + 1; j < ir->nins; j++) {
+        const _PyJitIns *ins = &ir->ins[j];
+        uint16_t op = ins->op;
+        if (op == _PyJIT_OP_trace_Loop ||
+            (_PyJit_Machine[op].flags & _PyJIT_CON_LEAVES) != 0 ||
+            ins->snap != _PyJIT_NO_SNAP ||
+            _PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL)
+        {
+            break;
+        }
+        _PyJitMemAccess ma;
+        if (_PyJitIR_MemAccess(ir, (_PyJitRef)j, &ma)) {
+            if (ma.base == slot_ref && ma.index == _PyJIT_NO_REF &&
+                ma.value != slot_ref &&
+                (ma.role == _PyJIT_MEM_INIT || ma.role == _PyJIT_MEM_STORE) &&
+                !_PyJitCodegen_HasResult(ins) &&
+                (ma.kind == _PyJIT_MEMKIND_RAW ||
+                 _PyJit_Fields[ma.field].shape != _PyJIT_SHAPE_POINTED))
+            {
+                if (ma.offset >= 0 && ma.width > 0 &&
+                    ma.offset + ma.width <= size)
+                {
+                    memset(written + ma.offset, 1, (size_t)ma.width);
+                }
+                continue;
+            }
+            if (ma.base == slot_ref || ma.index == slot_ref ||
+                ma.value == slot_ref)
+            {
+                break;
+            }
+            continue;
+        }
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        int uses_slot = 0;
+        for (int a = 0; a < ins->nargs; a++) {
+            if (args[a] == slot_ref) {
+                uses_slot = 1;
+                break;
+            }
+        }
+        if (uses_slot) {
+            break;
+        }
+    }
+    uint64_t mask = 0;
+    for (int64_t w = 0; w * 8 < size; w++) {
+        int64_t end = (w * 8 + 8 < size) ? (w * 8 + 8) : size;
+        for (int64_t b = w * 8; b < end; b++) {
+            if (!written[b]) {
+                mask |= (uint64_t)1 << (uint32_t)w;
+                break;
+            }
+        }
+    }
+    *needs_zero_out = mask;
+    return 1;
+}
+
 void
 _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k)
 {
@@ -1612,6 +1684,7 @@ emit_loop_reentry(_PyJitCodegen *c, const reentry_plan *plan,
     _PyJitAsm_Bind(&c->a, label);
     _PyTraceTarget_ReentryPrologue(c);
     _PyJitAsm_InvalidateCache(&c->a);
+    _PyJitCodegen_ClearScratchCache(c);
 
     /* Recompute live-across-loop invariant values directly into their c->loc[]. */
     memcpy(c->cur, c->loc, c->ir->nins * sizeof(_PyJitLoc));
@@ -1687,6 +1760,21 @@ place(_PyJitCodegen *c, int reentry_label)
     return 0;
 }
 
+static void
+init_trace_pinned_regs(_PyJitCodegen *c)
+{
+    if (c->kernel) {
+        return;
+    }
+    int pin_tstate = _PyJitTarget_PinnedThreadReg();
+    int pin_frame = _PyJitTarget_PinnedFrameReg();
+    if (pin_tstate >= 0 && pin_frame >= 0) {
+        c->pinned_thread = (uint8_t)(pin_tstate + 1);
+        c->pinned_frame = (uint8_t)(pin_frame + 1);
+        c->reserved_gprs = (1u << pin_tstate) | (1u << pin_frame);
+    }
+}
+
 _PyCompiledTrace *
 _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
 {
@@ -1718,6 +1806,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
         .fused_value = _PyJIT_NO_REF, .fuse_want = _PyJIT_NO_REF,
         .linear_fuse = 1,
     };
+    init_trace_pinned_regs(&c);
     c.loc = _PyJitZone_Alloc(ir->zone, n * sizeof(_PyJitLoc));
     c.end = _PyJitZone_Alloc(ir->zone, n * sizeof(uint32_t));
     c.uses = _PyJitZone_Alloc(ir->zone, n * sizeof(uint16_t));

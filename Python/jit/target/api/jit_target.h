@@ -313,11 +313,21 @@ typedef struct _PyJitCodegen {
     _PyJitRef fuse_want;
     /* Cross-block stack spill-slot base offset from frame stack pointer */
     uint32_t spill_base_off;
-    /* Optional GPR reservation and pinned tstate/frame registers (0: unused,
-     * leaving the trace JIT untouched; pinned_* holds 1 + hardware GPR) */
+    /* Optional GPR reservation and pinned tstate/frame registers (0: unused;
+     * pinned_* holds 1 + hardware GPR) */
     uint32_t reserved_gprs;
     uint8_t pinned_thread;
     uint8_t pinned_frame;
+    /* Bounded intra-block 1-entry spill-slot forwarding cache: when
+     * scratch_spill_valid is set and c->a.len == scratch_spill_end_len
+     * within the same IR/section, scratch_spill_reg still holds the 8-byte
+     * word at [sp + scratch_spill_disp] with zero intervening instructions. */
+    const _PyJitIR *scratch_spill_ir;
+    uint32_t scratch_spill_end_len;
+    int32_t scratch_spill_disp;
+    uint8_t scratch_spill_reg;
+    uint8_t scratch_spill_in_cold;
+    uint8_t scratch_spill_valid;
     struct _PyCompiledTrace *trace;
     /* The rest of the trace's block, for the exits' arrays, and the exits
      * it has room for */
@@ -354,6 +364,18 @@ extern void _PyJitCodegen_MovesToPhis(_PyJitCodegen *c, int backedge);
 extern const _PyJitAbi *_PyJitCodegen_EntryAbi(const _PyJitCodegen *c);
 /* Lower one instruction (CALL or MACHINE, with debug write checks) */
 extern void _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k);
+/* Byte-range definite-initialization analysis for trace.Slot: sets bit w of
+ * *needs_zero_out when any byte of 8-byte word w in [0, size) is not
+ * definitely overwritten before the slot is read, escaped, or observed.
+ * Returns 1 if size <= 512 and *needs_zero_out is valid, else 0. */
+extern int _PyJitCodegen_SlotZeroMask(const _PyJitIR *ir, _PyJitRef slot_ref,
+                                      int64_t size, uint64_t *needs_zero_out);
+
+static inline void
+_PyJitCodegen_ClearScratchCache(_PyJitCodegen *c)
+{
+    c->scratch_spill_valid = 0;
+}
 
 /* Query linear-trace facts when populated; a CFG driver with has_facts == 0
  * gets conservative answers without dereferencing c->facts. */
@@ -712,8 +734,8 @@ extern void _PyJitTarget_Constants(_PyJitCodegen *c);
 
 /* ---- Target-agnostic traits, runtime close helpers, and code patching ---- */
 
-/* Hardware register numbers pinned to invariant (tstate, frame) across a
- * compiled method-JIT unit. */
+/* Hardware register numbers pinned to invariant (tstate, frame) across
+ * compiled Method-JIT and Trace-JIT units. */
 extern int _PyJitTarget_PinnedThreadReg(void);
 extern int _PyJitTarget_PinnedFrameReg(void);
 

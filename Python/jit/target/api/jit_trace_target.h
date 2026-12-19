@@ -172,6 +172,7 @@ typedef struct _PyCompiledTrace {
     uint8_t kernel;         // the frameless test form
     _PyTraceSlot *iterations;
     uint64_t seen_iters;
+    uint64_t seen_linked;
     uint32_t window_exits;
     uint8_t stress;         // the _PyTraceMode it was compiled under
     _PyTraceStress *stress_state;

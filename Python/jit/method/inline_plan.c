@@ -118,8 +118,21 @@ inl_is_noncall_handler(int h)
 
 /* Snapshot a compile-time constant field from a callee feedback entry. */
 int
+_PyMethodInline_AttrClassValueLive(uint32_t guard_tv, PyValueBorrow cv)
+{
+    if (PyValue_IsNull(cv) || !PyValue_IsPointerSpace(cv)) {
+        return 1;
+    }
+    if (PyValue_IsMalformed(cv) || guard_tv == 0) {
+        return 0;
+    }
+    PyTypeObject *tp = _PyType_LookupByVersion(guard_tv);
+    return tp != NULL && tp->tp_version_tag == guard_tv;
+}
+
+int
 _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
-                                int64_t *out_val)
+                                int handler, int64_t *out_val)
 {
     if (fb == NULL) {
         return 0;
@@ -149,9 +162,23 @@ _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
                 case _PyJIT_FIELD_AttrEntry_kind:
                     *out_val = (int64_t)afb->read_kind;
                     return 1;
-                case _PyJIT_FIELD_AttrEntry_class_value:
-                    *out_val = (int64_t)_PyValue_Word(_PyValueGuarded_Load(afb->class_value));
+                case _PyJIT_FIELD_AttrEntry_class_value: {
+                    PyValueBorrow cv = _PyValueGuarded_Load(afb->class_value);
+                    /* Borrowed class_value pointers are only live while the
+                     * guarding type version is still registered; baking a
+                     * stale entry would expose a freed object to optimization
+                     * passes. */
+                    int arm = (handler >= 0) ? _PyIR_DeclaredArm(handler) : -1;
+                    uint32_t guard_tv =
+                        (arm == ROP_HANDLER_GetAttr_Class ||
+                         arm == ROP_HANDLER_GetMethod_ClassMethod)
+                        ? afb->class_version : afb->type_version;
+                    if (!_PyMethodInline_AttrClassValueLive(guard_tv, cv)) {
+                        return 0;
+                    }
+                    *out_val = (int64_t)_PyValue_Word(cv);
                     return 1;
+                }
                 default:
                     return 0;
             }
@@ -402,6 +429,7 @@ typedef struct {
     const _PyFbHeader *fb;
     uint32_t cw;
     uint32_t wlen;
+    int handler;
     int32_t static_tgt;
     int64_t consts[_PyJIT_TPL_NCONSTS];
     uint64_t opd[_PyJIT_TPL_MAX_OPERANDS];
@@ -414,6 +442,7 @@ typedef struct {
     int qt;
     int owned_mode;
     int saw_mutation;
+    int may_alloc;
 } InlWordCheck;
 
 static inline void
@@ -612,6 +641,14 @@ iwcheck_tpl_cases(InlWordCheck *ck, const _PyJitTplOp *op)
             !_PyFbPoly_SnapshotFromWords(ck->exec->words, ck->fb, pkind,
                                          _PyFB_POLY_SNAP_CHECK_PAYLOAD, &ps)) {
             return 0;
+        }
+        if (pkind == _PyFB_POLY_METHOD) {
+            for (int pi = 0; pi < ps.count; pi++) {
+                PyValueBorrow cv = {ps.class_value[pi]};
+                if (!_PyMethodInline_AttrClassValueLive(ps.type_version[pi], cv)) {
+                    return 0;
+                }
+            }
         }
         const _PyJitTplEdge *e0 = TPL_EDGE(ck->t, op->aux + 0);
         if (e0->nargs != 0) {
@@ -825,7 +862,8 @@ iwcheck_block_op(InlWordCheck *ck, const _PyJitTplOp *op)
             const _PyJitTplArg *a0 = TPL_ARG(ck->t, op, 0);
             if (a0->kind == _PyJIT_TPLARG_FB) {
                 int64_t val = 0;
-                if (!_PyMethodInline_SnapshotFbField(ck->fb, op->aux, &val)) {
+                if (!_PyMethodInline_SnapshotFbField(ck->fb, op->aux,
+                                                     ck->handler, &val)) {
                     return 0;
                 }
                 iwcheck_record_const(ck, op->dst, val);
@@ -834,8 +872,16 @@ iwcheck_block_op(InlWordCheck *ck, const _PyJitTplOp *op)
             return 1;
         }
         case _PyJIT_TPL_OP:
+            if ((_PyJit_Ops[op->op].effects &
+                 (_PyJIT_EFFECT_allocates | _PyJIT_EFFECT_runs_python)) != 0) {
+                ck->may_alloc = 1;
+            }
             return iwcheck_tpl_op(ck, op, is_call_q);
         case _PyJIT_TPL_CASES:
+            if ((_PyJit_Ops[op->op].effects &
+                 (_PyJIT_EFFECT_allocates | _PyJIT_EFFECT_runs_python)) != 0) {
+                ck->may_alloc = 1;
+            }
             return iwcheck_tpl_cases(ck, op);
         case _PyJIT_TPL_CHECK:
         case _PyJIT_TPL_MISS:
@@ -853,7 +899,8 @@ iwcheck_block_op(InlWordCheck *ck, const _PyJitTplOp *op)
 /* Check whether template t for callee word cw can be expanded in pure borrowed
  * mode (owned_mode == 0) or owned virtual-frame mode (owned_mode == 1). */
 static int
-can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mode)
+can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mode,
+                uint8_t *out_may_alloc)
 {
     const _PyJitTpl *t = template_of(handler);
     if (t == NULL || t->backedge || t->ncands > 0 ||
@@ -872,10 +919,12 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
     ck.fb = NULL;
     ck.cw = cw;
     ck.wlen = wlen;
+    ck.handler = handler;
     ck.static_tgt = _PyIR_StaticTarget(exec->words, cw);
     ck.qt = 0;
     ck.owned_mode = owned_mode;
     ck.saw_mutation = 0;
+    ck.may_alloc = 0;
     if (t->noperands > 0) {
         memset(ck.opd, 0, (size_t)t->noperands * sizeof(uint64_t));
     }
@@ -939,6 +988,9 @@ can_inline_word(const _PyCodeExec *exec, uint32_t cw, int handler, int owned_mod
                 return 0;
             }
         }
+    }
+    if (ck.may_alloc && out_may_alloc != NULL) {
+        *out_may_alloc = 1;
     }
     return 1;
 }
@@ -1837,8 +1889,10 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
             }
             else if (fh != NULL && fh->kind == FB_ATTR &&
                      h == ROP_HANDLER_GetAttr_Property) {
-                PyValueBorrow fv = _PyValueGuarded_Load(((const _PyFbAttr *)fh)->class_value);
+                const _PyFbAttr *afb = (const _PyFbAttr *)fh;
+                PyValueBorrow fv = _PyValueGuarded_Load(afb->class_value);
                 if (PyValue_IsObject(fv) &&
+                    _PyMethodInline_AttrClassValueLive(afb->type_version, fv) &&
                     Py_IS_TYPE(PyValue_AsKnownObjectBorrow(fv), &PyFunction_Type)) {
                     fn = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(fv);
                 }
@@ -2918,6 +2972,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 !analyze_commit_tail(exec, cw, plan)) {
                 return 0;
             }
+            plan->may_alloc = 1;
             continue;
         }
         if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
@@ -2932,6 +2987,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                                            next_ancestors, owned_mode, q, &qt)) {
                 return 0;
             }
+            plan->may_alloc = 1;
             continue;
         }
         if (h == ROP_HANDLER_GetAttr_PointerSlot) {
@@ -2949,6 +3005,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 continue;
             }
             plan->eff_handler[cw] = (uint16_t)h;
+            plan->may_alloc = 1;
             if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
             continue;
         }
@@ -2966,6 +3023,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 plan->is_builtin_call[cw] = (uint8_t)bkind;
                 plan->eff_handler[cw] = (uint16_t)h;
                 plan->has_branches = 1;
+                plan->may_alloc = 1;
                 if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
                 continue;
             }
@@ -2985,7 +3043,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         if (spec != 0) {
             eff = spec;
         }
-        if (!can_inline_word(exec, cw, eff, owned_mode)) {
+        if (!can_inline_word(exec, cw, eff, owned_mode, &plan->may_alloc)) {
             if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
             continue;
         }
@@ -3142,7 +3200,8 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
         PyValueBorrow fv = _PyValueGuarded_Load(afb->class_value);
-        if (!PyValue_IsObject(fv)) {
+        if (!PyValue_IsObject(fv) ||
+            !_PyMethodInline_AttrClassValueLive(afb->type_version, fv)) {
             return 0;
         }
         PyObject *fobj = PyValue_AsKnownObjectBorrow(fv);

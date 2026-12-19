@@ -560,7 +560,7 @@ mj_pea_emit_tpl_store(_PyJitIR *nir, uint16_t slot, _PyJitRef val)
     _PyJitIR_Emit(nir, &ins, &val);
 }
 
-static inline void
+static inline _PyJitRef
 mj_pea_emit_close(_PyJitIR *nir, _PyJitRef val, int64_t cimm)
 {
     _PyJitIns ins = {
@@ -568,7 +568,7 @@ mj_pea_emit_close(_PyJitIR *nir, _PyJitRef val, int64_t cimm)
         .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
         .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT, .imm = cimm,
     };
-    _PyJitIR_Emit(nir, &ins, &val);
+    return _PyJitIR_Emit(nir, &ins, &val);
 }
 
 static inline _PyJitRef
@@ -645,13 +645,16 @@ mj_pea_finish_rebuild(MJBlock *b, _PyJitIR *old_ir, _PyJitIR *nir,
     return 0;
 }
 
-static void
+static _PyJitRef
 mj_pea_emit_retire_closes(_PyJitIR *nir, int nslots, uint8_t mask,
                           const uint16_t *tpl_slots, int64_t cimm, int clear_tpl)
 {
     _PyJitRef zr = clear_tpl ? mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0)
                              : _PyJIT_NO_REF;
-    for (int i = 0; i < nslots; i++) {
+    _PyJitRef last = _PyJIT_NO_REF;
+    /* Retire elements in reverse index order to match list_dealloc and
+     * tuple_dealloc finalizer queueing order. */
+    for (int i = nslots - 1; i >= 0; i--) {
         if (!(mask & (1u << i))) {
             continue;
         }
@@ -659,8 +662,9 @@ mj_pea_emit_retire_closes(_PyJitIR *nir, int nslots, uint8_t mask,
         if (clear_tpl) {
             mj_pea_emit_tpl_store(nir, tpl_slots[i], zr);
         }
-        mj_pea_emit_close(nir, ar, cimm);
+        last = mj_pea_emit_close(nir, ar, cimm);
     }
+    return last;
 }
 
 void
@@ -1151,7 +1155,7 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
     MJBlockEmit cbe;
     _PyMethodJit_BeInit(&cbe, m, bid, 0, MJ_FRAME_LIVE, NULL);
     _PyJitRef zero_w = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0);
-    for (int i = 0; i < n; i++) {
+    for (int i = n - 1; i >= 0; i--) {
         if (!(live_mask & (1u << i))) continue;
         _PyJitRef v = _PyMethodJit_BeLoadTpl(&cbe, tpl_slots[i], _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreTpl(&cbe, tpl_slots[i], zero_w);
@@ -4458,6 +4462,91 @@ mj_pea_rebuild_close_defer_or_guard(MJPeaCtx *ctx, MJPeaBlk *rb, MJBlock **pb,
 }
 
 static void
+mj_pea_emit_virtual_close(const MJPeaCtx *ctx, const MJPeaBlk *rb,
+                          const MJBlock *b, _PyJitIR *nir,
+                          const uint16_t *slot_tpl, uint8_t all_mask,
+                          uint8_t transferred_mask, uint32_t k,
+                          const _PyJitIns *ins, _PyJitRef *map)
+{
+    /* Virtual-object own.Close retires scalarized fields; tuples skip slots
+     * already moved via transferred_mask, while lists and instances clear
+     * their TplSlots so cold exits cannot double-close. Multi-slot draining
+     * closes defer finalizer draining until all elements have been decref'd
+     * in reverse order, matching container tp_dealloc semantics. */
+    const MJMethod *m = ctx->m;
+    uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
+        ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
+    int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
+    int64_t cimm = (ins->imm & _PyJIT_CLOSE_NODRAIN);
+    int ncloses = (ctx->kind == MJ_PEA_KIND_INST) ? 1 : 0;
+    for (int i = 0; i < ctx->n; i++) {
+        if (cmask & (1u << i)) {
+            ncloses++;
+        }
+    }
+    int defer_drain = (ncloses > 1 && (cimm & _PyJIT_CLOSE_NODRAIN) == 0);
+    int64_t elem_cimm = defer_drain ? (cimm | _PyJIT_CLOSE_NODRAIN) : cimm;
+    _PyJitRef last_close = _PyJIT_NO_REF;
+    if (cmask != 0) {
+        last_close = mj_pea_emit_retire_closes(
+            nir, ctx->n, cmask, slot_tpl, elem_cimm, clear_tpl);
+    }
+    if (ctx->kind == MJ_PEA_KIND_INST) {
+        _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
+        _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
+        mj_pea_emit_tpl_store(nir, ctx->cls_tpl, zr);
+        last_close = mj_pea_emit_close(nir, cr, elem_cimm);
+    }
+    if (ncloses == 1) {
+        map[k] = last_close;
+    }
+    if (!defer_drain) {
+        return;
+    }
+    uint32_t cw = UINT32_MAX;
+    for (uint16_t ci = 0; ci < b->nclose_ips; ci++) {
+        if (b->close_ips[ci].ins_idx == (uint16_t)k) {
+            cw = b->close_ips[ci].py_word;
+            break;
+        }
+    }
+    if (cw >= m->nwords && b->py_word >= 0) {
+        cw = (uint32_t)b->py_word;
+    }
+    if (cw < m->nwords) {
+        _PyJitIns fr_ins = {
+            .op = _PyJIT_OP_trace_Frame, .rep = _PyJIT_REP_PTR,
+            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+        };
+        _PyJitRef fr = _PyJitIR_Emit(nir, &fr_ins, NULL);
+        _PyJitRef ip = mj_pea_emit_const(
+            nir, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[cw]);
+        _PyJitRef sa[2] = {fr, ip};
+        _PyJitIns ip_st = {
+            .op = _PyJIT_OP_obj_StoreField, .rep = _PyJIT_REP_NONE,
+            .nargs = 2, .own = _PyJIT_OWN_NONE,
+            .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+            .field = _PyJIT_FIELD_Frame_instr_ptr, .imm = -1,
+        };
+        (void)_PyJitIR_Emit(nir, &ip_st, sa);
+    }
+    _PyJitIns ts_ins = {
+        .op = _PyJIT_OP_trace_Thread, .rep = _PyJIT_REP_PTR,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    _PyJitRef ts = _PyJitIR_Emit(nir, &ts_ins, NULL);
+    _PyJitIns dr = {
+        .op = _PyJIT_OP_frame_DrainFinalizers,
+        .rep = _PyJIT_REP_NONE, .nargs = 1,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    (void)_PyJitIR_Emit(nir, &dr, &ts);
+}
+
+static void
 mj_pea_emit_inst_loop_retire(const MJPeaCtx *ctx, const MJPeaBlk *rb,
                              _PyJitIR *nir, const uint16_t *slot_tpl)
 {
@@ -4621,24 +4710,8 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             continue;
         }
         if ((int32_t)k == rb->close_k) {
-            /* Virtual-object own.Close retires scalarized fields; tuples skip
-             * slots already moved via transferred_mask, while lists and
-             * instances clear their TplSlots so cold exits cannot double-close. */
-            uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
-                ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
-            int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
-            int64_t cimm = (ctx->kind == MJ_PEA_KIND_TUPLE)
-                ? 0 : (ins->imm & _PyJIT_CLOSE_NODRAIN);
-            if (cmask != 0) {
-                mj_pea_emit_retire_closes(nir, ctx->n, cmask, slot_tpl,
-                                          cimm, clear_tpl);
-            }
-            if (ctx->kind == MJ_PEA_KIND_INST) {
-                _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
-                _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
-                mj_pea_emit_tpl_store(nir, ctx->cls_tpl, zr);
-                mj_pea_emit_close(nir, cr, cimm);
-            }
+            mj_pea_emit_virtual_close(ctx, rb, b, nir, slot_tpl, all_mask,
+                                      transferred_mask, k, ins, map);
             continue;
         }
         if (ctx->kind == MJ_PEA_KIND_INST &&
@@ -6970,6 +7043,7 @@ lower_post_pea_alloc_tuple(MJMethod *m, uint32_t bi)
     if (slow_bid < 0 || init_bid < 0) return -1;
     MJBlockEmit sbe;
     _PyMethodJit_BeInit(&sbe, m, slow_bid, py_w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BePublishIp(&sbe);
     MJBlock *sb = &m->blocks[slow_bid];
     sb->term = MJ_TERM_CASES;
     sb->u.cases.call_op = _PyJIT_OP_obj_AllocTuple;

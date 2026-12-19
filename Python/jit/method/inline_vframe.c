@@ -202,6 +202,7 @@ typedef struct {
     MJInlineCtx *ic;
     uint32_t cw;
     uint32_t wlen;
+    int handler;
     const _PyJitTpl *tpl;
     const _PyFbHeader *fb;
     int64_t consts[_PyJIT_TPL_NCONSTS];
@@ -554,6 +555,15 @@ iwc_expand_poly(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         iwc->ic->m->failed = 1;
         return -1;
     }
+    if (pkind == _PyFB_POLY_METHOD) {
+        for (int pi = 0; pi < ps.count; pi++) {
+            PyValueBorrow cv = {ps.class_value[pi]};
+            if (!_PyMethodInline_AttrClassValueLive(ps.type_version[pi], cv)) {
+                iwc->ic->m->failed = 1;
+                return -1;
+            }
+        }
+    }
     const _PyJitTplEdge *e0 = TPL_EDGE(iwc->tpl, op->aux + 0);
     _PyJitRef o_ref = iwc_arg_ref(iwc, be, TPL_ARG(iwc->tpl, op, 2), _PyJIT_REP_PTR);
     if (iwc->ic->m->failed) {
@@ -586,6 +596,7 @@ iwc_init(InlWordCtx *iwc, MJInlineCtx *ic, uint32_t cw, int eff_h)
     iwc->ic = ic;
     iwc->cw = cw;
     iwc->wlen = plan->wlen[cw];
+    iwc->handler = eff_h;
     iwc->tpl = template_of(eff_h);
     iwc->fb = NULL;
     iwc->did_close = 0;
@@ -1023,7 +1034,8 @@ iwc_expand_fb_load(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op)
     const _PyJitTplArg *a0 = TPL_ARG(iwc->tpl, op, 0);
     if (a0->kind == _PyJIT_TPLARG_FB) {
         int64_t val = 0;
-        if (!_PyMethodInline_SnapshotFbField(iwc->fb, op->aux, &val)) {
+        if (!_PyMethodInline_SnapshotFbField(iwc->fb, op->aux,
+                                             iwc->handler, &val)) {
             iwc->ic->m->failed = 1;
             return -1;
         }

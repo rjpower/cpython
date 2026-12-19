@@ -1133,7 +1133,7 @@ mj_dom_word_const_facts(int64_t bits, const void **out_tp)
     if (PyValue_IsTaggedIndex(w)) {
         return _PyJit_Facts[_PyJIT_FACT_TAGGED_INDEX].implies;
     }
-    if (PyValue_IsPointerSpace(w)) {
+    if (PyValue_IsPointerSpace(w) && !PyValue_IsMalformed(w)) {
         PyObject *o = PyValue_AsKnownObjectBorrow(w);
         PyTypeObject *tp = Py_TYPE(o);
         _PyJitFactSet fs = _PyJit_Facts[_PyJIT_FACT_OBJECT].implies;

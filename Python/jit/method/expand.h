@@ -23,7 +23,8 @@
 #include "internal.h"
 
 extern int _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb,
-                                           uint16_t field, int64_t *out_val);
+                                           uint16_t field, int handler,
+                                           int64_t *out_val);
 
 #define MJ_REF_RECIPE _PyJIT_REF_RECIPE_BASE
 static_assert(MJ_REF_RECIPE >= _PyJIT_MAX_INS,

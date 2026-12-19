@@ -114,6 +114,7 @@ typedef struct {
     uint8_t is_builtin_call[MJ_INLINE_MAX_WORDS];
     uint8_t is_commit_tail[MJ_INLINE_MAX_WORDS];
     uint8_t vslot_touched[MJ_INLINE_MAX_SLOTS];
+    uint8_t may_alloc;          /* 1 if any inlined word/call may allocate */
 
     /* Straight-line commit tail (Mode 0, depth <= 2 inside Mode-1 parent) */
     int32_t commit_start_w;
@@ -260,8 +261,11 @@ inl_tpl_arg_static_int(const uint64_t *opd, const int64_t *consts,
 }
 
 /* ---- Inline profitability, admissibility, and CFG analysis (inline_plan.c) ---- */
+extern int _PyMethodInline_AttrClassValueLive(uint32_t guard_tv,
+                                              PyValueBorrow cv);
 extern int _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb,
-                                           uint16_t field, int64_t *out_val);
+                                           uint16_t field, int handler,
+                                           int64_t *out_val);
 extern int32_t _PyMethodInline_TplTrivialExitWord(const _PyJitTpl *t,
                                                   const uint64_t *opd,
                                                   const int64_t *consts,

@@ -23,6 +23,7 @@
 #include "jit_log.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_metadata.h"
+#include "pycore_runtime.h"
 #include "pycore_typeobject.h"
 #include "jit_ir.h"
 #include "jit_method.h"
@@ -1121,6 +1122,22 @@ inl_emit_entry_guards(MJMethod *m, MJBlockEmit *be, const MJInlinePlan *plan,
     _PyJitRef mon_ok = _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, brk, cver);
     if (_PyMethodJit_BeEmitGuard(be, mon_ok, fallback_bid) < 0) {
         return -1;
+    }
+    if (plan->may_alloc) {
+        /* Keep real callee frames visible in tracemalloc tracebacks when an
+         * inlined callee may allocate. */
+        static_assert(sizeof(_PyRuntime.tracemalloc.config.tracing) == 4,
+                      "tracemalloc tracing guard assumes 32-bit int flag");
+        _PyJitRef tm_addr = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR,
+            (int64_t)(uintptr_t)&_PyRuntime.tracemalloc.config.tracing);
+        _PyJitRef tm_on = _PyMethodJit_BeLoadU32At(be, tm_addr, 0);
+        _PyJitRef tm_off = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+            tm_on, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+        if (_PyMethodJit_BeEmitGuard(be, tm_off, fallback_bid) < 0) {
+            return -1;
+        }
     }
     return m->failed ? -1 : 0;
 }

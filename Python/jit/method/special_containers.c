@@ -1400,17 +1400,17 @@ _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w, int is_add, int32_
         taken_x = _PyMethodJit_BeLoadHome(&be, x_slot);
         _PyMethodJit_BeStoreHome(&be, x_slot, zword);
     }
-    if (!y_local) {
+    if (!y_local && (x_local || y_slot != x_slot)) {
         taken_y = _PyMethodJit_BeLoadHome(&be, y_slot);
         _PyMethodJit_BeStoreHome(&be, y_slot, zword);
     }
     _PyJitRef old_dst = _PyMethodJit_BeLoadHome(&be, dst_slot);
     _PyMethodJit_BeStoreHome(&be, dst_slot, res);
-    if (taken_x != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, taken_x);
-    }
     if (taken_y != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(&be, taken_y);
+    }
+    if (taken_x != _PyJIT_NO_REF) {
+        _PyMethodJit_BeClose(&be, taken_x);
     }
     _PyMethodJit_BeClose(&be, old_dst);
     be_block(&be)->term = MJ_TERM_JUMP;

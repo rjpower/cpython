@@ -387,14 +387,15 @@ old_pinned_by_live_seq(compiler *c, _PyJitRef old, _PyJitRef cur_seq,
 static _PyJitRef
 unpack_old_safe_cond(compiler *c, _PyJitRef old, int n)
 {
-    /* A counted heap PyObject* satisfies 1 <= bits < Py_PTR_LIMIT and
-     * (bits & 3) == 0, which rejects PyValue_NULL (0), inline sentinels/nums,
+    /* A counted heap PyObject* is non-NULL, in pointer space, and 4-byte
+     * aligned, which rejects PyValue_NULL (0), inline sentinels/nums,
      * and immortal-tagged pointers (ptr | 1). */
-    _PyJitRef m1 = emit_node(c, _PyJitB_arith_Add(konst(c, _PyJIT_REP_I64, -1), old),
-                             _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef in_ptr = emit_node(
-        c, _PyJitB_arith_LtU(m1, konst(c, _PyJIT_REP_I64, (int64_t)(Py_PTR_LIMIT - 1))),
-        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef present = emit_node(c, _PyJitB_val_Present(old),
+                                  _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef is_obj = emit_node(c, _PyJitB_val_IsObject(old),
+                                 _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef in_ptr = emit_node(c, _PyJitB_arith_And(present, is_obj),
+                                 _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef low2 = emit_node(c, _PyJitB_arith_And(konst(c, _PyJIT_REP_I64, 3), old),
                                _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef aligned = emit_node(c, _PyJitB_arith_Eq(low2, konst(c, _PyJIT_REP_I64, 0)),

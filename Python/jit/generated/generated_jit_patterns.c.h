@@ -591,6 +591,50 @@ _PyJitPattern_is_object_of_truth_object(const _PyJitIR *ir, const _PyJitIns *pro
 }
 
 static inline int
+_PyJitPattern_is_object_of_float_word(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
+{
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    if (v.v >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FloatWord) {
+        return 0;
+    }
+    if (p0->imm != 0) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_present_when_present(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_Present v = _PyJitV_val_Present_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_PRESENT, NULL, v.m, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 1LL;
+    return 1;
+}
+
+static inline int
 _PyJitPattern_is_object_when_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
     _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
@@ -982,6 +1026,210 @@ _PyJitPattern_both_inline_int_when_known(const _PyJitIR *ir, const _PyJitIns *pr
 }
 
 static inline int
+_PyJitPattern_both_inline_int_not_float_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_not_float_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_not_object_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_not_object_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_not_tagged_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_not_tagged_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_known_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (v.b >= ir->nins) {
+        return 0;
+    }
+    if (v.b >= ir->nins) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_OPS;
+    out->nops = 1;
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_val_BothInlineInt, .rep = _PyJIT_REP_BOOL, .nargs = 2, .args = {v.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_int_known_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (v.a >= ir->nins) {
+        return 0;
+    }
+    if (v.a >= ir->nins) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_OPS;
+    out->nops = 1;
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_val_BothInlineInt, .rep = _PyJIT_REP_BOOL, .nargs = 2, .args = {v.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    return 1;
+}
+
+static inline int
 _PyJitPattern_both_inline_float_when_known(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
 {
     _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
@@ -1009,6 +1257,399 @@ _PyJitPattern_both_inline_float_when_known(const _PyJitIR *ir, const _PyJitIns *
     out->kind = _PyJIT_REWRITE_CONST;
     out->rep = _PyJIT_REP_BOOL;
     out->imm = 1LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_not_int_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_not_int_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_not_object_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_not_object_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_not_tagged_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_not_tagged_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_known_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (v.b >= ir->nins) {
+        return 0;
+    }
+    if (v.b >= ir->nins) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_OPS;
+    out->nops = 1;
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_val_BothInlineFloat, .rep = _PyJIT_REP_BOOL, .nargs = 2, .args = {v.b, v.b}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    return 1;
+}
+
+static inline int
+_PyJitPattern_both_inline_float_known_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (v.a >= ir->nins) {
+        return 0;
+    }
+    if (v.a >= ir->nins) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_OPS;
+    out->nops = 1;
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_val_BothInlineFloat, .rep = _PyJIT_REP_BOOL, .nargs = 2, .args = {v.a, v.a}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_float_num(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_NUMBER, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 1LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_num_float(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_NUMBER, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 1LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_both_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_INLINE_INT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_not_object_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_not_object_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_OBJECT, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_not_tagged_lhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
+    return 1;
+}
+
+static inline int
+_PyJitPattern_float_operands_not_tagged_rhs(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, const _PyJitFactQuery *fq, _PyJitRewrite *out)
+{
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    int used_in = 0;
+    if (fq == NULL || fq->query == NULL) {
+        return 0;
+    }
+    {
+        int fi = 0;
+        if (fq->query(fq->ctx, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, &fi) != 1) {
+            return 0;
+        }
+        used_in |= fi;
+    }
+    if (fq->out_from_in != NULL && used_in) {
+        *fq->out_from_in = 1;
+    }
+    out->kind = _PyJIT_REWRITE_CONST;
+    out->rep = _PyJIT_REP_BOOL;
+    out->imm = 0LL;
     return 1;
 }
 
@@ -4222,7 +4863,7 @@ const uint64_t _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64] = {
     0x0000000000000000ULL,
     0x0000000000000000ULL,
     0x0000003ef8403000ULL,
-    0x000008786f600000ULL,
+    0x0000087a6fe00000ULL,
     0x0001c00008000000ULL,
 };
 
@@ -4339,6 +4980,9 @@ _pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,
             if (_PyJitPattern_is_object_of_truth_object(ir, proto, args, out)) {
                 return 1;
             }
+            if (_PyJitPattern_is_object_of_float_word(ir, proto, args, out)) {
+                return 1;
+            }
             if (_PyJitPattern_is_object_when_inline_int(ir, proto, args, fq, out)) {
                 return 1;
             }
@@ -4349,6 +4993,12 @@ _pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,
                 return 1;
             }
             if (_PyJitPattern_is_object_when_object(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            break;
+        }
+        case _PyJIT_OP_val_Present: {
+            if (_PyJitPattern_present_when_present(ir, proto, args, fq, out)) {
                 return 1;
             }
             break;
@@ -4399,10 +5049,82 @@ _pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,
             if (_PyJitPattern_both_inline_int_when_known(ir, proto, args, fq, out)) {
                 return 1;
             }
+            if (_PyJitPattern_both_inline_int_not_float_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_not_float_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_not_object_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_not_object_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_not_tagged_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_not_tagged_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_known_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_int_known_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
             break;
         }
         case _PyJIT_OP_val_BothInlineFloat: {
             if (_PyJitPattern_both_inline_float_when_known(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_not_int_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_not_int_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_not_object_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_not_object_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_not_tagged_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_not_tagged_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_known_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_both_inline_float_known_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            break;
+        }
+        case _PyJIT_OP_val_FloatOperands: {
+            if (_PyJitPattern_float_operands_float_num(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_float_operands_num_float(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_float_operands_both_int(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_float_operands_not_object_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_float_operands_not_object_rhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_float_operands_not_tagged_lhs(ir, proto, args, fq, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_float_operands_not_tagged_rhs(ir, proto, args, fq, out)) {
                 return 1;
             }
             break;

@@ -699,55 +699,152 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
     const MJBlockEmit *be = (const MJBlockEmit *)ctx;
     const _PyJitIR *ir = be->m->blocks[be->bid].ir;
     uint8_t f = (be->ebb != NULL) ? _PyMethodJit_EbbFlags(be->ebb, ref) : 0;
+    int is_tagged_idx = 0;
+    int not_nan = 0;
+    const void *exact_tp = NULL;
     const _PyJitIns *ins = (ref < ir->nins) ? &ir->ins[ref] : NULL;
-    if (ins != NULL && ins->op == _PyJIT_OP_trace_Const &&
-        ins->rep == _PyJIT_REP_WORD) {
-        PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
-        if (PyValue_IsInlineInt(cv)) {
-            f |= MJ_FACT_INT | MJ_FACT_NUMBER;
+    if (ins != NULL) {
+        if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+            PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
+            if (PyValue_IsInlineInt(cv)) {
+                f |= MJ_FACT_INT | MJ_FACT_NUMBER;
+                exact_tp = &PyLong_Type;
+            }
+            else if (PyValue_IsInlineFloat(cv)) {
+                f |= MJ_FACT_FLOAT | MJ_FACT_NUMBER;
+                exact_tp = &PyFloat_Type;
+            }
+            else if (PyValue_IsTaggedIndex(cv)) {
+                is_tagged_idx = 1;
+            }
+            else if (PyValue_IsObject(cv)) {
+                f |= MJ_FACT_OBJECT;
+                PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(cv));
+                if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+                    exact_tp = tp;
+                }
+            }
         }
-        else if (PyValue_IsInlineFloat(cv)) {
-            f |= MJ_FACT_FLOAT | MJ_FACT_NUMBER;
+        else if (ins->op == _PyJIT_OP_trace_Const &&
+                 ins->rep == _PyJIT_REP_F64)
+        {
+            if (fact == _PyJIT_FACT_NOT_NAN) {
+                double d;
+                memcpy(&d, &ins->imm, sizeof(d));
+                return (d == d) ? 1 : 0;
+            }
+            return -1;
         }
-        else if (PyValue_IsObject(cv)) {
+        else if (ins->op == _PyJIT_OP_val_None) {
             f |= MJ_FACT_OBJECT;
+            exact_tp = &_PyNone_Type;
+        }
+        else if (ins->op == _PyJIT_OP_arith_IntToDouble) {
+            not_nan = 1;
+        }
+        else {
+            const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+            int64_t ncase = _PyJitIR_Case(ins);
+            for (int ei = 0; ei < info->nensures; ei++) {
+                if (info->ensures[ei].ncase != ncase ||
+                    info->ensures[ei].subject != _PyJIT_FACT_RESULT)
+                {
+                    continue;
+                }
+                switch (info->ensures[ei].fact) {
+                    case _PyJIT_FACT_INLINE_INT:
+                        f |= MJ_FACT_INT | MJ_FACT_NUMBER;
+                        exact_tp = &PyLong_Type;
+                        break;
+                    case _PyJIT_FACT_INLINE_FLOAT:
+                        f |= MJ_FACT_FLOAT | MJ_FACT_NUMBER;
+                        exact_tp = &PyFloat_Type;
+                        break;
+                    case _PyJIT_FACT_TAGGED_INDEX:
+                        is_tagged_idx = 1;
+                        break;
+                    case _PyJIT_FACT_OBJECT:
+                    case _PyJIT_FACT_COMPACT_ASCII:
+                        f |= MJ_FACT_OBJECT;
+                        break;
+                    case _PyJIT_FACT_NOT_NAN:
+                        not_nan = 1;
+                        break;
+                    case _PyJIT_FACT_EXACT:
+                        if (info->ensures[ei].type != NULL) {
+                            exact_tp = info->ensures[ei].type;
+                            if (exact_tp != (const void *)&PyLong_Type &&
+                                exact_tp != (const void *)&PyFloat_Type)
+                            {
+                                f |= MJ_FACT_OBJECT;
+                            }
+                        }
+                        break;
+                    default:
+                        break;
+                }
+            }
         }
     }
     switch (fact) {
+        case _PyJIT_FACT_PRESENT:
+            if ((f & (MJ_FACT_INT | MJ_FACT_FLOAT | MJ_FACT_NUMBER |
+                      MJ_FACT_OBJECT)) || is_tagged_idx)
+            {
+                return 1;
+            }
+            if (ins != NULL && ins->op == _PyJIT_OP_trace_Const &&
+                ins->rep == _PyJIT_REP_WORD && ins->imm == 0)
+            {
+                return 0;
+            }
+            return -1;
         case _PyJIT_FACT_INLINE_INT:
-            return (f & MJ_FACT_INT) ? 1 : -1;
+            if (f & MJ_FACT_INT) {
+                return 1;
+            }
+            if ((f & (MJ_FACT_FLOAT | MJ_FACT_OBJECT)) || is_tagged_idx) {
+                return 0;
+            }
+            return -1;
         case _PyJIT_FACT_INLINE_FLOAT:
-            return (f & MJ_FACT_FLOAT) ? 1 : -1;
+            if (f & MJ_FACT_FLOAT) {
+                return 1;
+            }
+            if ((f & (MJ_FACT_INT | MJ_FACT_OBJECT)) || is_tagged_idx) {
+                return 0;
+            }
+            return -1;
         case _PyJIT_FACT_INLINE_NUMBER:
-            return (f & MJ_FACT_NUMBER) ? 1 : -1;
+            if (f & MJ_FACT_NUMBER) {
+                return 1;
+            }
+            if ((f & MJ_FACT_OBJECT) || is_tagged_idx) {
+                return 0;
+            }
+            return -1;
         case _PyJIT_FACT_OBJECT:
-            return (f & MJ_FACT_OBJECT) ? 1 : -1;
+            if (f & MJ_FACT_OBJECT) {
+                return 1;
+            }
+            if ((f & (MJ_FACT_INT | MJ_FACT_FLOAT | MJ_FACT_NUMBER)) ||
+                is_tagged_idx)
+            {
+                return 0;
+            }
+            return -1;
         case _PyJIT_FACT_TAGGED_INDEX:
-            if (ins != NULL) {
-                if (ins->op == _PyJIT_OP_val_TagIndex) {
-                    return 1;
-                }
-                if (ins->op == _PyJIT_OP_trace_Const &&
-                    ins->rep == _PyJIT_REP_WORD) {
-                    PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
-                    return PyValue_IsTaggedIndex(cv) ? 1 : 0;
-                }
+            if (is_tagged_idx) {
+                return 1;
+            }
+            if (f & (MJ_FACT_INT | MJ_FACT_FLOAT | MJ_FACT_NUMBER |
+                     MJ_FACT_OBJECT))
+            {
+                return 0;
             }
             return -1;
         case _PyJIT_FACT_NOT_NAN:
-            if (ins != NULL) {
-                if (ins->op == _PyJIT_OP_val_AsDouble ||
-                    ins->op == _PyJIT_OP_arith_IntToDouble) {
-                    return 1;
-                }
-                if (ins->op == _PyJIT_OP_trace_Const &&
-                    ins->rep == _PyJIT_REP_F64) {
-                    double d;
-                    memcpy(&d, &ins->imm, sizeof(d));
-                    return (d == d) ? 1 : 0;
-                }
-            }
-            return -1;
+            return not_nan ? 1 : -1;
         case _PyJIT_FACT_EXACT:
             if (type == (const void *)&PyLong_Type && (f & MJ_FACT_INT)) {
                 return 1;
@@ -755,25 +852,8 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
             if (type == (const void *)&PyFloat_Type && (f & MJ_FACT_FLOAT)) {
                 return 1;
             }
-            if (ins != NULL) {
-                if (type == (const void *)&PyBool_Type &&
-                    ins->op == _PyJIT_OP_val_TruthObject) {
-                    return 1;
-                }
-                if (type == (const void *)&_PyNone_Type &&
-                    ins->op == _PyJIT_OP_val_None) {
-                    return 1;
-                }
-                if (ins->op == _PyJIT_OP_trace_Const &&
-                    ins->rep == _PyJIT_REP_WORD) {
-                    PyValueBorrow cv = {.bits = (uint64_t)ins->imm};
-                    if (PyValue_IsObject(cv)) {
-                        PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(cv));
-                        if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
-                            return (tp == (const PyTypeObject *)type) ? 1 : 0;
-                        }
-                    }
-                }
+            if (exact_tp != NULL && type != NULL) {
+                return (exact_tp == type) ? 1 : 0;
             }
             return -1;
         default:
@@ -873,10 +953,18 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
     }
 
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if ((info->ntests > 0 || info->nsufficient > 0) &&
-        _PyJitFold_TestByFacts(info, args, nargs, mj_ebb_fact_query,
-                               be, NULL, NULL) == 1) {
-        return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 1);
+    if (info->ntests > 0 || info->nsufficient > 0) {
+        int known_arg = -1;
+        int tres = _PyJitFold_TestByFacts(info, args, nargs, mj_ebb_fact_query,
+                                          be, NULL, &known_arg);
+        if (tres == 0 || tres == 1) {
+            return _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, tres);
+        }
+        if (known_arg >= 0 && nargs == 2) {
+            _PyJitRef other = args[1 - known_arg];
+            _PyJitRef narrowed[2] = {other, other};
+            return _PyMethodJit_BeEmitOp(be, op, rep, field, imm, narrowed, 2);
+        }
     }
 
     switch (op) {
@@ -1190,6 +1278,8 @@ _PyMethodJit_BeEmitGuard(MJBlockEmit *be, _PyJitRef cond, int32_t target_bid)
     const _PyJitIR *ir = be_block(be)->ir;
     if (cond < ir->nins && ir->ins[cond].op == _PyJIT_OP_trace_Const &&
         ir->ins[cond].imm != 0) {
+        be->m->const_guards_folded++;
+        be_block(be)->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
         return 0;
     }
     int g = _PyMethodJit_AddGuard(be->m, be_block(be), target_bid);

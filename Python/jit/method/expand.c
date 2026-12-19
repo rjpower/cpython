@@ -3277,12 +3277,14 @@ emit_dict_valid_guard(MJBlockEmit *be, const uint8_t *valid_ptr, int32_t miss_bi
 }
 
 /* Emit identity + watched-cell validity guards for baked globals/builtins.
- * When func_ref == _PyJIT_NO_REF, guards the current frame's globals/builtins
- * and caches checks across the EBB; when func_ref != _PyJIT_NO_REF (inlined
- * callee), guards the callee function's globals/builtins directly. */
-int
-_PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
-                                   _PyJitRef func_ref, int32_t miss_bid)
+ * Identity guards (Frame.funcobj -> Function.globals/builtins) branch to
+ * id_miss_bid while watched-dict validity guards branch to valid_miss_bid;
+ * separating them lets a non-rejoining identity exit preserve immutable
+ * globals_checked / builtins_checked facts across cold validity rejoins. */
+static int
+emit_baked_global_guards_ex(MJBlockEmit *be, int is_builtin,
+                            _PyJitRef func_ref, int32_t id_miss_bid,
+                            int32_t valid_miss_bid)
 {
     MJMethod *m = be->m;
     if (func_ref != _PyJIT_NO_REF) {
@@ -3292,8 +3294,8 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             gdict, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                         (int64_t)(uintptr_t)m->compile_globals));
-        if (_PyMethodJit_BeEmitGuard(be, g_ok, miss_bid) < 0 ||
-            emit_dict_valid_guard(be, &m->globals_cell->valid, miss_bid) < 0) {
+        if (_PyMethodJit_BeEmitGuard(be, g_ok, id_miss_bid) < 0 ||
+            emit_dict_valid_guard(be, &m->globals_cell->valid, valid_miss_bid) < 0) {
             return -1;
         }
         if (is_builtin) {
@@ -3303,8 +3305,8 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
                 be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
                 bdict, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                             (int64_t)(uintptr_t)m->compile_builtins));
-            if (_PyMethodJit_BeEmitGuard(be, b_ok, miss_bid) < 0 ||
-                emit_dict_valid_guard(be, &m->builtins_cell->valid, miss_bid) < 0) {
+            if (_PyMethodJit_BeEmitGuard(be, b_ok, id_miss_bid) < 0 ||
+                emit_dict_valid_guard(be, &m->builtins_cell->valid, valid_miss_bid) < 0) {
                 return -1;
             }
         }
@@ -3322,7 +3324,7 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
             be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
             fg, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                      (int64_t)(uintptr_t)m->compile_globals));
-        if (_PyMethodJit_BeEmitGuard(be, eq, miss_bid) < 0) {
+        if (_PyMethodJit_BeEmitGuard(be, eq, id_miss_bid) < 0) {
             return -1;
         }
         if (ebb != NULL) {
@@ -3330,7 +3332,7 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
         }
     }
     if (ebb == NULL || !ebb->globals_valid_ok) {
-        if (emit_dict_valid_guard(be, &m->globals_cell->valid, miss_bid) < 0) {
+        if (emit_dict_valid_guard(be, &m->globals_cell->valid, valid_miss_bid) < 0) {
             return -1;
         }
         if (ebb != NULL) {
@@ -3347,7 +3349,7 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
                 be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
                 fb_dict, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
                                               (int64_t)(uintptr_t)m->compile_builtins));
-            if (_PyMethodJit_BeEmitGuard(be, beq, miss_bid) < 0) {
+            if (_PyMethodJit_BeEmitGuard(be, beq, id_miss_bid) < 0) {
                 return -1;
             }
             if (ebb != NULL) {
@@ -3355,7 +3357,7 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
             }
         }
         if (ebb == NULL || !ebb->builtins_valid_ok) {
-            if (emit_dict_valid_guard(be, &m->builtins_cell->valid, miss_bid) < 0) {
+            if (emit_dict_valid_guard(be, &m->builtins_cell->valid, valid_miss_bid) < 0) {
                 return -1;
             }
             if (ebb != NULL) {
@@ -3364,6 +3366,14 @@ _PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
         }
     }
     return 0;
+}
+
+int
+_PyMethodJit_EmitBakedGlobalGuards(MJBlockEmit *be, int is_builtin,
+                                   _PyJitRef func_ref, int32_t miss_bid)
+{
+    return emit_baked_global_guards_ex(be, is_builtin, func_ref,
+                                       miss_bid, miss_bid);
 }
 
 static int expand_template_word_ex(MJMethod *m, uint32_t w, int handler,
@@ -3486,8 +3496,16 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
         }
     }
 
-    if (_PyMethodJit_EmitBakedGlobalGuards(&be, is_builtin, _PyJIT_NO_REF,
-                                           fallback_bid) < 0) {
+    int32_t id_miss_bid = fallback_bid;
+    if (ebb == NULL || !ebb->globals_checked ||
+        (is_builtin && !ebb->builtins_checked)) {
+        id_miss_bid = _PyMethodJit_GetInterpretBlock(m, w);
+        if (id_miss_bid < 0) {
+            return -1;
+        }
+    }
+    if (emit_baked_global_guards_ex(&be, is_builtin, _PyJIT_NO_REF,
+                                    id_miss_bid, fallback_bid) < 0) {
         return -1;
     }
 

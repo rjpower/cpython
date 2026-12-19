@@ -404,6 +404,34 @@ _PyTraceRule_is_object_of_truth_object(_PyTraceEmitter *em, _PyJitIns *proto, _P
 }
 
 static _PyJitRef
+_PyTraceRule_is_object_of_float_word(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_IsObject v = _PyJitV_val_IsObject_from(proto, args);
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FloatWord) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    if (p0->imm != 0) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_present_when_present(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_Present v = _PyJitV_val_Present_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_PRESENT, NULL, v.m, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 1);
+}
+
+static _PyJitRef
 _PyTraceRule_is_object_when_inline_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
@@ -599,6 +627,108 @@ _PyTraceRule_both_inline_int_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _
 }
 
 static _PyJitRef
+_PyTraceRule_both_inline_int_not_float_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_not_float_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_not_object_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_not_object_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_not_tagged_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_not_tagged_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_known_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    _PyJitNode n0 = _PyJitB_val_BothInlineInt(v.b, v.b);
+    n0.ins.rep = _PyJIT_REP_BOOL;
+    n0.ins.own = _PyJIT_OWN_NONE;
+    return _PyTraceEmit(em, &n0.ins, n0.args);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_int_known_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineInt v = _PyJitV_val_BothInlineInt_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    _PyJitNode n0 = _PyJitB_val_BothInlineInt(v.a, v.a);
+    n0.ins.rep = _PyJIT_REP_BOOL;
+    n0.ins.own = _PyJIT_OWN_NONE;
+    return _PyTraceEmit(em, &n0.ins, n0.args);
+}
+
+static _PyJitRef
 _PyTraceRule_both_inline_float_when_known(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     const _PyJitIR *ir = em->ir;
@@ -611,6 +741,201 @@ _PyTraceRule_both_inline_float_when_known(_PyTraceEmitter *em, _PyJitIns *proto,
     }
     em->stats.folds++;
     return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 1);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_not_int_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_not_int_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_not_object_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_not_object_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_not_tagged_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_not_tagged_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_known_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    _PyJitNode n0 = _PyJitB_val_BothInlineFloat(v.b, v.b);
+    n0.ins.rep = _PyJIT_REP_BOOL;
+    n0.ins.own = _PyJIT_OWN_NONE;
+    return _PyTraceEmit(em, &n0.ins, n0.args);
+}
+
+static _PyJitRef
+_PyTraceRule_both_inline_float_known_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_BothInlineFloat v = _PyJitV_val_BothInlineFloat_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    _PyJitNode n0 = _PyJitB_val_BothInlineFloat(v.a, v.a);
+    n0.ins.rep = _PyJIT_REP_BOOL;
+    n0.ins.own = _PyJIT_OWN_NONE;
+    return _PyTraceEmit(em, &n0.ins, n0.args);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_float_num(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_NUMBER, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 1);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_num_float(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_NUMBER, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_FLOAT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 1);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_both_int(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_INLINE_INT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_not_object_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_not_object_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_OBJECT, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_not_tagged_lhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.a, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
+}
+
+static _PyJitRef
+_PyTraceRule_float_operands_not_tagged_rhs(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
+{
+    const _PyJitIR *ir = em->ir;
+    _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_from(proto, args);
+    if (_PyJitFacts_Decide(&em->facts, _PyJIT_FACT_TAGGED_INDEX, NULL, v.b, ir->nins) != 1) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    em->stats.folds++;
+    return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 0);
 }
 
 static _PyJitRef
@@ -3154,7 +3479,7 @@ _PyTraceRule_le_doubles_self_not_nan(_PyTraceEmitter *em, _PyJitIns *proto, _PyJ
     return _PyTraceEmit_Const(em, result_rep(ir, proto, args), 1);
 }
 
-#define _PyTRACE_NRULES 177
+#define _PyTRACE_NRULES 202
 
 static const _PyTraceRule _PyTrace_Rules[_PyTRACE_NRULES] = {
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_floor_of_int_to_double, "floor_of_int_to_double"},
@@ -3182,6 +3507,8 @@ static const _PyTraceRule _PyTrace_Rules[_PyTRACE_NRULES] = {
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_of_double_word, "is_object_of_double_word"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_of_tag_index, "is_object_of_tag_index"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_of_truth_object, "is_object_of_truth_object"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_of_float_word, "is_object_of_float_word"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_present_when_present, "present_when_present"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_when_inline_int, "is_object_when_inline_int"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_when_inline_float, "is_object_when_inline_float"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_is_object_when_tagged_index, "is_object_when_tagged_index"},
@@ -3198,7 +3525,30 @@ static const _PyTraceRule _PyTrace_Rules[_PyTRACE_NRULES] = {
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_not_none_when_bool, "not_none_when_bool"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_not_none_when_none, "not_none_when_none"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_when_known, "both_inline_int_when_known"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_not_float_lhs, "both_inline_int_not_float_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_not_float_rhs, "both_inline_int_not_float_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_not_object_lhs, "both_inline_int_not_object_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_not_object_rhs, "both_inline_int_not_object_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_not_tagged_lhs, "both_inline_int_not_tagged_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_not_tagged_rhs, "both_inline_int_not_tagged_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_known_lhs, "both_inline_int_known_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_int_known_rhs, "both_inline_int_known_rhs"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_when_known, "both_inline_float_when_known"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_not_int_lhs, "both_inline_float_not_int_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_not_int_rhs, "both_inline_float_not_int_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_not_object_lhs, "both_inline_float_not_object_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_not_object_rhs, "both_inline_float_not_object_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_not_tagged_lhs, "both_inline_float_not_tagged_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_not_tagged_rhs, "both_inline_float_not_tagged_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_known_lhs, "both_inline_float_known_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_both_inline_float_known_rhs, "both_inline_float_known_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_float_num, "float_operands_float_num"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_num_float, "float_operands_num_float"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_both_int, "float_operands_both_int"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_not_object_lhs, "float_operands_not_object_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_not_object_rhs, "float_operands_not_object_rhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_not_tagged_lhs, "float_operands_not_tagged_lhs"},
+    {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_float_operands_not_tagged_rhs, "float_operands_not_tagged_rhs"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_same_self, "same_self"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_eq_self, "eq_self"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_ne_self, "ne_self"},
@@ -3360,48 +3710,49 @@ static const uint16_t _PyTrace_RuleStart[_PyJIT_OP_COUNT + 1] = {
     529, 532, 536, 540, 544, 548, 552, 553, 554, 555, 556, 559, 560, 561, 562, 565,
     566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 576, 579, 580, 583, 584, 585,
     586, 587, 588, 589, 590, 591, 592, 593, 594, 595, 596, 597, 598, 599, 600, 601,
-    602, 603, 604, 605, 606, 607, 612, 617, 621, 628, 632, 636, 641, 644, 650, 663,
-    666, 669, 673, 676, 680, 684, 688, 692, 695, 698, 701, 705, 709, 713, 714, 715,
-    716, 717, 718, 719, 720, 721, 722, 723, 724, 725, 726, 727, 728, 729, 732, 733,
-    734, 735, 736, 737, 738, 739, 740, 741, 742, 745, 746, 747, 748, 749, 750, 751,
-    752, 753, 754, 755, 756, 757, 758, 759, 760, 761, 762, 763, 767, 768, 769, 770,
-    772, 774, 775, 776, 777, 778, 779, 780, 781, 782, 783, 784, 785, 786, 788, 793,
-    801, 808, 810, 811, 812, 813, 814, 817, 818, 819, 820, 821, 824, 825, 826, 827,
+    602, 603, 604, 605, 606, 607, 620, 633, 644, 651, 655, 659, 664, 667, 673, 687,
+    690, 693, 698, 701, 705, 709, 713, 717, 720, 723, 726, 730, 734, 738, 739, 740,
+    741, 742, 743, 744, 745, 746, 747, 748, 749, 750, 751, 752, 753, 754, 757, 758,
+    759, 760, 761, 762, 763, 764, 765, 766, 767, 770, 771, 772, 773, 774, 775, 776,
+    777, 778, 779, 780, 781, 782, 783, 784, 785, 786, 787, 788, 792, 793, 794, 795,
+    797, 799, 800, 801, 802, 803, 804, 805, 806, 807, 808, 809, 810, 811, 813, 818,
+    826, 833, 835, 836, 837, 838, 839, 842, 843, 844, 845, 846, 849, 850, 851, 852,
 };
-static const uint8_t _PyTrace_RuleOrder[827] = {
-    172, 174, 175, 176, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 2, 3, 172, 172, 172, 172, 2, 3, 99,
-    100, 127, 128, 131, 132, 135, 136, 137, 138, 141, 142, 172, 2, 3, 45, 105, 129, 130, 133, 134, 139, 140, 143, 172,
-    2, 3, 109, 110, 111, 112, 144, 145, 146, 147, 172, 2, 3, 48, 113, 114, 115, 116, 117, 118, 148, 149, 150, 151,
-    172, 2, 3, 49, 101, 102, 119, 120, 121, 122, 152, 153, 154, 155, 172, 2, 3, 46, 47, 103, 104, 123, 124, 125,
-    126, 156, 157, 158, 159, 172, 2, 3, 106, 172, 2, 3, 107, 172, 2, 3, 108, 172, 2, 3, 43, 65, 66, 67,
-    68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 172, 2, 3,
-    51, 54, 172, 2, 3, 50, 53, 172, 2, 3, 52, 172, 2, 3, 44, 89, 90, 91, 92, 93, 94, 95, 96, 97,
-    98, 172, 172, 172, 172, 172, 173, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3,
-    172, 2, 3, 172, 0, 2, 3, 172, 1, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 172, 172, 172,
-    172, 172, 172, 172, 2, 3, 172, 172, 172, 2, 3, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 2, 3, 172, 2, 3, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 4, 172, 4, 172, 4, 172,
-    2, 3, 172, 172, 4, 172, 172, 172, 172, 172, 172, 172, 172, 172, 171, 172, 172, 172, 172, 172, 2, 3, 56, 57,
-    58, 59, 60, 61, 62, 63, 64, 172, 2, 3, 55, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172,
-    2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 172, 2, 3, 19, 172, 2, 3, 172, 2, 3, 172, 2, 3,
-    172, 2, 3, 172, 2, 3, 160, 172, 2, 3, 169, 172, 2, 3, 168, 172, 2, 3, 170, 172, 2, 3, 162, 163,
-    172, 2, 3, 172, 2, 3, 161, 172, 2, 3, 164, 172, 2, 3, 165, 172, 2, 3, 166, 172, 2, 3, 167, 172,
-    172, 172, 172, 172, 2, 3, 172, 172, 172, 172, 2, 3, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    2, 3, 172, 172, 2, 3, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 2, 3, 4, 40, 172, 2, 3, 4, 41, 172, 2, 3, 4, 172, 2, 3, 4,
-    29, 30, 31, 172, 2, 3, 5, 172, 2, 3, 16, 172, 2, 3, 6, 12, 172, 2, 3, 172, 2, 3, 7, 8,
-    9, 172, 2, 3, 4, 20, 21, 22, 23, 24, 25, 26, 27, 28, 172, 2, 3, 172, 2, 3, 172, 2, 3, 4,
-    172, 2, 3, 172, 2, 3, 18, 172, 2, 3, 15, 172, 2, 3, 10, 172, 2, 3, 11, 172, 2, 3, 172, 2,
-    3, 172, 2, 3, 172, 2, 3, 4, 172, 2, 3, 17, 172, 2, 3, 4, 172, 172, 172, 172, 172, 172, 172, 172,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 2, 3, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 2, 3,
-    172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 2, 3, 42, 172, 172,
-    172, 172, 4, 172, 4, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 172, 4, 172, 2, 3, 13, 14,
-    172, 2, 3, 4, 32, 33, 34, 35, 172, 2, 3, 36, 37, 38, 39, 172, 4, 172, 172, 172, 172, 172, 2, 3,
-    172, 172, 172, 172, 172, 2, 3, 172, 172, 172, 172,
+static const uint8_t _PyTrace_RuleOrder[852] = {
+    197, 199, 200, 201, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 2, 3, 197, 197, 197, 197, 2, 3, 124,
+    125, 152, 153, 156, 157, 160, 161, 162, 163, 166, 167, 197, 2, 3, 70, 130, 154, 155, 158, 159, 164, 165, 168, 197,
+    2, 3, 134, 135, 136, 137, 169, 170, 171, 172, 197, 2, 3, 73, 138, 139, 140, 141, 142, 143, 173, 174, 175, 176,
+    197, 2, 3, 74, 126, 127, 144, 145, 146, 147, 177, 178, 179, 180, 197, 2, 3, 71, 72, 128, 129, 148, 149, 150,
+    151, 181, 182, 183, 184, 197, 2, 3, 131, 197, 2, 3, 132, 197, 2, 3, 133, 197, 2, 3, 68, 90, 91, 92,
+    93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 197, 2, 3,
+    76, 79, 197, 2, 3, 75, 78, 197, 2, 3, 77, 197, 2, 3, 69, 114, 115, 116, 117, 118, 119, 120, 121, 122,
+    123, 197, 197, 197, 197, 197, 198, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3,
+    197, 2, 3, 197, 0, 2, 3, 197, 1, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 197, 197, 197,
+    197, 197, 197, 197, 2, 3, 197, 197, 197, 2, 3, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 2, 3, 197, 2, 3, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 4, 197, 4, 197, 4, 197,
+    2, 3, 197, 197, 4, 197, 197, 197, 197, 197, 197, 197, 197, 197, 196, 197, 197, 197, 197, 197, 2, 3, 81, 82,
+    83, 84, 85, 86, 87, 88, 89, 197, 2, 3, 80, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197,
+    2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 197, 2, 3, 19, 197, 2, 3, 197, 2, 3, 197, 2, 3,
+    197, 2, 3, 197, 2, 3, 185, 197, 2, 3, 194, 197, 2, 3, 193, 197, 2, 3, 195, 197, 2, 3, 187, 188,
+    197, 2, 3, 197, 2, 3, 186, 197, 2, 3, 189, 197, 2, 3, 190, 197, 2, 3, 191, 197, 2, 3, 192, 197,
+    197, 197, 197, 197, 2, 3, 197, 197, 197, 197, 2, 3, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    2, 3, 197, 197, 2, 3, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 2, 3, 4, 42, 43, 44, 45, 46, 47, 48, 49, 50, 197, 2, 3, 4, 51,
+    52, 53, 54, 55, 56, 57, 58, 59, 197, 2, 3, 4, 60, 61, 62, 63, 64, 65, 66, 197, 2, 3, 4, 31,
+    32, 33, 197, 2, 3, 5, 197, 2, 3, 16, 197, 2, 3, 6, 12, 197, 2, 3, 197, 2, 3, 7, 8, 9,
+    197, 2, 3, 4, 20, 21, 22, 23, 24, 25, 27, 28, 29, 30, 197, 2, 3, 197, 2, 3, 197, 2, 3, 4,
+    26, 197, 2, 3, 197, 2, 3, 18, 197, 2, 3, 15, 197, 2, 3, 10, 197, 2, 3, 11, 197, 2, 3, 197,
+    2, 3, 197, 2, 3, 197, 2, 3, 4, 197, 2, 3, 17, 197, 2, 3, 4, 197, 197, 197, 197, 197, 197, 197,
+    197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 2, 3, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 2,
+    3, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 2, 3, 67, 197,
+    197, 197, 197, 4, 197, 4, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 197, 4, 197, 2, 3, 13,
+    14, 197, 2, 3, 4, 34, 35, 36, 37, 197, 2, 3, 38, 39, 40, 41, 197, 4, 197, 197, 197, 197, 197, 2,
+    3, 197, 197, 197, 197, 197, 2, 3, 197, 197, 197, 197,
 };

@@ -53,6 +53,9 @@ typedef struct {
 int
 _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins)
 {
+    if (ins->op == _PyJIT_OP_own_Close) {
+        return _PyJitClose_MayInvokeDealloc(ins);
+    }
     if (_PyJitOp_MayRelease(ins->op)) {
         return 1;
     }
@@ -86,12 +89,20 @@ mj_slot_unwritten(const _PyJitIR *ir, int slot, uint32_t after_k, uint32_t end_k
         {
             return 0;
         }
-        if (_PyMethodJit_OpCanWriteFrameSlots(ins)) {
+        if (ins->op == _PyJIT_OP_own_Close) {
+            /* C07: own.Close (including plain _PyJIT_CLOSE_NODRAIN) may
+             * invoke a GIL-releasing C tp_dealloc, allowing another thread
+             * holding a frame-locals proxy to mutate slot; only a proven
+             * _PyJIT_CLOSE_SAFE_DEALLOC close (leaf builtin or refcnt >= 2)
+             * is guaranteed not to release or run Python. */
+            if (_PyJitClose_MayInvokeDealloc(ins)) {
+                return 0;
+            }
+            continue;
+        }
+        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
             return 0;
         }
-        /* C07: own.Close (including _PyJIT_CLOSE_NODRAIN) and release ops may
-         * invoke a GIL-releasing C tp_dealloc (e.g. mmap_object_dealloc),
-         * allowing another thread holding a frame-locals proxy to mutate slot. */
         if (_PyJitOp_MayRelease(ins->op)) {
             return 0;
         }
@@ -128,7 +139,14 @@ mj_source_holds(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end_k,
     const _PyJitIns *si = &ir->ins[s];
     if (si->op == _PyJIT_OP_trace_Const && si->rep == _PyJIT_REP_WORD) {
         for (uint32_t j = dup_k + 1; j < end_k; j++) {
-            if (_PyJitOp_MayRelease(ir->ins[j].op)) {
+            const _PyJitIns *ji = &ir->ins[j];
+            if (ji->op == _PyJIT_OP_own_Close) {
+                if (_PyJitClose_MayInvokeDealloc(ji)) {
+                    return 0;
+                }
+                continue;
+            }
+            if (_PyJitOp_MayRelease(ji->op)) {
                 return 0;
             }
         }
@@ -2271,6 +2289,567 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
         : MJ_PASS_CHANGED_IR;
 }
 
+typedef struct {
+    uint64_t slot_unc;   /* Frame.slots[0..63] proven NULL / inline / immortal */
+    uint64_t tpl_unc;    /* Tpl[0..63] proven NULL / inline / immortal */
+} MJRcUncState;
+
+static void
+mj_rc_seed_entry_uncounted(const MJMethod *m, const MJDomTree *dt,
+                           uint32_t bi, MJRcUncState *st)
+{
+    PyCodeObject *co = m->code;
+    if (co == NULL || !(co->co_flags & CO_OPTIMIZED) ||
+        (co->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0 ||
+        m->nwords == 0 || m->winfo[0].handler != ROP_HANDLER_Start_Frame)
+    {
+        return;
+    }
+    int32_t b0 = m->winfo[0].entry_block;
+    int32_t b1 = -1;
+    int is_entry = ((int32_t)bi == b0);
+    int is_poll = 0;
+    int is_body_entry = 0;
+    if (m->nwords > 1 && m->winfo[1].handler == ROP_HANDLER_Resume_Poll) {
+        b1 = m->winfo[1].entry_block;
+        is_poll = (b1 == (int32_t)bi);
+        uint32_t w2 = 1u + (uint32_t)_PyIR_WordLength(m->words[1]);
+        if (w2 < m->nwords && m->winfo[w2].is_head &&
+            !m->winfo[w2].is_exc_handler &&
+            m->winfo[w2].entry_block == (int32_t)bi &&
+            !dt->is_cold_rejoin[bi])
+        {
+            is_body_entry = 1;
+        }
+    }
+    if (!is_entry && !is_poll && !is_body_entry) {
+        return;
+    }
+    for (uint32_t pi = dt->pred_off[bi]; pi < dt->pred_off[bi + 1]; pi++) {
+        uint32_t p = dt->pred_edges[pi];
+        if (p == dt->root) {
+            continue;
+        }
+        if ((is_poll || is_body_entry) && (int32_t)p == b0) {
+            continue;
+        }
+        if (is_body_entry && b1 >= 0 && (int32_t)p == b1) {
+            continue;
+        }
+        return;
+    }
+    int nparams = co->co_argcount + co->co_kwonlyargcount +
+                  ((co->co_flags & CO_VARARGS) ? 1 : 0) +
+                  ((co->co_flags & CO_VARKEYWORDS) ? 1 : 0);
+    int nfixed = _PyCode_IRFixed(co);
+    int llimit = co->co_nlocalsplus;
+    if (llimit > nfixed) {
+        llimit = nfixed;
+    }
+    if (llimit > MJ_DOM_MAX_SLOTS) {
+        llimit = MJ_DOM_MAX_SLOTS;
+    }
+    for (int s = nparams; s < llimit; s++) {
+        if (_PyLocals_GetKind(co->co_localspluskinds, s) == CO_FAST_LOCAL) {
+            st->slot_unc |= (1ULL << s);
+        }
+    }
+    const _PyCodeIR *cir = _PyCode_IR(co);
+    int nslots = (int)cir->nslots;
+    if (nslots > MJ_DOM_MAX_SLOTS) {
+        nslots = MJ_DOM_MAX_SLOTS;
+    }
+    int disc_slot = nfixed - 1;
+    if (disc_slot >= co->co_nlocalsplus + (int)cir->nconst &&
+        disc_slot < nslots)
+    {
+        st->slot_unc |= (1ULL << disc_slot);
+    }
+    for (int s = nfixed; s < nslots; s++) {
+        st->slot_unc |= (1ULL << s);
+    }
+}
+
+static int
+mj_rc_fact_is_uncounted(uint8_t fact, const void *type)
+{
+    if ((_PyJit_Facts[fact].implies & _PyJIT_FACTS_UNCOUNTED) != 0) {
+        return 1;
+    }
+    if (fact == _PyJIT_FACT_EXACT && type != NULL) {
+        for (int e = 0; e < _PyJIT_EXACT_TYPES; e++) {
+            if (_PyJit_ExactTypes[e].type == type) {
+                return (_PyJit_ExactTypes[e].implies & _PyJIT_FACTS_UNCOUNTED) != 0;
+            }
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    MJRcUncState cur;
+    uint64_t in_slot_active;
+    uint64_t in_tpl_active;
+    uint16_t slot_gen[64];
+    uint16_t tpl_gen[64];
+    uint8_t *runc;
+    uint8_t *rfrom;
+    int16_t *rslot;
+    uint16_t *rgen;
+    int16_t *rtpl;
+    uint16_t *rtgen;
+    int frame_departed;
+    int changed;
+    int used_in;
+} MJRcUncWalk;
+
+static void
+mj_rc_unc_mark_ref(MJRcUncWalk *w, _PyJitRef a)
+{
+    w->runc[a] = 1;
+    w->rfrom[a] = 0;
+    int asl = w->rslot[a];
+    if (asl >= 0 && asl < 64 && w->rgen[a] == w->slot_gen[asl]) {
+        w->cur.slot_unc |= (1ULL << asl);
+        w->in_slot_active &= ~(1ULL << asl);
+    }
+    int atl = w->rtpl[a];
+    if (atl >= 0 && atl < 64 && w->rtgen[a] == w->tpl_gen[atl]) {
+        w->cur.tpl_unc |= (1ULL << atl);
+        w->in_tpl_active &= ~(1ULL << atl);
+    }
+}
+
+static void
+mj_rc_unc_kill_slots(MJRcUncWalk *w, uint64_t mask)
+{
+    w->cur.slot_unc &= ~mask;
+    w->in_slot_active &= ~mask;
+    uint64_t bm = mask;
+    while (bm != 0) {
+        int s = __builtin_ctzll(bm);
+        w->slot_gen[s]++;
+        bm &= bm - 1ULL;
+    }
+}
+
+static void
+mj_rc_unc_step_guard(MJRcUncWalk *w, const _PyJitIR *ir,
+                     const _PyJitIns *ins, uint32_t k)
+{
+    _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
+    if (cond >= k) {
+        return;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitOpInfo *info = &_PyJit_Ops[ci->op];
+    if (info->ntests == 0) {
+        return;
+    }
+    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    for (int ti = 0; ti < info->ntests; ti++) {
+        uint8_t opnd = info->tests[ti].arg;
+        if (opnd >= ci->nargs) {
+            continue;
+        }
+        if (!mj_rc_fact_is_uncounted(info->tests[ti].fact, info->tests[ti].type)) {
+            continue;
+        }
+        _PyJitRef a = ca[opnd];
+        if (a < k) {
+            mj_rc_unc_mark_ref(w, a);
+        }
+    }
+}
+
+/* Forward transfer of proven-uncounted Frame.slots[0..63] and Tpl[0..63] over
+ * one hot block.  When `rewrite` is nonzero, eliminates own.Dup / own.Close on
+ * proven-uncounted values (including return-epilogue closes after
+ * frame.MarkDeparture and PEA-sunk TplLoad closes) and sets *out_used_in if
+ * any rewrite depended on incoming cross-block state. */
+static int
+mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
+                         MJRcUncState *out_st, uint64_t local_mask,
+                         int rewrite, const _PyJitFacts *facts,
+                         int *out_used_in)
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    uint8_t runc_stk[256];
+    uint8_t rfrom_stk[256];
+    int16_t rslot_stk[256];
+    uint16_t rgen_stk[256];
+    int16_t rtpl_stk[256];
+    uint16_t rtgen_stk[256];
+    MJRcUncWalk w = {
+        .cur = *in_st,
+        .in_slot_active = in_st->slot_unc,
+        .in_tpl_active = in_st->tpl_unc,
+        .runc = nins <= 256 ? runc_stk : _PyJitZone_Alloc(&m->zone, nins),
+        .rfrom = nins <= 256 ? rfrom_stk : _PyJitZone_Alloc(&m->zone, nins),
+        .rslot = nins <= 256 ? rslot_stk : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(int16_t)),
+        .rgen = nins <= 256 ? rgen_stk : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint16_t)),
+        .rtpl = nins <= 256 ? rtpl_stk : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(int16_t)),
+        .rtgen = nins <= 256 ? rtgen_stk : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint16_t)),
+    };
+    if (w.runc == NULL || w.rfrom == NULL || w.rslot == NULL ||
+        w.rgen == NULL || w.rtpl == NULL || w.rtgen == NULL)
+    {
+        *out_st = (MJRcUncState){0, 0};
+        return 0;
+    }
+
+    for (uint32_t k = 0; k < nins; k++) {
+        w.runc[k] = 0;
+        w.rfrom[k] = 0;
+        w.rslot[k] = -1;
+        w.rgen[k] = 0;
+        w.rtpl[k] = -1;
+        w.rtgen[k] = 0;
+        const _PyJitIns *ins = &ir->ins[k];
+
+        if (_PyMethodOpt_InsResultIsUncounted(ins)) {
+            w.runc[k] = 1;
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
+            w.frame_departed = 1;
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_TplLoad && ins->rep == _PyJIT_REP_WORD &&
+            ins->imm >= 0 && ins->imm < 64)
+        {
+            int t = (int)ins->imm;
+            w.rtpl[k] = (int16_t)t;
+            w.rtgen[k] = w.tpl_gen[t];
+            if (w.cur.tpl_unc & (1ULL << t)) {
+                w.runc[k] = 1;
+                w.rfrom[k] = (w.in_tpl_active & (1ULL << t)) != 0;
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+            ins->imm >= 0 && ins->imm < 64)
+        {
+            int t = (int)ins->imm;
+            uint64_t tbit = 1ULL << t;
+            w.tpl_gen[t]++;
+            w.in_tpl_active &= ~tbit;
+            _PyJitRef val = _PyJitIR_Operands(ir, ins)[0];
+            if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD && w.runc[val]) {
+                w.cur.tpl_unc |= tbit;
+                if (w.rfrom[val]) {
+                    w.in_tpl_active |= tbit;
+                }
+            }
+            else {
+                w.cur.tpl_unc &= ~tbit;
+            }
+            continue;
+        }
+        int sl = -1;
+        if (mj_is_cur_frame_slot_load(ir, ins, &sl) && sl < 64) {
+            w.rslot[k] = (int16_t)sl;
+            w.rgen[k] = w.slot_gen[sl];
+            if (w.cur.slot_unc & (1ULL << sl)) {
+                w.runc[k] = 1;
+                w.rfrom[k] = (w.in_slot_active & (1ULL << sl)) != 0;
+            }
+            continue;
+        }
+        if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+            if (sl < 64) {
+                uint64_t bit = 1ULL << sl;
+                w.slot_gen[sl]++;
+                w.in_slot_active &= ~bit;
+                _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+                if (val < k && w.runc[val]) {
+                    w.cur.slot_unc |= bit;
+                    if (w.rfrom[val]) {
+                        w.in_slot_active |= bit;
+                    }
+                }
+                else {
+                    w.cur.slot_unc &= ~bit;
+                }
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+            _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+            if (v < k) {
+                int is_unc = w.runc[v] ||
+                    (facts != NULL && _PyJitFacts_Uncounted(facts, v, k));
+                w.runc[k] = (uint8_t)is_unc;
+                w.rfrom[k] = w.runc[v] ? w.rfrom[v] : 0;
+                w.rslot[k] = w.rslot[v];
+                w.rgen[k] = w.rgen[v];
+                w.rtpl[k] = w.rtpl[v];
+                w.rtgen[k] = w.rtgen[v];
+                if (rewrite && is_unc) {
+                    mj_replace_ref(b, (_PyJitRef)k, v);
+                    mj_erase_ins(ir, k);
+                    b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
+                    m->rc_ops_elided++;
+                    w.changed = 1;
+                    if (w.runc[v] && w.rfrom[v]) {
+                        w.used_in = 1;
+                    }
+                }
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
+            _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+            int is_unc = (v < k) &&
+                (w.runc[v] || (facts != NULL && _PyJitFacts_Uncounted(facts, v, k)));
+            if (is_unc) {
+                if (rewrite) {
+                    mj_erase_ins(ir, k);
+                    b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
+                    m->rc_ops_elided++;
+                    w.changed = 1;
+                    if (w.runc[v] && w.rfrom[v]) {
+                        w.used_in = 1;
+                    }
+                }
+                continue;
+            }
+            if (_PyJitClose_MayInvokeDealloc(ins) &&
+                !(w.frame_departed && (ins->imm & _PyJIT_CLOSE_NODRAIN)))
+            {
+                mj_rc_unc_kill_slots(&w, local_mask);
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_trace_Guard && ins->nargs == 1) {
+            mj_rc_unc_step_guard(&w, ir, ins, k);
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_val_UntagIndex && ins->nargs == 1) {
+            _PyJitRef a = _PyJitIR_Operands(ir, ins)[0];
+            if (a < k) {
+                mj_rc_unc_mark_ref(&w, a);
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots)
+        {
+            mj_rc_unc_kill_slots(&w, (ins->imm >= 0 && ins->imm < 64)
+                                     ? (1ULL << ins->imm) : ~0ULL);
+            continue;
+        }
+        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+            const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+            int is_direct = info->binds_args || info->dead_frame ||
+                            _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
+                            _PyJitOp_IsRawMem(ins->op);
+            mj_rc_unc_kill_slots(&w, is_direct ? ~0ULL : local_mask);
+        }
+    }
+
+    if (b->term == MJ_TERM_CASES) {
+        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+            int16_t ps = b->u.cases.payload_slot[ci];
+            if (ps >= 0 && ps < 64) {
+                w.cur.tpl_unc &= ~(1ULL << ps);
+            }
+            int16_t ss = b->u.cases.second_slot[ci];
+            if (ss >= 0 && ss < 64) {
+                w.cur.tpl_unc &= ~(1ULL << ss);
+            }
+        }
+        if (b->u.cases.drain_after ||
+            mj_call_may_write_slots(b->u.cases.call_op))
+        {
+            const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
+            int is_direct = cinfo->binds_args || cinfo->dead_frame ||
+                            _PyJitOp_WritesField(b->u.cases.call_op,
+                                                 _PyJIT_FIELD_Frame_slots);
+            w.cur.slot_unc &= is_direct ? 0ULL : ~local_mask;
+        }
+    }
+    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
+        w.cur.slot_unc = 0;
+    }
+
+    *out_st = w.cur;
+    if (out_used_in != NULL) {
+        *out_used_in = w.used_in;
+    }
+    return w.changed;
+}
+
+static MJRcUncState
+mj_rc_compute_block_in(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
+                       const uint8_t *computed, const MJRcUncState *in_st,
+                       const MJRcUncState *out_st, int widen, int *any_skipped)
+{
+    MJRcUncState cur_in = {0, 0};
+    if (dt->is_must_ext[bi]) {
+        mj_rc_seed_entry_uncounted(m, dt, bi, &cur_in);
+        return cur_in;
+    }
+    if (dt->is_jw_hdr[bi]) {
+        /* Only reuse facts already guarded by ext_H at Jump.Warm headers. */
+        if (m->blocks[bi].no_ext_entry) {
+            cur_in.slot_unc = m->blocks[bi].always_uncounted_slots |
+                              m->blocks[bi].always_int_slots |
+                              m->blocks[bi].always_float_slots;
+        }
+        return cur_in;
+    }
+    int have = 0;
+    if (dt->is_cold_rejoin[bi]) {
+        if (dt->cold_rejoin_safe == NULL || !dt->cold_rejoin_safe[bi]) {
+            return cur_in;
+        }
+        uint32_t d = (uint32_t)((dt->cold_rejoin_dom != NULL)
+            ? dt->cold_rejoin_dom[bi] : dt->idom[bi]);
+        if (!computed[d]) {
+            *any_skipped = 1;
+            return cur_in;
+        }
+        cur_in.slot_unc = dt->cold_rejoin_from_out[bi]
+            ? out_st[d].slot_unc : in_st[d].slot_unc;
+        cur_in.slot_unc &= ~mj_slotset_lo_mask(&dt->cold_kill_slots[bi]);
+        cur_in.tpl_unc = 0;
+        have = 1;
+    }
+    for (uint32_t pi = dt->pred_off[bi]; pi < dt->pred_off[bi + 1]; pi++) {
+        uint32_t p = dt->pred_edges[pi];
+        if (p == dt->root) {
+            return (MJRcUncState){0, 0};
+        }
+        if (m->blocks[p].is_cold) {
+            continue;
+        }
+        if (!computed[p]) {
+            *any_skipped = 1;
+            continue;
+        }
+        if (!have) {
+            cur_in = out_st[p];
+            have = 1;
+        }
+        else {
+            cur_in.slot_unc &= out_st[p].slot_unc;
+            cur_in.tpl_unc &= out_st[p].tpl_unc;
+        }
+    }
+    if (widen && have && dt->loop_id_of_hdr != NULL) {
+        int16_t lid = dt->loop_id_of_hdr[bi];
+        if (lid >= 0) {
+            cur_in.slot_unc &= ~mj_slotset_lo_mask(&dt->loop_writes_slot[lid]);
+            cur_in.tpl_unc = 0;
+        }
+    }
+    return cur_in;
+}
+
+static int
+mj_rc_compute_unc_df(MJMethod *m, const MJDomTree *dt, uint64_t local_mask,
+                     MJRcUncState *in_st, MJRcUncState *out_st)
+{
+    uint32_t nb = dt->nb;
+    uint8_t *computed = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    if (computed == NULL) {
+        return 0;
+    }
+    memset(computed, 0, (size_t)nb);
+    for (int iter = 0; iter < 6; iter++) {
+        int widen = (iter >= 3);
+        int df_changed = 0;
+        int any_skipped = 0;
+        for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+            uint32_t bi = dt->rpo_order[ri];
+            MJRcUncState cur_in = mj_rc_compute_block_in(
+                m, dt, bi, computed, in_st, out_st, widen, &any_skipped);
+            int was_comp = computed[bi];
+            if (was_comp && in_st[bi].slot_unc == cur_in.slot_unc &&
+                in_st[bi].tpl_unc == cur_in.tpl_unc)
+            {
+                continue;
+            }
+            in_st[bi] = cur_in;
+            df_changed = 1;
+            MJRcUncState next_out;
+            (void)mj_rc_transfer_unc_block(m, &m->blocks[bi], &in_st[bi],
+                                           &next_out, local_mask, 0, NULL, NULL);
+            if (!was_comp || out_st[bi].slot_unc != next_out.slot_unc ||
+                out_st[bi].tpl_unc != next_out.tpl_unc)
+            {
+                out_st[bi] = next_out;
+                computed[bi] = 1;
+            }
+        }
+        if (!df_changed && !any_skipped) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_rc_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
+                          const MJRcUncState *in_st, const uint8_t *used_cross)
+{
+    uint32_t nb = dt->nb;
+    uint8_t *vis = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    uint32_t *q = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+    if (vis == NULL || q == NULL) {
+        return 0;
+    }
+    memset(vis, 0, (size_t)nb);
+    uint32_t qh = 0, qt = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        int rejoin_ok = !dt->is_cold_rejoin[bi] ||
+            (dt->cold_rejoin_safe != NULL && dt->cold_rejoin_safe[bi]);
+        if (used_cross[bi] && !dt->is_must_ext[bi] && !dt->is_jw_hdr[bi] &&
+            rejoin_ok && (in_st[bi].slot_unc != 0 || in_st[bi].tpl_unc != 0))
+        {
+            vis[bi] = 1;
+            q[qt++] = bi;
+        }
+    }
+    int cfg_changed = 0;
+    while (qh < qt) {
+        uint32_t u = q[qh++];
+        if (m->blocks[u].py_word >= 0 && !m->blocks[u].no_ext_entry) {
+            m->blocks[u].no_ext_entry = 1;
+            cfg_changed = 1;
+        }
+        for (uint32_t pi = dt->pred_off[u]; pi < dt->pred_off[u + 1]; pi++) {
+            uint32_t p = dt->pred_edges[pi];
+            int p_ok = (p < nb && !m->blocks[p].is_cold) &&
+                (!dt->is_cold_rejoin[p] ||
+                 (dt->cold_rejoin_safe != NULL && dt->cold_rejoin_safe[p]));
+            if (p_ok && !vis[p] && !dt->is_must_ext[p] && !dt->is_jw_hdr[p] &&
+                (in_st[p].slot_unc != 0 || in_st[p].tpl_unc != 0))
+            {
+                vis[p] = 1;
+                q[qt++] = p;
+            }
+        }
+        if (dt->is_cold_rejoin[u] && dt->cold_rejoin_safe != NULL &&
+            dt->cold_rejoin_safe[u])
+        {
+            int32_t d = (dt->cold_rejoin_dom != NULL)
+                ? dt->cold_rejoin_dom[u] : dt->idom[u];
+            if (d >= 0 && (uint32_t)d < nb && !vis[d] &&
+                !dt->is_must_ext[d] && !dt->is_jw_hdr[d] &&
+                (!dt->is_cold_rejoin[d] || dt->cold_rejoin_safe[d]) &&
+                (in_st[d].slot_unc != 0 || in_st[d].tpl_unc != 0))
+            {
+                vis[d] = 1;
+                q[qt++] = (uint32_t)d;
+            }
+        }
+    }
+    return cfg_changed;
+}
+
 static int
 mj_rc_post_ref_uncounted(const MJBlock *b, const _PyJitIR *ir,
                          const _PyJitFacts *facts, _PyJitRef v, uint32_t at)
@@ -2282,15 +2861,6 @@ mj_rc_post_ref_uncounted(const MJBlock *b, const _PyJitIR *ir,
         return 1;
     }
     const _PyJitIns *vi = &ir->ins[v];
-    if (vi->op == _PyJIT_OP_val_FromIntScaled ||
-        vi->op == _PyJIT_OP_val_FromInlineInt ||
-        vi->op == _PyJIT_OP_val_FloatWord ||
-        vi->op == _PyJIT_OP_val_DoubleWord ||
-        vi->op == _PyJIT_OP_val_TagIndex ||
-        vi->op == _PyJIT_OP_val_None)
-    {
-        return 1;
-    }
     if (_PyMethodOpt_InsResultIsUncounted(vi)) {
         return 1;
     }
@@ -2304,11 +2874,13 @@ mj_rc_post_ref_uncounted(const MJBlock *b, const _PyJitIR *ir,
     return 0;
 }
 
-/* Post-dom_opt / post-fwd_slots type-aware RC elision pass:
- * Uses cross-block always_{uncounted,int,float}_slots proven by dom_opt plus
- * unconditional per-block _PyJitFacts (even when guards were erased!) to
- * eliminate remaining own.Dup / own.Close on proven-uncounted values, and
- * retries intra-block Dup/Close cancellation exposed by PEA / fwd_slots. */
+/* Post-dom_opt / post-PEA / post-fwd_slots type-aware RC elision pass:
+ * Runs a cross-block proven-uncounted must-analysis over Frame.slots[0..63]
+ * and Tpl[0..63] (preserving slot facts across _PyJIT_CLOSE_NODRAIN closes
+ * after frame.MarkDeparture in unobserved return epilogues), combines with
+ * per-block _PyJitFacts and always_{uncounted,int,float}_slots to eliminate
+ * remaining own.Dup / own.Close on proven-uncounted values, and retries
+ * intra-block Dup/Close cancellation exposed by PEA / fwd_slots. */
 int
 _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
 {
@@ -2316,9 +2888,42 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
     if (orig_nb == 0 || m->code == NULL) {
         return MJ_PASS_UNCHANGED;
     }
-    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM) ? ctx->dt.reach : NULL;
+    MJDomTree local_dt;
+    const MJDomTree *dt = NULL;
+    if (ctx->valid_an & MJ_AN_DOM) {
+        dt = &ctx->dt;
+    }
+    else if (orig_nb >= 3) {
+        int built = _PyMethodOpt_DomBuild(m, &local_dt, MJ_DOM_F_FULL);
+        if (built < 0) {
+            return -1;
+        }
+        if (built > 0) {
+            dt = &local_dt;
+        }
+    }
+    const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
     int nfixed = _PyCode_IRFixed(m->code);
+    uint64_t local_mask = (nfixed >= 64) ? ~0ULL
+        : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
+
+    MJRcUncState *in_st = NULL;
+    MJRcUncState *out_st = NULL;
+    uint8_t *used_cross = NULL;
+    int have_df = 0;
+    if (dt != NULL && dt->nb == orig_nb) {
+        in_st = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(MJRcUncState));
+        out_st = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb * sizeof(MJRcUncState));
+        used_cross = _PyJitZone_Alloc(&m->zone, (size_t)orig_nb);
+        if (in_st != NULL && out_st != NULL && used_cross != NULL) {
+            memset(used_cross, 0, (size_t)orig_nb);
+            have_df = mj_rc_compute_unc_df(m, dt, local_mask, in_st, out_st);
+        }
+    }
+
     int any_changed = 0;
+    int any_cross = 0;
+    int cfg_changed = 0;
 
     for (uint32_t bi = 0; bi < orig_nb; bi++) {
         if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
@@ -2357,6 +2962,21 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             }
         }
         int bchg = 0;
+        if (have_df) {
+            MJRcUncState tmp_out;
+            int used_in = 0;
+            if (mj_rc_transfer_unc_block(m, b, &in_st[bi], &tmp_out,
+                                         local_mask, 1,
+                                         have_facts ? &facts : NULL,
+                                         &used_in))
+            {
+                bchg = 1;
+                if (used_in) {
+                    used_cross[bi] = 1;
+                    any_cross = 1;
+                }
+            }
+        }
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
@@ -2404,10 +3024,15 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
             any_changed = 1;
         }
     }
-    if (!any_changed) {
+    if (have_df && any_cross) {
+        if (mj_rc_mark_no_ext_entries(m, dt, in_st, used_cross)) {
+            cfg_changed = 1;
+        }
+    }
+    if (!any_changed && !cfg_changed) {
         return MJ_PASS_UNCHANGED;
     }
-    return (m->nblocks != orig_nb)
+    return (m->nblocks != orig_nb || cfg_changed)
         ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
         : MJ_PASS_CHANGED_IR;
 }

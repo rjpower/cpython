@@ -109,6 +109,14 @@ rule is_object_of_truth_object in fold
   val.IsObject(val.TruthObject(%t, %inv))
   => true;
 
+rule is_object_of_float_word in fold
+  val.IsObject(val.FloatWord.hit(%z))
+  => false;
+
+rule present_when_present in fold
+  val.Present(%v) when val.Present(%v)
+  => true;
+
 // Fact-guarded word predicates (shared by JIT-M and JIT-T via _PyJitFactQuery)
 rule is_object_when_inline_int in fold
   val.IsObject(%v) when val.IsInlineInt(%v)
@@ -174,9 +182,106 @@ rule both_inline_int_when_known in fold
   val.BothInlineInt(%a, %b) when val.IsInlineInt(%a) and val.IsInlineInt(%b)
   => true;
 
+rule both_inline_int_not_float_lhs in fold
+  val.BothInlineInt(%a, %b) when val.IsInlineFloat(%a)
+  => false;
+
+rule both_inline_int_not_float_rhs in fold
+  val.BothInlineInt(%a, %b) when val.IsInlineFloat(%b)
+  => false;
+
+rule both_inline_int_not_object_lhs in fold
+  val.BothInlineInt(%a, %b) when val.IsObject(%a)
+  => false;
+
+rule both_inline_int_not_object_rhs in fold
+  val.BothInlineInt(%a, %b) when val.IsObject(%b)
+  => false;
+
+rule both_inline_int_not_tagged_lhs in fold
+  val.BothInlineInt(%a, %b) when val.IsTaggedIndex(%a)
+  => false;
+
+rule both_inline_int_not_tagged_rhs in fold
+  val.BothInlineInt(%a, %b) when val.IsTaggedIndex(%b)
+  => false;
+
+// Per-operand narrowing: when one operand is already known to be an inline
+// int (e.g., a compile-time constant), test only the remaining operand.
+rule both_inline_int_known_lhs in fold
+  val.BothInlineInt(%a, %b) when val.IsInlineInt(%a)
+  => val.BothInlineInt(%b, %b);
+
+rule both_inline_int_known_rhs in fold
+  val.BothInlineInt(%a, %b) when val.IsInlineInt(%b)
+  => val.BothInlineInt(%a, %a);
+
 rule both_inline_float_when_known in fold
   val.BothInlineFloat(%a, %b) when val.IsInlineFloat(%a) and val.IsInlineFloat(%b)
   => true;
+
+rule both_inline_float_not_int_lhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsInlineInt(%a)
+  => false;
+
+rule both_inline_float_not_int_rhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsInlineInt(%b)
+  => false;
+
+rule both_inline_float_not_object_lhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsObject(%a)
+  => false;
+
+rule both_inline_float_not_object_rhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsObject(%b)
+  => false;
+
+rule both_inline_float_not_tagged_lhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsTaggedIndex(%a)
+  => false;
+
+rule both_inline_float_not_tagged_rhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsTaggedIndex(%b)
+  => false;
+
+// Per-operand narrowing: avoid testing compile-time float constants at runtime.
+rule both_inline_float_known_lhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsInlineFloat(%a)
+  => val.BothInlineFloat(%b, %b);
+
+rule both_inline_float_known_rhs in fold
+  val.BothInlineFloat(%a, %b) when val.IsInlineFloat(%b)
+  => val.BothInlineFloat(%a, %a);
+
+// val.FloatOperands holds iff both operands are inline numbers and at least
+// one is an inline float.
+rule float_operands_float_num in fold
+  val.FloatOperands(%a, %b) when val.IsInlineFloat(%a) and val.IsInlineNumber(%b)
+  => true;
+
+rule float_operands_num_float in fold
+  val.FloatOperands(%a, %b) when val.IsInlineNumber(%a) and val.IsInlineFloat(%b)
+  => true;
+
+rule float_operands_both_int in fold
+  val.FloatOperands(%a, %b) when val.IsInlineInt(%a) and val.IsInlineInt(%b)
+  => false;
+
+rule float_operands_not_object_lhs in fold
+  val.FloatOperands(%a, %b) when val.IsObject(%a)
+  => false;
+
+rule float_operands_not_object_rhs in fold
+  val.FloatOperands(%a, %b) when val.IsObject(%b)
+  => false;
+
+rule float_operands_not_tagged_lhs in fold
+  val.FloatOperands(%a, %b) when val.IsTaggedIndex(%a)
+  => false;
+
+rule float_operands_not_tagged_rhs in fold
+  val.FloatOperands(%a, %b) when val.IsTaggedIndex(%b)
+  => false;
 
 rule same_self in fold
   val.Same(%x, %x)

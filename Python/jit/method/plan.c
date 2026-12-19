@@ -547,9 +547,17 @@ plan_word_miss_generic(const MJMethod *m, uint32_t w)
     return can_lower_generic_handler(m, w, generic) ? (uint16_t)generic : 0;
 }
 
+typedef int (*plan_global_match_fn)(PyObject *vo, void *arg);
+
+/* Look up co_names[name_idx] in compile_globals (falling back to
+ * compile_builtins), test its object value with match(vo, match_arg), and
+ * register dict-cell watch keys on a match.  Owns and closes the temporary
+ * lookup value before watch registration.  Returns 1 on match + watch, 0
+ * otherwise. */
 static int
-plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
-                            PyTypeObject **out_exc_tp, uint8_t *out_is_builtin)
+plan_resolve_watched_global(MJMethod *m, uint32_t name_idx,
+                            plan_global_match_fn match, void *match_arg,
+                            uint8_t *out_is_builtin)
 {
     if (m->code->co_names == NULL || !PyTuple_Check(m->code->co_names) ||
         name_idx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_names)) {
@@ -587,11 +595,7 @@ plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
         is_builtin = 1;
     }
     PyObject *vo = PyValue_IsObject(val) ? PyValue_AsKnownObjectBorrow(val) : NULL;
-    int matched = (vo != NULL && !PyLazyImport_CheckExact(vo) &&
-                   (vo == PyExc_KeyError ||
-                    vo == PyExc_AttributeError ||
-                    vo == PyExc_IndexError));
-    PyTypeObject *exc_tp = matched ? (PyTypeObject *)vo : NULL;
+    int matched = (vo != NULL && match(vo, match_arg));
     PyValue_CLOSE(val);
     if (!matched) {
         return 0;
@@ -618,8 +622,34 @@ plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
             return 0;
         }
     }
-    *out_exc_tp = exc_tp;
     *out_is_builtin = is_builtin;
+    return 1;
+}
+
+static int
+plan_match_try_exc_type(PyObject *vo, void *arg)
+{
+    if (PyLazyImport_CheckExact(vo) ||
+        (vo != PyExc_KeyError &&
+         vo != PyExc_AttributeError &&
+         vo != PyExc_IndexError))
+    {
+        return 0;
+    }
+    *(PyTypeObject **)arg = (PyTypeObject *)vo;
+    return 1;
+}
+
+static int
+plan_resolve_try_exc_global(MJMethod *m, uint32_t name_idx,
+                            PyTypeObject **out_exc_tp, uint8_t *out_is_builtin)
+{
+    PyTypeObject *exc_tp = NULL;
+    if (!plan_resolve_watched_global(m, name_idx, plan_match_try_exc_type,
+                                     &exc_tp, out_is_builtin)) {
+        return 0;
+    }
+    *out_exc_tp = exc_tp;
     return 1;
 }
 
@@ -1675,75 +1705,18 @@ plan_buffer_set2d(MJMethod *m)
 /* ---- Zero-alloc virtual iterator loop planning (enumerate/zip/slice) ---- */
 
 static int
+viter_match_expected_type(PyObject *vo, void *arg)
+{
+    return vo == (PyObject *)arg;
+}
+
+static int
 viter_resolve_builtin(MJMethod *m, uint32_t glob_w, PyTypeObject *expected_tp,
                       uint8_t *out_is_builtin)
 {
-    uint32_t name_idx = IR_B(m->words[glob_w]);
-    if (m->code->co_names == NULL || !PyTuple_Check(m->code->co_names) ||
-        name_idx >= (uint32_t)PyTuple_GET_SIZE(m->code->co_names)) {
-        return 0;
-    }
-    PyObject *name = _PyTrace_NameAt(m->code, name_idx);
-    if (name == NULL || !PyUnicode_CheckExact(name)) {
-        return 0;
-    }
-    Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
-    if (hash == -1) {
-        return 0;
-    }
-    PyValue val = PyValue_NULL;
-    PyValueBorrow key_v = PyValue_FromObjectBorrow(name);
-    int rc = _PyDict_GetValue_KnownHash(
-        (PyDictObject *)m->compile_globals, key_v, hash, &val);
-    if (rc < 0) {
-        PyErr_Clear();
-        return 0;
-    }
-    uint8_t is_builtin = 0;
-    if (rc == 0) {
-        if (m->compile_builtins == NULL || !PyDict_CheckExact(m->compile_builtins)) {
-            return 0;
-        }
-        rc = _PyDict_GetValue_KnownHash(
-            (PyDictObject *)m->compile_builtins, key_v, hash, &val);
-        if (rc <= 0) {
-            if (rc < 0) {
-                PyErr_Clear();
-            }
-            return 0;
-        }
-        is_builtin = 1;
-    }
-    int matched = (PyValue_IsObject(val) &&
-                   PyValue_AsKnownObjectBorrow(val) == (PyObject *)expected_tp);
-    PyValue_CLOSE(val);
-    if (!matched) {
-        return 0;
-    }
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (m->globals_cell == NULL) {
-        m->globals_cell = _PyMethodJit_AcquireDictCell(interp, m->compile_globals);
-        if (m->globals_cell == NULL) {
-            return 0;
-        }
-    }
-    if (_PyMethodJit_DictCellAddKey(m->globals_cell, hash) < 0) {
-        return 0;
-    }
-    if (is_builtin) {
-        if (m->builtins_cell == NULL) {
-            m->builtins_cell = _PyMethodJit_AcquireDictCell(
-                interp, m->compile_builtins);
-            if (m->builtins_cell == NULL) {
-                return 0;
-            }
-        }
-        if (_PyMethodJit_DictCellAddKey(m->builtins_cell, hash) < 0) {
-            return 0;
-        }
-    }
-    *out_is_builtin = is_builtin;
-    return 1;
+    return plan_resolve_watched_global(m, IR_B(m->words[glob_w]),
+                                       viter_match_expected_type,
+                                       expected_tp, out_is_builtin);
 }
 
 static int

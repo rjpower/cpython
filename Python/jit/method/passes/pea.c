@@ -6301,6 +6301,25 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
     }
     if (!mj_pea_add_blk(&ctx, ctx.init_bid, start_k, &init_st, 0)) return 0;
 
+    /* Fixed-point classification over the discovered escape-free region.
+     *
+     * When a new predecessor merges into an already-visited block,
+     * mj_pea_add_blk() rejects any mismatch in structural/materialization
+     * state (loc_kind/loc_idx, cleared/departed, aliases, and instance
+     * shape/filled/order) and only narrows monotone optimistic facts
+     * (res_slot_dead, moved_tpl_dead, cslot_mask, ctpl_mask).  Losing a
+     * known constant can undo a constant-folded branch or constant-index
+     * read and expose additional successors, so the block's per-pass
+     * classification fields are reset and recomputed.
+     *
+     * Previously recorded ctx.exits stay valid across revisits because
+     * mj_pea_add_exit() deduplicates by (bid, guard_idx) and records only
+     * the structural materialization state that mj_pea_add_blk() requires
+     * to match identically on every entry edge.  Because this loop is
+     * strictly read-only analysis (all IR/CFG mutations happen only in
+     * mj_pea_commit() after mj_pea_verify_region()), returning 0 when the
+     * iteration bound is exceeded safely abandons the candidate with the
+     * method untouched. */
     int reclass_iters = 0;
     for (;;) {
         int any_work = 0;

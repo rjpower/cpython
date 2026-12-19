@@ -140,21 +140,14 @@ _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(_PyJitCodegen *c,
         x64_patch_short_fwd(&c->a, skip_rl);
         return;
     }
-    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
-        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
-        MJFastDrainStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->drain_stubs,
-            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
-            (size_t)want * sizeof(MJFastDrainStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return;
-        }
-        tramps->drain_stubs = more;
-        tramps->drain_stubs_cap = want;
+    if (mj_reserve_drain_stub(c, tramps) < 0) {
+        return;
     }
     int stub_lbl = _PyJitAsm_Label(&c->a);
     int back_lbl = _PyJitAsm_Label(&c->a);
+    if (c->a.failed) {
+        return;
+    }
     tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
         .stub_lbl = stub_lbl,
         .back_lbl = MJ_DRAIN_STUB_RELOAD_PINNED,
@@ -701,20 +694,13 @@ mj_get_shared_drain_stub(_PyJitCodegen *c, MJTrampolines *tramps,
             return tramps->drain_stubs[i].stub_lbl;
         }
     }
-    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
-        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
-        MJFastDrainStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->drain_stubs,
-            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
-            (size_t)want * sizeof(MJFastDrainStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return -1;
-        }
-        tramps->drain_stubs = more;
-        tramps->drain_stubs_cap = want;
+    if (mj_reserve_drain_stub(c, tramps) < 0) {
+        return -1;
     }
     int lbl = _PyJitAsm_Label(&c->a);
+    if (c->a.failed) {
+        return -1;
+    }
     tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
         .stub_lbl = lbl,
         .back_lbl = tag,
@@ -793,21 +779,14 @@ _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c, const _PyJitMethodEmit *
                   "compact drain check assumes _PY_EVAL_LOOP_SWITCH_BIT is bit 8");
     static_assert(_PY_FINALIZERS_PENDING_BIT == (1U << 9),
                   "compact drain check assumes _PY_FINALIZERS_PENDING_BIT is bit 9");
-    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
-        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
-        MJFastDrainStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->drain_stubs,
-            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
-            (size_t)want * sizeof(MJFastDrainStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return;
-        }
-        tramps->drain_stubs = more;
-        tramps->drain_stubs_cap = want;
+    if (mj_reserve_drain_stub(c, tramps) < 0) {
+        return;
     }
     int stub_lbl = _PyJitAsm_Label(&c->a);
     int back_lbl = _PyJitAsm_Label(&c->a);
+    if (c->a.failed) {
+        return;
+    }
     tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
         .stub_lbl = stub_lbl,
         .back_lbl = back_lbl,
@@ -1340,6 +1319,70 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     return 1;
 }
 #endif
+
+/* Return 1 if lowering instruction j preserves x86-64 EFLAGS, or 0
+ * conservatively otherwise.  Kept alongside lower_mj_dup() and
+ * lower_mj_close() so compare-fusion stays synchronized with actual
+ * instruction selection. */
+int
+_PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
+                                  uint32_t j)
+{
+    const _PyJitIns *ins = &ir->ins[j];
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsBlockPrelude(op) || op == _PyJIT_OP_trace_Phi) {
+        return 1;
+    }
+    if (_PyJitOp_IsRc(op)) {
+        if (op == _PyJIT_OP_own_Close) {
+            /* mj_after_lower_pinned() emits a disturbed-flag TEST after
+             * ref-debug closes that may invoke dealloc. */
+            if (_PyTrace_OpRefDebugCalls(op) &&
+                _PyJitClose_MayInvokeDealloc(ins)) {
+                return 0;
+            }
+            _PyJitRef v = _PyJitV_own_Close_of(ir, j).value;
+            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+                return 1;
+            }
+            if (!_PyTrace_OpRefDebugCalls(op) && v < ir->nins &&
+                _PyJitOp_IsConst(ir->ins[v].op))
+            {
+                /* Only zero or Py_OWNED_MASK-tagged (inline/immortal) constants
+                 * are uncounted; counted heap constants emit dec/test in
+                 * lower_mj_close(), which clobber EFLAGS. */
+                uint64_t bits = (uint64_t)ir->ins[v].imm;
+                return bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0;
+            }
+            return 0;
+        }
+        if (op == _PyJIT_OP_own_Dup) {
+            _PyJitRef v = _PyJitV_own_Dup_of(ir, j).value;
+            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+                return 1;
+            }
+            if (!_PyTrace_OpRefDebugCalls(op) && v < ir->nins &&
+                _PyJitOp_IsConst(ir->ins[v].op))
+            {
+                /* Counted nonzero heap constants emit x64_inc_mem() in
+                 * lower_mj_dup(), which clobbers EFLAGS. */
+                uint64_t bits = (uint64_t)ir->ins[v].imm;
+                return bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0;
+            }
+            return 0;
+        }
+        return 0;
+    }
+    if (_PyJitOp_IsTplSlot(op) && _PyJitOp_IsStore(op)) {
+        return 1;
+    }
+    int wslot = -1;
+    if (mj_is_cur_frame_slot_store(ir, ins, &wslot) &&
+        !_PyJitCodegen_HasResult(ins)) {
+        return 1;
+    }
+    return 0;
+}
 
 static int
 lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)

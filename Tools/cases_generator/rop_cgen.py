@@ -2071,10 +2071,10 @@ class ArmLowerer:
         spent = sorted((d for d in s.debts if d.kind is DebtKind.spent),
                        key=lambda d: order.index(d.subject))
         olds = [d for d in s.debts if d.kind is DebtKind.old]
-        # d[] = v: the items of v are written straight into d's homes with
-        # the arm's constant span geometry, and no displaced value is
-        # deallocated before the last write (_PyRop_PublishItems), which
-        # discharges old(d) too; the debts after it close what it read from
+        # d[] = v: _PyRop_PublishItems writes v's items into d's homes with
+        # the arm's constant span geometry and discharges old(d), retiring any
+        # staging hold or taken temporary source before destination finalizers
+        # run and finishing sequentially if any displaced value hits refcount 0
         stored = {b.target: b.value.name for b in s.bindings if b.owners}
         vectors = [b for b in s.bindings if b.vector and not b.owners]
         moved = {b.value.name for b in vectors if not b.dup}

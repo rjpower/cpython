@@ -654,8 +654,19 @@ encode_spans(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
             fields[f] = (uint32_t)(op->fb > 0 ? op->fb : IR_FB_SHARED);
         }
         else if (role == _PyIR_ROLE_IMM) {
-            // A scalar next to the spans (Function's `present`): the op's oparg
-            fields[f] = (uint32_t)op->oparg;
+            // A scalar next to the spans (Function's `present`, UnpackStar's
+            // `shape`, PatternClass's `nargs`): the op's oparg
+            if ((fmt->imm == _PyIR_LOC_CD && f == 2) ||
+                (fmt->imm == _PyIR_LOC_BC && f == 1) ||
+                (fmt->imm == _PyIR_LOC_AB && f == 0))
+            {
+                fields[f] = (uint32_t)op->oparg & IR_FIELD_MAX;
+                fields[f + 1] = (uint32_t)op->oparg >> 12;
+                f++;
+            }
+            else {
+                fields[f] = (uint32_t)op->oparg;
+            }
         }
         else {
             fields[f] = 0;

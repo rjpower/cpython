@@ -648,6 +648,170 @@ class Iter39ClosureTests(unittest.TestCase):
             self.assertEqual(g(0), 10)
         self.assertEqual(eq_calls, [], "JIT planning invoked __eq__ on DICT_KEYS_GENERAL globals")
 
+    # ---- Wide (>16) unpack: no GC-visible half-NULL tuple & exact finalizer order ----
+
+    def test_wide_unpack_no_gc_visible_half_null_tuple(self):
+        # Regression for P0-1 / P1-1: wide spans (> _PY_ROP_PARK = 16) must
+        # retire any staging or held tuple BEFORE publishing destinations so
+        # gc.get_referrers() / gc.get_objects() inside a destination __del__
+        # never observes a half-NULL tuple or an extra hold reference, and
+        # finalizers fire in exact CPython order.
+        n = 20
+        targets = ", ".join(f"a{i}" for i in range(n))
+        inits = "; ".join(f"a{i} = None" for i in range(2, n))
+
+        class Elem:
+            pass
+
+        class ElemWithDel:
+            def __init__(self, tag, log):
+                self.tag = tag
+                self.log = log
+
+            def __del__(self):
+                self.log.append(f"elem:{self.tag}")
+
+        class Trigger:
+            def __init__(self, tag, probe_elem, leaked, log):
+                self.tag = tag
+                self.probe_elem = probe_elem
+                self.leaked = leaked
+                self.log = log
+
+            def __del__(self):
+                self.log.append(f"dst:{self.tag}")
+                for r in gc.get_referrers(self.probe_elem):
+                    if isinstance(r, tuple):
+                        self.leaked.append(r)
+                        # Reading r[0] / hash(r) must never abort/segfault.
+                        _ = r[0]
+                        _ = hash(r)
+
+        class TrackedIter:
+            def __init__(self, items, log):
+                self._it = iter(items)
+                self._log = log
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return next(self._it)
+
+            def __del__(self):
+                self._log.append("src:iter")
+
+        ns = {}
+        exec(
+            f"def unpack_gen(elems, make_t0, make_t1):\n"
+            f"    a0 = make_t0()\n"
+            f"    a1 = make_t1()\n"
+            f"    {inits}\n"
+            f"    ({targets}) = (x for x in elems)\n"
+            f"    return a0, a1, a{n - 1}\n"
+            f"\n"
+            f"def unpack_custom_iter(elems, make_iter, make_t0, make_t1):\n"
+            f"    a0 = make_t0()\n"
+            f"    a1 = make_t1()\n"
+            f"    {inits}\n"
+            f"    ({targets}) = make_iter(elems)\n"
+            f"    return a0, a1, a{n - 1}\n"
+            f"\n"
+            f"def unpack_temp_tuple(elems, make_t0, make_t1):\n"
+            f"    a0 = make_t0()\n"
+            f"    a1 = make_t1()\n"
+            f"    {inits}\n"
+            f"    ({targets}) = tuple(elems)\n"
+            f"    return a0, a1, a{n - 1}\n"
+            f"\n"
+            f"def unpack_temp_list(elems, make_t0, make_t1):\n"
+            f"    a0 = make_t0()\n"
+            f"    a1 = make_t1()\n"
+            f"    {inits}\n"
+            f"    ({targets}) = list(elems)\n"
+            f"    return a0, a1, a{n - 1}\n"
+            f"\n"
+            f"def unpack_star_gen(elems, make_t0, make_t1):\n"
+            f"    a0 = make_t0()\n"
+            f"    a1 = make_t1()\n"
+            f"    {inits}\n"
+            f"    (a0, a1, *a2, {', '.join(f'a{i}' for i in range(3, n))}) = (x for x in elems)\n"
+            f"    return a0, a1, a2, a{n - 1}\n"
+            f"\n"
+            f"def unpack_dup_shared_tuple(seq_box, make_later):\n"
+            f"    seq = seq_box.pop()\n"
+            f"    later = make_later()\n"
+            f"    {'; '.join(f'a{i} = None' for i in range(3, n))}\n"
+            f"    (seq, seq, later, {', '.join(f'a{i}' for i in range(3, n))}) = seq\n"
+            f"    return seq, later, a{n - 1}\n",
+            ns,
+        )
+
+        # Warm up across interpreter / trace / method JIT tiers.
+        plain_elems = [Elem() for _ in range(n)]
+        noop = lambda: None
+        for _ in range(300):
+            ns["unpack_gen"](plain_elems, noop, noop)
+            ns["unpack_custom_iter"](plain_elems, lambda xs: TrackedIter(xs, []), noop, noop)
+            ns["unpack_temp_tuple"](plain_elems, noop, noop)
+            ns["unpack_temp_list"](plain_elems, noop, noop)
+            ns["unpack_star_gen"](plain_elems, noop, noop)
+            ns["unpack_dup_shared_tuple"]([tuple(plain_elems)], noop)
+
+        # 1. Wide generator, temporary tuple, temporary list, starred generator:
+        #    ZERO tuples containing elems[1] may be visible via gc.get_referrers()
+        #    during destination __del__, and finalizers fire strictly in order.
+        for name in ("unpack_gen", "unpack_temp_tuple", "unpack_temp_list", "unpack_star_gen"):
+            elems = [Elem() for _ in range(n)]
+            leaked = []
+            log = []
+            res = ns[name](
+                elems,
+                lambda: Trigger("a0", elems[1], leaked, log),
+                lambda: Trigger("a1", elems[1], leaked, log),
+            )
+            self.assertEqual(leaked, [], f"{name}: GC saw tuple referrer during wide unpack")
+            self.assertEqual(log, ["dst:a0", "dst:a1"], f"{name}: wrong finalizer order")
+            self.assertIs(res[0], elems[0])
+            self.assertIs(res[1], elems[1])
+            self.assertIs(res[-1], elems[-1])
+            del res, elems
+
+        # 2. Wide custom temporary iterable: source __del__ must fire BEFORE dst:a0,
+        #    and staging tuple must already be gone before both.
+        elems = [Elem() for _ in range(n)]
+        leaked = []
+        log = []
+        res = ns["unpack_custom_iter"](
+            elems,
+            lambda xs: TrackedIter(xs, log),
+            lambda: Trigger("a0", elems[1], leaked, log),
+            lambda: Trigger("a1", elems[1], leaked, log),
+        )
+        self.assertEqual(leaked, [])
+        self.assertEqual(log, ["src:iter", "dst:a0", "dst:a1"])
+        self.assertIs(res[0], elems[0])
+        self.assertIs(res[-1], elems[-1])
+        del res, elems
+
+        # 3. Wide shared-tuple duplicate-target unpack (`seq, seq, later, ... = seq`):
+        #    `hold` must be retired before publishing destinations so elem 0 dies
+        #    when the second write to `seq` displaces it, BEFORE `later` is overwritten.
+        log = []
+        leaked = []
+        probe = Elem()
+        seq_tuple = (ElemWithDel("e0", log), probe) + tuple(Elem() for _ in range(n - 2))
+        seq_box = [seq_tuple]
+        del seq_tuple
+        res = ns["unpack_dup_shared_tuple"](
+            seq_box,
+            lambda: Trigger("later", probe, leaked, log),
+        )
+        self.assertEqual(leaked, [])
+        self.assertEqual(log, ["elem:e0", "dst:later"])
+        self.assertIs(res[0], probe)
+        del res, probe
+
 
 if __name__ == "__main__":
     unittest.main()

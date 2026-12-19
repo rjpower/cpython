@@ -152,11 +152,12 @@ PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
 PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
 
 /* A Span<O> value: `count` items that a publish `d[] = v` writes into the
- * homes of d.  For exact tuples/lists up to _PY_ROP_PARK elements, `items`
- * borrows the container's ob_item array (`hold == PyValue_NULL`); for wider
- * sequences or iterables, `hold` owns either a private staging tuple or a
- * reference to the source tuple until `_PyRop_PublishItems()` transfers or
- * duplicates the elements and releases `hold`. */
+ * homes of d.  For exact tuples (and, under the GIL, exact lists) up to
+ * _PY_ROP_PARK elements, `items` borrows the container's ob_item array
+ * (`hold == PyValue_NULL`); for wider sequences, free-threaded list copies,
+ * or iterables, `hold` owns either a private staging tuple or a reference to
+ * the source tuple until `_PyRop_PublishItems()` transfers or duplicates the
+ * elements and releases `hold`. */
 typedef struct {
     const PyValue *items;
     PyValue hold;
@@ -187,8 +188,10 @@ _PyRop_ListSpan(PyListObject *l, Py_ssize_t n)
 }
 
 /* The items of an exact tuple wider than _PY_ROP_PARK, held by a reference
- * to the tuple until _PyRop_PublishItemsOwned() secures independent element
- * references and releases the hold before publishing destinations. */
+ * to the tuple until _PyRop_PublishItemsOwned() stages independent element
+ * references and releases the hold before publishing destinations (or, under
+ * extreme OOM when the temporary staging buffer cannot be allocated, keeps
+ * the hold intact until publication completes). */
 static inline Py_ALWAYS_INLINE _PyRopItems
 _PyRop_TupleItemsHeld(PyValueBorrow v, Py_ssize_t n)
 {
@@ -278,13 +281,15 @@ _PyRop_PublishItemsSequential(_PyInterpreterFrame *frame, const _PyIRWord *head,
 
 /* Publish a span when a staging/held tuple (`hold`) or a temporary source
  * (`own_source`) must be retired before destination assignments/finalizers.
- * For `count <= _PY_ROP_PARK`, transfer/duplicate into stack storage, release
- * `hold` first, then close `own_source` (draining), then publish targets
- * sequentially.  For wider spans, close `own_source` first, then either steal
- * elements one-by-one from a uniquely owned staging tuple (clearing each slot
- * before closing the displaced destination so neither finalizers nor duplicate
- * targets observe an extra hold reference) or copy into a temporary heap array
- * and release a shared `hold` before publishing. */
+ * Stage independent element references into stack storage (count <=
+ * _PY_ROP_PARK) or a temporary heap buffer (count > _PY_ROP_PARK) — stealing
+ * from a uniquely owned exact tuple and closing it immediately before any
+ * Python code runs, or duplicating and closing a shared `hold` — then close
+ * `own_source` (draining) before publishing targets sequentially.  If the
+ * wide-span heap allocation fails under extreme OOM, keep `hold` intact
+ * (never clearing slots of a live GC-tracked tuple across finalizers),
+ * duplicate and publish sequentially, and retire `hold` and `own_source` at
+ * the end. */
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((unused))
 #endif
@@ -295,8 +300,19 @@ _PyRop_PublishItemsOwned(_PyInterpreterFrame *frame, const _PyIRWord *head,
                          PyValue own_source)
 {
     _PyRopSpan d = {frame, head, first, count, nhead, fixed};
+    PyValue stack_buf[_PY_ROP_PARK];
+    PyValue *heap_buf = NULL;
+    PyValue *buf;
     if (count <= _PY_ROP_PARK) {
-        PyValue buf[_PY_ROP_PARK];
+        buf = stack_buf;
+    }
+    else {
+        assert(!PyValue_IsNull(hold));
+        heap_buf = (PyValue *)PyMem_Malloc((size_t)count * sizeof(PyValue));
+        buf = heap_buf;
+    }
+
+    if (buf != NULL) {
         PyObject *hold_obj = PyValue_IsObject(PyValue_Borrow(hold))
             ? PyValue_AsKnownObjectBorrow(PyValue_Borrow(hold))
             : NULL;
@@ -326,53 +342,16 @@ _PyRop_PublishItemsOwned(_PyInterpreterFrame *frame, const _PyIRWord *head,
                 _PyValue_XCloseDraining(old);
             }
         }
+        if (heap_buf != NULL) {
+            PyMem_Free(heap_buf);
+        }
         return;
     }
 
-    assert(!PyValue_IsNull(hold));
-    _PyValue_XCloseDraining(own_source);
-    PyObject *hold_obj = PyValue_IsObject(PyValue_Borrow(hold))
-        ? PyValue_AsKnownObjectBorrow(PyValue_Borrow(hold))
-        : NULL;
-    if (hold_obj != NULL && PyTuple_CheckExact(hold_obj) &&
-        _PyObject_IsUniquelyReferenced(hold_obj))
-    {
-        PyValue *hitems = _PyTuple_ITEMS(hold_obj);
-        for (int k = 0; k < count; k++) {
-            PyValue val = hitems[k];
-            hitems[k] = PyValue_NULL;
-            PyValue *home = &frame->slots[_PyRopSpan_Slot(&d, k)];
-            PyValue old = *home;
-            _PyFrame_WriteHome(frame, home, val);
-            if (Py_UNLIKELY(_PyValue_DropNoDealloc(old))) {
-                _PyValue_RestoreLast(old);
-                _PyValue_XCloseDraining(old);
-            }
-        }
-        PyValue_CLOSE(hold);
-        return;
-    }
-
-    PyValue *buf = (PyValue *)PyMem_Malloc((size_t)count * sizeof(PyValue));
-    if (buf != NULL) {
-        for (int k = 0; k < count; k++) {
-            buf[k] = PyValue_DUP(PyValue_Borrow(items[k]));
-        }
-        _PyValue_XCloseDraining(hold);
-        for (int k = 0; k < count; k++) {
-            PyValue *home = &frame->slots[_PyRopSpan_Slot(&d, k)];
-            PyValue old = *home;
-            _PyFrame_WriteHome(frame, home, buf[k]);
-            if (Py_UNLIKELY(_PyValue_DropNoDealloc(old))) {
-                _PyValue_RestoreLast(old);
-                _PyValue_XCloseDraining(old);
-            }
-        }
-        PyMem_Free(buf);
-        return;
-    }
-
-    /* Extreme OOM fallback when duplicating a wide shared tuple fails. */
+    /* Extreme OOM fallback for wide spans (count > _PY_ROP_PARK): keep `hold`
+     * intact (never clear slots of a live GC-tracked tuple across finalizers),
+     * duplicate and publish sequentially, then retire `hold` and `own_source`.
+     * Under this OOM fallback, `hold` pins elements until publication completes. */
     for (int k = 0; k < count; k++) {
         PyValue *home = &frame->slots[_PyRopSpan_Slot(&d, k)];
         PyValue old = *home;
@@ -383,6 +362,7 @@ _PyRop_PublishItemsOwned(_PyInterpreterFrame *frame, const _PyIRWord *head,
         }
     }
     _PyValue_XCloseDraining(hold);
+    _PyValue_XCloseDraining(own_source);
 }
 
 /* The publish `d[] = v` of a Span<O>: item i goes to home i of d, straight
@@ -390,9 +370,11 @@ _PyRop_PublishItemsOwned(_PyInterpreterFrame *frame, const _PyIRWord *head,
  * head's elements, then four to an operand word), and the value each home
  * held loses its count at once.  When a staging/held tuple (`v->hold`) or a
  * temporary source (`own_source`) is present, _PyRop_PublishItemsOwned()
- * retires them before destination finalizers can observe them.  Otherwise
- * (local exact tuple/list up to _PY_ROP_PARK), if any displaced value hits
- * refcount 0, _PyRop_PublishItemsSequential() finishes sequentially. */
+ * stages the items and retires `hold`/`own_source` before destination
+ * finalizers run (falling back to keeping `hold` intact on wide-span OOM).
+ * Otherwise (local exact tuple, or GIL exact list, up to _PY_ROP_PARK), if
+ * any displaced value hits refcount 0, _PyRop_PublishItemsSequential()
+ * finishes sequentially. */
 static inline Py_ALWAYS_INLINE void
 _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v, PyValue own_source)
 {

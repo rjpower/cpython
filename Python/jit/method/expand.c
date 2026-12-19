@@ -2055,12 +2055,9 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                 dup_slot[k] = ts;
             }
             if (op->nargs > 1) {
-                const _PyJitTplArg *sa = TPL_ARG(t, op, 1);
-                if (sa->kind == _PyJIT_TPLARG_VALUE &&
-                    tw->cur_val[sa->index] != _PyJIT_NO_REF)
-                {
-                    _PyJitRef own_src = _PyMethodJit_TplArgRef(
-                        tw, be, sa, _PyJIT_REP_WORD);
+                _PyJitRef own_src = _PyMethodJit_TplArgRef(
+                    tw, be, TPL_ARG(t, op, 1), _PyJIT_REP_WORD);
+                if (own_src != _PyJIT_NO_REF) {
                     h->close_val(ctx, be, own_src, 1);
                 }
             }

@@ -37,7 +37,7 @@ import rop_jit_ops
 from generators_common import write_header
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExitKind, FieldKind, Handle,
                          Wrap, PcRole, RowKind, Scalar, SchemaCtor, Select)
-from rop_cgen import ArmLowerer, Unsupported, c_type
+from rop_cgen import ArmLowerer, Unsupported, acquired_on_entry, c_type
 from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
@@ -635,8 +635,12 @@ class Builder:
         if callee == "frame.Use":
             return [Op(Code.USE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.TAKE:
+            if isinstance(args[0], Name):
+                self.low.acquired.add(args[0].name)
             return [Op(Code.TAKE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.EVICT:
+            if isinstance(args[0], Name):
+                self.low.acquired.add(args[0].name)
             return [Op(Code.EVICT, dst=dst, aux=self.operand(args[0].name), rep=rep)]
         if callee == rop_check.COUNT:
             name = args[0].name
@@ -1263,8 +1267,13 @@ class Builder:
             b = self.fg.blocks[label]
             params = [self.value(p.name, p.type) for p in b.params]
             tpl.blocks.append(TplBlock(label, params, []))
+        try:
+            acquired_in = acquired_on_entry(self.program, self.fg.blocks)
+        except Unsupported:
+            acquired_in = {}
         for label in labels:
             self.cur = label
+            self.low.acquired = set(acquired_in.get(label, ()))
             b = self.fg.blocks[label]
             loc = self.loc(label)
             ops: list[Op] = []

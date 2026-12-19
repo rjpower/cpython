@@ -753,6 +753,16 @@ fast_link_eligible(const _PyCompiledTrace *trace, const _PyTraceExitInfo *info)
                     home->loc.where != _PyJIT_LOC_CONST) {
                     return 0;
                 }
+                if (home->loc.where == _PyJIT_LOC_CONST) {
+                    /* Computed NaNs allocate distinct owned floats; reject
+                     * constant NaN homes so no heap pointer is embedded raw. */
+                    double d;
+                    uint64_t bits = trace->consts[home->loc.spill];
+                    memcpy(&d, &bits, sizeof(d));
+                    if (isnan(d)) {
+                        return 0;
+                    }
+                }
                 if (home->loc.where == _PyJIT_LOC_FPR &&
                     (home->loc.reg == XMM_SCRATCH_A || home->loc.reg == XMM_SCRATCH_B)) {
                     return 0;
@@ -873,7 +883,9 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
                 case _PyJIT_RESTORE_DOUBLE: {
                     double d;
                     memcpy(&d, &bits, sizeof(d));
+                    assert(!isnan(d));
                     w = PyValue_FromDouble(d);
+                    assert(PyValue_IsInlineFloat(w));
                     break;
                 }
                 default:

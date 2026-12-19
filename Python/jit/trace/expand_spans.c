@@ -289,9 +289,186 @@ _PyTraceExpand_CloseRetiredSpan(compiler *c)
     return 0;
 }
 
-/* frame.Publish {d[] = %v} of a Span<O>: element by element, as
- * _PyRop_PublishItems, the home's old value is read, then the home is
- * written with item i, a count of its own. */
+/* Return the underlying tuple or list value if `items` is the item-array
+ * pointer of an exact PyTupleObject or PyListObject, setting `*is_list` to 1
+ * for lists and 0 for tuples; otherwise return _PyJIT_NO_REF. */
+static _PyJitRef
+seq_owner_of_items(compiler *c, _PyJitRef items, int *is_list)
+{
+    *is_list = 0;
+    if (items == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    const _PyJitIns *ins = &c->ir->ins[items];
+    _PyJitRef base = _PyJIT_NO_REF;
+    if (ins->op == _PyJIT_OP_obj_TupleItemsHeld) {
+        base = _PyJitV_obj_TupleItemsHeld_of(c->ir, items).v;
+    }
+    else if (ins->op == _PyJIT_OP_obj_AddressAt) {
+        _PyJitV_obj_AddressAt av = _PyJitV_obj_AddressAt_of(c->ir, items);
+        if (is_const(c, av.offset) &&
+            const_value(c, av.offset) == (int64_t)offsetof(PyTupleObject, ob_item)) {
+            base = av.obj;
+        }
+    }
+    else if (ins->op == _PyJIT_OP_obj_LoadField &&
+             ins->field == _PyJIT_FIELD_List_items) {
+        base = _PyJitV_obj_LoadField_of(c->ir, items).obj;
+        *is_list = 1;
+    }
+    if (base != _PyJIT_NO_REF && c->ir->ins[base].op == _PyJIT_OP_val_AsObject) {
+        base = _PyJitV_val_AsObject_of(c->ir, base).v;
+    }
+    return base;
+}
+
+/* Return 1 when no instruction strictly after `from` up to the current IR end
+ * `to` can mutate a live PyListObject's ob_item array (bounded window to keep
+ * compilation O(n)).  own.Close exits the trace if any Python finalizer is
+ * queued, so only pure ops, reads, guards, and refcount ops may intervene. */
+static int
+list_unmodified_between(compiler *c, uint32_t from, uint32_t to)
+{
+    if (to <= from || to - from > 256) {
+        return 0;
+    }
+    for (uint32_t k = from + 1; k < to; k++) {
+        uint16_t op = c->ir->ins[k].op;
+        if (op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close ||
+            op == _PyJIT_OP_trace_Guard || op == _PyJIT_OP_trace_PollGuard) {
+            continue;
+        }
+        uint32_t eff = _PyJit_Ops[op].effects;
+        if ((eff & ~_PyJIT_EFFECT_reads) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Return 1 when `old` is an own.Dup of an element loaded from the exact same
+ * live tuple (or unmodified live list) `cur_seq` being unpacked right now.
+ * Because `cur_seq` stays alive across the first n - 1 closes (every other old
+ * value is guarded against deallocation), `cur_seq` holds at least one
+ * reference on top of `old`'s own reference, so closing `old` cannot drop its
+ * refcount to zero. */
+static int
+old_pinned_by_live_seq(compiler *c, _PyJitRef old, _PyJitRef cur_seq,
+                       int cur_is_list)
+{
+    if (cur_seq == _PyJIT_NO_REF || old == cur_seq) {
+        return 0;
+    }
+    if (c->ir->ins[old].op != _PyJIT_OP_own_Dup) {
+        return 0;
+    }
+    _PyJitRef src = _PyJitV_own_Dup_of(c->ir, old).value;
+    if (src == _PyJIT_NO_REF || c->ir->ins[src].op != _PyJIT_OP_mem_Load64) {
+        return 0;
+    }
+    _PyJitRef prev_items = _PyJitV_mem_Load64_of(c->ir, src).base;
+    int prev_is_list = 0;
+    if (seq_owner_of_items(c, prev_items, &prev_is_list) != cur_seq ||
+        prev_is_list != cur_is_list) {
+        return 0;
+    }
+    if (cur_is_list && !list_unmodified_between(c, (uint32_t)src, c->ir->nins)) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Build a BOOL ref that is 1 iff closing `old` cannot drop a heap object's
+ * reference count to zero during the first n - 1 displaced-owner closes of a
+ * span publish.  Uncounted values, NULL (empty slot), and immortals pass
+ * branchlessly via Py_None; counted objects must have ob_refcnt > n - 1 so
+ * even aliased destinations cannot trigger a premature finalizer before all
+ * homes are updated. */
+static _PyJitRef
+unpack_old_safe_cond(compiler *c, _PyJitRef old, int n)
+{
+    /* A counted heap PyObject* satisfies 1 <= bits < Py_PTR_LIMIT and
+     * (bits & 3) == 0, which rejects PyValue_NULL (0), inline sentinels/nums,
+     * and immortal-tagged pointers (ptr | 1). */
+    _PyJitRef m1 = emit_node(c, _PyJitB_arith_Add(konst(c, _PyJIT_REP_I64, -1), old),
+                             _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef in_ptr = emit_node(
+        c, _PyJitB_arith_LtU(m1, konst(c, _PyJIT_REP_I64, (int64_t)(Py_PTR_LIMIT - 1))),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef low2 = emit_node(c, _PyJitB_arith_And(konst(c, _PyJIT_REP_I64, 3), old),
+                               _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef aligned = emit_node(c, _PyJitB_arith_Eq(low2, konst(c, _PyJIT_REP_I64, 0)),
+                                  _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef is_counted = emit_node(c, _PyJitB_arith_And(in_ptr, aligned),
+                                     _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return _PyJIT_NO_REF;
+    }
+#ifdef Py_GIL_DISABLED
+    return emit_node(
+        c, _PyJitB_arith_Eq(is_counted, konst(c, _PyJIT_REP_BOOL, 0)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+#else
+    _PyJitRef mask = emit_node(
+        c, _PyJitB_arith_Sub(konst(c, _PyJIT_REP_I64, 0), is_counted),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef none_p = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)Py_None);
+    _PyJitRef diff = emit_node(c, _PyJitB_arith_Xor(none_p, old),
+                               _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef sel = emit_node(c, _PyJitB_arith_And(mask, diff),
+                              _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef safe_ptr = emit_node(c, _PyJitB_arith_Xor(none_p, sel),
+                                   _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef rc32 = emit_node(
+        c, _PyJitB_mem_Load32(safe_ptr, (int64_t)offsetof(PyObject, ob_refcnt)),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    return emit_node(
+        c, _PyJitB_arith_LtU(konst(c, _PyJIT_REP_I64, (int64_t)(n - 1)), rc32),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+#endif
+}
+
+/* Guard that none of displaced owners olds[0..n-2] can drop a heap object's
+ * refcount to zero before all n homes are updated, combining all required
+ * checks into one trace.Guard.  On failure, execution continues in
+ * eval_publish_items(), which publishes and closes each home sequentially. */
+static int
+guard_unpack_olds_no_dealloc(compiler *c, const _PyJitRef *olds, int n,
+                             _PyJitRef items)
+{
+    int cur_is_list = 0;
+    _PyJitRef cur_seq = seq_owner_of_items(c, items, &cur_is_list);
+    _PyJitRef all_safe = _PyJIT_NO_REF;
+    for (int i = 0; i < n - 1; i++) {
+        if (uncounted(c, olds[i]) ||
+            old_pinned_by_live_seq(c, olds[i], cur_seq, cur_is_list)) {
+            continue;
+        }
+        if (c->w.python) {
+            return refuse(c, "sequential unpack after python call");
+        }
+        _PyJitRef cond = unpack_old_safe_cond(c, olds[i], n);
+        if (failed(c)) {
+            return -1;
+        }
+        all_safe = all_safe == _PyJIT_NO_REF
+                       ? cond
+                       : emit_node(c, _PyJitB_arith_And(all_safe, cond),
+                                   _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+    }
+    if (all_safe == _PyJIT_NO_REF) {
+        return 0;
+    }
+    return _PyTraceExpand_GuardWith(c, all_safe, 1, c->w.effect != 0);
+}
+
+/* frame.Publish {d[] = %v} of a Span<O>: verify that displaced owners 0..n-2
+ * cannot invoke a finalizer before home n-1 is written (exiting into
+ * eval_publish_items() otherwise), then publish each item with its own count
+ * and queue displaced owners for CLOSE_ITEMS after POINT. */
 int
 _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
 {
@@ -300,8 +477,22 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
         return -1;
     }
     int n = (int)c->w.opd[op->aux];
+    if (n == 0) {
+        return 0;
+    }
+    if (c->w.nitems_old + n > MAX_PENDING) {
+        return refuse(c, "a span of more than %d homes", MAX_PENDING);
+    }
+    int slots[MAX_PENDING];
+    _PyJitRef olds[MAX_PENDING];
     for (int i = 0; i < n; i++) {
         int slot = span_slot(c, op->aux, i);
+        for (int j = 0; j < i; j++) {
+            if (slots[j] == slot) {
+                return refuse(c, "duplicate destination in trace unpack");
+            }
+        }
+        slots[i] = slot;
         _PyJitRef old = _PyTraceState_ReadSlot(c, slot, 0);
         if (failed(c)) {
             return -1;
@@ -309,20 +500,23 @@ _PyTraceExpand_PublishItems(compiler *c, const _PyJitTplOp *op)
         if (!uncounted(c, old) && c->ir->ins[old].own != _PyJIT_OWN_OWNED) {
             return refuse(c, "a write of a home the trace does not own");
         }
-        if (c->w.nitems_old == MAX_PENDING) {
-            return refuse(c, "a span of more than %d homes", MAX_PENDING);
-        }
-        c->w.items_old[c->w.nitems_old++] = old;
-        pending_add(c, old);
+        olds[i] = old;
+    }
+    if (guard_unpack_olds_no_dealloc(c, olds, n, items) < 0) {
+        return -1;
+    }
+    for (int i = 0; i < n; i++) {
+        c->w.items_old[c->w.nitems_old++] = olds[i];
+        pending_add(c, olds[i]);
         _PyJitRef item = emit_node(
             c, _PyJitB_mem_Load64(items, (int64_t)((size_t)i * sizeof(PyValue))),
             _PyJIT_REP_WORD, _PyJIT_OWN_BORROWED, items, _PyJIT_NO_SNAP);
         _PyJitRef dup = emit_node(c, _PyJitB_own_Dup(item), _PyJIT_REP_WORD,
-                                    _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+                                  _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
         }
-        _PyTraceState_SetHome(c, slot, dup);
+        _PyTraceState_SetHome(c, slots[i], dup);
         c->w.effect = 1;
     }
     return 0;

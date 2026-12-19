@@ -74,8 +74,8 @@ extern "C" {
    home it stored is committed until the trace writes it again: the
    frame's slot holds the value, and the slot's count is the value's
    owner, as a dirty home's is.  Later snapshots list it with the action
-   _PyJIT_RESTORE_KEEP (role _PyTRACE_USE_COMMITTED): pass 7 counts
-   it as the home's owner, the verifier checks that the last trace.Flush
+   _PyJIT_RESTORE_KEEP (role _PyTRACE_USE_COMMITTED): the ownership verifier
+   counts it as the home's owner, checks that the last trace.Flush
    before the snapshot stored that value there, and no exit stores it, so
    an exit after a call keeps a write that a frame-locals proxy made during
    the call (the proxy parks the old owner and disturbs the frame).  The
@@ -432,7 +432,7 @@ typedef struct {
      * it, or an operand, which the case's fused guard establishes from the
      * instruction on.  A fact of a type, EXACT, names it.  A required fact
      * of a home the row takes by address (push_plan's callable, `home`) is
-     * of the value the slot holds, which pass 7 proves.  nwitness: the
+     * of the value the slot holds, which _PyJitIR_Verify() proves.  nwitness: the
      * requirements no value's facts state (a relation, a heap or context
      * fact), each of which the instruction depends on a check for
      * (_PyTraceDep, from the template's witnesses). */
@@ -786,7 +786,7 @@ typedef struct {
 /* A guard that the optimizer removed because an earlier one proves it: at
  * is the instruction it would have preceded, cond the Bool it tested and
  * want the truth it required.  The verifier checks that the facts behind it
- * still hold there (jit.md 6.8, pass 7). */
+ * still hold there (jit.md 6.8, _PyJitIR_Verify()). */
 typedef struct {
     uint32_t at;
     _PyJitRef cond;
@@ -1232,7 +1232,7 @@ enum {
 
 /* The one enumeration of every value an instruction holds, which every
  * consumer walks (naming, refcount pairing, dead code, compaction,
- * allocation, use counts, the verifier, pass 7): its operands, its keeper,
+ * allocation, use counts, and IR/ownership verification): its operands, its keeper,
  * then its snapshot's frame pointers, homes, releases, and a continuation's
  * payload and captures, in that order.  An absent payload is skipped.
 
@@ -1501,7 +1501,7 @@ PyAPI_FUNC(uint8_t) _PyJitOp_SinkOwn(uint16_t op, uint8_t rep,
 PyAPI_FUNC(_PyJitRef) _PyJitIR_StoredValue(const _PyJitIR *ir, uint32_t k);
 
 /* Whether two accesses of a field may reach the same memory (jit.md 6.8,
- * pass 4): the same object at equal or unknown indices, or different
+ * memory/alias analysis): the same object at equal or unknown indices, or different
  * objects unless one is a new object (an op whose table entry is fresh)
  * and the other was defined before it */
 PyAPI_FUNC(int) _PyJitIR_MayAlias(const _PyJitIR *ir, const _PyTraceAccess *a,

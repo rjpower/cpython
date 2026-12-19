@@ -18,8 +18,9 @@ static_assert(ROP_FIRST_HANDLER + ROP_NUM_HANDLERS <= 512,
 #define ROP_NUM_ARMS 396
 /* The module files' bindings (rop_bind): each has a trace template */
 #define ROP_NUM_BINDINGS 21
-/* The displaced values that the rest of a publish holds until every home
- * of the park is written (_PyRop_PublishItemsRest()) */
+/* Maximum inline span length staged on the stack when a displaced value
+ * deallocates mid-publish without an immutable staging tuple
+ * (_PyRop_PublishItemsSequential()). */
 #define _PY_ROP_PARK 16
 static_assert(ROP_FIRST_HANDLER + ROP_NUM_HANDLERS == IR_NUM_HANDLERS,
               "the handler count is the word kinds and the arms");

@@ -158,21 +158,14 @@ _PyMethodTarget_ReloadPinnedLocalsIfDisturbed(_PyJitCodegen *c,
         a64_patch_fwd(&c->a, skip_rl);
         return;
     }
-    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
-        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
-        MJFastDrainStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->drain_stubs,
-            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
-            (size_t)want * sizeof(MJFastDrainStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return;
-        }
-        tramps->drain_stubs = more;
-        tramps->drain_stubs_cap = want;
+    if (mj_reserve_drain_stub(c, tramps) < 0) {
+        return;
     }
     int stub_lbl = _PyJitAsm_Label(&c->a);
     int back_lbl = _PyJitAsm_Label(&c->a);
+    if (c->a.failed) {
+        return;
+    }
     tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
         .stub_lbl = stub_lbl,
         .back_lbl = MJ_DRAIN_STUB_RELOAD_PINNED,
@@ -660,20 +653,13 @@ mj_get_shared_drain_stub(_PyJitCodegen *c, MJTrampolines *tramps,
             return tramps->drain_stubs[i].stub_lbl;
         }
     }
-    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
-        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
-        MJFastDrainStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->drain_stubs,
-            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
-            (size_t)want * sizeof(MJFastDrainStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return -1;
-        }
-        tramps->drain_stubs = more;
-        tramps->drain_stubs_cap = want;
+    if (mj_reserve_drain_stub(c, tramps) < 0) {
+        return -1;
     }
     int lbl = _PyJitAsm_Label(&c->a);
+    if (c->a.failed) {
+        return -1;
+    }
     tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
         .stub_lbl = lbl,
         .back_lbl = tag,
@@ -745,21 +731,14 @@ _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
                                       const _PyJitMethodEmit *m,
                                       uint32_t resume_w, MJTrampolines *tramps)
 {
-    if (tramps->ndrain_stubs == tramps->drain_stubs_cap) {
-        uint32_t want = tramps->drain_stubs_cap ? tramps->drain_stubs_cap * 2 : 8;
-        MJFastDrainStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->drain_stubs,
-            (size_t)tramps->drain_stubs_cap * sizeof(MJFastDrainStub),
-            (size_t)want * sizeof(MJFastDrainStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return;
-        }
-        tramps->drain_stubs = more;
-        tramps->drain_stubs_cap = want;
+    if (mj_reserve_drain_stub(c, tramps) < 0) {
+        return;
     }
     int stub_lbl = _PyJitAsm_Label(&c->a);
     int back_lbl = _PyJitAsm_Label(&c->a);
+    if (c->a.failed) {
+        return;
+    }
     tramps->drain_stubs[tramps->ndrain_stubs++] = (MJFastDrainStub){
         .stub_lbl = stub_lbl,
         .back_lbl = back_lbl,
@@ -839,6 +818,64 @@ emit_ref_debug_close_ip(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     (void)m;
     (void)publish_word;
 #endif
+}
+
+/* Return 1 if lowering instruction j preserves AArch64 NZCV condition flags,
+ * or 0 conservatively otherwise.  AArch64 non-S ADD/SUB, LDR/STR memory ops,
+ * and MOV/prelude ops leave NZCV untouched, while refcount tests/decs and
+ * comparisons clobber it. */
+int
+_PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
+                                  uint32_t j)
+{
+    const _PyJitIns *ins = &ir->ins[j];
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsBlockPrelude(op) || op == _PyJIT_OP_trace_Phi) {
+        return 1;
+    }
+    if (_PyJitOp_IsTplSlot(op) || _PyJitOp_IsRawMem(op) ||
+        (_PyJitOp_IsFieldOp(op) && _PyJitOp_IsLoad(op))) {
+        return 1;
+    }
+    if (op == _PyJIT_OP_arith_Add || op == _PyJIT_OP_arith_Sub) {
+        /* lower_alu() emits non-flag ADD/SUB (no S suffix). */
+        return 1;
+    }
+    if (_PyJitOp_IsRc(op)) {
+        if (op == _PyJIT_OP_own_Close) {
+            /* mj_after_lower_pinned() emits a disturbed-flag TST after
+             * ref-debug closes that may invoke dealloc. */
+            if (_PyTrace_OpRefDebugCalls(op) &&
+                _PyJitClose_MayInvokeDealloc(ins)) {
+                return 0;
+            }
+            _PyJitRef v = _PyJitV_own_Close_of(ir, j).value;
+            return c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j);
+        }
+        if (op == _PyJIT_OP_own_Dup) {
+            _PyJitRef v = _PyJitV_own_Dup_of(ir, j).value;
+            if (c->has_facts && _PyJitFacts_Uncounted(&c->facts, v, j)) {
+                return 1;
+            }
+#ifndef Py_TRACE_REFS
+            /* Known-counted objects take COUNT_BARE in lower_ref_inc(),
+             * emitting LDR + non-flag ADD + STR without TST. */
+            if (!_PyTrace_OpRefDebugCalls(op) && c->has_facts &&
+                _PyJitFacts_Has(&c->facts, v,
+                                _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED), j)) {
+                return 1;
+            }
+#endif
+            return 0;
+        }
+        return 0;
+    }
+    int wslot = -1;
+    if (mj_is_cur_frame_slot_store(ir, ins, &wslot) &&
+        !_PyJitCodegen_HasResult(ins)) {
+        return 1;
+    }
+    return 0;
 }
 
 int

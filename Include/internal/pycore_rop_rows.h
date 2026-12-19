@@ -246,18 +246,6 @@ _PyRop_ListCopyItems(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
     return 0;
 }
 
-/* The rest of a publish whose element i displaced last, a value that
- * _PyValue_DropNoDealloc() left with no count; it takes the hold (in
- * ceval.c).  The span's fields and the items come as scalars, so the arm
- * needs no stack protector: GCC and clang protect a frame whose address
- * escapes, and clang one that holds a copy of an argument passed by value
- * in memory (an aggregate over 16 bytes). */
-PyAPI_FUNC(void) _PyRop_PublishItemsRest(_PyInterpreterFrame *frame,
-                                         const _PyIRWord *head, int first,
-                                         int count, int nhead, int fixed,
-                                         const PyValue *items, PyValue hold,
-                                         int i, PyValue last);
-
 /* Sequential tail of a span publish whose element i displaced `last`, a value
  * that _PyValue_DropNoDealloc() left with refcount 0.  Before closing `last`,
  * if no immutable staging tuple (`hold`) owns the remaining items, duplicate

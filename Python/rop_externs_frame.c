@@ -1588,43 +1588,6 @@ _PyRop_RetireSources(const _PyRopSpan *span)
     }
 }
 
-/* The rest of the publish `d[] = v` (_PyRop_PublishItems()) from element
- * i, whose home displaced last, a value that _PyValue_DropNoDealloc() left
- * with no count, which gets it back before any code runs: up to a
- * park of homes at a time, every home is written before any value it
- * displaced is closed, so no code runs until the park is published (a
- * longer span's items are a held tuple's). */
-Py_NO_INLINE void
-_PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
-                        int first, int count, int nhead, int fixed,
-                        const PyValue *items, PyValue hold, int i,
-                        PyValue last)
-{
-    _PyRopSpan d = {frame, head, first, count, nhead, fixed};
-    _PyValue_RestoreLast(last);
-    PyValue park[_PY_ROP_PARK];
-    int parked = 0;
-    park[parked++] = last;
-    for (i++; i < d.count; i++) {
-        if (parked == _PY_ROP_PARK) {
-            for (int p = 0; p < parked; p++) {
-                PyValue_XCLOSE(park[p]);
-            }
-            parked = 0;
-        }
-        PyValue *home = &d.frame->slots[_PyRopSpan_Slot(&d, i)];
-        park[parked++] = _PyFrame_TakeHome(d.frame, home);
-        _PyFrame_WriteHome(d.frame, home,
-                           PyValue_DUP(PyValue_Borrow(items[i])));
-    }
-    for (int p = 0; p < parked; p++) {
-        PyValue_XCLOSE(park[p]);
-    }
-    PyValue_XCLOSE(hold);
-    /* The publish is done: the finalizers of what it displaced run */
-    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
-}
-
 /* The gathers of the value spans (Tools/cases_generator/rop_generator.py) */
 #define ROP_SPAN_DEFINITIONS
 #include "generated_rop_spans.h"

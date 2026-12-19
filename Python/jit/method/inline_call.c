@@ -34,6 +34,195 @@
 #include "inline.h"
 #include "special.h"
 
+/* Multi-target unpacks must drain displaced destination finalizers between
+ * targets; Mode-1 virtual-frame closes defer draining until word exit, so
+ * decline inlining callees that execute an unpack with more than one target. */
+static int
+inl_plan_has_multi_unpack(const MJInlinePlan *plan)
+{
+    if (!plan->use_owned) {
+        return 0;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; ) {
+        uint32_t wl = plan->wlen[cw] ? plan->wlen[cw] : 1u;
+        if (plan->reach[cw] && !plan->mat_only[cw]) {
+            uint16_t eh = plan->eff_handler[cw];
+            if (eh >= ROP_FIRST_HANDLER &&
+                eh - ROP_FIRST_HANDLER < ROP_NUM_ARMS)
+            {
+                int fam = _PyRop_Arms[eh - ROP_FIRST_HANDLER].family;
+                if ((fam == ROP_FAMILY_Unpack || fam == ROP_FAMILY_UnpackStar) &&
+                    IR_A(exec->words[cw]) > 1)
+                {
+                    return 1;
+                }
+            }
+        }
+        cw += wl;
+    }
+    return 0;
+}
+
+static int
+inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
+{
+    if (next_cw >= ic->plan->exec->nwords) {
+        return 0;
+    }
+    int32_t drain_bid = _PyMethodInline_GetMatResume(ic, next_cw, 0);
+    if (drain_bid < 0) {
+        return -1;
+    }
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef bits = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, brk,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                             (int64_t)_PY_FINALIZERS_PENDING_BIT));
+    _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, bits,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    return _PyMethodJit_BeEmitGuard(be, eq0, drain_bid);
+}
+
+/* Return 1 if `b->ir->ins[start_ins..nins)` emitted an own.Close that may
+ * queue a finalizer and was not followed by a pending-finalizer check. */
+static int
+inl_block_needs_vframe_drain_after(const MJBlock *b, uint32_t start_ins)
+{
+    const _PyJitIR *ir = b->ir;
+    if (ir == NULL || start_ins >= ir->nins) {
+        return 0;
+    }
+    int pending = 0;
+    for (uint32_t k = start_ins; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_own_Close) {
+            if ((ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) == 0) {
+                pending = 1;
+            }
+        }
+        else if (ins->op == _PyJIT_OP_arith_And && ins->nargs == 2) {
+            _PyJitRef rhs = _PyJitIR_Operands(ir, ins)[1];
+            if (rhs < k && ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
+                ir->ins[rhs].imm == (int64_t)_PY_FINALIZERS_PENDING_BIT)
+            {
+                pending = 0;
+            }
+        }
+    }
+    return pending;
+}
+
+static int32_t
+inl_find_word_for_bid(const MJInlineCtx *ic, int32_t bid, uint32_t hint_w)
+{
+    const MJInlinePlan *plan = ic->plan;
+    if (bid < 0) {
+        return -1;
+    }
+    if (hint_w < plan->exec->nwords && ic->word_bid[hint_w] == bid) {
+        return (int32_t)hint_w;
+    }
+    for (uint32_t w = plan->start_w; w < plan->exec->nwords; w++) {
+        if (ic->word_bid[w] == bid) {
+            return (int32_t)w;
+        }
+    }
+    return -1;
+}
+
+/* Ensure any non-cold block that closed a potentially finalizing value during
+ * `cw` checks _PY_FINALIZERS_PENDING_BIT and materializes before the next
+ * callee word runs, matching immediate __del__ / weakref timing. */
+static int
+inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
+                     int32_t next_cw, int32_t pre_bid, uint32_t pre_nins,
+                     uint32_t pre_nblocks)
+{
+    MJMethod *m = ic->m;
+    const MJInlinePlan *plan = ic->plan;
+    uint32_t nw = cw + plan->wlen[cw];
+    if (next_cw >= 0) {
+        uint32_t scan_start = (pbe->bid == pre_bid) ? pre_nins : 0;
+        if (inl_block_needs_vframe_drain_after(inl_block(pbe), scan_start)) {
+            if (inl_emit_vframe_drain_guard(ic, pbe, (uint32_t)next_cw) < 0) {
+                return -1;
+            }
+        }
+    }
+    uint32_t end_nblocks = m->nblocks;
+    for (uint32_t idx = 0; idx <= end_nblocks - pre_nblocks; idx++) {
+        int32_t bi = (idx == 0) ? pre_bid : (int32_t)(pre_nblocks + idx - 1);
+        if (bi < 0 || (uint32_t)bi >= end_nblocks) {
+            continue;
+        }
+        if (next_cw >= 0 && bi == pbe->bid) {
+            continue;
+        }
+        if (m->blocks[bi].is_cold) {
+            continue;
+        }
+        uint32_t scan_start = (bi == pre_bid) ? pre_nins : 0;
+        if (!inl_block_needs_vframe_drain_after(&m->blocks[bi], scan_start)) {
+            continue;
+        }
+        MJTermKind term = m->blocks[bi].term;
+        if (term == MJ_TERM_JUMP) {
+            int32_t target = m->blocks[bi].succ[0];
+            int32_t tw = inl_find_word_for_bid(ic, target, nw);
+            if (tw < 0) {
+                continue;
+            }
+            if (m->blocks[bi].nguards < MJ_MAX_BLOCK_GUARDS - 2) {
+                MJBlockEmit dbe;
+                _PyMethodJit_BeInit(&dbe, m, bi, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+                if (inl_emit_vframe_drain_guard(ic, &dbe, (uint32_t)tw) < 0) {
+                    return -1;
+                }
+            }
+            else {
+                int32_t edge_bid = _PyMethodJit_NewBlock(m, -1, 0);
+                if (edge_bid < 0) {
+                    return -1;
+                }
+                MJBlockEmit ebe;
+                _PyMethodJit_BeInit(&ebe, m, edge_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+                if (inl_emit_vframe_drain_guard(ic, &ebe, (uint32_t)tw) < 0) {
+                    return -1;
+                }
+                m->blocks[edge_bid].term = MJ_TERM_JUMP;
+                m->blocks[edge_bid].succ[0] = target;
+                m->blocks[bi].succ[0] = edge_bid;
+            }
+        }
+        else if (term == MJ_TERM_BRANCH) {
+            int32_t succs[2] = {m->blocks[bi].succ[0], m->blocks[bi].succ[1]};
+            for (int e = 0; e < 2; e++) {
+                int32_t tw = inl_find_word_for_bid(ic, succs[e], nw);
+                if (tw < 0) {
+                    continue;
+                }
+                int32_t edge_bid = _PyMethodJit_NewBlock(m, -1, 0);
+                if (edge_bid < 0) {
+                    return -1;
+                }
+                MJBlockEmit ebe;
+                _PyMethodJit_BeInit(&ebe, m, edge_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+                if (inl_emit_vframe_drain_guard(ic, &ebe, (uint32_t)tw) < 0) {
+                    return -1;
+                }
+                m->blocks[edge_bid].term = MJ_TERM_JUMP;
+                m->blocks[edge_bid].succ[0] = succs[e];
+                m->blocks[bi].succ[e] = edge_bid;
+            }
+        }
+    }
+    return m->failed ? -1 : 0;
+}
+
 static inline int
 inl_is_attrwrite_slot_handler(int h)
 {
@@ -102,10 +291,13 @@ inl_expand_attrwrite_slot(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     if (taken_obj != _PyJIT_NO_REF) {
         _PyMethodJit_BeCloseEx(be, taken_obj, 1);
     }
+    uint32_t nw = cw + plan->wlen[cw];
+    if (inl_emit_vframe_drain_guard(ic, be, nw) < 0) {
+        return -2;
+    }
     if (ic->m->failed) {
         return -2;
     }
-    uint32_t nw = cw + plan->wlen[cw];
     if (plan->leader[nw]) {
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = ic->word_bid[nw];
@@ -1579,6 +1771,11 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 uint32_t nw = plan->nested_next_w[cw] != 0
                     ? (uint32_t)plan->nested_next_w[cw]
                     : (cw + plan->wlen[cw]);
+                if (plan->use_owned &&
+                    inl_emit_vframe_drain_guard(ic, pbe, nw) < 0)
+                {
+                    return -1;
+                }
                 if (plan->leader[nw]) {
                     inl_block(pbe)->term = MJ_TERM_JUMP;
                     inl_block(pbe)->succ[0] = ic->word_bid[nw];
@@ -1588,11 +1785,22 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 continue;
             }
             uint16_t word_tpl_mark = *ic->next_tpl_slot;
-            int32_t next_cw = inl_is_attrwrite_slot_handler((int)plan->eff_handler[cw])
+            int32_t pre_bid = pbe->bid;
+            uint32_t pre_nins = inl_block(pbe)->ir->nins;
+            uint32_t pre_nblocks = m->nblocks;
+            int is_attrwrite_slot = inl_is_attrwrite_slot_handler(
+                (int)plan->eff_handler[cw]);
+            int32_t next_cw = is_attrwrite_slot
                 ? inl_expand_attrwrite_slot(ic, pbe, cw)
                 : _PyMethodInline_ExpandWord(ic, pbe, cw);
             *ic->next_tpl_slot = word_tpl_mark;
             if (next_cw == -2) return -1;
+            if (plan->use_owned && !is_attrwrite_slot &&
+                inl_drain_after_word(ic, pbe, cw, next_cw, pre_bid,
+                                     pre_nins, pre_nblocks) < 0)
+            {
+                return -1;
+            }
             if (next_cw < 0) break;
             if ((plan->use_owned || plan->has_branches) &&
                 (inl_block(pbe)->ir->nins >= 560 ||
@@ -2206,7 +2414,9 @@ _PyMethodJit_TryInlineCall(MJMethod *m, uint32_t w, int handler, MJBlockEmit *eb
 
     const _PyCodeExec *ancestors[MJ_INLINE_MAX_DEPTH + 2] = { m->exec, NULL, NULL, NULL, NULL };
     MJInlinePlan plan;
-    if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan)) {
+    if (!_PyMethodInline_AnalyzeCallee(m->words, w, handler, 0, 1, ancestors, &plan) ||
+        inl_plan_has_multi_unpack(&plan))
+    {
         return 0;
     }
     int in_loop = (w < m->nwords && m->winfo[w].in_loop);
@@ -2298,7 +2508,9 @@ _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w)
             _PyFbCallee ce_snap = poly->payload[i].callee;
             if (_PyMethodInline_AnalyzeCalleeFromParts(
                     m->words, w, (int)ph, pver, tv, NULL, &ce_snap,
-                    NULL, NULL, 0, 1, ancestors, &plans[nplans])) {
+                    NULL, NULL, 0, 1, ancestors, &plans[nplans]) &&
+                !inl_plan_has_multi_unpack(&plans[nplans]))
+            {
                 total_hot += plans[nplans].hot_words;
                 nplans++;
             }

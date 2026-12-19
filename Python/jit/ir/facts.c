@@ -8,9 +8,9 @@
  * immortal/NULL, and Bool-truth facts in zone-grown arrays.
  *
  * _PyJitFacts_Verify() fails closed with a diagnostic message whenever an
- * op's required facts, loop-phi back-value facts, or snapshot double-home
- * non-NaN preconditions are unproven. Heap-version CSE lives in
- * trace/passes/.
+ * op's required facts, loop-phi back-value or not_nan preconditions, or
+ * uncounted-ownership claims (including snapshot homes and releases) are
+ * unproven. Heap-version CSE lives in trace/passes/.
  */
 
 #include "Python.h"
@@ -372,7 +372,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             return 0;
         case _PyJIT_OP_obj_StoreField:
             /* The old owner of a store whose field held a known load is
-             * that load's word (pass 7 checks the claim) */
+             * that load's word (_PyJitIR_Verify() checks the claim) */
             if (ins->keeper < k && ins->rep == _PyJIT_REP_WORD &&
                 ins->own == _PyJIT_OWN_OWNED) {
                 f->root[k] = f->root[ins->keeper];
@@ -719,7 +719,7 @@ verify_requires(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
     const _PyJitRef *args = _PyJitIR_Operands(f->ir, ins);
     for (int i = 0; i < info->nrequires; i++) {
         if (info->requires[i].home) {
-            /* A fact of a home's value: pass 7 knows what the slot holds */
+            /* A fact of a home's value: _PyJitIR_Verify() tracks what the slot holds */
             continue;
         }
         int fact = info->requires[i].fact;
@@ -793,7 +793,8 @@ claim_fails(char *msg, size_t size, uint32_t k, _PyJitRef v, const char *where)
 
 /* Where a word's ownership matters (an own.Dup or own.Close, a spend, a
  * snapshot's homes and releases, a phi and its back value), its claim to
- * own no count is proven: the backend and pass 7 do not count it */
+ * own no count is proven: the backend and the ownership verifier do not
+ * count it */
 static int
 verify_claims(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
 {

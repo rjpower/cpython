@@ -46,9 +46,10 @@ read_loc(const _PyCompiledTrace *trace, const _PyTraceExitState *state, _PyJitLo
 }
 
 /* The word that the home's value is in the interpreter, by its restore
- * action.  A double is PyValue_FromDouble's word, as leaf.box_float makes
- * it: inline, or for a NaN an immortal float.  No restore allocates or
- * fails. */
+ * action.  A double is PyValue_FromDouble()'s word, as arith.BoxFloat makes
+ * it: inline for finite/infinite values, or for a NaN a freshly allocated
+ * float object with an immortal _PyFloat_NaN fallback on OOM.  Restores
+ * therefore never fail. */
 static PyValue
 home_word(const _PyTraceExitHome *home, uint64_t bits)
 {

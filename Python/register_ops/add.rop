@@ -47,8 +47,8 @@ extern arith.BinaryOpValue(%op: Enum<Numeric>, %a: B, %b: B)
     contract: "Both operands borrowed on every path; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python.");
 
-// The sum of an admitted pair's doubles, which float_word or, for NaN,
-// arith.BoxFloat makes a float without allocating
+// The sum of an admitted pair's doubles, which val.FloatWord encodes inline
+// or, for NaN, arith.BoxFloat boxes infallibly (immortal fallback on OOM)
 pure extern arith.AddDoubles(%a: F64, %b: F64)
   -> F64
   effects()

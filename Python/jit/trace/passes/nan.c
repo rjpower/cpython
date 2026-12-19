@@ -5,8 +5,9 @@
  *
  * Marks doubles flowing into instructions that require val.NotNaN or into
  * not_nan trace.Phi nodes, and erases unused case-0 val.FloatWord checks
- * whose double operand is unmarked. Exit DOUBLE restores in exit.c map
- * NaNs to immortal floats independently.
+ * whose double operand is unmarked. Exit DOUBLE restores in exit.c call
+ * PyValue_FromDouble() to box NaNs (with an immortal OOM fallback) without
+ * failing.
  */
 
 #include "Python.h"

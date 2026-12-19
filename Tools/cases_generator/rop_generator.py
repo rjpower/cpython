@@ -1133,8 +1133,9 @@ def write_metadata(out: TextIO, p: Products, sources: list[str]) -> None:
     out.write(f"#define ROP_NUM_ARMS {len(prog.arms)}\n")
     out.write("/* The module files' bindings (rop_bind): each has a trace template */\n")
     out.write(f"#define ROP_NUM_BINDINGS {len(prog.bound)}\n")
-    out.write("/* The displaced values that the rest of a publish holds until every home\n"
-              " * of the park is written (_PyRop_PublishItemsRest()) */\n")
+    out.write("/* Maximum inline span length staged on the stack when a displaced value\n"
+              " * deallocates mid-publish without an immutable staging tuple\n"
+              " * (_PyRop_PublishItemsSequential()). */\n")
     out.write("#define _PY_ROP_PARK 16\n")
     out.write("static_assert(ROP_FIRST_HANDLER + ROP_NUM_HANDLERS == IR_NUM_HANDLERS,\n"
               '              "the handler count is the word kinds and the arms");\n\n')

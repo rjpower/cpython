@@ -4152,12 +4152,37 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 }
 
 
+/* Return 1 if SSA ref `r` (or a val.AsObject / val.FromObject alias of it)
+ * is an owned SSA temporary whose ownership is consumed by its transfer. */
+static int
+mj_ref_carries_owned(const _PyJitIR *ir, _PyJitRef r)
+{
+    for (int depth = 0; depth < 8 && r < ir->nins; depth++) {
+        const _PyJitIns *ins = &ir->ins[r];
+        if (ins->own == _PyJIT_OWN_OWNED) {
+            return 1;
+        }
+        if ((ins->op == _PyJIT_OP_val_AsObject ||
+             ins->op == _PyJIT_OP_val_FromObject) &&
+            ins->nargs == 1)
+        {
+            r = _PyJitIR_Operands(ir, ins)[0];
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 /* Forward intra-block Frame.slots loads past own.Close:
  *   - Temp slots (>= nfixed) survive ALL own.Close ops (Python __del__ / f_locals
  *     cannot read or mutate temp slots).
  *   - Local slots (< nfixed) survive ONLY proven-safe own.Close ops
  *     (_PyJIT_CLOSE_SAFE_DEALLOC: leaf builtin or refcnt >= 2); plain
  *     _PyJIT_CLOSE_NODRAIN may still invoke a GIL-releasing C tp_dealloc!
+ *   - Never forward an owned SSA temp from a Frame.slots store into a later
+ *     borrowed reload: that store already consumed the owned temp, so reusing
+ *     it downstream would double-consume or use-after-close it.
  * Eliminates immediate store-then-own.Close-then-reload sequences. */
 static int
 mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
@@ -4179,7 +4204,9 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             *has_frame_store = 1;
             _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
-            if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD) {
+            if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD &&
+                !mj_ref_carries_owned(ir, val))
+            {
                 sval[sl] = val;
                 known[sl >> 6] |= (UINT64_C(1) << (sl & 63));
             }
@@ -4192,7 +4219,9 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
             uint64_t bit = UINT64_C(1) << (sl & 63);
             if ((known[sl >> 6] & bit) != 0) {
                 _PyJitRef prev = sval[sl];
-                if (prev < k && ir->ins[prev].rep == _PyJIT_REP_WORD) {
+                if (prev < k && ir->ins[prev].rep == _PyJIT_REP_WORD &&
+                    !mj_ref_carries_owned(ir, prev))
+                {
                     mj_replace_ref(b, (_PyJitRef)k, prev);
                     mj_erase_ins(ir, k);
                     changed = 1;
@@ -4218,6 +4247,18 @@ mj_forward_block_frame_slots(MJBlock *b, uint64_t lmask_lo, uint64_t lmask_hi,
             if (_PyJitClose_MayInvokeDealloc(ins)) {
                 known[0] &= ~lmask_lo;
                 known[1] &= ~lmask_hi;
+            }
+            /* Invalidate any slot whose tracked ref is the closed value. */
+            for (int half = 0; half < 2; half++) {
+                uint64_t mask = known[half];
+                while (mask != 0) {
+                    uint64_t lsb = mask & (0ULL - mask);
+                    int s = (half << 6) + (_Py_bit_length(lsb) - 1);
+                    if (sval[s] == v) {
+                        known[half] &= ~lsb;
+                    }
+                    mask ^= lsb;
+                }
             }
             continue;
         }

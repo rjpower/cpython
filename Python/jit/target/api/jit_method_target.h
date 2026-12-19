@@ -26,16 +26,12 @@ extern "C" {
 #include "pycore_jit.h"                  // _PyJitUnit
 #include "pycore_jit_config.h"           // _PY_JIT_SUPPORTED
 #include "pycore_jit_method.h"           // _PyMethodJit_SuspendGenerator, _PyMethodJit_GenReturn
+#include "jit_zone.h"                    // _PyJitZone_Reserve
 #include "jit_ir.h"                      // _PyJitIR, _PyJitRef, _PyJIT_MAX_ARGS
 #include "jit_osr.h"                     // _PyTraceSlot, _PyTraceSite
 #include "jit_target.h"                  // _PyJitCodegen, _PyJitLoc
 
 #include <stdint.h>
-
-/* Arch-neutral Method-JIT <-> Target backend emission contract.
- *
- * Python/jit/backends/<arch>/method.c includes ONLY this contract (plus
- * core/api, ir/api, target/api) and NEVER includes Python/jit/method/internal.h. */
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -498,6 +494,24 @@ typedef struct {
     uint32_t call_patches_cap;
 } MJTrampolines;
 
+/* Reserve room for one more entry in tramps->drain_stubs using checked
+ * capacity arithmetic; latches an assembler OOM error and returns -1 on
+ * failure. */
+static inline int
+mj_reserve_drain_stub(_PyJitCodegen *c, MJTrampolines *tramps)
+{
+    void *items = tramps->drain_stubs;
+    if (_PyJitZone_Reserve(c->a.zone, &items, &tramps->drain_stubs_cap,
+                           tramps->ndrain_stubs, 1u,
+                           sizeof(MJFastDrainStub)) < 0)
+    {
+        _PyJitAsm_Error(&c->a, "out of memory");
+        return -1;
+    }
+    tramps->drain_stubs = (MJFastDrainStub *)items;
+    return 0;
+}
+
 /* Append a direct-call patch site record to tramps->call_patches; the backend
  * owns the architecture-specific branch/call instruction encoding and offset. */
 static inline void
@@ -505,19 +519,15 @@ mj_record_call_patch(_PyJitCodegen *c, MJTrampolines *tramps,
                      uint32_t call_off, int fb_lbl,
                      _PyCodeExec *callee, MJCallPatchKind kind)
 {
-    if (tramps->ncall_patches == tramps->call_patches_cap) {
-        uint32_t want = tramps->call_patches_cap ? tramps->call_patches_cap * 2 : 8;
-        MJCallPatchEmit *more = _PyJitZone_Grow(
-            c->a.zone, tramps->call_patches,
-            (size_t)tramps->call_patches_cap * sizeof(MJCallPatchEmit),
-            (size_t)want * sizeof(MJCallPatchEmit));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return;
-        }
-        tramps->call_patches = more;
-        tramps->call_patches_cap = want;
+    void *items = tramps->call_patches;
+    if (_PyJitZone_Reserve(c->a.zone, &items, &tramps->call_patches_cap,
+                           tramps->ncall_patches, 1u,
+                           sizeof(MJCallPatchEmit)) < 0)
+    {
+        _PyJitAsm_Error(&c->a, "out of memory");
+        return;
     }
+    tramps->call_patches = (MJCallPatchEmit *)items;
     tramps->call_patches[tramps->ncall_patches++] = (MJCallPatchEmit){
         .call_off = call_off,
         .fb_lbl = fb_lbl,
@@ -540,7 +550,8 @@ mj_record_call_patch(_PyJitCodegen *c, MJTrampolines *tramps,
  *
  * Allocates all required cold stub labels, appends the MJFastCallStub record,
  * and marks required shared trampolines; backends consume the plan using their
- * own calling conventions. Returns 0 on success, -1 on zone OOM. */
+ * own calling conventions. Returns 0 on success, -1 on zone OOM or assembler
+ * error. */
 typedef struct {
     int has_tail_t2;
     int has_u2;
@@ -558,19 +569,18 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                              const MJBlock *b, MJTrampolines *tramps,
                              MJFastCallPlan *out)
 {
-    if (tramps->nfast_stubs == tramps->fast_stubs_cap) {
-        uint32_t want = tramps->fast_stubs_cap ? tramps->fast_stubs_cap * 2 : 8;
-        MJFastCallStub *more = _PyJitZone_Grow(
-            c->a.zone, tramps->fast_stubs,
-            (size_t)tramps->fast_stubs_cap * sizeof(MJFastCallStub),
-            (size_t)want * sizeof(MJFastCallStub));
-        if (more == NULL) {
-            _PyJitAsm_Error(&c->a, "out of memory");
-            return -1;
-        }
-        tramps->fast_stubs = more;
-        tramps->fast_stubs_cap = want;
+    if (c->a.failed) {
+        return -1;
     }
+    void *items = tramps->fast_stubs;
+    if (_PyJitZone_Reserve(c->a.zone, &items, &tramps->fast_stubs_cap,
+                           tramps->nfast_stubs, 1u,
+                           sizeof(MJFastCallStub)) < 0)
+    {
+        _PyJitAsm_Error(&c->a, "out of memory");
+        return -1;
+    }
+    tramps->fast_stubs = (MJFastCallStub *)items;
     int has_tail_t2 = b->u.dispatch.tail_tuple2 &&
                       b->u.dispatch.tail_t2_bid >= 0 && m->has_fast_tuple2;
     int has_u2 = !has_tail_t2 && b->u.dispatch.has_unpack2 &&
@@ -591,6 +601,9 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         ? _PyJitAsm_Label(&c->a) : -1;
     int reload_back_lbl = (reload_lbl >= 0) ? _PyJitAsm_Label(&c->a) : -1;
     int box_t2_lbl = (has_tail_t2 || has_u2) ? _PyJitAsm_Label(&c->a) : -1;
+    if (c->a.failed) {
+        return -1;
+    }
     tramps->fast_stubs[tramps->nfast_stubs++] = (MJFastCallStub){
         .fallback_lbl = fallback_lbl,
         .bail_lbl = bail_lbl,
@@ -756,6 +769,13 @@ extern void _PyMethodTarget_EmitLoopEntryCount(_PyJitCodegen *c,
 extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
                                          _PyJitLoc src, int cls, int width,
                                          int is_signed, int deref);
+/* Return 1 if lowering instruction j in ir preserves CPU condition flags
+ * (EFLAGS on x86-64, NZCV on AArch64), or 0 conservatively otherwise.
+ * Generic skip/leaf-mode elision stays in method/codegen.c; target backends
+ * own the instruction-selection preservation contract. */
+extern int _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c,
+                                             const _PyJitIR *ir,
+                                             uint32_t j);
 extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                    const MJBlock *b, _PyJitRef k,
                                    MJTrampolines *tramps,

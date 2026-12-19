@@ -298,8 +298,10 @@ _PyValueTemps_Close(_PyValueTemps *temps)
   Values below Py_PTR_LIMIT are pointer space; Py_TAG_REFCNT and
   Py_TAG_INVALID have meaning only there. Indices and inline values own
   nothing, so CLOSE, DUP and Borrow leave them unchanged. A NaN is never
-  inline, because some NaN images overlap the other regions: a computed NaN
-  is one of two immortal floats, by its sign (PyValue_FromDouble).
+  inline, because some NaN images overlap the other regions:
+  PyValue_FromDouble() boxes a computed NaN into a fresh owned float object
+  on the cold path, falling back to one of two signed immortal floats
+  (_PyFloat_NaN) only on allocation failure.
 
   A pointer to an immortal object always has bit 0 set, so each value has
   one encoding, and bit 0 means immortal in every word (H1; during
@@ -614,9 +616,11 @@ PyAPI_FUNC(PyValue) _PyValue_BoxInlineValue(PyValueBorrow ref _PyBox_AT_PARAM);
    compare identities, and id() returns the identity, so id(x) == id(y)
    exactly when x is y, and id() of a value is the same before and after it
    is boxed. 0.0 and -0.0 differ in bits, so `0.0 is -0.0` is False. NaN is
-   never inline and keeps object identity; the computed NaNs of one sign are
-   one object (_PyFloat_NaN). Bools and int subclasses keep
-   object identity. Py_Is() stays pointer equality: C code sees only boxes.
+   never inline and keeps object identity: PyValue_FromDouble() allocates a
+   fresh float object per computed NaN, falling back to the signed immortal
+   _PyFloat_NaN singletons only on allocation failure. Bools and int
+   subclasses keep object identity. Py_Is() stays pointer equality: C code
+   sees only boxes.
 
    Release contract. Freeing an exact int or float box never runs Python and
    never changes the current exception. Such a box has no finalizer, and

@@ -27,15 +27,7 @@
 
 #include "generated_jit_machine.c.h"
 
-/* Architecture overview (jit_target.h; pyjit/design/jit.md 6.8, 6.10):
- *
- * A trace is allocated by a forward linear scan over its SSA order
- * (Python/jit/target/alloc.c) and emitted in one pass into a buffer, then
- * placed in executable code memory (Python/jit/core/memory.c) with its
- * unwind frame after it (Python/jit/core/unwind.c).  This file holds the
- * driver, buffer placement, frame layout, lowering loop, call sequence, and
- * exit metadata; Python/jit/backends/<arch>/trace.c holds the register
- * file, ABI tables, encoder hooks, and instruction selection.
+/* Frame and exit ABI (jit_target.h; pyjit/design/jit.md 6.8, 6.10):
  *
  * Frame.  The trace is entered by a tail call, with the stack as at a
  * function's entry.  The prologue saves the registers the entry's
@@ -624,9 +616,9 @@ take(_PyJitCodegen *c, size_t n, size_t size, size_t align)
 
 /* The kind of the word an exit at instruction at writes for v (home_word()
  * in trace/exit.c): what a side trace from the exit knows of the home at its
- * start.  A double's word is an inline float where it is not NaN; a NaN's is
- * an immortal float, so a double that may be NaN gives no kind.  An immortal
- * kind includes NULL. */
+ * start.  A double's word is an inline float where it is not NaN; a NaN is
+ * boxed as a heap float object (or immortal fallback on OOM), so a double
+ * that may be NaN gives no kind.  An immortal kind includes NULL. */
 static uint8_t
 written_kind(const _PyJitCodegen *c, _PyJitRef v, uint32_t at)
 {

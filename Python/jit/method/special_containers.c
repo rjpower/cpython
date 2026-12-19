@@ -106,11 +106,10 @@ be_emit_fb_tick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
 }
 
 /* Shared Unpack publish/retire epilogue: take temp source, duplicate all n
- * items from items[0..n-1] up front (so a finalizer cannot mutate a source
- * list or free a displaced source before later items are read), then publish
- * each destination home and close its displaced owner sequentially before
- * writing the next home, close temp source + optional held staging tuple,
- * and jump next. */
+ * items from items[0..n-1] up front, close temp source and optional staging
+ * tuple before overwriting destinations (so a dying source iterable's __del__
+ * observes pre-assignment locals and runs before old-target __del__s), then
+ * publish each destination home and close its displaced owner sequentially. */
 static void
 be_emit_unpack_publish(MJBlockEmit *be, uint32_t w, int src_slot, int src_local,
                        int n, _PyJitRef items, _PyJitRef held_ref,
@@ -131,17 +130,17 @@ be_emit_unpack_publish(MJBlockEmit *be, uint32_t w, int src_slot, int src_local,
         new_refs[k] = _PyMethodJit_BeDup(be, item);
     }
 
-    for (int k = 0; k < n; k++) {
-        int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
-        _PyJitRef old = _PyMethodJit_BeLoadHome(be, slot);
-        _PyMethodJit_BeStoreHome(be, slot, new_refs[k]);
-        _PyMethodJit_BeClose(be, old);
-    }
     if (taken_src != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(be, taken_src);
     }
     if (held_ref != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(be, held_ref);
+    }
+    for (int k = 0; k < n; k++) {
+        int slot = _PyIR_SpanElement(head, ROP_HANDLER_Unpack_Generic, k);
+        _PyJitRef old = _PyMethodJit_BeLoadHome(be, slot);
+        _PyMethodJit_BeStoreHome(be, slot, new_refs[k]);
+        _PyMethodJit_BeClose(be, old);
     }
 
     be_block(be)->term = MJ_TERM_JUMP;
@@ -194,10 +193,23 @@ mj_unpack_one_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (!ok) {
         return -1;
     }
+    int disturbed = 0;
+    if ((head[0] & IR_F_LOCAL_B) == 0) {
+        int src_slot = (int)IR_B(head[0]);
+        PyValue taken = _PyFrame_TakeHome(frame, &slots[src_slot]);
+        if (mark_disturbed && !disturbed) {
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+            frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+            disturbed = 1;
+        }
+        _PyValue_XCloseDraining(taken);
+    }
     if (n == 0) {
         return 0;
     }
-    int disturbed = 0;
     for (int k = 0; k < n; k++) {
         int dst = _PyIR_SpanElementAt(head, nhead, fixed, k);
         PyValue o = slots[dst];
@@ -5392,6 +5404,81 @@ emit_dict_items_general_block(MJMethod *m, const MJDictItemsUnpackSpec *sp,
     return m->failed ? -1 : 0;
 }
 
+typedef struct {
+    _PyJitRef pos;
+    _PyJitRef entry;
+    _PyJitRef val;
+    _PyJitRef len;
+} MJDictUnicodeProbe;
+
+/* Guard and probe the next combined-Unicode entry of a _PyDictIterObject:
+ * verifies non-exhausted dict, unchanged ma_used, combined table (ma_values ==
+ * NULL), pos < dk_nentries, Unicode keys table (general tables branch to
+ * gen_bid), non-empty slot value, and non-zero remaining length. */
+static int
+be_probe_dict_iter_unicode(MJBlockEmit *be, _PyJitRef it_obj,
+                           int32_t exhaust_null_bid, int32_t exhaust_d_bid,
+                           int32_t gen_bid, int32_t slow_bid,
+                           MJDictUnicodeProbe *out)
+{
+    _PyJitRef d = _PyMethodJit_BeLoadFieldCached(
+        be, it_obj, _PyJIT_FIELD_DictIter_dict, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, d,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
+                     exhaust_null_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef di_used = _PyMethodJit_BeLoadFieldCached(
+        be, it_obj, _PyJIT_FIELD_DictIter_used, _PyJIT_REP_I64, -1);
+    _PyJitRef ma_used = _PyMethodJit_BeLoadFieldCached(
+        be, d, _PyJIT_FIELD_Dict_used, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, di_used, ma_used, slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef ma_values = _PyMethodJit_BeLoadFieldCached(
+        be, d, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ma_values,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef dk = _PyMethodJit_BeLoadFieldCached(
+        be, d, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
+    _PyJitRef n = _PyMethodJit_BeLoadFieldCached(
+        be, dk, _PyJIT_FIELD_DictKeys_nentries, _PyJIT_REP_I64, -1);
+    _PyJitRef i = _PyMethodJit_BeLoadFieldCached(
+        be, it_obj, _PyJIT_FIELD_DictIter_pos, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, i, n, exhaust_d_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef dk_kind = _PyMethodJit_BeLoadFieldCached(
+        be, dk, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, dk_kind,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                          (int64_t)DICT_KEYS_GENERAL),
+                     gen_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef entries = be_dict_entries_base(be, dk);
+    _PyJitRef ep = be_ptr_at_indexed_off(be, entries, i, 4, 0);
+    _PyJitRef val = _PyMethodJit_BeLoadFieldCached(
+        be, ep, _PyJIT_FIELD_UnicodeEntry_value, _PyJIT_REP_WORD, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, val,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0), slow_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef len = _PyMethodJit_BeLoadFieldCached(
+        be, it_obj, _PyJIT_FIELD_DictIter_len, _PyJIT_REP_I64, -1);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, len,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), slow_bid) < 0) {
+        return -1;
+    }
+    out->pos = i;
+    out->entry = ep;
+    out->val = val;
+    out->len = len;
+    return 0;
+}
+
 static int
 try_inline_dict_items_step(const MJInlineSite *site, MJBlockEmit *be,
                            const _PyJitRef *args,
@@ -5444,61 +5531,18 @@ try_inline_dict_items_step(const MJInlineSite *site, MJBlockEmit *be,
     /* Hot combined-Unicode fast path directly in `be` (0 tpl spills!) */
     _PyJitRef it_obj = _PyMethodJit_BeEmitUnary(
         be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, args[0]);
-    _PyJitRef d = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_dict, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, d,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
-                     exhaust_null_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef di_used = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_used, _PyJIT_REP_I64, -1);
-    _PyJitRef ma_used = _PyMethodJit_BeLoadFieldCached(
-        be, d, _PyJIT_FIELD_Dict_used, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, di_used, ma_used, slow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef ma_values = _PyMethodJit_BeLoadFieldCached(
-        be, d, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ma_values,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), slow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef dk = _PyMethodJit_BeLoadFieldCached(
-        be, d, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
-    _PyJitRef n = _PyMethodJit_BeLoadFieldCached(
-        be, dk, _PyJIT_FIELD_DictKeys_nentries, _PyJIT_REP_I64, -1);
-    _PyJitRef i = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_pos, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, i, n, exhaust_d_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef dk_kind = _PyMethodJit_BeLoadFieldCached(
-        be, dk, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, dk_kind,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)DICT_KEYS_GENERAL),
-                     gen_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef entries = be_dict_entries_base(be, dk);
-    _PyJitRef ep = be_ptr_at_indexed_off(be, entries, i, 4, 0);
-    _PyJitRef val = _PyMethodJit_BeLoadFieldCached(
-        be, ep, _PyJIT_FIELD_UnicodeEntry_value, _PyJIT_REP_WORD, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, val,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0), slow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef len = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_len, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, len,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), slow_bid) < 0) {
+    MJDictUnicodeProbe probe;
+    if (be_probe_dict_iter_unicode(be, it_obj, exhaust_null_bid, exhaust_d_bid,
+                                   gen_bid, slow_bid, &probe) < 0)
+    {
         return -1;
     }
     _PyJitRef key_word = _PyMethodJit_BeLoadAtOff(
-        be, ep, _PyJit_Fields[_PyJIT_FIELD_UnicodeEntry_key].offset, _PyJIT_REP_WORD);
+        be, probe.entry, _PyJit_Fields[_PyJIT_FIELD_UnicodeEntry_key].offset,
+        _PyJIT_REP_WORD);
     _PyJitRef key_val = be_tag_nonnum_obj_value(be, key_word);
-    emit_dict_items_commit_kv(be, &sp, it_obj, i, len, key_val, val);
+    emit_dict_items_commit_kv(be, &sp, it_obj, probe.pos, probe.len,
+                              key_val, probe.val);
     return m->failed ? -1 : 1;
 }
 
@@ -5657,69 +5701,25 @@ try_inline_dict_slot_step(const MJInlineSite *site, uint16_t *next_slot,
     if (_PyMethodJit_BeEmitGuard(be, is_kv, slow_bid) < 0) {
         return -1;
     }
-    _PyJitRef d = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_dict, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, d,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
-                     exhaust_null_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef di_used = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_used, _PyJIT_REP_I64, -1);
-    _PyJitRef ma_used = _PyMethodJit_BeLoadFieldCached(
-        be, d, _PyJIT_FIELD_Dict_used, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, di_used, ma_used, slow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef ma_values = _PyMethodJit_BeLoadFieldCached(
-        be, d, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, ma_values,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), slow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef dk = _PyMethodJit_BeLoadFieldCached(
-        be, d, _PyJIT_FIELD_Dict_keys, _PyJIT_REP_PTR, -1);
-    _PyJitRef n = _PyMethodJit_BeLoadFieldCached(
-        be, dk, _PyJIT_FIELD_DictKeys_nentries, _PyJIT_REP_I64, -1);
-    _PyJitRef i = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_pos, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_LtU, i, n, exhaust_d_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef dk_kind = _PyMethodJit_BeLoadFieldCached(
-        be, dk, _PyJIT_FIELD_DictKeys_kind, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, dk_kind,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)DICT_KEYS_GENERAL),
-                     gen_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef entries = be_dict_entries_base(be, dk);
-    _PyJitRef ep = be_ptr_at_indexed_off(be, entries, i, 4, 0);
-    _PyJitRef val = _PyMethodJit_BeLoadFieldCached(
-        be, ep, _PyJIT_FIELD_UnicodeEntry_value, _PyJIT_REP_WORD, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, val,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0), slow_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef len = _PyMethodJit_BeLoadFieldCached(
-        be, it_obj, _PyJIT_FIELD_DictIter_len, _PyJIT_REP_I64, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, len,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0), slow_bid) < 0) {
+    MJDictUnicodeProbe probe;
+    if (be_probe_dict_iter_unicode(be, it_obj, exhaust_null_bid, exhaust_d_bid,
+                                   gen_bid, slow_bid, &probe) < 0)
+    {
         return -1;
     }
     be_store_field(be, it_obj, _PyJIT_FIELD_DictIter_pos, -1,
-                   be_arith_i64(be, _PyJIT_OP_arith_Add, i,
+                   be_arith_i64(be, _PyJIT_OP_arith_Add, probe.pos,
                                 _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)));
     be_store_field(be, it_obj, _PyJIT_FIELD_DictIter_len, -1,
-                   be_arith_i64(be, _PyJIT_OP_arith_Sub, len,
+                   be_arith_i64(be, _PyJIT_OP_arith_Sub, probe.len,
                                 _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)));
-    _PyMethodJit_BeStoreTpl(be, (uint16_t)val_tpl, val);
+    _PyMethodJit_BeStoreTpl(be, (uint16_t)val_tpl, probe.val);
     if (_PyMethodJit_BeEmitGuard(be, is_key, val_bid) < 0) {
         return -1;
     }
     _PyJitRef uk_word = _PyMethodJit_BeLoadAtOff(
-        be, ep, _PyJit_Fields[_PyJIT_FIELD_UnicodeEntry_key].offset, _PyJIT_REP_WORD);
+        be, probe.entry, _PyJit_Fields[_PyJIT_FIELD_UnicodeEntry_key].offset,
+        _PyJIT_REP_WORD);
     _PyJitRef uk_val = be_tag_nonnum_obj_value(be, uk_word);
     _PyJitRef uk_dup = _PyMethodJit_BeDup(be, uk_val);
     _PyMethodJit_BeStoreTpl(be, (uint16_t)item_pslot, uk_dup);

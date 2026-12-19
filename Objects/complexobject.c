@@ -893,7 +893,10 @@ complex_richcompare_value(PyValueBorrow v, PyValueBorrow w, int op)
          * comparison when possible.
          */
         if (i.imag == 0.0) {
-            return _PyValue_RichCompare(PyValue_FromDouble(i.real), w, op);
+            PyValue real = PyValue_FromDouble(i.real);
+            PyValue res = _PyValue_RichCompare(PyValue_Borrow(real), w, op);
+            PyValue_XCLOSE(real);
+            return res;
         }
         equal = 0;
     }

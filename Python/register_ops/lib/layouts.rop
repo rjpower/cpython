@@ -357,7 +357,7 @@ layout Thread c PyThreadState heap(none) {
   interp: Ptr<Interp> init c interp;
   // The single-ended arena: frames [header | slots[]] grow up to top; limit is chunk end.
   // A trace's virtual frames take room that their materialization takes
-  // from the arena: a load of the top counts their sizes (trace_vframe.c)
+  // from the arena: a load of the top counts their sizes (Python/jit/trace/passes/vframe.c)
   datastack_top: Ptr<Raw> mutable c datastack_top virtual(arena);
   datastack_limit: Ptr<Raw> mutable c datastack_limit;
   // Signals, other threads and the GC set its event bits

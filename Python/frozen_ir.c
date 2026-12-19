@@ -1,17 +1,13 @@
 /*
- * Owns schema-validated lazy lookup of pre-lowered immutable IR for frozen bootstrap modules.
- * Layer 1 — serves read-only _PyCodeIR descriptors from .rodata tables before RegCFG lowering.
- * Invariant — falls back to runtime lowering whenever schema hash, IR limits, or config knobs differ.
- * Excludes compile-time frozen IR generation, which lives in Programs/_freeze_module.
- */
-
-/* Pre-lowered immutable register IR lookup for frozen bootstrap modules.
+ * Schema-validated lazy lookup of pre-lowered immutable _PyCodeIR descriptors
+ * for frozen bootstrap modules (_PyFrozenIR_Lookup()).
  *
  * Build-time data is generated into Python/frozen_modules/frozen_ir_data.h by
- * Programs/_freeze_module --ir as pure .rodata offset tables (zero PIE
- * relocations). On first execution of a matching frozen code object, a single
- * static _PyCodeIR descriptor is populated lazily in BSS under a mutex and
- * shared read-only across calls, reloads, threads, and subinterpreters.
+ * Programs/_freeze_module --ir as .rodata offset tables (zero PIE relocations).
+ * On first execution of a matching frozen code object, a static _PyCodeIR is
+ * populated once in BSS under frozen_ir_mutex and shared read-only across
+ * calls, threads, and subinterpreters; any schema hash, IR limit, or RegCFG
+ * config mismatch falls back cleanly to runtime RegCFG lowering.
  */
 
 #include "Python.h"

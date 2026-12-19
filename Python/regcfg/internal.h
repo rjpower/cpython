@@ -1,8 +1,11 @@
 /*
- * Owns internal declarations shared across the Python/regcfg/ translation, pass, and compaction units.
- * Layer 1 — private subsystem header for stack-to-register CFG lowering before Python/ir_assemble.c.
- * Invariant — _PyRegTr holds transient per-function translation state freed on _PyRegCfg_Translate exit.
- * Excludes public RegCFG types and entry points, which live in Include/internal/pycore_regcfg.h.
+ * Private declarations shared by the RegCFG translation, pass, compaction, and
+ * verification units (Python/regcfg/). Public _PyRegCfg structures and entry
+ * points live in Include/internal/pycore_regcfg.h.
+ *
+ * _PyRegTr holds transient per-function stack-to-register translation state
+ * owned and freed by _PyRegCfg_Translate(). ROP_ARM() is redefined here so the
+ * CFG names opcode arms by their tagged ROP_OP_ numbers rather than handler IDs.
  */
 
 #ifndef Py_REGCFG_INTERNAL_H

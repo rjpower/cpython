@@ -1,13 +1,12 @@
 /*
- * Owns out-of-line container, display, slice, iteration, numeric, and text ROP runtime leaves.
- * Layer 1 — implements pycore_rop_externs_ops.h slow paths invoked by generated ROP handlers.
- * Invariant — steals or closes operand ownership strictly per the caller's ROP row effect signature.
- * Excludes inline slice/type fast paths, which live in Include/internal/pycore_rop_externs_ops.h.
+ * Out-of-line runtime leaves for container, display, slice, iteration, numeric,
+ * and text operations backing displays.rop, items.rop, iteration.rop,
+ * numeric.rop, and text.rop, as declared in pycore_rop_externs_ops.h.
+ *
+ * Leaves steal, borrow, or close operand ownership strictly per the caller's
+ * ROP row effect signature so neither fast paths nor error paths leak or
+ * double-close. Inline slice and type fast paths live in pycore_rop_externs_ops.h.
  */
-
-/* Out-of-line ROP leaf externs for container, display, slice, iteration,
- * numeric, and text operations (displays.rop, items.rop, iteration.rop,
- * numeric.rop, text.rop). */
 
 #include "ceval_shared.h"
 

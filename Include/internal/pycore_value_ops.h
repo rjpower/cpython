@@ -1,8 +1,10 @@
 /*
- * Owns internal PyValue arithmetic, comparison, container, and attribute protocol dispatchers.
- * Layer 1 — value-native equivalents of CPython abstract object protocol functions.
- * Invariant — callers keep all borrowed operands alive across potential Python slot execution.
- * Excludes out-of-line dispatcher bodies, which live in Objects/value_ops.c.
+ * Value-native equivalents of CPython's abstract object protocol dispatchers
+ * (arithmetic, comparison, container, and attribute operations).
+ *
+ * Callers must keep all borrowed operands alive across potential Python slot
+ * execution; returned PyValue results are newly owned, or PyValue_NULL on
+ * error. Out-of-line dispatcher bodies live in Objects/value_ops.c.
  */
 
 #ifndef Py_INTERNAL_VALUE_OPS_H
@@ -23,8 +25,8 @@ extern "C" {
    thunk: it calls a type's value slot, or its object slot through the
    adapter when the value slot is 0, with the same arguments in the same
    order. A PyValue result is an owner, or PyValue_NULL with an exception
-   set. Each has a same-name macro that applies PyValue_Borrow(). Exported
-   for the shared in-tree modules (W4).
+   set. Each has a same-name macro that applies PyValue_Borrow() and is
+   exported for shared in-tree extension modules.
 
    The dispatcher contract: the operands are borrows that stay valid for the
    whole call, the Python code that a slot runs included, because the

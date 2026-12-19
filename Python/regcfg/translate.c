@@ -1,14 +1,12 @@
 /*
- * Owns the RegCFG translation engine, stack-depth analysis, edge moves, and TestBranch fusion.
- * Layer 1 — translates linear stack bytecode into virtual-register regions for Python/regcfg/passes.c.
- * Invariant — each stack position maps to a unique virtual register identity across block boundaries.
- * Excludes per-opcode translation rules, which live in Python/regcfg/rules.c.
- */
-
-/* Register CFG translation engine: block and stack-depth analysis, abstract
- * value-identity stack, parameter renaming and edge binding, op emitters,
- * TestBranch fusion and the translation driver.  Per-opcode stack rules are
- * in Python/regcfg/rules.c.
+ * Stack-to-register CFG translation engine: block and stack-depth analysis,
+ * abstract value-identity stack, parameter renaming and edge binding, op
+ * emitters, TestBranch fusion, and the _PyRegCfg_Translate() driver.
+ *
+ * Reads raw stack-bytecode _PyRegOp records in _PyRegCfg, dispatches each
+ * opcode through _PyRegCfg_Rules (rules.c), and emits virtual-register regions
+ * for passes.c. Each stack position maps to a unique virtual identity across
+ * block boundaries so edges, recipes, and retirements see each owner once.
  */
 
 #include "Python.h"

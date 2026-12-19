@@ -1,8 +1,12 @@
 /*
- * Owns the 64-bit register IR word encoding, slot/feedback layout, and code-exec structures.
- * Layer 1 — shared interface between RegCFG lowering, the evaluator, and both JITs.
- * Invariant — 12-bit fields, feedback ordinals, and slot-class flags stay consistent per _PyCodeExec.
- * Excludes bytecode-to-IR translation, which lives in Python/regcfg/.
+ * Shared 64-bit register IR word encoding, slot/feedback layout, and
+ * _PyCodeIR / _PyCodeExec definitions bridging RegCFG lowering
+ * (Python/regcfg/, Python/ir_assemble.c), the interpreter evaluator, and both
+ * JITs.
+ *
+ * 12-bit fields, feedback ordinals, and slot-class flags must stay consistent
+ * per _PyCodeExec; _PyCodeIR words stay immutable on PyCodeObject while each
+ * _PyCodeExec owns mutable handlers and feedback.
  */
 
 #ifndef Py_INTERNAL_IR_H

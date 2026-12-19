@@ -1,8 +1,11 @@
 /*
- * Owns call-protocol ROP leaf declarations and operand-gather inline helpers.
- * Layer 1 — shared leaf interface backing calls.rop and lib/call.rop across evaluator and JITs.
- * Invariant — call operands stay owned in frame slots until retired or spent exactly once.
- * Excludes call-dispatch policy and lowering, which live in Python/jit/ and evaluator call handlers.
+ * Shared call-protocol ROP leaf declarations and operand-gather inline helpers
+ * backing Python/register_ops/calls.rop and lib/call.rop across the evaluator
+ * and both JITs.
+ *
+ * Call operands remain owned in frame slots until retired or spent once by the
+ * call protocol. Call-dispatch policy and lowering live in Python/jit/ and
+ * evaluator call handlers.
  */
 
 #ifndef Py_INTERNAL_ROP_EXTERNS_CALL_H

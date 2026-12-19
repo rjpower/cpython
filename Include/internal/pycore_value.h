@@ -1,8 +1,12 @@
 /*
- * Owns internal PyValue borrow wrappers, guarded cache handles, and boxing telemetry helpers.
- * Layer 1 — core internal value representation layer atop Include/internal/pycore_pyvalue.h.
- * Invariant — compiler-assumed identities and guarded metadata never root objects across C boundaries.
- * Excludes public PyValue_* slot dispatchers, which live in pycore_value_ops.h and Objects/value_ops.c.
+ * Core internal PyValue representation atop Include/internal/pycore_pyvalue.h:
+ * borrow wrappers, guarded cache handles (_PyValueGuarded), multi-outcome
+ * return structs (_PyStatusValue, _PyRopCase*), and boxing telemetry helpers.
+ *
+ * Compiler-assumed identities and guarded metadata never root objects across C
+ * boundaries; callers must hold an owner for the duration of any borrow.
+ * Public PyValue_* protocol dispatchers live in pycore_value_ops.h and
+ * Objects/value_ops.c.
  */
 
 #ifndef Py_INTERNAL_VALUE_H
@@ -126,7 +130,7 @@ typedef struct _PyBoxAt {
 #  define _PyBox_AT_PARAM
 #  define _PyBox_AT_ARG(AT)
 #endif
-// The owner of a box that a foreign exit makes (ctypes until W4).
+// The owner tag of a box created at a foreign C-API boundary (such as ctypes).
 #define _Py_BOX_OWNER_FOREIGN ((const void *)(uintptr_t)1)
 // The argument of a CORE box under site class SITE.
 #define _PyBox_CORE(SITE) _PyBox_AT((SITE), BOX_KIND_CORE, NULL)

@@ -1,8 +1,11 @@
 /*
- * Owns optional IR source-position binary records and the combined observation view.
- * Layer 1 — pairs dense position tables with semantic recovery rows from pycore_ir_exception.h.
- * Invariant — observation joins are stack views; missing positions suppress locations, never recovery.
- * Excludes line-table encoding during lowering, which lives in Python/ir_assemble.c.
+ * Optional IR source-position binary records and the combined observation join
+ * (_PyIRObservationMap) pairing dense position tables with semantic recovery
+ * rows from pycore_ir_exception.h.
+ *
+ * Observation joins are stack-allocated views, never code-owned side
+ * allocations; missing positions suppress location delivery without affecting
+ * recovery or owner obligations. Table encoding lives in Python/ir_assemble.c.
  */
 
 #ifndef Py_INTERNAL_IR_SOURCE_H

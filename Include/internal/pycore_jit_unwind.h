@@ -1,8 +1,11 @@
 /*
- * Owns DWARF .eh_frame encoding and libgcc/gdb registration interfaces for JIT units.
- * Layer 2 — shared by Method/Trace JIT units and -X perf_jit trampolines over Python/jit/core/unwind.c.
- * Invariant — hot and cold CIE+FDE records use heap storage and deregister before code memory is freed.
- * Excludes target-specific register columns and alignment factors in Python/jit/backends/<arch>/unwind.c.
+ * DWARF .eh_frame encoding and libgcc/gdb registration interfaces over
+ * Python/jit/core/unwind.c, shared by Method/Trace JIT units and -X perf_jit
+ * trampolines.
+ *
+ * Hot and cold CIE+FDE records use heap storage and must deregister before
+ * their backing code memory is freed. Target-specific register columns and
+ * alignment factors are supplied by Python/jit/backends/<arch>/.
  */
 
 #ifndef Py_INTERNAL_JIT_UNWIND_H

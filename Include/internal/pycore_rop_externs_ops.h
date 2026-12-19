@@ -1,8 +1,11 @@
 /*
- * Owns arithmetic, container, iteration, and slicing ROP leaf declarations and helpers.
- * Layer 1 — runtime leaf interface backing numeric, item, iteration, display, and pattern .rop files.
- * Invariant — every fast inline path either returns an owned PyValue or falls back cleanly with error state intact.
- * Excludes out-of-line operator leaves, which live in Python/rop_externs_ops.c.
+ * Arithmetic, container, iteration, display, pattern, and slicing ROP leaf
+ * declarations and inline fast paths backing Python/register_ops/{displays,
+ * items,iteration,numeric,patterns,text}.rop.
+ *
+ * Every inline fast path either returns an owned PyValue or falls back
+ * cleanly with exception state intact. Out-of-line slow paths live in
+ * Python/rop_externs_ops.c.
  */
 
 #ifndef Py_INTERNAL_ROP_EXTERNS_OPS_H

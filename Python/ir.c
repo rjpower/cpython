@@ -1,21 +1,13 @@
 /*
- * Owns register IR word decoding, executing-copy instantiation, and feedback initialization.
- * Layer 1 — bridges lowered _PyCodeIR metadata to runtime _PyCodeExec execution images.
- * Invariant — code-object IR remains immutable while each _PyCodeExec owns mutable handlers and feedback.
- * Excludes bytecode-to-IR lowering and assembly, which live in Python/regcfg/ and Python/ir_assemble.c.
- */
-
-/* The executing copies of code objects, and the decoding of IR words.  See
- * InternalDocs/interpreter.md and Include/internal/pycore_ir.h.
+ * Register IR word decoding, _PyCodeExec instantiation, and feedback
+ * initialization, bridging immutable _PyCodeIR (Include/internal/pycore_ir.h)
+ * to mutable per-execution images.
  *
- * The compiler emits stack bytecode (Python/assemble.c).  The first call
- * lowers it to the words and the feedback table (_PyIR_LowerCode()), which
- * the code object keeps as they were created, and copies them into the
- * executing copy (_PyCode_GetExec()), which specialisation and
- * instrumentation rewrite.  Everything that needs an instruction's oparg,
- * target or generic handler decodes the code object's words, so nothing
- * about an instruction lives only in the executing copy except its current
- * handler and its feedback.
+ * First execution lowers stack bytecode (_PyIR_LowerCode()) into words and
+ * initial feedback kept on PyCodeObject, then copies them into _PyCodeExec
+ * (_PyCode_GetExec()) where specialization and instrumentation rewrite only
+ * handlers and feedback. Opargs, targets, and generic handlers are always
+ * decoded from the code object's immutable _PyCodeIR words.
  */
 
 #define NEED_IR_METADATA            // defines _PyIR_Formats, _PyIR_OnlyNames

@@ -522,13 +522,12 @@ def extract_mode_digests(raw_runs_entry: dict[str, Any] | None) -> dict[str, str
     return out
 
 
-def normalize_iter_tag(raw: str | int) -> tuple[str, int]:
+def normalize_iter_tag(raw: str | int) -> tuple[str, str]:
     s = str(raw).strip().lower()
-    if s.startswith("iter"):
-        num = int(s[4:])
-        return f"iter{num}", num
-    num = int(s)
-    return f"iter{num}", num
+    label = s[4:] if s.startswith("iter") else s
+    if not label:
+        raise ValueError(f"Invalid iteration spec: {raw!r}")
+    return f"iter{label}", label
 
 
 def require_file(path: Path, label: str) -> Path:
@@ -579,7 +578,7 @@ def _attach_asm_fields(row: dict[str, Any], suite: str, asm_entries: dict[str, A
     row["asm_top_func"] = ae.get("top_func") if ae else None
 
 
-def build_apps16(scratch: Path, iter_tag: str, iter_num: int, asm_entries: dict[str, Any]) -> dict[str, Any]:
+def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries: dict[str, Any]) -> dict[str, Any]:
     mb_path = require_file(scratch / "iter20_16_main_bolt.json", "apps16 frozen main-bolt baseline")
     bg_path = require_file(scratch / "iter20_16_base_gcc.json", "apps16 frozen base-gcc baseline")
     on_path = require_file(scratch / f"{iter_tag}_16_tj95_bolt_on.json", f"{iter_tag} apps16 bolt+tr")
@@ -1111,7 +1110,7 @@ def extract_sources() -> dict[str, Any]:
 
 def render_benchmark_detail_shell(
     bench_name: str | None,
-    iteration: int,
+    iteration: str | int,
     commit: str,
 ) -> str:
     title = f"{bench_name} — PyJIT Benchmarks" if bench_name else "Benchmark Detail — PyJIT"
@@ -1219,7 +1218,7 @@ def build_site(
     capture_dir: Path,
     out_dir: Path,
     iter_tag: str,
-    iteration: int,
+    iteration: str | int,
     commit: str,
     run_capture: bool = False,
 ) -> None:

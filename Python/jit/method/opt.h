@@ -1,8 +1,11 @@
 /*
- * Owns internal analysis caches, pass descriptors, and cross-pass helper prototypes.
- * Layer 1 — shared exclusively among Method JIT optimization passes and snapshot planning.
- * Invariant — passes check MJPassCtx valid_an bits and fail closed on non-convergent analyses.
- * Excludes CFG construction, template expansion, and backend register allocation.
+ * Analysis caches (MJPassCtx, MJDomFacts), pass enable bits, stratified heap
+ * effect masks, and cross-pass helper prototypes shared among the Method JIT
+ * optimization passes (Python/jit/method/passes/) and snapshot planning.
+ *
+ * Passes verify MJPassCtx.valid_an before reading cached dominator or loop
+ * analyses and fail closed if an analysis did not converge. CFG construction,
+ * template expansion, and backend register allocation live outside passes/.
  */
 
 #ifndef Py_JIT_METHOD_OPT_H

@@ -1,8 +1,12 @@
 /*
- * Owns guard deopt-snapshot plan types and cold materialization stub interfaces.
- * Layer 1 — bridges pre-codegen snapshot planning in snap.c with codegen emission.
- * Invariant — deferred temp stores stay live past every referencing guard and materialize on side exit.
- * Excludes cross-block dead-store elimination and general frame-slot allocation.
+ * Guard deopt-snapshot plan types and interfaces bridging pre-codegen snapshot
+ * planning in snap.c with codegen lowering in codegen.c.
+ *
+ * Temp-slot homes recorded on an eligible guard stay live strictly past the
+ * guard so a checked instruction cannot overwrite a home register before
+ * branching to its failure stub; cold stubs materialize deferred homes into
+ * Frame.slots[] only on side exit. Cross-block store elimination lives in
+ * passes/opt.c.
  */
 
 #ifndef Py_JIT_METHOD_SNAP_H
@@ -53,7 +57,7 @@ typedef struct {
     uint32_t cap;
 } MJSnapStubList;
 
-/* Build Phase-1 intra-block guard snapshots for all eligible hot blocks,
+/* Build intra-block guard snapshots for all eligible hot blocks,
  * populating b->ir->snaps[g] with _PyJitHome entries and recording
  * deferrable hot-path temp stores/clears in `plan`.
  * Returns 0 on success, -1 on OOM. */

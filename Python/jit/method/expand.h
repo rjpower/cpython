@@ -1,8 +1,11 @@
 /*
- * Owns cross-TU template expansion state, recipe packing, and emitter helpers.
- * Layer 1 — shared between template expansion, EBB emission, and specializers.
- * Invariant — frame-slot homes are updated eagerly on writes with no cross-block shadow state.
- * Excludes small-callee virtual-frame expansion and optimization passes.
+ * Template expansion context (WordCtx), compile-time recipe tracking
+ * (MJRecipe), and shared emitter helpers connecting expand.c, ebb.c,
+ * tpl_analyze.c, and the hand-written specializers (special_*.c).
+ *
+ * During template expansion, frame-slot writes update Frame.slots[s] eagerly
+ * so guard misses and exceptions see canonical frame memory without cross-
+ * block shadow state. Small-callee virtual-frame expansion lives in inline.h.
  */
 
 #ifndef Py_JIT_METHOD_EXPAND_H

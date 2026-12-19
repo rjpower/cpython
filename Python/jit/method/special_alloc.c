@@ -1,8 +1,12 @@
 /*
- * Owns inline freelist and mimalloc allocation fast paths and short compact-ASCII string concat.
- * Layer 1 — emits specialized allocation IR during Stage 1 template and call lowering.
- * Invariant — callers reserve template slots and guard budget before emitting allocation fast paths.
- * Excludes generic container ops, attribute PICs, and post-PEA tuple lowering.
+ * Inline allocation fast paths (thread-state freelist pops and mimalloc small
+ * object allocation) and short compact-ASCII string concatenation emitters
+ * invoked during Method JIT template and call lowering.
+ *
+ * Callers reserve template slots and guard headroom before emitting allocation
+ * IR; empty tuples fold to the singleton here while 2- and 3-tuple allocations
+ * stay canonical until PEA (passes/pea.c) and post-PEA lowering
+ * (_PyMethodPass_LowerTuple).
  */
 
 #include "Python.h"

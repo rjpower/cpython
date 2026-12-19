@@ -1,8 +1,11 @@
 /*
- * Owns intra-EBB CSE, value and fact propagation, and block-local IR emission helpers.
- * Layer 1 — provides the shared MJBlockEmit and MJEbbState builder used during expansion and specialization.
- * Invariant — CSE and fact tables invalidate conservatively across aliasing stores, calls, and frame observers.
- * Excludes cross-block optimization passes and template decoding.
+ * Block-local IR builder (MJBlockEmit) and intra-EBB value, fact, and CSE
+ * forwarding (MJEbbState) used by expand.c, special_*.c, and inline_*.c.
+ *
+ * Buffers known frame-slot SSA values, field/expression CSE entries, and type
+ * facts across straight-line EBB blocks, and conservatively invalidates those
+ * tables at aliasing stores, calls, deallocating closes, and any instruction
+ * that can observe Frame.slots[]. Cross-block optimization lives in passes/.
  */
 
 #include "Python.h"

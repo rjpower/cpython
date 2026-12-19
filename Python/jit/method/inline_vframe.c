@@ -1495,7 +1495,7 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
 
     /* Ensure ample guard headroom in the current block before emitting the
-     * builtin's guards and intrinsic fast path. */
+     * builtin's guards and intrinsic fast path; split clears the SSA cache. */
     if (inl_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 32) {
         int32_t fresh_bid = _PyMethodJit_NewBlock(m, -1, 0);
         if (fresh_bid < 0) {
@@ -1508,6 +1508,9 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         inl_invalidate_ssa_cache(ic);
     }
 
+    /* In Mode 1 (owned), pre-effect guard misses resume at cw (mat_miss)
+     * while post-effect/unhandled exits materialize and interpret (mat_interp);
+     * Mode 0 has no owned state and aborts directly to ic->fallback_bid. */
     int owned = plan->use_owned;
     int32_t mat_miss = owned ? _PyMethodInline_GetMatResume(ic, cw, 1) : ic->fallback_bid;
     int32_t mat_interp = owned ? _PyMethodInline_GetMatResume(ic, cw, 0) : ic->fallback_bid;
@@ -1522,6 +1525,8 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     int nargs = 0;
     int32_t err_tgt = mat_miss;
 
+    /* Emit callee-identity and receiver presence guards before any call effect;
+     * every failure here routes to mat_miss (or mat_interp on method descr). */
     if (arm == ROP_HANDLER_Call_Bound1 || arm == ROP_HANDLER_Call_Bound2) {
         if (has_self) {
             _PyJitRef self_m = _PyMethodInline_ReadVSlot(
@@ -1670,6 +1675,8 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         return -1;
     }
 
+    /* ok_bid begins a fresh EBB after the cases dispatch, so re-bind `be` and
+     * clear the block-local SSA cache before reading ok_pslot. */
     MJEbbState *ebb = be->ebb;
     _PyMethodJit_BeInit(be, m, ok_bid, ic->root_call_w, MJ_FRAME_LIVE, ebb);
     inl_invalidate_ssa_cache(ic);
@@ -1678,9 +1685,14 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
     }
     else {
-        /* Publish the result before closing displaced owners so finalizers
-         * observe the updated destination slot; exclude dst_slot from operand
-         * retirement whenever an argument aliases the destination. */
+        /* Mode-1 alias/close ordering:
+         * 1. Save old_dst and publish res into dst_slot FIRST so any destructor
+         *    invoked by subsequent closes observes the new call result.
+         * 2. Retire non-local fn/arg slots via inl_retire_take_slot, which
+         *    skips dst_slot (preserving res when an input aliases dst_slot),
+         *    deduplicates repeated operand slots, and zeroes each slot before
+         *    any close executes.
+         * 3. Close old_dst, then close retired operands in reverse order. */
         _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
         _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
 

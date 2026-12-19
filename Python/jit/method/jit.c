@@ -1,8 +1,13 @@
 /*
- * Owns the Method JIT compilation driver, OSR site tracking, word diversion, and runtime helpers.
- * Layer 1 — orchestrates planning, expansion, passes, and Layer 2 codegen for a _PyCodeExec unit.
- * Invariant — watched-dict cells and direct-call site links remain consistent across invalidation and unit teardown.
- * Excludes target-specific machine emission and generic core memory management.
+ * Top-level Method JIT compilation driver (_PyMethodJit_Compile), diversion
+ * and unit-teardown entry points, OSR site tracking, and runtime support
+ * helpers called from Method JIT generated code.
+ *
+ * Orchestrates planning (plan.c), CFG/EBB expansion (expand.c), optimization
+ * passes (passes/pass.c), and native code generation (codegen.c) for a
+ * _PyCodeExec unit, while keeping watched-dict invalidation cells, live exec
+ * tracking, and direct call-site rel32 patches consistent across unit
+ * supersession and interpreter shutdown.
  */
 
 #include "Python.h"

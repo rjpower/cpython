@@ -1,8 +1,10 @@
 /*
- * Owns compile-time budgets, table limits, and heuristic caps for the Method JIT.
- * Layer 1 — shared configuration header included across planning, expansion, and passes.
- * Invariant — bounds keep transient per-block and per-method tables finite and predictable.
- * Excludes runtime adaptive warmup thresholds and target-specific ABI limits.
+ * Compile-time budgets, table limits, and heuristic caps shared across Method
+ * JIT planning (plan.c), EBB and inline expansion, optimization passes, and
+ * codegen. Keeps transient per-block and per-method tables finite and bounded.
+ *
+ * Runtime adaptive warmup thresholds and target-specific ABI limits live in
+ * jit_policy.h and jit_method_target.h rather than here.
  */
 
 #ifndef Py_JIT_METHOD_POLICY_H
@@ -103,7 +105,7 @@
 #define MJ_PEA_MAX_CLONE_INSNS 2048u
 #define MJ_PEA_MAX_EXITS      256
 
-/* Stage-2 virtual-temp block/load tracking caps (passes/rc.c). */
+/* Virtual temporary promotion block/load tracking caps (passes/rc.c). */
 #define MJ_REG_MAX_BLOCKS 16
 #define MJ_REG_MAX_LOADS   8
 

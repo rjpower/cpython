@@ -1,8 +1,12 @@
 /*
- * Owns call-arm entry guards, caller commit, nested call dispatch, and public inliner entry points.
- * Layer 1 — lowers inlineable call words using MJInlinePlan and virtual-frame helpers.
- * Invariant — entry guards validate callee, shape, and C-stack bounds before any caller mutation.
- * Excludes inline profitability analysis (inline_plan.c) and vframe slot expansion (inline_vframe.c).
+ * Call-arm entry guards, two-phase caller commit, nested call dispatch, and
+ * top-level entry points (_PyMethodJit_TryInlineCall, _PyMethodJit_TryInlineCallPoly)
+ * for the Method JIT small-callee inliner.
+ *
+ * Entry guards validate callee identity, defaults/kwdefaults versions, shape,
+ * and C-stack headroom before mutating caller frame state. Profitability and
+ * CFG analysis live in inline_plan.c; virtual-frame slot expansion and lazy
+ * frame materialization live in inline_vframe.c.
  */
 
 #include "Python.h"

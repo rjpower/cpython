@@ -1,8 +1,12 @@
 /*
- * Owns profitability, admissibility, and CFG analysis for the small-callee inliner.
- * Layer 1 — runs during call expansion to produce MJInlinePlan before IR emission.
- * Invariant — Mode-0 calls allow zero observable side effects while Mode-1 calls bound materialization depth.
- * Excludes virtual-frame slot expansion (inline_vframe.c) and call-arm emission (inline_call.c).
+ * Profitability, admissibility, and CFG analysis for the Method JIT
+ * small-callee inliner, producing an MJInlinePlan for inline_vframe.c and
+ * inline_call.c.
+ *
+ * Mode-0 plans permit no observable side effects (aside from a bounded
+ * straight-line commit tail) so guard misses abort straight to the caller
+ * fallback; Mode-1 plans own virtual-frame slots and cap nested
+ * materialization depth at 2 levels.
  */
 
 #include "Python.h"
@@ -2681,9 +2685,7 @@ inl_cfg_enqueue_next(MJInlinePlan *plan, uint32_t cw, uint32_t len,
     return 1;
 }
 
-/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize).
- * When reuse_heads is nonzero, plan->is_head and plan->wlen are already
- * populated from a failed Mode-0 attempt on the same callee. */
+/* Record branch leader edges and enqueue fallthrough + taken targets. */
 static int
 inl_cfg_enqueue_branch(MJInlinePlan *plan, uint32_t next_w, int tgt,
                        int mark_next_leader, uint32_t *q, int *qt)
@@ -2739,6 +2741,9 @@ inl_cfg_visit_truth_or_contains(MJInlinePlan *plan, uint32_t cw, int h,
     return 1;
 }
 
+/* Analyze callee CFG in Mode 0 (pure / 2PC) or Mode 1 (owned + materialize).
+ * When reuse_heads is nonzero, plan->is_head and plan->wlen are already
+ * populated from a failed Mode-0 attempt on the same callee. */
 static int
 analyze_callee_cfg(MJInlinePlan *plan, int depth,
                    const _PyCodeExec *const *ancestors, int owned_mode,
@@ -2759,6 +2764,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     plan->nwrites = 0;
     plan->trailing_get_w = -1;
     plan->trailing_is_poly = 0;
+    /* Pre-scan word boundaries once; fail closed if any instruction length is
+     * invalid so a failed Mode-0 pass also prevents a Mode-1 retry. */
     if (!reuse_heads) {
         memset(plan->is_head, 0, exec->nwords);
         memset(plan->wlen, 0, exec->nwords);
@@ -2783,6 +2790,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
     memset(plan->is_builtin_call, 0, exec->nwords);
     memset(plan->is_commit_tail, 0, exec->nwords);
     memset(plan->vslot_touched, 0, plan->nslots);
+    /* Seed BFS from start_w; track every parameter and freevar slot as touched
+     * so virtual-frame allocation covers the callee's ABI inputs. */
     for (int s = 0; s < (int)plan->total_params; s++) {
         plan->vslot_touched[s] = 1;
     }
@@ -2811,6 +2820,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         int h = IR_HANDLER(exec->words[cw]);
         uint32_t len = plan->wlen[cw];
 
+        /* Resume headers fall straight through without splitting blocks. */
         if (h == ROP_HANDLER_Resume_Warm || h == ROP_HANDLER_Resume_Poll) {
             if (cw + len >= exec->nwords ||
                 !inl_cfg_enqueue_next(plan, cw, len, q, &qt)) {
@@ -2828,6 +2838,9 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
             continue;
         }
+        /* Permit at most one small intra-callee loop in Mode 1 (depth <= 1)
+         * when no trace is anchored on its backedge; other backedges become
+         * cold materialization exits (Mode 1) or abort Mode-0 inlining. */
         if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
             int tgt = _PyIR_StaticTarget(exec->words, cw);
             if (owned_mode && depth <= 1 &&
@@ -2850,6 +2863,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             if (!inl_mark_mat_only(plan, cw, owned_mode)) return 0;
             continue;
         }
+        /* Forward Jump.Direct stays inline; backward/invalid jumps become
+         * materialization exits so non-loop CFG remains a forward DAG. */
         if (h == ROP_HANDLER_Jump_Direct) {
             int tgt = _PyIR_StaticTarget(exec->words, cw);
             if (tgt <= (int)cw || (uint32_t)tgt >= exec->nwords || !plan->is_head[tgt]) {
@@ -2865,6 +2880,9 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             }
             continue;
         }
+        /* Mode 0 absorbs a single straight-line write tail (AttrWrite or deque
+         * append/popleft) via two-phase commit at depth <= 2, except
+         * MJ_INL_BINARY whose reflection path requires a materialized frame. */
         uint8_t dkind = 0;
         if (!owned_mode &&
             (is_attrwrite_shape_handler(h) ||
@@ -2935,6 +2953,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             continue;
         }
 
+        /* Apply speculative float narrowing before checking word eligibility;
+         * un-inlineable words drop to mat_only (counted by budget below). */
         int eff = h;
         int spec = speculative_float_handler(exec, cw, h);
         if (spec != 0) {
@@ -2970,6 +2990,7 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
         }
     }
 
+    /* Enforce hot/cold word budgets, error-path pruning, and ro_param_mask. */
     return inl_finalize_plan_budget(plan, owned_mode, depth);
 }
 

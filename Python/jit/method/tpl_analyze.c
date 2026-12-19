@@ -1,8 +1,12 @@
 /*
- * Owns template-level SCCP, reachability, hot/cold classification, liveness, and tail-duplication analysis.
- * Layer 1 — analyzes _PyJitTpl blocks before expansion and computes whole-method tpl-slot liveness.
- * Invariant — cross-block template values allocate tpl slots iff live across an un-inlined edge.
- * Excludes IR emission, virtual-frame slot modeling, and CFG optimization passes.
+ * Template-level static analysis and whole-method template-slot liveness for
+ * the Method JIT. Before expand.c emits IR for a word, runs optimistic SCCP,
+ * reachability, hot/cold block classification, Frame.instr_ptr publication
+ * dataflow, and tail-duplication eligibility over _PyJitTpl blocks.
+ *
+ * Cross-block template values allocate dedicated tpl spill slots iff they are
+ * live across an un-inlined edge; after CFG expansion, codegen.c invokes
+ * _PyMethodJit_ComputeTplLiveness to prune dead template-slot stores.
  */
 
 #include "Python.h"

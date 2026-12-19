@@ -1,8 +1,11 @@
 /*
- * Owns feedback-driven L1 type-cache probes, attribute/method/setattr PICs, and super_cache lookup.
- * Layer 1 — provides compile-time attribute and dict-write specializations during Stage 1 lowering.
- * Invariant — guards verify type version, shape, and unwatched dict invariants before fast-path writes.
- * Excludes monomorphic .rop attribute templates and generic container specializers.
+ * Feedback-driven L1 type-cache probes, polymorphic attribute/method/setattr
+ * inline caches, and super_cache lookups for the Method JIT.
+ *
+ * Guards verify exact receiver type, tp_version_tag, InlineValues/dict shape,
+ * and unwatched dict state before emitting direct slot reads or writes,
+ * chaining partial PIC misses cleanly into the L1 probe or slow fallback.
+ * Monomorphic .rop attribute templates live in expand.c.
  */
 
 #include "Python.h"

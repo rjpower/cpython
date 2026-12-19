@@ -1,8 +1,12 @@
 /*
- * Owns the saturating frame-slot bitset and instruction frame-effect summary types.
- * Layer 1 — shared across expansion, optimization passes, snapshots, and codegen.
- * Invariant — slot sets track slots 0..127 exactly and saturate conservatively outside [0, 128).
- * Excludes per-instruction effect implementation, which lives in passes/opt.c.
+ * Saturating frame-slot bitset (MJSlotSet) and instruction frame-effect
+ * summaries (MJEffects) shared across expansion, optimization passes, snapshot
+ * planning, and codegen. MJSlotSet tracks Frame.slots[0..127] exactly and sets
+ * `saturated` for any slot outside [0, 128) or wildcard write so analyses fail
+ * conservatively instead of silently dropping high slots.
+ *
+ * Concrete per-instruction provenance and effect queries are implemented in
+ * passes/opt.c and declared here.
  */
 
 #ifndef Py_JIT_METHOD_EFFECTS_H

@@ -1,8 +1,13 @@
 /*
- * Owns target-agnostic CFG codegen, register-allocation driving, unwind assembly, and placement.
- * Layer 2 — lowers finished method-JIT CFG blocks into sealed executable code via target and core APIs.
- * Invariant — cold exits carry exact live homes and fast/leaf stack usage stays within C-stack headroom.
- * Excludes IR optimization passes and backend instruction encodings.
+ * Target-agnostic Method JIT CFG codegen, register-allocation driving,
+ * cross-block carry planning, unwind assembly, and hot/cold code placement.
+ * Lowers optimized MJMethod blocks into a sealed _PyJitUnit via jit_target.h
+ * and core/asm/memory APIs.
+ *
+ * Cold guard exits must carry exact live homes for deferred temp snapshots
+ * and flush dirty pinned locals whenever the target block does not preserve
+ * them; nested fast_entry + leaf_entry C-stack usage stays below 64 KiB.
+ * IR optimization passes live in passes/ and target encodings in target/.
  */
 
 #include "Python.h"
@@ -1227,6 +1232,18 @@ mj_emit_block_record_exits(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
     }
 }
 
+/* Lower one MJBlock into codegen stream `c`:
+ * 1. Prologue: bind block label and optional loop-entry counter, diversion body
+ *    gate (`body_gate_off` / `divert_wb_flush`), fast-tuple2, and fast-return
+ *    arms (`has_fast_ret == 2` emits no body IR).
+ * 2. Body loop: `cur_dirty` starts at `b->wb_mask` (unsynced pinned locals);
+ *    before `ins[k]`, flush bits required by `mj_op_wb_flush_mask`; after
+ *    lowering, tag cold-close stubs with `cur_dirty` (0 if non-deallocating)
+ *    and capture `exit_dirty` + deferred temp snapshot homes before the next
+ *    instruction mutates `cur_dirty` or overwrites home registers.
+ * 3. Exits & terminator: chain guard exits through snapshot/flush stubs, then
+ *    emit carry moves and flush `(cur_dirty & ~succ->wb_mask)` per edge
+ *    (BRANCH sends taken-edge flushes to a cold stub to preserve fallthrough). */
 static void
 emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
            const MJBlock *b,
@@ -1262,6 +1279,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
     const _PyJitIR *ir = b->ir;
     bind_block_emit(c, ir, ba);
 
+    /* Track pinned locals dirty relative to Frame.slots[] across ins[0..nins). */
     uint8_t cur_dirty = b->wb_mask;
     uint8_t exit_dirty[MJ_MAX_BLOCK_GUARDS];
     MJSnapCaptured *exit_snaps = _PyMethodSnap_AllocCaptured(
@@ -1315,6 +1333,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             if (ba->skip != NULL && ba->skip[k]) {
                 continue;
             }
+            /* Sync dirty pinned locals read or observed by ins[k] before lowering. */
             if (cur_dirty != 0) {
                 uint8_t fl = mj_op_wb_flush_mask(ir, &ir->ins[k], cur_dirty,
                                                  b->wb_uncounted_mask);
@@ -1349,6 +1368,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                                    mj_annot_stream_off(ab, c->a.len),
                                    ir->ins[k].op, sslot, srole);
             }
+            /* Tag cold closes with post-flush dirty mask and snapshot guard homes. */
             int close_may_dealloc = (ir->ins[k].op == _PyJIT_OP_own_Close)
                 ? _PyJitClose_MayInvokeDealloc(&ir->ins[k]) : 1;
             uint8_t close_fl = close_may_dealloc ? cur_dirty : 0;
@@ -1391,6 +1411,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
         return;
     }
 
+    /* Emit carry moves and edge writeback flushes; keep fallthrough contiguous. */
     switch (b->term) {
         case MJ_TERM_JUMP: {
             if (b->fast_drain_after) {
@@ -5179,11 +5200,12 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
 
     int has_any_call = 0;
     uint32_t used_gpr_mask = 0;
-    /* Allocate hot blocks first (pass 0) in layout order so predecessors
-     * propagate carry register hints to successors, then cold blocks (pass 1).
-     * For fast_entry units, reserve any SysV callee-saved GPRs unused by hot
-     * blocks when allocating cold blocks so cold code never forces extra
-     * push/pop instructions into the hot fast_entry prologue/epilogue. */
+    /* Allocate hot blocks first (`cold_pass == 0`) in layout order so
+     * predecessors propagate carry register hints to successors, then cold
+     * blocks (`cold_pass == 1`). For fast_entry units, reserve any SysV
+     * callee-saved GPRs unused by hot blocks when allocating cold blocks so
+     * cold code never forces extra push/pop instructions into the hot
+     * fast_entry prologue/epilogue. */
     int8_t hint_stack[256];
     int8_t *hint_heap = NULL;
     uint32_t hint_cap = 0;

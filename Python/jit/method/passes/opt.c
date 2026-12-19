@@ -4515,6 +4515,11 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             if (hoisted > 0) {
                 any_changed = 1;
                 cfg_changed = 1;
+                if (m->nviter_loops > 0 &&
+                    (_PyMethodSpecial_FinalizeVirtualIters(m) < 0 || m->failed))
+                {
+                    return -1;
+                }
                 if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL) <= 0) {
                     return -1;
                 }
@@ -4604,6 +4609,11 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     }
     if (newly_allocated_epoch) {
         if (mj_dom_seed_entry_epochs(m, &dt, fc_has_ext, (uint16_t)epoch_slot) < 0) {
+            return -1;
+        }
+    }
+    if (cfg_changed && m->nviter_loops > 0) {
+        if (_PyMethodSpecial_FinalizeVirtualIters(m) < 0 || m->failed) {
             return -1;
         }
     }

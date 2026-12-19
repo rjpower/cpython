@@ -620,6 +620,35 @@ print(json.dumps({
         # Three list indexing operations with no intervening mutation -> CSEs List.size to 1 load!
         self.assertEqual(list_size_loads, 1, msg="\n".join(list_hot))
 
+    def test_dom_opt_licm_preheader_materializes_outer_viter(self):
+        # Regression: inner loop LICM preheaders / ext adapters created during
+        # dom_opt inside a live outer virtualized enumerate region must route
+        # guard exits through viter materialization trampolines (V55/V59).
+        def nested_enum(outer, inner):
+            total = 0
+            for i, x in enumerate(outer):
+                s = 0
+                for j in inner:
+                    if j % 2 == 0:
+                        s += j
+                    else:
+                        s += j + 1
+                total += i + x + s
+            return total
+
+        outer = list(range(10, 20))
+        inner_int = list(range(12))
+        expected = sum(
+            i + x + sum(j if j % 2 == 0 else j + 1 for j in inner_int)
+            for i, x in enumerate(outer)
+        )
+        for _ in range(150):
+            self.assertEqual(nested_enum(outer, inner_int), expected)
+        # Also trigger an inner-loop preheader bailout mid-execution so the
+        # outer enumerate virtual iterator actually materializes at runtime.
+        inner_tuple = tuple(range(12))
+        self.assertEqual(nested_enum(outer, inner_tuple), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

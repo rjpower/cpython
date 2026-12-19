@@ -47,12 +47,12 @@ def run_child(body, *, jit="on", trace="on", extra_args=()):
 class MethodVsTraceHandoffTests(unittest.TestCase):
 
     def test_inlined_kwarg_and_closure_loops_decline_materializing_traces(self):
-        # Loops calling a kwarg-bound callee (call_py_kw) or closure callee
-        # (call_closure) are framelessly inlined by Method-JIT. Under default
-        # PYTHON_TRACE=on, Trace-JIT must reject frame-materializing traces
-        # (call.PushPlan / frame.Materialize + own.RetireFixed) for these loops
-        # while still compiling profitable traces for spectral_norm and mako
-        # patterns.
+        # Loops calling a closure callee (call_closure) are framelessly inlined
+        # by Method-JIT, so Trace-JIT must still reject frame-materializing
+        # traces (frame.Materialize + own.RetireFixed) for them.  Keyword-bound
+        # callees (run_kw) are now virtualized framelessly by PushPlan vframe
+        # (Iter 41C, mat_frames == 0) and install a profitable trace alongside
+        # spectral_norm and mako patterns.
         body = """
         def f3(a, b=1, c=2):
             return a + b + c
@@ -115,20 +115,23 @@ class MethodVsTraceHandoffTests(unittest.TestCase):
         cl_tr = any(e[5] for e in t.trace_entries(run_closure.__code__))
         sn_tr = any(e[5] for e in t.trace_entries(part_A_times_u.__code__))
         mk_tr = any(e[5] for e in t.trace_entries(render_rows.__code__))
+        kw_mat = [r["mat_frames"] for r in t.trace_summary()["root_stats"]
+                  if r["qualname"].endswith("run_kw")]
         kw_mj = t.jit_unit(run_kw.__code__) is not None
         cl_mj = t.jit_unit(run_closure.__code__) is not None
         print(repr((
             r_kw, r_cl, round(r_sn[0], 6), len(r_mk),
-            kw_mj, cl_mj, kw_tr, cl_tr, sn_tr, mk_tr,
+            kw_mj, cl_mj, kw_tr, kw_mat, cl_tr, sn_tr, mk_tr,
         )))
         """
         want, _ = run_child(body, jit="off", trace="off")
         got, _ = run_child(body, jit="on", trace="on")
         self.assertEqual(got[:4], want[:4])
-        kw_mj, cl_mj, kw_tr, cl_tr, sn_tr, mk_tr = got[4:]
+        kw_mj, cl_mj, kw_tr, kw_mat, cl_tr, sn_tr, mk_tr = got[4:]
         self.assertTrue(kw_mj, "run_kw should compile with Method-JIT")
         self.assertTrue(cl_mj, "run_closure should compile with Method-JIT")
-        self.assertFalse(kw_tr, "run_kw must not install a PushPlan trace over frameless Method-JIT inline")
+        self.assertTrue(kw_tr, "run_kw should install a frameless virtualized PushPlan trace")
+        self.assertEqual(kw_mat, [0], "run_kw trace must virtualize PushPlan with 0 materialized frames")
         self.assertFalse(cl_tr, "run_closure must not install a Materialize trace over frameless Method-JIT inline")
         self.assertTrue(sn_tr, "spectral_norm-style virtualized trace must stay active")
         self.assertTrue(mk_tr, "mako-style uninlined callee trace must stay active")

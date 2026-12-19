@@ -1141,6 +1141,11 @@ extern int _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
                                       int allow_check_inline);
 #endif  /* Py_JIT_IR_API_TEMPLATE_H */
 
+/* Seal all live virtual-iterator regions so every exit edge to the interpreter
+ * passes through a guarded materialization trampoline (special_containers.c).
+ * Idempotent: safe to re-run after CFG passes add new guard-exit blocks. */
+extern int _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m);
+
 /* Native code generation (method/codegen.c): allocate, lower, place, and seal
  * into unit. Returns 0 on success, -1 on failure. */
 extern int _PyMethodJit_EmitMethod(MJMethod *m);

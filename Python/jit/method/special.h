@@ -703,7 +703,6 @@ extern int _PyMethodSpecial_ExpandForIterRange(MJMethod *m, uint32_t w,
                                                int32_t entry_bid);
 extern int _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w);
 extern int _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w);
-extern int _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m);
 
 /* ---- Builtin and method intrinsics (special_intrinsics.c) ---- */
 

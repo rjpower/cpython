@@ -725,40 +725,44 @@ class TestP201RelinkL3Profitability(unittest.TestCase):
         code = """
         import _testinternalcapi as t
 
-        def f_kw(a, b=1, c=2):
-            return a + b + c
+        def make_adder(k):
+            def add(a):
+                return a + k
+            return add
 
-        def f_alt(a, b=1, c=2):
-            return a * 2 + b + c
+        f_cl = make_adder(5)
+        f_alt = make_adder(9)
 
         def run_loop(n, fn):
             s = 0
             for i in range(n):
-                s += fn(i, c=3, b=2)
+                s += fn(i)
             return s
 
         # Phase 1: polymorphic calls prevent initial frameless inline.
-        r1 = run_loop(100, f_kw) + run_loop(100, f_alt)
+        r1 = run_loop(100, f_cl) + run_loop(100, f_alt)
 
-        # Phase 2: steady-state monomorphic kwarg loop (may recompile & relink).
-        r2 = run_loop(6000, f_kw)
-        r3 = run_loop(6000, f_kw)
+        # Phase 2: steady-state monomorphic closure loop (may recompile & relink).
+        r2 = run_loop(6000, f_cl)
+        r3 = run_loop(6000, f_cl)
 
-        expected_kw = sum(i + 5 for i in range(6000))
-        expected_p1 = sum(i + 5 for i in range(100)) + sum(i * 2 + 5 for i in range(100))
+        expected_cl = sum(i + 5 for i in range(6000))
+        expected_p1 = sum(i + 5 for i in range(100)) + sum(i + 9 for i in range(100))
         assert r1 == expected_p1, (r1, expected_p1)
-        assert r2 == expected_kw, (r2, expected_kw)
-        assert r3 == expected_kw, (r3, expected_kw)
+        assert r2 == expected_cl, (r2, expected_cl)
+        assert r3 == expected_cl, (r3, expected_cl)
 
-        # Also test a monomorphic kwarg loop that starts cold and warms cleanly.
+        # Also test a monomorphic closure loop that starts cold and warms cleanly:
+        # Method-JIT framelessly inlines the closure cell while Trace-JIT would
+        # materialize a frame, so L3 must reject installing the trace.
         def run_mono(n):
             s = 0
             for i in range(n):
-                s += f_kw(i, c=3, b=2)
+                s += f_cl(i)
             return s
 
         rm = run_mono(6000)
-        assert rm == expected_kw, (rm, expected_kw)
+        assert rm == expected_cl, (rm, expected_cl)
         mono_tr = any(e[5] for e in t.trace_entries(run_mono.__code__))
         mono_mj = t.jit_unit(run_mono.__code__) is not None
         assert mono_mj, "run_mono should compile with Method-JIT"

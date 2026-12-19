@@ -14,6 +14,7 @@
  */
 
 #include "Python.h"
+#include "pycore_ceval.h"           // _PyIsPerfTrampolineActive()
 #include "pycore_code.h"            // _PyCode_IsObserved()
 #include "pycore_interp.h"          // PyInterpreterState
 #include "pycore_jit.h"
@@ -49,6 +50,15 @@ has_global_monitors(const PyInterpreterState *interp)
         }
     }
     return 0;
+}
+
+static inline int
+has_pep523_eval_hook(const PyInterpreterState *interp)
+{
+    /* The built-in Linux perf trampoline installs itself in interp->eval_frame
+     * solely for frame-symbol emission; JIT units emit their own py::jit:
+     * entries and must remain enabled under -X perf. */
+    return interp->eval_frame != NULL && !_PyIsPerfTrampolineActive();
 }
 
 /* Frozen importlib bootstrap modules run import plumbing during startup and
@@ -476,7 +486,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     }
     /* Do not compile or re-enter Method-JIT units while a PEP 523 eval-frame
      * hook is active: compiled direct and inlined call paths bypass the hook. */
-    if (interp->eval_frame != NULL) {
+    if (has_pep523_eval_hook(interp)) {
         return _PyJIT_DECISION_STAY;
     }
     _PyJitUnit *unit = exec->jit_unit;
@@ -650,7 +660,7 @@ _PyJitPolicy_AllowTraceRoot(const PyInterpreterState *interp,
                             const PyCodeObject *co)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
-    if (cfg->jit == _PyJIT_OFF || interp->eval_frame != NULL) {
+    if (cfg->jit == _PyJIT_OFF || has_pep523_eval_hook(interp)) {
         return 0;
     }
     if (cfg->jit == _PyJIT_ON && cfg->trace_mode == _PyTRACE_ON &&

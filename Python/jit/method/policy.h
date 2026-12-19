@@ -102,6 +102,7 @@
 #define MJ_PEA_MAX_ALIASES     4
 #define MJ_PEA_MAX_CTPL       32
 #define MJ_PEA_MAX_CLONES     48
+#define MJ_PEA_MAX_EXTRA_EXCL 16
 #define MJ_PEA_MAX_CLONE_INSNS 2048u
 #define MJ_PEA_MAX_EXITS      256
 

@@ -1,26 +1,17 @@
 /*
- * Owns the shared structures and cross-TU interface of the trace log compiler.
- * Layer 1 — connects reduction, template expansion, frame state, carry analysis, and loop lowering.
- * Invariant — compilation allocates transient state from c->zone and exposes read-only active frames.
- * Excludes runtime trace lifecycle and public entry points, which live in Include/internal/pycore_jit_trace.h.
+ * Shared compiler state and cross-TU interface turning a closed _PyTraceLog
+ * into trace IR (_PyJitIR). Connects word reduction (reduce.c), template
+ * expansion (expand.c, expand_calls.c, expand_spans.c), frame-home tracking
+ * (state.c), virtual inlined frames (passes/vframe.c), carry analysis
+ * (carry.c), and loop/side-trace lowering (loop.c).
+ *
+ * Compilation allocates transient state from c->zone; state.c maintains the
+ * innermost activation c->act while other modules read it only. Runtime trace
+ * lifecycle and public entry points live in Include/internal/pycore_jit_trace.h.
  */
 
 #ifndef Py_JIT_TRACE_BUILD_H
 #define Py_JIT_TRACE_BUILD_H
-
-/* The log compiler turns a closed path log into a trace (pyjit/design/jit.md §6.3):
-   - Python/jit/trace/reduce.c: what a logged word becomes (arm template,
-     generic candidate, binding body, and inline-vs-residual call choice);
-   - Python/jit/trace/expand.c, expand_calls.c, expand_spans.c: template
-     walker expanding words into trace IR with unfollowed-edge guards, calls,
-     continuations, and spans;
-   - Python/jit/trace/state.c: frame model (homes, dirty sets, snapshots,
-     flushes, and push/enter/retirement of inlined frames);
-   - Python/jit/trace/passes/vframe.c: virtual inlined frames, field
-     derivations, and escape-driven materialization;
-   - Python/jit/trace/carry.c: carry analysis over root frame homes;
-   - Python/jit/trace/loop.c: log walker, loop entry, peel, header, backedge,
-     and driver. */
 
 #include "Python.h"
 #include "pycore_attr_recipe.h"   // template constants
@@ -486,7 +477,7 @@ emit(compiler *c, int op, uint8_t rep, uint8_t own, _PyJitRef keeper,
     return r;
 }
 
-/* A named op's instruction, from its builder (pycore_jit_views.h), with
+/* A named op's instruction, from its builder (generated_jit_views.h), with
  * the result's rep and ownership, the value that keeps a borrow alive and
  * the snapshot of a guard */
 static inline _PyJitRef

@@ -1,17 +1,14 @@
 /*
- * Owns the emit-time rule driver for folding, CSE, guard elision, and loop-invariant hoisting.
- * Layer 1 — runs incrementally as builders append instructions to trace IR.
- * Invariant — every earlier instruction dominates later ones; pure values and facts carry across trace.Loop.
- * Excludes load CSE and store-to-load forwarding, which live in Python/jit/trace/passes/mem.c.
+ * Emit-time rule driver (_PyTraceEmit_*) running incrementally as builders
+ * append instructions to _PyJitIR. Performs constant folding
+ * (_PyTraceEmit_FoldCases), pure-op CSE, fact- and guard-based trace.Guard
+ * elision, and loop-invariant load hoisting across peeled trace.Loop headers.
+ *
+ * Because a trace has at most one loop, every earlier instruction dominates
+ * later ones; pure values and facts survive trace.Loop, while heap knowledge
+ * survives only for invariant loads hoisted across a peeled header. Load CSE
+ * and store-to-load forwarding live in passes/mem.c.
  */
-
-/* Rule overview (pyjit/design/jit.md §6.8; jit_trace_pass.h):
- * - fold: pure ops on constants and test rows decided by facts;
- * - cse: pure ops matching an earlier identical instruction;
- * - guards: trace.Guard on a Bool already proven by an earlier guard or facts;
- * - load CSE and forwarding: Python/jit/trace/passes/mem.c.
- * Pure values and facts survive trace.Loop; what loads know does not unless
- * the loop is peeled, in which case invariant loads carry across trace.Loop. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

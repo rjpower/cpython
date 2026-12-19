@@ -1,8 +1,12 @@
 /*
- * Owns the internal Trace-JIT manager, recording, compiler, and exit API contract.
- * Layer 2 — interfaces between Python/jit/core/jit.c, Python/jit/trace/, and white-box tests.
- * Invariant — trace entry states, side-exit states, and manager ownership preserve single-owner rules.
- * Excludes pass-pipeline internals (jit_trace_pass.h) and log-compiler state (build.h).
+ * Internal Trace-JIT manager, path-log recorder, compiler, and exit contracts,
+ * shared between Python/jit/core/jit.c, Python/jit/trace/, and white-box
+ * Modules/_testinternalcapi/trace_*.c tests.
+ *
+ * Defines _PyTraceManager, _PyTraceEntry, _PyTraceLog, and the recording,
+ * compilation, evaluation, and test-arming entry points. Keep
+ * _PyTraceManager.dead at offset 0 for _PyTrace_HasDead(). Pass-pipeline
+ * internals live in jit_trace_pass.h and log-compiler state lives in build.h.
  */
 
 #ifndef Py_JIT_TRACE_API_H
@@ -25,9 +29,6 @@ extern "C" {
 #include "jit_osr.h"                     // _PyTraceSlot, _PyTraceSite, _PyJitPatchSaved
 #include "jit_target.h"                  // _PyJitLoc, _PyTraceExitState
 #include "jit_trace_target.h"            // _PyTrace, _PyCompiledTrace, _PyTraceExitInfo
-
-/* Internal Trace-JIT contract (Python/jit/trace/), called by core/jit.c and
- * white-box Modules/_testinternalcapi/trace_*.c tests. */
 
 #define _PyTRACE_T_LOOP         500
 #define _PyTRACE_T_SIDE         40

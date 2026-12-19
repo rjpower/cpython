@@ -1,16 +1,15 @@
 /*
- * Owns the log compiler's abstract frame stack, home values, flushes, and snapshots.
- * Layer 1 — tracks dirty/committed slots and inlined frame push, enter, and retirement.
- * Invariant — snapshots and flushes emit the exact dirty homes and release sets required at each exit.
- * Excludes virtual-frame derivation and materialization rules, which live in passes/vframe.c.
+ * Abstract frame stack and slot-home model (_PyTraceState_*) for carry
+ * analysis and template expansion. Level 0 is the root frame and levels
+ * d > 0 are inlined callees.
+ *
+ * Tracks per-slot values (home), HOME_UNTOUCHED/HOME_DIRTY/HOME_COMMITTED
+ * state, first-write order, trace.Flush, exit snapshots, and inlined frame
+ * push/enter/retirement while exposing only the read-only innermost
+ * compiler.act to other modules. Snapshots and flushes emit exact dirty
+ * homes and release sets; virtual levels hold VFRAME markers until
+ * passes/vframe.c materializes them.
  */
-
-/* Frame model overview (pyjit/design/jit.md §6.5, §6.6; build.h):
- * Level 0 is the root frame and levels d > 0 are inlined callees.  Each level
- * tracks per-slot values (homes), dirty/committed status, and first-write
- * order.  External modules access only the read-only innermost activation
- * (compiler.act); virtual levels hold a VFRAME marker and function until
- * Python/jit/trace/passes/vframe.c materializes them. */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // IR_COMPLETE_HEAD

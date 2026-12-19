@@ -1,8 +1,13 @@
 /*
- * Owns dead instruction elimination on a finished trace.
- * Layer 1 — runs after refcount simplification and before NaN placement (pass 6).
- * Invariant — snapshot uses, phi backedges, and borrow keepers stay live in two backward sweeps.
- * Excludes compaction, which the pass driver performs at commit.
+ * Dead instruction elimination (_PyTracePass_Dce) on finished trace IR,
+ * running after refcount simplification (rc.c) and before NaN-check placement
+ * (nan.c) in passes/pass.c.
+ *
+ * Uses two backward counted walks (_PyTracePass_ForInsBackward): the first
+ * marks DCE roots, snapshot-carrying instructions, and trace.Phi backedges;
+ * the second erases unmarked instructions while keeping snapshot uses,
+ * argument uses, and borrow keepers live. Compaction happens at commit in
+ * rewrite.c.
  */
 
 #include "Python.h"

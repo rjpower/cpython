@@ -1,8 +1,13 @@
 /*
- * Owns trace-pass verification of ownership balance, borrow liveness, and elided-guard proofs.
- * Layer 1 — runs as the pass-7 verification check over finished trace IR analyses.
- * Invariant — every owner, borrow, witness, and elided guard is validated in linear or n log n time.
- * Excludes shared SSA structural verification, which lives in Python/jit/ir/verify.c.
+ * Trace-pass semantic verification (_PyJitIR_VerifyPasses), invoked as the
+ * final mandatory step in passes/pass.c and after every pass in debug
+ * builds.
+ *
+ * Validates ownership balance, borrow liveness, snapshot release counts,
+ * witness ordering (_PyTraceDep), and elided-guard alias safety across
+ * _PyJitIR in O(n log n) time using ROOTS, FACTS, and WRITES
+ * (skip_home_keepers=1). Shared SSA structural verification lives in
+ * Python/jit/ir/verify.c.
  */
 
 #include "Python.h"
@@ -32,7 +37,7 @@ flush_stores(const _PyJitIR *ir, uint32_t k, const _PyJitSnap *s, const _PyJitHo
     return _PyJitIR_FlushStores(ir, (int)_PyJitV_trace_Flush_of(ir, k).window, s, home);
 }
 
-/* ---- Trace-pass verification (pass 7) ---- */
+/* ---- Trace-pass verification ---- */
 
 typedef struct {
     const _PyJitIR *ir;

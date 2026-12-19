@@ -1,15 +1,14 @@
 /*
- * Owns <single responsibility of whole-trace pass NAME>.
- * Layer 1 — runs as a whole-trace optimization pass registered in Python/jit/trace/passes/pass.c.
- * Invariant — <soundness proof from op effects/facts and O(n log n) cost bound via counted walks>.
- * Excludes emit-time local reductions, which live as rules in Python/jit/trace/passes/fold.c.
+ * Template for a whole-trace optimization pass registered in
+ * Python/jit/trace/passes/pass.c. Copy to Python/jit/trace/passes/NAME.c,
+ * replace NAME and _PyTracePass_NAME, and describe the concrete transform,
+ * soundness invariants from op effects/facts, and O(n log n) work bound.
+ *
+ * Register the declaration in jit_trace_pass.h, its pipeline row in
+ * passes/pass.c, and its counters in _PyTraceOptStats (per pyjit/STYLE.md §3
+ * and InternalDocs/trace_passes.md). Emit-time local reductions live in
+ * passes/fold.c; tracing is compiled out when _PY_JIT_SUPPORTED is unset.
  */
-
-/* Copy this file to Python/jit/trace/passes/NAME.c and follow the checklist
- * in InternalDocs/trace_passes.md (and pyjit/STYLE.md §3).  Register the pass
- * declaration in jit_trace_pass.h, its pipeline row in
- * Python/jit/trace/passes/pass.c, and its counters in _PyTraceOptStats.
- * Tracing is compiled out where the JIT is not supported. */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

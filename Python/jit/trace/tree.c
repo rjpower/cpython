@@ -1,8 +1,12 @@
 /*
- * Owns trace trees, side-trace recording setup, parent resolution, and exit linking.
- * Layer 2 — manages tree code-byte accounting, pre-existing frame checks, and side installation.
- * Invariant — side traces link only to validated parent exits within tree and global budgets.
- * Excludes admission, budget, heat, abort, and thrash policy, which live in policy.c.
+ * Trace-tree code-byte accounting (_PyTrace_OwnCodeBytes,
+ * _PyTrace_AccountExitCode, _PyTrace_TreeCompletedIterations), pre-existing
+ * frame validation, side-trace recording setup (_PyTrace_SideHot), parent
+ * resolution (_PyTrace_SideParent), and exit linking (_PyTrace_SideInstall).
+ *
+ * Side traces link only to validated parent exits within global and per-tree
+ * code-byte budgets enforced by policy.c. Admission, heat, abort, and thrash
+ * policy live in policy.c.
  */
 
 #include "Python.h"

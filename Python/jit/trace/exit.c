@@ -1,20 +1,15 @@
 /*
- * Owns compiled trace exit handling, dirty-home restoration, and test entry.
- * Layer 1 — reconstructs interpreter frame state from exit snapshots and continuation exits.
- * Invariant — dirty homes store over old slots without closing them; committed homes are skipped.
- * Excludes backend exit stub register saving, which lives under Python/jit/backends/.
+ * Compiled trace exit handler (_PyTrace_Exit), dirty-home restoration,
+ * refcount/dealloc runtime helpers, and test entry points (_PyTrace_TestEnter,
+ * _PyTrace_TestArm, _PyTrace_TestDisarm).
+ *
+ * Backend exit stubs (Python/jit/backends/<arch>/trace.c) save registers into
+ * _PyTraceExitState and transfer here to rebuild interpreter frames from exit
+ * snapshots and materialize virtual frames (passes/vframe.c). Dirty homes
+ * overwrite slots without closing old owners because GC polls exit first,
+ * Python runs only after trace.Flush, and queued finalizers defer execution;
+ * CONT exits hand off to eval.c after taking the frame's disturbed bit.
  */
-
-/* Exit reconstruction notes (Include/internal/pycore_jit_trace.h;
- * pyjit/design/jit.md 6.5, 6.10):
- * An exit handler (Python/jit/backends/<arch>/trace.c) saves trace
- * registers and calls _PyTrace_Exit(), turning the exit snapshot into the
- * interpreter state at the resume word.  Dirty homes remain in registers or
- * spill slots while the frame slot still holds the closed old owner; this is
- * sound because GC polls exit first, Python runs only after trace.Flush,
- * and finalizers pushed from releases queue into Python/finalizer_queue.c
- * without running during deallocation.  CONT exits finish the word's
- * template in evaluation mode after taking the frame's disturbed bit. */
 
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation

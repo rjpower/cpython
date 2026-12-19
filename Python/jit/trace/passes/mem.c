@@ -1,16 +1,14 @@
 /*
- * Owns emit-time load CSE and store-to-load forwarding keyed on field IDs.
- * Layer 1 — executes as emitter rules alongside folding and guard elision in fold.c.
- * Invariant — owned home loads keep the trace's single count; stores never forward across trace.Loop.
- * Excludes loop-invariant load hoisting across peeled loops, which lives in fold.c.
+ * Emit-time load CSE (_PyTraceRule_LoadCse), store-to-load forwarding
+ * (_PyTraceRule_Forward), and store-keeper tracking (_PyTraceRule_InitField,
+ * _PyTraceMem_OldValue, _PyTraceMem_Note) keyed on (field, obj, index).
+ *
+ * Reuses prior loads or stores when WRITES and _PyJitIR_MayAlias() show no
+ * intervening aliasing write, and names still-live borrowed or uncounted
+ * loads as keepers (FACTS, ROOTS) for owned field stores. Owned home loads
+ * preserve the trace's single count, stores never forward across trace.Loop,
+ * and loop-invariant load hoisting lives in passes/fold.c.
  */
-
-/* Memory rule details (jit_trace_pass.h; pyjit/design/jit.md §6.8):
- * The emitter notes each load and store it appends per access (field,
- * object, index).  A later load of the same access reuses the stored or
- * loaded value unless an aliasing write (WRITES, _PyJitIR_MayAlias()) came
- * in between.  A store that releases a field's old owner names the still-live
- * borrowed or uncounted load as its keeper (FACTS, ROOTS). */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED

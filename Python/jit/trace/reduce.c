@@ -1,8 +1,14 @@
 /*
- * Owns word reduction from logged arms to templates, inlined callees, or residual calls.
- * Layer 1 — selects generic candidates, bound bodies, and retry-on-refusal residual plans.
- * Invariant — call classification inspects feedback read-only without adapting sites or mutating state.
- * Excludes template expansion into trace IR, which lives in expand.c, expand_calls.c, and expand_spans.c.
+ * Word reduction (_PyTraceReduce_*, _PyTrace_ClassifyLogged,
+ * _PyTrace_TemplateReason) mapping each logged word to its template,
+ * generic-candidate specialization (admits()), bound call body, or residual
+ * call.
+ *
+ * _PyTrace_ClassifyLogged() inspects feedback read-only without adapting
+ * sites or mutating interpreter state. When compilation refuses inside an
+ * inlined callee, residual_plan retries compilation (up to
+ * MAX_RESIDUAL_RETRIES) with that call marked residual. Template expansion
+ * lives in expand.c, expand_calls.c, and expand_spans.c.
  */
 
 #include "Python.h"

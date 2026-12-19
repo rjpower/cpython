@@ -1,16 +1,16 @@
 /*
- * Owns trace recording over the observing evaluator and path-log construction.
- * Layer 1 — captures executed words, arms, frame transitions, case trails, and operand tags.
- * Invariant — recording stays bound to a single activation and closes at depth 0 or aborts cleanly.
- * Excludes admission thresholds and backoff policy, which live in policy.c.
+ * Per-thread path recorder (_PyTrace_StartRecording, _PyTrace_StartSide,
+ * _PyTrace_RecordWord) capturing executed IR words, ROP arms, inlined frame
+ * transitions, residual calls, case trails, and operand type/tag facts into
+ * _PyTraceLog.
+ *
+ * _PyTrace_StartRecording() arms the thread's recorder on a hot backedge
+ * and enables the observing evaluator bit; nested C activations run outside
+ * the recorder. Recording stays bound to root_caller (checked by pointer
+ * identity to detect fiber switches) and closes when the root frame reaches
+ * header at depth 0, passing the log to _PyTrace_Recorded(). Admission
+ * thresholds and backoff policy live in policy.c.
  */
-
-/* Trace recording notes (pyjit/design/jit.md §6.2):
- * _PyTrace_StartRecording() arms the thread's recorder for a loop frame and
- * sets the recording bit so the observing evaluator routes words to
- * _PyTrace_RecordWord().  Nested C activations run outside the recording
- * activation and are never recorded.  When the root frame returns to the
- * header at depth 0 (or aborts per §6.2), the log goes to _PyTrace_Recorded(). */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()

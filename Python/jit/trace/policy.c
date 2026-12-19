@@ -1,8 +1,13 @@
 /*
- * Owns single-owner Trace-JIT admission, budget, eviction, backoff, and retirement policy.
- * Layer 2 — centralizes all root/side admission, code-byte budget, and thrash decisions.
- * Invariant — all other trace modules act as pure executors delegating policy choices here.
- * Excludes trace entry storage and OSR site patching, which live in manager.c.
+ * Trace-JIT admission, code-byte budget, eviction, backoff, and retirement
+ * policy (_PyTracePolicy_*) consulted by manager.c, record.c, tree.c, and
+ * reduce.c.
+ *
+ * Centralizes root heat/mean-trip/complexity pre-filters, global and
+ * per-tree code budgets, cold-tree eviction, abort backoff, thrash
+ * retirement, residual call-site demotion, and side-exit admission so the
+ * other trace modules act as pure executors. Entry storage and OSR site
+ * patching live in manager.c.
  */
 
 #include "Python.h"

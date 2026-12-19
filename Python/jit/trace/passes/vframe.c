@@ -1,51 +1,14 @@
 /*
- * Owns virtual inlined frames, field derivations, and escape-driven materialization.
- * Layer 1 — executes emit-time placement rules under the registry's vframe pass bit.
- * Invariant — virtual levels materialize outermost-first before any escaping PYTHON, DRAINS, or FRAME row.
- * Excludes frame-model home tracking and snapshot construction, which live in state.c.
+ * Virtual inlined frames, field derivations, and escape-driven
+ * materialization (_PyTraceVFrame_*), gated by the vframe pass bit in
+ * passes/pass.c.
+ *
+ * Keeps inlined callee levels virtual (VFRAME markers in state.c) until an
+ * escaping PYTHON, DRAINS, or FRAME row, an unhandled virtual-frame op, or
+ * a free-variable read forces outermost-first materialization (exit.c
+ * reconstructs unmaterialized frames on exit). Frame-model home tracking
+ * and snapshot construction live in state.c.
  */
-
-/* Virtual frame placement and derivation rules (pyjit/design/jit.md;
- * Python/jit/trace/passes/pass.c):
- *
- * The push of an exact call that the trace inlines (frame.Allocate in
- * frame.PushExact or frame.PushBoundExact) builds no frame: the callee's
- * level in the frame model (Python/jit/trace/state.c) is virtual.  Its
- * pointer is a marker (VFRAME), its arguments are dirty homes, and its
- * function is an owner the level holds.  A snapshot lists a virtual level
- * with no pointer and its function as a home (_PyTRACE_SLOT_FUNC); an exit
- * builds its frame with _PyFrame_Materialize (Python/jit/trace/exit.c).
- *
- * How each field of a virtual frame derives is declared on the Frame
- * layout's fields (`virtual(...)`, lib/layouts.rop), and _PyJit_Fields
- * carries it.  The rules here read only that declaration and the rows'
- * declared writes:
- * - a store of the push or of the enter's links to a field declared
- *   caller, depth, code, via, zero or link is the materialization's, and is
- *   dropped; one of the function records the level's function; one of the
- *   homes is the frame model's (an argument);
- * - a row whose writes are all of the virtual frame it is passed
- *   (writes_through) and are all derived (frame.PushHead, frame.InitImage)
- *   is dropped;
- * - a load of a field folds by its derivation, and one of the thread's
- *   arena top (`arena`) counts the virtual frames' sizes, so that the
- *   frame.Space guard of a push tests room for the whole chain;
- * - a row of cases that declares `virtual(case)` (frame.Unobserved) takes
- *   that case on a virtual frame;
- * - the retiring row of a return (its dead_frame operand) is the frame
- *   model's virtual retirement (state.c).
- * Any other use of a virtual frame is an escape.
- *
- * Placement (the registry's vframe bit): the levels materialize, outermost
- * first, before the first row that escapes: a row of class PYTHON, DRAINS
- * or FRAME (_PyTraceState_BeforeCall), a row that takes a virtual frame
- * that no rule above folds, and a read of a free variable, which the image
- * copies from the closure.  own.Close, the IR's release, is DRAINS but
- * needs no frame: its deallocations run C only and queue their finalizers.
- * frame.Materialize builds the frame, the trace writes the caller's links
- * after it, and the innermost frame becomes current.  With the bit off,
- * every level materializes before its callee's first word (after its start
- * and entry poll). */
 
 #include "Python.h"
 #include "pycore_ceval.h"         // _PyEval_StaticWords
@@ -55,6 +18,23 @@
 #if _Py_TRACE_RECORDING
 
 #include "build.h"
+
+/* Virtual frame field derivation and placement rules (lib/layouts.rop
+ * `virtual(...)` declarations carried in _PyJit_Fields):
+ * - stores of push/enter links to caller, depth, code, via, zero, or link
+ *   fields are dropped (materialization supplies them); stores of function
+ *   or homes feed the virtual level's state;
+ * - writes_through rows whose writes are all derived (frame.PushHead,
+ *   frame.InitImage) are dropped;
+ * - field loads fold by derivation, thread arena-top loads add virtual
+ *   frame sizes so frame.Space checks cover the full chain, virtual(case)
+ *   rows (frame.Unobserved) take their virtual case, and retiring rows
+ *   retire the virtual level in state.c.
+ *
+ * When _PyTraceVFrame_On() is set, virtual levels materialize outermost-first
+ * before the first escaping row (PYTHON, DRAINS, or FRAME except own.Close,
+ * any un-derived virtual-frame operand, or a free-variable read); otherwise
+ * each level materializes before its callee's first word. */
 
 int
 _PyTraceVFrame_On(void)

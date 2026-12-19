@@ -485,8 +485,21 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         return _PyJIT_DECISION_STAY;
     }
     /* Do not compile or re-enter Method-JIT units while a PEP 523 eval-frame
-     * hook is active: compiled direct and inlined call paths bypass the hook. */
+     * hook is active: compiled direct and inlined call paths bypass the hook.
+     * Still track FAST->OPT upgrade heat so ceval's deferred upgrade runs once
+     * the hook exits. */
     if (has_pep523_eval_hook(interp)) {
+        if (exec->jit_heat < UINT32_MAX) {
+            ++exec->jit_heat;
+        }
+        if ((exec->jit_lower_flags &
+             (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED &&
+            exec->jit_heat >= _PyJIT_OPT_UPGRADE_WARMUP)
+        {
+            exec->jit_lower_flags |= _PyEXEC_F_OPT_UPGRADE;
+        }
+        exec->jit_policy_gen = 0;
         return _PyJIT_DECISION_STAY;
     }
     _PyJitUnit *unit = exec->jit_unit;

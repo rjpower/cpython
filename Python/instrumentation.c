@@ -2230,10 +2230,6 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
     if (exec == NULL) {
         return -1;
     }
-    /* Upgrade an unpinned FAST-lowered image to OPT before pinning and
-     * sizing instrumentation tables so monitored instruction events match
-     * the canonical optimized IR. */
-    exec = _PyCode_TryUpgradeToOpt(interp, code);
     _PyCode_PinExecImage(exec);
     int code_len = (int)_PyCode_IRSize(code);
     /* Source edges force branch observers only while LINE observation is
@@ -2486,6 +2482,10 @@ int
 _Py_Instrument(PyCodeObject *code, PyInterpreterState *interp)
 {
     int res;
+    /* Upgrade an unpinned FAST-lowered image before pinning for monitoring;
+     * callers of instrument_lock_held() under _Py_FOR_EACH_TSTATE_BEGIN hold
+     * HEAD_LOCK and must not call _PyCode_TryUpgradeToOpt(). */
+    (void)_PyCode_TryUpgradeToOpt(interp, code);
     LOCK_CODE(code);
     res = instrument_lock_held(code, interp);
     UNLOCK_CODE();
@@ -2620,6 +2620,9 @@ _PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEvent
     if (check_tool(interp, tool_id)) {
         return -1;
     }
+    /* Upgrade an unpinned FAST-lowered image before allocating monitoring
+     * tables so local instruction events observe the canonical OPT IR. */
+    (void)_PyCode_TryUpgradeToOpt(interp, code);
 
     if (allocate_instrumentation_data(code)) {
         return -1;

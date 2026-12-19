@@ -391,6 +391,34 @@ class ListGcUntrackingTests(unittest.TestCase):
         gc.collect()
         self.assertIsNone(ref())
 
+    def test_multithreaded_monitoring_no_head_lock_deadlock(self):
+        """Enabling global monitoring while another thread holds a live
+        FAST-lowered frame must not self-deadlock on HEAD_LOCK."""
+        import threading
+
+        started = threading.Event()
+        release = threading.Event()
+
+        def worker():
+            started.set()
+            release.wait(timeout=5.0)
+
+        t = threading.Thread(target=worker)
+        t.start()
+        try:
+            self.assertTrue(started.wait(timeout=5.0))
+            tool_id = 4
+            sys.monitoring.use_tool_id(tool_id, "iter40_mt_mon")
+            try:
+                sys.monitoring.set_events(tool_id, sys.monitoring.events.LINE)
+                sys.monitoring.set_events(tool_id, 0)
+            finally:
+                sys.monitoring.free_tool_id(tool_id)
+        finally:
+            release.set()
+            t.join(timeout=5.0)
+            self.assertFalse(t.is_alive())
+
 
 if __name__ == "__main__":
     unittest.main()

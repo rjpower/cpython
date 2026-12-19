@@ -1920,6 +1920,9 @@ inl_cfg_visit_nested_call(MJInlinePlan *plan, uint32_t cw, int h, uint32_t len,
         if (nested.has_branches || nested.use_owned) {
             plan->has_branches = 1;
         }
+        if (nested.may_alloc) {
+            plan->may_alloc = 1;
+        }
         if (nested.max_depth_used > plan->max_depth_used) {
             plan->max_depth_used = nested.max_depth_used;
         }
@@ -2972,7 +2975,6 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 !analyze_commit_tail(exec, cw, plan)) {
                 return 0;
             }
-            plan->may_alloc = 1;
             continue;
         }
         if (h == ROP_HANDLER_Call_Exact || h == ROP_HANDLER_Call_BoundExact ||
@@ -2987,7 +2989,6 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                                            next_ancestors, owned_mode, q, &qt)) {
                 return 0;
             }
-            plan->may_alloc = 1;
             continue;
         }
         if (h == ROP_HANDLER_GetAttr_PointerSlot) {
@@ -3005,7 +3006,6 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 continue;
             }
             plan->eff_handler[cw] = (uint16_t)h;
-            plan->may_alloc = 1;
             if (!inl_cfg_enqueue_next(plan, cw, len, q, &qt)) return 0;
             continue;
         }

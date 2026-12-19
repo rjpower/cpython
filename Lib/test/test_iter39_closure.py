@@ -812,6 +812,38 @@ class Iter39ClosureTests(unittest.TestCase):
         self.assertIs(res[0], probe)
         del res, probe
 
+    def test_x86_const_base_pointed_field_access(self):
+        # Regression test for x86-64 field_address() discarding disp (from
+        # load_const_base_r10) when dereferencing a _PyJIT_SHAPE_POINTED field
+        # (e.g. PyListObject.ob_item) on a watched module-global constant list.
+        import _pydatetime
+
+        out = 0
+        for year in range(1998, 2005):
+            for month in range(1, 13):
+                for day in range(1, 29):
+                    out += _pydatetime._ymd2ord(year, month, day)
+        self.assertGreater(out, 0)
+
+        # Also exercise a fresh module-level constant list indexed after a
+        # watched-global read in a hot loop (Method-JIT & Trace-JIT).
+        ns = {
+            "TABLE": [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31],
+            "SENTINEL": 1,
+        }
+        exec(
+            "def lookup(n):\n"
+            "    total = 0\n"
+            "    for i in range(n):\n"
+            "        m = (i % 12) + 1\n"
+            "        total += SENTINEL + TABLE[m]\n"
+            "    return total\n",
+            ns,
+        )
+        expected = sum(1 + ns["TABLE"][(i % 12) + 1] for i in range(4000))
+        self.assertEqual(ns["lookup"](4000), expected)
+        self.assertEqual(ns["lookup"](4000), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

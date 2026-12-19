@@ -600,7 +600,9 @@ field_address(_PyJitCodegen *c, const _PyTraceAccess *access, int *member)
 
     address a = {base, NO_INDEX, scale, disp, width, is_signed};
     if (f->shape == _PyJIT_SHAPE_POINTED && !*member) {
-        x64_load(&c->a, R10, base, NO_INDEX, 1, f->offset, 8, 0);
+        /* Use disp (not f->offset) because load_const_base_r10 may have
+         * folded (addr - const_base) into disp when reusing a cached R10. */
+        x64_load(&c->a, R10, base, NO_INDEX, 1, disp, 8, 0);
         a.base = R10;
         a.disp = indexed ? 0 : (int32_t)(access->at * f->size);
     }

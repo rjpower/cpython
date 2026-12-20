@@ -25,30 +25,29 @@
     return new URLSearchParams(window.location.search).get("name") || "";
   }
 
-  function renderRunOrderBars(ro) {
+  function renderRunOrderSummary(ro) {
     if (!ro || !ro.position_means_ms || ro.position_means_ms.length < 3) return "";
     const vals = ro.position_means_ms;
     const maxV = Math.max(...vals);
     const minV = Math.min(...vals);
     if (maxV <= 0) return "";
     const peakIdx = vals.indexOf(maxV);
-    const bars = vals
-      .map((v, i) => {
-        const hPct = Math.max(12, Math.round((v / maxV) * 100));
-        const isPeak = i === peakIdx && maxV > minV * 1.12;
-        return `<div class="run-order-bar ${isPeak ? "is-peak" : ""}" style="height:${hPct}%;" title="Value #${i + 1}: ${v.toFixed(2)} ms"></div>`;
-      })
-      .join("");
+    const spreadPct = minV > 0 ? ((maxV - minV) / minV) * 100 : 0;
     const tailStr = ro.tail_speedup ? ` · tail ratio (skipping first 2): <strong>${fmtX(ro.tail_speedup)}</strong>` : "";
     return `
-      <div style="margin-top:0.55rem;">
-        <div class="mono muted" style="font-size:0.76rem;">
-          Within-run value means across ${ro.n_runs} worker runs (loops=${ro.loops ?? "?"}):
-          peak at value #${peakIdx + 1} (<strong>${maxV.toFixed(2)} ms</strong>) vs min ${minV.toFixed(2)} ms${tailStr}
-        </div>
-        <div class="run-order-bars" aria-label="Mean elapsed time by within-run sample index">${bars}</div>
-      </div>
+      <p class="mono muted" style="font-size:0.78rem;margin:0.4rem 0 0;">
+        Within-run sample means (${ro.n_runs} runs, loops=${ro.loops ?? "?"}):
+        ${minV.toFixed(2)}–${maxV.toFixed(2)} ms (peak #${peakIdx + 1}, +${spreadPct.toFixed(1)}% spread)${tailStr}
+      </p>
     `;
+  }
+
+  function renderSourceMetaLinks(r) {
+    if (!r.source_url) return "";
+    const up = r.upstream_source_url
+      ? ` (<a href="${esc(r.upstream_source_url)}" target="_blank" rel="noopener">upstream ↗</a>)`
+      : "";
+    return `Source: <a href="${esc(r.source_url)}" data-bench-source-link><code>${esc(r.source_file || r.source_url)}</code></a>${up}`;
   }
 
   function renderFourModeTable(modesMs) {
@@ -122,6 +121,8 @@
   function renderSuiteCard(m, meta, suiteObj) {
     const k = m.suiteKey;
     const r = m.row;
+    const srcLinks = renderSourceMetaLinks(r);
+    const baseShort = suiteObj.baseline_short || suiteObj.baseline_label || "Baseline";
 
     if (k === "pyperformance") {
       return `
@@ -131,27 +132,28 @@
             <span class="mono ${speedupClass(r.speedup)}" style="font-size:1.05rem;font-weight:600;">${fmtX(r.speedup)}</span>
           </div>
           <div class="muted" style="font-size:0.8rem;margin:0.15rem 0 0.5rem;">
-            vs ${esc(suiteObj.baseline_label || "frozen CPython 3.16 main-bolt")} · ${fmtElapsedDelta(r.speedup)}
+            vs ${esc(suiteObj.baseline_label || baseShort)} · ${fmtElapsedDelta(r.speedup)}
           </div>
           <div class="table-wrap">
             <table class="data-table" style="font-size:0.82rem;">
               <thead><tr><th>Build</th><th class="num">Mean ± SD</th><th class="num">Samples</th></tr></thead>
               <tbody>
-                <tr><td>CPython 3.16 main-bolt (${esc(suiteObj.baseline_iter || "iter30")})</td><td class="num">${fmtTimeWithSd(r.main_bolt_s, r.main_bolt_stdev_s)}</td><td class="num">${r.main_samples ?? "—"}</td></tr>
+                <tr><td>${esc(baseShort)}</td><td class="num">${fmtTimeWithSd(r.main_bolt_s, r.main_bolt_stdev_s)}</td><td class="num">${r.main_samples ?? "—"}</td></tr>
                 <tr><td>PyJIT 3.16 BOLT (+Tr, ${esc(meta.iter_tag)})</td><td class="num">${fmtTimeWithSd(r.pyjit_bolt_on_s, r.pyjit_bolt_on_stdev_s)}</td><td class="num">${r.pyjit_samples ?? "—"}</td></tr>
               </tbody>
             </table>
           </div>
-          <div style="margin-top:0.45rem;font-size:0.79rem;">
-            Category: <span class="badge">${esc(r.category)}</span> ·
-            Raw: <a href="/data/raw/${esc(suiteObj.baseline_file)}">${esc(suiteObj.baseline_file)}</a> ·
-            <a href="/data/raw/${esc(suiteObj.candidate_file)}">${esc(suiteObj.candidate_file)}</a>
+          <div style="margin-top:0.45rem;font-size:0.79rem;display:flex;flex-wrap:wrap;gap:0.35rem 0.7rem;align-items:center;">
+            <span>Category: <span class="badge">${esc(r.category)}</span></span>
+            ${srcLinks ? `<span>${srcLinks}</span>` : ""}
+            <span>Raw: <a href="/data/raw/${esc(suiteObj.baseline_file)}">${esc(suiteObj.baseline_file)}</a> · <a href="/data/raw/${esc(suiteObj.candidate_file)}">${esc(suiteObj.candidate_file)}</a></span>
           </div>
         </div>
       `;
     }
 
     if (k === "apps16") {
+      const baseFile = (suiteObj.baseline_files && suiteObj.baseline_files.main_bolt) || "iter20_16_main_bolt.json";
       return `
         <div class="box">
           <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;flex-wrap:wrap;">
@@ -159,22 +161,22 @@
             <span class="mono ${speedupClass(r.speedup_vs_main_bolt)}" style="font-size:1.05rem;font-weight:600;">${fmtX(r.speedup_vs_main_bolt)}</span>
           </div>
           <div class="muted" style="font-size:0.8rem;margin:0.15rem 0 0.5rem;">
-            vs frozen Iter 20 CPython 3.16 main-bolt · ${fmtElapsedDelta(r.speedup_vs_main_bolt)}
+            vs ${esc(suiteObj.baseline_label || baseShort)} · ${fmtElapsedDelta(r.speedup_vs_main_bolt)}
           </div>
           <div class="table-wrap">
             <table class="data-table" style="font-size:0.82rem;">
-              <thead><tr><th>Build</th><th class="num">Median</th><th class="num">vs main-bolt</th></tr></thead>
+              <thead><tr><th>Build</th><th class="num">Median</th><th class="num">vs ${esc(suiteObj.baseline_col || "main-bolt")}</th></tr></thead>
               <tbody>
-                <tr><td>CPython 3.16 main-bolt (Iter 20)</td><td class="num">${fmtTime(r.main_bolt_s)}</td><td class="num">1.00×</td></tr>
+                <tr><td>${esc(baseShort)}</td><td class="num">${fmtTime(r.main_bolt_s)}</td><td class="num">1.00×</td></tr>
                 <tr><td>PyJIT BOLT (+Tr, ${esc(meta.iter_tag)})</td><td class="num">${fmtTime(r.pyjit_bolt_on_s)}</td><td class="num ${speedupClass(r.speedup_vs_main_bolt)}">${fmtX(r.speedup_vs_main_bolt)}</td></tr>
                 <tr><td>PyJIT BOLT (-Tr, ${esc(meta.iter_tag)})</td><td class="num">${fmtTime(r.pyjit_bolt_off_s)}</td><td class="num ${speedupClass(r.speedup_vs_main_bolt_off)}">${fmtX(r.speedup_vs_main_bolt_off)}</td></tr>
-                ${r.base_gcc_s !== null ? `<tr><td>CPython 3.16 GCC -O3 (Iter 20)</td><td class="num">${fmtTime(r.base_gcc_s)}</td><td class="num">+Tr ${fmtX(r.speedup_vs_baseline)} / -Tr ${fmtX(r.speedup_bolt_off_vs_baseline)}</td></tr>` : ""}
+                ${r.base_gcc_s !== null ? `<tr><td>CPython 3.16 GCC -O3 (iter20)</td><td class="num">${fmtTime(r.base_gcc_s)}</td><td class="num">+Tr ${fmtX(r.speedup_vs_baseline)} / -Tr ${fmtX(r.speedup_bolt_off_vs_baseline)}</td></tr>` : ""}
               </tbody>
             </table>
           </div>
-          <div style="margin-top:0.45rem;font-size:0.79rem;">
-            Raw: <a href="/data/raw/iter20_16_main_bolt.json">iter20_16_main_bolt.json</a> ·
-            <a href="/data/raw/${esc(suiteObj.candidate_files.bolt_on)}">${esc(suiteObj.candidate_files.bolt_on)}</a>
+          <div style="margin-top:0.45rem;font-size:0.79rem;display:flex;flex-wrap:wrap;gap:0.35rem 0.7rem;align-items:center;">
+            ${srcLinks ? `<span>${srcLinks}</span>` : ""}
+            <span>Raw: <a href="/data/raw/${esc(baseFile)}">${esc(baseFile)}</a> · <a href="/data/raw/${esc(suiteObj.candidate_files.bolt_on)}">${esc(suiteObj.candidate_files.bolt_on)}</a></span>
           </div>
         </div>
       `;
@@ -189,19 +191,23 @@
           <span class="mono ${speedupClass(r.speedup_trace_on)}" style="font-size:1.05rem;font-weight:600;">${fmtX(r.speedup_trace_on)}</span>
         </div>
         <div class="muted" style="font-size:0.8rem;margin:0.15rem 0 0.5rem;">
-          vs frozen official CPython 3.15.1 BOLT (older release) · ${fmtElapsedDelta(r.speedup_trace_on)}
+          vs ${esc(suiteObj.baseline_label || baseShort)} · ${fmtElapsedDelta(r.speedup_trace_on)}
         </div>
         <div class="table-wrap">
           <table class="data-table" style="font-size:0.82rem;">
             <thead><tr><th>Configuration</th><th class="num">Median</th><th class="num">Ratio</th><th class="num">Peak RSS</th></tr></thead>
             <tbody>
-              <tr><td>CPython 3.15.1 BOLT</td><td class="num">${fmtTime(r.cpython_s)}</td><td class="num">1.00×</td><td class="num">${r.cpython_rss_mb.toFixed(1)} MiB</td></tr>
-              <tr><td>PyJIT 3.16 BOLT (+Tr)</td><td class="num">${fmtTime(r.pyjit_on_s)}</td><td class="num ${speedupClass(r.speedup_trace_on)}">${fmtX(r.speedup_trace_on)}</td><td class="num">${r.pyjit_rss_mb.toFixed(1)} MiB (${r.rss_delta_mb >= 0 ? "+" : ""}${r.rss_delta_mb.toFixed(1)})</td></tr>
-              <tr><td>PyJIT 3.16 BOLT (-Tr)</td><td class="num">${fmtTime(r.pyjit_off_s)}</td><td class="num ${speedupClass(r.speedup_trace_off)}">${fmtX(r.speedup_trace_off)}</td><td class="num">${r.pyjit_off_rss_mb !== null && r.pyjit_off_rss_mb !== undefined ? r.pyjit_off_rss_mb.toFixed(1) + " MiB" : "—"}</td></tr>
+              <tr><td>${esc(baseShort)}</td><td class="num">${fmtTime(r.cpython_s)}</td><td class="num">1.00×</td><td class="num">${r.cpython_rss_mb.toFixed(1)} MiB</td></tr>
+              <tr><td>PyJIT 3.16 BOLT (+Tr, ${esc(meta.iter_tag)})</td><td class="num">${fmtTime(r.pyjit_on_s)}</td><td class="num ${speedupClass(r.speedup_trace_on)}">${fmtX(r.speedup_trace_on)}</td><td class="num">${r.pyjit_rss_mb.toFixed(1)} MiB (${r.rss_delta_mb >= 0 ? "+" : ""}${r.rss_delta_mb.toFixed(1)})</td></tr>
+              <tr><td>PyJIT 3.16 BOLT (-Tr, ${esc(meta.iter_tag)})</td><td class="num">${fmtTime(r.pyjit_off_s)}</td><td class="num ${speedupClass(r.speedup_trace_off)}">${fmtX(r.speedup_trace_off)}</td><td class="num">${r.pyjit_off_rss_mb !== null && r.pyjit_off_rss_mb !== undefined ? r.pyjit_off_rss_mb.toFixed(1) + " MiB" : "—"}</td></tr>
             </tbody>
           </table>
         </div>
-        <div style="margin-top:0.45rem;font-size:0.76rem;" class="mono break-any">
+        <div style="margin-top:0.45rem;font-size:0.79rem;display:flex;flex-wrap:wrap;gap:0.35rem 0.7rem;align-items:center;">
+          ${srcLinks ? `<span>${srcLinks}</span>` : ""}
+          ${suiteObj.candidate_file ? `<span>Raw: <a href="/data/raw/${esc(suiteObj.candidate_file)}">${esc(suiteObj.candidate_file)}</a></span>` : ""}
+        </div>
+        <div style="margin-top:0.35rem;font-size:0.76rem;" class="mono break-any">
           <strong>SHA-256 digests (${r.digest_match === true ? "3/3 match" : "mismatch"}):</strong>
           <code>${esc(digs.pyjit_trace_on || "—")}</code>
         </div>
@@ -295,6 +301,7 @@
         </div>
         <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
           <a class="tab-btn active" href="#asm">Compiler output ↓</a>
+          ${found.source_url ? `<a class="tab-btn" href="${esc(found.source_url)}" data-bench-source-link>Source (.py)</a>` : ""}
           <a class="tab-btn" href="/benchmarks?suite=${esc(suiteKey)}">All ${esc(suiteTitle)}</a>
         </div>
       </div>
@@ -303,7 +310,7 @@
     // 1. Primary Timing Card
     html += renderSuiteCard(primary, iterData.meta, primary.suiteObj);
 
-    // 2. Diagnosis & Empirical Probes (honest evidence labeling)
+    // 2. Diagnosis & Empirical Probes (honest evidence labeling; clean prose, zero noisy bars)
     const isSlower = Number(found.ratio) < 1.0;
     const diagHeading = isSlower ? "Why slower" : "Why faster";
     if (ex && ex.evidence_level === "profiled_iter36") {
@@ -314,7 +321,7 @@
             <span class="badge badge-measured">profiled (${esc(ex.evidence_iter || iterData.meta.iter_tag)})</span>
           </div>
           <p style="margin:0.2rem 0 0.35rem;font-size:0.88rem;">${esc(ex.summary)}</p>
-          ${renderRunOrderBars(ex.run_order)}
+          ${renderRunOrderSummary(ex.run_order)}
           ${renderFourModeTable(ex.modes_ms)}
           ${renderPmuTable(ex.pmu)}
         </section>
@@ -327,13 +334,14 @@
             <span class="badge">not 4-mode profiled</span>
           </div>
           <p class="muted" style="margin:0.25rem 0 0;font-size:0.85rem;">No 4-mode ablation probe recorded for this benchmark; live JIT compilation telemetry and disassembly appear below.</p>
-          ${ex && ex.run_order ? renderRunOrderBars(ex.run_order) : ""}
+          ${ex && ex.run_order ? renderRunOrderSummary(ex.run_order) : ""}
         </section>
       `;
     }
 
     // 3. Real-8 stage breakdown (when applicable)
     if (suiteKey === "real8" && found.stages && found.stages.length) {
+      const stageBaseCol = primary.suiteObj.baseline_col || primary.suiteObj.baseline_short || "Baseline";
       const stageRows = found.stages
         .map(
           (st) => `<tr>
@@ -350,7 +358,7 @@
           <h2 style="font-size:1.15rem;">Stage Breakdown (${found.stages.length} stages)</h2>
           <div class="table-wrap">
             <table class="data-table" style="font-size:0.82rem;">
-              <thead><tr><th>Stage</th><th class="num">CPy 3.15.1</th><th class="num">PyJIT (+Tr)</th><th class="num">Ratio (+Tr)</th><th class="num">Ratio (-Tr)</th></tr></thead>
+              <thead><tr><th>Stage</th><th class="num">${esc(stageBaseCol)}</th><th class="num">PyJIT (+Tr)</th><th class="num">Ratio (+Tr)</th><th class="num">Ratio (-Tr)</th></tr></thead>
               <tbody>${stageRows}</tbody>
             </table>
           </div>
@@ -384,6 +392,13 @@
     `;
 
     const src = sources[name];
+    const srcHeaderLinks = [
+      found.source_url ? `<a href="${esc(found.source_url)}">Open raw .py</a>` : "",
+      found.upstream_source_url ? `<a href="${esc(found.upstream_source_url)}" target="_blank" rel="noopener">Upstream GitHub ↗</a>` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+
     if (src && src.segments && src.segments.length) {
       const segsHtml = src.segments
         .map(
@@ -395,11 +410,51 @@
           `,
         )
         .join("");
-      html += `<section style="margin:1rem 0;"><h2 style="font-size:1.1rem;">Benchmark Source</h2>${segsHtml}</section>`;
+      html += `
+        <section id="source" style="margin:1rem 0;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+            <h2 style="margin:0;font-size:1.1rem;">Benchmark Source</h2>
+            ${srcHeaderLinks ? `<span style="font-size:0.82rem;">${srcHeaderLinks}</span>` : ""}
+          </div>
+          ${segsHtml}
+        </section>
+      `;
+    } else if (found.source_url) {
+      html += `
+        <section id="source" style="margin:1rem 0;">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.35rem;">
+            <h2 style="margin:0;font-size:1.1rem;">Benchmark Source</h2>
+            ${srcHeaderLinks ? `<span style="font-size:0.82rem;">${srcHeaderLinks}</span>` : ""}
+          </div>
+          <details class="disclosure" id="bench-source-disclosure">
+            <summary><code>${esc(found.source_file || found.source_url)}</code> <span class="muted mono" style="font-size:0.74rem;font-weight:400;">click to expand Python source</span></summary>
+            <div id="bench-source-code" style="margin-top:0.5rem;"><p class="muted" style="margin:0;font-size:0.82rem;">Loading source…</p></div>
+          </details>
+        </section>
+      `;
     }
 
     root.innerHTML = html;
     bindCopyButtons(root);
+
+    const lazySrcDetails = document.getElementById("bench-source-disclosure");
+    if (lazySrcDetails && found.source_url) {
+      let srcLoaded = false;
+      lazySrcDetails.addEventListener("toggle", async () => {
+        if (!lazySrcDetails.open || srcLoaded) return;
+        srcLoaded = true;
+        const codeHost = document.getElementById("bench-source-code");
+        if (!codeHost) return;
+        try {
+          const resp = await fetch(found.source_url);
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const text = await resp.text();
+          codeHost.innerHTML = renderCodeBlock(text.replace(/\s+$/, ""), 1);
+        } catch (err) {
+          codeHost.innerHTML = `<p class="muted" style="margin:0;font-size:0.82rem;">Failed to load source: ${esc(err.message)}. <a href="${esc(found.source_url)}">Open raw file →</a></p>`;
+        }
+      });
+    }
 
     // Lazy-load ONLY this benchmark's per-benchmark ASM JSON (never blocks timing!)
     const asmRoot = document.getElementById("asm-viewer-root");

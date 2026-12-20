@@ -4,3 +4,6 @@
 /assets/fonts/*
   ! Cache-Control
   Cache-Control: public, max-age=31536000, immutable
+
+/sources/*
+  Content-Type: text/plain; charset=utf-8

@@ -185,10 +185,10 @@ window.PyJIT = (function () {
 
     const lanes = [
       {
-        group: "vs frozen CPython 3.16 main-bolt (3a440b65695)",
+        group: pp.baseline_group || `vs ${pp.baseline_label || "frozen CPython 3.16 main-bolt"}`,
         id: "pyperformance",
         label: `pyperformance (${pp.completed})`,
-        sub: pp.baseline_date ? `baseline ${pp.baseline_date}` : "Iter 30 baseline",
+        sub: pp.baseline_date ? `baseline ${pp.baseline_date}` : (pp.baseline_short || "baseline"),
         geomean: pp.geomean,
         height: 82,
         shape: "circle",
@@ -210,7 +210,7 @@ window.PyJIT = (function () {
         })),
       },
       {
-        group: "vs frozen CPython 3.16 main-bolt (3a440b65695)",
+        group: a16.baseline_group || `vs ${a16.baseline_label || "frozen CPython 3.16 main-bolt"}`,
         id: "apps16",
         label: `Apps-16 (${a16.count})`,
         sub: "Iter 20 baseline · 13 overlap",
@@ -235,7 +235,7 @@ window.PyJIT = (function () {
         })),
       },
       {
-        group: "vs frozen official CPython 3.15.1 BOLT (older release)",
+        group: r8.baseline_group || `vs ${r8.baseline_label || "baseline"}`,
         id: "real8",
         label: `Real-8 (${r8.count})`,
         sub: "containerized apps",
@@ -260,7 +260,7 @@ window.PyJIT = (function () {
         })),
       },
       {
-        group: "vs frozen official CPython 3.15.1 BOLT (older release)",
+        group: sc.baseline_group || `vs ${sc.baseline_label || "baseline"}`,
         id: "showcase",
         label: `Showcase (${sc.count})`,
         sub: "selected loops, not representative",
@@ -396,9 +396,10 @@ window.PyJIT = (function () {
           const labelPts = [placed[0], placed[1], placed[placed.length - 2], placed[placed.length - 1]];
           dotLabels = labelPts
             .map((p, idx) => {
-              const anchor = idx < 2 ? "start" : "end";
-              const dx = idx < 2 ? 6 : -6;
-              const dy = idx % 2 === 0 ? -7 : 12;
+              // Place 2nd slowest (idx 1) to the left into open space so it never collides with dense red cluster
+              const anchor = idx === 0 ? "start" : "end";
+              const dx = idx === 0 ? 7 : -7;
+              const dy = idx === 1 ? 3 : idx % 2 === 0 ? -8 : 13;
               return `<text x="${(p.x + dx).toFixed(1)}" y="${(p.y + dy).toFixed(1)}" text-anchor="${anchor}" fill="var(--text-muted)" font-family="var(--mono)" font-size="9" pointer-events="none">${esc(p.row.name)}</text>`;
             })
             .join("");
@@ -438,10 +439,11 @@ window.PyJIT = (function () {
       })
       .join("");
 
+    const totalCount = lanes.reduce((acc, l) => acc + l.rows.length, 0);
     const controlsHtml = showControls
       ? `<div class="lanes-toolbar">
           <div class="pill-bar" style="margin:0;">
-            <button type="button" class="pill active" data-lfilter="all">All (150)</button>
+            <button type="button" class="pill active" data-lfilter="all">All (${totalCount})</button>
             <button type="button" class="pill" data-lfilter="slower">Slower (&lt; 1×)</button>
             <button type="button" class="pill" data-lfilter="asm">Has ASM</button>
           </div>

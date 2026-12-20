@@ -380,7 +380,7 @@ window.PyJITAsm = (function () {
 
       const unitSelectorHtml =
         units.length > 1
-          ? `<label class="asm-unit-select-wrap"><span class="muted">Unit:</span><select class="select-input asm-unit-select">${unitOptions}</select></label>`
+          ? `<label class="asm-unit-select-wrap"><span class="muted">Unit:</span><select class="select-input asm-unit-select" title="${esc(u.qualname)}">${unitOptions}</select></label>`
           : `<code class="asm-unit-name">${esc(u.qualname)}</code>`;
 
       const lensItems = (u.tag_inventory || []).slice(0, 14);

@@ -100,6 +100,85 @@ SHOWCASE_SOURCE_SYMBOLS: dict[str, list[str]] = {
     "bytecode_vm_and_expr_eval": ["_run_vm", "_ExprEvaluator", "run_bytecode_vm_and_expr_eval"],
 }
 
+PYPERF_GITHUB_BASE = "https://github.com/python/pyperformance/blob/main/pyperformance/data-files/benchmarks"
+
+PYPERF_RESULT_BM_DIRS: dict[str, str] = {
+    "many_optionals": "bm_argparse",
+    "subparsers": "bm_argparse",
+    "async_tree_none": "bm_async_tree",
+    "async_tree_none_tg": "bm_async_tree",
+    "base64_small": "bm_base64",
+    "base64_large": "bm_base64",
+    "urlsafe_base64_small": "bm_base64",
+    "base32_small": "bm_base64",
+    "base32_large": "bm_base64",
+    "base16_small": "bm_base64",
+    "base16_large": "bm_base64",
+    "ascii85_small": "bm_base64",
+    "ascii85_large": "bm_base64",
+    "base85_small": "bm_base64",
+    "base85_large": "bm_base64",
+    "bench_mp_pool": "bm_concurrent_imap",
+    "bench_thread_pool": "bm_concurrent_imap",
+    "deepcopy": "bm_deepcopy",
+    "deepcopy_reduce": "bm_deepcopy",
+    "deepcopy_memo": "bm_deepcopy",
+    "create_gc_cycles": "bm_gc_collect",
+    "logging_format": "bm_logging",
+    "logging_silent": "bm_logging",
+    "logging_simple": "bm_logging",
+    "shortest_path": "bm_networkx",
+    "connected_components": "bm_networkx",
+    "k_core": "bm_networkx",
+    "pprint_safe_repr": "bm_pprint",
+    "pprint_pformat": "bm_pprint",
+    "scimark_fft": "bm_scimark",
+    "scimark_lu": "bm_scimark",
+    "scimark_monte_carlo": "bm_scimark",
+    "scimark_sor": "bm_scimark",
+    "scimark_sparse_mat_mult": "bm_scimark",
+    "sqlglot_v2_normalize": "bm_sqlglot_v2",
+    "sympy_expand": "bm_sympy",
+    "sympy_integrate": "bm_sympy",
+    "sympy_sum": "bm_sympy",
+    "sympy_str": "bm_sympy",
+    "xdsl_constant_fold": "bm_xdsl",
+    "xml_etree_parse": "bm_xml_etree",
+    "xml_etree_iterparse": "bm_xml_etree",
+    "xml_etree_generate": "bm_xml_etree",
+    "xml_etree_process": "bm_xml_etree",
+}
+
+APPS16_BM_DIRS: dict[str, str] = {
+    "django_template": "bm_django_template",
+    "mako": "bm_mako",
+    "genshi_xml": "bm_genshi",
+    "genshi_text": "bm_genshi",
+    "chameleon": "bm_chameleon",
+    "sympy_expand": "bm_sympy",
+    "sympy_integrate": "bm_sympy",
+    "sqlalchemy_declarative": "bm_sqlalchemy_declarative",
+    "sqlalchemy_imperative": "bm_sqlalchemy_imperative",
+    "docutils": "bm_docutils",
+    "html5lib": "bm_html5lib",
+    "tomli_loads": "bm_tomli_loads",
+    "sqlglot_parse": "bm_sqlglot_v2",
+    "sqlglot_transpile": "bm_sqlglot_v2",
+    "sqlglot_optimize": "bm_sqlglot_v2",
+    "hexiom": "bm_hexiom",
+    "pyflate": "bm_pyflate",
+    "mdp": "bm_mdp",
+    "pprint_pformat": "bm_pprint",
+    "argparse_many_optionals": "bm_argparse",
+    "argparse_subparsers": "bm_argparse",
+    "bpe_tokeniser": "bm_bpe_tokeniser",
+    "typing_runtime_protocols": "bm_typing_runtime_protocols",
+    "networkx_shortest_path": "bm_networkx",
+    "networkx_k_core": "bm_networkx",
+    "dulwich_log": "bm_dulwich_log",
+    "pathlib": "bm_pathlib",
+}
+
 # ---------------------------------------------------------------------------
 # Fresh Iter 36 (6b99a045330) empirical 4-mode probes & PMU findings
 # Directly transcribed from iter36_slowdown_telemetry_analysis.md (CPU 15).
@@ -509,17 +588,78 @@ def infer_pyperf_category(name: str, tags: list[str]) -> str:
 
 def extract_mode_digests(raw_runs_entry: dict[str, Any] | None) -> dict[str, str | None]:
     if not isinstance(raw_runs_entry, dict):
-        return {"cpython_315": None, "pyjit_trace_on": None, "pyjit_trace_off": None}
-    out: dict[str, str | None] = {}
-    for mode in ("cpython_315", "pyjit_trace_on", "pyjit_trace_off"):
-        runs = raw_runs_entry.get(mode) or []
-        d = None
-        for r in runs:
-            if isinstance(r, dict) and r.get("digest"):
-                d = str(r["digest"])
-                break
-        out[mode] = d
-    return out
+        return {"baseline": None, "cpython_315": None, "pyjit_trace_on": None, "pyjit_trace_off": None}
+
+    def first_digest(mode_keys: tuple[str, ...]) -> str | None:
+        for mk in mode_keys:
+            runs = raw_runs_entry.get(mk) or []
+            for r in runs:
+                if isinstance(r, dict) and r.get("digest"):
+                    return str(r["digest"])
+        return None
+
+    base_d = first_digest(("baseline", "cpython_main_bolt", "main_bolt", "cpython_316", "cpython_315"))
+    return {
+        "baseline": base_d,
+        "cpython_315": base_d,
+        "pyjit_trace_on": first_digest(("pyjit_trace_on",)),
+        "pyjit_trace_off": first_digest(("pyjit_trace_off",)),
+    }
+
+
+def _resolve_container_baseline_meta(raw: dict[str, Any], suite_kind: str) -> dict[str, str]:
+    """Derive transparent baseline labels from raw Real-8/Showcase JSON metadata."""
+    raw_lbl = str(raw.get("baseline_label") or "").strip()
+    raw_mode = str(raw.get("baseline_mode") or raw.get("baseline_binary") or "").strip().lower()
+    raw_commit = str(raw.get("baseline_commit") or "").strip()
+    is_main_bolt = (
+        "main-bolt" in raw_lbl.lower()
+        or "main_bolt" in raw_lbl.lower()
+        or "3.16" in raw_lbl
+        or "main-bolt" in raw_mode
+        or "main_bolt" in raw_mode
+    )
+
+    if is_main_bolt:
+        commit_suffix = f" ({raw_commit[:11]})" if raw_commit else ""
+        label = raw_lbl or f"local upstream CPython 3.16 main-bolt{commit_suffix}"
+        short = str(raw.get("baseline_short") or "CPython 3.16 main-bolt")
+        col = str(raw.get("baseline_col") or "main-bolt")
+        group = str(raw.get("baseline_group") or "vs frozen CPython 3.16 main-bolt (3a440b65695)")
+        if suite_kind == "showcase":
+            note = f"5 loops selected to exercise the Method-JIT vs {label}; not representative."
+        else:
+            note = f"Compared against {label}."
+        return {
+            "baseline_label": label,
+            "baseline_short": short,
+            "baseline_col": col,
+            "baseline_group": group,
+            "baseline_note": note,
+        }
+
+    label = raw_lbl or "frozen official CPython 3.15.1 BOLT"
+    short = str(raw.get("baseline_short") or "CPython 3.15.1 BOLT")
+    col = str(raw.get("baseline_col") or "CPy 3.15.1")
+    group = str(raw.get("baseline_group") or "vs frozen official CPython 3.15.1 BOLT (older release)")
+    if suite_kind == "showcase":
+        note = f"5 loops selected to exercise the Method-JIT vs {label}; not representative."
+    else:
+        note = f"Compared against {label} (older release than PyJIT 3.16)."
+    return {
+        "baseline_label": label,
+        "baseline_short": short,
+        "baseline_col": col,
+        "baseline_group": group,
+        "baseline_note": note,
+    }
+
+
+def _pick_first_float(obj: dict[str, Any], keys: tuple[str, ...]) -> float:
+    for k in keys:
+        if k in obj and obj[k] is not None:
+            return float(obj[k])
+    raise KeyError(f"None of {keys} present in {sorted(obj.keys())}")
 
 
 def normalize_iter_tag(raw: str | int) -> tuple[str, str]:
@@ -654,6 +794,9 @@ def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries:
     return {
         "count": len(rows),
         "baseline_label": "frozen CPython 3.16 main-bolt (Iter 20 baseline)",
+        "baseline_short": "CPython 3.16 main-bolt (iter20)",
+        "baseline_col": "main-bolt",
+        "baseline_group": "vs frozen CPython 3.16 main-bolt (3a440b65695)",
         "baseline_note": f"Baselines (main_bolt, base_gcc) are frozen from Iter 20; PyJIT runs are Iter {iter_num}. 13 of 16 benchmarks also appear in pyperformance 1.14.0.",
         "baseline_files": {"main_bolt": mb_path.name, "base_gcc": bg_path.name},
         "candidate_files": {"bolt_on": on_path.name, "bolt_off": off_path.name, "gcc_on": gcc_path.name},
@@ -681,14 +824,14 @@ def build_real8(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) -> di
     for item in raw["summary"]:
         name = item["benchmark"]
         digests = extract_mode_digests(raw_runs.get(name))
-        d_cpy, d_on, d_off = digests["cpython_315"], digests["pyjit_trace_on"], digests["pyjit_trace_off"]
-        verified_match = bool(d_cpy and d_on and d_off and d_cpy == d_on == d_off)
+        d_base, d_on, d_off = digests["baseline"], digests["pyjit_trace_on"], digests["pyjit_trace_off"]
+        verified_match = bool(d_base and d_on and d_off and d_base == d_on == d_off)
 
         stages_list: list[dict[str, Any]] = []
         best_py_stage: dict[str, Any] | None = None
         for sname, sdata in item.get("stages", {}).items():
             is_py = sname.startswith("python_") or "jinja2" in sname
-            cpy_s = float(sdata["cpython_315_s"])
+            cpy_s = _pick_first_float(sdata, ("baseline_s", "main_bolt_s", "cpython_main_bolt_s", "cpython_316_s", "cpython_315_s"))
             on_s = float(sdata["pyjit_trace_on_s"])
             off_s = float(sdata["pyjit_trace_off_s"])
             entry = {
@@ -707,7 +850,8 @@ def build_real8(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) -> di
                 if best_py_stage is None or entry["speedup_trace_on"] > best_py_stage["speedup_trace_on"]:
                     best_py_stage = entry
 
-        cpy_rss = float(item["cpython_315_rss_mb"])
+        base_med = _pick_first_float(item, ("baseline_median_s", "main_bolt_median_s", "cpython_main_bolt_median_s", "cpython_316_median_s", "cpython_315_median_s"))
+        cpy_rss = _pick_first_float(item, ("baseline_rss_mb", "main_bolt_rss_mb", "cpython_main_bolt_rss_mb", "cpython_316_rss_mb", "cpython_315_rss_mb"))
         jit_rss = float(item["pyjit_trace_on_rss_mb"])
         jit_off_rss = float(item["pyjit_trace_off_rss_mb"]) if "pyjit_trace_off_rss_mb" in item else None
         sp_on = float(item["speedup_trace_on"])
@@ -716,13 +860,13 @@ def build_real8(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) -> di
             "label": BENCH_LABELS.get(name, name),
             "description": BENCH_DESCRIPTIONS.get(name, ""),
             "ratio": sp_on,
-            "baseline_s": float(item["cpython_315_median_s"]),
+            "baseline_s": base_med,
             "pyjit_s": float(item["pyjit_trace_on_median_s"]),
             "digest": d_on or item.get("digest", ""),
             "digests": digests,
             "digest_match": verified_match,
             "ops_unit": item.get("ops_unit", ""),
-            "cpython_s": float(item["cpython_315_median_s"]),
+            "cpython_s": base_med,
             "pyjit_on_s": float(item["pyjit_trace_on_median_s"]),
             "pyjit_off_s": float(item["pyjit_trace_off_median_s"]),
             "speedup_trace_on": sp_on,
@@ -740,10 +884,10 @@ def build_real8(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) -> di
         rows.append(row)
 
     rows.sort(key=lambda r: r["speedup_trace_on"], reverse=True)
+    bmeta = _resolve_container_baseline_meta(raw, "real8")
     return {
         "count": len(rows),
-        "baseline_label": "frozen official CPython 3.15.1 BOLT",
-        "baseline_note": "Compared against frozen official CPython 3.15.1 BOLT (older release than PyJIT 3.16).",
+        **bmeta,
         "candidate_file": raw_path.name,
         "wins": sum(1 for r in rows if r["speedup_trace_on"] >= 1.0),
         "sha_verified": sum(1 for r in rows if r["digest_match"]),
@@ -765,9 +909,10 @@ def build_showcase(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) ->
     for item in raw["summary"]:
         name = item["benchmark"]
         digests = extract_mode_digests(raw_runs.get(name))
-        d_cpy, d_on, d_off = digests["cpython_315"], digests["pyjit_trace_on"], digests["pyjit_trace_off"]
-        verified_match = bool(d_cpy and d_on and d_off and d_cpy == d_on == d_off)
-        cpy_rss = float(item["cpython_315_rss_mb"])
+        d_base, d_on, d_off = digests["baseline"], digests["pyjit_trace_on"], digests["pyjit_trace_off"]
+        verified_match = bool(d_base and d_on and d_off and d_base == d_on == d_off)
+        base_med = _pick_first_float(item, ("baseline_median_s", "main_bolt_median_s", "cpython_main_bolt_median_s", "cpython_316_median_s", "cpython_315_median_s"))
+        cpy_rss = _pick_first_float(item, ("baseline_rss_mb", "main_bolt_rss_mb", "cpython_main_bolt_rss_mb", "cpython_316_rss_mb", "cpython_315_rss_mb"))
         jit_rss = float(item["pyjit_trace_on_rss_mb"])
         jit_off_rss = float(item["pyjit_trace_off_rss_mb"]) if "pyjit_trace_off_rss_mb" in item else None
         sp_on = float(item["speedup_trace_on"])
@@ -777,13 +922,13 @@ def build_showcase(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) ->
             "description": BENCH_DESCRIPTIONS.get(name, ""),
             "category": item["category"],
             "ratio": sp_on,
-            "baseline_s": float(item["cpython_315_median_s"]),
+            "baseline_s": base_med,
             "pyjit_s": float(item["pyjit_trace_on_median_s"]),
             "digest": d_on or item.get("digest", ""),
             "digests": digests,
             "digest_match": verified_match,
             "ops_unit": item.get("ops_unit", ""),
-            "cpython_s": float(item["cpython_315_median_s"]),
+            "cpython_s": base_med,
             "pyjit_on_s": float(item["pyjit_trace_on_median_s"]),
             "pyjit_off_s": float(item["pyjit_trace_off_median_s"]),
             "speedup_trace_on": sp_on,
@@ -798,10 +943,10 @@ def build_showcase(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) ->
         rows.append(row)
 
     rows.sort(key=lambda r: r["speedup_trace_on"], reverse=True)
+    bmeta = _resolve_container_baseline_meta(raw, "showcase")
     return {
         "count": len(rows),
-        "baseline_label": "frozen official CPython 3.15.1 BOLT",
-        "baseline_note": "5 loops selected to exercise the Method-JIT vs frozen official CPython 3.15.1 BOLT; not representative.",
+        **bmeta,
         "candidate_file": raw_path.name,
         "wins": sum(1 for r in rows if r["speedup_trace_on"] >= 1.0),
         "sha_verified": sum(1 for r in rows if r["digest_match"]),
@@ -909,6 +1054,9 @@ def build_pyperformance(scratch: Path, iter_tag: str, asm_entries: dict[str, Any
             "fastapi_http": "Skipped on PyJIT: upstream pydantic-core 2.50.5 required vs ported 2.50.0. (genshi fails on both builds.)",
         },
         "baseline_label": f"frozen upstream CPython 3.16 main-bolt (3a440b65695, {mb_iter}, {baseline_date})",
+        "baseline_short": f"CPython 3.16 main-bolt ({mb_iter})",
+        "baseline_col": "main-bolt",
+        "baseline_group": "vs frozen CPython 3.16 main-bolt (3a440b65695)",
         "baseline_file": mb_path.name,
         "baseline_iter": mb_iter,
         "baseline_date": baseline_date,
@@ -1108,6 +1256,102 @@ def extract_sources() -> dict[str, Any]:
     return sources
 
 
+def resolve_pyperf_source_dirs() -> tuple[Path, dict[str, Path]]:
+    """Locate pyperformance data-files/benchmarks dir and map target -> run_benchmark.py."""
+    bm_dir: Path | None = None
+    manifest_targets: dict[str, Path] = {}
+
+    # 1. Try uv-managed pyperformance package (exact manifest mapping)
+    try:
+        out_json = subprocess.check_output(
+            [
+                "uv", "run", "--no-project", "--with", "pyperformance",
+                "python3", "-c",
+                (
+                    "import json, pathlib, pyperformance._manifest as pm; "
+                    "d = pathlib.Path(pm.__file__).parent / 'data-files' / 'benchmarks'; "
+                    "m = pm.load_manifest(d / 'MANIFEST'); "
+                    "print(json.dumps({'dir': str(d), 'targets': {b.name: str(b.runscript) for b in m.benchmarks}}))"
+                ),
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=25,
+        )
+        parsed = json.loads(out_json)
+        cand = Path(parsed["dir"])
+        if (cand / "MANIFEST").is_file():
+            bm_dir = cand
+            manifest_targets = {k: Path(v) for k, v in parsed["targets"].items()}
+    except Exception:
+        pass
+
+    # 2. Fallback: scan local uv cache for pyperformance data-files/benchmarks
+    if bm_dir is None:
+        uv_cache = Path.home() / ".cache" / "uv" / "archive-v0"
+        if uv_cache.is_dir():
+            for cand in sorted(uv_cache.glob("*/**/pyperformance/data-files/benchmarks")):
+                if (cand / "MANIFEST").is_file():
+                    bm_dir = cand
+                    break
+
+    if bm_dir is None:
+        raise FileNotFoundError("Could not locate pyperformance data-files/benchmarks directory")
+    return bm_dir, manifest_targets
+
+
+def export_benchmark_sources(out_dir: Path, suites_obj: dict[str, Any]) -> int:
+    """Export exact read-only Python source files to /sources/<suite>/<name>.py for all benchmarks."""
+    bm_dir, pyperf_targets = resolve_pyperf_source_dirs()
+    sources_root = out_dir / "sources"
+    exported = 0
+
+    for suite_key, suite_obj in suites_obj.items():
+        suite_dir = sources_root / suite_key
+        suite_dir.mkdir(parents=True, exist_ok=True)
+        for row in suite_obj.get("rows", []):
+            name = row["name"]
+            src_path: Path | None = None
+            rel_display = ""
+            upstream_url: str | None = None
+
+            if suite_key == "pyperformance":
+                if name in pyperf_targets and pyperf_targets[name].is_file():
+                    src_path = pyperf_targets[name]
+                    bdir = src_path.parent.name
+                else:
+                    bdir = PYPERF_RESULT_BM_DIRS.get(name, f"bm_{name}")
+                    src_path = bm_dir / bdir / "run_benchmark.py"
+                rel_display = f"pyperformance/data-files/benchmarks/{bdir}/{src_path.name}"
+                upstream_url = f"{PYPERF_GITHUB_BASE}/{bdir}/{src_path.name}"
+            elif suite_key == "apps16":
+                bdir = APPS16_BM_DIRS.get(name, f"bm_{name}")
+                src_path = bm_dir / bdir / "run_benchmark.py"
+                rel_display = f"pyperformance/data-files/benchmarks/{bdir}/run_benchmark.py"
+                upstream_url = f"{PYPERF_GITHUB_BASE}/{bdir}/run_benchmark.py"
+            elif suite_key == "real8":
+                src_path = BENCH_ROOT / name / "bench.py"
+                rel_display = f"pyjit/ports/benchmarks/{name}/bench.py"
+            elif suite_key == "showcase":
+                src_path = BENCH_ROOT / "jit_showcase" / "bench_showcase.py"
+                rel_display = "pyjit/ports/benchmarks/jit_showcase/bench_showcase.py"
+
+            if src_path is None or not src_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing benchmark source file for {suite_key}/{name}: {src_path}"
+                )
+
+            dest = suite_dir / f"{name}.py"
+            shutil.copy2(src_path, dest)
+            row["source_url"] = f"/sources/{suite_key}/{name}.py"
+            row["source_file"] = rel_display
+            row["upstream_source_url"] = upstream_url
+            exported += 1
+
+    print(f"  [sources] exported {exported} static benchmark Python source files to {sources_root}")
+    return exported
+
+
 def render_benchmark_detail_shell(
     bench_name: str | None,
     iteration: str | int,
@@ -1181,6 +1425,18 @@ def validate_staging_output(out_dir: Path, bundle: dict[str, Any], asm_index: di
     if len(all_keys) != len(set(all_keys)):
         raise AssertionError("Duplicate composite suite__name keys detected")
 
+    # Verify every suite row has an exported, non-empty Python source file
+    source_count = 0
+    for sk, sobj in suites.items():
+        for r in sobj["rows"]:
+            surl = r.get("source_url") or ""
+            if not surl.startswith(f"/sources/{sk}/") or not surl.endswith(".py"):
+                raise AssertionError(f"Invalid source_url for {r['key']}: {surl!r}")
+            sfpath = out_dir / surl.lstrip("/")
+            if not sfpath.is_file() or sfpath.stat().st_size == 0:
+                raise AssertionError(f"Missing or empty exported source file for {r['key']}: {sfpath}")
+            source_count += 1
+
     # Verify asm_index covers every suite row and every file exists
     idx_entries = asm_index.get("entries") or {}
     missing_asm = [k for k in all_keys if k not in idx_entries]
@@ -1205,6 +1461,7 @@ def validate_staging_output(out_dir: Path, bundle: dict[str, Any], asm_index: di
 
     print(
         f"  [verify] {len(all_keys)} suite rows ({len(all_names)} unique names, {len(all_keys) - len(all_names)} overlapping) | "
+        f"Sources: {source_count}/{len(all_keys)} | "
         f"ASM index: {len(idx_entries)} entries ({asm_index.get('status_counts')}) | "
         f"Largest asset: {largest_p.name if largest_p else '-'} ({largest_sz / 1024:.1f} KiB)"
     )
@@ -1304,12 +1561,36 @@ def build_site(
         "real8": real8,
         "showcase": showcase,
     }
+    export_benchmark_sources(out_dir, suites_obj)
     explanations = build_explanations(iter_tag, commit, suites_obj, asm_entries, run_order_stats)
     releases_snap = load_releases_snapshot(r2_staging)
 
     real8_rss_deltas = [r["rss_delta_mb"] for r in real8["rows"]]
     sc_rss_pos = [r["rss_delta_mb"] for r in showcase["rows"] if r["rss_delta_mb"] > 0]
     fk_row = next((r for r in showcase["rows"] if r["name"] == "fixed_key_dict_marshal"), None)
+
+    r8_base_short = real8.get("baseline_short", "CPython 3.15.1 BOLT")
+    sc_base_short = showcase.get("baseline_short", "CPython 3.15.1 BOLT")
+    container_same_base = r8_base_short == sc_base_short
+    container_verif_base = r8_base_short if container_same_base else f"{r8_base_short} / {sc_base_short}"
+
+    method_baselines: list[dict[str, str]] = [
+        {
+            "label": "pyperformance & Apps-16 baseline",
+            "detail": (
+                f"Frozen upstream CPython 3.16 main-bolt (3a440b65695, Clang 21.1.8 + Full-LTO + PGO + BOLT) — "
+                f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; {apps16['baseline_files']['main_bolt']} for Apps-16."
+            ),
+        },
+        {
+            "label": "Real-8 & Showcase baseline",
+            "detail": (
+                f"{real8['baseline_label']} — used for Real-8 ({real8['candidate_file']}) and Showcase ({showcase['candidate_file']})."
+                if container_same_base
+                else f"Real-8: {real8['baseline_label']}; Showcase: {showcase['baseline_label']}."
+            ),
+        },
+    ]
 
     bundle = {
         "meta": {
@@ -1330,17 +1611,17 @@ def build_site(
         "methodology": {
             "cpu": "Isolated quiet CPU core (CPU 15, bench.slice, <15% host CPU gate, Ryzen 7 3800X)",
             "hashseed": "PYTHONHASHSEED=0",
+            "baselines": method_baselines,
             "baseline_main_bolt": (
                 f"Frozen upstream CPython 3.16 main-bolt (3a440b65695, Clang 21.1.8 + Full-LTO + PGO + BOLT) — "
-                f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; iter20_16_main_bolt.json for Apps-16."
+                f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; {apps16['baseline_files']['main_bolt']} for Apps-16."
             ),
             "baseline_315_bolt": (
-                "Frozen official CPython 3.15.1 BOLT (Clang + tail-call + Full-LTO + PGO + BOLT + mimalloc) — "
-                "used for Real-8 and Pure JIT Showcase (older release than PyJIT 3.16)."
+                f"{real8['baseline_label']} — used for Real-8 and Pure JIT Showcase."
             ),
-            "baseline_default": "Frozen CPython 3.16 GCC -O3 build (iter20_16_base_gcc.json, 14 common apps; missing _sqlite3/_bz2).",
+            "baseline_default": f"Frozen CPython 3.16 GCC -O3 build ({apps16['baseline_files']['base_gcc']}, 14 common apps; missing _sqlite3/_bz2).",
             "pyjit_build": f"PyJIT 3.16 ({iter_tag}, {commit}) — NaN-boxed PyValue + Register-IR + Tier-1/2 Method-JIT + Trace-JIT (Clang + Full-LTO + PGO + BOLT -hugify).",
-            "verification": "3-way SHA-256 output digests verified across CPython 3.15.1, PyJIT +Tr, and PyJIT -Tr on 8/8 Real-8 apps and 5/5 Showcase kernels.",
+            "verification": f"3-way SHA-256 output digests verified across {container_verif_base}, PyJIT +Tr, and PyJIT -Tr on {real8['sha_verified']}/{real8['count']} Real-8 apps and {showcase['sha_verified']}/{showcase['count']} Showcase kernels.",
             "memory_summary": {
                 "real8_higher_count": sum(1 for d in real8_rss_deltas if d > 0),
                 "real8_total": len(real8_rss_deltas),
@@ -1405,19 +1686,24 @@ def main() -> int:
     parser.add_argument("--data-dir", "--scratch-dir", dest="data_dir", type=Path, default=DEFAULT_SCRATCH)
     parser.add_argument("--python", "--pyjit-bin", dest="python_bin", type=Path, default=DEFAULT_PYJIT_BIN)
     parser.add_argument("--r2-staging", type=Path, default=DEFAULT_R2_STAGING)
-    parser.add_argument("--capture-dir", type=Path, default=DEFAULT_CAPTURE_DIR)
+    parser.add_argument("--capture-dir", type=Path, default=None)
     parser.add_argument("--capture", action="store_true", help="Run capture_bench_profiles.py before exporting")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     args = parser.parse_args()
 
     iter_tag, iter_num = normalize_iter_tag(args.iter_spec)
     commit = detect_pyjit_commit(args.python_bin) if args.commit == "auto" else args.commit
+    if args.capture_dir is not None:
+        capture_dir = args.capture_dir
+    else:
+        iter_cap = args.data_dir / f"site_capture_{iter_tag}"
+        capture_dir = iter_cap if iter_cap.is_dir() else DEFAULT_CAPTURE_DIR
 
     build_site(
         scratch=args.data_dir,
         pyjit_bin=args.python_bin,
         r2_staging=args.r2_staging,
-        capture_dir=args.capture_dir,
+        capture_dir=capture_dir,
         out_dir=args.out,
         iter_tag=iter_tag,
         iteration=iter_num,

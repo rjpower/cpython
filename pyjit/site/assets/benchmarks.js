@@ -99,6 +99,11 @@
     return `<span class="muted">—</span>`;
   }
 
+  function renderSourceCell(r) {
+    if (!r.source_url) return `<span class="muted">—</span>`;
+    return `<a class="badge" href="${esc(r.source_url)}" data-bench-source-link title="View benchmark Python source: ${esc(r.source_file || r.name)}">.py</a>`;
+  }
+
   function renderDigestBadge(row, suiteKey) {
     const ok = row.digest_match === true;
     const label = ok ? "3/3 match" : row.digest ? "Mismatch" : "No digest";
@@ -106,19 +111,21 @@
     return `<button type="button" class="${cls}" data-sha-suite="${esc(suiteKey)}" data-sha-name="${esc(row.name)}">${label}</button>`;
   }
 
-  function showShaModal(row) {
+  function showShaModal(row, suiteObj) {
     const dlg = document.getElementById("sha-dialog");
     const digs = row.digests || {};
     const allMatch = row.digest_match === true;
+    const baseShort = (suiteObj && (suiteObj.baseline_short || suiteObj.baseline_label)) || "Baseline";
+    const baseDigest = digs.baseline || digs.cpython_315 || "—";
     document.getElementById("sha-title").textContent = `${row.name} — SHA-256 Digests`;
     document.getElementById("sha-body").textContent = allMatch
-      ? "CPython 3.15.1, PyJIT +Tr, and PyJIT -Tr produced identical output digests."
+      ? `${baseShort}, PyJIT +Tr, and PyJIT -Tr produced identical output digests.`
       : "Digests missing or mismatched.";
     document.getElementById("sha-digests-table").innerHTML = `
       <table class="data-table" style="font-size:0.8rem;">
         <thead><tr><th>Configuration</th><th>SHA-256</th></tr></thead>
         <tbody>
-          <tr><td>CPython 3.15.1 BOLT</td><td class="mono break-any">${esc(digs.cpython_315 || "—")}</td></tr>
+          <tr><td>${esc(baseShort)}</td><td class="mono break-any">${esc(baseDigest)}</td></tr>
           <tr><td>PyJIT 3.16 BOLT (+Tr)</td><td class="mono break-any">${esc(digs.pyjit_trace_on || "—")}</td></tr>
           <tr><td>PyJIT 3.16 BOLT (-Tr)</td><td class="mono break-any">${esc(digs.pyjit_trace_off || "—")}</td></tr>
         </tbody>
@@ -128,8 +135,18 @@
   }
 
   function renderTabs() {
+    const tabLabels = data && data.suites
+      ? {
+          pyperformance: `pyperformance 1.14.0 (${data.suites.pyperformance.completed})`,
+          apps16: `Apps-16 (${data.suites.apps16.count})`,
+          real8: `Real-8 Containers (${data.suites.real8.count})`,
+          showcase: `Pure JIT Showcase (${data.suites.showcase.count})`,
+        }
+      : {};
     document.querySelectorAll(".tab-btn[data-suite]").forEach((btn) => {
-      const active = btn.dataset.suite === state.suite;
+      const sk = btn.dataset.suite;
+      if (tabLabels[sk]) btn.textContent = tabLabels[sk];
+      const active = sk === state.suite;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
     });
@@ -158,6 +175,7 @@
       return (a.speedup_trace_on - b.speedup_trace_on) * mul;
     });
 
+    const baseCol = sc.baseline_col || sc.baseline_short || "Baseline";
     const rowsHtml = rows
       .map(
         (r) => `<tr>
@@ -168,6 +186,7 @@
           <td class="num ${speedupClass(r.speedup_trace_off)}">${fmtX(r.speedup_trace_off)}</td>
           <td class="num">${r.cpython_rss_mb.toFixed(1)} → ${r.pyjit_rss_mb.toFixed(1)} MiB <span class="${r.rss_delta_mb < 0 ? "speedup-pos" : "muted"}">(${r.rss_delta_mb >= 0 ? "+" : ""}${r.rss_delta_mb.toFixed(1)})</span></td>
           <td>${renderDigestBadge(r, "showcase")}</td>
+          <td>${renderSourceCell(r)}</td>
           <td>${renderAsmCell(r)}</td>
         </tr>`,
       )
@@ -178,12 +197,13 @@
         <thead>
           <tr>
             <th class="sortable ${state.sortKey === "name" ? "sort-active" : ""}" data-sort="name">Kernel${sortIndicator("name")}</th>
-            <th class="num sortable ${state.sortKey === "cpython_s" ? "sort-active" : ""}" data-sort="cpython_s">CPy 3.15.1${sortIndicator("cpython_s")}</th>
+            <th class="num sortable ${state.sortKey === "cpython_s" ? "sort-active" : ""}" data-sort="cpython_s">${esc(baseCol)}${sortIndicator("cpython_s")}</th>
             <th class="num sortable ${state.sortKey === "pyjit_on_s" ? "sort-active" : ""}" data-sort="pyjit_on_s">PyJIT (+Tr)${sortIndicator("pyjit_on_s")}</th>
             <th class="num sortable ${state.sortKey === "speedup" ? "sort-active" : ""}" data-sort="speedup">Ratio (+Tr)${sortIndicator("speedup")}</th>
             <th class="num sortable ${state.sortKey === "speedup_off" ? "sort-active" : ""}" data-sort="speedup_off">Ratio (-Tr)${sortIndicator("speedup_off")}</th>
             <th class="num sortable ${state.sortKey === "rss" ? "sort-active" : ""}" data-sort="rss">Peak RSS${sortIndicator("rss")}</th>
             <th>Digest</th>
+            <th>Source</th>
             <th>Compiler</th>
           </tr>
         </thead>
@@ -194,7 +214,7 @@
             <td class="num speedup-pos">${fmtX(sc.geomean_trace_on)}</td>
             <td class="num speedup-pos">${fmtX(sc.geomean_trace_off)}</td>
             <td class="num">${rssPos.length}/${sc.count} higher RSS</td>
-            <td colspan="2">${sc.sha_verified}/${sc.count} match</td>
+            <td colspan="3">${sc.sha_verified}/${sc.count} match</td>
           </tr>
         </tbody>
       </table>
@@ -225,6 +245,7 @@
       return (a.speedup_trace_on - b.speedup_trace_on) * mul;
     });
 
+    const baseCol = r8.baseline_col || r8.baseline_short || "Baseline";
     const body = rows
       .map((r) => {
         const isOpen = state.expandedReal8.has(r.name);
@@ -241,9 +262,9 @@
               </tr>`,
             )
             .join("");
-          stageRow = `<tr class="stage-detail-row"><td colspan="9">
+          stageRow = `<tr class="stage-detail-row"><td colspan="10">
             <table class="data-table" style="font-size:0.81rem;">
-              <thead><tr><th>Stage</th><th class="num">CPy 3.15.1</th><th class="num">PyJIT (+Tr)</th><th class="num">Ratio (+Tr)</th><th class="num">Ratio (-Tr)</th></tr></thead>
+              <thead><tr><th>Stage</th><th class="num">${esc(baseCol)}</th><th class="num">PyJIT (+Tr)</th><th class="num">Ratio (+Tr)</th><th class="num">Ratio (-Tr)</th></tr></thead>
               <tbody>${stHtml}</tbody>
             </table>
           </td></tr>`;
@@ -256,6 +277,7 @@
           <td class="num ${speedupClass(r.speedup_trace_off)}">${fmtX(r.speedup_trace_off)}</td>
           <td class="num">${r.cpython_rss_mb.toFixed(0)} → ${r.pyjit_rss_mb.toFixed(0)} MiB <span class="muted">(+${r.rss_delta_mb.toFixed(0)})</span></td>
           <td>${renderDigestBadge(r, "real8")}</td>
+          <td>${renderSourceCell(r)}</td>
           <td>${renderAsmCell(r)}</td>
           <td><button type="button" class="copy-btn" data-expand-r8="${esc(r.name)}" aria-expanded="${isOpen ? "true" : "false"}">${isOpen ? "Hide" : `Stages (${r.stages.length})`}</button></td>
         </tr>${stageRow}`;
@@ -267,12 +289,13 @@
         <thead>
           <tr>
             <th class="sortable ${state.sortKey === "name" ? "sort-active" : ""}" data-sort="name">Application${sortIndicator("name")}</th>
-            <th class="num sortable ${state.sortKey === "cpython_s" ? "sort-active" : ""}" data-sort="cpython_s">CPy 3.15.1${sortIndicator("cpython_s")}</th>
+            <th class="num sortable ${state.sortKey === "cpython_s" ? "sort-active" : ""}" data-sort="cpython_s">${esc(baseCol)}${sortIndicator("cpython_s")}</th>
             <th class="num sortable ${state.sortKey === "pyjit_on_s" ? "sort-active" : ""}" data-sort="pyjit_on_s">PyJIT (+Tr)${sortIndicator("pyjit_on_s")}</th>
             <th class="num sortable ${state.sortKey === "speedup" ? "sort-active" : ""}" data-sort="speedup">Ratio (+Tr)${sortIndicator("speedup")}</th>
             <th class="num sortable ${state.sortKey === "speedup_off" ? "sort-active" : ""}" data-sort="speedup_off">Ratio (-Tr)${sortIndicator("speedup_off")}</th>
             <th class="num sortable ${state.sortKey === "rss" ? "sort-active" : ""}" data-sort="rss">Peak RSS${sortIndicator("rss")}</th>
             <th>Digest</th>
+            <th>Source</th>
             <th>Compiler</th>
             <th>Stages</th>
           </tr>
@@ -284,7 +307,7 @@
             <td class="num speedup-pos">${fmtX(r8.geomean_trace_on)}</td>
             <td class="num speedup-pos">${fmtX(r8.geomean_trace_off)}</td>
             <td class="num">${r8.count}/${r8.count} higher RSS</td>
-            <td colspan="3">${r8.sha_verified}/${r8.count} match</td>
+            <td colspan="4">${r8.sha_verified}/${r8.count} match</td>
           </tr>
         </tbody>
       </table>
@@ -352,6 +375,7 @@
           <td class="num ${speedupClass(ratio)}">${fmtX(ratio)}</td>
           <td class="num ${speedupClass(ratio)}">${fmtElapsedDelta(ratio)}</td>
           <td class="num ${speedupClass(r.speedup_vs_main_bolt_off)}">${fmtX(r.speedup_vs_main_bolt_off)}</td>
+          <td>${renderSourceCell(r)}</td>
           <td>${renderAsmCell(r)}</td>
         </tr>`;
       })
@@ -362,11 +386,12 @@
         <thead>
           <tr>
             <th class="sortable ${state.sortKey === "name" ? "sort-active" : ""}" data-sort="name">Benchmark${sortIndicator("name")}</th>
-            <th class="num sortable ${state.sortKey === "base" ? "sort-active" : ""}" data-sort="base">Baseline${sortIndicator("base")}</th>
+            <th class="num sortable ${state.sortKey === "base" ? "sort-active" : ""}" data-sort="base">${esc(useBase ? "GCC -O3" : (a16.baseline_col || "main-bolt"))}${sortIndicator("base")}</th>
             <th class="num sortable ${state.sortKey === "cand" ? "sort-active" : ""}" data-sort="cand">PyJIT${sortIndicator("cand")}</th>
             <th class="num sortable ${state.sortKey === "speedup" ? "sort-active" : ""}" data-sort="speedup">Ratio${sortIndicator("speedup")}</th>
             <th class="num">Time Delta</th>
             <th class="num">BOLT -Tr vs main</th>
+            <th>Source</th>
             <th>Compiler</th>
           </tr>
         </thead>
@@ -377,7 +402,7 @@
             <td class="num speedup-pos">${fmtX(activeGm)}</td>
             <td class="num">${fmtElapsedDelta(activeGm)}</td>
             <td class="num speedup-pos">${fmtX(a16.geomean_vs_main_bolt_off)}</td>
-            <td></td>
+            <td colspan="2"></td>
           </tr>
         </tbody>
       </table>
@@ -457,6 +482,7 @@
       return (a.speedup - b.speedup) * mul;
     });
 
+    const baseCol = pp.baseline_col || "main-bolt";
     const subsetGm = geomean(rows.map((r) => r.speedup));
     const body = rows
       .map((r) => {
@@ -473,6 +499,7 @@
           <td class="num ${speedupClass(r.speedup)}">${fmtX(r.speedup)}</td>
           <td class="num ${speedupClass(r.speedup)}">${fmtElapsedDelta(r.speedup)}</td>
           <td>${diagCell}</td>
+          <td>${renderSourceCell(r)}</td>
           <td>${renderAsmCell(r)}</td>
         </tr>`;
       })
@@ -484,23 +511,24 @@
           <tr>
             <th class="sortable ${state.sortKey === "name" ? "sort-active" : ""}" data-sort="name">Benchmark${sortIndicator("name")}</th>
             <th class="sortable ${state.sortKey === "category" ? "sort-active" : ""}" data-sort="category">Category${sortIndicator("category")}</th>
-            <th class="num sortable ${state.sortKey === "main_bolt_s" ? "sort-active" : ""}" data-sort="main_bolt_s">main-bolt${sortIndicator("main_bolt_s")}</th>
+            <th class="num sortable ${state.sortKey === "main_bolt_s" ? "sort-active" : ""}" data-sort="main_bolt_s">${esc(baseCol)}${sortIndicator("main_bolt_s")}</th>
             <th class="num sortable ${state.sortKey === "pyjit_bolt_on_s" ? "sort-active" : ""}" data-sort="pyjit_bolt_on_s">PyJIT (+Tr)${sortIndicator("pyjit_bolt_on_s")}</th>
             <th class="num sortable ${state.sortKey === "speedup" ? "sort-active" : ""}" data-sort="speedup">Ratio${sortIndicator("speedup")}</th>
             <th class="num">Time Delta</th>
             <th>Diagnosis</th>
+            <th>Source</th>
             <th>Compiler</th>
           </tr>
         </thead>
         <tbody>
-          ${body || '<tr><td colspan="8" class="muted" style="text-align:center;padding:1rem;">No benchmarks match.</td></tr>'}
+          ${body || '<tr><td colspan="9" class="muted" style="text-align:center;padding:1rem;">No benchmarks match.</td></tr>'}
           ${
             rows.length
               ? `<tr class="summary-row">
                   <td colspan="4">Geomean (${rows.length} shown)</td>
                   <td class="num ${speedupClass(subsetGm)}">${fmtX(subsetGm)}</td>
                   <td class="num">${fmtElapsedDelta(subsetGm)}</td>
-                  <td colspan="2"></td>
+                  <td colspan="3"></td>
                 </tr>`
               : ""
           }
@@ -518,10 +546,15 @@
     const m = data.methodology || {};
     const mList = document.getElementById("benchmarks-method-list");
     if (mList) {
+      const baselineItems = Array.isArray(m.baselines) && m.baselines.length
+        ? m.baselines.map((b) => `<strong>${esc(b.label)}:</strong> ${esc(b.detail)}`)
+        : [
+            m.baseline_main_bolt ? `<strong>CPython 3.16 baseline:</strong> ${esc(m.baseline_main_bolt)}` : "",
+            m.baseline_315_bolt ? `<strong>Container suite baseline:</strong> ${esc(m.baseline_315_bolt)}` : "",
+          ].filter(Boolean);
       mList.innerHTML = [
         `<strong>Host:</strong> ${esc(m.cpu)} · <code>${esc(m.hashseed)}</code>`,
-        `<strong>CPython 3.16 baseline:</strong> ${esc(m.baseline_main_bolt)}`,
-        `<strong>CPython 3.15.1 baseline:</strong> ${esc(m.baseline_315_bolt)}`,
+        ...baselineItems,
         `<strong>PyJIT build:</strong> ${esc(m.pyjit_build)}`,
         `<strong>Digests:</strong> ${esc(m.verification)}`,
       ]
@@ -580,8 +613,9 @@
     const shaBtn = e.target.closest("[data-sha-name]");
     if (shaBtn && data) {
       const sk = shaBtn.dataset.shaSuite;
-      const row = (data.suites[sk]?.rows || []).find((r) => r.name === shaBtn.dataset.shaName);
-      if (row) showShaModal(row);
+      const suiteObj = data.suites[sk];
+      const row = (suiteObj?.rows || []).find((r) => r.name === shaBtn.dataset.shaName);
+      if (row) showShaModal(row, suiteObj);
     }
   });
 

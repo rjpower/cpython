@@ -1034,7 +1034,7 @@ dialog.sha-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .asm-unit-select {
   font-family: var(--mono);
   font-size: 0.78rem;
-  max-width: min(460px, 78vw);
+  max-width: min(560px, 78vw);
 }
 .asm-unit-name { font-size: 0.86rem; font-weight: 600; }
 .asm-summary-strip {
@@ -1322,25 +1322,3 @@ dialog.sha-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
   border-bottom: 1px solid var(--border);
   font-size: 0.75rem;
 }
-
-/* Run-order execution sparkline bars on benchmark detail */
-.run-order-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 4px;
-  height: 54px;
-  padding: 0.35rem 0.5rem;
-  background: var(--bg-code);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  margin-top: 0.4rem;
-}
-.run-order-bar {
-  flex: 1;
-  min-width: 18px;
-  background: var(--accent);
-  opacity: 0.78;
-  border-radius: 2px 2px 0 0;
-  position: relative;
-}
-.run-order-bar.is-peak { background: var(--loss); opacity: 0.95; }

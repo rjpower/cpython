@@ -65,9 +65,8 @@ extern void _PyJitA64_EmitEpilogue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
 extern void _PyJitA64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
                                              int npushes);
 
-/* Byte size and packed save/restore of all allocatable caller-saved GPRs and
- * FPRs at [sp + base_off]. */
-extern uint32_t _PyJitA64_CallerSavedBytes(void);
+/* Packed save/restore of all allocatable caller-saved GPRs and FPRs at
+ * [sp + base_off]. Byte size is _PyJitCodegen_CallerSavedBytes(). */
 extern void _PyJitA64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off,
                                         int restore);
 
@@ -84,6 +83,25 @@ extern void _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg,
                                         int fallback_takes_tstate,
                                         _PyJitA64DeallocDrainMode drain_mode,
                                         int pending_reg);
+
+/* Emit leaf-safe compact-ASCII 48B/64B freelist push for exact PyUnicode_Type
+ * in obj_reg using tstate_reg->freelists.  Clobbers X0, X1, NZCV; jumps to
+ * miss_label on miss, falls through on push success. */
+extern void _PyJitA64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg,
+                                               int tstate_reg, int miss_label);
+
+/* Emit leaf-safe tuple freelist push for exact PyTuple_Type in A64_SCRATCH0
+ * using tstate_reg->freelists (handles NO_COUNTED_REFS, 1-tuple, and 2-tuple).
+ * Preserves all allocatable GPRs (clobbers only A64_SCRATCH1 and NZCV;
+ * A64_SCRATCH0 preserved on miss, unchanged on hit). */
+extern void _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg,
+                                             int miss_label);
+
+/* Emit full leaf stubs with ABI: A64_SCRATCH0 = PyObject *op (ob_refcnt == 0),
+ * A64_PIN_TSTATE = PyThreadState *tstate; returns A64_SCRATCH0 == 0 on push
+ * success or A64_SCRATCH0 == op (!= 0) on miss; clobbers only scratch + NZCV. */
+extern void _PyJitA64_EmitTupleFreelistCloseStub(_PyJitAsm *a);
+extern void _PyJitA64_EmitUnicodeFreelistCloseStub(_PyJitAsm *a);
 
 /* Runtime 4-byte B / BL / NOP patching helpers for sealed executable code. */
 extern int _PyJitA64_EncodeBranch26(uint32_t *out_insn, uint32_t opcode,

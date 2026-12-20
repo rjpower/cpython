@@ -3643,6 +3643,7 @@ Python/jit/target/alloc.o: $(srcdir)/Python/jit/target/alloc.c \
 Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
+		$(JIT_METHOD_TARGET_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_machine.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<

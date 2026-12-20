@@ -134,6 +134,7 @@ typedef struct {
     uint8_t sret_consumes_arg;  // 1 if sret consumes args[GPR][0] (SysV), 0 if dedicated (AAPCS64 x8)
     uint8_t agg_hfa_only;       // 1 if only all-F64 aggregates use FPRs (AAPCS64)
     uint8_t agg_large_by_ref;   // 1 if >16B non-HFA aggregates pass by stack-copy pointer (AAPCS64)
+    uint8_t pack_small_stack_args; // 1 on Darwin AAPCS64 where <8B stack args pack tightly
 } _PyJitAbi;
 
 /* ---- Call layouts (Python/jit/target/abi.c) ---- */
@@ -389,6 +390,208 @@ _PyJitCodegen_ClearScratchCache(_PyJitCodegen *c)
 {
     c->scratch_spill_valid = 0;
 }
+
+/* Look up an active intra-block spill-slot reload cache entry for [sp + disp].
+ * Returns 0 on miss, 1 on direct hit (*cached_reg_out usable directly), or 2
+ * when *cached_reg_out holds the word and should be moved to requested_scratch. */
+static inline int
+_PyJitCodegen_LookupScratchSpill(const _PyJitCodegen *c, int32_t disp,
+                                 int requested_scratch,
+                                 uint32_t scratch_mask,
+                                 int *cached_reg_out)
+{
+    if (!c->scratch_spill_valid ||
+        c->scratch_spill_ir != c->ir ||
+        c->scratch_spill_in_cold != c->a.in_cold ||
+        c->scratch_spill_end_len != c->a.len ||
+        c->scratch_spill_disp != disp)
+    {
+        return 0;
+    }
+    int cached = (int)c->scratch_spill_reg;
+    *cached_reg_out = cached;
+    if (cached == requested_scratch ||
+        ((scratch_mask & (1u << (unsigned)requested_scratch)) != 0 &&
+         (scratch_mask & (1u << (unsigned)cached)) == 0))
+    {
+        return 1;
+    }
+    return 2;
+}
+
+static inline void
+_PyJitCodegen_RecordScratchSpill(_PyJitCodegen *c, int32_t disp, int reg)
+{
+    c->scratch_spill_ir = c->ir;
+    c->scratch_spill_in_cold = c->a.in_cold;
+    c->scratch_spill_end_len = c->a.len;
+    c->scratch_spill_disp = disp;
+    c->scratch_spill_reg = (uint8_t)reg;
+    c->scratch_spill_valid = 1;
+}
+
+static inline void
+_PyJitCodegen_InvalidateScratchSpillReg(_PyJitCodegen *c, int reg)
+{
+    if (c->scratch_spill_valid && (int)c->scratch_spill_reg == reg) {
+        c->scratch_spill_valid = 0;
+    }
+}
+
+/* ---- Shared target-neutral lowering planners & matchers ---- */
+
+typedef struct {
+    uint32_t start_slot;  /* starting 8-byte slot/qword index */
+    uint32_t count;       /* number of contiguous 8-byte slots to zero */
+} _PyJitZeroRun;
+
+/* Split a 64-bit bitmask of dirty/zero slots in [0, nslots) into contiguous
+ * runs, returning the number of runs written (at most max_runs). */
+extern int _PyJitCodegen_PlanBitmaskRuns(uint64_t mask, int nslots,
+                                         _PyJitZeroRun *runs, int max_runs);
+
+typedef enum {
+    _PyJIT_CMP_EQ,
+    _PyJIT_CMP_NE,
+    _PyJIT_CMP_LT,
+    _PyJIT_CMP_LE,
+    _PyJIT_CMP_GT,
+    _PyJIT_CMP_GE,
+    _PyJIT_CMP_LTU,
+    _PyJIT_CMP_LEU,
+    _PyJIT_CMP_GTU,
+    _PyJIT_CMP_GEU,
+} _PyJitCmpOp;
+
+typedef enum {
+    _PyJIT_SAME_EXACT,     /* known_nonptr(a) || known_nonptr(b): single cmp */
+    _PyJIT_SAME_PTR_MASK,  /* known_ptr(a) || known_ptr(b): (a ^ b) & ~1 == 0 */
+    _PyJIT_SAME_GENERIC,   /* general branchless pointer-space identity test */
+} _PyJitSameStrategy;
+
+typedef enum {
+    _PyJIT_COUNT_NONE,
+    _PyJIT_COUNT_BARE,
+    _PyJIT_COUNT_TAG,
+    _PyJIT_COUNT_PRESENT,
+    _PyJIT_COUNT_ANY,
+} _PyJitCountTest;
+
+typedef enum {
+    _PyJIT_FLOPS_ALWAYS_TRUE,    /* both known inline float/int with >=1 float */
+    _PyJIT_FLOPS_CHECK_B_NUM,    /* a known float; test b is inline float/int */
+    _PyJIT_FLOPS_CHECK_A_NUM,    /* b known float; test a is inline float/int */
+    _PyJIT_FLOPS_CHECK_B_FLOAT,  /* a known int; test b is inline float */
+    _PyJIT_FLOPS_CHECK_A_FLOAT,  /* b known int; test a is inline float */
+    _PyJIT_FLOPS_GENERIC,        /* fall back to generic val.FloatOperands */
+} _PyJitFloatOperandsPlan;
+
+/* Check if v is a trace.Const whose signed 64-bit value fits in int32_t. */
+static inline int
+_PyJitCodegen_ConstImm32(const _PyJitCodegen *c, _PyJitRef v, int32_t *out)
+{
+    if (c->ir->ins[v].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t imm = _PyJitV_trace_Const_of(c->ir, v).value;
+    if (imm != (int32_t)imm) {
+        return 0;
+    }
+    if (out != NULL) {
+        *out = (int32_t)imm;
+    }
+    return 1;
+}
+
+static inline uint32_t
+_PyJitCodegen_NextNonConst(const _PyJitIR *ir, uint32_t p)
+{
+    uint32_t j = p + 1;
+    while (j < ir->nins && ir->ins[j].op == _PyJIT_OP_trace_Const) {
+        j++;
+    }
+    return j;
+}
+
+static inline int
+_PyJitCodegen_HasHoldBetween(const _PyJitCodegen *c, uint32_t p, uint32_t k)
+{
+    if (c->nholds == 0) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < c->nholds; i++) {
+        const _PyJitHold *h = &c->holds[i];
+        if (h->start > k) {
+            break;
+        }
+        if (h->reg >= 0 && h->start > p) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline int
+_PyJitCodegen_CanFuseSameBool(const _PyJitCodegen *c, _PyJitRef k)
+{
+    const _PyJitIR *ir = c->ir;
+    if (c->uses == NULL || c->uses[k] != 1 || c->end[k] >= ir->nins) {
+        return 0;
+    }
+    uint32_t nxt = _PyJitCodegen_NextNonConst(ir, k);
+    if (nxt != c->end[k] || nxt >= ir->nins ||
+        _PyJitCodegen_HasHoldBetween(c, k, nxt))
+    {
+        return 0;
+    }
+    return _PyJitSimplify_MatchBoolConstCmp(ir, &ir->ins[nxt], k, NULL);
+}
+
+static inline int
+_PyJitCodegen_CanFuseColdGuard(const _PyJitCodegen *c, _PyJitRef k)
+{
+    if (_PyTrace_IsStress(c->stress) || !c->linear_fuse ||
+        c->uses == NULL || c->uses[k] != 1)
+    {
+        return 0;
+    }
+    const _PyJitIR *ir = c->ir;
+    return (uint32_t)k + 1 < ir->nins &&
+           ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
+           _PyJitV_trace_Guard_of(ir, k + 1).cond == k;
+}
+
+extern _PyJitCmpOp _PyJitCodegen_ReverseCmp(_PyJitCmpOp op);
+extern void _PyJitCodegen_CanonicalizeCmp(const _PyJitCodegen *c,
+                                          _PyJitRef *a, _PyJitRef *b,
+                                          _PyJitCmpOp *op,
+                                          int64_t min_imm, int64_t max_imm);
+extern int _PyJitCodegen_MatchAndZeroTest(const _PyJitCodegen *c,
+                                          _PyJitRef p, int require_imm32,
+                                          _PyJitRef *out_src,
+                                          uint64_t *out_mask);
+extern _PyJitSameStrategy _PyJitCodegen_ClassifyValSame(const _PyJitCodegen *c,
+                                                        _PyJitRef k,
+                                                        _PyJitRef a,
+                                                        _PyJitRef b,
+                                                        uint64_t ptr_limit);
+extern _PyJitCountTest _PyJitCodegen_CountTestOf(const _PyJitCodegen *c,
+                                                 _PyJitRef v);
+extern int _PyJitCodegen_MatchScaledPow2(const _PyJitCodegen *c, _PyJitRef v,
+                                         int int_shift, int *shift_out);
+extern int _PyJitCodegen_MatchScaledShiftCount(const _PyJitCodegen *c,
+                                               _PyJitRef v, int int_shift,
+                                               int64_t *cnt_out);
+extern _PyJitFloatOperandsPlan _PyJitCodegen_PlanFloatOperands(
+    const _PyJitCodegen *c, _PyJitRef a, _PyJitRef b,
+    uint64_t double_offset, uint64_t int_base);
+extern uint32_t _PyJitCodegen_CallerSavedBytes(void);
+extern int _PyJitCodegen_PushColdEntry(_PyJitCodegen *c,
+                                       const _PyJitColdClose *entry);
+extern void _PyJitCodegen_PushColdCall1(_PyJitCodegen *c, int cold, int done,
+                                        int arg_reg, const void *fn,
+                                        int fail_label);
+extern int _PyJitCodegen_CaseExit(_PyJitCodegen *c, _PyJitRef k, int64_t ncase);
 
 /* Query linear-trace facts when populated; a CFG driver with has_facts == 0
  * gets conservative answers without dereferencing c->facts. */

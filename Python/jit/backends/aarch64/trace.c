@@ -105,6 +105,11 @@ const _PyJitAbi _PyJitTarget_CAbi = {
     .sret_consumes_arg = 0,
     .agg_hfa_only = 1,
     .agg_large_by_ref = 1,
+#ifdef __APPLE__
+    .pack_small_stack_args = 1,
+#else
+    .pack_small_stack_args = 0,
+#endif
 };
 
 #if _Py_IR_TAIL_FORM == _Py_IR_TAIL_PRESERVE_NONE
@@ -357,12 +362,22 @@ _PyJitTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond, int label, int on_true
     c->fuse_want = _PyJIT_NO_REF;
     if (c->fused_value == cond) {
         c->fused_value = _PyJIT_NO_REF;
+        if (c->fused_cc == -2) {
+            if (on_true) {
+                a64_b(&c->a, label);
+            }
+            return;
+        }
         a64_b_cond(&c->a, on_true ? c->fused_cc : a64_negate_cc(c->fused_cc), label);
         return;
     }
     int r = use_gpr(c, cond, A64_SCRATCH0);
-    a64_cmp_imm(&c->a, r, 0);
-    a64_b_cond(&c->a, on_true ? A64_CC_NE : A64_CC_EQ, label);
+    if (on_true) {
+        a64_cbnz_label(&c->a, r, label);
+    }
+    else {
+        a64_cbz_label(&c->a, r, label);
+    }
 }
 
 void
@@ -782,15 +797,6 @@ fast_spill_disp(uint32_t out_bytes, uint32_t slot)
     return fast_frame_disp(out_bytes, _PyTRACE_FRAME_SPILLS + 8 * (int32_t)slot);
 }
 
-static int
-fast_link_gpr_ok(_PyJitLoc loc)
-{
-    return loc.where == _PyJIT_LOC_GPR &&
-           loc.reg < _PyJIT_TARGET_NGPR &&
-           loc.reg != A64_SCRATCH0 && loc.reg != A64_SCRATCH1 &&
-           loc.reg != A64_SP;
-}
-
 static inline void
 fast_link_emit_dup(_PyJitAsm *a, uint32_t out_bytes)
 {
@@ -838,78 +844,6 @@ fast_link_emit_dup(_PyJitAsm *a, uint32_t out_bytes)
 #endif
     a64_patch_fwd(a, sk_null);
     _PyJitAsm_Bind(a, done);
-}
-
-static int
-fast_link_eligible(const _PyCompiledTrace *trace, const _PyTraceExitInfo *info)
-{
-    if (trace->kernel || trace->stress_state != NULL || info->stub == NULL ||
-        info->fast_link.start != NULL)
-    {
-        return 0;
-    }
-    if (info->kind != _PyJIT_SNAP_BEFORE && info->kind != _PyJIT_SNAP_AT) {
-        return 0;
-    }
-    if (info->nreleases != 0 || info->nframes < 1) {
-        return 0;
-    }
-    for (uint32_t i = 1; i < info->nframes; i++) {
-        if (info->frames[i].exec != NULL) {
-            return 0;
-        }
-        _PyJitLoc fl = info->frames[i].frame;
-        if (!fast_link_gpr_ok(fl) && fl.where != _PyJIT_LOC_SPILL) {
-            return 0;
-        }
-    }
-    for (uint32_t h = 0; h < info->nhomes; h++) {
-        const _PyTraceExitHome *home = &info->homes[h];
-        if (home->slot == _PyTRACE_SLOT_FUNC || home->frame >= info->nframes) {
-            return 0;
-        }
-        switch (home->restore) {
-            case _PyJIT_RESTORE_STORE:
-            case _PyJIT_RESTORE_INT:
-            case _PyJIT_RESTORE_INDEX:
-            case _PyJIT_RESTORE_BOOL:
-            case _PyJIT_RESTORE_DUP:
-                if (!fast_link_gpr_ok(home->loc) &&
-                    home->loc.where != _PyJIT_LOC_SPILL &&
-                    home->loc.where != _PyJIT_LOC_CONST)
-                {
-                    return 0;
-                }
-                break;
-            case _PyJIT_RESTORE_DOUBLE:
-                if (home->loc.where != _PyJIT_LOC_FPR &&
-                    home->loc.where != _PyJIT_LOC_SPILL &&
-                    home->loc.where != _PyJIT_LOC_CONST)
-                {
-                    return 0;
-                }
-                if (home->loc.where == _PyJIT_LOC_CONST) {
-                    /* Computed NaNs allocate distinct owned floats; reject
-                     * constant NaN homes so no heap pointer is embedded raw. */
-                    double d;
-                    uint64_t bits = trace->consts[home->loc.spill];
-                    memcpy(&d, &bits, sizeof(d));
-                    if (isnan(d)) {
-                        return 0;
-                    }
-                }
-                if (home->loc.where == _PyJIT_LOC_FPR &&
-                    (home->loc.reg == A64_FPR_SCRATCH0 ||
-                     home->loc.reg == A64_FPR_SCRATCH1))
-                {
-                    return 0;
-                }
-                break;
-            default:
-                return 0;
-        }
-    }
-    return 1;
 }
 
 static void
@@ -1006,33 +940,14 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
         if (home->loc.where == _PyJIT_LOC_CONST &&
             home->restore != _PyJIT_RESTORE_DUP)
         {
-            uint64_t bits = trace->consts[home->loc.spill];
-            PyValue w;
-            switch (home->restore) {
-                case _PyJIT_RESTORE_STORE:
-                    w = (PyValue){bits};
-                    break;
-                case _PyJIT_RESTORE_INT:
-                    w = _PyValue_FromIntScaled((int64_t)bits);
-                    break;
-                case _PyJIT_RESTORE_INDEX:
-                    w = PyValue_TagIndex((intptr_t)bits);
-                    break;
-                case _PyJIT_RESTORE_BOOL:
-                    w = PyValue_FromBool(bits != 0);
-                    break;
-                case _PyJIT_RESTORE_DOUBLE: {
-                    double d;
-                    memcpy(&d, &bits, sizeof(d));
-                    assert(!isnan(d));
-                    w = PyValue_FromDouble(d);
-                    assert(PyValue_IsInlineFloat(w));
-                    break;
-                }
-                default:
-                    Py_UNREACHABLE();
+            uint64_t folded = _PyTraceCodegen_FoldConstHome(
+                trace->consts[home->loc.spill], home->restore);
+            if (folded == 0) {
+                val_reg = A64_ZR;
             }
-            a64_mov_imm(a, A64_SCRATCH0, (int64_t)w.bits);
+            else {
+                a64_mov_imm(a, A64_SCRATCH0, (int64_t)folded);
+            }
         }
         else {
             switch (home->restore) {
@@ -1088,10 +1003,17 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
             }
         }
         fast_ensure_frame(a, info, out_bytes, home->frame, &loaded_frame);
-        a64_store(a, val_reg, A64_SCRATCH1,
-                  (int32_t)(offsetof(_PyInterpreterFrame, slots) +
-                            sizeof(PyValue) * home->slot),
-                  8);
+        int32_t off = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
+                                sizeof(PyValue) * home->slot);
+        if (!a64_offset_fits_mem(off, 8)) {
+            /* Pre-adjust the base register when slot offset exceeds the
+             * 12-bit scaled immediate range so a64_store() never needs a
+             * third scratch register when val_reg == A64_SCRATCH0. */
+            a64_add_imm(a, A64_SCRATCH1, A64_SCRATCH1, (int64_t)off);
+            loaded_frame = -1;
+            off = 0;
+        }
+        a64_store(a, val_reg, A64_SCRATCH1, off, 8);
     }
 }
 
@@ -1119,7 +1041,7 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
 {
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
-    if (!fast_link_eligible(trace, info)) {
+    if (!_PyTraceCodegen_FastLinkEligible(trace, info, A64_SP)) {
         return;
     }
     static_assert(sizeof(((_PyThreadStateImpl *)0)->finalizers.count) == 8,
@@ -1245,12 +1167,7 @@ _PyTraceTarget_LinkMethodExit(struct _PyTraceManager *mgr,
                               uint32_t exit, _PyCodeExec *exec,
                               const void *target)
 {
-    assert(exit < trace->nexits);
-    _PyTraceExitInfo *info = &trace->exits[exit];
-    if (info->nframes != 1 || info->link != NULL ||
-        exec == NULL || exec->jit_entries == NULL ||
-        exec->jit_entries[info->word] != target)
-    {
+    if (!_PyTraceCodegen_CanLinkMethodExit(trace, exit, exec, target)) {
         return;
     }
     link_exit_emit(mgr, trace, exit, exec, target);

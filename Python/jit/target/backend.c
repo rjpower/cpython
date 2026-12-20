@@ -17,11 +17,15 @@
 #include "pycore_jit_trace.h"
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
+#include "pycore_value.h"           // PyValue_From*, _PyValue_Word
 #include "jit_facts.h"
 #include "jit_log.h"
 #include "jit_osr.h"
 #include "jit_target.h"
+#include "jit_method_target.h"
 #include "jit_trace_target.h"
+
+#include <math.h>                   // isnan()
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -2028,6 +2032,905 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
         t->callees = ir->callees;
     }
     return t;
+}
+
+/* ---- Shared target utilities & lowering planners ---- */
+
+uint8_t
+_PyJitTarget_DwarfReg(uint8_t cls, uint8_t reg)
+{
+    assert(cls < _PyJIT_NCLASSES);
+    assert(reg < _PyJitTarget_Regs[cls].nregs);
+    return _PyJitTarget_Regs[cls].dwarf[reg];
+}
+
+uint32_t
+_PyJitCodegen_CallerSavedBytes(void)
+{
+    const _PyJitRegFile *regs = _PyJitTarget_Regs;
+    const uint32_t *preserved = _PyJitTarget_CAbi.preserved;
+    uint32_t ngpr = (uint32_t)_Py_popcount32(
+        regs[_PyJIT_GPR].allocatable & ~preserved[_PyJIT_GPR]);
+    uint32_t nfpr = (uint32_t)_Py_popcount32(
+        regs[_PyJIT_FPR].allocatable & ~preserved[_PyJIT_FPR]);
+    return 8u * (ngpr + nfpr);
+}
+
+int
+_PyJitCodegen_PushColdEntry(_PyJitCodegen *c, const _PyJitColdClose *entry)
+{
+    if (_PyJitAsm_Grow(&c->a, (void **)&c->colds, &c->colds_cap, c->ncolds,
+                       sizeof(_PyJitColdClose)) < 0)
+    {
+        return -1;
+    }
+    c->colds[c->ncolds++] = *entry;
+    return 0;
+}
+
+void
+_PyJitCodegen_PushColdCall1(_PyJitCodegen *c, int cold, int done, int arg_reg,
+                            const void *fn, int fail_label)
+{
+    _PyJitColdClose entry = {
+        .label = cold,
+        .back = done,
+        .reg = (uint8_t)arg_reg,
+        .kind = _PyJIT_COLD_CALL1,  /* noqa: pj-cold-call-via-helper */
+        .exit = fail_label,
+        .nodrain = 0,
+        .safe_dealloc = 0,
+        .typed_hint = 0,
+        .ip_word = -1,
+        .fn = fn,
+    };
+    (void)_PyJitCodegen_PushColdEntry(c, &entry);
+}
+
+int
+_PyJitCodegen_CaseExit(_PyJitCodegen *c, _PyJitRef k, int64_t ncase)
+{
+    if (ncase != 0) {
+        _PyJitAsm_Error(&c->a, "%%%u: %s follows a cold case", k,
+                        _PyJit_Ops[c->ir->ins[k].op].name);
+        return -1;
+    }
+    int e = _PyJitCodegen_NewExit(c, c->ir->ins[k].snap);
+    if (c->a.failed) {
+        return -1;
+    }
+    _PyJitTarget_StressCheck(c, e);
+    return c->exits[e].label;
+}
+
+/* ---- Zero-run coalescing & frame.Allocate slot-zeroing planner ---- */
+
+int
+_PyJitCodegen_PlanBitmaskRuns(uint64_t mask, int nslots,
+                              _PyJitZeroRun *runs, int max_runs)
+{
+    int nruns = 0;
+    int s = 0;
+    while (s < nslots && s < 64) {
+        if ((mask & (1ULL << (unsigned)s)) == 0) {
+            s++;
+            continue;
+        }
+        int start = s;
+        while (s < nslots && s < 64 && (mask & (1ULL << (unsigned)s)) != 0) {
+            s++;
+        }
+        if (nruns < max_runs) {
+            runs[nruns++] = (_PyJitZeroRun){
+                .start_slot = (uint32_t)start,
+                .count = (uint32_t)(s - start),
+            };
+        }
+    }
+    return nruns;
+}
+
+static int
+mj_frame_alloc_written_prefix(const _PyJitIR *ir, _PyJitRef alloc_ref, int nslots)
+{
+    uint64_t written = 0;
+    const int64_t slots_off = (int64_t)offsetof(_PyInterpreterFrame, slots);
+    for (uint32_t j = alloc_ref + 1; j < ir->nins; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        const _PyJitOpInfo *info = &_PyJit_Ops[ji->op];
+        if (ji->snap != _PyJIT_NO_SNAP ||
+            info->lowering == _PyJIT_LOWER_CALL ||
+            ji->op == _PyJIT_OP_own_Close ||
+            (info->effects & (_PyJIT_EFFECT_runs_python |
+                              _PyJIT_EFFECT_switches_frame |
+                              _PyJIT_EFFECT_allocates |
+                              _PyJIT_EFFECT_polls)) != 0)
+        {
+            break;
+        }
+        int is_field_store = _PyJitOp_IsFieldOp(ji->op) && _PyJitOp_IsStore(ji->op);
+        if (is_field_store && ji->field == _PyJIT_FIELD_Thread_current_frame) {
+            break;
+        }
+        const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
+        if (is_field_store && ji->field == _PyJIT_FIELD_Frame_slots &&
+            ji->nargs == 2 && ja[0] == alloc_ref &&
+            ji->imm >= 0 && ji->imm < 64)
+        {
+            written |= 1ULL << (uint64_t)ji->imm;
+        }
+        else if (ji->op == _PyJIT_OP_mem_Store64 && ji->nargs == 2 &&
+                 ja[0] == alloc_ref && ji->imm >= slots_off)
+        {
+            int64_t rel = ji->imm - slots_off;
+            if ((rel & 7) == 0 && (rel >> 3) < 64) {
+                written |= 1ULL << (uint64_t)(rel >> 3);
+            }
+        }
+    }
+    int first = 0;
+    while (first < nslots && first < 64 && (written & (1ULL << (uint64_t)first))) {
+        first++;
+    }
+    return first;
+}
+
+static inline int
+zero_range_store_count(int n)
+{
+    if (n <= 0) {
+        return 0;
+    }
+    return (n == 1) ? 1 : ((n + 1) >> 1);
+}
+
+int
+_PyMethodTarget_PlanFrameAllocZeros(const _PyJitIR *ir, _PyJitRef alloc_ref,
+                                    int *nslots_out, _PyJitZeroRun runs[2])
+{
+    const _PyJitIns *ins = &ir->ins[alloc_ref];
+    if (ins->nargs != 2) {
+        return -1;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (a[1] >= ir->nins || ir->ins[a[1]].op != _PyJIT_OP_trace_Const) {
+        return -1;
+    }
+    int64_t nslots64 = ir->ins[a[1]].imm;
+    if (nslots64 < 0 || nslots64 > 4096) {
+        return -1;
+    }
+    int nslots = (int)nslots64;
+    if (nslots_out != NULL) {
+        *nslots_out = nslots;
+    }
+    int skip = (int)((uint64_t)ins->imm & 0xFFFFu);
+    int hole_start = (int)(((uint64_t)ins->imm >> 16) & 0xFFFFu);
+    int hole_end = (int)(((uint64_t)ins->imm >> 32) & 0xFFFFu);
+    int first = mj_frame_alloc_written_prefix(ir, alloc_ref, nslots);
+    if (skip > first && skip <= nslots) {
+        first = skip;
+    }
+    if (hole_end > hole_start && hole_end <= nslots) {
+        if (hole_end <= first) {
+            /* Entire hole already covered by caller-written prefix. */
+        }
+        else if (hole_start <= first) {
+            first = hole_end;
+        }
+        else {
+            int merged = zero_range_store_count(nslots - first);
+            int split = zero_range_store_count(hole_start - first) +
+                        zero_range_store_count(nslots - hole_end);
+            if (split < merged) {
+                int nruns = 0;
+                if (hole_start > first) {
+                    runs[nruns++] = (_PyJitZeroRun){
+                        .start_slot = (uint32_t)first,
+                        .count = (uint32_t)(hole_start - first),
+                    };
+                }
+                if (nslots > hole_end) {
+                    runs[nruns++] = (_PyJitZeroRun){
+                        .start_slot = (uint32_t)hole_end,
+                        .count = (uint32_t)(nslots - hole_end),
+                    };
+                }
+                return nruns;
+            }
+        }
+    }
+    if (first >= nslots) {
+        return 0;
+    }
+    runs[0] = (_PyJitZeroRun){
+        .start_slot = (uint32_t)first,
+        .count = (uint32_t)(nslots - first),
+    };
+    return 1;
+}
+
+/* ---- Compare canonicalization, And-zero matcher & value classifiers ---- */
+
+_PyJitCmpOp
+_PyJitCodegen_ReverseCmp(_PyJitCmpOp op)
+{
+    switch (op) {
+        case _PyJIT_CMP_EQ:  return _PyJIT_CMP_EQ;
+        case _PyJIT_CMP_NE:  return _PyJIT_CMP_NE;
+        case _PyJIT_CMP_LT:  return _PyJIT_CMP_GT;
+        case _PyJIT_CMP_LE:  return _PyJIT_CMP_GE;
+        case _PyJIT_CMP_GT:  return _PyJIT_CMP_LT;
+        case _PyJIT_CMP_GE:  return _PyJIT_CMP_LE;
+        case _PyJIT_CMP_LTU: return _PyJIT_CMP_GTU;
+        case _PyJIT_CMP_LEU: return _PyJIT_CMP_GEU;
+        case _PyJIT_CMP_GTU: return _PyJIT_CMP_LTU;
+        case _PyJIT_CMP_GEU: return _PyJIT_CMP_LEU;
+    }
+    Py_UNREACHABLE();
+}
+
+static int
+const_in_range(const _PyJitCodegen *c, _PyJitRef v,
+               int64_t min_imm, int64_t max_imm)
+{
+    if (c->ir->ins[v].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t imm = _PyJitV_trace_Const_of(c->ir, v).value;
+    return imm >= min_imm && imm <= max_imm;
+}
+
+void
+_PyJitCodegen_CanonicalizeCmp(const _PyJitCodegen *c,
+                              _PyJitRef *a, _PyJitRef *b,
+                              _PyJitCmpOp *op,
+                              int64_t min_imm, int64_t max_imm)
+{
+    if (const_in_range(c, *a, min_imm, max_imm) &&
+        !const_in_range(c, *b, min_imm, max_imm))
+    {
+        _PyJitRef tmp = *a;
+        *a = *b;
+        *b = tmp;
+        *op = _PyJitCodegen_ReverseCmp(*op);
+    }
+}
+
+int
+_PyJitCodegen_MatchAndZeroTest(const _PyJitCodegen *c,
+                               _PyJitRef p, int require_imm32,
+                               _PyJitRef *out_src, uint64_t *out_mask)
+{
+    const _PyJitIR *ir = c->ir;
+    if (c->uses == NULL || p >= ir->nins ||
+        ir->ins[p].op != _PyJIT_OP_arith_And ||
+        c->uses[p] != 1 || c->end[p] >= ir->nins)
+    {
+        return 0;
+    }
+    _PyJitV_arith_And va = _PyJitV_arith_And_of(ir, p);
+    uint64_t mask = 0;
+    if (require_imm32) {
+        int32_t imm = 0;
+        if (!_PyJitCodegen_ConstImm32(c, va.b, &imm)) {
+            return 0;
+        }
+        mask = (uint64_t)(int64_t)imm;
+    }
+    else {
+        if (ir->ins[va.b].op != _PyJIT_OP_trace_Const) {
+            return 0;
+        }
+        mask = (uint64_t)_PyJitV_trace_Const_of(ir, va.b).value;
+    }
+    uint32_t k = _PyJitCodegen_NextNonConst(ir, p);
+    if (k != c->end[p] || k >= ir->nins ||
+        _PyJitCodegen_HasHoldBetween(c, p, k))
+    {
+        return 0;
+    }
+    uint16_t kop = ir->ins[k].op;
+    if (kop != _PyJIT_OP_arith_Eq && kop != _PyJIT_OP_arith_Ne) {
+        return 0;
+    }
+    _PyJitRef ka = (kop == _PyJIT_OP_arith_Eq)
+        ? _PyJitV_arith_Eq_of(ir, (_PyJitRef)k).a
+        : _PyJitV_arith_Ne_of(ir, (_PyJitRef)k).a;
+    _PyJitRef kb = (kop == _PyJIT_OP_arith_Eq)
+        ? _PyJitV_arith_Eq_of(ir, (_PyJitRef)k).b
+        : _PyJitV_arith_Ne_of(ir, (_PyJitRef)k).b;
+    int32_t zero = 0;
+    if (!((ka == p && _PyJitCodegen_ConstImm32(c, kb, &zero) && zero == 0) ||
+          (kb == p && _PyJitCodegen_ConstImm32(c, ka, &zero) && zero == 0)))
+    {
+        return 0;
+    }
+    if (out_src != NULL) {
+        *out_src = va.a;
+    }
+    if (out_mask != NULL) {
+        *out_mask = mask;
+    }
+    return 1;
+}
+
+_PyJitSameStrategy
+_PyJitCodegen_ClassifyValSame(const _PyJitCodegen *c, _PyJitRef k,
+                              _PyJitRef a, _PyJitRef b, uint64_t ptr_limit)
+{
+    const _PyJitIR *ir = c->ir;
+    if (c->facts.ir != NULL) {
+        const _PyJitFactSet obj_bit = _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT);
+        if (_PyJitFacts_Has(&c->facts, a, obj_bit, k) ||
+            _PyJitFacts_Has(&c->facts, b, obj_bit, k))
+        {
+            return _PyJIT_SAME_PTR_MASK;
+        }
+        const _PyJitFactSet nonptr_mask =
+            _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT) |
+            _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT) |
+            _PyJIT_FACT_BIT(_PyJIT_FACT_TAGGED_INDEX);
+        if (_PyJitFacts_Has(&c->facts, a, nonptr_mask, k) ||
+            _PyJitFacts_Has(&c->facts, b, nonptr_mask, k))
+        {
+            return _PyJIT_SAME_EXACT;
+        }
+    }
+    if (ir->ins[a].op == _PyJIT_OP_trace_Const) {
+        uint64_t ca = (uint64_t)_PyJitV_trace_Const_of(ir, a).value;
+        return ca < ptr_limit ? _PyJIT_SAME_PTR_MASK : _PyJIT_SAME_EXACT;
+    }
+    if (ir->ins[b].op == _PyJIT_OP_trace_Const) {
+        uint64_t cb = (uint64_t)_PyJitV_trace_Const_of(ir, b).value;
+        return cb < ptr_limit ? _PyJIT_SAME_PTR_MASK : _PyJIT_SAME_EXACT;
+    }
+    return _PyJIT_SAME_GENERIC;
+}
+
+_PyJitCountTest
+_PyJitCodegen_CountTestOf(const _PyJitCodegen *c, _PyJitRef v)
+{
+    if (_PyJitCodegen_Uncounted(c, v)) {
+        return _PyJIT_COUNT_NONE;
+    }
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED))) {
+        return _PyJIT_COUNT_BARE;
+    }
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT))) {
+        return _PyJIT_COUNT_TAG;
+    }
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT))) {
+        return _PyJIT_COUNT_PRESENT;
+    }
+    return _PyJIT_COUNT_ANY;
+}
+
+int
+_PyJitCodegen_MatchScaledPow2(const _PyJitCodegen *c, _PyJitRef v,
+                              int int_shift, int *shift_out)
+{
+    const _PyJitIR *ir = c->ir;
+    if (ir->ins[v].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t bimm = _PyJitV_trace_Const_of(ir, v).value;
+    int64_t low_mask = ((int64_t)1 << int_shift) - 1;
+    int64_t b_un = bimm >> int_shift;
+    if ((bimm & low_mask) != 0 || b_un <= 0 ||
+        ((uint64_t)b_un & ((uint64_t)b_un - 1u)) != 0)
+    {
+        return 0;
+    }
+    if (shift_out != NULL) {
+        *shift_out = __builtin_ctzll((unsigned long long)b_un);
+    }
+    return 1;
+}
+
+int
+_PyJitCodegen_MatchScaledShiftCount(const _PyJitCodegen *c, _PyJitRef v,
+                                    int int_shift, int64_t *cnt_out)
+{
+    const _PyJitIR *ir = c->ir;
+    if (ir->ins[v].op != _PyJIT_OP_trace_Const) {
+        return 0;
+    }
+    int64_t bimm = _PyJitV_trace_Const_of(ir, v).value;
+    int64_t low_mask = ((int64_t)1 << int_shift) - 1;
+    int64_t cnt = bimm >> int_shift;
+    if ((bimm & low_mask) != 0 || cnt < 0) {
+        return 0;
+    }
+    if (cnt_out != NULL) {
+        *cnt_out = cnt;
+    }
+    return 1;
+}
+
+static int
+is_known_inline_float(const _PyJitCodegen *c, _PyJitRef v,
+                      uint64_t double_offset, uint64_t int_base)
+{
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) {
+        return 1;
+    }
+    if (c->ir->ins[v].op == _PyJIT_OP_trace_Const) {
+        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        return bits >= double_offset && bits < int_base;
+    }
+    return 0;
+}
+
+static int
+is_known_inline_int(const _PyJitCodegen *c, _PyJitRef v, uint64_t int_base)
+{
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT))) {
+        return 1;
+    }
+    if (c->ir->ins[v].op == _PyJIT_OP_trace_Const) {
+        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        return bits >= int_base;
+    }
+    return 0;
+}
+
+_PyJitFloatOperandsPlan
+_PyJitCodegen_PlanFloatOperands(const _PyJitCodegen *c, _PyJitRef a, _PyJitRef b,
+                                uint64_t double_offset, uint64_t int_base)
+{
+    int a_fl = is_known_inline_float(c, a, double_offset, int_base);
+    int b_fl = is_known_inline_float(c, b, double_offset, int_base);
+    int a_in = a_fl ? 0 : is_known_inline_int(c, a, int_base);
+    int b_in = b_fl ? 0 : is_known_inline_int(c, b, int_base);
+    if ((a_fl && (b_fl || b_in)) || (b_fl && a_in)) {
+        return _PyJIT_FLOPS_ALWAYS_TRUE;
+    }
+    if (a_fl) {
+        return _PyJIT_FLOPS_CHECK_B_NUM;
+    }
+    if (b_fl) {
+        return _PyJIT_FLOPS_CHECK_A_NUM;
+    }
+    if (a_in) {
+        return _PyJIT_FLOPS_CHECK_B_FLOAT;
+    }
+    if (b_in) {
+        return _PyJIT_FLOPS_CHECK_A_FLOAT;
+    }
+    return _PyJIT_FLOPS_GENERIC;
+}
+
+/* ---- Address-folding IR analysis ---- */
+
+static int
+is_mem_consumer_of(const _PyJitCodegen *c, _PyJitRef p, uint32_t k,
+                   int64_t extra_disp, const _PyJitAddrCaps *caps)
+{
+    const _PyJitIR *ir = c->ir;
+    if (k >= ir->nins) {
+        return 0;
+    }
+    _PyJitMemAccess ma;
+    if (!_PyJitIR_MemAccess(ir, (_PyJitRef)k, &ma)) {
+        return 0;
+    }
+    if (ma.base != p || ma.index != _PyJIT_NO_REF || ma.value == p) {
+        return 0;
+    }
+    if (ma.kind == _PyJIT_MEMKIND_FIELD &&
+        _PyJit_Fields[ma.field].shape == _PyJIT_SHAPE_POINTED)
+    {
+        return 0;
+    }
+    int64_t total = ma.offset + extra_disp;
+    return total >= (int64_t)caps->min_disp && total <= (int64_t)caps->max_disp;
+}
+
+int
+_PyJitCodegen_IsFoldedInlineMember(const _PyJitCodegen *c, _PyJitRef p,
+                                   const _PyJitAddrCaps *caps)
+{
+    const _PyJitIR *ir = c->ir;
+    if (c->uses == NULL || p >= ir->nins ||
+        ir->ins[p].op != _PyJIT_OP_obj_LoadField ||
+        c->uses[p] != 1 || c->end[p] >= ir->nins)
+    {
+        return 0;
+    }
+    _PyTraceAccess acc = _PyJitIR_Access(ir, p);
+    const _PyJitFieldInfo *f = &_PyJit_Fields[acc.field];
+    if (f->shape != _PyJIT_SHAPE_INLINE || acc.index != _PyJIT_NO_REF || acc.at >= 0) {
+        return 0;
+    }
+    uint32_t k = _PyJitCodegen_NextNonConst(ir, p);
+    if (k != c->end[p] || _PyJitCodegen_HasHoldBetween(c, p, k)) {
+        return 0;
+    }
+    return is_mem_consumer_of(c, p, k, (int64_t)f->offset, caps);
+}
+
+int
+_PyJitCodegen_IsFoldedAddrOffsetAlu(const _PyJitCodegen *c, _PyJitRef p,
+                                    const _PyJitAddrCaps *caps,
+                                    int64_t *delta_out)
+{
+    const _PyJitIR *ir = c->ir;
+    if (!caps->allow_scaled_index || c->uses == NULL || p >= ir->nins ||
+        c->uses[p] != 1 || c->end[p] >= ir->nins)
+    {
+        return 0;
+    }
+    uint16_t op = ir->ins[p].op;
+    if (op != _PyJIT_OP_arith_Add && op != _PyJIT_OP_arith_Sub) {
+        return 0;
+    }
+    _PyJitRef b = (op == _PyJIT_OP_arith_Add)
+        ? _PyJitV_arith_Add_of(ir, p).b
+        : _PyJitV_arith_Sub_of(ir, p).b;
+    int32_t imm = 0;
+    if (!_PyJitCodegen_ConstImm32(c, b, &imm)) {
+        return 0;
+    }
+    int64_t delta = (op == _PyJIT_OP_arith_Sub) ? -(int64_t)imm : (int64_t)imm;
+    uint32_t p2 = _PyJitCodegen_NextNonConst(ir, p);
+    if (p2 != c->end[p] || p2 >= ir->nins ||
+        ir->ins[p2].op != _PyJIT_OP_obj_AddressAt ||
+        c->uses[p2] != 1 || c->end[p2] >= ir->nins)
+    {
+        return 0;
+    }
+    _PyJitV_obj_AddressAt v2 = _PyJitV_obj_AddressAt_of(ir, (_PyJitRef)p2);
+    if (v2.offset != p || v2.obj == p) {
+        return 0;
+    }
+    uint32_t k = _PyJitCodegen_NextNonConst(ir, p2);
+    if (k != c->end[p2] || _PyJitCodegen_HasHoldBetween(c, p, k)) {
+        return 0;
+    }
+    if (!is_mem_consumer_of(c, (_PyJitRef)p2, k, delta, caps)) {
+        return 0;
+    }
+    if (delta_out != NULL) {
+        *delta_out = delta;
+    }
+    return 1;
+}
+
+int
+_PyJitCodegen_IsFoldedAddressAt(const _PyJitCodegen *c, _PyJitRef p,
+                                const _PyJitAddrCaps *caps)
+{
+    const _PyJitIR *ir = c->ir;
+    if (c->uses == NULL || p >= ir->nins ||
+        ir->ins[p].op != _PyJIT_OP_obj_AddressAt ||
+        c->uses[p] != 1 || c->end[p] >= ir->nins)
+    {
+        return 0;
+    }
+    _PyJitV_obj_AddressAt v = _PyJitV_obj_AddressAt_of(ir, p);
+    int64_t extra = 0;
+    int32_t imm = 0;
+    int off_is_const = _PyJitCodegen_ConstImm32(c, v.offset, &imm);
+    if (off_is_const) {
+        extra = (int64_t)imm;
+    }
+    else if (_PyJitCodegen_IsFoldedAddrOffsetAlu(c, v.offset, caps, &extra)) {
+        return 1;
+    }
+    else if (!caps->allow_scaled_index) {
+        return 0;
+    }
+    uint32_t k = _PyJitCodegen_NextNonConst(ir, p);
+    if (k != c->end[p] || _PyJitCodegen_HasHoldBetween(c, p, k)) {
+        return 0;
+    }
+    if (is_mem_consumer_of(c, p, k, extra, caps)) {
+        return 1;
+    }
+    /* Two-level chain: AddressAt(base, off1) -> AddressAt(prev, imm2) -> Mem */
+    if (k < ir->nins && ir->ins[k].op == _PyJIT_OP_obj_AddressAt &&
+        c->uses[k] == 1 && c->end[k] < ir->nins)
+    {
+        _PyJitV_obj_AddressAt v2 = _PyJitV_obj_AddressAt_of(ir, (_PyJitRef)k);
+        int32_t imm2 = 0;
+        if (v2.obj == p && v2.offset != p &&
+            _PyJitCodegen_ConstImm32(c, v2.offset, &imm2))
+        {
+            uint32_t k2 = _PyJitCodegen_NextNonConst(ir, k);
+            if (k2 == c->end[k] && !_PyJitCodegen_HasHoldBetween(c, p, k2) &&
+                is_mem_consumer_of(c, (_PyJitRef)k, k2,
+                                   extra + (int64_t)imm2, caps))
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int
+_PyJitCodegen_TryFoldConstIndex(const _PyJitCodegen *c,
+                                _PyJitRef idx_ref, int scale,
+                                int32_t *disp_io,
+                                const _PyJitAddrCaps *caps)
+{
+    if (idx_ref == _PyJIT_NO_REF ||
+        c->ir->ins[idx_ref].op != _PyJIT_OP_trace_Const)
+    {
+        return 0;
+    }
+    int64_t idx = _PyJitV_trace_Const_of(c->ir, idx_ref).value;
+    int64_t scaled = 0;
+    int64_t total = 0;
+    if (__builtin_mul_overflow(idx, (int64_t)scale, &scaled) ||
+        __builtin_add_overflow((int64_t)*disp_io, scaled, &total) ||
+        total < (int64_t)caps->min_disp || total > (int64_t)caps->max_disp)
+    {
+        return 0;
+    }
+    *disp_io = (int32_t)total;
+    return 1;
+}
+
+void
+_PyJitCodegen_FoldAddrBase(const _PyJitCodegen *c, _PyJitRef addr,
+                           _PyJitRef idx, int scale, int32_t extra_disp,
+                           const _PyJitAddrCaps *caps, _PyJitAddrPlan *out)
+{
+    const _PyJitIR *ir = c->ir;
+    _PyJitRef base_ref = addr;
+    _PyJitRef idx_ref = idx;
+    int32_t disp = extra_disp;
+    int cur_scale = scale;
+
+    if (idx_ref == _PyJIT_NO_REF) {
+        if (_PyJitCodegen_IsFoldedInlineMember(c, base_ref, caps)) {
+            _PyTraceAccess inner = _PyJitIR_Access(ir, base_ref);
+            disp += _PyJit_Fields[inner.field].offset;
+            base_ref = inner.obj;
+        }
+        else if (_PyJitCodegen_IsFoldedAddressAt(c, base_ref, caps)) {
+            _PyJitV_obj_AddressAt v = _PyJitV_obj_AddressAt_of(ir, base_ref);
+            int32_t imm = 0;
+            if (_PyJitCodegen_ConstImm32(c, v.offset, &imm)) {
+                disp += imm;
+                base_ref = v.obj;
+                if (_PyJitCodegen_IsFoldedAddressAt(c, base_ref, caps)) {
+                    _PyJitV_obj_AddressAt v1 = _PyJitV_obj_AddressAt_of(ir, base_ref);
+                    int32_t imm1 = 0;
+                    if (_PyJitCodegen_ConstImm32(c, v1.offset, &imm1)) {
+                        disp += imm1;
+                        base_ref = v1.obj;
+                    }
+                    else {
+                        base_ref = v1.obj;
+                        idx_ref = v1.offset;
+                        cur_scale = 1;
+                    }
+                }
+            }
+            else {
+                int64_t alu_delta = 0;
+                if (_PyJitCodegen_IsFoldedAddrOffsetAlu(c, v.offset, caps, &alu_delta)) {
+                    disp += (int32_t)alu_delta;
+                    uint16_t aop = ir->ins[v.offset].op;
+                    idx_ref = (aop == _PyJIT_OP_arith_Add)
+                        ? _PyJitV_arith_Add_of(ir, v.offset).a
+                        : _PyJitV_arith_Sub_of(ir, v.offset).a;
+                }
+                else {
+                    idx_ref = v.offset;
+                }
+                base_ref = v.obj;
+                cur_scale = 1;
+            }
+        }
+    }
+
+    if (idx_ref != _PyJIT_NO_REF &&
+        _PyJitCodegen_TryFoldConstIndex(c, idx_ref, cur_scale, &disp, caps))
+    {
+        idx_ref = _PyJIT_NO_REF;
+        cur_scale = 1;
+    }
+
+    uint64_t const_base = 0;
+    uint8_t const_base_valid = 0;
+    if (caps->allow_const_base && ir->ins[base_ref].op == _PyJIT_OP_trace_Const) {
+        const_base = (uint64_t)_PyJitV_trace_Const_of(ir, base_ref).value;
+        const_base_valid = 1;
+    }
+
+    *out = (_PyJitAddrPlan){
+        .base = const_base_valid ? _PyJIT_NO_REF : base_ref,
+        .index = idx_ref,
+        .const_base = const_base,
+        .disp = disp,
+        .scale = (uint8_t)cur_scale,
+        .const_base_valid = const_base_valid,
+    };
+}
+
+/* ---- Trace fast-link eligibility, const-home folding & method-exit check ---- */
+
+static inline int
+fast_link_gpr_ok(_PyJitLoc loc, int sp_reg)
+{
+    uint32_t scratch = _PyJitTarget_Regs[_PyJIT_GPR].scratch;
+    return loc.where == _PyJIT_LOC_GPR &&
+           loc.reg < _PyJIT_TARGET_NGPR &&
+           (scratch & (1u << loc.reg)) == 0 &&
+           (int)loc.reg != sp_reg;
+}
+
+int
+_PyTraceCodegen_FastLinkEligible(const _PyCompiledTrace *trace,
+                                 const _PyTraceExitInfo *info,
+                                 int sp_reg)
+{
+    if (trace->kernel || trace->stress_state != NULL || info->stub == NULL ||
+        info->fast_link.start != NULL)
+    {
+        return 0;
+    }
+    if (info->kind != _PyJIT_SNAP_BEFORE && info->kind != _PyJIT_SNAP_AT) {
+        return 0;
+    }
+    if (info->nreleases != 0 || info->nframes < 1) {
+        return 0;
+    }
+    for (uint32_t i = 1; i < info->nframes; i++) {
+        if (info->frames[i].exec != NULL) {
+            return 0;
+        }
+        _PyJitLoc fl = info->frames[i].frame;
+        if (!fast_link_gpr_ok(fl, sp_reg) && fl.where != _PyJIT_LOC_SPILL) {
+            return 0;
+        }
+    }
+    uint32_t fpr_scratch = _PyJitTarget_Regs[_PyJIT_FPR].scratch;
+    for (uint32_t h = 0; h < info->nhomes; h++) {
+        const _PyTraceExitHome *home = &info->homes[h];
+        if (home->slot == _PyTRACE_SLOT_FUNC || home->frame >= info->nframes) {
+            return 0;
+        }
+        switch (home->restore) {
+            case _PyJIT_RESTORE_STORE:
+            case _PyJIT_RESTORE_INT:
+            case _PyJIT_RESTORE_INDEX:
+            case _PyJIT_RESTORE_BOOL:
+            case _PyJIT_RESTORE_DUP:
+                if (!fast_link_gpr_ok(home->loc, sp_reg) &&
+                    home->loc.where != _PyJIT_LOC_SPILL &&
+                    home->loc.where != _PyJIT_LOC_CONST)
+                {
+                    return 0;
+                }
+                break;
+            case _PyJIT_RESTORE_DOUBLE:
+                if (home->loc.where != _PyJIT_LOC_FPR &&
+                    home->loc.where != _PyJIT_LOC_SPILL &&
+                    home->loc.where != _PyJIT_LOC_CONST)
+                {
+                    return 0;
+                }
+                if (home->loc.where == _PyJIT_LOC_CONST) {
+                    /* Computed NaNs allocate distinct owned floats; reject
+                     * constant NaN homes so no heap pointer is embedded raw. */
+                    double d;
+                    uint64_t bits = trace->consts[home->loc.spill];
+                    memcpy(&d, &bits, sizeof(d));
+                    if (isnan(d)) {
+                        return 0;
+                    }
+                }
+                if (home->loc.where == _PyJIT_LOC_FPR &&
+                    (fpr_scratch & (1u << home->loc.reg)) != 0)
+                {
+                    return 0;
+                }
+                break;
+            default:
+                return 0;
+        }
+    }
+    return 1;
+}
+
+uint64_t
+_PyTraceCodegen_FoldConstHome(uint64_t raw_bits, uint8_t restore)
+{
+    switch (restore) {
+        case _PyJIT_RESTORE_STORE:
+            return raw_bits;
+        case _PyJIT_RESTORE_INT:
+            return (uint64_t)_PyValue_Word(_PyValue_FromIntScaled((int64_t)raw_bits));
+        case _PyJIT_RESTORE_INDEX:
+            return (uint64_t)_PyValue_Word(PyValue_TagIndex((intptr_t)raw_bits));
+        case _PyJIT_RESTORE_BOOL:
+            return (uint64_t)_PyValue_Word(PyValue_FromBool(raw_bits != 0));
+        case _PyJIT_RESTORE_DOUBLE: {
+            double d;
+            memcpy(&d, &raw_bits, sizeof(d));
+            assert(!isnan(d));
+            PyValue w = PyValue_FromDouble(d);
+            assert(PyValue_IsInlineFloat(w));
+            return (uint64_t)_PyValue_Word(w);
+        }
+        default:
+            Py_UNREACHABLE();
+    }
+}
+
+int
+_PyTraceCodegen_CanLinkMethodExit(const _PyCompiledTrace *trace, uint32_t exit,
+                                  const _PyCodeExec *exec, const void *target)
+{
+    assert(exit < trace->nexits);
+    const _PyTraceExitInfo *info = &trace->exits[exit];
+    return info->nframes == 1 && info->link == NULL &&
+           exec != NULL && exec->jit_entries != NULL &&
+           exec->jit_entries[info->word] == target;
+}
+
+/* ---- Shared Method-JIT runtime helper C signatures ---- */
+
+const _PyTraceCSig _PyMethodTarget_DrainSig = {
+    1, 0, {{0}}, {_PyTRACE_CS_PTR}
+};
+const _PyTraceCSig _PyMethodTarget_DeallocSig = {
+    2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
+const _PyTraceCSig _PyMethodTarget_MaterializeSig = {
+    6, 1, {_PyTRACE_CS_PTR},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
+     _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}
+};
+const _PyTraceCSig _PyMethodTarget_GenSuspendSig = {
+    5, 1, {_PyTRACE_CS_PTR},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
+     _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}
+};
+const _PyTraceCSig _PyMethodTarget_GenReturnSig = {
+    4, 1, {_PyTRACE_CS_PTR},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}
+};
+const _PyTraceCSig _PyMethodTarget_TraceHotSig = {
+    5, 1, {_PyTRACE_CS_INT(4, 1)},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
+     _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
+const _PyTraceCSig _PyMethodTarget_BoxTuple2Sig = {
+    3, 1, {_PyTRACE_CS_INT(8, 0)},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}
+};
+const _PyTraceCSig _PyMethodTarget_FastDrainSig = {
+    3, 1, {_PyTRACE_CS_INT(4, 1)},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+};
+
+uint32_t
+_PyMethodTarget_MinHelperOutBytes(void)
+{
+    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_DrainSig);
+    uint32_t mat_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_MaterializeSig);
+    uint32_t sus_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_GenSuspendSig);
+    uint32_t ret_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_GenReturnSig);
+    uint32_t hot_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_TraceHotSig);
+    uint32_t box_t2_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_BoxTuple2Sig);
+    uint32_t fast_drain_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_FastDrainSig);
+    if (drain_out == UINT32_MAX ||
+        mat_out == UINT32_MAX || sus_out == UINT32_MAX ||
+        ret_out == UINT32_MAX || hot_out == UINT32_MAX ||
+        box_t2_out == UINT32_MAX || fast_drain_out == UINT32_MAX)
+    {
+        return UINT32_MAX;
+    }
+    uint32_t m1 = Py_MAX(drain_out, mat_out);
+    uint32_t m2 = Py_MAX(sus_out, Py_MAX(ret_out, hot_out));
+    uint32_t m3 = Py_MAX(box_t2_out, fast_drain_out);
+    return Py_MAX(m1, Py_MAX(m2, m3));
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

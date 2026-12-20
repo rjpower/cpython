@@ -1405,31 +1405,19 @@ use_gpr(_PyJitCodegen *c, _PyJitRef v, int scratch)
     }
     assert(l.where == _PyJIT_LOC_SPILL);
     int32_t disp = _PyJitCodegen_SpillDisp(c, l.spill);
-    if (c->scratch_spill_valid &&
-        c->scratch_spill_ir == c->ir &&
-        c->scratch_spill_in_cold == c->a.in_cold &&
-        c->scratch_spill_end_len == c->a.len &&
-        c->scratch_spill_disp == disp)
-    {
-        int cached = (int)c->scratch_spill_reg;
-        if (cached == scratch ||
-            ((scratch == R10 || scratch == R11) &&
-             cached != R10 && cached != R11))
-        {
-            return cached;
-        }
+    int cached = -1;
+    int hit = _PyJitCodegen_LookupScratchSpill(c, disp, scratch,
+                                               BIT(R10) | BIT(R11), &cached);
+    if (hit == 1) {
+        return cached;
+    }
+    if (hit == 2) {
         x64_mov_rr(&c->a, scratch, cached);
-        c->scratch_spill_reg = (uint8_t)scratch;
-        c->scratch_spill_end_len = c->a.len;
+        _PyJitCodegen_RecordScratchSpill(c, disp, scratch);
         return scratch;
     }
     x64_load(&c->a, scratch, RSP, NO_INDEX, 1, disp, 8, 0);
-    c->scratch_spill_ir = c->ir;
-    c->scratch_spill_in_cold = c->a.in_cold;
-    c->scratch_spill_end_len = c->a.len;
-    c->scratch_spill_disp = disp;
-    c->scratch_spill_reg = (uint8_t)scratch;
-    c->scratch_spill_valid = 1;
+    _PyJitCodegen_RecordScratchSpill(c, disp, scratch);
     return scratch;
 }
 
@@ -1472,12 +1460,7 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
     }
     else {
         x64_store(&c->a, reg, RSP, NO_INDEX, 1, disp, 8);
-        c->scratch_spill_ir = c->ir;
-        c->scratch_spill_in_cold = c->a.in_cold;
-        c->scratch_spill_end_len = c->a.len;
-        c->scratch_spill_disp = disp;
-        c->scratch_spill_reg = (uint8_t)reg;
-        c->scratch_spill_valid = 1;
+        _PyJitCodegen_RecordScratchSpill(c, disp, reg);
     }
 }
 

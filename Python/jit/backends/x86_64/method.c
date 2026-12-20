@@ -30,63 +30,6 @@
 #define MJ_PIN_TSTATE X64_PIN_TSTATE
 #define MJ_PIN_FRAME  X64_PIN_FRAME
 
-/* C signatures for method-JIT runtime helpers */
-static const _PyTraceCSig DRAIN_SIG = {
-    1, 0, {{0}}, {_PyTRACE_CS_PTR}
-};
-static const _PyTraceCSig MJ_DEALLOC_SIG = {
-    2, 0, {{0}}, {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
-};
-static const _PyTraceCSig MATERIALIZE_SIG = {
-    6, 1, {_PyTRACE_CS_PTR},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
-     _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_PTR}
-};
-static const _PyTraceCSig GEN_SUSPEND_SIG = {
-    5, 1, {_PyTRACE_CS_PTR},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
-     _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}
-};
-static const _PyTraceCSig GEN_RETURN_SIG = {
-    4, 1, {_PyTRACE_CS_PTR},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 1)}
-};
-static const _PyTraceCSig TRACE_HOT_SIG = {
-    5, 1, {_PyTRACE_CS_INT(4, 1)},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
-     _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
-};
-static const _PyTraceCSig BOX_TUPLE2_SIG = {
-    3, 1, {_PyTRACE_CS_INT(8, 0)},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}
-};
-static const _PyTraceCSig FAST_DRAIN_SIG = {
-    3, 1, {_PyTRACE_CS_INT(4, 1)},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
-};
-
-uint32_t
-_PyMethodTarget_MinHelperOutBytes(void)
-{
-    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&DRAIN_SIG);
-    uint32_t mat_out = _PyJitCodegen_SigOutBytes(&MATERIALIZE_SIG);
-    uint32_t sus_out = _PyJitCodegen_SigOutBytes(&GEN_SUSPEND_SIG);
-    uint32_t ret_out = _PyJitCodegen_SigOutBytes(&GEN_RETURN_SIG);
-    uint32_t hot_out = _PyJitCodegen_SigOutBytes(&TRACE_HOT_SIG);
-    uint32_t box_t2_out = _PyJitCodegen_SigOutBytes(&BOX_TUPLE2_SIG);
-    uint32_t fast_drain_out = _PyJitCodegen_SigOutBytes(&FAST_DRAIN_SIG);
-    if (drain_out == UINT32_MAX ||
-        mat_out == UINT32_MAX || sus_out == UINT32_MAX ||
-        ret_out == UINT32_MAX || hot_out == UINT32_MAX ||
-        box_t2_out == UINT32_MAX || fast_drain_out == UINT32_MAX) {
-        return UINT32_MAX;
-    }
-    uint32_t m1 = Py_MAX(drain_out, mat_out);
-    uint32_t m2 = Py_MAX(sus_out, Py_MAX(ret_out, hot_out));
-    uint32_t m3 = Py_MAX(box_t2_out, fast_drain_out);
-    return Py_MAX(m1, Py_MAX(m2, m3));
-}
-
 int
 _PyMethodTarget_PinLocalReg(int pin_idx)
 {
@@ -863,74 +806,9 @@ emit_ref_debug_close_ip(_PyJitCodegen *c, const _PyJitMethodEmit *m, int32_t pub
 #endif
 }
 
-/* Scan instructions after frame.Allocate(tstate, nslots) in the same block to
- * find the leading contiguous prefix of child->slots[0..first-1] that is
- * unconditionally written before any guard, call, or safepoint. */
-static int
-mj_frame_alloc_written_prefix(const _PyJitIR *ir, _PyJitRef alloc_ref, int nslots)
-{
-    uint64_t written = 0;
-    const int64_t slots_off = (int64_t)offsetof(_PyInterpreterFrame, slots);
-    for (uint32_t j = alloc_ref + 1; j < ir->nins; j++) {
-        const _PyJitIns *ji = &ir->ins[j];
-        const _PyJitOpInfo *info = &_PyJit_Ops[ji->op];
-        if (ji->snap != _PyJIT_NO_SNAP ||
-            info->lowering == _PyJIT_LOWER_CALL ||
-            ji->op == _PyJIT_OP_own_Close ||
-            (info->effects & (_PyJIT_EFFECT_runs_python |
-                              _PyJIT_EFFECT_switches_frame |
-                              _PyJIT_EFFECT_allocates |
-                              _PyJIT_EFFECT_polls)) != 0)
-        {
-            break;
-        }
-        int is_field_store = _PyJitOp_IsFieldOp(ji->op) && _PyJitOp_IsStore(ji->op);
-        if (is_field_store && ji->field == _PyJIT_FIELD_Thread_current_frame) {
-            break;
-        }
-        const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
-        if (is_field_store && ji->field == _PyJIT_FIELD_Frame_slots &&
-            ji->nargs == 2 && ja[0] == alloc_ref &&
-            ji->imm >= 0 && ji->imm < 64)
-        {
-            written |= 1ULL << (uint64_t)ji->imm;
-        }
-        else if (ji->op == _PyJIT_OP_mem_Store64 && ji->nargs == 2 &&
-                 ja[0] == alloc_ref && ji->imm >= slots_off)
-        {
-            int64_t rel = ji->imm - slots_off;
-            if ((rel & 7) == 0 && (rel >> 3) < 64) {
-                written |= 1ULL << (uint64_t)(rel >> 3);
-            }
-        }
-    }
-    int first = 0;
-    while (first < nslots && first < 64 && (written & (1ULL << (uint64_t)first))) {
-        first++;
-    }
-    return first;
-}
-
-static inline int
-mj_zero_range_stores(int n)
-{
-    if (n <= 0) {
-        return 0;
-    }
-    return (n == 1) ? 1 : ((n + 1) >> 1);
-}
-
-static void
-mj_emit_zero_slot_range(_PyJitCodegen *c, int child_reg, int32_t slots_off,
-                        int start, int end, int r10_is_end, int *xorpd_emitted)
-{
-    x64_emit_zero_slot_range(&c->a, child_reg, slots_off, start, end,
-                             r10_is_end, xorpd_emitted);
-}
-
 /* Inline _PyThreadState_PushFrameUnchecked(tstate, const_nslots) on hot blocks:
- * bumps tstate->datastack_top and zeroes only slots not overwritten by caller
- * args [0..first) or Start.Frame freevars+consts [hole_start..hole_end). */
+ * bumps tstate->datastack_top and zeroes only runs planned by
+ * _PyMethodTarget_PlanFrameAllocZeros(). */
 static int
 lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
 {
@@ -939,26 +817,17 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
     static_assert(sizeof(PyValue) == 8,
                   "inline frame.Allocate assumes 8-byte PyValue");
     const int32_t slots_off = (int32_t)offsetof(_PyInterpreterFrame, slots);
+    if (b->is_cold) {
+        return 0;
+    }
+    int nslots = 0;
+    _PyJitZeroRun runs[2];
+    int nruns = _PyMethodTarget_PlanFrameAllocZeros(c->ir, k, &nslots, runs);
+    if (nruns < 0) {
+        return 0;
+    }
     const _PyJitIns *ins = &c->ir->ins[k];
-    if (b->is_cold || ins->nargs != 2) {
-        return 0;
-    }
     const _PyJitRef *a = _PyJitIR_Operands(c->ir, ins);
-    if (a[1] >= c->ir->nins || c->ir->ins[a[1]].op != _PyJIT_OP_trace_Const) {
-        return 0;
-    }
-    int64_t nslots64 = c->ir->ins[a[1]].imm;
-    if (nslots64 < 0 || nslots64 > 4096) {
-        return 0;
-    }
-    int nslots = (int)nslots64;
-    int skip = (int)((uint64_t)ins->imm & 0xFFFFu);
-    int hole_start = (int)(((uint64_t)ins->imm >> 16) & 0xFFFFu);
-    int hole_end = (int)(((uint64_t)ins->imm >> 32) & 0xFFFFu);
-    int first = mj_frame_alloc_written_prefix(c->ir, k, nslots);
-    if (skip > first && skip <= nslots) {
-        first = skip;
-    }
 
     int tstate_reg;
     if (c->cur[a[0]].where == _PyJIT_LOC_GPR) {
@@ -987,32 +856,23 @@ lower_inline_frame_allocate(_PyJitCodegen *c, const MJBlock *b, _PyJitRef k)
               (int32_t)offsetof(PyThreadState, datastack_top), 8);
 
     int xorpd_emitted = 0;
-    int split_done = 0;
-    if (hole_end > hole_start && hole_end <= nslots) {
-        if (hole_end <= first) {
-            /* Entire hole already covered by caller-written prefix. */
-        }
-        else if (hole_start <= first) {
-            first = hole_end;
-        }
-        else {
-            int merged = mj_zero_range_stores(nslots - first);
-            int split = mj_zero_range_stores(hole_start - first) +
-                        mj_zero_range_stores(nslots - hole_end);
-            if (split < merged) {
-                int r1_clobbers_r10 = (hole_start - first) > 12;
-                mj_emit_zero_slot_range(c, child_reg, slots_off,
-                                        first, hole_start, 0, &xorpd_emitted);
-                mj_emit_zero_slot_range(c, child_reg, slots_off,
-                                        hole_end, nslots, !r1_clobbers_r10,
-                                        &xorpd_emitted);
-                split_done = 1;
-            }
-        }
+    if (nruns == 1) {
+        int start = (int)runs[0].start_slot;
+        int end = start + (int)runs[0].count;
+        x64_emit_zero_slot_range(&c->a, child_reg, slots_off,
+                                 start, end, end == nslots, &xorpd_emitted);
     }
-    if (!split_done) {
-        mj_emit_zero_slot_range(c, child_reg, slots_off,
-                                first, nslots, 1, &xorpd_emitted);
+    else if (nruns == 2) {
+        int r1_clobbers_r10 = (int)runs[0].count > 12;
+        int s0 = (int)runs[0].start_slot;
+        int e0 = s0 + (int)runs[0].count;
+        int s1 = (int)runs[1].start_slot;
+        int e1 = s1 + (int)runs[1].count;
+        x64_emit_zero_slot_range(&c->a, child_reg, slots_off,
+                                 s0, e0, 0, &xorpd_emitted);
+        x64_emit_zero_slot_range(&c->a, child_reg, slots_off,
+                                 s1, e1, !r1_clobbers_r10 && e1 == nslots,
+                                 &xorpd_emitted);
     }
 
     if (c->loc[k].where != _PyJIT_LOC_NONE &&
@@ -1062,33 +922,6 @@ mj_test_done(_PyJitCodegen *c, _PyJitRef k, int cc)
     int dst = def_reg(c, k);
     x64_setcc(&c->a, cc, dst);
     def_done(c, k, dst);
-}
-
-static inline int
-mj_is_known_inline_float(_PyJitCodegen *c, _PyJitRef v)
-{
-    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) {
-        return 1;
-    }
-    if (is_const(c, v)) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
-        return bits - (uint64_t)Py_DOUBLE_OFFSET <
-               (uint64_t)Py_INT_BASE - (uint64_t)Py_DOUBLE_OFFSET;
-    }
-    return 0;
-}
-
-static inline int
-mj_is_known_inline_int(_PyJitCodegen *c, _PyJitRef v)
-{
-    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT))) {
-        return 1;
-    }
-    if (is_const(c, v)) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
-        return bits >= (uint64_t)Py_INT_BASE;
-    }
-    return 0;
 }
 
 static void
@@ -1411,57 +1244,60 @@ lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
             static_assert(Py_DOUBLE_OFFSET == ((uintptr_t)1 << 49),
                           "val.FloatOperands assumes Py_DOUBLE_OFFSET == 1 << 49");
             _PyJitV_val_FloatOperands v = _PyJitV_val_FloatOperands_of(ir, k);
-            int a_fl = mj_is_known_inline_float(c, v.a);
-            int b_fl = mj_is_known_inline_float(c, v.b);
-            int a_in = a_fl ? 0 : mj_is_known_inline_int(c, v.a);
-            int b_in = b_fl ? 0 : mj_is_known_inline_int(c, v.b);
-            if ((a_fl && (b_fl || b_in)) || (b_fl && a_in)) {
-                if (_PyJitCodegen_CanFuseCmp(c, k) &&
-                    c->uses != NULL && c->uses[k] == 1 &&
-                    c->end[k] < ir->nins &&
-                    ir->ins[c->end[k]].op == _PyJIT_OP_trace_Guard) {
-                    c->fuse_want = _PyJIT_NO_REF;
-                    c->fused_value = k;
-                    c->fused_cc = -2;
+            switch (_PyJitCodegen_PlanFloatOperands(c, v.a, v.b,
+                                                    (uint64_t)Py_DOUBLE_OFFSET,
+                                                    (uint64_t)Py_INT_BASE))
+            {
+                case _PyJIT_FLOPS_ALWAYS_TRUE:
+                    if (_PyJitCodegen_CanFuseCmp(c, k) &&
+                        c->uses != NULL && c->uses[k] == 1 &&
+                        c->end[k] < ir->nins &&
+                        ir->ins[c->end[k]].op == _PyJIT_OP_trace_Guard)
+                    {
+                        c->fuse_want = _PyJIT_NO_REF;
+                        c->fused_value = k;
+                        c->fused_cc = -2;
+                        return 1;
+                    }
+                    if (_PyJitCodegen_CanFuseCmp(c, k)) {
+                        x64_cmp_rr(&c->a, R10, R10);
+                        mj_test_done(c, k, CC_E);
+                        return 1;
+                    }
+                    {
+                        int dst = def_reg(c, k);
+                        x64_mov_imm(&c->a, dst, 1);
+                        def_done(c, k, dst);
+                    }
+                    return 1;
+                case _PyJIT_FLOPS_CHECK_B_NUM: {
+                    int rb = use_gpr(c, v.b, R10);
+                    if (rb != R10) {
+                        x64_mov_rr(&c->a, R10, rb);
+                    }
+                    x64_shr_imm(&c->a, R10, 49);
+                    mj_test_done(c, k, CC_NE);
                     return 1;
                 }
-                if (_PyJitCodegen_CanFuseCmp(c, k)) {
-                    x64_cmp_rr(&c->a, R10, R10);
-                    mj_test_done(c, k, CC_E);
+                case _PyJIT_FLOPS_CHECK_A_NUM: {
+                    int ra = use_gpr(c, v.a, R10);
+                    if (ra != R10) {
+                        x64_mov_rr(&c->a, R10, ra);
+                    }
+                    x64_shr_imm(&c->a, R10, 49);
+                    mj_test_done(c, k, CC_NE);
                     return 1;
                 }
-                int dst = def_reg(c, k);
-                x64_mov_imm(&c->a, dst, 1);
-                def_done(c, k, dst);
-                return 1;
-            }
-            if (a_fl) {
-                int rb = use_gpr(c, v.b, R10);
-                if (rb != R10) {
-                    x64_mov_rr(&c->a, R10, rb);
-                }
-                x64_shr_imm(&c->a, R10, 49);
-                mj_test_done(c, k, CC_NE);
-                return 1;
-            }
-            if (b_fl) {
-                int ra = use_gpr(c, v.a, R10);
-                if (ra != R10) {
-                    x64_mov_rr(&c->a, R10, ra);
-                }
-                x64_shr_imm(&c->a, R10, 49);
-                mj_test_done(c, k, CC_NE);
-                return 1;
-            }
-            if (a_in) {
-                mj_inline_float_cmp(c, v.b);
-                mj_test_done(c, k, CC_B);
-                return 1;
-            }
-            if (b_in) {
-                mj_inline_float_cmp(c, v.a);
-                mj_test_done(c, k, CC_B);
-                return 1;
+                case _PyJIT_FLOPS_CHECK_B_FLOAT:
+                    mj_inline_float_cmp(c, v.b);
+                    mj_test_done(c, k, CC_B);
+                    return 1;
+                case _PyJIT_FLOPS_CHECK_A_FLOAT:
+                    mj_inline_float_cmp(c, v.a);
+                    mj_test_done(c, k, CC_B);
+                    return 1;
+                case _PyJIT_FLOPS_GENERIC:
+                    return 0;
             }
             return 0;
         }
@@ -1735,10 +1571,10 @@ mj_get_shared_dealloc(int nodrain, int rem8, int with_ip)
     PyMutex_Lock(&mj_shared_dealloc_lock);
     state = _Py_atomic_load_int_relaxed(&mj_shared_dealloc_state);
     if (state == 0) {
-        uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
+        uint32_t cold_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_DeallocSig);
         assert(cold_out == 0);
         uint32_t save_off = cold_out;
-        uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
+        uint32_t cold_raw = save_off + _PyJitCodegen_CallerSavedBytes();
 
         _PyJitZone zone = {0};
         _PyJitAsm a = {.zone = &zone};
@@ -1913,10 +1749,10 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     }
 
     /* Fallback if global shared stub allocation failed: emit local trampolines */
-    uint32_t cold_out = _PyJitCodegen_SigOutBytes(&MJ_DEALLOC_SIG);
+    uint32_t cold_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_DeallocSig);
     assert(cold_out == 0);
     uint32_t save_off = cold_out;
-    uint32_t cold_raw = save_off + _PyJitX64_CallerSavedBytes();
+    uint32_t cold_raw = save_off + _PyJitCodegen_CallerSavedBytes();
     uint32_t rem = cfa_on_call & 15u;
     uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(rem + cold_raw, 16) - rem;
 
@@ -2856,7 +2692,7 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label, uint32_
 {
     /* Entered via intra-unit `call`, so RSP is 8 bytes lower than body frame. */
     uint32_t cfa_on_call = above + c->frame_size + 8;
-    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&DRAIN_SIG);
+    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_DrainSig);
     assert(drain_out != UINT32_MAX);
     uint32_t save_bytes = preserve_ret ? 16u : 0u;
     uint32_t rem = cfa_on_call & 15u;
@@ -2876,7 +2712,7 @@ emit_tramp_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m, int label, uint32_
     _PyTraceCallArg arg = value_arg(gpr_loc(MJ_PIN_TSTATE));
     _PyTraceCallLayout layout;
     if (_PyJitCodegen_Call(c, (const void *)_PyJit_DrainFinalizers,
-                           &DRAIN_SIG, &arg, NULL, &layout) < 0) {
+                           &_PyMethodTarget_DrainSig, &arg, NULL, &layout) < 0) {
         return;
     }
     _PyMethodTarget_ReloadPinnedLocals(c, m);
@@ -2960,7 +2796,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_MaterializeInlined,
-                                       &MATERIALIZE_SIG, args, NULL, &layout);
+                                       &_PyMethodTarget_MaterializeSig, args, NULL, &layout);
             /* RAX = materialized child frame. Tail-jump to ProcessError / Miss / Interpret. */
             if (m->has_fast_entry) {
                 x64_cmp_mem8_imm(&c->a, RSP, (int32_t)m->fast_mode_off, 0);
@@ -3016,7 +2852,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_SuspendGenerator,
-                                       &GEN_SUSPEND_SIG, args, NULL, &layout);
+                                       &_PyMethodTarget_GenSuspendSig, args, NULL, &layout);
             /* RAX = resumed consumer frame; jump directly to consumer->return_pc. */
             x64_mov_rr(&c->a, TAIL_ARG(1), RAX);
             x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
@@ -3039,7 +2875,7 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_GenReturn,
-                                       &GEN_RETURN_SIG, args, NULL, &layout);
+                                       &_PyMethodTarget_GenReturnSig, args, NULL, &layout);
             /* RAX = consumer frame (NULL on raised error). */
             x64_test_rr(&c->a, RAX, RAX);
             int err_lbl = _PyJitAsm_Label(&c->a);
@@ -3215,7 +3051,7 @@ _PyMethodTarget_EmitOsrSiteStubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         };
         _PyTraceCallLayout layout;
         (void)_PyJitCodegen_Call(c, (const void *)_PyTrace_Hot,
-                                   &TRACE_HOT_SIG, args, NULL, &layout);
+                                   &_PyMethodTarget_TraceHotSig, args, NULL, &layout);
         const MJBlock *hdr = &m->blocks[se->target_bid];
         int resume_lbl = (hdr->loop_body_label >= 0)
             ? hdr->loop_body_label : hdr->label;
@@ -3320,7 +3156,7 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     static_assert(sizeof(_PyIRWord) == 8,
                   "fast_drain trampoline assumes 8-byte _PyIRWord");
     uint32_t cfa_on_call = above + c->frame_size + 8;
-    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&FAST_DRAIN_SIG);
+    uint32_t drain_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_FastDrainSig);
     assert(drain_out != UINT32_MAX);
     uint32_t rem = cfa_on_call & 15u;
     uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(rem + drain_out + 16u, 16) - rem;
@@ -3344,7 +3180,7 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     };
     _PyTraceCallLayout layout;
     if (_PyJitCodegen_Call(c, (const void *)_PyMethodJit_FastDrain,
-                           &FAST_DRAIN_SIG, args, NULL, &layout) < 0) {
+                           &_PyMethodTarget_FastDrainSig, args, NULL, &layout) < 0) {
         return;
     }
     int exit_lbl = _PyJitAsm_Label(&c->a);
@@ -3432,7 +3268,7 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             };
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_BoxTuple2,
-                                       &BOX_TUPLE2_SIG, args, NULL, &layout);
+                                       &_PyMethodTarget_BoxTuple2Sig, args, NULL, &layout);
             if (m->npinned_locals > 0) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
             }

@@ -195,6 +195,12 @@ _PyJitAbi_Classify(const _PyJitAbi *abi, const _PyTraceCSig *sig, _PyTraceCallLa
         if (s->kind != _PyTRACE_C_AGG) {
             int cls = scalar_class(s);
             int reg = take_reg(abi, cls, next);
+            if (reg < 0 && abi->pack_small_stack_args && s->width < 8) {
+                /* Darwin AAPCS64 packs narrow (<8B) stack arguments tightly
+                 * rather than promoting them to 8-byte slots; reject them
+                 * explicitly until packed stack-slot offsets are supported. */
+                return -1;
+            }
             _PyJitLoc at = reg >= 0 ? _PyJitLoc_Reg(cls, reg) : slot_loc(slots++);
             if (add_part(out, (_PyTraceCPart){at, (uint8_t)cls, s->width, s->is_signed,
                                               (uint8_t)a, 0, 1, 0}) < 0) {

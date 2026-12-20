@@ -79,14 +79,6 @@ _PyJitTarget_PinnedFrameReg(void)
     return X64_PIN_FRAME;
 }
 
-uint8_t
-_PyJitTarget_DwarfReg(uint8_t cls, uint8_t reg)
-{
-    assert(cls < _PyJIT_NCLASSES);
-    assert(reg < _PyJitTarget_Regs[cls].nregs);
-    return _PyJitTarget_Regs[cls].dwarf[reg];
-}
-
 uint32_t
 _PyJitTarget_SavedRegs(const _PyJitAbi *entry_abi)
 {
@@ -261,18 +253,6 @@ _PyJitX64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
 }
 
 /* ---- Unified caller-saved register spill / restore ---- */
-
-uint32_t
-_PyJitX64_CallerSavedBytes(void)
-{
-    const _PyJitRegFile *regs = _PyJitTarget_Regs;
-    const uint32_t *preserved = _PyJitTarget_CAbi.preserved;
-    uint32_t ngpr = (uint32_t)_Py_popcount32(
-        regs[_PyJIT_GPR].allocatable & ~preserved[_PyJIT_GPR]);
-    uint32_t nfpr = (uint32_t)_Py_popcount32(
-        regs[_PyJIT_FPR].allocatable & ~preserved[_PyJIT_FPR]);
-    return 8u * (ngpr + nfpr);
-}
 
 void
 _PyJitX64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off, int restore)

@@ -62,9 +62,8 @@ extern void _PyJitX64_EmitEpilogue(_PyJitAsm *a, const _PyJitAbi *entry_abi,
 extern void _PyJitX64_EmitEpilogueCfiRestore(_PyJitAsm *a, uint32_t frame_size,
                                              int npushes, int force_imm32);
 
-/* Byte size and packed save/restore of all allocatable caller-saved GPRs and
- * FPRs at [rsp + base_off]. */
-extern uint32_t _PyJitX64_CallerSavedBytes(void);
+/* Packed save/restore of all allocatable caller-saved GPRs and FPRs at
+ * [rsp + base_off]. Byte size is _PyJitCodegen_CallerSavedBytes(). */
 extern void _PyJitX64_SaveCallerSavedAt(_PyJitAsm *a, int32_t base_off,
                                         int restore);
 

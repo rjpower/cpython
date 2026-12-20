@@ -148,8 +148,10 @@ range_within_span(uintptr_t base, size_t res_size,
     return (hi - lo) < max_span;
 }
 
-/* Reserve address space such that the whole reservation and the text lie in
-   a window of less than _PyJIT_CODE_MAX_SPAN: above the text first, then below. */
+/* Reserve address space near interpreter text (above first, then below).
+   When _PyJIT_CODE_SPAN_REQUIRED is non-zero, the whole reservation and text
+   must lie within _PyJIT_CODE_MAX_SPAN; otherwise near placement is preferred
+   and any valid OS mapping (e.g. Darwin arm64 MAP_JIT) is accepted. */
 static uint8_t *
 reserve_near(uintptr_t low, uintptr_t high)
 {
@@ -164,12 +166,16 @@ reserve_near(uintptr_t low, uintptr_t high)
             if (range_within_span((uintptr_t)p, res_size, low, high, max_span)) {
                 return (uint8_t *)p;
             }
-            _PyJitOs_UnmapRange(p, res_size);
             if ((uintptr_t)p != a) {
                 /* OS ignored hint (e.g. Darwin arm64 MAP_JIT): retrying with
                    another hint cannot move the reservation closer. */
+                if (!_PyJIT_CODE_SPAN_REQUIRED) {
+                    return (uint8_t *)p;
+                }
+                _PyJitOs_UnmapRange(p, res_size);
                 return NULL;
             }
+            _PyJitOs_UnmapRange(p, res_size);
         }
     }
     uintptr_t low_aligned = low & ~(SEARCH_STRIDE - 1);
@@ -183,11 +189,21 @@ reserve_near(uintptr_t low, uintptr_t high)
                 if (range_within_span((uintptr_t)p, res_size, low, high, max_span)) {
                     return (uint8_t *)p;
                 }
-                _PyJitOs_UnmapRange(p, res_size);
                 if ((uintptr_t)p != a) {
+                    if (!_PyJIT_CODE_SPAN_REQUIRED) {
+                        return (uint8_t *)p;
+                    }
+                    _PyJitOs_UnmapRange(p, res_size);
                     return NULL;
                 }
+                _PyJitOs_UnmapRange(p, res_size);
             }
+        }
+    }
+    if (!_PyJIT_CODE_SPAN_REQUIRED) {
+        void *p = _PyJitOs_ReserveRange(NULL, res_size, 1);
+        if (p != NULL) {
+            return (uint8_t *)p;
         }
     }
     return NULL;
@@ -1118,19 +1134,14 @@ jit_memory_assert_no_thp(size_t Py_UNUSED(first), size_t Py_UNUSED(count))
 }
 #endif
 
-int
-_PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
+static int
+alloc_locked(size_t size, _PyJitMemPool pool, int is_data, _PyJitCode *code)
 {
-    if (_PyJitMemory_Init() < 0 || size == 0) {
-        return -1;
-    }
-    assert(pool == _PyJIT_MEM_HOT || pool == _PyJIT_MEM_COLD);
-    PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
     int result = -1;
     if (size <= _PyJIT_CODE_RESERVATION_SIZE) {
         size_t aligned = (size + SUBPAGE_ALIGN - 1) & ~(size_t)(SUBPAGE_ALIGN - 1);
-        if (aligned < page_size) {
+        if (!is_data && aligned < page_size) {
             result = slab_alloc_locked(size, aligned, pool, code);
             if (result == 0) {
                 _PyJitOs_CodeWriteBegin();
@@ -1138,7 +1149,6 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
         }
         else {
             size_t count = (size + page_size - 1) / page_size;
-            int is_data = (pool == _PyJIT_MEM_COLD && count == 1);
             size_t first = find_run(count, pool, is_data);
             if (first < memory.npages) {
                 if (is_data) {
@@ -1187,6 +1197,18 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
             }
         }
     }
+    return result;
+}
+
+int
+_PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
+{
+    if (_PyJitMemory_Init() < 0 || size == 0) {
+        return -1;
+    }
+    assert(pool == _PyJIT_MEM_HOT || pool == _PyJIT_MEM_COLD);
+    PyMutex_Lock(&memory.lock);
+    int result = alloc_locked(size, pool, 0, code);
     PyMutex_Unlock(&memory.lock);
     return result;
 }
@@ -1198,6 +1220,7 @@ _PyJitMemory_Seal(const _PyJitCode *code)
     size_t page_size = memory.page_size;
     size_t first = (size_t)(code->start - memory.base) / page_size;
     assert(first < memory.npages);
+    assert(!(memory.used[first] & PAGE_DATA_BIT));
     int rc;
     uint8_t kind = page_kind(memory.used[first]);
     if (kind == PAGE_SLAB) {
@@ -1819,7 +1842,13 @@ _PyJitMemory_AllocData(size_t size, _PyJitCode *data)
         return -1;
     }
     if (!_PyJitOs_NeedsSeparateDataPages()) {
-        return _PyJitMemory_Alloc(size, _PyJIT_MEM_COLD, data);
+        if (_PyJitMemory_Init() < 0) {
+            return -1;
+        }
+        PyMutex_Lock(&memory.lock);
+        int result = alloc_locked(size, _PyJIT_MEM_COLD, 1, data);
+        PyMutex_Unlock(&memory.lock);
+        return result;
     }
     size_t page_size = _PyJitOs_PageSize();
     if (page_size == 0) {

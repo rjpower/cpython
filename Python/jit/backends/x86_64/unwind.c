@@ -30,5 +30,6 @@ const _PyJitUnwindTarget _PyJitUnwind_Target = {
  * slack covers the rel32 field's own offset and rounding. */
 const size_t _PyJIT_CODE_RESERVATION_SIZE = (size_t)512 << 20;
 const uintptr_t _PyJIT_CODE_MAX_SPAN = ((uintptr_t)1 << 31) - ((uintptr_t)1 << 20);
+const int _PyJIT_CODE_SPAN_REQUIRED = 1;
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -656,6 +656,25 @@ typedef enum {
     MJ_ENTRY_MID_PROLOGUE = 2,
 } MJInlineEntryMode;
 
+/* Shared Method-JIT runtime helper C signatures (Python/jit/target/backend.c). */
+extern const _PyTraceCSig _PyMethodTarget_DrainSig;
+extern const _PyTraceCSig _PyMethodTarget_DeallocSig;
+extern const _PyTraceCSig _PyMethodTarget_MaterializeSig;
+extern const _PyTraceCSig _PyMethodTarget_GenSuspendSig;
+extern const _PyTraceCSig _PyMethodTarget_GenReturnSig;
+extern const _PyTraceCSig _PyMethodTarget_TraceHotSig;
+extern const _PyTraceCSig _PyMethodTarget_BoxTuple2Sig;
+extern const _PyTraceCSig _PyMethodTarget_FastDrainSig;
+
+/* Plan inline frame.Allocate zeroing runs (skipping caller-written prefix
+ * slots and Start.Frame freevars+consts holes). Writes 0..2 contiguous runs
+ * into `runs`, sets *nslots_out, and returns the run count, or -1 if the
+ * instruction is not eligible for inline lowering. */
+extern int _PyMethodTarget_PlanFrameAllocZeros(const _PyJitIR *ir,
+                                               _PyJitRef alloc_ref,
+                                               int *nslots_out,
+                                               _PyJitZeroRun runs[2]);
+
 extern uint32_t _PyMethodTarget_MinHelperOutBytes(void);
 extern int _PyMethodTarget_PinLocalReg(int pin_idx);
 extern int _PyMethodTarget_PinOwnedMaskReg(int pin_idx);

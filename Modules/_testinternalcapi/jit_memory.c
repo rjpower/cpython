@@ -61,6 +61,20 @@ jit_memory_alloc_cold(PyObject *module, PyObject *size)
 }
 
 static PyObject *
+jit_memory_alloc_data(PyObject *module, PyObject *size)
+{
+    size_t n = PyLong_AsSize_t(size);
+    if (n == (size_t)-1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    _PyJitCode data;
+    if (_PyJitMemory_AllocData(n, &data) < 0) {
+        Py_RETURN_NONE;
+    }
+    return PyLong_FromUnsignedLongLong((uintptr_t)data.start);
+}
+
+static PyObject *
 jit_memory_free(PyObject *module, PyObject *args)
 {
     unsigned long long address;
@@ -70,6 +84,19 @@ jit_memory_free(PyObject *module, PyObject *args)
     }
     _PyJitCode code = {(uint8_t *)(uintptr_t)address, size};
     _PyJitMemory_Free(&code);
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+jit_memory_free_data(PyObject *module, PyObject *args)
+{
+    unsigned long long address;
+    size_t size;
+    if (!PyArg_ParseTuple(args, "Kn", &address, &size)) {
+        return NULL;
+    }
+    _PyJitCode data = {(uint8_t *)(uintptr_t)address, size};
+    _PyJitMemory_FreeData(&data);
     Py_RETURN_NONE;
 }
 
@@ -134,7 +161,9 @@ static PyMethodDef test_methods[] = {
     {"jit_memory_info", jit_memory_info, METH_NOARGS},
     {"jit_memory_alloc", jit_memory_alloc, METH_O},
     {"jit_memory_alloc_cold", jit_memory_alloc_cold, METH_O},
+    {"jit_memory_alloc_data", jit_memory_alloc_data, METH_O},
     {"jit_memory_free", jit_memory_free, METH_VARARGS},
+    {"jit_memory_free_data", jit_memory_free_data, METH_VARARGS},
     {"jit_memory_place", jit_memory_place, METH_O},
     {"jit_memory_place_cold", jit_memory_place_cold, METH_O},
     {"jit_memory_call", jit_memory_call, METH_O},

@@ -109,6 +109,7 @@ enum {
 
     /* Data-processing register */
     A64_OP_ADD_REG64    = 0x8B000000u,
+    A64_OP_ADD_EXT64_UXTX = 0x8B206000u,
     A64_OP_ADDS_REG64   = 0xAB000000u,
     A64_OP_SUB_REG64    = 0xCB000000u,
     A64_OP_SUBS_REG64   = 0xEB000000u,
@@ -162,6 +163,8 @@ enum {
     /* Loads / stores (register offset, LSL option=011) */
     A64_OP_STRB_REG     = 0x38206800u,
     A64_OP_LDRB_REG     = 0x38606800u,
+    A64_OP_LDRH_REG     = 0x78606800u,
+    A64_OP_LDR32_REG    = 0xB8606800u,
     A64_OP_STR64_REG    = 0xF8206800u,
     A64_OP_LDR64_REG    = 0xF8606800u,
 
@@ -560,11 +563,20 @@ a64_add_imm(_PyJitAsm *a, int rd, int rn, int64_t imm)
             return;
         }
     }
-    /* General 64-bit immediate via scratch register. */
-    int tmp = (rn == A64_SCRATCH1) ? A64_SCRATCH0 : A64_SCRATCH1;
-    assert(rn != A64_SP && rd != A64_SP);
+    /* General 64-bit immediate: prefer rd itself when disjoint from rn/SP/ZR
+     * so callers holding a live value in A64_SCRATCH0/A64_SCRATCH1 are safe. */
+    int tmp = (rd != rn && rd != A64_SP && rd != A64_ZR) ? rd
+              : (rn == A64_SCRATCH1) ? A64_SCRATCH0 : A64_SCRATCH1;
+    assert(rd != A64_SP);
     a64_mov_imm(a, tmp, imm);
-    a64_add_rr(a, rd, rn, tmp);
+    if (rn == A64_SP) {
+        a64_mark_gpr(a, rd);
+        a64_emit32(a, A64_OP_ADD_EXT64_UXTX | a64_rm(tmp) |
+                      a64_rn(rn) | a64_rd(rd));
+    }
+    else {
+        a64_add_rr(a, rd, rn, tmp);
+    }
 }
 
 static inline void
@@ -927,6 +939,19 @@ a64_alu_rr(_PyJitAsm *a, A64AluOp op, int rd, int rn, int rm)
 
 /* ---- Loads and stores ---- */
 
+static inline int
+a64_offset_fits_mem(int64_t disp, int width)
+{
+    uint32_t shift = (width == 1) ? 0u : (width == 2) ? 1u : (width == 4) ? 2u : 3u;
+    uint32_t align_mask = (1u << shift) - 1u;
+    if (disp >= 0 && ((uint64_t)disp & align_mask) == 0 &&
+        ((uint64_t)disp >> shift) < 4096u)
+    {
+        return 1;
+    }
+    return disp >= -256 && disp <= 255;
+}
+
 static inline void
 a64_load_raw(_PyJitAsm *a, int rt, int base, int32_t disp, int width, int is_signed)
 {
@@ -1021,6 +1046,8 @@ a64_store(_PyJitAsm *a, int rt, int base, int32_t disp, int width)
     int addr = (base != A64_SCRATCH1 && rt != A64_SCRATCH1)
         ? A64_SCRATCH1 : A64_SCRATCH0;
     assert(addr != base && addr != rt);
+    /* a64_add_imm uses addr itself when |disp| >= 16 MiB because addr != base,
+     * so A64_SCRATCH1 is never clobbered when rt or base occupies it. */
     a64_add_imm(a, addr, base, (int64_t)disp);
     a64_emit32(a, uoff_op | a64_rn(addr) | a64_rd(rt));
 }
@@ -1046,6 +1073,22 @@ a64_ldrb_reg(_PyJitAsm *a, int rt, int base, int idx)
 {
     a64_mark_gpr(a, rt);
     a64_emit32(a, A64_OP_LDRB_REG | a64_rm(idx) | a64_rn(base) | a64_rd(rt));
+}
+
+static inline void
+a64_ldrh_reg(_PyJitAsm *a, int rt, int base, int idx, int scale2)
+{
+    a64_mark_gpr(a, rt);
+    a64_emit32(a, A64_OP_LDRH_REG | a64_rm(idx) |
+                  ((uint32_t)(scale2 ? 1 : 0) << 12) | a64_rn(base) | a64_rd(rt));
+}
+
+static inline void
+a64_ldr32_reg(_PyJitAsm *a, int rt, int base, int idx, int scale4)
+{
+    a64_mark_gpr(a, rt);
+    a64_emit32(a, A64_OP_LDR32_REG | a64_rm(idx) |
+                  ((uint32_t)(scale4 ? 1 : 0) << 12) | a64_rn(base) | a64_rd(rt));
 }
 
 /* Pair load/store (signed 7-bit scaled-by-8 offset: [-512, 504]). */
@@ -1425,6 +1468,44 @@ a64_cbnz_fwd(_PyJitAsm *a, int rt)
     return off;
 }
 
+static inline uint32_t
+a64_cbz32_fwd(_PyJitAsm *a, int rt)
+{
+    uint32_t off = a->len;
+    a64_emit32(a, A64_OP_CBZ32 | a64_rd(rt));
+    return off;
+}
+
+static inline uint32_t
+a64_cbnz32_fwd(_PyJitAsm *a, int rt)
+{
+    uint32_t off = a->len;
+    a64_emit32(a, A64_OP_CBNZ32 | a64_rd(rt));
+    return off;
+}
+
+static inline uint32_t
+a64_tbz_fwd(_PyJitAsm *a, int rt, int bit)
+{
+    assert(bit >= 0 && bit < 64);
+    uint32_t off = a->len;
+    uint32_t b5 = ((uint32_t)bit >> 5) & 1u;
+    uint32_t b40 = (uint32_t)bit & 31u;
+    a64_emit32(a, (b5 << 31) | A64_OP_TBZ | (b40 << 19) | a64_rd(rt));
+    return off;
+}
+
+static inline uint32_t
+a64_tbnz_fwd(_PyJitAsm *a, int rt, int bit)
+{
+    assert(bit >= 0 && bit < 64);
+    uint32_t off = a->len;
+    uint32_t b5 = ((uint32_t)bit >> 5) & 1u;
+    uint32_t b40 = (uint32_t)bit & 31u;
+    a64_emit32(a, (b5 << 31) | A64_OP_TBNZ | (b40 << 19) | a64_rd(rt));
+    return off;
+}
+
 static inline void
 a64_patch_fwd(_PyJitAsm *a, uint32_t off)
 {
@@ -1453,6 +1534,15 @@ a64_patch_fwd(_PyJitAsm *a, uint32_t off)
         }
         insn = (insn & 0xFC000000u) | ((uint32_t)imm & 0x03FFFFFFu);
     }
+    else if ((insn & 0x7E000000u) == A64_OP_TBZ) {
+        /* TBZ / TBNZ (imm14 in bits 18..5). */
+        if (imm < -(1LL << 13) || imm >= (1LL << 13)) {
+            assert(0 && "a64_patch_fwd tbz14 displacement out of range");
+            _PyJitAsm_Error(a, "a64_patch_fwd tbz14 displacement out of range");
+            return;
+        }
+        insn = (insn & 0xFFF8001Fu) | (((uint32_t)imm & 0x3FFFu) << 5);
+    }
     else {
         /* B.cond / CBZ / CBNZ (imm19 in bits 23..5). */
         if (imm < -(1LL << 18) || imm >= (1LL << 18)) {
@@ -1464,6 +1554,80 @@ a64_patch_fwd(_PyJitAsm *a, uint32_t off)
     }
     memcpy(a->code + off, &insn, sizeof(insn));
     _PyJitAsm_InvalidateCache(a);
+}
+
+/* Conditional branch on rt == 0 / rt != 0 to an arbitrary label (+-128 MiB
+ * safe for cross-section hot->cold exits; single CBZ/CBNZ when branching to
+ * an already-bound same-section backward label within +-1 MiB). */
+static inline void
+a64_cbz_label(_PyJitAsm *a, int rt, int label)
+{
+    if (!a->failed && label >= 0 && label < a->nlabels) {
+        const _PyJitLabel *lbl = &a->labels[label];
+        if (lbl->off != UINT32_MAX && lbl->is_cold == a->in_cold) {
+            int64_t rel = (int64_t)lbl->off - (int64_t)_PyJitAsm_SectionLen(a);
+            if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
+                _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
+                a64_emit32(a, A64_OP_CBZ64 | a64_rd(rt));
+                return;
+            }
+        }
+    }
+    a64_emit32(a, A64_OP_CBNZ64 | (2u << 5) | a64_rd(rt));
+    a64_b(a, label);
+}
+
+static inline void
+a64_cbnz_label(_PyJitAsm *a, int rt, int label)
+{
+    if (!a->failed && label >= 0 && label < a->nlabels) {
+        const _PyJitLabel *lbl = &a->labels[label];
+        if (lbl->off != UINT32_MAX && lbl->is_cold == a->in_cold) {
+            int64_t rel = (int64_t)lbl->off - (int64_t)_PyJitAsm_SectionLen(a);
+            if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
+                _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
+                a64_emit32(a, A64_OP_CBNZ64 | a64_rd(rt));
+                return;
+            }
+        }
+    }
+    a64_emit32(a, A64_OP_CBZ64 | (2u << 5) | a64_rd(rt));
+    a64_b(a, label);
+}
+
+static inline void
+a64_cbz32_label(_PyJitAsm *a, int rt, int label)
+{
+    a64_emit32(a, A64_OP_CBNZ32 | (2u << 5) | a64_rd(rt));
+    a64_b(a, label);
+}
+
+static inline void
+a64_cbnz32_label(_PyJitAsm *a, int rt, int label)
+{
+    a64_emit32(a, A64_OP_CBZ32 | (2u << 5) | a64_rd(rt));
+    a64_b(a, label);
+}
+
+/* Single-bit test branch to arbitrary label (+-128 MiB safe via TBZ/TBNZ +2; B). */
+static inline void
+a64_tbz_label(_PyJitAsm *a, int rt, int bit, int label)
+{
+    assert(bit >= 0 && bit < 64);
+    uint32_t b5 = ((uint32_t)bit >> 5) & 1u;
+    uint32_t b40 = (uint32_t)bit & 31u;
+    a64_emit32(a, (b5 << 31) | A64_OP_TBNZ | (b40 << 19) | (2u << 5) | a64_rd(rt));
+    a64_b(a, label);
+}
+
+static inline void
+a64_tbnz_label(_PyJitAsm *a, int rt, int bit, int label)
+{
+    assert(bit >= 0 && bit < 64);
+    uint32_t b5 = ((uint32_t)bit >> 5) & 1u;
+    uint32_t b40 = (uint32_t)bit & 31u;
+    a64_emit32(a, (b5 << 31) | A64_OP_TBZ | (b40 << 19) | (2u << 5) | a64_rd(rt));
+    a64_b(a, label);
 }
 
 /* Conditional branch to arbitrary label (hot or cold, +-128 MiB safe).
@@ -1518,6 +1682,79 @@ a64_adrp_add_label(_PyJitAsm *a, int rd, int label)
     a64_emit32(a, A64_OP_ADD_IMM64 | a64_rn(rd) | a64_rd(rd));
 }
 
+/* Zero contiguous 8-byte slots [start, end) at [base_reg + slots_off + s*8]
+ * using 16B paired STP XZR, XZR stores (zero temp regs needed), with a 32B
+ * loop for large ranges when base_reg does not alias scratch registers. */
+static inline void
+a64_emit_zero_slot_range(_PyJitAsm *a, int base_reg, int32_t slots_off,
+                         int start, int end)
+{
+    int rem = end - start;
+    if (rem <= 0) {
+        return;
+    }
+    if (rem == 1) {
+        a64_store(a, A64_ZR, base_reg, slots_off + start * 8, 8);
+        return;
+    }
+    int base_is_scratch = (base_reg == A64_SCRATCH0 || base_reg == A64_SCRATCH1);
+    if (rem <= 16 || base_is_scratch) {
+        int cur = start;
+        while (cur < end) {
+            int chunk = end - cur;
+            if (chunk > 64) {
+                chunk = 64;
+            }
+            int32_t off0 = slots_off + cur * 8;
+            int32_t off_last = slots_off + (cur + chunk - 2) * 8;
+            int ptr = base_reg;
+            int32_t base_adj = off0;
+            if (chunk >= 2 &&
+                ((off0 & 7) != 0 || off0 < -512 || off_last > 504))
+            {
+                ptr = (base_reg == A64_SCRATCH0) ? A64_SCRATCH1 : A64_SCRATCH0;
+                a64_add_imm(a, ptr, base_reg, (int64_t)off0);
+                base_adj = 0;
+            }
+            int s = 0;
+            for (; s + 2 <= chunk; s += 2) {
+                a64_stp64(a, A64_ZR, A64_ZR, ptr, base_adj + s * 8);
+            }
+            if (s < chunk) {
+                a64_store(a, A64_ZR, ptr, base_adj + s * 8, 8);
+            }
+            cur += chunk;
+        }
+        return;
+    }
+    int cur = start;
+    int end_slot = end;
+    if (((end_slot - cur) & 1) != 0) {
+        a64_store(a, A64_ZR, base_reg, slots_off + (end_slot - 1) * 8, 8);
+        end_slot--;
+    }
+    if (((end_slot - cur) & 2) != 0) {
+        int32_t off0 = slots_off + cur * 8;
+        if ((off0 & 7) == 0 && off0 >= -512 && off0 <= 504) {
+            a64_stp64(a, A64_ZR, A64_ZR, base_reg, off0);
+        }
+        else {
+            a64_add_imm(a, A64_SCRATCH0, base_reg, (int64_t)off0);
+            a64_stp64(a, A64_ZR, A64_ZR, A64_SCRATCH0, 0);
+        }
+        cur += 2;
+    }
+    a64_add_imm(a, A64_SCRATCH0, base_reg, (int64_t)(slots_off + cur * 8));
+    a64_add_imm(a, A64_SCRATCH1, base_reg, (int64_t)(slots_off + end_slot * 8));
+    int loop_lbl = _PyJitAsm_Label(a);
+    _PyJitAsm_Bind(a, loop_lbl);
+    a64_stp64(a, A64_ZR, A64_ZR, A64_SCRATCH0, 0);
+    a64_stp64(a, A64_ZR, A64_ZR, A64_SCRATCH0, 16);
+    a64_add_imm12(a, A64_SCRATCH0, A64_SCRATCH0, 32, 0);
+    a64_cmp_rr(a, A64_SCRATCH0, A64_SCRATCH1);
+    a64_b_cond_short(a, A64_CC_CC, loop_lbl);
+}
+
 /* ---- Location-aware _PyJitCodegen * helpers ---- */
 
 #define NO_INDEX (-1)
@@ -1537,9 +1774,16 @@ gpr_loc(int reg)
 }
 
 static inline int
-is_const(_PyJitCodegen *c, _PyJitRef v)
+is_const(const _PyJitCodegen *c, _PyJitRef v)
 {
     return c->ir->ins[v].op == _PyJIT_OP_trace_Const;
+}
+
+static inline int
+a64_is_const_zero(const _PyJitCodegen *c, _PyJitRef v)
+{
+    return c->ir->ins[v].op == _PyJIT_OP_trace_Const &&
+           _PyJitV_trace_Const_of(c->ir, v).value == 0;
 }
 
 static inline int
@@ -1559,7 +1803,20 @@ use_gpr(_PyJitCodegen *c, _PyJitRef v, int scratch)
         return scratch;
     }
     assert(l.where == _PyJIT_LOC_SPILL);
-    a64_load(&c->a, scratch, A64_SP, _PyJitCodegen_SpillDisp(c, l.spill), 8, 0);
+    int32_t disp = _PyJitCodegen_SpillDisp(c, l.spill);
+    int cached = -1;
+    int hit = _PyJitCodegen_LookupScratchSpill(
+        c, disp, scratch, BIT(A64_SCRATCH0) | BIT(A64_SCRATCH1), &cached);
+    if (hit == 1) {
+        return cached;
+    }
+    if (hit == 2) {
+        a64_mov_rr(&c->a, scratch, cached);
+        _PyJitCodegen_RecordScratchSpill(c, disp, scratch);
+        return scratch;
+    }
+    a64_load(&c->a, scratch, A64_SP, disp, 8, 0);
+    _PyJitCodegen_RecordScratchSpill(c, disp, scratch);
     return scratch;
 }
 
@@ -1596,11 +1853,13 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
     if (l.where != _PyJIT_LOC_SPILL) {
         return;
     }
+    int32_t disp = _PyJitCodegen_SpillDisp(c, l.spill);
     if (c->ir->ins[k].rep == _PyJIT_REP_F64) {
-        a64_str_d(&c->a, reg, A64_SP, _PyJitCodegen_SpillDisp(c, l.spill));
+        a64_str_d(&c->a, reg, A64_SP, disp);
     }
     else {
-        a64_store(&c->a, reg, A64_SP, _PyJitCodegen_SpillDisp(c, l.spill), 8);
+        a64_store(&c->a, reg, A64_SP, disp, 8);
+        _PyJitCodegen_RecordScratchSpill(c, disp, reg);
     }
 }
 

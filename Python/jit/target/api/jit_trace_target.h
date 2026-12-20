@@ -214,6 +214,52 @@ PyAPI_FUNC(void) _PyTrace_DropCall(uint64_t r0, uint64_t r1,
 PyAPI_FUNC(uint64_t) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
 
+/* Target-neutral address-folding analysis shared by x86-64 and AArch64. */
+typedef struct {
+    _PyJitRef base;          /* base SSA ref, or _PyJIT_NO_REF if const_base_valid */
+    _PyJitRef index;         /* scaled index SSA ref, or _PyJIT_NO_REF */
+    uint64_t const_base;     /* folded constant base pointer when const_base_valid */
+    int32_t disp;            /* accumulated byte displacement */
+    uint8_t scale;           /* 1, 2, 4, or 8 */
+    uint8_t const_base_valid;
+} _PyJitAddrPlan;
+
+typedef struct {
+    int32_t min_disp;
+    int32_t max_disp;
+    uint8_t allow_scaled_index; /* 1 if backend folds dynamic [base + idx*scale + disp] */
+    uint8_t allow_const_base;   /* 1 if backend supports const-base + disp cache */
+} _PyJitAddrCaps;
+
+extern int _PyJitCodegen_IsFoldedInlineMember(const _PyJitCodegen *c, _PyJitRef r,
+                                              const _PyJitAddrCaps *caps);
+extern int _PyJitCodegen_IsFoldedAddrOffsetAlu(const _PyJitCodegen *c, _PyJitRef r,
+                                               const _PyJitAddrCaps *caps,
+                                               int64_t *delta_out);
+extern int _PyJitCodegen_IsFoldedAddressAt(const _PyJitCodegen *c, _PyJitRef r,
+                                           const _PyJitAddrCaps *caps);
+extern int _PyJitCodegen_TryFoldConstIndex(const _PyJitCodegen *c,
+                                           _PyJitRef idx_ref, int scale,
+                                           int32_t *disp_io,
+                                           const _PyJitAddrCaps *caps);
+extern void _PyJitCodegen_FoldAddrBase(const _PyJitCodegen *c, _PyJitRef addr,
+                                       _PyJitRef idx, int scale,
+                                       int32_t extra_disp,
+                                       const _PyJitAddrCaps *caps,
+                                       _PyJitAddrPlan *out);
+
+/* Target-neutral trace fast-link eligibility, constant-home bit folding, and
+ * method-exit link precondition check (Python/jit/target/backend.c). */
+extern int _PyTraceCodegen_FastLinkEligible(const _PyCompiledTrace *trace,
+                                            const _PyTraceExitInfo *info,
+                                            int sp_reg);
+extern uint64_t _PyTraceCodegen_FoldConstHome(uint64_t raw_bits,
+                                              uint8_t restore);
+extern int _PyTraceCodegen_CanLinkMethodExit(const _PyCompiledTrace *trace,
+                                             uint32_t exit,
+                                             const _PyCodeExec *exec,
+                                             const void *target);
+
 /* Target-specific trace exit linking & peeled loop reentry
  * (Python/jit/backends/<arch>/trace.c). */
 extern void _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c);

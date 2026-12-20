@@ -18,9 +18,9 @@ if not hasattr(_testinternalcapi, "jit_memory_place"):
     raise unittest.SkipTest("the JIT code memory is not supported on this build")
 
 from _testinternalcapi import (
-    jit_memory_info, jit_memory_alloc, jit_memory_alloc_cold,
-    jit_memory_free, jit_memory_place, jit_memory_place_cold,
-    jit_memory_call, jit_memory_text_address)
+    jit_memory_info, jit_memory_alloc, jit_memory_alloc_data,
+    jit_memory_free, jit_memory_free_data, jit_memory_place,
+    jit_memory_place_cold, jit_memory_call, jit_memory_text_address)
 
 
 IS_AARCH64 = platform.machine().lower() in ("aarch64", "arm64")
@@ -311,7 +311,7 @@ class MemoryTests(unittest.TestCase):
         hot_blocks = [place(returns(i, pad_to=64)) for i in range(4)]
         cold_blocks = [jit_memory_place_cold(returns(100 + i, pad_to=64))
                        for i in range(4)]
-        cold_whole = jit_memory_alloc_cold(page_size)
+        cold_whole = jit_memory_alloc_data(page_size)
         try:
             hot_pages = {a // page_size for a, _ in hot_blocks}
             cold_pages = {a // page_size for a, _ in cold_blocks}
@@ -337,7 +337,7 @@ class MemoryTests(unittest.TestCase):
             self.assertEqual(info["cold_pages_in_use"], cold_before + 2)
             self.assertEqual(info["pages_in_use"], self.before + 3)
         finally:
-            jit_memory_free(cold_whole, page_size)
+            jit_memory_free_data(cold_whole, page_size)
             for a, sz in cold_blocks:
                 jit_memory_free(a, sz)
             for a, sz in hot_blocks:
@@ -373,7 +373,7 @@ class MemoryTests(unittest.TestCase):
             # Permanently-RW cold whole pages (matching _PyTrace_SlotAlloc)
             # must never land in the cold RX THP chunk.
             for _ in range(8):
-                addr = jit_memory_alloc_cold(page_size)
+                addr = jit_memory_alloc_data(page_size)
                 self.assertIsNotNone(addr)
                 rw_whole_pages.append(addr)
                 self.assertNotEqual(addr // thp_chunk, thp_chunk_id)
@@ -396,9 +396,9 @@ class MemoryTests(unittest.TestCase):
                     hot_fillers.append((addr, chunk_size))
 
             # Exhaust any remaining non-THP data-chunk pages via the cold
-            # whole-page allocator (verifying none enter the cold THP chunk).
+            # data-page allocator (verifying none enter the cold THP chunk).
             checked_rw_chunks = set()
-            while (addr := jit_memory_alloc_cold(page_size)) is not None:
+            while (addr := jit_memory_alloc_data(page_size)) is not None:
                 cid = addr // thp_chunk
                 self.assertNotEqual(cid, thp_chunk_id)
                 if cid not in checked_rw_chunks:
@@ -406,7 +406,7 @@ class MemoryTests(unittest.TestCase):
                     checked_rw_chunks.add(cid)
                 rw_whole_pages.append(addr)
 
-            self.assertIsNone(jit_memory_alloc_cold(page_size))
+            self.assertIsNone(jit_memory_alloc_data(page_size))
             for i, (addr, _) in enumerate(cold_blocks):
                 self.assertEqual(maps_entry(addr)[:3], "r-x")
                 self.assertEqual(jit_memory_call(addr), 200 + i)
@@ -414,7 +414,7 @@ class MemoryTests(unittest.TestCase):
             for addr, size in hot_fillers:
                 jit_memory_free(addr, size)
             for addr in rw_whole_pages:
-                jit_memory_free(addr, page_size)
+                jit_memory_free_data(addr, page_size)
             for addr, size in cold_blocks:
                 jit_memory_free(addr, size)
         info = jit_memory_info()

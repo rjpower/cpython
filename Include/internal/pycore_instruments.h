@@ -93,6 +93,18 @@ PyAPI_FUNC(void) _Py_COLD_FUNCTION
 PyAPI_DATA(PyObject) _PyInstrumentation_MISSING;
 PyAPI_DATA(PyObject) _PyInstrumentation_DISABLE;
 
+/* Monotonic observer-state epoch (Python/ceval.c).  Bumped on every global
+ * or local monitoring change, sys.settrace/setprofile change, callback update,
+ * and frame redirect so nested activations never lose a pending outer switch. */
+PyAPI_DATA(uint64_t) _PyEval_ObserverEpoch;
+extern void _PyEval_BumpObserverEpoch(void);
+
+/* Non-consumable unified observer fence predicate (Python/ceval.c): returns
+ * 1 whenever `frame` must leave compiled or non-observing execution for
+ * the observing evaluator or a pending switch redirect, 0 otherwise. */
+extern int _PyObserver_FenceRequired(PyThreadState *tstate,
+                                     _PyInterpreterFrame *frame);
+
 
 /* Total tool ids available */
 #define  PY_MONITORING_TOOL_IDS 8

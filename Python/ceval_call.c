@@ -3072,8 +3072,8 @@ eval_vector_jit_entry0(PyThreadState *tstate, PyCodeObject *code,
         exec->nwords > 0 &&
         IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame));
     assert(entry0 == NULL || entry0 == exec->jit_entries[0]);
-    (void)code;
     if (entry0 != NULL &&
+        !_PyCode_IsObserved(code) &&
         !((_PyThreadStateImpl *)tstate)->trace_recording &&
         tstate->interp->eval_frame == NULL
 #ifdef Py_DEBUG
@@ -3094,117 +3094,10 @@ ir_call_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return entry_fn(tstate, frame, next_instr, 0);
 }
 
-typedef struct {
-    _PyEvalActivation activation;
-    PyObject **outer_floor;
-    PyObject **floor;
-    int outer_request;
-    int outer_in_call;
-} _PyJitDirectActivation;
-
-/* Shared activation, entry-frame, and borrow-scope lifecycle for direct
- * C->JIT entries (eval_vector_jit_direct and prepared unary callbacks).
- * Must remain synchronized with _PyEval_EvalFrameLoop in Python/ceval.c. */
-static inline Py_ALWAYS_INLINE void
-jit_direct_activation_enter(PyThreadState *tstate,
-                            _PyJitDirectActivation *state,
-                            int clear_in_call)
-{
-    _Py_EnsureTstateNotNULL(tstate);
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    _PyBorrowStack *borrow = &tstate_impl->borrow;
-
-    state->outer_floor = borrow->eval_floor;
-    state->outer_request = _Py_eval_breaker_bit_is_set(
-        tstate, _PY_BORROW_RELEASE_BIT);
-    state->floor = borrow->top;
-    borrow->eval_floor = state->floor;
-    state->outer_in_call = borrow->in_call;
-    if (clear_in_call) {
-        borrow->in_call = 0;
-    }
-
-    _PyEvalActivation *act = &state->activation;
-    act->previous = tstate_impl->eval_activation;
-    act->source_error_frame = NULL;
-    act->source_error_handler = (_PyExceptionHandler){0};
-    act->observer_context = NULL;
-    act->jit_departing = tstate_impl->jit_departing;
-    act->observing = 0;
-    act->switch_pending = 0;
-    tstate_impl->jit_departing = 0;
-#ifdef Py_STATS
-    act->last_handler = 0;
-#endif
-    _PyEval_LinkActivation(tstate_impl, act);
-#if _Py_STACK_GROWS_DOWN
-    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)act);
-    assert(act->previous == NULL ||
-           (uintptr_t)act < (uintptr_t)act->previous);
-#else
-    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)act);
-    assert(act->previous == NULL ||
-           (uintptr_t)act > (uintptr_t)act->previous);
-#endif
-
-    _PyEntryFrame *entry = &act->entry;
-    entry->stack[0] = PyValue_NULL;
-#if defined(Py_DEBUG)
-    /* Set this to an invalid but identifiable value for debugging. */
-    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
-#endif
-    entry->frame.f_executable = NULL;
-    entry->frame.f_funcobj = NULL;
-    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
-    entry->frame.instr_ptr = tramp;
-    entry->frame.ir_words = tramp;
-    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    entry->frame.flags = 0;
-    entry->frame.return_slot = 1;
-    entry->frame.return_pc = tramp;
-    entry->frame.previous = tstate->current_frame;
-    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
-}
-
-static inline Py_ALWAYS_INLINE void
-jit_direct_activation_leave(PyThreadState *tstate,
-                            _PyJitDirectActivation *state)
-{
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    _PyEvalActivation *act = &state->activation;
-    assert(tstate_impl->eval_activation == act);
-    assert(tstate_impl->trace_activation != act);
-    _PyEval_UnlinkActivation(tstate_impl, act);
-    tstate_impl->jit_departing = act->jit_departing;
-    if (Py_UNLIKELY(tstate->interp->ceval.suspended_codes != NULL)) {
-        _PyFrame_DrainSuspendedCodes(tstate->interp);
-    }
-    if (Py_UNLIKELY(act->previous == NULL &&
-                    (tstate->interp->ceval.jit_dead != NULL ||
-                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
-    {
-        _PyJit_Reclaim(tstate->interp);
-    }
-    _PyBorrowStack *borrow = &tstate_impl->borrow;
-    assert(borrow->eval_floor == state->floor);
-    _PyBorrowScope_Exit(tstate, state->floor);
-    borrow->eval_floor = state->outer_floor;
-    borrow->in_call = state->outer_in_call;
-    if (Py_UNLIKELY(state->outer_request &&
-                    state->outer_floor != NULL &&
-                    borrow->top != state->outer_floor))
-    {
-        _PyBorrow_RequestRelease(tstate);
-    }
-    if (Py_UNLIKELY(act->previous != NULL && act->previous->switch_pending)) {
-        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-    }
-}
-
 /* Direct C->JIT entry for _PyEval_VectorValue when the target code has a live
- * compiled Start.Frame entry at word 0: sets up the activation, entry frame,
- * and borrow-scope floor without bouncing through _PyEval_EvalFrameLoop ->
- * ir_evaluate -> ir_tail_start_frame (eliminating the rejoin_bits chase). */
+ * compiled Start.Frame entry at word 0: sets up the unified activation scope
+ * without bouncing through _PyEval_EvalFrameLoop -> ir_evaluate ->
+ * ir_tail_start_frame (eliminating the rejoin_bits chase). */
 static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
 eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyIRTailFn entry_fn)
@@ -3221,8 +3114,9 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
     CALL_STAT_INC(pyeval_calls);
     tstate->interp->ceval.jit_handoffs++;
 
-    _PyJitDirectActivation act_state;
-    jit_direct_activation_enter(tstate, &act_state, 1);
+    _PyObserverActivation act_state;
+    _PyEval_ScopeEnter(&act_state, tstate, 1,
+                       (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR);
 
     _PyEntryFrame *entry = &act_state.activation.entry;
     frame->previous = &entry->frame;
@@ -3234,7 +3128,7 @@ eval_vector_jit_direct(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
     PyValue result = ir_call_jit_entry(tstate, frame, frame->instr_ptr, entry_fn);
 
-    jit_direct_activation_leave(tstate, &act_state);
+    _PyEval_ScopeLeave(&act_state);
     return result;
 }
 #endif
@@ -3986,7 +3880,7 @@ typedef struct {
     UnaryCallbackKind kind;
     int active;
 #if defined(_PY_JIT_SUPPORTED)
-    _PyJitDirectActivation act_state;
+    _PyObserverActivation act_state;
 #endif
 } UnaryCallback;
 
@@ -3994,7 +3888,9 @@ typedef struct {
 static inline void
 unary_cb_link_activation(PyThreadState *tstate, UnaryCallback *cb)
 {
-    jit_direct_activation_enter(tstate, &cb->act_state, 0);
+    _Py_EnsureTstateNotNULL(tstate);
+    _PyEval_ScopeEnter(&cb->act_state, tstate, 0,
+                       (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR);
     cb->active = 1;
 }
 #endif
@@ -4057,7 +3953,8 @@ unary_cb_finish(PyThreadState *tstate, UnaryCallback *cb)
         return;
     }
     cb->active = 0;
-    jit_direct_activation_leave(tstate, &cb->act_state);
+    _PyEval_ScopeLeave(&cb->act_state);
+    (void)tstate;
 #else
     (void)tstate;
     (void)cb;

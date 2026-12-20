@@ -77,27 +77,25 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
         if (impl->eval_activation != NULL) {
             impl->eval_activation->switch_pending = 0;
         }
-        int ancestor_switched = (impl->eval_switches.count != 0);
+        int keep_bit = (impl->eval_switches.count != 0) ||
+                       (impl->eval_activation != NULL &&
+                        impl->eval_activation->previous != NULL &&
+                        impl->eval_activation->previous->switch_pending);
         for (_PyInterpreterFrame *p = frame->previous;
-             p != NULL && p->owner != FRAME_OWNED_BY_INTERPRETER && !ancestor_switched;
+             p != NULL && p->owner != FRAME_OWNED_BY_INTERPRETER && !keep_bit;
              p = p->previous)
         {
             if (p->return_pc == &_PyEval_SwitchWord) {
-                ancestor_switched = 1;
+                keep_bit = 1;
                 break;
             }
         }
-        if (!ancestor_switched) {
+        if (!keep_bit) {
             _Py_unset_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
         }
     }
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
-    int observe = _PyCode_IsObserved(exec->code);
-#if _Py_TRACE_RECORDING
-    if (impl->trace_recording && impl->eval_activation == impl->trace_activation) {
-        observe = 1;
-    }
-#endif
+    int observe = _PyObserver_FenceRequired(tstate, frame);
     if (observe || switched) {
         if (observe) {
             _PyInstr *site = frame->instr_ptr;
@@ -231,7 +229,28 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
         act->exit_entry = raise_entry;
     }
     if (flags & MJ_MAT_F_DRAIN) {
+        _PyInstr *prev_ip = child->instr_ptr;
+        if (!(flags & MJ_MAT_F_RAISE) && resume_cw > 0) {
+            uint32_t w = 0;
+            while (w < resume_cw) {
+                uint32_t wlen = (uint32_t)_PyIR_WordLength(child->ir_words[w]);
+                if (wlen == 0) {
+                    break;
+                }
+                if (w + wlen == resume_cw) {
+                    prev_ip = child->ir_words + w;
+                    break;
+                }
+                w += wlen;
+            }
+            child->instr_ptr = prev_ip;
+        }
         _PyFinalizerQueue_DrainPending(tstate);
+        if (!(flags & MJ_MAT_F_RAISE) &&
+            !_PyObserver_FenceRequired(tstate, child))
+        {
+            child->instr_ptr = child->ir_words + resume_cw;
+        }
     }
     return child;
 }

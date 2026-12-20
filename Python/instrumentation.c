@@ -1115,6 +1115,7 @@ set_global_version(PyThreadState *tstate, uint32_t version)
     assert(((uintptr_t)version & _PyCode_OBSERVED_MARK) == 0);
     PyInterpreterState *interp = tstate->interp;
     set_version_raw(&interp->ceval.instrumentation_version, version);
+    _PyEval_BumpObserverEpoch();
     _PyIR_StartsStale(interp);
 
 #ifdef Py_GIL_DISABLED
@@ -1924,7 +1925,9 @@ _PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyIRObserverResult result = _PyIR_ObserveCommittedBranch(
         tstate, frame, site, site, next, event, edge);
     PyObject *exception = result.status < 0 ? PyErr_GetRaisedException() : NULL;
-    frame->instr_ptr = result.next;
+    if (result.status != 0) {
+        frame->instr_ptr = result.next;
+    }
     if (result.status < 0) {
         PyErr_SetRaisedException(exception);
     }
@@ -3043,6 +3046,7 @@ _PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEvent
         return 0;
     }
     set_local_events(local, tool_id, events);
+    _PyEval_BumpObserverEpoch();
 
     if (force_instrument_lock_held(code, interp) < 0) {
         return -1;
@@ -4080,6 +4084,7 @@ _PyMonitoring_RegisterCallback(int tool_id, int event_id, PyObject *obj)
         res = interp->monitoring_callables[tool_id][PY_MONITORING_EVENT_BRANCH_LEFT];
         interp->monitoring_callables[tool_id][PY_MONITORING_EVENT_BRANCH_LEFT] = left;
         _PyEval_StartTheWorld(interp);
+        _PyEval_BumpObserverEpoch();
         Py_XDECREF(old_right);
     }
     else {
@@ -4088,6 +4093,7 @@ _PyMonitoring_RegisterCallback(int tool_id, int event_id, PyObject *obj)
         res = interp->monitoring_callables[tool_id][event_id];
         interp->monitoring_callables[tool_id][event_id] = Py_XNewRef(obj);
         _PyEval_StartTheWorld(interp);
+        _PyEval_BumpObserverEpoch();
     }
     if (res != NULL && Py_TYPE(res) == &_PyLegacyBranchEventHandler_Type) {
         _PyLegacyBranchEventHandler *wrapper = (_PyLegacyBranchEventHandler *)res;

@@ -60,6 +60,8 @@ struct assembler {
     buffer a_records;          /* recovery events of the source-only spans */
     buffer a_positions;        /* the position of each */
     buffer a_recipes;          /* the ingress recipes, int32_t entries */
+    _PyIRScope *a_scopes;      /* structured lexical scopes, or NULL */
+    uint32_t a_nscopes;
     uint32_t *a_pcmap;
     _PyIRWord a_words_buf[ASM_WORDS_STACK];
     uint32_t a_fbinit_buf[ASM_FB_STACK];
@@ -84,6 +86,8 @@ assemble_init(struct assembler *a)
     a->a_records = (buffer){0};
     a->a_positions = (buffer){0};
     a->a_recipes = (buffer){0};
+    a->a_scopes = NULL;
+    a->a_nscopes = 0;
 }
 
 static int
@@ -150,6 +154,7 @@ assemble_free(struct assembler *a)
     buffer_free(&a->a_records);
     buffer_free(&a->a_positions);
     buffer_free(&a->a_recipes);
+    PyMem_Free(a->a_scopes);
 }
 
 
@@ -1642,7 +1647,7 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
     }
 
     int nwords = Py_MAX(a->a_nwords, 1);
-    if (!*has_except && !*has_source_only) {
+    if (!*has_except && !*has_source_only && !cfg->has_save_local) {
         size_t snwords = (size_t)nwords;
         size_t nfb = (size_t)a->a_nfb;
         size_t nconst = (size_t)cfg->nconst;
@@ -1670,6 +1675,8 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
         ir->records = (uint8_t *)p;
         ir->positions = (uint8_t *)p;
         ir->recipes = (int32_t *)p;
+        ir->scopes = NULL;
+        ir->nscopes = 0;
         ir->nbytes = (uint32_t)ir_size;
         a->a_direct_ir = ir;
         a->a_words = ir->words;
@@ -1788,10 +1795,11 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     size_t nexc = a->a_exceptions.size;
     size_t nrecords = a->a_records.size / _PyIR_RECOVERY_RECORD;
     size_t nrecipes = a->a_recipes.size / sizeof(int32_t);
+    size_t nscopes = (size_t)a->a_nscopes;
     _PyCodeIR *ir;
     size_t size;
     if (a->a_direct_ir != NULL) {
-        assert(nexc == 0 && nrecords == 0 && nrecipes == 0);
+        assert(nexc == 0 && nrecords == 0 && nrecipes == 0 && nscopes == 0);
         ir = a->a_direct_ir;
         size = (size_t)ir->nbytes;
         if (nconst) {
@@ -1811,7 +1819,8 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
             + ALIGN8(nexc)
             + ALIGN8(nrecords * _PyIR_RECOVERY_RECORD)
             + ALIGN8(nrecords * _PyIR_POSITION_RECORD)
-            + ALIGN8(nrecipes * sizeof(int32_t));
+            + ALIGN8(nrecipes * sizeof(int32_t))
+            + ALIGN8(nscopes * sizeof(_PyIRScope));
         char *block = PyMem_Malloc(size);
         if (block == NULL) {
             PyErr_NoMemory();
@@ -1854,7 +1863,16 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
         if (nrecipes) {
             memcpy(p, a->a_recipes.data, nrecipes * sizeof(int32_t));
         }
+        p += ALIGN8(nrecipes * sizeof(int32_t));
+        if (nscopes) {
+            ir->scopes = (_PyIRScope *)p;
+            memcpy(p, a->a_scopes, nscopes * sizeof(_PyIRScope));
+        }
+        else {
+            ir->scopes = NULL;
+        }
     }
+    ir->nscopes = (uint32_t)nscopes;
     ir->nrecipes = (uint32_t)nrecipes;
     ir->nwords = (uint32_t)nwords;
     ir->nfixed = (uint32_t)nfixed;
@@ -1954,6 +1972,10 @@ _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
     }
     if (res == SUCCESS && has_source_only) {
         res = assemble_source_map(&a, cfg);
+    }
+    if (res == SUCCESS && cfg->has_save_local) {
+        res = _PyRegCfg_BuildScopes(cfg, a.a_words, a.a_nwords, nfixed, nslots,
+                                    &a.a_scopes, &a.a_nscopes);
     }
     if (res == SUCCESS) {
         res = make_ir(&a, cfg, nfixed, nslots, result);

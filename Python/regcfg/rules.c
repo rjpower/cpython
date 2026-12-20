@@ -947,6 +947,7 @@ rule_load_fast_and_clear(_PyRegTr *t, const _PyRegOp *src)
     RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_SaveLocal_Take,
                                   &local, 1, &dst, 1, &op));
     op->oparg = local;
+    t->cfg->has_save_local = 1;
     t->maybe[dst - _PyReg_FRESH0(t->cfg)] = 1;
     return _PyRegTr_Push(t, dst);
 }

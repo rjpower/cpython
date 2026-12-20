@@ -538,6 +538,33 @@ enum {
  * and cleared by a call. */
 #define IR_CONST_IMAGE_MAX 8
 
+/* Lexical IR scope kinds emitted by regcfg into _PyCodeIR.scopes.
+ * Extensible for HANDLER / WITH / FOR scopes; allocated only when a code
+ * object has scopes (NULL / nscopes == 0 for functions without scopes). */
+typedef enum {
+    _PyIR_SCOPE_SAVE_LOCAL = 0,
+    _PyIR_SCOPE_HANDLER    = 1,
+    _PyIR_SCOPE_WITH       = 2,
+    _PyIR_SCOPE_FOR        = 3,
+} _PyIRScopeKind;
+
+#define _PyIR_NO_SCOPE          UINT16_MAX
+#define _PyIR_SCOPE_F_CLEANUP   1u  /* exception-cleanup fragment of scope */
+#define _PyIR_SCOPE_F_AMBIGUOUS 2u  /* malformed/ambiguous scope state in range */
+
+typedef struct _PyIRScope {
+    uint32_t start_word;   /* inclusive assembled IR word where scope is active */
+    uint32_t end_word;     /* exclusive assembled IR word where scope ends */
+    uint16_t parent;       /* enclosing scope index in scopes[], or _PyIR_NO_SCOPE */
+    uint16_t local_slot;   /* SAVE_LOCAL: outer local slot saved/restored */
+    uint16_t save_reg;     /* SAVE_LOCAL: physical frame slot holding saved value */
+    uint8_t  kind;         /* _PyIRScopeKind */
+    uint8_t  flags;        /* _PyIR_SCOPE_F_* */
+} _PyIRScope;
+
+static_assert(sizeof(_PyIRScope) == 16,
+              "_PyIRScope must pack tightly into 16 bytes");
+
 /* The register IR of a code object, lowered from its stack bytecode (co_code)
  * at the first call by _PyIR_LowerCode() and immutable after.  Its words are
  * the pristine template that the executing copy (_PyCodeExec) is made from.
@@ -580,7 +607,42 @@ typedef struct _PyCodeIR {
      * home, releasing what the home held. */
     int32_t *recipes;
     uint32_t nrecipes;          // int32 entries of recipes
+    /* Structured lexical scopes (e.g. SaveLocal comprehension ranges),
+     * pre-order sorted (parent < idx when parent != _PyIR_NO_SCOPE).
+     * NULL with nscopes == 0 when the code object has no scopes. */
+    _PyIRScope *scopes;
+    uint32_t nscopes;
 } _PyCodeIR;
+
+static inline bool
+_PyIRScope_Contains(const _PyIRScope *s, uint32_t word)
+{
+    return s->start_word <= word && word < s->end_word;
+}
+
+static inline bool
+_PyIRScope_HasActiveSaveLocal(const _PyCodeIR *ir, uint32_t word)
+{
+    for (uint32_t i = 0; i < ir->nscopes; i++) {
+        const _PyIRScope *s = &ir->scopes[i];
+        if (s->kind == _PyIR_SCOPE_SAVE_LOCAL && _PyIRScope_Contains(s, word)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static inline bool
+_PyIRScope_IsAmbiguous(const _PyCodeIR *ir, uint32_t word)
+{
+    for (uint32_t i = 0; i < ir->nscopes; i++) {
+        const _PyIRScope *s = &ir->scopes[i];
+        if ((s->flags & _PyIR_SCOPE_F_AMBIGUOUS) && _PyIRScope_Contains(s, word)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /* The compiler proved that reads of the empty **kwargs binding materialize it */
 #define _PyIR_CODE_VIRTUAL_KWARGS 1

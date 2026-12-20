@@ -30,9 +30,6 @@ typedef struct {
     uint64_t *null_states, *value_required, *null_required;
     _PyIRExceptionEntry *handlers;
     int *context, *origins, *parents;
-    int *save_tops, *save_parents, *save_columns;
-    unsigned char *save_acyclic;
-    int nsave_columns;
     int *edge_heads, *reverse_heads, nedges;
     _PyFrameJumpEdge *edges;
     int *source_heads, *source_next;
@@ -63,7 +60,7 @@ typedef struct {
     /* PRE/neutral views borrow exact site rows. Other committed views bind
      * request-owned transferred rows, never the merged destination rows. */
     int context;
-    const int *save_tops, *origins;
+    const int *origins;
     _PyIRObserverSpec scope;
 } _PyFrameJumpStoppedState;
 
@@ -78,8 +75,9 @@ extern int _PyFrameJump_BindStoppedState(PyFrameObject *self,
                                          _PyFrameJumpStoppedState *phase);
 extern int _PyFrameJump_ContextNormal(PyCodeObject *code, int pc, int taken,
                                       _PyFrameJumpAnalysis *analysis,
-                                      int context, int *save_tops,
-                                      int *origins);
+                                      int context, int *origins);
+extern bool _PyFrameJump_ScopeEdgeMatches(const _PyCodeIR *ir,
+                                          int from, int to);
 extern int _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current,
                              int target, _PyFrameJumpAnalysis *analysis,
                              _PyFrameJumpStoppedState phase,

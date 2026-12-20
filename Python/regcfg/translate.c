@@ -12,6 +12,7 @@
 #include "Python.h"
 
 #include "pycore_ir.h"                // _PyIR_CALL_SHAPED()
+#include "pycore_ir_outcomes.h"       // _PyIR_WordHomes(), _PyIR_MoveCounts()
 #include "pycore_lock.h"              // _PyOnceFlag, _PyOnceFlag_CallOnce()
 #include "pycore_opcode_metadata.h"   // _PyOpcode_num_popped()
 #include "pycore_opcode_utils.h"      // IS_TERMINATOR_OPCODE()
@@ -1869,4 +1870,594 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     // of a higher position appears after translation
     cfg->ncanon = Py_MIN(t.maxpos, IR_MAX_SLOTS);
     return SUCCESS;
+}
+
+
+/* ---- Structured _PyIRScope emission ---- */
+
+#define SCOPE_MAX_ACTIVE 64
+
+typedef struct {
+    uint32_t word;
+    uint16_t local;
+    uint16_t dst_slot;
+} ScopeSaveInfo;
+
+typedef struct {
+    uint16_t sid;
+    uint16_t reg;
+} ScopeActive;
+
+typedef struct {
+    uint8_t reached;
+    uint8_t ambiguous;
+    uint8_t count;
+    ScopeActive items[SCOPE_MAX_ACTIVE];
+} ScopeState;
+
+static int
+scope_find_save(const ScopeSaveInfo *saves, int nsaves, uint32_t word)
+{
+    int lo = 0, hi = nsaves;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (saves[mid].word < word) {
+            lo = mid + 1;
+        }
+        else {
+            hi = mid;
+        }
+    }
+    return (lo < nsaves && saves[lo].word == word) ? lo : -1;
+}
+
+static int
+scope_state_join(ScopeState *dst, const ScopeState *src)
+{
+    if (!dst->reached) {
+        *dst = *src;
+        dst->reached = 1;
+        return 1;
+    }
+    if (dst->ambiguous) {
+        return 0;
+    }
+    if (src->ambiguous || dst->count != src->count ||
+        (dst->count > 0 &&
+         memcmp(dst->items, src->items,
+                (size_t)dst->count * sizeof(ScopeActive)) != 0))
+    {
+        dst->ambiguous = 1;
+        dst->count = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static void
+scope_apply_move(ScopeState *st, const _PyIRWord *wp)
+{
+    if (st->ambiguous || st->count == 0) {
+        return;
+    }
+    int nd, ns;
+    _PyIR_MoveCounts(wp, &nd, &ns);
+    int h = IR_HANDLER(*wp);
+    int is_copy = (h == ROP_HANDLER_Move_Copy);
+    int is_rot = _PyIR_IsRotateWord(wp);
+    for (int i = 0; i < st->count; i++) {
+        int reg = st->items[i].reg;
+        int moved_to = -1;
+        if (is_rot) {
+            for (int k = 0; k < ns; k++) {
+                if (_PyIR_SpanElement(wp, h, k) == reg) {
+                    moved_to = _PyIR_SpanElement(wp, h, (k + 1) % ns);
+                    break;
+                }
+            }
+            if (moved_to >= 0) {
+                st->items[i].reg = (uint16_t)moved_to;
+            }
+            continue;
+        }
+        int overwritten = 0;
+        for (int k = 0; k < nd; k++) {
+            int dst = _PyIR_SpanElement(wp, h, k);
+            int src = _PyIR_SpanElement(wp, h, nd + k);
+            if (src == reg && moved_to < 0) {
+                moved_to = dst;
+            }
+            if (dst == reg) {
+                overwritten = 1;
+            }
+        }
+        if (moved_to >= 0) {
+            st->items[i].reg = (uint16_t)moved_to;
+        }
+        else if (overwritten || (!is_copy && _PyIR_MoveReads(wp, reg))) {
+            st->ambiguous = 1;
+            st->count = 0;
+            return;
+        }
+    }
+}
+
+static void
+scope_apply_recipe_unwind(ScopeState *st, const _PyRegCfg *cfg,
+                          const _PyRegOp *op, int nfixed, int handler_blk)
+{
+    if (st->ambiguous || st->count == 0) {
+        return;
+    }
+    int floor = nfixed + _PyRegCfg_HandlerBase(cfg, handler_blk);
+    const _PyRegOpCold *cold = _PyRegCfg_OpCold(cfg, op);
+    const int *src = &cfg->operands[op->in + op->nread + op->nimplicit
+                                    - op->nrecipe];
+    uint8_t out_n = 0;
+    for (int i = 0; i < st->count; i++) {
+        int reg = st->items[i].reg;
+        int new_reg = reg;
+        if (op->nrecipe > 0) {
+            int moved = -1;
+            int overwritten = 0;
+            for (int q = 0; q < op->nrecipe; q++) {
+                int from, home;
+                if (op->flags & _PyReg_SLOT_RECIPE) {
+                    from = cfg->operands[cold->recipe + 2 * q];
+                    home = cfg->operands[cold->recipe + 2 * q + 1];
+                }
+                else {
+                    from = _PyRegCfg_Slot(cfg, src[q]);
+                    home = _PyRegCfg_Slot(
+                        cfg, _PyReg_CANON(cfg, cfg->operands[cold->recipe + q]));
+                }
+                if (from == home) {
+                    continue;
+                }
+                if (from == reg && moved < 0) {
+                    moved = home;
+                }
+                if (home == reg) {
+                    overwritten = 1;
+                }
+            }
+            if (moved >= 0) {
+                new_reg = moved;
+            }
+            else if (overwritten) {
+                new_reg = -1;
+            }
+        }
+        if (new_reg >= nfixed && new_reg < floor) {
+            st->items[out_n++] = (ScopeActive){
+                .sid = st->items[i].sid,
+                .reg = (uint16_t)new_reg,
+            };
+        }
+    }
+    st->count = out_n;
+}
+
+static void
+scope_step_normal(ScopeState *st, const _PyIRWord *wp, int edge,
+                  const ScopeSaveInfo *saves, int nsaves,
+                  int nfixed, int nslots, uint32_t word_idx)
+{
+    if (st->ambiguous) {
+        return;
+    }
+    _PyIRWord word = *wp;
+    if (_PyIR_IsMoveWord(word)) {
+        scope_apply_move(st, wp);
+        return;
+    }
+    int h = IR_HANDLER(word);
+    if (h == ROP_HANDLER_LocalWrite_Restore) {
+        uint16_t local = (uint16_t)IR_A(word);
+        uint16_t val_slot = (uint16_t)IR_B(word);
+        for (int i = st->count - 1; i >= 0; i--) {
+            if (st->items[i].reg == val_slot) {
+                if (saves[st->items[i].sid].local != local) {
+                    st->ambiguous = 1;
+                    st->count = 0;
+                    return;
+                }
+                for (int j = i + 1; j < st->count; j++) {
+                    if (saves[st->items[j].sid].local == local) {
+                        st->ambiguous = 1;
+                        st->count = 0;
+                        return;
+                    }
+                }
+                for (int j = i; j + 1 < st->count; j++) {
+                    st->items[j] = st->items[j + 1];
+                }
+                st->count--;
+                break;
+            }
+        }
+    }
+    if (st->count > 0) {
+        _PyIRHomes view;
+        _PyIR_WordHomes(word, &view);
+        int is_span = (view.fmt->operands == _PyIR_OPERANDS_SPANS);
+        int nspans = is_span ? _PyIR_SpanCountFields(view.fmt) : 0;
+        for (int i = 0; i < st->count; i++) {
+            int reg = st->items[i].reg;
+            int after = _PyIR_HomeAfter(&view, edge, reg);
+            int clobbered = _PyIR_ReadsHome(wp, reg) ||
+                            (after >= 0 && after != _PyIR_HOME_PRESERVE);
+            for (int k = 0; !clobbered && k < nspans; k++) {
+                int first, is_source;
+                int count = _PyIR_SpanBounds(wp, h, k, &first, &is_source);
+                if (!is_source) {
+                    for (int q = 0; q < count; q++) {
+                        if (_PyIR_SpanElement(wp, h, first + q) == reg) {
+                            clobbered = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (clobbered) {
+                st->ambiguous = 1;
+                st->count = 0;
+                return;
+            }
+        }
+    }
+    if (h == ROP_HANDLER_SaveLocal_Take) {
+        int sid = scope_find_save(saves, nsaves, word_idx);
+        if (sid < 0 || saves[sid].dst_slot < nfixed ||
+            saves[sid].dst_slot >= nslots ||
+            st->count >= SCOPE_MAX_ACTIVE)
+        {
+            st->ambiguous = 1;
+            st->count = 0;
+            return;
+        }
+        for (int i = 0; i < st->count; i++) {
+            if (st->items[i].sid == (uint16_t)sid) {
+                st->ambiguous = 1;
+                st->count = 0;
+                return;
+            }
+        }
+        st->items[st->count++] = (ScopeActive){
+            .sid = (uint16_t)sid,
+            .reg = saves[sid].dst_slot,
+        };
+    }
+}
+
+static int
+scope_push(_PyIRScope **arr, uint32_t *len, uint32_t *cap, _PyIRScope sc)
+{
+    if (*len >= *cap) {
+        uint32_t ncap = *cap ? *cap * 2 : 8;
+        if (ncap < *len + 1) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        _PyIRScope *p = PyMem_Realloc(*arr, (size_t)ncap * sizeof(_PyIRScope));
+        if (p == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        *arr = p;
+        *cap = ncap;
+    }
+    (*arr)[(*len)++] = sc;
+    return SUCCESS;
+}
+
+static void
+scope_run_worklist(const _PyRegCfg *cfg, const _PyIRWord *words,
+                   const ScopeSaveInfo *saves, int nsaves,
+                   int nfixed, int nslots, ScopeState *block_in,
+                   int *worklist, uint8_t *in_wl, int wl_cap)
+{
+    /* Strictly O(B + E) worklist fixpoint: each block changes at most twice
+     * (unreached -> exact -> ambiguous). */
+    int wl_head = 0, wl_tail = 0;
+    block_in[0].reached = 1;
+    worklist[wl_tail++] = 0;
+    in_wl[0] = 1;
+    while (wl_head != wl_tail) {
+        int b = worklist[wl_head];
+        wl_head = (wl_head + 1) % wl_cap;
+        in_wl[b] = 0;
+        const _PyRegBlock *blk = &cfg->blocks[b];
+        if (!blk->reachable) {
+            continue;
+        }
+        ScopeState cur = block_in[b];
+        int fell_through = 1;
+        for (int i = blk->start; i < blk->end; i++) {
+            const _PyRegOp *op = &cfg->ops[i];
+            if (op->nwords == 0) {
+                if ((op->flags & _PyReg_SOURCE_ORIGIN) &&
+                    (op->opcode == NOP || (op->flags & _PyReg_ELIDED_NOP)) &&
+                    op->except >= 0 && op->except < cfg->nblocks)
+                {
+                    ScopeState err = cur;
+                    scope_apply_recipe_unwind(&err, cfg, op, nfixed, op->except);
+                    if (scope_state_join(&block_in[op->except], &err) &&
+                        !in_wl[op->except])
+                    {
+                        worklist[wl_tail] = op->except;
+                        wl_tail = (wl_tail + 1) % wl_cap;
+                        in_wl[op->except] = 1;
+                    }
+                }
+                continue;
+            }
+            const _PyIRWord *wp = &words[op->word];
+            int fam = _PyIR_HandlerFamily[IR_HANDLER(*wp)];
+            if (op->except >= 0 && op->except < cfg->nblocks &&
+                fam != IR_FAMILY_ExceptEnter &&
+                fam != IR_FAMILY_ExceptLeave &&
+                fam != IR_FAMILY_LocalWrite &&
+                fam != IR_FAMILY_SaveLocal)
+            {
+                ScopeState err = cur;
+                scope_apply_recipe_unwind(&err, cfg, op, nfixed, op->except);
+                if (scope_state_join(&block_in[op->except], &err) &&
+                    !in_wl[op->except])
+                {
+                    worklist[wl_tail] = op->except;
+                    wl_tail = (wl_tail + 1) % wl_cap;
+                    in_wl[op->except] = 1;
+                }
+            }
+            int jumps = _PyRegCfg_OpJumps(op);
+            int ends = _PyRegOp_EndsFlow(op->opcode) ||
+                (jumps && (_PyIR_FormatOf(op->handler)->flags & _PyIR_JUMP_ALWAYS));
+            if (jumps && op->target >= 0 && op->target < cfg->nblocks) {
+                ScopeState tgt = cur;
+                scope_step_normal(&tgt, wp, ends ? 0 : 1, saves, nsaves,
+                                  nfixed, nslots, (uint32_t)op->word);
+                if (scope_state_join(&block_in[op->target], &tgt) &&
+                    !in_wl[op->target])
+                {
+                    worklist[wl_tail] = op->target;
+                    wl_tail = (wl_tail + 1) % wl_cap;
+                    in_wl[op->target] = 1;
+                }
+            }
+            if (ends) {
+                fell_through = 0;
+                break;
+            }
+            scope_step_normal(&cur, wp, 0, saves, nsaves,
+                              nfixed, nslots, (uint32_t)op->word);
+        }
+        if (fell_through && blk->falls_through && b + 1 < cfg->nblocks) {
+            if (scope_state_join(&block_in[b + 1], &cur) && !in_wl[b + 1]) {
+                worklist[wl_tail] = b + 1;
+                wl_tail = (wl_tail + 1) % wl_cap;
+                in_wl[b + 1] = 1;
+            }
+        }
+    }
+}
+
+static int
+scope_emit_fragments(const _PyRegCfg *cfg, const _PyIRWord *words, int nwords,
+                     const ScopeSaveInfo *saves, int nsaves,
+                     int nfixed, int nslots, const ScopeState *block_in,
+                     _PyIRScope **out_scopes, uint32_t *out_nscopes)
+{
+    _PyIRScope *scopes = NULL;
+    uint32_t nscopes = 0, ascopes = 0;
+    uint16_t open_idx[SCOPE_MAX_ACTIVE];
+    uint16_t open_sid[SCOPE_MAX_ACTIVE];
+    for (int d = 0; d < SCOPE_MAX_ACTIVE; d++) {
+        open_idx[d] = _PyIR_NO_SCOPE;
+        open_sid[d] = 0;
+    }
+    uint16_t open_ambig = _PyIR_NO_SCOPE;
+    int overflow = 0;
+    for (int b = 0; b < cfg->nblocks && !overflow; b++) {
+        const _PyRegBlock *blk = &cfg->blocks[b];
+        if (!blk->reachable || !block_in[b].reached) {
+            continue;
+        }
+        uint8_t cflag = blk->is_handler ? _PyIR_SCOPE_F_CLEANUP : 0;
+        ScopeState cur = block_in[b];
+        for (int i = blk->start; i < blk->end; i++) {
+            const _PyRegOp *op = &cfg->ops[i];
+            if (op->nwords == 0) {
+                continue;
+            }
+            uint32_t w_start = (uint32_t)op->word;
+            uint32_t w_end = w_start + (uint32_t)op->nwords;
+            if (cur.ambiguous) {
+                for (int d = 0; d < SCOPE_MAX_ACTIVE; d++) {
+                    open_idx[d] = _PyIR_NO_SCOPE;
+                }
+                if (open_ambig != _PyIR_NO_SCOPE &&
+                    scopes[open_ambig].end_word == w_start)
+                {
+                    scopes[open_ambig].end_word = w_end;
+                }
+                else {
+                    if (nscopes >= _PyIR_NO_SCOPE) {
+                        overflow = 1;
+                        break;
+                    }
+                    open_ambig = (uint16_t)nscopes;
+                    if (scope_push(&scopes, &nscopes, &ascopes, (_PyIRScope){
+                            .start_word = w_start,
+                            .end_word = w_end,
+                            .parent = _PyIR_NO_SCOPE,
+                            .kind = _PyIR_SCOPE_SAVE_LOCAL,
+                            .flags = _PyIR_SCOPE_F_AMBIGUOUS,
+                        }) < 0)
+                    {
+                        PyMem_Free(scopes);
+                        return ERROR;
+                    }
+                }
+            }
+            else {
+                open_ambig = _PyIR_NO_SCOPE;
+                int match = 0;
+                while (match < cur.count && open_idx[match] != _PyIR_NO_SCOPE) {
+                    const _PyIRScope *prev = &scopes[open_idx[match]];
+                    if (prev->end_word != w_start ||
+                        open_sid[match] != cur.items[match].sid ||
+                        prev->save_reg != cur.items[match].reg ||
+                        prev->flags != cflag)
+                    {
+                        break;
+                    }
+                    match++;
+                }
+                for (int d = match; d < SCOPE_MAX_ACTIVE; d++) {
+                    open_idx[d] = _PyIR_NO_SCOPE;
+                }
+                for (int d = 0; d < match; d++) {
+                    scopes[open_idx[d]].end_word = w_end;
+                }
+                for (int d = match; d < cur.count; d++) {
+                    if (nscopes >= _PyIR_NO_SCOPE) {
+                        overflow = 1;
+                        break;
+                    }
+                    uint16_t idx = (uint16_t)nscopes;
+                    uint16_t parent = (d == 0) ? _PyIR_NO_SCOPE : open_idx[d - 1];
+                    if (scope_push(&scopes, &nscopes, &ascopes, (_PyIRScope){
+                            .start_word = w_start,
+                            .end_word = w_end,
+                            .parent = parent,
+                            .local_slot = saves[cur.items[d].sid].local,
+                            .save_reg = cur.items[d].reg,
+                            .kind = _PyIR_SCOPE_SAVE_LOCAL,
+                            .flags = cflag,
+                        }) < 0)
+                    {
+                        PyMem_Free(scopes);
+                        return ERROR;
+                    }
+                    open_idx[d] = idx;
+                    open_sid[d] = cur.items[d].sid;
+                }
+                if (overflow) {
+                    break;
+                }
+            }
+            int jumps = _PyRegCfg_OpJumps(op);
+            int ends = _PyRegOp_EndsFlow(op->opcode) ||
+                (jumps && (_PyIR_FormatOf(op->handler)->flags & _PyIR_JUMP_ALWAYS));
+            if (ends) {
+                break;
+            }
+            scope_step_normal(&cur, &words[op->word], 0, saves, nsaves,
+                              nfixed, nslots, w_start);
+        }
+    }
+    if (overflow) {
+        nscopes = 0;
+        if (scope_push(&scopes, &nscopes, &ascopes, (_PyIRScope){
+                .start_word = 0,
+                .end_word = (uint32_t)nwords,
+                .parent = _PyIR_NO_SCOPE,
+                .kind = _PyIR_SCOPE_SAVE_LOCAL,
+                .flags = _PyIR_SCOPE_F_AMBIGUOUS,
+            }) < 0)
+        {
+            PyMem_Free(scopes);
+            return ERROR;
+        }
+    }
+    *out_scopes = scopes;
+    *out_nscopes = nscopes;
+    return SUCCESS;
+}
+
+int
+_PyRegCfg_BuildScopes(const _PyRegCfg *cfg, const _PyIRWord *words,
+                      int nwords, int nfixed, int nslots,
+                      _PyIRScope **out_scopes, uint32_t *out_nscopes)
+{
+    *out_scopes = NULL;
+    *out_nscopes = 0;
+    if (!cfg->has_save_local || cfg->nblocks <= 0 || nwords <= 0) {
+        return SUCCESS;
+    }
+    int nsaves = 0;
+    for (int b = 0; b < cfg->nblocks; b++) {
+        const _PyRegBlock *blk = &cfg->blocks[b];
+        if (!blk->reachable) {
+            continue;
+        }
+        for (int i = blk->start; i < blk->end; i++) {
+            const _PyRegOp *op = &cfg->ops[i];
+            if (op->opcode == ROP_OP_SaveLocal_Take && op->nwords > 0) {
+                nsaves++;
+            }
+        }
+    }
+    if (nsaves == 0) {
+        return SUCCESS;
+    }
+    if (nsaves >= _PyIR_NO_SCOPE) {
+        _PyIRScope *amb = PyMem_Malloc(sizeof(_PyIRScope));
+        if (amb == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        amb[0] = (_PyIRScope){
+            .start_word = 0,
+            .end_word = (uint32_t)nwords,
+            .parent = _PyIR_NO_SCOPE,
+            .kind = _PyIR_SCOPE_SAVE_LOCAL,
+            .flags = _PyIR_SCOPE_F_AMBIGUOUS,
+        };
+        *out_scopes = amb;
+        *out_nscopes = 1;
+        return SUCCESS;
+    }
+    ScopeSaveInfo *saves = PyMem_Malloc((size_t)nsaves * sizeof(ScopeSaveInfo));
+    ScopeState *block_in = PyMem_Calloc((size_t)cfg->nblocks, sizeof(ScopeState));
+    int wl_cap = cfg->nblocks + 1;
+    int *worklist = PyMem_Malloc((size_t)wl_cap * sizeof(int));
+    uint8_t *in_wl = PyMem_Calloc((size_t)cfg->nblocks, 1);
+    if (saves == NULL || block_in == NULL || worklist == NULL || in_wl == NULL) {
+        PyErr_NoMemory();
+        PyMem_Free(saves);
+        PyMem_Free(block_in);
+        PyMem_Free(worklist);
+        PyMem_Free(in_wl);
+        return ERROR;
+    }
+    int si = 0;
+    for (int b = 0; b < cfg->nblocks; b++) {
+        const _PyRegBlock *blk = &cfg->blocks[b];
+        if (!blk->reachable) {
+            continue;
+        }
+        for (int i = blk->start; i < blk->end; i++) {
+            const _PyRegOp *op = &cfg->ops[i];
+            if (op->opcode == ROP_OP_SaveLocal_Take && op->nwords > 0) {
+                _PyIRWord w = words[op->word];
+                saves[si++] = (ScopeSaveInfo){
+                    .word = (uint32_t)op->word,
+                    .local = (uint16_t)IR_B(w),
+                    .dst_slot = (uint16_t)IR_A(w),
+                };
+            }
+        }
+    }
+    scope_run_worklist(cfg, words, saves, nsaves, nfixed, nslots,
+                       block_in, worklist, in_wl, wl_cap);
+    int res = scope_emit_fragments(cfg, words, nwords, saves, nsaves,
+                                   nfixed, nslots, block_in,
+                                   out_scopes, out_nscopes);
+    PyMem_Free(saves);
+    PyMem_Free(block_in);
+    PyMem_Free(worklist);
+    PyMem_Free(in_wl);
+    return res;
 }

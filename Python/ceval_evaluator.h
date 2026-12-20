@@ -281,6 +281,9 @@ _PyEval_JitDispatch(Py_IR_TAIL_PARAMS)
     {
         PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
     }
+    if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, 0))) {
+        Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
+    }
     const void *const *ir_entries = _PyFrame_JitEntries(frame);
     if (ir_entries != NULL && !IR_JIT_TRACED()) {
         if (!IR_IS_STATIC_WORD(next_instr)) {
@@ -316,6 +319,9 @@ _PyEval_JitDispatchInterp(Py_IR_TAIL_PARAMS)
         _Py_EnterRecursivePy(tstate, frame))
     {
         PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+    }
+    if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, 0))) {
+        Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
     }
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_SWITCH);
     int opcode;

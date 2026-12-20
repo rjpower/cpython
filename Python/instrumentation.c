@@ -1294,7 +1294,9 @@ call_instrumentation_vector_context(
                 remove_tools(code, offset, event, 1 << tool);
                 observation_disabled(code, offset, had);
                 _PyEval_StartTheWorld(interp);
-                if (event == PY_MONITORING_EVENT_CALL) {
+                if (event == PY_MONITORING_EVENT_CALL &&
+                    (code->_co_monitoring == NULL || !code->_co_monitoring->multitools))
+                {
                     disabled_call_tools |= (uint8_t)(1u << tool);
                 }
             }
@@ -1476,9 +1478,26 @@ source_line_event(PyThreadState *tstate, _PyInterpreterFrame *frame,
             goto error;
         }
         if (res > 0) {
-            bool had = monitoring->source_line_tools[index] != 0;
-            monitoring->source_line_tools[index] &= ~(1 << tool);
-            source_observation_disabled(code, index, had);
+            PyInterpreterState *interp = tstate->interp;
+            _PyEval_StopTheWorld(interp);
+            _PyCoMonitoringData *m = code->_co_monitoring;
+            if (m != NULL && m->source_line_tools != NULL) {
+                for (uint32_t j = 0; j < map->nrecords; j++) {
+                    if (j != index) {
+                        _PyIRObservationEvent other;
+                        _PyIRObservation_Event(map, j, &other);
+                        if (other.line != event.line ||
+                            event.offset < 0 || other.offset != event.offset)
+                        {
+                            continue;
+                        }
+                    }
+                    bool had = m->source_line_tools[j] != 0;
+                    m->source_line_tools[j] &= ~(1 << tool);
+                    source_observation_disabled(code, j, had);
+                }
+            }
+            _PyEval_StartTheWorld(interp);
         }
         if (observer_redirected(frame, before)) {
             return 1;
@@ -1954,9 +1973,20 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
             /* DISABLE  */
             PyInterpreterState *interp = tstate->interp;
             _PyEval_StopTheWorld(interp);
-            bool had = location_has_tools(code, i);
-            remove_line_tools(code, i, 1 << tool);
-            observation_disabled(code, i, had);
+            int off = _PyCode_WordOffset(code, i);
+            int code_len = (int)_PyCode_IRSize(code);
+            _PyCoLineInstrumentationData *ld = code->_co_monitoring->lines;
+            for (int j = _PyCode_FirstTraceable(code); j < code_len; ) {
+                int length = instr_length(code, j);
+                if (j == i || (off >= 0 && ld != NULL && line_starts(ld, j) &&
+                               _PyCode_WordOffset(code, j) == off))
+                {
+                    bool had = location_has_tools(code, j);
+                    remove_line_tools(code, j, 1 << tool);
+                    observation_disabled(code, j, had);
+                }
+                j += length;
+            }
             _PyEval_StartTheWorld(interp);
         }
     } while (tools);
@@ -2153,9 +2183,21 @@ allocate_instrumentation_data(PyCodeObject *code)
         monitoring->source_forced = NULL;
         monitoring->per_instruction_tools = NULL;
         monitoring->observed_tools = 0;
+        monitoring->multitools = 0;
         _Py_atomic_store_ptr_release(&code->_co_monitoring, monitoring);
     }
     return 0;
+}
+
+static bool
+multiple_tools(const _Py_LocalMonitors *m)
+{
+    for (int i = 0; i < _PY_MONITORING_UNGROUPED_EVENTS; i++) {
+        if (_Py_popcount32(m->tools[i]) > 1) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static int
@@ -2180,6 +2222,9 @@ update_instrumentation_data(PyCodeObject *code, PyInterpreterState *interp)
     _Py_LocalMonitors all_events = local_union(
         interp->monitors,
         code->_co_monitoring->local_monitors);
+    if (multiple_tools(&all_events)) {
+        code->_co_monitoring->multitools = 1;
+    }
     /* The tools of the instrumented events are always per location: DISABLE
      * clears a location's bit, and the observers read it. */
     bool instrumented = false;

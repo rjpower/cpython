@@ -896,19 +896,9 @@ static void
 register_context_forget_reads(PyCodeObject *code, int pc,
                               _PyFrameJumpAnalysis *analysis, int *origins)
 {
-    _PyIRWord word = _PyCode_IRWords(code)[pc];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    _PyIRHomes view;
-    _PyIR_WordHomes(word, &view);
-    int base = _PyIR_HomeGroup(&view);
     for (int j = 0; j < analysis->nt; j++) {
         int home = analysis->nl + j;
-        if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[pc], home) ||
-            /* A call's child frame lies above the parent's, so it only
-             * takes the call's operands, which the read test covers */
-            (fmt->operands == _PyIR_OPERANDS_NONE && !register_operator_frame(word) &&
-             (fmt->effects & _PyIR_PUSHES_FRAME) && (base < 0 || home >= base)))
-        {
+        if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[pc], home)) {
             origins[j] = 0;
         }
     }
@@ -1289,7 +1279,11 @@ register_resume_contexts(PyCodeObject *code, _PyFrameJumpAnalysis *analysis)
             const int *saved_before = analysis->save_tops + (size_t)i * analysis->nsave_columns;
             const int *before = analysis->origins + (size_t)i * nt;
             _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
+            int handler_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[i])];
+            if (handler.target >= 0 &&
+                handler_fam != IR_FAMILY_ExceptEnter &&
+                handler_fam != IR_FAMILY_ExceptLeave)
+            {
                 memcpy(error, before, (size_t)nt * sizeof(int));
                 register_context_forget_reads(code, i, analysis, error);
                 register_context_unwind(analysis, error, handler.slot, handler.lasti,
@@ -1593,20 +1587,13 @@ register_context_cut(PyCodeObject *code, _PyFrameJumpAnalysis *analysis,
     if (family == IR_FAMILY_ExceptEnter || family == IR_FAMILY_ExceptLeave) {
         return true;
     }
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
     _PyIRHomes view;
     _PyIR_WordHomes(word, &view);
-    int base = _PyIR_HomeGroup(&view);
     for (int j = 0; j < analysis->nt; j++) {
         if (_PyFrameJump_PlanHas(plan, j)) {
             int home = analysis->nl + j;
             if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[pc], home) ||
                 _PyIR_HomeWritten(&view, home))
-            {
-                return true;
-            }
-            if (fmt->operands == _PyIR_OPERANDS_NONE && !register_operator_frame(word) &&
-                (fmt->effects & _PyIR_PUSHES_FRAME) && (base < 0 || home >= base))
             {
                 return true;
             }
@@ -2039,16 +2026,6 @@ register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
             }
         }
     }
-    if ((fmt->effects & _PyIR_PUSHES_FRAME) &&
-        !_PyIR_CALL_SHAPED(fmt->operands) &&
-        !register_operator_frame(word))
-    {
-        int window = _PyIR_HomeGroup(&view);
-        int start = window < 0 ? 0 : Py_MAX(window - nl, 0);
-        for (int j = start; j < nt; j++) {
-            origins[j] = DEF_ORIGIN_AMBIGUOUS;
-        }
-    }
     return 0;
 }
 
@@ -2135,7 +2112,11 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
                 continue;
             }
             _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
+            int handler_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[i])];
+            if (handler.target >= 0 &&
+                handler_fam != IR_FAMILY_ExceptEnter &&
+                handler_fam != IR_FAMILY_ExceptLeave)
+            {
                 memcpy(err_work, before, (size_t)nt * sizeof(int));
                 register_def_origin_unwind(analysis, err_work, handler.slot,
                                            handler.lasti,
@@ -2285,7 +2266,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
              * Every target input and protocol obligation was proved above. */
             return 1;
         }
-        if (phase.kind == _PY_FRAME_JUMP_PRE_WORD && phase.pc == current) {
+        if (!committed && phase.pc == current) {
             int preserved = register_preserved_temps_plan(
                 frame, current, target, analysis, plan);
             if (preserved != 0) {
@@ -2347,7 +2328,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
             return 0;
         }
     }
-    if (phase.kind == _PY_FRAME_JUMP_PRE_WORD && phase.pc == current) {
+    if (!committed && phase.pc == current) {
         bool extra_needed = false;
         for (size_t j = 0; j < analysis->stride; j++) {
             uint64_t needs = analysis->required[(size_t)target * analysis->stride + j];

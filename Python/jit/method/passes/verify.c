@@ -2534,7 +2534,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                 MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
                                 "lowered EBB head w%u has invalid entry_block=%d (nblocks=%u)",
                                 w, eb, nb);
-                if (!reach[eb]) {
+                if ((w == 0 || !m->blocks[eb].no_ext_entry) && !reach[eb]) {
                     reach[eb] = 1;
                     q[qt++] = (uint32_t)eb;
                 }

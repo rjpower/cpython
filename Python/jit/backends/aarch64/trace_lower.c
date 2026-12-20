@@ -22,6 +22,7 @@
 #include "pycore_rop_metadata.h"    // ROP_RELATION_EQ, ROP_RELATION_NE
 #include "pycore_runtime.h"         // _PyRuntime
 #include "pycore_tstate.h"          // _PyThreadStateImpl
+#include "pycore_typeobject.h"      // _PyType_SlotIter()
 #include "pycore_unicodeobject.h"   // _PyUnicode_Equal()
 #include "pycore_value.h"
 #include "jit_facts.h"
@@ -3249,24 +3250,67 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 }
 #endif
 
+static int
+lower_call_iter_by_index(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    static_assert(Py_TAG_REFCNT == 1,
+                  "inline IterByIndex assumes Py_TAG_REFCNT == 1");
+    static_assert(sizeof(((PyObject *)0)->ob_type) == 8,
+                  "inline IterByIndex assumes 8-byte ob_type");
+    static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == 8,
+                  "inline IterByIndex assumes 8-byte _tp_iteritem");
+    static_assert(sizeof(((PyTypeObject *)0)->tp_iter) == 8,
+                  "inline IterByIndex assumes 8-byte tp_iter");
+
+    /* obj.IterByIndex requires val.IsObject(v), so args[0] is a non-NULL
+     * pointer-space PyValue whose low bit may carry Py_TAG_REFCNT.  Match
+     * _PyType_IteratesByIndex:
+     *   tp->_tp_iteritem != NULL && tp->tp_iter != _PyType_SlotIter
+     * Short-circuit on NULL _tp_iteritem with Z == 1 so both paths join with
+     * A64_CC_NE true iff the type iterates by index. */
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    load_into(c, A64_SCRATCH0, args[0]);
+    a64_and_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, ~(uint64_t)Py_TAG_REFCNT);
+    a64_load(&c->a, A64_SCRATCH0, A64_SCRATCH0,
+             (int32_t)offsetof(PyObject, ob_type), 8, 0);
+    a64_load(&c->a, A64_SCRATCH1, A64_SCRATCH0,
+             (int32_t)offsetof(PyTypeObject, _tp_iteritem), 8, 0);
+    a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
+    uint32_t skip = a64_b_cond_fwd(&c->a, A64_CC_EQ);
+    a64_load(&c->a, A64_SCRATCH1, A64_SCRATCH0,
+             (int32_t)offsetof(PyTypeObject, tp_iter), 8, 0);
+    a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)(uintptr_t)_PyType_SlotIter);
+    a64_cmp_rr(&c->a, A64_SCRATCH1, A64_SCRATCH0);
+    a64_patch_fwd(&c->a, skip);
+    _PyJitAsm_InvalidateCache(&c->a);
+
+    if (_PyJitCodegen_CanFuseCmp(c, k) || _PyJitCodegen_CanFuseSameBool(c, k)) {
+        c->fuse_want = _PyJIT_NO_REF;
+        c->fused_value = k;
+        c->fused_cc = A64_CC_NE;
+        return 1;
+    }
+    int dst = def_reg(c, k);
+    a64_cset(&c->a, dst, A64_CC_NE);
+    def_done(c, k, dst);
+    return 1;
+}
+
 int
 _PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
-#ifdef _Py_COMPACT_ASCII_OBJECT
     switch (ins->op) {
+        case _PyJIT_OP_obj_IterByIndex:
+            return lower_call_iter_by_index(c, k, ins);
+#ifdef _Py_COMPACT_ASCII_OBJECT
         case _PyJIT_OP_obj_UnicodeAsciiChar:
             return lower_call_unicode_ascii_char(c, k, ins);
         case _PyJIT_OP_obj_EqualStrings:
             return lower_call_equal_strings(c, k, ins);
+#endif
         default:
             return 0;
     }
-#else
-    (void)c;
-    (void)k;
-    (void)ins;
-    return 0;
-#endif
 }
 
 void

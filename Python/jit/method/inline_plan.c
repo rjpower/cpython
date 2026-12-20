@@ -131,9 +131,13 @@ _PyMethodInline_AttrClassValueLive(uint32_t guard_tv, PyValueBorrow cv)
 }
 
 int
-_PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
-                                int handler, int64_t *out_val)
+_PyMethodInline_SnapshotFbFieldOrigin(const _PyFbHeader *fb, uint16_t field,
+                                      int handler, int64_t *out_val,
+                                      MJConstOrigin *out_origin)
 {
+    if (out_origin != NULL) {
+        *out_origin = MJ_CONST_IMMEDIATE;
+    }
     if (fb == NULL) {
         return 0;
     }
@@ -165,9 +169,9 @@ _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
                 case _PyJIT_FIELD_AttrEntry_class_value: {
                     PyValueBorrow cv = _PyValueGuarded_Load(afb->class_value);
                     /* Borrowed class_value pointers are only live while the
-                     * guarding type version is still registered; baking a
-                     * stale entry would expose a freed object to optimization
-                     * passes. */
+                     * guarding type version is still registered; classify their
+                     * exact provenance so callers never bake an unpinned heap
+                     * pointer as an untyped trace.Const. */
                     int arm = (handler >= 0) ? _PyIR_DeclaredArm(handler) : -1;
                     uint32_t guard_tv =
                         (arm == ROP_HANDLER_GetAttr_Class ||
@@ -175,6 +179,18 @@ _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
                         ? afb->class_version : afb->type_version;
                     if (!_PyMethodInline_AttrClassValueLive(guard_tv, cv)) {
                         return 0;
+                    }
+                    if (out_origin != NULL) {
+                        if (!PyValue_IsNull(cv) && PyValue_IsPointerSpace(cv) &&
+                            !PyValue_IsMalformed(cv))
+                        {
+                            PyObject *co = PyValue_AsKnownObjectBorrow(cv);
+                            *out_origin = _Py_IsImmortal(co)
+                                ? MJ_CONST_IMMORTAL : MJ_CONST_PINNED;
+                        }
+                        else {
+                            *out_origin = MJ_CONST_IMMEDIATE;
+                        }
                     }
                     *out_val = (int64_t)_PyValue_Word(cv);
                     return 1;
@@ -244,6 +260,14 @@ _PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
         default:
             return 0;
     }
+}
+
+int
+_PyMethodInline_SnapshotFbField(const _PyFbHeader *fb, uint16_t field,
+                                int handler, int64_t *out_val)
+{
+    return _PyMethodInline_SnapshotFbFieldOrigin(fb, field, handler,
+                                                 out_val, NULL);
 }
 
 static int32_t

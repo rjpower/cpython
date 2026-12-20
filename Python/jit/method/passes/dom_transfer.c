@@ -1,0 +1,1380 @@
+/*
+ * Per-block forward transfer, instruction simplification, terminator effect
+ * application, and guardable-fact emission for the Method-JIT dominator pass.
+ *
+ * Steps through every SSA instruction in a block using dom_proofs.c and
+ * applies terminator effects through the single canonical mj_term_effects()
+ * query. Also exports _PyMethodOpt_DomTransferBlock, DomFilterGuardableFacts,
+ * and DomEmitFactGuards for licm.c, rc.c, and entry_adapters.c.
+ */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_code.h"            // _PyCode_IRFixed()
+#include "pycore_object.h"          // _Py_IsImmortal()
+#include "pycore_value.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "dom_internal.h"
+
+static void
+mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
+                      int rewrite, int *changed, int *used_in)
+{
+    _PyJitIR *ir = st->b->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+    if (v < k && (st->runc[v] || (st->rf[v] & _PyJIT_FACTS_UNCOUNTED))) {
+        if (rewrite) {
+            mj_erase_ins(ir, k);
+            *changed = 1;
+            if (st->rfrom_in[v]) {
+                *used_in = 1;
+            }
+        }
+        return;
+    }
+    const void *vtp = (v < k) ? st->rtp[v] : NULL;
+    int leaf_nofin = (vtp != NULL &&
+                      (vtp == (const void *)&PyUnicode_Type ||
+                       vtp == (const void *)&PyBytes_Type ||
+                       vtp == (const void *)&PyLong_Type ||
+                       vtp == (const void *)&PyFloat_Type ||
+                       vtp == (const void *)&PyBool_Type ||
+                       vtp == (const void *)&_PyNone_Type ||
+                       vtp == (const void *)&PyRange_Type ||
+                       vtp == (const void *)&PyRangeIter_Type));
+    if (leaf_nofin) {
+        int64_t want_imm = _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC |
+            ((vtp == (const void *)&PyUnicode_Type)
+                ? (_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT) : 0);
+        if (rewrite && ins->imm != want_imm) {
+            ir->ins[k].imm = want_imm;
+            *changed = 1;
+            if (st->rfrom_in[v]) {
+                *used_in = 1;
+            }
+        }
+        return;
+    }
+    if (vtp == (const void *)&PyTuple_Type) {
+        int64_t want_imm = (ins->imm & (_PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC)) |
+                           (_PyJIT_CLOSE_TYPE_TUPLE << _PyJIT_CLOSE_TYPE_SHIFT);
+        if (rewrite && ins->imm != want_imm) {
+            ir->ins[k].imm = want_imm;
+            *changed = 1;
+            if (st->rfrom_in[v]) {
+                *used_in = 1;
+            }
+        }
+    }
+    /* An own.Close on a value with another guaranteed live owner (refcnt >= 2)
+     * cannot reach 0, so it never deallocates, drains finalizers, or runs
+     * Python.  Three sound cases:
+     *   1. Another own.Dup(v) ran in this block with no intervening close or
+     *      releasing/python op (e.g. list.append storing dup(arg) into list).
+     *   2. v is own.Dup(src) and src is still live in an unmodified frame slot.
+     *   3. v is own.Dup(src) and src is a borrowed AttrEntry.class_value load
+     *      with no intervening Python/shape/dict mutation. */
+    int non_dealloc = 0;
+    if (v < k) {
+        if (st->rdup_live[v]) {
+            non_dealloc = 1;
+        }
+        else if (ir->ins[v].op == _PyJIT_OP_own_Dup && ir->ins[v].nargs == 1) {
+            _PyJitRef orig = _PyJitIR_Operands(ir, &ir->ins[v])[0];
+            if (mj_dom_ref_is_live_slot(st, orig) >= 0 ||
+                (orig < k && st->rattr_borrowed[orig]))
+            {
+                non_dealloc = 1;
+            }
+        }
+    }
+    mj_dom_clear_dup_live(st, k);
+    if (non_dealloc) {
+        int64_t add_flags = _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
+        if (rewrite && (ins->imm & add_flags) != add_flags) {
+            ir->ins[k].imm |= add_flags;
+            *changed = 1;
+        }
+        return;
+    }
+    if (_PyJitClose_MayInvokeDealloc(ins)) {
+        /* Once frame.MarkDeparture has run in an unobserved return epilogue,
+         * dying->slots[] is detached from tstate->current_frame and has no
+         * PyFrameObject; a _PyJIT_CLOSE_NODRAIN close cannot mutate any other
+         * slot of dying->slots[].  Heap facts are still invalidated. */
+        int retired_nodrain = st->frame_departed &&
+                              (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0;
+        if (retired_nodrain) {
+            mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
+            /* Clear mortal exact_tp/object facts and slot_gen so subsequent
+             * mortal closes in the retiring block cannot gain SAFE_DEALLOC
+             * beyond verify.c V63's independent leaf proof; preserve uncounted
+             * inline slot facts so proven-inline slot closes are elided. */
+            st->cur.nobj = 0;
+            st->cur.slot_is_obj &= ~local_mask;
+            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+            mj_dom_bump_slot_gens(st, local_mask);
+        }
+        else if (st->ro_slots != 0) {
+            uint64_t preserve = st->ro_slots & local_mask;
+            mj_dom_mark_call_tentative(&st->cur, st->ro_slots, local_mask, MJ_HEAP_ALL);
+            st->in_slot_active &= ~(local_mask & ~preserve);
+            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+            mj_dom_bump_slot_gens(st, local_mask);
+            st->always_unc &= ~local_mask;
+        }
+        else {
+            mj_dom_clear_slots_mask(&st->cur, local_mask);
+            mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
+            st->in_slot_active &= ~local_mask;
+            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+            mj_dom_bump_slot_gens(st, local_mask);
+            st->always_unc &= ~local_mask;
+        }
+        mj_dom_clear_mutable_rtp(st, k);
+        mj_dom_clear_attr_borrowed(st, k);
+        st->in_gval = 0;
+        st->in_bval = 0;
+    }
+}
+
+static void
+mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
+                  int rewrite, int *changed, int *used_in)
+{
+    MJBlock *b = st->b;
+    _PyJitIR *ir = b->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
+    int from_in = 0;
+    if (mj_dom_cond_proven_true(st, cond, &from_in) ||
+        mj_dom_arith_guard_check(st, cond, 0, 0, &from_in)) {
+        if (rewrite) {
+            mj_erase_ins(ir, k);
+            ((MJMethod *)st->m)->const_guards_folded++;
+            b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
+            *changed = 1;
+            if (from_in) {
+                *used_in = 1;
+            }
+        }
+        return;
+    }
+    if (st->ro_slots != 0 && ins->snap != _PyJIT_NO_SNAP &&
+        mj_dom_guard_matches_tentative(st, k, cond))
+    {
+        int can_emit = 1;
+        if (rewrite) {
+            if (st->epoch_slot_io == NULL ||
+                st->nepoch_checks >= MJ_DOM_MAX_EPOCH_CHECKS ||
+                b->nguards + (uint16_t)(st->nepoch_checks + 1u) * 2u > MJ_MAX_BLOCK_GUARDS ||
+                ir->nins + (uint32_t)(st->nepoch_checks + 1u) * 14u >= _PyJIT_MAX_INS)
+            {
+                can_emit = 0;
+            }
+            else if (*st->epoch_slot_io < 0) {
+                MJMethod *mm = (MJMethod *)st->m;
+                if (mm->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+                    can_emit = 0;
+                }
+                else {
+                    *st->epoch_slot_io = (int16_t)mm->max_tpl_slots++;
+                }
+            }
+        }
+        if (can_emit) {
+            mj_dom_promote_tentative(st, k, used_in);
+            if (rewrite) {
+                st->epoch_checks[st->nepoch_checks++] = (MJEpochCheck){
+                    .k = k,
+                    .guard_target = b->guard_targets[ins->snap],
+                };
+                mj_erase_ins(ir, k);
+                *changed = 1;
+            }
+            return;
+        }
+    }
+    mj_dom_record_guard_facts(st, cond);
+}
+
+/* Try applying declarative rules.rop pattern simplification in place during
+ * dominator-tree fact propagation.  Returns 1 if instruction k was eliminated
+ * or replaced by a constant (caller should return early), else 0. */
+static int
+mj_dom_try_simplify_ins(MJDomBlockState *st, uint32_t k,
+                        int *changed, int *used_in)
+{
+    MJBlock *b = st->b;
+    _PyJitIR *ir = b->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitRef *pa = _PyJitIR_Operands(ir, ins);
+    if (ins->nargs > 0 && ins->nargs <= _PyJIT_MAX_ARGS) {
+        uint64_t cv[_PyJIT_MAX_ARGS] = {0};
+        int all_c = 1;
+        int any_from_in = 0;
+        for (int j = 0; j < ins->nargs; j++) {
+            if (pa[j] >= k || ir->ins[pa[j]].op != _PyJIT_OP_trace_Const) {
+                all_c = 0;
+                break;
+            }
+            cv[j] = (uint64_t)ir->ins[pa[j]].imm;
+            any_from_in |= st->rfrom_in[pa[j]];
+        }
+        int64_t out = 0;
+        if (all_c && _PyJitFold_EvalPureOp(ins->op, cv, ins->nargs, &out)) {
+            uint8_t rep = ins->rep;
+            ir->ins[k] = (_PyJitIns){
+                .op = _PyJIT_OP_trace_Const,
+                .rep = rep,
+                .nargs = 0,
+                .own = _PyJIT_OWN_NONE,
+                .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP,
+                .field = _PyJIT_FIELD_COUNT,
+                .imm = out,
+            };
+            if (rep == _PyJIT_REP_WORD) {
+                const void *tp = NULL;
+                st->rf[k] = _PyMethodOpt_DomImmediateWordFacts(out, &tp);
+                mj_dom_set_rtp(st, (_PyJitRef)k, tp);
+                if (st->rf[k] & _PyJIT_FACTS_UNCOUNTED) {
+                    st->runc[k] = 1;
+                }
+            }
+            st->rfrom_in[k] = (uint8_t)any_from_in;
+            *changed = 1;
+            if (any_from_in) {
+                *used_in = 1;
+            }
+            return 1;
+        }
+    }
+    if (!_PyJitSimplify_OpHasPattern(ins->op)) {
+        return 0;
+    }
+    int pat_from_in = 0;
+    _PyJitFactQuery fq = {mj_dom_fact_query, st, &pat_from_in};
+    _PyJitRewrite rw;
+    if (!_PyJitSimplify_Pattern(ir, ins, pa, &fq, &rw)) {
+        return 0;
+    }
+    if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
+        ir->ins[rw.ref].rep == ins->rep)
+    {
+        mj_replace_ref(b, (_PyJitRef)k, rw.ref);
+        mj_erase_ins(ir, k);
+        st->rf[k] = st->rf[rw.ref];
+        st->rtp[k] = st->rtp[rw.ref];
+        st->runc[k] = st->runc[rw.ref];
+        st->rfrom_in[k] = st->rfrom_in[rw.ref] | (uint8_t)pat_from_in;
+        *changed = 1;
+        if (pat_from_in) {
+            *used_in = 1;
+        }
+        return 1;
+    }
+    if (rw.kind == _PyJIT_REWRITE_CONST && rw.rep == ins->rep) {
+        ir->ins[k] = (_PyJitIns){
+            .op = _PyJIT_OP_trace_Const,
+            .rep = rw.rep,
+            .nargs = 0,
+            .own = _PyJIT_OWN_NONE,
+            .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP,
+            .field = _PyJIT_FIELD_COUNT,
+            .imm = rw.imm,
+        };
+        if (rw.rep == _PyJIT_REP_WORD) {
+            const void *tp = NULL;
+            st->rf[k] = _PyMethodOpt_DomImmediateWordFacts(rw.imm, &tp);
+            mj_dom_set_rtp(st, (_PyJitRef)k, tp);
+            if (st->rf[k] & _PyJIT_FACTS_UNCOUNTED) {
+                st->runc[k] = 1;
+            }
+        }
+        *changed = 1;
+        if (pat_from_in) {
+            *used_in = 1;
+        }
+        return 1;
+    }
+    if (rw.kind == _PyJIT_REWRITE_OPS && rw.nops == 1 &&
+        rw.ops[0].rep == ins->rep && rw.ops[0].nargs <= ins->nargs)
+    {
+        const _PyJitRewriteOp *o = &rw.ops[0];
+        for (uint8_t j = 0; j < o->nargs; j++) {
+            if (o->args[j] >= k) {
+                return 0;
+            }
+        }
+        _PyJitIns *mins = &ir->ins[k];
+        _PyJitRef *dst = &ir->operands[mins->args];
+        int same = (mins->op == o->op && mins->nargs == o->nargs &&
+                    mins->field == _PyJIT_FIELD_COUNT && mins->imm == 0);
+        for (uint8_t j = 0; same && j < o->nargs; j++) {
+            if (dst[j] != o->args[j]) {
+                same = 0;
+            }
+        }
+        if (same) {
+            return 0;
+        }
+        mins->op = o->op;
+        mins->field = _PyJIT_FIELD_COUNT;
+        mins->imm = 0;
+        mins->nargs = o->nargs;
+        for (uint8_t j = 0; j < o->nargs; j++) {
+            dst[j] = o->args[j];
+        }
+        *changed = 1;
+        if (pat_from_in) {
+            *used_in = 1;
+        }
+    }
+    return 0;
+}
+
+/* Apply slot/heap/owner effect invalidations for instruction k after its
+ * per-op fact transfer and optional simplification. */
+static void
+mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
+                    const _PyJitOpInfo *info, uint64_t local_mask)
+{
+    const _PyJitIR *ir = st->b->ir;
+    uint8_t heff = _PyMethodOpt_InsHeapEffects(ins);
+    int did_tentative_heap = 0;
+    if (ins->op == _PyJIT_OP_obj_AddressAt &&
+        ins->field == _PyJIT_FIELD_Frame_slots) {
+        if (ins->imm >= 0 && ins->imm < MJ_DOM_MAX_SLOTS) {
+            mj_dom_clear_slot(&st->cur, (int)ins->imm);
+            mj_dom_init_clear_slot(&st->cur_init, (int)ins->imm);
+            st->slot_gen[ins->imm]++;
+            st->slot_src[ins->imm] = _PyJIT_NO_REF;
+            st->in_slot_active &= ~(1ULL << ins->imm);
+            st->always_unc &= ~(1ULL << ins->imm);
+            st->always_int &= ~(1ULL << ins->imm);
+            st->always_flt &= ~(1ULL << ins->imm);
+        }
+        else {
+            mj_dom_clear_slots_mask(&st->cur, ~0ULL);
+            mj_dom_init_clear_slots_mask(&st->cur_init, ~0ULL);
+            mj_dom_bump_slot_gens(st, ~0ULL);
+            st->in_slot_active = 0;
+            st->always_unc = 0;
+            st->always_int = 0;
+            st->always_flt = 0;
+        }
+    }
+    else if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        int is_direct = info->binds_args || info->dead_frame ||
+                        _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
+                        _PyJitOp_IsRawMem(ins->op);
+        uint64_t cmask = is_direct ? ~0ULL : local_mask;
+        if (!is_direct && st->ro_slots != 0 && (heff & MJ_HEAP_PYTHON) != 0) {
+            uint64_t preserve = st->ro_slots & cmask;
+            mj_dom_mark_call_tentative(&st->cur, st->ro_slots, cmask, heff);
+            st->in_slot_active &= ~(cmask & ~preserve);
+            did_tentative_heap = 1;
+        }
+        else {
+            mj_dom_clear_slots_mask(&st->cur, cmask);
+            st->in_slot_active &= ~cmask;
+        }
+        mj_dom_init_clear_slots_mask(&st->cur_init, cmask);
+        mj_dom_bump_slot_gens(st, cmask);
+        st->always_unc &= ~cmask;
+        st->always_int &= ~cmask;
+        st->always_flt &= ~cmask;
+    }
+    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+        (info->effects & (_PyJIT_EFFECT_releases |
+                          _PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0)
+    {
+        mj_dom_clear_dup_live(st, k);
+    }
+    if (heff != MJ_HEAP_NONE) {
+        if (!did_tentative_heap) {
+            mj_dom_clear_heap(&st->cur, heff);
+        }
+        if (heff & (MJ_HEAP_CONTAINERS | MJ_HEAP_PYTHON)) {
+            st->in_gval = 0;
+            st->in_bval = 0;
+        }
+        if (heff & (MJ_HEAP_PYTHON | MJ_HEAP_SHAPES)) {
+            mj_dom_clear_attr_borrowed(st, k);
+        }
+        else if ((heff & MJ_HEAP_CONTAINERS) != 0 &&
+                 st->has_attr_borrowed &&
+                 ins->op != _PyJIT_OP_obj_ListEnsureRoom &&
+                 ins->op != _PyJIT_OP_obj_ListPlaceItem &&
+                 !(_PyJitOp_IsFieldOp(ins->op) &&
+                   ins->field == _PyJIT_FIELD_List_size))
+        {
+            mj_dom_clear_attr_borrowed(st, k);
+        }
+        if (heff & MJ_HEAP_PYTHON) {
+            mj_dom_clear_mutable_rtp(st, k);
+        }
+    }
+}
+
+static void
+mj_dom_apply_result_ensures(MJDomBlockState *st, uint32_t k,
+                            const _PyJitIns *ins, const _PyJitOpInfo *info)
+{
+    int fall_case = (info->ncases == 1) ? 0
+        : ((info->lowering == _PyJIT_LOWER_MACHINE &&
+            ins->snap != _PyJIT_NO_SNAP &&
+            ins->imm >= 0 && ins->imm < info->ncases)
+           ? (int)ins->imm : -1);
+    if (fall_case < 0) {
+        return;
+    }
+    for (int ei = 0; ei < info->nensures; ei++) {
+        if (info->ensures[ei].ncase == fall_case &&
+            info->ensures[ei].subject == _PyJIT_FACT_RESULT) {
+            const void *tp = NULL;
+            st->rf[k] |= _PyMethodOpt_DomFactImplies(
+                info->ensures[ei].fact, info->ensures[ei].type, &tp);
+            if (tp != NULL && st->rtp[k] == NULL) {
+                mj_dom_set_rtp(st, (_PyJitRef)k, tp);
+            }
+            if (st->rf[k] & _PyJIT_FACTS_UNCOUNTED) {
+                st->runc[k] = 1;
+            }
+        }
+    }
+}
+
+static int
+mj_dom_is_cur_frame_funcobj(const _PyJitIR *ir, _PyJitRef ref)
+{
+    const _PyJitIns *ins = &ir->ins[ref];
+    if (ins->op != _PyJIT_OP_obj_LoadField ||
+        ins->field != _PyJIT_FIELD_Frame_funcobj || ins->nargs != 1)
+    {
+        return 0;
+    }
+    _PyJitRef fr = _PyJitIR_Operands(ir, ins)[0];
+    return fr < ref && ir->ins[fr].op == _PyJIT_OP_trace_Frame;
+}
+
+static int
+mj_dom_try_fold_init_load(MJDomBlockState *st, uint32_t k,
+                          int *changed, int *used_in)
+{
+    _PyJitIR *ir = st->b->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    if (ins->op != _PyJIT_OP_obj_LoadField || ins->nargs != 1 ||
+        ins->own != _PyJIT_OWN_NONE || ins->snap != _PyJIT_NO_SNAP ||
+        ins->rep != _PyJIT_REP_PTR)
+    {
+        return 0;
+    }
+    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+    if (base >= k) {
+        return 0;
+    }
+    uintptr_t cval = 0;
+    int fold_const = 0;
+    int fold_from_in = 0;
+    if (ins->field == _PyJIT_FIELD_Frame_executable &&
+        ir->ins[base].op == _PyJIT_OP_trace_Frame &&
+        st->m->code != NULL)
+    {
+        cval = (uintptr_t)st->m->code;
+        fold_const = 1;
+    }
+    else if (ins->field == _PyJIT_FIELD_Code_consts &&
+             ir->ins[base].op == _PyJIT_OP_trace_Const &&
+             st->m->code != NULL &&
+             (uintptr_t)ir->ins[base].imm == (uintptr_t)st->m->code &&
+             st->m->code->co_consts != NULL &&
+             PyTuple_CheckExact(st->m->code->co_consts))
+    {
+        cval = (uintptr_t)st->m->code->co_consts;
+        fold_const = 1;
+    }
+    else if (mj_dom_is_cur_frame_funcobj(ir, base)) {
+        if (ins->field == _PyJIT_FIELD_Function_globals &&
+            st->cur.globals_checked && st->m->compile_globals != NULL)
+        {
+            cval = (uintptr_t)st->m->compile_globals;
+            fold_const = 1;
+            fold_from_in = st->in_gchk;
+        }
+        else if (ins->field == _PyJIT_FIELD_Function_builtins &&
+                 st->cur.builtins_checked && st->m->compile_builtins != NULL)
+        {
+            cval = (uintptr_t)st->m->compile_builtins;
+            fold_const = 1;
+            fold_from_in = st->in_bchk;
+        }
+    }
+    if (!fold_const) {
+        return 0;
+    }
+    ir->ins[k] = (_PyJitIns){
+        .op = _PyJIT_OP_trace_Const,
+        .rep = _PyJIT_REP_PTR,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .field = _PyJIT_FIELD_COUNT,
+        .imm = (int64_t)cval,
+    };
+    *changed = 1;
+    if (fold_from_in) {
+        *used_in = 1;
+    }
+    return 1;
+}
+
+static int
+mj_dom_step_tpl_op(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins)
+{
+    _PyJitIR *ir = st->b->ir;
+    if (ins->op == _PyJIT_OP_trace_TplLoad && ins->rep == _PyJIT_REP_WORD &&
+        ins->imm >= 0 && ins->imm < 64)
+    {
+        int tl = (int)ins->imm;
+        uint64_t tbit = 1ULL << tl;
+        st->rtpl[k] = (int16_t)tl;
+        st->rtgen[k] = st->tpl_gen[tl];
+        if (st->cur.tpl_is_int & tbit) {
+            st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_INLINE_INT].implies;
+            st->rtp[k] = &PyLong_Type;
+            st->runc[k] = 1;
+        }
+        if (st->cur.tpl_is_float & tbit) {
+            st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_INLINE_FLOAT].implies;
+            st->rtp[k] = &PyFloat_Type;
+            st->runc[k] = 1;
+        }
+        if (st->cur.tpl_is_uncounted & tbit) {
+            st->runc[k] = 1;
+        }
+        st->rfrom_in[k] = (st->in_tpl_active & tbit) != 0;
+        return 1;
+    }
+    if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+        ins->imm >= 0 && ins->imm < 64)
+    {
+        int tl = (int)ins->imm;
+        uint64_t tbit = 1ULL << tl;
+        st->tpl_gen[tl]++;
+        st->tpl_src[tl] = _PyJIT_NO_REF;
+        st->cur.tpl_is_int &= ~tbit;
+        st->cur.tpl_is_float &= ~tbit;
+        st->cur.tpl_is_uncounted &= ~tbit;
+        st->in_tpl_active &= ~tbit;
+        _PyJitRef val = _PyJitIR_Operands(ir, ins)[0];
+        if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD) {
+            st->tpl_src[tl] = val;
+            if (st->rf[val] & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT)) {
+                st->cur.tpl_is_int |= tbit;
+                st->cur.tpl_is_uncounted |= tbit;
+            }
+            if (st->rf[val] & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT)) {
+                st->cur.tpl_is_float |= tbit;
+                st->cur.tpl_is_uncounted |= tbit;
+            }
+            if (st->runc[val] || (st->rf[val] & _PyJIT_FACTS_UNCOUNTED)) {
+                st->cur.tpl_is_uncounted |= tbit;
+            }
+            if (st->rfrom_in[val]) {
+                st->in_tpl_active |= tbit;
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static void
+mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
+                int rewrite, int *changed, int *used_in)
+{
+    MJBlock *b = st->b;
+    _PyJitIR *ir = b->ir;
+    st->rf[k] = 0;
+    st->rtp[k] = NULL;
+    st->runc[k] = 0;
+    st->rfrom_in[k] = 0;
+    st->rdup_live[k] = 0;
+    st->rattr_borrowed[k] = 0;
+    st->rslot[k] = -1;
+    st->rgen[k] = 0;
+    st->rtpl[k] = -1;
+    st->rtgen[k] = 0;
+
+    const _PyJitIns *ins = &ir->ins[k];
+    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+        const void *tp = NULL;
+        st->rf[k] = _PyMethodOpt_DomConstInsFacts(st->m, ins, &tp);
+        mj_dom_set_rtp(st, (_PyJitRef)k, tp);
+        if (st->rf[k] & _PyJIT_FACTS_UNCOUNTED) {
+            st->runc[k] = 1;
+        }
+        return;
+    }
+    if (ins->op == _PyJIT_OP_val_None) {
+        st->rf[k] = _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL) |
+                    _PyJit_Facts[_PyJIT_FACT_OBJECT].implies;
+        mj_dom_set_rtp(st, (_PyJitRef)k, &_PyNone_Type);
+        st->runc[k] = 1;
+        return;
+    }
+    if (mj_dom_step_tpl_op(st, k, ins)) {
+        return;
+    }
+    int sl = -1;
+    if (mj_is_cur_frame_slot_load(ir, ins, &sl) && sl < MJ_DOM_MAX_SLOTS) {
+        st->rslot[k] = (int16_t)sl;
+        st->rgen[k] = st->slot_gen[sl];
+        uint64_t bit = 1ULL << sl;
+        if (!(st->cur.slot_epoch_tentative & bit)) {
+            if (st->cur.slot_is_int & bit) {
+                st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_INLINE_INT].implies;
+                st->rtp[k] = &PyLong_Type;
+                st->runc[k] = 1;
+            }
+            if (st->cur.slot_is_float & bit) {
+                st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_INLINE_FLOAT].implies;
+                st->rtp[k] = &PyFloat_Type;
+                st->runc[k] = 1;
+            }
+            if (st->cur.slot_is_obj & bit) {
+                st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_OBJECT].implies;
+            }
+            if (st->cur.slot_is_tagged_index & bit) {
+                st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_TAGGED_INDEX].implies;
+                st->runc[k] = 1;
+            }
+            if (st->cur.slot_is_uncounted & bit) {
+                st->runc[k] = 1;
+            }
+            const MJSlotObjFact *so = _PyMethodOpt_DomFindObjConst(&st->cur, sl);
+            if (so != NULL && so->exact_tp != NULL) {
+                mj_dom_set_rtp(st, (_PyJitRef)k, so->exact_tp);
+                const void *ign = NULL;
+                st->rf[k] |= _PyMethodOpt_DomFactImplies(_PyJIT_FACT_EXACT, so->exact_tp, &ign);
+            }
+        }
+        st->rfrom_in[k] = (st->in_slot_active & bit) != 0;
+        return;
+    }
+    if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
+        if (sl < MJ_DOM_MAX_SLOTS) {
+            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            mj_dom_clear_slot(&st->cur, sl);
+            mj_dom_init_clear_slot(&st->cur_init, sl);
+            st->slot_gen[sl]++;
+            st->slot_src[sl] = _PyJIT_NO_REF;
+            st->in_slot_active &= ~(1ULL << sl);
+            if (val < k) {
+                st->slot_src[sl] = val;
+                mj_dom_sync_slot_from_ref(&st->cur, sl, st->rf[val],
+                                          st->runc[val], st->rtp[val]);
+                if (st->rfrom_in[val]) {
+                    st->in_slot_active |= (1ULL << sl);
+                }
+                if (!st->runc[val] && !(st->rf[val] & _PyJIT_FACTS_UNCOUNTED)) {
+                    st->always_unc &= ~(1ULL << sl);
+                }
+                if (!(st->rf[val] & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT))) {
+                    st->always_int &= ~(1ULL << sl);
+                }
+                if (!(st->rf[val] & _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) {
+                    st->always_flt &= ~(1ULL << sl);
+                }
+            }
+            else {
+                st->always_unc &= ~(1ULL << sl);
+                st->always_int &= ~(1ULL << sl);
+                st->always_flt &= ~(1ULL << sl);
+            }
+        }
+        return;
+    }
+    if (ins->op == _PyJIT_OP_own_Dup && ins->nargs == 1) {
+        _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
+        if (v < k) {
+            st->rf[k] = st->rf[v];
+            st->rtp[k] = st->rtp[v];
+            st->runc[k] = st->runc[v];
+            st->rfrom_in[k] = st->rfrom_in[v];
+            st->rslot[k] = st->rslot[v];
+            st->rgen[k] = st->rgen[v];
+            st->rtpl[k] = st->rtpl[v];
+            st->rtgen[k] = st->rtgen[v];
+            if (st->runc[v] || (st->rf[v] & _PyJIT_FACTS_UNCOUNTED)) {
+                if (rewrite) {
+                    mj_replace_ref(b, (_PyJitRef)k, v);
+                    mj_erase_ins(ir, k);
+                    *changed = 1;
+                    if (st->rfrom_in[v]) {
+                        *used_in = 1;
+                    }
+                }
+            }
+            else {
+                st->rdup_live[v] = 1;
+                st->has_dup_live = 1;
+            }
+        }
+        return;
+    }
+    if (ins->op == _PyJIT_OP_mem_Load64 && ins->nargs == 1 && ins->imm == 0) {
+        _PyJitRef p = _PyJitIR_Operands(ir, ins)[0];
+        if (p < k && ir->ins[p].op == _PyJIT_OP_obj_LoadField &&
+            ir->ins[p].field == _PyJIT_FIELD_AttrEntry_class_value)
+        {
+            st->rattr_borrowed[k] = 1;
+            st->has_attr_borrowed = 1;
+        }
+    }
+    if (ins->op == _PyJIT_OP_val_FromObject && ins->nargs == 1) {
+        _PyJitRef p = _PyJitIR_Operands(ir, ins)[0];
+        if (p < k && st->rtp[p] != NULL) {
+            const PyTypeObject *ptp = (const PyTypeObject *)st->rtp[p];
+            if (ptp != &PyLong_Type && ptp != &PyFloat_Type) {
+                st->rf[k] |= _PyJit_Facts[_PyJIT_FACT_OBJECT].implies;
+                st->rtp[k] = st->rtp[p];
+                const void *ign = NULL;
+                st->rf[k] |= _PyMethodOpt_DomFactImplies(_PyJIT_FACT_EXACT, st->rtp[p], &ign);
+            }
+        }
+        return;
+    }
+    if (ins->op == _PyJIT_OP_obj_InitField &&
+        ins->field == _PyJIT_FIELD_Object_type && ins->nargs == 2) {
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        if (a[0] < k && a[1] < k && ir->ins[a[1]].op == _PyJIT_OP_trace_Const &&
+            ir->ins[a[1]].imm != 0) {
+            mj_dom_set_rtp(st, a[0], (const void *)(uintptr_t)ir->ins[a[1]].imm);
+        }
+    }
+    if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
+        st->frame_departed = 1;
+        return;
+    }
+    if (rewrite && mj_dom_try_fold_init_load(st, k, changed, used_in)) {
+        return;
+    }
+    if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
+        mj_dom_step_own_close(st, k, local_mask, rewrite, changed, used_in);
+        if (ir->ins[k].op == _PyJIT_OP_own_Close &&
+            !(st->frame_departed && (ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN))) {
+            /* Any surviving own.Close in a live frame (even with
+             * _PyJIT_CLOSE_NODRAIN) must not be assumed to preserve local slot
+             * type facts. */
+            st->always_int &= ~local_mask;
+            st->always_flt &= ~local_mask;
+        }
+        return;
+    }
+    if (ins->op == _PyJIT_OP_trace_Guard && ins->nargs == 1) {
+        mj_dom_step_guard(st, k, rewrite, changed, used_in);
+        return;
+    }
+    if (ins->op == _PyJIT_OP_val_UntagIndex && ins->nargs == 1) {
+        _PyJitRef a = _PyJitIR_Operands(ir, ins)[0];
+        if (a < k) {
+            st->rf[a] |= _PyJit_Facts[_PyJIT_FACT_TAGGED_INDEX].implies;
+            st->runc[a] = 1;
+            int asl = mj_dom_ref_is_live_slot(st, a);
+            if (asl >= 0) {
+                mj_dom_sync_slot_from_ref(&st->cur, asl, st->rf[a], 1, NULL);
+                st->in_slot_active &= ~(1ULL << asl);
+            }
+        }
+        return;
+    }
+
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (rewrite && ins->op != _PyJIT_OP_trace_Const &&
+        ins->own == _PyJIT_OWN_NONE && info->pure && info->ncases == 1)
+    {
+        if (mj_dom_try_simplify_ins(st, k, changed, used_in)) {
+            return;
+        }
+        info = &_PyJit_Ops[ir->ins[k].op];
+    }
+    mj_dom_apply_result_ensures(st, k, &ir->ins[k], info);
+    mj_dom_step_effects(st, k, &ir->ins[k], info, local_mask);
+}
+
+static void
+mj_dom_apply_term_effects(MJDomBlockState *st, const MJBlock *b,
+                          uint64_t ro_slots, uint64_t local_mask)
+{
+    MJTermEffects te;
+    mj_term_effects(b, &te);
+    if (te.tpl_defs_all != 0) {
+        uint64_t keep = ~te.tpl_defs_all;
+        st->cur.tpl_is_int &= keep;
+        st->cur.tpl_is_float &= keep;
+        st->cur.tpl_is_uncounted &= keep;
+    }
+    if (te.leaves_frame) {
+        return;
+    }
+    if (te.writes_all_slots) {
+        if (te.heap_effects != MJ_HEAP_NONE) {
+            if (ro_slots != 0) {
+                mj_dom_mark_call_tentative(&st->cur, ro_slots, ~0ULL,
+                                           te.heap_effects);
+            }
+            else {
+                mj_dom_clear_slots_mask(&st->cur, ~0ULL);
+                mj_dom_clear_heap(&st->cur, te.heap_effects);
+            }
+        }
+        else {
+            mj_dom_clear_slots_mask(&st->cur, ~0ULL);
+        }
+        mj_dom_init_clear_slots_mask(&st->cur_init, ~0ULL);
+        st->always_unc = 0;
+        st->always_int = 0;
+        st->always_flt = 0;
+        return;
+    }
+    if (te.writes_local_slots && ro_slots != 0 &&
+        (te.heap_effects & MJ_HEAP_PYTHON) != 0)
+    {
+        mj_dom_mark_call_tentative(&st->cur, ro_slots, local_mask,
+                                   te.heap_effects);
+        mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+        st->always_unc &= ~local_mask;
+        st->always_int &= ~local_mask;
+        st->always_flt &= ~local_mask;
+        return;
+    }
+    if (te.writes_local_slots) {
+        mj_dom_clear_slots_mask(&st->cur, local_mask);
+        mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+        st->always_unc &= ~local_mask;
+        st->always_int &= ~local_mask;
+        st->always_flt &= ~local_mask;
+    }
+    if (te.heap_effects != MJ_HEAP_NONE) {
+        mj_dom_clear_heap(&st->cur, te.heap_effects);
+    }
+}
+
+int
+mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
+                         MJDomFacts *out_f, int rewrite, int *out_used_in,
+                         uint64_t ro_slots, int16_t *epoch_slot_io,
+                         const MJDomInitSet *in_init, MJDomInitSet *out_init,
+                         MJDomBranchOut *br_out)
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    MJDomBlockState st;
+    mj_dom_init_home_srcs(&st);
+    st.m = m;
+    st.b = b;
+    st.in_f = in_f;
+    st.cur = *in_f;
+    st.use_init = (in_init != NULL || out_init != NULL) ? 1 : 0;
+    if (in_init != NULL) {
+        st.cur_init = *in_init;
+        st.cur_init.from_in_mask = (in_init->n > 0)
+            ? (uint16_t)((1u << in_init->n) - 1u) : 0;
+    }
+    else {
+        st.cur_init = (MJDomInitSet){0};
+    }
+    st.frame_departed = 0;
+    st.ro_slots = ro_slots;
+    st.epoch_slot_io = epoch_slot_io;
+    st.nepoch_checks = 0;
+    st.in_slot_active = in_f->slot_is_int | in_f->slot_is_float |
+                        in_f->slot_is_obj | in_f->slot_is_tagged_index |
+                        in_f->slot_is_uncounted;
+    for (uint8_t i = 0; i < in_f->nobj; i++) {
+        if (in_f->obj[i].slot >= 0 && in_f->obj[i].slot < MJ_DOM_MAX_SLOTS) {
+            st.in_slot_active |= (1ULL << in_f->obj[i].slot);
+        }
+    }
+    st.in_gchk = in_f->globals_checked;
+    st.in_bchk = in_f->builtins_checked;
+    st.in_gval = in_f->globals_valid_ok;
+    st.in_bval = in_f->builtins_valid_ok;
+    st.has_mutable_rtp = 0;
+    st.has_dup_live = 0;
+    st.has_attr_borrowed = 0;
+    st.always_unc = in_f->slot_is_uncounted;
+    st.always_int = in_f->slot_is_int;
+    st.always_flt = in_f->slot_is_float;
+    st.in_tpl_active = in_f->tpl_is_int | in_f->tpl_is_float | in_f->tpl_is_uncounted;
+
+    _PyJitFactSet rf_stack[256];
+    const void *rtp_stack[256];
+    uint8_t runc_stack[256];
+    uint8_t rfrom_stack[256];
+    uint8_t rdup_stack[256];
+    uint8_t rattr_stack[256];
+    int16_t rslot_stack[256];
+    uint16_t rgen_stack[256];
+    int16_t rtpl_stack[256];
+    uint16_t rtgen_stack[256];
+    if (nins <= 256) {
+        st.rf = rf_stack;
+        st.rtp = rtp_stack;
+        st.runc = runc_stack;
+        st.rfrom_in = rfrom_stack;
+        st.rdup_live = rdup_stack;
+        st.rattr_borrowed = rattr_stack;
+        st.rslot = rslot_stack;
+        st.rgen = rgen_stack;
+        st.rtpl = rtpl_stack;
+        st.rtgen = rtgen_stack;
+    }
+    else {
+        st.rf = _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(_PyJitFactSet));
+        st.rtp = _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(const void *));
+        st.runc = _PyJitZone_Alloc(&m->zone, (size_t)nins);
+        st.rfrom_in = _PyJitZone_Alloc(&m->zone, (size_t)nins);
+        st.rdup_live = _PyJitZone_Alloc(&m->zone, (size_t)nins);
+        st.rattr_borrowed = _PyJitZone_Alloc(&m->zone, (size_t)nins);
+        st.rslot = _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(int16_t));
+        st.rgen = _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint16_t));
+        st.rtpl = _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(int16_t));
+        st.rtgen = _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint16_t));
+        if (st.rf == NULL || st.rtp == NULL || st.runc == NULL ||
+            st.rfrom_in == NULL || st.rdup_live == NULL ||
+            st.rattr_borrowed == NULL || st.rslot == NULL || st.rgen == NULL ||
+            st.rtpl == NULL || st.rtgen == NULL) {
+            *out_f = (MJDomFacts){0};
+            if (br_out != NULL) {
+                br_out->has_true = 0;
+                br_out->has_false = 0;
+            }
+            return 0;
+        }
+    }
+
+    int changed = 0;
+    int used_in = 0;
+    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
+    uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
+                        : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
+    for (uint32_t k = 0; k < nins; k++) {
+        mj_dom_step_ins(&st, k, local_mask, rewrite, &changed, &used_in);
+    }
+
+    if (rewrite && st.nepoch_checks > 0 && epoch_slot_io != NULL &&
+        *epoch_slot_io >= 0)
+    {
+        if (mj_dom_insert_epoch_checks(m, b, (uint16_t)(*epoch_slot_io),
+                                       st.epoch_checks, st.nepoch_checks) < 0)
+        {
+            m->failed = 1;
+            *out_f = (MJDomFacts){0};
+            return 0;
+        }
+        ir = b->ir;
+        nins = ir->nins;
+    }
+    else if (rewrite && b->term == MJ_TERM_BRANCH && b->u.branch.cond < nins) {
+        int from_in = 0;
+        if (mj_dom_cond_proven_true(&st, b->u.branch.cond, &from_in)) {
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)b->id, b->succ[0]);
+            changed = 1;
+            if (from_in) {
+                used_in = 1;
+            }
+        }
+        else if (mj_dom_cond_proven_false(&st, b->u.branch.cond, &from_in)) {
+            _PyMethodOpt_BlockSetTermJump(m, (int32_t)b->id, b->succ[1]);
+            changed = 1;
+            if (from_in) {
+                used_in = 1;
+            }
+        }
+    }
+
+    mj_dom_apply_term_effects(&st, b, ro_slots, local_mask);
+
+    if (rewrite) {
+        b->always_uncounted_slots = st.always_unc & st.cur.slot_is_uncounted;
+        b->always_int_slots = st.always_int & st.cur.slot_is_int;
+        b->always_float_slots = st.always_flt & st.cur.slot_is_float;
+    }
+    *out_f = st.cur;
+    if (out_init != NULL) {
+        *out_init = st.cur_init;
+        out_init->from_in_mask = 0;
+    }
+    if (br_out != NULL) {
+        br_out->has_true = 0;
+        br_out->has_false = 0;
+        if (b->term == MJ_TERM_BRANCH && b->u.branch.cond < nins &&
+            b->succ[0] >= 0 && b->succ[1] >= 0 && b->succ[0] != b->succ[1])
+        {
+            MJDomFacts base_cur = st.cur;
+            MJDomInitSet base_init = st.cur_init;
+            /* Evaluate false edge first so st.rf/st.rtp remain unmutated. */
+            mj_dom_record_cond_facts(&st, b->u.branch.cond, 0, 1);
+            if (!mj_dom_facts_equal(&st.cur, &base_cur) ||
+                (st.use_init && !mj_dom_init_equal(&st.cur_init, &base_init)))
+            {
+                br_out->has_false = 1;
+                br_out->f_false = st.cur;
+                br_out->init_false = st.cur_init;
+                br_out->init_false.from_in_mask = 0;
+            }
+            st.cur = base_cur;
+            st.cur_init = base_init;
+            mj_dom_record_cond_facts(&st, b->u.branch.cond, 1, 1);
+            if (!mj_dom_facts_equal(&st.cur, &base_cur) ||
+                (st.use_init && !mj_dom_init_equal(&st.cur_init, &base_init)))
+            {
+                br_out->has_true = 1;
+                br_out->f_true = st.cur;
+                br_out->init_true = st.cur_init;
+                br_out->init_true.from_in_mask = 0;
+            }
+        }
+    }
+    if (out_used_in != NULL) {
+        *out_used_in = used_in;
+    }
+    return changed;
+}
+
+int
+_PyMethodOpt_DomTransferBlock(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
+                              MJDomFacts *out_f, int rewrite, int *out_used_in)
+{
+    return mj_dom_transfer_block_ex(m, b, in_f, out_f, rewrite, out_used_in,
+                                    0, NULL, NULL, NULL, NULL);
+}
+
+int
+_PyMethodOpt_DomFactsEmpty(const MJDomFacts *f)
+{
+    return f->slot_is_int == 0 && f->slot_is_float == 0 &&
+           f->slot_is_obj == 0 && f->slot_is_tagged_index == 0 &&
+           f->slot_is_uncounted == 0 &&
+           !f->globals_checked && !f->builtins_checked &&
+           !f->globals_valid_ok && !f->builtins_valid_ok &&
+           f->nobj == 0;
+}
+
+/* Keep only facts that an external entry guard adapter (ext_H) can check. */
+void
+_PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f)
+{
+    uint64_t guardable_unc = f->slot_is_int | f->slot_is_float |
+                             f->slot_is_tagged_index;
+    uint8_t out = 0;
+    for (uint8_t i = 0; i < f->nobj; i++) {
+        MJSlotObjFact o = f->obj[i];
+        if (o.exact_tp != NULL &&
+            (((const PyTypeObject *)o.exact_tp)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            o.exact_tp = NULL;
+        }
+        /* Inline ints/floats are not pointer-space objects, so exact_tp ==
+         * PyLong_Type / PyFloat_Type cannot be guarded via val.IsObject unless
+         * slot_is_obj is proven (slot_is_int/slot_is_float are guarded via
+         * BothInlineInt/BothInlineFloat directly). */
+        if ((o.exact_tp == (const void *)&PyLong_Type ||
+             o.exact_tp == (const void *)&PyFloat_Type) &&
+            (o.slot < 0 || o.slot >= MJ_DOM_MAX_SLOTS ||
+             !(f->slot_is_obj & (1ULL << o.slot)))) {
+            o.exact_tp = NULL;
+        }
+        if (o.exact_tp == (const void *)&_PyNone_Type ||
+            o.exact_tp == (const void *)&PyBool_Type) {
+            if (o.slot >= 0 && o.slot < MJ_DOM_MAX_SLOTS) {
+                guardable_unc |= (1ULL << o.slot);
+            }
+        }
+        if (o.shape != 0 && o.exact_tp == NULL && o.type_ver == 0) {
+            o.shape = 0;
+        }
+        if (o.exact_tp != NULL || o.type_ver != 0 || o.shape != 0) {
+            f->obj[out++] = o;
+        }
+    }
+    f->nobj = out;
+    f->slot_is_uncounted &= guardable_unc;
+    uint64_t live_obj = f->slot_is_obj;
+    for (uint8_t i = 0; i < f->nobj; i++) {
+        if (f->obj[i].slot >= 0 && f->obj[i].slot < MJ_DOM_MAX_SLOTS) {
+            live_obj |= (1ULL << f->obj[i].slot);
+        }
+    }
+    f->slot_epoch_tentative &= live_obj;
+}
+
+/* Emit guards for all facts in *f into *be, bailing to bail_bid on miss. */
+int
+_PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bail_bid)
+{
+    MJMethod *m = be->m;
+    _PyJitRef frame = _PyMethodJit_BeFrame(be);
+
+    if (f->globals_checked && m->compile_globals != NULL) {
+        _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
+            be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
+        _PyJitRef g = _PyMethodJit_BeLoadFieldCached(
+            be, fn, _PyJIT_FIELD_Function_globals, _PyJIT_REP_PTR, -1);
+        _PyJitRef want = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_globals);
+        _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, g, want);
+        if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+            return -1;
+        }
+    }
+    if (f->builtins_checked && m->compile_builtins != NULL) {
+        _PyJitRef fn = _PyMethodJit_BeLoadFieldCached(
+            be, frame, _PyJIT_FIELD_Frame_funcobj, _PyJIT_REP_PTR, -1);
+        _PyJitRef b = _PyMethodJit_BeLoadFieldCached(
+            be, fn, _PyJIT_FIELD_Function_builtins, _PyJIT_REP_PTR, -1);
+        _PyJitRef want = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)m->compile_builtins);
+        _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, b, want);
+        if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+            return -1;
+        }
+    }
+    if (f->globals_valid_ok && m->globals_cell != NULL) {
+        _PyJitRef p = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->globals_cell->valid);
+        _PyJitRef v = _PyMethodJit_BeEmitOp(
+            be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT, 0, &p, 1);
+        _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, v,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+        if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+            return -1;
+        }
+    }
+    if (f->builtins_valid_ok && m->builtins_cell != NULL) {
+        _PyJitRef p = _PyMethodJit_BeConst(
+            be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->builtins_cell->valid);
+        _PyJitRef v = _PyMethodJit_BeEmitOp(
+            be, _PyJIT_OP_mem_Load8, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT, 0, &p, 1);
+        _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, v,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+        if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+            return -1;
+        }
+    }
+
+    uint64_t all_slots = f->slot_is_int | f->slot_is_float | f->slot_is_obj |
+                         f->slot_is_tagged_index;
+    for (uint8_t i = 0; i < f->nobj; i++) {
+        if (f->obj[i].slot >= 0 && f->obj[i].slot < MJ_DOM_MAX_SLOTS) {
+            all_slots |= (1ULL << f->obj[i].slot);
+        }
+    }
+    while (all_slots != 0) {
+        int sl = __builtin_ctzll(all_slots);
+        all_slots &= all_slots - 1;
+        uint64_t bit = 1ULL << sl;
+        _PyJitRef v = _PyMethodJit_BeLoadHome(be, sl);
+        if (f->slot_is_int & bit) {
+            _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_val_BothInlineInt, _PyJIT_REP_BOOL, v, v);
+            if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+                return -1;
+            }
+            continue;
+        }
+        if (f->slot_is_float & bit) {
+            _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_val_BothInlineFloat, _PyJIT_REP_BOOL, v, v);
+            if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+                return -1;
+            }
+            continue;
+        }
+        if (f->slot_is_tagged_index & bit) {
+            _PyJitRef ok = _PyMethodJit_BeEmitUnary(
+                be, _PyJIT_OP_val_IsTaggedIndex, _PyJIT_REP_BOOL, v);
+            if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+                return -1;
+            }
+            continue;
+        }
+        const MJSlotObjFact *so = _PyMethodOpt_DomFindObjConst(f, sl);
+        int need_obj = ((f->slot_is_obj & bit) != 0) ||
+                       (so != NULL && (so->exact_tp != NULL ||
+                                       so->type_ver != 0 || so->shape != 0));
+        if (need_obj) {
+            _PyJitRef is_o = _PyMethodJit_BeEmitUnary(
+                be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
+            if (_PyMethodJit_BeEmitGuard(be, is_o, bail_bid) < 0) {
+                return -1;
+            }
+            if (so != NULL && (so->exact_tp != NULL || so->type_ver != 0 || so->shape != 0)) {
+                _PyJitRef obj = _PyMethodJit_BeEmitUnary(
+                    be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, v);
+                _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
+                    be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+                if (so->exact_tp != NULL) {
+                    _PyJitRef want = _PyMethodJit_BeConst(
+                        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)so->exact_tp);
+                    _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tp, want);
+                    if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+                        return -1;
+                    }
+                }
+                if (so->type_ver != 0) {
+                    _PyJitRef tv = _PyMethodJit_BeLoadFieldCached(
+                        be, tp, _PyJIT_FIELD_Type_version, _PyJIT_REP_I64, -1);
+                    _PyJitRef want = _PyMethodJit_BeConst(
+                        be, _PyJIT_REP_I64, (int64_t)so->type_ver);
+                    _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tv, want);
+                    if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+                        return -1;
+                    }
+                }
+                if (so->shape != 0) {
+                    _PyJitRef bsize = _PyMethodJit_BeLoadFieldCached(
+                        be, tp, _PyJIT_FIELD_Type_basicsize, _PyJIT_REP_SIZE, -1);
+                    _PyJitRef iv = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj, bsize);
+                    _PyJitRef sh = _PyMethodJit_BeLoadFieldCached(
+                        be, iv, _PyJIT_FIELD_InlineValues_shape, _PyJIT_REP_I64, -1);
+                    _PyJitRef want = _PyMethodJit_BeConst(
+                        be, _PyJIT_REP_I64, (int64_t)so->shape);
+                    _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+                        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, sh, want);
+                    if (_PyMethodJit_BeEmitGuard(be, ok, bail_bid) < 0) {
+                        return -1;
+                    }
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* Emit a cold external-entry guard adapter for a specialized Jump.Warm loop
+ * header H: checks in_f[H] (exiting to interpreter on miss) and jumps to H.
+ * Internal preheader/backedge jumps still target H directly with zero cost. */
+int32_t
+
+mj_dom_facts_before_ins(MJMethod *m, MJBlock *b, const MJDomFacts *start_f,
+                        uint32_t stop_k, uint64_t ro_slots, MJDomFacts *out_f)
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    if (stop_k > nins) {
+        stop_k = nins;
+    }
+    MJDomBlockState st;
+    mj_dom_init_home_srcs(&st);
+    st.m = m;
+    st.b = b;
+    st.in_f = start_f;
+    st.cur = *start_f;
+    st.cur_init = (MJDomInitSet){0};
+    st.use_init = 0;
+    st.frame_departed = 0;
+    st.ro_slots = ro_slots;
+    st.epoch_slot_io = NULL;
+    st.nepoch_checks = 0;
+    st.in_slot_active = start_f->slot_is_int | start_f->slot_is_float |
+                        start_f->slot_is_obj | start_f->slot_is_tagged_index |
+                        start_f->slot_is_uncounted;
+    for (uint8_t i = 0; i < start_f->nobj; i++) {
+        if (start_f->obj[i].slot >= 0 && start_f->obj[i].slot < MJ_DOM_MAX_SLOTS) {
+            st.in_slot_active |= (1ULL << start_f->obj[i].slot);
+        }
+    }
+    st.in_gchk = start_f->globals_checked;
+    st.in_bchk = start_f->builtins_checked;
+    st.in_gval = start_f->globals_valid_ok;
+    st.in_bval = start_f->builtins_valid_ok;
+    st.has_mutable_rtp = 0;
+    st.has_dup_live = 0;
+    st.has_attr_borrowed = 0;
+    st.always_unc = start_f->slot_is_uncounted;
+    st.always_int = start_f->slot_is_int;
+    st.always_flt = start_f->slot_is_float;
+    st.in_tpl_active = start_f->tpl_is_int | start_f->tpl_is_float | start_f->tpl_is_uncounted;
+
+    _PyJitFactSet rf_stack[256];
+    const void *rtp_stack[256];
+    uint8_t runc_stack[256];
+    uint8_t rfrom_stack[256];
+    uint8_t rdup_stack[256];
+    uint8_t rattr_stack[256];
+    int16_t rslot_stack[256];
+    uint16_t rgen_stack[256];
+    int16_t rtpl_stack[256];
+    uint16_t rtgen_stack[256];
+    if (stop_k <= 256) {
+        st.rf = rf_stack;
+        st.rtp = rtp_stack;
+        st.runc = runc_stack;
+        st.rfrom_in = rfrom_stack;
+        st.rdup_live = rdup_stack;
+        st.rattr_borrowed = rattr_stack;
+        st.rslot = rslot_stack;
+        st.rgen = rgen_stack;
+        st.rtpl = rtpl_stack;
+        st.rtgen = rtgen_stack;
+    }
+    else {
+        st.rf = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(_PyJitFactSet));
+        st.rtp = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(const void *));
+        st.runc = _PyJitZone_Alloc(&m->zone, (size_t)stop_k);
+        st.rfrom_in = _PyJitZone_Alloc(&m->zone, (size_t)stop_k);
+        st.rdup_live = _PyJitZone_Alloc(&m->zone, (size_t)stop_k);
+        st.rattr_borrowed = _PyJitZone_Alloc(&m->zone, (size_t)stop_k);
+        st.rslot = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(int16_t));
+        st.rgen = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(uint16_t));
+        st.rtpl = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(int16_t));
+        st.rtgen = _PyJitZone_Alloc(&m->zone, (size_t)stop_k * sizeof(uint16_t));
+        if (st.rf == NULL || st.rtp == NULL || st.runc == NULL ||
+            st.rfrom_in == NULL || st.rdup_live == NULL ||
+            st.rattr_borrowed == NULL || st.rslot == NULL || st.rgen == NULL ||
+            st.rtpl == NULL || st.rtgen == NULL) {
+            *out_f = (MJDomFacts){0};
+            return 0;
+        }
+    }
+
+    int dummy_changed = 0;
+    int dummy_used = 0;
+    int nfixed = (m->code != NULL) ? _PyCode_IRFixed(m->code) : MJ_DOM_MAX_SLOTS;
+    uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
+                        : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
+    for (uint32_t k = 0; k < stop_k; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        mj_dom_step_ins(&st, k, local_mask, 0, &dummy_changed, &dummy_used);
+        if (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots) {
+            /* Conservatively kill all slot facts if any pointer into
+             * Frame.slots is formed before own.RetireFixed. */
+            mj_dom_clear_slots_mask(&st.cur, ~0ULL);
+            st.in_slot_active = 0;
+            st.always_unc = 0;
+        }
+    }
+    *out_f = st.cur;
+    return 1;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

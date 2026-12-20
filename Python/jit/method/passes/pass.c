@@ -8,8 +8,9 @@
  * analyses on CFG edits. Under debug builds, CFG fingerprints and fresh
  * dominator checks enforce that passes claiming no CFG change or dominator
  * preservation are honest, and _PyMethodJit_VerifyIR checks every changed IR.
- * Pass implementations live in sibling pass files (dom.c, licm.c, opt.c,
- * pea.c, rc.c).
+ * Pass implementations live in sibling pass files (cfg.c, dom.c, dom_opt.c,
+ * effects.c, foriter_idx.c, fwd_slots.c, late_cleanup.c, licm.c, mask_fusion.c,
+ * pea.c, rc.c, sink_copies.c, switch.c).
  */
 
 #include "Python.h"
@@ -60,8 +61,11 @@ static const MJPassDesc mj_passes[] = {
     {{"form_switches", MJ_PASS_SWITCH,
       _PyJIT_PASS_F_MODIFIES_CFG,  MJ_AN_DOM,              0},
      _PyMethodPass_FormSwitches},
-    {{"foriter_idx",  MJ_PASS_FORITER,
+    {{"mask_fusion",  MJ_PASS_MASK_FUSION,
       _PyJIT_PASS_F_MODIFIES_CFG,  MJ_AN_DOM,              0},
+     _PyMethodPass_MaskFusion},
+    {{"foriter_idx",  MJ_PASS_FORITER,
+      0,                           MJ_AN_DOM,  MJ_AN_DOM | MJ_AN_DOM_IDOM},
      _PyMethodPass_ForIterIdx},
     {{"pea",          MJ_PASS_PEA,
       _PyJIT_PASS_F_MODIFIES_CFG,  0,                      0},
@@ -190,6 +194,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         uint64_t fp_before = _PyMethodOpt_CfgFingerprint(m);
         uint32_t nb_before = m->nblocks;
+        uint32_t epoch_before = m->cfg_epoch;
 #endif
         int rc = desc->run(m, &ctx);
         if (rc == MJ_PASS_BUDGET || m->budget.exhausted) {
@@ -200,14 +205,13 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
         uint64_t fp_after = _PyMethodOpt_CfgFingerprint(m);
-        /* V49: a pass returning 0 (unchanged) must not mutate the CFG, and a
-         * pass omitting _PyJIT_PASS_F_MODIFIES_CFG must never alter the CFG. */
-        assert(rc != 0 || (fp_after == fp_before && m->nblocks == nb_before));
-        assert((desc->meta.flags & _PyJIT_PASS_F_MODIFIES_CFG) != 0 ||
-               (fp_after == fp_before && m->nblocks == nb_before));
-        if (fp_after != fp_before || m->nblocks != nb_before) {
-            assert(!(desc->meta.preserves & MJ_AN_DOM));
-        }
+        int cfg_mutated = (fp_after != fp_before || m->nblocks != nb_before ||
+                           m->cfg_epoch != epoch_before);
+        /* V49: a pass returning 0 (unchanged), omitting _PyJIT_PASS_F_MODIFIES_CFG,
+         * or claiming to preserve MJ_AN_DOM must not mutate the CFG or bump cfg_epoch. */
+        assert(rc != 0 || !cfg_mutated);
+        assert((desc->meta.flags & _PyJIT_PASS_F_MODIFIES_CFG) != 0 || !cfg_mutated);
+        assert(!(desc->meta.preserves & MJ_AN_DOM) || !cfg_mutated);
 #endif
         if (rc > 0) {
             ctx.any_changed = 1;

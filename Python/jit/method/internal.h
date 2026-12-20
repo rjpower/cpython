@@ -25,6 +25,184 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* Provenance of a trace.Const instruction in Method-JIT IR, stored in
+ * ins->field (unused by trace.Const). Distinguishes raw non-object bits,
+ * immortal process-lifetime objects, and pinned/code-rooted heap objects so
+ * optimization passes never dereference untyped raw bits or sniff runtime
+ * refcounts on unowned feedback pointers. */
+typedef enum {
+    MJ_CONST_IMMEDIATE = 0, /* raw scalar/ptr or inline int/float/index/NULL */
+    MJ_CONST_IMMORTAL  = 1, /* proven _Py_IsImmortal(o): process lifetime, uncounted */
+    MJ_CONST_PINNED    = 2, /* non-immortal PyObject* pinned/code-rooted: never uncounted */
+} MJConstOrigin;
+
+/* Zone-backed provenance registry of non-immortal heap objects referenced
+ * during a Method-JIT compilation attempt. */
+typedef struct {
+    PyObject **objs;
+    uint32_t   count;
+    uint32_t   cap;
+} MJKeepalive;
+
+/* Canonical terminator effect flags (single source of truth across passes). */
+typedef enum {
+    MJ_TE_READS_ALL     = 1u << 0,  /* reads/observes arbitrary frame slots */
+    MJ_TE_WRITES_ALL    = 1u << 1,  /* may write arbitrary frame slots */
+    MJ_TE_WRITES_CALLER = 1u << 2,  /* TAKE_ARGS: NULLs non-local caller slots */
+    MJ_TE_RUNS_PYTHON   = 1u << 3,  /* may run arbitrary Python / reenter */
+    MJ_TE_MAY_RAISE     = 1u << 4,  /* may raise a Python exception */
+    MJ_TE_MAY_DEOPT     = 1u << 5,  /* exits/deopts to interpreter or miss */
+    MJ_TE_ALLOCATES     = 1u << 6,  /* may allocate Python objects */
+    MJ_TE_MAY_DEALLOC   = 1u << 7,  /* may invoke C tp_dealloc / close owners */
+    MJ_TE_LEAVES_FRAME  = 1u << 8,  /* leaves compiled frame (exit/suspend/return/dispatch) */
+    MJ_TE_DYNAMIC_CALL  = 1u << 9,  /* CASES: derive fine-grained effects from call_op */
+    MJ_TE_READS_TPL     = 1u << 10, /* may read tpl_slots (MATERIALIZE / EXIT_DISPATCH) */
+    MJ_TE_PURE_EXIT     = 1u << 11, /* pure tail exit (INTERPRET / MISS / RAISE / REDIRECT) */
+} MJTermEffectBits;
+
+typedef enum {
+    MJ_TERM_SUCC_FIXED = 0, /* exact nsucc = nsucc_min */
+    MJ_TERM_SUCC_CASES = 1, /* nsucc = b->u.cases.ncases within [min, max] */
+} MJTermSuccKind;
+
+typedef enum {
+    MJ_TERM_EW_NONE = 0,     /* no per-edge tpl_slot defs */
+    MJ_TERM_EW_CASES,        /* CASES: succ[i] defines payload_slot[i] / second_slot[i] */
+    MJ_TERM_EW_ALLOC_RESULT, /* ALLOC_INIT: succ[0] defines result_slot, succ[1] none */
+} MJTermEdgeWriteKind;
+
+/* Canonical X-macro table covering every MJTermKind enumerator.
+ * X(kind, name, succ_kind, nsucc_min, nsucc_max, effects, edge_write, lowered_before_emit) */
+#define MJ_TERM_LIST(X)                                                       \
+    X(MJ_TERM_NONE,           "none",           MJ_TERM_SUCC_FIXED, 0, 0,     \
+      0u,                                                                     \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_JUMP,           "jump",           MJ_TERM_SUCC_FIXED, 1, 1,     \
+      0u,                                                                     \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_BRANCH,         "branch",         MJ_TERM_SUCC_FIXED, 2, 2,     \
+      0u,                                                                     \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_CASES,          "cases",          MJ_TERM_SUCC_CASES, 1,        \
+      MJ_MAX_CASES,                                                           \
+      MJ_TE_DYNAMIC_CALL,                                                     \
+      MJ_TERM_EW_CASES, 1)                                                    \
+    X(MJ_TERM_JUMP_WARM,      "jump_warm",      MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT,                                      \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_TAKE_ARGS,      "take_args",      MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_CALLER,                                  \
+      MJ_TERM_EW_NONE, 1)                                                     \
+    X(MJ_TERM_SPEND_ARGS,     "spend_args",     MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_MAY_DEALLOC,                 \
+      MJ_TERM_EW_NONE, 1)                                                     \
+    X(MJ_TERM_ALLOC_INIT,     "alloc_init",     MJ_TERM_SUCC_FIXED, 2, 2,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
+      MJ_TE_MAY_RAISE | MJ_TE_ALLOCATES | MJ_TE_MAY_DEALLOC,                  \
+      MJ_TERM_EW_ALLOC_RESULT, 1)                                             \
+    X(MJ_TERM_MATERIALIZE,    "materialize",    MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
+      MJ_TE_MAY_DEOPT | MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME |              \
+      MJ_TE_READS_TPL,                                                        \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_GEN_SUSPEND,    "gen_suspend",    MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
+      MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME,                                 \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_GEN_RETURN,     "gen_return",     MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
+      MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME,                                 \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_EXIT_INTERPRET, "exit_interpret", MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT | MJ_TE_LEAVES_FRAME |                \
+      MJ_TE_PURE_EXIT,                                                        \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_EXIT_MISS,      "exit_miss",      MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT | MJ_TE_LEAVES_FRAME |                \
+      MJ_TE_PURE_EXIT,                                                        \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_EXIT_RAISE,     "exit_raise",     MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_MAY_RAISE | MJ_TE_MAY_DEOPT |                   \
+      MJ_TE_LEAVES_FRAME | MJ_TE_PURE_EXIT,                                   \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_EXIT_REDIRECT,  "exit_redirect",  MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT | MJ_TE_LEAVES_FRAME |                \
+      MJ_TE_PURE_EXIT,                                                        \
+      MJ_TERM_EW_NONE, 0)                                                     \
+    X(MJ_TERM_EXIT_DISPATCH,  "exit_dispatch",  MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
+      MJ_TE_MAY_DEOPT | MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME |              \
+      MJ_TE_READS_TPL,                                                        \
+      MJ_TERM_EW_NONE, 0)
+
+#define MJ_TERM_COUNT ((int)MJ_TERM_EXIT_DISPATCH + 1)
+
+typedef struct {
+    const char *name;
+    uint8_t     succ_kind;
+    uint8_t     nsucc_min;
+    uint8_t     nsucc_max;
+    uint16_t    effects;
+    uint8_t     edge_write;
+    uint8_t     lowered_before_emit;
+} MJTermSpec;
+
+typedef struct {
+    MJEffects frame;               /* frame read/write/observe/reentry/dealloc/exit */
+    uint8_t   heap_effects;        /* MJ_HEAP_* (_PyJIT_HEAP_*) */
+    uint8_t   writes_all_slots;    /* writes arbitrary slots (incl. temps/caller) */
+    uint8_t   writes_local_slots;  /* writes local slots via Python/reentry */
+    uint8_t   leaves_frame;        /* leaves compiled frame */
+    uint8_t   is_pure_exit;        /* INTERPRET / MISS / RAISE / REDIRECT */
+    uint64_t  tpl_reads;           /* bitmask of tpl_slots[0..63] read by terminator */
+    uint64_t  tpl_defs_all;        /* union of tpl_slots[0..63] defined on succ edges */
+} MJTermEffects;
+
+extern const MJTermSpec _PyMethodTermSpec[MJ_TERM_COUNT];
+extern void _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out);
+extern uint64_t _PyMethodEffects_TermEdgeTplDefs(const MJBlock *b, int succ_idx);
+extern int _PyMethodEffects_TermEdgeTplDefSlots(const MJBlock *b, int succ_idx,
+                                                int16_t out[2]);
+extern int _PyMethodEffects_TermNSucc(const MJBlock *b);
+
+static inline const MJTermSpec *
+mj_term_spec(MJTermKind term)
+{
+    assert((unsigned)term < (unsigned)MJ_TERM_COUNT);
+    return &_PyMethodTermSpec[(unsigned)term];
+}
+
+static inline void
+mj_term_effects(const MJBlock *b, MJTermEffects *out)
+{
+    _PyMethodEffects_SummarizeTerm(b, out);
+}
+
+static inline uint64_t
+mj_term_edge_tpl_defs(const MJBlock *b, int succ_idx)
+{
+    return _PyMethodEffects_TermEdgeTplDefs(b, succ_idx);
+}
+
+static inline int
+mj_term_nsucc(const MJBlock *b)
+{
+    return _PyMethodEffects_TermNSucc(b);
+}
+
+static inline MJConstOrigin
+mj_const_origin(const _PyJitIns *ins)
+{
+    assert(ins != NULL && ins->op == _PyJIT_OP_trace_Const);
+    if (ins->field == (uint16_t)MJ_CONST_IMMORTAL) {
+        return MJ_CONST_IMMORTAL;
+    }
+    if (ins->field == (uint16_t)MJ_CONST_PINNED) {
+        return MJ_CONST_PINNED;
+    }
+    return MJ_CONST_IMMEDIATE;
+}
+
 /* Sentinel value in MJBlock.u.gen_suspend.state requesting direct C return
  * of u.gen_suspend.value in the ABI return register (after IR-lowered
  * generator suspend/return frame teardown). */
@@ -620,6 +798,7 @@ struct MJMethod {
     uint32_t cfg_epoch;
     MJAnalysisCache an_cache;
     MJCompileBudget budget;
+    MJKeepalive keepalive;
 
     /* Max cross-block template value slots used by any word */
     uint32_t max_tpl_slots;
@@ -1177,6 +1356,58 @@ extern void _PyMethodOpt_BlockForEachEdge(
     const MJBlock *b,
     void (*fn)(const MJBlockEdge *edge, void *ctx),
     void *ctx);
+
+/* Canonical CFG reachability views (passes/cfg.c).
+ * MJ_REACH_ALL seeds from every external entry (mj_word_is_ext_entry) and
+ * traverses all CFG edges (succ, guard, aux).
+ * MJ_REACH_HOT seeds from non-cold external entries and traverses non-cold
+ * CFG edges (excluding LEAF_FB and DIVERT cold aux edges). */
+typedef enum {
+    MJ_REACH_ALL = 0,
+    MJ_REACH_HOT = 1,
+} MJReachView;
+
+extern int _PyMethodCfg_WordIsExtEntry(const MJMethod *m, uint32_t w);
+extern int _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid);
+extern void _PyMethodCfg_CollectExtEntries(const MJMethod *m, uint8_t *out_ext,
+                                           uint32_t nb);
+extern void _PyMethodCfg_ComputeReachable(const MJMethod *m, MJReachView view,
+                                          uint8_t *out_reach, uint32_t *bfs_q);
+
+static inline int
+mj_word_is_ext_entry(const MJMethod *m, uint32_t w)
+{
+    return _PyMethodCfg_WordIsExtEntry(m, w);
+}
+
+static inline int
+mj_block_is_ext_entry(const MJMethod *m, uint32_t bid)
+{
+    return _PyMethodCfg_BlockIsExtEntry(m, bid);
+}
+
+static inline void
+mj_collect_ext_entries(const MJMethod *m, uint8_t *out_ext, uint32_t nb)
+{
+    _PyMethodCfg_CollectExtEntries(m, out_ext, nb);
+}
+
+static inline void
+mj_compute_reachable(const MJMethod *m, MJReachView view,
+                     uint8_t *out_reach, uint32_t *bfs_q)
+{
+    _PyMethodCfg_ComputeReachable(m, view, out_reach, bfs_q);
+}
+
+/* Provenance-tagged constant helpers (passes/effects.c). */
+extern int _PyMethodJit_KeepalivePin(MJMethod *m, PyObject *obj);
+extern int _PyMethodJit_KeepaliveContains(const MJMethod *m, PyObject *obj);
+extern _PyJitRef _PyMethodJit_BeConstOrigin(MJBlockEmit *be, uint8_t rep,
+                                            int64_t val, MJConstOrigin origin);
+extern int _PyMethodInline_SnapshotFbFieldOrigin(const _PyFbHeader *fb,
+                                                 uint16_t field, int handler,
+                                                 int64_t *out_val,
+                                                 MJConstOrigin *out_origin);
 
 extern void _PyMethodJit_ComputeReachability(const MJMethod *m,
                                              uint8_t *reachable,

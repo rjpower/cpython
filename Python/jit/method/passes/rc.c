@@ -1448,10 +1448,10 @@ _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx)
     if (reach == NULL || bfs_q == NULL || pred_count == NULL) {
         return 0;
     }
-    _PyMethodJit_ComputeReachability(m, reach, bfs_q);
+    mj_compute_reachable(m, MJ_REACH_ALL, reach, bfs_q);
     memset(pred_count, 0, (size_t)orig_nb * sizeof(uint32_t));
     for (uint32_t w = 0; w < m->nwords; w++) {
-        if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
+        if (mj_word_is_ext_entry(m, w)) {
             pred_count[m->winfo[w].entry_block]++;
         }
     }
@@ -2590,7 +2590,7 @@ mj_alloc_reach(MJMethod *m)
     if (reach == NULL || bfs_q == NULL) {
         return NULL;
     }
-    _PyMethodJit_ComputeReachability(m, reach, bfs_q);
+    mj_compute_reachable(m, MJ_REACH_ALL, reach, bfs_q);
     return reach;
 }
 
@@ -3266,38 +3266,19 @@ static void
 mj_rc_unc_apply_term_effects(MJRcUncState *cur, const MJBlock *b,
                              uint64_t local_mask)
 {
-    if (b->term == MJ_TERM_CASES) {
-        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-            int16_t ps = b->u.cases.payload_slot[ci];
-            if (ps >= 0 && ps < 64) {
-                cur->tpl_unc &= ~(1ULL << ps);
-            }
-            int16_t ss = b->u.cases.second_slot[ci];
-            if (ss >= 0 && ss < 64) {
-                cur->tpl_unc &= ~(1ULL << ss);
-            }
-        }
-        if (b->u.cases.drain_after ||
-            mj_call_may_write_slots(b->u.cases.call_op))
-        {
-            const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
-            int is_direct = cinfo->binds_args || cinfo->dead_frame ||
-                            _PyJitOp_WritesField(b->u.cases.call_op,
-                                                 _PyJIT_FIELD_Frame_slots);
-            cur->slot_unc &= is_direct ? 0ULL : ~local_mask;
-        }
+    MJTermEffects te;
+    mj_term_effects(b, &te);
+    if (te.tpl_defs_all != 0) {
+        cur->tpl_unc &= ~te.tpl_defs_all;
     }
-    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-        if (b->term == MJ_TERM_ALLOC_INIT) {
-            int16_t rs = b->u.alloc_init.result_slot;
-            if (rs >= 0 && rs < 64) {
-                cur->tpl_unc &= ~(1ULL << rs);
-            }
-        }
+    if (te.leaves_frame) {
+        return;
+    }
+    if (te.writes_all_slots) {
         cur->slot_unc = 0;
     }
-    else if (b->term == MJ_TERM_TAKE_ARGS) {
-        cur->slot_unc = 0;
+    else if (te.writes_local_slots) {
+        cur->slot_unc &= ~local_mask;
     }
 }
 

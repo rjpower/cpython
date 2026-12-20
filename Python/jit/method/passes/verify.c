@@ -590,10 +590,12 @@ mj_verify_propagate_term_leaf_bits(const MJVerifyLeafCache *lc,
                                    const MJBlock *b, MJVerifyLeafBits cur,
                                    MJVerifyLeafDF *df)
 {
+    MJTermEffects te;
+    mj_term_effects(b, &te);
+    MJVerifyLeafBits base_cur = cur;
     if (b->term == MJ_TERM_CASES) {
         uint16_t cop = b->u.cases.call_op;
         _PyJitIns dummy = {.op = cop};
-        MJVerifyLeafBits base_cur = cur;
         if (mj_verify_ins_kills_slot_leaf(lc, NULL, &dummy, 1)) {
             base_cur.slot[0] = 0;
             base_cur.slot[1] = 0;
@@ -602,45 +604,34 @@ mj_verify_propagate_term_leaf_bits(const MJVerifyLeafCache *lc,
             base_cur.slot[0] &= ~lc->fixed_mask[0];
             base_cur.slot[1] &= ~lc->fixed_mask[1];
         }
-        int payload_leaf = mj_verify_op_result_is_leaf(cop);
-        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-            MJVerifyLeafBits ecur = base_cur;
-            int16_t ps = b->u.cases.payload_slot[ci];
-            int16_t ss = b->u.cases.second_slot[ci];
-            if (ps >= 0) {
-                if (ci == 0 && payload_leaf) {
-                    mj_leaf_bit_set(ecur.tpl, ps);
-                }
-                else {
-                    mj_leaf_bit_clear(ecur.tpl, ps);
-                }
-            }
-            if (ss >= 0) {
-                mj_leaf_bit_clear(ecur.tpl, ss);
-            }
-            mj_verify_leaf_meet(df, b->succ[ci], ecur);
-        }
     }
-    else if (b->term == MJ_TERM_ALLOC_INIT) {
-        MJVerifyLeafBits ecur0 = cur;
-        mj_leaf_bit_clear(ecur0.tpl, b->u.alloc_init.result_slot);
-        mj_verify_leaf_meet(df, b->succ[0], ecur0);
-        mj_verify_leaf_meet(df, b->succ[1], cur);
+    else if (te.writes_all_slots) {
+        base_cur.slot[0] = 0;
+        base_cur.slot[1] = 0;
     }
-    else {
-        MJVerifyLeafBits ecur = cur;
-        if (b->term == MJ_TERM_TAKE_ARGS) {
-            ecur.slot[0] = 0;
-            ecur.slot[1] = 0;
+    else if (te.writes_local_slots || b->term == MJ_TERM_EXIT_DISPATCH) {
+        base_cur.slot[0] &= ~lc->fixed_mask[0];
+        base_cur.slot[1] &= ~lc->fixed_mask[1];
+    }
+
+    int payload_leaf = (b->term == MJ_TERM_CASES)
+        ? mj_verify_op_result_is_leaf(b->u.cases.call_op) : 0;
+    int nsucc = mj_term_nsucc(b);
+    for (int si = 0; si < nsucc; si++) {
+        MJVerifyLeafBits ecur = base_cur;
+        int16_t def_slots[2];
+        int ndefs = _PyMethodEffects_TermEdgeTplDefSlots(b, si, def_slots);
+        for (int di = 0; di < ndefs; di++) {
+            if (b->term == MJ_TERM_CASES && si == 0 && di == 0 && payload_leaf &&
+                def_slots[di] == b->u.cases.payload_slot[0])
+            {
+                mj_leaf_bit_set(ecur.tpl, def_slots[di]);
+            }
+            else {
+                mj_leaf_bit_clear(ecur.tpl, def_slots[di]);
+            }
         }
-        else if (b->term == MJ_TERM_EXIT_DISPATCH) {
-            ecur.slot[0] &= ~lc->fixed_mask[0];
-            ecur.slot[1] &= ~lc->fixed_mask[1];
-        }
-        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
-        for (int si = 0; si < nsucc; si++) {
-            mj_verify_leaf_meet(df, b->succ[si], ecur);
-        }
+        mj_verify_leaf_meet(df, b->succ[si], ecur);
     }
 
     int32_t aux[MJ_AUX_COUNT];
@@ -1530,20 +1521,7 @@ mj_verify_term(const MJMethod *m, const MJBlock *b,
 static void
 mj_verify_collect_ext_entries(const MJMethod *m, uint8_t *is_ext_entry)
 {
-    uint32_t nb = m->nblocks;
-    for (uint32_t w = 0; w < m->nwords; w++) {
-        if (!m->winfo[w].is_head || !m->winfo[w].lowered ||
-            m->winfo[w].ebb_head != w)
-        {
-            continue;
-        }
-        int32_t eb = m->winfo[w].entry_block;
-        if (eb >= 0 && (uint32_t)eb < nb &&
-            (w == 0 || !m->blocks[eb].no_ext_entry))
-        {
-            is_ext_entry[eb] = 1;
-        }
-    }
+    mj_collect_ext_entries(m, is_ext_entry, m->nblocks);
 }
 
 static void
@@ -1830,29 +1808,15 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 mj_tpl_bits_set(&cur, ins->imm);
             }
         }
-        if (b->term == MJ_TERM_CASES) {
-            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                MJVerifyTplBits ecur = cur;
-                if (b->u.cases.payload_slot[ci] >= 0) {
-                    mj_tpl_bits_set(&ecur, b->u.cases.payload_slot[ci]);
-                }
-                if (b->u.cases.second_slot[ci] >= 0) {
-                    mj_tpl_bits_set(&ecur, b->u.cases.second_slot[ci]);
-                }
-                mj_verify_tpl_meet(&ctx, b->succ[ci], ecur);
+        int nsucc = mj_term_nsucc(b);
+        for (int si = 0; si < nsucc; si++) {
+            MJVerifyTplBits ecur = cur;
+            int16_t def_slots[2];
+            int ndefs = _PyMethodEffects_TermEdgeTplDefSlots(b, si, def_slots);
+            for (int di = 0; di < ndefs; di++) {
+                mj_tpl_bits_set(&ecur, def_slots[di]);
             }
-        }
-        else if (b->term == MJ_TERM_ALLOC_INIT) {
-            MJVerifyTplBits ecur0 = cur;
-            mj_tpl_bits_set(&ecur0, b->u.alloc_init.result_slot);
-            mj_verify_tpl_meet(&ctx, b->succ[0], ecur0);
-            mj_verify_tpl_meet(&ctx, b->succ[1], cur);
-        }
-        else {
-            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
-            for (int si = 0; si < nsucc; si++) {
-                mj_verify_tpl_meet(&ctx, b->succ[si], cur);
-            }
+            mj_verify_tpl_meet(&ctx, b->succ[si], ecur);
         }
         int32_t aux[MJ_AUX_COUNT];
         (void)_PyMethodOpt_BlockAuxEdges(b, aux);
@@ -2534,7 +2498,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                 MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
                                 "lowered EBB head w%u has invalid entry_block=%d (nblocks=%u)",
                                 w, eb, nb);
-                if ((w == 0 || !m->blocks[eb].no_ext_entry) && !reach[eb]) {
+                if (mj_word_is_ext_entry(m, w) && !reach[eb]) {
                     reach[eb] = 1;
                     q[qt++] = (uint32_t)eb;
                 }
@@ -2583,6 +2547,27 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         }
         for (uint32_t k = 0; k < b->ir->nins; k++) {
             uint16_t op = b->ir->ins[k].op;
+            if (op == _PyJIT_OP_trace_Const) {
+                uint16_t cf = b->ir->ins[k].field;
+                MJ_VERIFY_CHECK(cf == (uint16_t)MJ_CONST_IMMEDIATE ||
+                                cf == (uint16_t)MJ_CONST_IMMORTAL ||
+                                cf == (uint16_t)MJ_CONST_PINNED ||
+                                cf == _PyJIT_FIELD_COUNT,
+                                "B%u %%%u invalid MJConstOrigin field=%u",
+                                bi, k, (unsigned)cf);
+                MJConstOrigin orig = mj_const_origin(&b->ir->ins[k]);
+                if (orig == MJ_CONST_IMMORTAL &&
+                    b->ir->ins[k].rep == _PyJIT_REP_WORD)
+                {
+                    PyValueBorrow cv = {(uintptr_t)b->ir->ins[k].imm};
+                    MJ_VERIFY_CHECK(
+                        !PyValue_IsNull(cv) && PyValue_IsPointerSpace(cv) &&
+                        !PyValue_IsMalformed(cv) &&
+                        _Py_IsImmortal(PyValue_AsKnownObjectBorrow(cv)),
+                        "B%u %%%u MJ_CONST_IMMORTAL is not an immortal PyObject",
+                        bi, k);
+                }
+            }
             if (op == _PyJIT_OP_obj_BufferLeaseRelease) {
                 has_lease = 1;
             }

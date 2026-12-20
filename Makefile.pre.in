@@ -555,10 +555,23 @@ PYTHON_OBJS=	\
 		Python/jit/method/inline_vframe.o \
 		Python/jit/method/inline_call.o \
 		Python/jit/method/passes/pass.o \
+		Python/jit/method/passes/cfg.o \
+		Python/jit/method/passes/effects.o \
 		Python/jit/method/passes/dom.o \
+		Python/jit/method/passes/dom_facts.o \
+		Python/jit/method/passes/dom_proofs.o \
+		Python/jit/method/passes/dom_transfer.o \
+		Python/jit/method/passes/entry_adapters.o \
+		Python/jit/method/passes/retire_inline.o \
+		Python/jit/method/passes/dom_opt.o \
 		Python/jit/method/passes/licm.o \
 		Python/jit/method/passes/rc.o \
-		Python/jit/method/passes/opt.o \
+		Python/jit/method/passes/fwd_slots.o \
+		Python/jit/method/passes/late_cleanup.o \
+		Python/jit/method/passes/known_zero.o \
+		Python/jit/method/passes/sink_copies.o \
+		Python/jit/method/passes/mask_fusion.o \
+		Python/jit/method/passes/foriter_idx.o \
 		Python/jit/method/passes/switch.o \
 		Python/jit/method/passes/pea.o \
 		Python/jit/method/passes/verify.o \
@@ -3745,7 +3758,31 @@ Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_
 Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/cfg.o: $(srcdir)/Python/jit/method/passes/cfg.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/effects.o: $(srcdir)/Python/jit/method/passes/effects.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/dom.o: $(srcdir)/Python/jit/method/passes/dom.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/dom_facts.o: $(srcdir)/Python/jit/method/passes/dom_facts.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/dom_proofs.o: $(srcdir)/Python/jit/method/passes/dom_proofs.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/dom_transfer.o: $(srcdir)/Python/jit/method/passes/dom_transfer.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/entry_adapters.o: $(srcdir)/Python/jit/method/passes/entry_adapters.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/retire_inline.o: $(srcdir)/Python/jit/method/passes/retire_inline.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/dom_opt.o: $(srcdir)/Python/jit/method/passes/dom_opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/passes/dom_internal.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/licm.o: $(srcdir)/Python/jit/method/passes/licm.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
@@ -3754,10 +3791,25 @@ Python/jit/method/passes/licm.o: $(srcdir)/Python/jit/method/passes/licm.c $(JIT
 Python/jit/method/passes/rc.o: $(srcdir)/Python/jit/method/passes/rc.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+Python/jit/method/passes/fwd_slots.o: $(srcdir)/Python/jit/method/passes/fwd_slots.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/passes/opt.o: $(srcdir)/Python/jit/method/passes/opt.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
+Python/jit/method/passes/late_cleanup.o: $(srcdir)/Python/jit/method/passes/late_cleanup.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/known_zero.o: $(srcdir)/Python/jit/method/passes/known_zero.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/sink_copies.o: $(srcdir)/Python/jit/method/passes/sink_copies.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/mask_fusion.o: $(srcdir)/Python/jit/method/passes/mask_fusion.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/foriter_idx.o: $(srcdir)/Python/jit/method/passes/foriter_idx.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/passes/switch.o: $(srcdir)/Python/jit/method/passes/switch.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/pea.o: $(srcdir)/Python/jit/method/passes/pea.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/opt.h

@@ -36,7 +36,8 @@ enum {
     MJ_PASS_LATE_CLEANUP  = 1u << 9,
     MJ_PASS_SINK_COPIES   = 1u << 10,
     MJ_PASS_SWITCH        = 1u << 11,
-    MJ_PASS_ALL           = (1u << 12) - 1u,
+    MJ_PASS_MASK_FUSION   = 1u << 12,
+    MJ_PASS_ALL           = (1u << 13) - 1u,
 };
 
 typedef struct {
@@ -67,6 +68,7 @@ extern int _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_MaskFusion(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx);
@@ -83,7 +85,7 @@ extern int _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx);
 #define MJ_DOM_F_LOOPS        8
 #define MJ_DOM_F_FULL         (MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS | MJ_DOM_F_LOOPS)
 
-/* Cross-block dominator facts (shared between opt.c and licm.c) */
+/* Cross-block dominator facts (shared across dom_*.c and licm.c) */
 
 typedef struct {
     int16_t slot;
@@ -110,7 +112,7 @@ typedef struct {
     MJSlotObjFact obj[MJ_DOM_MAX_TRACKED];
 } MJDomFacts;
 
-/* Stratified heap-mutation effect bits (shared by dom.c, opt.c, licm.c).
+/* Stratified heap-mutation effect bits (shared across dom.c, dom_*.c, effects.c, licm.c).
  * Aliased directly to _PyJIT_HEAP_* generated in generated_jit_ops.c.h. */
 #define MJ_HEAP_NONE        ((uint8_t)_PyJIT_HEAP_NONE)
 #define MJ_HEAP_CONTAINERS  ((uint8_t)_PyJIT_HEAP_CONTAINERS) /* container/dict/list/raw stores: kills container
@@ -148,10 +150,10 @@ extern int _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt,
 /* ---- RC elision and dominator-region virtual temps (passes/rc.c) ---- */
 extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
-/* ---- Frame-slot predicates and dominator fact helpers (passes/opt.c) ---- */
+/* ---- Frame-slot predicates, known-zero analysis, and dominator fact helpers ---- */
 extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
-/* Single canonical known-zero temp-slot forward must-analysis (opt.c).
- * Consumed by both _PyMethodPass_SinkTempCopies (opt.c) and
+/* Single canonical known-zero temp-slot forward must-analysis (known_zero.c).
+ * Consumed by both _PyMethodPass_SinkTempCopies (sink_copies.c) and
  * _PyMethodSnap_BuildPlan (snap.c); uses MJBlockEdge.depart_ins directly
  * for exact mid-block guard transfer, fails closed on non-convergence,
  * and verifies fixpoint convergence under debug/assert builds (V64). */
@@ -189,6 +191,20 @@ extern void _PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f);
 extern int _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be,
                                           const MJDomFacts *f,
                                           int32_t bail_bid);
+
+/* Shared constant/field/condition helpers used across split pass TUs
+ * (dom_facts.c, dom_proofs.c, fwd_slots.c, late_cleanup.c). */
+extern _PyJitFactSet _PyMethodOpt_DomConstInsFacts(const MJMethod *m,
+                                                   const _PyJitIns *ins,
+                                                   const void **out_tp);
+extern _PyJitFactSet _PyMethodOpt_DomImmediateWordFacts(int64_t bits,
+                                                        const void **out_tp);
+extern _PyJitFactSet _PyMethodOpt_DomFactImplies(uint8_t fact, const void *type,
+                                                 const void **out_tp);
+extern int _PyMethodOpt_DomFieldIsInit(uint16_t field);
+extern _PyJitRef _PyMethodOpt_DomUnwrapBoolCond(const _PyJitIR *ir,
+                                                _PyJitRef cond,
+                                                int *out_invert);
 
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_OPT_H */

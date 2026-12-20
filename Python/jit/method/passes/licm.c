@@ -743,32 +743,18 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             }
             mh |= _PyMethodOpt_InsHeapEffects(ins);
         }
-        if (b->term == MJ_TERM_CASES) {
-            if (!mj_slotset_is_all(&ws) &&
-                (b->u.cases.drain_after || mj_call_may_write_slots(b->u.cases.call_op)))
-            {
-                const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
-                if (ci->binds_args || ci->dead_frame ||
-                    _PyJitOp_WritesField(b->u.cases.call_op,
-                                         _PyJIT_FIELD_Frame_slots))
-                {
+        MJTermEffects te;
+        mj_term_effects(b, &te);
+        if (!te.leaves_frame) {
+            if (!mj_slotset_is_all(&ws)) {
+                if (te.writes_all_slots) {
                     ws = mj_slotset_all();
                 }
-                else {
+                else if (te.writes_local_slots) {
                     mj_slotset_union(&ws, &local_set);
                 }
             }
-            mh |= b->u.cases.drain_after
-                ? MJ_HEAP_ALL
-                : _PyMethodOpt_CallHeapEffects(b->u.cases.call_op);
-        }
-        else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-            ws = mj_slotset_all();
-            mh = MJ_HEAP_ALL;
-        }
-        else if (b->term == MJ_TERM_TAKE_ARGS) {
-            /* _PyMethodJit_TakeCallArgs NULLs non-local caller frame slots. */
-            ws = mj_slotset_all();
+            mh |= te.heap_effects;
         }
     }
     /* If any remaining instruction can write local_set / run Python, cancel
@@ -1405,10 +1391,7 @@ mj_licm_erase_hoisted_fguards(MJMethod *m, const uint32_t *loop_wk,
 static inline int
 mj_licm_is_exit_term(MJTermKind term)
 {
-    return term == MJ_TERM_EXIT_INTERPRET ||
-           term == MJ_TERM_EXIT_MISS ||
-           term == MJ_TERM_EXIT_RAISE ||
-           term == MJ_TERM_EXIT_REDIRECT;
+    return (mj_term_spec(term)->effects & MJ_TE_PURE_EXIT) != 0;
 }
 
 static int

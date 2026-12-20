@@ -345,6 +345,139 @@ _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
     return observing && frame->owner != FRAME_OWNED_BY_GENERATOR;
 }
 
+static inline uint64_t
+_PyEval_LoadObserverEpoch(void)
+{
+    return _Py_atomic_load_uint64_acquire(&_PyEval_ObserverEpoch);
+}
+
+/* Unified stack-allocated evaluator activation, entry-frame, borrow-scope, and
+ * monotonic observer-epoch lifecycle shared by _PyEval_EvalFrameLoop
+ * (Python/ceval.c), direct C->JIT entries (Python/ceval_call.c), and
+ * generator direct/drain scopes (Python/rop_externs_frame.c).
+ *
+ * Callers MUST allocate _PyObserverActivation on their own stack frame because
+ * _PyEvalActivation participates in stack-order assertions and debugger walks. */
+typedef struct {
+    PyThreadState *tstate;
+    _PyThreadStateImpl *impl;
+    _PyEvalActivation activation;
+    _PyBorrowStack *borrow;
+    PyObject **floor;
+    PyObject **outer_floor;
+    uint64_t admitted_epoch;
+    int outer_request;
+    int outer_in_call;
+} _PyObserverActivation;
+
+static inline Py_ALWAYS_INLINE void
+_PyEval_ScopeEnter(_PyObserverActivation *scope, PyThreadState *tstate,
+                   int clear_in_call, _PyInstr *trampoline)
+{
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyBorrowStack *borrow = &tstate_impl->borrow;
+
+    scope->tstate = tstate;
+    scope->impl = tstate_impl;
+    scope->borrow = borrow;
+    scope->outer_floor = borrow->eval_floor;
+    scope->outer_request = _Py_eval_breaker_bit_is_set(
+        tstate, _PY_BORROW_RELEASE_BIT);
+    scope->floor = borrow->top;
+    borrow->eval_floor = scope->floor;
+    scope->outer_in_call = borrow->in_call;
+    if (clear_in_call) {
+        borrow->in_call = 0;
+    }
+    scope->admitted_epoch = _PyEval_LoadObserverEpoch();
+
+    _PyEvalActivation *act = &scope->activation;
+    act->previous = tstate_impl->eval_activation;
+    act->source_error_frame = NULL;
+    act->source_error_handler = (_PyExceptionHandler){0};
+    act->observer_context = NULL;
+    act->jit_departing = tstate_impl->jit_departing;
+    act->observing = 0;
+    act->switch_pending = 0;
+    tstate_impl->jit_departing = 0;
+#ifdef Py_STATS
+    act->last_handler = 0;
+#endif
+    _PyEval_LinkActivation(tstate_impl, act);
+#if _Py_STACK_GROWS_DOWN
+    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)act);
+    assert(act->previous == NULL ||
+           (uintptr_t)act < (uintptr_t)act->previous);
+#else
+    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)act);
+    assert(act->previous == NULL ||
+           (uintptr_t)act > (uintptr_t)act->previous);
+#endif
+
+    _PyEntryFrame *entry = &act->entry;
+    entry->frame.slots[0] = PyValue_NULL;
+    entry->stack[0] = PyValue_NULL;
+#if defined(Py_DEBUG)
+    /* Set this to an invalid but identifiable value for debugging. */
+    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
+#endif
+    entry->frame.f_executable = NULL;
+    entry->frame.f_funcobj = NULL;
+    entry->frame.instr_ptr = trampoline;
+    entry->frame.ir_words = trampoline;
+    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
+    entry->frame.flags = 0;
+    entry->frame.return_slot = 1;
+    entry->frame.return_pc = trampoline;
+    entry->frame.previous = tstate->current_frame;
+    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+}
+
+static inline Py_ALWAYS_INLINE void
+_PyEval_ScopeLeave(_PyObserverActivation *scope)
+{
+    PyThreadState *tstate = scope->tstate;
+    _PyThreadStateImpl *tstate_impl = scope->impl;
+    _PyEvalActivation *act = &scope->activation;
+    _PyBorrowStack *borrow = scope->borrow;
+
+    assert(tstate_impl->eval_activation == act);
+    assert(tstate_impl->trace_activation != act);
+    _PyEval_UnlinkActivation(tstate_impl, act);
+    tstate_impl->jit_departing = act->jit_departing;
+    if (Py_UNLIKELY(tstate->interp->ceval.suspended_codes != NULL)) {
+        _PyFrame_DrainSuspendedCodes(tstate->interp);
+    }
+    if (Py_UNLIKELY(act->previous == NULL &&
+                    (tstate->interp->ceval.jit_dead != NULL ||
+                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
+    {
+        _PyJit_Reclaim(tstate->interp);
+    }
+    assert(borrow->eval_floor == scope->floor);
+    _PyBorrowScope_Exit(tstate, scope->floor);
+    borrow->eval_floor = scope->outer_floor;
+    borrow->in_call = scope->outer_in_call;
+    if (Py_UNLIKELY(scope->outer_request &&
+                    scope->outer_floor != NULL &&
+                    borrow->top != scope->outer_floor))
+    {
+        _PyBorrow_RequestRelease(tstate);
+    }
+    if (Py_UNLIKELY(_PyEval_LoadObserverEpoch() != scope->admitted_epoch ||
+                    (act->previous != NULL && act->previous->switch_pending)))
+    {
+        /* Non-consumable epoch propagation: an observer mutation inside this
+         * activation (or already pending on an outer activation) must survive
+         * nested C-callback exits even if an inner activation consumed the
+         * wake-up bit. */
+        if (act->previous != NULL && !act->previous->observing) {
+            act->previous->switch_pending = 1;
+        }
+        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+    }
+}
+
 /* The word that frame goes on at, whose resume point the switch word
  * stands in for: the switch's newest entry for frame, which this removes.
  * An entry frame's switch passes the switch on to the frame that called the

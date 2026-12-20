@@ -2623,12 +2623,17 @@ static void
 emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                       MJTrampolines *tramps, uint32_t above)
 {
+    /* Entered via intra-unit `bl` with A64_SCRATCH0 = resume_w.  Preserves all
+     * allocatable caller-saved GPRs/FPRs across the cold C call when
+     * _PyMethodJit_FastDrain returns 0 (continue in compiled code). */
     static_assert(sizeof(_PyIRWord) == 8,
                   "fast_drain trampoline assumes 8-byte _PyIRWord");
     uint32_t cfa_on_call = above + c->frame_size;
     uint32_t drain_out = _PyJitCodegen_SigOutBytes(&_PyMethodTarget_FastDrainSig);
     assert(drain_out != UINT32_MAX);
-    uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(drain_out + 32u, 16u);
+    uint32_t save_off = drain_out + 16u;
+    uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(
+        save_off + _PyJitCodegen_CallerSavedBytes() + 16u, 16u);
     int32_t fp_off = (int32_t)(sub - 16u);
 
     _PyJitAsm_Bind(&c->a, tramps->tramp_fast_drain);
@@ -2637,6 +2642,7 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
     a64_store(&c->a, A64_SCRATCH0, A64_SP, (int32_t)drain_out, 8);
+    _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
     a64_load(&c->a, A64_X0, MJ_PIN_FRAME,
              (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
     a64_add_rr_sh(&c->a, A64_SCRATCH0, A64_X0, A64_SCRATCH0, A64_SHIFT_LSL, 3);
@@ -2654,6 +2660,7 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     int exit_lbl = _PyJitAsm_Label(&c->a);
     a64_cmp_imm32(&c->a, A64_X0, 0);
     a64_b_cond(&c->a, A64_CC_NE, exit_lbl);
+    _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 1);
     _PyMethodTarget_ReloadPinnedLocals(c, m);
     a64_ldp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
     a64_add_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);

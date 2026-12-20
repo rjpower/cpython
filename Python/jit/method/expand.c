@@ -3900,6 +3900,22 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
         }
         case 1: {
             uint32_t tw = (uint32_t)wc->opd[TPL_ARG(t, op, 0)->index];
+            if (next_override_bid < 0 && tw < m->nwords &&
+                !be_block(be)->is_cold && !wc->has_drain_cases)
+            {
+                MJBlock *cur_b = be_block(be);
+                if (cur_b->nclose_ips > 0 && cur_b->ir->nins > 0) {
+                    MJCloseIp *last_ci = &cur_b->close_ips[cur_b->nclose_ips - 1];
+                    if (last_ci->py_word == w &&
+                        last_ci->ins_idx == cur_b->ir->nins - 1 &&
+                        cur_b->ir->ins[last_ci->ins_idx].op == _PyJIT_OP_own_Close &&
+                        _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[last_ci->ins_idx]))
+                    {
+                        last_ci->has_resume = 1;
+                        last_ci->resume_word = tw;
+                    }
+                }
+            }
             int32_t tgt_bid = _PyMethodJit_TargetWordBlock(m, tw);
             if (tgt_bid < 0) {
                 return -1;

@@ -51,7 +51,8 @@ inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
     _PyJitRef bits = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, brk,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                             (int64_t)_PY_FINALIZERS_PENDING_BIT));
+                             (int64_t)(_PY_FINALIZERS_PENDING_BIT |
+                                       _PY_EVAL_LOOP_SWITCH_BIT)));
     _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, bits,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
@@ -59,7 +60,7 @@ inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
 }
 
 /* Return 1 if `b->ir->ins[start_ins..nins)` emitted an own.Close that may
- * queue a finalizer and was not followed by a pending-finalizer check. */
+ * queue a finalizer and was not followed by a pending-finalizer/observer check. */
 static int
 inl_block_needs_vframe_drain_after(const MJBlock *b, uint32_t start_ins)
 {
@@ -82,7 +83,7 @@ inl_block_needs_vframe_drain_after(const MJBlock *b, uint32_t start_ins)
                 ir->ins[lhs].op == _PyJIT_OP_obj_LoadField &&
                 ir->ins[lhs].field == _PyJIT_FIELD_Thread_eval_breaker &&
                 ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
-                ir->ins[rhs].imm == (int64_t)_PY_FINALIZERS_PENDING_BIT)
+                (ir->ins[rhs].imm & (int64_t)_PY_FINALIZERS_PENDING_BIT) != 0)
             {
                 pending = 0;
             }
@@ -501,6 +502,47 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
     return m->failed ? -1 : 0;
 }
 
+/* Pure hot-path guard checking whether deferred closes queued any finalizers
+ * or armed an observer loop switch, branching to a cold drain block that
+ * publishes `call_w` (so __del__ enabling monitoring sees prev_ip == call_w
+ * and does not drop `ret_w`'s LINE event) before exiting to the interpreter
+ * at `ret_w`.  Keeping `frame.DrainFinalizers` off the hot path preserves PEA
+ * virtual allocations across inlined call returns. */
+static int
+inl_emit_finalizer_observer_fence(MJBlockEmit *be, uint32_t call_w, uint32_t ret_w)
+{
+    MJMethod *m = be->m;
+    int32_t drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, ret_w);
+    if (drain_bid < 0 || interp_next < 0) {
+        return -1;
+    }
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef pend = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                  (int64_t)(_PY_FINALIZERS_PENDING_BIT |
+                                            _PY_EVAL_LOOP_SWITCH_BIT)));
+    _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, quiet, drain_bid) < 0) {
+        return -1;
+    }
+
+    MJBlockEmit dbe;
+    _PyMethodJit_BeInit(&dbe, m, drain_bid, call_w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BePublishIp(&dbe);
+    _PyJitRef da[1] = {_PyMethodJit_BeThread(&dbe)};
+    (void)_PyMethodJit_BeEmitOp(&dbe, _PyJIT_OP_frame_DrainFinalizers,
+                                _PyJIT_REP_NONE, 0, 0, da, 1);
+    m->blocks[drain_bid].term = MJ_TERM_JUMP;
+    m->blocks[drain_bid].succ[0] = interp_next;
+    return m->failed ? -1 : 0;
+}
+
 static int
 inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
                        MJBlockEmit *be, _PyJitRef ret_val,
@@ -519,6 +561,44 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
                                notimpl_bid, ret_val,
                                extra_closes, nextra_closes, ret_is_owned) < 0) {
         return -1;
+    }
+    uint32_t ret_w = call_w + (uint32_t)_PyIR_WordLength(m->words[call_w]);
+    MJBlock *cur_b = inl_block(be);
+    if (!cur_b->is_cold && ret_w < m->nwords) {
+        uint32_t may_dealloc = 0;
+        uint32_t last_close_k = UINT32_MAX;
+        for (uint32_t k = 0; k < cur_b->ir->nins; k++) {
+            const _PyJitIns *ins = &cur_b->ir->ins[k];
+            if (ins->op == _PyJIT_OP_own_Close &&
+                _PyJitClose_MayInvokeDealloc(ins))
+            {
+                may_dealloc++;
+                last_close_k = k;
+            }
+        }
+        if (may_dealloc == 1 && last_close_k == cur_b->ir->nins - 1) {
+            for (uint16_t ci = cur_b->nclose_ips; ci-- > 0;) {
+                if (cur_b->close_ips[ci].ins_idx == last_close_k) {
+                    cur_b->close_ips[ci].py_word = call_w;
+                    cur_b->close_ips[ci].has_resume = 1;
+                    cur_b->close_ips[ci].resume_word = ret_w;
+                    break;
+                }
+            }
+        }
+        else if (may_dealloc > 1) {
+            for (uint32_t k = 0; k < cur_b->ir->nins; k++) {
+                _PyJitIns *ins = &cur_b->ir->ins[k];
+                if (ins->op == _PyJIT_OP_own_Close &&
+                    _PyJitClose_MayInvokeDealloc(ins))
+                {
+                    ins->imm |= _PyJIT_CLOSE_NODRAIN;
+                }
+            }
+            if (inl_emit_finalizer_observer_fence(be, call_w, ret_w) < 0) {
+                return -1;
+            }
+        }
     }
     inl_block(be)->term = MJ_TERM_JUMP;
     inl_block(be)->succ[0] = next_bid;
@@ -676,7 +756,7 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
         _PyMethodJit_BeCloseEx(be, old_dst, 1);
     }
 
-    if (_PyMethodJit_BeEmitFinalizerDrainCheck(be, ic->root_ret_w) < 0) {
+    if (inl_emit_finalizer_observer_fence(be, ic->root_call_w, ic->root_ret_w) < 0) {
         return -1;
     }
     inl_block(be)->term = MJ_TERM_JUMP;

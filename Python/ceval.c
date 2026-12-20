@@ -991,6 +991,27 @@ _PyEval_LocationEvents(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return 0;
 }
 
+/* Monotonic observer-state epoch (pycore_instruments.h). */
+uint64_t _PyEval_ObserverEpoch = 1;
+
+void
+_PyEval_BumpObserverEpoch(void)
+{
+    (void)_Py_atomic_add_uint64(&_PyEval_ObserverEpoch, 1);
+}
+
+int
+_PyObserver_FenceRequired(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (frame == NULL || frame->owner == FRAME_OWNED_BY_INTERPRETER) {
+        return 0;
+    }
+    if (_PyEval_SwitchesLoop(frame, 0)) {
+        return 1;
+    }
+    return frame->return_pc == &_PyEval_SwitchWord;
+}
+
 /* The switch word (IR_H_SWITCH): its handler, in either evaluator, goes on at
  * the word that the thread's switch list keeps for the frame, in the
  * evaluator that the frame's code asks for (Python/ceval_evaluator.h) */
@@ -1060,6 +1081,7 @@ static int
 redirect_thread(PyThreadState *ts, int keep_units)
 {
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+    _PyEval_BumpObserverEpoch();
     _PyInterpreterFrame *top = ts->current_frame;
     if (top == NULL) {
         return 0;
@@ -1590,66 +1612,12 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
         return PyValue_NULL;
     }
 
-    _PyBorrowStack *borrow = &((_PyThreadStateImpl *)tstate)->borrow;
-    PyObject **outer_floor = borrow->eval_floor;
-    /* Entries below this activation's floor can only have requested a
-       release before it started, so the only request of theirs that its
-       instruction boundaries can consume is one pending now. */
-    int outer_request = _Py_eval_breaker_bit_is_set(tstate,
-                                                    _PY_BORROW_RELEASE_BIT);
-    PyObject **floor = borrow->top;
-    borrow->eval_floor = floor;
-    int outer_in_call = borrow->in_call;
-    borrow->in_call = 0;
+    _PyObserverActivation scope;
+    _PyEval_ScopeEnter(&scope, tstate, 1,
+                       (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS);
+    _PyEntryFrame *entry = &scope.activation.entry;
     PyValue result;
-
-    /* The activation's record, linked from the thread state until it
-     * returns.  It lies on this C stack between the stack pointer and the
-     * record of the activation that this one runs inside. */
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    _PyEvalActivation activation;
-    activation.previous = tstate_impl->eval_activation;
-    activation.source_error_frame = NULL;
-    activation.source_error_handler = (_PyExceptionHandler){0};
-    activation.observer_context = NULL;
-    activation.jit_departing = tstate_impl->jit_departing;
-    activation.observing = 0;
-    activation.switch_pending = 0;
-    tstate_impl->jit_departing = 0;
-#ifdef Py_STATS
-    /* Handler 0 is no pair predecessor (INSTRUCTION_STATS()) */
-    activation.last_handler = 0;
-#endif
-    _PyEval_LinkActivation(tstate_impl, &activation);
-#if _Py_STACK_GROWS_DOWN
-    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)&activation);
-    assert(activation.previous == NULL ||
-           (uintptr_t)&activation < (uintptr_t)activation.previous);
-#else
-    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)&activation);
-    assert(activation.previous == NULL ||
-           (uintptr_t)&activation > (uintptr_t)activation.previous);
-#endif
-    _PyEntryFrame *entry = &activation.entry;
-
-    entry->stack[0] = PyValue_NULL;
-#if defined(Py_DEBUG)
-    /* Set this to an invalid but identifiable value for debugging. */
-    entry->frame.frame_obj = (PyFrameObject*)0xaaa2;
-#endif
-    entry->frame.f_executable = NULL;
-    entry->frame.f_funcobj = NULL;
-    /* Returns and yields resume at the trampoline's Return word. */
-    entry->frame.instr_ptr = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
-    entry->frame.ir_words = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
-    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    entry->frame.flags = 0;
-    /* What the frame returns or yields lands in entry->stack[0] */
-    entry->frame.return_slot = 1;
-    entry->frame.return_pc = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     /* Push frame */
-    entry->frame.previous = tstate->current_frame;
-    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
     frame->previous = &entry->frame;
     frame->depth = entry->frame.depth + 1;
     tstate->current_frame = frame;
@@ -1668,10 +1636,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     result = ir_evaluate(tstate, frame, throwflag);
     /* The handler that returned, Return.External or exit_unwind_notrace,
      * left the entry frame */
-    assert(tstate_impl->eval_activation == &activation);
-    /* The recorder ended any recording of this activation at its exit */
-    assert(tstate_impl->trace_activation != &activation);
-    _PyEval_UnlinkActivation(tstate_impl, &activation);
     goto leave;
 
 early_exit:
@@ -1684,41 +1648,10 @@ early_exit:
     assert(frame == &entry->frame);
     /* Restore previous frame and exit */
     tstate->current_frame = frame->previous;
-    _PyEval_UnlinkActivation(tstate_impl, &activation);
     result = PyValue_NULL;
 
 leave:
-    /* Reopen the outer activation's window, if it was in one.  Leaving the
-     * thread's outermost activation is a point where the units of dead
-     * codes may go (Python/jit.c, _PyJit_Reclaim()). */
-    tstate_impl->jit_departing = activation.jit_departing;
-    if (Py_UNLIKELY(tstate->interp->ceval.suspended_codes != NULL)) {
-        _PyFrame_DrainSuspendedCodes(tstate->interp);
-    }
-    if (activation.previous == NULL &&
-        (tstate->interp->ceval.jit_dead != NULL ||
-         _PyTrace_HasDead(tstate->interp->ceval.trace)))
-    {
-        _PyJit_Reclaim(tstate->interp);
-    }
-    assert(borrow->eval_floor == floor);
-    _PyBorrowScope_Exit(tstate, floor);
-    borrow->eval_floor = outer_floor;
-    borrow->in_call = outer_in_call;
-    if (outer_request && outer_floor != NULL && borrow->top != outer_floor) {
-        /* Renew the request that this activation may have consumed.  Entries
-           that requested nothing stay unrequested: a live argument vector
-           sits above the outer floor during every callback from a builtin,
-           and its own scope releases it. */
-        _PyBorrow_RequestRelease(tstate);
-    }
-    if (activation.previous != NULL && activation.previous->switch_pending) {
-        /* Renew a loop-switch request that targeted an outer activation so a
-           nested activation (e.g. callback #1/#2 inside sorted(key=...)) cannot
-           consume _PY_EVAL_LOOP_SWITCH_BIT before control returns to the outer
-           activation. */
-        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-    }
+    _PyEval_ScopeLeave(&scope);
     return result;
 }
 

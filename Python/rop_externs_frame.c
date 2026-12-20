@@ -45,9 +45,13 @@ Py_NO_INLINE _Py_COLD_FUNCTION int
 _PyRop_HandlePoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *real)
 {
-    if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT) ||
+        (impl->eval_activation != NULL &&
+         !impl->eval_activation->observing &&
+         _PyObserver_FenceRequired(tstate, frame)))
+    {
         _Py_unset_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
         if (impl->eval_activation != NULL) {
             impl->eval_activation->switch_pending = 0;
         }
@@ -396,7 +400,8 @@ eval_gen_jit_entry(PyThreadState *tstate, _PyInterpreterFrame *target,
 #endif
     const _PyCodeExec *exec = _PyFrame_Exec(target);
     const void *const *entries = exec->jit_entries;
-    if (entries == NULL || exec->observe != NULL) {
+    if (entries == NULL || exec->observe != NULL ||
+        _PyCode_IsObserved(exec->code)) {
         return NULL;
     }
     _PyInstr *next_instr = target->instr_ptr;
@@ -435,108 +440,19 @@ rop_call_gen_start_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
  * The caller MUST allocate RopGenEvalScope on its own stack frame:
  * _PyEvalActivation participates in stack-order assertions and gdb frame
  * walks, so a helper cannot allocate it on an inner stack frame and return. */
-typedef struct {
-    PyThreadState *tstate;
-    _PyThreadStateImpl *impl;
-    _PyEvalActivation activation;
-    _PyBorrowStack *borrow;
-    PyObject **floor;
-    PyObject **outer_floor;
-    int outer_request;
-    int outer_in_call;
-} RopGenEvalScope;
+typedef _PyObserverActivation RopGenEvalScope;
 
 static inline void
 gen_eval_scope_enter(RopGenEvalScope *scope, PyThreadState *tstate)
 {
-    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
-    _PyBorrowStack *borrow = &tstate_impl->borrow;
-
-    scope->tstate = tstate;
-    scope->impl = tstate_impl;
-    scope->borrow = borrow;
-    scope->outer_floor = borrow->eval_floor;
-    scope->outer_request = _Py_eval_breaker_bit_is_set(tstate,
-                                                       _PY_BORROW_RELEASE_BIT);
-    scope->floor = borrow->top;
-    borrow->eval_floor = scope->floor;
-    scope->outer_in_call = borrow->in_call;
-    borrow->in_call = 0;
-
-    _PyEvalActivation *activation = &scope->activation;
-    activation->previous = tstate_impl->eval_activation;
-    activation->source_error_frame = NULL;
-    activation->source_error_handler = (_PyExceptionHandler){0};
-    activation->observer_context = NULL;
-    activation->jit_departing = tstate_impl->jit_departing;
-    activation->observing = 0;
-    activation->switch_pending = 0;
-    tstate_impl->jit_departing = 0;
-#ifdef Py_STATS
-    activation->last_handler = 0;
-#endif
-    _PyEval_LinkActivation(tstate_impl, activation);
-#if _Py_STACK_GROWS_DOWN
-    assert(_Py_get_machine_stack_pointer() <= (uintptr_t)activation);
-    assert(activation->previous == NULL ||
-           (uintptr_t)activation < (uintptr_t)activation->previous);
-#else
-    assert(_Py_get_machine_stack_pointer() >= (uintptr_t)activation);
-    assert(activation->previous == NULL ||
-           (uintptr_t)activation > (uintptr_t)activation->previous);
-#endif
-
-    _PyEntryFrame *entry = &activation->entry;
-    entry->frame.slots[0] = PyValue_NULL;
-    entry->stack[0] = PyValue_NULL;
-#if defined(Py_DEBUG)
-    entry->frame.frame_obj = (PyFrameObject *)0xaaa2;
-#endif
-    entry->frame.f_executable = NULL;
-    entry->frame.f_funcobj = NULL;
-    _PyInstr *tramp = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR;
-    entry->frame.instr_ptr = tramp;
-    entry->frame.ir_words = tramp;
-    entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
-    entry->frame.flags = 0;
-    entry->frame.return_slot = 1;
-    entry->frame.return_pc = tramp;
-    entry->frame.previous = tstate->current_frame;
-    entry->frame.depth = _PyThreadState_FrameDepth(tstate);
+    _PyEval_ScopeEnter(scope, tstate, 1,
+                       (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR);
 }
 
 static inline void
 gen_eval_scope_leave(RopGenEvalScope *scope)
 {
-    PyThreadState *tstate = scope->tstate;
-    _PyThreadStateImpl *tstate_impl = scope->impl;
-    _PyEvalActivation *activation = &scope->activation;
-    _PyBorrowStack *borrow = scope->borrow;
-
-    assert(tstate_impl->eval_activation == activation);
-    assert(tstate_impl->trace_activation != activation);
-    _PyEval_UnlinkActivation(tstate_impl, activation);
-    tstate_impl->jit_departing = activation->jit_departing;
-    if (Py_UNLIKELY(activation->previous == NULL &&
-                    (tstate->interp->ceval.jit_dead != NULL ||
-                     _PyTrace_HasDead(tstate->interp->ceval.trace))))
-    {
-        _PyJit_Reclaim(tstate->interp);
-    }
-    assert(borrow->eval_floor == scope->floor);
-    _PyBorrowScope_Exit(tstate, scope->floor);
-    borrow->eval_floor = scope->outer_floor;
-    borrow->in_call = scope->outer_in_call;
-    if (Py_UNLIKELY(scope->outer_request && scope->outer_floor != NULL &&
-                    borrow->top != scope->outer_floor))
-    {
-        _PyBorrow_RequestRelease(tstate);
-    }
-    if (Py_UNLIKELY(activation->previous != NULL &&
-                    activation->previous->switch_pending))
-    {
-        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-    }
+    _PyEval_ScopeLeave(scope);
 }
 
 static inline PyValue

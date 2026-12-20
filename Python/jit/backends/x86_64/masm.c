@@ -344,8 +344,12 @@ _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
         x64_call_abs(a, (const void *)_PyJit_DrainFinalizers);
     }
     else if (drain_mode == _PyJIT_X64_DEALLOC_REPORT_PENDING) {
+        static_assert((_PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT) <= 0x7FFFFFFFu,
+                      "eval_breaker pending/switch mask must fit in imm32");
         x64_load(a, pending_reg, tstate_reg, NO_INDEX, 1,
-                 (int32_t)offsetof(_PyThreadStateImpl, finalizers.count), 8, 0);
+                 (int32_t)offsetof(PyThreadState, eval_breaker), 4, 0);
+        x64_and_imm(a, pending_reg,
+                    (int32_t)(_PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT));
     }
     x64_jmp(a, done_call);
 

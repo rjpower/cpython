@@ -12,6 +12,7 @@
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
+#include "pycore_ceval.h"           // _PY_FINALIZERS_PENDING_BIT, _PY_EVAL_LOOP_SWITCH_BIT
 #include "pycore_ceval_jit.h"       // _Py_IR_TAIL_FORM
 #include "pycore_honesty.h"
 #include "pycore_interpframe.h"
@@ -1084,12 +1085,14 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
         fast_emit_lltrace_guard(&a, out_bytes, slow_stub);
     }
 
-    /* Bail to slow_stub if finalizers are pending before modifying any slot. */
+    /* Bail to slow_stub if finalizers or an observer switch are pending before
+     * modifying any slot. */
     a64_load(&a, A64_SCRATCH1, A64_SP,
              fast_frame_disp(out_bytes, _PyTRACE_FRAME_TSTATE), 8, 0);
     a64_load(&a, A64_SCRATCH0, A64_SCRATCH1,
-             (int32_t)offsetof(_PyThreadStateImpl, finalizers.count), 8, 0);
-    a64_cmp_imm(&a, A64_SCRATCH0, 0);
+             (int32_t)offsetof(PyThreadState, eval_breaker), 8, 0);
+    a64_tst_imm(&a, A64_SCRATCH0,
+                (uint64_t)(_PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT));
     a64_b_cond_abs(&a, A64_CC_NE, slow_stub);
 
     if (check_thrash) {

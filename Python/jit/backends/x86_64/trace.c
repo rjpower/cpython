@@ -11,6 +11,7 @@
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
+#include "pycore_ceval.h"           // _PY_FINALIZERS_PENDING_BIT, _PY_EVAL_LOOP_SWITCH_BIT
 #include "pycore_ceval_jit.h"       // _Py_IR_TAIL_FORM
 #include "pycore_honesty.h"
 #include "pycore_interpframe.h"
@@ -980,9 +981,15 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
         fast_emit_lltrace_guard(&a, out_bytes, slow_stub);
     }
 
-    /* Bail to slow_stub if finalizers are pending before modifying any slot. */
+    /* Bail to slow_stub if finalizers or an observer switch are pending before
+     * modifying any slot. */
+    static_assert(_PY_EVAL_LOOP_SWITCH_BIT == (1U << 8),
+                  "compact trace exit fence assumes _PY_EVAL_LOOP_SWITCH_BIT is bit 8");
+    static_assert(_PY_FINALIZERS_PENDING_BIT == (1U << 9),
+                  "compact trace exit fence assumes _PY_FINALIZERS_PENDING_BIT is bit 9");
     x64_load(&a, R11, RSP, NO_INDEX, 1, fast_frame_disp(out_bytes, _PyTRACE_FRAME_TSTATE), 8, 0);
-    x64_cmp_mem64_imm8(&a, R11, (int32_t)offsetof(_PyThreadStateImpl, finalizers.count), 0);
+    x64_test_mem8_imm(&a, R11, (int32_t)offsetof(PyThreadState, eval_breaker) + 1,
+                      (uint8_t)((_PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT) >> 8));
     x64_jcc_abs(&a, CC_NE, slow_stub);
 
     /* Preserve exact _PyTrace_TreeExit thrash accounting on method exits. */

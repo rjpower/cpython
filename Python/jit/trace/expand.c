@@ -543,6 +543,24 @@ _PyTraceExpand_Consume(compiler *c, const _PyJitTplOp *op, const _PyJitRef *args
     }
 }
 
+/* The IR word in the innermost snapshot frame that originated an own.Close,
+ * recorded in snap->raise_entry (as word + 1) on _PyJIT_SNAP_AT snapshots so
+ * _PyTrace_Exit preserves the exact prev -> next line/edge transition when
+ * __del__ enables monitoring or tracing. */
+static uint32_t
+close_origin_word(const compiler *c)
+{
+    if (!c->w.returned) {
+        return c->w.entry->word;
+    }
+    for (int i = c->w.k - 1; i >= 0; i--) {
+        if (c->log->entries[i].depth == c->act.depth) {
+            return c->log->entries[i].word;
+        }
+    }
+    return UINT32_MAX;
+}
+
 /* own.Close at the word's point: an exit there writes the homes and closes
  * the owners the word has not closed yet */
 int
@@ -559,6 +577,12 @@ _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r)
         return refuse(c, "a close before the word's point needs an out-of-line path");
     }
     uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, c->w.next);
+    if (snap != _PyJIT_NO_SNAP) {
+        uint32_t orig_w = close_origin_word(c);
+        if (orig_w != UINT32_MAX) {
+            c->ir->snaps[snap].raise_entry = orig_w + 1;
+        }
+    }
     emit_node(c, _PyJitB_own_Close(r), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
     c->w.effect = 1;
     return failed(c) ? -1 : 0;

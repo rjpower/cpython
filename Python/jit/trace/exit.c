@@ -115,6 +115,7 @@ resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
     const void *const *entries = exec->jit_entries;
     if (entries != NULL && !frame_lltraced(frame) &&
         !_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT) &&
+        !_PyObserver_FenceRequired(tstate, frame) &&
         _PyJitUnit_CanRejoin(exec->jit_unit, word))
     {
         return entries[word];
@@ -278,16 +279,38 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
     }
     /* The callers' instr_ptr, return_slot and return_pc are their call
-     * words', which the trace's enter stored */
+     * words', which the trace's enter stored.  For a post-word close exit
+     * (_PyJIT_SNAP_AT with recorded origin word), expose the completing word
+     * as frame->instr_ptr during release/finalizer draining so __del__ sees
+     * the true line and _Py_call_instrumentation_line observes the exact
+     * prev -> next transition (including elided source-only lines like try:). */
     frame = frames[info->nframes - 1];
     _PyInstr *next = frame->ir_words + info->word;
-    frame->instr_ptr = next;
+    _PyInstr *prev_ip = next;
+    if (info->kind == _PyJIT_SNAP_AT && info->raise_entry != 0) {
+        uint32_t orig_w = info->raise_entry - 1;
+        assert(orig_w < _PyFrame_Exec(frame)->nwords);
+        prev_ip = frame->ir_words + orig_w;
+    }
+    frame->instr_ptr = prev_ip;
     tstate->current_frame = frame;
     for (uint32_t r = 0; r < info->nreleases; r++) {
         _PyValue_XCloseDraining((PyValue){read_loc(trace, state, info->releases[r])});
     }
     /* What a dropped payload queued (_PyTrace_DropPayload()) */
     _PyFinalizerQueue_DrainPending(tstate);
+    bool observer_fence = _Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+    if (!observer_fence) {
+        for (uint32_t i = 0; i < info->nframes; i++) {
+            if (_PyObserver_FenceRequired(tstate, frames[i])) {
+                observer_fence = true;
+                break;
+            }
+        }
+    }
+    if (!observer_fence || info->kind != _PyJIT_SNAP_AT) {
+        frame->instr_ptr = next;
+    }
     if (trace->stress_state != NULL) {
         /* exits: the next forced exit, 1 to 16 guards on (xorshift32);
          * deopt: this exit's guard is forced no more */
@@ -321,6 +344,27 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (info->kind == _PyJIT_SNAP_COMPLETE) {
         (void)_PyTrace_TreeExit(tstate->interp, trace);
         return complete_at(frame, state);
+    }
+    if (observer_fence) {
+        if (info->kind == _PyJIT_SNAP_AT && info->raise_entry != 0 &&
+            _PyCode_IsObserved(_PyFrame_GetCode(frame)))
+        {
+            bool taken = next != prev_ip + _PyIR_WordLength(*prev_ip);
+            _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
+                tstate, frame, prev_ip, next, taken);
+            if (br.status < 0) {
+                (void)_PyTrace_TreeExit(tstate->interp, trace);
+                uint32_t err_word = (uint32_t)(br.next - frame->ir_words);
+                return raise_at(tstate, frame, err_word, 0, state);
+            }
+            if (br.status > 0) {
+                next = br.next;
+                state->out_next = next;
+                state->out_word = *next;
+            }
+        }
+        (void)_PyTrace_TreeExit(tstate->interp, trace);
+        return resume_at(tstate, frame, (uint32_t)(next - frame->ir_words), state);
     }
     if (info->link != NULL) {
         /* Linked exits stay in compiled trace code (into a side trace or back
@@ -362,11 +406,21 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return dest;
 }
 
+static inline int
+trace_close_needs_exit(PyThreadState *tstate)
+{
+    if (_PyFinalizerQueue_Pending(tstate) ||
+        _Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
+        return 1;
+    }
+    return _PyObserver_FenceRequired(tstate, tstate->current_frame) ? 1 : 0;
+}
+
 int
 _PyTrace_Dealloc(PyObject *op)
 {
     _Py_Dealloc(op);
-    return _PyFinalizerQueue_Pending(_PyThreadState_GET());
+    return trace_close_needs_exit(_PyThreadState_GET());
 }
 
 void
@@ -399,7 +453,7 @@ int
 _PyTrace_RefClose(uint64_t word)
 {
     PyValue_XCLOSE((PyValue){word});
-    return _PyFinalizerQueue_Pending(_PyThreadState_GET());
+    return trace_close_needs_exit(_PyThreadState_GET());
 }
 
 void

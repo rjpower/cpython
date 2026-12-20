@@ -493,7 +493,9 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
     }
     else if (drain_mode == _PyJIT_A64_DEALLOC_REPORT_PENDING) {
         a64_load(a, pending_reg, tstate_reg,
-                 (int32_t)offsetof(_PyThreadStateImpl, finalizers.count), 8, 0);
+                 (int32_t)offsetof(PyThreadState, eval_breaker), 8, 0);
+        a64_and_imm(a, pending_reg, pending_reg,
+                    (uint64_t)(_PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT));
     }
     a64_b(a, done_call);
 

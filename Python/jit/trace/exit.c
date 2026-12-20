@@ -112,13 +112,12 @@ resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
     state->out_word = *next;
     const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
     const void *const *entries = exec->jit_entries;
-    if (entries != NULL) {
-        if (!frame_lltraced(frame) && _PyJitUnit_CanRejoin(exec->jit_unit, word)) {
-            return entries[word];
-        }
-        return (const void *)_PyEval_JitInterpret;
+    if (entries != NULL && !frame_lltraced(frame) &&
+        _PyJitUnit_CanRejoin(exec->jit_unit, word))
+    {
+        return entries[word];
     }
-    return (const void *)_PyEval_JitDispatch;
+    return (const void *)_PyEval_JitInterpret;
 }
 
 /* The word's frame goes on at its return_pc, as IR_REDIRECT(): after a

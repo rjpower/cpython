@@ -25,6 +25,13 @@
 #include "build.h"
 
 static int
+arm_inlines(int arm)
+{
+    return _PyRop_Arms[arm - ROP_FIRST_HANDLER].inlines ||
+           arm == ROP_HANDLER_GetItem_Getitem;
+}
+
+static int
 is_span_build_arm(int arm)
 {
     /* Span builders whose ROP op is a 1-outcome _PyJIT_TPL_OP with an
@@ -427,10 +434,10 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
         residual |= c->rd.plan->residual[i] == c->w.k;
     }
     if (r >= 0 && after->event == _PyTrace_EVENT_ENTER &&
-        _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].inlines && c->act.depth + 1 < MAX_LEVELS &&
+        arm_inlines(e->arm) && c->act.depth + 1 < MAX_LEVELS &&
         !residual) {
-        /* An inlined call (its arm declares `inlines`): the word's own
-         * template pushes and enters the callee, whose words follow */
+        /* An inlined call (declared `inlines` or GetItem.Getitem): the word's
+         * own template pushes and enters the callee, whose words follow */
         const _PyJitTpl *own = template_of(e->arm);
         if (own != NULL && own->traceable) {
             c->w.tpl = own;
@@ -458,6 +465,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
             own != NULL &&
             (e->arm == ROP_HANDLER_Binary_Generic ||
              e->arm == ROP_HANDLER_Add_Generic ||
+             (e->arm == ROP_HANDLER_GetItem_Generic && r < 0) ||
              ((e->arm == ROP_HANDLER_GetAttr_Generic ||
                e->arm == ROP_HANDLER_GetItem_Generic) &&
               (c->act.depth == 0 || !c->rd.plan->retry))) &&
@@ -597,6 +605,11 @@ _PyTraceReduce_PrepareWord(compiler *c)
         if (c->w.entry->arm == ROP_HANDLER_GetItem_Getitem) {
             /* GetItem.Getitem has no feedback entry: guard that the receiver's
              * cached __getitem__ function has the version the log entered. */
+            if (want_ver == 0) {
+                (void)refuse(c, "inlined __getitem__ has no function version");
+                c->rd.refused_call = c->w.k;
+                return -1;
+            }
             int obj_slot = (int)IR_B(c->act.words[c->w.entry->word]);
             _PyJitRef obj_w = _PyTraceState_ReadSlot(c, obj_slot, 0);
             if (failed(c) ||
@@ -609,11 +622,11 @@ _PyTraceReduce_PrepareWord(compiler *c)
                                           _PyJIT_NO_SNAP);
             _PyJitRef tp = emit_node(
                 c, _PyJitB_obj_LoadField(obj_p, _PyJIT_NO_REF,
-                                           _PyJIT_FIELD_Object_type, 0),
+                                           _PyJIT_FIELD_Object_type, -1),
                 _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             _PyJitRef flags = emit_node(
                 c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
-                                           _PyJIT_FIELD_Type_flags, 0),
+                                           _PyJIT_FIELD_Type_flags, -1),
                 _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             if (failed(c)) {
                 return -1;
@@ -630,7 +643,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
             }
             _PyJitRef getitem = emit_node(
                 c, _PyJitB_obj_LoadField(tp, _PyJIT_NO_REF,
-                                           _PyJIT_FIELD_HeapType_getitem, 0),
+                                           _PyJIT_FIELD_HeapType_getitem, -1),
                 _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             _PyJitRef cached = emit_node(
                 c, _PyJitB_arith_Ne(getitem, konst(c, _PyJIT_REP_PTR, 0)),
@@ -640,7 +653,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
             }
             _PyJitRef ver = emit_node(
                 c, _PyJitB_obj_LoadField(getitem, _PyJIT_NO_REF,
-                                           _PyJIT_FIELD_Function_version, 0),
+                                           _PyJIT_FIELD_Function_version, -1),
                 _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             _PyJitRef same = emit_node(
                 c, _PyJitB_arith_Eq(ver, konst(c, _PyJIT_REP_I64, want_ver)),

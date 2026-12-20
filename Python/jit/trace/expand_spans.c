@@ -1005,47 +1005,111 @@ span_logged_mv_fmt(compiler *c)
     return _PyJIT_BUF_FMT_ANY;
 }
 
+/* Find the caller's destination slot for the inlined call that entered
+ * `depth` prior to log entry `from_k`, and return its words array in
+ * `*out_words`.  Returns the caller's destination slot (>= 0), or -1 if
+ * no enclosing call entry exists in the log. */
 static int
-span_dst_used_as_float(compiler *c, int dst)
+span_find_caller_return_slot(compiler *c, int from_k, int depth,
+                             const _PyIRWord **out_words)
+{
+    if (depth <= 0 || depth > c->act.depth) {
+        return -1;
+    }
+    PyCodeObject *caller_code = _PyTraceState_LevelCode(c, depth - 1);
+    if (caller_code == NULL || caller_code->_co_exec == NULL) {
+        return -1;
+    }
+    for (int k = from_k; k > 0; k--) {
+        const _PyTraceLogEntry *e = &c->log->entries[k];
+        if (e->depth == depth && e->event == _PyTrace_EVENT_ENTER) {
+            const _PyTraceLogEntry *call_e = &c->log->entries[k - 1];
+            if (call_e->depth != depth - 1) {
+                return -1;
+            }
+            const _PyIRWord *words = caller_code->_co_exec->words;
+            *out_words = words;
+            return (int)IR_A(words[call_e->word]);
+        }
+        if (e->depth < depth) {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+static int
+span_dst_used_as_tag(compiler *c, int dst, int want_float)
 {
     int cur_slot = dst;
-    int limit = c->w.k + 8;
+    int cur_depth = c->act.depth;
+    const _PyIRWord *cur_words = c->act.words;
+    int steps = 0;
+    int limit = c->w.k + 128;
     if (limit > c->log->nentries) {
         limit = c->log->nentries;
     }
-    for (int k = c->w.k + 1; k < limit; k++) {
+    for (int k = c->w.k + 1; k < limit && steps < 24; k++) {
         const _PyTraceLogEntry *e = &c->log->entries[k];
-        if (e->event != _PyTrace_EVENT_NONE) {
+        if (e->depth > cur_depth) {
+            continue;
+        }
+        if (e->depth < cur_depth) {
             break;
         }
-        _PyIRWord w = c->act.words[e->word];
+        steps++;
+        _PyIRWord w = cur_words[e->word];
         int arm = _PyIR_DeclaredArm(e->arm);
-        if (arm == ROP_HANDLER_Add_Float ||
-            (arm >= ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_TTT &&
-             arm <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
-            (arm >= ROP_HANDLER_Compare_Float_LT &&
-             arm <= ROP_HANDLER_Compare_Float_GE)) {
-            if ((int)IR_B(w) == cur_slot || (int)IR_C(w) == cur_slot) {
-                return 1;
+        int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
+        if (family == ROP_FAMILY_Return) {
+            if ((int)IR_A(w) == cur_slot && cur_depth > 0) {
+                const _PyIRWord *caller_words = NULL;
+                int ret_slot = span_find_caller_return_slot(
+                    c, k, cur_depth, &caller_words);
+                if (ret_slot >= 0) {
+                    cur_slot = ret_slot;
+                    cur_depth--;
+                    cur_words = caller_words;
+                    continue;
+                }
+            }
+            break;
+        }
+        if (want_float) {
+            if (arm == ROP_HANDLER_Add_Float ||
+                (arm >= ROP_HANDLER_Binary_Float_NB_INPLACE_ADD_TTT &&
+                 arm <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER) ||
+                (arm >= ROP_HANDLER_Compare_Float_LT &&
+                 arm <= ROP_HANDLER_Compare_Float_GE))
+            {
+                if ((int)IR_B(w) == cur_slot || (int)IR_C(w) == cur_slot) {
+                    return 1;
+                }
+            }
+            else if (arm >= ROP_HANDLER_TestBranch_Float_TEST_LT &&
+                     arm <= ROP_HANDLER_TestBranch_Float_TEST_GE)
+            {
+                if ((int)IR_A(w) == cur_slot || (int)IR_B(w) == cur_slot) {
+                    return 1;
+                }
             }
         }
-        else if (arm >= ROP_HANDLER_TestBranch_Float_TEST_LT &&
-                 arm <= ROP_HANDLER_TestBranch_Float_TEST_GE) {
-            if ((int)IR_A(w) == cur_slot || (int)IR_B(w) == cur_slot) {
-                return 1;
-            }
-        }
-        else if (arm == ROP_HANDLER_Move_Transfer ||
-                 arm == ROP_HANDLER_Move_Copy ||
-                 arm == ROP_HANDLER_LocalWrite_Store ||
-                 arm == ROP_HANDLER_LocalRead_Bound) {
+        if (arm == ROP_HANDLER_Move_Transfer ||
+            arm == ROP_HANDLER_Move_Copy ||
+            arm == ROP_HANDLER_LocalWrite_Store ||
+            arm == ROP_HANDLER_LocalRead_Bound)
+        {
             if ((int)IR_B(w) == cur_slot) {
                 cur_slot = (int)IR_A(w);
                 continue;
             }
         }
         for (int m = 0; m < e->nfacts; m++) {
-            if (e->facts[m].tag == _PyTrace_TAG_FLOAT &&
+            int tag_match = want_float
+                ? (e->facts[m].tag == _PyTrace_TAG_FLOAT)
+                : (e->facts[m].tag == _PyTrace_TAG_INT ||
+                   e->facts[m].tag == _PyTrace_TAG_INDEX);
+            if (tag_match &&
                 ((e->facts[m].operand == 1 && (int)IR_B(w) == cur_slot) ||
                  (e->facts[m].operand == 2 && (int)IR_C(w) == cur_slot)))
             {
@@ -1055,7 +1119,8 @@ span_dst_used_as_float(compiler *c, int dst)
         if ((int)IR_A(w) == cur_slot &&
             arm != ROP_HANDLER_SetItem_Generic &&
             arm != ROP_HANDLER_SetItem_Dict &&
-            arm != ROP_HANDLER_SetItem_ListIndex) {
+            arm != ROP_HANDLER_SetItem_ListIndex)
+        {
             break;
         }
     }
@@ -1063,64 +1128,15 @@ span_dst_used_as_float(compiler *c, int dst)
 }
 
 static int
+span_dst_used_as_float(compiler *c, int dst)
+{
+    return span_dst_used_as_tag(c, dst, 1);
+}
+
+static int
 span_dst_used_as_int(compiler *c, int dst)
 {
-    int cur_slot = dst;
-    int limit = c->w.k + 8;
-    if (limit > c->log->nentries) {
-        limit = c->log->nentries;
-    }
-    for (int k = c->w.k + 1; k < limit; k++) {
-        const _PyTraceLogEntry *e = &c->log->entries[k];
-        if (e->event != _PyTrace_EVENT_NONE) {
-            break;
-        }
-        _PyIRWord w = c->act.words[e->word];
-        int arm = _PyIR_DeclaredArm(e->arm);
-        if (arm == ROP_HANDLER_Add_Int ||
-            arm == ROP_HANDLER_GetItem_Generic ||
-            arm == ROP_HANDLER_GetItem_ListIndex ||
-            arm == ROP_HANDLER_SetItem_Generic)
-        {
-            if ((int)IR_B(w) == cur_slot || (int)IR_C(w) == cur_slot) {
-                for (int m = 0; m < e->nfacts; m++) {
-                    if ((e->facts[m].tag == _PyTrace_TAG_INT ||
-                         e->facts[m].tag == _PyTrace_TAG_INDEX) &&
-                        ((e->facts[m].operand == 1 && (int)IR_B(w) == cur_slot) ||
-                         (e->facts[m].operand == 2 && (int)IR_C(w) == cur_slot)))
-                    {
-                        return 1;
-                    }
-                }
-            }
-        }
-        else if (arm == ROP_HANDLER_Move_Transfer ||
-                 arm == ROP_HANDLER_Move_Copy ||
-                 arm == ROP_HANDLER_LocalWrite_Store ||
-                 arm == ROP_HANDLER_LocalRead_Bound)
-        {
-            if ((int)IR_B(w) == cur_slot) {
-                cur_slot = (int)IR_A(w);
-                continue;
-            }
-        }
-        for (int m = 0; m < e->nfacts; m++) {
-            if ((e->facts[m].tag == _PyTrace_TAG_INT ||
-                 e->facts[m].tag == _PyTrace_TAG_INDEX) &&
-                ((e->facts[m].operand == 1 && (int)IR_B(w) == cur_slot) ||
-                 (e->facts[m].operand == 2 && (int)IR_C(w) == cur_slot)))
-            {
-                return 1;
-            }
-        }
-        if ((int)IR_A(w) == cur_slot &&
-            arm != ROP_HANDLER_SetItem_Generic &&
-            arm != ROP_HANDLER_SetItem_Dict &&
-            arm != ROP_HANDLER_SetItem_ListIndex) {
-            break;
-        }
-    }
-    return 0;
+    return span_dst_used_as_tag(c, dst, 0);
 }
 
 /* Layout mirror of arrayobject and arraydescr in Modules/arraymodule.c.

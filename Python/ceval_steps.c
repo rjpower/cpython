@@ -58,6 +58,8 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #undef ROP_TAIL_PARK
 #undef ROP_TAIL_DISPATCH
 #undef ROP_TAIL_BRANCH
+#undef ROP_LEAF_DRAIN
+#define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
 #define DISPATCH() return 0
 #define PROCESS_ERROR_AT(ingress, checkpoint, origin) \
     do { \

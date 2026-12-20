@@ -1480,6 +1480,390 @@ static bool frame_is_suspended(PyFrameObject *frame)
     return false;
 }
 
+/* Model CPython's evaluation stack over co_code (matching upstream
+ * frameobject.c) so multi-site lines (such as a `for` header vs its `END_FOR`
+ * exit) prefer the exact target upstream selects, before _PyFrameJump_Plan
+ * proves register-IR ownership. */
+typedef enum {
+    FRAME_BC_ITERATOR = 1,
+    FRAME_BC_EXCEPT = 2,
+    FRAME_BC_OBJECT = 3,
+    FRAME_BC_NULL = 4,
+    FRAME_BC_LASTI = 5,
+} FrameBcKind;
+
+#define FRAME_BC_BITS 3
+#define FRAME_BC_MASK ((1LL << FRAME_BC_BITS) - 1)
+#define FRAME_BC_UNINITIALIZED (-2LL)
+#define FRAME_BC_OVERFLOWED (-1LL)
+#define FRAME_BC_EMPTY 0LL
+#define FRAME_BC_MAX_ENTRIES (63 / FRAME_BC_BITS)
+#define FRAME_BC_WILL_OVERFLOW (1ULL << ((FRAME_BC_MAX_ENTRIES - 1) * FRAME_BC_BITS))
+
+static inline int64_t
+frame_bc_push(int64_t stack, FrameBcKind kind)
+{
+    if ((uint64_t)stack >= FRAME_BC_WILL_OVERFLOW) {
+        return FRAME_BC_OVERFLOWED;
+    }
+    return (stack << FRAME_BC_BITS) | kind;
+}
+
+static inline int64_t
+frame_bc_pop(int64_t stack)
+{
+    return Py_ARITHMETIC_RIGHT_SHIFT(int64_t, stack, FRAME_BC_BITS);
+}
+
+static inline FrameBcKind
+frame_bc_top(int64_t stack)
+{
+    return (FrameBcKind)(stack & FRAME_BC_MASK);
+}
+
+static inline FrameBcKind
+frame_bc_peek(int64_t stack, int n)
+{
+    assert(n >= 1);
+    return (FrameBcKind)((stack >> (FRAME_BC_BITS * (n - 1))) & FRAME_BC_MASK);
+}
+
+static int64_t
+frame_bc_swap(int64_t stack, int n)
+{
+    assert(n >= 1);
+    FrameBcKind to_swap = frame_bc_peek(stack, n);
+    FrameBcKind top = frame_bc_top(stack);
+    int shift = FRAME_BC_BITS * (n - 1);
+    int64_t replaced_low = (stack & ~(FRAME_BC_MASK << shift)) |
+                           ((int64_t)top << shift);
+    return (replaced_low & ~FRAME_BC_MASK) | to_swap;
+}
+
+static int64_t
+frame_bc_pop_to_level(int64_t stack, int level)
+{
+    if (level == 0) {
+        return FRAME_BC_EMPTY;
+    }
+    int64_t level_max = FRAME_BC_MASK << ((level - 1) * FRAME_BC_BITS);
+    while (stack > level_max) {
+        stack = frame_bc_pop(stack);
+    }
+    return stack;
+}
+
+static int
+frame_bc_compatible_kind(FrameBcKind from, FrameBcKind to)
+{
+    if (to == 0) {
+        return 0;
+    }
+    if (to == FRAME_BC_OBJECT) {
+        return from != FRAME_BC_NULL;
+    }
+    if (to == FRAME_BC_NULL) {
+        return 1;
+    }
+    return from == to;
+}
+
+static int
+frame_bc_compatible_stack(int64_t from_stack, int64_t to_stack)
+{
+    if (from_stack < 0 || to_stack < 0) {
+        return 0;
+    }
+    while (from_stack > to_stack) {
+        from_stack = frame_bc_pop(from_stack);
+    }
+    while (from_stack) {
+        if (!frame_bc_compatible_kind(frame_bc_top(from_stack),
+                                      frame_bc_top(to_stack)))
+        {
+            return 0;
+        }
+        from_stack = frame_bc_pop(from_stack);
+        to_stack = frame_bc_pop(to_stack);
+    }
+    return to_stack == 0;
+}
+
+static int
+frame_preferred_bytecode_target(PyCodeObject *code, int bc_cur, int new_lineno)
+{
+    int bc_len = (int)Py_SIZE(code);
+    if (bc_len <= 0 || bc_cur < 0 || bc_cur >= bc_len) {
+        return -1;
+    }
+    int *bc_lines = PyMem_New(int, bc_len);
+    int64_t *stacks = PyMem_New(int64_t, bc_len + 1);
+    if (bc_lines == NULL || stacks == NULL) {
+        PyMem_Free(bc_lines);
+        PyMem_Free(stacks);
+        return -1;
+    }
+    for (int i = 0; i < bc_len; i++) {
+        bc_lines[i] = -1;
+    }
+    PyCodeAddressRange bounds;
+    _PyCode_InitAddressRange(code, &bounds);
+    int last_line = -1;
+    while (_PyLineTable_NextAddressRange(&bounds)) {
+        int start_u = bounds.ar_start / (int)sizeof(_Py_CODEUNIT);
+        if (start_u < bc_len && bounds.ar_line != last_line && bounds.ar_line != -1) {
+            bc_lines[start_u] = bounds.ar_line;
+            last_line = bounds.ar_line;
+        }
+    }
+    for (int i = 1; i <= bc_len; i++) {
+        stacks[i] = FRAME_BC_UNINITIALIZED;
+    }
+    stacks[0] = FRAME_BC_EMPTY;
+    const _Py_CODEUNIT *units = _PyCode_CODE(code);
+    int todo = 1;
+    bool valid = true;
+    while (todo && valid) {
+        todo = 0;
+        for (int i = 0; i < bc_len && valid; ) {
+            int64_t next_stack = stacks[i];
+            _Py_CODEUNIT inst = units[i];
+            int opcode = _PyOpcode_Deopt[inst.op.code];
+            int oparg = 0;
+            while (opcode == EXTENDED_ARG && i + 1 < bc_len) {
+                oparg = (oparg << 8) | inst.op.arg;
+                i++;
+                inst = units[i];
+                opcode = _PyOpcode_Deopt[inst.op.code];
+                stacks[i] = next_stack;
+            }
+            oparg = (oparg << 8) | inst.op.arg;
+            int next_i = i + _PyOpcode_Caches[opcode] + 1;
+            if (next_i > bc_len) {
+                valid = false;
+                break;
+            }
+            if (next_stack == FRAME_BC_UNINITIALIZED) {
+                i = next_i;
+                continue;
+            }
+            switch (opcode) {
+                case POP_JUMP_IF_FALSE:
+                case POP_JUMP_IF_TRUE:
+                case POP_JUMP_IF_NONE:
+                case POP_JUMP_IF_NOT_NONE:
+                {
+                    int j = next_i + oparg;
+                    if (j < 0 || j >= bc_len) {
+                        valid = false;
+                        break;
+                    }
+                    next_stack = frame_bc_pop(next_stack);
+                    stacks[j] = next_stack;
+                    stacks[next_i] = next_stack;
+                    break;
+                }
+                case SEND:
+                {
+                    int j = next_i + oparg;
+                    if (j < 0 || j >= bc_len) {
+                        valid = false;
+                        break;
+                    }
+                    stacks[j] = next_stack;
+                    stacks[next_i] = next_stack;
+                    break;
+                }
+                case JUMP_FORWARD:
+                {
+                    int j = next_i + oparg;
+                    if (j < 0 || j >= bc_len) {
+                        valid = false;
+                        break;
+                    }
+                    stacks[j] = next_stack;
+                    break;
+                }
+                case JUMP_BACKWARD:
+                case JUMP_BACKWARD_NO_INTERRUPT:
+                {
+                    int j = next_i - oparg;
+                    if (j < 0 || j >= bc_len) {
+                        valid = false;
+                        break;
+                    }
+                    if (stacks[j] == FRAME_BC_UNINITIALIZED && j < i) {
+                        todo = 1;
+                    }
+                    stacks[j] = next_stack;
+                    break;
+                }
+                case GET_ITER:
+                    next_stack = frame_bc_push(frame_bc_pop(next_stack), FRAME_BC_ITERATOR);
+                    next_stack = frame_bc_push(next_stack, FRAME_BC_ITERATOR);
+                    stacks[next_i] = next_stack;
+                    break;
+                case GET_AITER:
+                    next_stack = frame_bc_push(frame_bc_pop(next_stack), FRAME_BC_ITERATOR);
+                    stacks[next_i] = next_stack;
+                    break;
+                case FOR_ITER:
+                {
+                    int64_t target_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
+                    int j = next_i + oparg;
+                    if (j < 0 || j >= bc_len) {
+                        valid = false;
+                        break;
+                    }
+                    stacks[next_i] = target_stack;
+                    stacks[j] = target_stack;
+                    break;
+                }
+                case END_ASYNC_FOR:
+                    next_stack = frame_bc_pop(frame_bc_pop(next_stack));
+                    stacks[next_i] = next_stack;
+                    break;
+                case PUSH_EXC_INFO:
+                    next_stack = frame_bc_push(next_stack, FRAME_BC_EXCEPT);
+                    stacks[next_i] = next_stack;
+                    break;
+                case POP_EXCEPT:
+                    next_stack = frame_bc_pop(next_stack);
+                    stacks[next_i] = next_stack;
+                    break;
+                case RETURN_VALUE:
+                case RAISE_VARARGS:
+                case RERAISE:
+                    break;
+                case PUSH_NULL:
+                    next_stack = frame_bc_push(next_stack, FRAME_BC_NULL);
+                    stacks[next_i] = next_stack;
+                    break;
+                case LOAD_GLOBAL:
+                    next_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
+                    if (oparg & 1) {
+                        next_stack = frame_bc_push(next_stack, FRAME_BC_NULL);
+                    }
+                    stacks[next_i] = next_stack;
+                    break;
+                case LOAD_ATTR:
+                    if (oparg & 1) {
+                        next_stack = frame_bc_pop(next_stack);
+                        next_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
+                        next_stack = frame_bc_push(next_stack, FRAME_BC_NULL);
+                    }
+                    stacks[next_i] = next_stack;
+                    break;
+                case SWAP:
+                    if (oparg < 1 || oparg > FRAME_BC_MAX_ENTRIES) {
+                        next_stack = FRAME_BC_OVERFLOWED;
+                    }
+                    else {
+                        next_stack = frame_bc_swap(next_stack, oparg);
+                    }
+                    stacks[next_i] = next_stack;
+                    break;
+                case COPY:
+                    if (oparg < 1 || oparg > FRAME_BC_MAX_ENTRIES) {
+                        next_stack = FRAME_BC_OVERFLOWED;
+                    }
+                    else {
+                        next_stack = frame_bc_push(next_stack, frame_bc_peek(next_stack, oparg));
+                    }
+                    stacks[next_i] = next_stack;
+                    break;
+                default:
+                {
+                    int delta = PyCompile_OpcodeStackEffect(opcode, oparg);
+                    if (delta == PY_INVALID_STACK_EFFECT) {
+                        valid = false;
+                        break;
+                    }
+                    while (delta < 0) {
+                        next_stack = frame_bc_pop(next_stack);
+                        delta++;
+                    }
+                    while (delta > 0) {
+                        next_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
+                        delta--;
+                    }
+                    stacks[next_i] = next_stack;
+                    break;
+                }
+            }
+            i = next_i;
+        }
+        unsigned char *scan = (unsigned char *)PyBytes_AS_STRING(code->co_exceptiontable);
+        unsigned char *end = scan + PyBytes_GET_SIZE(code->co_exceptiontable);
+        while (valid && scan < end) {
+            int start_offset, size, handler, depth_and_lasti;
+            scan = parse_varint(scan, &start_offset);
+            scan = parse_varint(scan, &size);
+            scan = parse_varint(scan, &handler);
+            scan = parse_varint(scan, &depth_and_lasti);
+            if (start_offset < 0 || start_offset >= bc_len ||
+                handler < 0 || handler >= bc_len)
+            {
+                valid = false;
+                break;
+            }
+            int level = depth_and_lasti >> 1;
+            int lasti = depth_and_lasti & 1;
+            if (stacks[start_offset] != FRAME_BC_UNINITIALIZED &&
+                stacks[handler] == FRAME_BC_UNINITIALIZED)
+            {
+                todo = 1;
+                int64_t target_stack = frame_bc_pop_to_level(stacks[start_offset], level);
+                if (lasti) {
+                    target_stack = frame_bc_push(target_stack, FRAME_BC_LASTI);
+                }
+                target_stack = frame_bc_push(target_stack, FRAME_BC_EXCEPT);
+                stacks[handler] = target_stack;
+            }
+        }
+    }
+    int best_word = -1;
+    /* Register-IR lowering may elide leading loads on a line (e.g.
+     * LOAD_FAST_BORROW before LOAD_ATTR), leaving bc_cur inside the line at a
+     * deeper stack than the statement's line start.  Walk back to the start of
+     * the line range in co_code so start_stack matches upstream's LINE stop. */
+    while (bc_cur > 0 && bc_lines[bc_cur] < 0) {
+        bc_cur--;
+    }
+    if (valid && stacks[bc_cur] >= 0) {
+        int64_t best_stack = FRAME_BC_OVERFLOWED;
+        int bc_best = -1;
+        int64_t start_stack = stacks[bc_cur];
+        for (int i = 0; i < bc_len; i++) {
+            if (bc_lines[i] == new_lineno &&
+                frame_bc_compatible_stack(start_stack, stacks[i]) &&
+                stacks[i] > best_stack)
+            {
+                best_stack = stacks[i];
+                bc_best = i;
+            }
+        }
+        if (bc_best >= 0) {
+            int bc_target = bc_best;
+            if (_PyOpcode_Deopt[units[bc_target].op.code] == END_FOR) {
+                bc_target++;
+                if (bc_target < bc_len &&
+                    _PyOpcode_Deopt[units[bc_target].op.code] == POP_ITER)
+                {
+                    bc_target++;
+                }
+            }
+            if (bc_target < bc_len) {
+                best_word = _PyCode_OffsetWord(
+                    code, bc_target * (int)sizeof(_Py_CODEUNIT));
+            }
+        }
+    }
+    PyMem_Free(bc_lines);
+    PyMem_Free(stacks);
+    return best_word;
+}
+
 /* A debugger transfer is a cold transaction over an observed register phase.
  * Prove the target's incoming owners and semantic protocol roots before
  * changing any home: a line number cannot create an iterator, handled
@@ -1640,6 +2024,34 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
             return -1;
         }
+        int unbound = 0;
+        for (int i = 0; i < code->co_nlocalsplus; i++) {
+            unbound += PyValue_IsNull(frame_at_line->slots[i]);
+        }
+        if (unbound) {
+            _PyInstr *before_pc = frame_at_line->instr_ptr;
+            _PyInstr *before_return = frame_at_line->return_pc;
+            int before_event = self->f_source_event;
+            uint64_t before_generation = self->f_lineno_generation;
+            const char *e = "assigning None to %d unbound local%s";
+            const char *s = (unbound == 1) ? "" : "s";
+            if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
+                return -1;
+            }
+            if (self->f_frame != frame_at_line ||
+                frame_at_line->instr_ptr != before_pc ||
+                frame_at_line->return_pc != before_return ||
+                self->f_source_event != before_event ||
+                self->f_lineno_generation != before_generation)
+            {
+                return 0;
+            }
+            for (int i = 0; i < code->co_nlocalsplus; i++) {
+                if (PyValue_IsNull(frame_at_line->slots[i])) {
+                    frame_at_line->slots[i] = PyValue_None;
+                }
+            }
+        }
         frame_at_line->return_pc = frame_at_line->instr_ptr;
         self->f_line_next = -1;
         self->f_lineno = 0;
@@ -1684,7 +2096,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     plan.stride = analysis.stride;
     plan.preserve = PyMem_Calloc(plan.stride, sizeof(uint64_t));
-    plan.restores = PyMem_Calloc((size_t)Py_MAX(analysis.nsave_columns, 1),
+    /* Reserve one extra restore slot for exiting an active except block. */
+    plan.restores = PyMem_Calloc((size_t)analysis.nsave_columns + 1,
                                  sizeof(*plan.restores));
     if (plan.preserve == NULL || plan.restores == NULL) {
         _PyFrameJump_PlanClear(&plan);
@@ -1739,8 +2152,29 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     int recipe = 0;
     if (current >= 0 && current < len) {
-        for (int i = 0; i < len; i++) {
+        int bc_cur = _PyCode_WordOffset(code, current) / (int)sizeof(_Py_CODEUNIT);
+        if (self->f_source_event >= 0) {
+            _PyIRObservationEvent cur_event;
+            _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &cur_event);
+            if (cur_event.offset >= 0) {
+                bc_cur = cur_event.offset / (int)sizeof(_Py_CODEUNIT);
+            }
+        }
+        int preferred = frame_preferred_bytecode_target(code, bc_cur, new_lineno);
+        if (preferred >= 0 && preferred < len) {
+            recipe = _PyFrameJump_Plan(self->f_frame, current, preferred, &analysis,
+                                       phase, &plan);
+            if (recipe > 0) {
+                best_addr = preferred;
+            }
+        }
+        for (int i = 0; best_addr < 0 && recipe >= 0 && i < len; i++) {
             if (lines[i] != new_lineno) {
+                continue;
+            }
+            if (preferred >= 0 && preferred < len &&
+                analysis.context[i] != analysis.context[preferred])
+            {
                 continue;
             }
             recipe = _PyFrameJump_Plan(self->f_frame, current, i, &analysis,
@@ -1752,19 +2186,21 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                 break;
             }
         }
+        _PyFrameJumpStoppedState source_target_phase =
+            phase.kind == _PY_FRAME_JUMP_PRE_WORD ? phase : source_phase;
         for (uint32_t j = 0;
              phase.kind != _PY_FRAME_JUMP_COMMITTED && best_addr < 0 &&
              recipe >= 0 && j < source.nrecords; j++) {
             _PyIRObservationEvent event;
             _PyIRObservation_Event(&source, j, &event);
-            if (event.line == new_lineno && event.handler < 0) {
+            if (event.line == new_lineno) {
                 recipe = _PyFrameJump_Plan(self->f_frame, current, event.to,
                                               &analysis,
-                                              source_phase,
+                                              source_target_phase,
                                               &plan);
                 if (recipe > 0) {
                     best_addr = event.to;
-                    selected_phase = source_phase;
+                    selected_phase = source_target_phase;
                     break;
                 }
             }
@@ -1865,13 +2301,13 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int nslots = code->co_framesize - FRAME_SPECIALS_SIZE;
     PyValue *retired = NULL;
     PyValue *restored_values = NULL;
-    size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores;
+    size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores + 1;
     if (count > SIZE_MAX / sizeof(PyValue)) {
         _PyFrameJump_PlanClear(&plan);
         PyErr_NoMemory();
         return -1;
     }
-    retired = PyMem_New(PyValue, Py_MAX(count, 1));
+    retired = PyMem_New(PyValue, Py_MAX(count, (size_t)1));
     restored_values = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
     if (retired == NULL || restored_values == NULL) {
         PyMem_Free(retired); PyMem_Free(restored_values);
@@ -1885,8 +2321,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         _PyFrameJumpRestore action = plan.restores[i];
         restored_values[i] = frame->slots[action.home];
         frame->slots[action.home] = PyValue_NULL;
-        retired[nretired++] = frame->slots[action.local];
-        frame->slots[action.local] = PyValue_NULL;
+        if (action.local >= 0) {
+            retired[nretired++] = frame->slots[action.local];
+            frame->slots[action.local] = PyValue_NULL;
+        }
     }
     int fixed = _PyCode_IRFixed(code);
     for (int slot = fixed; slot < nslots; slot++) {
@@ -1903,15 +2341,49 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
     }
     for (int i = 0; i < plan.nrestores; i++) {
-        frame->slots[plan.restores[i].local] = restored_values[i];
-        restored_values[i] = PyValue_NULL;
+        if (plan.restores[i].local >= 0) {
+            frame->slots[plan.restores[i].local] = restored_values[i];
+            restored_values[i] = PyValue_NULL;
+        }
+        else {
+            PyValue exc_val = restored_values[i];
+            restored_values[i] = PyValue_NULL;
+            PyThreadState *ts = PyThreadState_GET();
+            PyObject *old_exc = ts->exc_info->exc_value;
+            if (PyValue_IsNone(exc_val)) {
+                ts->exc_info->exc_value = NULL;
+                PyValue_CLOSE(exc_val);
+            }
+            else {
+                assert(PyValue_IsObject(exc_val) &&
+                       PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(exc_val)));
+                ts->exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_val);
+            }
+            if (old_exc != NULL) {
+                retired[nretired++] = PyValue_FromObjectSteal(old_exc);
+            }
+        }
     }
     PyMem_Free(restored_values);
     _PyFrameJump_PlanClear(&plan);
     /* Commit the continuation before any closing callback */
     self->f_lineno_generation++;
-    self->f_lineno = 0;
-    self->f_line_next = -1;
+    bool landing_differs =
+        PyCode_Addr2Line(code, _PyCode_WordOffset(code, best_addr)) != new_lineno;
+    if (landing_differs) {
+        /* Source-only lines (e.g. `pass`) and elided `END_FOR` targets land
+         * on the next real word whose own line differs from new_lineno.
+         * Keep f_lineno at new_lineno for immediate trace readback and seed
+         * f_line_next so the landing word still fires its own LINE event. */
+        self->f_lineno = new_lineno;
+        self->f_line_next = best_addr;
+        self->f_line_previous = new_lineno;
+        self->f_line_epoch = code->_co_monitoring ? code->_co_monitoring->line_epoch : 0;
+    }
+    else {
+        self->f_lineno = 0;
+        self->f_line_next = -1;
+    }
     self->f_frame->return_pc = _PyFrame_InstrAt(self->f_frame, best_addr);
     self->f_source_event = -1;
     self->f_source_event_error = -1;

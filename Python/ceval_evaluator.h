@@ -100,6 +100,12 @@ static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmaybe-musttail-local-addr"
 #endif
+#if !IR_OBSERVING
+/* File-scope shadow for functions without INSTRUCTION_STATS (IR_OUTLINED_FN
+ * and VM routines already switch via IR_OUTLINE_DISPATCH / close_dispatch /
+ * IR_ERROR_SWITCH / GEN_DISPATCH). */
+static const int ir_leaf_drained = 0;
+#endif
 #include "ceval_labels.h"
 #include "generated_rop_cases.c.h"
 #include "ceval_routines.h"
@@ -175,6 +181,7 @@ close_parked(PyThreadState *tstate)
 IR_TAIL_FN(close_dispatch)
 {
     close_parked(tstate);
+    IR_SWITCH_TO_OBSERVING();
     /* The cold exit of an outlined region that compiled code ran: the
      * frame goes back to its unit */
     IR_JIT_SWITCH();
@@ -221,6 +228,7 @@ _PyEval_ThrowFrame(Py_IR_TAIL_PARAMS)
 Py_IR_TAIL_CC PyValue
 IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 {
+    IR_SWITCH_TO_OBSERVING();
 #if !IR_OBSERVING && defined(_PY_JIT_SUPPORTED)
     if (frame->owner != FRAME_OWNED_BY_INTERPRETER) {
         IR_JIT_SWITCH();
@@ -335,6 +343,7 @@ _PyEval_JitInterpret(Py_IR_TAIL_PARAMS)
 {
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_INTERPRET);
+    IR_SWITCH_TO_OBSERVING();
     int opcode;
     DISPATCH_INTERP();
 }
@@ -347,6 +356,7 @@ _PyEval_JitDiverted(Py_IR_TAIL_PARAMS)
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_DIVERTED);
     _PyJit_DivertReached(frame);
+    IR_SWITCH_TO_OBSERVING();
     int opcode;
     DISPATCH_INTERP();
 }
@@ -361,6 +371,7 @@ _PyEval_JitMiss(Py_IR_TAIL_PARAMS)
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_MISS);
     _PyJit_MissReached(frame, next_instr);
+    IR_SWITCH_TO_OBSERVING();
     int generic = _PyJit_GenericOf(IR_HANDLER(ir_word));
     Py_MUSTTAIL return ir_tail_table[generic](tstate, frame, next_instr, ir_word);
 }

@@ -111,9 +111,34 @@ has_events(int handler)
 }
 
 static inline bool
+is_monitored_jump(PyCodeObject *code, int i)
+{
+    int offset = _PyCode_WordOffset(code, i);
+    int nunits = (int)Py_SIZE(code);
+    int u = offset / (int)sizeof(_Py_CODEUNIT);
+    if (offset < 0 || u >= nunits) {
+        return false;
+    }
+    _Py_CODEUNIT *units = _PyCode_CODE(code);
+    int opcode = _PyOpcode_Deopt[units[u].op.code];
+    while (opcode == EXTENDED_ARG && u + 1 < nunits) {
+        u++;
+        opcode = _PyOpcode_Deopt[units[u].op.code];
+    }
+    return opcode == JUMP_FORWARD || opcode == JUMP_BACKWARD;
+}
+
+static inline bool
 word_has_events(PyCodeObject *code, int i)
 {
-    return has_events(base_handler(code, i));
+    int handler = base_handler(code, i);
+    if (!has_events(handler)) {
+        return false;
+    }
+    if (_PyIR_PrimaryEvent[handler] == PY_MONITORING_EVENT_JUMP) {
+        return is_monitored_jump(code, i);
+    }
+    return true;
 }
 
 /* The event of the word's tools[] slot (the one local event of its family),
@@ -263,6 +288,27 @@ static int
 event_offset(PyCodeObject *code, int word, int event)
 {
     int offset = _PyCode_WordOffset(code, word);
+    if (event == PY_MONITORING_EVENT_RAISE ||
+        event == PY_MONITORING_EVENT_PY_UNWIND)
+    {
+        /* Upstream reports next_instr - 1 (last cache word of the failing
+         * bytecode instruction) on error unwinding.  FOR_ITER StopIteration
+         * exhaustion reports FOR_ITER's own offset. */
+        int nunits = (int)Py_SIZE(code);
+        int u = offset / (int)sizeof(_Py_CODEUNIT);
+        if (offset >= 0 && u < nunits) {
+            _Py_CODEUNIT *units = _PyCode_CODE(code);
+            int opcode = _PyOpcode_Deopt[units[u].op.code];
+            while (opcode == EXTENDED_ARG && u + 1 < nunits) {
+                u++;
+                opcode = _PyOpcode_Deopt[units[u].op.code];
+            }
+            if (opcode != FOR_ITER) {
+                return (u + _PyOpcode_Caches[opcode]) * (int)sizeof(_Py_CODEUNIT);
+            }
+        }
+        return offset;
+    }
     if (event != PY_MONITORING_EVENT_BRANCH_LEFT &&
         event != PY_MONITORING_EVENT_BRANCH_RIGHT) {
         return offset;
@@ -278,6 +324,79 @@ event_offset(PyCodeObject *code, int word, int event)
         u += 1 + _PyOpcode_Caches[opcode];
     }
     return offset;
+}
+
+/* Preserve the original CPython bytecode destination offset for JUMP and
+ * BRANCH_LEFT/BRANCH_RIGHT even when register-IR lowering elides a target
+ * LOAD_FAST_BORROW / STORE_FAST / END_FOR / POP_ITER instruction. */
+static int
+event_dest_offset(PyCodeObject *code, int src_word, int dest_word, int event)
+{
+    int src_off = event_offset(code, src_word, event);
+    int nunits = (int)Py_SIZE(code);
+    int u = src_off / (int)sizeof(_Py_CODEUNIT);
+    if (src_off >= 0 && u < nunits) {
+        _Py_CODEUNIT *units = _PyCode_CODE(code);
+        int opcode = _PyOpcode_Deopt[units[u].op.code];
+        int oparg = units[u].op.arg;
+        if (opcode == EXTENDED_ARG) {
+            oparg = 0;
+            while (opcode == EXTENDED_ARG && u + 1 < nunits) {
+                oparg = (oparg << 8) | units[u].op.arg;
+                u++;
+                opcode = _PyOpcode_Deopt[units[u].op.code];
+            }
+            oparg = (oparg << 8) | units[u].op.arg;
+        }
+        else {
+            int shift = 8;
+            for (int k = u - 1; k >= 0 && units[k].op.code == EXTENDED_ARG; k--) {
+                oparg |= units[k].op.arg << shift;
+                shift += 8;
+            }
+        }
+        int next_u = u + 1 + _PyOpcode_Caches[opcode];
+        if (event == PY_MONITORING_EVENT_JUMP) {
+            if (opcode == JUMP_FORWARD && next_u + oparg <= nunits) {
+                return (next_u + oparg) * (int)sizeof(_Py_CODEUNIT);
+            }
+            if (opcode == JUMP_BACKWARD && next_u - oparg >= 0) {
+                return (next_u - oparg) * (int)sizeof(_Py_CODEUNIT);
+            }
+        }
+        else if (event == PY_MONITORING_EVENT_BRANCH_RIGHT) {
+            if (IS_CONDITIONAL_JUMP_OPCODE(opcode) && next_u + oparg <= nunits) {
+                return (next_u + oparg) * (int)sizeof(_Py_CODEUNIT);
+            }
+            if (opcode == FOR_ITER) {
+                int dst_u = next_u + oparg;
+                if (dst_u < nunits && _PyOpcode_Deopt[units[dst_u].op.code] == END_FOR) {
+                    dst_u++;
+                }
+                if (dst_u < nunits && _PyOpcode_Deopt[units[dst_u].op.code] == POP_ITER) {
+                    dst_u++;
+                }
+                if (dst_u <= nunits) {
+                    return dst_u * (int)sizeof(_Py_CODEUNIT);
+                }
+            }
+        }
+        else if (event == PY_MONITORING_EVENT_BRANCH_LEFT) {
+            if (IS_CONDITIONAL_JUMP_OPCODE(opcode)) {
+                int dst_u = next_u;
+                if (dst_u < nunits && _PyOpcode_Deopt[units[dst_u].op.code] == NOT_TAKEN) {
+                    dst_u++;
+                }
+                if (dst_u <= nunits) {
+                    return dst_u * (int)sizeof(_Py_CODEUNIT);
+                }
+            }
+            if (opcode == FOR_ITER && next_u <= nunits) {
+                return next_u * (int)sizeof(_Py_CODEUNIT);
+            }
+        }
+    }
+    return _PyCode_WordOffset(code, dest_word);
 }
 
 /* Does `event` at word index i of code live in monitoring->left_tools? */
@@ -666,7 +785,7 @@ sanity_check_instrumentation(PyCodeObject *code)
         }
         if (data->tools) {
             uint8_t local_tools = data->tools[i];
-            if (has_events(base)) {
+            if (word_has_events(code, i)) {
                 int event = primary_event(code, i);
                 CHECK((active_monitors.tools[event] & local_tools) == local_tools);
             }
@@ -1277,7 +1396,27 @@ call_instrumentation_vector_context(
         assert(tool >= 0 && tool < 8);
         assert(tools & (1 << tool));
         tools ^= (1 << tool);
+        PyValue saved_arg2 = PyValue_NULL;
+        bool swapped_arg2 = false;
+        if (tool == PY_MONITORING_SYS_TRACE_ID &&
+            event == PY_MONITORING_EVENT_JUMP &&
+            nargs >= 3 && PyValue_IsInlineInt(PyValue_Borrow(callargs[2])))
+        {
+            int bc_to = (int)PyValue_InlineInt64(PyValue_Borrow(callargs[2]));
+            int w = _PyCode_OffsetWord(code, bc_to);
+            if (w >= 0 && w < (int)_PyCode_IRSize(code)) {
+                int word_to = _PyCode_WordOffset(code, w);
+                if (word_to != bc_to) {
+                    saved_arg2 = callargs[2];
+                    callargs[2] = PyValue_FromInt64(word_to);
+                    swapped_arg2 = true;
+                }
+            }
+        }
         int res = call_one_instrument(interp, tstate, callargs, nargsf, tool, event, context);
+        if (swapped_arg2) {
+            callargs[2] = saved_arg2;
+        }
         if (res == 0) {
             /* Nothing to do */
         }
@@ -1463,6 +1602,7 @@ source_line_event(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 goto error;
             }
             if (observer_redirected(frame, before)) {
+                object->f_lineno = 0;
                 return 1;
             }
         }
@@ -1500,6 +1640,7 @@ source_line_event(PyThreadState *tstate, _PyInterpreterFrame *frame,
             _PyEval_StartTheWorld(interp);
         }
         if (observer_redirected(frame, before)) {
+            object->f_lineno = 0;
             return 1;
         }
     }
@@ -1657,7 +1798,7 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
             ? PY_MONITORING_EVENT_BRANCH_RIGHT : PY_MONITORING_EVENT_BRANCH_LEFT;
         if (get_tools_for_instruction(code, tstate->interp, from, event)) {
             PyValue args[4] = {PyValue_NULL, PyValue_NULL, PyValue_NULL,
-                              PyValue_FromInt64(_PyCode_WordOffset(code, dest_offset(frame, next)))};
+                              PyValue_FromInt64(event_dest_offset(code, from, dest_offset(frame, next), event))};
             _PyIRObserverSpec context = {frame, site, next, before.generation,
                 event, _PY_IR_OBSERVER_POST_COMMITTED,
                 _PyIR_EDGE_TAKEN, UINT32_MAX};
@@ -1716,7 +1857,7 @@ _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyIRObserverSpec context = {frame, site, next, before.generation,
         event, _PY_IR_OBSERVER_POST_COMMITTED, edge, UINT32_MAX};
     PyValue args[4] = {PyValue_NULL, PyValue_NULL, PyValue_NULL,
-                      PyValue_FromInt64(_PyCode_WordOffset(code, dest_offset(frame, next)))};
+                      PyValue_FromInt64(event_dest_offset(code, instr_offset(frame, reported_source), dest_offset(frame, next), event))};
     if (call_instrumentation_vector_context(site, tstate, event, frame,
                                             reported_source, 3, args, &context)) {
         return (_PyIRObserverResult){-1, frame->instr_ptr};
@@ -1756,7 +1897,7 @@ _Py_call_instrumentation_jump(
     if (get_tools_for_instruction(code, tstate->interp,
                                   instr_offset(frame, instr), event))
     {
-        int to = _PyCode_WordOffset(code, dest_offset(frame, dest));
+        int to = event_dest_offset(code, instr_offset(frame, src), dest_offset(frame, dest), event);
         PyValue args[4] = { PyValue_NULL, PyValue_NULL, PyValue_NULL,
                             PyValue_FromInt64(to) };
         ObserverRedirectState before = observer_redirect_state(frame);
@@ -1858,6 +1999,7 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
         PyFrameObject *object = frame->frame_obj;
         int expected = object->f_line_next;
         object->f_line_next = -1;
+        object->f_lineno = 0;
         if (expected == i) {
             /* A new epoch gets a fresh landing LINE, without replaying the
              * source edge that preceded reconfiguration. */
@@ -1900,9 +2042,14 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
         goto done;
     }
     if (prev_line == line) {
-        /* The word after a Resume reports its line even on the Resume's
-         * line, as upstream's, where RESUME never carries the LINE event */
-        if (_PyIR_HandlerFamily[base_handler(code, prev_index)] != IR_FAMILY_Resume) {
+        /* Upstream quickens uninstrumented entry RESUME (oparg == 0) to
+         * RESUME_CHECK, suppressing a redundant LINE event on one-line
+         * functions when PY_START is inactive.  Keep same-line LINE events
+         * when Resume is observed or is a post-yield Resume (oparg > 0). */
+        if (_PyIR_HandlerFamily[base_handler(code, prev_index)] != IR_FAMILY_Resume ||
+            (_PyCode_InstrOparg(code, prev_index) == 0 &&
+             !is_observed_as(code, prev_index, _PyIR_OBSERVE_EVENTS)))
+        {
             goto done;
         }
     }
@@ -2341,7 +2488,7 @@ update_instrumentation_data(PyCodeObject *code, PyInterpreterState *interp)
             const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
             if ((fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
                 !(fmt->flags & _PyIR_NAMES_TARGET) &&
-                !has_events(handler) &&
+                !word_has_events(code, event.from) &&
                 !(_PyIR_HandlerFlags[handler] & _PyIR_H_SAVES_IP))
             {
                 source_ingress = true;
@@ -2456,7 +2603,7 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
     for (int i = _PyCode_FirstTraceable(code), length; i < code_len; i += length) {
         length = instr_length(code, i);
         int base = base_handler(code, i);
-        if (has_events(base)) {
+        if (word_has_events(code, i)) {
             int event = primary_event(code, i);
             assert(event >= 0);
             uint8_t removed_tools = removed_events.tools[event];
@@ -3720,7 +3867,7 @@ branch_word(PyCodeObject *code, int offset)
     }
     for (int w = first; w < (int)code->_co_exec->nwords &&
                         _PyCode_WordOffset(code, w) == start; w += _PyCode_InstrLength(code, w)) {
-        if (has_events(base_handler(code, w)) || has_left(base_handler(code, w))) {
+        if (word_has_events(code, w) || has_left(base_handler(code, w))) {
             return w;
         }
     }
@@ -3760,7 +3907,7 @@ branch_handler_vectorcall(
         return disable;
     }
     int base = base_handler(code, src_offset);
-    if (!(has_events(base) && code->_co_monitoring != NULL &&
+    if (!(word_has_events(code, src_offset) && code->_co_monitoring != NULL &&
           location_observed(code->_co_monitoring, src_offset))) {
         /* Already disabled */
         return disable;
@@ -3867,9 +4014,10 @@ typedef struct {
 /* The tuple of three word indices of code, as byte offsets into co_code */
 static PyObject *
 int_triple(PyCodeObject *code, int a, int b, int c) {
-    a = event_offset(code, a, PY_MONITORING_EVENT_BRANCH_LEFT);
-    b = _PyCode_WordOffset(code, b);
-    c = _PyCode_WordOffset(code, c);
+    int src = a;
+    a = event_offset(code, src, PY_MONITORING_EVENT_BRANCH_LEFT);
+    b = event_dest_offset(code, src, b, PY_MONITORING_EVENT_BRANCH_LEFT);
+    c = event_dest_offset(code, src, c, PY_MONITORING_EVENT_BRANCH_RIGHT);
     PyObject *obja = PyLong_FromLong(a);
     PyObject *objb = NULL;
     PyObject *objc = NULL;

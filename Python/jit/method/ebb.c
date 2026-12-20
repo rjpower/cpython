@@ -10,6 +10,7 @@
 
 #include "Python.h"
 #include "pycore_ceval.h"
+#include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_finalizer_queue.h"
 #include "pycore_interpframe.h"
 #include "jit_ir.h"
@@ -171,6 +172,38 @@ ebb_invalidate_memory(MJEbbState *ebb, int clear_slots)
         }
     }
     ebb->nfields = out;
+}
+
+/* On own.Close, arbitrary __del__ / weakref callbacks can mutate fixed locals
+ * (f_locals) and mutable heap fields, so clear all fixed locals and counted or
+ * owned temporary slots while preserving constant and proven-uncounted private
+ * temporary slots (never exposed to f_locals and never V66-owned). */
+static void
+ebb_invalidate_on_close(MJBlockEmit *be)
+{
+    MJEbbState *ebb = be->ebb;
+    if (ebb == NULL) {
+        return;
+    }
+    int nfixed = (be->m->code != NULL)
+        ? _PyCode_IRFixed(be->m->code) : MJ_EBB_MAX_SLOTS;
+    const _PyJitIR *ir = be_block(be)->ir;
+    uint8_t new_used = 0;
+    for (uint8_t s = 0; s < ebb->nslots_used; s++) {
+        _PyJitRef r = ebb->slot_val[s];
+        if ((int)s >= nfixed && r != _PyJIT_NO_REF && r < ir->nins &&
+            (ir->ins[r].op == _PyJIT_OP_trace_Const ||
+             (ir->ins[r].own == _PyJIT_OWN_NONE &&
+              (_PyMethodJit_EbbFlags(ebb, r) & MJ_FACT_UNCOUNTED) != 0)))
+        {
+            new_used = (uint8_t)(s + 1);
+        }
+        else {
+            ebb->slot_val[s] = _PyJIT_NO_REF;
+        }
+    }
+    ebb->nslots_used = new_used;
+    ebb_invalidate_memory(ebb, 0);
 }
 
 static void
@@ -620,7 +653,7 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
         mj_block_record_close_ip(be, r, be->py_word);
     }
     if (be->ebb != NULL) {
-        ebb_invalidate_memory(be->ebb, 1);
+        ebb_invalidate_on_close(be);
         be->ebb->had_effect = 1;
     }
 }

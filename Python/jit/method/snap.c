@@ -104,6 +104,9 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
         return 0;
     }
     if (op == _PyJIT_OP_own_Close) {
+        if (!_PyJitClose_MayInvokeDealloc(ins)) {
+            return 0;
+        }
         return mj_snap_close_noop_kind(ir, b, facts, k, zero_load) == 0;
     }
     if (op == _PyJIT_OP_obj_AddressAt) {
@@ -260,19 +263,12 @@ mj_snap_build_block_barriers(MJMethod *m, const MJBlock *b,
 }
 
 static int
-mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
-                   int nfixed, int nslots, MJSnapBlockPlan *bp)
+mj_snap_scan_block_guards(const MJBlock *b, int nfixed, int nslots)
 {
-    _PyJitIR *ir = b->ir;
+    const _PyJitIR *ir = b->ir;
     uint32_t nins = ir->nins;
-    assert(b->nguards == ir->nsnaps);
-    if (b->is_cold || nins == 0 || b->nguards == 0 ||
-        b->nguards != ir->nsnaps || b->nguards > MJ_MAX_BLOCK_GUARDS)
-    {
-        return 0;
-    }
-
     int has_temp_store = 0;
+    int has_close = 0;
     int32_t guard_at[MJ_MAX_BLOCK_GUARDS];
     for (uint16_t g = 0; g < b->nguards; g++) {
         if (_PyMethodJit_GuardSnap(b, g)->nhomes != 0) {
@@ -288,6 +284,9 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
             }
             guard_at[ins->snap] = (int32_t)k;
         }
+        if (ins->op == _PyJIT_OP_own_Close) {
+            has_close = 1;
+        }
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl) &&
             sl >= nfixed && sl < nslots)
@@ -295,7 +294,44 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
             has_temp_store = 1;
         }
     }
-    if (!has_temp_store) {
+    return has_temp_store || has_close;
+}
+
+static int
+mj_snap_close_aliases_val(const _PyJitIR *ir, const _PyJitIns *jins,
+                          uint32_t k, _PyJitRef val_k, _PyJitRef val_owner,
+                          const _PyJitRef *owner_of)
+{
+    if (jins->op != _PyJIT_OP_own_Close || jins->nargs < 1) {
+        return 0;
+    }
+    _PyJitRef cv = _PyJitIR_Operands(ir, jins)[0];
+    if (cv == val_k) {
+        return 1;
+    }
+    if (val_owner != _PyJIT_NO_REF &&
+        ((cv < k && owner_of[cv] == val_owner) ||
+         (cv >= k && cv < ir->nins &&
+          ir->ins[cv].op == _PyJIT_OP_val_FromObject)))
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
+                   int nfixed, int nslots, MJSnapBlockPlan *bp)
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    assert(b->nguards == ir->nsnaps);
+    if (b->is_cold || nins == 0 ||
+        b->nguards != ir->nsnaps || b->nguards > MJ_MAX_BLOCK_GUARDS)
+    {
+        return 0;
+    }
+    if (!mj_snap_scan_block_guards(b, nfixed, nslots)) {
         return 0;
     }
 
@@ -303,10 +339,11 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
     uint8_t *is_barrier = _PyJitZone_Alloc(&m->zone, (size_t)nins);
     uint8_t *store_starts_zero = _PyJitZone_Alloc(&m->zone, (size_t)nins);
     uint8_t *skip_ins = _PyJitZone_Alloc(&m->zone, (size_t)nins);
-    MJSnapGuardBuf *gbuf = _PyJitZone_Alloc(
-        &m->zone, (size_t)b->nguards * sizeof(MJSnapGuardBuf));
+    MJSnapGuardBuf *gbuf = (b->nguards > 0)
+        ? _PyJitZone_Alloc(&m->zone, (size_t)b->nguards * sizeof(MJSnapGuardBuf))
+        : NULL;
     if (zero_load == NULL || is_barrier == NULL || store_starts_zero == NULL ||
-        skip_ins == NULL || gbuf == NULL)
+        skip_ins == NULL || (b->nguards > 0 && gbuf == NULL))
     {
         return -1;
     }
@@ -314,7 +351,9 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
     memset(is_barrier, 0, (size_t)nins);
     memset(store_starts_zero, 0, (size_t)nins);
     memset(skip_ins, 0, (size_t)nins);
-    memset(gbuf, 0, (size_t)b->nguards * sizeof(MJSnapGuardBuf));
+    if (gbuf != NULL) {
+        memset(gbuf, 0, (size_t)b->nguards * sizeof(MJSnapGuardBuf));
+    }
 
     uint32_t nskipped = 0;
     mj_snap_build_block_barriers(m, b, kz_in, nfixed, nslots,
@@ -429,9 +468,12 @@ mj_snap_plan_block(MJMethod *m, MJBlock *b, const uint64_t kz_in[2],
                 k_next = j;
                 break;
             }
+            if (mj_snap_close_aliases_val(ir, jins, k, val_k, val_owner, owner_of)) {
+                break;
+            }
             if (jins->snap != _PyJIT_NO_SNAP) {
                 uint16_t g = jins->snap;
-                if (gbuf[g].nhomes >= MJ_SNAP_MAX_HOMES) {
+                if (gbuf == NULL || gbuf[g].nhomes >= MJ_SNAP_MAX_HOMES) {
                     can_defer = 0;
                     break;
                 }
@@ -525,11 +567,11 @@ _PyMethodSnap_BuildPlan(MJMethod *m, const uint8_t *reachable,
     }
 
     uint32_t nb = m->nblocks;
-    /* Fast exit if no reachable hot block has guards. */
+    /* Fast exit if no reachable hot block has any IR instructions. */
     int any_cand = 0;
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (reachable[bi] && !m->blocks[bi].is_cold &&
-            m->blocks[bi].nguards > 0 && m->blocks[bi].ir->nins > 0)
+            m->blocks[bi].ir->nins > 0)
         {
             any_cand = 1;
             break;

@@ -1,0 +1,35 @@
+# syntax=docker/dockerfile:1
+# Shared base image for PyJIT vs local CPython `main` (3.16 BOLT) containerized
+# benchmarks. Copies the local-main CPython 3.16 BOLT installation from
+# `pyjit-upstream-main` (built with the same Ubuntu 26.04 + Clang 21 + Full-LTO
+# + PGO + BOLT 21 toolchain as `tj95-bolt`) into `/opt/upstream-main`.
+
+ARG UPSTREAM_MAIN_IMAGE=pyjit-upstream-main:latest
+FROM ${UPSTREAM_MAIN_IMAGE} AS upstream-main
+
+FROM pyjit-ports-base:latest
+
+USER root
+
+ENV UV_NO_CACHE=1 \
+    UPSTREAM_PYTHON=/opt/upstream-main/bin/python3.16 \
+    PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 \
+    PYO3_USE_STABLE_ABI_FORWARD_COMPATIBILITY=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libmpdec4 \
+    && rm -rf /var/lib/apt/lists/* && \
+    curl -LsSf https://astral.sh/uv/0.13.5/install.sh \
+      | env UV_INSTALL_DIR=/usr/local/bin INSTALLER_NO_MODIFY_PATH=1 sh && \
+    mkdir -p /bench /tmp/bench-cache && \
+    chown -R 1001:1001 /bench /tmp/bench-cache
+
+COPY --from=upstream-main /opt/upstream-main /opt/upstream-main
+
+RUN chmod -R a+rX /opt/upstream-main && \
+    /opt/upstream-main/bin/python3.16 -c "import sys; print('upstream-main:', sys.version, sys._git)"
+
+ARG BUILDER_UID=1001
+ARG BUILDER_GID=1001
+USER ${BUILDER_UID}:${BUILDER_GID}
+WORKDIR /bench

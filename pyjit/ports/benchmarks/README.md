@@ -1,14 +1,17 @@
 # PyJIT Containerized Real-World Benchmark Suite
 
-Reproducible, minimal-privilege Docker benchmark suite comparing **PyJIT 3.16** (`tj95-pgo-prefix`, Clang 21 ThinLTO+PGO+mimalloc) head-to-head against **official Upstream CPython 3.15.1** (Clang 23.1.3 + tail-call interpreter + Full-LTO + PGO + BOLT + mimalloc via `uv 0.13.5`) across 8 realistic production workloads using identical pinned pure-Python and native C/C++/Rust/Cython/Fortran extensions.
+Reproducible, minimal-privilege Docker benchmark suite comparing **PyJIT 3.16** (`tj95-pgo-prefix`, Clang 21 + Full-LTO + PGO + BOLT 21 + mimalloc) head-to-head against our **local CPython `main` (3.16)** built from the exact local git commit (`/home/power/code/cpython`) using the **identical Ubuntu 26.04 + Clang 21 + LLD 21 + Full-LTO + PGO + BOLT 21 (`-hugify`) + mimalloc** toolchain across 8 realistic production workloads using identical pinned pure-Python and native C/C++/Rust/Cython/Fortran extensions. Legacy `--upstream-mode cpython315` (official CPython 3.15.1 via `uv`) is preserved for historical comparisons.
 
 ## Architecture & Minimal-Privilege Execution
 
+- **Unified local-`main` upstream image (`Dockerfile.upstream-main`)**:
+  - Packages `git archive HEAD` from `--upstream-repo` (`/home/power/code/cpython`, read-only; never scans `.worktrees/`) into `cpython-main.tar.gz`, compiles it out-of-tree inside `pyjit-cpython-bolt:latest` with Clang 21 + Full-LTO + PGO + BOLT 21 (`-hugify`) + mimalloc + tail-call-interp into `/opt/upstream-main`, and records `/opt/upstream-main/PROVENANCE.json`.
 - **Shared base images**:
-  - `Dockerfile.bench-base` (`FROM pyjit-ports-base:latest`): installs `uv 0.13.5` and pre-installs official Upstream CPython 3.15.1 once into `/opt/uv-python`.
-  - `Dockerfile.bench-fortran` (`FROM pyjit-ports-fortran:latest`): adds `gfortran`/OpenBLAS/LAPACK and copies `uv 0.13.5` + `/opt/uv-python` from `pyjit-bench-base`.
+  - **Local `main` (default)**: `Dockerfile.bench-base-main` (`FROM pyjit-ports-base:latest`, copies `/opt/upstream-main` from `pyjit-upstream-main:<short_sha>`) and `Dockerfile.bench-fortran-main` (`FROM pyjit-ports-fortran:latest`).
+  - **Legacy CPy 3.15.1 reference**: `Dockerfile.bench-base` and `Dockerfile.bench-fortran` (`uv python install 3.15.1` into `/opt/uv-python`).
 - **Per-benchmark images** (`{name}/Dockerfile`):
-  - Creates `/opt/upstream-venv` (Upstream CPython 3.15.1) and `/opt/pyjit-venv` (PyJIT 3.16) with identical pinned package versions.
+  - Parameterized via `BENCH_BASE_IMAGE`, `UPSTREAM_PYTHON`, and `UPSTREAM_VENV_PREF` (defaulting to `/opt/upstream-main/bin/python3.16`, tagged `pyjit-bench-<name>:main-<short_sha>` and `:main`).
+  - Creates `/opt/upstream-venv` (local CPython `main`) and `/opt/pyjit-venv` (PyJIT 3.16) with identical pinned package versions.
   - Uses BuildKit `--build-context wheelhouse=... --build-context pyjit=...` (plus `--build-context arrow_cpp=...` for `etl_parquet_pipeline`) with read-only build mounts (`--mount=type=bind,from=...`) so zero host wheel copies are baked into build contexts.
 - **Minimal-privilege runtime**:
   Every benchmark container runs strictly non-root with dropped Linux capabilities, no privilege escalation, pinned quiet CPU core, and read-only host mounts:

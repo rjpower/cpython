@@ -1,0 +1,138 @@
+# syntax=docker/dockerfile:1
+# Unified local-main CPython 3.16 BOLT builder image for Real-8 & Showcase
+# upstream baselines.
+#
+# Builds our exact local `main` git commit (packaged via `git archive` into
+# `cpython-main.tar.gz` so the host checkout is never modified and `.worktrees/`
+# is never sent to Docker) using the same Ubuntu 26.04 + Clang 21 + LLD 21 +
+# Full-LTO + PGO + BOLT 21 (-hugify) + mimalloc toolchain as `tj95-bolt`.
+#
+# Usage (via run_benchmarks.py or run_bench_suite.py):
+#   tmpdir=$(mktemp -d)
+#   git -C /home/power/code/cpython archive --format=tar.gz \
+#       --prefix=cpython-main/ HEAD -o "$tmpdir/cpython-main.tar.gz"
+#   sha=$(git -C /home/power/code/cpython rev-parse HEAD)
+#   short=$(git -C /home/power/code/cpython rev-parse --short=11 HEAD)
+#   docker build -f pyjit/ports/benchmarks/Dockerfile.upstream-main \
+#       --build-arg UPSTREAM_GIT_SHA="$sha" \
+#       --build-arg UPSTREAM_GIT_SHORT="$short" \
+#       -t "pyjit-upstream-main:${short}" \
+#       -t "pyjit-upstream-main:latest" \
+#       "$tmpdir"
+#   rm -rf "$tmpdir"
+#
+# Optional fast-path when a compatible host-built prefix already exists:
+#   docker build -f pyjit/ports/benchmarks/Dockerfile.upstream-main \
+#       --target from-prefix \
+#       --build-context upstream_prefix=/path/to/main-bolt-prefix \
+#       -t "pyjit-upstream-main:${short}" .
+
+FROM pyjit-cpython-bolt:latest AS builder
+
+ARG UPSTREAM_PREFIX=/opt/upstream-main
+ARG UPSTREAM_GIT_SHA=unknown
+ARG UPSTREAM_GIT_SHORT=unknown
+ARG UPSTREAM_GIT_BRANCH=heads/main
+ARG UPSTREAM_GIT_TAG=
+ARG BUILD_JOBS=8
+ARG ENABLE_HUGIFY=1
+ARG PGO_TASK="-m test --pgo -j 8"
+
+# Ensure system libmpdec-dev is present so CPython 3.16 builds _decimal cleanly.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libmpdec-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY cpython-main.tar.gz /tmp/cpython-main.tar.gz
+
+RUN <<'EOF'
+set -eux
+mkdir -p /tmp/src /tmp/build-main "${UPSTREAM_PREFIX}"
+tar -xzf /tmp/cpython-main.tar.gz -C /tmp/src --strip-components=1
+rm -f /tmp/cpython-main.tar.gz
+
+BOLT_SKIP="_PyEval_EvalFrameDefault,sre_ucs1_match/1,sre_ucs2_match/1,sre_ucs4_match/1,sre_ucs1_match.lto_priv.0/1,sre_ucs2_match.lto_priv.0/1,sre_ucs4_match.lto_priv.0/1"
+BOLT_INST="-update-debug-sections -skip-funcs=${BOLT_SKIP}"
+BOLT_APPLY="-update-debug-sections -skip-funcs=${BOLT_SKIP} -reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -icf=none -inline-all -split-eh -reorder-functions-use-hot-size -peepholes=none -jump-tables=aggressive -inline-ap -indirect-call-promotion=all -dyno-stats -use-gnu-stack"
+HUGIFY_USED=0
+if [ "${ENABLE_HUGIFY}" = "1" ] && [ -f /usr/lib/llvm-21/lib/libbolt_rt_hugify.a ]; then
+  BOLT_APPLY="${BOLT_APPLY} -hugify -runtime-hugify-lib=/usr/lib/llvm-21/lib/libbolt_rt_hugify.a"
+  HUGIFY_USED=1
+fi
+
+cd /tmp/build-main
+/tmp/src/configure \
+  --prefix="${UPSTREAM_PREFIX}" \
+  CC=clang-21 \
+  CXX=clang++-21 \
+  LDFLAGS="-fuse-ld=lld-21" \
+  --enable-optimizations \
+  --with-lto=full \
+  --enable-bolt \
+  --with-mimalloc \
+  --with-tail-call-interp \
+  "BOLT_INSTRUMENT_FLAGS=${BOLT_INST}" \
+  "BOLT_APPLY_FLAGS=${BOLT_APPLY}" \
+  "PROFILE_TASK=${PGO_TASK}"
+
+make -j"${BUILD_JOBS}" \
+  GITVERSION="echo ${UPSTREAM_GIT_SHORT}" \
+  GITTAG="echo ${UPSTREAM_GIT_TAG}" \
+  GITBRANCH="echo ${UPSTREAM_GIT_BRANCH}"
+
+make install \
+  GITVERSION="echo ${UPSTREAM_GIT_SHORT}" \
+  GITTAG="echo ${UPSTREAM_GIT_TAG}" \
+  GITBRANCH="echo ${UPSTREAM_GIT_BRANCH}"
+
+UPSTREAM_GIT_SHA="${UPSTREAM_GIT_SHA}" \
+UPSTREAM_GIT_SHORT="${UPSTREAM_GIT_SHORT}" \
+UPSTREAM_GIT_BRANCH="${UPSTREAM_GIT_BRANCH}" \
+HUGIFY_USED="${HUGIFY_USED}" \
+BOLT_APPLY="${BOLT_APPLY}" \
+"${UPSTREAM_PREFIX}/bin/python3.16" - <<'PYEOF'
+import datetime, json, os, subprocess, sys, sysconfig
+prov = {
+    "role": "upstream_main",
+    "git_sha": os.environ["UPSTREAM_GIT_SHA"],
+    "short_sha": os.environ["UPSTREAM_GIT_SHORT"],
+    "git_branch": os.environ["UPSTREAM_GIT_BRANCH"],
+    "sys_version": sys.version,
+    "sys_git": list(sys._git),
+    "prefix": sys.prefix,
+    "config_args": sysconfig.get_config_var("CONFIG_ARGS"),
+    "cc": sysconfig.get_config_var("CC"),
+    "clang_version": subprocess.check_output(["clang-21", "--version"], text=True).splitlines()[0],
+    "bolt_version": subprocess.check_output(["llvm-bolt", "--version"], text=True).strip(),
+    "hugify_enabled": os.environ["HUGIFY_USED"] == "1",
+    "bolt_apply_flags": os.environ["BOLT_APPLY"],
+    "built_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+out = os.path.join(sys.prefix, "PROVENANCE.json")
+with open(out, "w", encoding="utf-8") as f:
+    json.dump(prov, f, indent=2, sort_keys=True)
+    f.write("\n")
+print("Wrote", out, "sys._git=", prov["sys_git"])
+PYEOF
+
+chmod -R a+rX "${UPSTREAM_PREFIX}"
+rm -rf /tmp/src /tmp/build-main
+EOF
+
+# Optional fast target for wrapping an already-installed host prefix.
+# Pass `--target from-prefix --build-context upstream_prefix=/path/to/prefix`.
+FROM scratch AS upstream_prefix
+
+FROM ubuntu:26.04 AS from-prefix
+
+ARG UPSTREAM_PREFIX=/opt/upstream-main
+COPY --from=upstream_prefix / ${UPSTREAM_PREFIX}
+RUN chmod -R a+rX "${UPSTREAM_PREFIX}"
+LABEL org.pyjit.role="upstream-main-from-prefix"
+
+# Default final stage: clean image carrying only /opt/upstream-main
+FROM ubuntu:26.04 AS upstream-main
+
+ARG UPSTREAM_PREFIX=/opt/upstream-main
+COPY --from=builder ${UPSTREAM_PREFIX} ${UPSTREAM_PREFIX}
+LABEL org.pyjit.role="upstream-main"

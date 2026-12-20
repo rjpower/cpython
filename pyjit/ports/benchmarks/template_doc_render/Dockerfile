@@ -1,11 +1,14 @@
 # syntax=docker/dockerfile:1
-FROM pyjit-bench-base:latest
+ARG BENCH_BASE_IMAGE=pyjit-bench-base-main:latest
+FROM ${BENCH_BASE_IMAGE}
 
 ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix
+ARG UPSTREAM_PYTHON=/opt/upstream-main/bin/python3.16
+ARG UPSTREAM_VENV_PREF=system
 
 USER root
 
-RUN uv venv --python 3.15.1 /opt/upstream-venv && \
+RUN uv venv --python-preference "${UPSTREAM_VENV_PREF}" --python "${UPSTREAM_PYTHON}" /opt/upstream-venv && \
     CC=clang-21 CXX=clang++-21 \
     CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
     CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \

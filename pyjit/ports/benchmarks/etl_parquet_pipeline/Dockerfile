@@ -1,12 +1,22 @@
 # syntax=docker/dockerfile:1
-FROM pyjit-bench-base:latest
+ARG BENCH_BASE_IMAGE=pyjit-bench-base-main:latest
+FROM ${BENCH_BASE_IMAGE}
 
 ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix
+ARG UPSTREAM_PYTHON=/opt/upstream-main/bin/python3.16
+ARG UPSTREAM_VENV_PREF=system
 
 USER root
 
 RUN --mount=type=bind,from=arrow_cpp,target=/opt/arrow-cpp \
-    uv venv --python 3.15.1 /opt/upstream-venv && \
+    uv venv --python-preference "${UPSTREAM_VENV_PREF}" --python "${UPSTREAM_PYTHON}" /opt/upstream-venv && \
+    uv pip install --python /opt/upstream-venv/bin/python \
+      meson-python meson ninja cmake cython setuptools wheel packaging setuptools-scm && \
+    CC=gcc CXX=g++ \
+    CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
+      numpy==2.3.5 && \
     CMAKE_PREFIX_PATH=/opt/arrow-cpp \
     PYARROW_BUNDLE_ARROW_CPP=1 \
     PYARROW_CMAKE_GENERATOR=Ninja \
@@ -17,7 +27,8 @@ RUN --mount=type=bind,from=arrow_cpp,target=/opt/arrow-cpp \
     PYARROW_WITH_JSON=1 \
     PYARROW_WITH_CSV=1 \
     PYARROW_WITH_IPC=1 \
-    uv pip install --python /opt/upstream-venv/bin/python \
+    SETUPTOOLS_SCM_PRETEND_VERSION=23.0.1 \
+    uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation \
       pyarrow==23.0.1 && \
     CC=clang-21 CXX=clang++-21 \
     CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \

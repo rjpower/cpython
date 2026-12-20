@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
-FROM pyjit-bench-fortran:latest
+ARG BENCH_BASE_IMAGE=pyjit-bench-fortran-main:latest
+FROM ${BENCH_BASE_IMAGE}
 
 ARG PYJIT_PREFIX=/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/tj95-pgo-prefix
+ARG UPSTREAM_PYTHON=/opt/upstream-main/bin/python3.16
+ARG UPSTREAM_VENV_PREF=system
 
 USER root
 
@@ -10,7 +13,7 @@ ENV OPENBLAS_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
     NUMEXPR_NUM_THREADS=1
 
-RUN uv venv --python 3.15.1 /opt/upstream-venv && \
+RUN uv venv --python-preference "${UPSTREAM_VENV_PREF}" --python "${UPSTREAM_PYTHON}" /opt/upstream-venv && \
     uv pip install --python /opt/upstream-venv/bin/python \
       meson-python meson ninja cython pybind11 pythran gast packaging setuptools wheel && \
     CC=gcc CXX=g++ \

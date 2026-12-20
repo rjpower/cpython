@@ -161,6 +161,10 @@ typedef struct _PyCoMonitoringData {
     /* The words and source edge records at which a tool listens: the code
      * is observed (_PyCode_OBSERVED_MARK) while there is one */
     uint32_t observed_tools;
+    /* Sticky flag matching upstream CPython's per-location tools allocation:
+     * non-zero once more than one tool has monitored the same ungrouped event
+     * on this code object. */
+    uint8_t multitools;
 } _PyCoMonitoringData;
 
 extern int

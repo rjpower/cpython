@@ -174,7 +174,10 @@ _PyMethodJit_GenReturn(PyThreadState *tstate,
             ? site + 1 + _PyIR_FormatDistance(
                   _PyIR_FormatOf(IR_HANDLER(consumer)), consumer)
             : site + _PyIR_WordLength(consumer);
-        frame->instr_ptr = frame->return_pc = after;
+        if (frame->return_pc == &_PyEval_SwitchWord) {
+            _PyEval_SwitchDrop(tstate, frame);
+        }
+        frame->return_pc = after;
     }
     return frame;
 }

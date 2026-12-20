@@ -929,6 +929,12 @@ rop_buffer_store_scalar(void *dst, int fmt_code, PyValueBorrow val)
                 return 0;
             }
             float f = (float)d;
+            /* Match PyFloat_Pack4: finite double overflowing float32 must
+             * fall back to raise OverflowError; NaN falls back to preserve
+             * sNaN/qNaN payload semantics. */
+            if ((isinf(f) && !isinf(d)) || isnan(d)) {
+                return 0;
+            }
             memcpy(dst, &f, sizeof(float));
             return 1;
         }

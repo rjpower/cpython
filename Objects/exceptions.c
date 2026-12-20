@@ -2175,7 +2175,6 @@ is_same_exception_metadata(PyObject *exc1, PyObject *exc2)
 PyObject *
 _PyExc_PrepReraiseStar(PyObject *orig, PyObject *excs)
 {
-    /* orig must be a raised & caught exception, so it has a traceback */
     assert(PyExceptionInstance_Check(orig));
 #ifndef Py_GIL_DISABLED
     if (PyBaseExceptionObject_CAST(orig)->lazy_tb_slot != 0 &&
@@ -2184,7 +2183,10 @@ _PyExc_PrepReraiseStar(PyObject *orig, PyObject *excs)
         return NULL;
     }
 #endif
-    assert(PyBaseExceptionObject_CAST(orig)->traceback != NULL);
+    /* Note: orig->traceback may legitimately be NULL when orig was
+     * re-raised via RERAISE in the same frame (e.g. a freshly combined
+     * ExceptionGroup from an inner except*, or bare `raise` after
+     * `exc.__traceback__ = None`). */
 
     assert(PyList_Check(excs));
 

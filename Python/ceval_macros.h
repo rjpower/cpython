@@ -85,10 +85,22 @@
 #define IR_ROUTINE(NAME) IR_TAIL_FN(NAME)
 #define IR_ROUTINE_OPERAND(NAME) (IR_ACTIVATION()->NAME)
 /* A routine's dispatch follows a frame switch (a generator's return to its
- * resumer): in the frame's unit if its code has live entries */
+ * resumer): in the observing evaluator if the resumer needs it, otherwise in
+ * the frame's unit if its code has live entries */
+#if !IR_OBSERVING
+#define IR_SWITCH_TO_OBSERVING() \
+    do { \
+        if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, 0))) { \
+            Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
+        } \
+    } while (0)
+#else
+#define IR_SWITCH_TO_OBSERVING() ((void)0)
+#endif
 #define GEN_DISPATCH() \
     do { \
         int opcode; \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_SWITCH(); \
         DISPATCH_NO_REJOIN(); \
     } while (0)
@@ -115,7 +127,10 @@
                 ? (SITE) + 1 + _PyIR_FormatDistance( \
                       _PyIR_FormatOf(IR_HANDLER(ir_consumer)), ir_consumer) \
                 : (SITE) + _PyIR_WordLength(ir_consumer); \
-            frame->instr_ptr = frame->return_pc = ir_after; \
+            if (frame->return_pc == &_PyEval_SwitchWord) { \
+                _PyEval_SwitchDrop(tstate, frame); \
+            } \
+            frame->return_pc = ir_after; \
         } \
         next_instr = frame->return_pc; \
         LLTRACE_RESUME_FRAME(); \
@@ -149,6 +164,7 @@
  * so that a loop that calls a completing word stays in its unit */
 #define IR_COMPLETE_GO() \
     do { \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_SWITCH(); \
         IR_REDIRECT(); \
     } while (0)

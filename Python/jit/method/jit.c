@@ -17,6 +17,7 @@
 #include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyValue_XCloseDraining()
 #include "pycore_genobject.h"     // _PyMethodJit_MaterializeCoro()
+#include "pycore_instruments.h"   // _PyIR_ObserveSwitchBranch()
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "pycore_jit.h"
@@ -98,6 +99,23 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
 #endif
     if (observe || switched) {
+        if (observe) {
+            _PyInstr *site = frame->instr_ptr;
+            _PyInstr *next = (_PyInstr *)resume_pc;
+            if (site >= frame->ir_words && site < frame->ir_words + exec->nwords) {
+                int taken = (next != site + _PyIR_WordLength(*site));
+                _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
+                    tstate, frame, site, next, taken);
+                if (br.status < 0 && impl->eval_activation != NULL) {
+                    impl->eval_activation->exit_next = br.next;
+                    impl->eval_activation->exit_entry = 0;
+                }
+                else if (br.status > 0 && impl->eval_activation != NULL) {
+                    frame->return_pc = br.next;
+                    impl->eval_activation->switch_pending = 2;
+                }
+            }
+        }
         return 2;
     }
     if (exec->jit_entries == NULL) {

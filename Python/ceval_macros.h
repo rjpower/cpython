@@ -24,7 +24,7 @@
 #define OR_DTRACE_LINE
 #endif
 
-#if defined(IR_OBSERVING) && !IR_OBSERVING
+#if defined(IR_OBSERVING)
 #define IR_DECLARE_LEAF_DRAINED() bool ir_leaf_drained = false
 #else
 #define IR_DECLARE_LEAF_DRAINED() ((void)0)
@@ -101,8 +101,43 @@
             Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
         } \
     } while (0)
+#define IR_SWITCH_TO_OBSERVING_AT(SITE, TAKEN) \
+    do { \
+        if (Py_UNLIKELY(_PyEval_SwitchesLoop(frame, 0))) { \
+            _PyInstr *ir_site = (SITE); \
+            if (ir_site != NULL) { \
+                _PyIRTransfer ir_bt = _PyEval_ir_switch_branch( \
+                    tstate, frame, ir_site, next_instr, (TAKEN)); \
+                frame = ir_bt.frame; \
+                next_instr = ir_bt.next; \
+                if (next_instr == NULL) { \
+                    JUMP_TO_LABEL(process_error); \
+                } \
+            } \
+            Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word); \
+        } \
+    } while (0)
+#elif defined(IR_OBSERVING)
+#define IR_SWITCH_TO_OBSERVING() ((void)0)
+#define IR_SWITCH_TO_OBSERVING_AT(SITE, TAKEN) \
+    do { \
+        _PyInstr *ir_site = (SITE); \
+        if (ir_site != NULL && \
+            Py_UNLIKELY(_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT) || \
+                        IR_ACTIVATION()->switch_pending)) \
+        { \
+            _PyIRTransfer ir_bt = _PyEval_ir_switch_branch( \
+                tstate, frame, ir_site, next_instr, (TAKEN)); \
+            frame = ir_bt.frame; \
+            next_instr = ir_bt.next; \
+            if (next_instr == NULL) { \
+                JUMP_TO_LABEL(process_error); \
+            } \
+        } \
+    } while (0)
 #else
 #define IR_SWITCH_TO_OBSERVING() ((void)0)
+#define IR_SWITCH_TO_OBSERVING_AT(SITE, TAKEN) ((void)0)
 #endif
 #define GEN_DISPATCH() \
     do { \
@@ -304,11 +339,22 @@
     } while (0)
 /* A register instruction's branch or jump: go on at the word its target
  * operand names (a stub reports BRANCH instead, Tools/cases_generator/rop_generator.py) */
+#if defined(IR_OBSERVING)
+#define IR_BRANCH(TARGET) \
+    do { \
+        next_instr = (TARGET); \
+        if (Py_UNLIKELY(ir_leaf_drained)) { \
+            IR_SWITCH_TO_OBSERVING_AT(this_instr, true); \
+        } \
+        DISPATCH_NO_REJOIN(); \
+    } while (0)
+#else
 #define IR_BRANCH(TARGET) \
     do { \
         next_instr = (TARGET); \
         DISPATCH(); \
     } while (0)
+#endif
 #define DISPATCH_GOTO() \
     do { \
         Py_MUSTTAIL return ir_tail_table[opcode](tstate, frame, next_instr, ir_word); \
@@ -343,11 +389,11 @@
         } \
     } while (0)
 /* The drain point of a runs_python leaf (pycore_finalizer_queue.h), right
- * after the leaf returns.  In the normal evaluator, also mark that this
- * handler ran reentrant Python so its DISPATCH/IR_BRANCH checks for a
- * monitoring/trace loop switch immediately on exit; non-reentrant handlers
- * fold ir_leaf_drained == false to zero instructions. */
-#if defined(IR_OBSERVING) && !IR_OBSERVING
+ * after the leaf returns.  Also mark that this handler ran reentrant Python
+ * so its DISPATCH/IR_BRANCH checks for a monitoring/trace loop switch (and
+ * pending fused-branch observation) immediately on exit; non-reentrant
+ * handlers fold ir_leaf_drained == false to zero instructions. */
+#if defined(IR_OBSERVING)
 #define ROP_LEAF_DRAIN() \
     do { \
         _PyFinalizerQueue_DrainPending(tstate); \
@@ -359,11 +405,19 @@
 #define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
 #endif
 #define ROP_TAIL_DISPATCH() JUMP_TO_LABEL(close_dispatch)
+#if defined(IR_OBSERVING)
+#define ROP_TAIL_BRANCH(T) \
+    do { \
+        next_instr = (T); \
+        JUMP_TO_LABEL(close_dispatch_branch); \
+    } while (0)
+#else
 #define ROP_TAIL_BRANCH(T) \
     do { \
         next_instr = (T); \
         JUMP_TO_LABEL(close_dispatch); \
     } while (0)
+#endif
 /* An error leaves the handler for the routine process_error, which unwinds
  * by the exception table and either dispatches at the handler found or ends
  * the activation. */
@@ -466,7 +520,7 @@ do { \
  * unlowered/diverted words).  The switch word and the completion word are no
  * words of the code, and nothing observes or records them. */
 #if IR_OBSERVING && _Py_TRACE_RECORDING
-#define DISPATCH() \
+#define DISPATCH_NO_REJOIN() \
     { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
@@ -482,9 +536,15 @@ do { \
         } \
         DISPATCH_GOTO(); \
     }
-#define DISPATCH_NO_REJOIN() DISPATCH()
-#elif IR_OBSERVING
 #define DISPATCH() \
+    { \
+        if (Py_UNLIKELY(ir_leaf_drained)) { \
+            IR_SWITCH_TO_OBSERVING_AT(this_instr, false); \
+        } \
+        DISPATCH_NO_REJOIN(); \
+    }
+#elif IR_OBSERVING
+#define DISPATCH_NO_REJOIN() \
     { \
         NEXTOPARG(); \
         PRE_DISPATCH_GOTO(); \
@@ -499,13 +559,19 @@ do { \
         } \
         DISPATCH_GOTO(); \
     }
-#define DISPATCH_NO_REJOIN() DISPATCH()
+#define DISPATCH() \
+    { \
+        if (Py_UNLIKELY(ir_leaf_drained)) { \
+            IR_SWITCH_TO_OBSERVING_AT(this_instr, false); \
+        } \
+        DISPATCH_NO_REJOIN(); \
+    }
 #else
 #if defined(IR_OBSERVING)
 #define DISPATCH() \
     { \
         if (Py_UNLIKELY(ir_leaf_drained)) { \
-            IR_SWITCH_TO_OBSERVING(); \
+            IR_SWITCH_TO_OBSERVING_AT(this_instr, false); \
         } \
         DISPATCH_INTERP(); \
     }
@@ -1050,14 +1116,16 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #endif
 #define IR_OUTLINE_DISPATCH() \
     do { \
-        IR_SWITCH_TO_OBSERVING(); \
+        IR_SWITCH_TO_OBSERVING_AT(this_instr, false); \
         IR_JIT_REJOIN(); \
         DISPATCH_NO_REJOIN(); \
     } while (0)
 #define IR_OUTLINE_BRANCH(TARGET) \
     do { \
         next_instr = (TARGET); \
-        IR_OUTLINE_DISPATCH(); \
+        IR_SWITCH_TO_OBSERVING_AT(this_instr, true); \
+        IR_JIT_REJOIN(); \
+        DISPATCH_NO_REJOIN(); \
     } while (0)
 
 /* A backward jump's warm-up event (Jump.Warm): go on at TARGET in the
@@ -1088,7 +1156,11 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
  * that a debugger's jump named.  Each evaluator dispatches both through its
  * table. */
 #define IR_DISPATCH_SWITCHED() DISPATCH_NO_REJOIN()
+#if IR_OBSERVING
+#define IR_DISPATCH_REDIRECTED() DISPATCH_NO_REJOIN()
+#else
 #define IR_DISPATCH_REDIRECTED() IR_OUTLINE_DISPATCH()
+#endif
 
 /* An arm's cold region, outlined (Tools/cases_generator/rop_cgen.py,
  * outline_cold()): a region that only declared cold edges enter (rop_cgen.py,

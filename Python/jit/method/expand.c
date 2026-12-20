@@ -3858,15 +3858,11 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
     switch (op->aux) {
         case 0: {
             uint32_t next_w = w + wc->wlen;
-            if (bi == 0 && ebb_be != NULL && ebb_next_w != UINT32_MAX &&
-                next_w == ebb_next_w && !be_block(be)->is_cold &&
-                !wc->has_drain_cases) {
-                /* Straight-line EBB continuation: leave be->bid open for the
-                 * next planned word (even if wc_continue_in_block advanced
-                 * be->bid to a fresh hot continuation block). */
+            if (next_override_bid < 0 && next_w < m->nwords &&
+                !be_block(be)->is_cold && !wc->has_drain_cases)
+            {
                 MJBlock *cur_b = be_block(be);
-                if (next_w < m->nwords && cur_b->nclose_ips > 0 &&
-                    cur_b->ir->nins > 0) {
+                if (cur_b->nclose_ips > 0 && cur_b->ir->nins > 0) {
                     MJCloseIp *last_ci = &cur_b->close_ips[cur_b->nclose_ips - 1];
                     if (last_ci->py_word == w &&
                         last_ci->ins_idx == cur_b->ir->nins - 1 &&
@@ -3877,6 +3873,13 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                         last_ci->resume_word = next_w;
                     }
                 }
+            }
+            if (bi == 0 && ebb_be != NULL && ebb_next_w != UINT32_MAX &&
+                next_w == ebb_next_w && !be_block(be)->is_cold &&
+                !wc->has_drain_cases) {
+                /* Straight-line EBB continuation: leave be->bid open for the
+                 * next planned word (even if wc_continue_in_block advanced
+                 * be->bid to a fresh hot continuation block). */
                 *ebb_continued = 1;
                 return 0;
             }

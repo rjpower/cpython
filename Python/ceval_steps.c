@@ -40,6 +40,18 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return (_PyIRTransfer){frame, result.next};
 }
 
+Py_NO_INLINE _PyIRTransfer
+_PyEval_ir_switch_branch(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         _PyInstr *site, _PyInstr *next, int taken)
+{
+    _PyIRObserverResult result = _PyIR_ObserveSwitchBranch(
+        tstate, frame, site, next, taken);
+    if (result.status < 0) {
+        PROCESS_ERROR_AT(RAISE, 0, result.next);
+    }
+    return (_PyIRTransfer){frame, result.next};
+}
+
 #include "ceval_generator.h"
 
 

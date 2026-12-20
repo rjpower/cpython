@@ -162,6 +162,108 @@ block_close_ip_word(const MJBlock *b, uint32_t ins_idx,
     return -1;
 }
 
+/* Return 1 when an own.Close at k may check _PY_EVAL_LOOP_SWITCH_BIT and
+ * exit directly to the interpreter at close_resume_w after dealloc.  Direct
+ * exit skips snap/PEA materialization, so the method must have no sunk PEA
+ * allocations, the block must have no skipped/snapshot-deferred slot stores,
+ * and every SSA value live across k must be a block prelude or a Frame.slots
+ * load/published value that is not closed by a later own.Close in the block. */
+static int
+mj_close_can_switch(const MJMethod *m, const MJBlock *b,
+                    const MJSnapPlan *snap_plan, const _PyJitIR *ir,
+                    const BlockAlloc *ba, uint32_t k)
+{
+    if (m->pea_tuples_sunk != 0) {
+        return 0;
+    }
+    if (snap_plan != NULL && snap_plan->blocks != NULL &&
+        b->id < snap_plan->nblocks &&
+        (snap_plan->blocks[b->id].has_snaps ||
+         snap_plan->blocks[b->id].nskipped != 0))
+    {
+        return 0;
+    }
+    for (uint32_t j = 0; j < k; j++) {
+        if (ba->end[j] <= k) {
+            continue;
+        }
+        const _PyJitIns *jins = &ir->ins[j];
+        if (ba->loc[j].where == _PyJIT_LOC_GPR &&
+            !(_PyJitTarget_CAbi.preserved[_PyJIT_GPR] & (1u << ba->loc[j].reg)))
+        {
+            return 0;
+        }
+        if (ba->loc[j].where == _PyJIT_LOC_FPR &&
+            !(_PyJitTarget_CAbi.preserved[_PyJIT_FPR] & (1u << ba->loc[j].reg)))
+        {
+            return 0;
+        }
+        if (_PyJitOp_IsBlockPrelude(jins->op)) {
+            continue;
+        }
+        for (uint32_t u = k + 1; u < ir->nins; u++) {
+            const _PyJitIns *uins = &ir->ins[u];
+            if (uins->op == _PyJIT_OP_own_Close && uins->nargs >= 1 &&
+                _PyJitIR_Operands(ir, uins)[0] == (_PyJitRef)j)
+            {
+                return 0;
+            }
+        }
+        if (jins->op == _PyJIT_OP_obj_LoadField &&
+            jins->field == _PyJIT_FIELD_Frame_slots &&
+            jins->nargs >= 1 &&
+            ir->ins[_PyJitIR_Operands(ir, jins)[0]].op == _PyJIT_OP_trace_Frame)
+        {
+            int slot = (int)jins->imm;
+            for (uint32_t u = j + 1; u < k; u++) {
+                const _PyJitIns *uins = &ir->ins[u];
+                if ((uins->op == _PyJIT_OP_obj_StoreField ||
+                     uins->op == _PyJIT_OP_obj_InitField) &&
+                    uins->field == _PyJIT_FIELD_Frame_slots &&
+                    uins->nargs >= 1 &&
+                    ir->ins[_PyJitIR_Operands(ir, uins)[0]].op == _PyJIT_OP_trace_Frame &&
+                    (int)uins->imm == slot)
+                {
+                    return 0;
+                }
+            }
+            continue;
+        }
+        int slot = -1;
+        uint32_t store_u = 0;
+        for (uint32_t u = j + 1; u < k; u++) {
+            const _PyJitIns *uins = &ir->ins[u];
+            if ((uins->op == _PyJIT_OP_obj_StoreField ||
+                 uins->op == _PyJIT_OP_obj_InitField) &&
+                uins->field == _PyJIT_FIELD_Frame_slots &&
+                uins->nargs >= 2 &&
+                ir->ins[_PyJitIR_Operands(ir, uins)[0]].op == _PyJIT_OP_trace_Frame &&
+                _PyJitIR_Operands(ir, uins)[1] == (_PyJitRef)j)
+            {
+                slot = (int)uins->imm;
+                store_u = u;
+                break;
+            }
+        }
+        if (slot < 0) {
+            return 0;
+        }
+        for (uint32_t u = store_u + 1; u < k; u++) {
+            const _PyJitIns *uins = &ir->ins[u];
+            if ((uins->op == _PyJIT_OP_obj_StoreField ||
+                 uins->op == _PyJIT_OP_obj_InitField) &&
+                uins->field == _PyJIT_FIELD_Frame_slots &&
+                uins->nargs >= 1 &&
+                ir->ins[_PyJitIR_Operands(ir, uins)[0]].op == _PyJIT_OP_trace_Frame &&
+                (int)uins->imm == slot)
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 static uint16_t
 const_pool_add(_PyJitZone *zone, ConstPool *cp, uint64_t v)
 {
@@ -1499,17 +1601,8 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             int close_can_switch = (ir->ins[k].op == _PyJIT_OP_own_Close &&
                                     close_may_dealloc &&
                                     close_has_resume &&
-                                    close_resume_w < m->nwords);
-            if (close_can_switch) {
-                for (uint32_t j = 0; j < k; j++) {
-                    if (ba->end[j] > k &&
-                        ir->ins[j].op != _PyJIT_OP_trace_Frame &&
-                        ir->ins[j].op != _PyJIT_OP_trace_Thread) {
-                        close_can_switch = 0;
-                        break;
-                    }
-                }
-            }
+                                    close_resume_w < m->nwords &&
+                                    mj_close_can_switch(m, b, snap_plan, ir, ba, k));
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 if (c->colds[ci].kind != _PyJIT_COLD_CLOSE) {
                     continue;

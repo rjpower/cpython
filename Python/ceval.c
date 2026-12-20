@@ -1296,6 +1296,29 @@ _PyEval_MaterializeAsyncGenFastStop(PyThreadState *tstate)
     }
 }
 
+static _Py_COLD_FUNCTION void
+monitor_caller_raise(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     _PyInstr *instr)
+{
+    if (no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_RAISE)) {
+        return;
+    }
+    if (_PyFrame_GetCode(frame)->co_flags & CO_NO_MONITORING_EVENTS) {
+        return;
+    }
+    PyObject *exc = PyErr_GetRaisedException();
+    assert(exc != NULL);
+    int err = (_Py_call_instrumentation_caller_raise)(
+        tstate, frame, instr, PyValue_FromObjectBorrow(exc));
+    if (err == 0) {
+        PyErr_SetRaisedException(exc);
+    }
+    else {
+        assert(PyErr_Occurred());
+        Py_DECREF(exc);
+    }
+}
+
 /* All descriptors are local to this reached cold scope; no successful handler
  * gains an owner record. */
 Py_NO_INLINE _PyIRErrorResult
@@ -1413,7 +1436,12 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyTraceBack_Here(f);
                 }
             }
-            _PyEval_MonitorRaise(tstate, frame, origin);
+            if (ingress == _PyIR_ERROR_INGRESS_CALLER) {
+                monitor_caller_raise(tstate, frame, origin);
+            }
+            else {
+                _PyEval_MonitorRaise(tstate, frame, origin);
+            }
         }
 #ifndef Py_GIL_DISABLED
     after_tb_and_monitor_raise:

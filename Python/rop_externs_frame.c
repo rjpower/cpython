@@ -469,6 +469,8 @@ gen_eval_scope_enter(RopGenEvalScope *scope, PyThreadState *tstate)
     activation->source_error_handler = (_PyExceptionHandler){0};
     activation->observer_context = NULL;
     activation->jit_departing = tstate_impl->jit_departing;
+    activation->observing = 0;
+    activation->switch_pending = 0;
     tstate_impl->jit_departing = 0;
 #ifdef Py_STATS
     activation->last_handler = 0;
@@ -529,6 +531,11 @@ gen_eval_scope_leave(RopGenEvalScope *scope)
                     borrow->top != scope->outer_floor))
     {
         _PyBorrow_RequestRelease(tstate);
+    }
+    if (Py_UNLIKELY(activation->previous != NULL &&
+                    activation->previous->switch_pending))
+    {
+        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
     }
 }
 

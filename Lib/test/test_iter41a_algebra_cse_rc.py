@@ -649,6 +649,27 @@ print(json.dumps({
         inner_tuple = tuple(range(12))
         self.assertEqual(nested_enum(outer, inner_tuple), expected)
 
+    def test_viter_done_bid_preserved_across_thread_cfg(self):
+        # Regression: mj_is_empty_jump / mj_dedup_empty_exits must never thread
+        # edges past a viter boundary (vl->done_bid), even when done_bid has
+        # empty/const-only IR jumping into a subsequent loop with a body gate.
+        def parse_like(lines, keys):
+            found = {}
+            for idx, line in enumerate(lines):
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    found[k.strip()] = (idx, v.strip())
+            total = 0
+            for k in keys:
+                if k in found:
+                    total += found[k][0]
+            return total
+
+        lines = ["a: 1", "b: 2", "nope", "c: 3"]
+        keys = ["a", "c", "missing"]
+        for _ in range(150):
+            self.assertEqual(parse_like(lines, keys), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

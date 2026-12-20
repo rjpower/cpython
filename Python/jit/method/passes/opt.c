@@ -45,6 +45,30 @@ mj_ir_is_const_only(const _PyJitIR *ir)
 }
 
 static int
+mj_is_viter_boundary(const MJMethod *m, int32_t bid)
+{
+    if (m->nviter_loops <= 0 || bid < 0) {
+        return 0;
+    }
+    const MJBlock *b = &m->blocks[bid];
+    if (b->viter_mat_id >= 0 || b->viter_hdr_id >= 0) {
+        return 1;
+    }
+    for (int vid = 0; vid < m->nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->viters[vid];
+        if (!vl->expanded) {
+            continue;
+        }
+        if (bid == vl->header_bid || bid == vl->step_bid ||
+            bid == vl->body_entry_bid || bid == vl->done_bid)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
 mj_is_empty_jump(const MJMethod *m, int32_t bid)
 {
     if (bid < 0) {
@@ -54,6 +78,7 @@ mj_is_empty_jump(const MJMethod *m, int32_t bid)
     return !b->has_body_gate && b->nguards == 0 &&
            b->has_fast_ret == 0 && !_PyMethodOpt_BlockHasAuxEdges(b) &&
            b->fast_drain_after == 0 &&
+           !mj_is_viter_boundary(m, bid) &&
            b->term == MJ_TERM_JUMP && b->succ[0] >= 0 && b->succ[0] != bid &&
            mj_ir_is_const_only(b->ir);
 }
@@ -141,7 +166,8 @@ mj_dedup_empty_exits(MJMethod *m)
         const MJBlock *b = &m->blocks[bi];
         if (b->ir->nins != 0 || b->has_body_gate ||
             b->has_fast_ret != 0 || _PyMethodOpt_BlockHasAuxEdges(b) ||
-            b->fast_drain_after != 0) {
+            b->fast_drain_after != 0 ||
+            mj_is_viter_boundary(m, (int32_t)bi)) {
             continue;
         }
         if (b->term == MJ_TERM_EXIT_REDIRECT) {
@@ -188,7 +214,8 @@ mj_dedup_empty_exits(MJMethod *m)
         const MJBlock *b = &m->blocks[bi];
         if (b->ir->nins != 0 || b->has_body_gate ||
             b->has_fast_ret != 0 || _PyMethodOpt_BlockHasAuxEdges(b) ||
-            b->fast_drain_after != 0) {
+            b->fast_drain_after != 0 ||
+            mj_is_viter_boundary(m, (int32_t)bi)) {
             continue;
         }
         if (b->term == MJ_TERM_EXIT_REDIRECT) {
@@ -6707,14 +6734,19 @@ mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot,
         }
         for (int j = 0; j < ins->nargs; j++) {
             if (a[j] == (_PyJitRef)info.ld_k) {
-                if (ins->op == _PyJIT_OP_val_BothInlineInt && ins->nargs == 2 &&
-                    info.both_k < 0)
-                {
-                    _PyJitRef other = (j == 0) ? a[1] : a[0];
-                    int64_t dummy_m = 0;
-                    if (mj_const_inline_int51_mask(ir, other, &dummy_m)) {
-                        info.both_k = (int32_t)k;
+                if (ins->op == _PyJIT_OP_val_BothInlineInt && ins->nargs == 2) {
+                    if (info.both_k == (int32_t)k) {
                         continue;
+                    }
+                    if (info.both_k < 0) {
+                        _PyJitRef other = (j == 0) ? a[1] : a[0];
+                        int64_t dummy_m = 0;
+                        if (other == (_PyJitRef)info.ld_k ||
+                            mj_const_inline_int51_mask(ir, other, &dummy_m))
+                        {
+                            info.both_k = (int32_t)k;
+                            continue;
+                        }
                     }
                     return 0;
                 }

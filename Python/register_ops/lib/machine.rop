@@ -107,6 +107,7 @@ machine val.OwnerPresent (gpr) -> gpr reads reg fuses;
 machine val.Same (gpr, gpr) -> gpr reads reg fuses;
 machine val.CursorIsVacant (gpr) -> gpr reads reg fuses;
 machine val.IntScaled (gpr) -> gpr reads reg reuse;
+machine val.ScaleInt (gpr) -> gpr reads reg reuse;
 machine val.FromIntScaled (gpr) -> gpr reads reg reuse;
 machine val.IntIndex (gpr) -> gpr reads reg reuse;
 machine val.ScaledIndex (gpr) -> gpr reads reg reuse;

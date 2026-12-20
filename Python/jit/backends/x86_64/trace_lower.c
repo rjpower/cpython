@@ -571,6 +571,29 @@ fold_addr_base(_PyJitCodegen *c, _PyJitRef *base_io, _PyJitRef *idx_io,
     }
 }
 
+/* Fold a constant array/field element index directly into *disp_io when
+ * (disp + idx * scale) does not overflow and fits in a signed 32-bit
+ * displacement, avoiding scratch-register materialization and SIB addressing. */
+static int
+try_fold_const_index(_PyJitCodegen *c, _PyJitRef idx_ref, int scale,
+                     int32_t *disp_io)
+{
+    if (idx_ref == _PyJIT_NO_REF || !is_const(c, idx_ref)) {
+        return 0;
+    }
+    int64_t idx = _PyJitV_trace_Const_of(c->ir, idx_ref).value;
+    int64_t scaled = 0;
+    int64_t total = 0;
+    if (__builtin_mul_overflow(idx, (int64_t)scale, &scaled) ||
+        __builtin_add_overflow((int64_t)*disp_io, scaled, &total) ||
+        total < INT32_MIN || total > INT32_MAX)
+    {
+        return 0;
+    }
+    *disp_io = (int32_t)total;
+    return 1;
+}
+
 /* The address of the memory access a; a pointed array's pointer is loaded
  * into r10.  Uses r10 for the object (reusing R10's cached constant base
  * when within signed 32-bit displacement) and r11 for the index when spilled. */
@@ -606,7 +629,13 @@ field_address(_PyJitCodegen *c, const _PyTraceAccess *access, int *member)
     int base;
     if (is_const(c, base_ref)) {
         uint64_t addr = (uint64_t)_PyJitV_trace_Const_of(ir, base_ref).value;
-        base = load_const_base_r10(c, addr, &disp);
+        int creg = _PyJitCodegen_LoopConstReg(c, addr);
+        if (creg >= 0) {
+            base = creg;
+        }
+        else {
+            base = load_const_base_r10(c, addr, &disp);
+        }
     }
     else {
         base = use_gpr(c, base_ref, R10);
@@ -621,7 +650,12 @@ field_address(_PyJitCodegen *c, const _PyTraceAccess *access, int *member)
         a.disp = indexed ? 0 : (int32_t)(access->at * f->size);
     }
     if (idx_ref != _PyJIT_NO_REF) {
-        a.index = use_gpr(c, idx_ref, R11);
+        if (try_fold_const_index(c, idx_ref, a.scale, &a.disp)) {
+            a.scale = 1;
+        }
+        else {
+            a.index = use_gpr(c, idx_ref, R11);
+        }
     }
     return a;
 }
@@ -638,14 +672,25 @@ raw_mem_address(_PyJitCodegen *c, _PyJitRef base_ref, int64_t offset, int width)
     int base;
     if (is_const(c, base_ref)) {
         uint64_t addr = (uint64_t)_PyJitV_trace_Const_of(ir, base_ref).value;
-        base = load_const_base_r10(c, addr, &disp);
+        int creg = _PyJitCodegen_LoopConstReg(c, addr);
+        if (creg >= 0) {
+            base = creg;
+        }
+        else {
+            base = load_const_base_r10(c, addr, &disp);
+        }
     }
     else {
         base = use_gpr(c, base_ref, R10);
     }
     address a = {base, NO_INDEX, scale, disp, width, 0};
     if (idx_ref != _PyJIT_NO_REF) {
-        a.index = use_gpr(c, idx_ref, R11);
+        if (try_fold_const_index(c, idx_ref, a.scale, &a.disp)) {
+            a.scale = 1;
+        }
+        else {
+            a.index = use_gpr(c, idx_ref, R11);
+        }
     }
     return a;
 }
@@ -1098,10 +1143,16 @@ skip_uncounted_short(_PyJitCodegen *c, count_test t, int r, uint32_t sk[2])
                 x64_test_rr(&c->a, r, r);
                 sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
             }
-            if (c->owned_mask_label < 0) {
-                c->owned_mask_label = _PyJitAsm_Label(&c->a);
+            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_OWNED_MASK);
+            if (creg >= 0) {
+                x64_test_rr(&c->a, r, creg);
             }
-            x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+            else {
+                if (c->owned_mask_label < 0) {
+                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                }
+                x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+            }
             sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
             return nsk;
     }
@@ -1895,20 +1946,39 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_IntScaled_of(ir, k).v, R10));
             x64_shl_imm(&c->a, dst, Py_INT_SHIFT);
             break;
-        case _PyJIT_OP_val_FromIntScaled:
+        case _PyJIT_OP_val_ScaleInt:
+            dst = def_reg(c, k);
+            x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_ScaleInt_of(ir, k).v, R10));
+            x64_shl_imm(&c->a, dst, Py_INT_SHIFT);
+            break;
+        case _PyJIT_OP_val_FromIntScaled: {
             dst = def_reg(c, k);
             x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_FromIntScaled_of(ir, k).s, R10));
             x64_shr_imm(&c->a, dst, Py_INT_SHIFT);
-            x64_or_imm64(&c->a, dst, Py_INT_BASE);
+            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_INT_BASE);
+            if (creg >= 0) {
+                x64_or_rr(&c->a, dst, creg);
+            }
+            else {
+                x64_or_imm64(&c->a, dst, Py_INT_BASE);
+            }
             break;
-        case _PyJIT_OP_val_FromInlineInt:
+        }
+        case _PyJIT_OP_val_FromInlineInt: {
             /* The low 51 bits under the inline int tag */
             dst = def_reg(c, k);
             x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_FromInlineInt_of(ir, k).v, R10));
             x64_shl_imm(&c->a, dst, Py_INT_SHIFT);
             x64_shr_imm(&c->a, dst, Py_INT_SHIFT);
-            x64_or_imm64(&c->a, dst, Py_INT_BASE);
+            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_INT_BASE);
+            if (creg >= 0) {
+                x64_or_rr(&c->a, dst, creg);
+            }
+            else {
+                x64_or_imm64(&c->a, dst, Py_INT_BASE);
+            }
             break;
+        }
         case _PyJIT_OP_val_IntIndex:
             dst = def_reg(c, k);
             x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_IntIndex_of(ir, k).k, R10));
@@ -1926,17 +1996,31 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_shl_imm(&c->a, dst, 16);
             x64_sar_imm(&c->a, dst, 16);
             break;
-        case _PyJIT_OP_val_TagIndex:
+        case _PyJIT_OP_val_TagIndex: {
             dst = def_reg(c, k);
             x64_mov_rr(&c->a, dst, use_gpr(c, _PyJitV_val_TagIndex_of(ir, k).i, R10));
             x64_shl_imm(&c->a, dst, 16);
             x64_shr_imm(&c->a, dst, 16);
-            x64_or_imm64(&c->a, dst, Py_INDEX_BASE);
+            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_INDEX_BASE);
+            if (creg >= 0) {
+                x64_or_rr(&c->a, dst, creg);
+            }
+            else {
+                x64_or_imm64(&c->a, dst, Py_INDEX_BASE);
+            }
             break;
-        case _PyJIT_OP_val_None:
+        }
+        case _PyJIT_OP_val_None: {
             dst = def_reg(c, k);
-            x64_mov_imm(&c->a, dst, (int64_t)PyValue_None.bits);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_None.bits);
+            if (creg >= 0) {
+                x64_mov_rr(&c->a, dst, creg);
+            }
+            else {
+                x64_mov_imm(&c->a, dst, (int64_t)PyValue_None.bits);
+            }
             break;
+        }
         case _PyJIT_OP_val_NullBorrow:
             dst = def_reg(c, k);
             x64_xor_rr32(&c->a, dst, dst);
@@ -1952,8 +2036,15 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             _PyJitRef v = _PyJitV_val_AsDouble_of(ir, k).v;
             int x = def_reg(c, k);
             if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) {
-                x64_mov_imm(&c->a, R11, -(int64_t)Py_DOUBLE_OFFSET);
-                x64_add_rr(&c->a, R11, use_gpr(c, v, R10));
+                int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_DOUBLE_OFFSET);
+                if (creg >= 0) {
+                    x64_mov_rr(&c->a, R11, use_gpr(c, v, R10));
+                    x64_sub_rr(&c->a, R11, creg);
+                }
+                else {
+                    x64_mov_imm(&c->a, R11, -(int64_t)Py_DOUBLE_OFFSET);
+                    x64_add_rr(&c->a, R11, use_gpr(c, v, R10));
+                }
                 x64_movq_to_xmm(&c->a, x, R11);
                 def_done(c, k, x);
                 return;
@@ -1971,7 +2062,13 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             x64_not_r(&c->a, R11);
             x64_shr_imm(&c->a, R11, 64 - Py_INT_SHIFT);
             uint32_t is_int = x64_jcc_short_fwd(&c->a, CC_E);
-            x64_sub_imm64(&c->a, R10, Py_DOUBLE_OFFSET);
+            int dreg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_DOUBLE_OFFSET);
+            if (dreg >= 0) {
+                x64_sub_rr(&c->a, R10, dreg);
+            }
+            else {
+                x64_sub_imm64(&c->a, R10, Py_DOUBLE_OFFSET);
+            }
             x64_movq_to_xmm(&c->a, x, R10);
             uint32_t done = x64_jmp_short_fwd(&c->a);
             x64_patch_short_fwd(&c->a, is_int);
@@ -2003,7 +2100,13 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             }
             dst = def_reg(c, k);
             x64_movq_from_xmm(&c->a, dst, x);
-            x64_add_imm64(&c->a, dst, Py_DOUBLE_OFFSET);
+            int dreg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_DOUBLE_OFFSET);
+            if (dreg >= 0) {
+                x64_add_rr(&c->a, dst, dreg);
+            }
+            else {
+                x64_add_imm64(&c->a, dst, Py_DOUBLE_OFFSET);
+            }
             break;
         }
         case _PyJIT_OP_val_DoubleWord: {
@@ -2011,7 +2114,13 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int x = use_xmm(c, _PyJitV_val_DoubleWord_of(ir, k).z, XMM_SCRATCH_A);
             dst = def_reg(c, k);
             x64_movq_from_xmm(&c->a, dst, x);
-            x64_add_imm64(&c->a, dst, Py_DOUBLE_OFFSET);
+            int dreg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_DOUBLE_OFFSET);
+            if (dreg >= 0) {
+                x64_add_rr(&c->a, dst, dreg);
+            }
+            else {
+                x64_add_imm64(&c->a, dst, Py_DOUBLE_OFFSET);
+            }
             break;
         }
         default:
@@ -2566,19 +2675,40 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         }
         case _PyJIT_OP_val_BoolIsTrue: {
             _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_of(ir, k);
-            x64_cmp_word(&c->a, use_gpr(c, v.v, R10), PyValue_True.bits);
+            int r = use_gpr(c, v.v, R10);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_True.bits);
+            if (creg >= 0) {
+                x64_cmp_rr(&c->a, r, creg);
+            }
+            else {
+                x64_cmp_word(&c->a, r, PyValue_True.bits);
+            }
             test_done(c, k, CC_E);
             return;
         }
         case _PyJIT_OP_val_ExactNone: {
             _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_of(ir, k);
-            x64_cmp_word(&c->a, use_gpr(c, v.v, R10), PyValue_None.bits);
+            int r = use_gpr(c, v.v, R10);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_None.bits);
+            if (creg >= 0) {
+                x64_cmp_rr(&c->a, r, creg);
+            }
+            else {
+                x64_cmp_word(&c->a, r, PyValue_None.bits);
+            }
             test_done(c, k, CC_E);
             return;
         }
         case _PyJIT_OP_val_NotNone: {
             _PyJitV_val_NotNone v = _PyJitV_val_NotNone_of(ir, k);
-            x64_cmp_word(&c->a, use_gpr(c, v.v, R10), PyValue_None.bits);
+            int r = use_gpr(c, v.v, R10);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_None.bits);
+            if (creg >= 0) {
+                x64_cmp_rr(&c->a, r, creg);
+            }
+            else {
+                x64_cmp_word(&c->a, r, PyValue_None.bits);
+            }
             test_done(c, k, CC_NE);
             return;
         }
@@ -2691,6 +2821,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             return;
         case _PyJIT_OP_trace_Loop:
             _PyJitCodegen_MovesToPhis(c, 0);
+            _PyJitCodegen_EmitLoopConsts(c);
             _PyJitAsm_Bind(&c->a, c->loop_label);
             _PyJitCodegen_ClearScratchCache(c);
             if (ins->imm > 1 && ins->imm <= 127 && c->trace->iterations != NULL) {

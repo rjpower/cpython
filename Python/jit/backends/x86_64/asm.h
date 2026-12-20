@@ -1389,7 +1389,12 @@ use_gpr(_PyJitCodegen *c, _PyJitRef v, int scratch)
         return l.reg;
     }
     if (l.where == _PyJIT_LOC_CONST) {
-        int64_t val = (int64_t)c->consts[l.spill];
+        uint64_t uval = c->consts[l.spill];
+        int creg = _PyJitCodegen_LoopConstReg(c, uval);
+        if (creg >= 0) {
+            return creg;
+        }
+        int64_t val = (int64_t)uval;
         if (c->fused_value == _PyJIT_NO_REF) {
             x64_mov_imm_clobber_flags(&c->a, scratch, val);
         }

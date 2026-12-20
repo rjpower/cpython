@@ -1478,6 +1478,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CursorIsIndex), bo
               "extern val.IsTaggedIndex: _PyRop_CursorIsIndex has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_IntScaled), int64_t (*)(PyValueBorrow)),
               "extern val.IntScaled: _PyValue_IntScaled has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_ScaleInt), int64_t (*)(int64_t)),
+              "extern val.ScaleInt: _PyValue_ScaleInt has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyValue_FromIntScaled), PyValue (*)(int64_t)),
               "extern val.FromIntScaled: _PyValue_FromIntScaled has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IntIndex), Py_ssize_t (*)(PyValueBorrow)),

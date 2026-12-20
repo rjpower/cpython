@@ -53,6 +53,15 @@ pure extern val.IntScaled(%v: B)
     review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
     contract: "Inline int required (asserted); pure bit arithmetic.");
 
+// Scale an int51 value directly to Scaled51 (avoids FromInlineInt -> IntScaled round-trip)
+pure extern val.ScaleInt(%v: I64)
+  -> Scaled51
+  effects()
+  c _PyValue_ScaleInt as scalar
+  evidence(
+    review: "pycore_value.h: _PyValue_ScaleInt shifts an int51 left by Py_INT_SHIFT.",
+    contract: "v is within int51 (asserted); pure bit arithmetic, no memory, no failure.");
+
 pure extern val.FromIntScaled(%s: Scaled51)
   -> O
   effects()

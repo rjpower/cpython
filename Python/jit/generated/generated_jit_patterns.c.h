@@ -104,6 +104,27 @@ _PyJitPattern_unscale_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const
 }
 
 static inline int
+_PyJitPattern_scale_of_inline_int(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
+{
+    _PyJitV_val_IntScaled v = _PyJitV_val_IntScaled_from(proto, args);
+    if (v.v >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *p0 = &ir->ins[v.v];
+    if (p0->op != _PyJIT_OP_val_FromInlineInt) {
+        return 0;
+    }
+    _PyJitV_val_FromInlineInt v0 = _PyJitV_val_FromInlineInt_in(ir, p0);
+    if (v0.v >= ir->nins) {
+        return 0;
+    }
+    out->kind = _PyJIT_REWRITE_OPS;
+    out->nops = 1;
+    out->ops[0] = (_PyJitRewriteOp){.op = _PyJIT_OP_val_ScaleInt, .rep = _PyJIT_REP_SCALED, .nargs = 1, .args = {v0.v, _PyJIT_NO_REF}, .const_rep = {_PyJIT_REP_NONE, _PyJIT_REP_NONE}, .const_val = {0, 0}};
+    return 1;
+}
+
+static inline int
 _PyJitPattern_index_of_scale(const _PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args, _PyJitRewrite *out)
 {
     _PyJitV_val_IntIndex v = _PyJitV_val_IntIndex_from(proto, args);
@@ -4863,8 +4884,8 @@ const uint64_t _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64] = {
     0x0000000000000000ULL,
     0x0000000000000000ULL,
     0x0000003ef8403000ULL,
-    0x0000087a6fe00000ULL,
-    0x0001c00008000000ULL,
+    0x000010f4dbe00000ULL,
+    0x0003800010000000ULL,
 };
 
 static int
@@ -4888,6 +4909,9 @@ _pyjit_simplify_pattern(const _PyJitIR *ir, const _PyJitIns *proto,
         }
         case _PyJIT_OP_val_IntScaled: {
             if (_PyJitPattern_unscale_of_scale(ir, proto, args, out)) {
+                return 1;
+            }
+            if (_PyJitPattern_scale_of_inline_int(ir, proto, args, out)) {
                 return 1;
             }
             break;

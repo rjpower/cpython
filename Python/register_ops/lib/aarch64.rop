@@ -102,6 +102,7 @@ lower aarch64 val.OwnerPresent family val;
 lower aarch64 val.Same family val;
 lower aarch64 val.CursorIsVacant family scaled;
 lower aarch64 val.IntScaled family val;
+lower aarch64 val.ScaleInt family val;
 lower aarch64 val.FromIntScaled family val;
 lower aarch64 val.IntIndex family val;
 lower aarch64 val.ScaledIndex family val;

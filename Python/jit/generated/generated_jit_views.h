@@ -7727,6 +7727,29 @@ _PyJitB_val_IntScaled(_PyJitRef v)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_IntScaled, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {v}};
 }
 
+typedef struct { _PyJitRef v; } _PyJitV_val_ScaleInt;
+static inline _PyJitV_val_ScaleInt
+_PyJitV_val_ScaleInt_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_val_ScaleInt, 1, 1);
+    return (_PyJitV_val_ScaleInt){x[0]};
+}
+static inline _PyJitV_val_ScaleInt
+_PyJitV_val_ScaleInt_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_val_ScaleInt_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_val_ScaleInt
+_PyJitV_val_ScaleInt_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_val_ScaleInt_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_val_ScaleInt(_PyJitRef v)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_ScaleInt, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {v}};
+}
+
 typedef struct { _PyJitRef s; } _PyJitV_val_FromIntScaled;
 static inline _PyJitV_val_FromIntScaled
 _PyJitV_val_FromIntScaled_from(const _PyJitIns *ins, const _PyJitRef *x)

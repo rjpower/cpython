@@ -502,6 +502,7 @@ check_writes(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 allowed[_PyJitCodegen_Class(c->ir, (_PyJitRef)p)] |= 1u << pl.reg;
             }
         }
+        allowed[_PyJIT_GPR] |= c->loop_const_mask;
     }
     for (int cls = 0; cls < _PyJIT_NCLASSES; cls++) {
         uint32_t extra = c->a.written[cls] & ~allowed[cls];
@@ -1710,6 +1711,7 @@ emit_loop_reentry(_PyJitCodegen *c, const reentry_plan *plan,
                                       plan->phi_facts[i], after_prologue_label);
     }
     if (!c->a.failed) {
+        _PyJitCodegen_EmitLoopConsts(c);
         _PyJitTarget_Jump(c, c->loop_label);
         *reentry_label_out = label;
     }

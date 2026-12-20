@@ -1,19 +1,23 @@
 /*
  * Target-neutral SSA liveness interval builder (_PyJitAlloc_Intervals),
  * forward linear-scan register allocator (_PyJitAlloc_Allocate and
- * _PyJitAlloc_AllocateWithHints), and parallel-move scheduler
- * (_PyJitAlloc_ParallelMove), parameterized by the target's _PyJitRegFile and
- * _PyJitAbi tables.
+ * _PyJitAlloc_AllocateWithHints), spill-slot compaction with loop-phi
+ * coalescing, hot loop 64-bit constant promotion, and parallel-move
+ * scheduler (_PyJitAlloc_ParallelMove), parameterized by the target's
+ * _PyJitRegFile and _PyJitAbi tables.
  *
  * Every SSA value keeps a single register or spill home across its live
- * interval so guard-exit snapshots always read fixed locations. Target
+ * interval so guard-exit snapshots always read fixed locations. Promoted
+ * loop constants stay _PyJIT_LOC_CONST in snapshots and are only read from
+ * their reserved loop GPRs inside the hot steady-state loop body. Target
  * register files and move encoding live in backends/<arch>/trace.c.
  */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
-#include "jit_target.h"
 #include "pycore_lock.h"            // PyMutex
+#include "pycore_value.h"           // Py_INT_BASE, Py_OWNED_MASK, Py_DOUBLE_OFFSET
+#include "jit_target.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -235,6 +239,7 @@ typedef struct {
     uint8_t fixed_cls[MAX_FIXED], fixed_reg[MAX_FIXED];
     uint32_t *fixed_count[MAX_FIXED];   // [k]: clobbers below k
     int8_t *hint;               // a value's preferred register, or -1 (NULL if no calls)
+    uint32_t *weight;           // loop-weighted hot spill cost per value
     uint32_t *held;             // a value's hold with a register, or UINT32_MAX
     int has_holds;
     _PyJitRef *spill_head;      // lazy spill free-list heads (NULL until first spill)
@@ -384,11 +389,28 @@ pick(Scan *s, _PyJitRef k, int result, int cls, uint32_t lo, uint32_t hi, int ac
     return __builtin_ctz(pick_m);
 }
 
-/* The active entry that ends last, after hi, whose register suits an
- * interval live in [lo, hi]: it gives its register up.  A value is spilled
- * for its whole life; a hold is dropped (its uses read the slot). */
+/* Dynamic loop execution weight multiplier used to prioritize hot steady-state
+ * loop values over peeled-prefix or exit-only values during eviction. */
+#define LOOP_WEIGHT 16u
+
+/* Minimum steady-state loop uses required to promote a 64-bit constant into an
+ * otherwise unused GPR. */
+#define LOOP_CONST_MIN_USES 3u
+#define MAX_LOOP_CONST_CANDS 32
+
+/* Evict the active entry with the lowest spill-cost density
+ * (weight / remaining_span) whose register suits an interval of class cls live
+ * in [lo, hi] with spill weight k_weight, breaking ties by latest end.
+ *
+ * Comparing (e_w / e_rem) < (k_weight / k_rem) via exact 64-bit cross-
+ * multiplication unifies three properties with zero spill cascades:
+ * - Equal weights reduce to Poletto-Sarkar's latest-end rule (e_end > hi).
+ * - Equal ends (e.g. live-to-backedge phis vs loop-invariants) keep the
+ *   higher-use value in registers.
+ * - Short-lived temporaries are never evicted ahead of long low-use intervals,
+ *   while peeled-only values never evict loop-used values. */
 static Py_NO_INLINE int
-evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across)
+evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across, uint32_t k_weight)
 {
     s->evict_victim = _PyJIT_NO_REF;
     uint32_t allowed = (across ? s->callee_mask[cls] : s->alloc_mask[cls]) &
@@ -397,7 +419,13 @@ evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across)
         return -1;
     }
     int victim = -1;
-    uint32_t best_end = hi;
+    uint32_t best_weight = 0;
+    uint32_t best_rem = 1;
+    uint32_t best_end = 0;
+    uint32_t loop = s->c->loop;
+    int has_loop = (loop != UINT32_MAX);
+    int k_in_loop = has_loop && (k_weight >= LOOP_WEIGHT);
+    uint32_t k_rem = (hi >= lo) ? (hi - lo + 1u) : 1u;
     _PyTrace_Work.queries += s->nactive;
     for (uint32_t a = 0; a < s->nactive; a++) {
         if (s->active_cls[a] != (uint8_t)cls) {
@@ -407,10 +435,39 @@ evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across)
         if (!(allowed & (1u << r))) {
             continue;
         }
+        uint32_t e = s->active[a];
         uint32_t e_end = s->active_end[a];
-        if (e_end > best_end) {
-            best_end = e_end;
+        uint32_t e_w;
+        if (e < s->n) {
+            e_w = s->weight[e];
+        }
+        else {
+            e_w = (has_loop && s->c->holds[e - s->n].start > loop)
+                  ? LOOP_WEIGHT : 1u;
+        }
+        if (has_loop && !k_in_loop && e_w >= LOOP_WEIGHT) {
+            /* Never evict a loop-used value for a peeled-only temporary. */
+            continue;
+        }
+        uint32_t e_rem = (e_end >= lo) ? (e_end - lo + 1u) : 1u;
+        /* Candidate must be strictly cheaper per remaining instruction than k. */
+        if ((uint64_t)e_w * (uint64_t)k_rem >= (uint64_t)k_weight * (uint64_t)e_rem) {
+            continue;
+        }
+        if (victim < 0) {
             victim = (int)a;
+            best_weight = e_w;
+            best_rem = e_rem;
+            best_end = e_end;
+            continue;
+        }
+        uint64_t lhs = (uint64_t)e_w * (uint64_t)best_rem;
+        uint64_t rhs = (uint64_t)best_weight * (uint64_t)e_rem;
+        if (lhs < rhs || (lhs == rhs && e_end > best_end)) {
+            victim = (int)a;
+            best_weight = e_w;
+            best_rem = e_rem;
+            best_end = e_end;
         }
     }
     if (victim < 0) {
@@ -420,14 +477,432 @@ evict(Scan *s, int cls, uint32_t lo, uint32_t hi, int across)
     int reg = s->active_reg[victim];
     deactivate(s, (uint32_t)victim);
     if (e < s->n) {
-        /* A victim has held a register since its definition: its slot is
-         * new, no free slot is known free that far back */
+        /* Assign a provisional spill slot; pack_spills() compacts all spill
+         * intervals after the linear scan completes. */
         s->c->loc[e] = (_PyJitLoc){_PyJIT_LOC_SPILL, 0, (uint16_t)s->c->nspills++};
         s->evict_victim = (_PyJitRef)e;
         return reg;
     }
     s->c->holds[e - s->n].reg = -1;
     return reg;
+}
+
+/* Compute loop-weighted hot-path spill cost per SSA value. Only real operand
+ * uses (and definition/backedge writes) contribute; snapshot-only uses keep a
+ * value live in c->end[] without inflating its hot-path spill cost. */
+static void
+compute_weights(const _PyJitCodegen *c, const uint8_t *op_flags, uint32_t *weight)
+{
+    const _PyJitIR *ir = c->ir;
+    uint32_t n = ir->nins;
+    uint32_t loop = c->loop;
+    uint32_t loop_w = (loop != UINT32_MAX) ? LOOP_WEIGHT : 1u;
+    memset(weight, 0, (size_t)n * sizeof(uint32_t));
+    for (uint32_t k = 0; k < n; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        uint32_t w = (loop != UINT32_MAX && k > loop) ? loop_w : 1u;
+        if (ins->op == _PyJIT_OP_trace_Phi) {
+            weight[k] += loop_w;
+            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+            if (weight[phi.entry] < (UINT32_MAX >> 1)) {
+                weight[phi.entry] += 1u;
+            }
+            if (weight[phi.back] < (UINT32_MAX >> 1)) {
+                weight[phi.back] += loop_w;
+            }
+            continue;
+        }
+        uint8_t fl = op_flags[ins->op];
+        if (_PyJitCodegen_HasResult(ins) && !(fl & AOF_CONST) &&
+            pinned_gpr_fast(c, ins->op, fl) < 0)
+        {
+            weight[k] += w;
+        }
+        const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
+        int nargs = ins->nargs;
+        for (int i = 0; i < nargs; i++) {
+            _PyJitRef v = operands[i];
+            if (weight[v] < (UINT32_MAX >> 1)) {
+                weight[v] += w;
+            }
+        }
+    }
+}
+
+static Py_NO_INLINE void
+alloc_init_spills(Scan *s)
+{
+    _PyJitCodegen *c = s->c;
+    _PyJitZone *zone = s->ir->zone;
+    uint32_t n = s->n;
+    size_t head_bytes = (size_t)(n + 2) * sizeof(_PyJitRef);
+    size_t next_bytes = (size_t)(n + 1) * sizeof(_PyJitRef);
+    size_t free_bytes = (size_t)(n + 1) * sizeof(uint16_t);
+    uint8_t *slab = _PyJitZone_AllocRaw(zone, head_bytes + next_bytes + free_bytes);
+    if (slab == NULL) {
+        _PyTRACE_FAIL(c, "out of memory");
+    }
+    _PyJitRef *head = (_PyJitRef *)slab;
+    memset(head, 0xFF, head_bytes);
+    s->spill_head = head;
+    s->spill_next = (_PyJitRef *)(slab + head_bytes);
+    s->free_slots = (uint16_t *)(slab + head_bytes + next_bytes);
+}
+
+/* Compact all spill slots via exact start-ordered interval coloring and
+ * coalesce spilled trace.Phi values with non-interfering entry/backedge
+ * inputs. Every exit snapshot liveness bound in c->end[] and per-phi
+ * snapshot/operand last-use bound is strictly respected so no live value or
+ * snapshot home is ever overwritten. */
+static Py_NO_INLINE void
+pack_spills(Scan *s)
+{
+    _PyJitCodegen *c = s->c;
+    const _PyJitIR *ir = s->ir;
+    uint32_t n = s->n;
+    uint32_t old_nspills = c->nspills;
+    if (old_nspills == 0) {
+        return;
+    }
+    if (s->spill_head == NULL) {
+        alloc_init_spills(s);
+        if (c->a.failed) {
+            return;
+        }
+    }
+    _PyJitZone *zone = ir->zone;
+    uint32_t loop = c->loop;
+    uint32_t nphis = 0;
+    uint32_t phi_start = 0;
+    uint32_t phi_end = 0;
+    _PyJitRef *coalesce_entry = NULL;
+    _PyJitRef *coalesce_back = NULL;
+
+    if (loop != UINT32_MAX) {
+        phi_start = loop + 1;
+        while (phi_start + nphis < n &&
+               ir->ins[phi_start + nphis].op == _PyJIT_OP_trace_Phi)
+        {
+            nphis++;
+        }
+        phi_end = phi_start + nphis;
+    }
+
+    if (nphis > 0) {
+        uint32_t *phi_last_op = _PyJitZone_Alloc(zone, (size_t)nphis * sizeof(uint32_t));
+        uint32_t *phi_last_snap = _PyJitZone_Alloc(zone, (size_t)nphis * sizeof(uint32_t));
+        coalesce_entry = _PyJitZone_AllocRaw(zone, (size_t)nphis * sizeof(_PyJitRef));
+        coalesce_back = _PyJitZone_AllocRaw(zone, (size_t)n * sizeof(_PyJitRef));
+        uint8_t *entry_claimed = _PyJitZone_Alloc(zone, (size_t)loop);
+        if (phi_last_op == NULL || phi_last_snap == NULL ||
+            coalesce_entry == NULL || coalesce_back == NULL ||
+            (loop > 0 && entry_claimed == NULL))
+        {
+            _PyTRACE_FAIL(c, "out of memory");
+        }
+        memset(coalesce_entry, 0xFF, (size_t)nphis * sizeof(_PyJitRef));
+        memset(coalesce_back, 0xFF, (size_t)n * sizeof(_PyJitRef));
+
+        for (uint32_t k = phi_start; k < n; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_trace_Phi) {
+                _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+                if (phi.back >= phi_start && phi.back < phi_end) {
+                    /* Read by another phi (or itself) at the backedge. */
+                    phi_last_op[phi.back - phi_start] = n;
+                }
+                continue;
+            }
+            const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
+            for (int i = 0; i < ins->nargs; i++) {
+                _PyJitRef v = operands[i];
+                if (v >= phi_start && v < phi_end) {
+                    uint32_t pi = v - phi_start;
+                    if (phi_last_op[pi] < k) {
+                        phi_last_op[pi] = k;
+                    }
+                }
+            }
+            if (ins->snap != _PyJIT_NO_SNAP) {
+                uint32_t snap_at = is_call(ir, ins) ? k + 1 : k;
+                _PyTraceUses it;
+                _PyTraceUse u;
+                _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
+                while (_PyTraceUses_Next(&it, &u)) {
+                    if (u.role == _PyTRACE_USE_ARG ||
+                        u.role == _PyTRACE_USE_KEEPER ||
+                        u.role == _PyTRACE_USE_COMMITTED ||
+                        (u.role == _PyTRACE_USE_FRAME && u.index == 0))
+                    {
+                        continue;
+                    }
+                    if (u.value >= phi_start && u.value < phi_end) {
+                        uint32_t pi = u.value - phi_start;
+                        if (phi_last_snap[pi] < snap_at) {
+                            phi_last_snap[pi] = snap_at;
+                        }
+                    }
+                }
+            }
+        }
+
+        for (uint32_t pi = 0; pi < nphis; pi++) {
+            uint32_t p = phi_start + pi;
+            if (c->loc[p].where != _PyJIT_LOC_SPILL) {
+                continue;
+            }
+            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, p);
+            if (phi.entry < loop &&
+                c->loc[phi.entry].where == _PyJIT_LOC_SPILL &&
+                c->end[phi.entry] == loop &&
+                !entry_claimed[phi.entry])
+            {
+                coalesce_entry[pi] = phi.entry;
+                entry_claimed[phi.entry] = 1;
+            }
+            _PyJitRef b = phi.back;
+            if (b >= phi_end && b < n &&
+                c->loc[b].where == _PyJIT_LOC_SPILL &&
+                coalesce_back[b] == _PyJIT_NO_REF &&
+                phi_last_snap[pi] < b)
+            {
+                /* Sound to coalesce phi and phi.back into one spill slot when
+                 * no snapshot at or after b reads phi and either all operand
+                 * uses of phi precede b or b itself is the last read and does
+                 * not write its result before consuming operands (non-store). */
+                uint32_t lop = phi_last_op[pi];
+                if (lop < b ||
+                    (lop == b &&
+                     (_PyJit_Ops[ir->ins[b].op].effects & _PyJIT_EFFECT_writes) == 0))
+                {
+                    coalesce_back[b] = (_PyJitRef)p;
+                }
+            }
+        }
+    }
+
+    uint8_t *slot_free = _PyJitZone_Alloc(zone, (size_t)old_nspills);
+    if (slot_free == NULL) {
+        _PyTRACE_FAIL(c, "out of memory");
+    }
+    memset(s->spill_head, 0xFF, (size_t)(n + 2) * sizeof(_PyJitRef));
+    uint32_t new_nspills = 0;
+    uint32_t nf = 0;
+
+    for (uint32_t k = 0; k < n; k++) {
+        if (k > 0) {
+            for (_PyJitRef v = s->spill_head[k - 1]; v != _PyJIT_NO_REF; v = s->spill_next[v]) {
+                uint16_t sl = c->loc[v].spill;
+                slot_free[sl] = 1;
+                s->free_slots[nf++] = sl;
+            }
+        }
+        if (c->loc[k].where != _PyJIT_LOC_SPILL) {
+            continue;
+        }
+        if (coalesce_back != NULL && coalesce_back[k] != _PyJIT_NO_REF) {
+            c->loc[k].spill = c->loc[coalesce_back[k]].spill;
+            continue;
+        }
+        int found = 0;
+        uint16_t slot = 0;
+        if (coalesce_entry != NULL && k >= phi_start && k < phi_end) {
+            _PyJitRef e = coalesce_entry[k - phi_start];
+            if (e != _PyJIT_NO_REF) {
+                uint16_t eslot = c->loc[e].spill;
+                if (eslot < new_nspills && slot_free[eslot]) {
+                    slot = eslot;
+                    slot_free[slot] = 0;
+                    found = 1;
+                }
+            }
+        }
+        while (!found && nf > 0) {
+            uint16_t cand = s->free_slots[--nf];
+            if (slot_free[cand]) {
+                slot = cand;
+                slot_free[slot] = 0;
+                found = 1;
+            }
+        }
+        if (!found) {
+            assert(new_nspills < old_nspills);
+            slot = (uint16_t)new_nspills++;
+            slot_free[slot] = 0;
+        }
+        c->loc[k].spill = slot;
+        uint32_t end_ = last_of(s, (_PyJitRef)k);
+        s->spill_next[k] = s->spill_head[end_];
+        s->spill_head[end_] = (_PyJitRef)k;
+    }
+    c->nspills = new_nspills;
+}
+
+static inline void
+add_loop_const_cand(uint64_t *vals, uint32_t *cnts, int *ncands, uint64_t val)
+{
+    int64_t sv = (int64_t)val;
+    if (sv >= INT32_MIN && sv <= (int64_t)UINT32_MAX) {
+        return;
+    }
+    int n = *ncands;
+    for (int i = 0; i < n; i++) {
+        if (vals[i] == val) {
+            cnts[i]++;
+            return;
+        }
+    }
+    if (n < MAX_LOOP_CONST_CANDS) {
+        vals[n] = val;
+        cnts[n] = 1;
+        *ncands = n + 1;
+    }
+}
+
+/* Promote frequently used 64-bit constants (>= LOOP_CONST_MIN_USES in the
+ * steady-state loop body) into completely unused loop GPRs. Because only
+ * registers unused across [loop..n) are taken, this adds zero spills and never
+ * disturbs peeled-prefix allocation or guard-exit snapshots. */
+static Py_NO_INLINE void
+promote_loop_consts(Scan *s)
+{
+    _PyJitCodegen *c = s->c;
+    const _PyJitIR *ir = s->ir;
+    uint32_t n = s->n;
+    uint32_t loop = c->loop;
+    if (loop == UINT32_MAX || loop + 1 >= n) {
+        return;
+    }
+    uint32_t used_gprs = 0;
+    for (uint32_t v = 0; v < n; v++) {
+        if (c->loc[v].where == _PyJIT_LOC_GPR && (v >= loop || c->end[v] > loop)) {
+            used_gprs |= (1u << c->loc[v].reg);
+        }
+    }
+    for (uint32_t h = 0; h < c->nholds; h++) {
+        const _PyJitHold *hd = &c->holds[h];
+        if (hd->reg >= 0 && hd->end > loop &&
+            _PyJitCodegen_Class(ir, hd->value) == _PyJIT_GPR)
+        {
+            used_gprs |= (1u << hd->reg);
+        }
+    }
+    int loop_has_calls = (s->calls != NULL && s->calls[n] - s->calls[loop + 1] > 0);
+    uint32_t clob_gprs = clobbered_mask(s, _PyJIT_GPR, loop, n - 1);
+    uint32_t avail = (loop_has_calls ? s->callee_mask[_PyJIT_GPR]
+                                     : s->alloc_mask[_PyJIT_GPR]) &
+                     ~used_gprs & ~clob_gprs;
+    if (avail == 0) {
+        return;
+    }
+
+    uint64_t cand_val[MAX_LOOP_CONST_CANDS];
+    uint32_t cand_cnt[MAX_LOOP_CONST_CANDS];
+    int ncands = 0;
+
+    for (uint32_t k = loop + 1; k < n; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        uint16_t op = ins->op;
+        if (op == _PyJIT_OP_trace_Phi) {
+            _PyJitRef back = _PyJitV_trace_Phi_of(ir, k).back;
+            if (is_const(ir, back) && ir->ins[back].rep != _PyJIT_REP_F64) {
+                add_loop_const_cand(cand_val, cand_cnt, &ncands,
+                                    (uint64_t)_PyJitV_trace_Const_of(ir, back).value);
+            }
+            continue;
+        }
+        int is_cval = (_PyJitCodegen_CallCValueArea(op) >= 0);
+        const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (i == 0 && is_cval) {
+                continue;
+            }
+            _PyJitRef v = operands[i];
+            if (is_const(ir, v) && ir->ins[v].rep != _PyJIT_REP_F64) {
+                add_loop_const_cand(cand_val, cand_cnt, &ncands,
+                                    (uint64_t)_PyJitV_trace_Const_of(ir, v).value);
+            }
+        }
+        switch (op) {
+#if _PyJIT_TARGET_PROMOTE_TAG_MASKS
+            case _PyJIT_OP_val_FromIntScaled:
+            case _PyJIT_OP_val_FromInlineInt:
+                add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_INT_BASE);
+                break;
+            case _PyJIT_OP_val_TagIndex:
+                add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_INDEX_BASE);
+                break;
+            case _PyJIT_OP_val_DoubleWord:
+                add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_DOUBLE_OFFSET);
+                break;
+            case _PyJIT_OP_val_FloatWord:
+                if (c->uses == NULL || c->uses[k] > 0) {
+                    add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_DOUBLE_OFFSET);
+                }
+                break;
+            case _PyJIT_OP_val_AsDouble: {
+                _PyJitRef v = _PyJitV_val_AsDouble_of(ir, k).v;
+                if (!c->has_facts ||
+                    !_PyJitFacts_Has(&c->facts, v,
+                                     _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT), k))
+                {
+                    add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_DOUBLE_OFFSET);
+                }
+                break;
+            }
+#ifndef Py_REF_DEBUG
+            case _PyJIT_OP_own_Dup:
+            case _PyJIT_OP_own_Close: {
+                _PyJitRef v = operands[0];
+                int uncounted = c->has_facts
+                    ? _PyJitFacts_Uncounted(&c->facts, v, k)
+                    : (ir->ins[v].rep != _PyJIT_REP_WORD);
+                if (!uncounted &&
+                    (!c->has_facts ||
+                     (!_PyJitFacts_Has(&c->facts, v,
+                                       _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED), k) &&
+                      !_PyJitFacts_Has(&c->facts, v,
+                                       _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT), k))))
+                {
+                    add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_OWNED_MASK);
+                }
+                break;
+            }
+#endif
+#endif
+            case _PyJIT_OP_val_None:
+            case _PyJIT_OP_val_ExactNone:
+            case _PyJIT_OP_val_NotNone:
+                add_loop_const_cand(cand_val, cand_cnt, &ncands, PyValue_None.bits);
+                break;
+            case _PyJIT_OP_val_BoolIsTrue:
+                add_loop_const_cand(cand_val, cand_cnt, &ncands, PyValue_True.bits);
+                break;
+            default:
+                break;
+        }
+    }
+
+    while (avail != 0 && c->nloop_consts < _PyJIT_MAX_LOOP_CONSTS) {
+        int best = -1;
+        uint32_t best_cnt = LOOP_CONST_MIN_USES - 1;
+        for (int i = 0; i < ncands; i++) {
+            if (cand_cnt[i] > best_cnt) {
+                best_cnt = cand_cnt[i];
+                best = i;
+            }
+        }
+        if (best < 0) {
+            break;
+        }
+        uint32_t pref = loop_has_calls ? avail : (avail & s->caller_mask[_PyJIT_GPR]);
+        uint32_t pick_m = pref ? pref : avail;
+        int reg = __builtin_ctz(pick_m);
+        avail &= ~(1u << reg);
+        c->loop_consts[c->nloop_consts++] = (_PyJitLoopConst){cand_val[best], (uint8_t)reg};
+        c->loop_const_mask |= (1u << reg);
+        cand_cnt[best] = 0;
+    }
 }
 
 /* The segment of a use at k, or of a definition at k: a call ends one
@@ -689,26 +1164,6 @@ alloc_setup_calls(Scan *s, uint32_t ncalls)
     hints(s, call_pos, nlower_calls);
 }
 
-static Py_NO_INLINE void
-alloc_init_spills(Scan *s)
-{
-    _PyJitCodegen *c = s->c;
-    _PyJitZone *zone = s->ir->zone;
-    uint32_t n = s->n;
-    size_t head_bytes = (size_t)(n + 2) * sizeof(_PyJitRef);
-    size_t next_bytes = (size_t)(n + 1) * sizeof(_PyJitRef);
-    size_t free_bytes = (size_t)(n + 1) * sizeof(uint16_t);
-    uint8_t *slab = _PyJitZone_AllocRaw(zone, head_bytes + next_bytes + free_bytes);
-    if (slab == NULL) {
-        _PyTRACE_FAIL(c, "out of memory");
-    }
-    _PyJitRef *head = (_PyJitRef *)slab;
-    memset(head, 0xFF, head_bytes);
-    s->spill_head = head;
-    s->spill_next = (_PyJitRef *)(slab + head_bytes);
-    s->free_slots = (uint16_t *)(slab + head_bytes + next_bytes);
-}
-
 /* Forward linear scan (Poletto and Sarkar) with holds
  * (externs-and-call-backend.md 4.2-4.6).  At each position: expire the
  * intervals and holds that ended, allocate the load holds that start, then
@@ -735,6 +1190,8 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
 {
     const _PyJitIR *ir = c->ir;
     uint32_t n = ir->nins;
+    c->nloop_consts = 0;
+    c->loop_const_mask = 0;
     if (n == 0) {
         c->cur = NULL;
         c->nconsts = 0;
@@ -786,13 +1243,14 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
     }
 
     /* Single coalesced zone allocation for Scan, c->consts, c->const_label,
-     * and c->cur (no stack arrays / taken local addresses -> no stack canary). */
+     * c->cur, and s->weight (no stack arrays / taken local addresses). */
     size_t scan_bytes = (sizeof(Scan) + 7u) & ~(size_t)7u;
     size_t consts_bytes = (size_t)nconsts * sizeof(uint64_t);
     size_t clabel_bytes = (size_t)nconsts * sizeof(int);
-    size_t cur_bytes = (size_t)(n + 1) * sizeof(_PyJitLoc);
+    size_t cur_bytes = ((size_t)(n + 1) * sizeof(_PyJitLoc) + 7u) & ~(size_t)7u;
+    size_t weight_bytes = (size_t)n * sizeof(uint32_t);
     uint8_t *slab = _PyJitZone_AllocRaw(
-        zone, scan_bytes + consts_bytes + clabel_bytes + cur_bytes);
+        zone, scan_bytes + consts_bytes + clabel_bytes + cur_bytes + weight_bytes);
     if (slab == NULL) {
         _PyTRACE_FAIL(c, "out of memory");
     }
@@ -815,6 +1273,8 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         c->const_label = NULL;
     }
     c->cur = (_PyJitLoc *)(p + consts_bytes + clabel_bytes);
+    s->weight = (uint32_t *)(p + consts_bytes + clabel_bytes + cur_bytes);
+    compute_weights(c, op_flags, s->weight);
 
     s->c = c;
     s->ir = ir;
@@ -933,9 +1393,16 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         int h = (has_calls && s->hint[k] >= 0)
             ? (int)s->hint[k]
             : (ext_hint != NULL ? (int)ext_hint[k] : -1);
+        if (h < 0 && ins->op == _PyJIT_OP_trace_Phi) {
+            _PyJitRef entry = _PyJitV_trace_Phi_of(ir, k).entry;
+            uint8_t want_where = (cls == _PyJIT_FPR) ? _PyJIT_LOC_FPR : _PyJIT_LOC_GPR;
+            if (c->loc[entry].where == want_where && c->end[entry] == c->loop) {
+                h = (int)c->loc[entry].reg;
+            }
+        }
         int reg = pick(s, (_PyJitRef)k, 1, cls, k + 1, last, across, h);
         if (reg < 0) {
-            reg = evict(s, cls, k + 1, last, across);
+            reg = evict(s, cls, k + 1, last, across, s->weight[k]);
             if (s->evict_victim != _PyJIT_NO_REF) {
                 SPILL(s->evict_victim);
             }
@@ -966,6 +1433,15 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         }
     }
 #undef SPILL
+    if (c->nspills > 0) {
+        pack_spills(s);
+        if (c->a.failed) {
+            return;
+        }
+    }
+    if (c->loop != UINT32_MAX) {
+        promote_loop_consts(s);
+    }
     _PyTrace_Work.steps += n;
     _PyTrace_Work.queries += queries;
     memcpy(c->cur, c->loc, n * sizeof(_PyJitLoc));

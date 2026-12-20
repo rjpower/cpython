@@ -169,7 +169,20 @@ _PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
             x64_movsd_const(c, dst.reg, src.spill);
         }
         else {
-            _PyJitTarget_LoadImm(c, dst, (int64_t)c->consts[src.spill]);
+            uint64_t uval = c->consts[src.spill];
+            int creg = _PyJitCodegen_LoopConstReg(c, uval);
+            if (creg >= 0) {
+                if (dst.where == _PyJIT_LOC_GPR) {
+                    x64_mov_rr(&c->a, dst.reg, creg);
+                }
+                else {
+                    _PyJitCodegen_ClearScratchCache(c);
+                    x64_store(&c->a, creg, RSP, NO_INDEX, 1, memory_disp(c, dst), 8);
+                }
+            }
+            else {
+                _PyJitTarget_LoadImm(c, dst, (int64_t)uval);
+            }
         }
         return;
     }

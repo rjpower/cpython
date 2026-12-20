@@ -760,7 +760,8 @@ def is_tagged_index(w):
 # Preconditions that a row's C function asserts and its declaration does not
 # state as requires
 UNDECLARED = {"val.UntagIndex": is_tagged_index,
-              "val.FromInlineInt": lambda v: -INT51 <= v < INT51}
+              "val.FromInlineInt": lambda v: -INT51 <= v < INT51,
+              "val.ScaleInt": lambda v: -INT51 <= v < INT51}
 
 
 def raw_word(t, v):

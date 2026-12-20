@@ -355,6 +355,7 @@ typedef enum {
     _PyJIT_OP_val_FloatOperands,
     _PyJIT_OP_val_IsTaggedIndex,
     _PyJIT_OP_val_IntScaled,
+    _PyJIT_OP_val_ScaleInt,
     _PyJIT_OP_val_FromIntScaled,
     _PyJIT_OP_val_IntIndex,
     _PyJIT_OP_val_ScaledIndex,

@@ -66,11 +66,16 @@ static_assert(_PyJIT_NCLASSES == _PyJIT_ASM_NCLASSES,
 /* What a call leaves on the stack at the callee's entry: the return
  * address */
 #  define _PyJIT_TARGET_ENTRY_BYTES 8
+/* x86-64 lacks 64-bit bitmask/shifted ALU immediates, so tag masks and
+ * double offsets benefit from loop-invariant GPR promotion. */
+#  define _PyJIT_TARGET_PROMOTE_TAG_MASKS 1
 #elif defined(__aarch64__)
 #  define _PyJIT_TARGET_NGPR 32
 #  define _PyJIT_TARGET_NFPR 32
 /* AArch64 BL puts the return address in x30 (LR), not on the stack. */
 #  define _PyJIT_TARGET_ENTRY_BYTES 0
+/* AArch64 encodes tag masks and double offsets as single-insn immediates. */
+#  define _PyJIT_TARGET_PROMOTE_TAG_MASKS 0
 #else
 #  error "the trace backend has no target for this architecture"
 #endif
@@ -260,6 +265,15 @@ typedef struct {
     uint8_t def;
 } _PyJitHold;
 
+/* A 64-bit constant promoted into an unused loop-invariant GPR for the
+ * steady-state loop body (initialized once at trace.Loop and loop reentry). */
+#define _PyJIT_MAX_LOOP_CONSTS 4
+
+typedef struct {
+    uint64_t value;
+    uint8_t reg;
+} _PyJitLoopConst;
+
 typedef struct _PyJitCodegen {
     /* Pure assembler state (code buffer, labels, fixups, CFI, errors, cache) */
     _PyJitAsm a;
@@ -285,6 +299,10 @@ typedef struct _PyJitCodegen {
     uint32_t nconsts;
     /* Lazily-allocated constant-pool label for Py_OWNED_MASK (-1: unused). */
     int owned_mask_label;
+    /* 64-bit constants promoted into unused loop GPRs for [loop + 1 .. n]. */
+    _PyJitLoopConst loop_consts[_PyJIT_MAX_LOOP_CONSTS];
+    uint8_t nloop_consts;
+    uint32_t loop_const_mask;
     uint32_t *end;
     uint16_t *uses;
     uint32_t nspills;
@@ -629,6 +647,35 @@ extern void _PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
                                 int cls);
 /* dst (a GPR or an outgoing slot) = imm */
 extern void _PyJitTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm);
+
+/* Return the GPR holding promoted 64-bit constant val inside the hot
+ * steady-state loop body, or -1 if not promoted or outside the loop body. */
+static inline int
+_PyJitCodegen_LoopConstReg(const _PyJitCodegen *c, uint64_t val)
+{
+    if (c->nloop_consts == 0 || c->a.in_cold ||
+        c->loop == UINT32_MAX || c->at <= c->loop)
+    {
+        return -1;
+    }
+    for (uint8_t i = 0; i < c->nloop_consts; i++) {
+        if (c->loop_consts[i].value == val) {
+            return (int)c->loop_consts[i].reg;
+        }
+    }
+    return -1;
+}
+
+/* Materialize all promoted loop-constant GPRs right before entering
+ * c->loop_label (from trace.Loop or loop reentry). */
+static inline void
+_PyJitCodegen_EmitLoopConsts(_PyJitCodegen *c)
+{
+    for (uint8_t i = 0; i < c->nloop_consts; i++) {
+        _PyJitTarget_LoadImm(c, _PyJitLoc_Reg(_PyJIT_GPR, c->loop_consts[i].reg),
+                             (int64_t)c->loop_consts[i].value);
+    }
+}
 /* dst (a GPR or an outgoing slot) = the stack pointer's word at disp, or its
  * address */
 extern void _PyJitTarget_StackWord(_PyJitCodegen *c, _PyJitLoc dst, int32_t disp,

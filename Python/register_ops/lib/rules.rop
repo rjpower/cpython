@@ -32,6 +32,10 @@ rule unscale_of_scale in fold
   val.IntScaled(val.FromIntScaled(%s))
   => %s;
 
+rule scale_of_inline_int in fold
+  val.IntScaled(val.FromInlineInt(%x))
+  => val.ScaleInt(%x);
+
 rule index_of_scale in fold
   val.IntIndex(val.FromIntScaled(%s))
   => val.ScaledIndex(%s);

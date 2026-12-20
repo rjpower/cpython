@@ -94,6 +94,7 @@ const _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_val_FloatOperands] = {_PyTRACE_IN_REG, 0, _PyJIT_CON_FUSES},
     [_PyJIT_OP_val_IsTaggedIndex] = {_PyTRACE_IN_ANY, 0, _PyJIT_CON_FUSES},
     [_PyJIT_OP_val_IntScaled] = {_PyTRACE_IN_REG, 1, 0},
+    [_PyJIT_OP_val_ScaleInt] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_val_FromIntScaled] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_val_IntIndex] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_val_ScaledIndex] = {_PyTRACE_IN_REG, 1, 0},

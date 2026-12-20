@@ -193,7 +193,19 @@ _PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src, int cls)
             a64_load_f64_const(c, dst.reg, src.spill);
         }
         else {
-            _PyJitTarget_LoadImm(c, dst, (int64_t)c->consts[src.spill]);
+            uint64_t uval = c->consts[src.spill];
+            int creg = _PyJitCodegen_LoopConstReg(c, uval);
+            if (creg >= 0) {
+                if (dst.where == _PyJIT_LOC_GPR) {
+                    a64_mov_rr(&c->a, dst.reg, creg);
+                }
+                else {
+                    a64_store(&c->a, creg, A64_SP, memory_disp(c, dst), 8);
+                }
+            }
+            else {
+                _PyJitTarget_LoadImm(c, dst, (int64_t)uval);
+            }
         }
         return;
     }

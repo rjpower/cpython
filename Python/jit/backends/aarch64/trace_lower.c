@@ -188,6 +188,11 @@ alu_imm_or_reg(_PyJitCodegen *c, A64AluOp op, int dst, int ra, _PyJitRef b)
 {
     if (is_const(c, b)) {
         int64_t imm = _PyJitV_trace_Const_of(c->ir, b).value;
+        int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)imm);
+        if (creg >= 0) {
+            a64_alu_rr(&c->a, op, dst, ra, creg);
+            return;
+        }
         switch (op) {
             case A64_ALU_ADD:
                 a64_add_imm(&c->a, dst, ra, imm);
@@ -259,7 +264,13 @@ compare(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int cc)
     int ra = use_gpr(c, a, A64_SCRATCH0);
     if (is_const(c, b)) {
         int64_t imm = _PyJitV_trace_Const_of(c->ir, b).value;
-        a64_cmp_imm(&c->a, ra, imm);
+        int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)imm);
+        if (creg >= 0) {
+            a64_cmp_rr(&c->a, ra, creg);
+        }
+        else {
+            a64_cmp_imm(&c->a, ra, imm);
+        }
         test_done(c, k, cc);
         return;
     }
@@ -342,6 +353,29 @@ emit_effective_addr(_PyJitAsm *a, int dst, const a64_address *addr)
     }
 }
 
+/* Fold a constant array/field element index directly into *disp_io when
+ * (disp + idx * scale) does not overflow and fits within +-16 MiB so
+ * a64_load/a64_store/a64_add_imm never need an extra scratch register. */
+static int
+try_fold_const_index(_PyJitCodegen *c, _PyJitRef idx_ref, int scale,
+                     int32_t *disp_io)
+{
+    if (idx_ref == _PyJIT_NO_REF || !is_const(c, idx_ref)) {
+        return 0;
+    }
+    int64_t idx = _PyJitV_trace_Const_of(c->ir, idx_ref).value;
+    int64_t scaled = 0;
+    int64_t total = 0;
+    if (__builtin_mul_overflow(idx, (int64_t)scale, &scaled) ||
+        __builtin_add_overflow((int64_t)*disp_io, scaled, &total) ||
+        total <= -(1LL << 24) || total >= (1LL << 24))
+    {
+        return 0;
+    }
+    *disp_io = (int32_t)total;
+    return 1;
+}
+
 static a64_address
 field_address(_PyJitCodegen *c, const _PyTraceAccess *access, int *member)
 {
@@ -370,7 +404,12 @@ field_address(_PyJitCodegen *c, const _PyTraceAccess *access, int *member)
         addr.disp = indexed ? 0 : (int32_t)(access->at * f->size);
     }
     if (indexed) {
-        addr.index = use_gpr(c, access->index, A64_SCRATCH1);
+        if (try_fold_const_index(c, access->index, addr.scale, &addr.disp)) {
+            addr.scale = 1;
+        }
+        else {
+            addr.index = use_gpr(c, access->index, A64_SCRATCH1);
+        }
     }
     return addr;
 }
@@ -1112,6 +1151,12 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                         use_gpr(c, _PyJitV_val_IntScaled_of(ir, k).v, A64_SCRATCH0),
                         Py_INT_SHIFT);
             break;
+        case _PyJIT_OP_val_ScaleInt:
+            dst = def_reg(c, k);
+            a64_lsl_imm(&c->a, dst,
+                        use_gpr(c, _PyJitV_val_ScaleInt_of(ir, k).v, A64_SCRATCH0),
+                        Py_INT_SHIFT);
+            break;
         case _PyJIT_OP_val_FromIntScaled:
             dst = def_reg(c, k);
             a64_lsr_imm(&c->a, dst,
@@ -1151,10 +1196,17 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                      0, 48);
             a64_orr_imm(&c->a, dst, dst, (uint64_t)Py_INDEX_BASE);
             break;
-        case _PyJIT_OP_val_None:
+        case _PyJIT_OP_val_None: {
             dst = def_reg(c, k);
-            a64_mov_imm(&c->a, dst, (int64_t)PyValue_None.bits);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_None.bits);
+            if (creg >= 0) {
+                a64_mov_rr(&c->a, dst, creg);
+            }
+            else {
+                a64_mov_imm(&c->a, dst, (int64_t)PyValue_None.bits);
+            }
             break;
+        }
         case _PyJIT_OP_val_NullBorrow:
             dst = def_reg(c, k);
             a64_mov_imm(&c->a, dst, 0);
@@ -1790,22 +1842,40 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         }
         case _PyJIT_OP_val_BoolIsTrue: {
             _PyJitV_val_BoolIsTrue v = _PyJitV_val_BoolIsTrue_of(ir, k);
-            a64_cmp_imm(&c->a, use_gpr(c, v.v, A64_SCRATCH0),
-                        (int64_t)PyValue_True.bits);
+            int r = use_gpr(c, v.v, A64_SCRATCH0);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_True.bits);
+            if (creg >= 0) {
+                a64_cmp_rr(&c->a, r, creg);
+            }
+            else {
+                a64_cmp_imm(&c->a, r, (int64_t)PyValue_True.bits);
+            }
             test_done(c, k, A64_CC_EQ);
             return;
         }
         case _PyJIT_OP_val_ExactNone: {
             _PyJitV_val_ExactNone v = _PyJitV_val_ExactNone_of(ir, k);
-            a64_cmp_imm(&c->a, use_gpr(c, v.v, A64_SCRATCH0),
-                        (int64_t)PyValue_None.bits);
+            int r = use_gpr(c, v.v, A64_SCRATCH0);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_None.bits);
+            if (creg >= 0) {
+                a64_cmp_rr(&c->a, r, creg);
+            }
+            else {
+                a64_cmp_imm(&c->a, r, (int64_t)PyValue_None.bits);
+            }
             test_done(c, k, A64_CC_EQ);
             return;
         }
         case _PyJIT_OP_val_NotNone: {
             _PyJitV_val_NotNone v = _PyJitV_val_NotNone_of(ir, k);
-            a64_cmp_imm(&c->a, use_gpr(c, v.v, A64_SCRATCH0),
-                        (int64_t)PyValue_None.bits);
+            int r = use_gpr(c, v.v, A64_SCRATCH0);
+            int creg = _PyJitCodegen_LoopConstReg(c, PyValue_None.bits);
+            if (creg >= 0) {
+                a64_cmp_rr(&c->a, r, creg);
+            }
+            else {
+                a64_cmp_imm(&c->a, r, (int64_t)PyValue_None.bits);
+            }
             test_done(c, k, A64_CC_NE);
             return;
         }
@@ -2030,6 +2100,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     }
     if (op == _PyJIT_OP_trace_Loop) {
         _PyJitCodegen_MovesToPhis(c, 0);
+        _PyJitCodegen_EmitLoopConsts(c);
         _PyJitAsm_Bind(&c->a, c->loop_label);
         if (ins->imm > 1 && ins->imm <= 127 && c->trace->iterations != NULL) {
             a64_mov_imm(&c->a, A64_SCRATCH1,

@@ -89,6 +89,7 @@ const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_val_FloatOperands] = {.clobbers = {}, .lower = lower_numeric},
     [_PyJIT_OP_val_IsTaggedIndex] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_IntScaled] = {.clobbers = {}, .lower = lower_val},
+    [_PyJIT_OP_val_ScaleInt] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_FromIntScaled] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_IntIndex] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_ScaledIndex] = {.clobbers = {}, .lower = lower_val},

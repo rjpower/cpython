@@ -35,7 +35,8 @@ enum {
     MJ_PASS_ELIDE_RC_POST = 1u << 8,
     MJ_PASS_LATE_CLEANUP  = 1u << 9,
     MJ_PASS_SINK_COPIES   = 1u << 10,
-    MJ_PASS_ALL           = (1u << 11) - 1u,
+    MJ_PASS_SWITCH        = 1u << 11,
+    MJ_PASS_ALL           = (1u << 12) - 1u,
 };
 
 typedef struct {
@@ -65,6 +66,7 @@ extern int _PyMethodPass_ThreadCfg(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ElideRc(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx);

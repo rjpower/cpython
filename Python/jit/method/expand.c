@@ -19,6 +19,7 @@
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
 #include "pycore_lazyimportobject.h"
+#include "pycore_methodobject.h"
 #include "pycore_object.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_tuple.h"
@@ -3396,17 +3397,26 @@ be_init_keep_baked_hints(MJBlockEmit *be, MJMethod *m, int32_t bid,
                          uint32_t w, MJEbbState *ebb)
 {
     uint64_t mask = ebb != NULL ? ebb->baked_hint_mask : 0;
+    uint64_t cfunc_mask = ebb != NULL ? ebb->cfunc_ml_mask : 0;
     int64_t vals[MJ_EBB_MAX_SLOTS];
     uint8_t builtins[MJ_EBB_MAX_SLOTS];
+    const PyMethodDef *cfunc_vals[MJ_EBB_MAX_SLOTS];
     if (mask != 0) {
         memcpy(vals, ebb->baked_hint_val, sizeof(vals));
         memcpy(builtins, ebb->baked_hint_builtin, sizeof(builtins));
+    }
+    if (cfunc_mask != 0) {
+        memcpy(cfunc_vals, ebb->cfunc_ml_val, sizeof(cfunc_vals));
     }
     _PyMethodJit_BeInit(be, m, bid, w, MJ_FRAME_LIVE, ebb);
     if (mask != 0) {
         ebb->baked_hint_mask = mask;
         memcpy(ebb->baked_hint_val, vals, sizeof(vals));
         memcpy(ebb->baked_hint_builtin, builtins, sizeof(builtins));
+    }
+    if (cfunc_mask != 0) {
+        ebb->cfunc_ml_mask = cfunc_mask;
+        memcpy(ebb->cfunc_ml_val, cfunc_vals, sizeof(cfunc_vals));
     }
 }
 
@@ -3525,6 +3535,21 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
         ebb->baked_hint_mask |= (UINT64_C(1) << dst_slot);
         ebb->baked_hint_val[dst_slot] = (int64_t)_PyValue_Word(baked);
         ebb->baked_hint_builtin[dst_slot] = (uint8_t)is_builtin;
+    }
+    if (!is_temp && dst_slot >= 0 && dst_slot < 64 &&
+        dst_slot < (int)m->exec->const_first &&
+        m->cfunc_ml_hint[dst_slot] == NULL &&
+        PyValue_IsObject(baked))
+    {
+        PyObject *bo = PyValue_AsKnownObjectBorrow(baked);
+        if (Py_IS_TYPE(bo, &PyCFunction_Type)) {
+            PyCFunctionObject *cf = (PyCFunctionObject *)bo;
+            if (cf->m_ml != NULL && cf->m_ml->ml_meth != NULL &&
+                (_PyCFunction_GET_RAW_FLAGS(bo) & METH_VALUE) != 0)
+            {
+                m->cfunc_ml_hint[dst_slot] = cf->m_ml;
+            }
+        }
     }
 
     if (next_cold_bid >= 0) {
@@ -4079,6 +4104,77 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
     }
 }
 
+static const PyMethodDef *
+extract_module_attr_cfunc_ml(const WordCtx *wc, int handler,
+                             const MJBlockEmit *ebb_be, int *out_dst_slot)
+{
+    int arm = _PyIR_DeclaredArm(handler);
+    if (arm != ROP_HANDLER_GetAttr_Module &&
+        arm != ROP_HANDLER_GetMethod_Module)
+    {
+        return NULL;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+    _PyIRWord word = wc->m->words[wc->w];
+    uint32_t fields[4] = { IR_A(word), IR_B(word), IR_C(word), IR_D(word) };
+    int dst_sl = -1;
+    int obj_sl = -1;
+    for (int i = 0; i < 4; i++) {
+        uint8_t role = fmt->roles[i];
+        if (role == _PyIR_ROLE_DST && dst_sl < 0) {
+            dst_sl = (int)fields[i];
+        }
+        else if (role == _PyIR_ROLE_SRC && obj_sl < 0) {
+            obj_sl = (int)fields[i];
+        }
+    }
+    if (dst_sl < 0 || dst_sl >= MJ_EBB_MAX_SLOTS ||
+        obj_sl < 0 || obj_sl >= MJ_EBB_MAX_SLOTS ||
+        !(ebb_be->ebb->baked_hint_mask & (UINT64_C(1) << obj_sl)))
+    {
+        return NULL;
+    }
+    PyValueBorrow mv = { (uintptr_t)ebb_be->ebb->baked_hint_val[obj_sl] };
+    const _PyFbHeader *fh = word_fb_entry(wc);
+    if (!PyValue_IsObject(mv) || fh == NULL || fh->kind != FB_ATTR) {
+        return NULL;
+    }
+    PyObject *mo = PyValue_AsKnownObjectBorrow(mv);
+    const _PyFbAttr *afb = (const _PyFbAttr *)fh;
+    if (!PyModule_CheckExact(mo) || afb->dict_version == 0) {
+        return NULL;
+    }
+    PyObject *mdict = PyModule_GetDict(mo);
+    if (mdict == NULL || !PyDict_CheckExact(mdict)) {
+        return NULL;
+    }
+    PyDictObject *md = (PyDictObject *)mdict;
+    PyDictKeysObject *dk = md->ma_keys;
+    if (md->ma_values != NULL || dk->dk_kind != DICT_KEYS_UNICODE ||
+        dk->dk_version != afb->dict_version ||
+        afb->index >= (uint32_t)dk->dk_nentries)
+    {
+        return NULL;
+    }
+    PyValueBorrow av = PyValue_Borrow(
+        DK_UNICODE_ENTRIES(dk)[afb->index].me_value);
+    if (!PyValue_IsObject(av)) {
+        return NULL;
+    }
+    PyObject *ao = PyValue_AsKnownObjectBorrow(av);
+    if (!Py_IS_TYPE(ao, &PyCFunction_Type)) {
+        return NULL;
+    }
+    PyCFunctionObject *cf = (PyCFunctionObject *)ao;
+    if (cf->m_ml == NULL || cf->m_ml->ml_meth == NULL ||
+        (_PyCFunction_GET_RAW_FLAGS(ao) & METH_VALUE) == 0)
+    {
+        return NULL;
+    }
+    *out_dst_slot = dst_sl;
+    return cf->m_ml;
+}
+
 static int
 expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
                         uint8_t force_cold, int32_t raw_miss_bid,
@@ -4151,6 +4247,21 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
     _PyMethodJit_WcDecodeOperands(&wc);
 
     if (_PyMethodJit_WcAnalyzeTemplate(&wc) < 0) {
+        return -1;
+    }
+
+    const PyMethodDef *mod_attr_ml_hint = NULL;
+    int mod_attr_dst_slot = -1;
+    if (!force_cold && raw_miss_bid < 0 && next_override_bid < 0 &&
+        m->tier != MJ_TIER_BASELINE && ebb_be != NULL && ebb_be->ebb != NULL)
+    {
+        mod_attr_ml_hint = extract_module_attr_cfunc_ml(
+            &wc, handler, ebb_be, &mod_attr_dst_slot);
+    }
+
+    int cfunc_rc = _PyMethodSpecial_TryExpandConstCFunction(
+        &wc, handler, ebb_be, ebb_next_w, next_override_bid);
+    if (cfunc_rc < 0) {
         return -1;
     }
 
@@ -4228,6 +4339,20 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         if (!marked) {
             m->can_fast_entry = 0;
             m->can_fast_tuple2 = 0;
+        }
+    }
+    if (mod_attr_ml_hint != NULL && mod_attr_dst_slot >= 0) {
+        if (ebb_continued && ebb_be != NULL && ebb_be->ebb != NULL &&
+            mod_attr_dst_slot < MJ_EBB_MAX_SLOTS)
+        {
+            ebb_be->ebb->cfunc_ml_mask |= (UINT64_C(1) << mod_attr_dst_slot);
+            ebb_be->ebb->cfunc_ml_val[mod_attr_dst_slot] = mod_attr_ml_hint;
+        }
+        if (mod_attr_dst_slot < 64 &&
+            mod_attr_dst_slot < (int)m->exec->const_first &&
+            m->cfunc_ml_hint[mod_attr_dst_slot] == NULL)
+        {
+            m->cfunc_ml_hint[mod_attr_dst_slot] = mod_attr_ml_hint;
         }
     }
     if (out_ebb_continued != NULL) {

@@ -590,18 +590,27 @@ record_exit_alias(_PyJitCodegen *c, _PyJitZone *zone, ExitAliases *ea,
 }
 
 static inline void
-mj_verify_body_gates(const MJMethod *m, const uint32_t *body_gate_off,
+mj_verify_body_gates(const MJMethod *m, const uint8_t *reachable,
+                     const uint32_t *body_gate_off,
                      const uint32_t *divert_stub_off)
 {
 #ifndef NDEBUG
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].needs_gate) {
+            int32_t eb = m->winfo[w].entry_block;
+            if (eb < 0 || !reachable[eb]) {
+                /* A no_ext_entry word whose block was folded unreachable emits
+                 * no body code and needs no body gate. */
+                assert(eb < 0 || m->blocks[eb].no_ext_entry);
+                continue;
+            }
             assert(body_gate_off[w] != UINT32_MAX);
             assert(divert_stub_off[w] != UINT32_MAX);
         }
     }
 #else
     (void)m;
+    (void)reachable;
     (void)body_gate_off;
     (void)divert_stub_off;
 #endif
@@ -7083,6 +7092,10 @@ mj_emit_divert_stubs(MJEmitCtx *ec, MJTrampolines *tramps, const MJWbEmit *wb)
     for (uint32_t w = 0; w < m->nwords && !c->a.failed; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered &&
             m->winfo[w].needs_gate && m->winfo[w].gate_word != w) {
+            int32_t eb = m->winfo[w].entry_block;
+            if (eb < 0 || !ec->reachable[eb]) {
+                continue;
+            }
             uint32_t gw = m->winfo[w].gate_word;
             assert(gw < m->nwords && ec->body_gate_off[gw] != UINT32_MAX &&
                    ec->divert_stub_off[gw] != UINT32_MAX);
@@ -7742,7 +7755,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
         return -1;
     }
 
-    mj_verify_body_gates(m, ec->body_gate_off, ec->divert_stub_off);
+    mj_verify_body_gates(m, ec->reachable, ec->body_gate_off, ec->divert_stub_off);
 
     /* Resolve exit label aliases */
     for (int e = 0; e < c->nexits; e++) {

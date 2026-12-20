@@ -87,6 +87,7 @@ invariants = [
 ]
 removed_symbols = [
     "sort_special_pairs",
+    "register_save_acyclic",
 ]
 tests = [
     "test.test_arch_p1b_divergences",
@@ -139,7 +140,11 @@ invariants = [
     "no_duplicate_finalizer_invocation",
     "same_finalized_multiset_on_frame_exit_and_post_collect",
 ]
-removed_symbols = []
+removed_symbols = [
+    "mj_snap_skip_for_block",
+    "mj_pred_has_snap_skipped_store",
+    "mj_is_viter_boundary",
+]
 tests = [
     "test.test_arch_p1b_divergences",
 ]

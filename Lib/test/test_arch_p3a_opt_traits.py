@@ -186,6 +186,65 @@ class TestP3AConstOriginPinned(unittest.TestCase):
             self.assertIsNone(cls_ref())
             self.assertIsNone(box_ref())
 
+    def test_inlined_class_attr_callee_respecialization_no_cross_type_leak(self):
+        """Re-specializing a callee's GetAttr.ClassValue cache onto a different
+        class must never leak the second class's non-immortal attribute through
+        an already-compiled caller's baked type_version guard."""
+        class ClassA:
+            attr = [1, 2, 3]
+
+        class ClassB:
+            attr = [9, 9, 9]
+
+        def get_attr(o):
+            return o.attr
+
+        def caller(o):
+            return get_attr(o)
+
+        a = ClassA()
+        b = ClassB()
+        for _ in range(30):
+            self.assertEqual(caller(a), [1, 2, 3])
+        for _ in range(250):
+            self.assertEqual(get_attr(b), [9, 9, 9])
+        for _ in range(30):
+            self.assertEqual(caller(a), [1, 2, 3])
+            self.assertEqual(caller(b), [9, 9, 9])
+
+    def test_dead_no_ext_entry_branch_after_inlined_property_none(self):
+        """Folding a BranchNone arm after an inlined @property returning None
+        makes the dead arm's no_ext_entry blocks unreachable; codegen must not
+        trip mj_verify_body_gates on unemitted dead blocks."""
+        class Reader:
+            def __init__(self):
+                self.chunks = []
+
+            def feed_data(self, data):
+                self.chunks.append(data)
+
+        class Proto:
+            def __init__(self, reader):
+                self._reader = reader
+
+            @property
+            def _stream_reader(self):
+                return self._reader
+
+            def data_received(self, data):
+                reader = self._stream_reader
+                if reader is not None:
+                    reader.feed_data(data)
+
+        p_none = Proto(None)
+        for _ in range(30):
+            p_none.data_received(b"x")
+        r = Reader()
+        p_live = Proto(r)
+        for _ in range(30):
+            p_live.data_received(b"hi")
+        self.assertEqual(len(r.chunks), 30)
+
 
 class TestP3AReachabilityAndDecomposedPasses(unittest.TestCase):
     """Exercise canonical reachability parity (V63/V64/V66) and the split passes:

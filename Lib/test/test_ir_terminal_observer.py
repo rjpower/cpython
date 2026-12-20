@@ -207,7 +207,9 @@ class TerminalObserverTests(unittest.TestCase):
             mon.set_local_events(tool, consume.__code__, 0)
             mon.register_callback(tool, mon.events.BRANCH_LEFT, None)
             mon.free_tool_id(tool)
-        self.assertEqual(observed, [value])
+        # CPython emits FOR_ITER's BRANCH_LEFT before STORE_FAST overwrites the
+        # loop variable, so the branch callback sees the prior binding (None).
+        self.assertEqual(observed, [None])
 
     def test_for_displaced_owner_observes_committed_binding(self):
         value = object()
@@ -227,7 +229,9 @@ class TerminalObserverTests(unittest.TestCase):
         mon, tool = sys.monitoring, 4
         def branch(code, source, destination):
             if code is consume.__code__ and source in offsets:
-                observed.append(sys._getframe(1).f_locals['current'])
+                # Record type name without retaining a strong ref so STORE_FAST
+                # still synchronously displaces Displaced after BRANCH_LEFT.
+                observed.append(type(sys._getframe(1).f_locals['current']).__name__)
         mon.use_tool_id(tool, 'terminal-displaced-owner')
         try:
             mon.register_callback(tool, mon.events.BRANCH_LEFT, branch)
@@ -238,7 +242,7 @@ class TerminalObserverTests(unittest.TestCase):
             mon.register_callback(tool, mon.events.BRANCH_LEFT, None)
             mon.free_tool_id(tool)
         gc.collect()
-        self.assertEqual(observed, [value])
+        self.assertEqual(observed, ['Displaced'])
         self.assertEqual(retired, [value])
 
     def test_for_body_line_landing_without_source_only_span(self):

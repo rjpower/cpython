@@ -1003,10 +1003,15 @@ _PyEval_BumpObserverEpoch(void)
 int
 _PyObserver_FenceRequired(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
+    (void)tstate;
     if (frame == NULL || frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         return 0;
     }
-    if (_PyEval_SwitchesLoop(frame, 0)) {
+    /* Check genuine observation only (monitoring / settrace / setprofile), not
+     * trace_recording on an enclosing interpreter activation: otherwise a
+     * synthetic kernel or dealloc invoked while an outer loop records a trace
+     * would falsely take an observer exit. */
+    if (_PyCode_IsObserved(_PyFrame_Exec(frame)->code)) {
         return 1;
     }
     return frame->return_pc == &_PyEval_SwitchWord;

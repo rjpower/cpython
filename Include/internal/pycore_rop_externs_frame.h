@@ -391,7 +391,14 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != dying);
     assert(_PyDataStack_Address(dying->slots + _PyFrame_NumSlots(dying)) == tstate->datastack_top);
-    assert(_PyRop_FrameUnobserved(tstate, dying));
+    assert(!_PyFrame_IsCold(dying));
+    /* An external remote sampling profiler may asynchronously update
+     * tstate->last_profiled_frame to dying via process_vm_writev after the
+     * caller checked _PyRop_FrameUnobserved(); advance it safely rather than
+     * tripping a TOCTOU assertion. */
+    if (Py_UNLIKELY(tstate->last_profiled_frame == dying)) {
+        _PyThreadState_UpdateLastProfiledFrame(tstate, dying, dying->previous);
+    }
     assert(_PyFrame_GetLocalsObj(dying) == NULL);
     // Not cold: the code is borrowed
     assert(!_PyFrame_OwnsCode(dying));

@@ -612,7 +612,8 @@ switch_case_cmp(const void *pa, const void *pb)
 
 static int32_t
 switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
-                 int32_t default_bid, uint16_t xi_tpl, int is_dense)
+                 int32_t default_bid, uint16_t xi_tpl, int is_dense,
+                 int32_t parent_bid)
 {
     int count = hi - lo;
     assert(count >= 1);
@@ -620,11 +621,11 @@ switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
         return cases[lo].arm_bid;
     }
 
-    int32_t bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t bid = mj_cfg_add_block_from(m, -1, 0, parent_bid);
     if (bid < 0) {
         return -1;
     }
-    m->blocks[bid].no_ext_entry = 1;
+    (void)mj_cfg_mark_no_ext_entry(m, bid);
 
     int32_t t_bid = -1;
     int32_t f_bid = -1;
@@ -641,7 +642,8 @@ switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
         cmp_op = _PyJIT_OP_arith_Eq;
         cmp_val = cases[lo].val;
         t_bid = cases[lo].arm_bid;
-        f_bid = switch_emit_tree(m, cases, lo + 1, hi, default_bid, xi_tpl, 0);
+        f_bid = switch_emit_tree(m, cases, lo + 1, hi, default_bid, xi_tpl, 0,
+                                 parent_bid);
         if (f_bid < 0) {
             return -1;
         }
@@ -650,11 +652,13 @@ switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
         int mid = lo + count / 2;
         cmp_op = _PyJIT_OP_arith_Lt;
         cmp_val = cases[mid].val;
-        t_bid = switch_emit_tree(m, cases, lo, mid, default_bid, xi_tpl, is_dense);
+        t_bid = switch_emit_tree(m, cases, lo, mid, default_bid, xi_tpl,
+                                 is_dense, parent_bid);
         if (t_bid < 0) {
             return -1;
         }
-        f_bid = switch_emit_tree(m, cases, mid, hi, default_bid, xi_tpl, is_dense);
+        f_bid = switch_emit_tree(m, cases, mid, hi, default_bid, xi_tpl,
+                                 is_dense, parent_bid);
         if (f_bid < 0) {
             return -1;
         }
@@ -667,11 +671,7 @@ switch_emit_tree(MJMethod *m, const MJSwitchCase *cases, int lo, int hi,
     _PyJitRef cargs[2] = {xi, cv};
     _PyJitRef cond = _PyMethodJit_BeEmitOp(&be, cmp_op, _PyJIT_REP_BOOL, 0, 0,
                                            cargs, 2);
-    MJBlock *b = &m->blocks[bid];
-    b->term = MJ_TERM_BRANCH;
-    b->u.branch.cond = cond;
-    b->succ[0] = t_bid;
-    b->succ[1] = f_bid;
+    mj_cfg_set_branch(m, bid, cond, t_bid, f_bid);
     return m->failed ? -1 : bid;
 }
 
@@ -833,7 +833,7 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
     qsort(cases, (size_t)ncases, sizeof(cases[0]), switch_case_cmp);
 
     uint32_t b0 = steps[0].entry_bid;
-    int32_t fallback_head_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t fallback_head_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)b0);
     if (fallback_head_bid < 0) {
         return -1;
     }
@@ -868,20 +868,15 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
     fb_blk->guard_targets = b0_blk->guard_targets;
     fb_blk->nguards = b0_blk->nguards;
     fb_blk->guards_cap = b0_blk->guards_cap;
-    fb_blk->term = b0_blk->term;
-    memcpy(fb_blk->succ, b0_blk->succ, sizeof(fb_blk->succ));
-    fb_blk->u = b0_blk->u;
-    fb_blk->no_ext_entry = 1;
+    mj_cfg_copy_term(m, fallback_head_bid, (int32_t)b0);
+    (void)mj_cfg_mark_no_ext_entry(m, fallback_head_bid);
 
+    b0_blk = &m->blocks[b0];
     b0_blk->ir = fresh_ir;
     b0_blk->guard_targets = NULL;
     b0_blk->nguards = 0;
     b0_blk->guards_cap = 0;
-    b0_blk->term = MJ_TERM_NONE;
-    for (int i = 0; i < MJ_MAX_CASES; i++) {
-        b0_blk->succ[i] = -1;
-    }
-    memset(&b0_blk->u, 0, sizeof(b0_blk->u));
+    mj_cfg_clear_term(m, (int32_t)b0);
 
     /* Move consumed linear-chain blocks into the cold stream. Only drop
      * external entry on single-predecessor blocks so cold external-entry
@@ -891,7 +886,7 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
             uint32_t ebid = steps[i].entry_bid;
             if (pred_cnt[ebid] == 1) {
                 m->blocks[ebid].is_cold = 1;
-                m->blocks[ebid].no_ext_entry = 1;
+                (void)mj_cfg_mark_no_ext_entry(m, (int32_t)ebid);
             }
             else if (m->blocks[ebid].no_ext_entry) {
                 m->blocks[ebid].is_cold = 1;
@@ -899,15 +894,15 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
         }
         if (steps[i].cmp_bid != steps[i].entry_bid) {
             m->blocks[steps[i].cmp_bid].is_cold = 1;
-            m->blocks[steps[i].cmp_bid].no_ext_entry = 1;
+            (void)mj_cfg_mark_no_ext_entry(m, (int32_t)steps[i].cmp_bid);
         }
         if (steps[i].eq_clr_bid != UINT32_MAX) {
             m->blocks[steps[i].eq_clr_bid].is_cold = 1;
-            m->blocks[steps[i].eq_clr_bid].no_ext_entry = 1;
+            (void)mj_cfg_mark_no_ext_entry(m, (int32_t)steps[i].eq_clr_bid);
         }
         if (steps[i].ne_clr_bid != UINT32_MAX) {
             m->blocks[steps[i].ne_clr_bid].is_cold = 1;
-            m->blocks[steps[i].ne_clr_bid].no_ext_entry = 1;
+            (void)mj_cfg_mark_no_ext_entry(m, (int32_t)steps[i].ne_clr_bid);
         }
     }
 
@@ -915,7 +910,8 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
     int32_t root_t = -1;
     int32_t root_f = -1;
     if (is_dense) {
-        root_t = switch_emit_tree(m, cases, 0, ncases, default_bid, xi_tpl, 1);
+        root_t = switch_emit_tree(m, cases, 0, ncases, default_bid, xi_tpl, 1,
+                                  (int32_t)b0);
         if (root_t < 0) {
             return -1;
         }
@@ -923,11 +919,13 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
     }
     else {
         int mid = ncases / 2;
-        root_t = switch_emit_tree(m, cases, 0, mid, default_bid, xi_tpl, 0);
+        root_t = switch_emit_tree(m, cases, 0, mid, default_bid, xi_tpl, 0,
+                                  (int32_t)b0);
         if (root_t < 0) {
             return -1;
         }
-        root_f = switch_emit_tree(m, cases, mid, ncases, default_bid, xi_tpl, 0);
+        root_f = switch_emit_tree(m, cases, mid, ncases, default_bid, xi_tpl, 0,
+                                  (int32_t)b0);
         if (root_f < 0) {
             return -1;
         }
@@ -978,11 +976,7 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
                                      _PyJIT_REP_BOOL, 0, 0, lt_a, 2);
     }
 
-    b0_blk = &m->blocks[b0];
-    b0_blk->term = MJ_TERM_BRANCH;
-    b0_blk->u.branch.cond = cond;
-    b0_blk->succ[0] = root_t;
-    b0_blk->succ[1] = root_f;
+    mj_cfg_set_branch(m, (int32_t)b0, cond, root_t, root_f);
     return m->failed ? -1 : 1;
 }
 

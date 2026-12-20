@@ -403,14 +403,10 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
         }
     }
     /* Compact snaps and guard_targets by removing mul_snap. */
-    for (uint16_t g = mul_snap; g + 1 < b->nguards; g++) {
-        b->guard_targets[g] = b->guard_targets[g + 1];
-        old_ir->snaps[g] = old_ir->snaps[g + 1];
-    }
+    mj_cfg_remove_guard(m, (int32_t)b->id, mul_snap);
     nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps - 1;
+    nir->nsnaps = old_ir->nsnaps;
     nir->snaps_cap = old_ir->snaps_cap;
-    b->nguards = (uint16_t)nir->nsnaps;
     b->ir = nir;
     _PyMethodOpt_DceBlock(&m->zone, b);
     return 1;
@@ -537,8 +533,8 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
                 }
             }
         }
-        b->succ[0] = and_b->succ[0];
-        _PyMethodOpt_DceBlock(&m->zone, b);
+        mj_cfg_set_succ(m, b_id, 0, and_b->succ[0]);
+        _PyMethodOpt_DceBlock(&m->zone, &m->blocks[b_id]);
         return 1;
     }
 
@@ -569,9 +565,9 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
         return 0;
     }
     if (bypass_tick) {
-        m->blocks[next_bid].no_ext_entry = 1;
+        (void)mj_cfg_mark_no_ext_entry(m, next_bid);
     }
-    and_b->no_ext_entry = 1;
+    (void)mj_cfg_mark_no_ext_entry(m, and_bid);
     mj_replace_ref(and_b, (_PyJitRef)mi->from_k, (_PyJitRef)mi->ld_k);
     if (mi->guard_k >= 0) {
         mj_erase_ins(and_b->ir, (uint32_t)mi->guard_k);
@@ -781,7 +777,7 @@ mj_fuse_mul_and_mask(MJMethod *m, const MJDomTree *dt)
             }
             if (r > 0) {
                 if (bypass_tick) {
-                    b->succ[0] = and_bid;
+                    mj_cfg_set_succ(m, (int32_t)bi, 0, and_bid);
                 }
                 if (mj_elide_redundant_and_block(
                         m, dt, (int32_t)bi, ovf_bid, ovf_ok,

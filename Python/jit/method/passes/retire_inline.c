@@ -66,8 +66,7 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
     };
     (void)_PyMethodJit_BeEmit(&cbe, &c_ins, c_args);
-    m->blocks[cold_bid].term = MJ_TERM_JUMP;
-    m->blocks[cold_bid].succ[0] = orig_succ;
+    mj_cfg_set_jump(m, cold_bid, orig_succ);
 
     /* Hot path: guard non-chunk-head, close discard + live counted locals +
      * f_funcobj (skipping when _PyFRAME_F_BORROWED_FUNC), then pop frame. */
@@ -172,16 +171,14 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
     if (mj_emit_inline_retire_close(&hbe, funcobj, NULL) < 0) {
         return -1;
     }
-    m->blocks[hot_bid].term = MJ_TERM_JUMP;
-    m->blocks[hot_bid].succ[0] = pop_bid;
+    mj_cfg_set_jump(m, hot_bid, pop_bid);
 
     MJBlockEmit pbe;
     _PyMethodJit_BeInit(&pbe, m, pop_bid, py_w, MJ_FRAME_RETIRED, NULL);
     _PyMethodJit_BeInitField(&pbe, _PyMethodJit_BeThread(&pbe),
                              _PyJIT_FIELD_Thread_datastack_top, -1,
                              _PyMethodJit_BeFrame(&pbe));
-    m->blocks[pop_bid].term = MJ_TERM_JUMP;
-    m->blocks[pop_bid].succ[0] = orig_succ;
+    mj_cfg_set_jump(m, pop_bid, orig_succ);
     return m->failed ? -1 : 1;
 }
 
@@ -280,15 +277,15 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
      * function's cold tail so 200+ bytes of slot closes never split hot
      * branches/loops in L1i while still avoiding _PyRop_RetireFixed. */
     uint8_t out_cold = (nlive > 16) ? 1 : 0;
-    int32_t hot_bid = _PyMethodJit_NewBlock(m, -1, out_cold);
-    int32_t pop_bid = _PyMethodJit_NewBlock(m, -1, out_cold);
-    int32_t cold_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t hot_bid = mj_cfg_add_block_from(m, -1, out_cold, (int32_t)bi);
+    int32_t pop_bid = mj_cfg_add_block_from(m, -1, out_cold, (int32_t)bi);
+    int32_t cold_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)bi);
     if (hot_bid < 0 || pop_bid < 0 || cold_bid < 0) {
         return -1;
     }
     b = &m->blocks[bi];
     mj_erase_ins(b->ir, (uint32_t)rf_k);
-    b->succ[0] = hot_bid;
+    mj_cfg_set_succ(m, (int32_t)bi, 0, hot_bid);
     int used_exact_tp = 0;
     int r = mj_emit_inline_retire_blocks(
         m, have_rf_facts ? &rf_facts : NULL, py_w, hwm, nconst_adj,

@@ -270,11 +270,11 @@ static int32_t
 mj_sink_emit_cold_stub(MJMethod *m, uint32_t owner_bid, int32_t gt,
                        const MJSinkGroup *grp, uint32_t mask)
 {
-    int32_t stub_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t stub_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)owner_bid);
     if (stub_bid < 0) {
         return -1;
     }
-    m->blocks[stub_bid].no_ext_entry = 1;
+    (void)mj_cfg_mark_no_ext_entry(m, stub_bid);
     MJBlockEmit sbe;
     uint32_t pw = (m->blocks[owner_bid].py_word >= 0)
         ? (uint32_t)m->blocks[owner_bid].py_word : 0u;
@@ -288,8 +288,7 @@ mj_sink_emit_cold_stub(MJMethod *m, uint32_t owner_bid, int32_t gt,
     if (m->failed) {
         return -1;
     }
-    m->blocks[stub_bid].term = MJ_TERM_JUMP;
-    m->blocks[stub_bid].succ[0] = gt;
+    mj_cfg_set_jump(m, stub_bid, gt);
     return stub_bid;
 }
 
@@ -388,7 +387,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
             if (stub_bid < 0) {
                 return -1;
             }
-            m->blocks[pi].guard_targets[g] = stub_bid;
+            mj_cfg_set_guard_target(m, (int32_t)pi, g, stub_bid);
             *any_cfg = 1;
         }
     }
@@ -448,7 +447,7 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                 stub_tgts[ndistinct] = stub_bid;
                 ndistinct++;
             }
-            m->blocks[bi].guard_targets[g] = stub_bid;
+            mj_cfg_set_guard_target(m, (int32_t)bi, g, stub_bid);
         }
         if (ndistinct > 0) {
             *any_cfg = 1;

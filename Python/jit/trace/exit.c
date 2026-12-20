@@ -12,6 +12,7 @@
  */
 
 #include "Python.h"
+#include "manager.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
@@ -339,6 +340,7 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 trace->base.tree->method_links++;
             }
             _PyTrace_AccountExitCode(mgr, trace, info->fast_link.size);
+            _PyTracePolicy_OnMethodExitLinked(mgr, trace, exit);
         }
     }
     return dest;

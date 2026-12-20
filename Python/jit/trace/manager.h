@@ -141,7 +141,22 @@ extern int _PyTracePolicy_CheckSideGlobalBudget(PyInterpreterState *interp,
 extern int _PyTracePolicy_CanInstallSide(const _PyTraceManager *mgr,
                                          const _PyTrace *root,
                                          size_t side_bytes);
-extern void _PyTracePolicy_OnSideInstalled(_PyTrace *root);
+extern void _PyTracePolicy_OnSideInstalled(_PyTraceManager *mgr,
+                                           _PyTrace *root,
+                                           const _PyCompiledTrace *parent,
+                                           uint32_t exit,
+                                           const _PyCompiledTrace *side);
+extern void _PyTracePolicy_OnRootInstalled(_PyTraceManager *mgr,
+                                           _PyTrace *root);
+extern void _PyTracePolicy_OnMethodExitLinked(_PyTraceManager *mgr,
+                                              const _PyCompiledTrace *trace,
+                                              uint32_t exit);
+extern void _PyTracePolicy_OnTreeUnlinked(_PyTraceManager *mgr,
+                                          const _PyTrace *root,
+                                          _PyTraceUnlink cause);
+extern void _PyTracePolicy_DumpRetirements(FILE *out,
+                                           const _PyTraceManager *mgr);
+extern void _PyTracePolicy_Fini(_PyTraceManager *mgr);
 
 /* Tree & side-trace metrics (Python/jit/trace/tree.c) */
 extern size_t _PyTrace_OwnCodeBytes(const _PyCompiledTrace *ct);

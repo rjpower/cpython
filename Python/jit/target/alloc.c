@@ -823,21 +823,22 @@ promote_loop_consts(Scan *s)
                                     (uint64_t)_PyJitV_trace_Const_of(ir, v).value);
             }
         }
+        uint64_t implicit_imm = 0;
+        int has_imm = 0;
         switch (op) {
-#if _PyJIT_TARGET_PROMOTE_TAG_MASKS
             case _PyJIT_OP_val_FromIntScaled:
             case _PyJIT_OP_val_FromInlineInt:
-                add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_INT_BASE);
+                has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_INT_BASE, &implicit_imm);
                 break;
             case _PyJIT_OP_val_TagIndex:
-                add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_INDEX_BASE);
+                has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_INDEX_BASE, &implicit_imm);
                 break;
             case _PyJIT_OP_val_DoubleWord:
-                add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_DOUBLE_OFFSET);
+                has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_DOUBLE_OFFSET, &implicit_imm);
                 break;
             case _PyJIT_OP_val_FloatWord:
                 if (c->uses == NULL || c->uses[k] > 0) {
-                    add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_DOUBLE_OFFSET);
+                    has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_DOUBLE_OFFSET, &implicit_imm);
                 }
                 break;
             case _PyJIT_OP_val_AsDouble: {
@@ -846,7 +847,7 @@ promote_loop_consts(Scan *s)
                     !_PyJitFacts_Has(&c->facts, v,
                                      _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT), k))
                 {
-                    add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_DOUBLE_OFFSET);
+                    has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_DOUBLE_OFFSET, &implicit_imm);
                 }
                 break;
             }
@@ -864,22 +865,24 @@ promote_loop_consts(Scan *s)
                       !_PyJitFacts_Has(&c->facts, v,
                                        _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT), k))))
                 {
-                    add_loop_const_cand(cand_val, cand_cnt, &ncands, (uint64_t)Py_OWNED_MASK);
+                    has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_OWNED_MASK, &implicit_imm);
                 }
                 break;
             }
 #endif
-#endif
             case _PyJIT_OP_val_None:
             case _PyJIT_OP_val_ExactNone:
             case _PyJIT_OP_val_NotNone:
-                add_loop_const_cand(cand_val, cand_cnt, &ncands, PyValue_None.bits);
+                has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_NONE, &implicit_imm);
                 break;
             case _PyJIT_OP_val_BoolIsTrue:
-                add_loop_const_cand(cand_val, cand_cnt, &ncands, PyValue_True.bits);
+                has_imm = _PyJitTarget_TagImm(_PyJIT_IMM_TRUE, &implicit_imm);
                 break;
             default:
                 break;
+        }
+        if (has_imm) {
+            add_loop_const_cand(cand_val, cand_cnt, &ncands, implicit_imm);
         }
     }
 

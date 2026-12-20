@@ -144,6 +144,32 @@ _PyJitTarget_Constants(_PyJitCodegen *c)
     }
 }
 
+int
+_PyJitTarget_TagImm(_PyJitTagImmKind kind, uint64_t *out)
+{
+    switch (kind) {
+        case _PyJIT_IMM_INT_BASE:
+            *out = (uint64_t)Py_INT_BASE;
+            return 1;
+        case _PyJIT_IMM_INDEX_BASE:
+            *out = (uint64_t)Py_INDEX_BASE;
+            return 1;
+        case _PyJIT_IMM_DOUBLE_OFFSET:
+            *out = (uint64_t)Py_DOUBLE_OFFSET;
+            return 1;
+        case _PyJIT_IMM_OWNED_MASK:
+            *out = (uint64_t)Py_OWNED_MASK;
+            return 1;
+        case _PyJIT_IMM_NONE:
+            *out = PyValue_None.bits;
+            return 1;
+        case _PyJIT_IMM_TRUE:
+            *out = PyValue_True.bits;
+            return 1;
+    }
+    return 0;
+}
+
 /* A location in memory: a spill slot, or an outgoing slot of a call */
 static int
 in_memory(_PyJitLoc l)

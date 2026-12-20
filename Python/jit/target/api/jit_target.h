@@ -66,16 +66,11 @@ static_assert(_PyJIT_NCLASSES == _PyJIT_ASM_NCLASSES,
 /* What a call leaves on the stack at the callee's entry: the return
  * address */
 #  define _PyJIT_TARGET_ENTRY_BYTES 8
-/* x86-64 lacks 64-bit bitmask/shifted ALU immediates, so tag masks and
- * double offsets benefit from loop-invariant GPR promotion. */
-#  define _PyJIT_TARGET_PROMOTE_TAG_MASKS 1
 #elif defined(__aarch64__)
 #  define _PyJIT_TARGET_NGPR 32
 #  define _PyJIT_TARGET_NFPR 32
 /* AArch64 BL puts the return address in x30 (LR), not on the stack. */
 #  define _PyJIT_TARGET_ENTRY_BYTES 0
-/* AArch64 encodes tag masks and double offsets as single-insn immediates. */
-#  define _PyJIT_TARGET_PROMOTE_TAG_MASKS 0
 #else
 #  error "the trace backend has no target for this architecture"
 #endif
@@ -647,6 +642,20 @@ extern void _PyJitTarget_Move(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src,
                                 int cls);
 /* dst (a GPR or an outgoing slot) = imm */
 extern void _PyJitTarget_LoadImm(_PyJitCodegen *c, _PyJitLoc dst, int64_t imm);
+
+typedef enum {
+    _PyJIT_IMM_INT_BASE,
+    _PyJIT_IMM_INDEX_BASE,
+    _PyJIT_IMM_DOUBLE_OFFSET,
+    _PyJIT_IMM_OWNED_MASK,
+    _PyJIT_IMM_NONE,
+    _PyJIT_IMM_TRUE,
+} _PyJitTagImmKind;
+
+/* If this target materializes tag/singleton constant `kind` as a 64-bit
+ * immediate that benefits from loop-invariant GPR promotion, store its raw
+ * 64-bit value in *out and return 1; otherwise return 0. */
+extern int _PyJitTarget_TagImm(_PyJitTagImmKind kind, uint64_t *out);
 
 /* Return the GPR holding promoted 64-bit constant val inside the hot
  * steady-state loop body, or -1 if not promoted or outside the loop body. */

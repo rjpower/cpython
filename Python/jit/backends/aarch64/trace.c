@@ -169,6 +169,23 @@ _PyJitTarget_Constants(_PyJitCodegen *c)
     }
 }
 
+int
+_PyJitTarget_TagImm(_PyJitTagImmKind kind, uint64_t *out)
+{
+    /* AArch64 encodes tag masks and double offsets as single-insn immediates;
+     * only full 64-bit singleton words benefit from loop GPR promotion. */
+    switch (kind) {
+        case _PyJIT_IMM_NONE:
+            *out = PyValue_None.bits;
+            return 1;
+        case _PyJIT_IMM_TRUE:
+            *out = PyValue_True.bits;
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 static int
 in_memory(_PyJitLoc l)
 {

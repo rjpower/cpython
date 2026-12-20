@@ -71,7 +71,7 @@ switch_extract_inline_word(int64_t raw_word, int64_t *out_val)
 static int
 switch_extract_scaled_const(int64_t scaled, int64_t *out_val)
 {
-    if (((uint64_t)scaled & ((UINT64_C(1) << Py_INT_SHIFT) - 1u)) != 0) {
+    if (_PyValue_FloorScaled(scaled) != scaled) {
         return 0;
     }
     *out_val = _PyValue_UnscaleInt(scaled);
@@ -217,7 +217,7 @@ switch_match_direct_step(const MJMethod *m, uint32_t bid, int nfixed,
     else if (li->op == _PyJIT_OP_val_IntIndex && li->nargs == 1) {
         _PyJitRef x_ref = _PyJitIR_Operands(ir, li)[0];
         if (!switch_ins_is_slot_load(ir, x_ref, &x_slot) ||
-            _PyValue_UnscaleInt((int64_t)((uint64_t)imm << Py_INT_SHIFT)) != imm)
+            !_PyValue_IntFitsInline(imm))
         {
             return 0;
         }

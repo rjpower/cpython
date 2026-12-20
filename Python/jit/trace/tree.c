@@ -334,7 +334,7 @@ _PyTrace_SideInstall(PyInterpreterState *interp, _PyCompiledTrace *parent, uint3
     _PyTrace_NoteCodeBytes(mgr, added);
     mgr->sides_compiled++;
     mgr->sides_installed++;
-    _PyTracePolicy_OnSideInstalled(root);
+    _PyTracePolicy_OnSideInstalled(mgr, root, parent, exit, side);
     _PyTracePolicy_OnPostInstallBudget(interp, mgr, root);
 }
 

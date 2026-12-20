@@ -517,6 +517,7 @@ _PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *tra
     entry->tree++;
     entry->return_aborts = 0;
     _PyTracePolicy_ArmExits(mgr, (_PyCompiledTrace *)trace);
+    _PyTracePolicy_OnRootInstalled(mgr, trace);
     entry->trace = trace;
     entry->state = _PyTRACE_COMPILED;
     if (entry->site.jump != NULL) {
@@ -575,6 +576,7 @@ _PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink
         return;
     }
     _PyTracePolicy_RecordUnlink(mgr, cause);
+    _PyTracePolicy_OnTreeUnlinked(mgr, entry->trace, cause);
     unlink_jump(entry);
     unlink_tree(mgr, entry->trace);
     _PyTrace *trace = entry->trace;
@@ -646,7 +648,6 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
                 _PyTraceManager *mgr = _PyTrace_ManagerOf(interp);
                 entry->state = _PyTRACE_COUNTING;
                 entry->reject_reason = _PyTRACE_REJECT_NONE;
-                entry->retired = 0;
                 entry->short_trip_probing = 0;
                 entry->threshold = mgr->t_loop;
                 entry->window_backedges = 0;
@@ -941,6 +942,7 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
     }
     if (mgr->dump_summary) {
         _PyTrace_DumpSummary(_PyJitLog_Sink(interp), mgr);
+        _PyTracePolicy_DumpRetirements(_PyJitLog_Sink(interp), mgr);
     }
     if (mgr->perf_map && interp->config.perf_profiling != 1) {
         PyUnstable_PerfMapState_Fini();
@@ -961,6 +963,7 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
         trace->free(trace);
     }
     _PyTrace_FreeRetiredSummary(mgr);
+    _PyTracePolicy_Fini(mgr);
     slabs_free_all(mgr);
     PyMem_RawFree(mgr);
 }

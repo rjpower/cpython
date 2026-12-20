@@ -1956,6 +1956,21 @@ trace_try_inline_buffer_getitem(compiler *c, PyTypeObject *ltp,
             return 1;
         }
     }
+    if (rtp == &PyLong_Type && ltp->tp_version_tag != 0 &&
+        _PyType_IsNativeBufferLoadEligible(ltp))
+    {
+        int dst = (int)IR_A(c->act.words[c->w.entry->word]);
+        _PyJitRef res = _PyJIT_NO_REF;
+        int r1d = _PyTraceExpand_EmitBuffer1DGet(
+            c, ltp, _PyJIT_BUF_FMT_ANY, obj_val, key_val, dst, &res);
+        if (r1d < 0 || failed(c)) {
+            return -1;
+        }
+        if (r1d > 0) {
+            *out_payload = res;
+            return 1;
+        }
+    }
     return 0;
 }
 

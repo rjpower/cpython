@@ -167,7 +167,7 @@ _PyTraceVFrame_Derived(int op, int arg)
 static _PyJitRef
 load(compiler *c, _PyJitRef obj, int field, uint8_t rep)
 {
-    return emit_node(c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF, field, 0), rep,
+    return emit_node(c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF, field, -1), rep,
                      _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
@@ -191,7 +191,15 @@ _PyTraceVFrame_Depth(compiler *c, int d)
 static _PyJitRef
 function_object(compiler *c, int d)
 {
-    return emit_node(c, _PyJitB_val_AsObject(_PyTraceState_LevelFunction(c, d)),
+    _PyJitRef fn = _PyTraceState_LevelFunction(c, d);
+    _PyJitRef cur = fn;
+    if (cur < c->ir->nins && c->ir->ins[cur].op == _PyJIT_OP_own_Dup) {
+        cur = _PyJitV_own_Dup_of(c->ir, cur).value;
+    }
+    if (cur < c->ir->nins && c->ir->ins[cur].op == _PyJIT_OP_val_FromObject) {
+        return _PyJitV_val_FromObject_of(c->ir, cur).o;
+    }
+    return emit_node(c, _PyJitB_val_AsObject(fn),
                      _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
@@ -289,6 +297,46 @@ store_rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     return escape(c, args, n);
 }
 
+/* Virtualize frame.PushGetitem(thread, frame, owner, subscript): after
+ * obj.GetItemFrameReady and the reducer's function-version guard succeed,
+ * push a virtual frame with HeapType.getitem and slots 0..1 = owner, subscript
+ * without allocating a real frame or escaping subscript to C. */
+static int
+virtual_push_getitem(compiler *c, _PyJitRef owner, _PyJitRef subscript,
+                     _PyJitRef *r)
+{
+    _PyJitRef obj_p = emit_node(c, _PyJitB_val_AsObject(owner),
+                                _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef tp = load(c, obj_p, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR);
+    _PyJitRef fn_p = load(c, tp, _PyJIT_FIELD_HeapType_getitem, _PyJIT_REP_PTR);
+    _PyJitRef fn_w = emit_node(c, _PyJitB_val_FromObject(fn_p),
+                               _PyJIT_REP_WORD, _PyJIT_OWN_BORROWED,
+                               fn_p, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef fn_owned = fn_w;
+    if (!uncounted(c, fn_w)) {
+        fn_owned = emit_node(c, _PyJitB_own_Dup(fn_w), _PyJIT_REP_WORD,
+                             _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+    }
+    _PyJitRef vframe = _PyTraceState_VirtualPush(c);
+    if (_PyTraceState_PushFunction(c, fn_owned) < 0) {
+        return -1;
+    }
+    _PyTraceState_PushArg(c, vframe, 0, owner);
+    _PyTraceState_PushArg(c, vframe, 1, subscript);
+    if (failed(c)) {
+        return -1;
+    }
+    *r = vframe;
+    return 1;
+}
+
 int
 _PyTraceVFrame_Rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n,
                     int64_t imm, _PyJitRef *r)
@@ -297,6 +345,11 @@ _PyTraceVFrame_Rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n,
     if (op->op == _PyJIT_OP_frame_Allocate && c->w.inlining) {
         *r = _PyTraceState_VirtualPush(c);
         return 1;
+    }
+    if (op->op == _PyJIT_OP_frame_PushGetitem && c->w.inlining &&
+        _PyTraceVFrame_On() && n == 4)
+    {
+        return virtual_push_getitem(c, args[2], args[3], r);
     }
     if (_PyJitOp_IsFieldOp(op->op)) {
         if (c->w.returned && args[0] == c->act.frame) {

@@ -391,6 +391,13 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
 }
 
 static int
+arm_inlines(int arm)
+{
+    return _PyRop_Arms[arm - ROP_FIRST_HANDLER].inlines ||
+           arm == ROP_HANDLER_GetItem_Getitem;
+}
+
+static int
 is_residual_word(const _PyTraceRecorder *rec, uint32_t word)
 {
     for (uint8_t i = 0; i < rec->nresidual_words; i++) {
@@ -542,12 +549,11 @@ frame_event(PyThreadState *tstate, _PyTraceRecorder *rec, _PyInterpreterFrame *f
                  rec->log.ncallees < _PyTrace_MAX_CALLEES;
     int site_residual = d == 0 && rec->log.nentries > 0 &&
                         is_residual_word(rec, rec->log.entries[rec->log.nentries - 1].word);
-    /* A call that the log compiler inlines: one level entered from a word
-     * whose arm declares `inlines`, or a generic word with a callee record,
-     * within the depth and code caps, not recursive, not marked. */
+    /* A call that the log compiler inlines: one level entered from an inlining
+     * arm (or GetItem.Getitem), or a generic word with a callee record, within
+     * the depth and code caps, not recursive, not marked. */
     int inlinable = levels == 1 && rec->log.nentries > 0 &&
-                    (logged || _PyRop_Arms[rec->log.entries[rec->log.nentries - 1].arm -
-                                           ROP_FIRST_HANDLER].inlines) &&
+                    (logged || arm_inlines(rec->log.entries[rec->log.nentries - 1].arm)) &&
                     !recursive && !marked && !site_residual && d + levels <= max_depth &&
                     (seen_code || rec->log.ncodes < max_codes);
     /* A callee whose code the table has no room for is opaque too, and

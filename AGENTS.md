@@ -35,6 +35,11 @@ unchanged. The coordinator owns integration, merged validation and status.
   `timeout -k 5 <seconds> ... </dev/null` (prevents infinite loops and PTY
   `SIGTTIN` stops when `timeout` puts children in a new process group), and set
   `NotificationTimeoutSeconds` on long-running commands.
+- Wrap every `regrtest` / stdlib test sweep, fuzzer, or subprocess-spawning test
+  command in `pyjit/tools/run_scoped.sh <seconds> ...` (runs inside a dedicated
+  `systemd-run --user --scope` cgroup v2 unit and `SIGKILL`s the entire scope on
+  exit or timeout so detached `setsid()` / `multiprocessing` / `remote_pdb`
+  grandchildren can never leak as `PPID=1` orphans).
 - Never invoke `gdb` without `-batch` and a short timeout (e.g. `timeout -k 5 30`).
   Never split `while ... end` across separate `-ex` flags in `gdb -batch`
   (it loops forever); use `PYTHON_JIT_DUMP`, single-shot `-ex` commands, or a

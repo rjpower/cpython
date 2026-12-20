@@ -218,6 +218,7 @@ typedef struct _PyRegCfg {
     int fast_lower;         // 1: fast 1-pass lowering (skip opt passes & 2nd compact)
     int no_const_slots;     // 1: skip ConstSlots (nconst == 0 for static frozen IR)
     int has_discard_slot;   // 1: discard slot already reserved at nlocalsplus - 1
+    int has_save_local;     // 1: translation emitted at least one SaveLocal.Take
     int nvregs;             // registers allocated, fresh included
     _PyRegOp *ops;
     _PyRegOpCold *op_cold;
@@ -476,6 +477,12 @@ int _PyRegCfg_AssignConstSlots(_PyRegCfg *cfg, PyObject *consts);
 /* Assign the constant slots and encode the ops as the IR of co: the second
  * half of _PyIR_LowerCode() (Python/ir.c). */
 int _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result);
+
+/* Emit compact structured _PyIRScope entries from a lowered, assembled CFG
+ * when cfg->has_save_local is set. Allocates nothing when no scopes exist. */
+int _PyRegCfg_BuildScopes(const _PyRegCfg *cfg, const _PyIRWord *words,
+                          int nwords, int nfixed, int nslots,
+                          _PyIRScope **out_scopes, uint32_t *out_nscopes);
 
 /* Whether the recipe of op's exceptional edge supplies the parameter of
  * stack position k */

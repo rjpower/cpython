@@ -517,7 +517,7 @@ fnv1a_u64(uint64_t h, uint64_t v)
     return h;
 }
 
-#define _PyFROZEN_IR_SCHEMA_VERSION 2u
+#define _PyFROZEN_IR_SCHEMA_VERSION 3u
 
 uint64_t
 _PyFrozenIR_SchemaHash(void)
@@ -525,6 +525,7 @@ _PyFrozenIR_SchemaHash(void)
     uint64_t h = UINT64_C(14695981039346656037);
     h = fnv1a_u64(h, (uint64_t)_PyFROZEN_IR_SCHEMA_VERSION);
     h = fnv1a_u64(h, (uint64_t)sizeof(_PyCodeIR));
+    h = fnv1a_u64(h, (uint64_t)sizeof(_PyIRScope));
     h = fnv1a_u64(h, (uint64_t)sizeof(_PyIRFormat));
     h = fnv1a_u64(h, (uint64_t)IR_NUM_HANDLERS);
     h = fnv1a_u64(h, (uint64_t)ROP_NUM_ARMS);

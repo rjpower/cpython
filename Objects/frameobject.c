@@ -2183,8 +2183,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     plan.preserve = PyMem_Calloc(plan.stride, sizeof(uint64_t));
     /* Reserve restore slots for saved locals, temp relocations, and exiting
      * an active except block. */
-    plan.restores = PyMem_Calloc((size_t)analysis.nsave_columns +
-                                 (size_t)analysis.nt + 1,
+    size_t max_saved_locals = (size_t)Py_MIN(_PyCode_IR(code)->nscopes,
+                                             (uint32_t)analysis.nl);
+    plan.restores = PyMem_Calloc(max_saved_locals + (size_t)analysis.nt + 1,
                                  sizeof(*plan.restores));
     if (plan.preserve == NULL || plan.restores == NULL) {
         _PyFrameJump_PlanClear(&plan);
@@ -2208,23 +2209,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
         memcpy(origins, analysis.origins + (size_t)event.from * analysis.nt,
                (size_t)analysis.nt * sizeof(int));
-        int *saved = PyMem_New(int, Py_MAX(analysis.nsave_columns, 1));
-        if (saved == NULL) {
-            PyMem_Free(origins); _PyFrameJump_AnalysisClear(&analysis);
-            _PyFrameJump_PlanClear(&plan); PyMem_Free(lines);
-            PyErr_NoMemory();
-            return -1;
-        }
-        memcpy(saved, analysis.save_tops + (size_t)event.from * analysis.nsave_columns,
-               (size_t)analysis.nsave_columns * sizeof(int));
         int context = _PyFrameJump_ContextNormal(code, event.from, event.edge,
                                               &analysis, analysis.context[event.from],
-                                              saved, origins);
+                                              origins);
         PyMem_Free(origins);
-        bool same_saves = memcmp(saved,
-            analysis.save_tops + (size_t)current * analysis.nsave_columns,
-            (size_t)analysis.nsave_columns * sizeof(int)) == 0;
-        PyMem_Free(saved);
+        bool same_saves = _PyFrameJump_ScopeEdgeMatches(_PyCode_IR(code),
+                                                        event.from, current);
         if (context < 0 || context != analysis.context[current] || !same_saves) {
             current = -1;
         }

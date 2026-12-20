@@ -254,6 +254,7 @@ typedef struct {
     uint32_t nexceptions;
     uint32_t nrecords;
     uint32_t nrecipes;
+    uint32_t nscopes;
     uint32_t nbytes;
     uint32_t words_off;
     uint32_t pcmap_off;
@@ -262,6 +263,7 @@ typedef struct {
     uint32_t records_off;
     uint32_t positions_off;
     uint32_t recipes_off;
+    uint32_t scopes_off;
 } frozen_ir_desc;
 
 typedef struct {
@@ -281,6 +283,8 @@ typedef struct {
     size_t npositions_bytes, apositions_bytes;
     int32_t *recipes;
     size_t nrecipes, arecipes;
+    _PyIRScope *scopes;
+    size_t nscopes, ascopes;
 } frozen_ir_builder;
 
 static int
@@ -314,6 +318,7 @@ ir_builder_free(frozen_ir_builder *b)
     free(b->records);
     free(b->positions);
     free(b->recipes);
+    free(b->scopes);
     memset(b, 0, sizeof(*b));
 }
 
@@ -365,7 +370,8 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
             ir_buf_grow((void **)&b->exceptions, &b->aexceptions, b->nexceptions + ir->nexceptions, 1) < 0 ||
             ir_buf_grow((void **)&b->records, &b->arecords_bytes, b->nrecords_bytes + rec_bytes, 1) < 0 ||
             ir_buf_grow((void **)&b->positions, &b->apositions_bytes, b->npositions_bytes + pos_bytes, 1) < 0 ||
-            ir_buf_grow((void **)&b->recipes, &b->arecipes, b->nrecipes + ir->nrecipes, sizeof(*b->recipes)) < 0)
+            ir_buf_grow((void **)&b->recipes, &b->arecipes, b->nrecipes + ir->nrecipes, sizeof(*b->recipes)) < 0 ||
+            ir_buf_grow((void **)&b->scopes, &b->ascopes, b->nscopes + ir->nscopes, sizeof(*b->scopes)) < 0)
         {
             _PyIR_Free(ir);
             return -1;
@@ -392,6 +398,7 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
             .nexceptions = ir->nexceptions,
             .nrecords = ir->nrecords,
             .nrecipes = ir->nrecipes,
+            .nscopes = ir->nscopes,
             .nbytes = ir->nbytes,
             .words_off = (uint32_t)b->nwords,
             .pcmap_off = (uint32_t)b->npcmap,
@@ -400,6 +407,7 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
             .records_off = (uint32_t)b->nrecords_bytes,
             .positions_off = (uint32_t)b->npositions_bytes,
             .recipes_off = (uint32_t)b->nrecipes,
+            .scopes_off = (uint32_t)b->nscopes,
         };
         if (ir->nwords > 0) {
             memcpy(b->words + b->nwords, ir->words, (size_t)ir->nwords * sizeof(_PyIRWord));
@@ -426,6 +434,10 @@ ir_builder_add_code(frozen_ir_builder *b, PyCodeObject *co)
         if (ir->nrecipes > 0) {
             memcpy(b->recipes + b->nrecipes, ir->recipes, (size_t)ir->nrecipes * sizeof(int32_t));
             b->nrecipes += ir->nrecipes;
+        }
+        if (ir->nscopes > 0) {
+            memcpy(b->scopes + b->nscopes, ir->scopes, (size_t)ir->nscopes * sizeof(_PyIRScope));
+            b->nscopes += ir->nscopes;
         }
         _PyIR_Free(ir);
     }
@@ -571,6 +583,7 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
         "    uint32_t nexceptions;\n"
         "    uint32_t nrecords;\n"
         "    uint32_t nrecipes;\n"
+        "    uint32_t nscopes;\n"
         "    uint32_t nbytes;\n"
         "    uint32_t words_off;\n"
         "    uint32_t pcmap_off;\n"
@@ -579,6 +592,7 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
         "    uint32_t records_off;\n"
         "    uint32_t positions_off;\n"
         "    uint32_t recipes_off;\n"
+        "    uint32_t scopes_off;\n"
         "} _PyFrozenIRDesc;\n\n");
 
     if (b->nwords == 0) {
@@ -602,6 +616,21 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
     emit_u8_array(f, "frozen_ir_records", b->records, b->nrecords_bytes);
     emit_u8_array(f, "frozen_ir_positions", b->positions, b->npositions_bytes);
     emit_i32_array(f, "frozen_ir_recipes", b->recipes, b->nrecipes);
+    if (b->nscopes == 0) {
+        fprintf(f, "static const _PyIRScope frozen_ir_scopes[1] = {{0}};\n");
+    }
+    else {
+        fprintf(f, "static const _PyIRScope frozen_ir_scopes[%zu] = {\n", b->nscopes);
+        for (size_t i = 0; i < b->nscopes; i++) {
+            const _PyIRScope *sc = &b->scopes[i];
+            fprintf(f, "    {%" PRIu32 "u,%" PRIu32 "u,%uu,%uu,%uu,%uu,%uu},\n",
+                    sc->start_word, sc->end_word,
+                    (unsigned)sc->parent, (unsigned)sc->local_slot,
+                    (unsigned)sc->save_reg, (unsigned)sc->kind,
+                    (unsigned)sc->flags);
+        }
+        fprintf(f, "};\n");
+    }
 
     fprintf(f, "static const _PyFrozenIRDesc frozen_ir_descs[%zu] = {\n", b->ndescs);
     for (size_t i = 0; i < b->ndescs; i++) {
@@ -611,16 +640,16 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
             "%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,"
             "%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 ","
             "%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,"
+            "%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,"
             "%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,"
-            "%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u,"
-            "%" PRIu32 "u,%" PRIu32 "u},\n",
+            "%" PRIu32 "u,%" PRIu32 "u,%" PRIu32 "u},\n",
             d->h1, d->h2,
             d->code_units, d->exc_len, d->line_len,
             d->firstlineno, d->co_flags, d->nlocalsplus, d->argcount, d->kwonlyargcount,
             d->nwords, d->nfixed, d->nslots, d->first_traceable, d->flags,
-            d->nfeedback, d->nexceptions, d->nrecords, d->nrecipes, d->nbytes,
+            d->nfeedback, d->nexceptions, d->nrecords, d->nrecipes, d->nscopes, d->nbytes,
             d->words_off, d->pcmap_off, d->fbinit_off, d->exceptions_off,
-            d->records_off, d->positions_off, d->recipes_off);
+            d->records_off, d->positions_off, d->recipes_off, d->scopes_off);
     }
     fprintf(f, "};\n");
 

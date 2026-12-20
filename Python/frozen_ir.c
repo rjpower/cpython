@@ -137,6 +137,10 @@ _PyFrozenIR_Lookup(PyInterpreterState *interp, PyCodeObject *co)
                         .positions = (uint8_t *)(uintptr_t)(frozen_ir_positions + d->positions_off),
                         .recipes = (int32_t *)(uintptr_t)(frozen_ir_recipes + d->recipes_off),
                         .nrecipes = d->nrecipes,
+                        .scopes = d->nscopes
+                            ? (_PyIRScope *)(uintptr_t)(frozen_ir_scopes + d->scopes_off)
+                            : NULL,
+                        .nscopes = d->nscopes,
                     };
                     _Py_atomic_store_int_release(&frozen_ir_ready[idx], 1);
                 }

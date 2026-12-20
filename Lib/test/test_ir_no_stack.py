@@ -96,9 +96,8 @@ ALLOWED: tuple[Allowed, ...] = (
             "f_lineno jump target selection mirrors upstream co_code stack-shape "
             "compatibility across elided loads and END_FOR/POP_ITER"),
     Allowed("Python/instrumentation.c",
-            ("event_offset", "caller_raise_offset", "is_monitored_jump",
-             "event_dest_offset"), r".",
-            "sys.monitoring offsets and jump/branch event filtering follow "
+            ("event_offset", "is_monitored_jump", "event_dest_offset"), r".",
+            "sys.monitoring branch/jump offsets and event filtering follow "
             "upstream co_code layout across CACHE entries and elided loads"),
     # The disassembler of the register IR names no stack instruction, except
     # to answer which one a word came from

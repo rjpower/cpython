@@ -750,8 +750,6 @@ class TestMonitoringEventsAndOffsetsParity(unittest.TestCase):
 
         insts = list(dis.get_instructions(run))
         call_inst = next(i for i in insts if i.opname == 'CALL')
-        # Upstream RAISE reports next_instr - 1 (last cache word of CALL).
-        call_end = next(i.offset for i in insts if i.offset > call_inst.offset) - 2
 
         events = []
         for name in ('CALL', 'C_RAISE', 'RAISE'):
@@ -764,9 +762,11 @@ class TestMonitoringEventsAndOffsetsParity(unittest.TestCase):
             run()
         finally:
             M.set_local_events(tool, run.__code__, 0)
+        # DIV-MON-001: exception-class events report the register-IR word's clean
+        # co_code offset (CALL's start offset, not its trailing CACHE word).
         self.assertEqual(
             events,
-            [('CALL', call_inst.offset), ('C_RAISE', call_inst.offset), ('RAISE', call_end)],
+            [('CALL', call_inst.offset), ('C_RAISE', call_inst.offset), ('RAISE', call_inst.offset)],
         )
 
         # Also check BINARY_OP, LOAD_ATTR, RAISE_VARARGS, LOAD_GLOBAL RAISE offsets.
@@ -786,15 +786,14 @@ class TestMonitoringEventsAndOffsetsParity(unittest.TestCase):
 
         op_insts = list(dis.get_instructions(ops))
 
-        def last_cache_off(pred):
-            idx = next(k for k, i in enumerate(op_insts) if pred(i))
-            return op_insts[idx + 1].offset - 2
+        def op_off(pred):
+            return next(i.offset for i in op_insts if pred(i))
 
         want_offsets = [
-            (last_cache_off(lambda i: i.opname == 'BINARY_OP'), 'ZeroDivisionError'),
-            (last_cache_off(lambda i: i.opname == 'LOAD_ATTR'), 'AttributeError'),
-            (last_cache_off(lambda i: i.opname == 'RAISE_VARARGS'), 'ValueError'),
-            (last_cache_off(lambda i: i.opname == 'LOAD_GLOBAL' and i.argval == '_nonexistent_iter43f_global'), 'NameError'),
+            (op_off(lambda i: i.opname == 'BINARY_OP'), 'ZeroDivisionError'),
+            (op_off(lambda i: i.opname == 'LOAD_ATTR'), 'AttributeError'),
+            (op_off(lambda i: i.opname == 'RAISE_VARARGS'), 'ValueError'),
+            (op_off(lambda i: i.opname == 'LOAD_GLOBAL' and i.argval == '_nonexistent_iter43f_global'), 'NameError'),
         ]
         got_raises = []
         M.register_callback(

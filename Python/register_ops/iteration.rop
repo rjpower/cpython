@@ -44,8 +44,8 @@ point py.ForIter.Exhausted(current, target, clear) keep() spent(pair) defs();
 // The step raised: the iterator stays in its home for the unwinder
 point py.ForIter.Failed(current, site, pending) keep(pair) spent() defs();
 
-// A callback of the observed word raised after the item was delivered
-point py.ForIter.StepEvent(current, site, pending) keep(pair.receiver) spent(pair.cursor) defs(item, pair.cursor);
+// A callback of the observed word raised or redirected before the item was published
+point py.ForIter.StepEvent(current, site, pending) keep(pair) spent() defs();
 
 // The completion value was closed before a failed or redirecting
 // STOP_ITERATION callback; the pair stays
@@ -1800,17 +1800,19 @@ arm py.ForIter.Observed split observes
   %a1 = frame.Use pair.cursor : B
   obj.GenericStep %thread, %frame, %a0, %a1 -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O, %nc: O):
-  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
-      old pair.cursor] at py.ForIter.Stepped
   frame.BranchEvent %thread, %frame, %site, false ->
       ok ^Next,
       cold moved ^Moved,
       cold err ^StepEventFailed
 ^Next:
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
+      old pair.cursor] at py.ForIter.Stepped
   cf.Exit next
 ^Moved(%mr: Route):
+  frame.Publish {} retire [owned %iv, owned %nc] at py.ForIter.StepEvent
   cf.Exit redirect(%mr)
 ^StepEventFailed(%se: Err):
+  frame.Publish {} retire [owned %iv, owned %nc] at py.ForIter.StepEvent
   cf.Raise py.ForIter.StepEvent, %se
 ^Failed(%e: Err):
   cf.Raise py.ForIter.Failed, %e

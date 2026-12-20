@@ -50,7 +50,12 @@ invariants = [
     "valid_even_co_code_offset",
     "never_applies_to_line_branch_or_jump_events",
 ]
-removed_symbols = []
+removed_symbols = [
+    "parse_exc_varint",
+    "caller_raise_offset",
+    "_Py_call_instrumentation_caller_raise",
+    "monitor_caller_raise",
+]
 tests = [
     "test.test_arch_p1b_divergences",
 ]
@@ -77,7 +82,9 @@ invariants = [
     "never_accepts_jump_that_cpython_rejects",
     "ordinary_pdb_and_settrace_jumps_preserved",
 ]
-removed_symbols = []
+removed_symbols = [
+    "sort_special_pairs",
+]
 tests = [
     "test.test_arch_p1b_divergences",
     "test.test_sys_settrace",

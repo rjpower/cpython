@@ -32,20 +32,7 @@
 int
 _PyMethodOpt_BlockTermNSucc(const MJBlock *b)
 {
-    switch (b->term) {
-        case MJ_TERM_JUMP:
-        case MJ_TERM_JUMP_WARM:
-        case MJ_TERM_TAKE_ARGS:
-        case MJ_TERM_SPEND_ARGS:
-            return 1;
-        case MJ_TERM_BRANCH:
-        case MJ_TERM_ALLOC_INIT:
-            return 2;
-        case MJ_TERM_CASES:
-            return (int)b->u.cases.ncases;
-        default:
-            return 0;
-    }
+    return mj_term_nsucc(b);
 }
 
 void
@@ -991,33 +978,20 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             break;
         }
     }
-    if (b->term == MJ_TERM_CASES) {
-        if (!mj_slotset_is_all(&ws) &&
-            (b->u.cases.drain_after || mj_call_may_write_slots(b->u.cases.call_op))) {
-            const _PyJitOpInfo *ci = &_PyJit_Ops[b->u.cases.call_op];
-            if (ci->binds_args || ci->dead_frame ||
-                _PyJitOp_WritesField(b->u.cases.call_op,
-                                     _PyJIT_FIELD_Frame_slots))
-            {
+    MJTermEffects te;
+    mj_term_effects(b, &te);
+    if (!te.leaves_frame) {
+        if (!mj_slotset_is_all(&ws)) {
+            if (te.writes_all_slots) {
                 ws = mj_slotset_all();
             }
-            else {
+            else if (te.writes_local_slots) {
                 mj_slotset_union(&ws, &local_set);
             }
         }
         if (mh != MJ_HEAP_ALL) {
-            mh |= b->u.cases.drain_after
-                ? MJ_HEAP_ALL
-                : _PyMethodOpt_CallHeapEffects(b->u.cases.call_op);
+            mh |= te.heap_effects;
         }
-    }
-    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-        ws = mj_slotset_all();
-        mh = MJ_HEAP_ALL;
-    }
-    else if (b->term == MJ_TERM_TAKE_ARGS) {
-        /* _PyMethodJit_TakeCallArgs NULLs non-local caller frame slots. */
-        ws = mj_slotset_all();
     }
     dt->blk_writes_slot[bi] = ws;
     dt->blk_may_mutate_heap[bi] = mh;
@@ -1857,7 +1831,7 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     dt->is_jw_hdr = u8p;                   u8p += nb;
     uint8_t *is_cold = u8p;
 
-    _PyMethodJit_ComputeReachability(m, dt->reach, (uint32_t *)scratch);
+    mj_compute_reachable(m, MJ_REACH_ALL, dt->reach, (uint32_t *)scratch);
     memset(dt->is_must_ext, 0, (size_t)nb);
     memset(dt->is_jw_hdr, 0, (size_t)nb);
     uint32_t nhot = 0;

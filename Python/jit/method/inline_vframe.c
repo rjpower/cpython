@@ -1034,15 +1034,47 @@ iwc_expand_fb_load(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op)
     const _PyJitTplArg *a0 = TPL_ARG(iwc->tpl, op, 0);
     if (a0->kind == _PyJIT_TPLARG_FB) {
         int64_t val = 0;
-        if (!_PyMethodInline_SnapshotFbField(iwc->fb, op->aux,
-                                             iwc->handler, &val)) {
+        MJConstOrigin origin = MJ_CONST_IMMEDIATE;
+        if (!_PyMethodInline_SnapshotFbFieldOrigin(iwc->fb, op->aux,
+                                                   iwc->handler, &val,
+                                                   &origin)) {
             iwc->ic->m->failed = 1;
             return -1;
         }
         uint8_t rep = ((op->flags & _PyJIT_TPL_FB_GUARDED) ||
                        op->aux == _PyJIT_FIELD_AttrEntry_class_value)
             ? _PyJIT_REP_WORD : op->rep;
-        iwc->cur_val[op->dst] = _PyMethodJit_BeConst(be, rep, val);
+        if (op->aux == _PyJIT_FIELD_AttrEntry_class_value &&
+            origin == MJ_CONST_PINNED)
+        {
+            /* Never bake a non-immortal borrowed heap PyObject* as a raw
+             * trace.Const: record provenance in m->keepalive and emit a
+             * guarded runtime load from the feedback entry (matching
+             * expand.c / inline_call.c) so heap-class mutation or GC mid-loop
+             * cannot expose a dangling constant or create a GC cycle. */
+            PyValueBorrow cv = {(uintptr_t)val};
+            if (!PyValue_IsNull(cv) && PyValue_IsPointerSpace(cv) &&
+                !PyValue_IsMalformed(cv))
+            {
+                if (_PyMethodJit_KeepalivePin(
+                        iwc->ic->m, PyValue_AsKnownObjectBorrow(cv)) < 0)
+                {
+                    return -1;
+                }
+            }
+            _PyJitRef fbp = _PyMethodJit_BeConstOrigin(
+                be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)iwc->fb,
+                MJ_CONST_IMMEDIATE);
+            _PyJitRef cv_addr = _PyMethodJit_BeLoadFieldCached(
+                be, fbp, _PyJIT_FIELD_AttrEntry_class_value,
+                _PyJIT_REP_PTR, -1);
+            iwc->cur_val[op->dst] = _PyMethodJit_BeLoadAtOff(
+                be, cv_addr, 0, _PyJIT_REP_WORD);
+        }
+        else {
+            iwc->cur_val[op->dst] = _PyMethodJit_BeConstOrigin(
+                be, rep, val, origin);
+        }
         iwc->val_recipe[op->dst] = -1;
         return 0;
     }

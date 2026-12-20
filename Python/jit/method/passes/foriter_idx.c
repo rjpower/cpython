@@ -1,0 +1,315 @@
+/*
+ * ForIter index re-tagging elimination pass (_PyMethodPass_ForIterIdx).
+ *
+ * Eliminates redundant val.TagIndex re-tagging in ForIter step blocks for
+ * List, Tuple, Dict, DictView, and Set loops by forwarding the tagged index
+ * directly across the single-predecessor header-to-step edge. Mutates IR only
+ * and preserves dominator analyses (multiply-mask fusion runs separately in
+ * mask_fusion.c).
+ */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "opt.h"
+
+static int
+mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
+                        _PyJitRef tword_ref, uint32_t tag_k)
+{
+    if (m->max_tpl_slots >= MJ_EBB_MAX_TPL ||
+        hdr->ir->nins + 1 >= _PyJIT_MAX_INS ||
+        step->ir->nins + 3 >= _PyJIT_MAX_INS) {
+        return 0;
+    }
+    uint16_t t_tagged = (uint16_t)m->max_tpl_slots++;
+    _PyJitIns ts = {
+        .op = _PyJIT_OP_trace_TplStore,
+        .rep = _PyJIT_REP_NONE,
+        .nargs = 1,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .field = _PyJIT_FIELD_COUNT,
+        .imm = (int64_t)t_tagged,
+    };
+    if (_PyJitIR_Emit(hdr->ir, &ts, &tword_ref) == _PyJIT_NO_REF || hdr->ir->error) {
+        return -1;
+    }
+
+    _PyJitIR *old_ir = step->ir;
+    uint32_t old_n = old_ir->nins;
+    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
+    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
+    if (nir == NULL || map == NULL) {
+        return -1;
+    }
+    for (uint32_t k = 0; k < old_n; k++) {
+        if (k == tag_k) {
+            _PyJitRef dummy = 0;
+            _PyJitIns ld = {
+                .op = _PyJIT_OP_trace_TplLoad,
+                .rep = _PyJIT_REP_WORD,
+                .nargs = 0,
+                .own = _PyJIT_OWN_NONE,
+                .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP,
+                .field = _PyJIT_FIELD_COUNT,
+                .imm = (int64_t)t_tagged,
+            };
+            _PyJitRef ld_r = _PyJitIR_Emit(nir, &ld, &dummy);
+            _PyJitIns c1 = {
+                .op = _PyJIT_OP_trace_Const,
+                .rep = _PyJIT_REP_I64,
+                .nargs = 0,
+                .own = _PyJIT_OWN_NONE,
+                .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP,
+                .field = _PyJIT_FIELD_COUNT,
+                .imm = 1,
+            };
+            _PyJitRef c1_r = _PyJitIR_Emit(nir, &c1, &dummy);
+            _PyJitRef add_args[2] = {ld_r, c1_r};
+            _PyJitIns add_ins = {
+                .op = _PyJIT_OP_arith_Add,
+                .rep = _PyJIT_REP_WORD,
+                .nargs = 2,
+                .own = _PyJIT_OWN_NONE,
+                .keeper = _PyJIT_NO_REF,
+                .snap = _PyJIT_NO_SNAP,
+                .field = _PyJIT_FIELD_COUNT,
+            };
+            map[k] = _PyJitIR_Emit(nir, &add_ins, add_args);
+            if (map[k] == _PyJIT_NO_REF || nir->error) {
+                return -1;
+            }
+            continue;
+        }
+        const _PyJitIns *ins = &old_ir->ins[k];
+        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
+        assert(ins->nargs <= _PyJIT_MAX_ARGS);
+        _PyJitRef na[_PyJIT_MAX_ARGS];
+        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
+            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
+        }
+        _PyJitIns copy = *ins;
+        if (copy.keeper < old_n) {
+            copy.keeper = map[copy.keeper];
+        }
+        map[k] = _PyJitIR_Emit(nir, &copy, na);
+        if (map[k] == _PyJIT_NO_REF || nir->error) {
+            return -1;
+        }
+    }
+    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+    int nt = mj_block_term_refs(step, trefs);
+    for (int i = 0; i < nt; i++) {
+        if (*trefs[i] < old_n) {
+            *trefs[i] = map[*trefs[i]];
+        }
+    }
+    for (uint16_t ci = 0; ci < step->nclose_ips; ci++) {
+        if (step->close_ips[ci].ins_idx < old_n) {
+            step->close_ips[ci].ins_idx = (uint16_t)map[step->close_ips[ci].ins_idx];
+        }
+    }
+    step->ir = nir;
+    _PyMethodOpt_DceBlock(&m->zone, step);
+    return 1;
+}
+
+/* Check whether header branch condition `cond` proves that advancing the
+ * tagged cursor `tword_r` by 1 (`TagIndex(UntagIndex(tword_r) + 1)`) cannot
+ * overflow 47-bit PyValue_TagIndex:
+ *   - List / Tuple: `arith.LtU(val.UntagIndex(tword_r), List.size | Tuple.size)`
+ *   - Dict / DictView / Set packed cursor `(used:23 | pos:24)`:
+ *     `arith.LtU(arith.And(val.UntagIndex(tword_r), 0xFFFFFF), ...)` where
+ *     `pos < exp_used < 2^23` guarantees `raw + 1` stays within 47 bits and
+ *     cannot carry from pos into used. */
+static int
+mj_foriter_match_hdr_untag(const _PyJitIR *hir, _PyJitRef cond,
+                           _PyJitRef *out_untag, _PyJitRef *out_tword)
+{
+    if (cond >= hir->nins || hir->ins[cond].op != _PyJIT_OP_arith_LtU ||
+        hir->ins[cond].nargs != 2)
+    {
+        return 0;
+    }
+    const _PyJitRef *ca = _PyJitIR_Operands(hir, &hir->ins[cond]);
+    _PyJitRef lhs = ca[0], rhs = ca[1];
+    if (lhs >= hir->nins || rhs >= hir->nins) {
+        return 0;
+    }
+    _PyJitRef untag_r = _PyJIT_NO_REF;
+    if (hir->ins[lhs].op == _PyJIT_OP_val_UntagIndex &&
+        hir->ins[lhs].nargs == 1 &&
+        hir->ins[rhs].op == _PyJIT_OP_obj_LoadField &&
+        (hir->ins[rhs].field == _PyJIT_FIELD_List_size ||
+         hir->ins[rhs].field == _PyJIT_FIELD_Tuple_size))
+    {
+        untag_r = lhs;
+    }
+    else if (hir->ins[lhs].op == _PyJIT_OP_arith_And &&
+             hir->ins[lhs].nargs == 2)
+    {
+        const _PyJitRef *aa = _PyJitIR_Operands(hir, &hir->ins[lhs]);
+        for (int s = 0; s < 2; s++) {
+            _PyJitRef u = aa[s], m = aa[1 - s];
+            if (u < hir->nins && m < hir->nins &&
+                hir->ins[u].op == _PyJIT_OP_val_UntagIndex &&
+                hir->ins[u].nargs == 1 &&
+                hir->ins[m].op == _PyJIT_OP_trace_Const &&
+                hir->ins[m].imm == 0xFFFFFF)
+            {
+                untag_r = u;
+                break;
+            }
+        }
+    }
+    if (untag_r == _PyJIT_NO_REF) {
+        return 0;
+    }
+    _PyJitRef tword_r = _PyJitIR_Operands(hir, &hir->ins[untag_r])[0];
+    int idx_slot = -1;
+    if (tword_r >= untag_r ||
+        !mj_is_cur_frame_slot_load(hir, &hir->ins[tword_r], &idx_slot))
+    {
+        return 0;
+    }
+    *out_untag = untag_r;
+    *out_tword = tword_r;
+    return 1;
+}
+
+typedef struct {
+    uint32_t *pred_cnt;
+    uint32_t  nb;
+} MJForIterPredCtx;
+
+static void
+mj_foriter_pred_cb(const MJBlockEdge *edge, void *vctx)
+{
+    MJForIterPredCtx *pc = (MJForIterPredCtx *)vctx;
+    if (edge->target >= 0 && (uint32_t)edge->target < pc->nb) {
+        pc->pred_cnt[edge->target]++;
+    }
+}
+
+/* Eliminate redundant val.TagIndex re-tagging in ForIter step blocks (List,
+ * Tuple, Dict, DictView, Set). */
+int
+_PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
+{
+    const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    int rc = MJ_PASS_UNCHANGED;
+    uint32_t nb = m->nblocks;
+    if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL || !m->exec->jit_has_loop) {
+        return rc;
+    }
+    uint32_t pc_s[256];
+    uint32_t *pred_cnt = NULL;
+
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (dt != NULL && !dt->reach[bi]) {
+            continue;
+        }
+        MJBlock *hdr = &m->blocks[bi];
+        if (hdr->is_cold || hdr->term != MJ_TERM_BRANCH) {
+            continue;
+        }
+        int32_t s0 = hdr->succ[0];
+        if (s0 < 0 || (uint32_t)s0 == bi || (uint32_t)s0 >= nb) {
+            continue;
+        }
+        MJBlock *step = &m->blocks[s0];
+        if (step->is_cold || step->has_body_gate || step->nguards != 0 ||
+            step->py_word >= 0) {
+            continue;
+        }
+        const _PyJitIR *hir = hdr->ir;
+        _PyJitRef untag_r = _PyJIT_NO_REF, tword_r = _PyJIT_NO_REF;
+        if (!mj_foriter_match_hdr_untag(hir, hdr->u.branch.cond,
+                                        &untag_r, &tword_r)) {
+            continue;
+        }
+        if (pred_cnt == NULL) {
+            pred_cnt = nb <= 256 ? pc_s
+                : _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+            if (pred_cnt == NULL) {
+                return rc;
+            }
+            memset(pred_cnt, 0, (size_t)nb * sizeof(uint32_t));
+            MJForIterPredCtx fpc = { .pred_cnt = pred_cnt, .nb = nb };
+            for (uint32_t pi = 0; pi < nb; pi++) {
+                if (dt != NULL && !dt->reach[pi]) {
+                    continue;
+                }
+                _PyMethodOpt_BlockForEachEdge(&m->blocks[pi], mj_foriter_pred_cb, &fpc);
+            }
+        }
+        if (pred_cnt[s0] != 1) {
+            continue;
+        }
+        int32_t t_idx = -1;
+        for (uint32_t k = (uint32_t)untag_r + 1; k < hir->nins; k++) {
+            const _PyJitIns *ins = &hir->ins[k];
+            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1) {
+                if (_PyJitIR_Operands(hir, ins)[0] == untag_r) {
+                    t_idx = (int32_t)ins->imm;
+                }
+                else if (t_idx >= 0 && ins->imm == t_idx) {
+                    t_idx = -1;
+                }
+            }
+        }
+        if (t_idx < 0) {
+            continue;
+        }
+        const _PyJitIR *sir = step->ir;
+        int32_t tld_k = -1, add_k = -1, tag_k = -1;
+        for (uint32_t k = 0; k < sir->nins; k++) {
+            const _PyJitIns *ins = &sir->ins[k];
+            if (tld_k < 0) {
+                if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == t_idx) {
+                    break;
+                }
+                if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == t_idx) {
+                    tld_k = (int32_t)k;
+                }
+                continue;
+            }
+            if (add_k < 0 && ins->op == _PyJIT_OP_arith_Add && ins->nargs == 2) {
+                const _PyJitRef *aa = _PyJitIR_Operands(sir, ins);
+                if ((aa[0] == (_PyJitRef)tld_k && aa[1] < k &&
+                     sir->ins[aa[1]].op == _PyJIT_OP_trace_Const &&
+                     sir->ins[aa[1]].imm == 1) ||
+                    (aa[1] == (_PyJitRef)tld_k && aa[0] < k &&
+                     sir->ins[aa[0]].op == _PyJIT_OP_trace_Const &&
+                     sir->ins[aa[0]].imm == 1)) {
+                    add_k = (int32_t)k;
+                }
+                continue;
+            }
+            if (add_k >= 0 && ins->op == _PyJIT_OP_val_TagIndex && ins->nargs == 1 &&
+                _PyJitIR_Operands(sir, ins)[0] == (_PyJitRef)add_k) {
+                tag_k = (int32_t)k;
+                break;
+            }
+        }
+        if (tag_k < 0) {
+            continue;
+        }
+        int r = mj_foriter_rewrite_step(m, hdr, step, tword_r, (uint32_t)tag_k);
+        if (r < 0) {
+            return -1;
+        }
+        if (r > 0) {
+            rc |= MJ_PASS_CHANGED_IR;
+        }
+    }
+    return rc;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

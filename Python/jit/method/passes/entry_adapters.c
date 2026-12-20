@@ -1,0 +1,324 @@
+/*
+ * External-entry guard adapters, fast-call return-edge collection, and
+ * no_ext_entry marking for blocks whose optimizations rely on cross-block
+ * dominator facts or LICM loop preheaders.
+ *
+ * When a hot block consumes incoming cross-block facts, entry_adapters.c either
+ * marks it internal-only (no_ext_entry = 1) or wraps its external word entry
+ * with a cold guard adapter that verifies the assumed facts before joining the
+ * optimized body.
+ */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "dom_internal.h"
+
+static int32_t
+mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, const MJDomFacts *f)
+{
+    int32_t py_word = m->blocks[h_bid].py_word;
+    if (py_word < 0 || (uint32_t)py_word >= m->nwords) {
+        return -1;
+    }
+    int32_t interp_bid = _PyMethodJit_GetInterpretBlock(m, (uint32_t)py_word);
+    int32_t ext_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (interp_bid < 0 || ext_bid < 0) {
+        return -1;
+    }
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, ext_bid, (uint32_t)py_word, MJ_FRAME_LIVE, NULL);
+    if (_PyMethodOpt_DomEmitFactGuards(&be, f, interp_bid) < 0) {
+        return -1;
+    }
+    uint64_t guarded_unc = f->slot_is_int | f->slot_is_float |
+                           f->slot_is_tagged_index;
+    for (uint8_t i = 0; i < f->nobj; i++) {
+        if ((f->obj[i].exact_tp == (const void *)&_PyNone_Type ||
+             f->obj[i].exact_tp == (const void *)&PyBool_Type) &&
+            f->obj[i].slot >= 0 && f->obj[i].slot < MJ_DOM_MAX_SLOTS)
+        {
+            guarded_unc |= (1ULL << f->obj[i].slot);
+        }
+    }
+    uint64_t extra_unc = f->slot_is_uncounted & ~guarded_unc;
+    while (extra_unc != 0) {
+        int sl = __builtin_ctzll(extra_unc);
+        extra_unc &= extra_unc - 1ULL;
+        if (m->blocks[ext_bid].ir->nins + 16u >= _PyJIT_MAX_INS ||
+            m->blocks[ext_bid].nguards + 2u >= MJ_MAX_BLOCK_GUARDS)
+        {
+            return -1;
+        }
+        if (_PyMethodJit_BeEmitSlotNoObjectCloseGuard(&be, sl, interp_bid) < 0) {
+            return -1;
+        }
+    }
+    if (m->epoch_tpl_slot_plus1 != 0) {
+        mj_dom_emit_save_epoch_be(&be, (uint16_t)(m->epoch_tpl_slot_plus1 - 1u));
+    }
+    m->blocks[ext_bid].term = MJ_TERM_JUMP;
+    m->blocks[ext_bid].succ[0] = (int32_t)h_bid;
+    return m->failed ? -1 : ext_bid;
+}
+
+
+void
+mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
+                        MJFcMap *fc)
+{
+    memset(fc, 0, sizeof(*fc));
+    uint32_t nb = dt->nb;
+    uint32_t count = 0;
+    int any_cand = 0;
+    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+        uint32_t bi = dt->rpo_order[ri];
+        const MJBlock *b = &m->blocks[bi];
+        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call &&
+            !b->u.dispatch.tail_tuple2 && !b->is_cold) {
+            count++;
+            any_cand = 1;
+        }
+        if (dt->is_must_ext[bi] && !b->is_cold && b->py_word > 0 &&
+            !dt->is_jw_hdr[bi] && !dt->is_cold_rejoin[bi]) {
+            any_cand = 1;
+        }
+    }
+    if (!any_cand) {
+        return;
+    }
+    if (count > 0) {
+        fc->edges = _PyJitZone_Alloc(&((MJMethod *)m)->zone,
+                                     (size_t)count * sizeof(MJFcEdge));
+        if (fc->edges == NULL) {
+            return;
+        }
+    }
+    fc->is_fc_ret = _PyJitZone_Alloc(&((MJMethod *)m)->zone, (size_t)nb);
+    uint8_t *disallowed = _PyJitZone_Alloc(&((MJMethod *)m)->zone, (size_t)nb);
+    if (fc->is_fc_ret == NULL || disallowed == NULL) {
+        fc->edges = NULL;
+        fc->is_fc_ret = NULL;
+        return;
+    }
+    memset(fc->is_fc_ret, 0, (size_t)nb);
+    memset(disallowed, 0, (size_t)nb);
+    /* Disallow blocks targeted by guards, Resume.Poll, or exc handlers. */
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!dt->reach[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t gt = b->guard_targets[g];
+            if (gt >= 0 && (uint32_t)gt < nb) {
+                disallowed[gt] = 1;
+            }
+        }
+    }
+    int prev_is_resume = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head) {
+            continue;
+        }
+        int32_t eb = m->winfo[w].entry_block;
+        if (eb >= 0 && (uint32_t)eb < nb &&
+            (w == 0 || prev_is_resume || m->winfo[w].is_exc_handler ||
+             m->winfo[w].tuple2_ret_w != UINT32_MAX ||
+             m->winfo[w].is_tuple2_const_ret ||
+             m->winfo[w].is_tuple2_unpack_ret)) {
+            disallowed[eb] = 1;
+        }
+        prev_is_resume = (_PyIR_HandlerFamily[m->winfo[w].handler] == IR_FAMILY_Resume);
+    }
+    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+        uint32_t bi = dt->rpo_order[ri];
+        const MJBlock *b = &m->blocks[bi];
+        if (b->term == MJ_TERM_EXIT_DISPATCH && b->u.dispatch.fast_call &&
+            !b->u.dispatch.tail_tuple2 && !b->is_cold) {
+            uint32_t rw = b->u.dispatch.ret_w;
+            if (rw == 0 || rw >= m->nwords || !m->winfo[rw].is_head ||
+                !m->winfo[rw].lowered) {
+                continue;
+            }
+            int32_t rb = m->winfo[rw].entry_block;
+            if (rb < 0 || (uint32_t)rb >= nb || m->blocks[rb].is_cold ||
+                m->blocks[rb].py_word != (int32_t)rw ||
+                !dt->is_must_ext[rb] || dt->is_jw_hdr[rb] ||
+                dt->is_cold_rejoin[rb] || disallowed[rb]) {
+                continue;
+            }
+            fc->edges[fc->nedges++] = (MJFcEdge){ .call_bi = bi, .ret_bi = (uint32_t)rb };
+            fc->is_fc_ret[rb] = 1;
+            fc->has_fc_ret = 1;
+            continue;
+        }
+        /* Also catch call-return blocks whose hot predecessor was inlined
+         * (so the hot path jumps directly to bi, while cold slow-path calls
+         * return via winfo[py_word].entry_block = ext_bi). */
+        if (dt->is_must_ext[bi] && !b->is_cold && b->py_word > 0 &&
+            (uint32_t)b->py_word < m->nwords &&
+            m->winfo[b->py_word].entry_block == (int32_t)bi &&
+            !dt->is_jw_hdr[bi] && !dt->is_cold_rejoin[bi] && !disallowed[bi])
+        {
+            for (uint32_t pi = dt->pred_off[bi]; pi < dt->pred_off[bi + 1]; pi++) {
+                uint32_t p = dt->pred_edges[pi];
+                if (p != dt->root && p < nb && !m->blocks[p].is_cold) {
+                    fc->is_fc_ret[bi] = 1;
+                    fc->has_fc_ret = 1;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+static int
+mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
+                           const MJDomTree *dt, const MJDomFacts *in_u,
+                           const int32_t *licm_ph_of_hdr, uint32_t licm_ph_len,
+                           const MJFcMap *fc, int is_fc_r, uint8_t *fc_has_ext)
+{
+    if (m->blocks[u].py_word < 0) {
+        return 0;
+    }
+    int changed = 0;
+    if (!m->blocks[u].no_ext_entry) {
+        m->blocks[u].no_ext_entry = 1;
+        changed = 1;
+    }
+    int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
+        ? licm_ph_of_hdr[u] : -1;
+    int32_t cur_eb = m->winfo[m->blocks[u].py_word].entry_block;
+    if (!(dt->is_jw_hdr[u] || is_fc_r) ||
+        (cur_eb != (int32_t)u && (ph < 0 || cur_eb != ph))) {
+        return changed;
+    }
+    int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(m, u, in_u);
+    if (ext_bid < 0) {
+        return changed;
+    }
+    if (ph >= 0) {
+        m->blocks[ext_bid].succ[0] = ph;
+    }
+    m->winfo[m->blocks[u].py_word].entry_block = ext_bid;
+    _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
+    if (ph >= 0) {
+        _PyMethodOpt_RedirectColdEdgesTo(m, nb, ph, ext_bid);
+    }
+    if (is_fc_r) {
+        if (fc_has_ext != NULL) {
+            fc_has_ext[u] = 1;
+        }
+        for (uint32_t fi = 0; fi < fc->nedges; fi++) {
+            if (fc->edges[fi].ret_bi == u) {
+                _PyMethodOpt_BlockSetDispatchRet1(m, fc->edges[fi].call_bi,
+                                                  (int32_t)u);
+            }
+        }
+    }
+    return 1;
+}
+
+int
+mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
+                           const MJDomFacts *in_f,
+                           const MJDomInitSet *init_in,
+                           const uint8_t *used_cross,
+                           const int32_t *licm_ph_of_hdr, uint32_t licm_ph_len,
+                           const MJFcMap *fc, uint8_t *fc_has_ext)
+{
+    uint32_t nb = dt->nb;
+    uint8_t *vis = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    uint32_t *q = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+    if (vis == NULL || q == NULL) {
+        return 0;
+    }
+    memset(vis, 0, (size_t)nb);
+    uint32_t qh = 0, qt = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        int is_fc_r = (fc != NULL && fc->is_fc_ret != NULL && fc->is_fc_ret[bi]);
+        int rejoin_ok = !dt->is_cold_rejoin[bi] ||
+            (dt->cold_rejoin_safe != NULL && dt->cold_rejoin_safe[bi]);
+        int has_in = !_PyMethodOpt_DomFactsEmpty(&in_f[bi]) ||
+                     (init_in != NULL && init_in[bi].n != 0);
+        if (used_cross[bi] && (!dt->is_must_ext[bi] || is_fc_r) && rejoin_ok &&
+            has_in) {
+            vis[bi] = 1;
+            q[qt++] = bi;
+        }
+    }
+    int added_blocks = 0;
+    while (qh < qt) {
+        uint32_t u = q[qh++];
+        int is_fc_r = (fc != NULL && fc->is_fc_ret != NULL && fc->is_fc_ret[u]);
+        if (mj_dom_install_ext_adapter(m, nb, u, dt, &in_f[u],
+                                       licm_ph_of_hdr, licm_ph_len,
+                                       fc, is_fc_r, fc_has_ext)) {
+            added_blocks = 1;
+        }
+        if (is_fc_r) {
+            for (uint32_t fi = 0; fi < fc->nedges; fi++) {
+                if (fc->edges[fi].ret_bi == u) {
+                    uint32_t p = fc->edges[fi].call_bi;
+                    int p_fc = (fc->is_fc_ret[p] != 0);
+                    int p_has = !_PyMethodOpt_DomFactsEmpty(&in_f[p]) ||
+                                (init_in != NULL && init_in[p].n != 0);
+                    if (p < nb && !vis[p] && (!dt->is_must_ext[p] || p_fc) &&
+                        p_has) {
+                        vis[p] = 1;
+                        q[qt++] = p;
+                    }
+                }
+            }
+        }
+        for (uint32_t pi = dt->pred_off[u]; pi < dt->pred_off[u + 1]; pi++) {
+            uint32_t p = dt->pred_edges[pi];
+            int p_fc = (fc != NULL && fc->is_fc_ret != NULL && p < nb && fc->is_fc_ret[p]);
+            int p_ok = (p < nb && !m->blocks[p].is_cold) &&
+                (!dt->is_cold_rejoin[p] ||
+                 (dt->cold_rejoin_safe != NULL && dt->cold_rejoin_safe[p]));
+            int p_has = (p < nb) &&
+                (!_PyMethodOpt_DomFactsEmpty(&in_f[p]) ||
+                 (init_in != NULL && init_in[p].n != 0));
+            if (p_ok && !vis[p] && (!dt->is_must_ext[p] || p_fc) && p_has) {
+                vis[p] = 1;
+                q[qt++] = p;
+            }
+        }
+        if (dt->is_cold_rejoin[u] && dt->cold_rejoin_safe != NULL &&
+            dt->cold_rejoin_safe[u]) {
+            int32_t d = (dt->cold_rejoin_dom != NULL)
+                ? dt->cold_rejoin_dom[u] : dt->idom[u];
+            int d_fc = (fc != NULL && fc->is_fc_ret != NULL && d >= 0 &&
+                        (uint32_t)d < nb && fc->is_fc_ret[d]);
+            int d_has = (d >= 0 && (uint32_t)d < nb) &&
+                (!_PyMethodOpt_DomFactsEmpty(&in_f[d]) ||
+                 (init_in != NULL && init_in[d].n != 0));
+            if (d >= 0 && (uint32_t)d < nb && !vis[d] &&
+                (!dt->is_must_ext[d] || d_fc) &&
+                (!dt->is_cold_rejoin[d] || dt->cold_rejoin_safe[d]) &&
+                d_has) {
+                vis[d] = 1;
+                q[qt++] = (uint32_t)d;
+            }
+        }
+    }
+    /* Any loop header that had LICM PH created without getting an ext_H
+     * adapter still needs external entry and cold edges routed through PH. */
+    if (licm_ph_of_hdr != NULL) {
+        for (uint32_t h = 0; h < licm_ph_len; h++) {
+            if (licm_ph_of_hdr[h] >= 0 && m->blocks[h].py_word >= 0 &&
+                m->winfo[m->blocks[h].py_word].entry_block == (int32_t)h) {
+                m->blocks[h].no_ext_entry = 1;
+                m->winfo[m->blocks[h].py_word].entry_block = licm_ph_of_hdr[h];
+                _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)h, licm_ph_of_hdr[h]);
+            }
+        }
+    }
+    return added_blocks;
+}
+
+#endif  /* _PY_JIT_SUPPORTED */

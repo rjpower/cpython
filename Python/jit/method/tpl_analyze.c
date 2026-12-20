@@ -2030,104 +2030,32 @@ mj_block_tpl_live_out(const MJBlock *b, int32_t bi,
                       const uint64_t *tpl_live_in, uint8_t *back_target)
 {
     uint64_t live = 0;
-    switch (b->term) {
-        case MJ_TERM_JUMP:
-        case MJ_TERM_JUMP_WARM:
-        case MJ_TERM_TAKE_ARGS:
-        case MJ_TERM_SPEND_ARGS: {
-            int32_t s = b->succ[0];
-            if (s >= 0) {
-                if (back_target != NULL && s <= bi) {
-                    back_target[s] = 1;
-                }
-                live = tpl_live_in[s];
-            }
-            return live;
+    int nsucc = mj_term_nsucc(b);
+    for (int si = 0; si < nsucc; si++) {
+        int32_t s = b->succ[si];
+        if (s < 0) {
+            continue;
         }
-        case MJ_TERM_BRANCH: {
-            int32_t s0 = b->succ[0];
-            int32_t s1 = b->succ[1];
-            if (s0 >= 0) {
-                if (back_target != NULL && s0 <= bi) {
-                    back_target[s0] = 1;
-                }
-                live |= tpl_live_in[s0];
-            }
-            if (s1 >= 0) {
-                if (back_target != NULL && s1 <= bi) {
-                    back_target[s1] = 1;
-                }
-                live |= tpl_live_in[s1];
-            }
-            return live;
+        if (back_target != NULL && s <= bi) {
+            back_target[s] = 1;
         }
-        case MJ_TERM_CASES: {
-            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-                int32_t s = b->succ[ci];
-                if (s < 0) {
-                    continue;
-                }
-                if (back_target != NULL && s <= bi) {
-                    back_target[s] = 1;
-                }
-                uint64_t edge_live = tpl_live_in[s];
-                int16_t ps = b->u.cases.payload_slot[ci];
-                if ((uint16_t)ps < 64u) {
-                    edge_live &= ~(1ULL << ps);
-                }
-                int16_t ss = b->u.cases.second_slot[ci];
-                if ((uint16_t)ss < 64u) {
-                    edge_live &= ~(1ULL << ss);
-                }
-                live |= edge_live;
-            }
-            return live;
-        }
-        case MJ_TERM_ALLOC_INIT: {
-            int32_t s0 = b->succ[0];
-            if (s0 >= 0) {
-                if (back_target != NULL && s0 <= bi) {
-                    back_target[s0] = 1;
-                }
-                uint64_t edge_live = tpl_live_in[s0];
-                int16_t rs = b->u.alloc_init.result_slot;
-                if ((uint16_t)rs < 64u) {
-                    edge_live &= ~(1ULL << rs);
-                }
-                live |= edge_live;
-            }
-            int32_t s1 = b->succ[1];
-            if (s1 >= 0) {
-                if (back_target != NULL && s1 <= bi) {
-                    back_target[s1] = 1;
-                }
-                live |= tpl_live_in[s1];
-            }
-            return live;
-        }
-        case MJ_TERM_MATERIALIZE: {
-            const MJMatDesc *mat = b->u.materialize.desc;
-            for (uint16_t k = 0; k < mat->tpl_count; k++) {
-                uint16_t sl = (uint16_t)(mat->tpl_base + k);
-                if (sl < 64u) {
-                    live |= (1ULL << sl);
-                }
-            }
-            return live;
-        }
-        default:
-            return 0;
+        uint64_t edge_live = tpl_live_in[s];
+        uint64_t edge_defs = mj_term_edge_tpl_defs(b, si);
+        live |= (edge_live & ~edge_defs);
     }
+    if ((mj_term_spec(b->term)->effects & MJ_TE_READS_TPL) != 0) {
+        MJTermEffects te;
+        mj_term_effects(b, &te);
+        live |= te.tpl_reads;
+    }
+    return live;
 }
 
 static inline int
 mj_block_is_zero_tpl_exit(const MJBlock *b)
 {
     return b->ir->nins == 0 && b->has_fast_ret == 0 &&
-           (b->term == MJ_TERM_EXIT_INTERPRET ||
-            b->term == MJ_TERM_EXIT_MISS ||
-            b->term == MJ_TERM_EXIT_RAISE ||
-            b->term == MJ_TERM_EXIT_REDIRECT);
+           (mj_term_spec(b->term)->effects & MJ_TE_PURE_EXIT) != 0;
 }
 
 static inline uint64_t
@@ -2280,13 +2208,7 @@ _PyMethodJit_ComputeTplLiveness(MJMethod *m, const uint8_t *reachable,
         if (live_in != 0 && back_target[bi]) {
             need_fixpoint = 1;
         }
-        int has_succ = (b->term == MJ_TERM_JUMP ||
-                        b->term == MJ_TERM_BRANCH ||
-                        b->term == MJ_TERM_CASES ||
-                        b->term == MJ_TERM_JUMP_WARM ||
-                        b->term == MJ_TERM_TAKE_ARGS ||
-                        b->term == MJ_TERM_SPEND_ARGS ||
-                        b->term == MJ_TERM_ALLOC_INIT);
+        int has_succ = (mj_term_nsucc(b) > 0);
         if (has_succ || has_guard) {
             active[nactive++] = (uint32_t)bi;
         }

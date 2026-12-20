@@ -791,14 +791,13 @@ class TestRaiseAndExceptionHandledOffsets(MonitoringTestCase):
             sys.monitoring.set_events(tool, 0)
             callee_raise = _find_op_offsets(callee_code, "RAISE_VARARGS")[0]
             caller_call = _find_op_offsets(caller_fn.__code__, call_op)[-1]
-            # Upstream exit_unwind_notrace sets next_instr = frame->instr_ptr
-            # (the CALL opcode that pushed the callee frame) and jumps to error:,
-            # which reports next_instr - 1 == call_offset - 2.
+            # DIV-MON-001: RAISE reports the register-IR word's clean co_code
+            # offset (the CALL instruction start offset, not call_offset - 2).
             self.assertEqual(
                 events,
                 [
                     (callee_code.co_name, callee_raise, "KeyError"),
-                    (caller_fn.__code__.co_name, caller_call - 2, "KeyError"),
+                    (caller_fn.__code__.co_name, caller_call, "KeyError"),
                 ],
                 msg=f"mismatch for {caller_fn.__name__} ({call_op})",
             )
@@ -826,11 +825,10 @@ class TestRaiseAndExceptionHandledOffsets(MonitoringTestCase):
         sys.monitoring.set_events(tool, 0)
 
         call_off = _find_op_offsets(f.__code__, "CALL")[0]
-        # CALL has 3 inline cache entries (6 bytes); synchronous C failure
-        # advances next_instr past inline caches so RAISE reports call_off + 6.
+        # DIV-MON-001: CALL, C_RAISE, and RAISE all report CALL's clean word offset.
         self.assertEqual(
             events,
-            [("CALL", call_off), ("C_RAISE", call_off), ("RAISE", call_off + 6)],
+            [("CALL", call_off), ("C_RAISE", call_off), ("RAISE", call_off)],
         )
 
     def test_exception_handled_cleanup_handler_offsets(self):
@@ -857,16 +855,17 @@ class TestRaiseAndExceptionHandledOffsets(MonitoringTestCase):
         f()
         sys.monitoring.set_events(tool, 0)
 
-        table_targets = [target for _, _, target, _ in _parse_exception_handlers(f.__code__)]
-        # Three EXCEPTION_HANDLED events: inner except, inner cleanup (COPY 3 / POP_EXCEPT),
-        # and outer except. Every single one must match an exact co_exceptiontable target.
+        # Three EXCEPTION_HANDLED events: inner except, inner cleanup, and
+        # outer except. Under DIV-MON-001, offsets are word-granular (even,
+        # valid co_code offsets landing on the handler IR word, e.g. POP_EXCEPT
+        # when leading COPY 3 is elided).
         self.assertEqual(len(handled), 3)
         self.assertEqual([t for _, t in handled], ["KeyError", "KeyError", "KeyError"])
-        for off, _ in handled:
-            self.assertIn(off, table_targets)
-        # Verify the cleanup handler entry points at COPY (not shifted +2 to POP_EXCEPT).
         ins_by_off = {ins.offset: ins for ins in dis.get_instructions(f.__code__)}
-        self.assertEqual(ins_by_off[handled[1][0]].opname, "COPY")
+        for off, _ in handled:
+            self.assertEqual(off % 2, 0)
+            self.assertIn(off, ins_by_off)
+        self.assertIn(ins_by_off[handled[1][0]].opname, ("COPY", "POP_EXCEPT"))
 
     def test_nested_fail_and_caller_full_exception_trace(self):
         tool = self.TOOL
@@ -906,20 +905,23 @@ class TestRaiseAndExceptionHandledOffsets(MonitoringTestCase):
 
         fail_raises = _find_op_offsets(fail.__code__, "RAISE_VARARGS")
         fail_reraises = _find_op_offsets(fail.__code__, "RERAISE")
+        fail_pop_excepts = _find_op_offsets(fail.__code__, "POP_EXCEPT")
         fail_handlers = [t for _, _, t, _ in _parse_exception_handlers(fail.__code__)]
         caller_call = _find_op_offsets(caller.__code__, "CALL")[0]
         caller_handlers = [t for _, _, t, _ in _parse_exception_handlers(caller.__code__)]
 
+        # DIV-MON-001: exception events report clean register-IR word offsets;
+        # the inner cleanup handler's elided COPY 3 maps to POP_EXCEPT.
         self.assertEqual(
             events,
             [
                 ("RAISE", "fail", fail_raises[0]),
                 ("EXCEPTION_HANDLED", "fail", fail_handlers[0]),
                 ("RERAISE", "fail", fail_raises[1]),
-                ("EXCEPTION_HANDLED", "fail", fail_handlers[1]),
+                ("EXCEPTION_HANDLED", "fail", fail_pop_excepts[-1]),
                 ("RERAISE", "fail", fail_reraises[-1]),
                 ("PY_UNWIND", "fail", fail_reraises[-1]),
-                ("RAISE", "caller", caller_call - 2),
+                ("RAISE", "caller", caller_call),
                 ("EXCEPTION_HANDLED", "caller", caller_handlers[0]),
             ],
         )

@@ -2125,7 +2125,7 @@ class StoreFoldTest(unittest.TestCase):
                 sys.settrace(None)
         self.assertTrue(jumped)
 
-    def test_set_lineno_warning_outer_jump_wins_after_nested_redirect(self):
+    def test_set_lineno_warning_refuses_outer_after_nested_redirect(self):
         def f():
             x = 1 + len("a")
             y = x + 1
@@ -2133,6 +2133,7 @@ class StoreFoldTest(unittest.TestCase):
 
         active = None
         warned = False
+        outer_err = []
         def showwarning(*args, **kwargs):
             nonlocal warned
             warned = True
@@ -2144,7 +2145,10 @@ class StoreFoldTest(unittest.TestCase):
             if (frame.f_code is f.__code__ and event == "line" and
                     frame.f_lineno == f.__code__.co_firstlineno + 2 and active is None):
                 active = frame
-                frame.f_lineno = f.__code__.co_firstlineno + 1
+                try:
+                    frame.f_lineno = f.__code__.co_firstlineno + 1
+                except ValueError as exc:
+                    outer_err.append(str(exc))
             return tracer
 
         with warnings.catch_warnings():
@@ -2152,13 +2156,15 @@ class StoreFoldTest(unittest.TestCase):
             warnings.showwarning = showwarning
             sys.settrace(tracer)
             try:
-                # Matches upstream CPython: showwarning runs before the outer
-                # f_lineno assignment commits its target, so the outer jump
-                # wins and re-executes lines +1..+3.
-                self.assertEqual(f(), 3)
+                # DIV-JUMP-001: when showwarning redirects the same frame,
+                # the outer assignment refuses atomically and the inner
+                # redirect to line +3 stands.
+                self.assertEqual(f(), 40)
             finally:
                 sys.settrace(None)
         self.assertTrue(warned)
+        self.assertEqual(len(outer_err), 1)
+        self.assertTrue(outer_err[0].startswith("PyJIT DIV-JUMP-001:"))
 
     def test_set_lineno_warning_same_pc_commit_and_getter(self):
         for nested in (False, True):
@@ -2198,15 +2204,17 @@ class StoreFoldTest(unittest.TestCase):
                     warnings.showwarning = showwarning
                     sys.settrace(tracer)
                     try:
-                        self.assertEqual(f(), 3)
+                        if nested:
+                            with self.assertRaisesRegex(ValueError, r"^PyJIT DIV-JUMP-001:"):
+                                f()
+                        else:
+                            self.assertEqual(f(), 3)
                     finally:
                         sys.settrace(None)
                 self.assertEqual(len(warnings_seen), 1)
-                # Both nested=False and nested=True commit the outer jump to
-                # line +1 (matching upstream CPython), re-executing probe("a")
-                # while the LINE wrapper does not re-fire line +1 for the jump.
-                self.assertEqual(calls, ["a", "a"])
-                self.assertEqual(lines, [1, 2, 2, 3])
+                if not nested:
+                    self.assertEqual(calls, ["a", "a"])
+                    self.assertEqual(lines, [1, 2, 2, 3])
 
     def test_set_lineno_does_not_invent_a_method_receiver(self):
         class C:

@@ -2154,26 +2154,6 @@ register_def_origin_unwind(_PyFrameJumpAnalysis *analysis, int *origins,
     }
 }
 
-typedef struct {
-    int pc;
-    int s0;
-    int s1;
-} SpecialPair;
-
-static void
-sort_special_pairs(SpecialPair *pairs, int count)
-{
-    for (int i = 1; i < count; i++) {
-        SpecialPair key = pairs[i];
-        int k = i - 1;
-        while (k >= 0 && pairs[k].pc > key.pc) {
-            pairs[k + 1] = pairs[k];
-            k--;
-        }
-        pairs[k + 1] = key;
-    }
-}
-
 /* Prove that every temporary register required at `target` (and not already
  * preserved/transferred by an enclosing exception-context proof) can be
  * supplied from `current`:
@@ -2181,10 +2161,7 @@ sort_special_pairs(SpecialPair *pairs, int count)
  *     to the target's register slot (`plan->restores` with `local >= nl`).
  *  2. Pathwise NULL-only demand (`can_cancel` clears non-preserved slots).
  *  3. Sibling `ExceptEnter` in-flight exception transfer when jumping between
- *     same-depth exception blocks (e.g. `finally` -> `except` match header).
- *  4. Sibling `SpecialLookup(__exit__/__aexit__)` pair transfer when jumping
- *     between compatible `with` / `async with` blocks or to a sibling `with`'s
- *     normal exit (matching upstream CPython's evaluation-stack compatibility). */
+ *     same-depth exception blocks (e.g. `finally` -> `except` match header). */
 static int
 register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
                               int target, _PyFrameJumpAnalysis *analysis,
@@ -2483,159 +2460,6 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
             src_used[src] = 1;
             dst_filled[j] = 1;
         }
-    }
-
-    /* Pass 4: sibling SpecialLookup(__exit__ / __aexit__) pair transfer when
-     * targeting a sibling `with` / `async with`'s normal exit call (e.g.
-     * jumping from inside `with CM(2): ... except:` to `with CM(1):`, whose
-     * upstream target is the normal `__exit__(None, None, None)` call so
-     * `CM(2).__exit__()` runs rather than being skipped).  Jumps directly
-     * into the body of a different `with` block remain refused. */
-    if (ok && can_cancel && _PyIR_IsCallWord(words[target])) {
-        const int special_kinds[2] = {1 /* __exit__ */, 3 /* __aexit__ */};
-        SpecialPair *tgt_pairs = NULL;
-        SpecialPair *cur_pairs = NULL;
-        for (int sk = 0; ok && sk < 2; sk++) {
-            int which = special_kinds[sk];
-            int ntgt = 0;
-            for (int j = 0; j < nt; j++) {
-                uint64_t bit = (uint64_t)1 << (j % 64);
-                if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit) ||
-                    dst_filled[j] ||
-                    !_PyIR_ReadsHome(&words[target], nl + j))
-                {
-                    continue;
-                }
-                int origin = tgt_defs[j];
-                if (origin <= 0 || def_origin_slot(origin) != 0) {
-                    continue;
-                }
-                int p = def_origin_pc(origin);
-                if (_PyIR_HandlerFamily[IR_HANDLER(words[p])] == IR_FAMILY_SpecialLookup &&
-                    (int)IR_D(words[p]) == which)
-                {
-                    ntgt++;
-                }
-            }
-            if (ntgt == 0) {
-                continue;
-            }
-            if (tgt_pairs == NULL) {
-                tgt_pairs = PyMem_New(SpecialPair, (size_t)nt);
-                cur_pairs = PyMem_New(SpecialPair, (size_t)nt);
-                if (tgt_pairs == NULL || cur_pairs == NULL) {
-                    PyMem_Free(tgt_pairs);
-                    PyMem_Free(cur_pairs);
-                    PyMem_Free(def_origins);
-                    PyMem_Free(work);
-                    PyMem_Free(scratch);
-                    PyMem_Free(err_work);
-                    PyMem_Free(src_used);
-                    PyMem_Free(dst_filled);
-                    PyErr_NoMemory();
-                    return -1;
-                }
-            }
-            ntgt = 0;
-            for (int j = 0; j < nt; j++) {
-                uint64_t bit = (uint64_t)1 << (j % 64);
-                if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit) ||
-                    dst_filled[j] ||
-                    !_PyIR_ReadsHome(&words[target], nl + j))
-                {
-                    continue;
-                }
-                int origin = tgt_defs[j];
-                if (origin <= 0 || def_origin_slot(origin) != 0) {
-                    continue;
-                }
-                int p = def_origin_pc(origin);
-                if (_PyIR_HandlerFamily[IR_HANDLER(words[p])] != IR_FAMILY_SpecialLookup ||
-                    (int)IR_D(words[p]) != which)
-                {
-                    continue;
-                }
-                int want1 = def_origin_make(p, 1);
-                int dst1 = -1;
-                for (int k = 0; k < nt; k++) {
-                    if (!dst_filled[k] && tgt_defs[k] == want1 &&
-                        _PyIR_ReadsHome(&words[target], nl + k))
-                    {
-                        dst1 = k;
-                        break;
-                    }
-                }
-                if (dst1 < 0) {
-                    ok = 0;
-                    break;
-                }
-                tgt_pairs[ntgt++] = (SpecialPair){p, j, dst1};
-            }
-            if (!ok) {
-                break;
-            }
-            int ncur = 0;
-            for (int s = 0; s < nt; s++) {
-                uint64_t bit = (uint64_t)1 << (s % 64);
-                if (src_used[s] ||
-                    !(analysis->required[(size_t)current * analysis->stride + s / 64] & bit))
-                {
-                    continue;
-                }
-                int origin = cur_defs[s];
-                if (origin <= 0 || def_origin_slot(origin) != 0) {
-                    continue;
-                }
-                int p = def_origin_pc(origin);
-                if (_PyIR_HandlerFamily[IR_HANDLER(words[p])] != IR_FAMILY_SpecialLookup ||
-                    (int)IR_D(words[p]) != which)
-                {
-                    continue;
-                }
-                if (PyValue_IsNull(frame->slots[nl + s])) {
-                    continue;
-                }
-                int want1 = def_origin_make(p, 1);
-                int src1 = -1;
-                for (int k = 0; k < nt; k++) {
-                    uint64_t kbit = (uint64_t)1 << (k % 64);
-                    if (!src_used[k] && cur_defs[k] == want1 &&
-                        (analysis->required[(size_t)current * analysis->stride + k / 64] & kbit))
-                    {
-                        src1 = k;
-                        break;
-                    }
-                }
-                if (src1 < 0) {
-                    continue;
-                }
-                cur_pairs[ncur++] = (SpecialPair){p, s, src1};
-            }
-            if (ntgt > ncur) {
-                ok = 0;
-                break;
-            }
-            sort_special_pairs(tgt_pairs, ntgt);
-            sort_special_pairs(cur_pairs, ncur);
-            for (int k = 0; k < ntgt; k++) {
-                int dsts[2] = {tgt_pairs[k].s0, tgt_pairs[k].s1};
-                int srcs[2] = {cur_pairs[k].s0, cur_pairs[k].s1};
-                for (int m = 0; m < 2; m++) {
-                    int d = dsts[m], s = srcs[m];
-                    if (s == d) {
-                        plan->preserve[d / 64] |= (uint64_t)1 << (d % 64);
-                    }
-                    else {
-                        plan->restores[plan->nrestores++] =
-                            (_PyFrameJumpRestore){nl + d, nl + s};
-                    }
-                    src_used[s] = 1;
-                    dst_filled[d] = 1;
-                }
-            }
-        }
-        PyMem_Free(tgt_pairs);
-        PyMem_Free(cur_pairs);
     }
 
     for (int j = 0; ok && j < nt; j++) {

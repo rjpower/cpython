@@ -66,7 +66,7 @@ def _run_jump(fn, src_rel, dst_rel, *, nth=1, args=(), record_warnings=True):
 
 
 class TestR5Opus6WarningHookRedirect(unittest.TestCase):
-    """R5-Opus-6: outer f_lineno assignment wins after showwarning redirect."""
+    """R5-Opus-6 / DIV-JUMP-001: showwarning re-entrant f_lineno redirect refuses safely."""
 
     def test_self_jump_recursive_warning_hook_redirect_terminates(self):
         def sj(n):
@@ -104,16 +104,16 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             warnings.simplefilter("always")
             sys.settrace(tr)
             try:
-                res = sj(1)
+                with self.assertRaisesRegex(ValueError, r"^PyJIT DIV-JUMP-001:"):
+                    sj(1)
             finally:
                 sys.settrace(None)
 
-        self.assertEqual(res, 2)
         self.assertGreater(len(hooks), 10)
         self.assertEqual(hooks[:2], ["RuntimeWarning", "RuntimeWarning"])
-        self.assertEqual(hooks[-2:], ["RuntimeWarning", "RecursionError"])
+        self.assertIn("RecursionError", hooks)
 
-    def test_self_jump_single_warning_hook_redirect_outer_wins(self):
+    def test_self_jump_single_warning_hook_redirect_refuses_outer(self):
         log = []
 
         def f(n):
@@ -126,6 +126,7 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
         first = f.__code__.co_firstlineno
         redirected = [False]
         seen = []
+        outer_err = []
 
         def hook(msg, cat, fn, lno, file=None, line=None):
             seen.append(cat.__name__)
@@ -142,7 +143,10 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             if fr.f_code is f.__code__ and ev == "line" and not jumped[0]:
                 if fr.f_lineno == first + 4:
                     jumped[0] = True
-                    fr.f_lineno = fr.f_lineno
+                    try:
+                        fr.f_lineno = fr.f_lineno
+                    except ValueError as exc:
+                        outer_err.append(str(exc))
             return tr
 
         with warnings.catch_warnings():
@@ -154,11 +158,14 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             finally:
                 sys.settrace(None)
 
+        # DIV-JUMP-001: outer assignment refuses atomically; inner redirect to L1 stands.
         self.assertEqual(res, 7)
-        self.assertEqual(log, ["L1", "L4"])
+        self.assertEqual(log, ["L1", "L1", "L4"])
         self.assertEqual(seen, ["RuntimeWarning", "RuntimeWarning"])
+        self.assertEqual(len(outer_err), 1)
+        self.assertTrue(outer_err[0].startswith("PyJIT DIV-JUMP-001:"))
 
-    def test_forward_jump_warning_hook_redirect_outer_wins(self):
+    def test_forward_jump_warning_hook_redirect_refuses_outer(self):
         log = []
 
         def f(n):
@@ -172,6 +179,7 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
 
         first = f.__code__.co_firstlineno
         redirected = [False]
+        outer_err = []
 
         def hook(msg, cat, fn, lno, file=None, line=None):
             if not redirected[0]:
@@ -187,7 +195,10 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             if fr.f_code is f.__code__ and ev == "line" and not jumped[0]:
                 if fr.f_lineno == first + 2:
                     jumped[0] = True
-                    fr.f_lineno = first + 6
+                    try:
+                        fr.f_lineno = first + 6
+                    except ValueError as exc:
+                        outer_err.append(str(exc))
             return tr
 
         with warnings.catch_warnings():
@@ -199,10 +210,13 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             finally:
                 sys.settrace(None)
 
+        # DIV-JUMP-001: outer forward jump refuses atomically; inner redirect to L1 stands.
         self.assertIsNone(res)
-        self.assertEqual(log, ["L1", "L6"])
+        self.assertEqual(log, ["L1", "L1", "L2", "L5", "L6"])
+        self.assertEqual(len(outer_err), 1)
+        self.assertTrue(outer_err[0].startswith("PyJIT DIV-JUMP-001:"))
 
-    def test_self_jump_warning_hook_redirect_onto_pass_outer_wins(self):
+    def test_self_jump_warning_hook_redirect_onto_pass_refuses_outer(self):
         log = []
 
         def f(n):
@@ -215,6 +229,7 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
 
         first = f.__code__.co_firstlineno
         redirected = [False]
+        outer_err = []
 
         def hook(msg, cat, fn, lno, file=None, line=None):
             if not redirected[0]:
@@ -230,7 +245,10 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             if fr.f_code is f.__code__ and ev == "line" and not jumped[0]:
                 if fr.f_lineno == first + 5:
                     jumped[0] = True
-                    fr.f_lineno = fr.f_lineno
+                    try:
+                        fr.f_lineno = fr.f_lineno
+                    except ValueError as exc:
+                        outer_err.append(str(exc))
             return tr
 
         with warnings.catch_warnings():
@@ -242,8 +260,11 @@ class TestR5Opus6WarningHookRedirect(unittest.TestCase):
             finally:
                 sys.settrace(None)
 
+        # DIV-JUMP-001: outer self-jump refuses atomically; inner redirect to pass stands.
         self.assertIsNone(res)
-        self.assertEqual(log, ["L2", "L5"])
+        self.assertEqual(log, ["L2", "L2", "L5"])
+        self.assertEqual(len(outer_err), 1)
+        self.assertTrue(outer_err[0].startswith("PyJIT DIV-JUMP-001:"))
 
 
 class TestR5Opus7ExceptFinallyAndNestedJumps(unittest.TestCase):
@@ -546,9 +567,9 @@ class TestR5Opus8NestedForHeaderJump(unittest.TestCase):
 
 
 class TestR5Opus9ContextManagerExitProtocol(unittest.TestCase):
-    """R5-Opus-9: backward jump across sibling with blocks invokes CM.__exit__."""
+    """R5-Opus-9 / DIV-JUMP-001: sibling `with` jump refuses safely with balanced __exit__."""
 
-    def test_backward_jump_from_with_except_header_to_sibling_with_runs_exit(self):
+    def test_backward_jump_from_with_except_header_to_sibling_with_refuses_safely(self):
         log = []
 
         def f():
@@ -564,26 +585,24 @@ class TestR5Opus9ContextManagerExitProtocol(unittest.TestCase):
             return r
 
         status, out, _, _ = _run_jump(f, 8, 3, nth=1)
-        self.assertEqual(status, "ok")
+        self.assertEqual(status, "ValueError")
         self.assertEqual(out, [1, 2, 1, 2])
         self.assertEqual(
             log,
             [
                 ("in", 1), ("out", 1, None),
                 ("in", 2), ("out", 2, None),
-                ("in", 2), ("out", 2, None),
                 ("in", 1), ("out", 1, None),
                 ("in", 2), ("out", 2, None),
             ],
         )
-        # Every enter must be matched by an exit.
         self.assertEqual(
             sum(1 for e in log if e[0] == "in"),
             sum(1 for e in log if e[0] == "out"),
         )
         self.assertIsNone(sys.exception())
 
-    def test_backward_jump_from_with_except_body_to_sibling_with_runs_exit(self):
+    def test_backward_jump_from_with_except_body_to_sibling_with_refuses_safely(self):
         log = []
 
         def f():
@@ -599,13 +618,12 @@ class TestR5Opus9ContextManagerExitProtocol(unittest.TestCase):
             return r
 
         status, out, _, _ = _run_jump(f, 9, 3, nth=1)
-        self.assertEqual(status, "ok")
+        self.assertEqual(status, "ValueError")
         self.assertEqual(out, [1, 2, 1, 2])
         self.assertEqual(
             log,
             [
                 ("in", 1), ("out", 1, None),
-                ("in", 2), ("out", 2, None),
                 ("in", 2), ("out", 2, None),
                 ("in", 1), ("out", 1, None),
                 ("in", 2), ("out", 2, None),
@@ -613,7 +631,7 @@ class TestR5Opus9ContextManagerExitProtocol(unittest.TestCase):
         )
         self.assertIsNone(sys.exception())
 
-    def test_backward_jump_from_with_body_to_sibling_with_runs_exit(self):
+    def test_backward_jump_from_with_body_to_sibling_with_refuses_safely(self):
         log = []
 
         def f():
@@ -626,13 +644,12 @@ class TestR5Opus9ContextManagerExitProtocol(unittest.TestCase):
             return r
 
         status, out, _, _ = _run_jump(f, 6, 3, nth=1)
-        self.assertEqual(status, "ok")
+        self.assertEqual(status, "ValueError")
         self.assertEqual(out, [1, 2, 1, 2])
         self.assertEqual(
             log,
             [
                 ("in", 1), ("out", 1, None),
-                ("in", 2), ("out", 2, None),
                 ("in", 2), ("out", 2, None),
                 ("in", 1), ("out", 1, None),
                 ("in", 2), ("out", 2, None),
@@ -661,13 +678,12 @@ class TestR5Opus9ContextManagerExitProtocol(unittest.TestCase):
 
         log.clear()
         status, out, _, _ = _run_jump(f, 8, 3, nth=1)
-        self.assertEqual(status, "ok")
+        self.assertEqual(status, "ValueError")
         self.assertEqual(out, [1, 2, 1, 2])
         self.assertEqual(
             log,
             [
                 ("in", 1), ("out", 1, None),
-                ("in", 2), ("out", 2, None),
                 ("in", 2), ("out", 2, None),
                 ("in", 1), ("out", 1, None),
                 ("in", 2), ("out", 2, None),

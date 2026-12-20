@@ -2088,7 +2088,7 @@ def no_jump_without_trace_function():
 
 class JumpTestCase(unittest.TestCase):
     unbound_locals = r"assigning None to [0-9]+ unbound local"
-    incoming_owner_error = r'^jump requires an incoming temporary register owner$'
+    incoming_owner_error = r'^(?:PyJIT DIV-JUMP-001: )?jump requires an incoming temporary register owner$'
     protected_owner_error = r'^jump requires a suspended or protected owner recipe$'
 
     def setUp(self):

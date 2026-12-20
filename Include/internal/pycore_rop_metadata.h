@@ -3268,7 +3268,7 @@ static const _PyRopPoint _PyRop_Points[216] = {
     {"ForIter.Exhausted", ROP_FAMILY_ForIter, 93, 0, 2, 0, 0, (1 << 1), 0},
     {"ForIter.ExitEvent", ROP_FAMILY_ForIter, 94, 0, 0, 1, 0, (1 << 1), 0},
     {"ForIter.Failed", ROP_FAMILY_ForIter, 95, 0, 0, 1, (1 << 1), 0, 0},
-    {"ForIter.StepEvent", ROP_FAMILY_ForIter, 96, 0, 0, 1, (1 << 1), (1 << 1), (1 << 0) | (1 << 1)},
+    {"ForIter.StepEvent", ROP_FAMILY_ForIter, 96, 0, 0, 1, (1 << 1), 0, 0},
     {"ForIter.Stepped", ROP_FAMILY_ForIter, 97, 0, 1, 0, (1 << 1), (1 << 1), (1 << 0) | (1 << 1)},
     {"Format.Done", ROP_FAMILY_Format, 98, 0, 1, 0, 0, (1 << 1), (1 << 0)},
     {"Format.Failed", ROP_FAMILY_Format, 99, 0, 0, 1, 0, (1 << 1), 0},

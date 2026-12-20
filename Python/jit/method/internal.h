@@ -565,6 +565,9 @@ struct MJMethod {
      * sampled from evaluating->slots[0..63] (always runtime-guarded). */
     uint8_t mv2d_fmt_hint[64];
     uint8_t mv2d_contig_hint[64];
+    /* Compile-time METH_VALUE PyMethodDef* hints sampled from
+     * evaluating->slots[0..63] (always runtime-guarded by type and ml). */
+    const PyMethodDef *cfunc_ml_hint[64];
 
     uint32_t pea_tuples_sunk;
     uint32_t dead_stores_elided;
@@ -655,6 +658,8 @@ typedef struct {
     uint64_t baked_hint_mask;
     int64_t baked_hint_val[MJ_EBB_MAX_SLOTS];
     uint8_t baked_hint_builtin[MJ_EBB_MAX_SLOTS];
+    uint64_t cfunc_ml_mask;
+    const PyMethodDef *cfunc_ml_val[MJ_EBB_MAX_SLOTS];
 } MJEbbState;
 
 typedef struct {

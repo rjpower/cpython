@@ -23,6 +23,7 @@
 #include "jit_log.h"
 #include "pycore_jit_memory.h"
 #include "jit_method.h"
+#include "pycore_methodobject.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_externs_call.h"
 #include "pycore_rop_metadata.h"
@@ -1682,6 +1683,14 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
                     continue;
                 }
                 PyObject *o = PyValue_AsKnownObjectBorrow(vb);
+                if (Py_IS_TYPE(o, &PyCFunction_Type)) {
+                    PyCFunctionObject *cf = (PyCFunctionObject *)o;
+                    if (cf->m_ml != NULL && cf->m_ml->ml_meth != NULL &&
+                        (_PyCFunction_GET_RAW_FLAGS(o) & METH_VALUE) != 0)
+                    {
+                        m.cfunc_ml_hint[sl] = cf->m_ml;
+                    }
+                }
                 int fmt = _PyJitIntrinsic_ClassifyMemViewFormat(o, 2);
                 if (fmt != _PyJIT_BUF_FMT_ANY) {
                     const Py_buffer *view = &((const PyMemoryViewObject *)o)->view;

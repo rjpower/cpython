@@ -711,5 +711,12 @@ extern int _PyMethodSpecial_TryDispatchBuiltinIntrinsic(
     uint16_t call_op, const _PyJitRef *args, int nargs, int ncases,
     const _PyFbHeader *fh, const int32_t *succ, const int16_t *pslot);
 
+/* ---- Constant and monomorphic PyCFunction fast-call lowering (special_calls.c) ---- */
+
+extern int _PyMethodSpecial_TryExpandConstCFunction(WordCtx *wc, int handler,
+                                                    MJBlockEmit *ebb_be,
+                                                    uint32_t ebb_next_w,
+                                                    int32_t next_override_bid);
+
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_SPECIAL_H */

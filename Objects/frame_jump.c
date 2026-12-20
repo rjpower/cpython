@@ -184,7 +184,8 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
          self->f_source_event < 0 && self->f_source_event_error < 0 &&
          current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
          frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
-         (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE)))
+         (committed_pre ||
+          (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE))))
     {
         phase.kind = _PY_FRAME_JUMP_PRE_WORD;
     }
@@ -300,8 +301,8 @@ register_resume_graph(PyCodeObject *code, _PyFrameJumpAnalysis *analysis)
     analysis->reverse_heads = PyMem_New(int, n);
     analysis->source_heads = PyMem_New(int, n);
     analysis->edges = PyMem_New(_PyFrameJumpEdge, 3 * n + r);
-    analysis->source_next = PyMem_New(int, Py_MAX(r, 1));
-    analysis->source_events = PyMem_New(_PyIRRecoveryEvent, Py_MAX(r, 1));
+    analysis->source_next = PyMem_New(int, Py_MAX(r, (size_t)1));
+    analysis->source_events = PyMem_New(_PyIRRecoveryEvent, Py_MAX(r, (size_t)1));
     if (analysis->edge_heads == NULL || analysis->reverse_heads == NULL ||
         analysis->source_heads == NULL || analysis->edges == NULL ||
         analysis->source_next == NULL || analysis->source_events == NULL)
@@ -1196,16 +1197,46 @@ register_apply_recipe(int *origins, int nl, const int32_t *recipe)
 }
 
 /* The recipe moves its sources to its homes first; unwind then clears
- * from the floor */
+ * from the floor.  If an exception unwind physically discards a saved-local
+ * token above the unwind floor (for example a synthetic source event after
+ * a comprehension's cleanup range), pop that unwound SaveLocal frame from
+ * save_tops so enclosing blocks are not poisoned as ambiguous. */
 static void
 register_context_unwind(_PyFrameJumpAnalysis *analysis, int *origins,
+                         int *save_tops,
                          int slot, int lasti, const int32_t *recipe)
 {
     int nl = analysis->nl;
+    int nt = analysis->nt;
     if (recipe != NULL) {
         register_apply_recipe(origins, nl, recipe);
     }
-    for (int j = Py_MAX(slot - lasti - nl, 0); j < analysis->nt; j++) {
+    int floor = Py_MAX(slot - lasti - nl, 0);
+    for (int col = 0; save_tops != NULL && col < analysis->nsave_columns; col++) {
+        int top = save_tops[col];
+        while (top > 0) {
+            bool had_below = false;
+            bool discarded = false;
+            for (int j = 0; j < nt; j++) {
+                if (origins[j] == -top) {
+                    if (j < floor) {
+                        had_below = true;
+                    }
+                    else {
+                        discarded = true;
+                    }
+                }
+            }
+            if (discarded && !had_below) {
+                top = analysis->save_parents[top - 1];
+            }
+            else {
+                break;
+            }
+        }
+        save_tops[col] = top;
+    }
+    for (int j = floor; j < nt; j++) {
         origins[j] = 0;
     }
 }
@@ -1261,11 +1292,14 @@ register_resume_contexts(PyCodeObject *code, _PyFrameJumpAnalysis *analysis)
     int *work = PyMem_Calloc((size_t)Py_MAX(nt, 1), sizeof(int));
     int *error = PyMem_Calloc((size_t)Py_MAX(nt, 1), sizeof(int));
     int *saved_work = PyMem_Calloc(save_stride, sizeof(int));
+    int *saved_error = PyMem_Calloc(save_stride, sizeof(int));
     if (analysis->context == NULL || analysis->parents == NULL ||
         analysis->origins == NULL || analysis->save_tops == NULL ||
-        analysis->save_parents == NULL || work == NULL || error == NULL || saved_work == NULL)
+        analysis->save_parents == NULL || work == NULL || error == NULL ||
+        saved_work == NULL || saved_error == NULL)
     {
-        PyMem_Free(work); PyMem_Free(error); PyMem_Free(saved_work);
+        PyMem_Free(work); PyMem_Free(error);
+        PyMem_Free(saved_work); PyMem_Free(saved_error);
         PyErr_NoMemory();
         return -1;
     }
@@ -1290,14 +1324,19 @@ register_resume_contexts(PyCodeObject *code, _PyFrameJumpAnalysis *analysis)
             int handler_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[i])];
             if (handler.target >= 0 &&
                 handler_fam != IR_FAMILY_ExceptEnter &&
-                handler_fam != IR_FAMILY_ExceptLeave)
+                handler_fam != IR_FAMILY_ExceptLeave &&
+                handler_fam != IR_FAMILY_LocalWrite &&
+                handler_fam != IR_FAMILY_SaveLocal)
             {
                 memcpy(error, before, (size_t)nt * sizeof(int));
+                memcpy(saved_error, saved_before,
+                       (size_t)analysis->nsave_columns * sizeof(int));
                 register_context_forget_reads(code, i, analysis, error);
-                register_context_unwind(analysis, error, handler.slot, handler.lasti,
+                register_context_unwind(analysis, error, saved_error,
+                                        handler.slot, handler.lasti,
                                         _PyIR_Recipe(_PyCode_IR(code), handler.recipe));
                 changed |= register_context_join(analysis, handler.target, context,
-                                                  saved_before, error);
+                                                  saved_error, error);
             }
             int next[2];
             register_resume_successors(code, i, next);
@@ -1317,16 +1356,20 @@ register_resume_contexts(PyCodeObject *code, _PyFrameJumpAnalysis *analysis)
                     _PyIRRecoveryEvent event = analysis->source_events[r];
                     if (event.edge == k && event.handler >= 0) {
                         memcpy(error, work, (size_t)nt * sizeof(int));
-                        register_context_unwind(analysis, error, event.exc_slot, event.lasti,
+                        memcpy(saved_error, saved_work,
+                               (size_t)analysis->nsave_columns * sizeof(int));
+                        register_context_unwind(analysis, error, saved_error,
+                                                event.exc_slot, event.lasti,
                                                 _PyIR_Recipe(_PyCode_IR(code), event.recipe));
                         changed |= register_context_join(analysis, event.handler, after,
-                                                      saved_work, error);
+                                                      saved_error, error);
                     }
                 }
             }
         }
     } while (changed);
-    PyMem_Free(work); PyMem_Free(error); PyMem_Free(saved_work);
+    PyMem_Free(work); PyMem_Free(error);
+    PyMem_Free(saved_work); PyMem_Free(saved_error);
     return 0;
 }
 
@@ -1916,6 +1959,58 @@ enum {
     DEF_ORIGIN_NONE = 0,
 };
 
+/* Pack (pc, output_index) into a positive origin token so multi-output words
+ * (SpecialLookup, GetIter, ForIter, ExceptEnter) distinguish each output
+ * register across slot relocations. */
+static inline int
+def_origin_make(int pc, int out_idx)
+{
+    assert(pc >= 0 && out_idx >= 0 && out_idx < 7);
+    return (pc << 3) | (out_idx + 1);
+}
+
+static inline int
+def_origin_pc(int origin)
+{
+    return origin >> 3;
+}
+
+static inline int
+def_origin_slot(int origin)
+{
+    return (origin & 7) - 1;
+}
+
+static bool
+plan_uses_src(const _PyFrameJumpPlan *plan, int nl, int rel)
+{
+    if (_PyFrameJump_PlanHas(plan, rel)) {
+        return true;
+    }
+    int home = nl + rel;
+    for (int i = 0; i < plan->nrestores; i++) {
+        if (plan->restores[i].home == home) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+plan_fills_temp(const _PyFrameJumpPlan *plan, int nl, int rel)
+{
+    if (_PyFrameJump_PlanHas(plan, rel)) {
+        return true;
+    }
+    int dst = nl + rel;
+    for (int i = 0; i < plan->nrestores; i++) {
+        if (plan->restores[i].local == dst) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int
 register_def_origin_join(int *stored, const int *incoming, int nt)
 {
@@ -1959,10 +2054,11 @@ register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
         int item = (int)IR_A(word) - nl;
         if (edge == 0) {
             if (base >= 0 && base + 1 < nt) {
-                origins[base + 1] = origins[base] > 0 ? (pc + 1) : DEF_ORIGIN_AMBIGUOUS;
+                origins[base + 1] = origins[base] > 0
+                    ? def_origin_make(pc, 0) : DEF_ORIGIN_AMBIGUOUS;
             }
             if (item >= 0 && item < nt) {
-                origins[item] = pc + 1;
+                origins[item] = def_origin_make(pc, 1);
             }
         }
         else {
@@ -2009,7 +2105,9 @@ register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
         }
         int after = _PyIR_HomeAfter(&view, edge, home);
         if (after == _PyIR_HOME_DEFINE) {
-            origins[j] = pc + 1;
+            if (_PyIR_HomeCode(view.fmt, edge, h) == _PyIR_HOME_DEFINE) {
+                origins[j] = def_origin_make(pc, h);
+            }
         }
         else if (after == _PyIR_HOME_VACATE) {
             origins[j] = DEF_ORIGIN_NONE;
@@ -2029,7 +2127,7 @@ register_def_origin_normal(PyCodeObject *code, int pc, int edge, int nl, int nt,
             for (int q = 0; q < count; q++) {
                 int j = _PyIR_SpanElement(wp, handler, first + q) - nl;
                 if (j >= 0 && j < nt) {
-                    origins[j] = pc + 1;
+                    origins[j] = def_origin_make(pc, q < 6 ? q : 6);
                 }
             }
         }
@@ -2056,17 +2154,43 @@ register_def_origin_unwind(_PyFrameJumpAnalysis *analysis, int *origins,
     }
 }
 
+typedef struct {
+    int pc;
+    int s0;
+    int s1;
+} SpecialPair;
+
+static void
+sort_special_pairs(SpecialPair *pairs, int count)
+{
+    for (int i = 1; i < count; i++) {
+        SpecialPair key = pairs[i];
+        int k = i - 1;
+        while (k >= 0 && pairs[k].pc > key.pc) {
+            pairs[k + 1] = pairs[k];
+            k--;
+        }
+        pairs[k + 1] = key;
+    }
+}
+
 /* Prove that every temporary register required at `target` (and not already
- * preserved by an enclosing exception-context proof) holds the exact same
- * definite producer owner at `current`, such as a `for` loop iterator pair
- * or a `with` block's `__exit__` method and receiver.  When `can_cancel` is
- * true (PRE_WORD), surplus temps live at `current` are retired cleanly and
- * the exception handler region may differ (e.g. `try` -> `else` inside the
- * same `with`, or exiting an inner `with`/`for` into an enclosing one). */
+ * preserved/transferred by an enclosing exception-context proof) can be
+ * supplied from `current`:
+ *  1. Exact same definite producer in place (`plan->preserve`), or relocated
+ *     to the target's register slot (`plan->restores` with `local >= nl`).
+ *  2. Pathwise NULL-only demand (`can_cancel` clears non-preserved slots).
+ *  3. Sibling `ExceptEnter` in-flight exception transfer when jumping between
+ *     same-depth exception blocks (e.g. `finally` -> `except` match header).
+ *  4. Sibling `SpecialLookup(__exit__/__aexit__)` pair transfer when jumping
+ *     between compatible `with` / `async with` blocks or to a sibling `with`'s
+ *     normal exit (matching upstream CPython's evaluation-stack compatibility). */
 static int
 register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
                               int target, _PyFrameJumpAnalysis *analysis,
-                              bool can_cancel, _PyFrameJumpPlan *plan)
+                              bool can_cancel,
+                              const int *cur_chain, const int *tgt_chain,
+                              int tgt_depth, _PyFrameJumpPlan *plan)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
     int n = analysis->n, nl = analysis->nl, nt = analysis->nt;
@@ -2101,11 +2225,17 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
     int *work = PyMem_New(int, (size_t)nt);
     int *scratch = PyMem_New(int, (size_t)nt);
     int *err_work = PyMem_New(int, (size_t)nt);
-    if (def_origins == NULL || work == NULL || scratch == NULL || err_work == NULL) {
+    unsigned char *src_used = PyMem_Calloc((size_t)nt, 1);
+    unsigned char *dst_filled = PyMem_Calloc((size_t)nt, 1);
+    if (def_origins == NULL || work == NULL || scratch == NULL || err_work == NULL ||
+        src_used == NULL || dst_filled == NULL)
+    {
         PyMem_Free(def_origins);
         PyMem_Free(work);
         PyMem_Free(scratch);
         PyMem_Free(err_work);
+        PyMem_Free(src_used);
+        PyMem_Free(dst_filled);
         PyErr_NoMemory();
         return -1;
     }
@@ -2127,7 +2257,9 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
             int handler_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[i])];
             if (handler.target >= 0 &&
                 handler_fam != IR_FAMILY_ExceptEnter &&
-                handler_fam != IR_FAMILY_ExceptLeave)
+                handler_fam != IR_FAMILY_ExceptLeave &&
+                handler_fam != IR_FAMILY_LocalWrite &&
+                handler_fam != IR_FAMILY_SaveLocal)
             {
                 memcpy(err_work, before, (size_t)nt * sizeof(int));
                 register_def_origin_unwind(analysis, err_work, handler.slot,
@@ -2163,18 +2295,30 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
         }
     } while (changed);
 
+    for (int j = 0; j < nt; j++) {
+        if (plan_uses_src(plan, nl, j)) {
+            src_used[j] = 1;
+        }
+        if (plan_fills_temp(plan, nl, j)) {
+            dst_filled[j] = 1;
+        }
+    }
+
     const int *cur_defs = def_origins + (size_t)current * nt;
     const int *tgt_defs = def_origins + (size_t)target * nt;
+    const _PyIRWord *words = _PyCode_IRWords(code);
     int ok = 1;
     if (cur_defs[0] == DEF_ORIGIN_UNREACHED || tgt_defs[0] == DEF_ORIGIN_UNREACHED) {
         ok = 0;
     }
+
+    /* Pass 1: exact same producer in place, plus pathwise NULL-only demands. */
     for (int j = 0; ok && j < nt; j++) {
         uint64_t bit = (uint64_t)1 << (j % 64);
         if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit)) {
             continue;
         }
-        if (_PyFrameJump_PlanHas(plan, j)) {
+        if (dst_filled[j]) {
             continue;
         }
         if (analysis->null_states != NULL && analysis->null_required != NULL &&
@@ -2182,33 +2326,31 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
             !(analysis->value_required[(size_t)target * analysis->stride + j / 64] & bit) &&
             (analysis->null_required[(size_t)target * analysis->stride + j / 64] & bit))
         {
-            if (PyValue_IsNull(frame->slots[nl + j]) &&
-                (analysis->null_states[(size_t)current * analysis->stride + j / 64] & bit))
+            if (can_cancel ||
+                (PyValue_IsNull(frame->slots[nl + j]) &&
+                 (analysis->null_states[(size_t)current * analysis->stride + j / 64] & bit)))
             {
+                dst_filled[j] = 1;
                 continue;
             }
             ok = 0;
             break;
         }
         int origin = tgt_defs[j];
-        if (origin <= 0 || cur_defs[j] != origin) {
-            ok = 0;
-            break;
+        if (origin <= 0 || cur_defs[j] != origin || src_used[j]) {
+            continue;
         }
-        int producer_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[origin - 1])];
+        int producer_pc = def_origin_pc(origin);
+        int producer_fam = _PyIR_HandlerFamily[IR_HANDLER(words[producer_pc])];
         if (producer_fam == IR_FAMILY_SaveLocal) {
             ok = 0;
             break;
         }
         if (producer_fam == IR_FAMILY_ExceptEnter) {
-            /* Permit preserving the in-flight exception temp of an enclosing
-             * ExceptEnter (e.g. jumps inside an exceptional `finally` body)
-             * only when that exact ExceptEnter node is active at `target` and
-             * the slot holds a live exception instance. */
             bool in_target_ctx = false;
             int tctx = analysis->context[target];
             for (int node = tctx; node > 0; node = analysis->parents[node - 1]) {
-                if (node == origin) {
+                if (node == producer_pc + 1) {
                     in_target_ctx = true;
                     break;
                 }
@@ -2223,12 +2365,319 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
             }
         }
         plan->preserve[j / 64] |= bit;
+        src_used[j] = 1;
+        dst_filled[j] = 1;
     }
+
+    /* Pass 2: exact same definite producer relocated to a different register
+     * slot (e.g. a parallel Move before an enclosing `with` continuation). */
+    if (ok && can_cancel) {
+        for (int j = 0; ok && j < nt; j++) {
+            uint64_t bit = (uint64_t)1 << (j % 64);
+            if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit) ||
+                dst_filled[j])
+            {
+                continue;
+            }
+            int origin = tgt_defs[j];
+            if (origin <= 0 || def_origin_slot(origin) >= 6) {
+                continue;
+            }
+            int producer_pc = def_origin_pc(origin);
+            int producer_fam = _PyIR_HandlerFamily[IR_HANDLER(words[producer_pc])];
+            if (producer_fam == IR_FAMILY_SaveLocal) {
+                ok = 0;
+                break;
+            }
+            int src = -1;
+            for (int s = 0; s < nt; s++) {
+                if (!src_used[s] && cur_defs[s] == origin) {
+                    if (src >= 0) {
+                        src = -2;
+                        break;
+                    }
+                    src = s;
+                }
+            }
+            if (src < 0) {
+                continue;
+            }
+            if (producer_fam == IR_FAMILY_ExceptEnter) {
+                bool in_target_ctx = false;
+                int tctx = analysis->context[target];
+                for (int node = tctx; node > 0; node = analysis->parents[node - 1]) {
+                    if (node == producer_pc + 1) {
+                        in_target_ctx = true;
+                        break;
+                    }
+                }
+                PyValueBorrow val = PyValue_Borrow(frame->slots[nl + src]);
+                if (!in_target_ctx ||
+                    !(PyValue_IsObject(val) &&
+                      PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(val))))
+                {
+                    ok = 0;
+                    break;
+                }
+            }
+            plan->restores[plan->nrestores++] = (_PyFrameJumpRestore){nl + j, nl + src};
+            src_used[src] = 1;
+            dst_filled[j] = 1;
+        }
+    }
+
+    /* Pass 3: sibling ExceptEnter in-flight exception transfer (e.g. jumping
+     * from an exceptional `finally` to a sibling `except` match header). */
+    if (ok && can_cancel && tgt_depth > 0) {
+        for (int j = 0; ok && j < nt; j++) {
+            uint64_t bit = (uint64_t)1 << (j % 64);
+            if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit) ||
+                dst_filled[j])
+            {
+                continue;
+            }
+            int origin = tgt_defs[j];
+            if (origin <= 0) {
+                continue;
+            }
+            int producer_pc = def_origin_pc(origin);
+            if (_PyIR_HandlerFamily[IR_HANDLER(words[producer_pc])] != IR_FAMILY_ExceptEnter ||
+                def_origin_slot(origin) != 1)
+            {
+                continue;
+            }
+            int level = -1;
+            for (int d = 0; d < tgt_depth; d++) {
+                if (tgt_chain[d] == producer_pc + 1) {
+                    level = d;
+                    break;
+                }
+            }
+            if (level < 0) {
+                continue;
+            }
+            int want_cur = def_origin_make(cur_chain[level] - 1, 1);
+            int src = -1;
+            for (int s = 0; s < nt; s++) {
+                if (!src_used[s] && cur_defs[s] == want_cur) {
+                    src = s;
+                    break;
+                }
+            }
+            if (src < 0) {
+                continue;
+            }
+            PyValueBorrow val = PyValue_Borrow(frame->slots[nl + src]);
+            if (!(PyValue_IsObject(val) &&
+                  PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(val))))
+            {
+                ok = 0;
+                break;
+            }
+            if (src == j) {
+                plan->preserve[j / 64] |= bit;
+            }
+            else {
+                plan->restores[plan->nrestores++] = (_PyFrameJumpRestore){nl + j, nl + src};
+            }
+            src_used[src] = 1;
+            dst_filled[j] = 1;
+        }
+    }
+
+    /* Pass 4: sibling SpecialLookup(__exit__ / __aexit__) pair transfer when
+     * targeting a sibling `with` / `async with`'s normal exit call (e.g.
+     * jumping from inside `with CM(2): ... except:` to `with CM(1):`, whose
+     * upstream target is the normal `__exit__(None, None, None)` call so
+     * `CM(2).__exit__()` runs rather than being skipped).  Jumps directly
+     * into the body of a different `with` block remain refused. */
+    if (ok && can_cancel && _PyIR_IsCallWord(words[target])) {
+        const int special_kinds[2] = {1 /* __exit__ */, 3 /* __aexit__ */};
+        SpecialPair *tgt_pairs = NULL;
+        SpecialPair *cur_pairs = NULL;
+        for (int sk = 0; ok && sk < 2; sk++) {
+            int which = special_kinds[sk];
+            int ntgt = 0;
+            for (int j = 0; j < nt; j++) {
+                uint64_t bit = (uint64_t)1 << (j % 64);
+                if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit) ||
+                    dst_filled[j] ||
+                    !_PyIR_ReadsHome(&words[target], nl + j))
+                {
+                    continue;
+                }
+                int origin = tgt_defs[j];
+                if (origin <= 0 || def_origin_slot(origin) != 0) {
+                    continue;
+                }
+                int p = def_origin_pc(origin);
+                if (_PyIR_HandlerFamily[IR_HANDLER(words[p])] == IR_FAMILY_SpecialLookup &&
+                    (int)IR_D(words[p]) == which)
+                {
+                    ntgt++;
+                }
+            }
+            if (ntgt == 0) {
+                continue;
+            }
+            if (tgt_pairs == NULL) {
+                tgt_pairs = PyMem_New(SpecialPair, (size_t)nt);
+                cur_pairs = PyMem_New(SpecialPair, (size_t)nt);
+                if (tgt_pairs == NULL || cur_pairs == NULL) {
+                    PyMem_Free(tgt_pairs);
+                    PyMem_Free(cur_pairs);
+                    PyMem_Free(def_origins);
+                    PyMem_Free(work);
+                    PyMem_Free(scratch);
+                    PyMem_Free(err_work);
+                    PyMem_Free(src_used);
+                    PyMem_Free(dst_filled);
+                    PyErr_NoMemory();
+                    return -1;
+                }
+            }
+            ntgt = 0;
+            for (int j = 0; j < nt; j++) {
+                uint64_t bit = (uint64_t)1 << (j % 64);
+                if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit) ||
+                    dst_filled[j] ||
+                    !_PyIR_ReadsHome(&words[target], nl + j))
+                {
+                    continue;
+                }
+                int origin = tgt_defs[j];
+                if (origin <= 0 || def_origin_slot(origin) != 0) {
+                    continue;
+                }
+                int p = def_origin_pc(origin);
+                if (_PyIR_HandlerFamily[IR_HANDLER(words[p])] != IR_FAMILY_SpecialLookup ||
+                    (int)IR_D(words[p]) != which)
+                {
+                    continue;
+                }
+                int want1 = def_origin_make(p, 1);
+                int dst1 = -1;
+                for (int k = 0; k < nt; k++) {
+                    if (!dst_filled[k] && tgt_defs[k] == want1 &&
+                        _PyIR_ReadsHome(&words[target], nl + k))
+                    {
+                        dst1 = k;
+                        break;
+                    }
+                }
+                if (dst1 < 0) {
+                    ok = 0;
+                    break;
+                }
+                tgt_pairs[ntgt++] = (SpecialPair){p, j, dst1};
+            }
+            if (!ok) {
+                break;
+            }
+            int ncur = 0;
+            for (int s = 0; s < nt; s++) {
+                uint64_t bit = (uint64_t)1 << (s % 64);
+                if (src_used[s] ||
+                    !(analysis->required[(size_t)current * analysis->stride + s / 64] & bit))
+                {
+                    continue;
+                }
+                int origin = cur_defs[s];
+                if (origin <= 0 || def_origin_slot(origin) != 0) {
+                    continue;
+                }
+                int p = def_origin_pc(origin);
+                if (_PyIR_HandlerFamily[IR_HANDLER(words[p])] != IR_FAMILY_SpecialLookup ||
+                    (int)IR_D(words[p]) != which)
+                {
+                    continue;
+                }
+                if (PyValue_IsNull(frame->slots[nl + s])) {
+                    continue;
+                }
+                int want1 = def_origin_make(p, 1);
+                int src1 = -1;
+                for (int k = 0; k < nt; k++) {
+                    uint64_t kbit = (uint64_t)1 << (k % 64);
+                    if (!src_used[k] && cur_defs[k] == want1 &&
+                        (analysis->required[(size_t)current * analysis->stride + k / 64] & kbit))
+                    {
+                        src1 = k;
+                        break;
+                    }
+                }
+                if (src1 < 0) {
+                    continue;
+                }
+                cur_pairs[ncur++] = (SpecialPair){p, s, src1};
+            }
+            if (ntgt > ncur) {
+                ok = 0;
+                break;
+            }
+            sort_special_pairs(tgt_pairs, ntgt);
+            sort_special_pairs(cur_pairs, ncur);
+            for (int k = 0; k < ntgt; k++) {
+                int dsts[2] = {tgt_pairs[k].s0, tgt_pairs[k].s1};
+                int srcs[2] = {cur_pairs[k].s0, cur_pairs[k].s1};
+                for (int m = 0; m < 2; m++) {
+                    int d = dsts[m], s = srcs[m];
+                    if (s == d) {
+                        plan->preserve[d / 64] |= (uint64_t)1 << (d % 64);
+                    }
+                    else {
+                        plan->restores[plan->nrestores++] =
+                            (_PyFrameJumpRestore){nl + d, nl + s};
+                    }
+                    src_used[s] = 1;
+                    dst_filled[d] = 1;
+                }
+            }
+        }
+        PyMem_Free(tgt_pairs);
+        PyMem_Free(cur_pairs);
+    }
+
+    for (int j = 0; ok && j < nt; j++) {
+        uint64_t bit = (uint64_t)1 << (j % 64);
+        if ((analysis->required[(size_t)target * analysis->stride + j / 64] & bit) &&
+            !dst_filled[j])
+        {
+            ok = 0;
+            break;
+        }
+    }
+
     PyMem_Free(def_origins);
     PyMem_Free(work);
     PyMem_Free(scratch);
     PyMem_Free(err_work);
+    PyMem_Free(src_used);
+    PyMem_Free(dst_filled);
     return ok;
+}
+
+static int
+register_context_depth_chain(_PyFrameJumpAnalysis *analysis, int ctx,
+                             int chain[CO_MAXBLOCKS])
+{
+    int rev[CO_MAXBLOCKS];
+    int depth = 0;
+    int node = ctx;
+    while (node > 0) {
+        if (depth >= CO_MAXBLOCKS || node > analysis->n) {
+            return -1;
+        }
+        rev[depth++] = node;
+        node = analysis->parents[node - 1];
+    }
+    if (node != 0) {
+        return -1;
+    }
+    for (int i = 0; i < depth; i++) {
+        chain[i] = rev[depth - 1 - i];
+    }
+    return depth;
 }
 
 int
@@ -2254,8 +2703,16 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
      * permission does not reconstruct their required protocol roots. */
     int target_ctx = analysis->context[target];
     if (context < 0 || target_ctx < 0 ||
-        !register_context_chain(analysis, context, -1))
+        !register_context_chain(analysis, context, -1) ||
+        !register_context_chain(analysis, target_ctx, -1))
     {
+        return 0;
+    }
+    int cur_chain[CO_MAXBLOCKS];
+    int tgt_chain[CO_MAXBLOCKS];
+    int cur_depth = register_context_depth_chain(analysis, context, cur_chain);
+    int tgt_depth = register_context_depth_chain(analysis, target_ctx, tgt_chain);
+    if (cur_depth < 0 || tgt_depth < 0 || tgt_depth > cur_depth) {
         return 0;
     }
     int outermost_exited = 0;
@@ -2263,13 +2720,8 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         if (!can_cancel) {
             return 0;
         }
-        int node = context;
-        while (node > 0 && node != target_ctx) {
-            outermost_exited = node;
-            node = analysis->parents[node - 1];
-        }
-        if (node != target_ctx) {
-            return 0;
+        if (tgt_depth < cur_depth) {
+            outermost_exited = cur_chain[tgt_depth];
         }
     }
     if (phase.kind == _PY_FRAME_JUMP_PRE_WORD && phase.pc == current &&
@@ -2311,7 +2763,9 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         const int *origins = phase.origins;
         int exc_home = -1;
         for (int j = 0; j < analysis->nt; j++) {
-            if (origins[j] == outermost_exited) {
+            if (origins[j] == outermost_exited &&
+                !plan_uses_src(plan, analysis->nl, j))
+            {
                 PyValueBorrow value = PyValue_Borrow(frame->slots[analysis->nl + j]);
                 if (!PyValue_IsNone(value) &&
                     !(PyValue_IsObject(value) &&
@@ -2326,17 +2780,6 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         if (exc_home < analysis->nl) {
             return 0;
         }
-        int rel = exc_home - analysis->nl;
-        if (analysis->required[(size_t)target * analysis->stride + rel / 64] &
-            ((uint64_t)1 << (rel % 64)))
-        {
-            return 0;
-        }
-        for (int i = 0; i < plan->nrestores; i++) {
-            if (plan->restores[i].home == exc_home) {
-                return 0;
-            }
-        }
         /* local = -1 encodes restoring tstate->exc_info->exc_value from exc_home. */
         plan->restores[plan->nrestores++] = (_PyFrameJumpRestore){-1, exc_home};
     }
@@ -2347,12 +2790,15 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
             return 1;
         }
         if (!committed && phase.pc == current) {
+            int saved_nrestores = plan->nrestores;
             int preserved = register_preserved_temps_plan(
-                frame, current, target, analysis, can_cancel, plan);
+                frame, current, target, analysis, can_cancel,
+                cur_chain, tgt_chain, 0, plan);
             if (preserved != 0) {
                 return preserved;
             }
             memset(plan->preserve, 0, plan->stride * sizeof(uint64_t));
+            plan->nrestores = saved_nrestores;
         }
         if (outermost_exited > 0) {
             return 0;
@@ -2377,67 +2823,97 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
     if (target == current && !can_cancel) {
         return 0;
     }
-    if (forward && outermost_exited == 0) {
-        if (phase.kind != _PY_FRAME_JUMP_PRE_WORD || phase.pc != current) {
-            return 0;
-        }
-        for (int col = 0; col < analysis->nsave_columns; col++) {
-            if (phase.save_tops[col] != 0 ||
-                analysis->save_tops[(size_t)target * analysis->nsave_columns + col] != 0)
-            {
-                return 0;
-            }
-        }
-    }
-    const int *before = analysis->origins + (size_t)current * analysis->nt;
+    const int *before = phase.origins;
     const int *after = analysis->origins + (size_t)target * analysis->nt;
-    for (int node = target_ctx; node > 0; node = analysis->parents[node - 1]) {
-        bool found = false;
+    for (int d = 0; d < tgt_depth; d++) {
+        int cur_node = cur_chain[d];
+        int tgt_node = tgt_chain[d];
+        int src_j = -1;
+        int dst_j = -1;
+        /* Prefer an in-place match when both sides use the same slot. */
         for (int j = 0; j < analysis->nt; j++) {
-            if (before[j] != node || after[j] != node) {
-                continue;
-            }
-            PyValueBorrow value = PyValue_Borrow(frame->slots[analysis->nl + j]);
-            if (!PyValue_IsNone(value) &&
-                !(PyValue_IsObject(value) &&
-                  PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(value))))
+            if (before[j] == cur_node && after[j] == tgt_node &&
+                !plan_uses_src(plan, analysis->nl, j) &&
+                !plan_fills_temp(plan, analysis->nl, j))
             {
-                return 0;
+                src_j = dst_j = j;
+                break;
             }
-            plan->preserve[j / 64] |= (uint64_t)1 << (j % 64);
-            found = true;
         }
-        if (!found) {
+        if (src_j < 0 && can_cancel) {
+            for (int j = 0; j < analysis->nt; j++) {
+                if (before[j] == cur_node &&
+                    !plan_uses_src(plan, analysis->nl, j))
+                {
+                    src_j = j;
+                    break;
+                }
+            }
+            for (int j = 0; j < analysis->nt; j++) {
+                if (after[j] == tgt_node &&
+                    !plan_fills_temp(plan, analysis->nl, j))
+                {
+                    dst_j = j;
+                    break;
+                }
+            }
+        }
+        if (src_j < 0 || dst_j < 0) {
             return 0;
+        }
+        PyValueBorrow value = PyValue_Borrow(frame->slots[analysis->nl + src_j]);
+        if (!PyValue_IsNone(value) &&
+            !(PyValue_IsObject(value) &&
+              PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(value))))
+        {
+            return 0;
+        }
+        if (src_j == dst_j) {
+            plan->preserve[dst_j / 64] |= (uint64_t)1 << (dst_j % 64);
+        }
+        else {
+            plan->restores[plan->nrestores++] =
+                (_PyFrameJumpRestore){analysis->nl + dst_j, analysis->nl + src_j};
         }
     }
     if (!committed && phase.pc == current) {
         bool extra_needed = false;
-        for (size_t j = 0; j < analysis->stride; j++) {
-            uint64_t needs = analysis->required[(size_t)target * analysis->stride + j];
-            if (needs & ~plan->preserve[j]) {
+        for (int j = 0; j < analysis->nt; j++) {
+            uint64_t bit = (uint64_t)1 << (j % 64);
+            if ((analysis->required[(size_t)target * analysis->stride + j / 64] & bit) &&
+                !plan_fills_temp(plan, analysis->nl, j))
+            {
                 extra_needed = true;
                 break;
             }
         }
         if (extra_needed) {
             int preserved = register_preserved_temps_plan(
-                frame, current, target, analysis, can_cancel, plan);
+                frame, current, target, analysis, can_cancel,
+                cur_chain, tgt_chain, tgt_depth, plan);
             if (preserved <= 0) {
                 return preserved;
             }
         }
     }
-    for (size_t j = 0; j < analysis->stride; j++) {
-        uint64_t needs = analysis->required[(size_t)target * analysis->stride + j];
-        if (!can_cancel) {
-            needs |= analysis->required[(size_t)current * analysis->stride + j];
-        }
-        if (needs & ~plan->preserve[j]) {
+    for (int j = 0; j < analysis->nt; j++) {
+        uint64_t bit = (uint64_t)1 << (j % 64);
+        bool tgt_need = (analysis->required[(size_t)target * analysis->stride + j / 64] & bit) != 0;
+        bool cur_need = !can_cancel &&
+            (analysis->required[(size_t)current * analysis->stride + j / 64] & bit) != 0;
+        if ((tgt_need || cur_need) && !plan_fills_temp(plan, analysis->nl, j)) {
+            if (can_cancel && tgt_need && !cur_need &&
+                analysis->null_states != NULL && analysis->null_required != NULL &&
+                analysis->value_required != NULL &&
+                !(analysis->value_required[(size_t)target * analysis->stride + j / 64] & bit) &&
+                (analysis->null_required[(size_t)target * analysis->stride + j / 64] & bit))
+            {
+                continue;
+            }
             return 0;
         }
     }
-    if (outermost_exited > 0 || target == current) {
+    if (can_cancel || outermost_exited > 0 || target == current) {
         return 1;
     }
     return register_caught_slice(_PyFrame_GetCode(frame), analysis, plan,

@@ -3130,6 +3130,8 @@ jit_direct_activation_enter(PyThreadState *tstate,
     act->source_error_handler = (_PyExceptionHandler){0};
     act->observer_context = NULL;
     act->jit_departing = tstate_impl->jit_departing;
+    act->observing = 0;
+    act->switch_pending = 0;
     tstate_impl->jit_departing = 0;
 #ifdef Py_STATS
     act->last_handler = 0;
@@ -3193,6 +3195,9 @@ jit_direct_activation_leave(PyThreadState *tstate,
                     borrow->top != state->outer_floor))
     {
         _PyBorrow_RequestRelease(tstate);
+    }
+    if (Py_UNLIKELY(act->previous != NULL && act->previous->switch_pending)) {
+        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
     }
 }
 
@@ -4141,6 +4146,7 @@ unary_cb_try_jit_direct(PyThreadState *tstate, UnaryCallback *cb,
     if (toggle_in_call) {
         borrow->in_call = 0;
     }
+    cb->act_state.activation.observing = 0;
     PyValue result = ir_call_jit_entry(
         tstate, frame, frame->instr_ptr, (_PyIRTailFn)entry0);
     assert(tstate_impl->eval_activation == &cb->act_state.activation);

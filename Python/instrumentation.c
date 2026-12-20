@@ -284,6 +284,43 @@ PyObject _PyInstrumentation_MISSING = _PyObject_HEAD_INIT(&PyBaseObject_Type);
  * test's offset in the pcmap, but the branch events belong to the jump: find
  * it among the stack instructions the word covers.  This reads the public
  * co_code, the transport of the pcmap. */
+static inline const unsigned char *
+parse_exc_varint(const unsigned char *p, const unsigned char *end, int *result)
+{
+    if (p >= end) {
+        *result = -1;
+        return end;
+    }
+    int val = (*p) & 63;
+    while ((*p & 64) && p + 1 < end) {
+        p++;
+        val = (val << 6) | ((*p) & 63);
+    }
+    *result = val;
+    return p + 1;
+}
+
+/* Upstream exit_unwind_notrace sets next_instr = frame->instr_ptr (the
+ * opcode that pushed the Python callee frame) and error: reports
+ * next_instr - 1, i.e., one code unit before the call opcode. */
+static int
+caller_raise_offset(PyCodeObject *code, int word)
+{
+    int offset = _PyCode_WordOffset(code, word);
+    int nunits = (int)Py_SIZE(code);
+    int u = offset / (int)sizeof(_Py_CODEUNIT);
+    if (offset >= 0 && u < nunits) {
+        _Py_CODEUNIT *units = _PyCode_CODE(code);
+        int opcode = _PyOpcode_Deopt[units[u].op.code];
+        while (opcode == EXTENDED_ARG && u + 1 < nunits) {
+            u++;
+            opcode = _PyOpcode_Deopt[units[u].op.code];
+        }
+        return (u > 0 ? u - 1 : 0) * (int)sizeof(_Py_CODEUNIT);
+    }
+    return offset;
+}
+
 static int
 event_offset(PyCodeObject *code, int word, int event)
 {
@@ -306,6 +343,41 @@ event_offset(PyCodeObject *code, int word, int event)
             if (opcode != FOR_ITER) {
                 return (u + _PyOpcode_Caches[opcode]) * (int)sizeof(_Py_CODEUNIT);
             }
+        }
+        return offset;
+    }
+    if (event == PY_MONITORING_EVENT_EXCEPTION_HANDLED &&
+        offset >= 0 && code->co_exceptiontable != NULL &&
+        PyBytes_Check(code->co_exceptiontable))
+    {
+        /* Preserve the original co_exceptiontable handler target offset when
+         * Register-IR elides leading stack-shuffling opcodes (e.g. COPY 3). */
+        int nunits = (int)Py_SIZE(code);
+        int u = offset / (int)sizeof(_Py_CODEUNIT);
+        const unsigned char *scan =
+            (const unsigned char *)PyBytes_AS_STRING(code->co_exceptiontable);
+        const unsigned char *end = scan + PyBytes_GET_SIZE(code->co_exceptiontable);
+        int best_u = -1;
+        while (scan < end) {
+            int start_u, size_u, handler_u, depth_lasti;
+            scan = parse_exc_varint(scan, end, &start_u);
+            scan = parse_exc_varint(scan, end, &size_u);
+            scan = parse_exc_varint(scan, end, &handler_u);
+            scan = parse_exc_varint(scan, end, &depth_lasti);
+            if (handler_u < 0 || handler_u >= nunits) {
+                continue;
+            }
+            if (handler_u == u) {
+                return offset;
+            }
+            if (handler_u < u && handler_u > best_u &&
+                _PyCode_OffsetWord(code, handler_u * (int)sizeof(_Py_CODEUNIT)) == word)
+            {
+                best_u = handler_u;
+            }
+        }
+        if (best_u >= 0) {
+            return best_u * (int)sizeof(_Py_CODEUNIT);
         }
         return offset;
     }
@@ -1349,9 +1421,10 @@ pending_call_disable_take(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 static int
-call_instrumentation_vector_context(
+call_instrumentation_vector_offset(
     _PyInstr *instr, PyThreadState *tstate, int event,
-    _PyInterpreterFrame *frame, _PyInstr *arg2, Py_ssize_t nargs, PyValue args[],
+    _PyInterpreterFrame *frame, int reported_offset,
+    Py_ssize_t nargs, PyValue args[],
     const _PyIRObserverSpec *context)
 {
     if (tstate->tracing) {
@@ -1387,7 +1460,7 @@ call_instrumentation_vector_context(
      * dis and of the line and exception tables. They are inline ints: no
      * allocation. */
     assert(PyValue_IsNull(args[2]));
-    args[2] = PyValue_FromInt64(event_offset(code, instr_offset(frame, arg2), event));
+    args[2] = PyValue_FromInt64(reported_offset);
     size_t nargsf = (size_t) nargs | PY_VECTORCALL_ARGUMENTS_OFFSET;
     PyValue *callargs = &args[1];
     int err = 0;
@@ -1464,6 +1537,18 @@ call_instrumentation_vector_context(
 }
 
 static int
+call_instrumentation_vector_context(
+    _PyInstr *instr, PyThreadState *tstate, int event,
+    _PyInterpreterFrame *frame, _PyInstr *arg2, Py_ssize_t nargs, PyValue args[],
+    const _PyIRObserverSpec *context)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    int reported = event_offset(code, instr_offset(frame, arg2), event);
+    return call_instrumentation_vector_offset(
+        instr, tstate, event, frame, reported, nargs, args, context);
+}
+
+static int
 call_instrumentation_vector(
     _PyInstr *instr, PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *arg2, Py_ssize_t nargs, PyValue args[])
@@ -1489,6 +1574,21 @@ Py_NO_INLINE int
     PyValue args[4] = { PyValue_NULL, PyValue_NULL, PyValue_NULL,
                         PyValue_XDUP(arg) };
     int err = call_instrumentation_vector(instr, tstate, event, frame, instr, 3, args);
+    PyValue_XCLOSE(args[3]);
+    return err;
+}
+
+Py_NO_INLINE int
+(_Py_call_instrumentation_caller_raise)(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow exc)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    int reported = caller_raise_offset(code, instr_offset(frame, instr));
+    PyValue args[4] = { PyValue_NULL, PyValue_NULL, PyValue_NULL,
+                        PyValue_XDUP(exc) };
+    int err = call_instrumentation_vector_offset(
+        instr, tstate, PY_MONITORING_EVENT_RAISE, frame, reported, 3, args, NULL);
     PyValue_XCLOSE(args[3]);
     return err;
 }
@@ -1884,6 +1984,49 @@ _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
     }
     return (_PyIRObserverResult){0, next};
+}
+
+_PyIRObserverResult
+_PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyInstr *site, _PyInstr *next, int taken)
+{
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    if (site < frame->ir_words || site >= frame->ir_words + exec->nwords) {
+        return (_PyIRObserverResult){0, next};
+    }
+    PyCodeObject *code = exec->code;
+    int offset = (int)(site - frame->ir_words);
+    int base = base_handler(code, offset);
+    /* Only fused two-opcode branches (compare/contains/truth + conditional
+     * jump) have a pending jump event after their Python-reentrant first half
+     * enables monitoring.  FOR_ITER (has_stop_slot) is a single CPython
+     * opcode, so enabling monitoring inside __next__ does not retroactively
+     * fire BRANCH_LEFT/BRANCH_RIGHT for the in-flight FOR_ITER. */
+    if (!is_branch(base) || has_stop_slot(base) ||
+        !is_observed_as(code, offset, _PyIR_OBSERVE_EVENTS))
+    {
+        return (_PyIRObserverResult){0, next};
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(base);
+    _PyInstr *expected = taken
+        ? site + 1 + _PyIR_FormatDistance(fmt, *site)
+        : site + _PyIR_WordLength(*site);
+    if (next != expected) {
+        return (_PyIRObserverResult){0, next};
+    }
+    int event = taken ? PY_MONITORING_EVENT_BRANCH_RIGHT
+                      : PY_MONITORING_EVENT_BRANCH_LEFT;
+    int edge = taken ? _PyIR_EDGE_TAKEN : _PyIR_EDGE_FALLTHROUGH;
+    frame->instr_ptr = site;
+    frame->return_pc = next;
+    _PyIRObserverResult result = _PyIR_ObserveCommittedBranch(
+        tstate, frame, site, site, next, event, edge);
+    PyObject *exception = result.status < 0 ? PyErr_GetRaisedException() : NULL;
+    frame->instr_ptr = result.next;
+    if (result.status < 0) {
+        PyErr_SetRaisedException(exception);
+    }
+    return result;
 }
 
 Py_NO_INLINE _PyIRObserverResult

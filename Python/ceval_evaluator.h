@@ -43,6 +43,7 @@ IR_TAIL_FN(throw_error);
 IR_TAIL_FN(process_error);
 IR_TAIL_FN(gen_return);
 IR_TAIL_FN(close_dispatch);
+IR_TAIL_FN(close_dispatch_branch);
 #if IR_OBSERVING
 IR_TAIL_FN(observe_word);
 /* Before an unobserved frame leaves the observing evaluator for the normal
@@ -100,12 +101,11 @@ static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmaybe-musttail-local-addr"
 #endif
-#if !IR_OBSERVING
-/* File-scope shadow for functions without INSTRUCTION_STATS (IR_OUTLINED_FN
+/* File-scope shadows for functions without INSTRUCTION_STATS (IR_OUTLINED_FN
  * and VM routines already switch via IR_OUTLINE_DISPATCH / close_dispatch /
  * IR_ERROR_SWITCH / GEN_DISPATCH). */
 static const int ir_leaf_drained = 0;
-#endif
+static _PyIRWord *const this_instr = NULL;
 #include "ceval_labels.h"
 #include "generated_rop_cases.c.h"
 #include "ceval_routines.h"
@@ -181,9 +181,18 @@ close_parked(PyThreadState *tstate)
 IR_TAIL_FN(close_dispatch)
 {
     close_parked(tstate);
-    IR_SWITCH_TO_OBSERVING();
+    IR_SWITCH_TO_OBSERVING_AT(frame->instr_ptr, false);
     /* The cold exit of an outlined region that compiled code ran: the
      * frame goes back to its unit */
+    IR_JIT_SWITCH();
+    int opcode;
+    DISPATCH_NO_REJOIN();
+}
+
+IR_TAIL_FN(close_dispatch_branch)
+{
+    close_parked(tstate);
+    IR_SWITCH_TO_OBSERVING_AT(frame->instr_ptr, true);
     IR_JIT_SWITCH();
     int opcode;
     DISPATCH_NO_REJOIN();
@@ -230,7 +239,16 @@ IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 {
     IR_ACTIVATION()->observing = IR_OBSERVING;
 #if IR_OBSERVING
-    IR_ACTIVATION()->switch_pending = 0;
+    if (Py_UNLIKELY(IR_ACTIVATION()->switch_pending == 2)) {
+        IR_ACTIVATION()->switch_pending = 0;
+        next_instr = frame->return_pc;
+    }
+    else {
+        IR_ACTIVATION()->switch_pending = 0;
+    }
+    if (Py_UNLIKELY(_PyErr_Occurred(tstate))) {
+        JUMP_TO_LABEL(process_error);
+    }
 #endif
     IR_SWITCH_TO_OBSERVING();
 #if !IR_OBSERVING && defined(_PY_JIT_SUPPORTED)

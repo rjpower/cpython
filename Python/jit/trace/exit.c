@@ -15,6 +15,7 @@
 #include "manager.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
+#include "pycore_instruments.h"     // _PyIR_ObserveSwitchBranch()
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
 #include "pycore_jit.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
@@ -202,8 +203,23 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                       cont->index, values, cont->nvalues, &next, &entry, why,
                                       sizeof(why));
     switch (r) {
-        case 0:
+        case 0: {
+            if (_PyCode_IsObserved(_PyFrame_GetCode(frame))) {
+                _PyInstr *site = frame->ir_words + info->word;
+                _PyInstr *dest = frame->ir_words + next;
+                bool taken = next != info->word + (uint32_t)_PyIR_WordLength(*site);
+                _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
+                    tstate, frame, site, dest, taken);
+                if (br.status < 0) {
+                    uint32_t err_word = (uint32_t)(br.next - frame->ir_words);
+                    return raise_at(tstate, frame, err_word,
+                                    0 /* _PyIR_ERROR_INGRESS_RAISE, checkpoint 0 */,
+                                    state);
+                }
+                next = (uint32_t)(br.next - frame->ir_words);
+            }
             return resume_at(tstate, frame, next, state);
+        }
         case 2:
             return raise_at(tstate, frame, next, entry, state);
         case 3:

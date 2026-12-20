@@ -70,6 +70,14 @@ PyAPI_FUNC(int) _Py_COLD_FUNCTION
     _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow arg);
 
 PyAPI_FUNC(int) _Py_COLD_FUNCTION
+(_Py_call_instrumentation_caller_raise)(PyThreadState *tstate,
+    _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow exc);
+
+PyAPI_FUNC(_PyIRObserverResult) _Py_COLD_FUNCTION
+_PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyInstr *site, _PyInstr *next, int taken);
+
+PyAPI_FUNC(int) _Py_COLD_FUNCTION
 (_Py_call_instrumentation_2args)(PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *instr,
     PyValueBorrow arg0, PyValueBorrow arg1);

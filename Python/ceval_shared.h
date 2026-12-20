@@ -710,6 +710,10 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
               _PyInstr *this_instr, _PyInstr *source, _PyInstr *next,
               int event, int edge);
 
+Py_NO_INLINE _PyIRTransfer
+_PyEval_ir_switch_branch(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         _PyInstr *site, _PyInstr *next, int taken);
+
 _PyIRTransfer _PyEval_ir_GEN_REDIRECT_EFFECT(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                      _PyInstr *next_instr, _PyIRWord ir_word);
 

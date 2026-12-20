@@ -1,21 +1,21 @@
 # `python-jit` Public Rollout Runbook (Cloudflare R2 + Workers + PyPI CLI)
 
-Copy-pasteable launch checklist for the live hardened **`manylinux_2_34`** (`GLIBC <= 2.34`) `python-jit` release built from Iter 39c golden **`f87f6f30a54`** (`tags/pyjit-golden-20261217-iter39c`) and deployed to **`https://pyjit.rjp.io`**.
+Copy-pasteable launch checklist for the live hardened **`manylinux_2_34`** (`GLIBC <= 2.34`) `python-jit` release built from Iter 44 golden **`45b8fd13da6`** (`tags/pyjit-golden-20261220-iter44`) and deployed to **`https://pyjit.rjp.io`**.
 
-## Live Release Snapshot (Verified at `f87f6f30a54`)
+## Live Release Snapshot (Verified at `45b8fd13da6`)
 
 | Artifact | Value |
 |---|---|
-| Interpreter commit | `f87f6f30a54` (`tags/pyjit-golden-20261217-iter39c`, Clang 22.1.8 Full-LTO + dual-mode PGO + mimalloc + shapes) |
+| Interpreter commit | `45b8fd13da6` (`tags/pyjit-golden-20261220-iter44`, Clang 22.1.8 Full-LTO + dual-mode PGO + mimalloc + shapes) |
 | `SOABI` / `EXT_SUFFIX` | `boilvalrc3-316-x86_64-linux-gnu` / `.boilvalrc3-316-x86_64-linux-gnu.so` (`.abi3.so` disabled) |
-| Standalone tarball | `releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst` (**20.63 MiB** / `21,635,354` bytes, **95/95 ELFs `<= GLIBC_2.34`**, 16 bundled libs) |
-| Tarball SHA-256 | `f853ba97d45ecefd49c432e5616e1315b76081ff27e9f5ac8c0f18b51f007164` |
-| Runtime manifest | `runtime-manifest.json` (`python_bin_sha256=099f63672fda...`, `headers_tree_sha256=eaa78e9ce329...`, 340 headers) |
-| `manylinux_2_34` wheelhouse | **70/70** `releasable: true` wheels bound to `f87f6f30a54` (**434.11 MiB**, **609/609 ELFs `<= GLIBC_2.34`**, 100% SHA-256 verified across `manifest.json`, PEP 691 `index.json`, PEP 503 `index.html`) |
+| Standalone tarball | `releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst` (**20.49 MiB** / `21,483,911` bytes, **95/95 ELFs `<= GLIBC_2.34`**, 16 bundled libs) |
+| Tarball SHA-256 | `6ab1ebc9dc602e95081cd80b35fd32d35a4049b5c62add857081c87aa0b1bd43` |
+| Runtime manifest | `runtime-manifest.json` (`python_bin_sha256=8149484cf473...`, `headers_tree_sha256=be0ed3047c62...`, 340 headers) |
+| `manylinux_2_34` wheelhouse | **70/70** `releasable: true` wheels bound to `45b8fd13da6` (**434.11 MiB**, **609/609 ELFs `<= GLIBC_2.34`**, 100% SHA-256 verified across `manifest.json`, PEP 691 `index.json`, PEP 503 `index.html`) |
 | Fail-closed ELF audit | **704/704 total ELFs** (95 tarball + 609 wheel) audited via shared fail-closed `pyjit/release/elf_audit.py` (`<= GLIBC_2.34`, zero header shadow shim) |
-| Staged bucket root | `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/r2-staging` (**454.75 MiB** total) |
+| Staged bucket root | `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/r2-staging` (**454.59 MiB** total) |
 | Stock `ubuntu:22.04` E2E | Offline (`--network=none`, glibc 2.35, zero apt packages): standalone boot (`179/179` stdlib sweep incl. `ssl`, `sqlite3`, `compression.zstd`) + hot JIT loop + **23 flagship wheels** unpacked & executed |
-| Live origin / R2 bucket | **`https://pyjit.rjp.io`** (Workers Static Assets for Site v4.1 — all 150 benchmarks w/ fresh `iter39c` Method+Trace SSA IR & mapped source lines + Worker Cache API fronting R2 bucket `python-jit-pypi`, Worker version `5ccf45fa-1cfa-4a66-9953-3243b989830f`, `worker.test.mjs` `10/10 PASS`, headless Playwright live E2E `0` console/page/HTTP errors) |
+| Live origin / R2 bucket | **`https://pyjit.rjp.io`** (Workers Static Assets for Site v4.2 — all 150 benchmarks w/ fresh `iter44` schema-v4 Method+Trace SSA IR, steady-state loop depth, split counter/RC & frame-header metrics, & mapped source lines + Worker Cache API fronting R2 bucket `python-jit-pypi`, Worker version `12fe5a5e-7e9e-4b9c-815b-e0b84da117f3`, `worker.test.mjs` `10/10 PASS`, headless Playwright live E2E `0` console/page/HTTP errors) |
 
 ### Hardening & Value-Aware Cython Highlights (Iter 30–39c)
 

@@ -15,11 +15,11 @@ for anyone picking up PyJIT now. Do not build CPython inside this docs checkout.
 | Docs, benchmarks, ports, tools (this repo) | `/home/power/code/cpython/.worktrees/python-jit` (branch `weaver/python-jit`, `pyjit/`) |
 | Runtime integration tree | `BASE/worktrees/tj95` (branch `pyjit/tj95`, local `pyjit/golden`) |
 | Main upstream checkout | `/home/power/code/cpython` |
-| Active build directories | `BASE/tj95-{assert,release,clang,pgo}` and installed prefixes `BASE/tj95-{pgo,ports}-prefix` |
+| Active build directories | `BASE/tj95-{assert,release,clang,bolt,manylinux}` and installed prefixes `BASE/tj95-{pgo,ports,manylinux}-prefix` |
 | Frozen baselines (never rebuild) | `BASE/baseline-{default,ft,jit}`, `BASE/golden87-{release,assert,debug}` (`684a98eb30e`) |
 | Library sysroot | `BASE/devlibs/root` — export `PKG_CONFIG_SYSROOT_DIR` for every `configure`/`make` |
-| Ports workspaces & wheelhouse | `BASE/ports-{wheelhouse,cache,work*,logs,buildtools,devlibs,*-venv}` (all outside git) |
-| JIT & RegCFG sources (in `tj95`) | `Python/jit/{core,ir,target,method,trace,backends/x86_64,generated}/`, `Python/regcfg/`, `Python/register_ops/` |
+| Ports workspaces & wheelhouse | `BASE/ports-{wheelhouse,wheelhouse-manylinux,cache,ccache,work*,logs,buildtools,devlibs,*-venv}` (all outside git) |
+| JIT & RegCFG sources (in `tj95`) | `Python/jit/{core,ir,target,method,trace,backends/{x86_64,aarch64},generated}/`, `Python/regcfg/`, `Python/register_ops/` |
 
 ## Build Configurations
 
@@ -30,7 +30,8 @@ All 4 configurations must stay green before advancing the local golden:
 | `assert` | `BASE/tj95-assert` | GCC `-O3 -g --with-assertions`; runs `PYTHONMALLOC=debug`, IR verifiers, honesty scopes |
 | `release` | `BASE/tj95-release` | GCC 15.2 `-O3` (`no_callee_saved_registers`); fast release baseline & merge gate |
 | `clang` | `BASE/tj95-clang` | Clang 21 (`preserve_none`); catches Clang-only attribute/warning errors |
-| `pgo` | `BASE/tj95-pgo` → `BASE/tj95-pgo-prefix` | Clang 21 + ThinLTO + PGO; headline performance & ports prefix |
+| `bolt` | `BASE/tj95-bolt` → `BASE/tj95-pgo-prefix` | Clang 21 + Full-LTO + PGO + BOLT (`-hugify`); headline performance, ASM capture & ports prefix |
+| `manylinux` | `BASE/tj95-manylinux` → `BASE/tj95-manylinux-prefix` | AlmaLinux 9 Clang 22.1.8 Full-LTO + dual-mode PGO (`GLIBC <= 2.34`); portable tarball & 70-wheel release builder |
 
 Typical incremental rebuild (from a build dir, e.g. `BASE/tj95-release`):
 
@@ -58,7 +59,7 @@ Run host Python as `UV_CACHE_DIR=/home/power/.cache/uv uv run --no-project pytho
 when no extra packages are needed).
 
 ```bash
-# 1. Static lint (all 25 mechanical pj-* rules, <2s)
+# 1. Static lint (all 83 mechanical pj-* rules, ~5.5s)
 python3 pyjit/tools/lint_static.py --strict
 
 # 2. Makefile header dependency check (must exit 0)
@@ -67,8 +68,8 @@ python3 .../worktrees/tj95/Tools/build/check_header_deps.py .../build/tj95-relea
 # 3. Verify _testinternalcapi is built (prevents silent test skips)
 .../build/tj95-assert/python -c "import _testinternalcapi"
 
-# 4. Targeted PYTHONMALLOC=debug test sweep
-PYTHONMALLOC=debug .../build/tj95-assert/python -m test -j8 \
+# 4. Targeted PYTHONMALLOC=debug test sweep (cgroup-scoped via run_scoped.sh)
+pyjit/tools/run_scoped.sh 300 env PYTHONMALLOC=debug .../build/tj95-assert/python -m test -j8 \
   test_register_construct test_register_speculation test_rop_eval test_rop_bind \
   test_jit test_trace_contracts test_machine_lowerings
 
@@ -82,7 +83,7 @@ T/int/merge-check.sh LABEL [mods]
 
 ## Containerized Ports Commands
 
-Full details and the 89-wheel inventory live in [ports/README.md](ports/README.md).
+Full details and the 112-wheel inventory (plus 70 live `manylinux_2_34` R2 wheels at Iter 44 / `45b8fd13da6`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
 
 ```bash
 # Build minimal-privilege builder images (one-time)

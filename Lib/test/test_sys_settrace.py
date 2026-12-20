@@ -2437,10 +2437,7 @@ class JumpTestCase(unittest.TestCase):
             raise
 
 
-    # Refused by design (rir90 KF): no path leads from this handler to the
-    # target's, so the target would run on an exception that its own match
-    # never tested. The jump raises ValueError before any state changes.
-    @jump_test(5, 7, [4, 5, 8], refusal=incoming_owner_error)
+    @jump_test(5, 7, [4, 7, 8])
     def test_jump_between_except_blocks(output):
         try:
             1/0
@@ -2515,7 +2512,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(5)
         output.append(6)
 
-    @jump_test(4, 5, [1, 2, 3, 4, -3, 5, -2, 6], refusal=incoming_owner_error)
+    @jump_test(4, 5, [1, 2, 3, 5, -2, 6])
     def test_jump_out_of_with_block_within_with_block(output):
         output.append(1)
         with tracecontext(output, 2):
@@ -2764,11 +2761,7 @@ class JumpTestCase(unittest.TestCase):
         output.append(6)
 
     # 'except' with a variable creates an implicit finally block
-
-    # Refused by design (rir90 KF): no path leads from this handler to the
-    # target's, so the target would run on an exception that its own match
-    # never tested. The jump raises ValueError before any state changes.
-    @jump_test(5, 7, [4, 5, 8], refusal=incoming_owner_error)
+    @jump_test(5, 7, [4, 7, 8], warning=(RuntimeWarning, unbound_locals))
     def test_jump_between_except_blocks_2(output):
         try:
             1/0
@@ -3065,12 +3058,11 @@ output.append(4)
             except ZeroDivisionError as error:
                 output.append('caught')
                 observed.append((error, sys.exception()))
-            except ValueError:
-                output.append('other')
             finally:
-                output.append('finally')
+                for _ in (1,):
+                    output.append('finally')
 
-        self.run_test(f, 5, 7, ['caught', 'finally'],
+        self.run_test(f, 5, 8, ['caught', 'finally'],
                       refusal=self.incoming_owner_error)
         self.assertEqual(len(observed), 1)
         self.assertIsInstance(observed[0][0], ZeroDivisionError)

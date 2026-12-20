@@ -1590,21 +1590,29 @@ frame_bc_compatible_stack(int64_t from_stack, int64_t to_stack)
 }
 
 static int
-frame_preferred_bytecode_target(PyCodeObject *code, int bc_cur, int new_lineno)
+frame_preferred_bytecode_target(PyCodeObject *code, int current, int bc_cur,
+                                bool has_source_event, int new_lineno,
+                                bool *bc_analyzed)
 {
+    *bc_analyzed = false;
     int bc_len = (int)Py_SIZE(code);
     if (bc_len <= 0 || bc_cur < 0 || bc_cur >= bc_len) {
         return -1;
     }
     int *bc_lines = PyMem_New(int, bc_len);
     int64_t *stacks = PyMem_New(int64_t, bc_len + 1);
-    if (bc_lines == NULL || stacks == NULL) {
+    int *prev_inst = PyMem_New(int, bc_len);
+    unsigned char *is_target = PyMem_Calloc((size_t)bc_len, 1);
+    if (bc_lines == NULL || stacks == NULL || prev_inst == NULL || is_target == NULL) {
         PyMem_Free(bc_lines);
         PyMem_Free(stacks);
+        PyMem_Free(prev_inst);
+        PyMem_Free(is_target);
         return -1;
     }
     for (int i = 0; i < bc_len; i++) {
         bc_lines[i] = -1;
+        prev_inst[i] = -1;
     }
     PyCodeAddressRange bounds;
     _PyCode_InitAddressRange(code, &bounds);
@@ -1616,13 +1624,62 @@ frame_preferred_bytecode_target(PyCodeObject *code, int bc_cur, int new_lineno)
             last_line = bounds.ar_line;
         }
     }
+    const _Py_CODEUNIT *units = _PyCode_CODE(code);
+    bool valid = true;
+    int last_inst = -1;
+    for (int i = 0; i < bc_len; ) {
+        int inst_start = i;
+        prev_inst[inst_start] = last_inst;
+        last_inst = inst_start;
+        _Py_CODEUNIT inst = units[i];
+        int opcode = _PyOpcode_Deopt[inst.op.code];
+        int oparg = 0;
+        while (opcode == EXTENDED_ARG && i + 1 < bc_len) {
+            oparg = (oparg << 8) | inst.op.arg;
+            i++;
+            inst = units[i];
+            opcode = _PyOpcode_Deopt[inst.op.code];
+        }
+        oparg = (oparg << 8) | inst.op.arg;
+        int next_i = i + _PyOpcode_Caches[opcode] + 1;
+        if (next_i > bc_len) {
+            valid = false;
+            break;
+        }
+        switch (opcode) {
+            case POP_JUMP_IF_FALSE:
+            case POP_JUMP_IF_TRUE:
+            case POP_JUMP_IF_NONE:
+            case POP_JUMP_IF_NOT_NONE:
+            case SEND:
+            case JUMP_FORWARD:
+            case FOR_ITER:
+            {
+                int j = next_i + oparg;
+                if (j >= 0 && j < bc_len) {
+                    is_target[j] = 1;
+                }
+                break;
+            }
+            case JUMP_BACKWARD:
+            case JUMP_BACKWARD_NO_INTERRUPT:
+            {
+                int j = next_i - oparg;
+                if (j >= 0 && j < bc_len) {
+                    is_target[j] = 1;
+                }
+                break;
+            }
+            default:
+                break;
+        }
+        i = next_i;
+    }
     for (int i = 1; i <= bc_len; i++) {
         stacks[i] = FRAME_BC_UNINITIALIZED;
     }
     stacks[0] = FRAME_BC_EMPTY;
-    const _Py_CODEUNIT *units = _PyCode_CODE(code);
     int todo = 1;
-    bool valid = true;
     while (todo && valid) {
         todo = 0;
         for (int i = 0; i < bc_len && valid; ) {
@@ -1807,6 +1864,7 @@ frame_preferred_bytecode_target(PyCodeObject *code, int bc_cur, int new_lineno)
                 valid = false;
                 break;
             }
+            is_target[handler] = 1;
             int level = depth_and_lasti >> 1;
             int lasti = depth_and_lasti & 1;
             if (stacks[start_offset] != FRAME_BC_UNINITIALIZED &&
@@ -1825,12 +1883,22 @@ frame_preferred_bytecode_target(PyCodeObject *code, int bc_cur, int new_lineno)
     int best_word = -1;
     /* Register-IR lowering may elide leading loads on a line (e.g.
      * LOAD_FAST_BORROW before LOAD_ATTR), leaving bc_cur inside the line at a
-     * deeper stack than the statement's line start.  Walk back to the start of
-     * the line range in co_code so start_stack matches upstream's LINE stop. */
-    while (bc_cur > 0 && bc_lines[bc_cur] < 0) {
-        bc_cur--;
+     * deeper stack than the statement's line start.  Walk back ONLY across
+     * elided bytecode instructions that map to the same IR word `current` and
+     * do not cross a control-flow join (e.g. FOR_ITER backedge target). */
+    if (!has_source_event) {
+        while (bc_cur > 0 && bc_lines[bc_cur] < 0 && !is_target[bc_cur]) {
+            int prev = prev_inst[bc_cur];
+            if (prev < 0 ||
+                _PyCode_OffsetWord(code, prev * (int)sizeof(_Py_CODEUNIT)) != current)
+            {
+                break;
+            }
+            bc_cur = prev;
+        }
     }
     if (valid && stacks[bc_cur] >= 0) {
+        *bc_analyzed = true;
         int64_t best_stack = FRAME_BC_OVERFLOWED;
         int bc_best = -1;
         int64_t start_stack = stacks[bc_cur];
@@ -1861,6 +1929,8 @@ frame_preferred_bytecode_target(PyCodeObject *code, int bc_cur, int new_lineno)
     }
     PyMem_Free(bc_lines);
     PyMem_Free(stacks);
+    PyMem_Free(prev_inst);
+    PyMem_Free(is_target);
     return best_word;
 }
 
@@ -2008,6 +2078,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         _PyEval_SwitchResolve((PyThreadState *)line_tstate, self->f_frame);
     }
 
+    bool warned_already = false;
+    int forced_target = -1;
     /* Repeating the actual real-LINE phase needs no reconstruction, even
      * inside a protected region. Source-only callbacks publish a predecessor
      * and can carry another EH recipe, so logical offset equality is not this
@@ -2020,8 +2092,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, real_current)) == new_lineno)
     {
-        PyMem_Free(lines);
         if (self->f_lineno_generation == UINT64_MAX) {
+            PyMem_Free(lines);
             PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
             return -1;
         }
@@ -2029,6 +2101,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         for (int i = 0; i < code->co_nlocalsplus; i++) {
             unbound += PyValue_IsNull(frame_at_line->slots[i]);
         }
+        bool redirected_in_warning = false;
         if (unbound) {
             _PyInstr *before_pc = frame_at_line->instr_ptr;
             _PyInstr *before_return = frame_at_line->return_pc;
@@ -2037,28 +2110,40 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             const char *e = "assigning None to %d unbound local%s";
             const char *s = (unbound == 1) ? "" : "s";
             if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
+                PyMem_Free(lines);
                 return -1;
             }
-            if (self->f_frame != frame_at_line ||
+            if (self->f_frame != frame_at_line) {
+                PyMem_Free(lines);
+                return 0;
+            }
+            redirected_in_warning =
                 frame_at_line->instr_ptr != before_pc ||
                 frame_at_line->return_pc != before_return ||
                 self->f_source_event != before_event ||
-                self->f_lineno_generation != before_generation)
-            {
-                return 0;
-            }
-            for (int i = 0; i < code->co_nlocalsplus; i++) {
-                if (PyValue_IsNull(frame_at_line->slots[i])) {
-                    frame_at_line->slots[i] = PyValue_None;
+                self->f_lineno_generation != before_generation;
+            if (!redirected_in_warning) {
+                for (int i = 0; i < code->co_nlocalsplus; i++) {
+                    if (PyValue_IsNull(frame_at_line->slots[i])) {
+                        frame_at_line->slots[i] = PyValue_None;
+                    }
                 }
             }
         }
-        frame_at_line->return_pc = frame_at_line->instr_ptr;
-        self->f_line_next = -1;
-        self->f_lineno = 0;
-        self->f_lineno_generation++;
-        _PyEval_InvalidateSourceErrors(PyThreadState_GET(), frame_at_line);
-        return 0;
+        if (!redirected_in_warning) {
+            PyMem_Free(lines);
+            frame_at_line->return_pc = frame_at_line->instr_ptr;
+            self->f_line_next = -1;
+            self->f_lineno = 0;
+            self->f_lineno_generation++;
+            _PyEval_InvalidateSourceErrors(PyThreadState_GET(), frame_at_line);
+            return 0;
+        }
+        /* Match upstream CPython: when a warning hook redirects this same
+         * frame, the outer assignment still commits its target after the
+         * hook returns, re-proving owners from the frame's new position. */
+        warned_already = true;
+        forced_target = real_current;
     }
 
     /* Protected and suspended resumptions need explicit owner/exception
@@ -2097,8 +2182,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     plan.stride = analysis.stride;
     plan.preserve = PyMem_Calloc(plan.stride, sizeof(uint64_t));
-    /* Reserve one extra restore slot for exiting an active except block. */
-    plan.restores = PyMem_Calloc((size_t)analysis.nsave_columns + 1,
+    /* Reserve restore slots for saved locals, temp relocations, and exiting
+     * an active except block. */
+    plan.restores = PyMem_Calloc((size_t)analysis.nsave_columns +
+                                 (size_t)analysis.nt + 1,
                                  sizeof(*plan.restores));
     if (plan.preserve == NULL || plan.restores == NULL) {
         _PyFrameJump_PlanClear(&plan);
@@ -2153,56 +2240,86 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     int recipe = 0;
     if (current >= 0 && current < len) {
-        int bc_cur = _PyCode_WordOffset(code, current) / (int)sizeof(_Py_CODEUNIT);
-        if (self->f_source_event >= 0) {
-            _PyIRObservationEvent cur_event;
-            _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &cur_event);
-            if (cur_event.offset >= 0) {
-                bc_cur = cur_event.offset;
-            }
-        }
-        int preferred = frame_preferred_bytecode_target(code, bc_cur, new_lineno);
-        if (preferred >= 0 && preferred < len) {
-            recipe = _PyFrameJump_Plan(self->f_frame, current, preferred, &analysis,
-                                       phase, &plan);
+        if (forced_target >= 0 && forced_target < len) {
+            recipe = _PyFrameJump_Plan(self->f_frame, current, forced_target,
+                                       &analysis, phase, &plan);
             if (recipe > 0) {
-                best_addr = preferred;
+                best_addr = forced_target;
             }
         }
-        for (int i = 0; best_addr < 0 && recipe >= 0 && i < len; i++) {
-            if (lines[i] != new_lineno) {
-                continue;
-            }
-            if (preferred >= 0 && preferred < len &&
-                analysis.context[i] != analysis.context[preferred])
-            {
-                continue;
-            }
-            recipe = _PyFrameJump_Plan(self->f_frame, current, i, &analysis,
-                                          phase, &plan);
-            if (recipe != 0) {
-                if (recipe > 0) {
-                    best_addr = i;
+        else {
+            int bc_cur = _PyCode_WordOffset(code, current) / (int)sizeof(_Py_CODEUNIT);
+            if (self->f_source_event >= 0) {
+                _PyIRObservationEvent cur_event;
+                _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &cur_event);
+                if (cur_event.offset >= 0) {
+                    bc_cur = cur_event.offset;
                 }
-                break;
             }
-        }
-        _PyFrameJumpStoppedState source_target_phase =
-            phase.kind == _PY_FRAME_JUMP_PRE_WORD ? phase : source_phase;
-        for (uint32_t j = 0;
-             phase.kind != _PY_FRAME_JUMP_COMMITTED && best_addr < 0 &&
-             recipe >= 0 && j < source.nrecords; j++) {
-            _PyIRObservationEvent event;
-            _PyIRObservation_Event(&source, j, &event);
-            if (event.line == new_lineno) {
-                recipe = _PyFrameJump_Plan(self->f_frame, current, event.to,
-                                              &analysis,
-                                              source_target_phase,
-                                              &plan);
-                if (recipe > 0) {
-                    best_addr = event.to;
-                    selected_phase = source_target_phase;
-                    break;
+            bool bc_analyzed = false;
+            int preferred = frame_preferred_bytecode_target(
+                code, current, bc_cur, self->f_source_event >= 0, new_lineno,
+                &bc_analyzed);
+            if (bc_analyzed) {
+                if (preferred >= 0 && preferred < len) {
+                    recipe = _PyFrameJump_Plan(self->f_frame, current, preferred,
+                                               &analysis, phase, &plan);
+                    if (recipe > 0) {
+                        best_addr = preferred;
+                    }
+                    else if (recipe == 0 &&
+                             phase.kind != _PY_FRAME_JUMP_PRE_WORD &&
+                             phase.kind != _PY_FRAME_JUMP_COMMITTED)
+                    {
+                        for (uint32_t j = 0; j < source.nrecords; j++) {
+                            _PyIRObservationEvent event;
+                            _PyIRObservation_Event(&source, j, &event);
+                            if (event.line == new_lineno && event.to == preferred) {
+                                recipe = _PyFrameJump_Plan(
+                                    self->f_frame, current, event.to,
+                                    &analysis, source_phase, &plan);
+                                if (recipe > 0) {
+                                    best_addr = event.to;
+                                    selected_phase = source_phase;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            else {
+                for (int i = 0; best_addr < 0 && recipe >= 0 && i < len; i++) {
+                    if (lines[i] != new_lineno) {
+                        continue;
+                    }
+                    recipe = _PyFrameJump_Plan(self->f_frame, current, i,
+                                               &analysis, phase, &plan);
+                    if (recipe != 0) {
+                        if (recipe > 0) {
+                            best_addr = i;
+                        }
+                        break;
+                    }
+                }
+                _PyFrameJumpStoppedState source_target_phase =
+                    phase.kind == _PY_FRAME_JUMP_PRE_WORD ? phase : source_phase;
+                for (uint32_t j = 0;
+                     phase.kind != _PY_FRAME_JUMP_COMMITTED && best_addr < 0 &&
+                     recipe >= 0 && j < source.nrecords; j++) {
+                    _PyIRObservationEvent event;
+                    _PyIRObservation_Event(&source, j, &event);
+                    if (event.line == new_lineno) {
+                        recipe = _PyFrameJump_Plan(self->f_frame, current, event.to,
+                                                   &analysis,
+                                                   source_target_phase,
+                                                   &plan);
+                        if (recipe > 0) {
+                            best_addr = event.to;
+                            selected_phase = source_target_phase;
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -2237,7 +2354,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInstr *before_return = frame->return_pc;
     int before_event = self->f_source_event;
     uint64_t before_generation = self->f_lineno_generation;
-    if (unbound) {
+    if (!warned_already && unbound) {
         const char *e = "assigning None to %d unbound local%s";
         const char *s = (unbound == 1) ? "" : "s";
         if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
@@ -2245,15 +2362,27 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             return -1;
         }
         /* Warning hooks may execute Python and redirect this same frame.
-         * Honor that redirect. Otherwise repeat the cold proof against the
-         * current handlers and homes before mutating any owner. */
-        if (self->f_frame != frame || frame->instr_ptr != before_pc ||
-            frame->return_pc != before_return ||
-            self->f_source_event != before_event ||
-            self->f_lineno_generation != before_generation)
-        {
+         * Match upstream CPython: the outer assignment still commits its
+         * target after the warning returns, re-proving owners from the
+         * frame's new position before mutating any slot. */
+        if (self->f_frame != frame) {
             _PyFrameJump_PlanClear(&plan);
             return 0;
+        }
+        bool redirected = frame->instr_ptr != before_pc ||
+            frame->return_pc != before_return ||
+            self->f_source_event != before_event ||
+            self->f_lineno_generation != before_generation;
+        if (redirected) {
+            if (self->f_source_event >= 0) {
+                _PyIRObservationEvent event;
+                _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
+                current = event.to;
+            }
+            else {
+                current = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+            }
+            selected_phase.kind = _PY_FRAME_JUMP_PRE_WORD;
         }
         if (_PyFrameJump_Analyze(frame,
                                     selected_phase.kind == _PY_FRAME_JUMP_PRE_WORD,
@@ -2300,9 +2429,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
     }
     int nslots = code->co_framesize - FRAME_SPECIALS_SIZE;
+    int fixed = _PyCode_IRFixed(code);
     PyValue *retired = NULL;
     PyValue *restored_values = NULL;
-    size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores + 1;
+    size_t count = (size_t)(nslots - fixed) + plan.nrestores + 1;
     if (count > SIZE_MAX / sizeof(PyValue)) {
         _PyFrameJump_PlanClear(&plan);
         PyErr_NoMemory();
@@ -2322,12 +2452,11 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         _PyFrameJumpRestore action = plan.restores[i];
         restored_values[i] = frame->slots[action.home];
         frame->slots[action.home] = PyValue_NULL;
-        if (action.local >= 0) {
+        if (action.local >= 0 && action.local < fixed) {
             retired[nretired++] = frame->slots[action.local];
             frame->slots[action.local] = PyValue_NULL;
         }
     }
-    int fixed = _PyCode_IRFixed(code);
     for (int slot = fixed; slot < nslots; slot++) {
         if (!_PyFrameJump_PlanHas(&plan, slot - fixed)) {
             retired[nretired++] = frame->slots[slot];

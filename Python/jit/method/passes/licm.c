@@ -766,6 +766,10 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             ws = mj_slotset_all();
             mh = MJ_HEAP_ALL;
         }
+        else if (b->term == MJ_TERM_TAKE_ARGS) {
+            /* _PyMethodJit_TakeCallArgs NULLs non-local caller frame slots. */
+            ws = mj_slotset_all();
+        }
     }
     /* If any remaining instruction can write local_set / run Python, cancel
      * leaf_close_slots (cannot assume slots remain leaf across Python calls). */
@@ -3436,6 +3440,7 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
     {
         m->winfo[m->blocks[h].py_word].entry_block = ph_bid;
     }
+    mj_cfg_bump_epoch(m);
     if (licm_ph_of_hdr != NULL) {
         licm_ph_of_hdr[h] = ph_bid;
     }
@@ -3676,10 +3681,16 @@ _PyMethodOpt_DomLicm(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         {
             continue;
         }
+        if (!mj_work(m, (uint64_t)dt->nb + 1u)) {
+            return MJ_PASS_BUDGET;
+        }
         int r = mj_licm_hoist_loop(m, dt, in_f, out_f, h, lid,
                                    licm_ph_of_hdr, claimed);
         if (r < 0) {
-            return -1;
+            return r;
+        }
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
         }
         if (r > 0) {
             hoisted_any = 1;

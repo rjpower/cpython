@@ -156,6 +156,10 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 #define _PyJIT_SMALL_METHOD_WORDS       48u
 #define _PyJIT_LOOPFREE_SCALE_WORDS     128u
 #define _PyJIT_LARGE_LOOP_SCALE_WORDS   256u
+/* Hard per-method IR word ceiling enforced even under PYTHON_JIT=always so
+ * exponential nested exception/finally CFGs decline Method-JIT compilation
+ * in O(1) and fall back cleanly to interpreter/Trace-JIT. */
+#define _PyJIT_METHOD_MAX_WORDS         4096u
 #define _PyJIT_HOT_PRESSURE_MED         (512ULL * 1024ULL)
 #define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
 #define _PyJIT_SPEND_COMPILES_MED       48ULL
@@ -513,6 +517,11 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
             exec->jit_eff_warmup = UINT32_MAX;
             exec->jit_policy_gen = pkey;
         }
+        return _PyJIT_DECISION_STAY;
+    }
+    if (unit == NULL && exec->nwords > _PyJIT_METHOD_MAX_WORDS) {
+        exec->jit_eff_warmup = UINT32_MAX;
+        exec->jit_policy_gen = pkey;
         return _PyJIT_DECISION_STAY;
     }
     if (cfg->jit == _PyJIT_ON && is_importing(interp)) {

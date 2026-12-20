@@ -991,8 +991,11 @@ mj_pea_resolve_cold_exit_tgt(const MJMethod *m, int32_t gt)
 static int
 mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
 {
-    const MJMethod *m = ctx->m;
+    MJMethod *m = ctx->m;
     uint32_t nb = m->nblocks;
+    if (!mj_work(m, (uint64_t)nb + 1u)) {
+        return 0;
+    }
     uint32_t set[MJ_PEA_MAX_BLOCKS];
     int nset = 0;
     for (uint32_t cb = 0; cb < nb; cb++) {
@@ -1013,15 +1016,14 @@ mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
         if (ctx->dt->is_must_ext[cur]) {
             return 0;
         }
-        for (uint32_t w = 0; w < m->nwords; w++) {
-            if (m->winfo[w].is_head && m->winfo[w].lowered &&
-                m->winfo[w].entry_block == cur &&
-                !m->blocks[cur].no_ext_entry) {
-                return 0;
-            }
+        if (ctx->is_entry_blk[cur] && !m->blocks[cur].no_ext_entry) {
+            return 0;
         }
         for (int ei = 0; ei < ctx->nexits; ei++) {
             if (ctx->exits[ei].exit_tgt == cur) return 0;
+        }
+        if (!mj_work(m, (uint64_t)nb + 1u)) {
+            return 0;
         }
         for (uint32_t ob = 0; ob < nb; ob++) {
             int skip = 0;
@@ -6411,6 +6413,7 @@ mj_pea_commit(MJPeaCtx *ctx)
         : mj_pea_inst_emit_cold_mat(ctx, slot_tpl, mat_slot);
     if (rc < 0) return -1;
     m->pea_tuples_sunk++;
+    mj_cfg_bump_epoch(m);
     return 1;
 }
 
@@ -6576,21 +6579,24 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
 }
 
 static int
-mj_pea_run_pass(MJMethod *m, const MJDomTree *in_dt, int nfixed, MJPeaKind kind)
+mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind)
 {
     int any_sunk = 0;
     for (int round = 0; round < 16; round++) {
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
         if (!mj_pea_has_cand(m, kind)) break;
-        MJDomTree local_dt;
-        const MJDomTree *dt = (round == 0 && in_dt != NULL &&
-                               in_dt->loop_hdr != NULL &&
-                               in_dt->idom[in_dt->root] >= 0) ? in_dt : NULL;
-        if (dt == NULL) {
-            if (_PyMethodOpt_DomBuild(m, &local_dt,
-                                      MJ_DOM_F_LOOPS | MJ_DOM_F_IDOM) <= 0) {
-                break;
-            }
-            dt = &local_dt;
+        const MJDomTree *dt = NULL;
+        int built = _PyMethodOpt_DomGetCached(m, MJ_DOM_F_LOOPS | MJ_DOM_F_IDOM, &dt);
+        if (built == MJ_PASS_BUDGET || m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
+        if (built < 0) {
+            return -1;
+        }
+        if (built == 0 || dt == NULL) {
+            break;
         }
         uint32_t nb = m->nblocks;
         uint32_t *pred_count = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
@@ -6613,8 +6619,14 @@ mj_pea_run_pass(MJMethod *m, const MJDomTree *in_dt, int nfixed, MJPeaKind kind)
         int sunk_this_round = 0;
         for (uint32_t bi = 0; bi < nb; bi++) {
             if (!dt->reach[bi] || !mj_pea_is_cand_block(m, kind, bi)) continue;
+            if (!mj_work(m, 32u)) {
+                return MJ_PASS_BUDGET;
+            }
             int r = mj_pea_try_sink_at(m, dt, nfixed, pred_count, is_entry_blk,
                                        kind, bi);
+            if (m->budget.exhausted) {
+                return MJ_PASS_BUDGET;
+            }
             if (r < 0) return -1;
             if (r > 0) {
                 any_sunk = 1;
@@ -7047,6 +7059,7 @@ mj_pea_lower_scalar_compare_cases(MJMethod *m)
         for (int si = 2; si < MJ_MAX_CASES; si++) {
             b->succ[si] = -1;
         }
+        mj_cfg_bump_epoch(m);
         changed = 1;
     }
     return changed;
@@ -7065,6 +7078,9 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
     }
     int any_sunk = 0;
     int cmp_changed = mj_pea_lower_scalar_compare_cases(m);
+    if (m->budget.exhausted) {
+        return MJ_PASS_BUDGET;
+    }
     if (cmp_changed < 0) return -1;
     if (cmp_changed > 0) {
         any_sunk = 1;
@@ -7072,41 +7088,15 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
     static const MJPeaKind order[3] = {
         MJ_PEA_KIND_TUPLE, MJ_PEA_KIND_INST, MJ_PEA_KIND_LIST
     };
-    const MJDomTree *cur_dt = NULL;
-    if (!cmp_changed && (ctx->valid_an & MJ_AN_DOM)) {
-        int any_kind_cand = 0;
-        for (int i = 0; i < 3; i++) {
-            if (mj_pea_has_cand(m, order[i])) {
-                any_kind_cand = 1;
-                break;
-            }
-        }
-        if (any_kind_cand) {
-            if (!(ctx->valid_an & MJ_AN_DOM_IDOM)) {
-                if (_PyMethodOpt_DomComputeIdom(
-                        &ctx->dt, ctx->dt.idom[ctx->dt.root] == -2))
-                {
-                    ctx->valid_an |= MJ_AN_DOM_IDOM;
-                }
-                else {
-                    ctx->dt.idom[ctx->dt.root] = -1;
-                    ctx->valid_an &= ~(uint16_t)(MJ_AN_DOM | MJ_AN_DOM_IDOM);
-                }
-            }
-            if ((ctx->valid_an & (MJ_AN_DOM | MJ_AN_DOM_IDOM)) ==
-                (MJ_AN_DOM | MJ_AN_DOM_IDOM))
-            {
-                cur_dt = &ctx->dt;
-            }
-        }
-    }
     int nfixed = _PyCode_IRFixed(m->code);
     for (int i = 0; i < 3; i++) {
-        int r = mj_pea_run_pass(m, cur_dt, nfixed, order[i]);
+        int r = mj_pea_run_pass(m, nfixed, order[i]);
+        if (r == MJ_PASS_BUDGET || m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
         if (r < 0) return -1;
         if (r > 0) {
             any_sunk = 1;
-            cur_dt = NULL;
         }
     }
     return any_sunk ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
@@ -7713,14 +7703,23 @@ _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx)
     int changed = 0;
     uint32_t limit = m->nblocks * 8 + 128;
     for (uint32_t bi = 0; bi < m->nblocks && bi < limit; bi++) {
+        if (!mj_work(m, 1u)) {
+            return MJ_PASS_BUDGET;
+        }
         int r1 = lower_post_pea_alloc_tuple(m, bi);
+        if (m->budget.exhausted) return MJ_PASS_BUDGET;
         if (r1 < 0) return -1;
         if (r1 > 0) changed = 1;
         int r2;
         while ((r2 = lower_post_pea_tuple_track(m, bi)) > 0) {
             changed = 1;
+            if (m->budget.exhausted) return MJ_PASS_BUDGET;
         }
+        if (m->budget.exhausted) return MJ_PASS_BUDGET;
         if (r2 < 0) return -1;
+    }
+    if (changed) {
+        mj_cfg_bump_epoch(m);
     }
     return changed ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
                    : MJ_PASS_UNCHANGED;

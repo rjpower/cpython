@@ -128,7 +128,10 @@ _PyMethodOpt_BlockSetDispatchRet1(MJMethod *m, uint32_t bid, int32_t target)
     MJBlock *b = &m->blocks[bid];
     assert(MJ_IS_DISPATCH(b) &&
            (b->u.dispatch.fast_call || b->u.dispatch.leaf_call));
-    b->u.dispatch.ret1_bid = target;
+    if (b->u.dispatch.ret1_bid != target) {
+        b->u.dispatch.ret1_bid = target;
+        mj_cfg_bump_epoch(m);
+    }
 }
 
 void
@@ -212,7 +215,12 @@ _PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
 {
     assert(bid >= 0 && (uint32_t)bid < m->nblocks);
     MJRedirectCtx rc = { .old_target = old_target, .new_target = new_target };
-    return _PyMethodOpt_BlockRemapEdges(&m->blocks[bid], mj_redirect_map_cb, &rc);
+    int changed = _PyMethodOpt_BlockRemapEdges(&m->blocks[bid],
+                                               mj_redirect_map_cb, &rc);
+    if (changed) {
+        mj_cfg_bump_epoch(m);
+    }
+    return changed;
 }
 
 static inline void
@@ -231,6 +239,7 @@ _PyMethodOpt_BlockSetTermJump(MJMethod *m, int32_t bid, int32_t dst)
     b->term = MJ_TERM_JUMP;
     b->succ[0] = dst;
     mj_block_clear_unused_succs(b, 1);
+    mj_cfg_bump_epoch(m);
 }
 
 void
@@ -244,6 +253,7 @@ _PyMethodOpt_BlockSetTermBranch(MJMethod *m, int32_t bid, _PyJitRef cond,
     b->succ[0] = t_dst;
     b->succ[1] = f_dst;
     mj_block_clear_unused_succs(b, 2);
+    mj_cfg_bump_epoch(m);
 }
 
 void
@@ -259,6 +269,7 @@ _PyMethodOpt_BlockSetTermJumpWarm(MJMethod *m, int32_t bid, int32_t dst,
     b->u.jump_warm.word = word;
     b->u.jump_warm.target = target;
     b->u.jump_warm.site_idx = site_idx;
+    mj_cfg_bump_epoch(m);
 }
 
 void
@@ -281,6 +292,7 @@ _PyMethodOpt_BlockSetTermCases2(MJMethod *m, int32_t bid, uint16_t call_op,
     b->u.cases.payload_slot[1] = -1;
     b->u.cases.second_slot[0] = -1;
     b->u.cases.second_slot[1] = -1;
+    mj_cfg_bump_epoch(m);
 }
 
 void
@@ -1003,6 +1015,10 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         ws = mj_slotset_all();
         mh = MJ_HEAP_ALL;
     }
+    else if (b->term == MJ_TERM_TAKE_ARGS) {
+        /* _PyMethodJit_TakeCallArgs NULLs non-local caller frame slots. */
+        ws = mj_slotset_all();
+    }
     dt->blk_writes_slot[bi] = ws;
     dt->blk_may_mutate_heap[bi] = mh;
     sum_done[bi] = 1;
@@ -1114,11 +1130,14 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     dt->nloops = 0;
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
+        int32_t bi_rpo = dt->rpo_idx[bi];
         uint32_t s0 = hsucc_off[bi];
         uint32_t s1 = hsucc_off[bi + 1];
         for (uint32_t si = s0; si < s1; si++) {
             uint32_t h = (uint32_t)hsucc_edges[si];
-            if (dt->rpo_idx[h] >= 0 && mj_dom_dominates(dt, h, bi)) {
+            if (dt->rpo_idx[h] >= 0 && dt->rpo_idx[h] <= bi_rpo &&
+                mj_dom_dominates(dt, h, bi))
+            {
                 has_latch[h] = 1;
             }
         }
@@ -1127,6 +1146,9 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
         uint32_t h = dt->rpo_order[ri];
         if (!has_latch[h] || dt->nloops >= MJ_DOM_MAX_LOOPS) {
             continue;
+        }
+        if (!mj_work(m, 1u)) {
+            break;
         }
         in_this[h] = 1;
         uint32_t qh = 0, qt = 0;
@@ -1160,6 +1182,13 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
                 }
             }
         }
+        if (!mj_work(m, (uint64_t)qt + 1u)) {
+            in_this[h] = 0;
+            for (uint32_t qi = 0; qi < qt; qi++) {
+                in_this[wk[qi]] = 0;
+            }
+            break;
+        }
         MJSlotSet cold_ws = mj_slotset_empty();
         uint8_t cold_mh = 0;
         int ok = mj_dom_loop_cold_effects(m, dt, h, wk, qt, is_cold,
@@ -1183,6 +1212,71 @@ mj_dom_detect_loops(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
             dt->loop_hdr[wk[qi]] = (int32_t)h;
         }
     }
+}
+
+/* Build Euler-tour preorder/postorder intervals (dom_pre/dom_post) over the
+ * converged dominator tree in O(nb) via iterative DFS so mj_dom_dominates()
+ * runs in O(1). Preorder timestamps start at 1 so 0 marks unvisited nodes. */
+static void
+mj_dom_compute_euler(MJDomTree *dt)
+{
+    uint32_t nb = dt->nb;
+    uint32_t n1 = nb + 1u;
+    if (dt->dom_pre == NULL || dt->dom_post == NULL ||
+        dt->euler_scratch == NULL)
+    {
+        return;
+    }
+    uint32_t *first_child = dt->euler_scratch;
+    uint32_t *next_sib = first_child + n1;
+    uint32_t *stack = next_sib + n1;
+    const uint32_t NONE = UINT32_MAX;
+
+    for (uint32_t i = 0; i < n1; i++) {
+        first_child[i] = NONE;
+        next_sib[i] = NONE;
+        dt->dom_pre[i] = 0;
+        dt->dom_post[i] = 0;
+    }
+    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+        uint32_t b = dt->rpo_order[ri];
+        int32_t p = dt->idom[b];
+        if (p >= 0 && (uint32_t)p < n1 && (uint32_t)p != b) {
+            next_sib[b] = first_child[p];
+            first_child[p] = b;
+        }
+    }
+
+    uint32_t timer = 0;
+    uint32_t sp = 0;
+    uint32_t root = dt->root;
+    dt->dom_pre[root] = ++timer;
+    stack[sp++] = root;
+    while (sp > 0) {
+        uint32_t u = stack[sp - 1];
+        uint32_t c = first_child[u];
+        if (c != NONE) {
+            first_child[u] = next_sib[c];
+            assert(dt->dom_pre[c] == 0);
+            dt->dom_pre[c] = ++timer;
+            stack[sp++] = c;
+        }
+        else {
+            dt->dom_post[u] = timer;
+            sp--;
+        }
+    }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
+        uint32_t b = dt->rpo_order[ri];
+        int32_t p = dt->idom[b];
+        if (p >= 0 && (uint32_t)p < n1) {
+            assert(dt->dom_pre[b] > 0 && dt->dom_post[b] >= dt->dom_pre[b]);
+            assert(dt->dom_pre[p] < dt->dom_pre[b]);
+            assert(dt->dom_post[b] <= dt->dom_post[p]);
+        }
+    }
+#endif
 }
 
 int
@@ -1230,6 +1324,13 @@ _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
     }
     if (!has_be) {
         converged = 1;
+    }
+    if (converged) {
+        mj_dom_compute_euler(dt);
+    }
+    else if (dt->dom_pre != NULL && dt->dom_post != NULL) {
+        memset(dt->dom_pre, 0, (size_t)(nb + 1) * sizeof(uint32_t));
+        memset(dt->dom_post, 0, (size_t)(nb + 1) * sizeof(uint32_t));
     }
     return converged;
 }
@@ -1378,8 +1479,13 @@ mj_dom_find_lca(const MJDomTree *dt, int32_t a, int32_t b)
     return a;
 }
 
+/* Per-candidate visit cap for cold-rejoin backward walks so overlapping
+ * nested-exception regions stay bounded; exceeding the cap conservatively
+ * leaves cold_rejoin_safe[bi] == 0. */
+static const uint32_t mj_cold_rejoin_visit_cap = 512u;
+
 static void
-mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
+mj_dom_analyze_cold_rejoin_one(MJMethod *m, MJDomTree *dt, uint32_t bi,
                                const uint8_t *is_cold,
                                const uint32_t *ap_off, const uint32_t *ap_edges,
                                const uint8_t *is_ext, uint8_t *cold_vis,
@@ -1399,6 +1505,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         uint32_t p = ap_edges[pi];
         if (is_cold[p]) {
             if (!cold_vis[p]) {
+                if (cqt >= mj_cold_rejoin_visit_cap) {
+                    goto cleanup;
+                }
                 cold_vis[p] = 1;
                 cold_q[cqt++] = p;
             }
@@ -1448,6 +1557,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             uint32_t p = ap_edges[pi];
             if (is_cold[p]) {
                 if (!cold_vis[p]) {
+                    if (cqt >= mj_cold_rejoin_visit_cap) {
+                        goto cleanup;
+                    }
                     cold_vis[p] = 1;
                     cold_q[cqt++] = p;
                 }
@@ -1486,6 +1598,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         }
     }
     while (cqh < cqt || hqh < hqt) {
+        if (cqt + hqt > mj_cold_rejoin_visit_cap) {
+            goto cleanup;
+        }
         if (cqh < cqt) {
             uint32_t c = cold_q[cqh++];
             if (is_ext[c]) {
@@ -1498,6 +1613,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                 uint32_t p = ap_edges[pi];
                 if (is_cold[p]) {
                     if (!cold_vis[p]) {
+                        if (cqt + hqt >= mj_cold_rejoin_visit_cap) {
+                            goto cleanup;
+                        }
                         cold_vis[p] = 1;
                         cold_q[cqt++] = p;
                     }
@@ -1513,6 +1631,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                     }
                 }
                 else if (!hot_vis[p]) {
+                    if (cqt + hqt >= mj_cold_rejoin_visit_cap) {
+                        goto cleanup;
+                    }
                     hot_vis[p] = 1;
                     hot_q[hqt++] = p;
                 }
@@ -1530,6 +1651,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
             for (uint32_t pi = ap_off[h]; pi < ap_off[h + 1]; pi++) {
                 uint32_t p = ap_edges[pi];
                 if (is_cold[p] && !cold_vis[p]) {
+                    if (cqt + hqt >= mj_cold_rejoin_visit_cap) {
+                        goto cleanup;
+                    }
                     cold_vis[p] = 1;
                     cold_q[cqt++] = p;
                 }
@@ -1549,6 +1673,9 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
                 goto cleanup;
             }
             if (!hot_vis[p]) {
+                if (cqt + hqt >= mj_cold_rejoin_visit_cap) {
+                    goto cleanup;
+                }
                 hot_vis[p] = 1;
                 hot_q[hqt++] = p;
             }
@@ -1597,6 +1724,7 @@ mj_dom_analyze_cold_rejoin_one(const MJMethod *m, MJDomTree *dt, uint32_t bi,
     }
 #endif
 cleanup:
+    (void)mj_work(m, (uint64_t)cqt + (uint64_t)hqt + 1u);
     for (uint32_t ci = 0; ci < cqt; ci++) {
         cold_vis[cold_q[ci]] = 0;
     }
@@ -1636,12 +1764,15 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
         uint32_t bi = dt->rpo_order[ri];
         if (dt->is_cold_rejoin[bi] && !dt->is_must_ext[bi]) {
+            if (m->budget.exhausted) {
+                return MJ_PASS_BUDGET;
+            }
             mj_dom_analyze_cold_rejoin_one(m, dt, bi, is_cold, ap_off, ap_edges,
                                            is_ext, cold_vis, hot_vis, cold_q, hot_q,
                                            local_set, sum_done);
         }
     }
-    return 0;
+    return m->budget.exhausted ? MJ_PASS_BUDGET : 0;
 }
 
 int
@@ -1694,13 +1825,16 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     if (nhot_raw < 3 || (loops_only && !has_hot_back_id)) {
         return 0;
     }
+    if (!mj_budget_take_dom_build(m)) {
+        return MJ_PASS_BUDGET;
+    }
 
-    /* Single coalesced zone slab for all core dominator/CFG arrays, a dense
-     * is_cold[nb] byte table (avoids 2.4 KB MJBlock-stride random reads), and
-     * the reusable scratch buffer (no stack array -> no stack canary). */
+    /* Single coalesced zone slab for all core dominator/CFG arrays, Euler-tour
+     * timestamps (dom_pre/dom_post), a dense is_cold[nb] byte table (avoids
+     * MJBlock-stride random reads), and the reusable scratch buffer. */
     size_t n1 = (size_t)(nb + 1);
     size_t scratch_bytes = n1 * (3u * sizeof(uint32_t) + 1u);
-    size_t core_u32 = 3u * n1 + (size_t)(nb + 2);
+    size_t core_u32 = 5u * n1 + (size_t)(nb + 2);
     size_t core_bytes = (core_u32 * sizeof(uint32_t) + (size_t)nb * 5u + 7u) & ~(size_t)7u;
     uint8_t *core_slab = _PyJitZone_Alloc(&m->zone, core_bytes + scratch_bytes);
     if (core_slab == NULL) {
@@ -1711,7 +1845,11 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     dt->rpo_idx = (int32_t *)u32p;         u32p += n1;
     dt->rpo_order = u32p;                  u32p += n1;
     dt->idom = (int32_t *)u32p;            u32p += n1;
+    dt->dom_pre = u32p;                    u32p += n1;
+    dt->dom_post = u32p;                   u32p += n1;
     dt->pred_off = u32p;                   u32p += (size_t)(nb + 2);
+    dt->euler_scratch = (uint32_t *)scratch;
+    memset(dt->dom_pre, 0, n1 * 2u * sizeof(uint32_t));
     uint8_t *u8p = (uint8_t *)u32p;
     dt->reach = u8p;                       u8p += nb;
     dt->is_must_ext = u8p;                 u8p += nb;
@@ -1843,13 +1981,112 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     if (has_be) {
         mj_dom_detect_loops(m, dt, is_cold, hsucc_off, hsucc_edges,
                             ap_off, ap_edges, local_set, sum_done, scratch);
-    }
-    if (has_cold_rejoin) {
-        if (mj_dom_compute_cold_rejoins(m, dt, is_cold, ap_off, ap_edges,
-                                        is_ext, local_set, sum_done, scratch) < 0) {
-            return -1;
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
         }
     }
+    if (has_cold_rejoin) {
+        int cr_rc = mj_dom_compute_cold_rejoins(m, dt, is_cold, ap_off, ap_edges,
+                                                is_ext, local_set, sum_done, scratch);
+        if (cr_rc < 0) {
+            return cr_rc;
+        }
+    }
+    return 1;
+}
+
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+static inline uint64_t
+mj_dom_fp_mix(uint64_t h, uint64_t v)
+{
+    h ^= v;
+    h *= 0x100000001b3ULL;
+    return h;
+}
+
+/* Rule 49 (V49): CFG fingerprint covering block count, entry blocks, block
+ * flags, terminators, succ[], guard_targets[], and MJ_BLOCK_AUX_EDGES. */
+uint64_t
+_PyMethodOpt_CfgFingerprint(const MJMethod *m)
+{
+    uint64_t h = 0xcbf29ce484222325ULL;
+    h = mj_dom_fp_mix(h, m->nblocks);
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].is_head && m->winfo[w].lowered) {
+            h = mj_dom_fp_mix(h, (uint64_t)(uint32_t)m->winfo[w].entry_block);
+        }
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        const MJBlock *b = &m->blocks[bi];
+        h = mj_dom_fp_mix(h, ((uint64_t)b->term << 24) |
+                             ((uint64_t)b->is_cold << 16) |
+                             ((uint64_t)b->no_ext_entry << 8) |
+                             (uint64_t)b->nguards);
+        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+        for (int si = 0; si < nsucc; si++) {
+            h = mj_dom_fp_mix(h, (uint64_t)(uint32_t)b->succ[si]);
+        }
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            h = mj_dom_fp_mix(h, (uint64_t)(uint32_t)b->guard_targets[g]);
+        }
+        int32_t aux[MJ_AUX_COUNT];
+        (void)_PyMethodOpt_BlockAuxEdges(b, aux);
+        for (int ai = 0; ai < MJ_AUX_COUNT; ai++) {
+            h = mj_dom_fp_mix(h, (uint64_t)(uint32_t)aux[ai]);
+        }
+    }
+    return h;
+}
+#endif
+
+int
+_PyMethodOpt_DomGetCached(MJMethod *m, int flags, const MJDomTree **out_dt)
+{
+    *out_dt = NULL;
+    MJAnalysisCache *ac = &m->an_cache;
+    int need_non_idom = flags & ~MJ_DOM_F_IDOM;
+    if (ac->dom_valid && ac->dom_epoch == m->cfg_epoch &&
+        (ac->dom_flags & need_non_idom) == need_non_idom)
+    {
+        if ((flags & MJ_DOM_F_IDOM) && !ac->dom_has_idom) {
+            if (_PyMethodOpt_DomComputeIdom(&ac->dt,
+                                            ac->dt.idom[ac->dt.root] == -2))
+            {
+                ac->dom_has_idom = 1;
+                ac->dom_flags |= MJ_DOM_F_IDOM;
+            }
+            else {
+                ac->dt.idom[ac->dt.root] = -1;
+                ac->dom_valid = 0;
+                ac->dom_has_idom = 0;
+                return 0;
+            }
+        }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+        assert(ac->dom_cfg_fp == _PyMethodOpt_CfgFingerprint(m));
+#endif
+        *out_dt = &ac->dt;
+        return 1;
+    }
+
+    int build_flags = flags;
+    if (ac->dom_valid && ac->dom_epoch == m->cfg_epoch) {
+        build_flags |= ac->dom_flags;
+    }
+    int built = _PyMethodOpt_DomBuild(m, &ac->dt, build_flags);
+    if (built <= 0) {
+        ac->dom_valid = 0;
+        ac->dom_has_idom = 0;
+        return built;
+    }
+    ac->dom_valid = 1;
+    ac->dom_epoch = m->cfg_epoch;
+    ac->dom_flags = build_flags;
+    ac->dom_has_idom = (ac->dt.idom[ac->dt.root] >= 0) ? 1 : 0;
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    ac->dom_cfg_fp = _PyMethodOpt_CfgFingerprint(m);
+#endif
+    *out_dt = &ac->dt;
     return 1;
 }
 

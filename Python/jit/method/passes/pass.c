@@ -89,80 +89,42 @@ static const MJPassDesc mj_passes[] = {
 static int
 mj_pass_ensure_requires(MJMethod *m, MJPassCtx *ctx, uint16_t requires)
 {
-    if ((requires & MJ_AN_DOM) && !(ctx->valid_an & MJ_AN_DOM)) {
-        int flags = MJ_DOM_F_FULL |
-            ((requires & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0);
-        int built = _PyMethodOpt_DomBuild(m, &ctx->dt, flags);
-        if (built < 0) {
-            return -1;
-        }
-        if (built > 0) {
-            ctx->valid_an |= MJ_AN_DOM;
-            if (ctx->dt.idom[ctx->dt.root] >= 0) {
-                ctx->valid_an |= MJ_AN_DOM_IDOM;
-            }
-        }
+    if ((requires & (MJ_AN_DOM | MJ_AN_DOM_IDOM)) == 0) {
+        return 0;
     }
-    else if ((requires & MJ_AN_DOM_IDOM) &&
-             (ctx->valid_an & MJ_AN_DOM) &&
-             !(ctx->valid_an & MJ_AN_DOM_IDOM))
-    {
-        if (_PyMethodOpt_DomComputeIdom(&ctx->dt,
-                                        ctx->dt.idom[ctx->dt.root] == -2)) {
+    int need_dom = (requires & MJ_AN_DOM) && !(ctx->valid_an & MJ_AN_DOM);
+    int need_idom = (requires & MJ_AN_DOM_IDOM) &&
+                    !(ctx->valid_an & MJ_AN_DOM_IDOM);
+    if (!need_dom && !need_idom) {
+        return 0;
+    }
+    int flags = MJ_DOM_F_FULL |
+        ((requires & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0);
+    const MJDomTree *dt = NULL;
+    int built = _PyMethodOpt_DomGetCached(m, flags, &dt);
+    if (built == MJ_PASS_BUDGET || m->budget.exhausted) {
+        return MJ_PASS_BUDGET;
+    }
+    if (built < 0) {
+        return -1;
+    }
+    if (built > 0 && dt != NULL) {
+        ctx->dt = *dt;
+        ctx->valid_an |= MJ_AN_DOM;
+        if (ctx->dt.idom[ctx->dt.root] >= 0) {
             ctx->valid_an |= MJ_AN_DOM_IDOM;
         }
         else {
-            /* Fail closed when dominator fixed point did not converge. */
-            ctx->dt.idom[ctx->dt.root] = -1;
-            ctx->valid_an &= ~(uint16_t)(MJ_AN_DOM | MJ_AN_DOM_IDOM);
+            ctx->valid_an &= ~(uint16_t)MJ_AN_DOM_IDOM;
         }
+    }
+    else {
+        ctx->valid_an &= ~(uint16_t)(MJ_AN_DOM | MJ_AN_DOM_IDOM);
     }
     return 0;
 }
 
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-static inline uint64_t
-mj_fp_mix(uint64_t h, uint64_t v)
-{
-    h ^= v;
-    h *= 0x100000001b3ULL;
-    return h;
-}
-
-/* Rule 49 (V49): CFG fingerprint covering block count, entry blocks, block
- * flags, terminators, succ[], guard_targets[], and MJ_BLOCK_AUX_EDGES. */
-static uint64_t
-mj_cfg_fingerprint(const MJMethod *m)
-{
-    uint64_t h = 0xcbf29ce484222325ULL;
-    h = mj_fp_mix(h, m->nblocks);
-    for (uint32_t w = 0; w < m->nwords; w++) {
-        if (m->winfo[w].is_head && m->winfo[w].lowered) {
-            h = mj_fp_mix(h, (uint64_t)(uint32_t)m->winfo[w].entry_block);
-        }
-    }
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        const MJBlock *b = &m->blocks[bi];
-        h = mj_fp_mix(h, ((uint64_t)b->term << 24) |
-                         ((uint64_t)b->is_cold << 16) |
-                         ((uint64_t)b->no_ext_entry << 8) |
-                         (uint64_t)b->nguards);
-        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
-        for (int si = 0; si < nsucc; si++) {
-            h = mj_fp_mix(h, (uint64_t)(uint32_t)b->succ[si]);
-        }
-        for (uint16_t g = 0; g < b->nguards; g++) {
-            h = mj_fp_mix(h, (uint64_t)(uint32_t)b->guard_targets[g]);
-        }
-        int32_t aux[MJ_AUX_COUNT];
-        (void)_PyMethodOpt_BlockAuxEdges(b, aux);
-        for (int ai = 0; ai < MJ_AUX_COUNT; ai++) {
-            h = mj_fp_mix(h, (uint64_t)(uint32_t)aux[ai]);
-        }
-    }
-    return h;
-}
-
 /* Rule 49 (V49): verify cached dominator tree matches a fresh DomBuild. */
 static void
 mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
@@ -171,7 +133,10 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
     MJDomTree check_dt;
     int flags = MJ_DOM_F_FULL |
         ((ctx->valid_an & MJ_AN_DOM_IDOM) ? MJ_DOM_F_IDOM : 0);
+    uint8_t saved_susp = m->budget.suspended;
+    m->budget.suspended = 1;
     int built = _PyMethodOpt_DomBuild(m, &check_dt, flags);
+    m->budget.suspended = saved_susp;
     if (built < 0) {
         /* Zone OOM inside debug-only self-check */
         assert(0 && "V49: DomBuild OOM during pass-driver dom honesty check");
@@ -190,6 +155,10 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
         assert(check_dt.idom[check_dt.root] >= 0);
         assert(memcmp(check_dt.idom, ctx->dt.idom,
                       (size_t)(nb + 1) * sizeof(int32_t)) == 0);
+        assert(memcmp(check_dt.dom_pre, ctx->dt.dom_pre,
+                      (size_t)(nb + 1) * sizeof(uint32_t)) == 0);
+        assert(memcmp(check_dt.dom_post, ctx->dt.dom_post,
+                      (size_t)(nb + 1) * sizeof(uint32_t)) == 0);
     }
 }
 #endif
@@ -202,25 +171,35 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     uint32_t mask = MJ_PASS_ALL;
 
     for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_passes); i++) {
+        if (m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
         const MJPassDesc *desc = &mj_passes[i];
         if (!_PyJitPassMeta_Enabled(&desc->meta, mask)) {
             continue;
         }
         if (desc->meta.requires != 0) {
-            if (mj_pass_ensure_requires(m, &ctx, desc->meta.requires) < 0) {
-                return -1;
+            int req_rc = mj_pass_ensure_requires(m, &ctx, desc->meta.requires);
+            if (req_rc < 0) {
+                return req_rc;
             }
         }
+        if (!mj_work(m, (uint64_t)m->nblocks + 1u)) {
+            return MJ_PASS_BUDGET;
+        }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-        uint64_t fp_before = mj_cfg_fingerprint(m);
+        uint64_t fp_before = _PyMethodOpt_CfgFingerprint(m);
         uint32_t nb_before = m->nblocks;
 #endif
         int rc = desc->run(m, &ctx);
+        if (rc == MJ_PASS_BUDGET || m->budget.exhausted) {
+            return MJ_PASS_BUDGET;
+        }
         if (rc < 0) {
             return -1;
         }
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-        uint64_t fp_after = mj_cfg_fingerprint(m);
+        uint64_t fp_after = _PyMethodOpt_CfgFingerprint(m);
         /* V49: a pass returning 0 (unchanged) must not mutate the CFG, and a
          * pass omitting _PyJIT_PASS_F_MODIFIES_CFG must never alter the CFG. */
         assert(rc != 0 || (fp_after == fp_before && m->nblocks == nb_before));
@@ -234,9 +213,17 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
             ctx.any_changed = 1;
             if (rc & MJ_PASS_CHANGED_CFG) {
                 ctx.valid_an = 0;
+                if (desc->meta.bit != MJ_PASS_PEA) {
+                    mj_cfg_bump_epoch(m);
+                }
             }
             else {
                 ctx.valid_an &= desc->meta.preserves;
+                if (!(desc->meta.preserves & MJ_AN_DOM) &&
+                    desc->meta.bit != MJ_PASS_PEA)
+                {
+                    mj_cfg_bump_epoch(m);
+                }
             }
             _PyMethodJit_VerifyIR(m, MJ_VERIFY_PASS, desc->meta.name);
         }
@@ -249,6 +236,7 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 
     if (ctx.any_changed) {
         _PyMethodJit_ThreadAndDedupCFG(m);
+        mj_cfg_bump_epoch(m);
         _PyMethodJit_VerifyIR(m, MJ_VERIFY_OPT, NULL);
     }
     /* CFG is already threaded and deduped; codegen only needs a second

@@ -1237,6 +1237,13 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
     if (m->failed) {
         return -1;
     }
+    if (!m->budget.suspended && m->budget.max_blocks != 0 &&
+        m->nblocks >= m->budget.max_blocks)
+    {
+        m->budget.exhausted = 1;
+        m->failed = 1;
+        return -1;
+    }
     if (m->nblocks == m->blocks_cap) {
         uint32_t want;
         if (m->blocks_cap == 0) {
@@ -1286,6 +1293,7 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
         m->failed = 1;
         return -1;
     }
+    mj_cfg_bump_epoch(m);
     return (int32_t)id;
 }
 
@@ -1319,6 +1327,7 @@ _PyMethodJit_AddGuard(MJMethod *m, MJBlock *b, int32_t target_block)
         m->failed = 1;
         return -1;
     }
+    mj_cfg_bump_epoch(m);
     return idx;
 }
 
@@ -1664,6 +1673,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         m.unit = unit;
         m.words = exec->words;
         m.nwords = exec->nwords;
+        mj_budget_init(&m.budget, m.nwords);
         if (unit->tier == _PyJIT_TIER_BASELINE) {
             m.tier = MJ_TIER_BASELINE;
         }
@@ -1748,14 +1758,28 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             m.winfo[wi].inlined_call = 0;
         }
         if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
+            if (m.budget.exhausted) {
+                rc = MJ_PASS_BUDGET;
+            }
             goto attempt_done;
         }
         annotate_osr_site_inline_flags(&m);
         _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
+        if (m.budget.exhausted && rc != 0) {
+            rc = MJ_PASS_BUDGET;
+        }
         if (rc == 0) {
             if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
                 mj_dump_method(interp, &m);
+            }
+        }
+        else if (rc == MJ_PASS_BUDGET) {
+            if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
+                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
+                             "[method-jit] %C aborted: budget exhausted "
+                             "(words=%u blocks=%u)\n",
+                             m.code, m.nwords, m.nblocks);
             }
         }
 
@@ -1771,7 +1795,9 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         else {
             _PyJitZone_Fini(&m.zone);
         }
-        if (rc == 0 || !m.leaf_self_rejected || force_no_leaf) {
+        if (rc == 0 || rc == MJ_PASS_BUDGET || m.budget.exhausted ||
+            !m.leaf_self_rejected || force_no_leaf)
+        {
             break;
         }
         force_no_leaf = 1;

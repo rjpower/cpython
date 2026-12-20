@@ -503,6 +503,104 @@ typedef struct {
     PyTypeObject *exc_type; /* PyExc_KeyError / PyExc_AttributeError / PyExc_IndexError */
 } MJTryHandlerInfo;
 
+/* Pass return status for compile-budget exhaustion (negative so callers
+ * propagate bailout cleanly without installing a partial compiled unit). */
+#define MJ_PASS_BUDGET (-2)
+
+/* Per-compile work and size budget enforced across expansion, dominator
+ * analysis, and optimization passes (including under PYTHON_JIT=always). */
+#define MJ_BUDGET_MAX_BLOCKS     8192u
+#define MJ_BUDGET_MAX_DOM_BUILDS 48u
+#define MJ_BUDGET_BASE_WORK      500000ULL
+#define MJ_BUDGET_WORK_PER_WORD  1200ULL
+#define MJ_BUDGET_MAX_WORK       4000000ULL
+
+typedef struct {
+    uint64_t work_left;
+    uint32_t max_blocks;
+    uint16_t dom_builds_left;
+    uint8_t  exhausted;
+    uint8_t  suspended; /* nonzero during debug-only self-checks */
+} MJCompileBudget;
+
+typedef struct {
+    uint32_t nb;
+    uint32_t root;
+    uint8_t *reach;
+    uint8_t *is_must_ext;
+    uint8_t *is_cold_rejoin;
+    uint8_t *cold_rejoin_safe;
+    uint8_t *cold_rejoin_from_out;
+    uint16_t *cold_rejoin_dom_k;
+    int32_t *cold_rejoin_dom;
+    uint8_t has_cold_dom_k;
+    MJSlotSet *cold_kill_slots;
+    uint8_t *cold_kill_heap;
+    uint8_t *is_jw_hdr;
+    uint32_t *pred_off;
+    uint32_t *pred_edges;
+    int32_t *rpo_idx;
+    uint32_t *rpo_order;
+    uint32_t nrpo;
+    int32_t *idom;
+    uint32_t *dom_pre;
+    uint32_t *dom_post;
+    uint32_t *euler_scratch;
+    int32_t *loop_hdr;
+    int16_t *loop_id_of_hdr;
+    MJSlotSet *blk_writes_slot;
+    uint8_t *blk_may_mutate_heap;
+    MJSlotSet loop_writes_slot[MJ_DOM_MAX_LOOPS];
+    uint8_t loop_may_mutate_heap[MJ_DOM_MAX_LOOPS];
+    uint32_t nloops;
+} MJDomTree;
+
+/* O(1) dominance check using Euler-tour intervals (dom_pre/dom_post) when
+ * populated by _PyMethodOpt_DomComputeIdom, falling back to an idom walk
+ * if a caller constructed a minimal MJDomTree without Euler timestamps. */
+static inline int
+mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
+{
+    if (a >= dt->nb || b >= dt->nb) {
+        return 0;
+    }
+    if (a == b) {
+        return 1;
+    }
+    if (dt->dom_pre != NULL) {
+        uint32_t pa = dt->dom_pre[a];
+        uint32_t pb = dt->dom_pre[b];
+        return pa != 0 && pb != 0 &&
+               pa <= pb && dt->dom_post[b] <= dt->dom_post[a];
+    }
+    int32_t cur = (int32_t)b;
+    while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
+        assert((uint32_t)cur < dt->nb);
+        if ((uint32_t)cur >= dt->nb) {
+            return 0;
+        }
+        int32_t next = dt->idom[cur];
+        if (next == cur) {
+            return 0;
+        }
+        cur = next;
+    }
+    return cur == (int32_t)a;
+}
+
+/* Epoch-checked analysis cache owned by MJMethod. Reuses MJDomTree across
+ * passes and PEA rounds whenever m->cfg_epoch has not changed. */
+typedef struct {
+    MJDomTree dt;
+    uint32_t  dom_epoch;
+    int       dom_flags;
+    uint8_t   dom_valid;
+    uint8_t   dom_has_idom;
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    uint64_t  dom_cfg_fp;
+#endif
+} MJAnalysisCache;
+
 struct MJMethod {
     PyCodeObject *code;
     _PyCodeExec *exec;
@@ -516,6 +614,12 @@ struct MJMethod {
     MJBlock *blocks;
     uint32_t nblocks;
     uint32_t blocks_cap;
+
+    /* Monotonic CFG mutation counter, epoch-checked analysis cache, and
+     * aggregate compile-work budget for this compilation attempt. */
+    uint32_t cfg_epoch;
+    MJAnalysisCache an_cache;
+    MJCompileBudget budget;
 
     /* Max cross-block template value slots used by any word */
     uint32_t max_tpl_slots;
@@ -600,6 +704,66 @@ struct MJMethod {
 
     int failed;
 };
+
+static inline void
+mj_cfg_bump_epoch(MJMethod *m)
+{
+    m->cfg_epoch++;
+    m->an_cache.dom_valid = 0;
+    m->an_cache.dom_has_idom = 0;
+}
+
+static inline void
+mj_budget_init(MJCompileBudget *b, uint32_t nwords)
+{
+    uint64_t scaled = MJ_BUDGET_BASE_WORK +
+                      (uint64_t)nwords * MJ_BUDGET_WORK_PER_WORD;
+    if (scaled > MJ_BUDGET_MAX_WORK) {
+        scaled = MJ_BUDGET_MAX_WORK;
+    }
+    b->work_left = scaled;
+    b->max_blocks = MJ_BUDGET_MAX_BLOCKS;
+    b->dom_builds_left = MJ_BUDGET_MAX_DOM_BUILDS;
+    b->exhausted = 0;
+    b->suspended = 0;
+}
+
+/* Charge `n` work units against m->budget. Returns 1 while budget remains,
+ * or 0 once exhausted (latching m->budget.exhausted). */
+static inline int
+mj_work(MJMethod *m, uint64_t n)
+{
+    MJCompileBudget *b = &m->budget;
+    if (b->suspended) {
+        return 1;
+    }
+    if (b->exhausted) {
+        return 0;
+    }
+    if (n >= b->work_left) {
+        b->work_left = 0;
+        b->exhausted = 1;
+        return 0;
+    }
+    b->work_left -= n;
+    return 1;
+}
+
+/* Charge one dominator-tree build against m->budget. */
+static inline int
+mj_budget_take_dom_build(MJMethod *m)
+{
+    MJCompileBudget *b = &m->budget;
+    if (b->suspended) {
+        return 1;
+    }
+    if (b->exhausted || b->dom_builds_left == 0) {
+        b->exhausted = 1;
+        return 0;
+    }
+    b->dom_builds_left--;
+    return mj_work(m, (uint64_t)m->nblocks * 4u + 1u);
+}
 
 /* Intra-EBB value, fact, unbox, and object-field forwarding state
  * (shared between expand.c and inline_vframe.c). */
@@ -875,55 +1039,14 @@ extern int _PyMethodJit_TryInlineCallPoly(MJMethod *m, uint32_t w);
 
 /* CFG/IR optimization & PEA passes (Python/jit/method/passes/) */
 
-typedef struct {
-    uint32_t nb;
-    uint32_t root;
-    uint8_t *reach;
-    uint8_t *is_must_ext;
-    uint8_t *is_cold_rejoin;
-    uint8_t *cold_rejoin_safe;
-    uint8_t *cold_rejoin_from_out;
-    uint16_t *cold_rejoin_dom_k;
-    int32_t *cold_rejoin_dom;
-    uint8_t has_cold_dom_k;
-    MJSlotSet *cold_kill_slots;
-    uint8_t *cold_kill_heap;
-    uint8_t *is_jw_hdr;
-    uint32_t *pred_off;
-    uint32_t *pred_edges;
-    int32_t *rpo_idx;
-    uint32_t *rpo_order;
-    uint32_t nrpo;
-    int32_t *idom;
-    int32_t *loop_hdr;
-    int16_t *loop_id_of_hdr;
-    MJSlotSet *blk_writes_slot;
-    uint8_t *blk_may_mutate_heap;
-    MJSlotSet loop_writes_slot[MJ_DOM_MAX_LOOPS];
-    uint8_t loop_may_mutate_heap[MJ_DOM_MAX_LOOPS];
-    uint32_t nloops;
-} MJDomTree;
-
-static inline int
-mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
-{
-    if (a >= dt->nb || b >= dt->nb) {
-        return 0;
-    }
-    int32_t cur = (int32_t)b;
-    while (cur >= 0 && cur != (int32_t)a && cur != (int32_t)dt->root) {
-        assert((uint32_t)cur < dt->nb);
-        if ((uint32_t)cur >= dt->nb) {
-            return 0;
-        }
-        int32_t next = dt->idom[cur];
-        if (next == cur) {
-            return 0;
-        }
-        cur = next;
-    }
-    return cur == (int32_t)a;
-}
+/* Epoch-checked dominator cache lookup/build backed by m->an_cache.
+ * Returns 1 with *out_dt populated on success, 0 if CFG is too small or
+ * idom failed to converge, -1 on OOM, or MJ_PASS_BUDGET on budget exhaustion. */
+extern int _PyMethodOpt_DomGetCached(MJMethod *m, int flags,
+                                     const MJDomTree **out_dt);
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+extern uint64_t _PyMethodOpt_CfgFingerprint(const MJMethod *m);
+#endif
 
 extern int _PyMethodJit_OpCanWriteFrameSlots(const _PyJitIns *ins);
 extern int _PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir,

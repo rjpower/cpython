@@ -2285,10 +2285,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(6)
         output.append(7)
 
-    # Refused by design (rir90 KF): the survival proof of the outer loop's
-    # iterator does not cover code with an exception table, which async for
-    # has. The jump raises ValueError before any state changes.
-    @async_jump_test(4, 5, [3, 4, 3, 4, 5], refusal=incoming_owner_error)
+    @async_jump_test(4, 5, [3, 5])
     @clean_asynciter
     async def test_jump_out_of_async_for_block_forwards(output, asynciter):
         for i in [1]:
@@ -2297,8 +2294,7 @@ class JumpTestCase(unittest.TestCase):
                 output.append(4)
             output.append(5)
 
-    # Refused by design (rir90 KF), as the forwards test above.
-    @async_jump_test(5, 2, [2, 4, 5, 6], refusal=incoming_owner_error)
+    @async_jump_test(5, 2, [2, 4, 2, 4, 5, 6])
     @clean_asynciter
     async def test_jump_out_of_async_for_block_backwards(output, asynciter):
         for i in [1]:
@@ -2333,11 +2329,7 @@ class JumpTestCase(unittest.TestCase):
                 output.append(8)
             output.append(9)
 
-    # Refused by design (rir90 KF): the origin analysis labels only the saved
-    # handled-exception link, not the in-flight exception of a finally body,
-    # so the jump raises ValueError before any state changes. Unit EX, which
-    # rewrites PUSH_EXC_INFO, may lift this.
-    @jump_test(6, 7, [2, 6, 7], (ZeroDivisionError, ''), refusal=incoming_owner_error)
+    @jump_test(6, 7, [2, 7], (ZeroDivisionError, ''))
     def test_jump_in_nested_finally_2(output):
         try:
             output.append(2)
@@ -2348,11 +2340,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(7)
         output.append(8)
 
-    # Refused by design (rir90 KF): the origin analysis labels only the saved
-    # handled-exception link, not the in-flight exception of a finally body,
-    # so the jump raises ValueError before any state changes. Unit EX, which
-    # rewrites PUSH_EXC_INFO, may lift this.
-    @jump_test(6, 11, [2, 6, 8, 10, 11], (ZeroDivisionError, ''), refusal=incoming_owner_error)
+    @jump_test(6, 11, [2, 11], (ZeroDivisionError, ''))
     def test_jump_in_nested_finally_3(output):
         try:
             output.append(2)
@@ -2463,7 +2451,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(7)
         output.append(8)
 
-    @jump_test(5, 7, [4, 5, 7, 8], refusal=incoming_owner_error)
+    @jump_test(5, 7, [4, 7, 8])
     def test_jump_from_except_to_finally(output):
         try:
             1/0
@@ -2509,7 +2497,7 @@ class JumpTestCase(unittest.TestCase):
         async with asynctracecontext(output, 4):
             output.append(5)
 
-    @jump_test(4, 5, [1, 3, 4, -3, 5, 6], refusal=incoming_owner_error)
+    @jump_test(4, 5, [1, 3, 5, 6])
     def test_jump_out_of_with_block_within_for_block(output):
         output.append(1)
         for i in [1]:
@@ -2518,7 +2506,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(5)
         output.append(6)
 
-    @async_jump_test(4, 5, [1, 3, 4, -3, 5, 6], refusal=incoming_owner_error)
+    @async_jump_test(4, 5, [1, 3, 5, 6])
     async def test_jump_out_of_async_with_block_within_for_block(output):
         output.append(1)
         for i in [1]:
@@ -2536,7 +2524,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(5)
         output.append(6)
 
-    @async_jump_test(4, 5, [1, 2, 3, 4, -3, 5, -2, 6], refusal=incoming_owner_error)
+    @async_jump_test(4, 5, [1, 2, 3, 5, -2, 6])
     async def test_jump_out_of_async_with_block_within_with_block(output):
         output.append(1)
         with tracecontext(output, 2):
@@ -2565,7 +2553,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(6)
         output.append(7)
 
-    @jump_test(8, 11, [1, 3, 5, 8, 8, 10, 5, 8, 8, 10, 11, 12], refusal=incoming_owner_error)
+    @jump_test(8, 11, [1, 3, 5, 11, 12])
     def test_jump_out_of_complex_nested_blocks(output):
         output.append(1)
         for i in [1]:
@@ -2855,7 +2843,7 @@ class JumpTestCase(unittest.TestCase):
             raise
         output.append(8)
 
-    @jump_test(7, 1, [1, 3, 6, 7], refusal=incoming_owner_error)
+    @jump_test(7, 1, [1, 3, 6, 1, 3, 6, 7])
     def test_jump_out_of_bare_except_block(output):
         output.append(1)
         try:
@@ -2865,7 +2853,7 @@ class JumpTestCase(unittest.TestCase):
             output.append(6)
             output.append(7)
 
-    @jump_test(7, 1, [1, 3, 6, 7], refusal=incoming_owner_error)
+    @jump_test(7, 1, [1, 3, 6, 1, 3, 6, 7])
     def test_jump_out_of_qualified_except_block(output):
         output.append(1)
         try:
@@ -3027,20 +3015,22 @@ output.append(4)
                         async with outer:
                             async with inner:
                                 output.append('body')
-                            output.append('after')
+                            for _ in (1,):
+                                output.append('after')
                 else:
                     def f(output):
                         with outer:
                             with inner:
                                 output.append('body')
-                            output.append('after')
+                            for _ in (1,):
+                                output.append('after')
 
                 def checker(frame, target, event, arg):
                     before_protocol = tuple(protocol)
                     self.check_refused_jump(frame, target, event, arg,
                                             self.incoming_owner_error)
                     self.assertEqual(tuple(protocol), before_protocol)
-                tracer = JumpTracer(f, 3, 4, refusal=checker)
+                tracer = JumpTracer(f, 3, 5, refusal=checker)
                 output = []
                 previous = sys.gettrace()
                 sys.settrace(tracer.trace)
@@ -3075,10 +3065,12 @@ output.append(4)
             except ZeroDivisionError as error:
                 output.append('caught')
                 observed.append((error, sys.exception()))
+            except ValueError:
+                output.append('other')
             finally:
                 output.append('finally')
 
-        self.run_test(f, 5, 1, ['caught', 'finally'],
+        self.run_test(f, 5, 7, ['caught', 'finally'],
                       refusal=self.incoming_owner_error)
         self.assertEqual(len(observed), 1)
         self.assertIsInstance(observed[0][0], ZeroDivisionError)

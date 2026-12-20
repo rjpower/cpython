@@ -24,10 +24,17 @@
 #define OR_DTRACE_LINE
 #endif
 
+#if defined(IR_OBSERVING) && !IR_OBSERVING
+#define IR_DECLARE_LEAF_DRAINED() bool ir_leaf_drained = false
+#else
+#define IR_DECLARE_LEAF_DRAINED() ((void)0)
+#endif
+
 #ifdef Py_STATS
 /* Count the entered handler, including IR-only and specialized targets.  The
  * previous handler, for pair counts, is the activation's. */
 #define INSTRUCTION_STATS(op) \
+    IR_DECLARE_LEAF_DRAINED(); \
     do { \
         int entry_opcode = (op); \
         int *last_handler = &IR_ACTIVATION()->last_handler; \
@@ -44,7 +51,7 @@
         *last_handler = entry_opcode; \
     } while (0)
 #else
-#define INSTRUCTION_STATS(op) ((void)0)
+#define INSTRUCTION_STATS(op) IR_DECLARE_LEAF_DRAINED()
 #endif
 
 /* The interpreter is a set of functions, one per handler, label and VM
@@ -186,6 +193,7 @@
         if (next_instr == NULL) { \
             JUMP_TO_LABEL(process_error); \
         } \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_SWITCH(); \
         int opcode; \
         IR_DISPATCH_SWITCHED(); \
@@ -223,6 +231,7 @@
     do { \
         frame = (CALLER); \
         next_instr = (HEAD); \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_SWITCH(); \
         LLTRACE_RESUME_FRAME(); \
         IR_DISPATCH_SWITCHED(); \
@@ -258,6 +267,7 @@
         next_instr = frame->return_pc; \
         LLTRACE_RESUME_FRAME(); \
         IR_STORE_RETURN(rop_yielded); \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_DISPATCH_SWITCHED(); \
     } while (0)
 #define ROP_YIELD(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED)
@@ -333,8 +343,21 @@
         } \
     } while (0)
 /* The drain point of a runs_python leaf (pycore_finalizer_queue.h), right
- * after the leaf returns */
+ * after the leaf returns.  In the normal evaluator, also mark that this
+ * handler ran reentrant Python so its DISPATCH/IR_BRANCH checks for a
+ * monitoring/trace loop switch immediately on exit; non-reentrant handlers
+ * fold ir_leaf_drained == false to zero instructions. */
+#if defined(IR_OBSERVING) && !IR_OBSERVING
+#define ROP_LEAF_DRAIN() \
+    do { \
+        _PyFinalizerQueue_DrainPending(tstate); \
+        *_Generic(&(ir_leaf_drained), \
+                  bool *: &(ir_leaf_drained), \
+                  const int *: &(bool){0}) = true; \
+    } while (0)
+#else
 #define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
+#endif
 #define ROP_TAIL_DISPATCH() JUMP_TO_LABEL(close_dispatch)
 #define ROP_TAIL_BRANCH(T) \
     do { \
@@ -478,7 +501,17 @@ do { \
     }
 #define DISPATCH_NO_REJOIN() DISPATCH()
 #else
+#if defined(IR_OBSERVING)
+#define DISPATCH() \
+    { \
+        if (Py_UNLIKELY(ir_leaf_drained)) { \
+            IR_SWITCH_TO_OBSERVING(); \
+        } \
+        DISPATCH_INTERP(); \
+    }
+#else
 #define DISPATCH() DISPATCH_INTERP()
+#endif
 #define DISPATCH_NO_REJOIN() DISPATCH_INTERP()
 #endif
 
@@ -891,6 +924,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
         next_instr = frame->instr_ptr; \
         ROP_ENTER_GATE(); \
         IR_START_FRAME_LLTRACE(); \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_SWITCH(); \
         int opcode; \
         IR_DISPATCH_SWITCHED(); \
@@ -1016,6 +1050,7 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
 #endif
 #define IR_OUTLINE_DISPATCH() \
     do { \
+        IR_SWITCH_TO_OBSERVING(); \
         IR_JIT_REJOIN(); \
         DISPATCH_NO_REJOIN(); \
     } while (0)

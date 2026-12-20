@@ -172,11 +172,19 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
     bool line_phase = what_event == PY_MONITORING_EVENT_LINE &&
                       (original_pre || committed_pre);
     bool fresh_committed_landing = committed && committed_pre;
-    if ((line_phase || fresh_committed_landing) && observed == frame &&
-        self->f_source_event < 0 && self->f_source_event_error < 0 &&
-        current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
-        frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
-        (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE))
+    bool source_pre = self->f_source_event >= 0 &&
+                      self->f_source_event_error < 0 &&
+                      what_event == PY_MONITORING_EVENT_LINE &&
+                      observed == frame &&
+                      context.phase == _PY_IR_OBSERVER_SOURCE_POST &&
+                      context.generation == self->f_lineno_generation &&
+                      current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame));
+    if (source_pre ||
+        ((line_phase || fresh_committed_landing) && observed == frame &&
+         self->f_source_event < 0 && self->f_source_event_error < 0 &&
+         current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
+         frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
+         (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE)))
     {
         phase.kind = _PY_FRAME_JUMP_PRE_WORD;
     }
@@ -2051,32 +2059,36 @@ register_def_origin_unwind(_PyFrameJumpAnalysis *analysis, int *origins,
 /* Prove that every temporary register required at `target` (and not already
  * preserved by an enclosing exception-context proof) holds the exact same
  * definite producer owner at `current`, such as a `for` loop iterator pair
- * or a `with` block's `__exit__` method and receiver, within the same
- * enclosing exception-handler region. */
+ * or a `with` block's `__exit__` method and receiver.  When `can_cancel` is
+ * true (PRE_WORD), surplus temps live at `current` are retired cleanly and
+ * the exception handler region may differ (e.g. `try` -> `else` inside the
+ * same `with`, or exiting an inner `with`/`for` into an enclosing one). */
 static int
 register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
                               int target, _PyFrameJumpAnalysis *analysis,
-                              _PyFrameJumpPlan *plan)
+                              bool can_cancel, _PyFrameJumpPlan *plan)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
     int n = analysis->n, nl = analysis->nl, nt = analysis->nt;
     if (nt <= 0) {
         return 1;
     }
-    _PyIRExceptionEntry cur_h = analysis->handlers[current];
-    _PyIRExceptionEntry tgt_h = analysis->handlers[target];
-    if (cur_h.target != tgt_h.target ||
-        (cur_h.target >= 0 &&
-         (cur_h.slot != tgt_h.slot || cur_h.lasti != tgt_h.lasti ||
-          cur_h.recipe != tgt_h.recipe)))
-    {
-        return 0;
-    }
-    for (size_t w = 0; w < analysis->stride; w++) {
-        if (analysis->required[(size_t)current * analysis->stride + w] !=
-            analysis->required[(size_t)target * analysis->stride + w])
+    if (!can_cancel) {
+        _PyIRExceptionEntry cur_h = analysis->handlers[current];
+        _PyIRExceptionEntry tgt_h = analysis->handlers[target];
+        if (cur_h.target != tgt_h.target ||
+            (cur_h.target >= 0 &&
+             (cur_h.slot != tgt_h.slot || cur_h.lasti != tgt_h.lasti ||
+              cur_h.recipe != tgt_h.recipe)))
         {
             return 0;
+        }
+        for (size_t w = 0; w < analysis->stride; w++) {
+            if (analysis->required[(size_t)current * analysis->stride + w] !=
+                analysis->required[(size_t)target * analysis->stride + w])
+            {
+                return 0;
+            }
         }
     }
     if ((size_t)nt > (16 * 1024 * 1024) / sizeof(int) ||
@@ -2184,11 +2196,31 @@ register_preserved_temps_plan(_PyInterpreterFrame *frame, int current,
             break;
         }
         int producer_fam = _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[origin - 1])];
-        if (producer_fam == IR_FAMILY_ExceptEnter ||
-            producer_fam == IR_FAMILY_SaveLocal)
-        {
+        if (producer_fam == IR_FAMILY_SaveLocal) {
             ok = 0;
             break;
+        }
+        if (producer_fam == IR_FAMILY_ExceptEnter) {
+            /* Permit preserving the in-flight exception temp of an enclosing
+             * ExceptEnter (e.g. jumps inside an exceptional `finally` body)
+             * only when that exact ExceptEnter node is active at `target` and
+             * the slot holds a live exception instance. */
+            bool in_target_ctx = false;
+            int tctx = analysis->context[target];
+            for (int node = tctx; node > 0; node = analysis->parents[node - 1]) {
+                if (node == origin) {
+                    in_target_ctx = true;
+                    break;
+                }
+            }
+            PyValueBorrow val = PyValue_Borrow(frame->slots[nl + j]);
+            if (!in_target_ctx ||
+                !(PyValue_IsObject(val) &&
+                  PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(val))))
+            {
+                ok = 0;
+                break;
+            }
         }
         plan->preserve[j / 64] |= bit;
     }
@@ -2220,13 +2252,28 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
          (committed && context == 0 && analysis->safe[target]));
     /* Other targets retain the existing strict recipes; the new committed
      * permission does not reconstruct their required protocol roots. */
-    if (context < 0 || context != analysis->context[target] ||
+    int target_ctx = analysis->context[target];
+    if (context < 0 || target_ctx < 0 ||
         !register_context_chain(analysis, context, -1))
     {
         return 0;
     }
+    int outermost_exited = 0;
+    if (context != target_ctx) {
+        if (!can_cancel) {
+            return 0;
+        }
+        int node = context;
+        while (node > 0 && node != target_ctx) {
+            outermost_exited = node;
+            node = analysis->parents[node - 1];
+        }
+        if (node != target_ctx) {
+            return 0;
+        }
+    }
     if (phase.kind == _PY_FRAME_JUMP_PRE_WORD && phase.pc == current &&
-        context == 0 && analysis->null_states != NULL)
+        context == 0 && target_ctx == 0 && analysis->null_states != NULL)
     {
         bool empty_saves = true, has_null = false, compatible = true;
         for (int col = 0; col < analysis->nsave_columns; col++) {
@@ -2260,7 +2307,40 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
     if (restored <= 0) {
         return restored;
     }
-    if (context == 0) {
+    if (outermost_exited > 0) {
+        const int *origins = phase.origins;
+        int exc_home = -1;
+        for (int j = 0; j < analysis->nt; j++) {
+            if (origins[j] == outermost_exited) {
+                PyValueBorrow value = PyValue_Borrow(frame->slots[analysis->nl + j]);
+                if (!PyValue_IsNone(value) &&
+                    !(PyValue_IsObject(value) &&
+                      PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(value))))
+                {
+                    return 0;
+                }
+                exc_home = analysis->nl + j;
+                break;
+            }
+        }
+        if (exc_home < analysis->nl) {
+            return 0;
+        }
+        int rel = exc_home - analysis->nl;
+        if (analysis->required[(size_t)target * analysis->stride + rel / 64] &
+            ((uint64_t)1 << (rel % 64)))
+        {
+            return 0;
+        }
+        for (int i = 0; i < plan->nrestores; i++) {
+            if (plan->restores[i].home == exc_home) {
+                return 0;
+            }
+        }
+        /* local = -1 encodes restoring tstate->exc_info->exc_value from exc_home. */
+        plan->restores[plan->nrestores++] = (_PyFrameJumpRestore){-1, exc_home};
+    }
+    if (target_ctx == 0) {
         if (can_cancel && analysis->safe[target]) {
             /* Inputs needed only by the skipped operation can be retired.
              * Every target input and protocol obligation was proved above. */
@@ -2268,11 +2348,14 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         }
         if (!committed && phase.pc == current) {
             int preserved = register_preserved_temps_plan(
-                frame, current, target, analysis, plan);
+                frame, current, target, analysis, can_cancel, plan);
             if (preserved != 0) {
                 return preserved;
             }
             memset(plan->preserve, 0, plan->stride * sizeof(uint64_t));
+        }
+        if (outermost_exited > 0) {
+            return 0;
         }
         int pair;
         /* The existing FOR dynamic-phase proof has ordinary edges only.
@@ -2291,10 +2374,10 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         return result;
     }
     bool forward = target > current;
-    if (target == current) {
+    if (target == current && !can_cancel) {
         return 0;
     }
-    if (forward) {
+    if (forward && outermost_exited == 0) {
         if (phase.kind != _PY_FRAME_JUMP_PRE_WORD || phase.pc != current) {
             return 0;
         }
@@ -2308,7 +2391,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
     }
     const int *before = analysis->origins + (size_t)current * analysis->nt;
     const int *after = analysis->origins + (size_t)target * analysis->nt;
-    for (int node = context; node > 0; node = analysis->parents[node - 1]) {
+    for (int node = target_ctx; node > 0; node = analysis->parents[node - 1]) {
         bool found = false;
         for (int j = 0; j < analysis->nt; j++) {
             if (before[j] != node || after[j] != node) {
@@ -2339,7 +2422,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         }
         if (extra_needed) {
             int preserved = register_preserved_temps_plan(
-                frame, current, target, analysis, plan);
+                frame, current, target, analysis, can_cancel, plan);
             if (preserved <= 0) {
                 return preserved;
             }
@@ -2354,6 +2437,9 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
             return 0;
         }
     }
+    if (outermost_exited > 0 || target == current) {
+        return 1;
+    }
     return register_caught_slice(_PyFrame_GetCode(frame), analysis, plan,
-                                  current, target, context, forward);
+                                  current, target, target_ctx, forward);
 }

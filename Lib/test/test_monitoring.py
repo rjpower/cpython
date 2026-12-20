@@ -1943,10 +1943,10 @@ class TestBranchAndJumpEvents(CheckEvents):
             3
 
         self.check_events(func, recorders = JUMP_AND_BRANCH_RECORDERS, expected = [
-            ('branch', 'func', 2, 3),
+            ('branch', 'func', 2, 2),
             ('branch', 'func', 3, 6),
             ('jump', 'func', 6, 2),
-            ('branch', 'func', 2, 3),
+            ('branch', 'func', 2, 2),
             ('branch', 'func', 3, 4),
             ('jump', 'func', 4, 2),
             ('branch', 'func', 2, 7)])
@@ -1955,13 +1955,13 @@ class TestBranchAndJumpEvents(CheckEvents):
             ('line', 'get_events', 10),
             ('line', 'func', 1),
             ('line', 'func', 2),
-            ('branch', 'func', 2, 3),
+            ('branch', 'func', 2, 2),
             ('line', 'func', 3),
             ('branch', 'func', 3, 6),
             ('line', 'func', 6),
             ('jump', 'func', 6, 2),
             ('line', 'func', 2),
-            ('branch', 'func', 2, 3),
+            ('branch', 'func', 2, 2),
             ('line', 'func', 3),
             ('branch', 'func', 3, 4),
             ('line', 'func', 4),
@@ -1972,9 +1972,9 @@ class TestBranchAndJumpEvents(CheckEvents):
             ('line', 'get_events', 11)])
 
         self.check_events(func, recorders = BRANCHES_RECORDERS, expected = [
-            ('branch left', 'func', 2, 3),
+            ('branch left', 'func', 2, 2),
             ('branch right', 'func', 3, 6),
-            ('branch left', 'func', 2, 3),
+            ('branch left', 'func', 2, 2),
             ('branch left', 'func', 3, 4),
             ('branch right', 'func', 2, 7)])
 
@@ -1985,11 +1985,11 @@ class TestBranchAndJumpEvents(CheckEvents):
             ('branch right', 'whilefunc', 1, 3)])
 
         self.check_events(func, recorders = BRANCH_OFFSET_RECORDERS, expected = [
-            ('branch left', 'func', 32, 48),
+            ('branch left', 'func', 32, 36),
             ('branch right', 'func', 48, 62),
-            ('branch left', 'func', 32, 48),
+            ('branch left', 'func', 32, 36),
             ('branch left', 'func', 48, 54),
-            ('branch right', 'func', 32, 76)])
+            ('branch right', 'func', 32, 74)])
 
     def test_except_star(self):
 
@@ -2044,8 +2044,8 @@ class TestBranchAndJumpEvents(CheckEvents):
                 n += 1
             return None
 
-        in_loop = ('branch left', 'foo', 12, 24)
-        exit_loop = ('branch right', 'foo', 12, 44)
+        in_loop = ('branch left', 'foo', 12, 18)
+        exit_loop = ('branch right', 'foo', 12, 42)
         self.check_events(foo, recorders = BRANCH_OFFSET_RECORDERS, expected = [
             in_loop,
             in_loop,
@@ -2092,17 +2092,17 @@ class TestBranchAndJumpEvents(CheckEvents):
             return x
 
         self.check_events(func, recorders = BRANCHES_RECORDERS, expected = [
-            ('branch left', 'func', 2, 3),
+            ('branch left', 'func', 2, 2),
             ('branch right', 'func', 4, 6),
-            ('branch right', 'func', 6, 9),
-            ('branch left', 'func', 2, 3),
+            ('branch right', 'func', 6, 8),
+            ('branch left', 'func', 2, 2),
             ('branch left', 'func', 4, 5),
-            ('branch left', 'func', 2, 3),
+            ('branch left', 'func', 2, 2),
             ('branch right', 'func', 4, 6),
             ('branch left', 'func', 6, 7),
-            ('branch left', 'func', 2, 3),
+            ('branch left', 'func', 2, 2),
             ('branch right', 'func', 4, 6),
-            ('branch right', 'func', 6, 9),
+            ('branch right', 'func', 6, 8),
             ('branch right', 'func', 2, 10)])
 
     def test_callback_set_frame_lineno(self):

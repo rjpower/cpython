@@ -976,7 +976,9 @@ _PyEval_LocationEvents(PyThreadState *tstate, _PyInterpreterFrame *frame,
         if (_Py_call_instrumentation_line(tstate, frame, site, prev) < 0) {
             return -1;
         }
-        if (frame->instr_ptr != site) {
+        if (frame->instr_ptr != site ||
+            (frame->frame_obj != NULL && frame->frame_obj->f_line_next >= 0))
+        {
             frame->return_pc = frame->instr_ptr;
             return 1;
         }

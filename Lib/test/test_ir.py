@@ -2125,7 +2125,7 @@ class StoreFoldTest(unittest.TestCase):
                 sys.settrace(None)
         self.assertTrue(jumped)
 
-    def test_set_lineno_warning_preserves_nested_redirect(self):
+    def test_set_lineno_warning_outer_jump_wins_after_nested_redirect(self):
         def f():
             x = 1 + len("a")
             y = x + 1
@@ -2152,7 +2152,10 @@ class StoreFoldTest(unittest.TestCase):
             warnings.showwarning = showwarning
             sys.settrace(tracer)
             try:
-                self.assertEqual(f(), 40)
+                # Matches upstream CPython: showwarning runs before the outer
+                # f_lineno assignment commits its target, so the outer jump
+                # wins and re-executes lines +1..+3.
+                self.assertEqual(f(), 3)
             finally:
                 sys.settrace(None)
         self.assertTrue(warned)
@@ -2199,11 +2202,11 @@ class StoreFoldTest(unittest.TestCase):
                     finally:
                         sys.settrace(None)
                 self.assertEqual(len(warnings_seen), 1)
-                # The LINE wrapper dispatches the redirected assignment;
-                # its callback is not repeated just for the new destination.
-                # Count body executions independently of observer delivery.
-                self.assertEqual(calls, ["a"] if nested else ["a", "a"])
-                self.assertEqual(lines, [1, 2, 3] if nested else [1, 2, 2, 3])
+                # Both nested=False and nested=True commit the outer jump to
+                # line +1 (matching upstream CPython), re-executing probe("a")
+                # while the LINE wrapper does not re-fire line +1 for the jump.
+                self.assertEqual(calls, ["a", "a"])
+                self.assertEqual(lines, [1, 2, 2, 3])
 
     def test_set_lineno_does_not_invent_a_method_receiver(self):
         class C:

@@ -1,0 +1,68 @@
+[port]
+name = "coverage-7.3.2"
+package = "coverage"
+version = "7.3.2"
+phase = "3"
+kind = "setuptools"
+
+[source]
+type = "pypi-sdist"
+url = "https://files.pythonhosted.org/packages/57/44/ecd5442163c53f333bfcd2e7f428457a68b008a4b65d436a64b1db362451/coverage-7.3.2.tar.gz"
+sha256 = "be32ad29341b0170e795ca590e1c07e81fc061cb5b10c74ce7203491484404ef"
+
+[build]
+depends = []
+compat_header = true
+patches = []
+env = { MAKEFLAGS = "-j2", CFLAGS = "-DPy_VALUE_BORROW_COMPAT" }
+
+[verify]
+check_soabi = true
+expect_native = true
+import_test = """
+import os, sysconfig, tempfile
+import coverage
+import coverage.collector as collector
+import coverage.tracer as ctracer
+
+assert coverage.__version__ == "7.3.2", coverage.__version__
+assert hasattr(ctracer, "CTracer")
+assert getattr(collector, "HAS_CTRACER", False) is True
+assert getattr(collector, "CTracer", None) is not None
+ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or ""
+assert ctracer.__file__ and ctracer.__file__.endswith(ext_suffix), (
+    f"Unexpected tracer path {ctracer.__file__!r}; expected suffix {ext_suffix!r}"
+)
+
+with tempfile.TemporaryDirectory() as td:
+    mod_path = os.path.join(td, "sample_mod.py")
+    with open(mod_path, "w") as f:
+        f.write(
+            "def compute(n):\\n"
+            "    total = 0\\n"
+            "    for i in range(n):\\n"
+            "        if i % 2 == 0:\\n"
+            "            total += i\\n"
+            "    return total\\n"
+        )
+    cov = coverage.Coverage(data_file=os.path.join(td, ".coverage"), timid=False, branch=True)
+    cov.start()
+    ns = {}
+    with open(mod_path) as f:
+        exec(compile(f.read(), mod_path, "exec"), ns)
+    res = ns["compute"](10)
+    assert res == 20, res
+    cov.stop()
+    cov.save()
+
+    # Verify CTracer was actually used (not PyTracer fallback)
+    assert "CTracer" in str(cov._collector.tracer_name()), cov._collector.tracer_name()
+
+    data = cov.get_data()
+    lines = data.lines(os.path.realpath(mod_path)) or data.lines(mod_path)
+    assert lines and set([1, 2, 3, 4, 5, 6]).issubset(set(lines)), f"Missing lines: {lines}"
+    arcs = data.arcs(os.path.realpath(mod_path)) or data.arcs(mod_path)
+    assert arcs and len(arcs) >= 4, f"Missing arcs: {arcs}"
+
+print("coverage-7.3.2 OK:", coverage.__version__, ctracer.__file__, collector.CTracer)
+"""

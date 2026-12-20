@@ -52,6 +52,55 @@ sys.path.insert(0, str(PORTS_DIR))
 import wheel_retag  # noqa: E402
 
 
+def normalize_dist_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "_", name).lower()
+
+
+def recipe_dist_name(recipe: dict) -> str:
+    port = recipe["port"]
+    return normalize_dist_name(str(port.get("package") or port["name"]))
+
+
+def sanitize_abi_tag(soabi: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (soabi or "").strip()).strip("_")
+    return cleaned or "unknown"
+
+
+def abi_isolated_cache_env(
+    base_env: dict[str, str],
+    *,
+    work_dir: Path,
+    soabi: str,
+) -> dict[str, str]:
+    """Return an env copy with PIP_CACHE_DIR and UV_CACHE_DIR isolated per target SOABI."""
+    safe_abi = sanitize_abi_tag(soabi)
+    pip_cache = (work_dir / "pip-cache" / safe_abi).resolve()
+    uv_cache = (work_dir / "uv-cache" / safe_abi).resolve()
+    pip_cache.mkdir(parents=True, exist_ok=True)
+    uv_cache.mkdir(parents=True, exist_ok=True)
+    env = dict(base_env)
+    env["PIP_CACHE_DIR"] = str(pip_cache)
+    env["UV_CACHE_DIR"] = str(uv_cache)
+    return env
+
+
+def _find_dep_wheel(dep: str, wheelhouse: Path) -> Path | None:
+    stamp_file = wheelhouse / ".stamps" / f"{dep}.stamp"
+    if stamp_file.is_file():
+        try:
+            saved = json.loads(stamp_file.read_text(encoding="utf-8"))
+            cand = wheelhouse / str(saved.get("wheel") or "")
+            if cand.is_file():
+                return cand
+        except (OSError, json.JSONDecodeError):
+            pass
+    norm = normalize_dist_name(dep)
+    for whl in sorted(wheelhouse.glob("*.whl")):
+        if whl.name.split("-")[0].lower() == norm:
+            return whl
+    return None
+
+
 def load_recipes() -> dict[str, tuple[Path, dict]]:
     recipes: dict[str, tuple[Path, dict]] = {}
     if not RECIPES_DIR.is_dir():
@@ -271,6 +320,8 @@ def ensure_tj95_build_venv(
     python_exe: Path,
     work_dir: Path,
     buildtools_dir: Path,
+    *,
+    soabi: str | None = None,
 ) -> Path:
     """Create/reuse a clean PyJIT build venv matching python_exe with pure-Python PEP 517 backends."""
     prefix_tag = python_exe.resolve().parent.parent.name
@@ -281,9 +332,13 @@ def ensure_tj95_build_venv(
     if venv_py.is_file() and marker.is_file() and marker.read_text(encoding="utf-8") == expected_marker:
         return venv_py
 
+    if soabi is None:
+        soabi = wheel_retag.get_python_info(python_exe)["soabi"]
+    cache_env = abi_isolated_cache_env(os.environ, work_dir=work_dir, soabi=soabi)
+
     if venv_dir.exists():
         shutil.rmtree(venv_dir)
-    subprocess.run(["uv", "venv", "--python", str(python_exe), str(venv_dir)], check=True)
+    subprocess.run(["uv", "venv", "--python", str(python_exe), str(venv_dir)], env=cache_env, check=True)
     # Install pure-Python build backends (strictly --only-binary :all: from PyPI;
     # all of these are *-none-any.whl pure-Python packages!)
     pure_backends = [
@@ -315,6 +370,7 @@ def ensure_tj95_build_venv(
             ":all:",
             *pure_backends,
         ],
+        env=cache_env,
         check=True,
     )
     # Precompile site-packages bytecode so repeated PEP 517 builds start fast on PyJIT.
@@ -330,6 +386,7 @@ def fetch_source(recipe: dict, work_dir: Path) -> Path:
     src_cfg = recipe["source"]
     src_type = src_cfg["type"]
     name = recipe["port"]["name"]
+    pkg_name = str(recipe["port"].get("package") or name)
     version = recipe["port"]["version"]
     src_cache = work_dir / "src"
     src_cache.mkdir(parents=True, exist_ok=True)
@@ -338,7 +395,7 @@ def fetch_source(recipe: dict, work_dir: Path) -> Path:
         url = src_cfg.get("url")
         sha256 = src_cfg.get("sha256")
         if not url:
-            meta_url = f"https://pypi.org/pypi/{name}/{version}/json"
+            meta_url = f"https://pypi.org/pypi/{pkg_name}/{version}/json"
             req = urllib.request.Request(meta_url, headers={"User-Agent": "pyjit-ports/1.0"})
             with urllib.request.urlopen(req, timeout=60) as resp:
                 meta = json.loads(resp.read().decode("utf-8"))
@@ -431,11 +488,19 @@ def run_smoke_test(
     depends: list[str],
     log_fp,
     smoke_pypi_deps: list[str] | None = None,
+    *,
+    work_dir: Path | None = None,
+    soabi: str | None = None,
 ) -> None:
+    if soabi is None:
+        soabi = wheel_retag.get_python_info(python_exe)["soabi"]
     with tempfile.TemporaryDirectory(prefix="pyjit-smoke-") as tmpdir:
         venv_dir = Path(tmpdir) / "venv"
+        cache_base = work_dir if work_dir is not None else Path(tmpdir)
+        cache_env = abi_isolated_cache_env(os.environ, work_dir=cache_base, soabi=soabi)
         subprocess.run(
             ["uv", "venv", "--python", str(python_exe), str(venv_dir)],
+            env=cache_env,
             check=True,
             stdout=log_fp,
             stderr=log_fp,
@@ -443,11 +508,9 @@ def run_smoke_test(
         venv_py = venv_dir / "bin" / "python"
         wheels_to_install = [str(wheel_path)]
         for dep in depends:
-            norm = dep.replace("-", "_").lower()
-            for whl in sorted(wheelhouse.glob("*.whl")):
-                if whl.name.split("-")[0].lower() == norm:
-                    wheels_to_install.append(str(whl))
-                    break
+            dep_whl = _find_dep_wheel(dep, wheelhouse)
+            if dep_whl is not None:
+                wheels_to_install.append(str(dep_whl))
         subprocess.run(
             [
                 "uv",
@@ -458,6 +521,7 @@ def run_smoke_test(
                 "--no-deps",
                 *wheels_to_install,
             ],
+            env=cache_env,
             check=True,
             stdout=log_fp,
             stderr=log_fp,
@@ -470,15 +534,18 @@ def run_smoke_test(
                     "install",
                     "--python",
                     str(venv_py),
+                    "--find-links",
+                    str(wheelhouse),
                     "--only-binary",
                     ":all:",
                     *smoke_pypi_deps,
                 ],
+                env=cache_env,
                 check=True,
                 stdout=log_fp,
                 stderr=log_fp,
             )
-        env = os.environ.copy()
+        env = dict(cache_env)
         env["PYTHON_JIT"] = "on"
         env["PYTHON_TRACE"] = "on"
         log_fp.write(f"=== Smoke test (PYTHON_JIT=on PYTHON_TRACE=on) ===\n{import_test}\n")
@@ -538,7 +605,7 @@ def build_port(
             shutil.rmtree(dist_dir)
         dist_dir.mkdir(parents=True)
 
-        env = os.environ.copy()
+        env = abi_isolated_cache_env(os.environ, work_dir=work_dir, soabi=soabi)
         env["PATH"] = f"{buildtools_dir / 'bin'}:{python_exe.parent}:{env.get('PATH', '')}"
         env.setdefault("SETUPTOOLS_SCM_PRETEND_VERSION", version)
         env_ctx = {
@@ -610,7 +677,7 @@ def build_port(
                 )
 
         if kind in ("setuptools", "meson", "cmake-cython"):
-            build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir)
+            build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir, soabi=soabi)
             env["PATH"] = f"{build_py.parent}:{buildtools_dir / 'bin'}:{python_exe.parent}:{os.environ.get('PATH', '')}"
             if build_cfg.get("nanobind_patch"):
                 subprocess.run(
@@ -638,11 +705,9 @@ def build_port(
                 )
             dep_wheels = []
             for dep in build_cfg.get("depends", []):
-                norm = dep.replace("-", "_").lower()
-                for whl in sorted(wheelhouse.glob("*.whl")):
-                    if whl.name.split("-")[0].lower() == norm:
-                        dep_wheels.append(str(whl))
-                        break
+                dep_whl = _find_dep_wheel(dep, wheelhouse)
+                if dep_whl is not None:
+                    dep_wheels.append(str(dep_whl))
             if dep_wheels:
                 subprocess.run(
                     [
@@ -654,6 +719,7 @@ def build_port(
                         "--no-deps",
                         *dep_wheels,
                     ],
+                    env=env,
                     check=True,
                     stdout=log_fp,
                     stderr=log_fp,
@@ -673,6 +739,7 @@ def build_port(
                         ":all:",
                         *extra_build_deps,
                     ],
+                    env=env,
                     check=True,
                     stdout=log_fp,
                     stderr=log_fp,
@@ -819,7 +886,7 @@ def build_port(
             if not script_rel:
                 raise ValueError(f"Port '{name}' has kind='script' but no build.script")
             script_path = (recipe_dir / script_rel).resolve()
-            build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir)
+            build_py = ensure_tj95_build_venv(python_exe, work_dir, buildtools_dir, soabi=soabi)
             if build_cfg.get("nanobind_patch"):
                 subprocess.run(
                     [
@@ -853,21 +920,22 @@ def build_port(
                         "install",
                         "--python",
                         str(build_py),
+                        "--find-links",
+                        str(wheelhouse),
                         "--only-binary",
                         ":all:",
                         *extra_build_deps,
                     ],
+                    env=env,
                     check=True,
                     stdout=log_fp,
                     stderr=log_fp,
                 )
             dep_wheels = []
             for dep in build_cfg.get("depends", []):
-                norm = dep.replace("-", "_").lower()
-                for whl in sorted(wheelhouse.glob("*.whl")):
-                    if whl.name.split("-")[0].lower() == norm:
-                        dep_wheels.append(str(whl))
-                        break
+                dep_whl = _find_dep_wheel(dep, wheelhouse)
+                if dep_whl is not None:
+                    dep_wheels.append(str(dep_whl))
             if dep_wheels:
                 subprocess.run(
                     [
@@ -879,6 +947,7 @@ def build_port(
                         "--no-deps",
                         *dep_wheels,
                     ],
+                    env=env,
                     check=True,
                     stdout=log_fp,
                     stderr=log_fp,
@@ -951,15 +1020,28 @@ def build_port(
                 smoke_deps,
                 log_fp,
                 smoke_pypi_deps=verify_cfg.get("smoke_pypi_deps"),
+                work_dir=work_dir,
+                soabi=soabi,
             )
             log_fp.write("=== Smoke test PASSED ===\n")
             log_fp.flush()
 
-        # Publish verified wheel (removing older wheels for same dist name)
-        norm_dist = wheel_retag.re.sub(r"[-_.]+", "_", name).lower()
+        # Publish verified wheel while preserving sibling versioned recipes for the same dist
+        # (e.g. coverage==7.18.0 and coverage-7.3.2==7.3.2 coexisting in the same wheelhouse).
+        norm_dist = normalize_dist_name(built_whl.name.split("-")[0])
+        sibling_versions = {
+            str(rdata["port"]["version"])
+            for rname, (_, rdata) in load_recipes().items()
+            if rname != name and recipe_dist_name(rdata) == norm_dist
+        }
         for old in wheelhouse.glob("*.whl"):
-            if old.name.split("-")[0].lower() == norm_dist:
-                old.unlink()
+            old_parts = old.name.split("-")
+            if normalize_dist_name(old_parts[0]) != norm_dist:
+                continue
+            old_ver = old_parts[1] if len(old_parts) >= 2 else ""
+            if old_ver in sibling_versions:
+                continue
+            old.unlink()
         final_whl = wheelhouse / built_whl.name
         shutil.copy2(built_whl, final_whl)
         stamp_file.write_text(
@@ -1017,7 +1099,8 @@ def run_port_in_container(
         )
 
     container_work = (work_dir / "container").resolve()
-    for sub in ("home", "cargo", "uv-cache", "pip-cache", "bazel"):
+    safe_abi = sanitize_abi_tag(soabi)
+    for sub in ("home", "cargo", f"uv-cache/{safe_abi}", f"pip-cache/{safe_abi}", "bazel"):
         (container_work / sub).mkdir(parents=True, exist_ok=True)
 
     python_resolved = python_exe.resolve()
@@ -1036,8 +1119,8 @@ def run_port_in_container(
         "-v", f"{logs_dir.resolve()}:/logs:rw",
         "-e", "HOME=/work/home",
         "-e", "CARGO_HOME=/work/cargo",
-        "-e", "UV_CACHE_DIR=/work/uv-cache",
-        "-e", "PIP_CACHE_DIR=/work/pip-cache",
+        "-e", f"UV_CACHE_DIR=/work/uv-cache/{safe_abi}",
+        "-e", f"PIP_CACHE_DIR=/work/pip-cache/{safe_abi}",
         "-e", "BAZEL_OUTPUT_USER_ROOT=/work/bazel",
         "-e", "TEST_TMPDIR=/work/bazel",
         "-e", "PYJIT_IN_CONTAINER=1",
@@ -1098,6 +1181,8 @@ def run_port_in_container(
                     smoke_deps,
                     log_fp,
                     smoke_pypi_deps=verify_cfg.get("smoke_pypi_deps"),
+                    work_dir=work_dir,
+                    soabi=soabi,
                 )
                 log_fp.write("=== Host smoke test PASSED ===\n")
                 log_fp.flush()
@@ -1150,10 +1235,13 @@ def main() -> int:
         return 0
 
     if args.list_o0:
+        dist_ver_to_recipe: dict[tuple[str, str], str] = {}
         dist_to_recipe: dict[str, str] = {}
-        for rname in recipes:
-            norm = re.sub(r"[-_.]+", "_", rname).lower()
-            dist_to_recipe[norm] = rname
+        for rname, (_, rdata) in recipes.items():
+            norm = recipe_dist_name(rdata)
+            ver = str(rdata["port"]["version"])
+            dist_ver_to_recipe[(norm, ver)] = rname
+            dist_to_recipe.setdefault(norm, rname)
         o0_recipes: list[str] = []
         borrow_recipes: list[str] = []
         o0_unmapped: list[str] = []
@@ -1163,8 +1251,10 @@ def main() -> int:
             scan = wheel_retag.inspect_wheel_o0_and_borrow(whl)
             if scan["ext_count"] == 0:
                 continue
-            dist_norm = re.sub(r"[-_.]+", "_", whl.name.split("-")[0]).lower()
-            rname = dist_to_recipe.get(dist_norm)
+            wparts = whl.name.split("-")
+            dist_norm = normalize_dist_name(wparts[0])
+            wver = wparts[1] if len(wparts) >= 2 else ""
+            rname = dist_ver_to_recipe.get((dist_norm, wver)) or dist_to_recipe.get(dist_norm)
             is_o0 = bool(scan["likely_o0"])
             borrows = list(scan["borrow_symbols"])
             if is_o0:

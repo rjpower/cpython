@@ -260,7 +260,9 @@ def probe_python_binary(python_bin: Path) -> dict[str, Any]:
         "'prefix': sys.prefix, "
         "'config_args': sysconfig.get_config_var('CONFIG_ARGS') or '', "
         "'cc': sysconfig.get_config_var('CC') or '', "
-        "'cflags': sysconfig.get_config_var('PY_CFLAGS') or ''"
+        "'cflags': sysconfig.get_config_var('PY_CFLAGS') or '', "
+        "'soabi': sysconfig.get_config_var('SOABI') or '', "
+        "'ext_suffix': sysconfig.get_config_var('EXT_SUFFIX') or ''"
         "}))"
     )
     try:
@@ -746,6 +748,194 @@ make install GITVERSION="echo {short_sha}" GITTAG="echo " GITBRANCH="echo {branc
 # ---- Suite runners ----
 
 
+def sanitize_abi_tag(soabi: str) -> str:
+    """Return a filesystem-safe ABI directory component derived from sysconfig SOABI."""
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (soabi or "").strip()).strip("_")
+    return cleaned or "unknown"
+
+
+def build_pyperformance_env(
+    *,
+    role: str,
+    soabi: str,
+    cache_dir: Path,
+    wheelhouse: Path,
+    base_env: dict[str, str] | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Build ABI-isolated environment & --inherit-environ list for pyperformance.
+
+    pyperformance/venv.py strips all environment variables except HOME, PATH, and
+    those explicitly passed in --inherit-environ. Including PIP_CACHE_DIR,
+    PIP_NO_CACHE_DIR, PIP_FIND_LINKS, and COVERAGE_TEST_TRACER in inherit_vars
+    guarantees pip never silently pulls a stock CPython wheel from ~/.cache/pip
+    into a PyJIT venv and fails closed if bm_coverage cannot load CTracer.
+    """
+    src_env = os.environ if base_env is None else base_env
+    env = {k: v for k, v in src_env.items() if not k.startswith("PYTHON")}
+    env["PYTHONHASHSEED"] = "0"
+    pip_cache_dir = cache_dir / "pip-cache" / sanitize_abi_tag(soabi)
+    env["PIP_CACHE_DIR"] = str(pip_cache_dir)
+    env["PIP_NO_CACHE_DIR"] = "1"
+    env["COVERAGE_TEST_TRACER"] = "c"
+    inherit_vars = [
+        "PYTHONHASHSEED",
+        "PIP_CACHE_DIR",
+        "PIP_NO_CACHE_DIR",
+        "COVERAGE_TEST_TRACER",
+    ]
+    if role == "pyjit":
+        env["PYTHON_JIT"] = "on"
+        env["PYTHON_TRACE"] = "on"
+        inherit_vars.extend(["PYTHON_JIT", "PYTHON_TRACE"])
+        if wheelhouse.is_dir():
+            env["PIP_FIND_LINKS"] = str(wheelhouse)
+            inherit_vars.append("PIP_FIND_LINKS")
+    return env, inherit_vars
+
+
+def resolve_pyperformance_venv_python(
+    python_bin: Path,
+    *,
+    venv_root: Path,
+    env: dict[str, str],
+) -> Path:
+    """Ask pyperformance for the exact venv Python path it manages under venv_root."""
+    proc = subprocess.run(
+        [
+            "uv", "run", "--no-project", "--with", "pyperformance",
+            "pyperformance", "venv", "show", "-p", str(python_bin),
+        ],
+        cwd=str(venv_root),
+        env=env,
+        text=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=60,
+        check=True,
+    )
+    for line in proc.stdout.splitlines():
+        if line.startswith("Virtual environment path:"):
+            raw_path = line.split(":", 1)[1].strip()
+            raw_path = re.sub(r"\s+\([^)]*\)\s*$", "", raw_path).strip()
+            if raw_path:
+                return Path(raw_path) / "bin" / "python"
+    raise RuntimeError(f"Unable to parse pyperformance venv path from output:\n{proc.stdout}")
+
+
+def verify_coverage_ctracer(
+    venv_python: Path,
+    *,
+    expected_ext_suffix: str = "",
+    env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Fail-closed check that coverage's native CTracer extension is active (never PyTracer)."""
+    probe_code = (
+        "import json, sysconfig; "
+        "import coverage, coverage.collector as collector, coverage.tracer as tracer; "
+        "ctracer = getattr(collector, 'CTracer', None); "
+        "print(json.dumps({"
+        "'version': getattr(coverage, '__version__', ''), "
+        "'tracer_file': getattr(tracer, '__file__', '') or '', "
+        "'ctracer': repr(ctracer) if ctracer is not None else None, "
+        "'has_ctracer': bool(getattr(collector, 'HAS_CTRACER', False)), "
+        "'ext_suffix': sysconfig.get_config_var('EXT_SUFFIX') or '', "
+        "'soabi': sysconfig.get_config_var('SOABI') or ''"
+        "}))"
+    )
+    probe_env = dict(os.environ if env is None else env)
+    probe_env["COVERAGE_TEST_TRACER"] = "c"
+    proc = subprocess.run(
+        [str(venv_python), "-c", probe_code],
+        env=probe_env,
+        text=True,
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        raise RuntimeError(
+            f"bm_coverage fail-closed CTracer check failed in {venv_python}: "
+            f"native coverage.tracer could not be imported (PyTracer fallback is forbidden). "
+            f"Ensure the matching coverage wheel is present in PIP_FIND_LINKS and pip cache is ABI-isolated.\n"
+            f"Details: {detail}"
+        )
+    try:
+        info = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as exc:
+        raise RuntimeError(
+            f"bm_coverage fail-closed CTracer check returned malformed output from {venv_python}: {proc.stdout!r}"
+        ) from exc
+
+    if not info.get("has_ctracer") or not info.get("ctracer"):
+        raise RuntimeError(
+            f"bm_coverage fail-closed CTracer check failed in {venv_python}: "
+            f"coverage.collector.CTracer is None (HAS_CTRACER={info.get('has_ctracer')}); "
+            f"refusing to benchmark pure-Python PyTracer fallback."
+        )
+    tracer_file = str(info.get("tracer_file") or "")
+    want_suffix = expected_ext_suffix or str(info.get("ext_suffix") or "")
+    if not tracer_file or (want_suffix and not tracer_file.endswith(want_suffix)):
+        raise RuntimeError(
+            f"bm_coverage fail-closed CTracer ABI check failed in {venv_python}: "
+            f"loaded tracer {tracer_file!r} does not match expected EXT_SUFFIX {want_suffix!r}."
+        )
+    return info
+
+
+def ensure_pyperformance_coverage_ctracer(
+    *,
+    role: str,
+    python_bin: Path,
+    ext_suffix: str,
+    venv_root: Path,
+    env: dict[str, str],
+    inherit_vars: list[str],
+    log_path: Path,
+) -> dict[str, Any]:
+    """Ensure bm_coverage's venv is populated under ABI-isolated pip settings and verify CTracer."""
+    venv_py = resolve_pyperformance_venv_python(python_bin, venv_root=venv_root, env=env)
+    if not venv_py.is_file():
+        create_cmd = [
+            "uv", "run", "--no-project", "--with", "pyperformance",
+            "pyperformance", "venv", "create",
+            "-p", str(python_bin),
+            "--inherit-environ", ",".join(inherit_vars),
+            "-b", "coverage",
+        ]
+        proc = run_scoped_cmd(create_cmd, timeout_s=600, cwd=venv_root, env=env, log_path=log_path)
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"Failed to create pyperformance venv for bm_coverage ({role}, rc={proc.returncode}); check {log_path}"
+            )
+    else:
+        has_cov = subprocess.run(
+            [str(venv_py), "-c", "import coverage"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            check=False,
+        )
+        if has_cov.returncode != 0:
+            install_cmd = [str(venv_py), "-m", "pip", "install", "--no-cache-dir", "coverage==7.3.2"]
+            proc = run_scoped_cmd(install_cmd, timeout_s=300, cwd=venv_root, env=env, log_path=log_path)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"Failed to install coverage==7.3.2 into {venv_py} ({role}, rc={proc.returncode}); check {log_path}"
+                )
+
+    info = verify_coverage_ctracer(venv_py, expected_ext_suffix=ext_suffix, env=env)
+    print(
+        f"  [pyperformance:{role}] verified native CTracer: "
+        f"coverage=={info['version']} ({Path(info['tracer_file']).name})",
+        flush=True,
+    )
+    return info
+
+
 def run_pyperformance_suite(
     *,
     role: str,
@@ -757,6 +947,7 @@ def run_pyperformance_suite(
     venv_root: Path,
     out_json: Path,
     log_path: Path,
+    cache_dir: Path | None = None,
 ) -> None:
     """Run full default pyperformance suite in crash-safe --append batches."""
     list_proc = subprocess.run(
@@ -775,15 +966,28 @@ def run_pyperformance_suite(
     if out_json.exists():
         out_json.unlink()
 
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    env["PYTHONHASHSEED"] = "0"
-    inherit_vars = ["PYTHONHASHSEED"]
-    if role == "pyjit":
-        env["PYTHON_JIT"] = "on"
-        env["PYTHON_TRACE"] = "on"
-        inherit_vars.extend(["PYTHON_JIT", "PYTHON_TRACE"])
-        if wheelhouse.is_dir():
-            env["PIP_FIND_LINKS"] = str(wheelhouse)
+    py_info = probe_python_binary(python_bin)
+    soabi = str(py_info.get("soabi") or role)
+    ext_suffix = str(py_info.get("ext_suffix") or "")
+    effective_cache_dir = cache_dir if cache_dir is not None else venv_root.parent
+    env, inherit_vars = build_pyperformance_env(
+        role=role,
+        soabi=soabi,
+        cache_dir=effective_cache_dir,
+        wheelhouse=wheelhouse,
+    )
+    Path(env["PIP_CACHE_DIR"]).mkdir(parents=True, exist_ok=True)
+
+    if "coverage" in bms:
+        ensure_pyperformance_coverage_ctracer(
+            role=role,
+            python_bin=python_bin,
+            ext_suffix=ext_suffix,
+            venv_root=venv_root,
+            env=env,
+            inherit_vars=inherit_vars,
+            log_path=log_path,
+        )
 
     total_batches = (len(bms) + batch_size - 1) // batch_size
     for idx in range(0, len(bms), batch_size):
@@ -1503,6 +1707,7 @@ def execute_plan(args: argparse.Namespace, plans: list[TaskPlan], context: dict[
                     venv_root=args.cache_dir / "_pyperf_venvs" / f"{p.role}-{p.short_sha}",
                     out_json=out_json,
                     log_path=log_path,
+                    cache_dir=args.cache_dir,
                 )
             elif p.suite == "apps16":
                 py_bin = upstream_bin if p.role == "upstream" else target_bin

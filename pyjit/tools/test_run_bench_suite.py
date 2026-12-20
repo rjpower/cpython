@@ -449,5 +449,196 @@ class TestRealWorkspaceDryRunAndDockerfiles(unittest.TestCase):
             self.assertTrue(res.stdout.strip())
 
 
+class TestAbiIsolationAndCoverageFailClosed(unittest.TestCase):
+    def test_build_pyperformance_env_isolates_pip_cache_and_inherits_pip_vars(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache_dir = root / "bench-cache"
+            wh = root / "wheelhouse"
+            wh.mkdir()
+
+            pj_env, pj_inherit = rbs.build_pyperformance_env(
+                role="pyjit",
+                soabi="boilvalrc3-316-x86_64-linux-gnu",
+                cache_dir=cache_dir,
+                wheelhouse=wh,
+                base_env={"PATH": "/usr/bin", "HOME": "/tmp", "PYTHONPATH": "/stale"},
+            )
+            up_env, up_inherit = rbs.build_pyperformance_env(
+                role="upstream",
+                soabi="cpython-316-x86_64-linux-gnu",
+                cache_dir=cache_dir,
+                wheelhouse=wh,
+                base_env={"PATH": "/usr/bin", "HOME": "/tmp", "PYTHONPATH": "/stale"},
+            )
+
+            self.assertNotIn("PYTHONPATH", pj_env)
+            self.assertEqual(pj_env["PIP_CACHE_DIR"], str(cache_dir / "pip-cache" / "boilvalrc3-316-x86_64-linux-gnu"))
+            self.assertEqual(up_env["PIP_CACHE_DIR"], str(cache_dir / "pip-cache" / "cpython-316-x86_64-linux-gnu"))
+            self.assertNotEqual(pj_env["PIP_CACHE_DIR"], up_env["PIP_CACHE_DIR"])
+            self.assertEqual(pj_env["PIP_NO_CACHE_DIR"], "1")
+            self.assertEqual(up_env["PIP_NO_CACHE_DIR"], "1")
+            self.assertEqual(pj_env["COVERAGE_TEST_TRACER"], "c")
+            self.assertEqual(pj_env["PIP_FIND_LINKS"], str(wh))
+            self.assertNotIn("PIP_FIND_LINKS", up_env)
+
+            # Critical: pyperformance strips env vars absent from --inherit-environ!
+            for var in ("PIP_CACHE_DIR", "PIP_NO_CACHE_DIR", "PIP_FIND_LINKS", "COVERAGE_TEST_TRACER"):
+                self.assertIn(var, pj_inherit)
+            for var in ("PIP_CACHE_DIR", "PIP_NO_CACHE_DIR", "COVERAGE_TEST_TRACER"):
+                self.assertIn(var, up_inherit)
+            self.assertNotIn("PIP_FIND_LINKS", up_inherit)
+
+    def test_verify_coverage_ctracer_pass_and_fail_closed_cases(self) -> None:
+        fake_py = Path("/fake/venv/bin/python")
+        good_payload = {
+            "version": "7.3.2",
+            "tracer_file": "/fake/venv/lib/python3.16/site-packages/coverage/tracer.boilvalrc3-316-x86_64-linux-gnu.so",
+            "ctracer": "<class 'coverage.CTracer'>",
+            "has_ctracer": True,
+            "ext_suffix": ".boilvalrc3-316-x86_64-linux-gnu.so",
+            "soabi": "boilvalrc3-316-x86_64-linux-gnu",
+        }
+        with mock.patch.object(
+            subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                args=[str(fake_py)], returncode=0, stdout=json.dumps(good_payload) + "\n", stderr=""
+            ),
+        ):
+            info = rbs.verify_coverage_ctracer(fake_py, expected_ext_suffix=".boilvalrc3-316-x86_64-linux-gnu.so")
+            self.assertEqual(info["version"], "7.3.2")
+            self.assertTrue(info["has_ctracer"])
+
+        # Case 1: import coverage.tracer fails (ModuleNotFoundError / COVERAGE_TEST_TRACER=c exit)
+        with mock.patch.object(
+            subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                args=[str(fake_py)], returncode=1, stdout="", stderr="ModuleNotFoundError: No module named 'coverage.tracer'"
+            ),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                rbs.verify_coverage_ctracer(fake_py, expected_ext_suffix=".boilvalrc3-316-x86_64-linux-gnu.so")
+            self.assertIn("PyTracer fallback is forbidden", str(ctx.exception))
+
+        # Case 2: CTracer is None / HAS_CTRACER=False
+        pytracer_payload = dict(good_payload, ctracer=None, has_ctracer=False)
+        with mock.patch.object(
+            subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                args=[str(fake_py)], returncode=0, stdout=json.dumps(pytracer_payload) + "\n", stderr=""
+            ),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                rbs.verify_coverage_ctracer(fake_py, expected_ext_suffix=".boilvalrc3-316-x86_64-linux-gnu.so")
+            self.assertIn("CTracer is None", str(ctx.exception))
+
+        # Case 3: Stock CPython .so suffix loaded instead of PyJIT EXT_SUFFIX
+        wrong_abi_payload = dict(
+            good_payload,
+            tracer_file="/fake/venv/lib/python3.16/site-packages/coverage/tracer.cpython-316-x86_64-linux-gnu.so",
+        )
+        with mock.patch.object(
+            subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess(
+                args=[str(fake_py)], returncode=0, stdout=json.dumps(wrong_abi_payload) + "\n", stderr=""
+            ),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                rbs.verify_coverage_ctracer(fake_py, expected_ext_suffix=".boilvalrc3-316-x86_64-linux-gnu.so")
+            self.assertIn("does not match expected EXT_SUFFIX", str(ctx.exception))
+
+    def test_run_pyperformance_suite_invokes_fail_closed_coverage_check(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wh = root / "wheelhouse"
+            wh.mkdir()
+            cache_dir = root / "cache"
+            venv_root = cache_dir / "_pyperf_venvs" / "pyjit-abc"
+            out_json = root / "results.json"
+            log_path = root / "run.log"
+
+            seen_ensure: list[dict] = []
+            seen_cmds: list[tuple[list[str], dict[str, str]]] = []
+
+            def fake_list(*_args, **_kwargs):
+                return subprocess.CompletedProcess(args=["pyperformance", "list"], returncode=0, stdout="- coverage\n- nbody\n", stderr="")
+
+            def fake_ensure(**kwargs):
+                seen_ensure.append(kwargs)
+                return {"version": "7.3.2", "tracer_file": "/v/tracer.boilvalrc3-316-x86_64-linux-gnu.so", "has_ctracer": True}
+
+            def fake_run_scoped(cmd, **kwargs):
+                seen_cmds.append((cmd, kwargs.get("env") or {}))
+                out_json.write_text(json.dumps(_sample_pyperf_json()), encoding="utf-8")
+                return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+            with (
+                mock.patch.object(subprocess, "run", side_effect=fake_list),
+                mock.patch.object(
+                    rbs,
+                    "probe_python_binary",
+                    return_value={
+                        "exists": True,
+                        "soabi": "boilvalrc3-316-x86_64-linux-gnu",
+                        "ext_suffix": ".boilvalrc3-316-x86_64-linux-gnu.so",
+                    },
+                ),
+                mock.patch.object(rbs, "ensure_pyperformance_coverage_ctracer", side_effect=fake_ensure),
+                mock.patch.object(rbs, "run_scoped_cmd", side_effect=fake_run_scoped),
+            ):
+                rbs.run_pyperformance_suite(
+                    role="pyjit",
+                    python_bin=Path("/fake/tj95-bolt/python"),
+                    cpu="15",
+                    batch_size=10,
+                    per_bench_timeout=60,
+                    wheelhouse=wh,
+                    venv_root=venv_root,
+                    out_json=out_json,
+                    log_path=log_path,
+                    cache_dir=cache_dir,
+                )
+
+            self.assertEqual(len(seen_ensure), 1)
+            self.assertEqual(seen_ensure[0]["ext_suffix"], ".boilvalrc3-316-x86_64-linux-gnu.so")
+            self.assertEqual(len(seen_cmds), 1)
+            cmd, env = seen_cmds[0]
+            inherit_idx = cmd.index("--inherit-environ")
+            inherited = set(cmd[inherit_idx + 1].split(","))
+            self.assertTrue({"PIP_CACHE_DIR", "PIP_NO_CACHE_DIR", "PIP_FIND_LINKS", "COVERAGE_TEST_TRACER"}.issubset(inherited))
+            self.assertEqual(env["PIP_FIND_LINKS"], str(wh))
+            self.assertTrue(env["PIP_CACHE_DIR"].endswith("/pip-cache/boilvalrc3-316-x86_64-linux-gnu"))
+
+    def test_build_ports_coverage_732_recipe_and_abi_isolated_caches(self) -> None:
+        ports_dir = REPO_ROOT / "pyjit" / "ports"
+        if str(ports_dir) not in sys.path:
+            sys.path.insert(0, str(ports_dir))
+        import build_ports as bp
+
+        recipes = bp.load_recipes()
+        self.assertIn("coverage", recipes)
+        self.assertIn("coverage-7.3.2", recipes)
+        _, cov_old = recipes["coverage-7.3.2"]
+        _, cov_new = recipes["coverage"]
+        self.assertEqual(cov_old["port"]["version"], "7.3.2")
+        self.assertEqual(bp.recipe_dist_name(cov_old), "coverage")
+        self.assertEqual(bp.recipe_dist_name(cov_new), "coverage")
+        self.assertTrue(cov_old["build"].get("compat_header"))
+        self.assertEqual(cov_old["build"].get("patches"), [])
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td)
+            env_a = bp.abi_isolated_cache_env({}, work_dir=work, soabi="boilvalrc3-316-x86_64-linux-gnu")
+            env_b = bp.abi_isolated_cache_env({}, work_dir=work, soabi="cpython-316-x86_64-linux-gnu")
+            self.assertNotEqual(env_a["PIP_CACHE_DIR"], env_b["PIP_CACHE_DIR"])
+            self.assertNotEqual(env_a["UV_CACHE_DIR"], env_b["UV_CACHE_DIR"])
+            self.assertTrue(Path(env_a["PIP_CACHE_DIR"]).is_dir())
+            self.assertTrue(Path(env_a["UV_CACHE_DIR"]).is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

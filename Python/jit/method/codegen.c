@@ -225,13 +225,14 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
     if (mj_tpl_live_mask_after(m, b, k, tpl_live_in, tpl_live_out) != 0) {
         return 0;
     }
-    const uint8_t *sskip = (snap_plan != NULL && snap_plan->blocks != NULL &&
-                            b->id < snap_plan->nblocks)
-        ? snap_plan->blocks[b->id].skip_ins : NULL;
+    const MJSnapBlockPlan *bp = mj_snap_block_plan(snap_plan, b->id);
     for (uint32_t j = 0; j < k; j++) {
-        int skipped = (sskip != NULL && sskip[j]) ||
-                      (ba->skip != NULL && ba->skip[j]);
-        if (!skipped) {
+        MJStoreDecision dj = mj_block_store_decision(bp, j);
+        int deferred_or_skipped =
+            (dj == MJ_STORE_DEFERRED_TO_SNAP) ||
+            (dj != MJ_STORE_ELIDED_REDUNDANT &&
+             ba->skip != NULL && ba->skip[j]);
+        if (!deferred_or_skipped) {
             continue;
         }
         int sl = -1;
@@ -240,7 +241,8 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
         }
         int overwritten = 0;
         for (uint32_t u = j + 1; u < k; u++) {
-            int u_skipped = (sskip != NULL && sskip[u]) ||
+            MJStoreDecision du = mj_block_store_decision(bp, u);
+            int u_skipped = mj_store_decision_is_skipped(du) ||
                             (ba->skip != NULL && ba->skip[u]);
             int usl = -1;
             if (!u_skipped &&
@@ -275,8 +277,9 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
             int slot = -1;
             uint32_t store_u = 0;
             for (uint32_t u = j + 1; u < k; u++) {
-                int u_skipped = (sskip != NULL && sskip[u]) ||
-                                (ba->skip != NULL && ba->skip[u]);
+                int u_skipped =
+                    mj_store_decision_is_skipped(mj_block_store_decision(bp, u)) ||
+                    (ba->skip != NULL && ba->skip[u]);
                 int usl = -1;
                 if (!u_skipped &&
                     mj_is_cur_frame_slot_store(ir, &ir->ins[u], &usl) &&
@@ -291,8 +294,9 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
                 return 0;
             }
             for (uint32_t u = store_u + 1; u < k; u++) {
-                int u_skipped = (sskip != NULL && sskip[u]) ||
-                                (ba->skip != NULL && ba->skip[u]);
+                int u_skipped =
+                    mj_store_decision_is_skipped(mj_block_store_decision(bp, u)) ||
+                    (ba->skip != NULL && ba->skip[u]);
                 int usl = -1;
                 if (!u_skipped &&
                     mj_is_cur_frame_slot_store(ir, &ir->ins[u], &usl) &&
@@ -1670,6 +1674,8 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                                    UINT16_MAX, -1, MJ_SPAN_ALLOC_SPILL);
             }
             if (ba->skip != NULL && ba->skip[k]) {
+                assert(!mj_store_decision_is_commit(
+                    mj_store_decision(snap_plan, b->id, k)));
                 continue;
             }
             /* Sync dirty pinned locals read or observed by ins[k] before lowering. */
@@ -3029,26 +3035,20 @@ mj_is_pinned_slot(const MJMethod *m, int slot)
     return 0;
 }
 
-static const uint8_t *
-mj_snap_skip_for_block(const MJEmitCtx *ec, uint32_t bi)
-{
-    if (ec->snap_plan.blocks != NULL && bi < ec->snap_plan.nblocks) {
-        return ec->snap_plan.blocks[bi].skip_ins;
-    }
-    return NULL;
-}
-
 /* Return 1 if own.Close at `k` in block `b` may invoke a deallocator that can
  * observe or mutate Frame.slots[], trigger GC, or run Python callbacks. */
 static int
-mj_close_may_observe_frame(const MJBlock *b, const uint8_t *skip, uint32_t k)
+mj_close_may_observe_frame(const MJBlock *b, const MJSnapBlockPlan *bp,
+                           const uint8_t *blk_skip, uint32_t k)
 {
     const _PyJitIR *ir = b->ir;
     const _PyJitIns *ins = &ir->ins[k];
     if (ins->op != _PyJIT_OP_own_Close) {
         return 0;
     }
-    if (skip != NULL && skip[k]) {
+    if (mj_store_decision_is_skipped(mj_block_store_decision(bp, k)) ||
+        (blk_skip != NULL && blk_skip[k]))
+    {
         return 0;
     }
     if (!_PyJitClose_MayInvokeDealloc(ins)) {
@@ -3089,10 +3089,13 @@ mj_close_may_observe_frame(const MJBlock *b, const uint8_t *skip, uint32_t k)
 }
 
 static int
-mj_op_clobbers_carry(const MJBlock *b, const uint8_t *skip, uint32_t k,
+mj_op_clobbers_carry(const MJBlock *b, const MJSnapBlockPlan *bp,
+                     const uint8_t *blk_skip, uint32_t k,
                      int is_frame_slot)
 {
-    if (skip != NULL && skip[k]) {
+    if (mj_store_decision_is_skipped(mj_block_store_decision(bp, k)) ||
+        (blk_skip != NULL && blk_skip[k]))
+    {
         return 0;
     }
     const _PyJitIns *ins = &b->ir->ins[k];
@@ -3102,7 +3105,7 @@ mj_op_clobbers_carry(const MJBlock *b, const uint8_t *skip, uint32_t k,
         return 1;
     }
     if (ins->op == _PyJIT_OP_own_Close) {
-        return is_frame_slot && mj_close_may_observe_frame(b, skip, k);
+        return is_frame_slot && mj_close_may_observe_frame(b, bp, blk_skip, k);
     }
     return 0;
 }
@@ -3114,7 +3117,7 @@ mj_collect_leading_loads(const MJEmitCtx *ec, const MJBlock *b,
                          uint16_t *lead_ins)
 {
     const MJMethod *m = ec->m;
-    const uint8_t *snap_skip = mj_snap_skip_for_block(ec, b->id);
+    const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, b->id);
     const uint8_t *blk_skip = (ec->ballocs != NULL) ? ec->ballocs[b->id].skip : NULL;
     int nlead = 0;
     const _PyJitIR *ir = b->ir;
@@ -3155,16 +3158,17 @@ mj_collect_leading_loads(const MJEmitCtx *ec, const MJBlock *b,
     int fixed_fslots_clobbered = 0;
     int all_fslots_clobbered = 0;
     for (uint32_t k = 0; k < ir->nins && nlead < MJ_MAX_CARRY_CANDS; k++) {
-        if ((snap_skip != NULL && snap_skip[k]) ||
-            (blk_skip != NULL && blk_skip[k])) {
+        if (mj_store_decision_is_skipped(mj_block_store_decision(bp, k)) ||
+            (blk_skip != NULL && blk_skip[k]))
+        {
             continue;
         }
         const _PyJitIns *ins = &ir->ins[k];
-        if (mj_op_clobbers_carry(b, snap_skip, k, 0)) {
+        if (mj_op_clobbers_carry(b, bp, blk_skip, k, 0)) {
             break;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
-            if (mj_close_may_observe_frame(b, snap_skip, k)) {
+            if (mj_close_may_observe_frame(b, bp, blk_skip, k)) {
                 /* Deallocators can mutate f_locals (< nfixed), never private temps. */
                 fixed_fslots_clobbered = 1;
             }
@@ -3253,16 +3257,16 @@ mj_fslot_overwritten_before_observe(const MJEmitCtx *ec, const MJBlock *b,
         return 0;
     }
     const _PyJitIR *ir = b->ir;
-    const uint8_t *snap_skip = mj_snap_skip_for_block(ec, b->id);
+    const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, b->id);
     const uint8_t *blk_skip = (ec->ballocs != NULL) ? ec->ballocs[b->id].skip : NULL;
     int saw_guard = 0;
     uint32_t last_guard_k = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (snap_skip != NULL && snap_skip[k]) {
+        if (mj_store_decision_is_skipped(mj_block_store_decision(bp, k))) {
             int ssl = -1;
             if (mj_is_cur_frame_slot_store(ir, ins, &ssl) && ssl == (int)fslot) {
-                /* snap.c already manages intra-block deferral for fslot here. */
+                /* snap.c already manages intra-block deferral/elision for fslot here. */
                 return 0;
             }
             continue;
@@ -3291,7 +3295,7 @@ mj_fslot_overwritten_before_observe(const MJEmitCtx *ec, const MJBlock *b,
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
-            if (mj_close_may_observe_frame(b, snap_skip, k)) {
+            if (mj_close_may_observe_frame(b, bp, NULL, k)) {
                 return 0;
             }
             if (skip_load_k != UINT32_MAX && ins->nargs >= 1 &&
@@ -3353,29 +3357,8 @@ mj_fslot_overwritten_before_observe(const MJEmitCtx *ec, const MJBlock *b,
 }
 
 static int
-mj_pred_has_snap_skipped_store(const _PyJitIR *ir, const uint8_t *snap_skip,
-                               uint32_t store_k, uint16_t fslot)
-{
-    if (snap_skip == NULL) {
-        return 0;
-    }
-    for (uint32_t j = 0; j < store_k; j++) {
-        if (!snap_skip[j]) {
-            continue;
-        }
-        int jsl = -1;
-        if (mj_is_cur_frame_slot_store(ir, &ir->ins[j], &jsl) &&
-            jsl == (int)fslot)
-        {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int
 mj_pred_store_starts_zero(const MJBlock *pb, const uint64_t kz_in[2],
-                          const uint8_t *psnap_skip, const uint8_t *pblk_skip,
+                          const MJSnapBlockPlan *pbp, const uint8_t *pblk_skip,
                           int nfixed, uint32_t store_k, uint16_t fslot)
 {
     if (kz_in == NULL || (int)fslot < nfixed || fslot >= MJ_DEAD_STORE_SLOTS) {
@@ -3384,7 +3367,7 @@ mj_pred_store_starts_zero(const MJBlock *pb, const uint64_t kz_in[2],
     uint64_t cur_kz[2] = {kz_in[0], kz_in[1]};
     const _PyJitIR *pir = pb->ir;
     for (uint32_t k = 0; k < store_k; k++) {
-        if ((psnap_skip != NULL && psnap_skip[k]) ||
+        if (mj_store_decision_is_skipped(mj_block_store_decision(pbp, k)) ||
             (pblk_skip != NULL && pblk_skip[k]))
         {
             continue;
@@ -3395,7 +3378,7 @@ mj_pred_store_starts_zero(const MJBlock *pb, const uint64_t kz_in[2],
 }
 
 static int
-mj_pred_ref_safe_after_store(const MJBlock *pb, const uint8_t *psnap_skip,
+mj_pred_ref_safe_after_store(const MJBlock *pb, const MJSnapBlockPlan *pbp,
                              uint32_t pk, _PyJitRef v, int saw_close_after,
                              int v_pinned, int vsl)
 {
@@ -3404,7 +3387,7 @@ mj_pred_ref_safe_after_store(const MJBlock *pb, const uint8_t *psnap_skip,
     }
     const _PyJitIR *pir = pb->ir;
     for (uint32_t ck = pk + 1; ck < pir->nins; ck++) {
-        if (psnap_skip != NULL && psnap_skip[ck]) {
+        if (mj_store_decision_is_skipped(mj_block_store_decision(pbp, ck))) {
             continue;
         }
         const _PyJitIns *cins = &pir->ins[ck];
@@ -3416,7 +3399,7 @@ mj_pred_ref_safe_after_store(const MJBlock *pb, const uint8_t *psnap_skip,
         if (v_pinned) {
             int csl = -1;
             if ((mj_is_cur_frame_slot_store(pir, cins, &csl) && csl == vsl) ||
-                mj_close_may_observe_frame(pb, psnap_skip, ck))
+                mj_close_may_observe_frame(pb, pbp, NULL, ck))
             {
                 return 0;
             }
@@ -3445,17 +3428,18 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
     int nfixed = (ec->m->code != NULL) ? _PyCode_IRFixed(ec->m->code) : MJ_DEAD_STORE_SLOTS;
     int b_cls = _PyJitCodegen_Class(b->ir, load_ins);
     const _PyJitIR *pir = pb->ir;
-    const uint8_t *psnap_skip = mj_snap_skip_for_block(ec, (uint32_t)p);
+    const MJSnapBlockPlan *pbp = mj_snap_block_plan(&ec->snap_plan, (uint32_t)p);
     const uint8_t *pblk_skip = (ec->ballocs != NULL) ? ec->ballocs[p].skip : NULL;
     int pred_obs_after = 0;
     int saw_close_after = 0;
     for (int32_t pk = (int32_t)pir->nins - 1; pk >= 0; pk--) {
-        if (psnap_skip != NULL && psnap_skip[pk]) {
+        MJStoreDecision pdec = mj_block_store_decision(pbp, (uint32_t)pk);
+        if (mj_store_decision_is_skipped(pdec)) {
             int psl = -1;
             if (mj_is_cur_frame_slot_store(pir, &pir->ins[pk], &psl) &&
                 psl == (int)fslot)
             {
-                /* snap.c already skipped this store in predecessor. */
+                /* snap.c already deferred/elided this store in predecessor. */
                 return 0;
             }
             continue;
@@ -3464,11 +3448,11 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
             continue;
         }
         const _PyJitIns *pins = &pir->ins[pk];
-        if (mj_op_clobbers_carry(pb, psnap_skip, (uint32_t)pk, 0)) {
+        if (mj_op_clobbers_carry(pb, pbp, pblk_skip, (uint32_t)pk, 0)) {
             break;
         }
         if (pins->op == _PyJIT_OP_own_Close) {
-            int obs = mj_close_may_observe_frame(pb, psnap_skip, (uint32_t)pk);
+            int obs = mj_close_may_observe_frame(pb, pbp, pblk_skip, (uint32_t)pk);
             if ((int)fslot < nfixed && obs) {
                 break;
             }
@@ -3496,7 +3480,7 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
                 int v_pinned = (v < (uint32_t)pk &&
                                 mj_is_cur_frame_slot_load(pir, &pir->ins[v], &vsl) &&
                                 mj_is_pinned_slot(ec->m, vsl));
-                if (!mj_pred_ref_safe_after_store(pb, psnap_skip, (uint32_t)pk,
+                if (!mj_pred_ref_safe_after_store(pb, pbp, (uint32_t)pk,
                                                   v, saw_close_after, v_pinned, vsl))
                 {
                     return 0;
@@ -3517,15 +3501,14 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
                                     (pb->term == MJ_TERM_JUMP || branch_other_ok) &&
                                     !pb->fast_drain_after &&
                                     !pred_obs_after &&
-                                    !mj_pred_has_snap_skipped_store(
-                                        pir, psnap_skip, (uint32_t)pk, fslot) &&
+                                    !mj_store_decision_is_commit(pdec) &&
                                     (int)fslot >= nfixed &&
                                     fslot < MJ_DEAD_STORE_SLOTS &&
                                     !mj_is_pinned_slot(ec->m, (int)fslot));
                 *out_need_mem = can_drop_mem ? 0 : 1;
                 if (can_drop_mem && kz_in != NULL) {
                     *out_starts_zero = (uint8_t)mj_pred_store_starts_zero(
-                        pb, kz_in[p], psnap_skip, pblk_skip, nfixed,
+                        pb, kz_in[p], pbp, pblk_skip, nfixed,
                         (uint32_t)pk, fslot);
                 }
                 return 1;
@@ -3542,7 +3525,7 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
                 if (_PyJitCodegen_Class(pir, v) != b_cls) {
                     return 0;
                 }
-                if (!mj_pred_ref_safe_after_store(pb, psnap_skip, (uint32_t)pk,
+                if (!mj_pred_ref_safe_after_store(pb, pbp, (uint32_t)pk,
                                                   v, saw_close_after, 0, -1))
                 {
                     return 0;
@@ -3641,10 +3624,10 @@ mj_match_edge_carry(const MJEmitCtx *ec, const MJBlock *b, uint16_t load_ins,
         ? ((pb->succ[0] == (int32_t)b->id) ? pb->succ[1] : pb->succ[0])
         : -1;
     const _PyJitIR *pir = pb->ir;
-    const uint8_t *psnap_skip = mj_snap_skip_for_block(ec, (uint32_t)p);
+    const MJSnapBlockPlan *pbp = mj_snap_block_plan(&ec->snap_plan, (uint32_t)p);
     for (int32_t pk = (int32_t)pir->nins - 1; pk >= 0; pk--) {
         const _PyJitIns *pins = &pir->ins[pk];
-        if (mj_op_clobbers_carry(pb, psnap_skip, (uint32_t)pk, 0)) {
+        if (mj_op_clobbers_carry(pb, pbp, NULL, (uint32_t)pk, 0)) {
             break;
         }
         if (pins->op != _PyJIT_OP_trace_TplStore || pins->imm != sl) {
@@ -4000,6 +3983,37 @@ mj_forward_safe_temp_loads(MJEmitCtx *ec)
 }
 
 static void
+mj_snap_mark_forwarded_reclaim(MJEmitCtx *ec, uint32_t bi, uint32_t load_k,
+                               int sl)
+{
+    MJMethod *m = ec->m;
+    const _PyJitIR *ir = m->blocks[bi].ir;
+    const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, bi);
+    for (uint32_t u = load_k + 1; u < ir->nins; u++) {
+        MJStoreDecision dec = mj_block_store_decision(bp, u);
+        if (mj_store_decision_is_skipped(dec)) {
+            continue;
+        }
+        const _PyJitIns *uins = &ir->ins[u];
+        int usl = -1;
+        if (mj_is_cur_frame_slot_store(ir, uins, &usl)) {
+            if (usl == sl) {
+                (void)_PyMethodSnap_MarkCommitPoint(
+                    m, &ec->snap_plan, bi, u, MJ_STORE_F_RECLAIMS_OWNED);
+                return;
+            }
+            continue;
+        }
+        if (mj_is_cur_frame_slot_load(ir, uins, &usl) && usl == sl) {
+            return;
+        }
+        if (mj_ins_may_write_frame_slots(ir, uins)) {
+            return;
+        }
+    }
+}
+
+static void
 mj_forward_temp_slot_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
 {
     MJMethod *m = ec->m;
@@ -4019,12 +4033,12 @@ mj_forward_temp_slot_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
     if (!has_close) {
         return;
     }
-    const uint8_t *snap_skip = mj_snap_skip_for_block(ec, bi);
+    const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, bi);
     _PyJitRef slot_val[MJ_DEAD_STORE_SLOTS];
     uint32_t slot_k[MJ_DEAD_STORE_SLOTS];
     uint64_t live[2] = {0, 0};
     for (uint32_t k = 0; k < nins; k++) {
-        if (snap_skip != NULL && snap_skip[k]) {
+        if (mj_store_decision_is_skipped(mj_block_store_decision(bp, k))) {
             continue;
         }
         const _PyJitIns *ins = &ir->ins[k];
@@ -4071,7 +4085,22 @@ mj_forward_temp_slot_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
                         ir->homes[h].value = v;
                     }
                 }
+                if (bp != NULL && bp->homes != NULL) {
+                    MJSnapHome *mhs = ec->snap_plan.blocks[bi].homes;
+                    uint32_t nh = ec->snap_plan.blocks[bi].nhomes;
+                    for (uint32_t h = 0; h < nh; h++) {
+                        if (mhs[h].val == (_PyJitRef)k) {
+                            mhs[h].val = v;
+                        }
+                    }
+                }
                 bsk[k] = 1;
+                if ((mj_block_store_flags(bp, slot_k[sl]) &
+                     MJ_STORE_F_TRANSFERS_OWNED) != 0)
+                {
+                    mj_snap_mark_forwarded_reclaim(ec, bi, k, sl);
+                    bp = mj_snap_block_plan(&ec->snap_plan, bi);
+                }
             }
             continue;
         }
@@ -4947,7 +4976,7 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                         }
                         continue;
                     }
-                    if (mj_close_may_observe_frame(b, sk, (uint32_t)k) ||
+                    if (mj_close_may_observe_frame(b, NULL, sk, (uint32_t)k) ||
                         mj_ins_may_observe_frame(ir, ins))
                     {
                         in0 = in1 = 0;
@@ -4965,6 +4994,10 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
         }
     }
 
+    if (ec->snap_plan.blocks == NULL) {
+        return;
+    }
+
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!ec->reachable[bi] || m->blocks[bi].is_cold) {
             continue;
@@ -4975,65 +5008,7 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
             continue;
         }
         uint64_t ow0 = ow_out[bi][0], ow1 = ow_out[bi][1];
-        /* Precompute V66 owner tracking so we never skip a store that transfers
-         * or reclaims an owned SSA temp in this block. */
-        _PyJitRef owner_stack[512];
-        uint8_t reclaims_stack[512];
-        _PyJitRef *owner_of = (ir->nins <= 512)
-            ? owner_stack
-            : _PyJitZone_Alloc(&m->zone, (size_t)ir->nins * sizeof(_PyJitRef));
-        uint8_t *store_reclaims = (ir->nins <= 512)
-            ? reclaims_stack
-            : _PyJitZone_Alloc(&m->zone, (size_t)ir->nins);
-        if (owner_of == NULL || store_reclaims == NULL) {
-            continue;
-        }
-        _PyJitRef slot_owner[MJ_DEAD_STORE_SLOTS];
-        for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
-            slot_owner[s] = _PyJIT_NO_REF;
-        }
-        const uint8_t *cur_sk = ec->ballocs[bi].skip;
-        for (uint32_t fk = 0; fk < ir->nins; fk++) {
-            store_reclaims[fk] = 0;
-            const _PyJitIns *fins = &ir->ins[fk];
-            const _PyJitRef *fargs = _PyJitIR_Operands(ir, fins);
-            if (fins->rep == _PyJIT_REP_WORD && fins->own == _PyJIT_OWN_OWNED) {
-                owner_of[fk] = (_PyJitRef)fk;
-            }
-            else if ((fins->op == _PyJIT_OP_val_AsObject ||
-                      fins->op == _PyJIT_OP_val_FromObject) &&
-                     fins->nargs == 1 && fargs[0] < fk)
-            {
-                owner_of[fk] = owner_of[fargs[0]];
-            }
-            else {
-                owner_of[fk] = _PyJIT_NO_REF;
-            }
-            if (cur_sk != NULL && cur_sk[fk]) {
-                continue;
-            }
-            int fsl = -1;
-            if (mj_is_cur_frame_slot_store(ir, fins, &fsl)) {
-                _PyJitRef vo = (fargs[1] < fk) ? owner_of[fargs[1]] : _PyJIT_NO_REF;
-                if (fsl >= 0 && fsl < MJ_DEAD_STORE_SLOTS) {
-                    if (slot_owner[fsl] != _PyJIT_NO_REF && slot_owner[fsl] != vo) {
-                        store_reclaims[fk] = 1;
-                    }
-                    slot_owner[fsl] = vo;
-                }
-            }
-            else if (mj_is_cur_frame_slot_load(ir, fins, &fsl)) {
-                if (fsl >= 0 && fsl < MJ_DEAD_STORE_SLOTS) {
-                    slot_owner[fsl] = _PyJIT_NO_REF;
-                }
-            }
-            else if (mj_ins_may_write_frame_slots(ir, fins)) {
-                for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
-                    slot_owner[s] = _PyJIT_NO_REF;
-                }
-            }
-        }
-        const uint8_t *bsnap_skip = mj_snap_skip_for_block(ec, bi);
+        const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, bi);
         int b_skipped = 0;
         for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
             if (ec->ballocs[bi].skip != NULL && ec->ballocs[bi].skip[k]) {
@@ -5048,12 +5023,12 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                 if (sl >= 0 && sl < 128) {
                     uint64_t bit = UINT64_C(1) << (sl & 63);
                     uint64_t cur = (sl < 64) ? ow0 : ow1;
-                    _PyJitRef vr = _PyJitIR_Operands(ir, ins)[1];
-                    _PyJitRef vo = (vr < (uint32_t)k) ? owner_of[vr] : _PyJIT_NO_REF;
+                    MJStoreDecision dec = mj_block_store_decision(bp, (uint32_t)k);
+                    uint8_t sflags = mj_block_store_flags(bp, (uint32_t)k);
                     if ((cur & bit) != 0 && !mj_is_pinned_slot(m, sl) &&
-                        !store_reclaims[k] && vo == _PyJIT_NO_REF &&
-                        !mj_pred_has_snap_skipped_store(
-                            ir, bsnap_skip, (uint32_t)k, (uint16_t)sl))
+                        dec == MJ_STORE_NORMAL &&
+                        (sflags & (MJ_STORE_F_TRANSFERS_OWNED |
+                                   MJ_STORE_F_RECLAIMS_OWNED)) == 0)
                     {
                         uint8_t *sk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], ir->nins);
                         if (sk != NULL) {
@@ -5084,7 +5059,7 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                 }
                 continue;
             }
-            if (mj_close_may_observe_frame(b, ec->ballocs[bi].skip, (uint32_t)k) ||
+            if (mj_close_may_observe_frame(b, NULL, ec->ballocs[bi].skip, (uint32_t)k) ||
                 mj_ins_may_observe_frame(ir, ins))
             {
                 break;
@@ -5092,6 +5067,115 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
         }
         if (b_skipped) {
             mj_skip_dead_pure_ops(ec, bi);
+        }
+    }
+}
+
+/* Intra-block dead/redundant frame-store elimination for blocks carrying
+ * MJ_STORE_COMMIT_POINT decisions: preserves every commit-point store on the
+ * hot path while still eliding overwritten/same-value MJ_STORE_NORMAL stores. */
+static void
+mj_mark_dead_frame_stores_respecting_commits(MJEmitCtx *ec, uint32_t bi)
+{
+    MJMethod *m = ec->m;
+    const _PyJitIR *ir = m->blocks[bi].ir;
+    uint32_t nins = ir->nins;
+    if (nins < 2) {
+        return;
+    }
+    const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, bi);
+    if (bp == NULL || bp->ncommits == 0) {
+        _PyMethodJit_MarkDeadFrameStores(&m->zone, ir, &ec->ballocs[bi].skip);
+        return;
+    }
+    uint64_t overwritten[2] = {0, 0};
+    int nstores = 0;
+    int nloads = 0;
+    for (int32_t k = (int32_t)nins - 1; k >= 0; k--) {
+        if (ec->ballocs[bi].skip != NULL && ec->ballocs[bi].skip[k]) {
+            continue;
+        }
+        const _PyJitIns *ins = &ir->ins[k];
+        int slot = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
+            nstores++;
+            if (ins->snap != _PyJIT_NO_SNAP) {
+                overwritten[0] = 0;
+                overwritten[1] = 0;
+            }
+            uint64_t bit = UINT64_C(1) << (slot & 63);
+            MJStoreDecision dec = mj_block_store_decision(bp, (uint32_t)k);
+            if ((overwritten[slot >> 6] & bit) && !mj_store_decision_is_commit(dec)) {
+                uint8_t *sk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], nins);
+                if (sk != NULL) {
+                    sk[k] = 1;
+                }
+            }
+            else {
+                overwritten[slot >> 6] |= bit;
+            }
+            continue;
+        }
+        if (mj_is_cur_frame_slot_load(ir, ins, &slot)) {
+            nloads++;
+            if (overwritten[0] | overwritten[1]) {
+                if (ins->snap != _PyJIT_NO_SNAP) {
+                    overwritten[0] = 0;
+                    overwritten[1] = 0;
+                }
+                else {
+                    overwritten[slot >> 6] &= ~(UINT64_C(1) << (slot & 63));
+                }
+            }
+            continue;
+        }
+        if ((overwritten[0] | overwritten[1]) && mj_ins_may_observe_frame(ir, ins)) {
+            overwritten[0] = 0;
+            overwritten[1] = 0;
+        }
+    }
+    if (nstores == 0 || (nstores == 1 && nloads == 0)) {
+        return;
+    }
+    uint64_t known[2] = {0, 0};
+    _PyJitRef slot_val[MJ_DEAD_STORE_SLOTS];
+    for (uint32_t k = 0; k < nins; k++) {
+        if (ec->ballocs[bi].skip != NULL && ec->ballocs[bi].skip[k]) {
+            continue;
+        }
+        const _PyJitIns *ins = &ir->ins[k];
+        int slot = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &slot)) {
+            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            uint64_t bit = UINT64_C(1) << (slot & 63);
+            MJStoreDecision dec = mj_block_store_decision(bp, k);
+            if ((known[slot >> 6] & bit) && !mj_store_decision_is_commit(dec)) {
+                _PyJitRef prev = slot_val[slot];
+                if (prev == val ||
+                    (prev < nins && val < nins &&
+                     _PyJitOp_IsConst(ir->ins[prev].op) &&
+                     _PyJitOp_IsConst(ir->ins[val].op) &&
+                     ir->ins[prev].imm == ir->ins[val].imm))
+                {
+                    uint8_t *sk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], nins);
+                    if (sk != NULL) {
+                        sk[k] = 1;
+                    }
+                    continue;
+                }
+            }
+            slot_val[slot] = val;
+            known[slot >> 6] |= bit;
+            continue;
+        }
+        if (mj_is_cur_frame_slot_load(ir, ins, &slot)) {
+            slot_val[slot] = (_PyJitRef)k;
+            known[slot >> 6] |= UINT64_C(1) << (slot & 63);
+            continue;
+        }
+        if ((known[0] | known[1]) && _PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+            known[0] = 0;
+            known[1] = 0;
         }
     }
 }
@@ -5171,6 +5255,11 @@ mj_carry_attach_snap_homes(MJEmitCtx *ec, uint32_t bi, uint16_t fslot,
             }
             ir->homes = more;
             ir->homes_cap = want;
+        }
+        if (_PyMethodSnap_AppendCarryHome(
+                m, &ec->snap_plan, bi, g, fslot, load_ref) < 0)
+        {
+            return 0;
         }
         uint32_t dst_off = ir->nhomes;
         if (s->nhomes > 0) {
@@ -5253,8 +5342,7 @@ mj_finalize_block_carries(MJEmitCtx *ec, uint32_t bi, uint8_t kept)
         if (bsk[ow_k] || ow_ins->snap != _PyJIT_NO_SNAP ||
             !mj_is_cur_frame_slot_store(ir, ow_ins, &ow_sl) ||
             ow_sl != (int)cy->tpl_slot[j] ||
-            mj_pred_has_snap_skipped_store(
-                ir, mj_snap_skip_for_block(ec, bi), ow_k, cy->tpl_slot[j]))
+            mj_store_decision(&ec->snap_plan, bi, ow_k) != MJ_STORE_NORMAL)
         {
             continue;
         }
@@ -5369,7 +5457,7 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
         }
         const _PyJitIR *ir = m->blocks[bi].ir;
         if (ir->nins > 0) {
-            _PyMethodJit_MarkDeadFrameStores(&m->zone, ir, &ec->ballocs[bi].skip);
+            mj_mark_dead_frame_stores_respecting_commits(ec, bi);
             mj_mark_dead_tpl_stores(ec, bi);
             mj_skip_dead_pure_ops(ec, bi);
         }
@@ -5381,7 +5469,7 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
     /* Verifier V60: pre-emission validation of finalized edge-carry skip plan.
      * Any carried frame slot whose predecessor memory store is skipped
      * (!need_mem) must have a valid overwrite before any frame observer and
-     * must not be the commit point for a snap-deferred earlier store. */
+     * must not be an MJ_STORE_COMMIT_POINT. */
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!ec->reachable[bi] || !ec->carries[bi].active) {
             continue;
@@ -5398,11 +5486,34 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
                     assert(mj_fslot_overwritten_before_observe(
                         ec, b, (uint32_t)cy->load_ins[j], cy->tpl_slot[j],
                         0, 0, NULL, NULL));
-                    assert(!mj_pred_has_snap_skipped_store(
-                        m->blocks[ce->pred].ir,
-                        mj_snap_skip_for_block(ec, (uint32_t)ce->pred),
-                        ce->store_ins[j], cy->tpl_slot[j]));
+                    assert(!mj_store_decision_is_commit(
+                        mj_store_decision(&ec->snap_plan,
+                                          (uint32_t)ce->pred,
+                                          ce->store_ins[j])));
                 }
+            }
+        }
+    }
+    /* Verify MJStoreDecision hot-path invariants directly after edge-carry
+     * and intra/cross-block DSE: every MJ_STORE_COMMIT_POINT must remain
+     * emitted, and every deferred/redundant decision must be skipped. */
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        const MJSnapBlockPlan *bp = mj_snap_block_plan(&ec->snap_plan, bi);
+        if (bp == NULL || bp->decisions == NULL) {
+            continue;
+        }
+        const _PyJitIR *ir = m->blocks[bi].ir;
+        const uint8_t *sk = ec->ballocs[bi].skip;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            MJStoreDecision dec = (MJStoreDecision)bp->decisions[k];
+            if (dec == MJ_STORE_COMMIT_POINT) {
+                assert(sk == NULL || !sk[k]);
+            }
+            else if (mj_store_decision_is_skipped(dec)) {
+                assert(sk != NULL && sk[k]);
             }
         }
     }
@@ -6348,7 +6459,7 @@ mj_build_block_carry_hints(const MJEmitCtx *ec, uint32_t bi,
 }
 
 static void
-mj_apply_snap_skips(MJEmitCtx *ec)
+mj_apply_snap_decisions(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
     const MJSnapPlan *plan = &ec->snap_plan;
@@ -6358,7 +6469,7 @@ mj_apply_snap_skips(MJEmitCtx *ec)
     uint32_t nb = plan->nblocks < m->nblocks ? plan->nblocks : m->nblocks;
     for (uint32_t bi = 0; bi < nb; bi++) {
         const MJSnapBlockPlan *bp = &plan->blocks[bi];
-        if (bp->skip_ins == NULL || bp->nskipped == 0) {
+        if (bp->decisions == NULL || bp->nskipped == 0) {
             continue;
         }
         MJBlock *b = &m->blocks[bi];
@@ -6372,12 +6483,14 @@ mj_apply_snap_skips(MJEmitCtx *ec)
             return;
         }
         for (uint32_t k = 0; k < ir->nins; k++) {
-            if (!bp->skip_ins[k] || sk[k]) {
+            MJStoreDecision dec = (MJStoreDecision)bp->decisions[k];
+            if (!mj_store_decision_is_skipped(dec) || sk[k]) {
                 continue;
             }
             sk[k] = 1;
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_own_Close) {
+                assert(dec == MJ_STORE_ELIDED_REDUNDANT);
                 b->annot_flags |= MJ_ANNOT_F_RC_ELIDED;
                 m->rc_ops_elided++;
                 /* If the closed value was a single-use Frame.slots load, skip
@@ -6718,7 +6831,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     c->reserved_gprs = base_reserved;
 
     if (m->tier != MJ_TIER_BASELINE) {
-        mj_apply_snap_skips(ec);
+        mj_apply_snap_decisions(ec);
         mj_validate_carries_and_skips(ec, pin_tstate, pin_frame);
     }
     mj_compact_tpl_slots(ec);

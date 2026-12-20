@@ -1,0 +1,154 @@
+# Authoritative machine-checkable PyJIT CPython divergence contract.
+# Synchronized 1:1 with pyjit/DIVERGENCES.md and verified by
+# Tools/pyjit/check_divergences.py.
+
+schema_version = 1
+default_action = "fail"
+internal_pyjit_waivers = false
+pyjit_modes = [
+    "JIT=off",
+    "JIT=on TRACE=on",
+    "JIT=always",
+    "TRACE=always",
+    "TRACE=exits",
+    "TRACE=deopt",
+]
+
+[tier_a]
+waivers_allowed = false
+guarantees = [
+    "language_value_exception_try_except_star_finally_context_manager_semantics",
+    "observer_event_kind_multiplicity_and_causal_ordering_after_activation",
+    "coverage_line_branch_left_branch_right_and_jump_offsets",
+    "jump_safety_ceiling_never_accept_what_cpython_rejects",
+    "ordinary_pdb_and_sys_settrace_jumps",
+]
+
+[[divergences]]
+id = "DIV-MON-001"
+status = "accepted"
+tier = "B"
+category = "monitoring"
+rationale = "Register-IR lowering fuses stack bytecode and omits CPython inline CACHE units; reporting the register-IR word offset avoids brittle runtime bytecode offset scans while preserving full line, event, and exception semantics."
+scope = "Word-granular byte offsets for exception-class sys.monitoring events (RAISE, RERAISE, PY_UNWIND, PY_THROW, EXCEPTION_HANDLED, STOP_ITERATION, C_RAISE) within the same semantic register-IR word or inline cache span; must remain 100% mode-consistent across all PyJIT tiers."
+normalizer = "mon_word_offset"
+events = [
+    "RAISE",
+    "RERAISE",
+    "PY_UNWIND",
+    "PY_THROW",
+    "EXCEPTION_HANDLED",
+    "STOP_ITERATION",
+    "C_RAISE",
+]
+invariants = [
+    "mode_consistent_across_all_pyjit_tiers",
+    "same_event_kind_count_and_order",
+    "same_code_object_and_co_lines_line",
+    "same_semantic_ir_word",
+    "same_exception_identity",
+    "valid_even_co_code_offset",
+    "never_applies_to_line_branch_or_jump_events",
+]
+removed_symbols = []
+tests = [
+    "test.test_arch_p1b_divergences",
+]
+
+[[divergences]]
+id = "DIV-JUMP-001"
+status = "accepted"
+tier = "B"
+category = "frame_jump"
+rationale = "Register-IR frames track explicit per-slot ownership rather than untyped evaluation-stack depth; conservatively refusing exotic cross-scope jumps and re-entrant warning self-redirects avoids fabricating owners or corrupting frame state."
+scope = "Conservative ValueError('PyJIT DIV-JUMP-001: ...') refusal of exotic cross-scope frame.f_lineno jumps (sibling with/async with body jumps, sibling except* jumps, FOR_ITER header-to-body jumps, and re-entrant warnings.showwarning self-redirect loops). Refusal must leave frame state, exception stack, and context managers completely atomic and unmodified."
+normalizer = "jump_conservative_refusal"
+error_prefix = "PyJIT DIV-JUMP-001:"
+jump_kinds = [
+    "sibling_with_body",
+    "sibling_async_with_body",
+    "sibling_except_star",
+    "for_header_to_body",
+    "warning_self_redirect",
+]
+invariants = [
+    "raises_value_error_with_div_jump_001_prefix",
+    "atomic_unmodified_frame_exception_and_context_manager_state",
+    "never_accepts_jump_that_cpython_rejects",
+    "ordinary_pdb_and_settrace_jumps_preserved",
+]
+removed_symbols = []
+tests = [
+    "test.test_arch_p1b_divergences",
+    "test.test_sys_settrace",
+]
+
+[[divergences]]
+id = "DIV-VAL-001"
+status = "accepted"
+tier = "B"
+category = "value_representation"
+rationale = "Canonical 8-byte NaN-boxed PyValue words store 51-bit signed integers and IEEE-754 floats inline without heap PyObject headers or reference counts."
+scope = "id(), is, sys.getrefcount(), and gc.get_referents() results on inline unboxed int51 and float values. Value equality, hashing, type(), and distinct computed NaNs must remain CPython-faithful."
+normalizer = "inline_scalar_identity"
+scalar_kinds = [
+    "int51",
+    "float",
+]
+introspection_ops = [
+    "id",
+    "is",
+    "getrefcount",
+    "get_referents",
+]
+invariants = [
+    "value_equality_preserved",
+    "hash_and_type_preserved",
+    "distinct_computed_nans_remain_distinct",
+]
+removed_symbols = []
+tests = [
+    "test.test_arch_p1b_divergences",
+]
+
+[[divergences]]
+id = "DIV-GC-001"
+status = "accepted"
+tier = "B"
+category = "gc_finalization"
+rationale = "Headerless mimalloc-backed cyclic GC schedules cycle collection differently from CPython generational counters, and register-IR frame teardown retires local slots in register order rather than CPython localsplus order."
+scope = "Cyclic GC collection timing and unspecified function-exit local-variable __del__ teardown slot order. Non-cyclic immediate refcount destruction remains synchronous at word drain boundaries."
+normalizer = "gc_and_teardown_order"
+gc_kinds = [
+    "cyclic_gc_timing",
+    "frame_exit_local_teardown",
+]
+invariants = [
+    "noncyclic_refcount_destruction_remains_synchronous",
+    "no_reachable_object_collected",
+    "no_duplicate_finalizer_invocation",
+    "same_finalized_multiset_on_frame_exit_and_post_collect",
+]
+removed_symbols = []
+tests = [
+    "test.test_arch_p1b_divergences",
+]
+
+[[divergences]]
+id = "DIV-LIMIT-001"
+status = "accepted"
+tier = "B"
+category = "ir_limits"
+rationale = "Register-IR instructions encode frame slot operands in 12-bit fields, bounding per-function register slots to IR_MAX_SLOTS = 4095."
+scope = "Per-function register-IR local and temporary slot ceiling (IR_MAX_SLOTS = 4095 distinct local variables/slots), raising RuntimeError cleanly when exceeded."
+normalizer = "ir_slot_limit"
+limit_value = 4095
+invariants = [
+    "functions_up_to_4095_slots_succeed",
+    "exceeding_4095_slots_raises_clean_runtime_error_naming_limit",
+    "no_crash_or_state_corruption",
+]
+removed_symbols = []
+tests = [
+    "test.test_arch_p1b_divergences",
+]

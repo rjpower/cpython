@@ -3132,6 +3132,31 @@ inl_plan_has_deferred_unpack(const MJInlinePlan *plan)
     return 0;
 }
 
+/* Mode-0 borrowed virtual frames do not own parameter references, so
+ * LocalDelete on a parameter slot only clears the borrowed vslot and defers
+ * any synchronous __del__ side effect past the inlined callee body.  Require
+ * Mode-1 (owned virtual frame) so del param closes and drains synchronously
+ * inside the callee. */
+static int
+inl_plan_has_mode0_param_delete(const MJInlinePlan *plan)
+{
+    if (plan->use_owned) {
+        return 0;
+    }
+    const _PyCodeExec *exec = plan->exec;
+    for (uint32_t cw = plan->start_w; cw < exec->nwords; ) {
+        uint32_t wl = plan->wlen[cw] ? plan->wlen[cw] : 1u;
+        if (plan->reach[cw] && !plan->mat_only[cw] &&
+            plan->eff_handler[cw] == ROP_HANDLER_LocalDelete_Checked &&
+            IR_A(exec->words[cw]) < (uint32_t)plan->total_params)
+        {
+            return 1;
+        }
+        cw += wl;
+    }
+    return 0;
+}
+
 int
 _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
                                        uint32_t call_w, int call_handler,
@@ -3158,6 +3183,7 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
     if (!plan->use_owned) {
         tried_mode0 = 1;
         if (analyze_callee_cfg(plan, depth, ancestors, 0, 0) &&
+            !inl_plan_has_mode0_param_delete(plan) &&
             (depth < 2 ||
              (depth < MJ_INLINE_MAX_DEPTH && plan->hot_words <= 32u &&
               plan->nwrites <= 1) ||

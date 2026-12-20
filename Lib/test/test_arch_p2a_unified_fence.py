@@ -464,6 +464,44 @@ class UnifiedObserverFenceTests(unittest.TestCase):
             [("caller", 2), ("caller", 3), ("caller", 1), ("callee", 1)],
         )
 
+    def test_inlined_callee_param_del_requires_mode1_sync_del(self):
+        """An otherwise pure callee executing `del param` must require Mode-1
+        inlining so __del__ runs synchronously inside the callee (before the
+        following callee statements) rather than deferring to caller commit."""
+        m, E = sys.monitoring, sys.monitoring.events
+        t = self._use_tool("p2a_inline_param_del")
+        ev = []
+        armed = [False]
+
+        class V:
+            def __del__(self):
+                if armed[0]:
+                    armed[0] = False
+                    m.set_events(t, E.LINE)
+
+        def callee(v, x):
+            del v
+            y = x + 1
+            return y
+
+        def caller(i):
+            r = callee(V(), i)
+            z = r * 2
+            return z
+
+        m.register_callback(
+            t, E.LINE,
+            lambda c, ln: ev.append((c.co_name, ln - c.co_firstlineno))
+            if c in (callee.__code__, caller.__code__) else None,
+        )
+        for i in range(200):
+            armed[0] = (i == 195)
+            self.assertEqual(caller(i), (i + 1) * 2)
+        self.assertEqual(
+            ev[:4],
+            [("callee", 2), ("callee", 3), ("caller", 2), ("caller", 3)],
+        )
+
     def test_weakref_callback_del_monitoring(self):
         """Weakref callback on del obj inside hot loop enables monitoring."""
         m, E = sys.monitoring, sys.monitoring.events

@@ -2265,19 +2265,26 @@ emit_term_materialize(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     _PyTraceCallLayout layout;
     (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_MaterializeInlined,
                              &_PyMethodTarget_MaterializeSig, args, NULL, &layout);
+    int drain_resume =
+        (md->flags & (MJ_MAT_F_DRAIN | MJ_MAT_F_RAISE | MJ_MAT_F_MISS)) ==
+        MJ_MAT_F_DRAIN;
     if (m->has_fast_entry) {
         emit_test_fast_mode_eq(&c->a, m->fast_mode_off, 0);
         uint32_t tail = a64_b_cond_fwd(&c->a, A64_CC_EQ);
         MJFastBailKind bk = (md->flags & MJ_MAT_F_RAISE)
             ? MJ_BAIL_RAISE
-            : ((md->flags & MJ_MAT_F_MISS) ? MJ_BAIL_MISS : MJ_BAIL_INTERPRET);
+            : (drain_resume
+               ? MJ_BAIL_REDIRECT
+               : ((md->flags & MJ_MAT_F_MISS) ? MJ_BAIL_MISS : MJ_BAIL_INTERPRET));
         emit_fast_bail_ret(c, tramps, bk);
         a64_patch_fwd(&c->a, tail);
     }
     a64_mov_rr(&c->a, TAIL_ARG(1), A64_X0);
     a64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
-    a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1),
-             (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+    int32_t pc_off = drain_resume
+        ? (int32_t)offsetof(_PyInterpreterFrame, return_pc)
+        : (int32_t)offsetof(_PyInterpreterFrame, instr_ptr);
+    a64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), pc_off, 8, 0);
     if (md->flags & MJ_MAT_F_RAISE) {
         a64_mov_imm(&c->a, TAIL_ARG(3), 0);
         emit_mj_epilogue(c, m);

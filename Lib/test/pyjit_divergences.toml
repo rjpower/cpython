@@ -55,6 +55,9 @@ removed_symbols = [
     "caller_raise_offset",
     "_Py_call_instrumentation_caller_raise",
     "monitor_caller_raise",
+    "mj_close_can_switch",
+    "jit_direct_activation_enter",
+    "jit_direct_activation_leave",
 ]
 tests = [
     "test.test_arch_p1b_divergences",

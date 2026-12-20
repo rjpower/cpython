@@ -180,76 +180,89 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
                       uint32_t resume_cw, uint32_t raise_entry,
                       uint64_t *vframe)
 {
+    _PyInterpreterFrame *child;
     if (flags & MJ_MAT_F_SYNC_CORO) {
-        return _PyMethodJit_MaterializeCoro(
+        child = _PyMethodJit_MaterializeCoro(
             tstate, caller, callee_exec, call_w,
             (flags & MJ_MAT_F_FN_OWNED) != 0,
             (flags & MJ_MAT_F_BOUND_OWNED) != 0,
             (flags & MJ_MAT_F_RAISE) != 0,
-            (flags & MJ_MAT_F_DRAIN) != 0,
+            0,
             resume_cw, raise_entry, vframe);
     }
-    PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
-    if (!(flags & MJ_MAT_F_FN_OWNED)) {
-        func_val = PyValue_DUP(func_val);
-    }
-    if (flags & MJ_MAT_F_BOUND_OWNED) {
-        PyValue bound_val = _PyValue_FromTransferWord(vframe[1]);
-        PyValue_XCLOSE(bound_val);
-    }
-
-    assert(_PyThreadState_HasFrameSpace(
-        tstate, _PyFrame_NumSlotsForCodeObject(callee_exec->code)));
-    _PyInterpreterFrame *child = _PyFrame_Materialize(
-        tstate, caller, func_val, callee_exec);
-    caller->instr_ptr = caller->ir_words + call_w;
-    caller->return_slot = (flags & MJ_MAT_F_IS_INIT)
-        ? (uint16_t)_PyFrame_DiscardSlot(caller)
-        : return_slot;
-    caller->return_pc = (flags & MJ_MAT_F_IS_INIT)
-        ? IR_COMPLETE_HEAD
-        : (caller->ir_words + ret_w);
-
-    int nslots = _PyFrame_NumSlotsForCodeObject(callee_exec->code);
-    int cfirst = (int)callee_exec->const_first;
-    int cend = cfirst + (int)callee_exec->nconst;
-    PyValue *cslots = _PyFrame_Slots(child);
-    for (int s = 0; s < nslots; s++) {
-        if (s >= cfirst && s < cend) {
-            continue;
+    else {
+        PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
+        if (!(flags & MJ_MAT_F_FN_OWNED)) {
+            func_val = PyValue_DUP(func_val);
         }
-        cslots[s] = _PyValue_FromTransferWord(vframe[2 + s]);
-    }
-    child->instr_ptr = child->ir_words + resume_cw;
-    tstate->current_frame = child;
+        if (flags & MJ_MAT_F_BOUND_OWNED) {
+            PyValue bound_val = _PyValue_FromTransferWord(vframe[1]);
+            PyValue_XCLOSE(bound_val);
+        }
 
-    if (flags & MJ_MAT_F_RAISE) {
-        _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
-        act->exit_next = child->ir_words + resume_cw;
-        act->exit_entry = raise_entry;
+        assert(_PyThreadState_HasFrameSpace(
+            tstate, _PyFrame_NumSlotsForCodeObject(callee_exec->code)));
+        child = _PyFrame_Materialize(
+            tstate, caller, func_val, callee_exec);
+        caller->instr_ptr = caller->ir_words + call_w;
+        caller->return_slot = (flags & MJ_MAT_F_IS_INIT)
+            ? (uint16_t)_PyFrame_DiscardSlot(caller)
+            : return_slot;
+        caller->return_pc = (flags & MJ_MAT_F_IS_INIT)
+            ? IR_COMPLETE_HEAD
+            : (caller->ir_words + ret_w);
+
+        int nslots = _PyFrame_NumSlotsForCodeObject(callee_exec->code);
+        int cfirst = (int)callee_exec->const_first;
+        int cend = cfirst + (int)callee_exec->nconst;
+        PyValue *cslots = _PyFrame_Slots(child);
+        for (int s = 0; s < nslots; s++) {
+            if (s >= cfirst && s < cend) {
+                continue;
+            }
+            cslots[s] = _PyValue_FromTransferWord(vframe[2 + s]);
+        }
+        child->instr_ptr = child->ir_words + resume_cw;
+        tstate->current_frame = child;
+
+        if (flags & MJ_MAT_F_RAISE) {
+            _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
+            act->exit_next = child->ir_words + resume_cw;
+            act->exit_entry = raise_entry;
+        }
     }
     if (flags & MJ_MAT_F_DRAIN) {
-        _PyInstr *prev_ip = child->instr_ptr;
-        if (!(flags & MJ_MAT_F_RAISE) && resume_cw > 0) {
-            uint32_t w = 0;
-            while (w < resume_cw) {
-                uint32_t wlen = (uint32_t)_PyIR_WordLength(child->ir_words[w]);
-                if (wlen == 0) {
-                    break;
+        _PyInstr *resume_pc = child->ir_words + resume_cw;
+        if (!(flags & MJ_MAT_F_RAISE)) {
+            _PyInstr *prev_ip = resume_pc;
+            if (resume_cw > 0) {
+                uint32_t w = 0;
+                while (w < resume_cw) {
+                    uint32_t wlen = (uint32_t)_PyIR_WordLength(child->ir_words[w]);
+                    if (wlen == 0) {
+                        break;
+                    }
+                    if (w + wlen == resume_cw) {
+                        prev_ip = child->ir_words + w;
+                        break;
+                    }
+                    w += wlen;
                 }
-                if (w + wlen == resume_cw) {
-                    prev_ip = child->ir_words + w;
-                    break;
-                }
-                w += wlen;
             }
             child->instr_ptr = prev_ip;
+            child->return_pc = resume_pc;
         }
         _PyFinalizerQueue_DrainPending(tstate);
-        if (!(flags & MJ_MAT_F_RAISE) &&
-            !_PyObserver_FenceRequired(tstate, child))
-        {
-            child->instr_ptr = child->ir_words + resume_cw;
+        if (!(flags & MJ_MAT_F_RAISE)) {
+            if (child->return_pc == &_PyEval_SwitchWord) {
+                _PyEval_SwitchDrop(tstate, child);
+            }
+            child->return_pc = resume_pc;
+            if ((flags & MJ_MAT_F_MISS) ||
+                !_PyObserver_FenceRequired(tstate, child))
+            {
+                child->instr_ptr = resume_pc;
+            }
         }
     }
     return child;

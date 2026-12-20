@@ -157,9 +157,11 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 #define _PyJIT_LOOPFREE_SCALE_WORDS     128u
 #define _PyJIT_LARGE_LOOP_SCALE_WORDS   256u
 /* Hard per-method IR word ceiling enforced even under PYTHON_JIT=always so
- * exponential nested exception/finally CFGs decline Method-JIT compilation
- * in O(1) and fall back cleanly to interpreter/Trace-JIT. */
-#define _PyJIT_METHOD_MAX_WORDS         4096u
+ * giant methods decline Method-JIT compilation in O(1) and fall back cleanly
+ * to interpreter/Trace-JIT.  8192 words admits large linear functions (e.g.
+ * long_unpack at ~4.8k words), while exponential nested-EH CFGs are caught
+ * immediately by MJ_BUDGET_MAX_BLOCKS (8192) + MJCompileBudget. */
+#define _PyJIT_METHOD_MAX_WORDS         8192u
 #define _PyJIT_HOT_PRESSURE_MED         (512ULL * 1024ULL)
 #define _PyJIT_HOT_PRESSURE_HIGH        (1536ULL * 1024ULL)
 #define _PyJIT_SPEND_COMPILES_MED       48ULL

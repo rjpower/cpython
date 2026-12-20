@@ -2804,21 +2804,31 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_MaterializeInlined,
                                        &_PyMethodTarget_MaterializeSig, args, NULL, &layout);
-            /* RAX = materialized child frame. Tail-jump to ProcessError / Miss / Interpret. */
+            /* RAX = materialized child frame. Tail-jump to ProcessError / Miss / Interpret.
+             * Non-raise, non-miss drain exits preserve pre-drain instr_ptr for
+             * LINE comparison and carry the resume target in child->return_pc. */
+            int drain_resume =
+                (md->flags & (MJ_MAT_F_DRAIN | MJ_MAT_F_RAISE | MJ_MAT_F_MISS)) ==
+                MJ_MAT_F_DRAIN;
             if (m->has_fast_entry) {
                 x64_cmp_mem8_imm(&c->a, RSP, (int32_t)m->fast_mode_off, 0);
                 uint32_t tail = x64_jcc_short_fwd(&c->a, CC_E);
                 MJFastBailKind bk = (md->flags & MJ_MAT_F_RAISE)
                     ? MJ_BAIL_RAISE
-                    : ((md->flags & MJ_MAT_F_MISS)
-                       ? MJ_BAIL_MISS : MJ_BAIL_INTERPRET);
+                    : (drain_resume
+                       ? MJ_BAIL_REDIRECT
+                       : ((md->flags & MJ_MAT_F_MISS)
+                          ? MJ_BAIL_MISS : MJ_BAIL_INTERPRET));
                 emit_fast_bail_ret(c, tramps, bk);
                 x64_patch_short_fwd(&c->a, tail);
             }
             x64_mov_rr(&c->a, TAIL_ARG(1), RAX);
             x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+            int32_t pc_off = drain_resume
+                ? (int32_t)offsetof(_PyInterpreterFrame, return_pc)
+                : (int32_t)offsetof(_PyInterpreterFrame, instr_ptr);
             x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
-                     (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+                     pc_off, 8, 0);
             if (md->flags & MJ_MAT_F_RAISE) {
                 mov_word_idx(&c->a, TAIL_ARG(3), 0);
                 emit_mj_epilogue(c, m);

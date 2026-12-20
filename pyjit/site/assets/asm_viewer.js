@@ -127,6 +127,10 @@ window.PyJITAsm = (function () {
     const hot = s.hot || {};
     const loop = s.loop || null;
     const tierLbl = u.tier === "trace_jit" ? "Trace-JIT root" : "Method-JIT T2";
+    const hasFrameSplit = typeof hot.frame_slot_st === "number" && typeof hot.frame_hdr_st === "number";
+    const framePart = hasFrameSplit
+      ? `slots st ${hot.frame_slot_st} ld ${hot.frame_slot_ld || 0} · hdr st ${hot.frame_hdr_st} ld ${hot.frame_hdr_ld || 0}`
+      : `frame st ${hot.frame_st || 0} ld ${hot.frame_ld || 0}`;
     const parts = [
       tierLbl,
       `hot ${fmtBytes(s.hot_bytes)}`,
@@ -134,7 +138,8 @@ window.PyJITAsm = (function () {
       loop ? `loop ${loop.insns} insns / ${loop.blocks} blk` : `hot ${hot.insns || 0} insns / ${hot.blocks || 0} blk`,
       `guards ${hot.guards || 0}`,
       `rc +${hot.rc_inc || 0}/−${hot.rc_dec || 0}`,
-      `frame st ${hot.frame_st || 0} ld ${hot.frame_ld || 0}`,
+      ...(hot.counter_ops ? [`ctrs ${hot.counter_ops}`] : []),
+      framePart,
       `calls ${hot.calls || 0}`,
       `sse ${hot.sse_total || 0}`,
     ];
@@ -237,8 +242,10 @@ window.PyJITAsm = (function () {
                 ? `<span class="asm-cls-dot asm-cls-backedge" title="loop backedge"></span>`
                 : ins.cls === "rc_inc" || ins.cls === "rc_dec"
                 ? `<span class="asm-cls-dot asm-cls-rc" title="${esc(ins.cls)}"></span>`
-                : ins.cls === "frame_st"
-                ? `<span class="asm-cls-dot asm-cls-frame" title="frame store"></span>`
+                : ins.cls === "counter"
+                ? `<span class="asm-cls-dot asm-cls-backedge" title="loop/trace counter"></span>`
+                : ins.cls === "frame_st" || ins.cls === "frame_slot_st" || ins.cls === "frame_hdr_st"
+                ? `<span class="asm-cls-dot asm-cls-frame" title="${esc(ins.cls.replace(/_/g, " "))}"></span>`
                 : ins.cls === "fp_arith" || ins.cls === "fp_cmp"
                 ? `<span class="asm-cls-dot asm-cls-fp" title="${esc(ins.cls)}"></span>`
                 : ins.cls === "call"

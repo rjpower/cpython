@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -1094,6 +1095,29 @@ if __name__ == "__main__":
 _INSN_RE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2}\s)+)\s*(.*)$")
 _HEX_ONLY_RE = re.compile(r"^[0-9a-f]{2}(?:\s+[0-9a-f]{2})*$")
 _TARGET_HEX_RE = re.compile(r"0x([0-9a-f]+)")
+_MEM_OP_RE = re.compile(r"\[([^\]]+)\]")
+_REG_DISP_RE = re.compile(r"^([a-z0-9]+)(?:\s*([+-])\s*(0x[0-9a-f]+|\d+))?$")
+_R11_IMM_LOAD_RE = re.compile(r"^(?:mov\s+r11d,|movabs\s+r11,|lea\s+r11,\s*\[rip)")
+_TRACE_FRAME_SAVE_RE = re.compile(
+    r"^mov\s+qword\s+ptr\s+\[rsp(?:\s*\+\s*(0x[0-9a-f]+|\d+))?\],\s*r13$"
+)
+_DST_REG_RE = re.compile(r"^([a-z0-9]+)\s*(?:,|$)")
+
+# Fixed offsetof(_PyInterpreterFrame, slots) on 64-bit GIL builds (static_assert == 64).
+# Offsets < FRAME_SLOTS_OFFSET are frame header metadata (executable, previous, funcobj,
+# frame_obj, instr_ptr, ir_words, return_pc, depth, return_slot, owner, flags);
+# offsets >= FRAME_SLOTS_OFFSET are value slots (Frame.slots[i]).
+FRAME_SLOTS_OFFSET = 64
+
+_CALLER_SAVED_REGS = frozenset({"rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"})
+_MEM_READ_ONLY_OPS = frozenset({"cmp", "test"})
+_MEM_RW_OPS = frozenset({"add", "sub", "and", "or", "xor"})
+_REG_WRITE_OPS = frozenset({
+    "mov", "movabs", "movzx", "movsx", "movsxd", "lea",
+    "add", "sub", "and", "or", "xor", "imul", "shl", "shr", "sar", "sal",
+    "neg", "not", "inc", "dec", "pop", "cmove", "cmovne", "cmovl", "cmovle",
+    "cmovg", "cmovge", "cmovs", "cmovns", "cmovb", "cmovbe", "cmova", "cmovae",
+})
 
 _FP_ARITH_OPS = frozenset({
     "addsd", "subsd", "mulsd", "divsd", "sqrtsd", "maxsd", "minsd",
@@ -1165,11 +1189,176 @@ def decode_section_insns(disasm_text: str, base_addr: int, section: str) -> list
     return insns
 
 
+def _parse_mem_access(ins: dict[str, Any]) -> tuple[str | None, str | None, int | None, bool]:
+    """Parse a memory load/store instruction into (direction, base_reg, disp, has_index)."""
+    op = ins["mnemonic"]
+    if op == "lea":
+        return None, None, None, False
+    low = ins["text"].lower()
+    br_pos = low.find("[")
+    if br_pos == -1:
+        return None, None, None, False
+    comma = low.find(",")
+    if op in _MEM_READ_ONLY_OPS:
+        direction = "ld"
+    elif op.startswith(("mov", "vmov")) or op in _MEM_RW_OPS:
+        direction = "st" if (comma != -1 and br_pos < comma) else "ld"
+    else:
+        return None, None, None, False
+
+    m = _MEM_OP_RE.search(low)
+    if not m:
+        return direction, None, None, False
+    inner = m.group(1).strip()
+    rm = _REG_DISP_RE.match(inner)
+    if rm:
+        base_reg = rm.group(1)
+        if rm.group(2) is None:
+            disp = 0
+        else:
+            disp = int(rm.group(3), 0) * (-1 if rm.group(2) == "-" else 1)
+        return direction, base_reg, disp, False
+
+    # Indexed addressing such as [r13+rcx*8+0x40] or [rax+rcx*8+0x40]
+    base_m = re.match(r"^([a-z0-9]+)", inner)
+    base_reg = base_m.group(1) if base_m else None
+    return direction, base_reg, None, True
+
+
+def _classify_frame_access(
+    ins: dict[str, Any],
+    ssa_text: str | None,
+    x86_source: str,
+    frame_regs: set[str] | None,
+) -> str | None:
+    """Distinguish Frame header metadata accesses from Frame.slots[...] value-slot accesses."""
+    direction, base_reg, disp, has_index = _parse_mem_access(ins)
+    if direction is None:
+        return None
+
+    # Priority 1: Explicit SSA field name (works for both self and child frames across tiers)
+    if ssa_text and "Frame." in ssa_text:
+        if "Frame.slots" in ssa_text:
+            return "frame_slot_st" if direction == "st" else "frame_slot_ld"
+        return "frame_hdr_st" if direction == "st" else "frame_hdr_ld"
+
+    # Priority 2: Known frame-pointer base register
+    # Method-JIT pins current _PyInterpreterFrame* in r13; Trace-JIT does NOT pin r13
+    # (frame_regs tracks registers loaded from the trace prologue's saved frame slot).
+    is_frame_reg = (
+        (x86_source == "method_jit" and base_reg == "r13")
+        or (frame_regs is not None and base_reg in frame_regs)
+    )
+    if not is_frame_reg:
+        return None
+
+    if has_index or (disp is not None and disp >= FRAME_SLOTS_OFFSET):
+        return "frame_slot_st" if direction == "st" else "frame_slot_ld"
+    if disp is not None and 0 <= disp < FRAME_SLOTS_OFFSET:
+        return "frame_hdr_st" if direction == "st" else "frame_hdr_ld"
+    return None
+
+
+def _is_counter_op(
+    ins: dict[str, Any],
+    prev_ins: dict[str, Any] | None,
+    span_op: str | None,
+    blk_rop_op: str | None,
+) -> bool:
+    """Detect loop-entry, Jump.Warm OSR countdown, and trace.Loop iteration counters."""
+    op = ins["mnemonic"]
+    low = ins["text"].lower()
+    if "dword ptr" not in low:
+        return False
+    # Unrolled trace.Loop iteration counter:
+    # movabs r10, <addr>; mov r11d, DWORD PTR [r10]; add r11, <k>; mov DWORD PTR [r10], r11d
+    if op == "mov" and low == "mov dword ptr [r10],r11d":
+        if prev_ins is not None and prev_ins["text"].lower().startswith("add r11,"):
+            return True
+        return False
+    # RIP-relative trace.Loop iteration counter: inc/dec/add DWORD PTR [rip+...]
+    if op in ("inc", "dec", "add") and "[rip" in low:
+        return True
+    if op not in ("inc", "dec"):
+        return False
+    if span_op in ("own.Dup", "own.Close"):
+        return False
+    # Method-JIT Jump.Warm OSR countdown (mov r11d/r11, slot; dec DWORD PTR [r11])
+    # and loop-entry counter (mov r11d/r11, slot; inc DWORD PTR [r11+0x8]).
+    prev_loads_r11 = prev_ins is not None and _R11_IMM_LOAD_RE.match(prev_ins["text"].lower()) is not None
+    if op == "dec":
+        if ("[r11]" in low or "[r11+0x0]" in low) and (prev_loads_r11 or blk_rop_op == "Jump.Warm"):
+            return True
+    elif op == "inc":
+        if "[r11+0x8]" in low and prev_loads_r11:
+            return True
+    return False
+
+
+def _detect_trace_frame_save_off(hot_blocks: list[dict[str, Any]]) -> int | None:
+    """Read the stack offset where trace prologue saves incoming frame pointer r13."""
+    if not hot_blocks:
+        return None
+    for ins in hot_blocks[0].get("insns", [])[:12]:
+        m = _TRACE_FRAME_SAVE_RE.match(ins["text"].lower())
+        if m:
+            return int(m.group(1), 0) if m.group(1) else 0
+    return None
+
+
+def _update_trace_frame_regs(
+    ins: dict[str, Any],
+    frame_regs: set[str],
+    frame_save_off: int | None,
+) -> None:
+    """Track intra-block GPRs holding the saved Trace-JIT _PyInterpreterFrame* pointer."""
+    if frame_save_off is None:
+        return
+    op = ins["mnemonic"]
+    if op == "call":
+        frame_regs.difference_update(_CALLER_SAVED_REGS)
+        return
+    if op not in _REG_WRITE_OPS:
+        return
+    low = ins["text"].lower()
+    rest = low[len(op):].strip()
+    if not rest or rest.startswith("["):
+        return
+    dm = _DST_REG_RE.match(rest)
+    if not dm:
+        return
+    dst = dm.group(1)
+    if op == "mov":
+        comma = rest.find(",")
+        src = rest[comma + 1:].strip() if comma != -1 else ""
+        # Match mov <dst>, qword ptr [rsp+frame_save_off]
+        if "[rsp" in src:
+            sm = _MEM_OP_RE.search(src)
+            if sm:
+                rm = _REG_DISP_RE.match(sm.group(1).strip())
+                if rm and rm.group(1) == "rsp":
+                    sdisp = 0 if rm.group(2) is None else int(rm.group(3), 0) * (-1 if rm.group(2) == "-" else 1)
+                    if sdisp == frame_save_off:
+                        frame_regs.add(dst)
+                        return
+        # Reg-to-reg propagation
+        if src in frame_regs:
+            frame_regs.add(dst)
+            return
+    frame_regs.discard(dst)
+
+
 def classify_insn(
     ins: dict[str, Any],
     span_op: str | None,
     target_is_cold: bool,
     is_backedge: bool,
+    *,
+    ssa_text: str | None = None,
+    prev_ins: dict[str, Any] | None = None,
+    blk_rop_op: str | None = None,
+    x86_source: str = "method_jit",
+    frame_regs: set[str] | None = None,
 ) -> str:
     op = ins["mnemonic"]
     low = ins["text"].lower()
@@ -1181,25 +1370,29 @@ def classify_insn(
         if is_backedge:
             return "backedge"
         return "branch"
+    # Separate loop-entry / OSR / trace iteration counters before RC classification
+    if _is_counter_op(ins, prev_ins, span_op, blk_rop_op):
+        return "counter"
+    # Genuine RC mutations vs surrounding null/immortal/tag predicate checks
     if span_op == "own.Dup":
-        return "rc_inc"
+        if op in ("inc", "add") and "[" in low and "[rip" not in low:
+            return "rc_inc"
+        return "rc_check"
     if span_op == "own.Close":
-        return "rc_dec"
+        if op in ("dec", "sub") and "[" in low and "[rip" not in low:
+            return "rc_dec"
+        return "rc_check"
     if op in _FP_ARITH_OPS:
         return "fp_arith"
     if op in _FP_CMP_OPS:
         return "fp_cmp"
+    # Frame header metadata vs Frame.slots[...] value-slot accesses
+    frame_cls = _classify_frame_access(ins, ssa_text, x86_source, frame_regs)
+    if frame_cls is not None:
+        return frame_cls
     if "xmm" in low or op.startswith(("movsd", "movss", "cvts", "cvtt")):
         return "fp_move"
-    # Frame slot accesses via r13 (PyJIT frame pointer)
-    if "[r13" in low:
-        comma = low.find(",")
-        r13_pos = low.find("[r13")
-        if op.startswith("mov") and comma != -1:
-            return "frame_st" if r13_pos < comma else "frame_ld"
-        if op in ("cmp", "test", "add", "sub"):
-            return "frame_ld"
-    # Heuristic fallback for refcount ops if span missing (exclude [rip+...] trace iteration counter!)
+    # Heuristic fallback for unspanned refcount ops (counters already filtered above)
     if op == "inc" and "dword ptr" in low and "[rip" not in low:
         return "rc_inc"
     if op == "dec" and "dword ptr" in low and "[rip" not in low:
@@ -1783,6 +1976,126 @@ def _enrich_trace_block_insns(
     return out
 
 
+def _classify_trace_regions(
+    hot_blocks: list[dict[str, Any]],
+    cold_blocks: list[dict[str, Any]],
+    preds_map: dict[str, list[str]],
+    succs_map: dict[str, list[str]],
+) -> str | None:
+    """Partition trace blocks into peeled prefix, steady-state loop body, reentry adapters, and cold exits.
+
+    Uses the trace.Loop iteration counter header + forward/reverse CFG reachability so every
+    steady-state loop block (between the header and trace.Loop backedge, including exit-less
+    and call-flush blocks) gets loop_depth=1 and region='loop', while peeled prefix blocks,
+    trailing reentry adapters, and cold exit stubs keep loop_depth=0.
+    """
+    for cb in cold_blocks:
+        cb["region"] = "exit"
+        cb["loop_depth"] = 0
+    if not hot_blocks:
+        return None
+
+    bid_to_idx = {b["bid"]: i for i, b in enumerate(hot_blocks)}
+    hot_bids = set(bid_to_idx.keys())
+    succs_hot = {b["bid"]: [s for s in succs_map.get(b["bid"], []) if s in hot_bids] for b in hot_blocks}
+    preds_hot = {b["bid"]: [p for p in preds_map.get(b["bid"], []) if p in hot_bids] for b in hot_blocks}
+
+    # 1. Hot blocks reachable from TB0 (main trace entry); unreachable roots are reentry adapters
+    from_entry: set[str] = set()
+    q: deque[str] = deque([hot_blocks[0]["bid"]])
+    while q:
+        u = q.popleft()
+        if u in from_entry:
+            continue
+        from_entry.add(u)
+        for v in succs_hot[u]:
+            if v not in from_entry:
+                q.append(v)
+
+    # 2. Identify the steady-state loop header H
+    # Primary: hot block reachable from entry carrying the trace.Loop iteration counter
+    header_bid: str | None = None
+    for b in hot_blocks:
+        if b["bid"] not in from_entry:
+            continue
+        for fi in b.get("formatted_insns", []):
+            if fi.get("cls") == "counter":
+                header_bid = b["bid"]
+                break
+        if header_bid is not None:
+            break
+
+    # Fallback 1: block whose aligned SSA IR contains trace.Loop
+    if header_bid is None:
+        for b in hot_blocks:
+            if b["bid"] in from_entry and any("trace.Loop" in s for s in b.get("ssa_ir") or []):
+                header_bid = b["bid"]
+                break
+
+    # Fallback 2: target of the widest backward edge reachable from entry
+    if header_bid is None:
+        best_span = -1
+        for b in hot_blocks:
+            if b["bid"] not in from_entry:
+                continue
+            for fi in b.get("formatted_insns", []):
+                tgt = fi.get("tgt_bid")
+                if fi.get("backedge") and tgt in from_entry:
+                    span = bid_to_idx[b["bid"]] - bid_to_idx[tgt]
+                    if span > best_span:
+                        best_span = span
+                        header_bid = tgt
+
+    # 3. Natural steady-state loop body = (forward-reachable from H) ∩ (reverse-reachable from H-latches)
+    steady_bids: set[str] = set()
+    if header_bid is not None:
+        fwd: set[str] = set()
+        q = deque([header_bid])
+        while q:
+            u = q.popleft()
+            if u in fwd:
+                continue
+            fwd.add(u)
+            for v in succs_hot[u]:
+                if v not in fwd:
+                    q.append(v)
+        latches = [p for p in preds_hot[header_bid] if p in fwd]
+        if latches:
+            rev: set[str] = set()
+            q = deque(latches)
+            while q:
+                u = q.popleft()
+                if u in rev:
+                    continue
+                rev.add(u)
+                if u == header_bid:
+                    continue
+                for p in preds_hot[u]:
+                    if p in fwd and p not in rev:
+                        q.append(p)
+            steady_bids = (fwd & rev) | {header_bid}
+
+    # 4. Stamp authoritative region, loop_depth, and role on every hot block
+    for b in hot_blocks:
+        bid = b["bid"]
+        if bid in steady_bids:
+            b["region"] = "loop"
+            b["loop_depth"] = 1
+            b["role"] = "trace_loop_header" if bid == header_bid else "trace_loop"
+            if bid == header_bid and "trace loop header" not in b["raw_tags"]:
+                b["raw_tags"].append("trace loop header")
+        elif bid not in from_entry:
+            b["region"] = "adapter"
+            b["loop_depth"] = 0
+            b["role"] = "trace_reentry_adapter"
+        else:
+            b["region"] = "peeled"
+            b["loop_depth"] = 0
+            b["role"] = "trace_peeled"
+
+    return header_bid
+
+
 def _rop_range_to_lines(
     rop_start: int | None,
     rop_end: int | None,
@@ -2088,11 +2401,18 @@ def process_raw_unit(
         if src_bid not in preds_map[dst_bid]:
             preds_map[dst_bid].append(src_bid)
 
+    trace_frame_save_off = _detect_trace_frame_save_off(hot_blocks) if x86_source == "trace_jit" else None
+
     for sec_blocks in (hot_blocks, cold_blocks):
         for bi, blk in enumerate(sec_blocks):
             blk_spans = blk["spans"]
+            blk_rop_op = blk.get("rop_op_override")
+            if not blk_rop_op and blk["rop_pc_start"] is not None and blk["rop_pc_start"] in plans_by_pc:
+                blk_rop_op = plans_by_pc[blk["rop_pc_start"]]["op"]
+            frame_regs: set[str] | None = set() if (x86_source == "trace_jit" and blk["section"] == "hot") else None
             formatted_insns = []
             last_sp_idx = -1
+            prev_raw_ins: dict[str, Any] | None = None
             for ins in blk["insns"]:
                 # Match instruction to exact native span by half-open interval overlap
                 matched_op = None
@@ -2124,7 +2444,20 @@ def process_raw_unit(
                     elif cold_addr and cold_addr <= tgt_addr < cold_addr + max(cold_bytes_total, 1):
                         tgt_is_cold = True
 
-                cls = classify_insn(ins, matched_op, tgt_is_cold, is_backedge)
+                cls = classify_insn(
+                    ins,
+                    matched_op,
+                    tgt_is_cold,
+                    is_backedge,
+                    ssa_text=matched_ssa,
+                    prev_ins=prev_raw_ins,
+                    blk_rop_op=blk_rop_op,
+                    x86_source=x86_source,
+                    frame_regs=frame_regs,
+                )
+                if frame_regs is not None:
+                    _update_trace_frame_regs(ins, frame_regs, trace_frame_save_off)
+                prev_raw_ins = ins
                 rec: dict[str, Any] = {
                     "off": ins["off"],
                     "text": ins["text"],
@@ -2239,10 +2572,6 @@ def process_raw_unit(
                         blk["rop_op_override"] = " · ".join(arms[:3])
                     if has_trace_loop:
                         blk["raw_tags"].append("trace loop header")
-                    if any_steady:
-                        blk["loop_depth"] = max(blk["loop_depth"], 1)
-                    elif all_peeled:
-                        blk["raw_tags"].append("peeled iter")
                     for cn in callees_in_blk[:2]:
                         blk["raw_tags"].append(f"inlined {cn}")
 
@@ -2255,10 +2584,14 @@ def process_raw_unit(
                     off_to_ssa = _enrich_trace_block_insns(
                         merged_for_match, ir_slice, trace_exit_ir_map, trace_ir_list
                     )
-                    for fi in fins:
+                    for raw_i, fi in zip(blk["insns"], fins):
                         ssa_s = off_to_ssa.get(fi["off"])
                         if ssa_s:
                             fi["op"] = ssa_s
+                            if fi["cls"] == "other" and "Frame." in ssa_s:
+                                fcls = _classify_frame_access(raw_i, ssa_s, "trace_jit", None)
+                                if fcls is not None:
+                                    fi["cls"] = fcls
             else:
                 # Fallback without trace dump: map directly from Exit{id}.word for root-frame exits
                 blk_lines = []
@@ -2289,6 +2622,9 @@ def process_raw_unit(
                         blk["lines"] = list(hot_blocks[nb_i].get("lines") or [blk["line"]])
                         break
 
+        # Authoritative CFG-based trace region & steady-state loop depth classification
+        _classify_trace_regions(hot_blocks, cold_blocks, preds_map, succs_map)
+
     # Build final block objects with ALL honest tags (never capped at 4!)
     def finalize_blocks(sec_blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         res = []
@@ -2308,7 +2644,21 @@ def process_raw_unit(
                 src = "native_jit" if x86_source == "method_jit" else "trace_jit"
                 add_t(htag, _tag_kind(htag), hdet, src)
 
-            if blk["role"] and blk["role"] not in ("body", "cold", "cold_deopt", "objdump_block", "trace_block", "gap"):
+            # Trace region tag (peeled / loop / adapter / exit)
+            blk_region = blk.get("region")
+            if blk_region == "peeled":
+                add_t("peeled", "trace", "Peeled trace prefix (depth=0)", "derived")
+            elif blk_region == "loop":
+                add_t("loop", "loop", "Steady-state trace loop body (depth>=1)", "derived")
+            elif blk_region == "adapter":
+                add_t("adapter", "trace", "Trace reentry adapter stub (depth=0)", "derived")
+            elif blk_region == "exit":
+                add_t("exit", "cold", "Cold trace exit stub (depth=0)", "derived")
+
+            if blk["role"] and blk["role"] not in (
+                "body", "cold", "cold_deopt", "objdump_block", "trace_block", "gap",
+                "trace_peeled", "trace_loop", "trace_loop_header", "trace_reentry_adapter",
+            ):
                 r_lbl = blk["role"].replace("_", " ")
                 add_t(r_lbl, _tag_kind(r_lbl), f"Block role: {blk['role']}", "native_jit" if x86_source == "method_jit" else "derived")
 
@@ -2324,12 +2674,18 @@ def process_raw_unit(
             calls = sum(1 for x in fins if x["cls"] == "call")
             if calls:
                 add_t("call", "call", f"{calls} call instruction(s)", "derived")
+            ctrs = sum(1 for x in fins if x["cls"] == "counter")
+            if ctrs:
+                add_t("counter", "loop", f"{ctrs} loop/trace iteration counter op(s)", "derived")
             rc_ops = sum(1 for x in fins if x["cls"] in ("rc_inc", "rc_dec"))
             if rc_ops:
-                add_t("rc ops", "frame", f"{rc_ops} refcount increment/decrement op(s)", "derived")
-            fst = sum(1 for x in fins if x["cls"] == "frame_st")
-            if fst:
-                add_t("frame store", "frame", f"{fst} frame-slot store(s) to [r13+...]", "derived")
+                add_t("rc ops", "frame", f"{rc_ops} refcount increment/decrement mutation(s)", "derived")
+            fslot_st = sum(1 for x in fins if x["cls"] == "frame_slot_st")
+            if fslot_st:
+                add_t("frame slot store", "frame", f"{fslot_st} Frame.slots[...] value-slot store(s)", "derived")
+            fhdr_st = sum(1 for x in fins if x["cls"] == "frame_hdr_st")
+            if fhdr_st:
+                add_t("frame header store", "frame", f"{fhdr_st} Frame header metadata store(s)", "derived")
             fpa = sum(1 for x in fins if x["cls"] == "fp_arith")
             if fpa:
                 add_t("fp arith", "opt", f"{fpa} scalar floating-point arithmetic instruction(s)", "derived")
@@ -2356,7 +2712,7 @@ def process_raw_unit(
             blk_lines_final = blk.get("lines") or ([blk["line"]] if blk.get("line") is not None else [])
             blk_ssa_ir = blk.get("ssa_ir") or []
 
-            res.append({
+            blk_out: dict[str, Any] = {
                 "bid": blk["bid"],
                 "section": blk["section"],
                 "role": blk["role"],
@@ -2374,7 +2730,10 @@ def process_raw_unit(
                 "span_ops": span_ops_summary,
                 "ssa_ir": blk_ssa_ir[:80],
                 "insns": fins,
-            })
+            }
+            if blk_region is not None:
+                blk_out["region"] = blk_region
+            res.append(blk_out)
         return res
 
     fin_hot = finalize_blocks(hot_blocks)
@@ -2389,8 +2748,14 @@ def process_raw_unit(
             "calls": 0,
             "rc_inc": 0,
             "rc_dec": 0,
+            "rc_checks": 0,
+            "counter_ops": 0,
             "frame_st": 0,
             "frame_ld": 0,
+            "frame_slot_st": 0,
+            "frame_slot_ld": 0,
+            "frame_hdr_st": 0,
+            "frame_hdr_ld": 0,
             "fp_arith": 0,
             "fp_cmp": 0,
             "sse_total": 0,
@@ -2407,6 +2772,22 @@ def process_raw_unit(
                     c["rc_inc"] += 1
                 elif cls == "rc_dec":
                     c["rc_dec"] += 1
+                elif cls == "rc_check":
+                    c["rc_checks"] += 1
+                elif cls == "counter":
+                    c["counter_ops"] += 1
+                elif cls == "frame_slot_st":
+                    c["frame_slot_st"] += 1
+                    c["frame_st"] += 1
+                elif cls == "frame_slot_ld":
+                    c["frame_slot_ld"] += 1
+                    c["frame_ld"] += 1
+                elif cls == "frame_hdr_st":
+                    c["frame_hdr_st"] += 1
+                    c["frame_st"] += 1
+                elif cls == "frame_hdr_ld":
+                    c["frame_hdr_ld"] += 1
+                    c["frame_ld"] += 1
                 elif cls == "frame_st":
                     c["frame_st"] += 1
                 elif cls == "frame_ld":
@@ -2423,8 +2804,8 @@ def process_raw_unit(
 
     hot_metrics = sum_cls(fin_hot)
     loop_blks = [b for b in fin_hot if b["loop_depth"] > 0]
-    if not loop_blks:
-        # Check backedge-bounded blocks for trace or fallback blocks
+    if not loop_blks and x86_source != "trace_jit":
+        # Check backedge-bounded blocks for fallback blocks without native loop_depth
         be_indices = [i for i, b in enumerate(fin_hot) if any(x.get("backedge") for x in b["insns"])]
         if be_indices:
             # Mark blocks inside innermost backedge loop
@@ -2595,7 +2976,7 @@ def finalize_benchmark_profile(
         status = "partial"
 
     return {
-        "schema_version": 3,
+        "schema_version": 4,
         "suite": suite,
         "name": name,
         "key": f"{suite}__{name}",
@@ -2995,7 +3376,7 @@ def run_one_task(
             )
         except Exception as exc:
             profile = {
-                "schema_version": 2,
+                "schema_version": 4,
                 "suite": suite,
                 "name": name,
                 "key": key,
@@ -3054,7 +3435,10 @@ def build_asm_index(asm_dir: Path, iter_tag: str, commit: str) -> dict[str, Any]
             "top_hot_insns": (top_u.get("summary", {}).get("hot") or {}).get("insns") if top_u else 0,
             "top_guards": (top_u.get("summary", {}).get("hot") or {}).get("guards") if top_u else 0,
             "top_rc_ops": ((top_u.get("summary", {}).get("hot") or {}).get("rc_inc", 0) + (top_u.get("summary", {}).get("hot") or {}).get("rc_dec", 0)) if top_u else 0,
+            "top_counter_ops": (top_u.get("summary", {}).get("hot") or {}).get("counter_ops", 0) if top_u else 0,
             "top_frame_st": (top_u.get("summary", {}).get("hot") or {}).get("frame_st") if top_u else 0,
+            "top_frame_slot_st": (top_u.get("summary", {}).get("hot") or {}).get("frame_slot_st", 0) if top_u else 0,
+            "top_frame_hdr_st": (top_u.get("summary", {}).get("hot") or {}).get("frame_hdr_st", 0) if top_u else 0,
             "compiles": int(jst.get("compiles") or 0),
             "codes": int(jst.get("codes") or 0),
             "total_hot_bytes": int(jst.get("hot_bytes") or 0),
@@ -3122,7 +3506,7 @@ def main() -> int:
             if dest.exists():
                 try:
                     existing = json.loads(dest.read_text(encoding="utf-8"))
-                    if existing.get("schema_version", 0) >= 3 and existing.get("capture", {}).get("commit") == commit and existing.get("capture", {}).get("status") in ("captured", "no_compiled_units"):
+                    if existing.get("schema_version", 0) >= 4 and existing.get("capture", {}).get("commit") == commit and existing.get("capture", {}).get("status") in ("captured", "no_compiled_units"):
                         skipped += 1
                         continue
                 except Exception:

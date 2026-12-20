@@ -204,7 +204,9 @@ typedef struct {
     uint8_t nodrain;        // 1 => releases without draining (_PyJIT_CLOSE_NODRAIN)
     uint8_t safe_dealloc;   // 1 => proven safe dealloc (no GIL release / frame observation)
     uint8_t typed_hint;     // _PyJIT_CLOSE_TYPE_* hint (tuple/unicode), 0 = none
+    uint8_t has_switch_word;// 1 => check _PY_EVAL_LOOP_SWITCH_BIT at switch_word after dealloc
     int32_t ip_word;        // close: lazy instr_ptr word index, or -1
+    uint32_t switch_word;   // close: next IR word for observing switch after word-end dealloc
     const void *fn;         // _PyJIT_COLD_CALL1: C helper int (*)(void *)
 } _PyJitColdClose;
 
@@ -977,9 +979,18 @@ extern void _PyJitTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src
 extern void _PyJitTarget_StressCheck(_PyJitCodegen *c, int exit);
 /* A MACHINE op */
 extern void _PyJitTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
-/* Optional target-specific inline lowering of a CALL op; returns 1 if handled. */
+/* Target-agnostic classification of CALL ops with optional backend inline lowering. */
+typedef enum {
+    _PyJIT_INLINE_CALL_NONE = 0,
+    _PyJIT_INLINE_CALL_ITER_BY_INDEX,
+    _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR,
+    _PyJIT_INLINE_CALL_EQUAL_STRINGS,
+} _PyJitInlineCallKind;
+
+/* Optional target-specific inline lowering of a classified CALL op; returns 1 if handled. */
 extern int _PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
-                                       const _PyJitIns *ins);
+                                       const _PyJitIns *ins,
+                                       _PyJitInlineCallKind kind);
 /* One pass of a root's loop header */
 extern void _PyJitTarget_CountPass(_PyJitCodegen *c);
 extern void _PyJitTarget_Prologue(_PyJitCodegen *c);

@@ -640,7 +640,13 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
         leaf_close_slots = 0;
         need_guard_set = 0;
     }
-    uint64_t need_guard = need_guard_set & ~in_f[h].slot_is_uncounted;
+    /* Guard every slot in `need_guard_set` at preheader entry: when `h` is an
+     * external entry (so the preheader becomes the word's new external entry)
+     * or when `in_f[h].slot_is_uncounted` reflects branch-edge facts, omitting
+     * the preheader guard would let external entry reach a SAFE_DEALLOC close
+     * with an unguarded counted object and violate V63's independent proof.
+     * Post-LICM dom_opt folds any genuinely redundant preheader guard. */
+    uint64_t need_guard = need_guard_set;
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     /* V63: confirm transitive copy-source closure of leaf_close_slots is
      * complete and every non-uncounted source is guarded. */

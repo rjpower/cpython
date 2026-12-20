@@ -228,6 +228,10 @@ _PyEval_ThrowFrame(Py_IR_TAIL_PARAMS)
 Py_IR_TAIL_CC PyValue
 IR_THIS_EVALUATOR(Py_IR_TAIL_PARAMS)
 {
+    IR_ACTIVATION()->observing = IR_OBSERVING;
+#if IR_OBSERVING
+    IR_ACTIVATION()->switch_pending = 0;
+#endif
     IR_SWITCH_TO_OBSERVING();
 #if !IR_OBSERVING && defined(_PY_JIT_SUPPORTED)
     if (frame->owner != FRAME_OWNED_BY_INTERPRETER) {

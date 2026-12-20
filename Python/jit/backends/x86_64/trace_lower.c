@@ -3323,15 +3323,16 @@ lower_call_iter_by_index(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 }
 
 int
-_PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+_PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins,
+                          _PyJitInlineCallKind kind)
 {
-    switch (ins->op) {
-        case _PyJIT_OP_obj_IterByIndex:
+    switch (kind) {
+        case _PyJIT_INLINE_CALL_ITER_BY_INDEX:
             return lower_call_iter_by_index(c, k, ins);
 #ifdef _Py_COMPACT_ASCII_OBJECT
-        case _PyJIT_OP_obj_UnicodeAsciiChar:
+        case _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR:
             return lower_call_unicode_ascii_char(c, k, ins);
-        case _PyJIT_OP_obj_EqualStrings:
+        case _PyJIT_INLINE_CALL_EQUAL_STRINGS:
             return lower_call_equal_strings(c, k, ins);
 #endif
         default:

@@ -613,13 +613,32 @@ _PyJitCodegen_SlotZeroMask(const _PyJitIR *ir, _PyJitRef slot_ref,
     return 1;
 }
 
+static _PyJitInlineCallKind
+classify_inline_call(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_obj_IterByIndex:
+            return _PyJIT_INLINE_CALL_ITER_BY_INDEX;
+#ifdef _Py_COMPACT_ASCII_OBJECT
+        case _PyJIT_OP_obj_UnicodeAsciiChar:
+            return _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR;
+        case _PyJIT_OP_obj_EqualStrings:
+            return _PyJIT_INLINE_CALL_EQUAL_STRINGS;
+#endif
+        default:
+            return _PyJIT_INLINE_CALL_NONE;
+    }
+}
+
 void
 _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     if (info->lowering == _PyJIT_LOWER_CALL) {
-        if (_PyJitTarget_TryLowerCall(c, k, ins)) {
+        _PyJitInlineCallKind kind = classify_inline_call(ins->op);
+        if (kind != _PyJIT_INLINE_CALL_NONE &&
+            _PyJitTarget_TryLowerCall(c, k, ins, kind)) {
             return;
         }
         lower_call(c, k, ins);

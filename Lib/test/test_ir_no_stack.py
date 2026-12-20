@@ -92,8 +92,13 @@ ALLOWED: tuple[Allowed, ...] = (
              "code_returns_only_none", "code_richcompare", "code_hash"),
             r".", "co_code validation and comparison read the stack bytecode that "
                   "the public API takes and returns"),
-    Allowed("Python/instrumentation.c", ("event_offset",), r".",
-            "sys.monitoring offsets are co_code offsets, which cross CACHE entries"),
+    Allowed("Objects/frameobject.c", ("frame_preferred_bytecode_target",), r".",
+            "f_lineno jump target selection mirrors upstream co_code stack-shape "
+            "compatibility across elided loads and END_FOR/POP_ITER"),
+    Allowed("Python/instrumentation.c",
+            ("event_offset", "is_monitored_jump", "event_dest_offset"), r".",
+            "sys.monitoring offsets and jump/branch event filtering follow "
+            "upstream co_code layout across CACHE entries and elided loads"),
     # The disassembler of the register IR names no stack instruction, except
     # to answer which one a word came from
     Allowed(DISASSEMBLER, ("origin_opcode",), r".",

@@ -708,8 +708,12 @@ _PyJit_Retire(_PyCodeExec *exec)
         _PyMethodJit_UntrackLiveExec(tstate->interp, exec);
     }
     if (exec->jit_unit != NULL) {
+        int was_retired = (exec->jit_unit->invalid & _PyJIT_RETIRED) != 0;
         exec->jit_unit->invalid |= _PyJIT_RETIRED;
         unpublish(exec);
+        if (!was_retired && exec->jit_unit->method_meta != NULL) {
+            _PyMethodJit_DivertAll(exec->jit_unit);
+        }
     }
 }
 

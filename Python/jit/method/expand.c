@@ -422,6 +422,12 @@ wc_term_cases(WordCtx *wc, MJBlockEmit *be, uint16_t call_op,
     b->u.cases.ncases = (uint8_t)ncases;
     b->u.cases.drain_after = (uint8_t)drain_after;
     b->u.cases.call_out_slot = out_slot;
+    if (call_op == _PyJIT_OP_frame_EndPoll) {
+        wc->has_end_poll = 1;
+    }
+    if (drain_after) {
+        wc->has_drain_cases = 1;
+    }
     for (int i = 0; i < nargs; i++) {
         b->u.cases.call_args[i] = args[i];
     }
@@ -3853,10 +3859,24 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
         case 0: {
             uint32_t next_w = w + wc->wlen;
             if (bi == 0 && ebb_be != NULL && ebb_next_w != UINT32_MAX &&
-                next_w == ebb_next_w && !be_block(be)->is_cold) {
+                next_w == ebb_next_w && !be_block(be)->is_cold &&
+                !wc->has_drain_cases) {
                 /* Straight-line EBB continuation: leave be->bid open for the
                  * next planned word (even if wc_continue_in_block advanced
                  * be->bid to a fresh hot continuation block). */
+                MJBlock *cur_b = be_block(be);
+                if (next_w < m->nwords && cur_b->nclose_ips > 0 &&
+                    cur_b->ir->nins > 0) {
+                    MJCloseIp *last_ci = &cur_b->close_ips[cur_b->nclose_ips - 1];
+                    if (last_ci->py_word == w &&
+                        last_ci->ins_idx == cur_b->ir->nins - 1 &&
+                        cur_b->ir->ins[last_ci->ins_idx].op == _PyJIT_OP_own_Close &&
+                        _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[last_ci->ins_idx]))
+                    {
+                        last_ci->has_resume = 1;
+                        last_ci->resume_word = next_w;
+                    }
+                }
                 *ebb_continued = 1;
                 return 0;
             }
@@ -3867,6 +3887,12 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 return -1;
             }
             wc_term_word_exit(be, next_bid);
+            if (next_override_bid < 0 && next_w < m->nwords &&
+                wc->nexit_bids < MJ_MAX_TPL_BLOCKS) {
+                wc->exit_bids[wc->nexit_bids] = be->bid;
+                wc->exit_words[wc->nexit_bids] = next_w;
+                wc->nexit_bids++;
+            }
             return 0;
         }
         case 1: {
@@ -3876,6 +3902,12 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 return -1;
             }
             wc_term_word_exit(be, tgt_bid);
+            if (next_override_bid < 0 && tw < m->nwords &&
+                wc->nexit_bids < MJ_MAX_TPL_BLOCKS) {
+                wc->exit_bids[wc->nexit_bids] = be->bid;
+                wc->exit_words[wc->nexit_bids] = tw;
+                wc->nexit_bids++;
+            }
             return 0;
         }
         case _PyJIT_TPL_EXIT_RAISE: {
@@ -4233,9 +4265,12 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         ? wc.tpl->size : (uint32_t)_PyIR_WordLength(m->words[w]);
     wc.is_return_arm = (_PyIR_HandlerFamily[handler] == IR_FAMILY_Return);
     wc.had_effect = 0;
+    wc.has_drain_cases = 0;
+    wc.has_end_poll = 0;
     wc.force_cold = force_cold;
     wc.entry_bid = entry_bid;
     wc.raw_miss_bid = raw_miss_bid;
+    wc.nexit_bids = 0;
     wc.nrecipes = 0;
     wc.nitems_old = 0;
     wc.next_slot = 0;
@@ -4263,6 +4298,13 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         &wc, handler, ebb_be, ebb_next_w, next_override_bid);
     if (cfunc_rc < 0) {
         return -1;
+    }
+    if (cfunc_rc > 0) {
+        int32_t cbid = (ebb_be != NULL) ? ebb_be->bid : entry_bid;
+        if (cbid >= 0 && m->blocks[cbid].term == MJ_TERM_CASES &&
+            m->blocks[cbid].u.cases.drain_after) {
+            wc.has_drain_cases = 1;
+        }
     }
 
     const _PyJitTpl *t = wc.tpl;
@@ -4315,6 +4357,15 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         }
         if (bi == 0 && ebb_be != NULL) {
             *ebb_be = be;
+        }
+    }
+    if (wc.has_drain_cases && !wc.has_end_poll && !wc.is_return_arm) {
+        for (int ei = 0; ei < wc.nexit_bids; ei++) {
+            MJBlock *eb = &m->blocks[wc.exit_bids[ei]];
+            if (eb->term == MJ_TERM_JUMP && eb->has_fast_ret == 0) {
+                eb->fast_drain_after = 1;
+                eb->fast_drain_word = wc.exit_words[ei];
+            }
         }
     }
     if (handler == ROP_HANDLER_Return_Empty && !force_cold &&

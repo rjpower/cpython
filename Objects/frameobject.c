@@ -2016,7 +2016,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int real_current = _PyFrame_InstrOffset(frame_at_line, frame_at_line->instr_ptr);
     _PyFrameJumpStoppedState identity_phase = _PyFrameJump_StoppedState(
         self, real_current, what_event, observed);
-    if (!is_suspended && identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
+    if (!is_suspended && self->f_source_event < 0 &&
+        identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, real_current)) == new_lineno)
     {
         PyMem_Free(lines);
@@ -2157,7 +2158,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             _PyIRObservationEvent cur_event;
             _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &cur_event);
             if (cur_event.offset >= 0) {
-                bc_cur = cur_event.offset / (int)sizeof(_Py_CODEUNIT);
+                bc_cur = cur_event.offset;
             }
         }
         int preferred = frame_preferred_bytecode_target(code, bc_cur, new_lineno);

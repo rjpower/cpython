@@ -54,9 +54,14 @@ typedef struct {
     uint8_t opd_local[_PyJIT_TPL_MAX_OPERANDS];
     uint8_t is_return_arm;
     uint8_t had_effect;
+    uint8_t has_drain_cases;
+    uint8_t has_end_poll;
     uint8_t force_cold;
     int32_t entry_bid;
     int32_t raw_miss_bid;  /* >= 0 when expanding a cold generic miss fallback */
+    int32_t exit_bids[MJ_MAX_TPL_BLOCKS];
+    uint32_t exit_words[MJ_MAX_TPL_BLOCKS];
+    int nexit_bids;
 
     /* Per-template-block state */
     int32_t tb_block[MJ_MAX_TPL_BLOCKS];

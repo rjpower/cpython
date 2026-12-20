@@ -73,16 +73,16 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
+        if (impl->eval_activation != NULL) {
+            impl->eval_activation->switch_pending = 0;
+        }
         int ancestor_switched = (impl->eval_switches.count != 0);
         for (_PyInterpreterFrame *p = frame->previous;
-             p != NULL && !ancestor_switched;
+             p != NULL && p->owner != FRAME_OWNED_BY_INTERPRETER && !ancestor_switched;
              p = p->previous)
         {
             if (p->return_pc == &_PyEval_SwitchWord) {
                 ancestor_switched = 1;
-                break;
-            }
-            if (p->owner == FRAME_OWNED_BY_INTERPRETER) {
                 break;
             }
         }

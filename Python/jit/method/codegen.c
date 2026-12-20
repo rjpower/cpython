@@ -139,12 +139,25 @@ typedef struct {
 } MJFlushStub;
 
 static int32_t
-block_close_ip_word(const MJBlock *b, uint32_t ins_idx)
+block_close_ip_word(const MJBlock *b, uint32_t ins_idx,
+                    uint8_t *out_has_resume, uint32_t *out_resume_word)
 {
     for (uint16_t i = 0; i < b->nclose_ips; i++) {
         if (b->close_ips[i].ins_idx == ins_idx) {
+            if (out_has_resume != NULL) {
+                *out_has_resume = b->close_ips[i].has_resume;
+            }
+            if (out_resume_word != NULL) {
+                *out_resume_word = b->close_ips[i].resume_word;
+            }
             return (int32_t)b->close_ips[i].py_word;
         }
+    }
+    if (out_has_resume != NULL) {
+        *out_has_resume = 0;
+    }
+    if (out_resume_word != NULL) {
+        *out_resume_word = 0;
     }
     return -1;
 }
@@ -1457,8 +1470,10 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             }
             c->fuse_want = mj_can_fuse_compare(c, b, ir, ba, carries, k, 0)
                 ? (_PyJitRef)k : _PyJIT_NO_REF;
+            uint8_t close_has_resume = 0;
+            uint32_t close_resume_w = 0;
             int32_t close_ip = (ir->ins[k].op == _PyJIT_OP_own_Close)
-                ? block_close_ip_word(b, k) : -1;
+                ? block_close_ip_word(b, k, &close_has_resume, &close_resume_w) : -1;
             int prev_ncolds = c->ncolds;
             int prev_nexits = c->nexits;
             uint32_t ins_off0 = (ab != NULL) ? mj_annot_stream_off(ab, c->a.len) : 0;
@@ -1481,11 +1496,29 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             uint8_t close_fl = close_may_dealloc ? cur_dirty : 0;
             uint8_t close_typed = (ir->ins[k].op == _PyJIT_OP_own_Close)
                 ? _PyJitClose_TypeHint(ir->ins[k].imm) : 0;
+            int close_can_switch = (ir->ins[k].op == _PyJIT_OP_own_Close &&
+                                    close_may_dealloc &&
+                                    close_has_resume &&
+                                    close_resume_w < m->nwords);
+            if (close_can_switch) {
+                for (uint32_t j = 0; j < k; j++) {
+                    if (ba->end[j] > k &&
+                        ir->ins[j].op != _PyJIT_OP_trace_Frame &&
+                        ir->ins[j].op != _PyJIT_OP_trace_Thread) {
+                        close_can_switch = 0;
+                        break;
+                    }
+                }
+            }
             for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
                 if (c->colds[ci].kind != _PyJIT_COLD_CLOSE) {
                     continue;
                 }
                 c->colds[ci].ip_word = close_ip;
+                if (close_can_switch) {
+                    c->colds[ci].has_switch_word = 1;
+                    c->colds[ci].switch_word = close_resume_w;
+                }
                 if (close_typed != 0 && c->colds[ci].typed_hint == 0) {
                     c->colds[ci].typed_hint = close_typed;
                 }
@@ -1686,7 +1719,9 @@ mj_analyze_dispatch_entry_zero(MJBlock *b)
     }
 }
 
-/* Check whether tpl_slot sl is live strictly after instruction k_after in b. */
+/* Check whether tpl_slot sl is still needed in memory on any path through b
+ * other than the carried TplLoad at k_after (including guards before or after
+ * k_after whose targets read sl from memory, and any other TplLoad of sl). */
 static int
 mj_tpl_live_after_ins(const MJBlock *b, uint32_t k_after, uint16_t sl,
                       const uint64_t *tpl_live_in, const uint64_t *tpl_live_out)
@@ -1697,19 +1732,21 @@ mj_tpl_live_after_ins(const MJBlock *b, uint32_t k_after, uint16_t sl,
     uint64_t bit = 1ULL << sl;
     uint64_t live = tpl_live_out[b->id];
     const _PyJitIR *ir = b->ir;
-    for (int32_t k = (int32_t)ir->nins - 1; k > (int32_t)k_after; k--) {
+    for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
         const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == sl) {
+            live &= ~bit;
+        }
+        else if (k != (int32_t)k_after &&
+                 ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == sl)
+        {
+            live |= bit;
+        }
         if (ins->snap != _PyJIT_NO_SNAP) {
             int32_t gt = b->guard_targets[ins->snap];
             if (gt >= 0) {
                 live |= tpl_live_in[gt];
             }
-        }
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == sl) {
-            live &= ~bit;
-        }
-        else if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == sl) {
-            live |= bit;
         }
     }
     return (live & bit) != 0;
@@ -3088,7 +3125,29 @@ mj_fslot_overwritten_before_observe(const MJEmitCtx *ec, const MJBlock *b,
 }
 
 static int
+mj_pred_has_snap_skipped_store(const _PyJitIR *ir, const uint8_t *snap_skip,
+                               uint32_t store_k, uint16_t fslot)
+{
+    if (snap_skip == NULL) {
+        return 0;
+    }
+    for (uint32_t j = 0; j < store_k; j++) {
+        if (!snap_skip[j]) {
+            continue;
+        }
+        int jsl = -1;
+        if (mj_is_cur_frame_slot_store(ir, &ir->ins[j], &jsl) &&
+            jsl == (int)fslot)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
 mj_pred_store_starts_zero(const MJBlock *pb, const uint64_t kz_in[2],
+                          const uint8_t *psnap_skip, const uint8_t *pblk_skip,
                           int nfixed, uint32_t store_k, uint16_t fslot)
 {
     if (kz_in == NULL || (int)fslot < nfixed || fslot >= MJ_DEAD_STORE_SLOTS) {
@@ -3097,6 +3156,11 @@ mj_pred_store_starts_zero(const MJBlock *pb, const uint64_t kz_in[2],
     uint64_t cur_kz[2] = {kz_in[0], kz_in[1]};
     const _PyJitIR *pir = pb->ir;
     for (uint32_t k = 0; k < store_k; k++) {
+        if ((psnap_skip != NULL && psnap_skip[k]) ||
+            (pblk_skip != NULL && pblk_skip[k]))
+        {
+            continue;
+        }
         _PyMethodOpt_KnownZeroTransferIns(pir, &pir->ins[k], nfixed, cur_kz);
     }
     return (cur_kz[fslot >> 6] & (UINT64_C(1) << (fslot & 63))) != 0;
@@ -3225,13 +3289,16 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
                                     (pb->term == MJ_TERM_JUMP || branch_other_ok) &&
                                     !pb->fast_drain_after &&
                                     !pred_obs_after &&
+                                    !mj_pred_has_snap_skipped_store(
+                                        pir, psnap_skip, (uint32_t)pk, fslot) &&
                                     (int)fslot >= nfixed &&
                                     fslot < MJ_DEAD_STORE_SLOTS &&
                                     !mj_is_pinned_slot(ec->m, (int)fslot));
                 *out_need_mem = can_drop_mem ? 0 : 1;
                 if (can_drop_mem && kz_in != NULL) {
                     *out_starts_zero = (uint8_t)mj_pred_store_starts_zero(
-                        pb, kz_in[p], nfixed, (uint32_t)pk, fslot);
+                        pb, kz_in[p], psnap_skip, pblk_skip, nfixed,
+                        (uint32_t)pk, fslot);
                 }
                 return 1;
             }
@@ -3965,7 +4032,8 @@ mj_emit_plan_carries(MJEmitCtx *ec)
             int32_t succs[MJ_MAX_CASES];
             int ns = 0;
             _PyMethodJit_BlockSuccs(b, succs, &ns);
-            int8_t pc = (b->term == MJ_TERM_JUMP || b->term == MJ_TERM_BRANCH) ? -1 : -2;
+            int8_t pc = ((b->term == MJ_TERM_JUMP && !b->fast_drain_after) ||
+                         b->term == MJ_TERM_BRANCH) ? -1 : -2;
             int dup_branch = (b->term == MJ_TERM_BRANCH && b->succ[0] == b->succ[1]);
             for (int i = 0; i < ns; i++) {
                 int32_t s = succs[i];
@@ -4737,6 +4805,7 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                 }
             }
         }
+        const uint8_t *bsnap_skip = mj_snap_skip_for_block(ec, bi);
         int b_skipped = 0;
         for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
             if (ec->ballocs[bi].skip != NULL && ec->ballocs[bi].skip[k]) {
@@ -4754,7 +4823,9 @@ mj_dse_cross_block_frame_stores(MJEmitCtx *ec)
                     _PyJitRef vr = _PyJitIR_Operands(ir, ins)[1];
                     _PyJitRef vo = (vr < (uint32_t)k) ? owner_of[vr] : _PyJIT_NO_REF;
                     if ((cur & bit) != 0 && !mj_is_pinned_slot(m, sl) &&
-                        !store_reclaims[k] && vo == _PyJIT_NO_REF)
+                        !store_reclaims[k] && vo == _PyJIT_NO_REF &&
+                        !mj_pred_has_snap_skipped_store(
+                            ir, bsnap_skip, (uint32_t)k, (uint16_t)sl))
                     {
                         uint8_t *sk = mj_ensure_skip(&m->zone, &ec->ballocs[bi], ir->nins);
                         if (sk != NULL) {
@@ -4953,7 +5024,9 @@ mj_finalize_block_carries(MJEmitCtx *ec, uint32_t bi, uint8_t kept)
         int ow_sl = -1;
         if (bsk[ow_k] || ow_ins->snap != _PyJIT_NO_SNAP ||
             !mj_is_cur_frame_slot_store(ir, ow_ins, &ow_sl) ||
-            ow_sl != (int)cy->tpl_slot[j])
+            ow_sl != (int)cy->tpl_slot[j] ||
+            mj_pred_has_snap_skipped_store(
+                ir, mj_snap_skip_for_block(ec, bi), ow_k, cy->tpl_slot[j]))
         {
             continue;
         }
@@ -4977,17 +5050,16 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
 {
     MJMethod *m = ec->m;
     uint32_t nb = m->nblocks;
+    /* Finalize edge carries FIRST so carry-skipped predecessor stores are
+     * already marked in ballocs[*].skip before intra-block dead-store
+     * elimination runs (otherwise MarkDeadFrameStores could elide an earlier
+     * zero-store assuming a carry-elided later store would commit the slot). */
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!ec->reachable[bi]) {
             continue;
         }
         const MJBlock *b = &m->blocks[bi];
         const _PyJitIR *ir = b->ir;
-        if (ir->nins > 0) {
-            _PyMethodJit_MarkDeadFrameStores(&m->zone, ir, &ec->ballocs[bi].skip);
-            mj_mark_dead_tpl_stores(ec, bi);
-            mj_skip_dead_pure_ops(ec, bi);
-        }
         MJCarry *cy = &ec->carries[bi];
         if (cy->ncarry == 0 || cy->npreds == 0) {
             cy->split_entry = 0;
@@ -5063,12 +5135,25 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
         mj_finalize_block_carries(ec, bi, kept);
     }
 
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        const _PyJitIR *ir = m->blocks[bi].ir;
+        if (ir->nins > 0) {
+            _PyMethodJit_MarkDeadFrameStores(&m->zone, ir, &ec->ballocs[bi].skip);
+            mj_mark_dead_tpl_stores(ec, bi);
+            mj_skip_dead_pure_ops(ec, bi);
+        }
+    }
+
     mj_dse_cross_block_frame_stores(ec);
 
 #if !defined(NDEBUG) || defined(Py_DEBUG)
     /* Verifier V60: pre-emission validation of finalized edge-carry skip plan.
      * Any carried frame slot whose predecessor memory store is skipped
-     * (!need_mem) must have a valid overwrite before any frame observer. */
+     * (!need_mem) must have a valid overwrite before any frame observer and
+     * must not be the commit point for a snap-deferred earlier store. */
     for (uint32_t bi = 0; bi < nb; bi++) {
         if (!ec->reachable[bi] || !ec->carries[bi].active) {
             continue;
@@ -5085,6 +5170,10 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
                     assert(mj_fslot_overwritten_before_observe(
                         ec, b, (uint32_t)cy->load_ins[j], cy->tpl_slot[j],
                         0, 0, NULL, NULL));
+                    assert(!mj_pred_has_snap_skipped_store(
+                        m->blocks[ce->pred].ir,
+                        mj_snap_skip_for_block(ec, (uint32_t)ce->pred),
+                        ce->store_ins[j], cy->tpl_slot[j]));
                 }
             }
         }
@@ -6293,7 +6382,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
             }
             if (b->term == MJ_TERM_MATERIALIZE ||
                 b->term == MJ_TERM_GEN_SUSPEND || b->term == MJ_TERM_GEN_RETURN ||
-                b->fast_drain_after ||
+                b->fast_drain_after || b->nclose_ips > 0 ||
                 (b->term == MJ_TERM_EXIT_DISPATCH &&
                  (b->u.dispatch.fast_call || b->u.dispatch.leaf_call))) {
                 has_any_call = 1;
@@ -7260,7 +7349,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     /* 4. Deferred cold closes */
     bind_block_emit(c, NULL, NULL);
     if (!c->a.failed && c->ncolds > 0) {
-        _PyMethodTarget_EmitColdCloses(c, me, wb.cold_wb_flush);
+        _PyMethodTarget_EmitColdCloses(c, me, wb.cold_wb_flush, &tramps);
     }
 
     /* 4b. Cold write-back flush stubs and guard-snapshot stubs */

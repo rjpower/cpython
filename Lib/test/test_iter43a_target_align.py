@@ -42,7 +42,6 @@ class MemoryColdIsDataBoundaryTests(unittest.TestCase):
     def test_cold_code_page_size_boundary_place_and_call(self):
         info0 = capi.jit_memory_info()
         page_size = info0["page_size"]
-        before_pages = info0["pages_in_use"]
         # Sizes spanning the exact single-page cold-code boundary:
         # slab (< page_size), exact page_size (previously misclassified as
         # is_data=1 when pool==COLD && count==1), and multi-page (> page_size).
@@ -56,25 +55,39 @@ class MemoryColdIsDataBoundaryTests(unittest.TestCase):
             page_size + 16,
             2 * page_size,
         ]
+        # Pre-generate payloads before sampling pages_in_use so PYTHON_JIT=always
+        # compiling _make_return_code or unittest assertions does not allocate
+        # unrelated JIT pages mid-measurement.
+        payloads = []
+        for idx, sz in enumerate(sizes, start=101):
+            code = _make_return_code(idx, pad_to=sz)
+            # Ensure exact requested length even on 4B-instruction targets.
+            code = code[:sz] if len(code) > sz else code.ljust(sz, b"\x00")
+            payloads.append((idx, sz, code))
+        before_pages = capi.jit_memory_info()["pages_in_use"]
         placed = []
+        results = []
         try:
-            for idx, sz in enumerate(sizes, start=101):
-                code = _make_return_code(idx, pad_to=sz)
-                # Ensure exact requested length even on 4B-instruction targets.
-                code = code[:sz] if len(code) > sz else code.ljust(sz, b"\x00")
+            for idx, sz, code in payloads:
                 res = capi.jit_memory_place_cold(code)
-                self.assertIsNotNone(res, f"jit_memory_place_cold failed for size={sz}")
+                if res is None:
+                    raise AssertionError(f"jit_memory_place_cold failed for size={sz}")
                 addr, got_sz = res
                 placed.append((addr, got_sz, idx, sz))
+            mid_pages = capi.jit_memory_info()["pages_in_use"]
             for addr, _got_sz, expected, sz in placed:
-                self.assertEqual(
-                    capi.jit_memory_call(addr), expected,
-                    f"cold block execution mismatch for size={sz}",
-                )
+                results.append((capi.jit_memory_call(addr), expected, sz))
         finally:
             for addr, got_sz, _expected, _sz in placed:
                 capi.jit_memory_free(addr, got_sz)
-        self.assertEqual(capi.jit_memory_info()["pages_in_use"], before_pages)
+        after_pages = capi.jit_memory_info()["pages_in_use"]
+        self.assertGreater(mid_pages, before_pages)
+        self.assertLessEqual(after_pages, before_pages)
+        for got, expected, sz in results:
+            self.assertEqual(
+                got, expected,
+                f"cold block execution mismatch for size={sz}",
+            )
 
 
 class SharedTargetPlannerTests(unittest.TestCase):

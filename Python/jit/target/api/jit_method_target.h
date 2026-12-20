@@ -100,7 +100,9 @@ typedef enum {
 
 typedef struct {
     uint16_t ins_idx;
+    uint8_t has_resume;
     uint32_t py_word;
+    uint32_t resume_word;
 } MJCloseIp;
 
 enum {
@@ -814,7 +816,8 @@ extern void _PyMethodTarget_EmitTerminator(_PyJitCodegen *c,
 extern void _PyMethodTarget_FiniSharedDealloc(void);
 extern void _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c,
                                            const _PyJitMethodEmit *m,
-                                           const uint8_t *cold_wb_flush);
+                                           const uint8_t *cold_wb_flush,
+                                           MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitDispatchTrampoline(_PyJitCodegen *c,
                                                    const _PyJitMethodEmit *m,
                                                    MJTrampolines *tramps);

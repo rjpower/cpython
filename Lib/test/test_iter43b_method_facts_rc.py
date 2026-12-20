@@ -566,6 +566,76 @@ class TestEdgeFactsAndRcIrAsm(unittest.TestCase):
             for a, b in zip(eb_guards, eb_guards[1:]):
                 self.assertNotEqual(a, b, f"unfolded adjacent eval_breaker in {hdr}:\n{txt}")
 
+    def test_licm_preheader_guards_edge_uncounted_leaf_close_slot(self):
+        # Regression test: when edge-sensitive facts prove a temp slot uncounted
+        # entering a loop header that becomes a LICM external preheader entry,
+        # LICM must still guard leaf_close_slots at preheader entry so V63 and
+        # external rejoin remain sound (exercised by _pydecimal.Decimal.as_integer_ratio).
+        import _pydecimal as pydec
+        vals = [
+            pydec.Decimal("0.0"),
+            pydec.Decimal("1.5"),
+            pydec.Decimal("-2.25"),
+            pydec.Decimal("12345678901234567890.0625"),
+            pydec.Decimal("0.000125"),
+        ]
+        want = [(0, 1), (3, 2), (-9, 4), (197530862419753086241, 16), (1, 8000)]
+        for _ in range(80):
+            got = [v.as_integer_ratio() for v in vals]
+            self.assertEqual(got, want)
+
+    def test_alloc_init_clears_stale_tpl_facts(self):
+        # Regression (test_cext / packaging._parser._parse_marker_op UAF under
+        # JIT=always): MJ_TERM_ALLOC_INIT writes a newly allocated object into
+        # alloc_init.result_slot.  DomOpt and post-RC uncounted dataflow must
+        # kill stale tpl_is_int / tpl_is_float / tpl_is_uncounted / tpl_unc on
+        # result_slot so the inlined __init__ body does not mistake the fresh
+        # heap instance for an uncounted inline int and drop its own.Dup.
+        class Tok:
+            def __init__(self, kind, text):
+                self.kind = kind
+                self.text = text
+
+        class Stream:
+            def __init__(self, tok):
+                self.tok = tok
+
+            def check(self, name):
+                return self.tok.kind == name
+
+            def read(self):
+                return self.tok
+
+        class Node:
+            __slots__ = ("value",)
+
+            def __init__(self, value):
+                self.value = value
+
+        class Op(Node):
+            pass
+
+        def parse_op(stream):
+            if stream.check("IN"):
+                stream.read()
+                return Op("in")
+            elif stream.check("NOT"):
+                stream.read()
+                return Op("not in")
+            elif stream.check("OP"):
+                return Op(stream.read().text)
+            else:
+                return Op("err")
+
+        out = []
+        for i in range(100):
+            s = Stream(Tok("OP", "==" if (i & 1) == 0 else "!="))
+            op = parse_op(s)
+            self.assertIsInstance(op, Op)
+            self.assertEqual(op.value, "==" if (i & 1) == 0 else "!=")
+            out.append(op)
+        self.assertEqual(len(out), 100)
+
 
 if __name__ == "__main__":
     unittest.main()

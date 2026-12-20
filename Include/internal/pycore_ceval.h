@@ -98,6 +98,13 @@ typedef struct _PyEvalActivation {
      * (pycore_tstate.h): a window of an outer activation stays open while
      * this one runs, and the activation restores the flag when it exits. */
     uint8_t jit_departing;
+    /* 1 while this activation is executing in the observing evaluator. */
+    uint8_t observing;
+    /* Set by redirect_thread() on every live non-observing activation when
+     * monitoring or tracing changes; restored onto _PY_EVAL_LOOP_SWITCH_BIT
+     * when a nested activation exits so multi-callback C builtins cannot
+     * swallow the switch request for an outer activation. */
+    uint8_t switch_pending;
     /* The last counts that an arm's tail closes parked (ROP_TAIL_PARK,
      * Python/ceval_macros.h), in close order, for the routine
      * close_dispatch: written on that exit only and read at once */

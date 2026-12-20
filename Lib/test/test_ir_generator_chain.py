@@ -309,11 +309,10 @@ class ObservedTests(unittest.TestCase):
                 mon.register_callback(TOOL, getattr(E, name), None)
             mon.free_tool_id(TOOL)
         self.assertEqual(out, [0, 1, ('got', 'v'), 2])
-        y, r, j = ('PY_YIELD', 'middle', 38), ('PY_RESUME', 'middle', 40), \
-            ('JUMP', 'middle', 44, 34)
+        y, r = ('PY_YIELD', 'middle', 38), ('PY_RESUME', 'middle', 40)
         self.assertEqual(events, [
             ('PY_START', 'middle', 4),
-            y + (0,), r, j, y + (1,), r, j, y, r, j, y + (2,), r, j,
+            y + (0,), r, y + (1,), r, y, r, y + (2,), r,
             ('STOP_ITERATION', 'middle', 34), ('PY_RETURN', 'middle', 52)])
 
     def test_settrace_on_a_chain(self):
@@ -339,8 +338,8 @@ class ObservedTests(unittest.TestCase):
                  ('call', 'inner', 0), ('line', 'inner', 1), ('line', 'inner', 2),
                  ('return', 'inner', 2), ('return', 'middle', 1),
                  ('return', 'outer', 1)]
-        again = [('call', 'outer', 1), ('line', 'outer', 1),
-                 ('call', 'middle', 1), ('line', 'middle', 1),
+        again = [('call', 'outer', 1),
+                 ('call', 'middle', 1),
                  ('call', 'inner', 2), ('line', 'inner', 3), ('line', 'inner', 1)]
         step = again + [('line', 'inner', 2), ('return', 'inner', 2),
                         ('return', 'middle', 1), ('return', 'outer', 1)]

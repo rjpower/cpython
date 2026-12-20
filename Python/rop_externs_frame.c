@@ -47,6 +47,10 @@ _PyRop_HandlePoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
         _Py_unset_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+        if (impl->eval_activation != NULL) {
+            impl->eval_activation->switch_pending = 0;
+        }
         if (!_PyEval_SwitchSkips(frame)) {
             return _PyEval_SwitchAt(tstate, frame, real);
         }

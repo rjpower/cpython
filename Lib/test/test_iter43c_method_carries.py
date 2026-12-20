@@ -381,6 +381,79 @@ if hasattr(ti, "jit_unit_annotations"):
             f"subprocess failed:\nstdout={proc.stdout}\nstderr={proc.stderr}",
         )
 
+    def test_tpl_carry_preserves_store_for_pre_load_guard(self):
+        # Regression: when a carried TplLoad in block B follows an earlier guard
+        # in B whose target also reads that TplSlot from memory (e.g. virtual
+        # slice ForIter tuple-vs-list type dispatch), the predecessor must keep
+        # its TplStore in memory rather than dropping it.
+        def slice_sum(seq):
+            s = 0
+            for x in seq[1:-1]:
+                s += x
+            return s
+
+        def slice_str_sum(s):
+            acc = 0
+            for ch in s[1:-1]:
+                acc += ord(ch)
+            return acc
+
+        lst = list(range(120))
+        tup = tuple(range(120))
+        txt = "".join(chr(65 + (i % 26)) for i in range(120))
+        want_num = sum(range(1, 119))
+        want_txt = sum(ord(c) for c in txt[1:-1])
+        for _ in range(120):
+            self.assertEqual(slice_sum(lst), want_num)
+            self.assertEqual(slice_sum(tup), want_num)
+            self.assertEqual(slice_str_sum(txt), want_txt)
+
+    def test_snap_deferred_zero_store_preserves_commit_point_refcount(self):
+        # Regression (test_hmac UAF under JIT=always): when snap.c defers a
+        # Frame.slots[s] = 0 store across guards up to a later commit-point
+        # store Frame.slots[s] = v in the same block, edge-carry and cross-block
+        # DSE must neither treat the skipped zero-store as establishing
+        # starts_zero nor drop the commit-point store (which would leave a
+        # stale moved-out owned ref in Frame.slots[s] and double-close it).
+        sentinel = object()
+        extra = (None, "", 42, object())
+
+        class Base:
+            def _make_cases(self, key, msg, bad_list):
+                return [(key, msg, x) for x in bad_list]
+
+            def build(self):
+                key, msg = b"unused_key_iter43c_regression", b"unused_msg"
+                return self._make_cases(key, msg, [sentinel, *extra])
+
+        class SubA(Base):
+            pass
+
+        class SubB(Base):
+            pass
+
+        class SubC(Base):
+            pass
+
+        key_const = next(
+            c for c in Base.build.__code__.co_consts
+            if c == b"unused_key_iter43c_regression"
+        )
+        objs = [SubA(), SubB(), SubC()]
+        # Warm once to settle any caches, then verify exact refcount stability
+        # across Tier 1 -> Tier 2 recompile and steady state.
+        out = objs[0].build()
+        self.assertEqual(len(out), 5)
+        del out
+        base_rc = sys.getrefcount(key_const)
+        for i in range(120):
+            out = objs[i % 3].build()
+            self.assertEqual(len(out), 5)
+            self.assertIs(out[0][0], key_const)
+            self.assertIs(out[0][2], sentinel)
+            del out
+            self.assertEqual(sys.getrefcount(key_const), base_rc)
+
 
 if __name__ == "__main__":
     unittest.main()

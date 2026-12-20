@@ -1247,7 +1247,8 @@ emit_mj_cold_call1_site(_PyJitCodegen *c, const _PyJitColdClose *cc,
 
 void
 _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                               const uint8_t *cold_wb_flush)
+                               const uint8_t *cold_wb_flush,
+                               MJTrampolines *tramps)
 {
     if (c->ncolds == 0) {
         return;
@@ -1284,6 +1285,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_call_abs(&c->a, is_unicode ? unicode_fn : global_fn[is_nodrain][pw >= 0]);
             if (!is_safe_dealloc) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
+                if (cc->has_switch_word) {
+                    _PyMethodTarget_EmitFastDrainAndCheck(c, m, cc->switch_word, tramps);
+                }
             }
             a64_b(&c->a, cc->back);
         }
@@ -1334,6 +1338,9 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         a64_bl(&c->a, *target_lbl);
         if (!is_safe_dealloc) {
             _PyMethodTarget_ReloadPinnedLocals(c, m);
+            if (cc->has_switch_word) {
+                _PyMethodTarget_EmitFastDrainAndCheck(c, m, cc->switch_word, tramps);
+            }
         }
         a64_b(&c->a, cc->back);
     }

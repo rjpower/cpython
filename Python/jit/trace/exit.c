@@ -106,7 +106,6 @@ static const void *
 resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
           _PyTraceExitState *state)
 {
-    (void)tstate;
     _PyInstr *next = frame->ir_words + word;
     state->out_frame = frame;
     state->out_next = next;
@@ -114,6 +113,7 @@ resume_at(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
     const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
     const void *const *entries = exec->jit_entries;
     if (entries != NULL && !frame_lltraced(frame) &&
+        !_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT) &&
         _PyJitUnit_CanRejoin(exec->jit_unit, word))
     {
         return entries[word];

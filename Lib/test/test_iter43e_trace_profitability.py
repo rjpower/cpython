@@ -293,11 +293,12 @@ class TraceProfitabilityTests(unittest.TestCase):
 
         # 1st compile on long int list (past Method + Trace warmup), then
         # thrash on custom objects (iter 0 is int so Method JIT takes the OSR
-        # backedge into the trace, then iter 1 fails the int guard).
+        # backedge into the trace, iter 1 fails the int guard, and iter 2/3
+        # reset x to an uncounted int so Method JIT rejoins before deopt).
         r = 0
         warm = list(range(30))
-        bad = [1, OddInt(2), 3]
-        for _ in range(80):
+        bad = [1, OddInt(2), 3, 4]
+        for _ in range(55):
             r += unstable(warm)
         for _ in range(300):
             r += unstable(bad)

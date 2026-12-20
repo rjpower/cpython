@@ -1534,6 +1534,8 @@ mj_dom_is_mortal_leaf_tp(const void *tp)
 {
     return tp == (const void *)&PyUnicode_Type ||
            tp == (const void *)&PyBytes_Type ||
+           tp == (const void *)&PyLong_Type ||
+           tp == (const void *)&PyFloat_Type ||
            tp == (const void *)&PyRange_Type ||
            tp == (const void *)&PyRangeIter_Type;
 }
@@ -3322,6 +3324,91 @@ mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b, uint16_t epoch_slot)
     return 0;
 }
 
+static void
+mj_dom_apply_term_effects(MJDomBlockState *st, const MJBlock *b,
+                          uint64_t ro_slots, uint64_t local_mask)
+{
+    if (b->term == MJ_TERM_CASES) {
+        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+            int16_t ps = b->u.cases.payload_slot[ci];
+            if (ps >= 0 && ps < 64) {
+                uint64_t tmask = ~(1ULL << ps);
+                st->cur.tpl_is_int &= tmask;
+                st->cur.tpl_is_float &= tmask;
+                st->cur.tpl_is_uncounted &= tmask;
+            }
+            int16_t ss = b->u.cases.second_slot[ci];
+            if (ss >= 0 && ss < 64) {
+                uint64_t tmask = ~(1ULL << ss);
+                st->cur.tpl_is_int &= tmask;
+                st->cur.tpl_is_float &= tmask;
+                st->cur.tpl_is_uncounted &= tmask;
+            }
+        }
+        int writes_slots = b->u.cases.drain_after ||
+                           mj_call_may_write_slots(b->u.cases.call_op);
+        uint8_t cheff = b->u.cases.drain_after
+            ? MJ_HEAP_ALL
+            : _PyMethodOpt_CallHeapEffects(b->u.cases.call_op);
+        int is_direct = mj_call_writes_slots_directly(b->u.cases.call_op);
+        if (writes_slots && !is_direct && ro_slots != 0 &&
+            (cheff & MJ_HEAP_PYTHON) != 0)
+        {
+            mj_dom_mark_call_tentative(&st->cur, ro_slots, local_mask, cheff);
+            st->always_unc &= ~local_mask;
+            st->always_int &= ~local_mask;
+            st->always_flt &= ~local_mask;
+        }
+        else {
+            if (writes_slots) {
+                uint64_t cmask = is_direct ? ~0ULL : local_mask;
+                mj_dom_clear_slots_mask(&st->cur, cmask);
+                mj_dom_init_clear_slots_mask(&st->cur_init, cmask);
+                st->always_unc &= ~cmask;
+                st->always_int &= ~cmask;
+                st->always_flt &= ~cmask;
+            }
+            if (cheff != MJ_HEAP_NONE) {
+                mj_dom_clear_heap(&st->cur, cheff);
+            }
+        }
+        if (writes_slots && !is_direct && ro_slots != 0 &&
+            (cheff & MJ_HEAP_PYTHON) != 0)
+        {
+            mj_dom_init_clear_slots_mask(&st->cur_init, local_mask);
+        }
+    }
+    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
+        if (b->term == MJ_TERM_ALLOC_INIT) {
+            int16_t rs = b->u.alloc_init.result_slot;
+            if (rs >= 0 && rs < 64) {
+                uint64_t tmask = ~(1ULL << rs);
+                st->cur.tpl_is_int &= tmask;
+                st->cur.tpl_is_float &= tmask;
+                st->cur.tpl_is_uncounted &= tmask;
+            }
+        }
+        if (ro_slots != 0) {
+            mj_dom_mark_call_tentative(&st->cur, ro_slots, ~0ULL, MJ_HEAP_ALL);
+        }
+        else {
+            mj_dom_clear_slots_mask(&st->cur, ~0ULL);
+            mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
+        }
+        mj_dom_init_clear_slots_mask(&st->cur_init, ~0ULL);
+        st->always_unc = 0;
+        st->always_int = 0;
+        st->always_flt = 0;
+    }
+    else if (b->term == MJ_TERM_TAKE_ARGS) {
+        mj_dom_clear_slots_mask(&st->cur, ~0ULL);
+        mj_dom_init_clear_slots_mask(&st->cur_init, ~0ULL);
+        st->always_unc = 0;
+        st->always_int = 0;
+        st->always_flt = 0;
+    }
+}
+
 static int
 mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
                          MJDomFacts *out_f, int rewrite, int *out_used_in,
@@ -3456,69 +3543,7 @@ mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
         }
     }
 
-    if (b->term == MJ_TERM_CASES) {
-        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-            int16_t ps = b->u.cases.payload_slot[ci];
-            if (ps >= 0 && ps < 64) {
-                uint64_t tmask = ~(1ULL << ps);
-                st.cur.tpl_is_int &= tmask;
-                st.cur.tpl_is_float &= tmask;
-                st.cur.tpl_is_uncounted &= tmask;
-            }
-            int16_t ss = b->u.cases.second_slot[ci];
-            if (ss >= 0 && ss < 64) {
-                uint64_t tmask = ~(1ULL << ss);
-                st.cur.tpl_is_int &= tmask;
-                st.cur.tpl_is_float &= tmask;
-                st.cur.tpl_is_uncounted &= tmask;
-            }
-        }
-        int writes_slots = b->u.cases.drain_after ||
-                           mj_call_may_write_slots(b->u.cases.call_op);
-        uint8_t cheff = b->u.cases.drain_after
-            ? MJ_HEAP_ALL
-            : _PyMethodOpt_CallHeapEffects(b->u.cases.call_op);
-        int is_direct = mj_call_writes_slots_directly(b->u.cases.call_op);
-        if (writes_slots && !is_direct && ro_slots != 0 &&
-            (cheff & MJ_HEAP_PYTHON) != 0)
-        {
-            mj_dom_mark_call_tentative(&st.cur, ro_slots, local_mask, cheff);
-            st.always_unc &= ~local_mask;
-            st.always_int &= ~local_mask;
-            st.always_flt &= ~local_mask;
-        }
-        else {
-            if (writes_slots) {
-                uint64_t cmask = is_direct ? ~0ULL : local_mask;
-                mj_dom_clear_slots_mask(&st.cur, cmask);
-                mj_dom_init_clear_slots_mask(&st.cur_init, cmask);
-                st.always_unc &= ~cmask;
-                st.always_int &= ~cmask;
-                st.always_flt &= ~cmask;
-            }
-            if (cheff != MJ_HEAP_NONE) {
-                mj_dom_clear_heap(&st.cur, cheff);
-            }
-        }
-        if (writes_slots && !is_direct && ro_slots != 0 &&
-            (cheff & MJ_HEAP_PYTHON) != 0)
-        {
-            mj_dom_init_clear_slots_mask(&st.cur_init, local_mask);
-        }
-    }
-    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-        if (ro_slots != 0) {
-            mj_dom_mark_call_tentative(&st.cur, ro_slots, ~0ULL, MJ_HEAP_ALL);
-        }
-        else {
-            mj_dom_clear_slots_mask(&st.cur, ~0ULL);
-            mj_dom_clear_heap(&st.cur, MJ_HEAP_ALL);
-        }
-        mj_dom_init_clear_slots_mask(&st.cur_init, ~0ULL);
-        st.always_unc = 0;
-        st.always_int = 0;
-        st.always_flt = 0;
-    }
+    mj_dom_apply_term_effects(&st, b, ro_slots, local_mask);
 
     if (rewrite) {
         b->always_uncounted_slots = st.always_unc & st.cur.slot_is_uncounted;

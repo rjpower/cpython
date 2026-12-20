@@ -819,6 +819,7 @@ static void
 instrument_line(PyCodeObject *code, int i)
 {
     _PyCoMonitoringData *monitoring = code->_co_monitoring;
+    (void)monitoring;
     /* Entry instrumentation must refresh the code before any observer. */
     assert(_PyIR_HandlerFamily[base_handler(code, i)] != IR_FAMILY_Resume);
     CHECK(get_line_delta(monitoring->lines, i) > NO_LINE ||

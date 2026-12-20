@@ -10,6 +10,7 @@
  */
 
 #include "Python.h"
+#include "pycore_ceval.h"           // _PY_EVAL_LOOP_SWITCH_BIT
 #include "pycore_dict.h"
 #include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_pyhash.h"          // _Py_HashPointerInline()
@@ -324,7 +325,8 @@ _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap)
         return -1;
     }
     uint8_t rep = c->ir->ins[breaker].rep;
-    _PyJitRef bit = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
+    _PyJitRef bit = konst(c, rep,
+                          _PY_FINALIZERS_PENDING_BIT | _PY_EVAL_LOOP_SWITCH_BIT);
     _PyJitRef pending = emit_node(c, _PyJitB_arith_And(breaker, bit), _PyJIT_REP_NONE,
                                     0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef empty = emit_node(c, _PyJitB_arith_Eq(pending, konst(c, rep, 0)),

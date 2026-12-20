@@ -1065,6 +1065,14 @@ redirect_thread(PyThreadState *ts, int keep_units)
         return 0;
     }
     _Py_set_eval_breaker_bit(ts, _PY_EVAL_LOOP_SWITCH_BIT);
+    for (_PyEvalActivation *a = impl->eval_activation;
+         a != NULL;
+         a = a->previous)
+    {
+        if (!a->observing) {
+            a->switch_pending = 1;
+        }
+    }
     int depth = 0;
     for (_PyInterpreterFrame *f = top; f->previous != NULL; f = f->previous) {
         if (f->owner != FRAME_OWNED_BY_INTERPRETER) {
@@ -1605,6 +1613,8 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     activation.source_error_handler = (_PyExceptionHandler){0};
     activation.observer_context = NULL;
     activation.jit_departing = tstate_impl->jit_departing;
+    activation.observing = 0;
+    activation.switch_pending = 0;
     tstate_impl->jit_departing = 0;
 #ifdef Py_STATS
     /* Handler 0 is no pair predecessor (INSTRUCTION_STATS()) */
@@ -1701,6 +1711,13 @@ leave:
            sits above the outer floor during every callback from a builtin,
            and its own scope releases it. */
         _PyBorrow_RequestRelease(tstate);
+    }
+    if (activation.previous != NULL && activation.previous->switch_pending) {
+        /* Renew a loop-switch request that targeted an outer activation so a
+           nested activation (e.g. callback #1/#2 inside sorted(key=...)) cannot
+           consume _PY_EVAL_LOOP_SWITCH_BIT before control returns to the outer
+           activation. */
+        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
     }
     return result;
 }

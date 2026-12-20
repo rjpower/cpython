@@ -3262,6 +3262,45 @@ mj_rc_unc_step_guard(MJRcUncWalk *w, const _PyJitIR *ir,
     mj_rc_unc_step_cond(w, ir, cond, k, 1, 0);
 }
 
+static void
+mj_rc_unc_apply_term_effects(MJRcUncState *cur, const MJBlock *b,
+                             uint64_t local_mask)
+{
+    if (b->term == MJ_TERM_CASES) {
+        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+            int16_t ps = b->u.cases.payload_slot[ci];
+            if (ps >= 0 && ps < 64) {
+                cur->tpl_unc &= ~(1ULL << ps);
+            }
+            int16_t ss = b->u.cases.second_slot[ci];
+            if (ss >= 0 && ss < 64) {
+                cur->tpl_unc &= ~(1ULL << ss);
+            }
+        }
+        if (b->u.cases.drain_after ||
+            mj_call_may_write_slots(b->u.cases.call_op))
+        {
+            const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
+            int is_direct = cinfo->binds_args || cinfo->dead_frame ||
+                            _PyJitOp_WritesField(b->u.cases.call_op,
+                                                 _PyJIT_FIELD_Frame_slots);
+            cur->slot_unc &= is_direct ? 0ULL : ~local_mask;
+        }
+    }
+    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
+        if (b->term == MJ_TERM_ALLOC_INIT) {
+            int16_t rs = b->u.alloc_init.result_slot;
+            if (rs >= 0 && rs < 64) {
+                cur->tpl_unc &= ~(1ULL << rs);
+            }
+        }
+        cur->slot_unc = 0;
+    }
+    else if (b->term == MJ_TERM_TAKE_ARGS) {
+        cur->slot_unc = 0;
+    }
+}
+
 /* Forward transfer of proven-uncounted Frame.slots[0..63] and Tpl[0..63] over
  * one hot block.  When `rewrite` is nonzero, eliminates own.Dup / own.Close on
  * proven-uncounted values (including return-epilogue closes after
@@ -3471,30 +3510,7 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
         }
     }
 
-    if (b->term == MJ_TERM_CASES) {
-        for (int ci = 0; ci < b->u.cases.ncases; ci++) {
-            int16_t ps = b->u.cases.payload_slot[ci];
-            if (ps >= 0 && ps < 64) {
-                w.cur.tpl_unc &= ~(1ULL << ps);
-            }
-            int16_t ss = b->u.cases.second_slot[ci];
-            if (ss >= 0 && ss < 64) {
-                w.cur.tpl_unc &= ~(1ULL << ss);
-            }
-        }
-        if (b->u.cases.drain_after ||
-            mj_call_may_write_slots(b->u.cases.call_op))
-        {
-            const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
-            int is_direct = cinfo->binds_args || cinfo->dead_frame ||
-                            _PyJitOp_WritesField(b->u.cases.call_op,
-                                                 _PyJIT_FIELD_Frame_slots);
-            w.cur.slot_unc &= is_direct ? 0ULL : ~local_mask;
-        }
-    }
-    else if (b->term == MJ_TERM_SPEND_ARGS || b->term == MJ_TERM_ALLOC_INIT) {
-        w.cur.slot_unc = 0;
-    }
+    mj_rc_unc_apply_term_effects(&w.cur, b, local_mask);
 
     *out_st = w.cur;
     if (br_out != NULL) {

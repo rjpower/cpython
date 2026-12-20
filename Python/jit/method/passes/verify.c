@@ -1680,6 +1680,25 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
             }
         }
     }
+    if (m->regions.synced && stage != MJ_VERIFY_PRE_CODEGEN &&
+        m->regions.block_cap >= nb)
+    {
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            if (is_ext_entry[bi]) {
+                MJ_VERIFY_CHECK(
+                    m->regions.block_lease_mask[bi] == 0u,
+                    "B%u (MJRegion): external entry must not have active lease_mask=0x%x",
+                    bi, (unsigned)m->regions.block_lease_mask[bi]);
+            }
+            if (lease_in[bi] == 1) {
+                MJ_VERIFY_CHECK(
+                    m->regions.block_lease_mask[bi] != 0u ||
+                    m->regions.block_is_lease_boundary[bi] != 0,
+                    "B%u (MJRegion): active buffer lease block missing lease_mask/boundary",
+                    bi);
+            }
+        }
+    }
     PyMem_RawFree(lease_in);
     PyMem_RawFree(wq);
 }
@@ -2067,6 +2086,50 @@ mj_verify_capture_pair_guards_in_block(const MJBlock *b, int16_t it_slot,
     }
 }
 
+static void
+mj_verify_viter_region_masks(const MJMethod *m, int vid,
+                             const MJVirtualIterLoop *vl,
+                             const uint32_t *queue, uint32_t qt,
+                             MJVerifyStage stage, const char *detail)
+{
+    if (!m->regions.synced || stage == MJ_VERIFY_PRE_CODEGEN) {
+        return;
+    }
+    uint32_t nb = m->nblocks;
+    MJ_VERIFY_CHECK(m->regions.block_cap >= nb,
+                    "viter[%d] (MJRegion): block_cap=%u < nblocks=%u",
+                    vid, m->regions.block_cap, nb);
+    if (m->regions.block_cap < nb) {
+        return;
+    }
+    uint32_t vbit = 1u << vid;
+    for (uint32_t qi = 0; qi < qt; qi++) {
+        uint32_t bi = queue[qi];
+        if (m->blocks[bi].term == MJ_TERM_EXIT_INTERPRET ||
+            m->blocks[bi].term == MJ_TERM_EXIT_MISS)
+        {
+            continue;
+        }
+        MJ_VERIFY_CHECK(
+            (m->regions.block_viter_mask[bi] & vbit) != 0u,
+            "viter[%d] (MJRegion/V55): live block B%u missing viter_mask bit "
+            "(have 0x%x)",
+            vid, bi, (unsigned)m->regions.block_viter_mask[bi]);
+    }
+    int32_t bnds[4] = {
+        vl->header_bid, vl->step_bid, vl->body_entry_bid, vl->done_bid
+    };
+    for (int bi = 0; bi < 4; bi++) {
+        if (bnds[bi] >= 0 && (uint32_t)bnds[bi] < nb) {
+            MJ_VERIFY_CHECK(
+                m->regions.block_is_viter_boundary[bnds[bi]] != 0,
+                "viter[%d] (MJRegion/V55): boundary block B%d missing "
+                "viter_boundary flag",
+                vid, bnds[bi]);
+        }
+    }
+}
+
 /* Rules V55, V56, V57, V59, V62:
  *   V55/V59: verify virtual-iterator exit completeness across ALL CFG edges
  *            (succ, guard, aux) from every reachable block in the live virtual
@@ -2312,8 +2375,72 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
                        vid, bf, (unsigned)bk, bt);
         return;
     }
+    mj_verify_viter_region_masks(m, vid, vl, queue, qt, stage, detail);
     PyMem_RawFree(seen);
     PyMem_RawFree(queue);
+}
+
+static void
+mj_verify_region_table(const MJMethod *m, MJVerifyStage stage,
+                       const char *detail)
+{
+    if (stage == MJ_VERIFY_PASS || stage == MJ_VERIFY_OPT) {
+        MJ_VERIFY_CHECK(m->regions.synced != 0,
+                        "MJRegion: region table not synced at pass/opt verify");
+    }
+    if (!m->regions.synced || stage == MJ_VERIFY_PRE_CODEGEN) {
+        return;
+    }
+    uint32_t nb = m->nblocks;
+    const MJRegionTable *rt = &m->regions;
+    MJ_VERIFY_CHECK(rt->viter_seal_pending == 0,
+                    "MJRegion: unsealed pending viter exits at verify");
+    MJ_VERIFY_CHECK(rt->lease_seal_pending == 0,
+                    "MJRegion: unsealed pending lease exits at verify");
+    MJ_VERIFY_CHECK(rt->block_cap >= nb,
+                    "MJRegion: block_cap=%u < nblocks=%u",
+                    rt->block_cap, nb);
+    MJ_VERIFY_CHECK(rt->nregions <= MJ_REGION_TABLE_CAP,
+                    "MJRegion: nregions=%u exceeds MJ_REGION_TABLE_CAP",
+                    rt->nregions);
+    for (uint32_t i = 0; i < rt->nregions && i < MJ_REGION_TABLE_CAP; i++) {
+        const MJRegion *r = &rt->items[i];
+        MJ_VERIFY_CHECK(r->entry_bid >= 0 && (uint32_t)r->entry_bid < nb,
+                        "MJRegion[%u]: entry_bid=%d out of range [0,%u)",
+                        i, r->entry_bid, nb);
+        MJ_VERIFY_CHECK(r->done_bid == -1 ||
+                        (r->done_bid >= 0 && (uint32_t)r->done_bid < nb),
+                        "MJRegion[%u]: done_bid=%d out of range",
+                        i, r->done_bid);
+        MJ_VERIFY_CHECK(r->parent == -1 ||
+                        (r->parent >= 0 && (uint32_t)r->parent < rt->nregions &&
+                         (uint32_t)r->parent != i),
+                        "MJRegion[%u]: invalid parent=%d (nregions=%u)",
+                        i, (int)r->parent, rt->nregions);
+        if (r->kind == MJ_REGION_VITER) {
+            MJ_VERIFY_CHECK(r->data < (uint32_t)m->nviter_loops &&
+                            r->bit == (uint8_t)r->data,
+                            "MJRegion[%u]: viter metadata mismatch (bit=%u data=%u)",
+                            i, (unsigned)r->bit, r->data);
+        }
+    }
+    for (int vid = 0; vid < m->nviter_loops; vid++) {
+        if (!m->viters[vid].expanded || m->viters[vid].body_entry_bid < 0) {
+            continue;
+        }
+        int found = 0;
+        for (uint32_t i = 0; i < rt->nregions && i < MJ_REGION_TABLE_CAP; i++) {
+            if (rt->items[i].kind == MJ_REGION_VITER &&
+                rt->items[i].bit == (uint8_t)vid)
+            {
+                found = 1;
+                break;
+            }
+        }
+        MJ_VERIFY_CHECK(found,
+                        "MJRegion: expanded viter[%d] missing MJRegion descriptor",
+                        vid);
+    }
 }
 
 /* Rule V51 & V55: verify expanded virtual-iterator loops never transition from
@@ -2626,7 +2753,8 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
 
     mj_verify_leaf_cache_free(&leaf_cache);
 
-    /* Rule V51: virtual-iterator header/body materialization invariant. */
+    /* Rule V51 & MJRegion: virtual-iterator and explicit region invariants. */
+    mj_verify_region_table(m, stage, detail);
     if (m->nviter_loops > 0) {
         mj_verify_virtual_iters(m, stage, detail);
     }

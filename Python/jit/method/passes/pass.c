@@ -173,6 +173,9 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     MJPassCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     uint32_t mask = MJ_PASS_ALL;
+    if (mj_cfg_sync_regions(m) < 0) {
+        return -1;
+    }
 
     for (size_t i = 0; i < Py_ARRAY_LENGTH(mj_passes); i++) {
         if (m->budget.exhausted) {
@@ -215,6 +218,14 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 #endif
         if (rc > 0) {
             ctx.any_changed = 1;
+            if (m->regions.viter_seal_pending ||
+                m->regions.lease_seal_pending)
+            {
+                if (mj_cfg_seal_pending(m) < 0) {
+                    return -1;
+                }
+                rc |= MJ_PASS_CHANGED_CFG;
+            }
             if (rc & MJ_PASS_CHANGED_CFG) {
                 ctx.valid_an = 0;
                 if (desc->meta.bit != MJ_PASS_PEA) {
@@ -240,6 +251,9 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
 
     if (ctx.any_changed) {
         _PyMethodJit_ThreadAndDedupCFG(m);
+        if (mj_cfg_seal_pending(m) < 0) {
+            return -1;
+        }
         mj_cfg_bump_epoch(m);
         _PyMethodJit_VerifyIR(m, MJ_VERIFY_OPT, NULL);
     }

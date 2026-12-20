@@ -125,7 +125,7 @@ void
 _PyMethodJit_InitExitDispatch(MJBlock *b, _PyJitRef frame, _PyJitRef pc,
                               uint8_t entry_zero)
 {
-    b->term = MJ_TERM_EXIT_DISPATCH;
+    _PyMethodCfg_ResetBlockTerm(b, MJ_TERM_EXIT_DISPATCH);
     memset(&b->u.dispatch, 0, sizeof(b->u.dispatch));
     b->u.dispatch.frame = frame;
     b->u.dispatch.pc = pc;
@@ -136,150 +136,6 @@ _PyMethodJit_InitExitDispatch(MJBlock *b, _PyJitRef frame, _PyJitRef pc,
     b->u.dispatch.leaf_fb_bid = -1;
     b->u.dispatch.ret_tpl0 = -1;
     b->u.dispatch.ret_tpl1 = -1;
-    for (int i = 0; i < MJ_MAX_CASES; i++) {
-        b->succ[i] = -1;
-    }
-}
-
-int
-_PyMethodOpt_BlockRemapEdges(MJBlock *b,
-                             int32_t (*map_fn)(int32_t target, void *ctx),
-                             void *ctx)
-{
-    int changed = 0;
-    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
-    for (int si = 0; si < nsucc; si++) {
-        int32_t old_t = b->succ[si];
-        if (old_t >= 0) {
-            int32_t new_t = map_fn(old_t, ctx);
-            if (new_t != old_t) {
-                b->succ[si] = new_t;
-                changed = 1;
-            }
-        }
-    }
-    for (uint16_t g = 0; g < b->nguards; g++) {
-        int32_t old_t = b->guard_targets[g];
-        if (old_t >= 0) {
-            int32_t new_t = map_fn(old_t, ctx);
-            if (new_t != old_t) {
-                b->guard_targets[g] = new_t;
-                changed = 1;
-            }
-        }
-    }
-#define MJ_REMAP_AUX(id, field, cond)                                         \
-    do {                                                                      \
-        if ((cond) && (field) >= 0) {                                         \
-            int32_t _old = (field);                                           \
-            int32_t _new = map_fn(_old, ctx);                                 \
-            if (_new != _old) {                                               \
-                (field) = _new;                                               \
-                changed = 1;                                                  \
-            }                                                                 \
-        }                                                                     \
-    } while (0);
-    MJ_BLOCK_AUX_EDGES(b, MJ_REMAP_AUX)
-#undef MJ_REMAP_AUX
-    return changed;
-}
-
-typedef struct {
-    int32_t old_target;
-    int32_t new_target;
-} MJRedirectCtx;
-
-static int32_t
-mj_redirect_map_cb(int32_t target, void *vctx)
-{
-    const MJRedirectCtx *rc = (const MJRedirectCtx *)vctx;
-    return target == rc->old_target ? rc->new_target : target;
-}
-
-int
-_PyMethodOpt_BlockRedirectTarget(MJMethod *m, int32_t bid,
-                                 int32_t old_target, int32_t new_target)
-{
-    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
-    MJRedirectCtx rc = { .old_target = old_target, .new_target = new_target };
-    int changed = _PyMethodOpt_BlockRemapEdges(&m->blocks[bid],
-                                               mj_redirect_map_cb, &rc);
-    if (changed) {
-        mj_cfg_bump_epoch(m);
-    }
-    return changed;
-}
-
-static inline void
-mj_block_clear_unused_succs(MJBlock *b, int nsucc)
-{
-    for (int i = nsucc; i < MJ_MAX_CASES; i++) {
-        b->succ[i] = -1;
-    }
-}
-
-void
-_PyMethodOpt_BlockSetTermJump(MJMethod *m, int32_t bid, int32_t dst)
-{
-    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
-    MJBlock *b = &m->blocks[bid];
-    b->term = MJ_TERM_JUMP;
-    b->succ[0] = dst;
-    mj_block_clear_unused_succs(b, 1);
-    mj_cfg_bump_epoch(m);
-}
-
-void
-_PyMethodOpt_BlockSetTermBranch(MJMethod *m, int32_t bid, _PyJitRef cond,
-                                int32_t t_dst, int32_t f_dst)
-{
-    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
-    MJBlock *b = &m->blocks[bid];
-    b->term = MJ_TERM_BRANCH;
-    b->u.branch.cond = cond;
-    b->succ[0] = t_dst;
-    b->succ[1] = f_dst;
-    mj_block_clear_unused_succs(b, 2);
-    mj_cfg_bump_epoch(m);
-}
-
-void
-_PyMethodOpt_BlockSetTermJumpWarm(MJMethod *m, int32_t bid, int32_t dst,
-                                  uint32_t word, uint32_t target,
-                                  uint32_t site_idx)
-{
-    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
-    MJBlock *b = &m->blocks[bid];
-    b->term = MJ_TERM_JUMP_WARM;
-    b->succ[0] = dst;
-    mj_block_clear_unused_succs(b, 1);
-    b->u.jump_warm.word = word;
-    b->u.jump_warm.target = target;
-    b->u.jump_warm.site_idx = site_idx;
-    mj_cfg_bump_epoch(m);
-}
-
-void
-_PyMethodOpt_BlockSetTermCases2(MJMethod *m, int32_t bid, uint16_t call_op,
-                                _PyJitRef arg0, int32_t dst0, int32_t dst1)
-{
-    assert(bid >= 0 && (uint32_t)bid < m->nblocks);
-    MJBlock *b = &m->blocks[bid];
-    b->term = MJ_TERM_CASES;
-    b->u.cases.call_op = call_op;
-    b->u.cases.call_nargs = 1;
-    b->u.cases.ncases = 2;
-    b->u.cases.drain_after = 0;
-    b->u.cases.call_out_slot = _PyJIT_NO_REF;
-    b->u.cases.call_args[0] = arg0;
-    b->succ[0] = dst0;
-    b->succ[1] = dst1;
-    mj_block_clear_unused_succs(b, 2);
-    b->u.cases.payload_slot[0] = -1;
-    b->u.cases.payload_slot[1] = -1;
-    b->u.cases.second_slot[0] = -1;
-    b->u.cases.second_slot[1] = -1;
-    mj_cfg_bump_epoch(m);
 }
 
 void
@@ -438,45 +294,6 @@ _PyMethodOpt_CallMayMutateHeap(uint16_t op)
                              _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame)) != 0 ||
            info->reentry >= _PyJIT_REENTRY_DRAINS;
-}
-
-void
-_PyMethodOpt_CompactBlockGuards(MJBlock *b)
-{
-    _PyJitIR *ir = b->ir;
-    assert(b->nguards == ir->nsnaps);
-    uint16_t remap[MJ_MAX_BLOCK_GUARDS];
-    int32_t new_targets[MJ_MAX_BLOCK_GUARDS];
-    _PyJitSnap new_snaps[MJ_MAX_BLOCK_GUARDS];
-    uint16_t new_n = 0;
-    for (uint16_t g = 0; g < b->nguards; g++) {
-        remap[g] = _PyJIT_NO_SNAP;
-    }
-    int changed = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        uint16_t s = ir->ins[k].snap;
-        if (s != _PyJIT_NO_SNAP) {
-            assert(s < b->nguards);
-            if (remap[s] == _PyJIT_NO_SNAP) {
-                remap[s] = new_n;
-                if (new_n != s) {
-                    changed = 1;
-                }
-                new_targets[new_n] = _PyMethodJit_GuardTarget(b, s);
-                new_snaps[new_n] = *_PyMethodJit_GuardSnap(b, s);
-                new_n++;
-            }
-            ir->ins[k].snap = remap[s];
-        }
-    }
-    if (changed || new_n != b->nguards) {
-        if (new_n > 0) {
-            memcpy(b->guard_targets, new_targets, (size_t)new_n * sizeof(int32_t));
-            memcpy(ir->snaps, new_snaps, (size_t)new_n * sizeof(_PyJitSnap));
-        }
-        b->nguards = new_n;
-        ir->nsnaps = new_n;
-    }
 }
 
 static void

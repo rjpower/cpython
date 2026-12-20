@@ -655,9 +655,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             if (hoisted > 0) {
                 any_changed = 1;
                 cfg_changed = 1;
-                if (m->nviter_loops > 0 &&
-                    (_PyMethodSpecial_FinalizeVirtualIters(m) < 0 || m->failed))
-                {
+                if (mj_cfg_seal_pending(m) < 0) {
                     return -1;
                 }
                 if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_FULL) <= 0) {
@@ -757,10 +755,8 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             return -1;
         }
     }
-    if (cfg_changed && m->nviter_loops > 0) {
-        if (_PyMethodSpecial_FinalizeVirtualIters(m) < 0 || m->failed) {
-            return -1;
-        }
+    if (mj_cfg_seal_pending(m) < 0) {
+        return -1;
     }
     int rc = MJ_PASS_UNCHANGED;
     if (any_changed || newly_allocated_epoch) {

@@ -989,14 +989,14 @@ mj_dom_transfer_block_ex(MJMethod *m, MJBlock *b, const MJDomFacts *in_f,
     else if (rewrite && b->term == MJ_TERM_BRANCH && b->u.branch.cond < nins) {
         int from_in = 0;
         if (mj_dom_cond_proven_true(&st, b->u.branch.cond, &from_in)) {
-            _PyMethodOpt_BlockSetTermJump(m, (int32_t)b->id, b->succ[0]);
+            mj_cfg_set_jump(m, (int32_t)b->id, b->succ[0]);
             changed = 1;
             if (from_in) {
                 used_in = 1;
             }
         }
         else if (mj_dom_cond_proven_false(&st, b->u.branch.cond, &from_in)) {
-            _PyMethodOpt_BlockSetTermJump(m, (int32_t)b->id, b->succ[1]);
+            mj_cfg_set_jump(m, (int32_t)b->id, b->succ[1]);
             changed = 1;
             if (from_in) {
                 used_in = 1;

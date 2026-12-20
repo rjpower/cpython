@@ -23,14 +23,22 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, const MJDomFacts *f)
     if (py_word < 0 || (uint32_t)py_word >= m->nwords) {
         return -1;
     }
-    int32_t interp_bid = _PyMethodJit_GetInterpretBlock(m, (uint32_t)py_word);
-    int32_t ext_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t interp_bid = mj_cfg_get_interpret_block(m, (uint32_t)py_word);
+    int32_t ext_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)h_bid);
     if (interp_bid < 0 || ext_bid < 0) {
+        return -1;
+    }
+    uint32_t seal_vm = mj_cfg_block_viter_mask(m, (int32_t)h_bid) |
+                       mj_cfg_header_own_viter_mask(m, (int32_t)h_bid);
+    uint32_t seal_lm = mj_cfg_block_lease_mask(m, (int32_t)h_bid);
+    int32_t bail_bid = mj_cfg_seal_exit_for_masks(m, interp_bid,
+                                                  seal_vm, seal_lm);
+    if (bail_bid < 0) {
         return -1;
     }
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, ext_bid, (uint32_t)py_word, MJ_FRAME_LIVE, NULL);
-    if (_PyMethodOpt_DomEmitFactGuards(&be, f, interp_bid) < 0) {
+    if (_PyMethodOpt_DomEmitFactGuards(&be, f, bail_bid) < 0) {
         return -1;
     }
     uint64_t guarded_unc = f->slot_is_int | f->slot_is_float |
@@ -52,15 +60,14 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, const MJDomFacts *f)
         {
             return -1;
         }
-        if (_PyMethodJit_BeEmitSlotNoObjectCloseGuard(&be, sl, interp_bid) < 0) {
+        if (_PyMethodJit_BeEmitSlotNoObjectCloseGuard(&be, sl, bail_bid) < 0) {
             return -1;
         }
     }
     if (m->epoch_tpl_slot_plus1 != 0) {
         mj_dom_emit_save_epoch_be(&be, (uint16_t)(m->epoch_tpl_slot_plus1 - 1u));
     }
-    m->blocks[ext_bid].term = MJ_TERM_JUMP;
-    m->blocks[ext_bid].succ[0] = (int32_t)h_bid;
+    mj_cfg_set_jump(m, ext_bid, (int32_t)h_bid);
     return m->failed ? -1 : ext_bid;
 }
 
@@ -184,11 +191,7 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
     if (m->blocks[u].py_word < 0) {
         return 0;
     }
-    int changed = 0;
-    if (!m->blocks[u].no_ext_entry) {
-        m->blocks[u].no_ext_entry = 1;
-        changed = 1;
-    }
+    int changed = mj_cfg_mark_no_ext_entry(m, (int32_t)u);
     int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
         ? licm_ph_of_hdr[u] : -1;
     int32_t cur_eb = m->winfo[m->blocks[u].py_word].entry_block;
@@ -201,9 +204,9 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         return changed;
     }
     if (ph >= 0) {
-        m->blocks[ext_bid].succ[0] = ph;
+        mj_cfg_set_succ(m, ext_bid, 0, ph);
     }
-    m->winfo[m->blocks[u].py_word].entry_block = ext_bid;
+    mj_cfg_set_entry(m, (uint32_t)m->blocks[u].py_word, ext_bid);
     _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
     if (ph >= 0) {
         _PyMethodOpt_RedirectColdEdgesTo(m, nb, ph, ext_bid);
@@ -214,8 +217,7 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         }
         for (uint32_t fi = 0; fi < fc->nedges; fi++) {
             if (fc->edges[fi].ret_bi == u) {
-                _PyMethodOpt_BlockSetDispatchRet1(m, fc->edges[fi].call_bi,
-                                                  (int32_t)u);
+                mj_cfg_set_dispatch_ret1(m, fc->edges[fi].call_bi, (int32_t)u);
             }
         }
     }
@@ -312,8 +314,9 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
         for (uint32_t h = 0; h < licm_ph_len; h++) {
             if (licm_ph_of_hdr[h] >= 0 && m->blocks[h].py_word >= 0 &&
                 m->winfo[m->blocks[h].py_word].entry_block == (int32_t)h) {
-                m->blocks[h].no_ext_entry = 1;
-                m->winfo[m->blocks[h].py_word].entry_block = licm_ph_of_hdr[h];
+                (void)mj_cfg_mark_no_ext_entry(m, (int32_t)h);
+                mj_cfg_set_entry(m, (uint32_t)m->blocks[h].py_word,
+                                 licm_ph_of_hdr[h]);
                 _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)h, licm_ph_of_hdr[h]);
             }
         }

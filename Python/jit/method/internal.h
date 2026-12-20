@@ -766,6 +766,47 @@ mj_dom_dominates(const MJDomTree *dt, uint32_t a, uint32_t b)
     return cur == (int32_t)a;
 }
 
+/* Explicit active region metadata for virtual iterators (MJ_REGION_VITER) and
+ * 2D Py_buffer leases (MJ_REGION_LEASE). Populated by mj_cfg_sync_regions and
+ * preserved across CFG mutations by mj_cfg_* so passes cannot accidentally
+ * exit an active region without materialization or lease release. */
+typedef enum {
+    MJ_REGION_VITER = 0,
+    MJ_REGION_LEASE = 1,
+} MJRegionKind;
+
+enum {
+    MJ_REGION_TABLE_CAP = 32,
+    MJ_REGION_TRAMP_CAP = 32,
+};
+
+typedef struct {
+    MJRegionKind kind;
+    uint8_t  bit;          /* bit index in block_viter_mask or block_lease_mask */
+    int16_t  parent;       /* enclosing region index in regions.items[], or -1 */
+    int32_t  entry_bid;    /* viter: header_bid; lease: BufferLeaseAcquire2D block */
+    int32_t  done_bid;     /* viter: done_bid; lease: primary release block or -1 */
+    uint32_t data;         /* viter: vid; lease: acquire_bid */
+    int32_t  tramp_orig[MJ_REGION_TRAMP_CAP];
+    int32_t  tramp_bid[MJ_REGION_TRAMP_CAP];
+    uint32_t tramp_sealed_mask[MJ_REGION_TRAMP_CAP];
+    uint8_t  ntramps;
+} MJRegion;
+
+typedef struct {
+    MJRegion  items[MJ_REGION_TABLE_CAP];
+    uint32_t  nregions;
+    uint32_t  nleases;
+    uint32_t *block_viter_mask;        /* [block_cap]: active viter bitmask */
+    uint32_t *block_lease_mask;        /* [block_cap]: active lease bitmask */
+    uint8_t  *block_is_viter_boundary; /* [block_cap]: viter boundary flag */
+    uint8_t  *block_is_lease_boundary; /* [block_cap]: acquire/release block flag */
+    uint32_t  block_cap;
+    uint8_t   synced;
+    uint8_t   viter_seal_pending;
+    uint8_t   lease_seal_pending;
+} MJRegionTable;
+
 /* Epoch-checked analysis cache owned by MJMethod. Reuses MJDomTree across
  * passes and PEA rounds whenever m->cfg_epoch has not changed. */
 typedef struct {
@@ -793,10 +834,11 @@ struct MJMethod {
     uint32_t nblocks;
     uint32_t blocks_cap;
 
-    /* Monotonic CFG mutation counter, epoch-checked analysis cache, and
-     * aggregate compile-work budget for this compilation attempt. */
+    /* Monotonic CFG mutation counter, epoch-checked analysis cache, explicit
+     * viter/lease region table, and aggregate compile-work budget. */
     uint32_t cfg_epoch;
     MJAnalysisCache an_cache;
+    MJRegionTable regions;
     MJCompileBudget budget;
     MJKeepalive keepalive;
 
@@ -1356,6 +1398,298 @@ extern void _PyMethodOpt_BlockForEachEdge(
     const MJBlock *b,
     void (*fn)(const MJBlockEdge *edge, void *ctx),
     void *ctx);
+
+/* Atomic CFG mutation & explicit MJRegion API (passes/cfg.c).
+ * All pass-layer mutations to succ[], guard_targets[], entry_block,
+ * no_ext_entry, and terminators route through these primitives so cfg_epoch,
+ * target bounds, MJRegion membership, and viter/lease exit sealing stay
+ * synchronized by construction. */
+extern int _PyMethodCfg_SyncRegions(MJMethod *m);
+extern uint32_t _PyMethodCfg_BlockViterMask(const MJMethod *m, int32_t bid);
+extern uint32_t _PyMethodCfg_BlockLeaseMask(const MJMethod *m, int32_t bid);
+extern uint32_t _PyMethodCfg_HeaderOwnViterMask(const MJMethod *m, int32_t bid);
+extern int _PyMethodCfg_IsRegionBoundary(const MJMethod *m, int32_t bid);
+extern void _PyMethodCfg_MarkLeaseBoundary(MJMethod *m, int32_t bid);
+extern void _PyMethodCfg_SetBlockRegions(MJMethod *m, int32_t bid,
+                                         uint32_t viter_mask,
+                                         uint32_t lease_mask);
+extern int32_t _PyMethodCfg_SealExitForMasks(MJMethod *m, int32_t target_bid,
+                                             uint32_t viter_mask,
+                                             uint32_t lease_mask);
+extern int32_t _PyMethodCfg_SealRegionExit(MJMethod *m, int32_t from_bid,
+                                           int32_t target_bid);
+extern int _PyMethodCfg_SealPending(MJMethod *m);
+
+extern int32_t _PyMethodCfg_AddBlock(MJMethod *m, int32_t py_word,
+                                     uint8_t is_cold);
+extern int32_t _PyMethodCfg_AddBlockFrom(MJMethod *m, int32_t py_word,
+                                         uint8_t is_cold, int32_t parent_bid);
+extern int32_t _PyMethodCfg_AddBlockInRegion(MJMethod *m, int32_t py_word,
+                                             uint8_t is_cold,
+                                             uint32_t viter_mask,
+                                             uint32_t lease_mask);
+extern int32_t _PyMethodCfg_GetInterpretBlock(MJMethod *m, uint32_t word);
+extern int _PyMethodCfg_InheritNewBlocks(MJMethod *m, uint32_t nb_before,
+                                         int32_t parent_bid);
+extern void _PyMethodCfg_ResetBlockTerm(MJBlock *b, MJTermKind term);
+extern void _PyMethodCfg_SetSucc(MJMethod *m, int32_t bid, int idx,
+                                 int32_t target);
+extern void _PyMethodCfg_SetJump(MJMethod *m, int32_t bid, int32_t target);
+extern void _PyMethodCfg_SetBranch(MJMethod *m, int32_t bid, _PyJitRef cond,
+                                   int32_t t_bid, int32_t f_bid);
+extern void _PyMethodCfg_SetJumpWarm(MJMethod *m, int32_t bid, int32_t target,
+                                     uint32_t word, uint32_t target_w,
+                                     uint32_t site_idx);
+extern void _PyMethodCfg_SetCases(MJMethod *m, int32_t bid, uint16_t call_op,
+                                  const _PyJitRef *call_args, uint8_t call_nargs,
+                                  _PyJitRef call_out_slot, uint8_t ncases,
+                                  uint8_t drain_after, const int32_t *succs,
+                                  const int16_t *payload_slots,
+                                  const int16_t *second_slots);
+extern void _PyMethodCfg_SetCases2(MJMethod *m, int32_t bid, uint16_t call_op,
+                                   _PyJitRef arg0, int32_t dst0, int32_t dst1);
+extern void _PyMethodCfg_SetExitInterpret(MJMethod *m, int32_t bid,
+                                          uint32_t word);
+extern void _PyMethodCfg_SetExitRaise(MJMethod *m, int32_t bid, uint32_t word,
+                                      uint32_t entry, uint8_t use_frame_ip);
+extern void _PyMethodCfg_ClearTerm(MJMethod *m, int32_t bid);
+extern void _PyMethodCfg_CopyTerm(MJMethod *m, int32_t dst_bid,
+                                  int32_t src_bid);
+extern void _PyMethodCfg_SetGuardTarget(MJMethod *m, int32_t bid,
+                                        uint16_t gidx, int32_t target);
+extern void _PyMethodCfg_RemoveGuard(MJMethod *m, int32_t bid, uint16_t gidx);
+extern void _PyMethodCfg_TruncateGuards(MJMethod *m, int32_t bid,
+                                        uint32_t keep_nins);
+extern int _PyMethodCfg_RedirectEdge(MJMethod *m, int32_t bid,
+                                     int32_t old_t, int32_t new_t);
+extern int _PyMethodCfg_RemapEdges(MJMethod *m, int32_t bid,
+                                   int32_t (*map_fn)(int32_t target, void *ctx),
+                                   void *ctx);
+extern void _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, int32_t bid);
+extern int _PyMethodCfg_MarkNoExtEntry(MJMethod *m, int32_t bid);
+extern void _PyMethodCfg_TransferViterDivert(MJMethod *m, uint32_t src_bid,
+                                             uint32_t dst_bid);
+
+static inline int
+mj_cfg_sync_regions(MJMethod *m)
+{
+    return _PyMethodCfg_SyncRegions(m);
+}
+
+static inline uint32_t
+mj_cfg_block_viter_mask(const MJMethod *m, int32_t bid)
+{
+    return _PyMethodCfg_BlockViterMask(m, bid);
+}
+
+static inline uint32_t
+mj_cfg_block_lease_mask(const MJMethod *m, int32_t bid)
+{
+    return _PyMethodCfg_BlockLeaseMask(m, bid);
+}
+
+static inline uint32_t
+mj_cfg_header_own_viter_mask(const MJMethod *m, int32_t bid)
+{
+    return _PyMethodCfg_HeaderOwnViterMask(m, bid);
+}
+
+static inline int
+mj_cfg_is_region_boundary(const MJMethod *m, int32_t bid)
+{
+    return _PyMethodCfg_IsRegionBoundary(m, bid);
+}
+
+static inline void
+mj_cfg_mark_lease_boundary(MJMethod *m, int32_t bid)
+{
+    _PyMethodCfg_MarkLeaseBoundary(m, bid);
+}
+
+static inline void
+mj_cfg_set_block_regions(MJMethod *m, int32_t bid,
+                         uint32_t viter_mask, uint32_t lease_mask)
+{
+    _PyMethodCfg_SetBlockRegions(m, bid, viter_mask, lease_mask);
+}
+
+static inline int32_t
+mj_cfg_seal_exit_for_masks(MJMethod *m, int32_t target_bid,
+                           uint32_t viter_mask, uint32_t lease_mask)
+{
+    return _PyMethodCfg_SealExitForMasks(m, target_bid, viter_mask, lease_mask);
+}
+
+static inline int32_t
+mj_cfg_seal_region_exit(MJMethod *m, int32_t from_bid, int32_t target_bid)
+{
+    return _PyMethodCfg_SealRegionExit(m, from_bid, target_bid);
+}
+
+static inline int
+mj_cfg_seal_pending(MJMethod *m)
+{
+    return _PyMethodCfg_SealPending(m);
+}
+
+static inline int32_t
+mj_cfg_add_block(MJMethod *m, int32_t py_word, uint8_t is_cold)
+{
+    return _PyMethodCfg_AddBlock(m, py_word, is_cold);
+}
+
+static inline int32_t
+mj_cfg_add_block_from(MJMethod *m, int32_t py_word, uint8_t is_cold,
+                      int32_t parent_bid)
+{
+    return _PyMethodCfg_AddBlockFrom(m, py_word, is_cold, parent_bid);
+}
+
+static inline int32_t
+mj_cfg_add_block_in_region(MJMethod *m, int32_t py_word, uint8_t is_cold,
+                           uint32_t viter_mask, uint32_t lease_mask)
+{
+    return _PyMethodCfg_AddBlockInRegion(m, py_word, is_cold,
+                                         viter_mask, lease_mask);
+}
+
+static inline int32_t
+mj_cfg_get_interpret_block(MJMethod *m, uint32_t word)
+{
+    return _PyMethodCfg_GetInterpretBlock(m, word);
+}
+
+static inline int
+mj_cfg_inherit_new_blocks(MJMethod *m, uint32_t nb_before, int32_t parent_bid)
+{
+    return _PyMethodCfg_InheritNewBlocks(m, nb_before, parent_bid);
+}
+
+static inline void
+mj_cfg_set_succ(MJMethod *m, int32_t bid, int idx, int32_t target)
+{
+    _PyMethodCfg_SetSucc(m, bid, idx, target);
+}
+
+static inline void
+mj_cfg_set_jump(MJMethod *m, int32_t bid, int32_t target)
+{
+    _PyMethodCfg_SetJump(m, bid, target);
+}
+
+static inline void
+mj_cfg_set_branch(MJMethod *m, int32_t bid, _PyJitRef cond,
+                  int32_t t_bid, int32_t f_bid)
+{
+    _PyMethodCfg_SetBranch(m, bid, cond, t_bid, f_bid);
+}
+
+static inline void
+mj_cfg_set_jump_warm(MJMethod *m, int32_t bid, int32_t target,
+                     uint32_t word, uint32_t target_w, uint32_t site_idx)
+{
+    _PyMethodCfg_SetJumpWarm(m, bid, target, word, target_w, site_idx);
+}
+
+static inline void
+mj_cfg_set_cases(MJMethod *m, int32_t bid, uint16_t call_op,
+                 const _PyJitRef *call_args, uint8_t call_nargs,
+                 _PyJitRef call_out_slot, uint8_t ncases, uint8_t drain_after,
+                 const int32_t *succs, const int16_t *payload_slots,
+                 const int16_t *second_slots)
+{
+    _PyMethodCfg_SetCases(m, bid, call_op, call_args, call_nargs,
+                          call_out_slot, ncases, drain_after,
+                          succs, payload_slots, second_slots);
+}
+
+static inline void
+mj_cfg_set_cases2(MJMethod *m, int32_t bid, uint16_t call_op, _PyJitRef arg0,
+                  int32_t dst0, int32_t dst1)
+{
+    _PyMethodCfg_SetCases2(m, bid, call_op, arg0, dst0, dst1);
+}
+
+static inline void
+mj_cfg_set_exit_interpret(MJMethod *m, int32_t bid, uint32_t word)
+{
+    _PyMethodCfg_SetExitInterpret(m, bid, word);
+}
+
+static inline void
+mj_cfg_set_exit_raise(MJMethod *m, int32_t bid, uint32_t word, uint32_t entry,
+                      uint8_t use_frame_ip)
+{
+    _PyMethodCfg_SetExitRaise(m, bid, word, entry, use_frame_ip);
+}
+
+static inline void
+mj_cfg_clear_term(MJMethod *m, int32_t bid)
+{
+    _PyMethodCfg_ClearTerm(m, bid);
+}
+
+static inline void
+mj_cfg_copy_term(MJMethod *m, int32_t dst_bid, int32_t src_bid)
+{
+    _PyMethodCfg_CopyTerm(m, dst_bid, src_bid);
+}
+
+static inline void
+mj_cfg_set_guard_target(MJMethod *m, int32_t bid, uint16_t gidx,
+                        int32_t target)
+{
+    _PyMethodCfg_SetGuardTarget(m, bid, gidx, target);
+}
+
+static inline void
+mj_cfg_remove_guard(MJMethod *m, int32_t bid, uint16_t gidx)
+{
+    _PyMethodCfg_RemoveGuard(m, bid, gidx);
+}
+
+static inline void
+mj_cfg_truncate_guards(MJMethod *m, int32_t bid, uint32_t keep_nins)
+{
+    _PyMethodCfg_TruncateGuards(m, bid, keep_nins);
+}
+
+static inline int
+mj_cfg_redirect_edge(MJMethod *m, int32_t bid, int32_t old_t, int32_t new_t)
+{
+    return _PyMethodCfg_RedirectEdge(m, bid, old_t, new_t);
+}
+
+static inline int
+mj_cfg_remap_edges(MJMethod *m, int32_t bid,
+                   int32_t (*map_fn)(int32_t target, void *ctx), void *ctx)
+{
+    return _PyMethodCfg_RemapEdges(m, bid, map_fn, ctx);
+}
+
+static inline void
+mj_cfg_set_entry(MJMethod *m, uint32_t word, int32_t bid)
+{
+    _PyMethodCfg_SetEntry(m, word, bid);
+}
+
+static inline int
+mj_cfg_mark_no_ext_entry(MJMethod *m, int32_t bid)
+{
+    return _PyMethodCfg_MarkNoExtEntry(m, bid);
+}
+
+static inline void
+mj_cfg_set_dispatch_ret1(MJMethod *m, uint32_t bid, int32_t target)
+{
+    _PyMethodOpt_BlockSetDispatchRet1(m, bid, target);
+}
+
+static inline void
+mj_cfg_transfer_viter_divert(MJMethod *m, uint32_t src_bid, uint32_t dst_bid)
+{
+    _PyMethodCfg_TransferViterDivert(m, src_bid, dst_bid);
+}
 
 /* Canonical CFG reachability views (passes/cfg.c).
  * MJ_REACH_ALL seeds from every external entry (mj_word_is_ext_entry) and

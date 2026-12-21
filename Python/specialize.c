@@ -190,14 +190,26 @@ fb_begin_ex(_PyInstr *instr, bool may_allocate)
         // The feedback names the declared arm, not its slot-class member
         fb_save_mono(instr, h, _PyIR_DeclaredArm(IR_HANDLER(*instr)), may_allocate);
     }
-    // Constant sizes, so that the compiler inlines the stores
+    // Constant sizes, so that the compiler inlines the stores.
+    // Preserve monotonically accumulated container_shape bits on unary/binary
+    // sites so polymorphic key/width transitions remain visible to the JIT.
     switch (h->kind) {
-        case FB_UNARY:
+        case FB_UNARY: {
+            uint32_t prev_shape = ((_PyFbUnary *)h)->container_shape;
             memset(h + 1, 0, sizeof(_PyFbUnary) - sizeof(_PyFbHeader));
+            if (prev_shape & _Py_FB_CSHAPE_VALID) {
+                ((_PyFbUnary *)h)->container_shape = prev_shape;
+            }
             break;
-        case FB_BINARY:
+        }
+        case FB_BINARY: {
+            uint32_t prev_shape = ((_PyFbBinary *)h)->container_shape;
             memset(h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
+            if (prev_shape & _Py_FB_CSHAPE_VALID) {
+                ((_PyFbBinary *)h)->container_shape = prev_shape;
+            }
             break;
+        }
         case FB_ATTR:
             memset(h + 1, 0, sizeof(_PyFbAttr) - sizeof(_PyFbHeader));
             break;
@@ -562,9 +574,253 @@ _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
     if (is_shared_entry(&fb->h)) {
         return;
     }
+    uint32_t prev_shape = (fb->container_shape & _Py_FB_CSHAPE_VALID)
+        ? fb->container_shape : 0;
     memset(&fb->h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
+    if (prev_shape != 0) {
+        fb->container_shape = prev_shape;
+    }
     fb->lhs_version = fb_type_version_refresh(PyValue_TYPE(a));
     fb->rhs_version = fb_type_version_refresh(PyValue_TYPE(b));
+}
+
+static uint32_t
+fb_classify_container_key(PyValueBorrow k)
+{
+    if (PyValue_IsNull(k)) {
+        return 0;
+    }
+    if (PyValue_IsInlineInt(k)) {
+        return (PyValue_InlineInt64(k) != -1)
+            ? _Py_FB_CSHAPE_KEY_INT51
+            : _Py_FB_CSHAPE_KEY_OTHER;
+    }
+    if (PyValue_IsObject(k)) {
+        PyObject *ko = PyValue_AsKnownObjectBorrow(k);
+        if (PyUnicode_CheckExact(ko)) {
+            return _Py_FB_CSHAPE_KEY_STR;
+        }
+        if (Py_TYPE(ko)->tp_hash == PyObject_GenericHash) {
+            return _Py_FB_CSHAPE_KEY_PTR;
+        }
+    }
+    return _Py_FB_CSHAPE_KEY_OTHER;
+}
+
+static uint32_t
+fb_classify_dict_table(PyObject *obj)
+{
+    if (obj == NULL || !PyDict_Check(obj)) {
+        return 0;
+    }
+#ifdef Py_GIL_DISABLED
+    return 0;
+#else
+    PyDictObject *mp = (PyDictObject *)obj;
+    if (mp->ma_values != NULL) {
+        return _Py_FB_CSHAPE_DK_SPLIT;
+    }
+    PyDictKeysObject *dk = mp->ma_keys;
+    if (dk == NULL) {
+        return 0;
+    }
+    uint32_t bits = (dk->dk_kind == DICT_KEYS_UNICODE)
+        ? _Py_FB_CSHAPE_DK_UNICODE
+        : _Py_FB_CSHAPE_DK_GENERAL;
+    uint8_t log2 = dk->dk_log2_size;
+    if (log2 <= 7) {
+        bits |= _Py_FB_CSHAPE_IDX_U8;
+    }
+    else if (log2 <= 15) {
+        bits |= _Py_FB_CSHAPE_IDX_U16;
+    }
+    else {
+        bits |= _Py_FB_CSHAPE_IDX_U32;
+    }
+    return bits;
+#endif
+}
+
+static inline bool
+fb_frame_slot_read(_PyInterpreterFrame *frame, int slot, PyValueBorrow *out)
+{
+    int limit = _PyFrame_NumSlots(frame);
+    if (slot < 0 || slot >= limit) {
+        return false;
+    }
+    *out = PyValue_Borrow(_PyFrame_Slots(frame)[slot]);
+    return true;
+}
+
+/* Record cheap key-kind, dict index-width, and dict-keys layout shape bits
+ * into existing feedback storage when a container-specialized arm is installed
+ * via _PyRop_Install(). */
+static void
+fb_record_container_shape(_PyInstr *instr, _PyFbHeader *h, int handler)
+{
+    _PyInterpreterFrame *frame = current_frame();
+    if (frame == NULL) {
+        return;
+    }
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*instr);
+    int arm = _PyIR_DeclaredArm(handler);
+
+    if (h->kind == FB_CONTAINS &&
+        (arm == ROP_HANDLER_Contains_Dict || arm == ROP_HANDLER_Contains_Set))
+    {
+        PyValueBorrow item, container;
+        if (!fb_frame_slot_read(frame, (int)IR_B(word), &item) ||
+            !fb_frame_slot_read(frame, (int)IR_C(word), &container))
+        {
+            return;
+        }
+        uint32_t bits = fb_classify_container_key(item);
+        if (arm == ROP_HANDLER_Contains_Dict && PyValue_IsObject(container)) {
+            bits |= fb_classify_dict_table(PyValue_AsKnownObjectBorrow(container));
+        }
+        if (bits != 0) {
+            ((_PyFbContains *)h)->container_shape |= bits | _Py_FB_CSHAPE_VALID;
+        }
+        return;
+    }
+
+    if (h->kind == FB_COMPARE &&
+        (arm == ROP_HANDLER_TestBranch_Set_CONTAINS ||
+         arm == ROP_HANDLER_TestBranch_Dict_CONTAINS))
+    {
+        PyValueBorrow item, container;
+        if (!fb_frame_slot_read(frame, (int)IR_A(word), &item) ||
+            !fb_frame_slot_read(frame, (int)IR_B(word), &container))
+        {
+            return;
+        }
+        uint32_t bits = fb_classify_container_key(item);
+        if (arm == ROP_HANDLER_TestBranch_Dict_CONTAINS &&
+            PyValue_IsObject(container))
+        {
+            bits |= fb_classify_dict_table(PyValue_AsKnownObjectBorrow(container));
+        }
+        if (bits != 0) {
+            ((_PyFbCompare *)h)->container_shape |= bits | _Py_FB_CSHAPE_VALID;
+        }
+        return;
+    }
+
+    if (h->kind == FB_UNARY &&
+        (arm == ROP_HANDLER_IterOpen_Dict ||
+         arm == ROP_HANDLER_IterOpen_DictItems ||
+         arm == ROP_HANDLER_IterOpen_DictValues ||
+         arm == ROP_HANDLER_ForIter_Dict ||
+         arm == ROP_HANDLER_ForIter_DictItems ||
+         arm == ROP_HANDLER_ForIter_DictValues ||
+         arm == ROP_HANDLER_ForIter_DictItemIter ||
+         arm == ROP_HANDLER_ForIter_Slot))
+    {
+        PyValueBorrow recv;
+        if (!fb_frame_slot_read(frame, (int)IR_B(word), &recv) ||
+            !PyValue_IsObject(recv))
+        {
+            return;
+        }
+        PyObject *obj = PyValue_AsKnownObjectBorrow(recv);
+        PyObject *dict_obj = NULL;
+        if (PyDict_Check(obj)) {
+            dict_obj = obj;
+        }
+        else if (PyDictKeys_Check(obj) || PyDictItems_Check(obj) ||
+                 PyDictValues_Check(obj))
+        {
+            dict_obj = (PyObject *)((_PyDictViewObject *)obj)->dv_dict;
+        }
+        else if (Py_IS_TYPE(obj, &PyDictIterKey_Type) ||
+                 Py_IS_TYPE(obj, &PyDictIterValue_Type) ||
+                 Py_IS_TYPE(obj, &PyDictIterItem_Type))
+        {
+            dict_obj = (PyObject *)((_PyDictIterObject *)obj)->di_dict;
+        }
+        uint32_t bits = fb_classify_dict_table(dict_obj);
+        if (bits != 0) {
+            ((_PyFbUnary *)h)->container_shape |= bits | _Py_FB_CSHAPE_VALID;
+        }
+        return;
+    }
+
+    if (h->kind == FB_CALL &&
+        (arm == ROP_HANDLER_Call_DescriptorFast ||
+         arm == ROP_HANDLER_Call_DescriptorFastKeywords ||
+         arm == ROP_HANDLER_Call_BuiltinFast ||
+         arm == ROP_HANDLER_Call_BuiltinFastKeywords))
+    {
+        int total_ops = (int)IR_C(word);
+        int self_slot = (word & IR_F_NO_SELF) == 0;
+        int first_arg = 0;
+        if (self_slot && total_ops > 0) {
+            PyValueBorrow s0;
+            if (fb_frame_slot_read(frame, _PyIR_CallOperand(instr, 0), &s0) &&
+                PyValue_IsNull(s0))
+            {
+                first_arg = 1;
+            }
+        }
+        PyObject *recv_obj = NULL;
+        PyValueBorrow key_val = {0};
+        if (arm == ROP_HANDLER_Call_DescriptorFast ||
+            arm == ROP_HANDLER_Call_DescriptorFastKeywords)
+        {
+            PyValueBorrow rv;
+            if (first_arg + 1 >= total_ops ||
+                !fb_frame_slot_read(frame,
+                                    _PyIR_CallOperand(instr, first_arg), &rv) ||
+                !PyValue_IsObject(rv) ||
+                !fb_frame_slot_read(frame,
+                                    _PyIR_CallOperand(instr, first_arg + 1),
+                                    &key_val))
+            {
+                return;
+            }
+            recv_obj = PyValue_AsKnownObjectBorrow(rv);
+        }
+        else {
+            PyValueBorrow fn_val;
+            if (first_arg >= total_ops ||
+                !fb_frame_slot_read(frame, (int)IR_B(word), &fn_val) ||
+                !PyValue_IsObject(fn_val) ||
+                !fb_frame_slot_read(frame,
+                                    _PyIR_CallOperand(instr, first_arg),
+                                    &key_val))
+            {
+                return;
+            }
+            PyObject *fn = PyValue_AsKnownObjectBorrow(fn_val);
+            if (!PyCFunction_CheckExact(fn)) {
+                return;
+            }
+            PyValueBorrow self_val = PyValue_Borrow(((PyCFunctionObject *)fn)->m_self);
+            if (!PyValue_IsObject(self_val)) {
+                return;
+            }
+            recv_obj = PyValue_AsKnownObjectBorrow(self_val);
+        }
+        if (recv_obj == NULL) {
+            return;
+        }
+        uint32_t bits = 0;
+        if (PySet_CheckExact(recv_obj) || PyFrozenSet_CheckExact(recv_obj)) {
+            bits = fb_classify_container_key(key_val);
+        }
+        else if (PyDict_Check(recv_obj)) {
+            bits = fb_classify_container_key(key_val) |
+                   fb_classify_dict_table(recv_obj);
+        }
+        if (bits != 0) {
+            _PyFbCall *cfb = (_PyFbCall *)h;
+            if (cfb->func_version == 0 ||
+                (cfb->container_shape & _Py_FB_CSHAPE_VALID) != 0)
+            {
+                cfb->container_shape |= bits | _Py_FB_CSHAPE_VALID;
+            }
+        }
+    }
 }
 
 int
@@ -583,6 +839,9 @@ _PyRop_Install(_PyInstr *instr, _PyFbHeader *h, int handler)
      * attempt, so the site does not sample again at once */
     set_counter(h, adaptive_counter_cooldown());
     int to = _PySpec_TowardGeneric(instr, h, handler);
+    if (to == handler) {
+        fb_record_container_shape(instr, h, handler);
+    }
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*instr);
     if (IR_HANDLER(word) == _PyIR_LocalsArm(to, word)) {
         return 0;
@@ -723,7 +982,12 @@ item_record(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
     {
         return false;
     }
+    uint32_t prev_shape = (fb->container_shape & _Py_FB_CSHAPE_VALID)
+        ? fb->container_shape : 0;
     memset(&fb->h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
+    if (prev_shape != 0) {
+        fb->container_shape = prev_shape;
+    }
     PyTypeObject *vtp = PyValue_TYPE(v);
     PyTypeObject *ktp = PyValue_TYPE(k);
     uint32_t lv = fb_type_version_refresh(vtp);
@@ -884,6 +1148,11 @@ _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
     if (tp->tp_as_mapping != NULL &&
         tp->tp_as_mapping->mp_subscript == _PyDict_Subscript)
     {
+        uint32_t shape = fb_classify_container_key(k) |
+                         fb_classify_dict_table(container);
+        if (shape != 0) {
+            fb->container_shape |= shape | _Py_FB_CSHAPE_VALID;
+        }
         return GETITEM_DICT;
     }
     return item_getitem_cached(tp) ? GETITEM_GETITEM : GETITEM_NONE;
@@ -895,13 +1164,19 @@ _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
     if (!item_record(fb, v, k)) {
         return SETITEM_NONE;
     }
-    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
+    PyObject *container = PyValue_AsKnownObjectBorrow(v);
+    PyTypeObject *tp = Py_TYPE(container);
     if (tp == &PyList_Type) {
         return PyValue_IsInlineInt(k) ? SETITEM_LIST_INDEX : SETITEM_NONE;
     }
     if (tp->tp_as_mapping != NULL &&
         tp->tp_as_mapping->mp_ass_subscript == _PyDict_StoreSubscript)
     {
+        uint32_t shape = fb_classify_container_key(k) |
+                         fb_classify_dict_table(container);
+        if (shape != 0) {
+            fb->container_shape |= shape | _Py_FB_CSHAPE_VALID;
+        }
         return SETITEM_DICT;
     }
     return SETITEM_NONE;

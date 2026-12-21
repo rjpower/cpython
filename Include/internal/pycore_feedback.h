@@ -101,7 +101,7 @@ typedef struct {
 typedef struct {
     _PyFbHeader h;
     uint32_t type_version;          // operand type; guarded by TO_BOOL_ALWAYS_TRUE
-    uint32_t _pad;
+    uint32_t container_shape;       // observed _Py_FB_CSHAPE_* bits (0 if unobserved)
 } _PyFbUnary;
 
 // BINARY_OP, STORE_SUBSCR
@@ -113,8 +113,11 @@ typedef struct {
     PyFunctionObject *method;       // the PyMethod arms' function, non-owning: it is the
                                     // left type's dunder, which the type's version keeps
     uint32_t func_version;          // the function's version
-    uint32_t rhs_kind;              // the PyMethod arms' right operand: 0 an object, 1 an inline
+    union {
+        uint32_t rhs_kind;          // the PyMethod arms' right operand: 0 an object, 1 an inline
                                     // int, 2 an inline float
+        uint32_t container_shape;   // GetItem/SetItem observed _Py_FB_CSHAPE_* bits
+    };
 } _PyFbBinary;
 
 /* LOAD_ATTR, STORE_ATTR, LOAD_SUPER_ATTR.  The shape fields are used with
@@ -271,7 +274,10 @@ typedef struct {
 
 typedef struct {
     _PyFbHeader h;
-    uint32_t func_version;          // the callee's, or Call.Init's cached __init__'s
+    union {
+        uint32_t func_version;      // the callee's, or Call.Init's cached __init__'s
+        uint32_t container_shape;   // Call.DescriptorFast/BuiltinFast observed _Py_FB_CSHAPE_* bits
+    };
     union {
         uint32_t callable_type_version; // recorded but not guarded
         uint32_t type_version;      // Call.Init: the class, which it guards
@@ -298,18 +304,82 @@ PyAPI_FUNC(int) _PyRop_ClassifyCallLogged(_PyInstr *site, _PyFbCall *fb, PyValue
 typedef struct {
     _PyFbHeader h;
     uint32_t kind;
-    uint32_t _pad;
+    uint32_t container_shape;       // TestBranch.{Dict,Set} observed _Py_FB_CSHAPE_* bits
 } _PyFbCompare;
 
 // CONTAINS_OP: the arm the container's type selected, and that type's version
 typedef struct {
     _PyFbHeader h;
-    uint32_t kind;
+    union {
+        uint32_t kind;
+        uint32_t container_shape;   // Contains.{Dict,Set} observed _Py_FB_CSHAPE_* bits
+    };
     uint32_t type_version;
 } _PyFbContains;
 
+static_assert(sizeof(_PyFbUnary) == sizeof(_PyFbHeader) + 8,
+              "unary feedback size changed");
+static_assert(sizeof(_PyFbBinary) == sizeof(_PyFbHeader) + 16 + 2 * sizeof(void *),
+              "binary feedback size changed");
+static_assert(sizeof(_PyFbCompare) == sizeof(_PyFbHeader) + 8,
+              "compare feedback size changed");
+static_assert(sizeof(_PyFbContains) == sizeof(_PyFbHeader) + 8,
+              "contains feedback size changed");
 static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 24 + sizeof(_PyFbCallTarget),
               "call feedback size changed");
+
+/* Observed container shape bitmask stored in existing padding or mutually
+ * exclusive union fields of _PyFbUnary, _PyFbBinary, _PyFbCompare,
+ * _PyFbContains, and _PyFbCall (zero extra memory).  Bits accumulate
+ * monotonically across observations so Method-JIT container planning can
+ * distinguish monomorphic vs polymorphic key kinds, dict index widths, and
+ * dict key-table layouts. */
+#define _Py_FB_CSHAPE_KEY_STR      (1u << 0)  /* exact str key */
+#define _Py_FB_CSHAPE_KEY_INT51    (1u << 1)  /* inline int51 key (!= -1) */
+#define _Py_FB_CSHAPE_KEY_PTR      (1u << 2)  /* PyObject_GenericHash object key */
+#define _Py_FB_CSHAPE_KEY_OTHER    (1u << 3)  /* any other key (tuple, float, -1, etc.) */
+#define _Py_FB_CSHAPE_KEY_MASK     0x0Fu
+
+#define _Py_FB_CSHAPE_IDX_U8       (1u << 4)  /* dict dk_log2_size <= 7 */
+#define _Py_FB_CSHAPE_IDX_U16      (1u << 5)  /* dict 8 <= dk_log2_size <= 15 */
+#define _Py_FB_CSHAPE_IDX_U32      (1u << 6)  /* dict dk_log2_size >= 16 */
+#define _Py_FB_CSHAPE_IDX_MASK     0x70u
+
+#define _Py_FB_CSHAPE_DK_UNICODE   (1u << 7)  /* combined DICT_KEYS_UNICODE */
+#define _Py_FB_CSHAPE_DK_GENERAL   (1u << 8)  /* combined DICT_KEYS_GENERAL */
+#define _Py_FB_CSHAPE_DK_SPLIT     (1u << 9)  /* split dict (ma_values != NULL) */
+#define _Py_FB_CSHAPE_DK_MASK      0x380u
+
+#define _Py_FB_CSHAPE_VALID        (1u << 31)
+
+static inline uint32_t
+_PyFb_ContainerShape(const _PyFbHeader *h)
+{
+    if (h == NULL || h->kind == FB_COUNTER) {
+        return 0;
+    }
+    uint32_t raw = 0;
+    switch (h->kind) {
+        case FB_UNARY:
+            raw = ((const _PyFbUnary *)h)->container_shape;
+            break;
+        case FB_BINARY:
+            raw = ((const _PyFbBinary *)h)->container_shape;
+            break;
+        case FB_COMPARE:
+            raw = ((const _PyFbCompare *)h)->container_shape;
+            break;
+        case FB_CONTAINS:
+            raw = ((const _PyFbContains *)h)->container_shape;
+            break;
+        case FB_CALL:
+            raw = ((const _PyFbCall *)h)->container_shape;
+            break;
+        default:
+            return 0;
+    }
+    return (raw & _Py_FB_CSHAPE_VALID) ? raw : 0;
+}
 
 /* Describe a call of code that passes positional operands (the receiver of
  * an expanded method, lead, counts among them), skips the self operand if

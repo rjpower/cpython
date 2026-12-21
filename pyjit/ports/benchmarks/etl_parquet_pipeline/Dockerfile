@@ -34,6 +34,7 @@ RUN --mount=type=bind,from=arrow_cpp,target=/opt/arrow-cpp \
     CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
     CXXFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
     uv pip install --python /opt/upstream-venv/bin/python \
+      --no-build-isolation \
       --no-binary zstandard,msgspec,xxhash \
       zstandard==0.25.0 \
       msgspec==0.20.0 \

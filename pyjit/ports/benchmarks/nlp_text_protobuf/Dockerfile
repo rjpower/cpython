@@ -17,8 +17,23 @@ RUN uv venv --python-preference "${UPSTREAM_VENV_PREF}" --python "${UPSTREAM_PYT
     uv pip install --python /opt/upstream-venv/bin/python \
       --no-binary regex,protobuf \
       regex==2026.1.14 \
-      protobuf==6.33.6 \
-      orjson==3.11.9 && \
+      protobuf==6.33.6 && \
+    if /opt/upstream-venv/bin/python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 16) else 1)"; then \
+      mkdir -p /tmp/orjson-build && cd /tmp/orjson-build && \
+      uv pip install --python /opt/upstream-venv/bin/python maturin && \
+      /opt/upstream-venv/bin/python -c 'import urllib.request; urllib.request.urlretrieve("https://files.pythonhosted.org/packages/7e/0c/964746fcafbd16f8ff53219ad9f6b412b34f345c75f384ad434ceaadb538/orjson-3.11.9.tar.gz", "orjson.tar.gz")' && \
+      tar -xzf orjson.tar.gz && cd orjson-3.11.9 && \
+      /opt/upstream-venv/bin/python -c 'import hashlib, json, pathlib; p = pathlib.Path("include/cargo/pyo3-ffi-0.28.3/build.rs"); s = p.read_text().replace("minor: 14,", "minor: 16,", 1); p.write_text(s); c = pathlib.Path("include/cargo/pyo3-ffi-0.28.3/.cargo-checksum.json"); d = json.loads(c.read_text()); d["files"]["build.rs"] = hashlib.sha256(s.encode()).hexdigest(); c.write_text(json.dumps(d, separators=(",", ":")))' && \
+      env -u PYO3_USE_ABI3_FORWARD_COMPATIBILITY -u PYO3_USE_STABLE_ABI_FORWARD_COMPATIBILITY \
+        CC=clang-21 CXX=clang++-21 \
+        CFLAGS="-O3 -DNDEBUG -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer" \
+        uv pip install --python /opt/upstream-venv/bin/python --no-build-isolation . && \
+      cd / && rm -rf /tmp/orjson-build; \
+    else \
+      env -u PYO3_USE_ABI3_FORWARD_COMPATIBILITY -u PYO3_USE_STABLE_ABI_FORWARD_COMPATIBILITY \
+        CC=clang-21 CXX=clang++-21 \
+        uv pip install --python /opt/upstream-venv/bin/python orjson==3.11.9; \
+    fi && \
     chmod -R a+rX /opt/upstream-venv
 
 RUN --mount=type=bind,from=wheelhouse,target=/wheelhouse \

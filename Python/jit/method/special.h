@@ -393,6 +393,62 @@ be_sign_extend_u32_to_i64(MJBlockEmit *be, _PyJitRef u32)
     return be_arith_i64(be, _PyJIT_OP_arith_Sub, xored, sign_bit);
 }
 
+/* ---- Profile-directed container specialization planning ---- */
+
+typedef enum {
+    MJ_CKEY_NONE = 0,         /* Decline inline fast path (e.g. KEY_OTHER only) */
+    MJ_CKEY_STR = 1,          /* Monomorphic exact str key */
+    MJ_CKEY_INT51 = 2,        /* Monomorphic inline int51 (!= -1) key */
+    MJ_CKEY_PTR = 3,          /* Monomorphic PyObject_GenericHash pointer key */
+    MJ_CKEY_POLY_STR_INT = 4, /* Unobserved or polymorphic str + int51 */
+} MJContainerKeyPlan;
+
+typedef enum {
+    MJ_CDICT_W_U8 = 0,        /* Primary hot probe width: u8 (log2 3..7) */
+    MJ_CDICT_W_U16 = 1,       /* Primary hot probe width: u16 (log2 8..15) */
+    MJ_CDICT_W_U32 = 2,       /* Primary hot probe width: u32 (log2 16..31) */
+} MJContainerDictWidth;
+
+typedef enum {
+    MJ_CDICT_DK_ANY = 0,      /* Primary UNICODE + cold GENERAL fallback */
+    MJ_CDICT_DK_UNICODE = 1,  /* Monomorphic DICT_KEYS_UNICODE only */
+    MJ_CDICT_DK_GENERAL = 2,  /* Monomorphic DICT_KEYS_GENERAL only */
+    MJ_CDICT_DK_SPLIT = 3,    /* Split dict only -> decline combined fast path */
+} MJContainerDictLayout;
+
+typedef enum {
+    MJ_COP_DICT_GET = 0,
+    MJ_COP_DICT_CONTAINS = 1,
+    MJ_COP_DICT_STORE = 2,
+    MJ_COP_SET_ADD = 3,
+    MJ_COP_SET_CONTAINS = 4,
+    MJ_COP_DICT_ITER = 5,
+} MJContainerOpKind;
+
+typedef struct {
+    uint32_t raw_bits;        /* Accumulated _Py_FB_CSHAPE_* bits (0 if unobserved) */
+    uint8_t key_mask;         /* _Py_FB_CSHAPE_KEY_* subset */
+    uint8_t idx_mask;         /* (_Py_FB_CSHAPE_IDX_* >> 4): 1=u8, 2=u16, 4=u32 */
+    uint8_t dk_mask;          /* (_Py_FB_CSHAPE_DK_* >> 7): 1=uni, 2=gen, 4=split */
+    uint8_t in_loop;          /* 1 when site sits inside a loop */
+    uint8_t is_cold;          /* 1 when current block is already cold */
+    uint8_t op_kind;          /* MJContainerOpKind */
+} MJContainerShape;
+
+typedef struct {
+    MJContainerKeyPlan key_plan;
+    MJContainerDictWidth hot_width;   /* Primary inline dict index width */
+    MJContainerDictLayout dk_layout;  /* Dominant dict-keys layout */
+    uint8_t emit_u16_sibling;         /* 1 to emit secondary u16 block */
+    uint8_t u16_cold;                 /* 1 if secondary u16 block is cold */
+    uint8_t emit_u32_sibling;         /* 1 to emit out-of-line u32 block */
+    uint8_t u32_cold;                 /* 1 if out-of-line u32 block is cold */
+    uint8_t emit_probe1;              /* 1 to emit probe-1 collision block */
+    uint8_t probe1_cold;              /* 1 if probe-1 block is cold */
+    uint8_t emit_ptr_cold;            /* 1 to emit cold generic-hash ptr branch */
+    uint8_t secondary_cold;           /* 1 if secondary key branch is cold */
+} MJContainerPlan;
+
 /* ---- Dict Probe-0 shared descriptor ---- */
 
 typedef enum {
@@ -425,6 +481,7 @@ typedef struct {
     uint8_t take_kv;
     uint8_t allow_empty_insert;
     uint8_t allow_dict_subclass;
+    const _PyFbHeader *fb;
     uint16_t *next_slot;
 } MJDictProbeSpec;
 

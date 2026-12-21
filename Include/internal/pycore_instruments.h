@@ -145,6 +145,15 @@ typedef struct {
 } _PyCoLineInstrumentationData;
 
 
+/* Pre-decoded source-only edge record indexed by source word in a CSR table
+ * stored inside _PyCoMonitoringData.source_forced (freed together with it). */
+typedef struct _PyCoSourceEdge {
+    uint32_t record_index;
+    int32_t to;
+    int32_t line;
+    int32_t edge;
+} _PyCoSourceEdge;
+
 /* Main data structure used for instrumentation.
  * This is allocated when needed for instrumentation
  */
@@ -170,8 +179,14 @@ typedef struct _PyCoMonitoringData {
     uint8_t *line_tools;
     uint8_t *source_line_tools;  /* per source-only edge record */
     uint64_t line_epoch;        /* invalidates pending observed LINE landings */
-    /* What source edges force at each word (_PyIR_SOURCE_FORCE_*) */
+    /* What source edges force at each word (_PyIR_SOURCE_FORCE_*).
+     * When the code has source-only line edges, this single allocation also
+     * holds the trailing CSR index arrays referenced by source_edge_offsets
+     * and source_edges so free_monitoring_data() releases all three together. */
     uint8_t *source_forced;
+    uint32_t *source_edge_offsets;  /* [source_edge_nwords + 1] CSR offsets */
+    _PyCoSourceEdge *source_edges;  /* CSR entries ordered by record_index */
+    uint32_t source_edge_nwords;
     /* The tools that are to be notified for instruction events for the matching code unit */
     uint8_t *per_instruction_tools;
     /* The words and source edge records at which a tool listens: the code

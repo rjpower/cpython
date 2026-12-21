@@ -737,6 +737,39 @@ enum {
 };
 PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];
 
+/* Stage-aware op legality table (3 bytes/op; Tools/cases_generator/rop_jit_ops.py) */
+typedef enum {
+    _PyJIT_MODE_METHOD = 1u << 0,
+    _PyJIT_MODE_TRACE  = 1u << 1,
+    _PyJIT_MODE_KERNEL = 1u << 2,
+} _PyJitModeMask;
+
+typedef enum {
+    _PyJIT_STAGE_EXPANDED  = 1u << 0,
+    _PyJIT_STAGE_OPTIMIZED = 1u << 1,
+    _PyJIT_STAGE_CODEGEN   = 1u << 2,
+} _PyJitStageMask;
+
+typedef enum {
+    _PyJIT_VFLAG_NONE           = 0,
+    _PyJIT_VFLAG_NO_LOWERING    = 1u << 0,
+    _PyJIT_VFLAG_REQUIRES_SNAP  = 1u << 1,
+    _PyJIT_VFLAG_REQUIRES_FRAME = 1u << 2,
+    _PyJIT_VFLAG_TEST_ONLY      = 1u << 3,
+    _PyJIT_VFLAG_METHOD_ONLY    = 1u << 4,
+    _PyJIT_VFLAG_FIELD_OP       = 1u << 5,
+    _PyJIT_VFLAG_RAW_MEM        = 1u << 6,
+    _PyJIT_VFLAG_CONCRETE_REP   = 1u << 7,
+} _PyJitVerifierFlags;
+
+typedef struct {
+    uint8_t allowed_modes;
+    uint8_t allowed_stages;
+    uint8_t verifier_flags;
+} _PyJitOpLegality;
+
+PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];
+
 /* The most operands, cases and test facts of any op, and the words of
  * a field bitset */
 #define _PyJIT_MAX_ARGS 8

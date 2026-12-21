@@ -152,6 +152,10 @@ extern int _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins);
 
 /* ---- Frame-slot predicates, known-zero analysis, and dominator fact helpers ---- */
 extern int _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins);
+/* True if predecessor block `p` reaches `bi` exclusively via MJ_TERM_BRANCH
+ * succ[arm] (not via the opposite arm, any guard target, or any aux edge). */
+extern int _PyMethodOpt_PredIsPureBranchArm(const MJBlock *p, uint32_t bi,
+                                            int arm);
 /* Single canonical known-zero temp-slot forward must-analysis (known_zero.c).
  * Consumed by both _PyMethodPass_SinkTempCopies (sink_copies.c) and
  * _PyMethodSnap_BuildPlan (snap.c); uses MJBlockEdge.depart_ins directly

@@ -18,18 +18,6 @@
 
 #include <string.h>
 
-/* Scalar fields marked `init` in layouts.rop are immutable after object
- * publication, so wholesale runs_python calls (which conservatively set all
- * write bits) cannot mutate them on any already-live object. */
-static inline int
-skips_init_field(const _PyJitOpInfo *info, int f)
-{
-    return info->writes_through == 0 &&
-           (info->effects & _PyJIT_EFFECT_runs_python) != 0 &&
-           _PyJit_Fields[f].is_init &&
-           _PyJit_Fields[f].shape == _PyJIT_SHAPE_SCALAR;
-}
-
 /* ---- ROOTS ---- */
 
 void
@@ -305,90 +293,6 @@ keeps_homes(const _PyJitIns *ins)
              info->frame_args));
 }
 
-/* Classify a raw memory access (mem.Load/Store{8,16,32,64}) by the IR
- * provenance of its base pointer so raw element-buffer stores do not clobber
- * disjoint PyObject header fields and immutable buffer metadata stays
- * loop-invariant across element writes. */
-enum {
-    RAW_MEM_UNKNOWN = 0,
-    RAW_MEM_IMMUTABLE = 1,     // MemoryView.{format,shape,strides} or array.ob_descr
-    RAW_MEM_CONTAINER_HDR = 2, // arrayobject.{ob_size,ob_item}
-    RAW_MEM_DATA_BUF = 3,      // MemoryView.buf, ByteArray.start, array.ob_item data
-};
-
-static int
-is_array_header_load(const _PyJitIR *ir, _PyJitRef r, int64_t want_off,
-                     uint8_t want_rep)
-{
-    if (r >= ir->nins) {
-        return 0;
-    }
-    const _PyJitIns *ins = &ir->ins[r];
-    if (ins->op != _PyJIT_OP_mem_Load64 || ins->rep != want_rep ||
-        ins->own != _PyJIT_OWN_NONE || ins->imm != want_off || ins->nargs != 1)
-    {
-        return 0;
-    }
-    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-    return base < ir->nins && ir->ins[base].op == _PyJIT_OP_val_AsObject;
-}
-
-static int
-classify_raw_access(const _PyJitIR *ir, const _PyJitMemAccess *ma, uint32_t ins_k)
-{
-    _PyJitRef base = ma->base;
-    if (base >= ir->nins) {
-        return RAW_MEM_UNKNOWN;
-    }
-    const _PyJitIns *ins = &ir->ins[ins_k];
-    /* Direct loads from a PyObject pointer: distinguish array.array header
-     * fields (ob_size: SIZE@16, ob_item: PTR@24, ob_descr: PTR@40) from
-     * __slots__ word accesses (which always have rep WORD). */
-    if (ir->ins[base].op == _PyJIT_OP_val_AsObject && ma->role == _PyJIT_MEM_LOAD &&
-        ins->op == _PyJIT_OP_mem_Load64 && ins->own == _PyJIT_OWN_NONE)
-    {
-        const int64_t off_size = (int64_t)offsetof(PyVarObject, ob_size);
-        const int64_t off_item = (int64_t)sizeof(PyVarObject);
-        const int64_t off_descr = (int64_t)(sizeof(PyVarObject) + 2 * sizeof(void *));
-        if (ins->imm == off_descr && ins->rep == _PyJIT_REP_PTR) {
-            return RAW_MEM_IMMUTABLE;
-        }
-        if ((ins->imm == off_size && ins->rep == _PyJIT_REP_SIZE) ||
-            (ins->imm == off_item && ins->rep == _PyJIT_REP_PTR))
-        {
-            return RAW_MEM_CONTAINER_HDR;
-        }
-    }
-    /* Strip AddressAt pointer arithmetic to find the buffer base. */
-    _PyJitRef root = _PyJitIR_ObjectRoot(ir, base);
-    if (root >= ir->nins) {
-        return RAW_MEM_UNKNOWN;
-    }
-    const _PyJitIns *rins = &ir->ins[root];
-    if (rins->op == _PyJIT_OP_obj_LoadField) {
-        switch (rins->field) {
-            case _PyJIT_FIELD_MemoryView_format:
-            case _PyJIT_FIELD_MemoryView_shape:
-            case _PyJIT_FIELD_MemoryView_strides:
-                return RAW_MEM_IMMUTABLE;
-            case _PyJIT_FIELD_MemoryView_buf:
-            case _PyJIT_FIELD_ByteArray_start:
-                return RAW_MEM_DATA_BUF;
-            default:
-                return RAW_MEM_UNKNOWN;
-        }
-    }
-    const int64_t off_item = (int64_t)sizeof(PyVarObject);
-    const int64_t off_descr = (int64_t)(sizeof(PyVarObject) + 2 * sizeof(void *));
-    if (is_array_header_load(ir, root, off_descr, _PyJIT_REP_PTR)) {
-        return RAW_MEM_IMMUTABLE;
-    }
-    if (is_array_header_load(ir, root, off_item, _PyJIT_REP_PTR)) {
-        return RAW_MEM_DATA_BUF;
-    }
-    return RAW_MEM_UNKNOWN;
-}
-
 int
 _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
 {
@@ -416,7 +320,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         /* Stores through proven raw element-buffer pointers (MemoryView.buf,
          * ByteArray.start, array.ob_item) alias other raw buffer data loads
          * via w->raw_writes, but never overwrite PyObject header fields. */
-        if (classify_raw_access(w->ir, &ma, k) == RAW_MEM_DATA_BUF) {
+        if (_PyJitIR_ClassifyRawAccess(w->ir, &ma, k) == _PyJIT_RAWMEM_DATA_BUF) {
             return 0;
         }
         int may_be_frame = (root >= w->ir->nins ||
@@ -438,22 +342,13 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         }
         return 0;
     }
-    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    /* Any op that may run Python or wholesale-write container buffers can
-     * mutate raw element buffers as well. */
-    int writes_raw = (info->effects & _PyJIT_EFFECT_runs_python) != 0;
-    if (!writes_raw && info->writes_through == 0) {
-        int ba_w = _PyJIT_FIELD_ByteArray_start / 64;
-        int ba_b = _PyJIT_FIELD_ByteArray_start % 64;
-        int mv_w = _PyJIT_FIELD_MemoryView_buf / 64;
-        int mv_b = _PyJIT_FIELD_MemoryView_buf % 64;
-        if (((info->writes[ba_w] >> ba_b) & 1ULL) != 0 ||
-            ((info->writes[mv_w] >> mv_b) & 1ULL) != 0)
-        {
-            writes_raw = 1;
-        }
+    if (ins->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ins)) {
+        return 0;
     }
-    if (writes_raw && list_append(w->ir->zone, &w->raw_writes, k) < 0) {
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (_PyJitIR_InsWritesRaw(w->ir, ins) &&
+        list_append(w->ir->zone, &w->raw_writes, k) < 0)
+    {
         return -1;
     }
     /* A row whose writes are of one operand's object writes any index of
@@ -466,7 +361,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
             int f = i * 64 + __builtin_ctzll(bits);
             if (f >= _PyJIT_FIELD_COUNT ||
                 _PyJitField_IsImmutable((uint16_t)f) ||
-                skips_init_field(info, f) ||
+                _PyJitOp_SkipsInitField(info, (uint16_t)f) ||
                 (w->skip_home_keepers && f == _PyJIT_FIELD_Frame_slots && keeps_homes(ins))) {
                 continue;
             }
@@ -603,11 +498,11 @@ _PyTraceWrites_MemBetween(const _PyTraceWrites *w, const _PyJitMemAccess *ma, ui
     if (ma->base < w->ir->nins && w->ir->ins[ma->base].op == _PyJIT_OP_trace_Slot) {
         return UINT32_MAX;
     }
-    int rclass = classify_raw_access(w->ir, ma, ins);
-    if (rclass == RAW_MEM_IMMUTABLE) {
+    int rclass = _PyJitIR_ClassifyRawAccess(w->ir, ma, ins);
+    if (rclass == _PyJIT_RAWMEM_IMMUTABLE) {
         return UINT32_MAX;
     }
-    if (rclass == RAW_MEM_CONTAINER_HDR) {
+    if (rclass == _PyJIT_RAWMEM_CONTAINER_HDR) {
         /* Container header fields (array.ob_size / ob_item) are mutated only
          * by Python/container-mutating calls or unknown raw stores (all of
          * which write ByteArray.size), never by raw element-buffer stores. */
@@ -619,13 +514,8 @@ _PyTraceWrites_MemBetween(const _PyTraceWrites *w, const _PyJitMemAccess *ma, ui
         eff_to = UINT32_MAX;
     }
     uint32_t best = list_first(&w->raw_writes, from, eff_to, removed);
-    static const uint16_t item_fields[3] = {
-        _PyJIT_FIELD_List_items,
-        _PyJIT_FIELD_Tuple_items,
-        _PyJIT_FIELD_InlineValues_values,
-    };
-    for (int fi = 0; fi < 3; fi++) {
-        _PyTraceAccess a = {item_fields[fi], ma->base, ma->base, -1};
+    for (int fi = 0; fi < _PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT; fi++) {
+        _PyTraceAccess a = {_PyJit_RawAliasItemFields[fi], ma->base, ma->base, -1};
         uint32_t pos = _PyTraceWrites_Between(w, &a, from, to, loop, removed);
         if (pos < best) {
             best = pos;

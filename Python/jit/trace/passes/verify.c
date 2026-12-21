@@ -30,13 +30,6 @@ fail(char *msg, size_t size, const char *format, ...)
     return -1;
 }
 
-/* Whether trace.Flush k, whose snapshot is s, stores home. */
-static int
-flush_stores(const _PyJitIR *ir, uint32_t k, const _PyJitSnap *s, const _PyJitHome *home)
-{
-    return _PyJitIR_FlushStores(ir, (int)_PyJitV_trace_Flush_of(ir, k).window, s, home);
-}
-
 /* ---- Trace-pass verification ---- */
 
 typedef struct {
@@ -569,7 +562,7 @@ track_slots(pass_check *pc, uint32_t k)
         for (uint32_t h = 0; h < s->nhomes; h++) {
             const _PyJitHome *home = &ir->homes[s->homes + h];
             int64_t key = _PyJitFrameKeys_HomeKey(&pc->fk, ir, s, home);
-            if (key >= 0 && flush_stores(ir, k, s, home)) {
+            if (key >= 0 && _PyJitIR_InsFlushStores(ir, k, s, home)) {
                 pc->slot_value[key] = home->value;
             }
         }
@@ -872,9 +865,16 @@ _PyJitIR_VerifyPasses(const _PyJitIR *ir, char *msg, size_t size)
 {
     pass_check pc = {.ir = ir, .n = ir->nins, .loop = UINT32_MAX, .msg = msg, .size = size};
     uint32_t n = ir->nins;
+    uint8_t mode = ir->kernel ? _PyJIT_MODE_KERNEL : _PyJIT_MODE_TRACE;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {
+        uint16_t op = ir->ins[k].op;
+        if (!_PyJitOp_IsLegal(op, mode, _PyJIT_STAGE_OPTIMIZED)) {
+            return fail(msg, size, "%%%u: %s is not legal in optimized %s IR", k,
+                        op < _PyJIT_OP_COUNT ? _PyJit_Ops[op].name : "<invalid>",
+                        ir->kernel ? "kernel" : "trace");
+        }
+        if (op == _PyJIT_OP_trace_Loop) {
             pc.loop = k;
         }
     }

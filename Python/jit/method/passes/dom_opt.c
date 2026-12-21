@@ -116,31 +116,6 @@ mj_dom_branch_out_equal(const MJDomBranchOut *a, const MJDomBranchOut *b)
     return 1;
 }
 
-/* Return 1 if `p` reaches `bi` exclusively via its MJ_TERM_BRANCH succ[arm]
- * (not via the opposite branch arm, a guard target, or an auxiliary edge). */
-static int
-mj_dom_pred_is_pure_branch_arm(const MJBlock *p, uint32_t bi, int arm)
-{
-    if (p->term != MJ_TERM_BRANCH || p->succ[0] == p->succ[1] ||
-        p->succ[arm] != (int32_t)bi)
-    {
-        return 0;
-    }
-    for (uint16_t g = 0; g < p->nguards; g++) {
-        if (p->guard_targets[g] == (int32_t)bi) {
-            return 0;
-        }
-    }
-    int32_t aux[MJ_AUX_COUNT];
-    (void)_PyMethodOpt_BlockAuxEdges(p, aux);
-    for (int ai = 0; ai < MJ_AUX_COUNT; ai++) {
-        if (aux[ai] == (int32_t)bi) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 /* Keep at most `max_extra` extra uncounted-only slot bits in `f` for cold
  * Jump.Warm external-entry adapters so ext_H stays bounded. */
 static void
@@ -337,13 +312,13 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
         if (br_idx != NULL && br_out != NULL && br_idx[p] >= 0) {
             const MJDomBranchOut *bo = &br_out[br_idx[p]];
             const MJBlock *pb = &m->blocks[p];
-            if (bo->has_true && mj_dom_pred_is_pure_branch_arm(pb, bi, 0)) {
+            if (bo->has_true && _PyMethodOpt_PredIsPureBranchArm(pb, bi, 0)) {
                 pf = &bo->f_true;
                 if (pi_init != NULL) {
                     pi_init = &bo->init_true;
                 }
             }
-            else if (bo->has_false && mj_dom_pred_is_pure_branch_arm(pb, bi, 1)) {
+            else if (bo->has_false && _PyMethodOpt_PredIsPureBranchArm(pb, bi, 1)) {
                 pf = &bo->f_false;
                 if (pi_init != NULL) {
                     pi_init = &bo->init_false;

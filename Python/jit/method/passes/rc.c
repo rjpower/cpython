@@ -54,22 +54,7 @@ typedef struct {
 int
 _PyMethodOpt_OpWritesNonFrameMem(const _PyJitIns *ins)
 {
-    if (ins->op == _PyJIT_OP_own_Close) {
-        return _PyJitClose_MayInvokeDealloc(ins);
-    }
-    if (_PyJitOp_MayRelease(ins->op)) {
-        return 1;
-    }
-    if (_PyJitOp_IsTplSlot(ins->op)) {
-        return 0;
-    }
-    if (_PyJitOp_IsRawMem(ins->op)) {
-        return _PyJitOp_IsStore(ins->op);
-    }
-    if (_PyJitOp_IsFieldOp(ins->op)) {
-        return _PyJitOp_IsStore(ins->op) && ins->field != _PyJIT_FIELD_Frame_slots;
-    }
-    return (_PyJit_Ops[ins->op].effects & _PyJIT_EFFECT_writes) != 0;
+    return _PyJitIR_InsWritesNonFrame(ins);
 }
 
 static int
@@ -3520,29 +3505,6 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
     return w.changed;
 }
 
-static int
-mj_rc_pred_is_pure_branch_arm(const MJBlock *p, uint32_t bi, int arm)
-{
-    if (p->term != MJ_TERM_BRANCH || p->succ[0] == p->succ[1] ||
-        p->succ[arm] != (int32_t)bi)
-    {
-        return 0;
-    }
-    for (uint16_t g = 0; g < p->nguards; g++) {
-        if (p->guard_targets[g] == (int32_t)bi) {
-            return 0;
-        }
-    }
-    int32_t aux[MJ_AUX_COUNT];
-    (void)_PyMethodOpt_BlockAuxEdges(p, aux);
-    for (int ai = 0; ai < MJ_AUX_COUNT; ai++) {
-        if (aux[ai] == (int32_t)bi) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
 static MJRcUncState
 mj_rc_compute_block_in(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
                        const uint8_t *computed, const MJRcUncState *in_st,
@@ -3596,10 +3558,10 @@ mj_rc_compute_block_in(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
         MJRcUncState ps = out_st[p];
         if (br_out != NULL) {
             const MJBlock *pb = &m->blocks[p];
-            if (br_out[p].has_true && mj_rc_pred_is_pure_branch_arm(pb, bi, 0)) {
+            if (br_out[p].has_true && _PyMethodOpt_PredIsPureBranchArm(pb, bi, 0)) {
                 ps = br_out[p].st_true;
             }
-            else if (br_out[p].has_false && mj_rc_pred_is_pure_branch_arm(pb, bi, 1)) {
+            else if (br_out[p].has_false && _PyMethodOpt_PredIsPureBranchArm(pb, bi, 1)) {
                 ps = br_out[p].st_false;
             }
         }

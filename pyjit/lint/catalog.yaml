@@ -11,7 +11,7 @@ shared_prompt: |-
 
   Each rule has a short code (`pj-...`), the condition, why it matters under
   `pyjit/design/coding-guide.md` and `pyjit/STYLE.md`, when an exception is
-  acceptable, and a concrete PyJIT bad-pattern example. The 83 rules marked
+  acceptable, and a concrete PyJIT bad-pattern example. The 86 rules marked
   `static_check: true` are enforced deterministically by `pyjit/tools/lint_static.py
   --strict`; the remaining rules are advisory review-lane guidelines.
 
@@ -19,7 +19,7 @@ shared_prompt: |-
 
   - **Reviewer / agent**: scan a diff (or a scheduled cleanup audit) and emit
     findings in the Output Format below. Always run `pyjit/tools/lint_static.py
-    --strict` first so all 83 mechanical checks run deterministically.
+    --strict` first so all 86 mechanical checks run deterministically.
   - **Author**: look up the `pj-...` code here (and the corresponding rule in
     `pyjit/design/coding-guide.md`) to see why the pattern hurts maintainability,
     soundness, or performance and when a `/* noqa: pj-... */` exception is
@@ -1770,6 +1770,72 @@ rules:
       Generated headers and X-macro `.def` / `.c.h` files without include guards.
     bad_example: |-
       #endif  /* !Py_JIT_METHOD_EFFECTS_H */
+
+  pj-no-raw-cfg-writes-in-passes:
+    lane: soundness
+    static_check: true
+    title: Direct CFG edge, entry, or terminator field assignment outside `passes/cfg.c`
+    condition: >-
+      A Method-JIT pass file under `Python/jit/method/passes/*.c` (other than
+      `passes/cfg.c`) directly assigns to `->succ[...]`, `->guard_targets[...]`,
+      `->entry_block[...]`, `->no_ext_entry`, `->term`, or `->nsucc`.
+    why_bad: >-
+      Bypasses the atomic `_PyMethodCfg_*` rewriter, letting `m->cfg_epoch`,
+      target bounds, `MJRegion` membership, and virtual-iterator/buffer-lease
+      exit sealing drift out of sync across passes.
+    acceptable_when: >-
+      Only inside `Python/jit/method/passes/cfg.c`, which owns the atomic CFG
+      mutators.
+    bad_example: |-
+      b->term = MJ_TERM_JUMP;
+      b->succ[0] = target_bid;
+
+  pj-no-hand-switched-term-in-passes:
+    lane: architecture
+    static_check: true
+    title: Hand-switched `MJTermKind` dispatch in Method-JIT pass instead of `_PyMethodTermSpec[]`
+    condition: >-
+      A Method-JIT pass file under `Python/jit/method/passes/*.c` outside
+      `effects.c`, `verify.c`, `cfg.c`, and the narrow structural allowlist
+      writes a `switch (b->term)` or `case MJ_TERM_*:` dispatch.
+    why_bad: >-
+      Hand-written terminator switches silently drift when new terminators
+      (such as `MJ_TERM_ALLOC_INIT`, `MJ_TERM_TAKE_ARGS`, or `MJ_TERM_SPEND_ARGS`)
+      are added, causing stale effect summaries or missed successor edges.
+    acceptable_when: >-
+      Inside `passes/effects.c`, `passes/verify.c`, `passes/cfg.c`, or the
+      narrow allowlisted structural helpers (`dom.c:mj_mark_term_uses`,
+      `licm.c:mj_licm_detect_loop_lease`, `pea.c:mj_pea_cold_tgt_exits_ctx`);
+      all other passes must query `_PyMethodTermSpec[]`, `mj_term_effects()`,
+      `mj_term_nsucc()`, and `mj_term_edge_tpl_defs()`.
+    bad_example: |-
+      switch (b->term) {
+          case MJ_TERM_JUMP: nsucc = 1; break;
+          case MJ_TERM_BRANCH: nsucc = 2; break;
+          default: nsucc = 0; break;
+      }
+
+  pj-no-monolithic-opt-or-raw-skip-ins:
+    lane: architecture
+    static_check: true
+    title: Reintroducing monolithic `passes/opt.c`, `mj_close_can_switch`, or raw `skip_ins` in `codegen.c`
+    condition: >-
+      `Python/jit/method/passes/opt.c` exists, any file under
+      `Python/jit/method/` references deprecated `mj_close_can_switch`, or
+      `Python/jit/method/codegen.c` queries raw `skip_ins` instead of typed
+      `MJStoreDecision`.
+    why_bad: >-
+      Reintroduces monolithic pass coupling, divergent close-effect predicates
+      bypassing `_PyJitClose_MayInvokeDealloc` / `MJEffects`, or untyped
+      boolean store-skipping masks that lose deferred-snapshot and edge-carry
+      invariants in `codegen.c`.
+    acceptable_when: >-
+      Never in `codegen.c` or `passes/opt.c`; `snap.h` / `snap.c` / `verify.c`
+      may keep the derived `skip_ins` view solely for verifier cross-checks,
+      while `codegen.c` must query `mj_block_store_decision()` /
+      `bp->decisions[]` (`MJStoreDecision`).
+    bad_example: |-
+      if (bp->skip_ins != NULL && bp->skip_ins[k]) { continue; }
 
   pj-duplicate-logic-block:
     lane: complexity

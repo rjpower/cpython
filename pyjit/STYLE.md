@@ -188,6 +188,17 @@ _PyTracePass_Example(_PyTracePass *p)
 
 When adding or editing a pass, register its declaration, enable bit, pipeline row, mask bit, and counter together; test both disabled and enabled paths; and keep `Python/jit/trace/passes/pass_template.c.txt` synchronized with current paths (`Python/jit/trace/passes/`), counters, and verifier rules.
 
+### Writing a Method-JIT Pass (Pit-of-Success Rules)
+
+Method-JIT passes under `Python/jit/method/passes/` follow six mechanical contracts designed so new passes stay sound by construction:
+
+1. **Mutate CFG state only through `_PyMethodCfg_*` (`passes/cfg.c`)**: Never assign directly to `->succ[]`, `->guard_targets[]`, `->entry_block[]`, `->no_ext_entry`, `->term`, or `->nsucc` outside `passes/cfg.c`. Use `_PyMethodCfg_AddBlock*`, `_PyMethodCfg_Set{Jump,Branch,Cases,Exit*}`, `_PyMethodCfg_RedirectEdge`, `_PyMethodCfg_SetGuardTarget`, `_PyMethodCfg_SetEntry`, and `_PyMethodCfg_MarkNoExtEntry` so `m->cfg_epoch`, target bounds, `MJRegion` membership, and virtual-iterator/lease exit sealing stay synchronized (`pj-no-raw-cfg-writes-in-passes`).
+2. **Query terminators through `_PyMethodTermSpec[]` and `mj_term_effects()`**: Do not write hand-switched `switch (b->term)` blocks in passes. Use `mj_term_spec(b->term)`, `mj_term_effects(b, &te)`, `mj_term_nsucc(b)`, and `mj_term_edge_tpl_defs(b, si)` (and `mj_block_term_refs()` for terminator SSA operands) so new terminators remain covered automatically (`pj-no-hand-switched-term-in-passes`).
+3. **Compute reachability with `_PyMethodCfg_ComputeReachable()`**: Share `_PyMethodCfg_ComputeReachable()` and `_PyMethodCfg_CollectExtEntries()` rather than writing ad-hoc BFS/DFS walks that can miss external entries, guard targets, or auxiliary cold/resume edges.
+4. **Classify constants via `MJConstOrigin` (`mj_const_origin()`)**: Distinguish `MJ_CONST_IMMEDIATE`, `MJ_CONST_IMMORTAL`, and `MJ_CONST_PINNED` from `ins->field` on `trace.Const`. Never dereference raw scalar bits or sniff runtime refcounts on feedback pointers; treat `MJ_CONST_PINNED` as non-immortal code-rooted objects (never uncounted).
+5. **Charge non-trivial work to `mj_work()`**: Account fixpoint iterations, CFG sweeps, and analyses via `mj_work(m, n)` (and dominator rebuilds via `mj_budget_take_dom_build(m)`) and exit cleanly on budget exhaustion without partial mutations.
+6. **Keep passes modular and lowering typed**: Put each pass in its own focused `Python/jit/method/passes/<pass>.c` file (never revive monolithic `passes/opt.c`), use `_PyJitClose_MayInvokeDealloc` / `MJEffects` (never `mj_close_can_switch`), query `MJStoreDecision` (`mj_block_store_decision()` / `bp->decisions[]`) in `codegen.c` instead of raw `skip_ins` (`pj-no-monolithic-opt-or-raw-skip-ins`), and keep `pyjit/tools/lint_static.py --strict` at **0 findings**.
+
 ## 4. Container & Value Specialization Template
 
 Keep the **four distinct specialization entry contracts** separate rather than collapsing them into one universal dispatcher:
@@ -329,7 +340,7 @@ Do **not** enforce the following mechanically — uphold them by engineering jud
 ## Quick Verification
 
 ```bash
-# Full static suite (83 deterministic rules)
+# Full static suite (86 deterministic rules)
 python3 pyjit/tools/lint_static.py --strict
 
 # Style rules (76–83) on a specific shard or file list

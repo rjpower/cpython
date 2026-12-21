@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Fast deterministic static lint checks for PyJIT runtime trees.
 
-Implements the 83 mechanical checks paired with `pyjit/lint/catalog.yaml`
+Implements the 86 mechanical checks paired with `pyjit/lint/catalog.yaml`
 and `pyjit/STYLE.md` (see `ALL_RULES` for the authoritative numbered list,
-including Rules 76-83 for PyJIT single-author style).
+including Rules 76-83 for PyJIT single-author style and Rules 84-86 for
+Method-JIT pass-authoring pit-of-success invariants).
 
 Usage:
     python3 pyjit/tools/lint_static.py [--repo <path>] [--json] [--strict]
@@ -113,6 +114,9 @@ ALL_RULES = (
     "pj-no-rop-batch-headings",
     "pj-pass-support-gate-include",
     "pj-header-guard-terminator",
+    "pj-no-raw-cfg-writes-in-passes",
+    "pj-no-hand-switched-term-in-passes",
+    "pj-no-monolithic-opt-or-raw-skip-ins",
 )
 
 STYLE_RULES = (
@@ -124,6 +128,9 @@ STYLE_RULES = (
     "pj-no-rop-batch-headings",
     "pj-pass-support-gate-include",
     "pj-header-guard-terminator",
+    "pj-no-raw-cfg-writes-in-passes",
+    "pj-no-hand-switched-term-in-passes",
+    "pj-no-monolithic-opt-or-raw-skip-ins",
 )
 
 GENERIC_COMPILER_GLOBS = (
@@ -5617,6 +5624,235 @@ def check_header_guard_terminator(repo: Path, cache: FileCache) -> list[Finding]
     return findings
 
 
+# ---------------------------------------------------------------------------
+# Check 84: pj-no-raw-cfg-writes-in-passes
+# ---------------------------------------------------------------------------
+_RAW_CFG_WRITE_RE = re.compile(
+    r"(?:->|\.)\s*(?:"
+    r"succ\s*\[[^\]]+\]"
+    r"|guard_targets\s*\[[^\]]+\]"
+    r"|entry_block\s*\[[^\]]+\]"
+    r"|no_ext_entry"
+    r"|term"
+    r"|nsucc"
+    r")\s*=(?!=)"
+)
+_RAW_CFG_WRITE_ALLOW = frozenset({"Python/jit/method/passes/cfg.c"})
+
+
+def check_no_raw_cfg_writes_in_passes(repo: Path, cache: FileCache) -> list[Finding]:
+    """Forbid direct CFG edge, guard-target, entry, and terminator field writes
+    in `Python/jit/method/passes/*.c` outside `passes/cfg.c`; all CFG mutations
+    must route through `_PyMethodCfg_*` so `cfg_epoch`, target bounds, and
+    `MJRegion` exit sealing stay synchronized."""
+    rule = "pj-no-raw-cfg-writes-in-passes"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/passes/*.c",)):
+        if rel in _RAW_CFG_WRITE_ALLOW or is_generated_file(rel, cache):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if is_suppressed(noqa, lineno, rule):
+                continue
+            m = _RAW_CFG_WRITE_RE.search(line)
+            if m:
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            f"direct CFG field write `{m.group(0).strip()}` outside "
+                            "`passes/cfg.c`; route mutations through `_PyMethodCfg_*`"
+                        ),
+                    )
+                )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 85: pj-no-hand-switched-term-in-passes
+# ---------------------------------------------------------------------------
+_TERM_SWITCH_RE = re.compile(r"\bswitch\s*\([^)]*(?:->|\.)\s*term\b")
+_ANY_SWITCH_RE = re.compile(r"\bswitch\s*\(")
+_MJ_TERM_CASE_RE = re.compile(r"\bcase\s+MJ_TERM_[A-Z0-9_]+\s*:")
+_C_FUNC_DEF_COL0_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_C_FUNC_DEF_INLINE_RE = re.compile(
+    r"^(?:static\s+|extern\s+|inline\s+|const\s+|struct\s+|enum\s+)*"
+    r"[A-Za-z_][A-Za-z0-9_\s\*]*\b([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
+_TERM_SWITCH_ALLOW_FILES = frozenset(
+    {
+        "Python/jit/method/passes/effects.c",
+        "Python/jit/method/passes/verify.c",
+        "Python/jit/method/passes/cfg.c",
+    }
+)
+_TERM_SWITCH_ALLOW_FUNCS = frozenset(
+    {
+        ("Python/jit/method/passes/dom.c", "mj_mark_term_uses"),
+        ("Python/jit/method/passes/licm.c", "mj_licm_detect_loop_lease"),
+        ("Python/jit/method/passes/pea.c", "mj_pea_cold_tgt_exits_ctx"),
+    }
+)
+
+
+def _enclosing_c_func(code_lines: list[str], idx: int) -> str | None:
+    """Return the enclosing C function name at 0-based line `idx`, if found."""
+    for j in range(idx, -1, -1):
+        line = code_lines[j]
+        if not line or line[0].isspace() or line[0] in ("#", "{", "}"):
+            continue
+        m = _C_FUNC_DEF_COL0_RE.match(line)
+        if m and m.group(1) not in ("if", "for", "while", "switch", "return"):
+            return m.group(1)
+        m2 = _C_FUNC_DEF_INLINE_RE.match(line)
+        if m2 and m2.group(1) not in ("if", "for", "while", "switch", "return"):
+            return m2.group(1)
+    return None
+
+
+def check_no_hand_switched_term_in_passes(
+    repo: Path, cache: FileCache
+) -> list[Finding]:
+    """Forbid hand-switched `switch (b->term)` / `case MJ_TERM_*` dispatches
+    in `Python/jit/method/passes/*.c` outside `effects.c`, `verify.c`, `cfg.c`,
+    and the narrow structural allowlist; query `_PyMethodTermSpec[]` /
+    `mj_term_effects()` / `mj_term_nsucc()` instead."""
+    rule = "pj-no-hand-switched-term-in-passes"
+    findings: list[Finding] = []
+    for rel in expand_globs(repo, ("Python/jit/method/passes/*.c",)):
+        if rel in _TERM_SWITCH_ALLOW_FILES or is_generated_file(rel, cache):
+            continue
+        lines = cache.code_lines(rel)
+        noqa = cache.noqa(rel)
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            is_term_sw = _TERM_SWITCH_RE.search(line) is not None
+            if is_term_sw or _ANY_SWITCH_RE.search(line):
+                start = i
+                depth = 0
+                seen_brace = False
+                has_mj_term_case = False
+                j = i
+                while j < len(lines):
+                    l = lines[j]
+                    if "{" in l:
+                        seen_brace = True
+                    depth += l.count("{") - l.count("}")
+                    if _MJ_TERM_CASE_RE.search(l):
+                        has_mj_term_case = True
+                    j += 1
+                    if seen_brace and depth <= 0:
+                        break
+                if is_term_sw or has_mj_term_case:
+                    fn = _enclosing_c_func(lines, start)
+                    if (
+                        (rel, fn) not in _TERM_SWITCH_ALLOW_FUNCS
+                        and not is_suppressed(noqa, start + 1, rule)
+                    ):
+                        findings.append(
+                            Finding(
+                                path=rel,
+                                line=start + 1,
+                                rule=rule,
+                                confidence=0.98,
+                                message=(
+                                    "hand-switched `MJTermKind` dispatch in Method-JIT pass; "
+                                    "query `_PyMethodTermSpec[]` / `mj_term_effects()` / "
+                                    "`mj_term_nsucc()` instead"
+                                ),
+                            )
+                        )
+                i = j
+            else:
+                i += 1
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Check 86: pj-no-monolithic-opt-or-raw-skip-ins
+# ---------------------------------------------------------------------------
+_MJ_CLOSE_CAN_SWITCH_RE = re.compile(r"\bmj_close_can_switch\b")
+_RAW_SKIP_INS_RE = re.compile(r"\bskip_ins\b")
+
+
+def check_no_monolithic_opt_or_raw_skip_ins(
+    repo: Path, cache: FileCache
+) -> list[Finding]:
+    """Forbid reintroducing monolithic `Python/jit/method/passes/opt.c`,
+    deprecated `mj_close_can_switch` in `Python/jit/method/**`, or raw
+    `skip_ins` checks in `Python/jit/method/codegen.c` (which must query
+    typed `MJStoreDecision` instead)."""
+    rule = "pj-no-monolithic-opt-or-raw-skip-ins"
+    findings: list[Finding] = []
+
+    opt_rel = "Python/jit/method/passes/opt.c"
+    if (repo / opt_rel).is_file():
+        if not is_suppressed(cache.noqa(opt_rel), 1, rule):
+            findings.append(
+                Finding(
+                    path=opt_rel,
+                    line=1,
+                    rule=rule,
+                    confidence=1.00,
+                    message=(
+                        "monolithic `Python/jit/method/passes/opt.c` must not be "
+                        "reintroduced; place passes in focused modules under "
+                        "`Python/jit/method/passes/`"
+                    ),
+                )
+            )
+
+    for rel in expand_globs(
+        repo, ("Python/jit/method/**/*.c", "Python/jit/method/**/*.h")
+    ):
+        if is_generated_file(rel, cache):
+            continue
+        if "mj_close_can_switch" not in cache.raw(rel):
+            continue
+        noqa = cache.noqa(rel)
+        for lineno, line in enumerate(cache.code_lines(rel), 1):
+            if _MJ_CLOSE_CAN_SWITCH_RE.search(line) and not is_suppressed(
+                noqa, lineno, rule
+            ):
+                findings.append(
+                    Finding(
+                        path=rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=1.00,
+                        message=(
+                            "deprecated `mj_close_can_switch` helper must not be "
+                            "reintroduced; query `_PyJitClose_MayInvokeDealloc` / "
+                            "`MJEffects` instead"
+                        ),
+                    )
+                )
+
+    cg_rel = "Python/jit/method/codegen.c"
+    if (repo / cg_rel).is_file() and "skip_ins" in cache.raw(cg_rel):
+        noqa = cache.noqa(cg_rel)
+        for lineno, line in enumerate(cache.code_lines(cg_rel), 1):
+            if _RAW_SKIP_INS_RE.search(line) and not is_suppressed(noqa, lineno, rule):
+                findings.append(
+                    Finding(
+                        path=cg_rel,
+                        line=lineno,
+                        rule=rule,
+                        confidence=0.99,
+                        message=(
+                            "raw `skip_ins` reference in `codegen.c`; query typed "
+                            "`MJStoreDecision` (`mj_block_store_decision()` / "
+                            "`bp->decisions[]`) instead"
+                        ),
+                    )
+                )
+    return findings
+
+
 CHECK_DISPATCH = {
     "pj-raw-x64-outside-asm": check_raw_x64_outside_asm,
     "pj-consumer-policy-in-shared": check_consumer_policy_in_shared,
@@ -5701,6 +5937,9 @@ CHECK_DISPATCH = {
     "pj-no-rop-batch-headings": check_no_rop_batch_headings,
     "pj-pass-support-gate-include": check_pass_support_gate_include,
     "pj-header-guard-terminator": check_header_guard_terminator,
+    "pj-no-raw-cfg-writes-in-passes": check_no_raw_cfg_writes_in_passes,
+    "pj-no-hand-switched-term-in-passes": check_no_hand_switched_term_in_passes,
+    "pj-no-monolithic-opt-or-raw-skip-ins": check_no_monolithic_opt_or_raw_skip_ins,
 }
 
 

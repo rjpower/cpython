@@ -1,15 +1,18 @@
 /*
  * Pure-IR constant folding, algebraic identities, comparison inversion,
- * and generated pattern matching implementing ir/api/jit_simplify.h.
+ * generated pattern matching, and atomic rewrite application implementing
+ * ir/api/jit_simplify.h.
  *
  * Evaluates constant integer/boolean ops (_PyJitFold_Builtin()), pure
  * single-case ops (_PyJitFold_EvalPureOp()), and outcome-table rows
  * (_PyJitFold_CallRow()) while preserving 64-bit wrap, 0..63 shift bounds,
  * and checked tag/untag preconditions. _PyJitSimplify_Pattern() matches
  * rules compiled from lib/rules.rop into generated_jit_patterns.c.h
- * using an optional _PyJitFactQuery oracle.
+ * using an optional _PyJitFactQuery oracle, and
+ * _PyJitSimplify_ApplyRewrite() validates and materializes _PyJitRewrite
+ * descriptors atomically through a consumer-supplied JitRewriteSink.
  *
- * Pass scheduling and IR rewrite application live in method/ and
+ * Pass scheduling and frontend sink adapters live in method/ and
  * trace/passes/.
  */
 
@@ -441,6 +444,290 @@ _PyJitSimplify_Pattern(const _PyJitIR *ir, const _PyJitIns *proto,
         }
     }
     return 1;
+}
+
+int
+_PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
+                               const JitRewriteSink *sink,
+                               uint32_t *out_need_ins)
+{
+    if (rw == NULL || sink == NULL) {
+        return -1;
+    }
+    int check_limit = ((sink->flags & _PyJIT_REWRITE_F_REF_LIMIT) != 0 ||
+                       sink->ref_map != NULL);
+    switch (rw->kind) {
+        case _PyJIT_REWRITE_NONE:
+            return 0;
+        case _PyJIT_REWRITE_REF:
+            if (rw->ref >= _PyJIT_REWRITE_IMM) {
+                return -1;
+            }
+            if (check_limit && rw->ref >= sink->ref_limit) {
+                return 0;
+            }
+            if (out_need_ins != NULL) {
+                *out_need_ins = 0;
+            }
+            return 1;
+        case _PyJIT_REWRITE_CONST:
+            if (sink->constant == NULL) {
+                return 0;
+            }
+            if (out_need_ins != NULL) {
+                *out_need_ins = 1;
+            }
+            return 1;
+        case _PyJIT_REWRITE_OPS: {
+            if (rw->nops == 0 || rw->nops > 2) {
+                return -1;
+            }
+            if (sink->emit == NULL) {
+                return 0;
+            }
+            uint8_t cap_ops = (sink->max_ops != 0) ? sink->max_ops : 2;
+            if (rw->nops > cap_ops) {
+                return 0;
+            }
+            uint32_t need = rw->nops;
+            for (uint8_t s = 0; s < rw->nops; s++) {
+                const _PyJitRewriteOp *o = &rw->ops[s];
+                if (o->nargs > 2 || o->op >= _PyJIT_OP_COUNT) {
+                    return -1;
+                }
+                for (uint8_t i = 0; i < o->nargs; i++) {
+                    _PyJitRef a = o->args[i];
+                    if (a == _PyJIT_REWRITE_TEMP0) {
+                        if (s == 0) {
+                            return -1;
+                        }
+                    }
+                    else if (a == _PyJIT_REWRITE_IMM) {
+                        if ((sink->flags & _PyJIT_REWRITE_F_NO_IMM) != 0 ||
+                            sink->constant == NULL)
+                        {
+                            return 0;
+                        }
+                        need++;
+                    }
+                    else if (a >= _PyJIT_REWRITE_IMM) {
+                        return -1;
+                    }
+                    else if (check_limit && a >= sink->ref_limit) {
+                        return 0;
+                    }
+                }
+            }
+            if (out_need_ins != NULL) {
+                *out_need_ins = need;
+            }
+            return 1;
+        }
+        default:
+            return -1;
+    }
+}
+
+int
+_PyJitSimplify_ApplyRewrite(const _PyJitRewrite *rw,
+                            const JitRewriteSink *sink,
+                            _PyJitRef *out_ref)
+{
+    if (rw == NULL || sink == NULL || out_ref == NULL) {
+        return -1;
+    }
+    uint32_t need_ins = 0;
+    int valid = _PyJitSimplify_ValidateRewrite(rw, sink, &need_ins);
+    if (valid <= 0) {
+        return valid;
+    }
+    if (sink->can_apply != NULL) {
+        int ok = sink->can_apply(sink->ctx, rw, need_ins);
+        if (ok <= 0) {
+            return ok;
+        }
+    }
+    if (rw->kind == _PyJIT_REWRITE_REF) {
+        _PyJitRef mapped = (sink->ref_map != NULL) ? sink->ref_map[rw->ref] : rw->ref;
+        if (mapped == _PyJIT_NO_REF) {
+            return -1;
+        }
+        if (sink->replace_ref != NULL) {
+            return sink->replace_ref(sink->ctx, mapped, out_ref);
+        }
+        *out_ref = mapped;
+        return 1;
+    }
+    if (rw->kind == _PyJIT_REWRITE_CONST) {
+        _PyJitRef r = sink->constant(sink->ctx, rw->rep, rw->imm);
+        if (r == _PyJIT_NO_REF) {
+            return -1;
+        }
+        *out_ref = r;
+        return 1;
+    }
+
+    int has_rollback = (sink->checkpoint != NULL && sink->rollback != NULL);
+    uint32_t mark = has_rollback ? sink->checkpoint(sink->ctx) : 0;
+    _PyJitRef prev = _PyJIT_NO_REF;
+    for (uint8_t s = 0; s < rw->nops; s++) {
+        const _PyJitRewriteOp *o = &rw->ops[s];
+        _PyJitRef op_args[2] = {_PyJIT_NO_REF, _PyJIT_NO_REF};
+        for (uint8_t i = 0; i < o->nargs; i++) {
+            _PyJitRef a = o->args[i];
+            if (a == _PyJIT_REWRITE_TEMP0) {
+                op_args[i] = prev;
+            }
+            else if (a == _PyJIT_REWRITE_IMM) {
+                op_args[i] = sink->constant(sink->ctx, o->const_rep[i],
+                                            o->const_val[i]);
+            }
+            else {
+                op_args[i] = (sink->ref_map != NULL) ? sink->ref_map[a] : a;
+            }
+            if (op_args[i] == _PyJIT_NO_REF) {
+                if (has_rollback) {
+                    sink->rollback(sink->ctx, mark);
+                }
+                return -1;
+            }
+        }
+        _PyJitIns ins = {
+            .op = o->op,
+            .rep = o->rep,
+            .nargs = o->nargs,
+            .own = _PyJIT_OWN_NONE,
+            .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP,
+            .field = _PyJIT_FIELD_COUNT,
+        };
+        prev = sink->emit(sink->ctx, &ins, op_args);
+        if (prev == _PyJIT_NO_REF) {
+            if (has_rollback) {
+                sink->rollback(sink->ctx, mark);
+            }
+            return -1;
+        }
+    }
+    *out_ref = prev;
+    return 1;
+}
+
+typedef struct {
+    _PyJitIR *ir;
+    uint32_t k;
+    int (*replace_ref)(void *ctx, _PyJitRef ref, _PyJitRef *out_ref);
+    void *user_ctx;
+    int *out_was_same;
+} JitInPlaceRewriteCtx;
+
+static int
+inplace_rw_can_apply(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins)
+{
+    (void)need_ins;
+    const JitInPlaceRewriteCtx *rc = (const JitInPlaceRewriteCtx *)ctx;
+    const _PyJitIR *ir = rc->ir;
+    const _PyJitIns *ins = &ir->ins[rc->k];
+    if (rw->kind == _PyJIT_REWRITE_REF) {
+        return ir->ins[rw->ref].rep == ins->rep;
+    }
+    if (rw->kind == _PyJIT_REWRITE_CONST) {
+        return rw->rep == ins->rep;
+    }
+    if (rw->kind == _PyJIT_REWRITE_OPS) {
+        const _PyJitRewriteOp *o = &rw->ops[0];
+        if (o->rep != ins->rep || o->nargs > ins->nargs) {
+            return 0;
+        }
+        const _PyJitRef *dst = &ir->operands[ins->args];
+        int same = (ins->op == o->op && ins->nargs == o->nargs &&
+                    ins->field == _PyJIT_FIELD_COUNT && ins->imm == 0);
+        for (uint8_t j = 0; same && j < o->nargs; j++) {
+            if (dst[j] != o->args[j]) {
+                same = 0;
+            }
+        }
+        if (same) {
+            if (rc->out_was_same != NULL) {
+                *rc->out_was_same = 1;
+            }
+            return 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+static int
+inplace_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
+{
+    const JitInPlaceRewriteCtx *rc = (const JitInPlaceRewriteCtx *)ctx;
+    if (rc->replace_ref == NULL) {
+        return 0;
+    }
+    return rc->replace_ref(rc->user_ctx, ref, out_ref);
+}
+
+static _PyJitRef
+inplace_rw_const(void *ctx, uint8_t rep, int64_t val)
+{
+    const JitInPlaceRewriteCtx *rc = (const JitInPlaceRewriteCtx *)ctx;
+    rc->ir->ins[rc->k] = (_PyJitIns){
+        .op = _PyJIT_OP_trace_Const,
+        .rep = rep,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .field = _PyJIT_FIELD_COUNT,
+        .imm = val,
+    };
+    return (_PyJitRef)rc->k;
+}
+
+static _PyJitRef
+inplace_rw_emit(void *ctx, const _PyJitIns *o, const _PyJitRef *args)
+{
+    const JitInPlaceRewriteCtx *rc = (const JitInPlaceRewriteCtx *)ctx;
+    _PyJitIns *mins = &rc->ir->ins[rc->k];
+    _PyJitRef *dst = &rc->ir->operands[mins->args];
+    mins->op = o->op;
+    mins->field = o->field;
+    mins->imm = o->imm;
+    mins->nargs = o->nargs;
+    for (uint8_t j = 0; j < o->nargs; j++) {
+        dst[j] = args[j];
+    }
+    return (_PyJitRef)rc->k;
+}
+
+int
+_PyJitSimplify_ApplyInPlace(_PyJitIR *ir, uint32_t k,
+                            const _PyJitRewrite *rw,
+                            int (*replace_ref)(void *ctx, _PyJitRef ref,
+                                               _PyJitRef *out_ref),
+                            void *ctx,
+                            int *out_was_same,
+                            _PyJitRef *out_ref)
+{
+    if (out_was_same != NULL) {
+        *out_was_same = 0;
+    }
+    if (ir == NULL || k >= ir->nins || rw == NULL || out_ref == NULL) {
+        return -1;
+    }
+    JitInPlaceRewriteCtx rctx = {ir, k, replace_ref, ctx, out_was_same};
+    const JitRewriteSink sink = {
+        .ctx = &rctx,
+        .constant = inplace_rw_const,
+        .emit = inplace_rw_emit,
+        .replace_ref = inplace_rw_replace_ref,
+        .can_apply = inplace_rw_can_apply,
+        .ref_limit = k,
+        .max_ops = 1,
+        .flags = _PyJIT_REWRITE_F_NO_IMM | _PyJIT_REWRITE_F_REF_LIMIT,
+    };
+    return _PyJitSimplify_ApplyRewrite(rw, &sink, out_ref);
 }
 
 /* Whether a test row of two operands declares the same facts of each */

@@ -2,7 +2,7 @@
 (Python/register_ops/lib/rules.rop; pyjit/design/jit.md "Optimizer").
 
 The emitter runs the rules on each instruction a builder emits
-(Python/trace_fold.c).  A `rule` declaration is one of two forms:
+(Python/jit/trace/passes/fold.c).  A `rule` declaration is one of two forms:
 
 - an engine rule, `rule NAME in PASS on SELECTOR [operands_only] [true|false]
   c SYMBOL;`, a C function with the rule signature that the table applies to
@@ -16,13 +16,23 @@ The emitter runs the rules on each instruction a builder emits
   constant or a new instruction.  A rule reads only operands' definitions,
   constants and facts, so it is operands-only by construction.
 
-From the declarations, in file order, this module writes
-`Python/generated_trace_rules.c.h`: a matcher function for each pattern rule
-(one per operand order of its commutative ops), `_PyTrace_Rules[]`, and per
-op the rules that apply to it, in order (`_PyTrace_RuleStart`,
-`_PyTrace_RuleOrder`); and, for the op table, the pattern rules of the form
-`unbox(box(x)) => x` (`_PyTrace_Identities`), which
-`_PyJitIR_Unboxed` reads.  `check` refuses a declaration with a span.
+From the declarations, in file order, this module writes two deliberately
+distinct C outputs sharing the `_PatternMatcherBase` matching logic:
+
+1. `Python/jit/generated/generated_jit_rules.c.h` (`Matcher` / `write_rules`):
+   the ordered Trace-JIT emit-time rule table (`_PyTrace_Rules[]`,
+   `_PyTrace_RuleStart`, `_PyTrace_RuleOrder`) preserving exact declaration
+   order, pass masks, `operands_only` metadata, and `_PyTraceRoots_Word`
+   equivalence through `own.Dup` chains.
+2. `Python/jit/generated/generated_jit_patterns.c.h` (`PurePatternMatcher` /
+   `write_patterns`): emitter-agnostic `_PyJitPattern_*` matchers,
+   `_PyJit_OpHasPatternRule`, and `_pyjit_simplify_pattern()` compiled once in
+   `Python/jit/ir/simplify.c`, returning pure `_PyJitRewrite` descriptors
+   applied atomically through `_PyJitSimplify_ApplyRewrite()` across Method
+   EBB, Method DomTransfer, Method FwdSlots, and Trace Fold.
+
+It also emits `_PyTrace_Identities` (`unbox(box(x)) => x`) for `_PyJitIR_Unboxed`.
+`check` refuses a declaration with a span.
 """
 
 from __future__ import annotations
@@ -326,8 +336,12 @@ def operand_orders(term: PatternTerm, entries: dict[str, Entry]) -> list[Pattern
     return out
 
 
-class Matcher:
-    """The C of one pattern rule in one operand order"""
+class _PatternMatcherBase:
+    """Shared pattern-traversal and view-liveness helpers used by both
+    `Matcher` (Trace emit-time rule table) and `PurePatternMatcher`
+    (emitter-agnostic `_PyJitRewrite` simplifier)."""
+
+    miss_return: str = "0"
 
     def __init__(self, program: Program, entries: dict[str, Entry], rule: RewriteRule,
                  pattern: PatternApp) -> None:
@@ -338,7 +352,6 @@ class Matcher:
         self.lines: list[str] = []
         self.refs: dict[str, str] = {}      # a pattern value's C name
         self.nviews = 0
-        self.ntemps = 0
 
     def case_of(self, app: PatternApp) -> int | None:
         if app.case is None:
@@ -351,7 +364,7 @@ class Matcher:
 
     def miss(self, test: str) -> None:
         self.emit(f"if ({test}) {{")
-        self.emit("    return _PyTRACE_RULE_NEXT;")
+        self.emit(f"    return {self.miss_return};")
         self.emit("}")
 
     def match_args(self, app: PatternApp, view: str) -> None:
@@ -392,6 +405,20 @@ class Matcher:
             if a.name in used or counts.get(a.name, 0) > 1:
                 return True
         return False
+
+    def match(self, term: PatternTerm, ref: str) -> None:
+        raise NotImplementedError
+
+
+class Matcher(_PatternMatcherBase):
+    """The C of one trace emit-time pattern rule in one operand order."""
+
+    miss_return = "_PyTRACE_RULE_NEXT"
+
+    def __init__(self, program: Program, entries: dict[str, Entry], rule: RewriteRule,
+                 pattern: PatternApp) -> None:
+        super().__init__(program, entries, rule, pattern)
+        self.ntemps = 0
 
     def match(self, term: PatternTerm, ref: str) -> None:
         if isinstance(term, PatternVar):
@@ -612,17 +639,6 @@ def write_rules(out: TextIO, program: Program, sources: list[str]) -> None:
     out.write("};\n")
 
 
-def _pattern_has_dup_vars(term: PatternTerm, seen: set[str]) -> bool:
-    if isinstance(term, PatternVar):
-        if term.name in seen:
-            return True
-        seen.add(term.name)
-        return False
-    if isinstance(term, PatternApp):
-        return any(_pattern_has_dup_vars(a, seen) for a in term.args)
-    return False
-
-
 def count_rhs_ops(term: PatternTerm) -> int:
     """Number of PatternApp nodes in a rewrite rule's RHS (or 99 if any op has >2 args)."""
     if isinstance(term, (PatternVar, PatternNum)):
@@ -639,78 +655,21 @@ def is_pure_ir_rule(rule: RewriteRule) -> bool:
     return count_rhs_ops(rule.result) <= 2
 
 
-class PurePatternMatcher:
+class PurePatternMatcher(_PatternMatcherBase):
     """Emit a shared-IR match function inside `_pyjit_simplify_pattern()` for
     one pattern rule in one operand order (zero _PyTraceEmitter coupling,
     supporting optional `_PyJitFactQuery` and up to 2 chained RHS ops)."""
 
+    miss_return = "0"
+
     def __init__(self, program: Program, entries: dict[str, Entry],
                  rule: RewriteRule, pattern: PatternApp) -> None:
-        self.program = program
-        self.entries = entries
-        self.rule = rule
-        self.pattern = pattern
+        super().__init__(program, entries, rule, pattern)
         self.has_facts = any(isinstance(c, FactCond) for c in rule.conds)
-        self.lines: list[str] = []
-        self.refs: dict[str, str] = {}
-        self.nviews = 0
         self.uses_has_const = False
         self.uses_const = False
         self.uses_const_other = False
         self.checked_fq = False
-
-    def case_of(self, app: PatternApp) -> int | None:
-        if app.case is None:
-            return None
-        x = self.program.externs[app.op]
-        return rop_jit_ops.case_names(x).index(app.case)
-
-    def emit(self, line: str) -> None:
-        self.lines.append("    " + line)
-
-    def miss(self, test: str) -> None:
-        self.emit(f"if ({test}) {{")
-        self.emit("    return 0;")
-        self.emit("}")
-
-    def match_args(self, app: PatternApp, view: str) -> None:
-        e = self.entries[app.op]
-        for arg, name in zip(app.args, e.names):
-            self.match(arg, f"{view}.{name}")
-
-    def view_needed(self, app: PatternApp) -> bool:
-        if not app.args:
-            return False
-        used = set()
-        for c in self.rule.conds:
-            if isinstance(c, FactCond):
-                used.update(c.fact.subjects)
-            elif isinstance(c, (ConstCond, RepCond, NonNegCond)):
-                used.add(c.var)
-            elif isinstance(c, SameCond):
-                used.add(c.a)
-                used.add(c.b)
-        def walk_res(t: PatternTerm) -> None:
-            if isinstance(t, PatternVar):
-                used.add(t.name)
-            elif isinstance(t, PatternApp):
-                for a in t.args:
-                    walk_res(a)
-        walk_res(self.rule.result)
-        counts: dict[str, int] = {}
-        def count_pat(t: PatternTerm) -> None:
-            if isinstance(t, PatternVar):
-                counts[t.name] = counts.get(t.name, 0) + 1
-            elif isinstance(t, PatternApp):
-                for a in t.args:
-                    count_pat(a)
-        count_pat(self.pattern)
-        for a in app.args:
-            if not isinstance(a, PatternVar):
-                return True
-            if a.name in used or counts.get(a.name, 0) > 1:
-                return True
-        return False
 
     def match(self, term: PatternTerm, ref: str) -> None:
         if isinstance(term, PatternVar):

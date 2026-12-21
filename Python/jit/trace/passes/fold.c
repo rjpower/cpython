@@ -100,55 +100,51 @@ trace_fact_query(const void *ctx, uint8_t fact, const void *type,
     return _PyJitFacts_Decide(q->facts, fact, type, ref, q->at);
 }
 
-static inline _PyJitRef
-trace_apply_pattern(_PyTraceEmitter *em, _PyJitRewrite rw)
+static _PyJitRef
+trace_rewrite_const(void *ctx, uint8_t rep, int64_t val)
 {
-    switch (rw.kind) {
-        case _PyJIT_REWRITE_REF:
-            em->stats.folds++;
-            return rw.ref;
-        case _PyJIT_REWRITE_CONST:
-            em->stats.folds++;
-            return _PyTraceEmit_Const(em, rw.rep, rw.imm);
-        case _PyJIT_REWRITE_OPS: {
-            em->stats.folds++;
-            _PyJitRef prev = _PyJIT_NO_REF;
-            for (uint8_t s = 0; s < rw.nops; s++) {
-                const _PyJitRewriteOp *o = &rw.ops[s];
-                _PyJitRef op_args[_PyJIT_MAX_ARGS];
-                for (uint8_t i = 0; i < o->nargs; i++) {
-                    if (o->args[i] == _PyJIT_REWRITE_TEMP0) {
-                        op_args[i] = prev;
-                    }
-                    else if (o->args[i] == _PyJIT_REWRITE_IMM) {
-                        op_args[i] = _PyTraceEmit_Const(em, o->const_rep[i],
-                                                        o->const_val[i]);
-                    }
-                    else {
-                        op_args[i] = o->args[i];
-                    }
-                    if (op_args[i] == _PyJIT_NO_REF) {
-                        return _PyJIT_NO_REF;
-                    }
-                }
-                _PyJitIns ins = {0};
-                ins.op = o->op;
-                ins.rep = o->rep;
-                ins.own = _PyJIT_OWN_NONE;
-                ins.nargs = o->nargs;
-                ins.snap = _PyJIT_NO_SNAP;
-                ins.keeper = _PyJIT_NO_REF;
-                ins.field = _PyJIT_FIELD_COUNT;
-                prev = _PyTraceEmit(em, &ins, op_args);
-                if (prev == _PyJIT_NO_REF) {
-                    return _PyJIT_NO_REF;
-                }
-            }
-            return prev;
-        }
-        default:
-            return _PyTRACE_RULE_NEXT;
+    return _PyTraceEmit_Const((_PyTraceEmitter *)ctx, rep, val);
+}
+
+static _PyJitRef
+trace_rewrite_emit(void *ctx, const _PyJitIns *ins, const _PyJitRef *args)
+{
+    return _PyTraceEmit((_PyTraceEmitter *)ctx, ins, args);
+}
+
+static int
+trace_rewrite_can_apply(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins)
+{
+    (void)rw;
+    _PyTraceEmitter *em = (_PyTraceEmitter *)ctx;
+    if (em->ir->error) {
+        return -1;
     }
+    if (need_ins > 0 && em->ir->nins + need_ins > _PyJIT_MAX_INS) {
+        return 0;
+    }
+    return 1;
+}
+
+static inline _PyJitRef
+trace_apply_pattern(_PyTraceEmitter *em, const _PyJitRewrite *rw)
+{
+    const JitRewriteSink sink = {
+        .ctx = em,
+        .constant = trace_rewrite_const,
+        .emit = trace_rewrite_emit,
+        .can_apply = trace_rewrite_can_apply,
+    };
+    _PyJitRef out = _PyJIT_NO_REF;
+    int rc = _PyJitSimplify_ApplyRewriteInline(rw, &sink, &out);
+    if (rc == 1) {
+        em->stats.folds++;
+        return out;
+    }
+    if (rc == 0) {
+        return _PyTRACE_RULE_NEXT;
+    }
+    return _PyJIT_NO_REF;
 }
 
 /* fold: a pure op on constants is the constant, plus declarative pattern
@@ -171,7 +167,7 @@ _PyTraceRule_FoldConst(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     if (!_PyJitSimplify_Pattern(em->ir, proto, args, &fq, &rw)) {
         return _PyTRACE_RULE_NEXT;
     }
-    return trace_apply_pattern(em, rw);
+    return trace_apply_pattern(em, &rw);
 }
 
 /* Mandatory: a pure op the backend cannot lower is evaluated */
@@ -181,22 +177,7 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     if (_PyJit_Ops[proto->op].lowering != _PyJIT_LOWER_NONE) {
         return _PyTRACE_RULE_NEXT;
     }
-    int64_t index, value;
-    if (_PyJit_Ops[proto->op].ncases == 1 &&
-        fold_const(em->ir, proto->op, args, proto->nargs, &index, &value)) {
-        em->stats.folds++;
-        return _PyTraceEmit_Const(em, result_rep(em->ir, proto, args), value);
-    }
-    if (!_PyJitSimplify_OpHasPattern(proto->op)) {
-        return _PyTRACE_RULE_NEXT;
-    }
-    TraceFactQueryCtx qctx = {&em->facts, em->ir->nins};
-    _PyJitFactQuery fq = {trace_fact_query, &qctx, NULL};
-    _PyJitRewrite rw;
-    if (!_PyJitSimplify_Pattern(em->ir, proto, args, &fq, &rw)) {
-        return _PyTRACE_RULE_NEXT;
-    }
-    return trace_apply_pattern(em, rw);
+    return _PyTraceRule_FoldConst(em, proto, args);
 }
 
 /* mandatory: obj.PairIdle is false in a trace, which builds the enumerate's

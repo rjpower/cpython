@@ -168,6 +168,33 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
     return changed;
 }
 
+static _PyJitRef
+mj_ir_rw_const(void *ctx, uint8_t rep, int64_t val)
+{
+    _PyJitIR *nir = (_PyJitIR *)ctx;
+    if (rep == _PyJIT_REP_NONE || rep == _PyJIT_REP_ANY) {
+        rep = _PyJIT_REP_I64;
+    }
+    _PyJitIns ci = {
+        .op = _PyJIT_OP_trace_Const,
+        .rep = rep,
+        .nargs = 0,
+        .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP,
+        .field = _PyJIT_FIELD_COUNT,
+        .imm = val,
+    };
+    _PyJitRef dummy = 0;
+    return _PyJitIR_Emit(nir, &ci, &dummy);
+}
+
+static _PyJitRef
+mj_ir_rw_emit(void *ctx, const _PyJitIns *ins, const _PyJitRef *args)
+{
+    return _PyJitIR_Emit((_PyJitIR *)ctx, ins, args);
+}
+
 static int
 mj_rebuild_block_with_rewrite(MJMethod *m, MJBlock *b, uint32_t target_k,
                               const _PyJitRewrite *rw, uint32_t *out_new_k)
@@ -175,81 +202,44 @@ mj_rebuild_block_with_rewrite(MJMethod *m, MJBlock *b, uint32_t target_k,
     _PyJitIR *old_ir = b->ir;
     uint32_t old_n = old_ir->nins;
     if (rw->kind != _PyJIT_REWRITE_OPS || rw->nops == 0 || rw->nops > 2 ||
-        old_n + 6u >= _PyJIT_MAX_INS ||
         rw->ops[rw->nops - 1].rep != old_ir->ins[target_k].rep)
     {
         return 0;
     }
-    for (uint8_t s = 0; s < rw->nops; s++) {
-        const _PyJitRewriteOp *o = &rw->ops[s];
-        for (uint8_t j = 0; j < o->nargs; j++) {
-            _PyJitRef a = o->args[j];
-            if (a == _PyJIT_REWRITE_IMM) {
-                continue;
-            }
-            if (a == _PyJIT_REWRITE_TEMP0) {
-                if (s == 0) {
-                    return 0;
-                }
-                continue;
-            }
-            if (a >= target_k) {
-                return 0;
-            }
-        }
+    const JitRewriteSink check_sink = {
+        .constant = mj_ir_rw_const,
+        .emit = mj_ir_rw_emit,
+        .ref_limit = target_k,
+        .flags = _PyJIT_REWRITE_F_REF_LIMIT,
+    };
+    uint32_t need_ins = 0;
+    if (_PyJitSimplify_ValidateRewrite(rw, &check_sink, &need_ins) != 1 ||
+        old_n + need_ins >= _PyJIT_MAX_INS)
+    {
+        return 0;
     }
     _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
     _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
     if (nir == NULL || map == NULL) {
         return 0;
     }
-    _PyJitRef dummy = 0;
+    const JitRewriteSink rebuild_sink = {
+        .ctx = nir,
+        .constant = mj_ir_rw_const,
+        .emit = mj_ir_rw_emit,
+        .ref_map = map,
+        .ref_limit = target_k,
+        .flags = _PyJIT_REWRITE_F_REF_LIMIT,
+    };
     for (uint32_t k = 0; k < old_n; k++) {
         if (k == target_k) {
-            _PyJitRef prev = _PyJIT_NO_REF;
-            for (uint8_t s = 0; s < rw->nops; s++) {
-                const _PyJitRewriteOp *o = &rw->ops[s];
-                _PyJitRef na[_PyJIT_MAX_ARGS];
-                for (uint8_t j = 0; j < o->nargs; j++) {
-                    _PyJitRef a = o->args[j];
-                    if (a == _PyJIT_REWRITE_TEMP0) {
-                        na[j] = prev;
-                    }
-                    else if (a == _PyJIT_REWRITE_IMM) {
-                        _PyJitIns ci = {
-                            .op = _PyJIT_OP_trace_Const,
-                            .rep = o->const_rep[j],
-                            .nargs = 0,
-                            .own = _PyJIT_OWN_NONE,
-                            .keeper = _PyJIT_NO_REF,
-                            .snap = _PyJIT_NO_SNAP,
-                            .field = _PyJIT_FIELD_COUNT,
-                            .imm = o->const_val[j],
-                        };
-                        na[j] = _PyJitIR_Emit(nir, &ci, &dummy);
-                    }
-                    else {
-                        na[j] = map[a];
-                    }
-                    if (na[j] == _PyJIT_NO_REF || nir->error) {
-                        return 0;
-                    }
-                }
-                _PyJitIns oi = {
-                    .op = o->op,
-                    .rep = o->rep,
-                    .nargs = o->nargs,
-                    .own = _PyJIT_OWN_NONE,
-                    .keeper = _PyJIT_NO_REF,
-                    .snap = _PyJIT_NO_SNAP,
-                    .field = _PyJIT_FIELD_COUNT,
-                };
-                prev = _PyJitIR_Emit(nir, &oi, na);
-                if (prev == _PyJIT_NO_REF || nir->error) {
-                    return 0;
-                }
+            _PyJitRef out_ref = _PyJIT_NO_REF;
+            if (_PyJitSimplify_ApplyRewrite(rw, &rebuild_sink, &out_ref) != 1 ||
+                nir->error)
+            {
+                return 0;
             }
-            map[k] = prev;
+            map[k] = out_ref;
             continue;
         }
         const _PyJitIns *ins = &old_ir->ins[k];
@@ -364,6 +354,21 @@ mj_const_fact_query(const void *ctx, uint8_t fact, const void *type,
     return -1;
 }
 
+typedef struct {
+    MJBlock *b;
+    uint32_t k;
+} MJFwdReplaceCtx;
+
+static int
+mj_fwd_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
+{
+    const MJFwdReplaceCtx *rc = (const MJFwdReplaceCtx *)ctx;
+    mj_replace_ref(rc->b, (_PyJitRef)rc->k, ref);
+    mj_erase_ins(rc->b->ir, rc->k);
+    *out_ref = ref;
+    return 1;
+}
+
 static int
 mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
 {
@@ -416,69 +421,21 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
         if (!_PyJitSimplify_Pattern(ir, ins, a, &fq, &rw)) {
             continue;
         }
-        if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
-            ir->ins[rw.ref].rep == ins->rep)
+        MJFwdReplaceCtx rctx = {b, k};
+        int was_same = 0;
+        _PyJitRef out_ref = _PyJIT_NO_REF;
+        if (_PyJitSimplify_ApplyInPlace(ir, k, &rw, mj_fwd_rw_replace_ref,
+                                        &rctx, &was_same, &out_ref) == 1)
         {
-            mj_replace_ref(b, (_PyJitRef)k, rw.ref);
-            mj_erase_ins(ir, k);
             changed = 1;
         }
-        else if (rw.kind == _PyJIT_REWRITE_CONST && rw.rep == ins->rep) {
-            *ins = (_PyJitIns){
-                .op = _PyJIT_OP_trace_Const,
-                .rep = rw.rep,
-                .nargs = 0,
-                .own = _PyJIT_OWN_NONE,
-                .keeper = _PyJIT_NO_REF,
-                .snap = _PyJIT_NO_SNAP,
-                .field = _PyJIT_FIELD_COUNT,
-                .imm = rw.imm,
-            };
-            changed = 1;
-        }
-        else if (rw.kind == _PyJIT_REWRITE_OPS) {
-            int did_inplace = 0;
-            if (rw.nops == 1 && rw.ops[0].rep == ins->rep &&
-                rw.ops[0].nargs <= ins->nargs)
-            {
-                const _PyJitRewriteOp *o = &rw.ops[0];
-                int ok = 1;
-                for (uint8_t j = 0; j < o->nargs; j++) {
-                    if (o->args[j] >= k) {
-                        ok = 0;
-                        break;
-                    }
-                }
-                if (ok) {
-                    _PyJitRef *dst = &ir->operands[ins->args];
-                    int same = (ins->op == o->op && ins->nargs == o->nargs &&
-                                ins->field == _PyJIT_FIELD_COUNT && ins->imm == 0);
-                    for (uint8_t j = 0; same && j < o->nargs; j++) {
-                        if (dst[j] != o->args[j]) {
-                            same = 0;
-                        }
-                    }
-                    if (!same) {
-                        ins->op = o->op;
-                        ins->field = _PyJIT_FIELD_COUNT;
-                        ins->imm = 0;
-                        ins->nargs = o->nargs;
-                        for (uint8_t j = 0; j < o->nargs; j++) {
-                            dst[j] = o->args[j];
-                        }
-                        changed = 1;
-                    }
-                    did_inplace = 1;
-                }
-            }
-            if (!did_inplace && rebuilds < 8) {
-                uint32_t new_k = k;
-                if (mj_rebuild_block_with_rewrite(m, b, k, &rw, &new_k)) {
-                    ir = b->ir;
-                    k = new_k;
-                    rebuilds++;
-                    changed = 1;
-                }
+        else if (rw.kind == _PyJIT_REWRITE_OPS && !was_same && rebuilds < 8) {
+            uint32_t new_k = k;
+            if (mj_rebuild_block_with_rewrite(m, b, k, &rw, &new_k)) {
+                ir = b->ir;
+                k = new_k;
+                rebuilds++;
+                changed = 1;
             }
         }
     }

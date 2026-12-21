@@ -714,6 +714,7 @@ _PyMethodJit_FiniInterpreter(PyInterpreterState *interp)
         _PyJitZone_Fini(&ws->scratch_zone);
         PyMem_RawFree(ws);
     }
+    _PyJitPolicy_FiniInterpreter(interp);
     if (_Py_IsMainInterpreter(interp)) {
         _PyMethodTarget_FiniSharedDealloc();
     }
@@ -1246,17 +1247,20 @@ mj_initial_blocks_cap(const MJMethod *m)
 {
     uint32_t est = 0;
     if (m->exec != NULL && m->exec->jit_est_blocks > 0) {
-        est = (uint32_t)m->exec->jit_est_blocks + 32u;
+        uint32_t base = (uint32_t)m->exec->jit_est_blocks;
+        /* Reserve ~15% headroom above the pre-expansion estimate so typical
+         * compilations complete without growing m->blocks during expansion. */
+        est = base + (base >> 3) + 16u;
     }
     else {
         uint32_t nw = m->nwords;
-        est = (nw <= 2048u) ? (nw * 2u) : 4096u;
+        est = (nw <= 2048u) ? (nw * 3u + 16u) : 6144u;
     }
     if (est < 32u) {
         est = 32u;
     }
-    else if (est > 4096u) {
-        est = 4096u;
+    else if (est > MJ_BUDGET_MAX_BLOCKS) {
+        est = MJ_BUDGET_MAX_BLOCKS;
     }
     /* Round up to a multiple of 32 while staying within the cap. */
     est = (est + 31u) & ~31u;
@@ -1604,8 +1608,25 @@ mj_dump_term(const PyInterpreterState *interp, const MJBlock *b)
     }
 }
 
+static const char *
+mj_effort_name(uint8_t tier, _PyJitCompileEffort effort)
+{
+    if (tier == MJ_TIER_BASELINE) {
+        return "baseline";
+    }
+    switch (effort) {
+        case _PyJIT_EFFORT_COMPACT: return "compact";
+        case _PyJIT_EFFORT_NORMAL:  return "normal";
+        case _PyJIT_EFFORT_FULL:
+        default:                    return "full";
+    }
+}
+
 static void
-mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
+mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
+               _PyJitCompileEffort effort, uint32_t est_blocks,
+               uint32_t expanded_blocks, uint64_t compile_ns,
+               uint64_t total_compile_ns)
 {
     uint32_t nheads = 0, nlowered = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
@@ -1630,10 +1651,12 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m)
         }
     }
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_SUMMARY,
-                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u tier=%u leaf=%u\n",
+                 "[method-jit] %C words=%u lowered=%u/%u blocks=%u(%u/%u) hot=%u cold=%u miss_copies=%u sites=%u pea_tuples=%u tier=%u leaf=%u effort=%s est_blocks=%u exp_blocks=%u compile_ms=%.3f total_compile_ms=%.3f\n",
                  m->code, m->nwords, nlowered, nheads, nreach, nhot_blk, ncold_blk,
                  m->unit->hot_bytes, m->unit->cold_bytes, m->unit->miss_copies, m->nsites,
-                 m->pea_tuples_sunk, (unsigned)m->tier, (unsigned)m->has_leaf_entry);
+                 m->pea_tuples_sunk, (unsigned)m->tier, (unsigned)m->has_leaf_entry,
+                 mj_effort_name(m->tier, effort), est_blocks, expanded_blocks,
+                 (double)compile_ns / 1e6, (double)total_compile_ns / 1e6);
 
     JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_ALL,
                  "  code=[%p, %p) cold=[%p, %p) frame_size=%u max_tpl_slots=%u\n",
@@ -1695,8 +1718,14 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         }
     }
 
+    PyTime_t compile_t0 = 0;
+    (void)PyTime_MonotonicRaw(&compile_t0);
     int rc = -1;
     int force_no_leaf = 0;
+    int spend_recorded = 0;
+    uint32_t last_expanded_blocks = 0;
+    _PyJitCompileEffort last_effort = _PyJIT_EFFORT_FULL;
+    PyInterpreterState *top_interp = _PyInterpreterState_GET();
     for (int attempt = 0; attempt < 2; attempt++) {
         MJMethod m;
         memset(&m, 0, sizeof(m));
@@ -1790,11 +1819,16 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             m.winfo[wi].inlined_call = 0;
         }
         if (_PyMethodJit_ExpandMethod(&m) < 0 || m.failed) {
+            last_expanded_blocks = m.nblocks;
             if (m.budget.exhausted) {
                 rc = MJ_PASS_BUDGET;
             }
             goto attempt_done;
         }
+        last_expanded_blocks = m.nblocks;
+        last_effort = (m.tier == MJ_TIER_BASELINE)
+            ? _PyJIT_EFFORT_COMPACT
+            : _PyJitPolicy_SelectEffort(interp, exec, m.nblocks, m.nsites);
         annotate_osr_site_inline_flags(&m);
         _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
@@ -1802,8 +1836,24 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             rc = MJ_PASS_BUDGET;
         }
         if (rc == 0) {
+            PyTime_t compile_t1 = 0;
+            uint64_t compile_ns = 0;
+            if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
+                compile_ns = (uint64_t)(compile_t1 - compile_t0);
+            }
+            _PyJitPolicy_RecordMethodCompile(
+                interp, exec, compile_ns, last_expanded_blocks, last_effort, 1);
+            spend_recorded = 1;
             if (_PyJitLog_Enabled(interp, _PyJIT_LOG_METHOD_SUMMARY, code)) {
-                mj_dump_method(interp, &m);
+                uint32_t est_blocks = exec->jit_est_blocks;
+                if (est_blocks == 0) {
+                    _PyJitCompileEstimate est;
+                    _PyMethodPlan_EstimateCompile(exec, &est);
+                    est_blocks = est.predicted_blocks;
+                }
+                mj_dump_method(interp, &m, last_effort, est_blocks,
+                               last_expanded_blocks, compile_ns,
+                               _PyJitPolicy_MethodCompileNs(interp));
             }
         }
         else if (rc == MJ_PASS_BUDGET) {
@@ -1833,6 +1883,15 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             break;
         }
         force_no_leaf = 1;
+    }
+    if (!spend_recorded && top_interp != NULL) {
+        PyTime_t compile_t1 = 0;
+        uint64_t compile_ns = 0;
+        if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
+            compile_ns = (uint64_t)(compile_t1 - compile_t0);
+        }
+        _PyJitPolicy_RecordMethodCompile(
+            top_interp, exec, compile_ns, last_expanded_blocks, last_effort, 0);
     }
     return rc == 0 ? _PyMJ_COMPILE_OK : _PyMJ_COMPILE_UNCOMPILABLE;
 }

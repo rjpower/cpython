@@ -10,6 +10,38 @@
 #ifndef Py_JIT_METHOD_POLICY_H
 #define Py_JIT_METHOD_POLICY_H
 
+#include <stdint.h>
+
+/* ---- Expansion cost and optimization effort levels ---- */
+
+/* Static per-word or per-template expansion cost descriptor used by plan.c
+ * to predict CFG block counts and native code size without allocating IR. */
+typedef struct {
+    uint16_t blocks;
+    uint16_t insns;
+    uint16_t hot_bytes;
+    uint16_t cold_bytes;
+} MJExpansionCost;
+
+/* Method-JIT optimization effort level selected before dominator build in
+ * passes/pass.c. Values match _PyJitCompileEffort in jit_policy.h. */
+typedef enum {
+    MJ_EFFORT_COMPACT = 0, /* linear O(N) passes only; skips dominator build */
+    MJ_EFFORT_NORMAL  = 1, /* single-dom + linear passes; skips PEA/stage2/sink */
+    MJ_EFFORT_FULL    = 2, /* full optimization pipeline (MJ_PASS_ALL) */
+} MJCompileEffort;
+
+/* Post-expansion CFG block thresholds used when stepping down optimization
+ * effort on large or compile-storm methods. */
+#define MJ_EFFORT_LOOPFREE_STORM_BLOCKS    64u
+#define MJ_EFFORT_LOOPFREE_NORMAL_BLOCKS  256u
+#define MJ_EFFORT_LOOPFREE_COMPACT_BLOCKS 448u
+#define MJ_EFFORT_LOOP_STORM_BLOCKS       128u
+#define MJ_EFFORT_LOOP_MED_BLOCKS         256u
+#define MJ_EFFORT_LOOP_NORMAL_BLOCKS     1200u
+#define MJ_EFFORT_LOOP_COMPACT_BLOCKS    1600u
+#define MJ_EFFORT_ALWAYS_COMPACT_BLOCKS  2048u
+
 /* ---- Plan and EBB expansion caps ---- */
 
 /* Maximum IR words fused into one EBB (full vs baseline tier). */

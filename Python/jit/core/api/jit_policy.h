@@ -1,13 +1,15 @@
 /*
- * Cross-tier compilation admission, warmup thresholds, and code-budget
- * pressure declarations implemented in core/policy.c.
+ * Cross-tier compilation admission, warmup thresholds, compile-spend
+ * accounting, effort-level pass selection, and code-budget pressure
+ * declarations implemented in core/policy.c.
  *
  * Arbitrates Tier-0 RegCFG lowering (_PyJitPolicy_LowerMode), Method JIT
- * Tier-1/Tier-2 warmup and promotion (_PyJitPolicy_OnMethodEvent,
- * _PyJitPolicy_AcceptCompileEstimate, _PyJitPolicy_CanPromoteTier2,
- * _PyJitPolicy_UpdateWarmup), and Trace root eligibility
- * (_PyJitPolicy_AllowTraceRoot) from live hot/cold code byte counters and
- * per-code compile caps.
+ * Tier-1/Tier-2 warmup, effort selection, and promotion
+ * (_PyJitPolicy_OnMethodEvent, _PyJitPolicy_AcceptCompileEstimate,
+ * _PyJitPolicy_SelectEffort, _PyJitPolicy_RecordMethodCompile,
+ * _PyJitPolicy_CanPromoteTier2, _PyJitPolicy_UpdateWarmup), and Trace root
+ * eligibility (_PyJitPolicy_AllowTraceRoot) from live hot/cold code byte
+ * counters, cumulative compile time, and per-code compile caps.
  *
  * Loop-level trace admission and OSR blacklisting live in trace/policy.c.
  */
@@ -38,10 +40,17 @@ typedef enum {
     _PyJIT_DECISION_ESTIMATE_T2 = 4, /* compute pre-expansion cost before T2 */
 } _PyJitMethodDecision;
 
+typedef enum {
+    _PyJIT_EFFORT_COMPACT = 0, /* linear O(N) passes only; skip dominator build */
+    _PyJIT_EFFORT_NORMAL  = 1, /* single-dom + linear passes; skip PEA/stage2/sink */
+    _PyJIT_EFFORT_FULL    = 2, /* full optimization pipeline */
+} _PyJitCompileEffort;
+
 /* Lightweight pre-expansion compile-cost estimate computed from the RegCFG
  * word mix and current feedback without constructing an expanded CFG. */
 typedef struct {
     uint32_t predicted_blocks;
+    uint32_t predicted_insns;
     uint32_t predicted_hot_bytes;
     uint32_t predicted_cold_bytes;
     uint16_t call_sites;
@@ -77,6 +86,31 @@ extern int _PyJitPolicy_AcceptCompileEstimate(
     const PyCodeObject *co,
     _PyCodeExec *exec,
     const _PyJitCompileEstimate *est);
+
+/* Select optimization effort level from expanded CFG block count, lowered
+ * loop backedge count, and current interpreter compile spend. */
+extern _PyJitCompileEffort _PyJitPolicy_SelectEffort(
+    const PyInterpreterState *interp,
+    const _PyCodeExec *exec,
+    uint32_t expanded_blocks,
+    uint32_t loop_sites);
+
+/* Record a completed or aborted Method-JIT compilation attempt's wall time
+ * and expanded size into per-interpreter spend accounting and per-code
+ * recompile cost history. */
+extern void _PyJitPolicy_RecordMethodCompile(
+    PyInterpreterState *interp,
+    const _PyCodeExec *exec,
+    uint64_t compile_ns,
+    uint32_t expanded_blocks,
+    _PyJitCompileEffort effort,
+    int succeeded);
+
+/* Return cumulative Method-JIT compilation time (nanoseconds) for `interp`. */
+extern uint64_t _PyJitPolicy_MethodCompileNs(const PyInterpreterState *interp);
+
+/* Release per-interpreter spend accounting slot during interpreter shutdown. */
+extern void _PyJitPolicy_FiniInterpreter(const PyInterpreterState *interp);
 
 /* Check whether a live Tier-1 baseline unit may promote to Tier-2; when
  * denied due to code budget pressure, writes the next countdown into

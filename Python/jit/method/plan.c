@@ -69,6 +69,9 @@ typedef struct {
     uint8_t raw_target_opd_mask;
     uint8_t name_opd_mask;
     uint8_t span16_opd_mask;
+    uint8_t inline_cases_ops;
+    uint8_t has_cold_exit;
+    MJExpansionCost cost;
 } TplPlanEntry;
 
 static TplPlanEntry tpl_plan_cache[_PyJIT_TPL_NTEMPLATES];
@@ -97,6 +100,45 @@ tpl_plan_note_arg(const _PyJitTpl *t, const _PyJitTplArg *a, TplPlanEntry *pe)
     }
 }
 
+/* Classify whether non-entry template block bi materializes as a distinct
+ * MJBlock during expansion, vs. folding into an inline trace.Guard / shared
+ * miss-or-raise stub / fallthrough edge. */
+static int
+tpl_block_materializes(const _PyJitTpl *t, int bi, uint8_t *out_has_cold_exit)
+{
+    if (bi == 0) {
+        return 1;
+    }
+    const _PyJitTplBlock *b = TPL_BLOCK(t, bi);
+    if (b->nops == 0) {
+        return 0;
+    }
+    const _PyJitTplOp *last = TPL_OP(t, b->ops + b->nops - 1);
+    if (last->code == _PyJIT_TPL_EXIT) {
+        if (last->aux == _PyJIT_TPL_EXIT_RAISE ||
+            last->aux == _PyJIT_TPL_EXIT_REDIRECT)
+        {
+            *out_has_cold_exit = 1;
+            return 0;
+        }
+        if (last->aux == _PyJIT_TPL_EXIT_ENTER ||
+            last->aux == _PyJIT_TPL_EXIT_RETURN)
+        {
+            return 1;
+        }
+        /* aux == 0 (next word) or aux == 1 (jump target): exit stubs fold
+         * directly into successor/miss targets without a new block. */
+        return b->nops > 4 ? 1 : 0;
+    }
+    if (last->code == _PyJIT_TPL_GOTO && b->nops <= 2) {
+        return 0;
+    }
+    if (last->code == _PyJIT_TPL_BRANCH && b->nops <= 1) {
+        return 0;
+    }
+    return 1;
+}
+
 static void
 tpl_plan_cache_build(TplPlanEntry *pe, const _PyJitTpl *t)
 {
@@ -107,6 +149,10 @@ tpl_plan_cache_build(TplPlanEntry *pe, const _PyJitTpl *t)
         t->noperands > _PyJIT_TPL_MAX_OPERANDS) {
         return;
     }
+    uint32_t est_blocks = 0u;
+    uint32_t est_insns = 0u;
+    uint32_t inline_cases = 0u;
+    uint8_t has_cold_exit = 0u;
     uint16_t max_end = 0;
     for (int i = 0; i < t->noperands; i++) {
         const _PyJitTplOperand *o = TPL_OPERAND(t, i);
@@ -125,6 +171,10 @@ tpl_plan_cache_build(TplPlanEntry *pe, const _PyJitTpl *t)
 
     for (int bi = 0; bi < t->nblocks; bi++) {
         const _PyJitTplBlock *b = TPL_BLOCK(t, bi);
+        if (tpl_block_materializes(t, bi, &has_cold_exit)) {
+            est_blocks++;
+        }
+        est_insns += (uint32_t)b->nops;
         for (int i = 0; i < b->nops; i++) {
             const _PyJitTplOp *op = TPL_OP(t, b->ops + i);
             for (int j = 0; j < op->nargs; j++) {
@@ -144,6 +194,16 @@ tpl_plan_cache_build(TplPlanEntry *pe, const _PyJitTpl *t)
                     break;
                 }
                 case _PyJIT_TPL_CASES: {
+                    if (_PyJitOp_PolyKind(op->op) != _PyFB_POLY_NONE) {
+                        est_blocks += 4u;
+                        est_insns += 36u;
+                    }
+                    else if (op->op == _PyJIT_OP_fb_Tick) {
+                        est_insns += 6u;
+                    }
+                    else if (_PyJitOp_IsInlineCases(op->op)) {
+                        inline_cases++;
+                    }
                     const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
                     if (info->lowering == _PyJIT_LOWER_NONE || info->held != 0) {
                         return;
@@ -236,6 +296,17 @@ tpl_plan_cache_build(TplPlanEntry *pe, const _PyJitTpl *t)
             }
         }
     }
+    if (est_blocks == 0) {
+        est_blocks = 1u;
+    }
+    pe->has_cold_exit = has_cold_exit;
+    pe->inline_cases_ops = inline_cases > UINT8_MAX ? UINT8_MAX : (uint8_t)inline_cases;
+    pe->cost.blocks = est_blocks > UINT16_MAX ? UINT16_MAX : (uint16_t)est_blocks;
+    pe->cost.insns = est_insns > UINT16_MAX ? UINT16_MAX : (uint16_t)est_insns;
+    uint32_t hb = est_blocks * 42u;
+    uint32_t cb = est_blocks * 48u;
+    pe->cost.hot_bytes = hb > UINT16_MAX ? UINT16_MAX : (uint16_t)hb;
+    pe->cost.cold_bytes = cb > UINT16_MAX ? UINT16_MAX : (uint16_t)cb;
     pe->static_ok = 1;
 }
 
@@ -2943,11 +3014,126 @@ estimate_loop_is_active(const _PyCodeExec *exec, const _PyIRWord *words,
     return !saw_fb;
 }
 
+/* Static expansion cost descriptors for hand-lowered special handlers
+ * (_PyMethodJit_SpecialDescs[]), matching expand.c and special_*.c. */
+static MJExpansionCost
+mj_special_expansion_cost(MJSpecialHandler special)
+{
+    switch (special) {
+        case MJ_SPECIAL_JUMP_WARM:
+            return (MJExpansionCost){2u, 14u, 96u, 96u};
+        case MJ_SPECIAL_START_FRAME:
+            return (MJExpansionCost){2u, 12u, 80u, 80u};
+        case MJ_SPECIAL_RESUME_POLL:
+            return (MJExpansionCost){1u, 8u, 48u, 48u};
+        case MJ_SPECIAL_CALL_POLY_EXACT:
+            return (MJExpansionCost){10u, 90u, 480u, 560u};
+        case MJ_SPECIAL_UNPACK_TUPLE:
+        case MJ_SPECIAL_UNPACK_LIST:
+        case MJ_SPECIAL_UNPACK_GENERIC:
+            return (MJExpansionCost){2u, 18u, 96u, 128u};
+        case MJ_SPECIAL_BINARY_GENERIC:
+        case MJ_SPECIAL_ADD_GENERIC:
+            return (MJExpansionCost){3u, 22u, 128u, 160u};
+        case MJ_SPECIAL_FOR_ITER_GEN:
+        case MJ_SPECIAL_SEND_GEN:
+            return (MJExpansionCost){4u, 36u, 220u, 240u};
+        case MJ_SPECIAL_YIELD:
+            return (MJExpansionCost){4u, 64u, 400u, 240u};
+        case MJ_SPECIAL_RETURN_GENERATOR:
+            return (MJExpansionCost){3u, 28u, 144u, 128u};
+        default:
+            return (MJExpansionCost){1u, 8u, 48u, 48u};
+    }
+}
+
+/* Extra CFG blocks per _PyJIT_ASPECT_INLINE_CASES op in a handler template,
+ * parameterized by ROP family so container probes, iterators, calls, and
+ * attribute/builder expanders price their actual inline CFG expansion without
+ * duplicating op-enum dispatch lists. */
+static uint16_t
+mj_family_inline_cases_blocks(int handler)
+{
+    if (handler < ROP_FIRST_HANDLER ||
+        handler >= ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
+    {
+        return 1u;
+    }
+    switch (_PyRop_Arms[handler - ROP_FIRST_HANDLER].family) {
+        case ROP_FAMILY_GetItem:
+        case ROP_FAMILY_SetItem:
+        case ROP_FAMILY_Contains:
+        case ROP_FAMILY_AddElement:
+        case ROP_FAMILY_AddEntry:
+        case ROP_FAMILY_TestBranch:
+            return 5u;
+        case ROP_FAMILY_ForIter:
+        case ROP_FAMILY_IterOpen:
+            return 4u;
+        case ROP_FAMILY_Call:
+        case ROP_FAMILY_CallKw:
+        case ROP_FAMILY_CallEx:
+        case ROP_FAMILY_GetMethod:
+            return 1u;
+        case ROP_FAMILY_GetAttr:
+        case ROP_FAMILY_AttrWrite:
+        case ROP_FAMILY_Build:
+        case ROP_FAMILY_BuildText:
+        case ROP_FAMILY_AppendText:
+            return 1u;
+        default:
+            return 1u;
+    }
+}
+
+/* Query cached template expansion cost for a ROP handler arm, falling back to
+ * family-level defaults for non-template arms. */
+static MJExpansionCost
+mj_handler_expansion_cost(int handler, int *out_can_ebb, int *out_has_cold_exit)
+{
+    *out_can_ebb = 0;
+    *out_has_cold_exit = 0;
+    const _PyJitTpl *t = template_of(handler);
+    if (t != NULL) {
+        const TplPlanEntry *pe = tpl_plan_cache_get(t);
+        if (pe != NULL && pe->static_ok && pe->cost.blocks > 0) {
+            uint32_t blks = (uint32_t)pe->cost.blocks;
+            uint32_t insns = (uint32_t)pe->cost.insns;
+            if (pe->inline_cases_ops > 0) {
+                uint32_t extra = (uint32_t)pe->inline_cases_ops *
+                                 (uint32_t)mj_family_inline_cases_blocks(handler);
+                blks += extra;
+                insns += extra * 10u;
+            }
+            *out_can_ebb = (pe->can_fallthrough_ebb && blks == 1u);
+            *out_has_cold_exit = pe->has_cold_exit;
+            uint32_t hb = blks * 42u;
+            uint32_t cb = blks * 48u;
+            return (MJExpansionCost){
+                blks > UINT16_MAX ? UINT16_MAX : (uint16_t)blks,
+                insns > UINT16_MAX ? UINT16_MAX : (uint16_t)insns,
+                hb > UINT16_MAX ? UINT16_MAX : (uint16_t)hb,
+                cb > UINT16_MAX ? UINT16_MAX : (uint16_t)cb,
+            };
+        }
+        if (t->nblocks > 0) {
+            uint16_t nb = (uint16_t)t->nblocks;
+            return (MJExpansionCost){
+                nb,
+                (uint16_t)(nb * 8u),
+                (uint16_t)(nb * 42u),
+                (uint16_t)(nb * 48u),
+            };
+        }
+    }
+    return (MJExpansionCost){2u, 12u, 84u, 96u};
+}
+
 /* Lightweight O(nwords) pre-expansion compilation cost estimate over
- * exec->words.  Runs without constructing an expanded CFG or allocating zone
- * memory, so core/policy.c can detect functions whose RegCFG word mix will
- * blow up into hundreds of blocks / tens of KiB (e.g. AST/parser/symbolic
- * dispatchers) and defer them cleanly until sustained heat justifies Tier-2. */
+ * exec->words.  Combines per-template MJExpansionCost descriptors cached in
+ * tpl_plan_cache[] with hand-lowered special-handler costs, EBB fusion, and
+ * generic-fallback expansion so core/policy.c and jit.c's initial block-array
+ * sizing match real post-expansion CFG block counts without allocating IR. */
 void
 _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
                               _PyJitCompileEstimate *out)
@@ -2978,6 +3164,10 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
     }
 
     uint32_t pred_blocks = 0;
+    uint32_t pred_insns = 0;
+    int in_ebb = 0;
+    uint32_t ebb_words = 0;
+
     for (uint32_t w = 0; w < nwords; ) {
         uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);
         if (len == 0) {
@@ -2993,13 +3183,41 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
             fb->state == FB_COLD && !fb->jit_missed &&
             fb->counter.value_and_backoff == warmup)
         {
+            in_ebb = 0;
+            ebb_words = 0;
             w += len;
             continue;
         }
 
-        int special = _PyMethodPlan_SpecialHandler((uint16_t)h);
-        if (special == MJ_SPECIAL_JUMP_WARM || h == ROP_HANDLER_Jump_Poll) {
-            pred_blocks += 4u;
+        MJSpecialHandler special = _PyMethodPlan_SpecialHandler((uint16_t)h);
+        if (special != MJ_SPECIAL_NONE) {
+            MJExpansionCost sc = mj_special_expansion_cost(special);
+            pred_blocks += sc.blocks;
+            pred_insns += sc.insns;
+            in_ebb = 0;
+            ebb_words = 0;
+
+            if (special == MJ_SPECIAL_JUMP_WARM) {
+                if (out->loop_headers < UINT16_MAX) {
+                    out->loop_headers++;
+                }
+                int loop_active = !has_profile ||
+                    estimate_loop_is_active(exec, words, shared_fb, warmup, w);
+                if (loop_active && out->active_loop_headers < UINT16_MAX) {
+                    out->active_loop_headers++;
+                }
+            }
+            else if (special == MJ_SPECIAL_CALL_POLY_EXACT) {
+                if (out->call_sites < UINT16_MAX) {
+                    out->call_sites++;
+                }
+            }
+        }
+        else if (h == ROP_HANDLER_Jump_Poll) {
+            pred_blocks += 3u;
+            pred_insns += 16u;
+            in_ebb = 0;
+            ebb_words = 0;
             if (out->loop_headers < UINT16_MAX) {
                 out->loop_headers++;
             }
@@ -3009,46 +3227,46 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
                 out->active_loop_headers++;
             }
         }
-        else if (special == MJ_SPECIAL_UNPACK_GENERIC ||
-                 special == MJ_SPECIAL_UNPACK_TUPLE ||
-                 special == MJ_SPECIAL_UNPACK_LIST)
-        {
-            /* Compact unpack helper emits ~2 blocks regardless of width. */
-            pred_blocks += 2u;
-        }
-        else if (h >= ROP_FIRST_HANDLER &&
-                 h < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
-        {
-            int family = _PyRop_Arms[h - ROP_FIRST_HANDLER].family;
-            if (family == ROP_FAMILY_Call ||
-                family == ROP_FAMILY_CallKw ||
-                family == ROP_FAMILY_CallEx)
-            {
-                if (out->call_sites < UINT16_MAX) {
-                    out->call_sites++;
-                }
-                pred_blocks += _PyRop_Arms[h - ROP_FIRST_HANDLER].in_place
-                    ? 12u : 8u;
+        else {
+            int can_ebb = 0;
+            int has_cold_exit = 0;
+            MJExpansionCost hc = mj_handler_expansion_cost(h, &can_ebb,
+                                                           &has_cold_exit);
+            uint32_t added_blocks = hc.blocks;
+            if (can_ebb && in_ebb && ebb_words < MJ_MAX_EBB_WORDS) {
+                /* Straight-line single-block word merges into current EBB. */
+                added_blocks = 0u;
+                ebb_words++;
             }
-            else if (family == ROP_FAMILY_BranchTruth ||
-                     family == ROP_FAMILY_BranchNone ||
-                     family == ROP_FAMILY_TestBranch ||
-                     family == ROP_FAMILY_ForIter)
-            {
-                /* Control-flow splits break EBBs and expand branch/exit CFG. */
-                pred_blocks += 4u;
-            }
-            else if (fb != NULL) {
-                /* Guarded specialized/feedback word merged into an EBB. */
-                pred_blocks += 2u;
+            else if (can_ebb) {
+                in_ebb = 1;
+                ebb_words = 1;
             }
             else {
-                /* Straight-line unguarded op merged into enclosing EBB. */
-                pred_blocks += 1u;
+                in_ebb = 0;
+                ebb_words = 0;
             }
-        }
-        else {
-            pred_blocks += 1u;
+            /* Account for a cold miss/raise stub on non-EBB guarded words;
+             * straight-line EBB words share/fold their guard exits. */
+            if (!can_ebb && (fb != NULL || has_cold_exit)) {
+                added_blocks += 1u;
+            }
+            pred_blocks += added_blocks;
+            pred_insns += hc.insns;
+
+            if (h >= ROP_FIRST_HANDLER &&
+                h < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
+            {
+                int family = _PyRop_Arms[h - ROP_FIRST_HANDLER].family;
+                if (family == ROP_FAMILY_Call ||
+                    family == ROP_FAMILY_CallKw ||
+                    family == ROP_FAMILY_CallEx)
+                {
+                    if (out->call_sites < UINT16_MAX) {
+                        out->call_sites++;
+                    }
+                }
+            }
         }
 
         if (fb != NULL) {
@@ -3056,13 +3274,21 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
                 if (out->generic_fallbacks < UINT16_MAX) {
                     out->generic_fallbacks++;
                 }
-                pred_blocks += 5u;
+                int g = _PyJit_GenericOf(h);
+                int g_ebb = 0;
+                int g_cold = 0;
+                MJExpansionCost gc = (g != h)
+                    ? mj_handler_expansion_cost(g, &g_ebb, &g_cold)
+                    : (MJExpansionCost){2u, 16u, 0u, 96u};
+                pred_blocks += gc.blocks;
+                pred_insns += gc.insns;
             }
             if (fb->state == FB_POLY) {
                 if (out->unstable_sites < UINT16_MAX) {
                     out->unstable_sites++;
                 }
-                pred_blocks += 10u;
+                pred_blocks += 2u;
+                pred_insns += 16u;
             }
             else if (fb->state == FB_MEGA) {
                 if (out->unstable_sites < UINT16_MAX) {
@@ -3071,16 +3297,23 @@ _PyMethodPlan_EstimateCompile(const _PyCodeExec *exec,
                 if (out->generic_fallbacks < UINT16_MAX) {
                     out->generic_fallbacks++;
                 }
-                pred_blocks += 6u;
+                pred_blocks += 1u;
+                pred_insns += 10u;
             }
         }
         w += len;
     }
 
+    /* Apply EBB/exit-dedup calibration factor (~0.75x) matching measured
+     * post-expansion block counts across general Python workloads. */
+    pred_blocks = (pred_blocks * 3u + 2u) / 4u;
+    if (pred_blocks == 0) {
+        pred_blocks = 1u;
+    }
     out->predicted_blocks = pred_blocks;
-    /* Calibrated linear byte estimates (~45 hot B, ~50 cold B per block). */
-    out->predicted_hot_bytes = pred_blocks * 45u;
-    out->predicted_cold_bytes = pred_blocks * 50u;
+    out->predicted_insns = pred_insns;
+    out->predicted_hot_bytes = pred_blocks * 42u;
+    out->predicted_cold_bytes = pred_blocks * 48u;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

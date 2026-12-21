@@ -15,12 +15,18 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
+#include "pycore_pystate.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
 #include <string.h>
 
 #include "opt.h"
+
+static_assert((int)MJ_EFFORT_COMPACT == (int)_PyJIT_EFFORT_COMPACT &&
+              (int)MJ_EFFORT_NORMAL == (int)_PyJIT_EFFORT_NORMAL &&
+              (int)MJ_EFFORT_FULL == (int)_PyJIT_EFFORT_FULL,
+              "MJCompileEffort must match _PyJitCompileEffort");
 
 static int
 mj_pass_stage2_pre(MJMethod *m, MJPassCtx *ctx)
@@ -167,12 +173,52 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
 }
 #endif
 
+/* Select the optional pass bitmask before mj_pass_ensure_requires() so
+ * skipped passes never pay for dominator-tree construction.
+ *
+ * - MJ_EFFORT_FULL:    full optimization pipeline (MJ_PASS_ALL).
+ * - MJ_EFFORT_NORMAL:  single-dominator + linear passes (skips PEA,
+ *                      Stage2Temps, ElideRcPost's second dom build,
+ *                      mask_fusion, and SinkTempCopies/ComputeKnownZero).
+ * - MJ_EFFORT_COMPACT: strictly linear O(N) passes with ZERO dominator
+ *                      builds (thread_cfg, fold_tpl, elide_rc, lower_tuple,
+ *                      fwd_slots, late_cleanup). ElideRcPost is omitted
+ *                      here because it constructs MJ_DOM_F_FULL internally
+ *                      whenever MJ_AN_DOM is absent. */
+static uint32_t
+mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
+{
+    switch (effort) {
+        case MJ_EFFORT_COMPACT:
+            return MJ_PASS_FOLD_TPL |
+                   MJ_PASS_ELIDE_RC |
+                   MJ_PASS_LOWER_TUP |
+                   MJ_PASS_FWD_SLOTS |
+                   MJ_PASS_LATE_CLEANUP;
+        case MJ_EFFORT_NORMAL:
+            return MJ_PASS_FOLD_TPL |
+                   MJ_PASS_ELIDE_RC |
+                   MJ_PASS_DOM_OPT |
+                   MJ_PASS_SWITCH |
+                   (m->nsites > 0 ? MJ_PASS_FORITER : 0u) |
+                   MJ_PASS_LOWER_TUP |
+                   MJ_PASS_FWD_SLOTS |
+                   MJ_PASS_LATE_CLEANUP;
+        case MJ_EFFORT_FULL:
+        default:
+            return MJ_PASS_ALL;
+    }
+}
+
 int
 _PyMethodJit_OptimizeCFG(MJMethod *m)
 {
     MJPassCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
-    uint32_t mask = MJ_PASS_ALL;
+    const PyInterpreterState *interp = _PyInterpreterState_GET();
+    MJCompileEffort effort = (MJCompileEffort)_PyJitPolicy_SelectEffort(
+        interp, m->exec, m->nblocks, m->nsites);
+    uint32_t mask = mj_select_optimization_passes(m, effort);
     if (mj_cfg_sync_regions(m) < 0) {
         return -1;
     }

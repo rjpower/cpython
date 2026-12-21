@@ -2023,7 +2023,7 @@ typedef struct {
     _PyJitCodegen c;
     char msg[128];
 
-    /* Phase 1: CFG simplify, reachability, liveness, hot/cold ordering */
+    /* Phase 1: CFG simplify, reachability, liveness, hot/cold ordering, entries */
     uint8_t *reachable;
     uint64_t *tpl_live_in;
     uint64_t *tpl_live_out;
@@ -2033,6 +2033,10 @@ typedef struct {
     uint32_t norder;
     uint32_t hot_dispatch_count;
     int32_t w0_entry_block;
+    uint8_t *entry_reasons;
+    uint8_t *hot_entry;
+    int32_t *block_hot_word;
+    int has_hot_entries;
 
     /* Phase 2: cross-block carry plan & per-block alloc table */
     MJCarry *carries;
@@ -2806,6 +2810,150 @@ mj_lower_helper_terminators(MJMethod *m)
     return 0;
 }
 
+/* Factor 2+ MJ_TERM_GEN_RETURN blocks with matching (is_cold, is_empty) into
+ * site-specific Frame.instr_ptr/value prep + one shared MJ_TERM_GEN_RETURN
+ * completion tail.  All-constant groups (e.g., Return.GeneratorEmpty returning
+ * Py_None) avoid even a tpl spill slot. */
+static int
+mj_share_gen_return_tails(MJMethod *m)
+{
+    uint32_t nb = m->nblocks;
+    if (nb < 2) {
+        return 0;
+    }
+    int changed = 0;
+    for (int is_cold = 0; is_cold <= 1; is_cold++) {
+        for (uint8_t is_empty = 0; is_empty <= 1; is_empty++) {
+            uint32_t count = 0;
+            uint32_t first_word = 0;
+            int all_same_const = 1;
+            int64_t common_imm = 0;
+            uint16_t common_field = 0;
+            for (uint32_t bi = 0; bi < nb; bi++) {
+                const MJBlock *b = &m->blocks[bi];
+                if (b->term != MJ_TERM_GEN_RETURN ||
+                    (int)b->is_cold != is_cold ||
+                    b->u.gen_return.is_empty != is_empty)
+                {
+                    continue;
+                }
+                if (m->regions.synced && bi < m->regions.block_cap &&
+                    (m->regions.block_viter_mask[bi] != 0 ||
+                     m->regions.block_lease_mask[bi] != 0))
+                {
+                    continue;
+                }
+                _PyJitRef v = b->u.gen_return.value;
+                if (v == _PyJIT_NO_REF || v >= b->ir->nins) {
+                    continue;
+                }
+                const _PyJitIns *vi = &b->ir->ins[v];
+                int is_pure_const = (vi->op == _PyJIT_OP_trace_Const &&
+                                     vi->own == _PyJIT_OWN_NONE &&
+                                     vi->rep == _PyJIT_REP_WORD);
+                if (count == 0) {
+                    first_word = b->u.gen_return.word;
+                    if (is_pure_const) {
+                        common_imm = vi->imm;
+                        common_field = vi->field;
+                    }
+                    else {
+                        all_same_const = 0;
+                    }
+                }
+                else if (all_same_const) {
+                    if (!is_pure_const ||
+                        vi->imm != common_imm || vi->field != common_field)
+                    {
+                        all_same_const = 0;
+                    }
+                }
+                count++;
+            }
+            if (count < 2) {
+                continue;
+            }
+            if (!all_same_const && m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+                continue;
+            }
+            uint16_t ret_slot = 0;
+            if (!all_same_const) {
+                ret_slot = (uint16_t)m->max_tpl_slots;
+                m->max_tpl_slots++;
+            }
+            int32_t shared_bid = _PyMethodJit_NewBlock(m, -1, (uint8_t)is_cold);
+            if (shared_bid < 0) {
+                return -1;
+            }
+            MJBlockEmit sbe;
+            _PyMethodJit_BeInit(&sbe, m, shared_bid, first_word,
+                                MJ_FRAME_IP_PUBLISHED, NULL);
+            _PyJitRef sval;
+            if (all_same_const) {
+                sval = _PyMethodJit_BeConstOrigin(
+                    &sbe, _PyJIT_REP_WORD, common_imm,
+                    (common_field == (uint16_t)MJ_CONST_IMMORTAL)
+                        ? MJ_CONST_IMMORTAL
+                        : (common_field == (uint16_t)MJ_CONST_PINNED
+                               ? MJ_CONST_PINNED : MJ_CONST_IMMEDIATE));
+            }
+            else {
+                sval = _PyMethodJit_BeLoadTpl(&sbe, ret_slot, _PyJIT_REP_WORD);
+            }
+            if (m->failed) {
+                return -1;
+            }
+            MJBlock *sb = &m->blocks[shared_bid];
+            sb->term = MJ_TERM_GEN_RETURN;
+            sb->u.gen_return.word = first_word;
+            sb->u.gen_return.value = sval;
+            sb->u.gen_return.is_empty = is_empty;
+
+            for (uint32_t bi = 0; bi < nb; bi++) {
+                MJBlock *b = &m->blocks[bi];
+                if (b->term != MJ_TERM_GEN_RETURN ||
+                    (int)b->is_cold != is_cold ||
+                    b->u.gen_return.is_empty != is_empty)
+                {
+                    continue;
+                }
+                if (m->regions.synced && bi < m->regions.block_cap &&
+                    (m->regions.block_viter_mask[bi] != 0 ||
+                     m->regions.block_lease_mask[bi] != 0))
+                {
+                    continue;
+                }
+                _PyJitRef v = b->u.gen_return.value;
+                if (v == _PyJIT_NO_REF || v >= b->ir->nins) {
+                    continue;
+                }
+                if (!all_same_const) {
+                    MJBlockEmit bbe;
+                    _PyMethodJit_BeInit(&bbe, m, (int32_t)bi,
+                                        b->u.gen_return.word,
+                                        MJ_FRAME_IP_PUBLISHED, NULL);
+                    _PyMethodJit_BeStoreTpl(&bbe, ret_slot, v);
+                    if (m->failed) {
+                        return -1;
+                    }
+                    b = &m->blocks[bi];
+                }
+                b->term = MJ_TERM_JUMP;
+                b->succ[0] = shared_bid;
+                changed = 1;
+            }
+        }
+    }
+    if (changed) {
+        mj_cfg_bump_epoch(m);
+    }
+    return 0;
+}
+
+static int mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
+                                    uint8_t *entry_reasons, uint8_t *hot_entry,
+                                    int32_t *block_hot_word);
+
 static int
 mj_emit_simplify_and_order(MJEmitCtx *ec)
 {
@@ -2828,6 +2976,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         }
     }
     if (mj_lower_helper_terminators(m) < 0) {
+        return -1;
+    }
+    if (mj_share_gen_return_tails(m) < 0) {
         return -1;
     }
     _PyMethodJit_VerifyIR(m, MJ_VERIFY_PRE_CODEGEN, NULL);
@@ -3021,6 +3172,19 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
         next_in_order[order[oi]] = (int32_t)order[oi + 1];
     }
 
+    uint8_t *entry_reasons = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
+    uint8_t *hot_entry = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
+    int32_t *block_hot_word = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
+    if (entry_reasons == NULL || hot_entry == NULL || block_hot_word == NULL) {
+        return -1;
+    }
+    int w0_inline = (w0_entry_block >= 0 && nhot > 0 &&
+                     order[0] == (uint32_t)w0_entry_block);
+    ec->has_hot_entries = mj_compute_entry_reasons(
+        m, w0_inline, entry_reasons, hot_entry, block_hot_word);
+    ec->entry_reasons = entry_reasons;
+    ec->hot_entry = hot_entry;
+    ec->block_hot_word = block_hot_word;
     ec->reachable = reachable;
     ec->tpl_live_in = tpl_live_in;
     ec->tpl_live_out = tpl_live_out;
@@ -3785,8 +3949,6 @@ mj_pred_list_add(MJPredList *pl, int32_t pred, int8_t pcase)
 }
 
 static void mj_select_pinned_locals(MJEmitCtx *ec);
-static int mj_compute_hot_entries(const MJMethod *m, int w0_inline,
-                                  uint8_t *hot_entry, int32_t *block_hot_word);
 
 static void
 mj_select_pinned_owned_mask(MJEmitCtx *ec)
@@ -4209,11 +4371,8 @@ mj_emit_plan_carries(MJEmitCtx *ec)
     uint8_t *jw_target = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     uint8_t *hot_bad = _PyJitZone_Alloc(&m->zone, (size_t)nb);
     uint8_t *is_hot_ext = _PyJitZone_Alloc(&m->zone, (size_t)nb);
-    uint8_t *tmp_hot_entry = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
-    int32_t *tmp_blk_hot_w = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
     if (plist == NULL || hlist == NULL ||
-        jw_target == NULL || hot_bad == NULL || is_hot_ext == NULL ||
-        tmp_hot_entry == NULL || tmp_blk_hot_w == NULL)
+        jw_target == NULL || hot_bad == NULL || is_hot_ext == NULL)
     {
         return -1;
     }
@@ -4222,24 +4381,22 @@ mj_emit_plan_carries(MJEmitCtx *ec)
     memset(jw_target, 0, (size_t)nb);
     memset(hot_bad, 0, (size_t)nb);
     memset(is_hot_ext, 0, (size_t)nb);
-    memset(tmp_hot_entry, 0, (size_t)m->nwords);
 
-    int w0_inline = (ec->w0_entry_block >= 0 && ec->nhot > 0 &&
-                     ec->order[0] == (uint32_t)ec->w0_entry_block);
-    (void)mj_compute_hot_entries(m, w0_inline, tmp_hot_entry, tmp_blk_hot_w);
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (m->winfo[w].is_head && m->winfo[w].lowered && m->winfo[w].entry_block >= 0) {
             int32_t eb = m->winfo[w].entry_block;
             if (w == 0 || !m->blocks[eb].no_ext_entry) {
                 plist[eb].overflow = 1;
             }
-            if ((tmp_hot_entry[w] & 2u) != 0) {
+            if ((ec->entry_reasons[w] &
+                 (MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME)) != 0)
+            {
                 is_hot_ext[eb] = 1;
             }
         }
     }
     for (uint32_t bi = 0; bi < nb; bi++) {
-        if (tmp_blk_hot_w[bi] >= 0 || m->blocks[bi].term == MJ_TERM_GEN_SUSPEND) {
+        if (ec->block_hot_word[bi] >= 0 || m->blocks[bi].term == MJ_TERM_GEN_SUSPEND) {
             is_hot_ext[bi] = 1;
         }
     }
@@ -6889,8 +7046,8 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     return 0;
 }
 
-static int
-mj_prev_word_hot_resumes_next(const MJMethod *m, uint32_t w)
+static uint8_t
+mj_prev_word_resume_reason(const MJMethod *m, uint32_t w)
 {
     const MJWordInfo *wi = &m->winfo[w];
     if (wi->buf_set2d_consumed) {
@@ -6898,9 +7055,14 @@ mj_prev_word_hot_resumes_next(const MJMethod *m, uint32_t w)
     }
     uint16_t h = wi->handler;
     int fam = _PyIR_HandlerFamily[h];
-    if (!wi->lowered || fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
-        fam == IR_FAMILY_Send) {
-        return 1;
+    if (fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
+        fam == IR_FAMILY_Send ||
+        h == ROP_HANDLER_ForIter_Gen || h == ROP_HANDLER_ForIter_Generic)
+    {
+        return (uint8_t)MJ_ENTRY_GEN_RESUME;
+    }
+    if (!wi->lowered) {
+        return (uint8_t)MJ_ENTRY_CALL_CONT;
     }
     if ((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) == 0) {
         return 0;
@@ -6912,7 +7074,8 @@ mj_prev_word_hot_resumes_next(const MJMethod *m, uint32_t w)
             return 0;
         }
         if (b->term == MJ_TERM_EXIT_DISPATCH) {
-            return !(b->u.dispatch.fast_call || b->u.dispatch.leaf_call);
+            return (b->u.dispatch.fast_call || b->u.dispatch.leaf_call)
+                ? 0 : (uint8_t)MJ_ENTRY_CALL_CONT;
         }
         /* Inlined call (JUMP/BRANCH into inlined callee): external return via
          * entries[next_w] only occurs on cold materialization fallback. */
@@ -6920,65 +7083,114 @@ mj_prev_word_hot_resumes_next(const MJMethod *m, uint32_t w)
             return 0;
         }
     }
-    return 1;
+    return (uint8_t)MJ_ENTRY_CALL_CONT;
 }
 
+/* Classify every head word's external entry reasons into entry_reasons[w] and
+ * derive the hot-trampoline placement mask hot_entry[w] and inline mid-body
+ * prologue map block_hot_word[bi].  Only genuinely hot reasons (FUNC,
+ * CALL_CONT, GEN_RESUME, OSR_LOOP) emit trampolines in .hot; EXC_HANDLER,
+ * TRACE_EXIT, and LEADER_COLD stay valid in exec->jit_entries[w] via .cold. */
 static int
-mj_compute_hot_entries(const MJMethod *m, int w0_inline,
-                       uint8_t *hot_entry, int32_t *block_hot_word)
+mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
+                         uint8_t *entry_reasons, uint8_t *hot_entry,
+                         int32_t *block_hot_word)
 {
+    memset(entry_reasons, 0, (size_t)m->nwords);
+    memset(hot_entry, 0, (size_t)m->nwords);
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         block_hot_word[bi] = -1;
     }
-    int has_hot_entries = 0;
-    int prev_hot_resumes_next = 0;
+    uint8_t prev_resume_reason = 0;
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (!m->winfo[w].is_head) {
             continue;
         }
-        int fam = _PyIR_HandlerFamily[m->winfo[w].handler];
-        int ext_resume = (fam == IR_FAMILY_Resume) || prev_hot_resumes_next;
-        prev_hot_resumes_next = mj_prev_word_hot_resumes_next(m, w);
-        int32_t eb = m->winfo[w].entry_block;
-        if (!(w == 0 && w0_inline) && m->winfo[w].lowered &&
-            eb >= 0 && !m->blocks[eb].is_cold && !m->blocks[eb].no_ext_entry) {
-            if (ext_resume || (m->nsites > 0 && m->winfo[w].is_leader)) {
-                hot_entry[w] |= (uint8_t)(ext_resume ? 2u : 1u);
-                has_hot_entries = 1;
-                int h = m->winfo[w].handler;
-                if (ext_resume && block_hot_word[eb] < 0 &&
-                    m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
-                    h != ROP_HANDLER_Yield_Ordinary &&
-                    h != ROP_HANDLER_YieldFrom_Delegated &&
-                    h != ROP_HANDLER_Resume_Poll &&
-                    h != ROP_HANDLER_Resume_Warm) {
-                    block_hot_word[eb] = (int32_t)w;
-                }
-            }
+        uint16_t h = m->winfo[w].handler;
+        int fam = _PyIR_HandlerFamily[h];
+        if (w == 0) {
+            entry_reasons[w] |= (uint8_t)MJ_ENTRY_FUNC;
         }
-        /* Send.Gen and ForIter.Gen resume their static completion target via
-         * external entries[tgt] when the awaited coroutine/generator returns.
-         * Keep that completion entry in .hot so coroutine chains never bounce
-         * through shared_prologue in .cold. */
-        if (m->winfo[w].lowered && eb >= 0 && !m->blocks[eb].is_cold &&
-            (fam == IR_FAMILY_Send || fam == IR_FAMILY_ForIter)) {
-            int32_t tgt = _PyIR_StaticTarget(m->words, w);
-            if (tgt > 0 && (uint32_t)tgt < m->nwords &&
-                m->winfo[tgt].is_head && m->winfo[tgt].lowered) {
-                int32_t teb = m->winfo[tgt].entry_block;
-                if (teb >= 0 && !m->blocks[teb].is_cold &&
-                    !m->blocks[teb].no_ext_entry) {
-                    hot_entry[tgt] |= 2u;
-                    has_hot_entries = 1;
-                    int th = m->winfo[tgt].handler;
-                    if (block_hot_word[teb] < 0 &&
-                        m->blocks[teb].term != MJ_TERM_GEN_SUSPEND &&
-                        th != ROP_HANDLER_Yield_Ordinary &&
-                        th != ROP_HANDLER_YieldFrom_Delegated) {
-                        block_hot_word[teb] = tgt;
+        if (fam == IR_FAMILY_Resume) {
+            entry_reasons[w] |= (uint8_t)MJ_ENTRY_GEN_RESUME;
+        }
+        entry_reasons[w] |= prev_resume_reason;
+        prev_resume_reason = mj_prev_word_resume_reason(m, w);
+
+        if (m->winfo[w].is_exc_handler) {
+            entry_reasons[w] |= (uint8_t)MJ_ENTRY_EXC_HANDLER;
+        }
+        if (m->winfo[w].is_leader) {
+            entry_reasons[w] |= (uint8_t)(m->nsites > 0
+                                          ? MJ_ENTRY_TRACE_EXIT
+                                          : MJ_ENTRY_LEADER_COLD);
+        }
+
+        int32_t eb = m->winfo[w].entry_block;
+        if (m->winfo[w].lowered && eb >= 0 && !m->blocks[eb].is_cold) {
+            /* Send.* and ForIter.{Gen,Generic} resume their static completion
+             * target via external entries[tgt] when the child generator or
+             * coroutine returns; container ForIter arms branch internally. */
+            if (fam == IR_FAMILY_Send ||
+                h == ROP_HANDLER_ForIter_Gen ||
+                h == ROP_HANDLER_ForIter_Generic)
+            {
+                int32_t tgt = _PyIR_StaticTarget(m->words, w);
+                if (tgt > 0 && (uint32_t)tgt < m->nwords &&
+                    m->winfo[tgt].is_head && m->winfo[tgt].lowered)
+                {
+                    int32_t teb = m->winfo[tgt].entry_block;
+                    if (teb >= 0 && !m->blocks[teb].is_cold &&
+                        !m->blocks[teb].no_ext_entry)
+                    {
+                        entry_reasons[tgt] |= (uint8_t)MJ_ENTRY_GEN_RESUME;
                     }
                 }
             }
+            /* Backward Jump.Warm loop headers can be entered via OSR. */
+            if (h == ROP_HANDLER_Jump_Warm) {
+                int32_t tgt = _PyIR_StaticTarget(m->words, w);
+                if (tgt >= 0 && (uint32_t)tgt <= w &&
+                    m->winfo[tgt].is_head && m->winfo[tgt].lowered)
+                {
+                    int32_t teb = m->winfo[tgt].entry_block;
+                    if (teb >= 0 && !m->blocks[teb].is_cold &&
+                        !m->blocks[teb].no_ext_entry)
+                    {
+                        entry_reasons[tgt] |= (uint8_t)MJ_ENTRY_OSR_LOOP;
+                    }
+                }
+            }
+        }
+    }
+
+    int has_hot_entries = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (!m->winfo[w].is_head || (w == 0 && w0_inline) ||
+            !m->winfo[w].lowered)
+        {
+            continue;
+        }
+        int32_t eb = m->winfo[w].entry_block;
+        if (eb < 0 || m->blocks[eb].is_cold || m->blocks[eb].no_ext_entry) {
+            continue;
+        }
+        uint8_t hot_bits = (uint8_t)(entry_reasons[w] & MJ_ENTRY_HOT_MASK);
+        if (hot_bits == 0) {
+            continue;
+        }
+        hot_entry[w] = hot_bits;
+        has_hot_entries = 1;
+        uint16_t h = m->winfo[w].handler;
+        if ((hot_bits & (MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME)) != 0 &&
+            block_hot_word[eb] < 0 &&
+            m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
+            h != ROP_HANDLER_Yield_Ordinary &&
+            h != ROP_HANDLER_YieldFrom_Delegated &&
+            h != ROP_HANDLER_Resume_Poll &&
+            h != ROP_HANDLER_Resume_Warm)
+        {
+            block_hot_word[eb] = (int32_t)w;
         }
     }
     return has_hot_entries;
@@ -7535,7 +7747,6 @@ mj_emit_code_streams(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
     _PyJitCodegen *c = &ec->c;
-    uint32_t nb = m->nblocks;
 
     ExitAliases exit_aliases = {
         .items = _PyJitZone_Alloc(&m->zone, (size_t)c->max_exits * sizeof(int)),
@@ -7548,7 +7759,6 @@ mj_emit_code_streams(MJEmitCtx *ec)
     ec->site_emits = m->nsites
         ? _PyJitZone_Alloc(&m->zone, (size_t)m->nsites * sizeof(MJSiteEmit))
         : NULL;
-    uint8_t *hot_entry = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords);
     MJWbEmit wb = {
         .divert_wb_flush = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords),
         .divert_gate_bid = _PyJitZone_Alloc(&m->zone, (size_t)m->nwords * sizeof(int32_t)),
@@ -7556,7 +7766,7 @@ mj_emit_code_streams(MJEmitCtx *ec)
     MJSnapStubList snap_stubs = {0};
     if (exit_aliases.items == NULL || ec->body_gate_off == NULL ||
         ec->divert_stub_off == NULL || ec->gate_word == NULL ||
-        ec->entry_off == NULL || hot_entry == NULL ||
+        ec->entry_off == NULL ||
         wb.divert_wb_flush == NULL || wb.divert_gate_bid == NULL ||
         (m->nsites && ec->site_emits == NULL)) {
         return -1;
@@ -7574,7 +7784,6 @@ mj_emit_code_streams(MJEmitCtx *ec)
         ec->gate_word[w] = UINT32_MAX;
         ec->entry_off[w] = UINT32_MAX;
     }
-    memset(hot_entry, 0, (size_t)m->nwords);
 
     if (mj_prepare_code_stream_targets(ec) < 0) {
         return -1;
@@ -7644,17 +7853,13 @@ mj_emit_code_streams(MJEmitCtx *ec)
         shared_prologue_emitted = 1;
     }
 
-    /* 1b. Precompute hot external resume entries (post-call, post-yield/send,
-     * Resume, post-unlowered, and OSR loop-exit leaders) so returning from
-     * Python calls or resuming generators stays on hot pages.  When a hot
-     * resume block is not fallen into by the preceding hot block in layout
-     * order and inline_rest_prologues holds, emit its external entry directly
-     * ahead of the block so returns fall straight through without a jump. */
-    int32_t *block_hot_word = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
-    if (block_hot_word == NULL) {
-        return -1;
-    }
-    int has_hot_entries = mj_compute_hot_entries(m, w0_inline, hot_entry, block_hot_word);
+    /* 1b. Reuse the authoritative entry classification from Phase 1: only
+     * FUNC / CALL_CONT / GEN_RESUME / OSR_LOOP emit hot trampolines; all
+     * other legally enterable words stay populated in exec->jit_entries[]
+     * via compact cold stubs. */
+    const uint8_t *hot_entry = ec->hot_entry;
+    const int32_t *block_hot_word = ec->block_hot_word;
+    int has_hot_entries = ec->has_hot_entries;
 
     MJAnnotBuilder annot_builder;
     uint8_t *is_loop_hdr = NULL;

@@ -977,6 +977,41 @@ extern void _PyJitTarget_MovePart(_PyJitCodegen *c, _PyJitLoc dst, _PyJitLoc src
                                     int cls, int width, int is_signed);
 /* The stress modes' test before exit number exit */
 extern void _PyJitTarget_StressCheck(_PyJitCodegen *c, int exit);
+/* Target-neutral integer comparison lowering plan shared by x86-64 and AArch64. */
+typedef struct {
+    _PyJitRef a;
+    _PyJitRef b;
+    int cmp;               /* _PyJIT_CMP_EQ / NE / LT / LE / LTU */
+    uint8_t bool_fusible;  /* 1 for Eq/Ne which may fuse with a preceding Bool op */
+} _PyJitComparePlan;
+
+/* Decode an integer comparison op into a target-neutral plan; returns 1 on
+ * match, 0 if ins->op is not a comparison op. */
+extern int _PyJitTarget_PlanCompare(const _PyJitIR *ir, _PyJitRef k,
+                                    const _PyJitIns *ins,
+                                    _PyJitComparePlan *out);
+
+/* Offsets produced by the architecture-specific close-stub emitter inside a
+ * single shared executable block (target/lower_plan.c). */
+typedef struct {
+    uint32_t off_trace_generic;
+    uint32_t off_trace_tuple;
+    uint32_t off_trace_unicode;
+    uint32_t off_leaf_tuple;
+    uint32_t off_leaf_unicode;
+    int have_fl;
+} _PyJitCloseStubOffsets;
+
+/* Backend hook: emit the shared trace dealloc trampolines and typed freelist
+ * close stubs into assembler `a` and populate `out`. */
+extern void _PyJitTarget_EmitCloseStubs(_PyJitAsm *a,
+                                        _PyJitCloseStubOffsets *out);
+
+/* Target-neutral lookup for shared typed freelist close stubs and trace
+ * dealloc trampolines (lazy-initialized once under mutex in lower_plan.c). */
+extern const void *_PyJitTarget_GetTypedCloseStub(uint8_t typed);
+extern const void *_PyJitTarget_GetDeallocTrampoline(uint8_t typed);
+
 /* A MACHINE op */
 extern void _PyJitTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
 /* Target-agnostic classification of CALL ops with optional backend inline lowering. */

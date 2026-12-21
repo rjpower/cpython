@@ -1,14 +1,15 @@
 /*
  * Feedback-driven L1 type-cache probes, polymorphic attribute/method/setattr
- * inline caches, and super_cache lookups for the Method JIT.
+ * inline caches, hinted dict attribute stores, and super() cache lookups for
+ * the Method JIT.
  *
  * Guards verify exact receiver type, tp_version_tag, InlineValues/dict shape,
  * and unwatched dict state before emitting direct slot reads or writes,
  * chaining partial PIC misses cleanly into the L1 probe or slow fallback.
- * Monomorphic .rop attribute templates live in expand.c.
  */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"
 #include "pycore_code.h"
 #include "pycore_dict.h"
 #include "pycore_feedback.h"
@@ -24,7 +25,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "special.h"
+#include "lower.h"
 
 static _PyJitRef
 be_emit_l1_set_addr(MJBlockEmit *be, _PyJitRef l1, _PyJitRef ver,
@@ -1727,117 +1728,6 @@ emit_getmethod_pic_row(const MJInlineSite *site, MJBlockEmit *rbe,
     return site->m->failed ? -1 : 0;
 }
 
-/* Shared dict guard, GC-tracking, and overwrite helpers (unified across
- * special_attr.c AttrWrite.Hint / materialized __dict__ writes and
- * special_alloc.c fixed-key dict literals). */
-int
-_PyMethodSpecial_GuardObjFlagBits(MJBlockEmit *be, _PyJitRef obj_ptr,
-                                  uint16_t field, int64_t mask,
-                                  uint16_t cmp_op, int32_t fail_bid)
-{
-    _PyJitRef bits = _PyMethodJit_BeLoadFieldCached(
-        be, obj_ptr, field, _PyJIT_REP_I64, -1);
-    _PyJitRef masked = be_arith_i64(
-        be, _PyJIT_OP_arith_And, bits,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, mask));
-    return be_guard_cmp(be, cmp_op, masked,
-                        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0),
-                        fail_bid);
-}
-
-_PyJitRef
-_PyMethodSpecial_EmitObjHasGcFlag(MJBlockEmit *be, _PyJitRef obj_ptr)
-{
-    _PyJitRef obj_rc = _PyMethodJit_BeLoadFieldCached(
-        be, obj_ptr, _PyJIT_FIELD_Object_refcnt_full, _PyJIT_REP_I64, -1);
-    _PyJitRef gc_flag = be_arith_i64(
-        be, _PyJIT_OP_arith_And, obj_rc,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                             mj_pack_refcnt_full(0, _Py_OBJ_HAVE_GC)));
-    return be_cmp_bool(be, _PyJIT_OP_arith_Ne, gc_flag,
-                       _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-}
-
-int
-_PyMethodSpecial_GuardDictExactUnwatched(MJBlockEmit *be, _PyJitRef dict_ptr,
-                                         int32_t fail_bid)
-{
-    _PyJitRef dtp = _PyMethodJit_BeLoadFieldCached(
-        be, dict_ptr, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, dtp,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                          (int64_t)(uintptr_t)&PyDict_Type),
-                     fail_bid) < 0)
-    {
-        return -1;
-    }
-    return _PyMethodSpecial_GuardObjFlagBits(
-        be, dict_ptr, _PyJIT_FIELD_Dict_watcher_tag,
-        (int64_t)DICT_WATCHER_MASK, _PyJIT_OP_arith_Eq, fail_bid);
-}
-
-int
-_PyMethodSpecial_GuardDictStoreTracked(MJBlockEmit *be, _PyJitRef dict_ptr,
-                                       _PyJitRef val_ref, int val_is_known_obj,
-                                       int32_t ok_bid, int32_t untracked_bid)
-{
-#ifdef _Py_NO_GC_HEAD
-    if (!val_is_known_obj) {
-        _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-            be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, val_ref);
-        if (_PyMethodJit_BeEmitGuard(be, is_obj, ok_bid) < 0) {
-            return -1;
-        }
-    }
-    if (_PyMethodSpecial_GuardObjFlagBits(
-            be, dict_ptr, _PyJIT_FIELD_Object_gc_bits,
-            (int64_t)_PyGC_BITS_TRACKED, _PyJIT_OP_arith_Ne,
-            untracked_bid) < 0)
-    {
-        return -1;
-    }
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
-    return 0;
-#else
-    (void)dict_ptr; (void)val_ref; (void)val_is_known_obj; (void)untracked_bid;
-    be_block(be)->term = MJ_TERM_JUMP;
-    be_block(be)->succ[0] = ok_bid;
-    return 0;
-#endif
-}
-
-void
-_PyMethodSpecial_DisposeDictOldValue(MJBlockEmit *be, _PyJitRef old_val,
-                                     MJDictOldValueAction action,
-                                     int16_t out_pslot)
-{
-    switch (action) {
-        case MJ_DICT_OLD_RETURN_OWNED:
-            if (out_pslot >= 0) {
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)out_pslot, old_val);
-            }
-            break;
-        case MJ_DICT_OLD_CLOSE:
-            _PyMethodJit_BeCloseEx(be, old_val, 0);
-            break;
-        case MJ_DICT_OLD_CLOSE_NODRAIN:
-            _PyMethodJit_BeCloseEx(be, old_val, 1);
-            break;
-    }
-}
-
-void
-_PyMethodSpecial_EmitDictOverwriteAt(MJBlockEmit *be, _PyJitRef slot_addr,
-                                     int64_t disp, _PyJitRef new_val_borrowed,
-                                     MJDictOldValueAction old_action,
-                                     int16_t old_pslot)
-{
-    _PyJitRef old_v = _PyMethodJit_BeLoadAtOff(be, slot_addr, disp, _PyJIT_REP_WORD);
-    _PyJitRef new_v = _PyMethodJit_BeDup(be, new_val_borrowed);
-    _PyMethodJit_BeStoreOwnedAtOff(be, slot_addr, disp, new_v);
-    _PyMethodSpecial_DisposeDictOldValue(be, old_v, old_action, old_pslot);
-}
 
 /* Branchlessly compute the address of the value slot for an already-validated
  * AttrWrite.Hint entry: &dict->ma_values->values[ix] when split, else
@@ -4149,4 +4039,5 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
         ok_bid, ok_pslot, ok_sslot, fallback_bid);
 #endif
 }
+
 #endif  /* _PY_JIT_SUPPORTED */

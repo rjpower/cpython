@@ -1,0 +1,320 @@
+/*
+ * Live-value C runtime helpers for Method-JIT virtual iterators (list/slice
+ * snapshots and cold side-exit iterator materialization for enumerate, zip2,
+ * adjacent-zip, and slice loops).
+ *
+ * Called exclusively from generated IR emitted by lower/viter.c when entering
+ * a snapshotted virtual loop or exiting a virtual-iterator region to cold or
+ * interpreted code.
+ */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"
+#include "pycore_global_objects.h"
+#include "pycore_list.h"
+#include "pycore_object.h"
+#include "pycore_range.h"
+#include "pycore_tuple.h"
+#include "pycore_typeobject.h"
+#include "pycore_value.h"
+#include "pycore_value_call.h"
+#include "pycore_value_ops.h"
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "lower/lower.h"
+
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+
+/* Shallow immutable tuple snapshot of a list (1 alloc vs 7 for zip slices). */
+PyValue
+_PyMethodRuntime_ViterSnapshotList(PyValueBorrow seq_v, const PyValue *args,
+                       Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)args;
+    (void)nargs;
+    (void)kwnames;
+    PyObject *lst = PyValue_AsKnownObjectBorrow(seq_v);
+    assert(PyList_CheckExact(lst));
+    Py_ssize_t n = PyList_GET_SIZE(lst);
+    PyObject *tup = PyTuple_New(n);
+    if (tup == NULL) {
+        return PyValue_NULL;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyTuple_SET_VALUE(tup, i, PyValue_DUP(PyList_GET_VALUE(lst, i)));
+    }
+    return PyValue_FromObjectSteal(tup);
+}
+
+/* Open a real iterator for seq and advance it to idx (cold side-exit only). */
+static PyObject *
+mj_viter_advance_seq_iter(PyValueBorrow seq_v, Py_ssize_t idx)
+{
+    PyObject *it = _PyValue_GetIter(seq_v);
+    if (it == NULL) {
+        return NULL;
+    }
+    if (idx <= 0) {
+        return it;
+    }
+    if (Py_IS_TYPE(it, &PyListIter_Type)) {
+        _PyListIterObject *li = (_PyListIterObject *)it;
+        if (li->it_seq != NULL) {
+            /* Keep it_seq alive with it_index = idx even when
+             * idx >= len(seq), matching CPython's listiterator before next()
+             * observes exhaustion so regrown lists still yield appended items. */
+            li->it_index = idx;
+        }
+        return it;
+    }
+    if (Py_IS_TYPE(it, &PyTupleIter_Type)) {
+        _PyTupleIterObject *ti = (_PyTupleIterObject *)it;
+        if (ti->it_seq != NULL) {
+            if (idx >= PyTuple_GET_SIZE(ti->it_seq)) {
+                Py_CLEAR(ti->it_seq);
+            }
+            else {
+                ti->it_index = idx;
+            }
+        }
+        return it;
+    }
+    if (Py_IS_TYPE(it, &PyRangeIter_Type)) {
+        _PyRangeIterObject *ri = (_PyRangeIterObject *)it;
+        if (idx >= ri->len) {
+            ri->len = 0;
+        }
+        else {
+            ri->start += (long)idx * ri->step;
+            ri->len -= (long)idx;
+        }
+        return it;
+    }
+    for (Py_ssize_t i = 0; i < idx; i++) {
+        _PyStatusValue step = _PyValue_IterStep(it);
+        PyValue_XCLOSE(step.value);
+        if (step.status == PYGEN_ERROR) {
+            Py_DECREF(it);
+            return NULL;
+        }
+        if (step.status != PYGEN_NEXT) {
+            break;
+        }
+    }
+    return it;
+}
+
+PyValue
+_PyMethodRuntime_ViterMaterializeEnum(PyValueBorrow seq_v, const PyValue *args,
+                          Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)nargs;
+    (void)kwnames;
+    Py_ssize_t idx = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    PyValueBorrow start_v = PyValue_Borrow(args[1]);
+    PyObject *sit = mj_viter_advance_seq_iter(seq_v, idx);
+    if (sit == NULL) {
+        return PyValue_NULL;
+    }
+    PyValue idx_v = PyValue_FromInt64((int64_t)idx);
+    if (PyValue_IsNull(idx_v)) {
+        Py_DECREF(sit);
+        return PyValue_NULL;
+    }
+    PyValue cur_count = _PyValue_Add(start_v, PyValue_Borrow(idx_v));
+    PyValue_CLOSE(idx_v);
+    if (PyValue_IsNull(cur_count)) {
+        Py_DECREF(sit);
+        return PyValue_NULL;
+    }
+    PyValue call_args[2];
+    _PyValue_WindowPut(&call_args[0], PyValue_FromObjectBorrow(sit));
+    _PyValue_WindowPut(&call_args[1], PyValue_Borrow(cur_count));
+    PyValue res = _PyValue_Vectorcall(
+        PyValue_FromObjectBorrow((PyObject *)&PyEnum_Type),
+        call_args, 2, NULL);
+    PyValue_CLOSE(cur_count);
+    Py_DECREF(sit);
+    return res;
+}
+
+PyValue
+_PyMethodRuntime_ViterMaterializeZip2(PyValueBorrow pair_v, const PyValue *args,
+                          Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)nargs;
+    (void)kwnames;
+    if (!PyValue_IsObject(pair_v)) {
+        PyErr_BadInternalCall();
+        return PyValue_NULL;
+    }
+    PyObject *pair = PyValue_AsKnownObjectBorrow(pair_v);
+    if (!PyTuple_CheckExact(pair) || PyTuple_GET_SIZE(pair) != 2) {
+        PyErr_BadInternalCall();
+        return PyValue_NULL;
+    }
+    PyValueBorrow seq1_v = PyValue_Borrow(((PyTupleObject *)pair)->ob_item[0]);
+    PyValueBorrow seq2_v = PyValue_Borrow(((PyTupleObject *)pair)->ob_item[1]);
+    Py_ssize_t idx = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    PyObject *it0 = mj_viter_advance_seq_iter(seq1_v, idx);
+    if (it0 == NULL) {
+        return PyValue_NULL;
+    }
+    PyObject *it1 = mj_viter_advance_seq_iter(seq2_v, idx);
+    if (it1 == NULL) {
+        Py_DECREF(it0);
+        return PyValue_NULL;
+    }
+    PyValue call_args[2];
+    _PyValue_WindowPut(&call_args[0], PyValue_FromObjectBorrow(it0));
+    _PyValue_WindowPut(&call_args[1], PyValue_FromObjectBorrow(it1));
+    PyValue res = _PyValue_Vectorcall(
+        PyValue_FromObjectBorrow((PyObject *)&PyZip_Type),
+        call_args, 2, NULL);
+    Py_DECREF(it1);
+    Py_DECREF(it0);
+    return res;
+}
+
+PyValue
+_PyMethodRuntime_ViterMaterializeAdjZip(PyValueBorrow seq_v, const PyValue *args,
+                             Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)nargs;
+    (void)kwnames;
+    Py_ssize_t idx = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    int is_enum = (int)PyValue_InlineInt64(PyValue_Borrow(args[1]));
+    PyObject *seq = PyValue_AsKnownObjectBorrow(seq_v);
+    Py_ssize_t len = PyList_CheckExact(seq)
+        ? PyList_GET_SIZE(seq) : PyTuple_GET_SIZE(seq);
+    PyValue s0, s1;
+    if (idx + 1 >= len) {
+        s0 = PyValue_DUP(PyValue_FromObjectBorrow(
+            (PyObject *)&_Py_SINGLETON(tuple_empty)));
+        s1 = PyValue_DUP(PyValue_FromObjectBorrow(
+            (PyObject *)&_Py_SINGLETON(tuple_empty)));
+    }
+    else {
+        s0 = _PyValue_SequenceGetSlice(seq_v, idx, len - 1);
+        if (PyValue_IsNull(s0)) {
+            return PyValue_NULL;
+        }
+        s1 = _PyValue_SequenceGetSlice(seq_v, idx + 1, len);
+        if (PyValue_IsNull(s1)) {
+            PyValue_CLOSE(s0);
+            return PyValue_NULL;
+        }
+    }
+    PyValue zargs[2];
+    _PyValue_WindowPut(&zargs[0], PyValue_Borrow(s0));
+    _PyValue_WindowPut(&zargs[1], PyValue_Borrow(s1));
+    PyValue z = _PyValue_Vectorcall(
+        PyValue_FromObjectBorrow((PyObject *)&PyZip_Type), zargs, 2, NULL);
+    PyValue_CLOSE(s1);
+    PyValue_CLOSE(s0);
+    if (PyValue_IsNull(z) || !is_enum) {
+        return z;
+    }
+    PyValue idx_v = PyValue_FromInt64((int64_t)idx);
+    if (PyValue_IsNull(idx_v)) {
+        PyValue_CLOSE(z);
+        return PyValue_NULL;
+    }
+    PyValue eargs[2];
+    _PyValue_WindowPut(&eargs[0], PyValue_Borrow(z));
+    _PyValue_WindowPut(&eargs[1], PyValue_Borrow(idx_v));
+    PyValue en = _PyValue_Vectorcall(
+        PyValue_FromObjectBorrow((PyObject *)&PyEnum_Type), eargs, 2, NULL);
+    PyValue_CLOSE(idx_v);
+    PyValue_CLOSE(z);
+    return en;
+}
+
+PyValue
+_PyMethodRuntime_ViterSnapshotListSlice(PyValueBorrow seq_v, const PyValue *args,
+                             Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)nargs;
+    (void)kwnames;
+    PyListObject *lst = (PyListObject *)PyValue_AsKnownObjectBorrow(seq_v);
+    Py_ssize_t len = Py_SIZE(lst);
+    Py_ssize_t st = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    Py_ssize_t en = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[1]));
+    int open_stop = (int)PyValue_InlineInt64(PyValue_Borrow(args[2]));
+    if (st < 0) {
+        st += len;
+        if (st < 0) st = 0;
+    }
+    else if (st > len) {
+        st = len;
+    }
+    if (open_stop) {
+        en = len;
+    }
+    else if (en < 0) {
+        en += len;
+        if (en < 0) en = 0;
+    }
+    else if (en > len) {
+        en = len;
+    }
+    Py_ssize_t n = (en > st) ? (en - st) : 0;
+    PyObject *tup = PyTuple_New(n);
+    if (tup == NULL) {
+        return PyValue_NULL;
+    }
+    PyValue *src = lst->ob_item + st;
+    PyValue *dst = ((PyTupleObject *)tup)->ob_item;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        dst[i] = PyValue_DUP(PyValue_Borrow(src[i]));
+    }
+    return PyValue_FromObjectSteal(tup);
+}
+
+PyValue
+_PyMethodRuntime_ViterMaterializeSlice(PyValueBorrow seq_v, const PyValue *args,
+                           Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)nargs;
+    (void)kwnames;
+    int64_t raw = PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    Py_ssize_t idx = (Py_ssize_t)(raw & MJ_VITER_IDX_MASK);
+    int is_sliced = (raw & MJ_VITER_LEN2_BIT) != 0;
+    if (is_sliced) {
+        PyObject *it = mj_viter_advance_seq_iter(seq_v, idx);
+        return it != NULL ? PyValue_FromObjectSteal(it) : PyValue_NULL;
+    }
+    Py_ssize_t stop_arg = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[1]));
+    int open_stop = (int)PyValue_InlineInt64(PyValue_Borrow(args[2]));
+    Py_ssize_t len = _PyValue_Size(seq_v);
+    if (len < 0) {
+        return PyValue_NULL;
+    }
+    Py_ssize_t stop;
+    if (open_stop) {
+        stop = len;
+    }
+    else {
+        stop = (stop_arg < 0) ? (len + stop_arg) : stop_arg;
+        if (stop < 0) stop = 0;
+        if (stop > len) stop = len;
+    }
+    if (idx < 0) idx = 0;
+    if (idx > stop) idx = stop;
+    PyValue sl = _PyValue_SequenceGetSlice(seq_v, idx, stop);
+    if (PyValue_IsNull(sl)) {
+        return PyValue_NULL;
+    }
+    PyObject *it = _PyValue_GetIter(PyValue_Borrow(sl));
+    PyValue_CLOSE(sl);
+    if (it == NULL) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromObjectSteal(it);
+}
+
+
+#endif
+
+#endif  /* _PY_JIT_SUPPORTED */

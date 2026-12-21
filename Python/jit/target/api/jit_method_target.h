@@ -797,6 +797,21 @@ extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
 extern int _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c,
                                              const _PyJitIR *ir,
                                              uint32_t j);
+/* Outcome of shared target-neutral Method-JIT lowering preamble
+ * (_PyMethodTarget_LowerCommonOp in target/lower_plan.c). */
+typedef enum {
+    _PyJIT_LOWER_COMMON_UNHANDLED = 0,
+    _PyJIT_LOWER_COMMON_DONE = 1,
+    _PyJIT_LOWER_COMMON_FUSED_BOOL = 2,
+    _PyJIT_LOWER_COMMON_DEFER = 3,
+} _PyMethodLowerCommonResult;
+
+/* Shared Method-JIT LowerOp preamble (pinned-local load/store dirty tracking,
+ * fused trace.Guard elision, and bool-constant compare fusion detection). */
+extern _PyMethodLowerCommonResult _PyMethodTarget_LowerCommonOp(
+    _PyJitCodegen *c, const _PyJitMethodEmit *m, const MJBlock *b,
+    _PyJitRef k, uint8_t *cur_dirty, int *out_fused_neg);
+
 extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                    const MJBlock *b, _PyJitRef k,
                                    MJTrampolines *tramps,

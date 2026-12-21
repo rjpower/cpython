@@ -261,12 +261,19 @@ extern int _PyTraceCodegen_CanLinkMethodExit(const _PyCompiledTrace *trace,
                                              const void *target);
 
 /* Target-specific trace exit linking & peeled loop reentry
- * (Python/jit/backends/<arch>/trace.c). */
+ * (shared lifecycle in target/lower_plan.c, arch hooks in backends/<arch>/trace.c). */
 extern void _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c);
 extern void _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c,
                                           uint16_t slot, _PyJitLoc dst,
                                           uint8_t rep, uint8_t own,
                                           uint64_t facts, int fail_label);
+extern void _PyTraceTarget_EmitExitLink(struct _PyTraceManager *mgr,
+                                        _PyCompiledTrace *trace, uint32_t exit,
+                                        _PyCodeExec *exec, const void *target);
+extern int _PyTraceTarget_PatchExitNop(void *stub);
+extern void _PyTraceTarget_CommitExitLink(_PyJitAsm *a, _PyJitZone *zone,
+                                          _PyTraceExitInfo *info,
+                                          int (*patch_fn)(void *, const void *));
 extern void _PyTraceTarget_LinkExit(struct _PyTraceManager *mgr,
                                     _PyCompiledTrace *trace,
                                     uint32_t exit, const void *target);

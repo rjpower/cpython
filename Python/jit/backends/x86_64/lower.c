@@ -897,183 +897,103 @@ emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item
  *   Entered via `call rel32` from 16B-aligned trace body (CFA = rsp + 8).
  *   Preserves all allocatable GPRs (including R12) and all XMMs.
  *   Returns R11 == 0 if no finalizers pending, or non-zero if pending. */
-static PyMutex typed_close_fl_lock = {0};
-static int typed_close_fl_state = 0; /* 0=uninit, 1=ready, -1=failed */
-static _PyJitCode typed_close_fl_code;
-static _PyJitUnwindEntry typed_close_fl_unwind;
-static const void *typed_close_fl_fn[3]; /* [1]=tuple, [2]=unicode */
-static const void *trace_dealloc_fn[3];  /* [0]=generic, [1]=tuple, [2]=unicode */
-
-static int
-trace_ensure_close_stubs(void)
+void
+_PyJitTarget_EmitCloseStubs(_PyJitAsm *a, _PyJitCloseStubOffsets *out)
 {
-    int st = _Py_atomic_load_int_acquire(&typed_close_fl_state);
-    if (st != 0) {
-        return st;
-    }
+    /* 1. Trace-JIT direct r12 tp_dealloc trampoline (generic entry). */
+    uint32_t save_bytes = _PyJitCodegen_CallerSavedBytes();
+    uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(save_bytes, 16);
+    int generic_lbl = _PyJitAsm_Label(a);
+    int generic_r12_lbl = _PyJitAsm_Label(a);
 
-    PyMutex_Lock(&typed_close_fl_lock);
-    st = _Py_atomic_load_int_relaxed(&typed_close_fl_state);
-    if (st == 0) {
-        _PyJitZone zone = {0};
-        _PyJitAsm a = {.zone = &zone};
+    uint32_t off_trace_generic = a->len;
+    _PyJitAsm_Bind(a, generic_lbl);
+    x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+    x64_push(a, R12);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+    x64_cfi(a, _PyJIT_CFI_SAVED, R12, 2);
+    x64_mov_rr(a, R12, R11);
+    _PyJitAsm_Bind(a, generic_r12_lbl);
+    x64_sub_imm(a, RSP, (int32_t)cold_frame);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16u + cold_frame);
+    _PyJitX64_SaveCallerSavedAt(a, 0, 0);
+    _PyJitX64_EmitDirectDealloc(a, R10, R12, (const void *)_PyTrace_Dealloc,
+                                0, _PyJIT_X64_DEALLOC_REPORT_PENDING, R11);
+    _PyJitX64_SaveCallerSavedAt(a, 0, 1);
+    x64_add_imm(a, RSP, (int32_t)cold_frame);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+    x64_pop(a, R12);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
+    x64_ret(a);
+    x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
 
-        /* 1. Trace-JIT direct r12 tp_dealloc trampoline (generic entry). */
-        uint32_t save_bytes = _PyJitCodegen_CallerSavedBytes();
-        uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(save_bytes, 16);
-        int generic_lbl = _PyJitAsm_Label(&a);
-        int generic_r12_lbl = _PyJitAsm_Label(&a);
-
-        uint32_t off_trace_generic = a.len;
-        _PyJitAsm_Bind(&a, generic_lbl);
-        x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
-        x64_push(&a, R12);
-        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
-        x64_cfi(&a, _PyJIT_CFI_SAVED, R12, 2);
-        x64_mov_rr(&a, R12, R11);
-        _PyJitAsm_Bind(&a, generic_r12_lbl);
-        x64_sub_imm(&a, RSP, (int32_t)cold_frame);
-        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16u + cold_frame);
-        _PyJitX64_SaveCallerSavedAt(&a, 0, 0);
-        _PyJitX64_EmitDirectDealloc(&a, R10, R12, (const void *)_PyTrace_Dealloc,
-                                    0, _PyJIT_X64_DEALLOC_REPORT_PENDING, R11);
-        _PyJitX64_SaveCallerSavedAt(&a, 0, 1);
-        x64_add_imm(&a, RSP, (int32_t)cold_frame);
-        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
-        x64_pop(&a, R12);
-        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
-        x64_ret(&a);
-        x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
-
-        uint32_t off_trace_tuple = off_trace_generic;
-        uint32_t off_trace_unicode = off_trace_generic;
-        uint32_t off_leaf_tuple = 0;
-        uint32_t off_leaf_unicode = 0;
-        int have_fl = 0;
+    out->off_trace_generic = off_trace_generic;
+    out->off_trace_tuple = off_trace_generic;
+    out->off_trace_unicode = off_trace_generic;
+    out->off_leaf_tuple = 0;
+    out->off_leaf_unicode = 0;
+    out->have_fl = 0;
 #if !defined(Py_STATS) && defined(_Py_NO_GC_HEAD) && defined(_Py_COMPACT_ASCII_OBJECT)
-        have_fl = 1;
-        /* 2. Trace-JIT typed tuple freelist fast-entry -> generic_r12_lbl on miss. */
-        while (a.len & 15u) {
-            x64_int3(&a);
-        }
-        off_trace_tuple = a.len;
-        x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
-        x64_push(&a, R12);
-        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
-        x64_cfi(&a, _PyJIT_CFI_SAVED, R12, 2);
-        x64_mov_rr(&a, R12, R11);
-        _PyJitX64_EmitTupleFreelistClose(&a, R12, generic_r12_lbl);
-        x64_pop(&a, R12);
-        x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
-        x64_xor_rr32(&a, R11, R11);
-        x64_ret(&a);
-        x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
+    out->have_fl = 1;
+    /* 2. Trace-JIT typed tuple freelist fast-entry -> generic_r12_lbl on miss. */
+    while (a->len & 15u) {
+        x64_int3(a);
+    }
+    out->off_trace_tuple = a->len;
+    x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+    x64_push(a, R12);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+    x64_cfi(a, _PyJIT_CFI_SAVED, R12, 2);
+    x64_mov_rr(a, R12, R11);
+    _PyJitX64_EmitTupleFreelistClose(a, R12, generic_r12_lbl);
+    x64_pop(a, R12);
+    x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
+    x64_xor_rr32(a, R11, R11);
+    x64_ret(a);
+    x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
 
-        /* 3. Trace-JIT typed compact-ASCII unicode freelist fast-entry. */
-        while (a.len & 15u) {
-            x64_int3(&a);
-        }
-        off_trace_unicode = a.len;
-        {
-            int u_miss = _PyJitAsm_Label(&a);
-            x64_cfi(&a, _PyJIT_CFI_REMEMBER, 0, 0);
-            x64_push(&a, RAX);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
-            x64_push(&a, RDX);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
-            _PyJitX64_EmitUnicodeFreelistClose(&a, R10, R11, u_miss);
-            x64_pop(&a, RDX);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
-            x64_pop(&a, RAX);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
-            x64_xor_rr32(&a, R11, R11);
-            x64_ret(&a);
-            _PyJitAsm_Bind(&a, u_miss);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
-            x64_pop(&a, RDX);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
-            x64_pop(&a, RAX);
-            x64_cfi(&a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
-            x64_jmp(&a, generic_lbl);
-            x64_cfi(&a, _PyJIT_CFI_RESTORE, 0, 0);
-        }
+    /* 3. Trace-JIT typed compact-ASCII unicode freelist fast-entry. */
+    while (a->len & 15u) {
+        x64_int3(a);
+    }
+    out->off_trace_unicode = a->len;
+    {
+        int u_miss = _PyJitAsm_Label(a);
+        x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
+        x64_push(a, RAX);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+        x64_push(a, RDX);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
+        _PyJitX64_EmitUnicodeFreelistClose(a, R10, R11, u_miss);
+        x64_pop(a, RDX);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+        x64_pop(a, RAX);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
+        x64_xor_rr32(a, R11, R11);
+        x64_ret(a);
+        _PyJitAsm_Bind(a, u_miss);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
+        x64_pop(a, RDX);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
+        x64_pop(a, RAX);
+        x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
+        x64_jmp(a, generic_lbl);
+        x64_cfi(a, _PyJIT_CFI_RESTORE, 0, 0);
+    }
 
-        /* 4. Pinned-R12 leaf freelist stubs for inline typed close sites. */
-        while (a.len & 15u) {
-            x64_int3(&a);
-        }
-        off_leaf_tuple = a.len;
-        _PyJitX64_EmitTupleFreelistCloseStub(&a);
+    /* 4. Pinned-R12 leaf freelist stubs for inline typed close sites. */
+    while (a->len & 15u) {
+        x64_int3(a);
+    }
+    out->off_leaf_tuple = a->len;
+    _PyJitX64_EmitTupleFreelistCloseStub(a);
 
-        while (a.len & 15u) {
-            x64_int3(&a);
-        }
-        off_leaf_unicode = a.len;
-        _PyJitX64_EmitUnicodeFreelistCloseStub(&a);
+    while (a->len & 15u) {
+        x64_int3(a);
+    }
+    out->off_leaf_unicode = a->len;
+    _PyJitX64_EmitUnicodeFreelistCloseStub(a);
 #endif
-
-        _PyJitPlaceOpts opts = {
-            .pool = _PyJIT_MEM_HOT,
-            .with_unwind = 1,
-        };
-        if (!a.failed &&
-            _PyJitAsm_Place(&a, &opts, &typed_close_fl_code,
-                            &typed_close_fl_unwind) == 0) {
-            _PyJitUnwind_Register(&typed_close_fl_unwind,
-                                  &typed_close_fl_code, NULL,
-                                  "py::jit:__jit_close_stubs");
-            trace_dealloc_fn[0] =
-                typed_close_fl_code.start + off_trace_generic;
-            trace_dealloc_fn[_PyJIT_CLOSE_TYPE_TUPLE] =
-                typed_close_fl_code.start + off_trace_tuple;
-            trace_dealloc_fn[_PyJIT_CLOSE_TYPE_UNICODE] =
-                typed_close_fl_code.start + off_trace_unicode;
-            if (have_fl) {
-                typed_close_fl_fn[_PyJIT_CLOSE_TYPE_TUPLE] =
-                    typed_close_fl_code.start + off_leaf_tuple;
-                typed_close_fl_fn[_PyJIT_CLOSE_TYPE_UNICODE] =
-                    typed_close_fl_code.start + off_leaf_unicode;
-            }
-            st = 1;
-        }
-        else {
-            st = -1;
-        }
-        _PyJitZone_Fini(&zone);
-        _Py_atomic_store_int_release(&typed_close_fl_state, st);
-    }
-    PyMutex_Unlock(&typed_close_fl_lock);
-    return st;
-}
-
-static const void *
-trace_get_typed_close_stub(uint8_t typed)
-{
-    if (typed != _PyJIT_CLOSE_TYPE_TUPLE && typed != _PyJIT_CLOSE_TYPE_UNICODE) {
-        return NULL;
-    }
-    return trace_ensure_close_stubs() == 1 ? typed_close_fl_fn[typed] : NULL;
-}
-
-static const void *
-trace_get_dealloc_trampoline(uint8_t typed)
-{
-    if (typed > _PyJIT_CLOSE_TYPE_UNICODE) {
-        typed = 0;
-    }
-    return trace_ensure_close_stubs() == 1 ? trace_dealloc_fn[typed] : NULL;
-}
-#else
-static const void *
-trace_get_typed_close_stub(uint8_t Py_UNUSED(typed))
-{
-    return NULL;
-}
-
-static const void *
-trace_get_dealloc_trampoline(uint8_t Py_UNUSED(typed))
-{
-    return NULL;
 }
 #endif
 
@@ -1087,7 +1007,7 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t 
     int nsk = skip_uncounted_short(c, _PyJitCodegen_CountTestOf(c, v), r, sk);
     const void *fast_fn = (exit < 0 && typed == _PyJIT_CLOSE_TYPE_TUPLE &&
                            _PyJitCodegen_PinnedThread(c) == R12)
-        ? trace_get_typed_close_stub(typed) : NULL;
+        ? _PyJitTarget_GetTypedCloseStub(typed) : NULL;
     if (fast_fn != NULL && _PyJitMemory_InRel32Range(fast_fn)) {
         x64_dec_mem(&c->a, r, REFCNT_OFFSET, REFCNT_WIDTH);
         uint32_t skip_zero = x64_jcc_short_fwd(&c->a, CC_NE);
@@ -1177,7 +1097,7 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     _PyJitAsm_Bind(&c->a, cc->label);
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
     if (!c->kernel) {
-        const void *tramp = trace_get_dealloc_trampoline(cc->typed_hint);
+        const void *tramp = _PyJitTarget_GetDeallocTrampoline(cc->typed_hint);
         if (tramp != NULL && _PyJitMemory_InRel32Range(tramp)) {
             if (cc->reg != R10) {
                 x64_mov_rr(&c->a, R10, cc->reg);
@@ -2792,43 +2712,15 @@ lower_shift(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 static void
 lower_compare(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
-    const _PyJitIR *ir = c->ir;
-    switch (ins->op) {
-        case _PyJIT_OP_arith_Eq: {
-            if (try_fuse_bool_cmp(c, k, ins)) {
-                return;
-            }
-            _PyJitV_arith_Eq v = _PyJitV_arith_Eq_of(ir, k);
-            compare(c, k, v.a, v.b, _PyJIT_CMP_EQ);
-            return;
-        }
-        case _PyJIT_OP_arith_Ne: {
-            if (try_fuse_bool_cmp(c, k, ins)) {
-                return;
-            }
-            _PyJitV_arith_Ne v = _PyJitV_arith_Ne_of(ir, k);
-            compare(c, k, v.a, v.b, _PyJIT_CMP_NE);
-            return;
-        }
-        case _PyJIT_OP_arith_Lt: {
-            _PyJitV_arith_Lt v = _PyJitV_arith_Lt_of(ir, k);
-            compare(c, k, v.a, v.b, _PyJIT_CMP_LT);
-            return;
-        }
-        case _PyJIT_OP_arith_Le: {
-            _PyJitV_arith_Le v = _PyJitV_arith_Le_of(ir, k);
-            compare(c, k, v.a, v.b, _PyJIT_CMP_LE);
-            return;
-        }
-        case _PyJIT_OP_arith_LtU: {
-            _PyJitV_arith_LtU v = _PyJitV_arith_LtU_of(ir, k);
-            compare(c, k, v.a, v.b, _PyJIT_CMP_LTU);
-            return;
-        }
-        default:
-            _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
-                          _PyJit_Ops[ins->op].name);
+    _PyJitComparePlan plan;
+    if (!_PyJitTarget_PlanCompare(c->ir, k, ins, &plan)) {
+        _PyTRACE_FAIL(c, "%%%u: %s is not an op of its lowering family", k,
+                      _PyJit_Ops[ins->op].name);
     }
+    if (plan.bool_fusible && try_fuse_bool_cmp(c, k, ins)) {
+        return;
+    }
+    compare(c, k, plan.a, plan.b, plan.cmp);
 }
 
 /* Integer arithmetic whose overflow takes a case */

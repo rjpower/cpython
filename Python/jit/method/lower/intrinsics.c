@@ -1,7 +1,7 @@
 /*
  * Table-driven builtin and method intrinsic specializations (isinstance, len,
- * frozen set membership, getattr, and JIT_INTRINSIC targets) matched against
- * Call.* words during Method JIT expansion.
+ * dict.get, list/deque append and pop0, str affixes, getattr/hasattr, int())
+ * matched against Call.* words during Method-JIT expansion.
  *
  * Emits fast-path IR through MJIntrinsicSinkCtx after guarding exact callee
  * identity, arity, and argument shape; declines cleanly (returning 0) before
@@ -9,6 +9,7 @@
  */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"
 #include "pycore_code.h"
 #include "pycore_dict.h"
 #include "pycore_feedback.h"
@@ -33,7 +34,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "special.h"
+#include "lower.h"
 
 static int
 isinstance_extract_const_types(const MJInlineSite *site, const MJBlockEmit *be,
@@ -2101,4 +2102,5 @@ _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
     }
     return (match.desc->effects == _PyJIT_INTRIN_MUTATES_RECV) ? 2 : 1;
 }
+
 #endif  /* _PY_JIT_SUPPORTED */

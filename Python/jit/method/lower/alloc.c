@@ -1,15 +1,15 @@
 /*
  * Inline allocation fast paths (thread-state freelist pops and mimalloc small
- * object allocation) and short compact-ASCII string concatenation emitters
- * invoked during Method JIT template and call lowering.
+ * object allocation), GC tracking, tuple2 recycling, and short compact-ASCII
+ * string concatenation for the Method JIT.
  *
  * Callers reserve template slots and guard headroom before emitting allocation
  * IR; empty tuples fold to the singleton here while 2- and 3-tuple allocations
- * stay canonical until PEA (passes/pea.c) and post-PEA lowering
- * (_PyMethodPass_LowerTuple).
+ * stay canonical until PEA (passes/pea.c) and post-PEA lowering.
  */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"
 #include "pycore_dict.h"
 #include "pycore_freelist_state.h"
 #include "pycore_gc.h"
@@ -30,7 +30,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#include "special.h"
+#include "lower.h"
 
 /* ---- Thread-state freelist inline allocation pops ---- */
 
@@ -2301,4 +2301,5 @@ _PyMethodSpecial_EmitAllocSlotsInit(MJMethod *m, uint32_t py_word,
     return 0;
 #endif
 }
+
 #endif  /* _PY_JIT_SUPPORTED */

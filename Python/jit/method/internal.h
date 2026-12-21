@@ -592,6 +592,23 @@ typedef enum {
     MJ_VITER_ROLE_UNPACK_CONSUMED = 4,
 } MJViterRole;
 
+/* External entry reasons for each head word in a Method-JIT unit.
+ * Hot reasons emit entry trampolines in .hot; cold/recovery/leader-only
+ * reasons keep valid exec->jit_entries[w] stubs in .cold (via shared_prologue)
+ * so late trace exits, exception unwind, and interpreter handoff stay valid. */
+typedef enum {
+    MJ_ENTRY_FUNC        = 1u << 0, /* word 0 normal method entry */
+    MJ_ENTRY_CALL_CONT   = 1u << 1, /* return after frame-pushing call or unlowered word */
+    MJ_ENTRY_GEN_RESUME  = 1u << 2, /* Resume / post-Yield / post-Send / gen completion */
+    MJ_ENTRY_OSR_LOOP    = 1u << 3, /* OSR loop header targeted by a Jump.Warm backedge */
+    MJ_ENTRY_EXC_HANDLER = 1u << 4, /* exception handler landing pad (cold) */
+    MJ_ENTRY_TRACE_EXIT  = 1u << 5, /* leader potentially exited to by a trace (cold) */
+    MJ_ENTRY_LEADER_COLD = 1u << 6, /* other internal CFG leader / legal cold entry */
+} MJEntryReason;
+
+#define MJ_ENTRY_HOT_MASK \
+    (MJ_ENTRY_FUNC | MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME | MJ_ENTRY_OSR_LOOP)
+
 /* Per-word compilation plan (populated once by plan.c) */
 typedef struct {
     uint8_t is_head;
@@ -922,6 +939,14 @@ struct MJMethod {
     /* Pure try/except handlers eligible for exception elision (plan.c) */
     MJTryHandlerInfo *try_handlers;
     uint16_t ntry_handlers;
+
+    /* Shared Return.Empty completion tails cached during expansion (expand.c).
+     * Zero-initialized by MJMethod setup (*_plus1 == 0 means unset). */
+    int32_t shared_ret_deliver_bid_plus1;
+    int32_t shared_ret_funcobj_bid_plus1;
+    int16_t shared_ret_deliver_p0;
+    int16_t shared_ret_deliver_p1;
+    uint8_t enable_shared_ret_tails;
 
     int failed;
 };

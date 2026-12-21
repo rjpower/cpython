@@ -278,12 +278,12 @@ import _testinternalcapi as t
 # 1. Populate ~300 KiB of live hot code (below 512 KiB _PyJIT_HOT_PRESSURE_MED)
 filler_fns = []
 filler_body = "\\n".join(f"        s += (i + {k}) ^ {k + 1}" for k in range(20))
-for idx in range(160):
+for idx in range(250):
     ns = {}
     exec(f"def filler_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{filler_body}\\n    return s\\n", ns)
     fn = ns[f"filler_{idx}"]
     filler_fns.append(fn)
-    fn(1100)
+    fn(10000)
     if t.jit_stats()["hot_bytes"] >= 300 * 1024:
         break
 
@@ -319,13 +319,13 @@ assert 192 < loop_u["nwords"] <= 256, loop_u["nwords"]
 assert large_u_early is None, "large_loopfree_fn (>128 words) should defer at 1100"
 
 # Push med_loopfree_fn and large_loopfree_fn past cost-scaled warmup -> must compile!
-for i in range(5000):
+for i in range(16000):
     med_loopfree_fn(i)
 med_u = t.jit_unit(med_loopfree_fn.__code__)
 assert med_u is not None, f"genuinely hot med_loopfree_fn must compile (hot_kb={hot_kb:.1f})"
 assert 64 < med_u["nwords"] <= 128, med_u["nwords"]
 
-for i in range(15000):
+for i in range(40000):
     large_loopfree_fn(i)
 large_u_late = t.jit_unit(large_loopfree_fn.__code__)
 assert large_u_late is not None, "genuinely hot large_loopfree_fn must compile"

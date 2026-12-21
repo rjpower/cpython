@@ -66,7 +66,7 @@ for idx in range(500):
     exec(f"def f_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{body}\\n    return s\\n", ns)
     fn = ns[f"f_{idx}"]
     fillers.append(fn)
-    fn(2100)
+    fn(20000)
     if t.jit_stats()["hot_bytes"] >= 820 * 1024:
         break
 
@@ -98,7 +98,7 @@ assert t.jit_unit(deferred.__code__) is None
 heat_mid = t.jit_heat(deferred.__code__)[0]
 assert heat_mid == 1600, heat_mid
 
-for i in range(16000):
+for i in range(40000):
     assert deferred(i) == i + expected_delta
 assert t.jit_unit(deferred.__code__) is not None
 

@@ -393,7 +393,7 @@ for idx in range(500):
     exec(f"def f_{idx}(n):\\n    s = 0\\n    for i in range(n):\\n{body}\\n    return s\\n", ns)
     fn = ns[f"f_{idx}"]
     fillers.append(fn)
-    fn(2100)
+    fn(20000)
     if t.jit_stats()["hot_bytes"] >= 820 * 1024:
         break
 

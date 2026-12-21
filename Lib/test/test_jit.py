@@ -1012,7 +1012,7 @@ class TestEntries(JitTestCase):
             print([i for i, _ in items], all(a for _, a in items), active)
             def copies(f, prefixes):
                 u = t.jit_unit(f.__code__)
-                ends = sorted(u["entries"].values()) + [u["hot_bytes"]]
+                ends = sorted([*u["entries"].values(), u["hot_bytes"]])
                 for w, (arm, kind) in sorted(u["plans"].items()):
                     if arm.startswith(prefixes):
                         at = u["entries"][w]

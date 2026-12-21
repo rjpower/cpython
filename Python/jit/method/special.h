@@ -775,5 +775,12 @@ extern int _PyMethodSpecial_TryExpandConstCFunction(WordCtx *wc, int handler,
                                                     uint32_t ebb_next_w,
                                                     int32_t next_override_bid);
 
+#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
+#define MJ_SHARED_YIELD_GROUP_MAX 16u
+extern int _PyMethodSpecial_ExpandSharedYieldGroup(MJMethod *m,
+                                                   const uint32_t *ywords,
+                                                   uint32_t count);
+#endif
+
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_SPECIAL_H */

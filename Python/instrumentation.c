@@ -286,13 +286,8 @@ PyObject _PyInstrumentation_MISSING = _PyObject_HEAD_INIT(&PyBaseObject_Type);
  * in the pcmap, but BRANCH_LEFT/BRANCH_RIGHT belong to the jump: find it among
  * the stack instructions the word covers so co_branches() matches exactly. */
 static int
-event_offset(PyCodeObject *code, int word, int event)
+event_offset_branch(PyCodeObject *code, int word, int offset)
 {
-    int offset = _PyCode_WordOffset(code, word);
-    if (event != PY_MONITORING_EVENT_BRANCH_LEFT &&
-        event != PY_MONITORING_EVENT_BRANCH_RIGHT) {
-        return offset;
-    }
     int end = _PyCode_WordOffset(code, word + _PyCode_InstrLength(code, word))
               / (int)sizeof(_Py_CODEUNIT);
     _Py_CODEUNIT *units = _PyCode_CODE(code);
@@ -302,6 +297,18 @@ event_offset(PyCodeObject *code, int word, int event)
             return u * (int)sizeof(_Py_CODEUNIT);
         }
         u += 1 + _PyOpcode_Caches[opcode];
+    }
+    return offset;
+}
+
+static inline int
+event_offset(PyCodeObject *code, int word, int event)
+{
+    int offset = _PyCode_WordOffset(code, word);
+    if (Py_UNLIKELY(event == PY_MONITORING_EVENT_BRANCH_LEFT ||
+                    event == PY_MONITORING_EVENT_BRANCH_RIGHT))
+    {
+        return event_offset_branch(code, word, offset);
     }
     return offset;
 }
@@ -550,8 +557,11 @@ set_line_starts(_PyCoLineInstrumentationData *line_data, int index, bool starts)
 static inline int
 get_line_delta(_PyCoLineInstrumentationData *line_data, int index)
 {
-    uint8_t *ptr = &line_data->data[index*line_data->bytes_per_entry+1];
     assert(line_data->bytes_per_entry >= 2);
+    if (!Py_UNLIKELY(line_data->bytes_per_entry != 2)) {
+        return (int)line_data->data[index * 2 + 1] + NO_LINE;
+    }
+    uint8_t *ptr = &line_data->data[index*line_data->bytes_per_entry+1];
     uint32_t value = *ptr;
     for (int idx = 2; idx < line_data->bytes_per_entry; idx++) {
         ptr++;
@@ -561,6 +571,15 @@ get_line_delta(_PyCoLineInstrumentationData *line_data, int index)
     assert(value < INT_MAX);
     /* NO_LINE is stored as zero. */
     return ((int)value) + NO_LINE;
+}
+
+static inline int
+get_line_inline(PyCodeObject *code, _PyCoLineInstrumentationData *line_data, int index)
+{
+    assert(line_data != NULL);
+    assert(index < _PyCode_IRSize(code));
+    int line_delta = get_line_delta(line_data, index);
+    return compute_line(code, line_delta);
 }
 
 static inline void
@@ -1016,7 +1035,7 @@ static inline PyValue
 _borrowed_word_impl(PyObject *obj)
 {
     PyValue word;
-    _PyValue_WindowFromObjects(&word, &obj, 1);
+    _PyValue_WindowPut(&word, PyValue_FromObjectBorrow(obj));
     return word;
 }
 #define _borrowed_word(obj) _borrowed_word_impl(_PyObject_CAST(obj))
@@ -1332,7 +1351,7 @@ pending_call_disable_take(PyThreadState *tstate, _PyInterpreterFrame *frame,
 static int
 call_instrumentation_vector_offset(
     _PyInstr *instr, PyThreadState *tstate, int event,
-    _PyInterpreterFrame *frame, int reported_offset,
+    _PyInterpreterFrame *frame, _PyInstr *arg2,
     Py_ssize_t nargs, PyValue args[],
     const _PyIRObserverSpec *context)
 {
@@ -1362,6 +1381,64 @@ call_instrumentation_vector_offset(
     if (tools == 0) {
         return 0;
     }
+    /* Fast path for sys.settrace on PY_START/PY_RESUME/PY_RETURN (mirroring
+     * _Py_call_instrumentation_line): PY_MONITORING_SYS_TRACE_ID is bit 7
+     * (highest tool id, so callback order matches the loop below) and its
+     * legacy handlers never return DISABLE. */
+    if ((tools & (1 << PY_MONITORING_SYS_TRACE_ID)) &&
+        (event == PY_MONITORING_EVENT_PY_START ||
+         event == PY_MONITORING_EVENT_PY_RESUME ||
+         event == PY_MONITORING_EVENT_PY_RETURN) &&
+        frame == tstate->current_frame &&
+        !_PyFrame_IsIncomplete(frame))
+    {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+        _Py_valuetracefunc tracefunc = impl->value_tracefunc;
+        if (tracefunc != NULL &&
+            interp->monitoring_callables[PY_MONITORING_SYS_TRACE_ID][event] != NULL)
+        {
+            int trace_what = event == PY_MONITORING_EVENT_PY_RETURN
+                ? PyTrace_RETURN : PyTrace_CALL;
+            PyValueBorrow trace_arg = event == PY_MONITORING_EVENT_PY_RETURN
+                ? PyValue_Borrow(args[3]) : PyValue_Borrow(PyValue_None);
+            int old_what = tstate->what_event;
+            tstate->what_event = event;
+            tstate->tracing++;
+            _PyInterpreterFrame *old_observed = impl->observed_frame;
+            impl->observed_frame = tstate->current_frame;
+            _PyIRObserverSpec unsupported = {.phase = _PY_IR_OBSERVER_UNSUPPORTED};
+            _PyIRObserverScope scope;
+            _PyEval_EnterObserverContext(tstate, context ? context : &unsupported, &scope);
+            int err = 0;
+            PyFrameObject *frame_obj = _PyFrame_GetFrameObject(frame);
+            if (frame_obj == NULL) {
+                err = -1;
+            }
+            else {
+                if (Py_UNLIKELY(frame_obj->f_trace_opcodes)) {
+                    err = _PyEval_SetOpcodeTrace(frame_obj, true);
+                }
+                if (err == 0) {
+                    Py_INCREF(frame_obj);
+                    err = tracefunc(tstate->c_traceobj, frame_obj, trace_what, trace_arg);
+                    frame_obj->f_lineno = 0;
+                    Py_DECREF(frame_obj);
+                }
+            }
+            _PyEval_LeaveObserverContext(tstate, &scope);
+            impl->observed_frame = old_observed;
+            tstate->tracing--;
+            tstate->what_event = old_what;
+            if (err) {
+                return -1;
+            }
+        }
+        tools &= (uint8_t)~(1u << PY_MONITORING_SYS_TRACE_ID);
+        if (tools == 0) {
+            return 0;
+        }
+    }
+    int reported_offset = event_offset(code, instr_offset(frame, arg2), event);
     assert(PyValue_IsNull(args[1]));
     /* A borrowed word: the frame owns the code for the call. */
     args[1] = _borrowed_word(code);
@@ -1445,25 +1522,23 @@ call_instrumentation_vector_offset(
     return err;
 }
 
-static int
+static inline int
 call_instrumentation_vector_context(
     _PyInstr *instr, PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *arg2, Py_ssize_t nargs, PyValue args[],
     const _PyIRObserverSpec *context)
 {
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    int reported = event_offset(code, instr_offset(frame, arg2), event);
     return call_instrumentation_vector_offset(
-        instr, tstate, event, frame, reported, nargs, args, context);
+        instr, tstate, event, frame, arg2, nargs, args, context);
 }
 
-static int
+static inline int
 call_instrumentation_vector(
     _PyInstr *instr, PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *arg2, Py_ssize_t nargs, PyValue args[])
 {
-    return call_instrumentation_vector_context(instr, tstate, event, frame,
-                                                arg2, nargs, args, NULL);
+    return call_instrumentation_vector_offset(
+        instr, tstate, event, frame, arg2, nargs, args, NULL);
 }
 
 Py_NO_INLINE int
@@ -1660,6 +1735,43 @@ error:
 /* Ordinary dispatch neither loads the source map nor updates a source cursor.
  * Only a completed provider grants SOURCE_POST authority. */
 static int
+source_edge_events_range(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         int to, int edge, _PyInstr *physical_next,
+                         bool committed, uint32_t start, uint32_t end,
+                         int *last_line, bool *advanced, uint64_t *epoch)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    _PyCoMonitoringData *monitoring = code->_co_monitoring;
+    const _PyCoSourceEdge *edges = monitoring->source_edges;
+    _PyIRObservationMap map;
+    bool map_loaded = false;
+    for (uint32_t k = start; k < end; k++) {
+        const _PyCoSourceEdge *entry = &edges[k];
+        if (entry->to != to || entry->edge != edge) {
+            continue;
+        }
+        if (entry->line == *last_line) {
+            continue;
+        }
+        if (!map_loaded) {
+            map = observation_map(code);
+            map_loaded = true;
+        }
+        *advanced = true;
+        /* A callback can reconfigure monitoring. Associate this line with
+         * the configuration whose callback snapshot is about to observe it. */
+        *epoch = monitoring->line_epoch;
+        int err = source_line_event(tstate, frame, &map, entry->record_index,
+                                    physical_next, committed);
+        if (err) {
+            return err;
+        }
+        *last_line = entry->line;
+    }
+    return 0;
+}
+
+static int
 source_edge_events(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    int from, int to, int edge, _PyInstr *physical_next,
                    bool committed, int *last_line, bool *advanced,
@@ -1667,31 +1779,20 @@ source_edge_events(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
     _PyCoMonitoringData *monitoring = code->_co_monitoring;
-    if (monitoring->source_line_tools == NULL) {
+    if (monitoring->source_line_tools == NULL ||
+        monitoring->source_edge_offsets == NULL ||
+        (uint32_t)from >= monitoring->source_edge_nwords)
+    {
         return 0;
     }
-    _PyIRObservationMap map = observation_map(code);
-    for (uint32_t i = 0; i < map.nrecords; i++) {
-        _PyIRObservationEvent event;
-        _PyIRObservation_Event(&map, i, &event);
-        if (event.line < 0 || event.from != from || event.to != to || event.edge != edge) {
-            continue;
-        }
-        if (event.line == *last_line) {
-            continue;
-        }
-        *advanced = true;
-        /* A callback can reconfigure monitoring. Associate this line with
-         * the configuration whose callback snapshot is about to observe it. */
-        *epoch = monitoring->line_epoch;
-        int err = source_line_event(tstate, frame, &map, i,
-                                    physical_next, committed);
-        if (err) {
-            return err;
-        }
-        *last_line = event.line;
+    uint32_t start = monitoring->source_edge_offsets[from];
+    uint32_t end = monitoring->source_edge_offsets[from + 1];
+    if (start == end) {
+        return 0;
     }
-    return 0;
+    return source_edge_events_range(tstate, frame, to, edge, physical_next,
+                                    committed, start, end, last_line,
+                                    advanced, epoch);
 }
 
 /* Kept on the frame object: public f_lineno remains a lazy/display cache. */
@@ -1808,7 +1909,7 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
         if (!source_edge_observed(code, from, dest_offset(frame, next))) {
             return result;
         }
-        int line = _Py_Instrumentation_GetLine(code, code->_co_monitoring->lines, from);
+        int line = get_line_inline(code, code->_co_monitoring->lines, from);
         bool advanced = false;
         uint64_t epoch = code->_co_monitoring->line_epoch;
         int edge = _PyIR_EDGE_TAKEN;
@@ -1870,8 +1971,8 @@ _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return (_PyIRObserverResult){0, site};
     }
     if (source_edge_observed(code, instr_offset(frame, site), dest_offset(frame, next))) {
-        int line = _Py_Instrumentation_GetLine(code, code->_co_monitoring->lines,
-                                               instr_offset(frame, site));
+        int line = get_line_inline(code, code->_co_monitoring->lines,
+                                   instr_offset(frame, site));
         bool advanced = false;
         uint64_t epoch = code->_co_monitoring->line_epoch;
         int status = source_edge_events(tstate, frame, instr_offset(frame, site),
@@ -1963,8 +2064,8 @@ _Py_call_instrumentation_jump(
     {
         return (_PyIRObserverResult){0, dest};
     }
-    int source_line = _Py_Instrumentation_GetLine(code, code->_co_monitoring->lines,
-                                                  instr_offset(frame, src));
+    int source_line = get_line_inline(code, code->_co_monitoring->lines,
+                                      instr_offset(frame, src));
     bool source_advanced = false;
     uint64_t source_epoch = code->_co_monitoring->line_epoch;
     int source_edge = event == PY_MONITORING_EVENT_BRANCH_LEFT
@@ -2021,11 +2122,7 @@ Py_NO_INLINE void
 int
 _Py_Instrumentation_GetLine(PyCodeObject *code, _PyCoLineInstrumentationData *line_data, int index)
 {
-    assert(line_data != NULL);
-    assert(index < _PyCode_IRSize(code));
-    int line_delta = get_line_delta(line_data, index);
-    int line = compute_line(code, line_delta);
-    return line;
+    return get_line_inline(code, line_data, index);
 }
 
 Py_NO_INLINE int
@@ -2039,10 +2136,10 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
     _PyCoMonitoringData *monitoring = code->_co_monitoring;
     _PyCoLineInstrumentationData *line_data = monitoring->lines;
     PyInterpreterState *interp = tstate->interp;
-    int line = _Py_Instrumentation_GetLine(code, line_data, i);
+    int line = get_line_inline(code, line_data, i);
     assert(prev != NULL);
     int prev_index = instr_offset(frame, prev);
-    int prev_line = _Py_Instrumentation_GetLine(code, line_data, prev_index);
+    int prev_line = get_line_inline(code, line_data, prev_index);
     bool source_advanced = false;
     if (frame->frame_obj && frame->frame_obj->f_line_next >= 0) {
         PyFrameObject *object = frame->frame_obj;
@@ -2066,27 +2163,58 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
                         _PyIRObservation_Event(&map, start_idx, &first);
                         frame->instr_ptr = _PyFrame_InstrAt(frame, first.from);
                         uint64_t source_epoch = monitoring->line_epoch;
-                        for (uint32_t r = start_idx; r < map.nrecords; r++) {
-                            _PyIRObservationEvent ev;
-                            _PyIRObservation_Event(&map, r, &ev);
-                            if (ev.line < 0 || ev.from != first.from ||
-                                ev.to != i || ev.edge != first.edge)
-                            {
-                                continue;
+                        if (monitoring->source_edge_offsets != NULL &&
+                            (uint32_t)first.from < monitoring->source_edge_nwords)
+                        {
+                            uint32_t estart = monitoring->source_edge_offsets[first.from];
+                            uint32_t eend = monitoring->source_edge_offsets[first.from + 1];
+                            const _PyCoSourceEdge *edges = monitoring->source_edges;
+                            for (uint32_t k = estart; k < eend; k++) {
+                                const _PyCoSourceEdge *entry = &edges[k];
+                                if (entry->record_index < start_idx ||
+                                    entry->to != i || entry->edge != first.edge)
+                                {
+                                    continue;
+                                }
+                                if (entry->line == prev_line) {
+                                    continue;
+                                }
+                                source_epoch = monitoring->line_epoch;
+                                int err = source_line_event(tstate, frame, &map,
+                                                            entry->record_index,
+                                                            instr, true);
+                                if (err < 0) {
+                                    return -1;
+                                }
+                                if (err > 0) {
+                                    return 0;
+                                }
+                                prev_line = entry->line;
                             }
-                            if (ev.line == prev_line) {
-                                continue;
+                        }
+                        else {
+                            for (uint32_t r = start_idx; r < map.nrecords; r++) {
+                                _PyIRObservationEvent ev;
+                                _PyIRObservation_Event(&map, r, &ev);
+                                if (ev.line < 0 || ev.from != first.from ||
+                                    ev.to != i || ev.edge != first.edge)
+                                {
+                                    continue;
+                                }
+                                if (ev.line == prev_line) {
+                                    continue;
+                                }
+                                source_epoch = monitoring->line_epoch;
+                                int err = source_line_event(tstate, frame, &map, r,
+                                                            instr, true);
+                                if (err < 0) {
+                                    return -1;
+                                }
+                                if (err > 0) {
+                                    return 0;
+                                }
+                                prev_line = ev.line;
                             }
-                            source_epoch = monitoring->line_epoch;
-                            int err = source_line_event(tstate, frame, &map, r,
-                                                        instr, true);
-                            if (err < 0) {
-                                return -1;
-                            }
-                            if (err > 0) {
-                                return 0;
-                            }
-                            prev_line = ev.line;
                         }
                         if (source_epoch != monitoring->line_epoch) {
                             prev_line = -1;
@@ -2104,36 +2232,46 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
             }
         }
     }
-    const _PyIRFormat *prev_format = _PyIR_FormatOf(_PyCode_InstrHandler(code, prev_index));
-    bool branch = (prev_format->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
-                  !(prev_format->flags & _PyIR_NAMES_TARGET);
-    int edge = branch &&
-               ((prev_format->flags & _PyIR_JUMP_ALWAYS) ||
-                i == jump_dest(code, prev_index))
-        ? _PyIR_EDGE_TAKEN : _PyIR_EDGE_FALLTHROUGH;
-    bool foriter_fallthrough = branch && edge == _PyIR_EDGE_FALLTHROUGH &&
-                               has_stop_slot(base_handler(code, prev_index));
-    bool source_branch_wrapper = branch && !foriter_fallthrough &&
-                                 monitoring->source_forced &&
-                                 (monitoring->source_forced[prev_index] & _PyIR_SOURCE_FORCE_BRANCH);
-    if (!source_branch_wrapper && !source_advanced) {
-        /* Handlers with no events, and noninterrupting jumps, have no
-         * observer: their actual landing identifies the observed outcome. */
-        frame->instr_ptr = prev;
-        uint64_t source_epoch = monitoring->line_epoch;
-        int source_result = source_edge_events(tstate, frame, prev_index, i,
-                                               edge, instr, true, &prev_line,
-                                               &source_advanced, &source_epoch);
-        if (source_result < 0) {
-            return -1;
+    if (!source_advanced &&
+        monitoring->source_line_tools != NULL &&
+        monitoring->source_edge_offsets != NULL &&
+        (uint32_t)prev_index < monitoring->source_edge_nwords)
+    {
+        uint32_t edge_start = monitoring->source_edge_offsets[prev_index];
+        uint32_t edge_end = monitoring->source_edge_offsets[prev_index + 1];
+        if (edge_start < edge_end) {
+            const _PyIRFormat *prev_format = _PyIR_FormatOf(_PyCode_InstrHandler(code, prev_index));
+            bool branch = (prev_format->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
+                          !(prev_format->flags & _PyIR_NAMES_TARGET);
+            int edge = branch &&
+                       ((prev_format->flags & _PyIR_JUMP_ALWAYS) ||
+                        i == jump_dest(code, prev_index))
+                ? _PyIR_EDGE_TAKEN : _PyIR_EDGE_FALLTHROUGH;
+            bool foriter_fallthrough = branch && edge == _PyIR_EDGE_FALLTHROUGH &&
+                                       has_stop_slot(base_handler(code, prev_index));
+            bool source_branch_wrapper = branch && !foriter_fallthrough &&
+                                         monitoring->source_forced &&
+                                         (monitoring->source_forced[prev_index] & _PyIR_SOURCE_FORCE_BRANCH);
+            if (!source_branch_wrapper) {
+                /* Handlers with no events, and noninterrupting jumps, have no
+                 * observer: their actual landing identifies the observed outcome. */
+                frame->instr_ptr = prev;
+                uint64_t source_epoch = monitoring->line_epoch;
+                int source_result = source_edge_events_range(
+                    tstate, frame, i, edge, instr, true, edge_start, edge_end,
+                    &prev_line, &source_advanced, &source_epoch);
+                if (source_result < 0) {
+                    return -1;
+                }
+                if (source_result > 0) {
+                    return 0;
+                }
+                if (source_advanced && source_epoch != monitoring->line_epoch) {
+                    prev_line = -1;
+                }
+                frame->instr_ptr = instr;
+            }
         }
-        if (source_result > 0) {
-            return 0;
-        }
-        if (source_advanced && source_epoch != monitoring->line_epoch) {
-            prev_line = -1;
-        }
-        frame->instr_ptr = instr;
     }
     if (line < 0 || (source_advanced && prev_line == line)) {
         /* The source edge already accounts for this landing line. RESUME
@@ -2427,11 +2565,108 @@ allocate_instrumentation_data(PyCodeObject *code)
         monitoring->source_line_tools = NULL;
         monitoring->line_epoch = 1;
         monitoring->source_forced = NULL;
+        monitoring->source_edge_offsets = NULL;
+        monitoring->source_edges = NULL;
+        monitoring->source_edge_nwords = 0;
         monitoring->per_instruction_tools = NULL;
         monitoring->observed_tools = 0;
         monitoring->multitools = 0;
         _Py_atomic_store_ptr_release(&code->_co_monitoring, monitoring);
     }
+    return 0;
+}
+
+/* Allocate source_forced[0..code_len) together with a CSR index over all
+ * source-only line edge records (event.line >= 0, 0 <= event.from < code_len)
+ * in a single allocation owned by monitoring->source_forced.
+ * Preserves ascending record_index order within each source-word bucket. */
+static int
+allocate_source_forced_and_index(_PyCoMonitoringData *monitoring,
+                                 const _PyIRObservationMap *map,
+                                 int code_len)
+{
+    uint32_t total_edges = 0;
+    for (uint32_t j = 0; j < map->nrecords; j++) {
+        _PyIRObservationEvent ev;
+        _PyIRObservation_Event(map, j, &ev);
+        if (ev.line >= 0 && ev.from >= 0 && ev.from < code_len) {
+            total_edges++;
+        }
+    }
+    if (total_edges == 0) {
+        uint8_t *buf = PyMem_Calloc((size_t)code_len, 1);
+        if (buf == NULL) {
+            return -1;
+        }
+        monitoring->source_edge_offsets = NULL;
+        monitoring->source_edges = NULL;
+        monitoring->source_edge_nwords = 0;
+        monitoring->source_forced = buf;
+        return 0;
+    }
+
+    size_t align_u32 = _Alignof(uint32_t);
+    size_t align_edge = _Alignof(_PyCoSourceEdge);
+    size_t forced_bytes = (size_t)code_len;
+    if (forced_bytes > SIZE_MAX - align_u32) {
+        return -1;
+    }
+    size_t offsets_off = (forced_bytes + align_u32 - 1) & ~(align_u32 - 1);
+    if ((size_t)code_len >= SIZE_MAX / sizeof(uint32_t)) {
+        return -1;
+    }
+    size_t offsets_bytes = ((size_t)code_len + 1) * sizeof(uint32_t);
+    if (offsets_off > SIZE_MAX - offsets_bytes ||
+        offsets_off + offsets_bytes > SIZE_MAX - align_edge)
+    {
+        return -1;
+    }
+    size_t edges_off = (offsets_off + offsets_bytes + align_edge - 1) & ~(align_edge - 1);
+    if ((size_t)total_edges > (SIZE_MAX - edges_off) / sizeof(_PyCoSourceEdge)) {
+        return -1;
+    }
+    size_t total_bytes = edges_off + (size_t)total_edges * sizeof(_PyCoSourceEdge);
+    uint8_t *buf = PyMem_Calloc(1, total_bytes);
+    if (buf == NULL) {
+        return -1;
+    }
+
+    uint32_t *offsets = (uint32_t *)(buf + offsets_off);
+    _PyCoSourceEdge *edges = (_PyCoSourceEdge *)(buf + edges_off);
+
+    for (uint32_t j = 0; j < map->nrecords; j++) {
+        _PyIRObservationEvent ev;
+        _PyIRObservation_Event(map, j, &ev);
+        if (ev.line >= 0 && ev.from >= 0 && ev.from < code_len) {
+            offsets[ev.from + 1]++;
+        }
+    }
+    for (int w = 0; w < code_len; w++) {
+        offsets[w + 1] += offsets[w];
+    }
+    assert(offsets[code_len] == total_edges);
+
+    for (uint32_t j = 0; j < map->nrecords; j++) {
+        _PyIRObservationEvent ev;
+        _PyIRObservation_Event(map, j, &ev);
+        if (ev.line >= 0 && ev.from >= 0 && ev.from < code_len) {
+            uint32_t pos = offsets[ev.from]++;
+            edges[pos] = (_PyCoSourceEdge){
+                .record_index = j,
+                .to = ev.to,
+                .line = ev.line,
+                .edge = ev.edge,
+            };
+        }
+    }
+    memmove(&offsets[1], &offsets[0], (size_t)code_len * sizeof(uint32_t));
+    offsets[0] = 0;
+    assert(offsets[code_len] == total_edges);
+
+    monitoring->source_edge_offsets = offsets;
+    monitoring->source_edges = edges;
+    monitoring->source_edge_nwords = (uint32_t)code_len;
+    monitoring->source_forced = buf;
     return 0;
 }
 
@@ -2556,7 +2791,10 @@ update_instrumentation_data(PyCodeObject *code, PyInterpreterState *interp)
                 code->_co_monitoring->source_line_tools = PyMem_Calloc(map.nrecords, 1);
             }
             if (code->_co_monitoring->source_forced == NULL) {
-                code->_co_monitoring->source_forced = PyMem_Calloc(code_len, 1);
+                if (allocate_source_forced_and_index(code->_co_monitoring, &map, code_len) < 0) {
+                    PyErr_NoMemory();
+                    return -1;
+                }
             }
             if (code->_co_monitoring->source_line_tools == NULL ||
                 code->_co_monitoring->source_forced == NULL)

@@ -16,6 +16,7 @@ import ast
 import textwrap
 import unittest
 
+from test._pyjit_worker import WorkerPool
 from test.support import import_helper, script_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
@@ -54,12 +55,24 @@ def first(fn, *args):
 MODES = ("always", "exits", "deopt", "on")
 
 
-def run(source, trace):
+_WORKERS = WorkerPool()
+
+
+def tearDownModule():
+    _WORKERS.close_all()
+
+
+def run(source, trace, *, isolated=False):
     script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
-    res = script_helper.assert_python_ok(
-        "-c", script, PYTHON_JIT="always" if trace != "on" else "on",
-        PYTHON_TRACE=trace, __isolated=False)
-    return res.out.decode().splitlines()
+    jit_mode = "always" if trace != "on" else "on"
+    if isolated:
+        res = script_helper.assert_python_ok(
+            "-c", script, PYTHON_JIT=jit_mode,
+            PYTHON_TRACE=trace, __isolated=False)
+        return res.out.decode().splitlines()
+    worker = _WORKERS.get({"PYTHON_JIT": jit_mode, "PYTHON_TRACE": trace})
+    lines, _ = worker.run(script)
+    return lines
 
 
 class InlineTests(unittest.TestCase):
@@ -957,7 +970,7 @@ class InlineTests(unittest.TestCase):
             after = t.trace_compile_last(False, saved)
             print(len(before["lframes"]) > 1, len(after["lframes"]) > 1,
                   "Call.Exact as Call.Generic" in after["trace"])
-        """, "always")
+        """, "always", isolated=True)
         self.assertEqual(got, ["True False True"])
 
     def test_borrowed_extern_in_virtual_frame(self):

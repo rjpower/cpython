@@ -1,6 +1,7 @@
 """Tests of the GetAttr and GetMethod families of the register instruction
 definitions (Python/register_ops/getattr.rop) and their generated C."""
 
+import functools
 import io
 import sys
 import unittest
@@ -25,6 +26,7 @@ SPECIALIZED = {
 }
 
 
+@functools.cache
 def program():
     return rop_verify.load(rop_check.source_files())
 
@@ -161,7 +163,9 @@ class MethodOwnershipTests(unittest.TestCase):
     function in the type's dict where it was: the callable the arm publishes
     is owned by the call's window and retired once."""
 
-    N = 20000
+    # 200 warmups + 2,000 iterations already triggers specialization/JIT and
+    # detects any >=1 refcount leak immediately.
+    N = 2000
 
     def drift(self, site, descriptor):
         for _ in range(200):

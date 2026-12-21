@@ -26,11 +26,17 @@ SPLITTESTDIRS: set[TestName] = {
     "test_gdb",
     "test_inspect",
     "test_io",
+    "test_jit",
+    "test_method_jit",
     "test_multiprocessing_fork",
     "test_multiprocessing_forkserver",
     "test_multiprocessing_spawn",
     "test_os",
     "test_pydoc",
+    "test_register_construct",
+    "test_rop_generator",
+    "test_trace_backend",
+    "test_trace_opt",
 }
 
 

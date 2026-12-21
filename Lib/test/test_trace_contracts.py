@@ -18,6 +18,7 @@ included: the same result or exception, and the same operand counts.
 
 import copy
 import dis
+import functools
 import itertools
 import math
 import struct
@@ -314,14 +315,39 @@ def contract_rows(program):
             if row.excluded is None and row.name not in UNCHECKABLE]
 
 
+@functools.cache
+def _parsed_rop_dir():
+    return tuple(
+        (path, rop_syntax.parse(path.read_text(), path.name))
+        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop"))
+    )
+
+
+@functools.cache
+def _verified_rop_dir_program():
+    program = rop_verify.verified(
+        rop_check.load_files([parsed for _, parsed in _parsed_rop_dir()]))
+    assert not program.diagnostics, program.diagnostics
+    return program
+
+
+@functools.cache
+def _verified_source_program():
+    program = rop_verify.load(rop_check.source_files())
+    assert not program.diagnostics, program.diagnostics
+    return program
+
+
 def edited_program(filename, old, new):
     files = []
-    for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
-        text = path.read_text()
+    for path, parsed in _parsed_rop_dir():
         if path.name == filename:
+            text = path.read_text()
             assert old in text, old
             text = text.replace(old, new, 1)
-        files.append(rop_syntax.parse(text, path.name))
+            files.append(rop_syntax.parse(text, path.name))
+        else:
+            files.append(parsed)
     program = rop_verify.verified(rop_check.check(files))
     assert not program.diagnostics, program.diagnostics
     return program
@@ -331,8 +357,7 @@ class ContractTableTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
-        assert not cls.program.diagnostics
+        cls.program = _verified_rop_dir_program()
         cls.table = rop_jit_ops.contract_tests(cls.program)
 
     def test_the_table_names_the_trusted_rows(self):
@@ -601,8 +626,7 @@ class HonestyMaskTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
-        assert not cls.program.diagnostics
+        cls.program = _verified_rop_dir_program()
 
     def test_a_pure_extern_may_do_nothing(self):
         self.assertEqual(forbidden(self.program, "arith.FloatPower"), PYTHON | ALLOC | RAISE)
@@ -680,8 +704,7 @@ class TraceOpMetadataTests(unittest.TestCase):
         self.assertTrue(aspects & rop_jit_ops.Aspect.HAS_IMM)
 
     def test_rejoining_cold_ensure_ops_declare_write_effects_and_dce_root(self):
-        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
-        self.assertFalse(program.diagnostics)
+        program = _verified_rop_dir_program()
         ensure = program.externs["obj.ListEnsureRoom"]
         eff_map = {e.effect: set(e.fields) for e in ensure.contract.effects}
         self.assertEqual(eff_map[rop_jit_ops.Effect.reads], {"List.size", "List.allocated"})
@@ -701,8 +724,7 @@ class TraceOpMetadataTests(unittest.TestCase):
         self.assertTrue(aspects & rop_jit_ops.Aspect.DCE_ROOT)
 
     def test_field_heap_class_and_op_writes_heap_table(self):
-        program = rop_verify.load(rop_check.source_files())
-        self.assertFalse(program.diagnostics)
+        program = _verified_source_program()
         HC = rop_jit_ops.HeapClass
         all_fields = rop_jit_ops.fields(program)
         field_hc = [rop_jit_ops.field_heap_class(lay, f) for lay, f in all_fields]

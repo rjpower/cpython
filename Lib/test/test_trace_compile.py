@@ -21,6 +21,7 @@ import textwrap
 import unittest
 
 from test import support, test_tools
+from test._pyjit_worker import WorkerPool
 from test.support import import_helper, script_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
@@ -243,13 +244,24 @@ def chained_loop(n):
 """
 
 
-def child(source):
+_WORKERS = WorkerPool()
+
+
+def tearDownModule():
+    _WORKERS.close_all()
+
+
+def child(source, *, isolated=False):
     """Run source after PRELUDE in a child; it prints one literal"""
     script = (textwrap.dedent(PRELUDE) + CALL_CHAINS + NO_SIDES +
               textwrap.dedent(source))
-    res = script_helper.assert_python_ok(
-        "-c", script, PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
-    return ast.literal_eval(res.out.decode().splitlines()[-1])
+    if isolated:
+        res = script_helper.assert_python_ok(
+            "-c", script, PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
+        return ast.literal_eval(res.out.decode().splitlines()[-1])
+    worker = _WORKERS.get({"PYTHON_JIT": "always", "PYTHON_TRACE": "always"})
+    lines, _ = worker.run(script)
+    return ast.literal_eval(lines[-1])
 
 
 def probe(call):

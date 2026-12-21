@@ -249,7 +249,7 @@ class BackendTests(unittest.TestCase):
 
     def check(self, call, expected):
         fn, _, args = call.partition("(")
-        out = child(BACKEND + f"print(repr(compiled({fn}, {args[:-1]})))")
+        out = child(BACKEND + f"print(repr(compiled({fn}, {args[:-1]})))", isolated=True)
         self.assertEqual(out["result"], expected)
         self.assertNotIn("backend", out["aborts"])
         self.assertIn(True, out["traces"], out)

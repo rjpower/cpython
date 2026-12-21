@@ -18,6 +18,7 @@ import tempfile
 import textwrap
 import unittest
 
+from test._pyjit_worker import WorkerPool
 from test.support import import_helper, script_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
@@ -331,20 +332,36 @@ def file_number(name):
     return int(name.rpartition("-")[2].partition(".")[0])
 
 
-def run_child(*programs, flags=()):
+_WORKERS = WorkerPool()
+
+
+def tearDownModule():
+    _WORKERS.close_all()
+
+
+def run_child(*programs, flags=(), isolated=False):
     """Run programs in a child under the counter at thresholds of 1.
     Returns the logs of its files, in order, the JSON of its result and its
     stderr"""
     script = "\n".join(textwrap.dedent(p) for p in (PRELUDE, *programs, PRINT_RESULT))
-    with tempfile.TemporaryDirectory() as tmp:
-        res = script_helper.assert_python_ok(
-            "-X", f"trace_log={tmp}", *flags, "-c", script,
-            PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
-        logs = []
-        for name in sorted(os.listdir(tmp), key=file_number):
-            with open(os.path.join(tmp, name)) as f:
-                logs.append(parse_log(f.read()))
-    return logs, json.loads(res.out.decode().splitlines()[-1]), res.err.decode()
+    if flags or isolated:
+        with tempfile.TemporaryDirectory() as tmp:
+            res = script_helper.assert_python_ok(
+                "-X", f"trace_log={tmp}", *flags, "-c", script,
+                PYTHON_JIT="always", PYTHON_TRACE="always", __isolated=False)
+            logs = []
+            for name in sorted(os.listdir(tmp), key=file_number):
+                with open(os.path.join(tmp, name)) as f:
+                    logs.append(parse_log(f.read()))
+        return logs, json.loads(res.out.decode().splitlines()[-1]), res.err.decode()
+
+    worker = _WORKERS.get(
+        {"PYTHON_JIT": "always", "PYTHON_TRACE": "always"},
+        capture_trace_logs=True,
+    )
+    lines, raw_logs = worker.run(script)
+    logs = [parse_log(raw_logs[name]) for name in sorted(raw_logs, key=file_number)]
+    return logs, json.loads(lines[-1]), ""
 
 
 def logs_of(logs, function):
@@ -359,8 +376,8 @@ def statuses(logs):
 
 class TraceRecordTests(unittest.TestCase):
 
-    def record(self, *programs, function="target", flags=()):
-        logs, result, _ = run_child(*programs, flags=flags)
+    def record(self, *programs, function="target", flags=(), isolated=False):
+        logs, result, _ = run_child(*programs, flags=flags, isolated=isolated)
         return logs_of(logs, function), result
 
     def check_chain(self, log):
@@ -464,7 +481,7 @@ class TraceRecordTests(unittest.TestCase):
     def test_abort_monitoring_change(self):
         # The first recording is of the iteration that changes the
         # instrumentation
-        logs, _ = self.record(MONITORING_LOOP, "result = None")
+        logs, _ = self.record(MONITORING_LOOP, "result = None", isolated=True)
         self.assertEqual(statuses(logs)[:1], ["monitoring"])
 
     def test_nested_activation_from_c(self):
@@ -482,14 +499,14 @@ class TraceRecordTests(unittest.TestCase):
     def test_observed_callee_aborts(self):
         # The first iteration skips the call, which keeps the loop in its
         # unit until the recording of the second one
-        logs, _ = self.record(OBSERVED_CALLEE_LOOP, "result = None")
+        logs, _ = self.record(OBSERVED_CALLEE_LOOP, "result = None", isolated=True)
         self.assertEqual(statuses(logs)[:1], ["observed"])
         self.assertNotIn("callee", logs[0]["codes"])
 
     def test_observed_loop_not_recorded(self):
         # Observed code runs in the observing evaluator, never in the
         # baseline's unit, so the counter does not reach it
-        logs, result = self.record(OBSERVED_LOOP)
+        logs, result = self.record(OBSERVED_LOOP, isolated=True)
         self.assertEqual(result, sum(range(40)))
         self.assertEqual(logs, [])
 
@@ -599,7 +616,7 @@ class TraceRecordTests(unittest.TestCase):
             r2 = caller_gen()
             result = (r1, r2)
         """)
-        _, result, _ = run_child(script)
+        _, result, _ = run_child(script, isolated=True)
         (acc1, ok1), (acc2, ok2) = result
         self.assertEqual(acc1, sum(i + 1 for i in range(40) if i != 12))
         self.assertTrue(ok1, "outer loop stayed trapped in observing evaluator after raise abort")

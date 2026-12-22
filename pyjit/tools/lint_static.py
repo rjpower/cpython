@@ -144,6 +144,8 @@ GENERIC_COMPILER_GLOBS = (
     "Python/jit/ir/*.c",
     "Python/jit/target/*.c",
     "Python/jit/method/*.c",
+    "Python/jit/method/lower/*.c",
+    "Python/jit/method/runtime/*.c",
     "Python/jit/method/passes/*.c",
     "Python/jit/trace/*.c",
     "Python/jit/trace/passes/*.c",
@@ -276,6 +278,9 @@ _STYLE_C_H_GLOBS = (
     "Python/jit/method/*.c",
     "Python/jit/method/*.h",
     "Python/jit/method/api/*.h",
+    "Python/jit/method/lower/*.c",
+    "Python/jit/method/lower/*.h",
+    "Python/jit/method/runtime/*.c",
     "Python/jit/method/passes/*.c",
     "Python/jit/trace/*.c",
     "Python/jit/trace/*.h",
@@ -778,10 +783,16 @@ def _pipeline_role(rel: str) -> str:
             and name in (
                 "expand.c", "expand.h", "inline.h", "inline_plan.c",
                 "inline_vframe.c", "inline_call.c", "plan.c",
-                "tpl_analyze.c", "special.h", "special_alloc.c",
-                "special_attr.c", "special_containers.c",
-                "special_intrinsics.c", "special_calls.c",
+                "tpl_analyze.c", "special.h",
             )
+        )
+        or (
+            rel.startswith("Python/jit/method/lower/")
+            and (name.endswith(".c") or name.endswith(".h"))
+        )
+        or (
+            rel.startswith("Python/jit/method/runtime/")
+            and name.endswith(".c")
         )
         or (
             rel.startswith("Python/jit/trace/")
@@ -1918,12 +1929,12 @@ _MIMALLOC_INTERNAL_RE = re.compile(
     r'|pages_free_direct|MI_SMALL_SIZE_MAX|MI_PAGES_DIRECT|MI_SMALL_PAGE_SIZE'
     r'|MI_SEGMENT_MASK|py_gen0_cards)\b)'
 )
-_MIMALLOC_JIT_ALLOWLIST = frozenset({"Python/jit/method/special_alloc.c"})
+_MIMALLOC_JIT_ALLOWLIST = frozenset({"Python/jit/method/lower/alloc.c"})
 
 
 def check_mimalloc_internals_boundary(repo: Path, cache: FileCache) -> list[Finding]:
     """Confine mimalloc internal headers and struct layouts inside Python/jit/
-    exclusively to Python/jit/method/special_alloc.c."""
+    exclusively to Python/jit/method/lower/alloc.c."""
     rule = "pj-mimalloc-internals-boundary"
     findings: list[Finding] = []
 
@@ -1951,7 +1962,7 @@ def check_mimalloc_internals_boundary(repo: Path, cache: FileCache) -> list[Find
                         confidence=1.00,
                         message=(
                             f"mimalloc internal `{m.group(0)}` leaked outside "
-                            f"Python/jit/method/special_alloc.c"
+                            f"Python/jit/method/lower/alloc.c"
                         ),
                     )
                 )
@@ -2292,7 +2303,8 @@ _RAW_COLD_CALL1_INIT_RE = re.compile(r"\.kind\s*=\s*_PyJIT_COLD_CALL1\b")
 
 def check_cold_call_via_helper(repo: Path, cache: FileCache) -> list[Finding]:
     """Ensure `_PyJIT_COLD_CALL1` entries are constructed exclusively via
-    `trace_push_cold_call1()` in `Python/jit/backends/x86_64/trace_lower.c`."""
+    `_PyJitCodegen_PushColdCall1()` in `Python/jit/target/backend.c` (or
+    `Python/jit/backends/x86_64/lower.c`)."""
     rule = "pj-cold-call-via-helper"
     findings: list[Finding] = []
     files = expand_globs(repo, ("Python/jit/**/*.c", "Python/jit/**/*.h"))
@@ -2308,7 +2320,7 @@ def check_cold_call_via_helper(repo: Path, cache: FileCache) -> list[Finding]:
                 continue
             if _RAW_COLD_CALL1_INIT_RE.search(line):
                 count += 1
-                if rel != "Python/jit/backends/x86_64/trace_lower.c" or count > 1:
+                if rel not in ("Python/jit/target/backend.c", "Python/jit/backends/x86_64/lower.c") or count > 1:
                     findings.append(
                         Finding(
                             path=rel,
@@ -2542,7 +2554,7 @@ def check_no_raw_cvalue_rop_helper(repo: Path, cache: FileCache) -> list[Finding
     rule = "pj-no-raw-cvalue-rop-helper"
     exempt = frozenset(
         {
-            "Python/jit/method/special_calls.c",
+            "Python/jit/method/lower/calls.c",
             "Python/jit/method/inline_vframe.c",
             "Python/jit/trace/expand_calls.c",
         }
@@ -3053,12 +3065,12 @@ _INLINE_VFRAME_DUP_TPL_RE = re.compile(
 
 
 def check_tpl_slot_bounds_and_homeops_boundary(repo: Path, cache: FileCache) -> list[Finding]:
-    """Enforce bounds-checked `tpl_slot` allocation in `special_*.c` (against
-    `MJ_EBB_MAX_TPL`) and forbid duplicating `_PyTRACE_TPL_{HOME,TAKE}_*`
+    """Enforce bounds-checked `tpl_slot` allocation in `Python/jit/method/lower/*.c`
+    (against `MJ_EBB_MAX_TPL`) and forbid duplicating `_PyTRACE_TPL_{HOME,TAKE}_*`
     handlers inside `inline_vframe.c` outside shared `MJHomeOps`."""
     rule = "pj-tpl-slot-bounds-and-homeops-boundary"
     findings: list[Finding] = []
-    for rel in expand_globs(repo, ("Python/jit/method/special_*.c",)):
+    for rel in expand_globs(repo, ("Python/jit/method/lower/*.c",)):
         if is_generated_file(rel, cache):
             continue
         noqa = cache.noqa(rel)
@@ -3549,6 +3561,7 @@ def check_method_use_walk_keeper_aware(repo: Path, cache: FileCache) -> list[Fin
     findings: list[Finding] = []
     globs = (
         "Python/jit/method/*.c",
+        "Python/jit/method/lower/*.c",
         "Python/jit/method/passes/*.c",
         "Python/jit/method/internal.h",
     )
@@ -3937,9 +3950,9 @@ def check_home_access_single_source(repo: Path, cache: FileCache) -> list[Findin
     findings: list[Finding] = []
     migrated = (
         "Python/jit/method/plan.c",
-        "Python/jit/method/special_alloc.c",
+        "Python/jit/method/lower/alloc.c",
         "Python/jit/method/codegen.c",
-        "Python/jit/method/special_calls.c",
+        "Python/jit/method/lower/calls.c",
         "Python/jit/method/passes/dom.c",
     )
     for rel in migrated:
@@ -3980,7 +3993,7 @@ def check_viter_edge_boundary(repo: Path, cache: FileCache) -> list[Finding]:
     and `_PyMethodOpt_BlockRemapEdges` (A05)."""
     rule = "pj-viter-edge-boundary"
     findings: list[Finding] = []
-    rel = "Python/jit/method/special_containers.c"
+    rel = "Python/jit/method/lower/viter.c"
     if not (repo / rel).is_file():
         return findings
     code_text = "\n".join(cache.code_lines(rel))
@@ -4353,7 +4366,8 @@ def check_hash_mix_unsigned_parity(repo: Path, cache: FileCache) -> list[Finding
     targets = (
         "Python/register_ops/tests.rop",
         "Python/jit/ir/intrinsic_emit.c",
-        "Python/jit/method/special_containers.c",
+        "Python/jit/method/lower/dict.c",
+        "Python/jit/method/lower/set.c",
         "Python/jit/method/inline_vframe.c",
         "Python/jit/method/expand.h",
     )
@@ -4413,7 +4427,7 @@ def check_set_linear_probes_macro(repo: Path, cache: FileCache) -> list[Finding]
     targets = (
         "Python/register_ops/tests.rop",
         "Python/jit/ir/intrinsic_emit.c",
-        "Python/jit/method/special_containers.c",
+        "Python/jit/method/lower/set.c",
         "Python/jit/method/inline_vframe.c",
     )
     for rel in targets:
@@ -4775,6 +4789,9 @@ def check_single_frame_observer_api(repo: Path, cache: FileCache) -> list[Findin
         (
             "Python/jit/method/*.c",
             "Python/jit/method/*.h",
+            "Python/jit/method/lower/*.c",
+            "Python/jit/method/lower/*.h",
+            "Python/jit/method/runtime/*.c",
             "Python/jit/method/passes/*.c",
         ),
     )
@@ -4873,7 +4890,7 @@ def check_compact_unpack_drain_boundary(repo: Path, cache: FileCache) -> list[Fi
     coalesced logical unpack words (P0-17)."""
     rule = "pj-compact-unpack-drain-boundary"
     findings: list[Finding] = []
-    rel = "Python/jit/method/special_containers.c"
+    rel = "Python/jit/method/runtime/unpack.c"
     if not (repo / rel).is_file():
         return findings
     lines = cache.code_lines(rel)

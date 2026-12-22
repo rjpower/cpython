@@ -201,6 +201,28 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
     mj_dom_record_guard_facts(st, cond);
 }
 
+typedef struct {
+    MJDomBlockState *st;
+    uint32_t k;
+    int pat_from_in;
+} MJDomReplaceCtx;
+
+static int
+mj_dom_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
+{
+    const MJDomReplaceCtx *rc = (const MJDomReplaceCtx *)ctx;
+    MJDomBlockState *st = rc->st;
+    uint32_t k = rc->k;
+    mj_replace_ref(st->b, (_PyJitRef)k, ref);
+    mj_erase_ins(st->b->ir, k);
+    st->rf[k] = st->rf[ref];
+    st->rtp[k] = st->rtp[ref];
+    st->runc[k] = st->runc[ref];
+    st->rfrom_in[k] = st->rfrom_in[ref] | (uint8_t)rc->pat_from_in;
+    *out_ref = ref;
+    return 1;
+}
+
 /* Try applying declarative rules.rop pattern simplification in place during
  * dominator-tree fact propagation.  Returns 1 if instruction k was eliminated
  * or replaced by a constant (caller should return early), else 0. */
@@ -262,80 +284,26 @@ mj_dom_try_simplify_ins(MJDomBlockState *st, uint32_t k,
     if (!_PyJitSimplify_Pattern(ir, ins, pa, &fq, &rw)) {
         return 0;
     }
-    if (rw.kind == _PyJIT_REWRITE_REF && rw.ref < k &&
-        ir->ins[rw.ref].rep == ins->rep)
+    MJDomReplaceCtx rctx = {st, k, pat_from_in};
+    _PyJitRef out_ref = _PyJIT_NO_REF;
+    if (_PyJitSimplify_ApplyInPlace(ir, k, &rw, mj_dom_rw_replace_ref,
+                                    &rctx, NULL, &out_ref) != 1)
     {
-        mj_replace_ref(b, (_PyJitRef)k, rw.ref);
-        mj_erase_ins(ir, k);
-        st->rf[k] = st->rf[rw.ref];
-        st->rtp[k] = st->rtp[rw.ref];
-        st->runc[k] = st->runc[rw.ref];
-        st->rfrom_in[k] = st->rfrom_in[rw.ref] | (uint8_t)pat_from_in;
-        *changed = 1;
-        if (pat_from_in) {
-            *used_in = 1;
-        }
-        return 1;
+        return 0;
     }
-    if (rw.kind == _PyJIT_REWRITE_CONST && rw.rep == ins->rep) {
-        ir->ins[k] = (_PyJitIns){
-            .op = _PyJIT_OP_trace_Const,
-            .rep = rw.rep,
-            .nargs = 0,
-            .own = _PyJIT_OWN_NONE,
-            .keeper = _PyJIT_NO_REF,
-            .snap = _PyJIT_NO_SNAP,
-            .field = _PyJIT_FIELD_COUNT,
-            .imm = rw.imm,
-        };
-        if (rw.rep == _PyJIT_REP_WORD) {
-            const void *tp = NULL;
-            st->rf[k] = _PyMethodOpt_DomImmediateWordFacts(rw.imm, &tp);
-            mj_dom_set_rtp(st, (_PyJitRef)k, tp);
-            if (st->rf[k] & _PyJIT_FACTS_UNCOUNTED) {
-                st->runc[k] = 1;
-            }
-        }
-        *changed = 1;
-        if (pat_from_in) {
-            *used_in = 1;
-        }
-        return 1;
-    }
-    if (rw.kind == _PyJIT_REWRITE_OPS && rw.nops == 1 &&
-        rw.ops[0].rep == ins->rep && rw.ops[0].nargs <= ins->nargs)
-    {
-        const _PyJitRewriteOp *o = &rw.ops[0];
-        for (uint8_t j = 0; j < o->nargs; j++) {
-            if (o->args[j] >= k) {
-                return 0;
-            }
-        }
-        _PyJitIns *mins = &ir->ins[k];
-        _PyJitRef *dst = &ir->operands[mins->args];
-        int same = (mins->op == o->op && mins->nargs == o->nargs &&
-                    mins->field == _PyJIT_FIELD_COUNT && mins->imm == 0);
-        for (uint8_t j = 0; same && j < o->nargs; j++) {
-            if (dst[j] != o->args[j]) {
-                same = 0;
-            }
-        }
-        if (same) {
-            return 0;
-        }
-        mins->op = o->op;
-        mins->field = _PyJIT_FIELD_COUNT;
-        mins->imm = 0;
-        mins->nargs = o->nargs;
-        for (uint8_t j = 0; j < o->nargs; j++) {
-            dst[j] = o->args[j];
-        }
-        *changed = 1;
-        if (pat_from_in) {
-            *used_in = 1;
+    if (rw.kind == _PyJIT_REWRITE_CONST && rw.rep == _PyJIT_REP_WORD) {
+        const void *tp = NULL;
+        st->rf[k] = _PyMethodOpt_DomImmediateWordFacts(rw.imm, &tp);
+        mj_dom_set_rtp(st, (_PyJitRef)k, tp);
+        if (st->rf[k] & _PyJIT_FACTS_UNCOUNTED) {
+            st->runc[k] = 1;
         }
     }
-    return 0;
+    *changed = 1;
+    if (pat_from_in) {
+        *used_in = 1;
+    }
+    return rw.kind != _PyJIT_REWRITE_OPS;
 }
 
 /* Apply slot/heap/owner effect invalidations for instruction k after its

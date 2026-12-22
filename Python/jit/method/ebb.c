@@ -897,43 +897,46 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
 }
 
 static _PyJitRef
-be_apply_rewrite(MJBlockEmit *be, const _PyJitRewrite *rw)
+be_rewrite_const(void *ctx, uint8_t rep, int64_t val)
 {
-    if (rw->kind == _PyJIT_REWRITE_REF) {
-        return rw->ref;
+    return _PyMethodJit_BeConst((MJBlockEmit *)ctx, rep, val);
+}
+
+static _PyJitRef
+be_rewrite_emit(void *ctx, const _PyJitIns *ins, const _PyJitRef *args)
+{
+    return _PyMethodJit_BeEmitOp((MJBlockEmit *)ctx, ins->op, ins->rep,
+                                 ins->field, ins->imm, args, ins->nargs);
+}
+
+static int
+be_rewrite_can_apply(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins)
+{
+    (void)rw;
+    MJBlockEmit *be = (MJBlockEmit *)ctx;
+    if (be->m->failed) {
+        return -1;
     }
-    if (rw->kind == _PyJIT_REWRITE_CONST) {
-        return _PyMethodJit_BeConst(be, rw->rep, rw->imm);
+    const _PyJitIR *ir = be_block(be)->ir;
+    if (ir->error) {
+        return -1;
     }
-    if (rw->kind == _PyJIT_REWRITE_OPS) {
-        _PyJitRef prev = _PyJIT_NO_REF;
-        for (uint8_t s = 0; s < rw->nops; s++) {
-            const _PyJitRewriteOp *o = &rw->ops[s];
-            _PyJitRef op_args[_PyJIT_MAX_ARGS];
-            for (uint8_t i = 0; i < o->nargs; i++) {
-                if (o->args[i] == _PyJIT_REWRITE_TEMP0) {
-                    op_args[i] = prev;
-                }
-                else if (o->args[i] == _PyJIT_REWRITE_IMM) {
-                    op_args[i] = _PyMethodJit_BeConst(be, o->const_rep[i],
-                                                      o->const_val[i]);
-                }
-                else {
-                    op_args[i] = o->args[i];
-                }
-                if (op_args[i] == _PyJIT_NO_REF) {
-                    return _PyJIT_NO_REF;
-                }
-            }
-            prev = _PyMethodJit_BeEmitOp(be, o->op, o->rep, _PyJIT_FIELD_COUNT,
-                                         0, op_args, o->nargs);
-            if (prev == _PyJIT_NO_REF) {
-                return _PyJIT_NO_REF;
-            }
-        }
-        return prev;
+    if (need_ins > 0 && ir->nins + need_ins > _PyJIT_MAX_INS) {
+        return 0;
     }
-    return _PyJIT_NO_REF;
+    return 1;
+}
+
+static int
+be_apply_rewrite(MJBlockEmit *be, const _PyJitRewrite *rw, _PyJitRef *out_ref)
+{
+    const JitRewriteSink sink = {
+        .ctx = be,
+        .constant = be_rewrite_const,
+        .emit = be_rewrite_emit,
+        .can_apply = be_rewrite_can_apply,
+    };
+    return _PyJitSimplify_ApplyRewriteInline(rw, &sink, out_ref);
 }
 
 /* Try to fold / CSE an op within the current EBB; returns _PyJIT_NO_REF if not folded. */
@@ -957,7 +960,14 @@ _PyMethodJit_BeTryFoldOp(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t fie
         _PyJitFactQuery fq = {mj_ebb_fact_query, be, NULL};
         _PyJitRewrite rw;
         if (_PyJitSimplify_Pattern(ir, &proto, args, &fq, &rw)) {
-            return be_apply_rewrite(be, &rw);
+            _PyJitRef out = _PyJIT_NO_REF;
+            int rc = be_apply_rewrite(be, &rw, &out);
+            if (rc == 1) {
+                return out;
+            }
+            if (rc < 0) {
+                return _PyJIT_NO_REF;
+            }
         }
     }
 

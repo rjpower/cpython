@@ -1,15 +1,19 @@
 /*
  * Target-agnostic constant folding, pure-op evaluation, comparison
- * inversion, and declarative pattern matching (_PyJitSimplify_Pattern)
- * shared by Method JIT and Trace JIT.
+ * inversion, declarative pattern matching (_PyJitSimplify_Pattern), and
+ * atomic rewrite application (_PyJitSimplify_ApplyRewrite) shared by
+ * Method JIT and Trace JIT.
  *
  * Evaluates constant arithmetic and pure single-case ops matching backend
  * semantics, evaluates test ops against an optional _PyJitFactQueryFn
- * oracle (_PyJitFold_TestByFacts), and matches generated rules from
- * lib/rules.rop without mutating the IR or overwriting *out on a miss.
+ * oracle (_PyJitFold_TestByFacts), matches generated rules from
+ * lib/rules.rop without mutating the IR or overwriting *out on a miss,
+ * and applies _PyJitRewrite descriptors through a zero-allocation
+ * JitRewriteSink with pre-flight validation and optional rollback so
+ * multi-op rewrites are atomic.
  *
- * Applying rewrites to CFGs or trace rewrite queues lives in method/ and
- * trace/passes/.
+ * Pass scheduling and frontend-specific sink adapters live in method/
+ * and trace/passes/.
  */
 
 #ifndef Py_JIT_IR_API_SIMPLIFY_H
@@ -112,6 +116,130 @@ PyAPI_FUNC(int) _PyJitSimplify_Pattern(const _PyJitIR *ir,
                                        const _PyJitRef *args,
                                        const _PyJitFactQuery *fq,
                                        _PyJitRewrite *out);
+
+/* JitRewriteSink capability flags. */
+#define _PyJIT_REWRITE_F_NO_IMM     (1u << 0) /* reject _PyJIT_REWRITE_IMM in OPS */
+#define _PyJIT_REWRITE_F_REF_LIMIT  (1u << 1) /* require existing SSA refs < ref_limit */
+
+/* Zero-allocation consumer sink for _PyJitSimplify_ApplyRewrite().
+ * Unneeded optional callbacks and fields may be left zero-initialized. */
+typedef struct {
+    void *ctx;
+    /* Emit or materialize a constant of (rep, value); NULL if unsupported. */
+    _PyJitRef (*constant)(void *ctx, uint8_t rep, int64_t value);
+    /* Emit or materialize one pure op with args[0..ins->nargs-1]; NULL if unsupported. */
+    _PyJitRef (*emit)(void *ctx, const _PyJitIns *ins, const _PyJitRef *args);
+    /* Optional hook for _PyJIT_REWRITE_REF (e.g. in-place replacement).
+     * When NULL, _PyJIT_REWRITE_REF yields the resolved ref directly.
+     * Returns 1 applied (writing *out_ref), 0 declined, -1 error. */
+    int (*replace_ref)(void *ctx, _PyJitRef ref, _PyJitRef *out_ref);
+    /* Optional pre-flight check invoked BEFORE any mutation with the exact
+     * number of constant + op emissions required (`need_ins`).
+     * Returns 1 allowed, 0 declined (zero mutation), -1 error. */
+    int (*can_apply)(void *ctx, const _PyJitRewrite *rw, uint32_t need_ins);
+    /* Optional checkpoint/rollback pair restoring consumer state if a later
+     * constant/emit callback fails mid-rewrite. */
+    uint32_t (*checkpoint)(void *ctx);
+    void (*rollback)(void *ctx, uint32_t mark);
+    /* Optional remapping table for existing SSA refs (requires ref_limit). */
+    const _PyJitRef *ref_map;
+    /* Exclusive upper bound for existing SSA refs when ref_map != NULL or
+     * _PyJIT_REWRITE_F_REF_LIMIT is set. */
+    uint32_t ref_limit;
+    /* Maximum rw->nops accepted for _PyJIT_REWRITE_OPS (0 defaults to 2). */
+    uint8_t max_ops;
+    /* Bitmask of _PyJIT_REWRITE_F_* flags. */
+    uint8_t flags;
+} JitRewriteSink;
+
+/* Validate a _PyJitRewrite against `sink` capabilities and ref bounds without
+ * mutating IR or invoking mutating callbacks.  On return 1, writes the exact
+ * count of constant + op emissions to `*out_need_ins` (when non-NULL).
+ * Returns: 1 = supported, 0 = declined/unsupported, -1 = malformed. */
+PyAPI_FUNC(int) _PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
+                                               const JitRewriteSink *sink,
+                                               uint32_t *out_need_ins);
+
+/* Atomically apply `rw` through `sink`.  Validates structure, sink limits,
+ * ref bounds, and `can_apply` BEFORE mutating IR, and invokes `rollback` if
+ * a multi-op emission fails partway through.
+ * Returns: 1 = applied (*out_ref set), 0 = declined (zero mutation), -1 = error. */
+PyAPI_FUNC(int) _PyJitSimplify_ApplyRewrite(const _PyJitRewrite *rw,
+                                            const JitRewriteSink *sink,
+                                            _PyJitRef *out_ref);
+
+/* In-place JitRewriteSink adapter over _PyJitSimplify_ApplyRewrite() for passes
+ * that rewrite instruction `k` of `ir` without inserting new instructions:
+ *   - REF: validates ref < k and matching rep, then invokes `replace_ref`.
+ *   - CONST: validates matching rep and overwrites ir->ins[k] as trace.Const.
+ *   - OPS: validates 1-op without inline IMM, matching rep, nargs <= ins->nargs,
+ *     args < k, and non-identity (setting *out_was_same = 1 on identity), then
+ *     rewrites ir->ins[k] and its operands in place.
+ * Rejects 2-op and inline-IMM rewrites atomically (returns 0, zero mutation). */
+PyAPI_FUNC(int) _PyJitSimplify_ApplyInPlace(_PyJitIR *ir, uint32_t k,
+                                            const _PyJitRewrite *rw,
+                                            int (*replace_ref)(void *ctx,
+                                                               _PyJitRef ref,
+                                                               _PyJitRef *out_ref),
+                                            void *ctx,
+                                            int *out_was_same,
+                                            _PyJitRef *out_ref);
+
+/* Inline hot-path wrapper avoiding indirect-call overhead for single-ref and
+ * constant rewrites when `sink` is a local constant literal; delegates
+ * multi-op rewrites and error cases to _PyJitSimplify_ApplyRewrite(). */
+static inline int
+_PyJitSimplify_ApplyRewriteInline(const _PyJitRewrite *rw,
+                                  const JitRewriteSink *sink,
+                                  _PyJitRef *out_ref)
+{
+    if (rw == NULL || sink == NULL || out_ref == NULL) {
+        return -1;
+    }
+    if (rw->kind == _PyJIT_REWRITE_REF) {
+        if (rw->ref >= _PyJIT_REWRITE_IMM) {
+            return -1;
+        }
+        if (((sink->flags & _PyJIT_REWRITE_F_REF_LIMIT) != 0 ||
+             sink->ref_map != NULL) && rw->ref >= sink->ref_limit)
+        {
+            return 0;
+        }
+        if (sink->can_apply != NULL) {
+            int ok = sink->can_apply(sink->ctx, rw, 0);
+            if (ok <= 0) {
+                return ok;
+            }
+        }
+        _PyJitRef mapped = (sink->ref_map != NULL) ? sink->ref_map[rw->ref] : rw->ref;
+        if (mapped == _PyJIT_NO_REF) {
+            return -1;
+        }
+        if (sink->replace_ref != NULL) {
+            return sink->replace_ref(sink->ctx, mapped, out_ref);
+        }
+        *out_ref = mapped;
+        return 1;
+    }
+    if (rw->kind == _PyJIT_REWRITE_CONST) {
+        if (sink->constant == NULL) {
+            return 0;
+        }
+        if (sink->can_apply != NULL) {
+            int ok = sink->can_apply(sink->ctx, rw, 1);
+            if (ok <= 0) {
+                return ok;
+            }
+        }
+        _PyJitRef r = sink->constant(sink->ctx, rw->rep, rw->imm);
+        if (r == _PyJIT_NO_REF) {
+            return -1;
+        }
+        *out_ref = r;
+        return 1;
+    }
+    return _PyJitSimplify_ApplyRewrite(rw, sink, out_ref);
+}
 
 /* Whether op is a signed integer/pointer comparison eligible for EBB CSE. */
 PyAPI_FUNC(int) _PyJitFold_IsCompareOp(uint16_t op);

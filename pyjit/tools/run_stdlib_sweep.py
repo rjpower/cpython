@@ -1023,11 +1023,13 @@ def run_mode_sweep(
             sharded_phase_s = time.monotonic() - shard_t0
 
         # Phase B: Remaining tests via libregrtest -j <jobs> --prioritize=...
+        # Pass remaining_tests as positional arguments rather than `-f <file>`:
+        # libregrtest's `--fromfile` parser regex-extracts top-level test_* names
+        # from dotted submodules (e.g. `test.test_asyncio.test_tasks` -> `test_asyncio`),
+        # which silently duplicates full packages 10-35x!
         if remaining_tests:
             main_t0 = time.monotonic()
             prioritized = compute_prioritized_list(remaining_tests)
-            fromfile = tmp_dir / "remaining_tests.txt"
-            fromfile.write_text("\n".join(remaining_tests) + "\n", encoding="utf-8")
 
             regrtest_cmd = [
                 str(python_path),
@@ -1035,12 +1037,11 @@ def run_mode_sweep(
                 "test",
                 f"-j{jobs}",
                 f"--timeout={test_timeout_s}",
-                "-f",
-                str(fromfile),
             ]
             if prioritized:
                 regrtest_cmd.append("--prioritize=" + ",".join(prioritized))
             regrtest_cmd.extend(extra_regrtest_args)
+            regrtest_cmd.extend(remaining_tests)
 
             cmd = scoped_command(
                 scope_timeout_s,

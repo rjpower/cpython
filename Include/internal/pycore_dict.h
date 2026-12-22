@@ -809,13 +809,17 @@ _Py_DECREF_BUILTINS(PyObject *op)
 }
 #endif
 
-static inline bool
+PYJIT_EXTERN(bool)
 _PyDict_HintedValuePresent(const PyDictObject *d,
-                           const PyDictUnicodeEntry *e, uint32_t i)
+                           const PyDictUnicodeEntry *e, uint32_t i);
+static inline Py_ALWAYS_INLINE bool
+_PyDict_HintedValuePresent_inline(const PyDictObject *d,
+                                  const PyDictUnicodeEntry *e, uint32_t i)
 {
     PyValue v = d->ma_values != NULL ? d->ma_values->values[i] : e->me_value;
     return !PyValue_IsNull(v);
 }
+#define _PyDict_HintedValuePresent(...) _PyDict_HintedValuePresent_inline(__VA_ARGS__)
 
 /* Direct dict(*args, **kwargs) fast path for exact-dict kwargs with exact
  * Unicode keys (Objects/dictobject.c). Returns 1 if handled (result or

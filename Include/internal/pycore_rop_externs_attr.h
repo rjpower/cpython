@@ -57,22 +57,29 @@ _PyRop_SuperLookupExplicitObserved(PyThreadState *tstate, _PyInterpreterFrame *f
                                    PyValueBorrow global_super, PyValueBorrow cls,
                                    PyValueBorrow self, PyObject *name);
 
-static inline bool
-_PyRop_SuperBuiltinReady(PyValueBorrow sup, PyValueBorrow cls)
+PYJIT_EXTERN(bool)
+_PyRop_SuperBuiltinReady(PyValueBorrow sup, PyValueBorrow cls);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_SuperBuiltinReady_inline(PyValueBorrow sup, PyValueBorrow cls)
 {
     return _PyRop_IsObject(sup) && _PyRop_IsObject(cls)
         && PyValue_AsKnownObjectBorrow(sup) == (PyObject *)&PySuper_Type
         && PyType_Check(PyValue_AsKnownObjectBorrow(cls));
 }
+#define _PyRop_SuperBuiltinReady(...) _PyRop_SuperBuiltinReady_inline(__VA_ARGS__)
 
-static inline int
+PYJIT_EXTERN(int)
 _PyRop_ClassifySuper(PyValueBorrow sup, PyValueBorrow cls, _PyInstr *site,
-                     const _PyFbUnary *fb)
+                     const _PyFbUnary *fb);
+static inline Py_ALWAYS_INLINE int
+_PyRop_ClassifySuper_inline(PyValueBorrow sup, PyValueBorrow cls, _PyInstr *site,
+                            const _PyFbUnary *fb)
 {
     (void)site;
     (void)fb;
-    return _PyRop_SuperBuiltinReady(sup, cls) ? 0 : 1;
+    return _PyRop_SuperBuiltinReady_inline(sup, cls) ? 0 : 1;
 }
+#define _PyRop_ClassifySuper(...) _PyRop_ClassifySuper_inline(__VA_ARGS__)
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_SuperLookupBuiltin(PyValueBorrow global_super, PyValueBorrow cls,
@@ -84,48 +91,15 @@ _PyRop_SuperLookupBuiltinMethod(PyValueBorrow global_super, PyValueBorrow cls,
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_LookupSpecial(PyValueBorrow obj, uint32_t which, PyValue *self);
 
-static inline bool
-_PyRop_ValuesSlotReady(PyObject *o, _PyAttrRecipe r)
-{
-    if (!PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset))) {
-        return true;
-    }
-    return !_PyAttr_ShapeTransitionMissing(o, r);
-}
+PYJIT_EXTERN(bool)
+_PyRop_ValuesSlotReady(PyObject *o, _PyAttrRecipe r);
 
-static inline void
-_PyRop_MaybeAppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue old)
-{
-    if (PyValue_IsNull(old)) {
-        _PyAttr_AppendValuesSlot(owner, r);
-    }
-}
+PYJIT_EXTERN(void)
+_PyRop_MaybeAppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue old);
 
-static inline bool
+PYJIT_EXTERN(bool)
 _PyRop_StoreHintedLocked(PyValueBorrow owner, PyObject *name,
-                         _PyAttrRecipe r, PyValueBorrow x, PyValue *old)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyDictObject *dict = _PyObject_GetManagedDict(o);
-    if (dict == NULL || !LOCK_OBJECT(dict)) {
-        return false;
-    }
-    if (!_PyAttr_InstanceVersion(o, r) || !_PyAttr_HintStoreReady(o, name, r)) {
-        UNLOCK_OBJECT(dict);
-        return false;
-    }
-#ifdef _Py_NO_GC_HEAD
-    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(dict) &&
-                    PyValue_IsObject(x) &&
-                    _PyObject_GC_MAY_BE_TRACKED(PyValue_AsKnownObjectBorrow(x))))
-    {
-        _PyObject_GC_TRACK(dict);
-    }
-#endif
-    *old = _PyAttr_StoreHinted(owner, r, x);
-    UNLOCK_OBJECT(dict);
-    return true;
-}
+                         _PyAttrRecipe r, PyValueBorrow x, PyValue *old);
 
 PyAPI_FUNC(PyValue)
 _PyRop_SuperMethod(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site,
@@ -147,40 +121,12 @@ _PyRop_SuperMethodExplicitObserved(PyThreadState *tstate, _PyInterpreterFrame *f
 /* getattr.rop */
 PyAPI_FUNC(bool) _PyAttr_PolyInstanceReady(_PyInstr *site, const _PyFbAttr *fb);
 
-static inline bool
+PYJIT_EXTERN(bool)
 _PyAttr_PolyInstance(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
-                     PyObject *o, _PyAttrRecipe *out)
-{
-    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
-    if (version == 0 || fb->h.poly == 0) {
-        return false;
-    }
-    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
-    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
-        if (poly->type_version[i] == version &&
-            (poly->handler[i] == ROP_HANDLER_GetAttr_Shape ||
-             poly->handler[i] == ROP_HANDLER_GetAttr_Instance))
-        {
-            out->type_version = version;
-            out->aux = 0;
-            out->offset = poly->index[i];
-            out->read_kind = 0;
-            out->values_layout = true;
-            return true;
-        }
-    }
-    return false;
-}
+                     PyObject *o, _PyAttrRecipe *out);
 
-static inline bool
-_PyAttr_FrameReady(PyThreadState *tstate, _PyAttrRecipe r)
-{
-    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(
-        _PyValueGuarded_LoadObject(r.class_value));
-    return func->func_version == r.aux &&
-        _PyThreadState_HasStackSpace(
-            tstate, ((PyCodeObject *)func->func_code)->co_framesize);
-}
+PYJIT_EXTERN(bool)
+_PyAttr_FrameReady(PyThreadState *tstate, _PyAttrRecipe r);
 
 static inline _PyInterpreterFrame *
 _PyAttr_PushFunction(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -195,72 +141,20 @@ _PyAttr_PushFunction(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return pushed;
 }
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyAttr_PushProperty(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                     PyValue owner, _PyAttrRecipe r)
-{
-    return _PyAttr_PushFunction(
-        tstate, frame, owner,
-        PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value)),
-        NULL);
-}
+                     PyValue owner, _PyAttrRecipe r);
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyAttr_PushGetattribute(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                         PyValue owner, PyObject *name, _PyAttrRecipe r)
-{
-    return _PyAttr_PushFunction(
-        tstate, frame, owner,
-        PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value)),
-        name);
-}
+                         PyValue owner, PyObject *name, _PyAttrRecipe r);
 
-static inline bool
-_PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *name)
-{
-    if (!_PyRop_IsObject(owner) || IS_PEP523_HOOKED(tstate) ||
-        !_PyRop_RecursionBudget(tstate, tstate->current_frame))
-    {
-        return false;
-    }
-    PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-    PyTypeObject *type = Py_TYPE(owner_o);
-    bool getattribute;
-    uint8_t attr_flags = FT_ATOMIC_LOAD_UINT8(type->_tp_attr_flags);
-    if (attr_flags & _Py_TPATTR_NO_FRAME_TARGET) {
-        assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
-        return false;
-    }
-    if ((attr_flags & _Py_TPATTR_PROP_BLOOM) && PyUnicode_CheckExact(name)) {
-        Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
-        if (hash != -1 &&
-            (FT_ATOMIC_LOAD_UINT32_RELAXED(type->_tp_prop_bloom) &
-             _PyType_PropBloomBit(hash)) == 0)
-        {
-            assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
-            return false;
-        }
-    }
-    if (!_PyAttr_FrameTargetPossible(owner_o, name)) {
-        assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
-        return false;
-    }
-    PyObject *func = _PyAttr_FrameTarget(owner_o, name, &getattribute);
-    return func != NULL && _PyThreadState_HasStackSpace(
-        tstate, ((PyCodeObject *)((PyFunctionObject *)func)->func_code)->co_framesize);
-}
+PYJIT_EXTERN(bool)
+_PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *name);
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue owner, PyObject *name)
-{
-    bool getattribute;
-    PyObject *func = _PyAttr_FrameTarget(PyValue_AsKnownObjectBorrow(owner), name,
-                                         &getattribute);
-    assert(func != NULL);
-    return _PyAttr_PushFunction(tstate, frame, owner, func,
-                                getattribute ? name : NULL);
-}
+                  PyValue owner, PyObject *name);
 
 #ifdef __cplusplus
 }

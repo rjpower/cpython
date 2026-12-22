@@ -1122,11 +1122,14 @@ _PyThreadState_PushFrameUncheckedFrom(PyThreadState *tstate, int nslots, int fir
 /* Push a contiguous [header | slots[0..nslots-1]] frame onto the thread's
  * frame stack and zero all its slots.  Must be guarded by
  * _PyThreadState_HasFrameSpace(tstate, nslots). */
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots);
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
+_PyThreadState_PushFrameUnchecked_inline(PyThreadState *tstate, int nslots)
 {
     return _PyThreadState_PushFrameUncheckedFrom(tstate, nslots, 0);
 }
+#define _PyThreadState_PushFrameUnchecked(...) _PyThreadState_PushFrameUnchecked_inline(__VA_ARGS__)
 
 /* Push a frame of size words, a header and size - FRAME_SPECIALS_SIZE
  * slots, on a new chunk if there is no room.
@@ -1203,8 +1206,10 @@ _PyFrame_PushUnchecked(PyThreadState *tstate, PyValue func, _PyInterpreterFrame 
  * The start of every tier writes it, as do materialization and the C entry,
  * after the push's part (_PyFrame_InitPushed).  The exec is the frame's
  * words'. */
+PYJIT_EXTERN(void)
+_PyRop_frame_InitImage(_PyInterpreterFrame *frame);
 static inline Py_ALWAYS_INLINE void
-_PyRop_frame_InitImage(_PyInterpreterFrame *frame)
+_PyRop_frame_InitImage_inline(_PyInterpreterFrame *frame)
 {
     // The exec precedes its words
     const _PyCodeExec *exec = (const _PyCodeExec *)frame->ir_words - 1;
@@ -1215,6 +1220,7 @@ _PyRop_frame_InitImage(_PyInterpreterFrame *frame)
     _PyFrame_InitImage(frame, code, exec);
     _PyFrame_CopyFreeVars(frame, code);
 }
+#define _PyRop_frame_InitImage(...) _PyRop_frame_InitImage_inline(__VA_ARGS__)
 
 /* A frame of exec's code that C pushed under previous and enters past its
  * Start word (the C entry and the binders), whole: the push's part, the
@@ -1290,13 +1296,17 @@ _PyFrame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev,
 
 /* frame.Materialize (lib/thread.rop): the frame of a trace's virtual level,
  * of code's executing copy (the trace holds the code) */
-static inline _PyInterpreterFrame *
-_PyRop_frame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev, PyValue func,
-                         const PyCodeObject *code)
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_frame_Materialize(PyThreadState *tstate, _PyInterpreterFrame *prev,
+                         PyValue func, const PyCodeObject *code);
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyRop_frame_Materialize_inline(PyThreadState *tstate, _PyInterpreterFrame *prev,
+                                PyValue func, const PyCodeObject *code)
 {
     return _PyFrame_Materialize(tstate, prev, func,
                                 (const _PyCodeExec *)FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec));
 }
+#define _PyRop_frame_Materialize(...) _PyRop_frame_Materialize_inline(__VA_ARGS__)
 
 /* Move n values from the caller's argument window to the first slots of
  * child, a frame that _PyFrame_PushUnchecked pushed at the top of the value

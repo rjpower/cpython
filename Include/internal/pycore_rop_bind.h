@@ -51,17 +51,25 @@ extern const _PyRopBinding *_PyRop_FindBinding(const PyMethodDef *def, int nargs
 PyAPI_FUNC(const _PyRopBinding *) _PyRop_BindingNamed(const char *name);
 
 /* call.Bound1 and call.Bound2: the binding's body on borrowed arguments */
-static inline int
-_PyRop_CallBound1(const _PyRopBinding *b, PyValueBorrow a0, PyValue *out)
+PYJIT_EXTERN(int)
+_PyRop_CallBound1(const _PyRopBinding *b, PyValueBorrow a0, PyValue *out);
+static inline Py_ALWAYS_INLINE int
+_PyRop_CallBound1_inline(const _PyRopBinding *b, PyValueBorrow a0, PyValue *out)
 {
     return b->adapter.a1(a0, out);
 }
+#define _PyRop_CallBound1(...) _PyRop_CallBound1_inline(__VA_ARGS__)
 
-static inline int
-_PyRop_CallBound2(const _PyRopBinding *b, PyValueBorrow a0, PyValueBorrow a1, PyValue *out)
+PYJIT_EXTERN(int)
+_PyRop_CallBound2(const _PyRopBinding *b, PyValueBorrow a0, PyValueBorrow a1,
+                  PyValue *out);
+static inline Py_ALWAYS_INLINE int
+_PyRop_CallBound2_inline(const _PyRopBinding *b, PyValueBorrow a0, PyValueBorrow a1,
+                         PyValue *out)
 {
     return b->adapter.a2(a0, a1, out);
 }
+#define _PyRop_CallBound2(...) _PyRop_CallBound2_inline(__VA_ARGS__)
 
 struct _PyInterpreterFrame;
 /* Release the temporary arguments of a call word (Python/ceval_call.c). */

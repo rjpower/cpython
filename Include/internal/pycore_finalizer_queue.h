@@ -103,13 +103,16 @@ _PyFinalizerQueue_Pending(PyThreadState *tstate)
 
 /* A drain point: drain if anything is queued.  One load and one branch,
  * not taken on the normal path, to the cold call. */
-static inline void
-_PyFinalizerQueue_DrainPending(PyThreadState *tstate)
+PYJIT_EXTERN(void)
+_PyFinalizerQueue_DrainPending(PyThreadState *tstate);
+static inline Py_ALWAYS_INLINE void
+_PyFinalizerQueue_DrainPending_inline(PyThreadState *tstate)
 {
     if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
         _PyFinalizerQueue_Drain(tstate);
     }
 }
+#define _PyFinalizerQueue_DrainPending(...) _PyFinalizerQueue_DrainPending_inline(__VA_ARGS__)
 
 /* The zero path of a draining close: deallocate op, then drain what that
  * queued.  Out of line and cold. */

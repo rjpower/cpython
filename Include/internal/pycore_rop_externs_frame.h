@@ -113,15 +113,8 @@ _PyFb_AdvanceCounter(_PyFbHeader *fb)
 
 /* The `tick` row (Python/register_ops/lib/call.rop): quiet when the counter has
  * not triggered, which advances it. */
-static inline bool
-_PyFb_TickQuiet(_PyFbHeader *fb)
-{
-    if (_PyFb_CounterTriggers(fb)) {
-        return false;
-    }
-    _PyFb_AdvanceCounter(fb);
-    return true;
-}
+PYJIT_EXTERN(bool)
+_PyFb_TickQuiet(_PyFbHeader *fb);
 
 int _Py_CheckRecursiveCallPy(PyThreadState *tstate, int depth);
 
@@ -255,9 +248,12 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* Whether a frame's Start word (py.Start.Frame) goes on past the entry
  * RESUME, the word at resume: a Resume.Poll. */
-static inline bool
+PYJIT_EXTERN(bool)
 _PyRop_StartEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  _PyInstr *resume)
+                  _PyInstr *resume);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_StartEntry_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         _PyInstr *resume)
 {
 #if IR_OBSERVING
     (void)tstate;
@@ -270,18 +266,12 @@ _PyRop_StartEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
            ROP_ENTER_GATE_TLBC() && ROP_ENTER_GATE_EMSCRIPTEN();
 #endif
 }
+#define _PyRop_StartEntry(...) _PyRop_StartEntry_inline(__VA_ARGS__)
 
 /* The start's slow path: the frame's depth passed the thread's soft limit
  * (Thread.depth_soft). */
-static inline int
-_PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
-{
-    if (_Py_EnterRecursivePy(tstate, frame)) {
-        return -1;
-    }
-    _Py_RestoreDepthSoft(tstate);
-    return 0;
-}
+PYJIT_EXTERN(int)
+_PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
 /* A frame whose code has live entries goes on in the code's unit when its
  * child returns, so it needs no switch. */
@@ -337,8 +327,10 @@ retire_thread_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result;
 }
 
+PYJIT_EXTERN(void)
+_PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying);
 static inline Py_ALWAYS_INLINE void
-_PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
+_PyRop_RetireFrame_inline(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     if (dying->owner != FRAME_OWNED_BY_THREAD) {
         (void)_PyEval_frame_clear_and_pop(tstate, dying, PyValue_NULL);
@@ -347,12 +339,16 @@ _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
     _PyThreadState_UpdateLastProfiledFrame(tstate, dying, tstate->current_frame);
     (void)retire_thread_frame(tstate, dying, PyValue_NULL, _PyFrame_NumSlots(dying));
 }
+#define _PyRop_RetireFrame(...) _PyRop_RetireFrame_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
+PYJIT_EXTERN(bool)
+_PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_FrameUnobserved_inline(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     return !_PyFrame_IsCold(dying) && tstate->last_profiled_frame != dying;
 }
+#define _PyRop_FrameUnobserved(...) _PyRop_FrameUnobserved_inline(__VA_ARGS__)
 
 static inline Py_ALWAYS_INLINE void
 _PyRop_ClearRetiringSlotForAssert(PyValue *p)
@@ -384,9 +380,12 @@ _PyRop_CloseSlot(PyValue *p)
     PyValue_XCLOSE(v);
 }
 
-static inline Py_ALWAYS_INLINE void
+PYJIT_EXTERN(void)
 _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
-                   uint16_t nlocals, uint16_t nconst)
+                   uint16_t nlocals, uint16_t nconst);
+static inline Py_ALWAYS_INLINE void
+_PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
+                          uint16_t nlocals, uint16_t nconst)
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != dying);
@@ -432,6 +431,7 @@ _PyRop_RetireFixed(PyThreadState *tstate, _PyInterpreterFrame *dying,
     }
     _PyThreadState_PopFrame(tstate, dying);
 }
+#define _PyRop_RetireFixed(...) _PyRop_RetireFixed_inline(__VA_ARGS__)
 
 /* cells.rop */
 void _PyRop_UnboundCell(_PyInterpreterFrame *frame, uint16_t slot);
@@ -439,25 +439,34 @@ PyAPI_FUNC(PyValue) _PyRop_MakeCell(PyValue binding);
 _PyStatusValue _PyRop_LoadFromDictCell(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                        PyValueBorrow mapping, uint16_t slot);
 
+PYJIT_EXTERN(bool)
+_PyRop_CellGet(PyValueBorrow c, PyValue *out);
 static inline Py_ALWAYS_INLINE bool
-_PyRop_CellGet(PyValueBorrow c, PyValue *out)
+_PyRop_CellGet_inline(PyValueBorrow c, PyValue *out)
 {
     *out = _PyCell_GetValue((PyCellObject *)PyValue_AsKnownObjectBorrow(c));
     return !PyValue_IsNull(*out);
 }
+#define _PyRop_CellGet(...) _PyRop_CellGet_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CellSwap(PyValueBorrow c, PyValue v);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CellSwap(PyValueBorrow c, PyValue v)
+_PyRop_CellSwap_inline(PyValueBorrow c, PyValue v)
 {
     return _PyCell_SwapValue((PyCellObject *)PyValue_AsKnownObjectBorrow(c), v);
 }
+#define _PyRop_CellSwap(...) _PyRop_CellSwap_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CellEmpty(PyValueBorrow c);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CellEmpty(PyValueBorrow c)
+_PyRop_CellEmpty_inline(PyValueBorrow c)
 {
     return _PyCell_SwapValue((PyCellObject *)PyValue_AsKnownObjectBorrow(c),
                              PyValue_NULL);
 }
+#define _PyRop_CellEmpty(...) _PyRop_CellEmpty_inline(__VA_ARGS__)
 
 /* cleanup.rop */
 PyAPI_FUNC(bool) _PyRop_IsStopIteration(PyValueBorrow exc);
@@ -522,24 +531,34 @@ PyAPI_FUNC(PyValue) _PyRop_ImportFrom(PyThreadState *tstate, _PyInterpreterFrame
                                       PyValue module, uint16_t index);
 
 /* resume.rop */
-static inline bool
-_PyRop_InstrumentationCurrent(PyThreadState *tstate, _PyInterpreterFrame *frame)
+PYJIT_EXTERN(bool)
+_PyRop_InstrumentationCurrent(PyThreadState *tstate, _PyInterpreterFrame *frame);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_InstrumentationCurrent_inline(PyThreadState *tstate,
+                                     _PyInterpreterFrame *frame)
 {
     return _Py_EvalBreaker(tstate) == FRAME_CODE_INSTRUMENTATION_VERSION();
 }
+#define _PyRop_InstrumentationCurrent(...) _PyRop_InstrumentationCurrent_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_ResumePolls(uint32_t kind)
+PYJIT_EXTERN(bool)
+_PyRop_ResumePolls(uint32_t kind);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ResumePolls_inline(uint32_t kind)
 {
     return kind < RESUME_AFTER_YIELD_FROM;
 }
+#define _PyRop_ResumePolls(...) _PyRop_ResumePolls_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_ObservingCurrent(PyThreadState *tstate, _PyInterpreterFrame *frame)
+PYJIT_EXTERN(bool)
+_PyRop_ObservingCurrent(PyThreadState *tstate, _PyInterpreterFrame *frame);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ObservingCurrent_inline(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     return (_Py_EvalBreaker(tstate) | _PyCode_OBSERVED_MARK) ==
            FRAME_CODE_INSTRUMENTATION_VERSION();
 }
+#define _PyRop_ObservingCurrent(...) _PyRop_ObservingCurrent_inline(__VA_ARGS__)
 
 Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_InstrumentIfStale(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site);
@@ -654,9 +673,13 @@ _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
     return child;
 }
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValueBorrow receiver, PyValue sent)
+                      PyValueBorrow receiver, PyValue sent);
+#if IR_OBSERVING
+static inline _PyInterpreterFrame *
+_PyRop_EnterGenerator_observing(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                                PyValueBorrow receiver, PyValue sent)
 {
     PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
     if (!gen_claim(tstate, gen)) {
@@ -665,9 +688,6 @@ _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyErr_SetRaisedException(error);
         return NULL;
     }
-    /* Compiled Send.Gen dispatches directly to the generator's Resume entry
-     * without passing through IR_START_FRAME(); enforce the Python recursion
-     * limit here and clear the claimed generator on overflow. */
     if (Py_UNLIKELY(frame->depth >= tstate->py_recursion_limit) &&
         _Py_CheckRecursiveCallPy(tstate, frame->depth + 1))
     {
@@ -679,11 +699,13 @@ _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyErr_SetRaisedException(error);
         return NULL;
     }
-    _PyInterpreterFrame *child = _PyRop_EnterChain(
-        tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(sent));
+    _PyInterpreterFrame *child = _PyRop_LinkFrame(tstate, frame, gen);
     _PyFrame_SetReturnValue(child, sent);
     return child;
 }
+#  define _PyRop_EnterGenerator(tstate, frame, receiver, sent) \
+    _PyRop_EnterGenerator_observing((tstate), (frame), (receiver), (sent))
+#endif
 
 Py_NO_INLINE PyAPI_FUNC(bool)
 _PyRop_ClaimGenerator(PyThreadState *tstate, PyValueBorrow receiver,
@@ -692,15 +714,8 @@ Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_EnterClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow receiver, PyValue sent);
 
-static inline void
-_PyRop_CloseCompletedReceiver(PyValue receiver)
-{
-    if (PyValue_RefcountOnObject(PyValue_Borrow(receiver)) &&
-        _PyGen_TryCloseClearedNoReentry(PyValue_AsKnownObjectBorrow(receiver))) {
-        return;
-    }
-    PyValue_XCLOSE(receiver);
-}
+PYJIT_EXTERN(void)
+_PyRop_CloseCompletedReceiver(PyValue receiver);
 
 Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -708,17 +723,8 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
 PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValueBorrow aiter);
 
-static inline bool
-_PyRop_GeneratorReceiver(PyValueBorrow receiver)
-{
-    if (!_PyRop_IsObject(receiver) ||
-        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
-    {
-        return false;
-    }
-    PyTypeObject *type = Py_TYPE(PyValue_AsKnownObjectBorrow(receiver));
-    return type == &PyGen_Type || type == &PyCoro_Type;
-}
+PYJIT_EXTERN(bool)
+_PyRop_GeneratorReceiver(PyValueBorrow receiver);
 
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_SendVirtual(PyValueBorrow receiver, PyValueBorrow cursor, PyValue *next);

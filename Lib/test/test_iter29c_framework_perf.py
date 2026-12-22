@@ -72,8 +72,9 @@ for idx in range(500):
 
 assert t.jit_stats()["hot_bytes"] >= 768 * 1024
 
-# 3a. Above 768 KiB (medium pressure), small functions (<= 48 words) scale to 2x (2048):
-#     they defer smoothly across 1024..1500 on the cached fast path and compile at 2048.
+# 3a. Above 768 KiB (medium pressure), small functions (<= 48 words) scale to 2x (2048),
+#     or 4x (4096) when the burst also triggers JitBudget spend_band == 2:
+#     they defer smoothly across 1024..1500 on the cached fast path and compile once hot.
 ns_small = {}
 exec("def small_under_med(x):\\n    return x * 3 + 1\\n", ns_small)
 small_under_med = ns_small["small_under_med"]
@@ -81,7 +82,8 @@ for i in range(1500):
     assert small_under_med(i) == i * 3 + 1
 assert t.jit_unit(small_under_med.__code__) is None
 assert t.jit_heat(small_under_med.__code__)[0] == 1500
-for i in range(700):
+extra_calls = 2700 if t.jit_stats()["spend_band"] >= 2 else 700
+for i in range(extra_calls):
     assert small_under_med(i) == i * 3 + 1
 assert t.jit_unit(small_under_med.__code__) is not None
 

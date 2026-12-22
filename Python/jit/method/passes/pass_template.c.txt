@@ -1,0 +1,132 @@
+/*
+ * Template for a Method-JIT optimization pass registered in
+ * Python/jit/method/passes/pass.c. Copy to Python/jit/method/passes/NAME.c,
+ * replace NAME and _PyMethodPass_NAME, and document the concrete CFG/IR
+ * transform, analysis requirements, soundness invariants, and budget bound.
+ *
+ * Register the enable bit and prototype in Python/jit/method/opt.h, the
+ * MJPassDesc row in pipeline order in Python/jit/method/passes/pass.c, and
+ * the object rule in Makefile.pre.in (per pyjit/STYLE.md §3). Compiled out
+ * when _PY_JIT_SUPPORTED is unset.
+ */
+
+#include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "opt.h"
+#include "cfg_iter.h"
+
+/* ---- Analysis queries and legality proof ---- */
+
+static int
+mj_example_block_eligible(const MJMethod *m, const MJBlock *b)
+{
+    /* Query terminators through _PyMethodTermSpec[] / mj_term_effects() —
+     * never write hand-switched `switch (b->term)` blocks in passes. */
+    MJTermEffects te;
+    mj_term_effects(b, &te);
+    if (te.leaves_frame) {
+        return 0;
+    }
+    /* Walk target-only CFG edges via MJEdgeIter (succ + guard + aux) without
+     * scanning b->ir->ins[]. Use _PyMethodOpt_BlockForEachEdge() only when
+     * exact mid-block guard departure indices (edge->depart_ins) are needed. */
+    MJEdgeIter eit = mj_edge_iter_init(b);
+    int32_t dst;
+    int is_guard;
+    while (mj_edge_next(&eit, &dst, &is_guard)) {
+        if ((uint32_t)dst >= m->nblocks) {
+            return 0;
+        }
+        (void)is_guard;
+    }
+    return 1;
+}
+
+/* ---- Pass entry point ---- */
+
+int
+_PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx)
+{
+    /* 1. Fail closed if required cached analyses did not converge. */
+    if (!(ctx->valid_an & MJ_AN_DOM)) {
+        return MJ_PASS_UNCHANGED;
+    }
+    const MJDomTree *dt = &ctx->dt;
+
+    /* 2. Charge non-trivial sweeps against m->budget; exit cleanly on
+     *    exhaustion without leaving partial CFG or IR mutations. */
+    if (!mj_work(m, (uint64_t)dt->nrpo + 1u)) {
+        return MJ_PASS_BUDGET;
+    }
+
+    int changed_ir = 0;
+    int changed_cfg = 0;
+
+    /* 3. Walk hot reachable blocks in RPO via MJRpoIter (hides the 1-based
+     *    rpo_order[1..nrpo-1] sentinel for synthetic root dt->root). */
+    MJRpoIter rit = mj_rpo_iter_init(dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
+        MJBlock *b = &m->blocks[bi];
+        if (!mj_example_block_eligible(m, b)) {
+            continue;
+        }
+
+        /* Walk terminator successors via MJSuccIter (never hardcode
+         * MJ_MAX_CASES). MJSuccIter snapshots active succ[0..nsucc-1], so
+         * mj_cfg_set_succ() and mj_cfg_add_block*() are safe inside the loop. */
+        MJSuccIter sit = mj_succ_iter_init(b);
+        int32_t succ_bid;
+        while (mj_succ_next(&sit, &succ_bid)) {
+            (void)succ_bid;
+        }
+
+        /* Inspect instructions via _PyJit_Ops[ins->op], mj_const_origin() for
+         * trace.Const provenance, and preserve ins->keeper on every rewrite.
+         * Mutate CFG exclusively through _PyMethodCfg_* / mj_cfg_* helpers
+         * (never assign directly to succ[], guard_targets[], term, or
+         * entry_block) and clean up erased IR with _PyMethodOpt_DceBlock(). */
+        _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->op == _PyJIT_OP_trace_Const &&
+                mj_const_origin(ins) == MJ_CONST_PINNED)
+            {
+                /* Pinned heap constants are code-rooted, never uncounted. */
+                continue;
+            }
+        }
+    }
+
+    /* 4. Re-seal pending virtual-iterator / buffer-lease exits after CFG edits. */
+    if (changed_cfg && mj_cfg_seal_pending(m) < 0) {
+        return -1;
+    }
+
+    int rc = MJ_PASS_UNCHANGED;
+    if (changed_ir) {
+        rc |= MJ_PASS_CHANGED_IR;
+    }
+    if (changed_cfg) {
+        rc |= MJ_PASS_CHANGED_CFG;
+    }
+    return rc;
+}
+
+/*
+ * Registration checklist:
+ *   1. Python/jit/method/opt.h: add MJ_PASS_NAME bit (and update MJ_PASS_ALL)
+ *      plus `extern int _PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx);`.
+ *   2. Python/jit/method/passes/pass.c: insert an MJPassDesc row in exact
+ *      pipeline order with accurate flags, requires, and preserves masks.
+ *   3. Makefile.pre.in: add Python/jit/method/passes/NAME.o to JIT_METHOD_OBJS
+ *      with $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h.
+ *   4. Verify with `pyjit/tools/lint_static.py --strict`,
+ *      `Tools/build/check_header_deps.py`, and targeted tests in both
+ *      PYTHON_JIT=on and PYTHON_JIT=always with PYTHONMALLOC=debug.
+ */
+
+#endif  /* _PY_JIT_SUPPORTED */

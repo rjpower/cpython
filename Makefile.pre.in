@@ -3725,7 +3725,8 @@ JIT_METHOD_BASE_DEPS= \
 		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS) \
 		$(JIT_METHOD_API_HEADERS) $(srcdir)/Python/jit/method/policy.h \
 		$(srcdir)/Python/jit/method/effects.h \
-		$(srcdir)/Python/jit/method/internal.h
+		$(srcdir)/Python/jit/method/internal.h \
+		$(srcdir)/Python/jit/method/cfg_iter.h
 
 JIT_METHOD_LOWER_HEADERS= \
 		$(srcdir)/Python/jit/method/special.h \

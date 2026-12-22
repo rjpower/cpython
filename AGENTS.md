@@ -29,12 +29,28 @@ compatibility is not an admission gate and needs no further approval. Preserve
 Python behavior and explicit ownership. Keep unrelated work and sealed evidence
 unchanged. The coordinator owns integration, merged validation and status.
 
+## Default execution on `iris-forge` (Iris cluster)
+
+Prefer `iris-forge` (`~/code/cpython-forge`, 32 workers by default) over slow
+local runs for heavy builds, sweeps, wheels, and distributed benchmarks:
+
+- **3-mode stdlib sweeps** (especially slow `PYTHON_JIT=always` + `PYTHONMALLOC=debug`):
+  run via `iris-forge run --prebuilt-dir <assert-dir> --env-matrix 'off:PYTHON_JIT=off,PYTHON_TRACE=off,PYTHONMALLOC=debug;on:PYTHON_JIT=on,PYTHON_TRACE=on,PYTHONMALLOC=debug;always:PYTHON_JIT=always,PYTHONMALLOC=debug' --shard-stragglers always` (plus quick local check of container-excluded tests). Use local `pyjit/tools/run_stdlib_sweep.py` only for small targeted suites or when Iris is unavailable.
+- **`manylinux_2_34` BOLT runtime builds**:
+  `iris-forge --manylinux --repo-root <wt> build --build-type pyjit-bolt --package-runtime --max-glibc 2.34`
+- **Portable `manylinux_2_34` PyPI wheels**:
+  `iris-forge --manylinux --repo-root <wt> wheels --runtime-tarball <tarball> --ports-dir pyjit/ports --sandbox bwrap --auditwheel-plat manylinux_2_34_x86_64 --skip-existing` (use a dedicated `userns` forge name so non-`userns` workers don't steal `bwrap` leases; release idle workers when done).
+- **Benchmarks & v4 ASM capture**:
+  use `iris-forge bench --baseline ... --baseline-env ...` (pinned to a homogeneous `--worker-pool`) for fast parallel A/B screening and cluster-baselined sweeps, and `iris-forge exec --shards` for non-timing v4 ASM captures. Always compare upstream and PyJIT on the same hardware/pool.
+
 ## Command & debugger hygiene
 
 - Wrap every `gdb`, `python`, `make`, `docker`, `codex`, or `claude` command in
   `timeout -k 5 <seconds> ... </dev/null` (prevents infinite loops and PTY
   `SIGTTIN` stops when `timeout` puts children in a new process group), and set
   `NotificationTimeoutSeconds` on long-running commands.
+- Always arm a `schedule` watchdog timer (15–30 minutes) whenever waiting on
+  subagents or long-running rounds so stalled tasks are caught promptly.
 - Wrap every `regrtest` / stdlib test sweep, fuzzer, or subprocess-spawning test
   command in `pyjit/tools/run_scoped.sh <seconds> ...` (runs inside a dedicated
   `systemd-run --user --scope` cgroup v2 unit and `SIGKILL`s the entire scope on

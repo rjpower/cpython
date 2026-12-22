@@ -29,12 +29,13 @@ Every runtime change must pass all static and build checks before landing on `py
 
 | Gate | Command / Config | Requirement |
 | --- | --- | --- |
-| **Static lint (83 rules)** | `python3 pyjit/tools/lint_static.py --strict` | `0` findings; pairs with [lint/catalog.yaml](lint/catalog.yaml) and [STYLE.md](STYLE.md) |
+| **Static lint (86 rules)** | `python3 pyjit/tools/lint_static.py --strict` | `0` findings; pairs with [lint/catalog.yaml](lint/catalog.yaml) and [STYLE.md](STYLE.md) |
 | **Header deps** | `python3 Tools/build/check_header_deps.py <builddir>` | Exit `0` (all Makefile header prerequisites present) |
-| **`.rop` / Clinic regen** | `make regen-cases` | Clean regeneration with zero drift |
-| **4-config builds** | `assert`, `release`, `clang`, `pgo` | Zero warnings/errors across GCC 15.2 and Clang 21 |
+| **`.rop` / Clinic regen** | `make regen-rop` | Clean regeneration with zero drift |
+| **4-config builds** | `assert`, `release`, `clang`, `pyjit-bolt` (`iris-forge --manylinux build --build-type pyjit-bolt --package-runtime --max-glibc 2.34`) | Zero warnings/errors across GCC 15.2 and Clang 21/22 |
 | **Memory & debug safety** | `PYTHONMALLOC=debug` on `tj95-assert` + `-X jit=always` | Zero leaks, heap corruption, or verifier/honesty-scope failures |
-| **Full qualification** | `python3 pyjit/tools/forge.py --matrix all` + local `--only-container-excluded` | Green across stdlib + JIT/trace/ROP/C-API suites (1200 s timeout release/assert, 3600 s debug) |
+| **Full qualification (Iris default)** | `iris-forge run --prebuilt-dir <assert-dir> --env-matrix 'off:...;on:...;always:...' --shard-stragglers always` (32 workers) + local container-excluded check | Green across stdlib + JIT/trace/ROP/C-API suites; prefer Iris over local full sweeps |
+| **Benchmarks & wheels (Iris default)** | `iris-forge bench` (homogeneous `--worker-pool`, paired `--baseline`/`--baseline-env`) and `iris-forge --manylinux wheels --sandbox bwrap --auditwheel-plat manylinux_2_34_x86_64 --skip-existing` | Fast parallel screening, portable `manylinux_2_34` wheels; always keep baseline & candidate on identical hardware/pool |
 
 ## Iteration Workflow
 

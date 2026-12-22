@@ -16,6 +16,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "dom_internal.h"
+#include "cfg_iter.h"
 
 static void
 mj_dom_seed_entry_facts(const MJMethod *m, const MJDomTree *dt,
@@ -156,8 +157,9 @@ mj_dom_compute_rc_slot_mask(const MJMethod *m, const MJDomTree *dt)
         ? (int)m->exec->const_first : 64;
     int discard = (m->exec != NULL)
         ? (int)(m->exec->const_first + m->exec->nconst) : -1;
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
+    MJRpoIter rit = mj_rpo_iter_init(dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
         const _PyJitIR *ir = m->blocks[bi].ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
@@ -388,8 +390,9 @@ mj_dom_run_cyclic_df(MJMethod *m, const MJDomTree *dt,
         int widen = (iter >= 3);
         int df_changed = 0;
         int any_skipped = 0;
-        for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-            uint32_t bi = dt->rpo_order[ri];
+        MJRpoIter rit = mj_rpo_iter_init(dt);
+        uint32_t bi;
+        while (mj_rpo_next(&rit, &bi)) {
             MJDomFacts cur_in;
             MJDomInitSet cur_init_in;
             mj_dom_meet_preds(m, dt, bi, in_f, out_f, br_idx, br_out,
@@ -451,8 +454,9 @@ mj_dom_seed_entry_epochs(MJMethod *m, const MJDomTree *dt,
      * inline hot prologues) seed epoch_slot once in their prologue. Here we
      * only need to refresh epoch_slot at unsafe in-method cold rejoins where
      * a cold path may have mutated types and jumped back into hot code. */
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
+    MJRpoIter rit = mj_rpo_iter_init(dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
         int needs_seed = dt->is_cold_rejoin[bi] &&
             (dt->cold_rejoin_safe == NULL || !dt->cold_rejoin_safe[bi]);
         if (!needs_seed || (fc_has_ext != NULL && fc_has_ext[bi])) {
@@ -475,8 +479,9 @@ mj_dom_alloc_branch_table(MJMethod *m, const MJDomTree *dt,
 {
     uint32_t nb = dt->nb;
     uint32_t nbranch = 0;
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
+    MJRpoIter rit = mj_rpo_iter_init(dt);
+    uint32_t bi;
+    while (mj_rpo_next(&rit, &bi)) {
         const MJBlock *b = &m->blocks[bi];
         if (b->term == MJ_TERM_BRANCH && b->succ[0] >= 0 && b->succ[1] >= 0 &&
             b->succ[0] != b->succ[1])
@@ -497,12 +502,12 @@ mj_dom_alloc_branch_table(MJMethod *m, const MJDomTree *dt,
         *out_br_out = NULL;
         return;
     }
-    for (uint32_t bi = 0; bi < nb; bi++) {
-        idx[bi] = -1;
+    for (uint32_t i = 0; i < nb; i++) {
+        idx[i] = -1;
     }
     uint32_t cur = 0;
-    for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
-        uint32_t bi = dt->rpo_order[ri];
+    rit = mj_rpo_iter_init(dt);
+    while (mj_rpo_next(&rit, &bi)) {
         const MJBlock *b = &m->blocks[bi];
         if (b->term == MJ_TERM_BRANCH && b->succ[0] >= 0 && b->succ[1] >= 0 &&
             b->succ[0] != b->succ[1])
@@ -546,8 +551,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     if (ro_slots != 0) {
         /* Disable epoch persistence if any entry block lacks IR headroom for
          * prepending the 4-instruction saved_epoch store. */
-        for (uint32_t ri = 1; ri < dt.nrpo; ri++) {
-            uint32_t bi = dt.rpo_order[ri];
+        MJRpoIter rit = mj_rpo_iter_init(&dt);
+        uint32_t bi;
+        while (mj_rpo_next(&rit, &bi)) {
             if ((dt.is_must_ext[bi] || dt.is_cold_rejoin[bi]) &&
                 m->blocks[bi].ir->nins + 4u >= _PyJIT_MAX_INS) {
                 ro_slots = 0;
@@ -572,8 +578,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     if (dt.nloops == 0 && !fc.has_fc_ret && !dt.has_cold_dom_k) {
         /* Acyclic hot CFG without fast_call returns: single RPO pass */
         int dummy_skip = 0;
-        for (uint32_t ri = 1; ri < dt.nrpo; ri++) {
-            uint32_t bi = dt.rpo_order[ri];
+        MJRpoIter rit = mj_rpo_iter_init(&dt);
+        uint32_t bi;
+        while (mj_rpo_next(&rit, &bi)) {
             mj_dom_meet_preds(m, &dt, bi, in_f, out_f, br_idx, br_out,
                               init_in, init_out, computed, 0, ro_slots,
                               slot_rc_mask, NULL, &in_f[bi], &init_in[bi],
@@ -661,8 +668,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
             }
         }
         if (converged) {
-            for (uint32_t ri = 1; ri < dt.nrpo; ri++) {
-                uint32_t bi = dt.rpo_order[ri];
+            MJRpoIter rit = mj_rpo_iter_init(&dt);
+            uint32_t bi;
+            while (mj_rpo_next(&rit, &bi)) {
                 MJDomFacts tmp_out;
                 MJDomInitSet tmp_init_out;
                 int used_in = 0;

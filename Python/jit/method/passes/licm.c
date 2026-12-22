@@ -27,6 +27,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "opt.h"
+#include "cfg_iter.h"
 
 typedef enum {
     MJ_LICM_CHAIN_FUNC_GLOBALS = 0,
@@ -279,26 +280,6 @@ mj_licm_close_is_non_reentrant(const _PyJitIR *ir, uint32_t k,
     return 0;
 }
 
-typedef struct {
-    uint32_t       nb;
-    uint32_t       hdr;
-    const uint8_t *in_loop;
-    const uint8_t *in_cold_loop;
-    int            hits;
-} MJLicmColdHitCtx;
-
-static void
-mj_licm_check_cold_hit_edge(const MJBlockEdge *edge, void *vctx)
-{
-    MJLicmColdHitCtx *ctx = (MJLicmColdHitCtx *)vctx;
-    int32_t t = edge->target;
-    if (t >= 0 && (uint32_t)t < ctx->nb &&
-        (((uint32_t)t != ctx->hdr && ctx->in_loop[t]) || ctx->in_cold_loop[t]))
-    {
-        ctx->hits = 1;
-    }
-}
-
 /* Collect all cold blocks that can reach a hot interior block (x != h) of L
  * (e.g. ForIter.Range's BoxI64 overflow block B28->B30->B5).  Cold blocks that
  * target only h are external cold predecessors of h and are redirected through
@@ -335,16 +316,18 @@ mj_licm_collect_loop_cold_blocks(const MJMethod *m, const MJDomTree *dt,
             if (!m->blocks[cb].is_cold || in_cold_loop[cb]) {
                 continue;
             }
-            MJLicmColdHitCtx hctx = {
-                .nb = nb,
-                .hdr = hdr,
-                .in_loop = in_loop,
-                .in_cold_loop = in_cold_loop,
-                .hits = 0,
-            };
-            _PyMethodOpt_BlockForEachEdge(&m->blocks[cb],
-                                          mj_licm_check_cold_hit_edge, &hctx);
-            if (hctx.hits) {
+            int hits = 0;
+            MJEdgeIter eit = mj_edge_iter_init(&m->blocks[cb]);
+            int32_t t;
+            while (mj_edge_next(&eit, &t, NULL)) {
+                if ((uint32_t)t < nb &&
+                    (((uint32_t)t != hdr && in_loop[t]) || in_cold_loop[t]))
+                {
+                    hits = 1;
+                    break;
+                }
+            }
+            if (hits) {
                 if (ncold >= max_cold) {
                     return -1;
                 }
@@ -416,16 +399,17 @@ mj_licm_block_leaf_tpl(const MJMethod *m, const MJDomTree *dt,
     int npreds = 0;
     for (uint32_t p = 0; p < nb; p++) {
         const MJBlock *pb = &m->blocks[p];
-        for (uint16_t g = 0; g < pb->nguards; g++) {
-            if (pb->guard_targets[g] == (int32_t)bi) {
-                return 0;
-            }
-        }
-        int nsucc = _PyMethodOpt_BlockTermNSucc(pb);
-        for (int s = 0; s < nsucc; s++) {
-            if (pb->succ[s] != (int32_t)bi) {
+        MJEdgeIter eit = mj_edge_iter_init(pb);
+        int32_t dst;
+        int is_guard;
+        while (mj_edge_next(&eit, &dst, &is_guard)) {
+            if (dst != (int32_t)bi) {
                 continue;
             }
+            if (is_guard || eit.kind != MJ_EDGE_SUCC) {
+                return 0;
+            }
+            uint16_t s = eit.idx;
             npreds++;
             uint64_t emask = 0;
             const _PyJitIR *pir = pb->ir;
@@ -1461,19 +1445,7 @@ mj_licm_get_lease_release_tramp(MJMethod *m, MJLicmLeaseTrampCache *cache,
 static int
 mj_licm_block_targets_hdr(const MJBlock *b, int32_t hdr)
 {
-    int nsucc = _PyMethodOpt_BlockTermNSucc(b);
-    for (int s = 0; s < nsucc; s++) {
-        int32_t succ_bi = b->succ[s];
-        if (succ_bi == hdr) {
-            return 1;
-        }
-    }
-    for (uint16_t g = 0; g < b->nguards; g++) {
-        if (b->guard_targets[g] == hdr) {
-            return 1;
-        }
-    }
-    return 0;
+    return mj_block_targets(b, hdr, MJ_EDGE_ALL);
 }
 
 /* Detect whether natural loop L (together with any non-reentrant cold rejoin
@@ -1702,10 +1674,10 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
             mj_cfg_set_jump(m, (int32_t)bi, tbid);
             continue;
         }
-        int nsucc = _PyMethodOpt_BlockTermNSucc(&m->blocks[bi]);
-        for (int s = 0; s < nsucc; s++) {
-            int32_t tgt = m->blocks[bi].succ[s];
-            if (tgt < 0 || tgt == rel_jw_bid) {
+        MJSuccIter sit = mj_succ_iter_init(&m->blocks[bi]);
+        int32_t tgt;
+        while (mj_succ_next(&sit, &tgt)) {
+            if (tgt == rel_jw_bid) {
                 continue;
             }
             int stays = ((uint32_t)tgt < nb && in_lease[tgt]);
@@ -1715,7 +1687,7 @@ mj_licm_rewrite_loop_for_lease(MJMethod *m, const uint8_t *in_lease,
                 if (tbid < 0) {
                     return -1;
                 }
-                mj_cfg_set_succ(m, (int32_t)bi, s, tbid);
+                mj_cfg_set_succ(m, (int32_t)bi, sit.idx, tbid);
             }
         }
     }
@@ -1830,8 +1802,9 @@ mj_licm_collect_loop_blocks(MJMethod *m, const MJDomTree *dt, uint32_t h,
      * (dominate every latch of L) in RPO order, starting with h. */
     li->dom_blks[li->ndom_blks++] = h;
     if (li->in_loop != NULL) {
-        for (uint32_t ri = 1; ri < dt->nrpo && li->ndom_blks < MJ_LICM_MAX_DOM_BLKS; ri++) {
-            uint32_t bi = dt->rpo_order[ri];
+        MJRpoIter rit = mj_rpo_iter_init(dt);
+        uint32_t bi;
+        while (li->ndom_blks < MJ_LICM_MAX_DOM_BLKS && mj_rpo_next(&rit, &bi)) {
             if (bi == h || !li->in_loop[bi] || dt->is_must_ext[bi]) {
                 continue;
             }
@@ -2004,20 +1977,17 @@ mj_licm_resolve_inv_row_slot(const MJMethod *m, const MJLicmLoopInfo *li,
     int32_t unique_pred = -1;
     for (uint32_t p = 0; p < li->nb; p++) {
         const MJBlock *pb = &m->blocks[p];
-        for (uint16_t g = 0; g < pb->nguards; g++) {
-            if (pb->guard_targets[g] == (int32_t)bi) {
+        MJEdgeIter eit = mj_edge_iter_init(pb);
+        int32_t dst;
+        int is_guard;
+        while (mj_edge_next(&eit, &dst, &is_guard)) {
+            if (dst != (int32_t)bi) {
+                continue;
+            }
+            if (is_guard || eit.kind != MJ_EDGE_SUCC || unique_pred >= 0) {
                 return -1;
             }
-        }
-        int nsucc = _PyMethodOpt_BlockTermNSucc(pb);
-        for (int s = 0; s < nsucc; s++) {
-            int32_t succ_bid = pb->succ[s];
-            if (succ_bid == (int32_t)bi) {
-                if (unique_pred >= 0) {
-                    return -1;
-                }
-                unique_pred = (int32_t)p;
-            }
+            unique_pred = (int32_t)p;
         }
     }
     if (unique_pred < 0 || !li->in_loop[unique_pred] ||
@@ -3459,25 +3429,6 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
     return 1;
 }
 
-typedef struct {
-    uint32_t nb;
-    int32_t  want_tgt;
-    int      saw_new_block;
-    int      saw_want_tgt;
-} MJLicmDisjointCtx;
-
-static void
-mj_licm_disjoint_edge_cb(const MJBlockEdge *edge, void *vctx)
-{
-    MJLicmDisjointCtx *dc = (MJLicmDisjointCtx *)vctx;
-    if (edge->target >= 0 && (uint32_t)edge->target >= dc->nb) {
-        dc->saw_new_block = 1;
-    }
-    if (edge->target == dc->want_tgt) {
-        dc->saw_want_tgt = 1;
-    }
-}
-
 /* Guard against reusing the pre-mutation frozen dominator tree across
  * overlapping or already-rewired sibling loops when prior hoists appended
  * preheaders/trampolines (>= dt->nb). */
@@ -3498,11 +3449,12 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
             return 0;
         }
         if (m->nblocks > nb) {
-            MJLicmDisjointCtx dc = { .nb = nb, .want_tgt = -1 };
-            _PyMethodOpt_BlockForEachEdge(&m->blocks[bi],
-                                          mj_licm_disjoint_edge_cb, &dc);
-            if (dc.saw_new_block) {
-                return 0;
+            MJEdgeIter eit = mj_edge_iter_init(&m->blocks[bi]);
+            int32_t dst;
+            while (mj_edge_next(&eit, &dst, NULL)) {
+                if ((uint32_t)dst >= nb) {
+                    return 0;
+                }
             }
         }
     }
@@ -3512,10 +3464,18 @@ mj_licm_loop_is_disjoint(const MJMethod *m, const MJDomTree *dt,
             return 0;
         }
         if (m->nblocks > nb) {
-            MJLicmDisjointCtx dc = { .nb = nb, .want_tgt = (int32_t)li->h };
-            _PyMethodOpt_BlockForEachEdge(&m->blocks[p],
-                                          mj_licm_disjoint_edge_cb, &dc);
-            if (dc.saw_new_block || !dc.saw_want_tgt) {
+            int saw_want_tgt = 0;
+            MJEdgeIter eit = mj_edge_iter_init(&m->blocks[p]);
+            int32_t dst;
+            while (mj_edge_next(&eit, &dst, NULL)) {
+                if ((uint32_t)dst >= nb) {
+                    return 0;
+                }
+                if (dst == (int32_t)li->h) {
+                    saw_want_tgt = 1;
+                }
+            }
+            if (!saw_want_tgt) {
                 return 0;
             }
         }

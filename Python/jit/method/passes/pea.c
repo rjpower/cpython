@@ -37,6 +37,7 @@
 
 #include "expand.h"
 #include "opt.h"
+#include "cfg_iter.h"
 
 /* ---- Unified PEA Types & Tag Model ---- */
 
@@ -712,16 +713,9 @@ mj_pea_find_internal_gate_host(const MJMethod *m, uint32_t prod_bid)
         int found_pred = 0;
         for (uint32_t bi = 0; bi < nb; bi++) {
             const MJBlock *pb = &m->blocks[bi];
-            int hits = 0;
-            int nsucc = (pb->term == MJ_TERM_CASES)
-                ? pb->u.cases.ncases : MJ_MAX_CASES;
-            for (int si = 0; si < nsucc && !hits; si++) {
-                if (pb->succ[si] == (int32_t)u) hits = 1;
+            if (!mj_block_targets(pb, (int32_t)u, MJ_EDGE_ALL)) {
+                continue;
             }
-            for (uint16_t g = 0; g < pb->nguards && !hits; g++) {
-                if (pb->guard_targets[g] == (int32_t)u) hits = 1;
-            }
-            if (!hits) continue;
             found_pred = 1;
             int seen = 0;
             for (int i = 0; i < qt; i++) {
@@ -864,62 +858,16 @@ mj_pea_cold_tgt_exits_ctx(const MJMethod *m, int32_t gt, const MJPeaCtx *ctx,
     while (qh < qt) {
         uint32_t u = q[qh++];
         const MJBlock *gb = &m->blocks[u];
-        for (uint16_t g = 0; g < gb->nguards; g++) {
-            int32_t tgt = gb->guard_targets[g];
-            if (tgt < 0 || (uint32_t)tgt >= m->nblocks) return 0;
-            if (!m->blocks[tgt].is_cold) {
-                if (!allow_hot_outside) return 0;
-                if (ctx != NULL) {
-                    if (((uint32_t)tgt == ctx->prod_bid &&
-                         !ctx->entered_loop_hdr) ||
-                        (uint32_t)tgt == ctx->init_bid) {
-                        return 0;
-                    }
-                    for (int j = 0; j < ctx->nblks; j++) {
-                        if (ctx->blks[j].bid == (uint32_t)tgt &&
-                            !ctx->blks[j].need_clone) {
-                            return 0;
-                        }
-                    }
-                }
-                continue;
-            }
-            int seen = 0;
-            for (int i = 0; i < qt; i++) {
-                if (q[i] == (uint32_t)tgt) { seen = 1; break; }
-            }
-            if (!seen) {
-                if (qt >= 24) return 0;
-                q[qt++] = (uint32_t)tgt;
-            }
+        if (gb->term == MJ_TERM_NONE || gb->term == MJ_TERM_JUMP_WARM ||
+            gb->term == MJ_TERM_ALLOC_INIT || gb->term == MJ_TERM_GEN_SUSPEND ||
+            gb->term == MJ_TERM_GEN_RETURN)
+        {
+            return 0;
         }
-        int nsucc = 0;
-        switch (gb->term) {
-            case MJ_TERM_EXIT_MISS:
-            case MJ_TERM_EXIT_INTERPRET:
-            case MJ_TERM_EXIT_RAISE:
-            case MJ_TERM_EXIT_DISPATCH:
-            case MJ_TERM_EXIT_REDIRECT:
-            case MJ_TERM_MATERIALIZE:
-                nsucc = 0;
-                break;
-            case MJ_TERM_JUMP:
-            case MJ_TERM_TAKE_ARGS:
-            case MJ_TERM_SPEND_ARGS:
-                nsucc = 1;
-                break;
-            case MJ_TERM_BRANCH:
-                nsucc = 2;
-                break;
-            case MJ_TERM_CASES:
-                nsucc = gb->u.cases.ncases;
-                break;
-            default:
-                return 0;
-        }
-        for (int si = 0; si < nsucc; si++) {
-            int32_t tgt = gb->succ[si];
-            if (tgt < 0 || (uint32_t)tgt >= m->nblocks) return 0;
+        MJEdgeIter eit = mj_edge_iter_init(gb);
+        int32_t tgt;
+        while (mj_edge_next(&eit, &tgt, NULL)) {
+            if ((uint32_t)tgt >= m->nblocks) return 0;
             if (!m->blocks[tgt].is_cold) {
                 if (!allow_hot_outside) return 0;
                 if (ctx != NULL) {
@@ -992,14 +940,9 @@ mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
     for (uint32_t cb = 0; cb < nb; cb++) {
         const MJBlock *cold_b = &m->blocks[cb];
         if (!cold_b->is_cold) continue;
-        int nsucc = (cold_b->term == MJ_TERM_CASES)
-            ? cold_b->u.cases.ncases : MJ_MAX_CASES;
-        for (int si = 0; si < nsucc; si++) {
-            if (cold_b->succ[si] == (int32_t)bid) {
-                if (nset >= MJ_PEA_MAX_BLOCKS) return 0;
-                set[nset++] = cb;
-                break;
-            }
+        if (mj_block_targets(cold_b, (int32_t)bid, MJ_EDGE_ALL)) {
+            if (nset >= MJ_PEA_MAX_BLOCKS) return 0;
+            set[nset++] = cb;
         }
     }
     for (int idx = 0; idx < nset; idx++) {
@@ -1026,16 +969,7 @@ mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
             }
             if (skip) continue;
             const MJBlock *obb = &m->blocks[ob];
-            int targets = 0;
-            for (uint16_t g = 0; g < obb->nguards && !targets; g++) {
-                if (obb->guard_targets[g] == cur) targets = 1;
-            }
-            int os = (obb->term == MJ_TERM_CASES)
-                ? obb->u.cases.ncases : MJ_MAX_CASES;
-            for (int si = 0; si < os && !targets; si++) {
-                if (obb->succ[si] == cur) targets = 1;
-            }
-            if (targets) {
+            if (mj_block_targets(obb, cur, MJ_EDGE_ALL)) {
                 if (!obb->is_cold || nset >= MJ_PEA_MAX_BLOCKS) return 0;
                 set[nset++] = ob;
             }
@@ -1416,44 +1350,12 @@ mj_pea_clone_block(MJMethod *m, uint32_t src_bid)
 
 /* ---- Unified Region Ops (can_enter, add_blk, add_exit, verify, clone) ---- */
 
-typedef struct {
-    const MJMethod *m;
-    uint32_t nb;
-    uint32_t dst_bid;
-    int32_t avoid_bid;
-    uint8_t *seen;
-    uint32_t *q;
-    uint32_t *qt;
-    int found;
-} MJPeaHotReachCtx;
-
-static void
-mj_pea_hot_reach_edge_cb(const MJBlockEdge *edge, void *vctx)
-{
-    MJPeaHotReachCtx *ctx = (MJPeaHotReachCtx *)vctx;
-    if (ctx->found) {
-        return;
-    }
-    int32_t v = edge->target;
-    if (v < 0 || (uint32_t)v >= ctx->nb || ctx->m->blocks[v].is_cold ||
-        v == ctx->avoid_bid || ctx->seen[v])
-    {
-        return;
-    }
-    if ((uint32_t)v == ctx->dst_bid) {
-        ctx->found = 1;
-        return;
-    }
-    ctx->seen[v] = 1;
-    ctx->q[(*ctx->qt)++] = (uint32_t)v;
-}
-
 /* Helper: test if hot CFG (including hot guard edges, ignoring edges through
  * `avoid_bid`) reaches `dst_bid` from `src_bid`.
  * Returns 1 if reachable, 0 if not reachable, -1 on allocation failure so
  * callers fail closed. */
 static int
-mj_pea_hot_reaches_avoid(const MJMethod *m, uint32_t src_bid, uint32_t dst_bid,
+mj_pea_hot_reaches_avoid(const MJMethod *m, uint32_t src_bid, uint32_t dst_bid, /* noqa: pj-complete-hot-edge-walk */
                          int32_t avoid_bid)
 {
     uint32_t nb = m->nblocks;
@@ -1476,22 +1378,21 @@ mj_pea_hot_reaches_avoid(const MJMethod *m, uint32_t src_bid, uint32_t dst_bid,
     uint32_t qh = 0, qt = 0;
     seen[src_bid] = 1;
     q[qt++] = src_bid;
-    MJPeaHotReachCtx rctx = {
-        .m = m,
-        .nb = nb,
-        .dst_bid = dst_bid,
-        .avoid_bid = avoid_bid,
-        .seen = seen,
-        .q = q,
-        .qt = &qt,
-        .found = 0,
-    };
     while (qh < qt) {
         uint32_t u = q[qh++];
-        const MJBlock *ub = &m->blocks[u];
-        _PyMethodOpt_BlockForEachEdge(ub, mj_pea_hot_reach_edge_cb, &rctx);
-        if (rctx.found) {
-            return 1;
+        MJEdgeIter eit = mj_edge_iter_init(&m->blocks[u]);
+        int32_t v;
+        while (mj_edge_next(&eit, &v, NULL)) {
+            if ((uint32_t)v >= nb || m->blocks[v].is_cold ||
+                v == avoid_bid || seen[v])
+            {
+                continue;
+            }
+            if ((uint32_t)v == dst_bid) {
+                return 1;
+            }
+            seen[v] = 1;
+            q[qt++] = (uint32_t)v;
         }
     }
     return 0;
@@ -2441,9 +2342,10 @@ mj_pea_spill_prop_term_edges(MJPeaSpillCtx *sc, const MJBlock *bb,
         mj_pea_spill_prop(sc, bb->succ[1], cur);
     }
     else {
-        int nsucc = _PyMethodOpt_BlockTermNSucc(bb);
-        for (int si = 0; si < nsucc; si++) {
-            mj_pea_spill_prop(sc, bb->succ[si], cur);
+        MJSuccIter sit = mj_succ_iter_init(bb);
+        int32_t sdst;
+        while (mj_succ_next(&sit, &sdst)) {
+            mj_pea_spill_prop(sc, sdst, cur);
         }
     }
     int32_t aux[MJ_AUX_COUNT];
@@ -2843,19 +2745,18 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
     }
     for (int j = 0; j < ctx->nblks; j++) {
         MJPeaBlk *rb = &ctx->blks[j];
-        MJBlock *pb = &m->blocks[rb->bid];
-        int nsucc = (pb->term == MJ_TERM_CASES)
-            ? pb->u.cases.ncases : MJ_MAX_CASES;
         for (int i = 0; i < ctx->nblks; i++) {
             if (clone_bids[i] < 0) continue;
             if (!rb->retired) {
-                for (int si = 0; si < nsucc; si++) {
-                    if (m->blocks[rb->bid].succ[si] == (int32_t)orig_bids[i]) {
-                        mj_cfg_set_succ(m, (int32_t)rb->bid, si, clone_bids[i]);
+                MJSuccIter sit = mj_succ_iter_init(&m->blocks[rb->bid]);
+                int32_t sdst;
+                while (mj_succ_next(&sit, &sdst)) {
+                    if (sdst == (int32_t)orig_bids[i]) {
+                        mj_cfg_set_succ(m, (int32_t)rb->bid, sit.idx, clone_bids[i]);
                     }
                 }
             }
-            pb = &m->blocks[rb->bid];
+            MJBlock *pb = &m->blocks[rb->bid];
             for (uint16_t g = 0; g < pb->nguards; g++) {
                 if (pb->guard_targets[g] == (int32_t)orig_bids[i] &&
                     mj_pea_classify_guard_usage(pb, rb, g) > 0) {
@@ -2896,19 +2797,8 @@ mj_pea_apply_clone(MJPeaCtx *ctx)
             for (uint32_t bi = 0; bi < m->nblocks && !has_hot_pred; bi++) {
                 const MJBlock *pb = &m->blocks[bi];
                 if (pb->is_cold || bi == obid) continue;
-                int nsucc = (pb->term == MJ_TERM_CASES)
-                    ? pb->u.cases.ncases : MJ_MAX_CASES;
-                for (int si = 0; si < nsucc; si++) {
-                    if (pb->succ[si] == (int32_t)obid) {
-                        has_hot_pred = 1;
-                        break;
-                    }
-                }
-                for (uint16_t g = 0; g < pb->nguards && !has_hot_pred; g++) {
-                    if (pb->guard_targets[g] == (int32_t)obid) {
-                        has_hot_pred = 1;
-                        break;
-                    }
+                if (mj_block_targets(pb, (int32_t)obid, MJ_EDGE_ALL)) {
+                    has_hot_pred = 1;
                 }
             }
             if (!has_hot_pred) {
@@ -5266,9 +5156,12 @@ mj_pea_list_validate_inline_dag(const MJPeaCtx *ctx, uint32_t prod_bid,
         dag[ndag++] = list_init_bid;
     }
     else if (P->term == MJ_TERM_BRANCH) {
-        for (int si = 0; si < 2; si++) {
-            int32_t s = P->succ[si];
-            if (s < 0 || (uint32_t)s == prod_bid || s == slow_bid) return 0;
+        MJSuccIter pit = mj_succ_iter_init(P);
+        int32_t s;
+        int seen_s = 0;
+        while (mj_succ_next(&pit, &s)) {
+            seen_s++;
+            if ((uint32_t)s == prod_bid || s == slow_bid) return 0;
             if (s == ok_bid) {
                 reached_ok = 1;
             }
@@ -5277,6 +5170,7 @@ mj_pea_list_validate_inline_dag(const MJPeaCtx *ctx, uint32_t prod_bid,
                 dag[ndag++] = s;
             }
         }
+        if (seen_s != 2) return 0;
     }
     else {
         return 0;
@@ -5294,11 +5188,12 @@ mj_pea_list_validate_inline_dag(const MJPeaCtx *ctx, uint32_t prod_bid,
             !mj_pea_list_ir_is_pure_init(blk->ir, ok_pslot)) {
             return 0;
         }
-        int nsucc = (blk->term == MJ_TERM_JUMP) ? 1 : 2;
-        for (int si = 0; si < nsucc; si++) {
-            int32_t s = blk->succ[si];
-            if (s < 0 || (uint32_t)s == prod_bid || s == slow_bid ||
-                s == empty_bid) {
+        MJSuccIter sit = mj_succ_iter_init(blk);
+        int32_t s;
+        int seen_s = 0;
+        while (mj_succ_next(&sit, &s)) {
+            seen_s++;
+            if ((uint32_t)s == prod_bid || s == slow_bid || s == empty_bid) {
                 return 0;
             }
             if (s == ok_bid) {
@@ -5309,6 +5204,7 @@ mj_pea_list_validate_inline_dag(const MJPeaCtx *ctx, uint32_t prod_bid,
                 dag[ndag++] = s;
             }
         }
+        if (seen_s != sit.nsucc) return 0;
     }
     if (!reached_ok) return 0;
 
@@ -5339,9 +5235,9 @@ mj_pea_list_validate_inline_dag(const MJPeaCtx *ctx, uint32_t prod_bid,
     while (khead < ktail) {
         int u = kq[khead++];
         const MJBlock *ub = &m->blocks[dag[u]];
-        int nsucc = (ub->term == MJ_TERM_JUMP) ? 1 : 2;
-        for (int si = 0; si < nsucc; si++) {
-            int32_t s = ub->succ[si];
+        MJSuccIter sit = mj_succ_iter_init(ub);
+        int32_t s;
+        while (mj_succ_next(&sit, &s)) {
             for (int v = 0; v < ndag; v++) {
                 if (dag[v] == s && --indeg[v] == 0) {
                     kq[ktail++] = v;
@@ -6713,22 +6609,7 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
         int found_hot_pred = 0;
         for (uint32_t pi = 0; pi < m->nblocks; pi++) {
             const MJBlock *pb = &m->blocks[pi];
-            if (pb->is_cold) {
-                continue;
-            }
-            int targets_bi = 0;
-            int nsucc = _PyMethodOpt_BlockTermNSucc(pb);
-            for (int si = 0; si < nsucc && !targets_bi; si++) {
-                if (pb->succ[si] == (int32_t)bi) {
-                    targets_bi = 1;
-                }
-            }
-            for (uint16_t g = 0; g < pb->nguards && !targets_bi; g++) {
-                if (pb->guard_targets[g] == (int32_t)bi) {
-                    targets_bi = 1;
-                }
-            }
-            if (!targets_bi) {
+            if (pb->is_cold || !mj_block_targets(pb, (int32_t)bi, MJ_EDGE_ALL)) {
                 continue;
             }
             found_hot_pred = 1;
@@ -6766,16 +6647,9 @@ mj_pea_find_valcmp_slow_exit(MJMethod *m, uint32_t bi, uint32_t *out_word,
         int32_t found_mat = -1;
         for (uint32_t pi = 0; pi < m->nblocks; pi++) {
             const MJBlock *pb = &m->blocks[pi];
-            if (pb->is_cold) continue;
-            int targets_bi = 0;
-            int nsucc = _PyMethodOpt_BlockTermNSucc(pb);
-            for (int si = 0; si < nsucc && !targets_bi; si++) {
-                if (pb->succ[si] == (int32_t)bi) targets_bi = 1;
+            if (pb->is_cold || !mj_block_targets(pb, (int32_t)bi, MJ_EDGE_ALL)) {
+                continue;
             }
-            for (uint16_t g = 0; g < pb->nguards && !targets_bi; g++) {
-                if (pb->guard_targets[g] == (int32_t)bi) targets_bi = 1;
-            }
-            if (!targets_bi) continue;
             found_hot_pred = 1;
             if (pb->nguards == 0) return 0;
             const _PyJitIR *pir = pb->ir;

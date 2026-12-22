@@ -15,20 +15,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "opt.h"
-
-typedef struct {
-    uint32_t *pred_count;
-    uint32_t nb;
-} MJSinkPredCtx;
-
-static void
-mj_sink_count_pred_cb(const MJBlockEdge *edge, void *vctx)
-{
-    MJSinkPredCtx *pc = (MJSinkPredCtx *)vctx;
-    if (edge->target >= 0 && (uint32_t)edge->target < pc->nb) {
-        pc->pred_count[edge->target]++;
-    }
-}
+#include "cfg_iter.h"
 
 
 static int
@@ -300,8 +287,10 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
 {
     const _PyJitIR *pir = m->blocks[pi].ir;
     int b_guards_cold_exit = 1;
-    for (uint16_t g = 0; g < m->blocks[bi].nguards; g++) {
-        if (!mj_sink_is_cold_exit_only(m, m->blocks[bi].guard_targets[g])) {
+    MJEdgeIter git = mj_edge_iter_init_kinds(&m->blocks[bi], MJ_EDGE_GUARD);
+    int32_t bgt;
+    while (mj_edge_next(&git, &bgt, NULL)) {
+        if (!mj_sink_is_cold_exit_only(m, bgt)) {
             b_guards_cold_exit = 0;
             break;
         }
@@ -546,10 +535,16 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
             }
         }
     }
-    MJSinkPredCtx pctx = { .pred_count = pred_count, .nb = orig_nb };
     for (uint32_t bi = 0; bi < orig_nb; bi++) {
-        if (reach[bi]) {
-            _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_sink_count_pred_cb, &pctx);
+        if (!reach[bi]) {
+            continue;
+        }
+        MJEdgeIter eit = mj_edge_iter_init(&m->blocks[bi]);
+        int32_t dst;
+        while (mj_edge_next(&eit, &dst, NULL)) {
+            if ((uint32_t)dst < orig_nb) {
+                pred_count[dst]++;
+            }
         }
     }
 
@@ -600,9 +595,10 @@ _PyMethodPass_SinkTempCopies(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         int all_guards_cold = 1;
-        for (uint16_t g = 0; g < m->blocks[bi].nguards; g++) {
-            int32_t gt = m->blocks[bi].guard_targets[g];
-            if (gt < 0 || (uint32_t)gt >= m->nblocks || !m->blocks[gt].is_cold) {
+        MJEdgeIter git = mj_edge_iter_init_kinds(&m->blocks[bi], MJ_EDGE_GUARD);
+        int32_t gt;
+        while (mj_edge_next(&git, &gt, NULL)) {
+            if ((uint32_t)gt >= m->nblocks || !m->blocks[gt].is_cold) {
                 all_guards_cold = 0;
                 break;
             }

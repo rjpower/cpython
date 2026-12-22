@@ -14,6 +14,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "opt.h"
+#include "cfg_iter.h"
 
 static int
 mj_late_op_can_cse(const _PyJitIns *ins)
@@ -378,20 +379,6 @@ mj_late_slot_stable_in_range(const _PyJitIR *ir, int slot, uint32_t lo_incl,
     return 1;
 }
 
-typedef struct {
-    uint32_t *preds;
-    uint32_t nb;
-} MJLatePredCtx;
-
-static void
-mj_late_count_pred_cb(const MJBlockEdge *edge, void *vctx)
-{
-    MJLatePredCtx *pc = (MJLatePredCtx *)vctx;
-    if (edge->target >= 0 && (uint32_t)edge->target < pc->nb) {
-        pc->preds[edge->target]++;
-    }
-}
-
 /* Re-propagate single-predecessor branch slot facts (inline int / inline float
  * / uncounted) onto post-PEA hot blocks that were cloned after dom_opt ran so
  * codegen seeds _PyJIT_FACT_INLINE_{INT,FLOAT} and avoids integer fallback
@@ -408,12 +395,17 @@ mj_late_propagate_branch_slot_facts(MJMethod *m, const uint8_t *reach,
         return 0;
     }
     memset(preds, 0, (size_t)reach_nb * sizeof(uint32_t));
-    MJLatePredCtx pctx = { .preds = preds, .nb = reach_nb };
     for (uint32_t bi = 0; bi < reach_nb; bi++) {
         if (reach != NULL && !reach[bi]) {
             continue;
         }
-        _PyMethodOpt_BlockForEachEdge(&m->blocks[bi], mj_late_count_pred_cb, &pctx);
+        MJEdgeIter eit = mj_edge_iter_init(&m->blocks[bi]);
+        int32_t dst;
+        while (mj_edge_next(&eit, &dst, NULL)) {
+            if ((uint32_t)dst < reach_nb) {
+                preds[dst]++;
+            }
+        }
     }
     int nfixed = _PyCode_IRFixed(m->code);
     uint64_t local_mask = (nfixed >= 64) ? ~0ULL

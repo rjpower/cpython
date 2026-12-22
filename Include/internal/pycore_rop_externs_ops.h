@@ -177,36 +177,17 @@ PyAPI_FUNC(int) _PyRop_DictOverlay(PyValueBorrow dict, PyValueBorrow update);
 PyAPI_FUNC(int) _PyRop_MergeKeywords(PyValueBorrow fn, PyValueBorrow dict, PyValueBorrow update);
 
 /* items.rop */
-static inline PyValue
-_PyRop_Subscript(PyValueBorrow container, PyValueBorrow key)
-{
-    return _PyEval_value_subscript(container, key);
-}
-
-static inline int
-_PyRop_SetItem(PyValueBorrow container, PyValueBorrow key, PyValueBorrow value)
-{
-    return _PyValue_SetItem(container, key, value);
-}
-
-static inline int
-_PyRop_DelItem(PyValueBorrow container, PyValueBorrow key)
-{
-    return _PyValue_DelItem(container, key);
-}
-
-static inline PyValue
-_PyRop_BinarySlice(PyValueBorrow container, PyValueBorrow start, PyValueBorrow stop)
-{
-    return (_PyEval_BinarySlice)(container, start, stop);
-}
-
-static inline int
+PYJIT_EXTERN(PyValue)
+_PyRop_Subscript(PyValueBorrow container, PyValueBorrow key);
+PYJIT_EXTERN(int)
+_PyRop_SetItem(PyValueBorrow container, PyValueBorrow key, PyValueBorrow value);
+PYJIT_EXTERN(int)
+_PyRop_DelItem(PyValueBorrow container, PyValueBorrow key);
+PYJIT_EXTERN(PyValue)
+_PyRop_BinarySlice(PyValueBorrow container, PyValueBorrow start, PyValueBorrow stop);
+PYJIT_EXTERN(int)
 _PyRop_StoreSlice(PyValueBorrow container, PyValueBorrow start, PyValueBorrow stop,
-                  PyValueBorrow value)
-{
-    return (_PyEval_StoreSlice)(value, container, start, stop);
-}
+                  PyValueBorrow value);
 
 static inline bool
 _PyRop_CompactAsciiStr(PyValueBorrow v)
@@ -234,75 +215,23 @@ _PyRop_AsciiCharAt(PyASCIIObject *s, Py_ssize_t index)
         (PyObject *)&_Py_SINGLETON(strings).ascii[c]);
 }
 
-static inline PyValueBorrow
-_PyRop_UnicodeAsciiChar(PyValueBorrow v, PyValueBorrow k)
-{
-    PyObject *str = _PyValue_AsKnownObjectBorrowPointer(v);
-    Py_ssize_t idx = PyValue_InlineInt64(k);
-    if (idx < 0) {
-        idx += PyUnicode_GET_LENGTH(str);
-    }
-    const PyASCIIObject *ascii = (const PyASCIIObject *)str;
-    Py_UCS4 c;
-    if (PyUnicode_IS_COMPACT_ASCII(str)) {
-        c = ((const uint8_t *)(ascii + 1))[idx];
-    }
-    else {
-        c = PyUnicode_READ_CHAR(str, idx);
-        if (Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii) <= c) {
-            return PyValue_Borrow(PyValue_NULL);
-        }
-    }
-    return _PyValue_FromImmortalNonNumberBorrow(
-        (PyObject *)&_Py_SINGLETON(strings).ascii[c]);
-}
+PYJIT_EXTERN(PyValueBorrow)
+_PyRop_UnicodeAsciiChar(PyValueBorrow v, PyValueBorrow k);
 
-static inline bool
-_PyRop_DictSubscriptSlot(PyValueBorrow v)
-{
-    if (!_PyRop_IsObject(v)) {
-        return false;
-    }
-    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
-    return tp->tp_as_mapping != NULL
-        && tp->tp_as_mapping->mp_subscript == _PyDict_Subscript;
-}
+PYJIT_EXTERN(bool)
+_PyRop_DictSubscriptSlot(PyValueBorrow v);
 
-static inline bool
-_PyRop_DictAssignSlot(PyValueBorrow v)
-{
-    if (!_PyRop_IsObject(v)) {
-        return false;
-    }
-    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
-    return tp->tp_as_mapping != NULL
-        && tp->tp_as_mapping->mp_ass_subscript == _PyDict_StoreSubscript;
-}
+PYJIT_EXTERN(bool)
+_PyRop_DictAssignSlot(PyValueBorrow v);
 
-static inline bool
-_PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValueBorrow *out)
-{
-    PyValueBorrow hit = _PyDict_TryGetFastBorrow(v, k);
-    if (PyValue_IsNull(hit)) {
-        return false;
-    }
-    *out = hit;
-    return true;
-}
+PYJIT_EXTERN(bool)
+_PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValueBorrow *out);
 
-static inline PyValue
-_PyRop_ListSlice(PyValueBorrow v, PyValueBorrow s)
-{
-    PyObject *res = _PyList_SliceSubscript(PyValue_AsKnownObjectBorrow(v),
-                                           PyValue_AsKnownObjectBorrow(s));
-    return res == NULL ? PyValue_NULL : PyValue_FromNonNumberSteal(res);
-}
+PYJIT_EXTERN(PyValue)
+_PyRop_ListSlice(PyValueBorrow v, PyValueBorrow s);
 
-static inline int
-_PyRop_DictStore(PyValueBorrow v, PyValueBorrow k, PyValueBorrow x)
-{
-    return _PyDict_SetValue((PyDictObject *)PyValue_AsKnownObjectBorrow(v), k, x);
-}
+PYJIT_EXTERN(int)
+_PyRop_DictStore(PyValueBorrow v, PyValueBorrow k, PyValueBorrow x);
 
 PyAPI_FUNC(PyValue) _PyRop_SliceFromParts(PyValue *parts, Py_ssize_t n);
 
@@ -328,31 +257,13 @@ _PyRop_CachedGetItem(PyValueBorrow owner)
     return getitem;
 }
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                   PyValue container, PyValue sub)
-{
-    PyFunctionObject *getitem = _PyRop_CachedGetItem(PyValue_Borrow(container));
-    assert(getitem != NULL);
-    _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
-        tstate, PyValue_DUP(PyValue_FromObjectBorrow((PyObject *)getitem)), frame);
-    pushed->slots[0] = container;
-    pushed->slots[1] = sub;
-    return pushed;
-}
+                   PyValue container, PyValue sub);
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  const _PyFbBinary *fb, PyValueBorrow lhs, PyValueBorrow rhs)
-{
-    PyObject *func = (PyObject *)fb->method;
-    assert(func != NULL);
-    _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
-        tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);
-    pushed->slots[0] = PyValue_DUP(lhs);
-    pushed->slots[1] = PyValue_DUP(rhs);
-    return pushed;
-}
+                  const _PyFbBinary *fb, PyValueBorrow lhs, PyValueBorrow rhs);
 
 
 /* iteration.rop */
@@ -362,20 +273,28 @@ Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_ForIterStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
 
-static inline bool
-_PyRop_IterByIndex(PyValueBorrow v)
+PYJIT_EXTERN(bool)
+_PyRop_IterByIndex(PyValueBorrow v);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_IterByIndex_inline(PyValueBorrow v)
 {
     return _PyType_IteratesByIndex(PyValue_TYPE(v));
 }
+#define _PyRop_IterByIndex(...) _PyRop_IterByIndex_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_IterSelf(PyValueBorrow v)
+PYJIT_EXTERN(bool)
+_PyRop_IterSelf(PyValueBorrow v);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_IterSelf_inline(PyValueBorrow v)
 {
     return PyValue_TYPE(v)->tp_iter == PyObject_SelfIter;
 }
+#define _PyRop_IterSelf(...) _PyRop_IterSelf_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_ExactRangeIter(PyValueBorrow v)
+PYJIT_EXTERN(bool)
+_PyRop_ExactRangeIter(PyValueBorrow v);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ExactRangeIter_inline(PyValueBorrow v)
 {
     if (!_PyRop_IsObject(v)
         || Py_TYPE(PyValue_AsKnownObjectBorrow(v)) != &PyRangeIter_Type) {
@@ -387,12 +306,16 @@ _PyRop_ExactRangeIter(PyValueBorrow v)
     return true;
 #endif
 }
+#define _PyRop_ExactRangeIter(...) _PyRop_ExactRangeIter_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_PairIdle(const PyObject *pair)
+PYJIT_EXTERN(bool)
+_PyRop_PairIdle(const PyObject *pair);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_PairIdle_inline(const PyObject *pair)
 {
     return _PyObject_IsUniquelyReferenced((PyObject *)pair);
 }
+#define _PyRop_PairIdle(...) _PyRop_PairIdle_inline(__VA_ARGS__)
 
 static inline bool
 _PyRop_CursorIsIndex(PyValueBorrow c)
@@ -406,12 +329,15 @@ _PyRop_CursorIsVacant(PyValueBorrow c)
     return PyValue_IsNull(c);
 }
 
-static inline bool
-_PyRop_HasIternextValue(PyValueBorrow v)
+PYJIT_EXTERN(bool)
+_PyRop_HasIternextValue(PyValueBorrow v);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_HasIternextValue_inline(PyValueBorrow v)
 {
     return _PyRop_IsObject(v)
         && _PyType_VALUE_SLOT(Py_TYPE(PyValue_AsKnownObjectBorrow(v)), iternext) != NULL;
 }
+#define _PyRop_HasIternextValue(...) _PyRop_HasIternextValue_inline(__VA_ARGS__)
 
 Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_IndexedStep(PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
@@ -436,46 +362,43 @@ _PyRop_StopIterationEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           _PyInstr *site, PyValueBorrow receiver,
                           PyValue value);
 
-static inline bool
-_PyRop_ExactGeneratorIter(PyValueBorrow receiver)
+PYJIT_EXTERN(bool)
+_PyRop_ExactGeneratorIter(PyValueBorrow receiver);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ExactGeneratorIter_inline(PyValueBorrow receiver)
 {
     return _PyRop_IsObject(receiver) &&
         !_PyInterpreterState_CallsHooked(_PyInterpreterState_GET()) &&
         Py_TYPE(PyValue_AsKnownObjectBorrow(receiver)) == &PyGen_Type;
 }
+#define _PyRop_ExactGeneratorIter(...) _PyRop_ExactGeneratorIter_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_ClaimForGenerator(PyThreadState *tstate, PyValueBorrow receiver)
-{
-    if (IS_PEP523_HOOKED(tstate) || !_PyRop_IsObject(receiver)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
-    return Py_TYPE(object) == &PyGen_Type &&
-        gen_try_set_executing((PyGenObject *)object);
-}
+PYJIT_EXTERN(bool)
+_PyRop_ClaimForGenerator(PyThreadState *tstate, PyValueBorrow receiver);
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_EnterForClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       PyValueBorrow receiver)
-{
-    PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
-    return _PyRop_LinkGenerator(tstate, frame, gen, PyValue_None);
-}
+                       PyValueBorrow receiver);
 
-static inline _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_EnterForGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                         PyValueBorrow receiver)
+                         PyValueBorrow receiver);
+#if IR_OBSERVING
+static inline _PyInterpreterFrame *
+_PyRop_EnterForGenerator_observing(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                                   PyValueBorrow receiver)
 {
     PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
     if (!gen_claim(tstate, gen)) {
         return NULL;
     }
-    _PyInterpreterFrame *child = _PyRop_EnterChain(
-        tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(PyValue_None));
+    _PyInterpreterFrame *child = _PyRop_LinkFrame(tstate, frame, gen);
     _PyFrame_SetReturnValue(child, PyValue_None);
     return child;
 }
+#  define _PyRop_EnterForGenerator(tstate, frame, receiver) \
+    _PyRop_EnterForGenerator_observing((tstate), (frame), (receiver))
+#endif
 
 /* numeric.rop */
 PyAPI_FUNC(PyValue) _PyRop_UnaryOp(uint32_t op, PyValue x);
@@ -497,11 +420,14 @@ PyAPI_FUNC(PyValue) _PyRop_FormatValue(PyValueBorrow v, PyValueBorrow spec);
 Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_JumpEvent(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site);
 
-static inline bool
-_PyRop_GoesBack(_PyInstr *site, _PyInstr *target)
+PYJIT_EXTERN(bool)
+_PyRop_GoesBack(_PyInstr *site, _PyInstr *target);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_GoesBack_inline(_PyInstr *site, _PyInstr *target)
 {
     return target <= site;
 }
+#define _PyRop_GoesBack(...) _PyRop_GoesBack_inline(__VA_ARGS__)
 
 /* values.rop */
 PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, uint16_t slot);

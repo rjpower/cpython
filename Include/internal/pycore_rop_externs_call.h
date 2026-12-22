@@ -124,17 +124,23 @@ call_release_callable(_PyInterpreterFrame *frame, _PyIRWord word)
 }
 
 /* @release_callable (Python/register_ops/calls.rop) */
+PYJIT_EXTERN(void)
+_PyRop_ReleaseCallable(_PyInterpreterFrame *frame, PyValue *fn, const _PyIRWord *head);
 static inline Py_ALWAYS_INLINE void
-_PyRop_ReleaseCallable(_PyInterpreterFrame *frame, PyValue *fn, const _PyIRWord *head)
+_PyRop_ReleaseCallable_inline(_PyInterpreterFrame *frame, PyValue *fn,
+                              const _PyIRWord *head)
 {
     assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
     (void)fn;
     call_release_callable(frame, head[0]);
 }
+#define _PyRop_ReleaseCallable(...) _PyRop_ReleaseCallable_inline(__VA_ARGS__)
 
 /* The generic call arms record what they call. */
+PYJIT_EXTERN(void)
+_PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry);
 static inline Py_ALWAYS_INLINE void
-_PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry)
+_PyRop_RecordCallTarget_inline(PyValueBorrow fn, _PyFbCall *entry)
 {
     _PyFbCallTarget *seen = &entry->seen;
     if (entry->h.kind != FB_CALL) {
@@ -149,6 +155,7 @@ _PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry)
     uint32_t count = FT_ATOMIC_LOAD_UINT32_RELAXED(seen->count);
     FT_ATOMIC_STORE_UINT32_RELAXED(seen->count, count + (count != UINT32_MAX));
 }
+#define _PyRop_RecordCallTarget(...) _PyRop_RecordCallTarget_inline(__VA_ARGS__)
 
 /* The call_state of the call at head: whether its self is present at run time */
 static inline int
@@ -162,31 +169,43 @@ rop_call_self_state(_PyInterpreterFrame *frame, const _PyIRWord *head)
 }
 
 /* frame.HasSelf and frame.SelfOperand (Python/register_ops/lib/call.rop) */
+PYJIT_EXTERN(bool)
+_PyRop_CallHasSelf(const _PyIRWord *head);
 static inline Py_ALWAYS_INLINE bool
-_PyRop_CallHasSelf(const _PyIRWord *head)
+_PyRop_CallHasSelf_inline(const _PyIRWord *head)
 {
     return _PyIR_CallHasSelf(head[0]);
 }
+#define _PyRop_CallHasSelf(...) _PyRop_CallHasSelf_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValueBorrow)
+_PyRop_CallSelfOperand(_PyInterpreterFrame *frame, const _PyIRWord *head);
 static inline Py_ALWAYS_INLINE PyValueBorrow
-_PyRop_CallSelfOperand(_PyInterpreterFrame *frame, const _PyIRWord *head)
+_PyRop_CallSelfOperand_inline(_PyInterpreterFrame *frame, const _PyIRWord *head)
 {
     assert(_PyIR_CallHasSelf(head[0]));
     return PyValue_Borrow(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
 }
+#define _PyRop_CallSelfOperand(...) _PyRop_CallSelfOperand_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(Py_ssize_t)
+_PyRop_CallOperands(const _PyIRWord *head);
 static inline Py_ALWAYS_INLINE Py_ssize_t
-_PyRop_CallOperands(const _PyIRWord *head)
+_PyRop_CallOperands_inline(const _PyIRWord *head)
 {
     return (Py_ssize_t)IR_C(head[0]);
 }
+#define _PyRop_CallOperands(...) _PyRop_CallOperands_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValueBorrow)
+_PyRop_CallArg(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k);
 static inline Py_ALWAYS_INLINE PyValueBorrow
-_PyRop_CallArg(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
+_PyRop_CallArg_inline(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
 {
     assert(k >= 0 && k < (Py_ssize_t)IR_C(head[0]));
     return PyValue_Borrow(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, (int)k)]);
 }
+#define _PyRop_CallArg(...) _PyRop_CallArg_inline(__VA_ARGS__)
 
 /* The number of arguments the callee receives: the operands, less a self
  * that is NULL at run time */
@@ -217,8 +236,10 @@ rop_call_arg(_PyInterpreterFrame *frame, const _PyIRWord *head, int k)
 
 /* The fields of a new frame that its start reads, beside those that
  * frame.PushExact set */
+PYJIT_EXTERN(void)
+_PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee);
 static inline Py_ALWAYS_INLINE void
-_PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee)
+_PyRop_PushHead_inline(_PyInterpreterFrame *child, const _PyFbCallee *callee)
 {
     CALL_STAT_INC(frames_pushed);
     PyFunctionObject *func = child->f_funcobj;
@@ -226,15 +247,11 @@ _PyRop_PushHead(_PyInterpreterFrame *child, const _PyFbCallee *callee)
     assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(callee->exec->code));
     _PyFrame_InitPushHead(child, func, callee->exec);
 }
+#define _PyRop_PushHead(...) _PyRop_PushHead_inline(__VA_ARGS__)
 
-static inline void
+PYJIT_EXTERN(void)
 _PyRop_RetireFailedArgs(_PyInterpreterFrame *frame, PyValue *fn,
-                        const _PyIRWord *head)
-{
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    (void)fn;
-    _PyEval_rop_call_retire_operands(frame, head);
-}
+                        const _PyIRWord *head);
 
 /* Whether a call of the function creates an object (a generator, coroutine or
  * async generator) instead of running its code in a frame. */
@@ -279,92 +296,18 @@ call_is_python_function(PyThreadState *tstate, PyValueBorrow callable)
         ((PyFunctionObject *)object)->vectorcall == _PyFunction_Vectorcall;
 }
 
-static inline bool
+PYJIT_EXTERN(bool)
 _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                    PyValueBorrow fn, const _PyIRWord *head)
-{
-    PyValue receiver;
-    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
-                                                &receiver);
-    if (!call_is_python_function(tstate, callable)) {
-        return false;
-    }
-    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
-    return !code_creates_generator((PyCodeObject *)func->func_code);
-}
+                    PyValueBorrow fn, const _PyIRWord *head);
 
 /* Probe a Call.PolyExact site's 4-entry poly table for an exact Python
  * function (case 0) or bound exact Python method (case 1), returning 2 on
  * miss.  Also verifies self presence, no weakrefs (for bound methods), and
  * frame stack space so the caller can push the frame directly in-place. */
-static inline int
+PYJIT_EXTERN(int)
 _PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  PyValueBorrow fn, const _PyIRWord *head,
-                 const _PyFbCall *fb, _PyFbCallee **out)
-{
-    if (!PyValue_IsObject(fn) || fb->h.poly == 0) {
-        return 2;
-    }
-    PyObject *obj = PyValue_AsKnownObjectBorrow(fn);
-    _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
-    if (Py_IS_TYPE(obj, &PyFunction_Type)) {
-        uint32_t ver = ((PyFunctionObject *)obj)->func_version;
-        if (ver == 0) {
-            return 2;
-        }
-        int self_slot = (head[0] & IR_F_NO_SELF) == 0;
-        int self_present = self_slot && !PyValue_IsNull(
-            _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
-        for (int i = 0; i < FB_POLY_SIZE; i++) {
-            uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
-            if (h == 0) {
-                break;
-            }
-            if (h == ROP_HANDLER_Call_Exact && poly->type_version[i] == ver) {
-                _PyFbCallee *ce = &poly->payload[i].callee;
-                if (self_present != (int)ce->self_present ||
-                    !_PyThreadState_HasFrameSpace(tstate, ce->nslots))
-                {
-                    return 2;
-                }
-                *out = ce;
-                return 0;
-            }
-        }
-        return 2;
-    }
-    if (Py_IS_TYPE(obj, &PyMethod_Type)) {
-        if (rop_call_self_state(frame, head)) {
-            return 2;
-        }
-        PyMethodObject *method = (PyMethodObject *)obj;
-        if (method->im_weakreflist != NULL ||
-            !Py_IS_TYPE(method->im_func, &PyFunction_Type))
-        {
-            return 2;
-        }
-        uint32_t ver = ((PyFunctionObject *)method->im_func)->func_version;
-        if (ver == 0) {
-            return 2;
-        }
-        for (int i = 0; i < FB_POLY_SIZE; i++) {
-            uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
-            if (h == 0) {
-                break;
-            }
-            if (h == ROP_HANDLER_Call_BoundExact && poly->type_version[i] == ver) {
-                _PyFbCallee *ce = &poly->payload[i].callee;
-                if (!_PyThreadState_HasFrameSpace(tstate, ce->nslots)) {
-                    return 2;
-                }
-                *out = ce;
-                return 1;
-            }
-        }
-        return 2;
-    }
-    return 2;
-}
+                 const _PyFbCall *fb, _PyFbCallee **out);
 
 /* Move or count the first count (at most four) operands of fields, the twelve
  * bit slot fields of an operand word, and locals, its local bits, into dest:
@@ -419,10 +362,14 @@ _PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, i
     call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
 }
 
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      PyValue func, const _PyIRWord *head,
-                     const _PyFbCallee *ce)
+                     const _PyFbCallee *ce);
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyRop_PushPolyExact_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            PyValue func, const _PyIRWord *head,
+                            const _PyFbCallee *ce)
 {
     int nslots = (int)ce->nslots;
     int operands = (int)ce->operands;
@@ -442,11 +389,16 @@ _PyRop_PushPolyExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyFrame_InitPushHead(c, fobj, exec);
     return c;
 }
+#define _PyRop_PushPolyExact(...) _PyRop_PushPolyExact_inline(__VA_ARGS__)
 
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+PYJIT_EXTERN(_PyInterpreterFrame *)
 _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           PyValue fn, const _PyIRWord *head,
-                          const _PyFbCallee *ce)
+                          const _PyFbCallee *ce);
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
+_PyRop_PushPolyBoundExact_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                                 PyValue fn, const _PyIRWord *head,
+                                 const _PyFbCallee *ce)
 {
     int nslots = (int)ce->nslots;
     int operands = (int)ce->operands;
@@ -472,10 +424,14 @@ _PyRop_PushPolyBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyFrame_InitPushHead(c, fobj, exec);
     return c;
 }
+#define _PyRop_PushPolyBoundExact(...) _PyRop_PushPolyBoundExact_inline(__VA_ARGS__)
 
-static inline Py_ALWAYS_INLINE bool
+PYJIT_EXTERN(bool)
 _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb)
+                PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_PlanFits_inline(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb)
 {
 #ifdef Py_GIL_DISABLED
     return false;
@@ -527,9 +483,12 @@ _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return true;
 #endif
 }
+#define _PyRop_PlanFits(...) _PyRop_PlanFits_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(bool)
+_PyRop_NotPythonCallable(PyValueBorrow fn);
 static inline Py_ALWAYS_INLINE bool
-_PyRop_NotPythonCallable(PyValueBorrow fn)
+_PyRop_NotPythonCallable_inline(PyValueBorrow fn)
 {
     if (!_PyRop_IsObject(fn)) {
         return true;
@@ -537,9 +496,12 @@ _PyRop_NotPythonCallable(PyValueBorrow fn)
     PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
     return !PyFunction_Check(callable) && Py_TYPE(callable) != &PyMethod_Type;
 }
+#define _PyRop_NotPythonCallable(...) _PyRop_NotPythonCallable_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(bool)
+_PyRop_PyCallableEx(PyValueBorrow fn);
 static inline Py_ALWAYS_INLINE bool
-_PyRop_PyCallableEx(PyValueBorrow fn)
+_PyRop_PyCallableEx_inline(PyValueBorrow fn)
 {
     if (!_PyRop_IsObject(fn)) {
         return false;
@@ -548,29 +510,24 @@ _PyRop_PyCallableEx(PyValueBorrow fn)
     return PyFunction_Check(func) &&
         ((PyFunctionObject *)func)->vectorcall == _PyFunction_Vectorcall;
 }
+#define _PyRop_PyCallableEx(...) _PyRop_PyCallableEx_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(bool)
+_PyRop_NotPyCallableEx(PyValueBorrow fn);
 static inline Py_ALWAYS_INLINE bool
-_PyRop_NotPyCallableEx(PyValueBorrow fn)
+_PyRop_NotPyCallableEx_inline(PyValueBorrow fn)
 {
-    return !_PyRop_PyCallableEx(fn);
+    return !_PyRop_PyCallableEx_inline(fn);
 }
+#define _PyRop_NotPyCallableEx(...) _PyRop_NotPyCallableEx_inline(__VA_ARGS__)
 
-static inline void
+PYJIT_EXTERN(void)
 _PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
-                          PyValue ko, const _PyIRWord *head)
-{
-    PyValue_XCLOSE(ko);
-    PyValue_XCLOSE(fo);
-    _PyRop_RetireFailedArgs(frame, fn, head);
-}
+                          PyValue ko, const _PyIRWord *head);
 
-static inline void
+PYJIT_EXTERN(void)
 _PyRop_RetireFailedHeld(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
-                        const _PyIRWord *head)
-{
-    PyValue_XCLOSE(fo);
-    _PyRop_RetireFailedArgs(frame, fn, head);
-}
+                        const _PyIRWord *head);
 
 /* External call-protocol leaf prototypes (defined in Python/ceval_call.c) */
 Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
@@ -644,279 +601,108 @@ Py_NO_INLINE PyAPI_FUNC(int)
 _PyRop_BranchEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *site, bool taken);
 
-static inline int
-_PyRop_Poll(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site)
-{
-    _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY();
-    QSBR_QUIESCENT_STATE(tstate);
-    if (_Py_EvalBreakerHasEvents(tstate)) {
-        return _PyRop_HandlePoll(tstate, frame, site);
-    }
-    return 0;
-}
+PYJIT_EXTERN(int)
+_PyRop_Poll(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site);
 
 PyAPI_FUNC(int) _PyRop_ListAppend(PyValueBorrow list, PyValue item);
 
 /* calls.rop */
-static inline int
+PYJIT_EXTERN(int)
 _PyRop_EndPoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
-               _PyInstr *next)
-{
-    _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY();
-    QSBR_QUIESCENT_STATE(tstate);
-    if (Py_UNLIKELY(_Py_EvalBreakerHasEvents(tstate))) {
-        return _PyRop_HandlePoll(tstate, frame, next);
-    }
-    return 0;
-}
+               _PyInstr *next);
 
 Py_NO_INLINE PyAPI_FUNC(void) _PyRop_InitResultError(PyValue value);
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_ReturnEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *site, PyValue value);
 
-static inline bool
-_PyRop_GeneratorFrame(_PyInterpreterFrame *frame)
+PYJIT_EXTERN(bool)
+_PyRop_GeneratorFrame(_PyInterpreterFrame *frame);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_GeneratorFrame_inline(_PyInterpreterFrame *frame)
 {
     return frame->owner == FRAME_OWNED_BY_GENERATOR;
 }
+#define _PyRop_GeneratorFrame(...) _PyRop_GeneratorFrame_inline(__VA_ARGS__)
 
-static inline void
-_PyRop_LeaveActivation(PyThreadState *tstate, _PyInterpreterFrame *frame)
+PYJIT_EXTERN(void)
+_PyRop_LeaveActivation(PyThreadState *tstate, _PyInterpreterFrame *frame);
+static inline Py_ALWAYS_INLINE void
+_PyRop_LeaveActivation_inline(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     assert(frame->owner == FRAME_OWNED_BY_INTERPRETER);
     assert(_PyFrame_IsIncomplete(frame));
     assert(!_PyErr_Occurred(tstate));
     tstate->current_frame = frame->previous;
 }
+#define _PyRop_LeaveActivation(...) _PyRop_LeaveActivation_inline(__VA_ARGS__)
 
-static inline bool
-_PyRop_RecursionClear(PyThreadState *tstate)
+PYJIT_EXTERN(bool)
+_PyRop_RecursionClear(PyThreadState *tstate);
+static inline Py_ALWAYS_INLINE bool
+_PyRop_RecursionClear_inline(PyThreadState *tstate)
 {
     return !_Py_ReachedRecursionLimit(tstate);
 }
+#define _PyRop_RecursionClear(...) _PyRop_RecursionClear_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CallType1(PyValueBorrow arg);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallType1(PyValueBorrow arg)
+_PyRop_CallType1_inline(PyValueBorrow arg)
 {
     return PyValue_DUP(_PyValue_PointerBorrow((PyObject *)PyValue_TYPE(arg)));
 }
+#define _PyRop_CallType1(...) _PyRop_CallType1_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CallStr1(PyValueBorrow arg);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallStr1(PyValueBorrow arg)
+_PyRop_CallStr1_inline(PyValueBorrow arg)
 {
     PyObject *result = _PyValue_Str(arg);
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
 }
+#define _PyRop_CallStr1(...) _PyRop_CallStr1_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CallTuple1(PyValueBorrow arg);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallTuple1(PyValueBorrow arg)
+_PyRop_CallTuple1_inline(PyValueBorrow arg)
 {
     PyObject *result = _PyValue_SequenceTuple(arg);
     return result == NULL ? PyValue_NULL : PyValue_FromObjectSteal(result);
 }
+#define _PyRop_CallTuple1(...) _PyRop_CallTuple1_inline(__VA_ARGS__)
 
-static inline _Py_ROP_CALL_NO_STACK_PROTECTOR PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallBuiltinValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                         PyValueBorrow fn, const _PyIRWord *head)
-{
-    assert(PyValue_IsObject(fn));
-    _PyIRWord word = head[0];
-    assert(!IR_IS_EX_WORD(word));
-    int total = (int)IR_C(word);
-    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, fn);
-    }
-    PyCFunctionObject *func =
-        (PyCFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    int flags = _PyCFunction_GET_RAW_FLAGS(func);
-    const PyValue *slots = _PyFrame_Slots(frame);
-    int first = 0;
-    uint64_t fields = 0;
-    _PyIRWord ops = 0;
-    if (total > 0) {
-        ops = head[1];
-        fields = ops >> 16;
-        if (!(word & IR_F_NO_SELF) &&
-            PyValue_IsNull(slots[fields & IR_FIELD_MAX]))
-        {
-            first = 1;
-            fields >>= 12;
-        }
-    }
-    int n = total - first;
-    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 1 : 0));
-    if (flags & METH_VALUE) {
-        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                 func->m_ml->ml_meth;
-        if (n == 0) {
-            PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
-                                  NULL, 0, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        if (n == 1 && !((ops >> (9 + first)) & 1u)) {
-            PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
-                                  &slots[fields & IR_FIELD_MAX], 1, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        PyValue args_buf[IR_OPERANDS_PER_WORD];
-        call_gather_fields(slots, fields, n, args_buf);
-        PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
-                              args_buf, n, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    PyValue args_buf[IR_OPERANDS_PER_WORD];
-    const PyValue *args = NULL;
-    if (n > 0) {
-        call_gather_fields(slots, fields, n, args_buf);
-        args = args_buf;
-    }
-    return _PyValue_CallAdapter(
-        tstate, (PyObject *)func, func->vectorcall, args, (size_t)n, NULL);
-}
+                         PyValueBorrow fn, const _PyIRWord *head);
 
-static inline _Py_ROP_CALL_NO_STACK_PROTECTOR PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallClassValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       PyValueBorrow fn, const _PyIRWord *head)
-{
-    assert(PyValue_IsObject(fn));
-    _PyIRWord word = head[0];
-    assert(!IR_IS_EX_WORD(word));
-    int total = (int)IR_C(word);
-    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, fn);
-    }
-    PyTypeObject *cls = (PyTypeObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    const PyValue *slots = _PyFrame_Slots(frame);
-    int first = 0;
-    uint64_t fields = 0;
-    _PyIRWord ops = 0;
-    if (total > 0) {
-        ops = head[1];
-        fields = ops >> 16;
-        if (!(word & IR_F_NO_SELF) &&
-            PyValue_IsNull(slots[fields & IR_FIELD_MAX]))
-        {
-            first = 1;
-            fields >>= 12;
-        }
-    }
-    int n = total - first;
-    _Py_vectorcallvaluefunc value_call;
-    memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
-    if (value_call != NULL) {
-        if (n == 0) {
-            PyValue result = value_call(tstate, (PyObject *)cls, NULL, 0, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        if (n == 1 && !((ops >> (9 + first)) & 1u)) {
-            PyValue result = value_call(tstate, (PyObject *)cls,
-                                        &slots[fields & IR_FIELD_MAX], 1, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        PyValue args_buf[IR_OPERANDS_PER_WORD];
-        call_gather_fields(slots, fields, n, args_buf);
-        PyValue result = value_call(tstate, (PyObject *)cls, args_buf,
-                                    (size_t)n, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    PyValue args_buf[IR_OPERANDS_PER_WORD];
-    const PyValue *args = NULL;
-    if (n > 0) {
-        call_gather_fields(slots, fields, n, args_buf);
-        args = args_buf;
-    }
-    return _PyValue_CallAdapter(tstate, (PyObject *)cls, cls->tp_vectorcall,
-                                args, (size_t)n, NULL);
-}
+                       PyValueBorrow fn, const _PyIRWord *head);
 
-static inline _Py_ROP_CALL_NO_STACK_PROTECTOR PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            PyValueBorrow fn, const _PyIRWord *head)
-{
-    assert(PyValue_IsObject(fn));
-    _PyIRWord word = head[0];
-    assert(!IR_IS_EX_WORD(word));
-    int total = (int)IR_C(word);
-    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
-        return _PyEval_call_vector(tstate, frame, head, fn);
-    }
-    assert(total > 0);
-    const PyValue *slots = _PyFrame_Slots(frame);
-    _PyIRWord ops = head[1];
-    uint64_t fields = ops >> 16;
-    PyValue self = slots[fields & IR_FIELD_MAX];
-    int first = 0;
-    if (!(word & IR_F_NO_SELF) && PyValue_IsNull(self)) {
-        first = 1;
-        fields >>= 12;
-        self = slots[fields & IR_FIELD_MAX];
-    }
-    int n = total - first;
-    PyMethodDescrObject *descr =
-        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
-    int flags = _PyMethodDescr_GET_RAW_FLAGS(descr);
-    assert(n > 0);
-    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 2 : 1));
-    assert(PyValue_TYPE(self) == descr->d_common.d_type);
-    if (flags & METH_VALUE) {
-        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
-                                 descr->d_method->ml_meth;
-        if (n == 1) {
-            PyValue result = meth(PyValue_Borrow(self), NULL, 0, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        if (n == 2 && !((ops >> (9 + first)) & 2u)) {
-            PyValue result = meth(PyValue_Borrow(self),
-                                  &slots[(fields >> 12) & IR_FIELD_MAX], 1, NULL);
-            _PyValue_ASSERT_RESULT(tstate, result);
-            return result;
-        }
-        PyValue args[IR_OPERANDS_PER_WORD - 1];
-        args[0] = slots[(fields >> 12) & IR_FIELD_MAX];
-        if (n > 2) {
-            args[1] = slots[(fields >> 24) & IR_FIELD_MAX];
-            if (n > 3) {
-                args[2] = slots[(fields >> 36) & IR_FIELD_MAX];
-            }
-        }
-        PyValue result = meth(PyValue_Borrow(self), args, n - 1, NULL);
-        _PyValue_ASSERT_RESULT(tstate, result);
-        return result;
-    }
-    PyValue args[IR_OPERANDS_PER_WORD];
-    args[0] = self;
-    if (n > 1) {
-        args[1] = slots[(fields >> 12) & IR_FIELD_MAX];
-        if (n > 2) {
-            args[2] = slots[(fields >> 24) & IR_FIELD_MAX];
-            if (n > 3) {
-                args[3] = slots[(fields >> 36) & IR_FIELD_MAX];
-            }
-        }
-    }
-    return _PyValue_CallAdapter(
-        tstate, (PyObject *)descr, descr->vectorcall, args, (size_t)n, NULL);
-}
+                            PyValueBorrow fn, const _PyIRWord *head);
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CallCValue0(void *meth, PyValueBorrow self);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallCValue0(void *meth, PyValueBorrow self)
+_PyRop_CallCValue0_inline(void *meth, PyValueBorrow self)
 {
     _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
     PyValue res = fn(self, NULL, 0, NULL);
     _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
     return res;
 }
+#define _PyRop_CallCValue0(...) _PyRop_CallCValue0_inline(__VA_ARGS__)
 
+PYJIT_EXTERN(PyValue)
+_PyRop_CallCValue1(void *meth, PyValueBorrow self, PyValueBorrow a0);
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallCValue1(void *meth, PyValueBorrow self, PyValueBorrow a0)
+_PyRop_CallCValue1_inline(void *meth, PyValueBorrow self, PyValueBorrow a0)
 {
     _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
     PyValue args[1];
@@ -925,10 +711,14 @@ _PyRop_CallCValue1(void *meth, PyValueBorrow self, PyValueBorrow a0)
     _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
     return res;
 }
+#define _PyRop_CallCValue1(...) _PyRop_CallCValue1_inline(__VA_ARGS__)
 
-static inline Py_ALWAYS_INLINE PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallCValue2(void *meth, PyValueBorrow self, PyValueBorrow a0,
-                   PyValueBorrow a1)
+                   PyValueBorrow a1);
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue2_inline(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                          PyValueBorrow a1)
 {
     _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
     PyValue args[2];
@@ -938,10 +728,14 @@ _PyRop_CallCValue2(void *meth, PyValueBorrow self, PyValueBorrow a0,
     _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
     return res;
 }
+#define _PyRop_CallCValue2(...) _PyRop_CallCValue2_inline(__VA_ARGS__)
 
-static inline Py_ALWAYS_INLINE PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallCValue3(void *meth, PyValueBorrow self, PyValueBorrow a0,
-                   PyValueBorrow a1, PyValueBorrow a2)
+                   PyValueBorrow a1, PyValueBorrow a2);
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue3_inline(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                          PyValueBorrow a1, PyValueBorrow a2)
 {
     _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
     PyValue args[3];
@@ -952,10 +746,14 @@ _PyRop_CallCValue3(void *meth, PyValueBorrow self, PyValueBorrow a0,
     _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
     return res;
 }
+#define _PyRop_CallCValue3(...) _PyRop_CallCValue3_inline(__VA_ARGS__)
 
-static inline Py_ALWAYS_INLINE PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallCValue4(void *meth, PyValueBorrow self, PyValueBorrow a0,
-                   PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
+                   PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3);
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CallCValue4_inline(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                          PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
 {
     _PyCFunctionValue fn = (_PyCFunctionValue)(void(*)(void))meth;
     PyValue args[4];
@@ -967,22 +765,15 @@ _PyRop_CallCValue4(void *meth, PyValueBorrow self, PyValueBorrow a0,
     _PyValue_ASSERT_RESULT(_PyThreadState_GET(), res);
     return res;
 }
+#define _PyRop_CallCValue4(...) _PyRop_CallCValue4_inline(__VA_ARGS__)
 
-static inline PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallMethodDescrO(PyThreadState *tstate, void *meth,
-                        PyValueBorrow self, PyValueBorrow arg)
-{
-    return (_PyEval_CallMethodDescriptorO)(
-        tstate, (PyCFunction)(void(*)(void))meth, self, arg);
-}
+                        PyValueBorrow self, PyValueBorrow arg);
 
-static inline PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_CallMethodDescrNoargs(PyThreadState *tstate, void *meth,
-                             PyValueBorrow self)
-{
-    return (_PyEval_CallMethodDescriptorNoArgs)(
-        tstate, (PyCFunction)(void(*)(void))meth, self);
-}
+                             PyValueBorrow self);
 
 Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallCVarargs0(PyThreadState *tstate, void *meth, PyValueBorrow self);
@@ -995,18 +786,21 @@ Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallCVarargsKw1(PyThreadState *tstate, void *meth, PyValueBorrow self,
                        PyValueBorrow a0);
 
-extern void _PyMethodJit_TakeCallArgs(_PyInterpreterFrame *caller,
-                                      _PyInterpreterFrame *child,
-                                      const _PyIRWord *head,
-                                      int64_t dst_off, int64_t first,
-                                      int64_t count);
-extern void _PyMethodJit_SpendArgs(_PyInterpreterFrame *frame,
-                                   const _PyIRWord *head,
-                                   int64_t kept_slot);
-extern PyObject *_PyMethodJit_AllocInit(PyThreadState *tstate,
-                                        _PyInterpreterFrame *frame,
-                                        PyTypeObject *tp,
-                                        const _PyIRWord *head);
+PYJIT_EXTERN(void)
+_PyMethodJit_TakeCallArgs(_PyInterpreterFrame *caller,
+                          _PyInterpreterFrame *child,
+                          const _PyIRWord *head,
+                          int64_t dst_off, int64_t first,
+                          int64_t count);
+PYJIT_EXTERN(void)
+_PyMethodJit_SpendArgs(_PyInterpreterFrame *frame,
+                       const _PyIRWord *head,
+                       int64_t kept_slot);
+PYJIT_EXTERN(PyObject *)
+_PyMethodJit_AllocInit(PyThreadState *tstate,
+                       _PyInterpreterFrame *frame,
+                       PyTypeObject *tp,
+                       const _PyIRWord *head);
 
 #ifdef __cplusplus
 }

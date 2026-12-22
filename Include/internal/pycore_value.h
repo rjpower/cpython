@@ -27,6 +27,15 @@ extern "C" {
 
 #include <stdbool.h>              // bool
 
+/* Canonical non-static external linkage for JIT-callable runtime helpers
+ * whose address is taken in generated_jit_ops.c.h (_PyJit_Ops). Default
+ * visibility guarantees a single STB_GLOBAL definition across translation
+ * units and prevents Clang Full-LTO from materializing unprofiled per-TU
+ * .NNNN clones under BOLT -icf=none. */
+#ifndef PYJIT_EXTERN
+#  define PYJIT_EXTERN(RTYPE) PyAPI_FUNC(RTYPE)
+#endif
+
 /* Non-owning cache metadata. A version/owner proof must still hold when a
    guarded word is loaded as a transient borrow. Unlike PyValueBorrow, this
    metadata may outlive the C call that recorded it; it never roots an object. */
@@ -709,12 +718,13 @@ PyValue_IsFalse(PyValueBorrow ref)
 }
 #define PyValue_IsFalse(V0) (PyValue_IsFalse)(PyValue_Borrow(V0))
 
-static inline bool
-PyValue_IsNone(PyValueBorrow ref)
+PYJIT_EXTERN(bool) PyValue_IsNone(PyValueBorrow ref);
+static inline Py_ALWAYS_INLINE bool
+_PyValue_IsNone_inline(PyValueBorrow ref)
 {
     return ref.bits == (((uintptr_t)&_Py_NoneStruct) | Py_TAG_REFCNT);
 }
-#define PyValue_IsNone(V0) (PyValue_IsNone)(PyValue_Borrow(V0))
+#define PyValue_IsNone(V0) _PyValue_IsNone_inline(PyValue_Borrow(V0))
 
 /* Whether this thread's interpreter has begun clearing at finalization
    (finalize_interp_clear(), PyInterpreterState_Clear()), which makes some
@@ -1052,12 +1062,13 @@ _PyValue_Identity(PyValueBorrow value)
    with no count taken (B1). NULL gives PyValue_NULL. PyValue_DUP() makes an
    owner of it. Only an exact int or float calls out of line. Like Py_NewRef(),
    the macro accepts a pointer to any object struct. */
+PYJIT_EXTERN(PyValueBorrow) PyValue_FromObjectBorrow(PyObject *obj);
 #if defined(__GNUC__) && !defined(__clang__)
 #  pragma GCC diagnostic push
 #  pragma GCC diagnostic ignored "-Warray-bounds"
 #endif
 static inline PyValueBorrow
-PyValue_FromObjectBorrow(PyObject *obj)
+_PyValue_FromObjectBorrow_inline(PyObject *obj)
 {
     PyValueBorrow value = {(uintptr_t)obj};
     if (obj == NULL) {
@@ -1093,7 +1104,7 @@ PyValue_FromObjectBorrow(PyObject *obj)
 #if defined(__GNUC__) && !defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
-#define PyValue_FromObjectBorrow(obj) (PyValue_FromObjectBorrow)(_PyObject_CAST(obj))
+#define PyValue_FromObjectBorrow(obj) _PyValue_FromObjectBorrow_inline(_PyObject_CAST(obj))
 
 static inline PyValue
 PyValue_FromObjectSteal(PyObject *obj)
@@ -1558,8 +1569,9 @@ _PyValue_FloatWord(double value, PyValue *out)
    tier, a trace exit's DOUBLE restore, math. Inline unless it is NaN, which
    allocates a distinct heap float on the cold path (falling back to the
    immortal _PyFloat_NaN singleton only on OOM so callers remain infallible). */
+PYJIT_EXTERN(PyValue) PyValue_FromDouble(double value);
 static inline Py_ALWAYS_INLINE PyValue
-PyValue_FromDouble(double value)
+_PyValue_FromDouble_inline(double value)
 {
     if (!isnan(value)) {
         PyValue ref = PyValue_FromDoubleNotNaN(value);
@@ -1571,6 +1583,7 @@ PyValue_FromDouble(double value)
     }
     return _PyValue_FromDoubleNaN(value);
 }
+#define PyValue_FromDouble(value) _PyValue_FromDouble_inline(value)
 
 // A new float for a NaN, which keeps its bits, or PyValue_NULL with an
 // exception set.

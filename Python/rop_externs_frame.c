@@ -1648,3 +1648,669 @@ _PyRop_RetireSources(const _PyRopSpan *span)
 /* The gathers of the value spans (Tools/cases_generator/rop_generator.py) */
 #define ROP_SPAN_DEFINITIONS
 #include "generated_rop_spans.h"
+
+/* ---- Canonical PYJIT_EXTERN frame, call, and generator definitions ---- */
+
+PYJIT_EXTERN(void)
+(_PyFinalizerQueue_DrainPending)(PyThreadState *tstate)
+{
+    _PyFinalizerQueue_DrainPending_inline(tstate);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+(_PyThreadState_PushFrameUnchecked)(PyThreadState *tstate, int nslots)
+{
+    return _PyThreadState_PushFrameUnchecked_inline(tstate, nslots);
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_frame_InitImage)(_PyInterpreterFrame *frame)
+{
+    _PyRop_frame_InitImage_inline(frame);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+(_PyRop_frame_Materialize)(PyThreadState *tstate, _PyInterpreterFrame *prev,
+                           PyValue func, const PyCodeObject *code)
+{
+    return _PyRop_frame_Materialize_inline(tstate, prev, func, code);
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_CallBound1)(const _PyRopBinding *b, PyValueBorrow a0, PyValue *out)
+{
+    return _PyRop_CallBound1_inline(b, a0, out);
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_CallBound2)(const _PyRopBinding *b, PyValueBorrow a0, PyValueBorrow a1,
+                    PyValue *out)
+{
+    return _PyRop_CallBound2_inline(b, a0, a1, out);
+}
+
+PYJIT_EXTERN(bool)
+_PyFb_TickQuiet(_PyFbHeader *fb)
+{
+    if (_PyFb_CounterTriggers(fb)) {
+        return false;
+    }
+    _PyFb_AdvanceCounter(fb);
+    return true;
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_StartEntry)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *resume)
+{
+    return _PyRop_StartEntry_inline(tstate, frame, resume);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_StartSlow(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (_Py_EnterRecursivePy(tstate, frame)) {
+        return -1;
+    }
+    _Py_RestoreDepthSoft(tstate);
+    return 0;
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_RetireFrame)(PyThreadState *tstate, _PyInterpreterFrame *dying)
+{
+    _PyRop_RetireFrame_inline(tstate, dying);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_FrameUnobserved)(PyThreadState *tstate, _PyInterpreterFrame *dying)
+{
+    return _PyRop_FrameUnobserved_inline(tstate, dying);
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_RetireFixed)(PyThreadState *tstate, _PyInterpreterFrame *dying,
+                     uint16_t nlocals, uint16_t nconst)
+{
+    _PyRop_RetireFixed_inline(tstate, dying, nlocals, nconst);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_CellGet)(PyValueBorrow c, PyValue *out)
+{
+    return _PyRop_CellGet_inline(c, out);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CellSwap)(PyValueBorrow c, PyValue v)
+{
+    return _PyRop_CellSwap_inline(c, v);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CellEmpty)(PyValueBorrow c)
+{
+    return _PyRop_CellEmpty_inline(c);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_InstrumentationCurrent)(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    return _PyRop_InstrumentationCurrent_inline(tstate, frame);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ResumePolls)(uint32_t kind)
+{
+    return _PyRop_ResumePolls_inline(kind);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ObservingCurrent)(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    return _PyRop_ObservingCurrent_inline(tstate, frame);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      PyValueBorrow receiver, PyValue sent)
+{
+    PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+    if (!gen_claim(tstate, gen)) {
+        PyObject *error = PyErr_GetRaisedException();
+        PyValue_XCLOSE(sent);
+        PyErr_SetRaisedException(error);
+        return NULL;
+    }
+    /* Compiled Send.Gen dispatches directly to the generator's Resume entry
+     * without passing through IR_START_FRAME(); enforce the Python recursion
+     * limit here and clear the claimed generator on overflow. */
+    if (Py_UNLIKELY(frame->depth >= tstate->py_recursion_limit) &&
+        _Py_CheckRecursiveCallPy(tstate, frame->depth + 1))
+    {
+        PyObject *error = PyErr_GetRaisedException();
+        PyValue_XCLOSE(sent);
+        gen->gi_exc_state.previous_item = tstate->exc_info;
+        tstate->exc_info = &gen->gi_exc_state;
+        _PyEval_FrameClearAndPop(tstate, &gen->gi_iframe);
+        PyErr_SetRaisedException(error);
+        return NULL;
+    }
+    _PyInterpreterFrame *child = _PyRop_EnterChain(
+        tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(sent));
+    _PyFrame_SetReturnValue(child, sent);
+    return child;
+}
+
+PYJIT_EXTERN(void)
+_PyRop_CloseCompletedReceiver(PyValue receiver)
+{
+    if (PyValue_RefcountOnObject(PyValue_Borrow(receiver)) &&
+        _PyGen_TryCloseClearedNoReentry(PyValue_AsKnownObjectBorrow(receiver))) {
+        return;
+    }
+    PyValue_XCLOSE(receiver);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_GeneratorReceiver(PyValueBorrow receiver)
+{
+    if (!_PyRop_IsObject(receiver) ||
+        _PyInterpreterState_CallsHooked(_PyInterpreterState_GET()))
+    {
+        return false;
+    }
+    PyTypeObject *type = Py_TYPE(PyValue_AsKnownObjectBorrow(receiver));
+    return type == &PyGen_Type || type == &PyCoro_Type;
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_ReleaseCallable)(_PyInterpreterFrame *frame, PyValue *fn,
+                         const _PyIRWord *head)
+{
+    _PyRop_ReleaseCallable_inline(frame, fn, head);
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_RecordCallTarget)(PyValueBorrow fn, _PyFbCall *entry)
+{
+    _PyRop_RecordCallTarget_inline(fn, entry);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_CallHasSelf)(const _PyIRWord *head)
+{
+    return _PyRop_CallHasSelf_inline(head);
+}
+
+PYJIT_EXTERN(PyValueBorrow)
+(_PyRop_CallSelfOperand)(_PyInterpreterFrame *frame, const _PyIRWord *head)
+{
+    return _PyRop_CallSelfOperand_inline(frame, head);
+}
+
+PYJIT_EXTERN(Py_ssize_t)
+(_PyRop_CallOperands)(const _PyIRWord *head)
+{
+    return _PyRop_CallOperands_inline(head);
+}
+
+PYJIT_EXTERN(PyValueBorrow)
+(_PyRop_CallArg)(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
+{
+    return _PyRop_CallArg_inline(frame, head, k);
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_PushHead)(_PyInterpreterFrame *child, const _PyFbCallee *callee)
+{
+    _PyRop_PushHead_inline(child, callee);
+}
+
+PYJIT_EXTERN(void)
+_PyRop_RetireFailedArgs(_PyInterpreterFrame *frame, PyValue *fn,
+                        const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    (void)fn;
+    _PyEval_rop_call_retire_operands(frame, head);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    PyValueBorrow fn, const _PyIRWord *head)
+{
+    PyValue receiver;
+    PyValueBorrow callable = call_expand_method(fn, rop_call_self_state(frame, head),
+                                                &receiver);
+    if (!call_is_python_function(tstate, callable)) {
+        return false;
+    }
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+    return !code_creates_generator((PyCodeObject *)func->func_code);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 PyValueBorrow fn, const _PyIRWord *head,
+                 const _PyFbCall *fb, _PyFbCallee **out)
+{
+    if (!PyValue_IsObject(fn) || fb->h.poly == 0) {
+        return 2;
+    }
+    PyObject *obj = PyValue_AsKnownObjectBorrow(fn);
+    _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    if (Py_IS_TYPE(obj, &PyFunction_Type)) {
+        uint32_t ver = ((PyFunctionObject *)obj)->func_version;
+        if (ver == 0) {
+            return 2;
+        }
+        int self_slot = (head[0] & IR_F_NO_SELF) == 0;
+        int self_present = self_slot && !PyValue_IsNull(
+            _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
+            if (h == 0) {
+                break;
+            }
+            if (h == ROP_HANDLER_Call_Exact && poly->type_version[i] == ver) {
+                _PyFbCallee *ce = &poly->payload[i].callee;
+                if (self_present != (int)ce->self_present ||
+                    !_PyThreadState_HasFrameSpace(tstate, ce->nslots))
+                {
+                    return 2;
+                }
+                *out = ce;
+                return 0;
+            }
+        }
+        return 2;
+    }
+    if (Py_IS_TYPE(obj, &PyMethod_Type)) {
+        if (rop_call_self_state(frame, head)) {
+            return 2;
+        }
+        PyMethodObject *method = (PyMethodObject *)obj;
+        if (method->im_weakreflist != NULL ||
+            !Py_IS_TYPE(method->im_func, &PyFunction_Type))
+        {
+            return 2;
+        }
+        uint32_t ver = ((PyFunctionObject *)method->im_func)->func_version;
+        if (ver == 0) {
+            return 2;
+        }
+        for (int i = 0; i < FB_POLY_SIZE; i++) {
+            uint16_t h = FT_ATOMIC_LOAD_UINT16_RELAXED(poly->handler[i]);
+            if (h == 0) {
+                break;
+            }
+            if (h == ROP_HANDLER_Call_BoundExact && poly->type_version[i] == ver) {
+                _PyFbCallee *ce = &poly->payload[i].callee;
+                if (!_PyThreadState_HasFrameSpace(tstate, ce->nslots)) {
+                    return 2;
+                }
+                *out = ce;
+                return 1;
+            }
+        }
+        return 2;
+    }
+    return 2;
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+(_PyRop_PushPolyExact)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyValue func, const _PyIRWord *head,
+                       const _PyFbCallee *ce)
+{
+    return _PyRop_PushPolyExact_inline(tstate, frame, func, head, ce);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+(_PyRop_PushPolyBoundExact)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            PyValue fn, const _PyIRWord *head,
+                            const _PyFbCallee *ce)
+{
+    return _PyRop_PushPolyBoundExact_inline(tstate, frame, fn, head, ce);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_PlanFits)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb)
+{
+    return _PyRop_PlanFits_inline(tstate, frame, fn, head, fb);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_NotPythonCallable)(PyValueBorrow fn)
+{
+    return _PyRop_NotPythonCallable_inline(fn);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_PyCallableEx)(PyValueBorrow fn)
+{
+    return _PyRop_PyCallableEx_inline(fn);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_NotPyCallableEx)(PyValueBorrow fn)
+{
+    return _PyRop_NotPyCallableEx_inline(fn);
+}
+
+PYJIT_EXTERN(void)
+_PyRop_RetireFailedHeldEx(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
+                          PyValue ko, const _PyIRWord *head)
+{
+    PyValue_XCLOSE(ko);
+    PyValue_XCLOSE(fo);
+    _PyRop_RetireFailedArgs(frame, fn, head);
+}
+
+PYJIT_EXTERN(void)
+_PyRop_RetireFailedHeld(_PyInterpreterFrame *frame, PyValue *fn, PyValue fo,
+                        const _PyIRWord *head)
+{
+    PyValue_XCLOSE(fo);
+    _PyRop_RetireFailedArgs(frame, fn, head);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_Poll(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *site)
+{
+    _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY();
+    QSBR_QUIESCENT_STATE(tstate);
+    if (_Py_EvalBreakerHasEvents(tstate)) {
+        return _PyRop_HandlePoll(tstate, frame, site);
+    }
+    return 0;
+}
+
+PYJIT_EXTERN(int)
+_PyRop_EndPoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
+               _PyInstr *next)
+{
+    _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY();
+    QSBR_QUIESCENT_STATE(tstate);
+    if (Py_UNLIKELY(_Py_EvalBreakerHasEvents(tstate))) {
+        return _PyRop_HandlePoll(tstate, frame, next);
+    }
+    return 0;
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_GeneratorFrame)(_PyInterpreterFrame *frame)
+{
+    return _PyRop_GeneratorFrame_inline(frame);
+}
+
+PYJIT_EXTERN(void)
+(_PyRop_LeaveActivation)(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyRop_LeaveActivation_inline(tstate, frame);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_RecursionClear)(PyThreadState *tstate)
+{
+    return _PyRop_RecursionClear_inline(tstate);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallType1)(PyValueBorrow arg)
+{
+    return _PyRop_CallType1_inline(arg);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallStr1)(PyValueBorrow arg)
+{
+    return _PyRop_CallStr1_inline(arg);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallTuple1)(PyValueBorrow arg)
+{
+    return _PyRop_CallTuple1_inline(arg);
+}
+
+_Py_ROP_CALL_NO_STACK_PROTECTOR PYJIT_EXTERN(PyValue)
+_PyRop_CallBuiltinValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         PyValueBorrow fn, const _PyIRWord *head)
+{
+    assert(PyValue_IsObject(fn));
+    _PyIRWord word = head[0];
+    assert(!IR_IS_EX_WORD(word));
+    int total = (int)IR_C(word);
+    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
+        return _PyEval_call_vector(tstate, frame, head, fn);
+    }
+    PyCFunctionObject *func =
+        (PyCFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    int flags = _PyCFunction_GET_RAW_FLAGS(func);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    int first = 0;
+    uint64_t fields = 0;
+    _PyIRWord ops = 0;
+    if (total > 0) {
+        ops = head[1];
+        fields = ops >> 16;
+        if (!(word & IR_F_NO_SELF) &&
+            PyValue_IsNull(slots[fields & IR_FIELD_MAX]))
+        {
+            first = 1;
+            fields >>= 12;
+        }
+    }
+    int n = total - first;
+    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 1 : 0));
+    if (flags & METH_VALUE) {
+        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
+                                 func->m_ml->ml_meth;
+        if (n == 0) {
+            PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
+                                  NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        if (n == 1 && !((ops >> (9 + first)) & 1u)) {
+            PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
+                                  &slots[fields & IR_FIELD_MAX], 1, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        PyValue args_buf[IR_OPERANDS_PER_WORD];
+        call_gather_fields(slots, fields, n, args_buf);
+        PyValue result = meth(_PyCFunction_GET_SELF_VALUE((PyObject *)func),
+                              args_buf, n, NULL);
+        _PyValue_ASSERT_RESULT(tstate, result);
+        return result;
+    }
+    PyValue args_buf[IR_OPERANDS_PER_WORD];
+    const PyValue *args = NULL;
+    if (n > 0) {
+        call_gather_fields(slots, fields, n, args_buf);
+        args = args_buf;
+    }
+    return _PyValue_CallAdapter(
+        tstate, (PyObject *)func, func->vectorcall, args, (size_t)n, NULL);
+}
+
+_Py_ROP_CALL_NO_STACK_PROTECTOR PYJIT_EXTERN(PyValue)
+_PyRop_CallClassValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyValueBorrow fn, const _PyIRWord *head)
+{
+    assert(PyValue_IsObject(fn));
+    _PyIRWord word = head[0];
+    assert(!IR_IS_EX_WORD(word));
+    int total = (int)IR_C(word);
+    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
+        return _PyEval_call_vector(tstate, frame, head, fn);
+    }
+    PyTypeObject *cls = (PyTypeObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    int first = 0;
+    uint64_t fields = 0;
+    _PyIRWord ops = 0;
+    if (total > 0) {
+        ops = head[1];
+        fields = ops >> 16;
+        if (!(word & IR_F_NO_SELF) &&
+            PyValue_IsNull(slots[fields & IR_FIELD_MAX]))
+        {
+            first = 1;
+            fields >>= 12;
+        }
+    }
+    int n = total - first;
+    _Py_vectorcallvaluefunc value_call;
+    memcpy(&value_call, &cls->tp_value_vectorcall, sizeof(value_call));
+    if (value_call != NULL) {
+        if (n == 0) {
+            PyValue result = value_call(tstate, (PyObject *)cls, NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        if (n == 1 && !((ops >> (9 + first)) & 1u)) {
+            PyValue result = value_call(tstate, (PyObject *)cls,
+                                        &slots[fields & IR_FIELD_MAX], 1, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        PyValue args_buf[IR_OPERANDS_PER_WORD];
+        call_gather_fields(slots, fields, n, args_buf);
+        PyValue result = value_call(tstate, (PyObject *)cls, args_buf,
+                                    (size_t)n, NULL);
+        _PyValue_ASSERT_RESULT(tstate, result);
+        return result;
+    }
+    PyValue args_buf[IR_OPERANDS_PER_WORD];
+    const PyValue *args = NULL;
+    if (n > 0) {
+        call_gather_fields(slots, fields, n, args_buf);
+        args = args_buf;
+    }
+    return _PyValue_CallAdapter(tstate, (PyObject *)cls, cls->tp_vectorcall,
+                                args, (size_t)n, NULL);
+}
+
+_Py_ROP_CALL_NO_STACK_PROTECTOR PYJIT_EXTERN(PyValue)
+_PyRop_CallDescriptorValues(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            PyValueBorrow fn, const _PyIRWord *head)
+{
+    assert(PyValue_IsObject(fn));
+    _PyIRWord word = head[0];
+    assert(!IR_IS_EX_WORD(word));
+    int total = (int)IR_C(word);
+    if (Py_UNLIKELY(total > IR_OPERANDS_PER_WORD)) {
+        return _PyEval_call_vector(tstate, frame, head, fn);
+    }
+    assert(total > 0);
+    const PyValue *slots = _PyFrame_Slots(frame);
+    _PyIRWord ops = head[1];
+    uint64_t fields = ops >> 16;
+    PyValue self = slots[fields & IR_FIELD_MAX];
+    int first = 0;
+    if (!(word & IR_F_NO_SELF) && PyValue_IsNull(self)) {
+        first = 1;
+        fields >>= 12;
+        self = slots[fields & IR_FIELD_MAX];
+    }
+    int n = total - first;
+    PyMethodDescrObject *descr =
+        (PyMethodDescrObject *)_PyValue_AsKnownObjectBorrowPointer(fn);
+    int flags = _PyMethodDescr_GET_RAW_FLAGS(descr);
+    assert(n > 0);
+    assert(!(flags & (METH_O | METH_NOARGS)) || n == ((flags & METH_O) ? 2 : 1));
+    assert(PyValue_TYPE(self) == descr->d_common.d_type);
+    if (flags & METH_VALUE) {
+        _PyCFunctionValue meth = (_PyCFunctionValue)(void(*)(void))
+                                 descr->d_method->ml_meth;
+        if (n == 1) {
+            PyValue result = meth(PyValue_Borrow(self), NULL, 0, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        if (n == 2 && !((ops >> (9 + first)) & 2u)) {
+            PyValue result = meth(PyValue_Borrow(self),
+                                  &slots[(fields >> 12) & IR_FIELD_MAX], 1, NULL);
+            _PyValue_ASSERT_RESULT(tstate, result);
+            return result;
+        }
+        PyValue args[IR_OPERANDS_PER_WORD - 1];
+        args[0] = slots[(fields >> 12) & IR_FIELD_MAX];
+        if (n > 2) {
+            args[1] = slots[(fields >> 24) & IR_FIELD_MAX];
+            if (n > 3) {
+                args[2] = slots[(fields >> 36) & IR_FIELD_MAX];
+            }
+        }
+        PyValue result = meth(PyValue_Borrow(self), args, n - 1, NULL);
+        _PyValue_ASSERT_RESULT(tstate, result);
+        return result;
+    }
+    PyValue args[IR_OPERANDS_PER_WORD];
+    args[0] = self;
+    if (n > 1) {
+        args[1] = slots[(fields >> 12) & IR_FIELD_MAX];
+        if (n > 2) {
+            args[2] = slots[(fields >> 24) & IR_FIELD_MAX];
+            if (n > 3) {
+                args[3] = slots[(fields >> 36) & IR_FIELD_MAX];
+            }
+        }
+    }
+    return _PyValue_CallAdapter(
+        tstate, (PyObject *)descr, descr->vectorcall, args, (size_t)n, NULL);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallCValue0)(void *meth, PyValueBorrow self)
+{
+    return _PyRop_CallCValue0_inline(meth, self);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallCValue1)(void *meth, PyValueBorrow self, PyValueBorrow a0)
+{
+    return _PyRop_CallCValue1_inline(meth, self, a0);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallCValue2)(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                     PyValueBorrow a1)
+{
+    return _PyRop_CallCValue2_inline(meth, self, a0, a1);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallCValue3)(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                     PyValueBorrow a1, PyValueBorrow a2)
+{
+    return _PyRop_CallCValue3_inline(meth, self, a0, a1, a2);
+}
+
+PYJIT_EXTERN(PyValue)
+(_PyRop_CallCValue4)(void *meth, PyValueBorrow self, PyValueBorrow a0,
+                     PyValueBorrow a1, PyValueBorrow a2, PyValueBorrow a3)
+{
+    return _PyRop_CallCValue4_inline(meth, self, a0, a1, a2, a3);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_CallMethodDescrO(PyThreadState *tstate, void *meth,
+                        PyValueBorrow self, PyValueBorrow arg)
+{
+    return (_PyEval_CallMethodDescriptorO)(
+        tstate, (PyCFunction)(void(*)(void))meth, self, arg);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_CallMethodDescrNoargs(PyThreadState *tstate, void *meth,
+                             PyValueBorrow self)
+{
+    return (_PyEval_CallMethodDescriptorNoArgs)(
+        tstate, (PyCFunction)(void(*)(void))meth, self);
+}

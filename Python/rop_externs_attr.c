@@ -160,3 +160,265 @@ _PyRop_SuperCall(PyValueBorrow sup, PyValueBorrow cls, PyValueBorrow self,
     PyValue_CLOSE(stack[0]);
     return super;
 }
+
+/* ---- Canonical PYJIT_EXTERN attribute & recipe definitions ---- */
+
+PYJIT_EXTERN(bool)
+_PyAttr_PolyShape(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
+                  PyObject *o, _PyAttrRecipe *out)
+{
+#ifdef Py_SHAPES
+    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
+    int i = _PyAttr_PolyRow(frame, fb, version);
+    if (i < 0) {
+        return false;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    if (poly->payload[i].read_kind != _Py_FB_READ_SHAPE
+        || _PyObject_Shape(o) != poly->aux[i])
+    {
+        return false;
+    }
+    out->type_version = version;
+    out->aux = poly->aux[i];
+    out->offset = poly->index[i];
+    out->read_kind = _Py_FB_READ_SHAPE;
+    out->values_layout = true;
+    return true;
+#else
+    (void)frame;
+    (void)fb;
+    (void)o;
+    (void)out;
+    return false;
+#endif
+}
+
+PYJIT_EXTERN(bool)
+_PyAttr_PolyMethod(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
+                   PyObject *o, _PyAttrRecipe *out)
+{
+    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
+    int i = _PyAttr_PolyRow(frame, fb, version);
+    if (i < 0) {
+        return false;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    out->type_version = version;
+    out->aux = 0;
+    out->offset = 0;
+    out->read_kind = 0;
+    out->values_layout = poly->handler[i] == ROP_HANDLER_GetMethod_MethodValues;
+    out->class_value = poly->payload[i].class_value;
+    return true;
+}
+
+PYJIT_EXTERN(void)
+_PyAttr_AppendShapeSlot(PyValueBorrow owner, _PyAttrRecipe r)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
+    PyDictValues *values = _PyObject_InlineValues(o);
+    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
+    _PyDictValues_AddToInsertionOrder(values, slot - values->values);
+    _PyDictValues_SetShape(values, (uint8_t)r.shape_to);
+}
+
+PYJIT_EXTERN(bool)
+(_PyDict_ReadableUnlocked)(const PyDictObject *dict)
+{
+    return _PyDict_ReadableUnlocked_inline(dict);
+}
+
+PYJIT_EXTERN(PyValueBorrow)
+_PyAttr_ClassMethodFunction(_PyAttrRecipe r)
+{
+    PyValueBorrow none = PyValue_Borrow(PyValue_NULL);
+    PyObject *cm = PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value));
+    if (!Py_IS_TYPE(cm, &PyClassMethod_Type)) {
+        return none;
+    }
+    PyObject *target = _PyClassMethod_GetFunc(cm);
+    if (target == NULL || !Py_IS_TYPE(target, &PyFunction_Type)) {
+        return none;
+    }
+    return PyValue_Borrow(PyValue_FromObjectBorrow(target));
+}
+
+PYJIT_EXTERN(PyValue)
+_PyAttr_GetMethod(PyValueBorrow obj, PyObject *name, PyValue *self)
+{
+    _PyStatusValue r = (_PyValue_GetMethod)(obj, name);
+    *self = PyValue_NULL;
+    if (r.status < 0) {
+        return PyValue_NULL;
+    }
+    if (r.status == 1) {
+        *self = PyValue_DUP(obj);
+    }
+    return r.value;
+}
+
+PYJIT_EXTERN(PyValue)
+_PyAttr_GetSetRead(_PyAttrRecipe r, PyValueBorrow owner)
+{
+    PyValueBorrow descr = _PyValueGuarded_LoadObject(r.class_value);
+    return (_PyGetSet_ValueRead)(PyValue_AsKnownObjectBorrow(descr), owner);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_SuperBuiltinReady)(PyValueBorrow sup, PyValueBorrow cls)
+{
+    return _PyRop_SuperBuiltinReady_inline(sup, cls);
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_ClassifySuper)(PyValueBorrow sup, PyValueBorrow cls, _PyInstr *site,
+                       const _PyFbUnary *fb)
+{
+    return _PyRop_ClassifySuper_inline(sup, cls, site, fb);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_ValuesSlotReady(PyObject *o, _PyAttrRecipe r)
+{
+    if (!PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset))) {
+        return true;
+    }
+    return !_PyAttr_ShapeTransitionMissing(o, r);
+}
+
+PYJIT_EXTERN(void)
+_PyRop_MaybeAppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue old)
+{
+    if (PyValue_IsNull(old)) {
+        _PyAttr_AppendValuesSlot(owner, r);
+    }
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_StoreHintedLocked(PyValueBorrow owner, PyObject *name,
+                         _PyAttrRecipe r, PyValueBorrow x, PyValue *old)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
+    PyDictObject *dict = _PyObject_GetManagedDict(o);
+    if (dict == NULL || !LOCK_OBJECT(dict)) {
+        return false;
+    }
+    if (!_PyAttr_InstanceVersion(o, r) || !_PyAttr_HintStoreReady(o, name, r)) {
+        UNLOCK_OBJECT(dict);
+        return false;
+    }
+#ifdef _Py_NO_GC_HEAD
+    if (Py_UNLIKELY(!_PyObject_GC_IS_TRACKED(dict) &&
+                    PyValue_IsObject(x) &&
+                    _PyObject_GC_MAY_BE_TRACKED(PyValue_AsKnownObjectBorrow(x))))
+    {
+        _PyObject_GC_TRACK(dict);
+    }
+#endif
+    *old = _PyAttr_StoreHinted(owner, r, x);
+    UNLOCK_OBJECT(dict);
+    return true;
+}
+
+PYJIT_EXTERN(bool)
+_PyAttr_PolyInstance(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
+                     PyObject *o, _PyAttrRecipe *out)
+{
+    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
+    if (version == 0 || fb->h.poly == 0) {
+        return false;
+    }
+    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
+    for (int i = 0; i < FB_POLY_SIZE && poly->handler[i] != 0; i++) {
+        if (poly->type_version[i] == version &&
+            (poly->handler[i] == ROP_HANDLER_GetAttr_Shape ||
+             poly->handler[i] == ROP_HANDLER_GetAttr_Instance))
+        {
+            out->type_version = version;
+            out->aux = 0;
+            out->offset = poly->index[i];
+            out->read_kind = 0;
+            out->values_layout = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+PYJIT_EXTERN(bool)
+_PyAttr_FrameReady(PyThreadState *tstate, _PyAttrRecipe r)
+{
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(
+        _PyValueGuarded_LoadObject(r.class_value));
+    return func->func_version == r.aux &&
+        _PyThreadState_HasStackSpace(
+            tstate, ((PyCodeObject *)func->func_code)->co_framesize);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyAttr_PushProperty(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     PyValue owner, _PyAttrRecipe r)
+{
+    return _PyAttr_PushFunction(
+        tstate, frame, owner,
+        PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value)),
+        NULL);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyAttr_PushGetattribute(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         PyValue owner, PyObject *name, _PyAttrRecipe r)
+{
+    return _PyAttr_PushFunction(
+        tstate, frame, owner,
+        PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value)),
+        name);
+}
+
+PYJIT_EXTERN(bool)
+_PyAttr_FrameClaimable(PyThreadState *tstate, PyValueBorrow owner, PyObject *name)
+{
+    if (!_PyRop_IsObject(owner) || IS_PEP523_HOOKED(tstate) ||
+        !_PyRop_RecursionBudget(tstate, tstate->current_frame))
+    {
+        return false;
+    }
+    PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+    PyTypeObject *type = Py_TYPE(owner_o);
+    bool getattribute;
+    uint8_t attr_flags = FT_ATOMIC_LOAD_UINT8(type->_tp_attr_flags);
+    if (attr_flags & _Py_TPATTR_NO_FRAME_TARGET) {
+        assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
+        return false;
+    }
+    if ((attr_flags & _Py_TPATTR_PROP_BLOOM) && PyUnicode_CheckExact(name)) {
+        Py_hash_t hash = PyUnstable_Unicode_GET_CACHED_HASH(name);
+        if (hash != -1 &&
+            (FT_ATOMIC_LOAD_UINT32_RELAXED(type->_tp_prop_bloom) &
+             _PyType_PropBloomBit(hash)) == 0)
+        {
+            assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
+            return false;
+        }
+    }
+    if (!_PyAttr_FrameTargetPossible(owner_o, name)) {
+        assert(_PyAttr_FrameTarget(owner_o, name, &getattribute) == NULL);
+        return false;
+    }
+    PyObject *func = _PyAttr_FrameTarget(owner_o, name, &getattribute);
+    return func != NULL && _PyThreadState_HasStackSpace(
+        tstate, ((PyCodeObject *)((PyFunctionObject *)func)->func_code)->co_framesize);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyAttr_PushFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  PyValue owner, PyObject *name)
+{
+    bool getattribute;
+    PyObject *func = _PyAttr_FrameTarget(PyValue_AsKnownObjectBorrow(owner), name,
+                                         &getattribute);
+    assert(func != NULL);
+    return _PyAttr_PushFunction(tstate, frame, owner, func,
+                                getattribute ? name : NULL);
+}

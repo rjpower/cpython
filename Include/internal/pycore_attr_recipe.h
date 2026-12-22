@@ -92,56 +92,16 @@ _PyAttr_PolyRow(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
 }
 
 /* Poly shape rows: the row of the owner's type, whose shape is the owner's */
-static inline bool
+PYJIT_EXTERN(bool)
 _PyAttr_PolyShape(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
-                  PyObject *o, _PyAttrRecipe *out)
-{
-#ifdef Py_SHAPES
-    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
-    int i = _PyAttr_PolyRow(frame, fb, version);
-    if (i < 0) {
-        return false;
-    }
-    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
-    if (poly->payload[i].read_kind != _Py_FB_READ_SHAPE
-        || _PyObject_Shape(o) != poly->aux[i])
-    {
-        return false;
-    }
-    out->type_version = version;
-    out->aux = poly->aux[i];
-    out->offset = poly->index[i];
-    out->read_kind = _Py_FB_READ_SHAPE;
-    // A shape row is of a type with inline values (fb.ValuesRecipe)
-    out->values_layout = true;
-    return true;
-#else
-    (void)frame; (void)fb; (void)o; (void)out;
-    return false;
-#endif
-}
+                  PyObject *o, _PyAttrRecipe *out);
 
 /* Poly method rows: the row of the owner's type.  A row observed on a
    receiver with inline values is shadowed by an instance attribute unless
    the receiver's values are still valid (_PyAttr_ValidReceiver). */
-static inline bool
+PYJIT_EXTERN(bool)
 _PyAttr_PolyMethod(_PyInterpreterFrame *frame, const _PyFbAttr *fb,
-                   PyObject *o, _PyAttrRecipe *out)
-{
-    uint32_t version = FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag);
-    int i = _PyAttr_PolyRow(frame, fb, version);
-    if (i < 0) {
-        return false;
-    }
-    const _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
-    out->type_version = version;
-    out->aux = 0;
-    out->offset = 0;
-    out->read_kind = 0;
-    out->values_layout = poly->handler[i] == ROP_HANDLER_GetMethod_MethodValues;
-    out->class_value = poly->payload[i].class_value;
-    return true;
-}
+                   PyObject *o, _PyAttrRecipe *out);
 
 static inline bool
 _PyAttr_InstanceVersion(PyObject *o, _PyAttrRecipe r)
@@ -201,15 +161,8 @@ _PyAttr_AppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r)
 
 /* The slot that obj.FillSlot filled joins the insertion order, and the owner
    takes the recipe's shape */
-static inline void
-_PyAttr_AppendShapeSlot(PyValueBorrow owner, _PyAttrRecipe r)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyDictValues *values = _PyObject_InlineValues(o);
-    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    _PyDictValues_AddToInsertionOrder(values, slot - values->values);
-    _PyDictValues_SetShape(values, (uint8_t)r.shape_to);
-}
+PYJIT_EXTERN(void)
+_PyAttr_AppendShapeSlot(PyValueBorrow owner, _PyAttrRecipe r);
 
 static inline PyValue
 _PyAttr_StoreHinted(PyValueBorrow owner, _PyAttrRecipe r, PyValueBorrow x)
@@ -220,8 +173,10 @@ _PyAttr_StoreHinted(PyValueBorrow owner, _PyAttrRecipe r, PyValueBorrow x)
 
 /* Free-threaded: a dictionary that another thread owns is read without its
    lock only once it is shared, as its keys are then freed through QSBR */
-static inline bool
-_PyDict_ReadableUnlocked(const PyDictObject *dict)
+PYJIT_EXTERN(bool)
+_PyDict_ReadableUnlocked(const PyDictObject *dict);
+static inline Py_ALWAYS_INLINE bool
+_PyDict_ReadableUnlocked_inline(const PyDictObject *dict)
 {
 #ifdef Py_GIL_DISABLED
     return _Py_IsOwnedByCurrentThread((PyObject *)dict) || _PyObject_GC_IS_SHARED(dict);
@@ -230,6 +185,7 @@ _PyDict_ReadableUnlocked(const PyDictObject *dict)
     return true;
 #endif
 }
+#define _PyDict_ReadableUnlocked(...) _PyDict_ReadableUnlocked_inline(__VA_ARGS__)
 
 /* Whether the build has the global interpreter lock (the constant
  * obj.GilBuilt) */
@@ -242,20 +198,8 @@ _PyDict_ReadableUnlocked(const PyDictObject *dict)
 /* The function that the recipe's classmethod wraps; NULL (absent) unless it
    is a Python function.  __init__ can replace the wrapped callable without
    invalidating the class version, so the arm reads it on every hit. */
-static inline PyValueBorrow
-_PyAttr_ClassMethodFunction(_PyAttrRecipe r)
-{
-    PyValueBorrow none = PyValue_Borrow(PyValue_NULL);
-    PyObject *cm = PyValue_AsKnownObjectBorrow(_PyValueGuarded_LoadObject(r.class_value));
-    if (!Py_IS_TYPE(cm, &PyClassMethod_Type)) {
-        return none;
-    }
-    PyObject *target = _PyClassMethod_GetFunc(cm);
-    if (target == NULL || !Py_IS_TYPE(target, &PyFunction_Type)) {
-        return none;
-    }
-    return PyValue_Borrow(PyValue_FromObjectBorrow(target));
-}
+PYJIT_EXTERN(PyValueBorrow)
+_PyAttr_ClassMethodFunction(_PyAttrRecipe r);
 
 static inline bool
 _PyValue_BorrowPresent(PyValueBorrow b)
@@ -263,30 +207,15 @@ _PyValue_BorrowPresent(PyValueBorrow b)
     return !PyValue_IsNull(b);
 }
 
+/* _PyValue_GetMethod with the receiver made an owner when the callable is
+   an unbound method; *self is NULL when the attribute itself was found. */
+PYJIT_EXTERN(PyValue)
+_PyAttr_GetMethod(PyValueBorrow obj, PyObject *name, PyValue *self);
+
+PYJIT_EXTERN(PyValue)
+_PyAttr_GetSetRead(_PyAttrRecipe r, PyValueBorrow owner);
+
 #ifdef __cplusplus
 }
 #endif
-/* _PyValue_GetMethod with the receiver made an owner when the callable is
-   an unbound method; *self is NULL when the attribute itself was found. */
-static inline PyValue
-_PyAttr_GetMethod(PyValueBorrow obj, PyObject *name, PyValue *self)
-{
-    _PyStatusValue r = (_PyValue_GetMethod)(obj, name);
-    *self = PyValue_NULL;
-    if (r.status < 0) {
-        return PyValue_NULL;
-    }
-    if (r.status == 1) {
-        *self = PyValue_DUP(obj);
-    }
-    return r.value;
-}
-
-static inline PyValue
-_PyAttr_GetSetRead(_PyAttrRecipe r, PyValueBorrow owner)
-{
-    PyValueBorrow descr = _PyValueGuarded_LoadObject(r.class_value);
-    return (_PyGetSet_ValueRead)(PyValue_AsKnownObjectBorrow(descr), owner);
-}
-
 #endif /* !Py_INTERNAL_ATTR_RECIPE_H */

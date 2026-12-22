@@ -9,6 +9,8 @@
  */
 
 #include "ceval_shared.h"
+#include <errno.h>
+#include <math.h>
 
 /* ---- Internal helpers ---- */
 
@@ -1057,7 +1059,7 @@ rop_get_pure_c_buffer(PyObject *obj, Py_buffer *view, int flags)
 
 /* Value-native C Buffer Protocol 1D store.
  * Returns true on success, false on fallback (never raises). */
-bool
+PYJIT_EXTERN(bool)
 _PyRop_BufferSet1D(PyValueBorrow self, PyValueBorrow idx, PyValueBorrow val)
 {
     if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(idx)) {
@@ -1094,7 +1096,7 @@ _PyRop_BufferSet1D(PyValueBorrow self, PyValueBorrow idx, PyValueBorrow val)
 
 /* Value-native C Buffer Protocol 2D store.
  * Returns true on success, false on fallback (never raises). */
-bool
+PYJIT_EXTERN(bool)
 _PyRop_BufferSet2D(PyValueBorrow self, PyValueBorrow i0, PyValueBorrow i1,
                    PyValueBorrow val)
 {
@@ -1141,7 +1143,7 @@ _PyRop_BufferSet2D(PyValueBorrow self, PyValueBorrow i0, PyValueBorrow i1,
 /* Value-native C Buffer Protocol 1D scalar load for types whose __getitem__
  * returns exact Python int/float (e.g. array.array). Returns
  * PyValue_NotImplemented on fallback (never raises). */
-PyValue
+PYJIT_EXTERN(PyValue)
 _PyRop_BufferGet1D(PyValueBorrow self, PyValueBorrow idx)
 {
     if (!PyValue_IsObject(self) || !PyValue_IsInlineInt(idx)) {
@@ -1243,7 +1245,7 @@ _PyBufferLeaseView _PyRop_ActiveBufferLease;
  * JIT-M store window (zero Python calls or object closes inside the window,
  * guaranteed released on every exit edge). Returns true on success, false on
  * fallback (never raises). */
-bool
+PYJIT_EXTERN(bool)
 _PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
 {
     if (_PyRop_ActiveBufferLease.active) {
@@ -1283,7 +1285,7 @@ _PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
     return true;
 }
 
-void
+PYJIT_EXTERN(void)
 _PyRop_BufferLeaseRelease(void)
 {
     assert(_PyRop_ActiveBufferLease.active);
@@ -1291,15 +1293,721 @@ _PyRop_BufferLeaseRelease(void)
     PyBuffer_Release(&_PyRop_ActiveBufferLease.view);
 }
 #else
-bool
+PYJIT_EXTERN(bool)
 _PyRop_BufferLeaseAcquire2D(PyValueBorrow self)
 {
     (void)self;
     return false;
 }
 
-void
+PYJIT_EXTERN(void)
 _PyRop_BufferLeaseRelease(void)
 {
 }
 #endif
+
+/* ---- Canonical PYJIT_EXTERN value, ops, and row definitions ---- */
+
+PYJIT_EXTERN(bool)
+(PyValue_IsNone)(PyValueBorrow ref)
+{
+    return _PyValue_IsNone_inline(ref);
+}
+
+PYJIT_EXTERN(PyValueBorrow)
+(PyValue_FromObjectBorrow)(PyObject *obj)
+{
+    return _PyValue_FromObjectBorrow_inline(obj);
+}
+
+PYJIT_EXTERN(PyValue)
+(PyValue_FromDouble)(double value)
+{
+    return _PyValue_FromDouble_inline(value);
+}
+
+PYJIT_EXTERN(bool)
+(_PyDict_HintedValuePresent)(const PyDictObject *d,
+                             const PyDictUnicodeEntry *e, uint32_t i)
+{
+    return _PyDict_HintedValuePresent_inline(d, e, i);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_Subscript(PyValueBorrow container, PyValueBorrow key)
+{
+    return _PyEval_value_subscript(container, key);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_SetItem(PyValueBorrow container, PyValueBorrow key, PyValueBorrow value)
+{
+    return _PyValue_SetItem(container, key, value);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_DelItem(PyValueBorrow container, PyValueBorrow key)
+{
+    return _PyValue_DelItem(container, key);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_BinarySlice(PyValueBorrow container, PyValueBorrow start, PyValueBorrow stop)
+{
+    return (_PyEval_BinarySlice)(container, start, stop);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_StoreSlice(PyValueBorrow container, PyValueBorrow start, PyValueBorrow stop,
+                  PyValueBorrow value)
+{
+    return (_PyEval_StoreSlice)(value, container, start, stop);
+}
+
+PYJIT_EXTERN(PyValueBorrow)
+_PyRop_UnicodeAsciiChar(PyValueBorrow v, PyValueBorrow k)
+{
+    PyObject *str = _PyValue_AsKnownObjectBorrowPointer(v);
+    Py_ssize_t idx = PyValue_InlineInt64(k);
+    if (idx < 0) {
+        idx += PyUnicode_GET_LENGTH(str);
+    }
+    const PyASCIIObject *ascii = (const PyASCIIObject *)str;
+    Py_UCS4 c;
+    if (PyUnicode_IS_COMPACT_ASCII(str)) {
+        c = ((const uint8_t *)(ascii + 1))[idx];
+    }
+    else {
+        c = PyUnicode_READ_CHAR(str, idx);
+        if (Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii) <= c) {
+            return PyValue_Borrow(PyValue_NULL);
+        }
+    }
+    return _PyValue_FromImmortalNonNumberBorrow(
+        (PyObject *)&_Py_SINGLETON(strings).ascii[c]);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_DictSubscriptSlot(PyValueBorrow v)
+{
+    if (!_PyRop_IsObject(v)) {
+        return false;
+    }
+    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
+    return tp->tp_as_mapping != NULL
+        && tp->tp_as_mapping->mp_subscript == _PyDict_Subscript;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_DictAssignSlot(PyValueBorrow v)
+{
+    if (!_PyRop_IsObject(v)) {
+        return false;
+    }
+    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
+    return tp->tp_as_mapping != NULL
+        && tp->tp_as_mapping->mp_ass_subscript == _PyDict_StoreSubscript;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValueBorrow *out)
+{
+    PyValueBorrow hit = _PyDict_TryGetFastBorrow(v, k);
+    if (PyValue_IsNull(hit)) {
+        return false;
+    }
+    *out = hit;
+    return true;
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_ListSlice(PyValueBorrow v, PyValueBorrow s)
+{
+    PyObject *res = _PyList_SliceSubscript(PyValue_AsKnownObjectBorrow(v),
+                                           PyValue_AsKnownObjectBorrow(s));
+    return res == NULL ? PyValue_NULL : PyValue_FromNonNumberSteal(res);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_DictStore(PyValueBorrow v, PyValueBorrow k, PyValueBorrow x)
+{
+    return _PyDict_SetValue((PyDictObject *)PyValue_AsKnownObjectBorrow(v), k, x);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   PyValue container, PyValue sub)
+{
+    PyFunctionObject *getitem = _PyRop_CachedGetItem(PyValue_Borrow(container));
+    assert(getitem != NULL);
+    _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
+        tstate, PyValue_DUP(PyValue_FromObjectBorrow((PyObject *)getitem)), frame);
+    pushed->slots[0] = container;
+    pushed->slots[1] = sub;
+    return pushed;
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_PushBinary(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  const _PyFbBinary *fb, PyValueBorrow lhs, PyValueBorrow rhs)
+{
+    PyObject *func = (PyObject *)fb->method;
+    assert(func != NULL);
+    _PyInterpreterFrame *pushed = _PyFrame_PushUnchecked(
+        tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), frame);
+    pushed->slots[0] = PyValue_DUP(lhs);
+    pushed->slots[1] = PyValue_DUP(rhs);
+    return pushed;
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_IterByIndex)(PyValueBorrow v)
+{
+    return _PyRop_IterByIndex_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_IterSelf)(PyValueBorrow v)
+{
+    return _PyRop_IterSelf_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ExactRangeIter)(PyValueBorrow v)
+{
+    return _PyRop_ExactRangeIter_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_PairIdle)(const PyObject *pair)
+{
+    return _PyRop_PairIdle_inline(pair);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_HasIternextValue)(PyValueBorrow v)
+{
+    return _PyRop_HasIternextValue_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ExactGeneratorIter)(PyValueBorrow receiver)
+{
+    return _PyRop_ExactGeneratorIter_inline(receiver);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_ClaimForGenerator(PyThreadState *tstate, PyValueBorrow receiver)
+{
+    if (IS_PEP523_HOOKED(tstate) || !_PyRop_IsObject(receiver)) {
+        return false;
+    }
+    PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
+    return Py_TYPE(object) == &PyGen_Type &&
+        gen_try_set_executing((PyGenObject *)object);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_EnterForClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       PyValueBorrow receiver)
+{
+    PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+    return _PyRop_LinkGenerator(tstate, frame, gen, PyValue_None);
+}
+
+PYJIT_EXTERN(_PyInterpreterFrame *)
+_PyRop_EnterForGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                         PyValueBorrow receiver)
+{
+    PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+    if (!gen_claim(tstate, gen)) {
+        return NULL;
+    }
+    _PyInterpreterFrame *child = _PyRop_EnterChain(
+        tstate, _PyRop_LinkFrame(tstate, frame, gen), PyValue_Borrow(PyValue_None));
+    _PyFrame_SetReturnValue(child, PyValue_None);
+    return child;
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_GoesBack)(_PyInstr *site, _PyInstr *target)
+{
+    return _PyRop_GoesBack_inline(site, target);
+}
+
+PYJIT_EXTERN(_PyRopItems)
+(_PyRop_TupleSpan)(PyTupleObject *t, Py_ssize_t n)
+{
+    return _PyRop_TupleSpan_inline(t, n);
+}
+
+PYJIT_EXTERN(_PyRopItems)
+(_PyRop_ListSpan)(PyListObject *l, Py_ssize_t n)
+{
+    return _PyRop_ListSpan_inline(l, n);
+}
+
+PYJIT_EXTERN(_PyRopItems)
+(_PyRop_TupleItemsHeld)(PyValueBorrow v, Py_ssize_t n)
+{
+    return _PyRop_TupleItemsHeld_inline(v, n);
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_UnpackIterable)(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
+{
+    return _PyRop_UnpackIterable_inline(source, n, out);
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_UnpackStar)(PyValueBorrow source, uint32_t shape, _PyRopItems *out)
+{
+    return _PyRop_UnpackStar_inline(source, shape, out);
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_ListCopyItems)(PyValueBorrow source, Py_ssize_t n, _PyRopItems *out)
+{
+    return _PyRop_ListCopyItems_inline(source, n, out);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_LoadGlobal(_PyInterpreterFrame *frame, PyObject *name)
+{
+    PyValue v = PyValue_NULL;
+    _PyEval_LoadGlobalValue(_PyFrame_GetGlobals(frame), _PyFrame_GetBuiltins(frame),
+                            name, &v);
+    return v;
+}
+
+PYJIT_EXTERN(int)
+(_PyRop_AbsScaled)(int64_t a, int64_t *out)
+{
+    return _PyRop_AbsScaled_inline(a, out);
+}
+
+PYJIT_EXTERN(int64_t)
+(_PyRop_MinScaled)(int64_t a, int64_t b)
+{
+    return _PyRop_MinScaled_inline(a, b);
+}
+
+PYJIT_EXTERN(int64_t)
+(_PyRop_MaxScaled)(int64_t a, int64_t b)
+{
+    return _PyRop_MaxScaled_inline(a, b);
+}
+
+PYJIT_EXTERN(double)
+(_PyRop_MinDoubles)(double x, double y)
+{
+    return _PyRop_MinDoubles_inline(x, y);
+}
+
+PYJIT_EXTERN(double)
+(_PyRop_MaxDoubles)(double x, double y)
+{
+    return _PyRop_MaxDoubles_inline(x, y);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_ConcatText(PyValueBorrow a, PyValueBorrow b)
+{
+    PyObject *res = PyUnicode_Concat(PyValue_AsKnownObjectBorrow(a),
+                                     PyValue_AsKnownObjectBorrow(b));
+    if (res == NULL) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromNonNumberSteal(res);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_ExtensionApplies(const _PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
+{
+    const _PyBinaryOpSpecializationDescr *d =
+        _PyBinaryOp_ExtendDescr((PyObject *)fb->descr);
+    return d != NULL && _PyRop_IsObject(a) && _PyRop_IsObject(b) &&
+           Py_TYPE(PyValue_AsKnownObjectBorrow(a)) == d->lhs_type &&
+           Py_TYPE(PyValue_AsKnownObjectBorrow(b)) == d->rhs_type;
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_RunExtension(const _PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b)
+{
+    const _PyBinaryOpSpecializationDescr *d =
+        _PyBinaryOp_ExtendDescr((PyObject *)fb->descr);
+    PyObject *res = d->action(PyValue_AsKnownObjectBorrow(a),
+                              PyValue_AsKnownObjectBorrow(b));
+    if (res == NULL) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromObjectSteal(res);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_MultiplyWide(int64_t a, int64_t b)
+{
+    return _PyValue_MultiplyInt64(_PyValue_UnscaleInt(a), _PyValue_UnscaleInt(b));
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_LshiftWide(int64_t a, int64_t b)
+{
+    int64_t x = _PyValue_UnscaleInt(a);
+    int64_t y = _PyValue_UnscaleInt(b);
+    assert(y >= 0 && x != 0);
+    if (y < 63) {
+        int64_t shifted = (int64_t)((uint64_t)x << y);
+        if (Py_ARITHMETIC_RIGHT_SHIFT(int64_t, shifted, y) == x) {
+            return PyValue_FromInt64(shifted);
+        }
+    }
+    return _PyValue_LshiftInt64(x, y);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_FloatPower(double x, double y)
+{
+    if (!(x > 0.0 && isfinite(x) && isfinite(y))) {
+        return (_PyRopCaseDouble){1, 0.0};
+    }
+    double z = pow(x, y);
+    if (!(z == 0.0 || isnormal(z))) {
+        return (_PyRopCaseDouble){1, 0.0};
+    }
+    return (_PyRopCaseDouble){0, z};
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_OwnerIsNone)(PyValue v)
+{
+    return _PyRop_OwnerIsNone_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_OwnerIsNotImplemented)(PyValue v)
+{
+    return _PyRop_OwnerIsNotImplemented_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_BranchKeeps)(uint32_t mode)
+{
+    return _PyRop_BranchKeeps_inline(mode);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ExactInt)(PyValueBorrow v)
+{
+    return _PyRop_ExactInt_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_IntNonzero)(PyValueBorrow v)
+{
+    return _PyRop_IntNonzero_inline(v);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_StrNonempty)(PyValueBorrow v)
+{
+    return _PyRop_StrNonempty_inline(v);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_ValueTruth(PyValueBorrow v)
+{
+    return _PyValue_IsTrue(v);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_SlotTruth(PyValueBorrow v)
+{
+    return _PyValue_IsTrueSlow(v);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_BuiltinSizeOf(PyValueBorrow x, Py_ssize_t *out)
+{
+    if (!PyValue_IsObject(x)) {
+        return 1;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(x);
+    PyTypeObject *t = Py_TYPE(o);
+    if (t == &PySet_Type || t == &PyFrozenSet_Type) {
+        *out = PySet_GET_SIZE(o);
+    }
+    else if (t == &PyDict_Type) {
+        *out = PyDict_GET_SIZE(o);
+    }
+    else if (t == &PyUnicode_Type) {
+        *out = PyUnicode_GET_LENGTH(o);
+    }
+    else if (t == &PyBytes_Type) {
+        *out = PyBytes_GET_SIZE(o);
+    }
+    else {
+        return 1;
+    }
+    return 0;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_CalleeBound(PyValueBorrow fn, const void *def)
+{
+    if (!PyValue_IsObject(fn)) {
+        return false;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(fn);
+    return Py_IS_TYPE(o, &PyCFunction_Type) &&
+           (const void *)((PyCFunctionObject *)o)->m_ml == def;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_CalleeBoundMethod(PyValueBorrow fn, const void *def)
+{
+    if (!PyValue_IsObject(fn)) {
+        return false;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(fn);
+    return Py_IS_TYPE(o, &PyMethodDescr_Type) &&
+           (const void *)((PyMethodDescrObject *)o)->d_method == def;
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_IsInstanceOfType)(PyValueBorrow x, const PyTypeObject *t)
+{
+    return _PyRop_IsInstanceOfType_inline(x, t);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_HasObjectClass)(PyValueBorrow x)
+{
+    return _PyRop_HasObjectClass_inline(x);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_IsTypeOf)(PyValueBorrow x, PyValueBorrow c)
+{
+    return _PyRop_IsTypeOf_inline(x, c);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_PlainMetaclass)(const PyTypeObject *meta)
+{
+    return _PyRop_PlainMetaclass_inline(meta);
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_PlainClasses(const PyTupleObject *t)
+{
+    Py_ssize_t n = Py_SIZE(t);
+    const PyValue *items = _PyTuple_ITEMS(t);
+    if (n == 2) {
+        return _PyRop_PlainClass(PyValue_Borrow(items[0]))
+               && _PyRop_PlainClass(PyValue_Borrow(items[1]));
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (!_PyRop_PlainClass(PyValue_Borrow(items[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_IsInstanceOfAny(PyValueBorrow x, const PyTupleObject *t)
+{
+    PyTypeObject *type = PyValue_TYPE(x);
+    Py_ssize_t n = Py_SIZE(t);
+    const PyValue *items = _PyTuple_ITEMS(t);
+    if (n == 2) {
+        PyTypeObject *c0 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+            PyValue_Borrow(items[0]));
+        if (type == c0 || _PyType_IsSubtypeFast(type, c0)) {
+            return true;
+        }
+        PyTypeObject *c1 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+            PyValue_Borrow(items[1]));
+        return type == c1 || _PyType_IsSubtypeFast(type, c1) != 0;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+            PyValue_Borrow(items[i]));
+        if (type == cls || _PyType_IsSubtypeFast(type, cls)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+PYJIT_EXTERN(bool)
+_PyRop_EqualStrings(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
+{
+    assert(relation == ROP_RELATION_EQ || relation == ROP_RELATION_NE);
+    const PyASCIIObject *s1 = (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(a);
+    const PyASCIIObject *s2 = (const PyASCIIObject *)_PyValue_AsKnownObjectBorrowPointer(b);
+    if (s1 == s2) {
+        return relation == ROP_RELATION_EQ;
+    }
+    Py_ssize_t len = s1->length;
+    if (s2->length != len) {
+        return relation != ROP_RELATION_EQ;
+    }
+#ifdef _Py_COMPACT_ASCII_OBJECT
+    if (((s1->ob_base.ob_flags & s2->ob_base.ob_flags) &
+         _PyUnicode_STATE_COMPACT_ASCII_MASK) == _PyUnicode_STATE_COMPACT_ASCII_MASK)
+#else
+    if ((s1->state.ascii & s1->state.compact &
+         s2->state.ascii & s2->state.compact) != 0)
+#endif
+    {
+        if (len == 0) {
+            return relation == ROP_RELATION_EQ;
+        }
+        const uint8_t *d1 = (const uint8_t *)(s1 + 1);
+        const uint8_t *d2 = (const uint8_t *)(s2 + 1);
+        if (d1[0] != d2[0]) {
+            return relation != ROP_RELATION_EQ;
+        }
+        if (len == 1) {
+            return relation == ROP_RELATION_EQ;
+        }
+        int eq = (memcmp(d1 + 1, d2 + 1, (size_t)(len - 1)) == 0);
+        return (relation == ROP_RELATION_EQ) == (eq != 0);
+    }
+    int eq = _PyUnicode_Equal((PyObject *)s1, (PyObject *)s2);
+    return (relation == ROP_RELATION_EQ) == (eq != 0);
+}
+
+PYJIT_EXTERN(PyValue)
+_PyRop_RichCompare(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
+{
+    return _PyValue_RichCompare(a, b, relation);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_CompareTruth(uint32_t relation, PyValueBorrow a, PyValueBorrow b)
+{
+    PyValue cmp = _PyValue_RichCompare(a, b, relation);
+    if (PyValue_IsNull(cmp)) {
+        return -1;
+    }
+    int res = _PyValue_IsTrue(cmp);
+    PyValue_CLOSE(cmp);
+    return res;
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ExactAnySet)(PyValueBorrow c)
+{
+    return _PyRop_ExactAnySet_inline(c);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ExactAnyDict)(PyValueBorrow c)
+{
+    return _PyRop_ExactAnyDict_inline(c);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_ExactSequence)(PyValueBorrow c)
+{
+    return _PyRop_ExactSequence_inline(c);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_SetContains(PyValueBorrow c, PyValueBorrow item)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(c);
+    assert(PyAnySet_CheckExact(o));
+    return _PySet_Contains((PySetObject *)o, item);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_DictContains(PyValueBorrow c, PyValueBorrow item)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(c);
+    assert(PyAnyDict_CheckExact(o));
+    return _PyDict_ContainsValue((PyDictObject *)o, item);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_SequenceContains(PyValueBorrow c, PyValueBorrow item)
+{
+    PyObject *o = PyValue_AsKnownObjectBorrow(c);
+    _Py_containsvaluefunc contains_slot = _PyType_VALUE_SLOT(Py_TYPE(o), contains);
+    return contains_slot(o, item);
+}
+
+PYJIT_EXTERN(int)
+_PyRop_ValueContains(PyValueBorrow c, PyValueBorrow item)
+{
+    return _PyValue_Contains(c, item);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathSin(double x)
+{
+    return _PyRop_Math1Of(x, sin);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathCos(double x)
+{
+    return _PyRop_Math1Of(x, cos);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathTan(double x)
+{
+    return _PyRop_Math1Of(x, tan);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathAtan(double x)
+{
+    return _PyRop_Math1Of(x, atan);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathExp(double x)
+{
+    return _PyRop_Math1Of(x, exp);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathLog(double x)
+{
+    return _PyRop_MathLogOf(x, log);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathLog2(double x)
+{
+    return _PyRop_MathLogOf(x, log2);
+}
+
+PYJIT_EXTERN(_PyRopCaseDouble)
+_PyRop_MathLog10(double x)
+{
+    return _PyRop_MathLogOf(x, log10);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_MathIsFinite)(double x)
+{
+    return _PyRop_MathIsFinite_inline(x);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_MathIsNan)(double x)
+{
+    return _PyRop_MathIsNan_inline(x);
+}
+
+PYJIT_EXTERN(bool)
+(_PyRop_MathIsInf)(double x)
+{
+    return _PyRop_MathIsInf_inline(x);
+}

@@ -120,15 +120,18 @@ _PyTraceExpand_GuardWith(compiler *c, _PyJitRef cond, int want, int cont)
         }
         return 0;
     }
-    if (want && !cont && admit_operands(c, cond) < 0) {
+    int snap_next = cont < 0;
+    int use_cont = cont > 0;
+    if (want && !use_cont && !snap_next && admit_operands(c, cond) < 0) {
         return -1;
     }
-    /* After an inlined return has delivered, the word's one test is the
-     * finalizer queue's (Return.Empty's frame.FinalizersPending), whose cold
-     * edge drains and ends the return: an exit at the caller's next word,
-     * which drains after it writes the homes, does both */
-    int delivered = c->w.returned && c->w.published;
-    if (c->w.effect && !cont && !delivered) {
+    /* After an inlined return has delivered (Return.Empty's
+     * frame.FinalizersPending), or after a published word whose untaken edge
+     * only drains finalizers and exits to the next word (Call.*'s
+     * frame.SwitchPending), an exit at the next word drains finalizers and
+     * checks the observer fence without needing a continuation snapshot. */
+    int delivered = (c->w.returned && c->w.published) || snap_next;
+    if (c->w.effect && !use_cont && !delivered) {
         return refuse(c, "a guard after the word's effects needs an out-of-line path");
     }
     _PyJitRef test = cond;
@@ -143,12 +146,15 @@ _PyTraceExpand_GuardWith(compiler *c, _PyJitRef cond, int want, int cont)
         test = emit_node(c, _PyJitB_arith_Eq(cond, zero), _PyJIT_REP_NONE, 0,
                          _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     }
-    uint16_t snap = cont ? _PyTraceExpand_ContSnapshot(c, _PyTRACE_CONT_AT, c->w.cur_block,
-                                                       c->w.cur_op, -1, _PyJIT_NO_REF)
+    uint16_t snap = use_cont ? _PyTraceExpand_ContSnapshot(c, _PyTRACE_CONT_AT, c->w.cur_block,
+                                                           c->w.cur_op, -1, _PyJIT_NO_REF)
                     : delivered ? _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, c->w.next)
                     : _PyTraceState_Snapshot(c, _PyJIT_SNAP_BEFORE, c->w.entry->word);
     if (failed(c)) {
         return -1;
+    }
+    if (snap_next && snap != _PyJIT_NO_SNAP && !c->w.returned) {
+        c->ir->snaps[snap].raise_entry = c->w.entry->word + 1;
     }
     /* The guard establishes cond's truth, and its tests' facts */
     emit_guard(c, test, snap);
@@ -890,6 +896,45 @@ take_edge(compiler *c, int edge, _PyJitRef payload, int *block)
     return failed(c) ? -1 : 0;
 }
 
+/* True when the untaken edge of a post-publish branch simply drains pending
+ * finalizers (if any) and exits to the next word: an exit snapshot at
+ * c->w.next performs both without needing a continuation snapshot (which
+ * binding templates cannot carry). */
+static int
+untaken_is_drain_next(compiler *c, int first, int chosen)
+{
+    const _PyJitTpl *t = c->w.tpl;
+    const _PyJitTplEdge *e = TPL_EDGE(t, first + (1 - chosen));
+    if (e->block == _PyJIT_TPL_NO_BLOCK) {
+        return 0;
+    }
+    uint16_t bid = e->block;
+    for (int hops = 0; hops < 4; hops++) {
+        const _PyJitTplBlock *b = TPL_BLOCK(t, bid);
+        if (b->nops == 1) {
+            const _PyJitTplOp *o0 = TPL_OP(t, b->ops);
+            if (o0->code == _PyJIT_TPL_GOTO) {
+                const _PyJitTplEdge *ge = TPL_EDGE(t, o0->aux);
+                if (ge->block == _PyJIT_TPL_NO_BLOCK) {
+                    return 0;
+                }
+                bid = ge->block;
+                continue;
+            }
+            return o0->code == _PyJIT_TPL_EXIT && o0->aux == 0;
+        }
+        if (b->nops == 2) {
+            const _PyJitTplOp *o0 = TPL_OP(t, b->ops);
+            const _PyJitTplOp *o1 = TPL_OP(t, b->ops + 1);
+            return o0->code == _PyJIT_TPL_OP &&
+                   o0->op == _PyJIT_OP_frame_DrainFinalizers &&
+                   o1->code == _PyJIT_TPL_EXIT && o1->aux == 0;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 static int
 expand_branch(compiler *c, const _PyJitTplOp *op, int *block)
 {
@@ -958,10 +1003,15 @@ expand_branch(compiler *c, const _PyJitTplOp *op, int *block)
         /* A completion's own result is its one outstanding owner, which
          * makes its other edges post-action; before its effects a guard
          * exits to the completion word, which dispatches it afresh */
-        int cont = ((c->w.python || (c->w.published && !c->w.returned)) &&
-                    c->w.effect) ||
-                   ((!c->w.completing || c->w.effect) &&
-                    post_action_untaken(c, op->aux, 2, chosen));
+        int snap_next = c->w.published && !c->w.returned &&
+                        c->w.npending == 0 && c->w.nretired_span == 0 &&
+                        c->w.next == c->w.entry->word + _PyTraceExpand_WordLength(c) &&
+                        untaken_is_drain_next(c, op->aux, chosen);
+        int cont = snap_next ? -1
+                   : (((c->w.python || (c->w.published && !c->w.returned)) &&
+                       c->w.effect) ||
+                      ((!c->w.completing || c->w.effect) &&
+                       post_action_untaken(c, op->aux, 2, chosen)));
         if (_PyTraceExpand_GuardWith(c, cond, chosen == 0, cont) < 0) {
             return -1;
         }

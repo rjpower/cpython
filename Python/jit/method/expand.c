@@ -19,6 +19,7 @@
 #include "pycore_genobject.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
+#include "pycore_ir_exception.h"
 #include "pycore_lazyimportobject.h"
 #include "pycore_methodobject.h"
 #include "pycore_object.h"
@@ -3916,9 +3917,23 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 *ebb_continued = 1;
                 return 0;
             }
-            int32_t next_bid = (next_override_bid >= 0)
-                ? next_override_bid
-                : _PyMethodJit_TargetWordBlock(m, next_w);
+            int32_t next_bid;
+            MJBlock *cur_b = be_block(be);
+            if (next_override_bid >= 0) {
+                next_bid = next_override_bid;
+            }
+            else if (cur_b->is_cold && cur_b->ir->nins > 0 &&
+                     cur_b->ir->ins[cur_b->ir->nins - 1].op ==
+                         _PyJIT_OP_frame_DrainFinalizers)
+            {
+                /* Cold observer-switch drain tail (e.g. Call.Bound* ^DrainSwitch):
+                 * exit directly to the interpreter at next_w instead of merging
+                 * a runs_python edge back into the hot successor block. */
+                next_bid = _PyMethodJit_GetInterpretBlock(m, next_w);
+            }
+            else {
+                next_bid = _PyMethodJit_TargetWordBlock(m, next_w);
+            }
             if (next_bid < 0) {
                 return -1;
             }
@@ -5837,20 +5852,263 @@ expand_all_shared_yield_groups(MJMethod *m, uint32_t n_hot_yields,
 }
 #endif
 
-int
-_PyMethodJit_ExpandMethod(MJMethod *m)
+/* Lower Send.AsyncGen inside an async-for loop with a native 3rd CFG edge
+ * for normal PyAsyncGenASend exhaustion directly to EndAsyncFor's successor
+ * (`handler_w + 1`), bypassing exit_raise / _PyEval_ProcessError / rejoin.
+ * Returns 1 if expanded, 0 to fall back to generic template expansion, -1 on OOM. */
+static int
+try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
 {
-    MJEbbState *ebb = _PyJitZone_Alloc(&m->zone, sizeof(*ebb));
-    if (ebb == NULL) {
-        m->failed = 1;
+    if (m->tier == MJ_TIER_BASELINE || m->winfo[w].ebb_next != UINT32_MAX) {
+        return 0;
+    }
+    _PyIRWord word = m->words[w];
+    if (_PyIR_WordLength(word) != 1 || w + 1 >= m->nwords) {
+        return 0;
+    }
+    int32_t done_w = _PyIR_StaticTarget(m->words, w);
+    if (done_w < 0 || (uint32_t)done_w >= m->nwords) {
+        return 0;
+    }
+    if (m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
+        return 0;
+    }
+    /* Find the covering IR exception handler for word w and verify it is an
+     * ordinary EndAsyncFor.Generic whose successor is natively lowered. */
+    _PyIRSemanticMap smap = _PyIRSemantic_Stored(m->code);
+    if (smap.exceptions == NULL || smap.exceptions_size == 0) {
+        return 0;
+    }
+    const unsigned char *cursor = smap.exceptions;
+    const unsigned char *end = smap.exceptions + smap.exceptions_size;
+    _PyIRExceptionEntry found = {0};
+    int matched = 0;
+    while (cursor < end) {
+        _PyIRExceptionEntry e;
+        if (_PyIR_ExceptionNext(&cursor, end, &e) < 0) {
+            return 0;
+        }
+        if ((int)w < e.start) {
+            break;
+        }
+        if ((int)w < e.end) {
+            found = e;
+            matched = 1;
+            break;
+        }
+    }
+    if (!matched || found.lasti || found.target < 0 ||
+        (uint32_t)found.target + 1 >= m->nwords)
+    {
+        return 0;
+    }
+    uint32_t handler_w = (uint32_t)found.target;
+    _PyIRWord end_w = m->words[handler_w];
+    if (IR_HANDLER(end_w) != ROP_HANDLER_EndAsyncFor_Generic ||
+        (int)IR_B(end_w) != found.slot ||
+        (end_w & IR_F_LOCAL_B) != 0)
+    {
+        return 0;
+    }
+    uint32_t exhaust_w = handler_w + 1;
+    if (!m->winfo[exhaust_w].is_head) {
+        return 0;
+    }
+    uint32_t native_exhaust_w = UINT32_MAX;
+    if (m->winfo[exhaust_w].lowered) {
+        native_exhaust_w = exhaust_w;
+    }
+    else if (IR_HANDLER(m->words[exhaust_w]) == ROP_HANDLER_Jump_Direct) {
+        int32_t jw = _PyIR_StaticTarget(m->words, exhaust_w);
+        if (jw >= 0 && (uint32_t)jw < m->nwords &&
+            m->winfo[jw].is_head && m->winfo[jw].lowered)
+        {
+            native_exhaust_w = (uint32_t)jw;
+        }
+    }
+    else if (IR_HANDLER(m->words[exhaust_w]) == ROP_HANDLER_Return_GeneratorEmpty) {
+        _PyIRWord want = m->words[exhaust_w];
+        for (uint32_t rw = 0; rw < m->nwords; rw++) {
+            if (m->winfo[rw].is_head && m->winfo[rw].lowered &&
+                m->words[rw] == want)
+            {
+                native_exhaust_w = rw;
+                break;
+            }
+        }
+    }
+
+    uint16_t slot_dst = (uint16_t)IR_A(word);
+    uint16_t slot_rcv = (uint16_t)IR_B(word);
+    if (handler_w >= (1u << 23)) {
+        return 0;
+    }
+
+    int32_t done_bid = _PyMethodJit_TargetWordBlock(m, (uint32_t)done_w);
+    int32_t next_bid = _PyMethodJit_TargetWordBlock(m, w + 1);
+    int32_t obs_exh_bid = _PyMethodJit_GetInterpretBlock(m, exhaust_w);
+    int32_t exhaust_bid = (native_exhaust_w != UINT32_MAX)
+        ? _PyMethodJit_TargetWordBlock(m, native_exhaust_w)
+        : obs_exh_bid;
+    int32_t miss_bid = _PyMethodJit_GetMissBlock(m, w);
+    int32_t obs_done_bid = _PyMethodJit_GetInterpretBlock(m, (uint32_t)done_w);
+    int32_t obs_next_bid = _PyMethodJit_GetInterpretBlock(m, w + 1);
+    if (done_bid < 0 || next_bid < 0 || exhaust_bid < 0 || miss_bid < 0 ||
+        obs_exh_bid < 0 || obs_done_bid < 0 || obs_next_bid < 0)
+    {
         return -1;
     }
+
+    int32_t ok_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t chk_exh_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t chk_yld_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t obs_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t obs_done_chk_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t err_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (ok_bid < 0 || chk_exh_bid < 0 || chk_yld_bid < 0 ||
+        obs_bid < 0 || obs_done_chk_bid < 0 || err_bid < 0)
+    {
+        return -1;
+    }
+
+    uint16_t tag_tpl = (uint16_t)m->max_tpl_slots++;
+
+    /* Entry block: guard ExactAsyncGenASend(recv) and vacant cursor, then call
+     * _PyMethodJit_SendAsyncGenStep via call.CValue2. */
+    _PyJitRef recv = _PyMethodJit_BeLoadHome(ebb_be, slot_rcv);
+    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
+        ebb_be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, recv);
+    if (_PyMethodJit_BeEmitGuard(ebb_be, is_obj, miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef recv_o = _PyMethodJit_BeEmitUnary(
+        ebb_be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, recv);
+    _PyJitRef recv_tp = _PyMethodJit_BeLoadFieldCached(
+        ebb_be, recv_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef want_tp = _PyMethodJit_BeConstOrigin(
+        ebb_be, _PyJIT_REP_PTR,
+        (int64_t)(uintptr_t)&_PyAsyncGenASend_Type, MJ_CONST_IMMORTAL);
+    _PyJitRef exact_tp = _PyMethodJit_BeEmitBinop(
+        ebb_be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, recv_tp, want_tp);
+    if (_PyMethodJit_BeEmitGuard(ebb_be, exact_tp, miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef cur = _PyMethodJit_BeLoadHome(ebb_be, (uint16_t)(slot_rcv + 1));
+    _PyJitRef cur_null = _PyMethodJit_BeEmitBinop(
+        ebb_be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, cur,
+        _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_WORD, (int64_t)PyValue_NULL.bits));
+    if (_PyMethodJit_BeEmitGuard(ebb_be, cur_null, miss_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef sent = _PyMethodJit_BeLoadHome(ebb_be, (uint16_t)(slot_rcv + 2));
+    _PyMethodJit_BePublishIp(ebb_be);
+    int64_t packed = ((int64_t)handler_w << 24) |
+                     ((int64_t)slot_dst << 12) |
+                     (int64_t)slot_rcv;
+    _PyJitRef packed_v = _PyMethodJit_BeEmitUnary(
+        ebb_be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
+        _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_I64, packed));
+    _PyJitRef fn_ref = _PyMethodJit_BeConst(
+        ebb_be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&_PyMethodJit_SendAsyncGenStep);
+    if (m->failed) {
+        return -1;
+    }
+
+    MJBlock *eb = be_block(ebb_be);
+    eb->term = MJ_TERM_CASES;
+    eb->u.cases.call_op = _PyJIT_OP_call_CValue2;
+    eb->u.cases.call_nargs = 4;
+    eb->u.cases.ncases = 2;
+    eb->u.cases.drain_after = 0;
+    eb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    eb->u.cases.call_args[0] = fn_ref;
+    eb->u.cases.call_args[1] = recv;
+    eb->u.cases.call_args[2] = sent;
+    eb->u.cases.call_args[3] = packed_v;
+    eb->succ[0] = ok_bid;
+    eb->succ[1] = err_bid;
+    eb->u.cases.payload_slot[0] = (int16_t)tag_tpl;
+    eb->u.cases.payload_slot[1] = -1;
+    eb->u.cases.second_slot[0] = -1;
+    eb->u.cases.second_slot[1] = -1;
+
+    /* ok_bid: status == 0 -> done_bid, else chk_exh_bid */
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, ok_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tag0 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_done = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag0,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(0).bits));
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = is_done;
+    be_block(&be)->succ[0] = done_bid;
+    be_block(&be)->succ[1] = chk_exh_bid;
+
+    /* chk_exh_bid: status == 2 -> exhaust_bid (direct 3rd edge!), else chk_yld_bid */
+    _PyMethodJit_BeInit(&be, m, chk_exh_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tag2 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_exh = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag2,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(2).bits));
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = is_exh;
+    be_block(&be)->succ[0] = exhaust_bid;
+    be_block(&be)->succ[1] = chk_yld_bid;
+
+    /* chk_yld_bid: status == 1 -> next_bid, else cold observer-fence dispatch */
+    _PyMethodJit_BeInit(&be, m, chk_yld_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tag1 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_yld = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag1,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(1).bits));
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = is_yld;
+    be_block(&be)->succ[0] = next_bid;
+    be_block(&be)->succ[1] = obs_bid;
+
+    /* obs_bid (cold): 3 -> obs_exh_bid, 4 -> obs_done_bid, 5 -> obs_next_bid */
+    _PyMethodJit_BeInit(&be, m, obs_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tag3 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_obs_exh = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag3,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(3).bits));
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = is_obs_exh;
+    be_block(&be)->succ[0] = obs_exh_bid;
+    be_block(&be)->succ[1] = obs_done_chk_bid;
+
+    _PyMethodJit_BeInit(&be, m, obs_done_chk_bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tag4 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
+    _PyJitRef is_obs_done = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag4,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(4).bits));
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = is_obs_done;
+    be_block(&be)->succ[0] = obs_done_bid;
+    be_block(&be)->succ[1] = obs_next_bid;
+
+    /* err_bid (cold): standard Send.Failed exit_raise (ingress RAISE == 0) */
+    MJBlock *erb = &m->blocks[err_bid];
+    erb->term = MJ_TERM_EXIT_RAISE;
+    erb->u.exit_raise.word = w;
+    erb->u.exit_raise.entry = ROP_POINT_Send_Failed;
+    erb->u.exit_raise.use_frame_ip = 0;
+
+    if (m->failed) {
+        return -1;
+    }
+    return 1;
+}
+
+static void
+prescan_method_expansion(const MJMethod *m, int is_baseline,
+                         uint32_t *out_unpack_elems,
+                         uint32_t *out_hot_ret_empty,
+                         uint32_t *out_hot_yields)
+{
     uint32_t unpack_elems_total = 0;
     uint32_t n_hot_ret_empty = 0;
-    int is_baseline = (m->tier == MJ_TIER_BASELINE);
-#if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
     uint32_t n_hot_yields = 0;
-#endif
     for (uint32_t w = 0; w < m->nwords; w++) {
         if (!m->winfo[w].is_head || !m->winfo[w].lowered) {
             continue;
@@ -5885,14 +6143,41 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
         }
 #endif
     }
-    m->enable_shared_ret_tails = (!is_baseline && n_hot_ret_empty >= 2) ? 1 : 0;
+    *out_unpack_elems = unpack_elems_total;
+    *out_hot_ret_empty = n_hot_ret_empty;
+    *out_hot_yields = n_hot_yields;
+}
+
+int
+_PyMethodJit_ExpandMethod(MJMethod *m)
+{
+    MJEbbState *ebb = _PyJitZone_Alloc(&m->zone, sizeof(*ebb));
+    if (ebb == NULL) {
+        m->failed = 1;
+        return -1;
+    }
+    int is_baseline = (m->tier == MJ_TIER_BASELINE);
+    uint32_t unpack_elems_total = 0;
+    uint32_t n_hot_ret_empty = 0;
+    uint32_t n_hot_yields = 0;
+    prescan_method_expansion(m, is_baseline, &unpack_elems_total,
+                             &n_hot_ret_empty, &n_hot_yields);
+    (void)n_hot_yields;
+    /* Gate shared Return.Empty / Yield tails so small hot methods keep
+     * per-site BTB prediction and avoid tpl spill/reload overhead while
+     * large / high-multiplicity functions still get full I-cache compaction. */
+    m->enable_shared_ret_tails = (!is_baseline &&
+        (n_hot_ret_empty >= 5 || (n_hot_ret_empty >= 3 && m->nwords >= 96)))
+        ? 1 : 0;
     m->compact_unpack = (unpack_elems_total > MJ_UNPACK_INLINE_BUDGET) ? 1 : 0;
     m->local_read_mask = (m->compact_unpack || unpack_elems_total > (uint32_t)MJ_UNPACK_SINGLE_INLINE_MAX)
         ? compute_local_read_mask(m) : ~0ULL;
 
 #if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
     uint8_t *shared_yield_done = NULL;
-    if (!is_baseline && n_hot_yields >= 2) {
+    if (!is_baseline &&
+        (n_hot_yields >= 4 || (n_hot_yields >= 3 && m->nwords >= 48)))
+    {
         if (expand_all_shared_yield_groups(m, n_hot_yields,
                                            &shared_yield_done) < 0)
         {
@@ -6020,6 +6305,13 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
                 (h == ROP_HANDLER_Call_PyGeneral ||
                  h == ROP_HANDLER_CallKw_Plan)) {
                 inlined = try_expand_planned_call(m, w, h, &ebb_be);
+                if (inlined < 0) {
+                    return -1;
+                }
+            }
+            if (inlined == 0 && !is_baseline &&
+                h == ROP_HANDLER_Send_AsyncGen) {
+                inlined = try_expand_send_async_gen(m, w, &ebb_be);
                 if (inlined < 0) {
                     return -1;
                 }

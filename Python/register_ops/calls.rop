@@ -1443,6 +1443,27 @@ arm py.Call.Generator split in_place
   cf.Raise py.Call.Failed, %e
 }
 
+// Observer-switch check after a retiring call whose spent arguments may run
+// __del__ and activate monitoring (_PY_EVAL_LOOP_SWITCH_BIT == 1 << 8 == 256,
+// asserted in pycore_rop_rows.h).  Unlike frame.EventsPending, this only fires
+// when a loop switch was requested and does not poll unrelated periodic events
+// (signals, GC, GIL drop).
+macro frame.SwitchPending(%t: Thread)
+  cases(cold pending(), quiet())
+  effects(reads(Thread.eval_breaker))
+  feedback()
+{
+^entry:
+  %breaker = obj.LoadField %t, Thread.eval_breaker : U64
+  %sw = arith.And %breaker, 256 : U64
+  %any = arith.Ne %sw, 0 : Bool
+  cf.Branch %any -> cold ^Pending, ^Quiet
+^Pending:
+  cf.Exit pending
+^Quiet:
+  cf.Exit quiet
+}
+
 arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, bound_exact -> py.Call.BoundExact)
   effects(runs_python, raises, polls, switches_frame, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
@@ -1472,7 +1493,9 @@ arm py.Call.Generic split inlines(call.ClassifyLogged: exact -> py.Call.Exact, b
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -1524,7 +1547,9 @@ arm py.Call.Observed split observes
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2152,7 +2177,7 @@ arm py.Call.BoundGeneral split in_place
 // the callee on the operands in their homes, and publishes the result
 
 arm py.Call.Type1(args: [obj: Src]) split over(locals: LT; rest)
-  effects(writes(Frame.slots), reads, releases on (dst), allocates)
+  effects(writes(Frame.slots), reads, runs_python, releases on (dst), allocates)
   feedback()
   exits(next, miss)
 {
@@ -2165,6 +2190,11 @@ arm py.Call.Type1(args: [obj: Src]) split over(locals: LT; rest)
   %x = frame.Use obj : B
   %z = call.Type1 %x : O
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
+  frame.SwitchPending %thread -> cold pending ^DrainSwitch, quiet ^Next
+^DrainSwitch:
+  frame.DrainFinalizers %thread : Unit
+  cf.Exit next
+^Next:
   cf.Exit next
 }
 
@@ -2184,7 +2214,9 @@ arm py.Call.Str1(args: [obj: Src]) split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2219,7 +2251,9 @@ arm py.Call.Tuple1(args: [obj: Src]) split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2254,7 +2288,9 @@ arm py.Call.BuiltinClass split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2289,7 +2325,9 @@ arm py.Call.BuiltinO split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2389,7 +2427,9 @@ arm py.Call.BuiltinFast split over(locals: LT, TT; rest)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2470,7 +2510,9 @@ arm py.Call.BuiltinFastKeywords split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2495,7 +2537,7 @@ arm py.Call.BuiltinFastKeywords split
 // generic arm makes the call, and the function's wrapper runs the generic
 // path.
 arm py.Call.Bound1(args: [a0: Src]) split
-  effects(writes(Frame.slots), reads, allocates(absorbed), releases on (dst))
+  effects(writes(Frame.slots), reads, runs_python, allocates(absorbed), releases on (dst))
   feedback(read(entry.bound_def), read(entry.binding))
   exits(next, miss)
 {
@@ -2511,11 +2553,16 @@ arm py.Call.Bound1(args: [a0: Src]) split
   call.Bound1 %binding, %x0 -> value ^Result, refused miss
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
+  frame.SwitchPending %thread -> cold pending ^DrainSwitch, quiet ^Next
+^DrainSwitch:
+  frame.DrainFinalizers %thread : Unit
+  cf.Exit next
+^Next:
   cf.Exit next
 }
 
 arm py.Call.Bound2(args: [a0: Src, a1: Src]) split over(locals: TT; rest)
-  effects(writes(Frame.slots), reads, allocates(absorbed), releases on (dst))
+  effects(writes(Frame.slots), reads, runs_python, allocates(absorbed), releases on (dst))
   feedback(read(entry.bound_def), read(entry.binding))
   exits(next, miss)
 {
@@ -2532,6 +2579,11 @@ arm py.Call.Bound2(args: [a0: Src, a1: Src]) split over(locals: TT; rest)
   call.Bound2 %binding, %x0, %x1 -> value ^Result, refused miss
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
+  frame.SwitchPending %thread -> cold pending ^DrainSwitch, quiet ^Next
+^DrainSwitch:
+  frame.DrainFinalizers %thread : Unit
+  cf.Exit next
+^Next:
   cf.Exit next
 }
 
@@ -2541,7 +2593,7 @@ arm py.Call.Bound2(args: [a0: Src, a1: Src]) split over(locals: TT; rest)
 // refusal misses: the generic arm makes the call, and the method's C
 // function runs the generic path.
 arm py.Call.BoundMethod2(args: [a0: Src]) split
-  effects(writes(Frame.slots, List.*), reads, allocates(absorbed), releases on (dst))
+  effects(writes(Frame.slots, List.*), reads, runs_python, allocates(absorbed), releases on (dst))
   feedback(read(entry.bound_def), read(entry.binding))
   exits(next, miss)
 {
@@ -2561,6 +2613,11 @@ arm py.Call.BoundMethod2(args: [a0: Src]) split
   call.BoundMethod2 %binding, %x0, %x1 -> value ^Result, refused miss
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
+  frame.SwitchPending %thread -> cold pending ^DrainSwitch, quiet ^Next
+^DrainSwitch:
+  frame.DrainFinalizers %thread : Unit
+  cf.Exit next
+^Next:
   cf.Exit next
 }
 
@@ -2622,7 +2679,9 @@ arm py.Call.DescriptorO split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2708,7 +2767,9 @@ arm py.Call.DescriptorFast split over(locals: TT, LT; rest)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2791,7 +2852,9 @@ arm py.Call.DescriptorFastKeywords split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2865,7 +2928,9 @@ arm py.Call.DescriptorNoargs split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -2944,7 +3009,9 @@ arm py.Call.BuiltinVarargs split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:
@@ -3030,7 +3097,9 @@ arm py.Call.DescriptorVarargs split
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
-  cf.Branch %polls -> ^Poll, ^Next
+  cf.Branch %polls -> ^Poll, ^CheckSwitch
+^CheckSwitch:
+  frame.SwitchPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^Poll:
   frame.EventsPending %thread -> cold pending ^EndPoll, quiet ^Next
 ^EndPoll:

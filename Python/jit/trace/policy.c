@@ -49,6 +49,8 @@ typedef struct {
     uint32_t max_dispatch_branches;
     uint32_t max_path_fanout;
     uint32_t max_mega_sites;
+    uint32_t max_poly_sites;
+    uint32_t max_mega_call_sites;
     /* ForIter container pre-filter bounds. */
     Py_ssize_t foriter_nested_min_len;
     Py_ssize_t foriter_top_level_min_len;
@@ -69,6 +71,8 @@ static const _PyTraceRootCostPolicy TRACE_ROOT_COST_POLICY = {
     .max_dispatch_branches           = 5u,
     .max_path_fanout                 = 6u,
     .max_mega_sites                  = 0u,
+    .max_poly_sites                  = 3u,
+    .max_mega_call_sites             = 1u,
     .foriter_nested_min_len          = 8,
     .foriter_top_level_min_len       = 20,
     .foriter_max_indexed_short_trips = 6u,
@@ -1347,12 +1351,15 @@ check_loop_mean_trip(PyInterpreterState *interp, const _PyTraceManager *mgr,
 static void
 account_word_feedback(const _PyIRWord *words, _PyIRWord word,
                       int handler, int family,
-                      uint32_t *mega_sites, uint32_t *path_fanout)
+                      uint32_t *mega_sites, uint32_t *mega_call_sites,
+                      uint32_t *poly_sites, uint32_t *path_fanout)
 {
     /* Note: FB_MEGA and saturated 4-way Call/CallKw sites stay residual inside
      * traces via _PyTracePolicy_ShouldInlineCall(), so only 2..3-way FB_POLY
      * Call/CallKw sites and FB_POLY/FB_MEGA attr/method/iter sites contribute
-     * to trace tree path fanout. */
+     * to trace tree path fanout; track poly_sites and mega_call_sites
+     * separately so dispatch-heavy loops without numeric/container work are
+     * rejected before recording and compiling doomed traces. */
     int is_call = (family == ROP_FAMILY_Call || family == ROP_FAMILY_CallKw);
     int is_dispatch = (family == ROP_FAMILY_GetAttr ||
                        family == ROP_FAMILY_GetMethod ||
@@ -1377,13 +1384,19 @@ account_word_feedback(const _PyIRWord *words, _PyIRWord word,
         if (!is_call) {
             (*mega_sites)++;
         }
+        else {
+            (*mega_call_sites)++;
+        }
         return;
     }
     if (fb->state == FB_POLY) {
         uint32_t arity = fb_poly_arity(words, fb);
-        if (arity >= 2u && (!is_call || arity < FB_POLY_SIZE)) {
-            uint32_t cur = *path_fanout;
-            *path_fanout = (cur <= 1000u / arity) ? (cur * arity) : 1000u;
+        if (arity >= 2u) {
+            (*poly_sites)++;
+            if (!is_call || arity < FB_POLY_SIZE) {
+                uint32_t cur = *path_fanout;
+                *path_fanout = (cur <= 1000u / arity) ? (cur * arity) : 1000u;
+            }
         }
     }
 }
@@ -1500,6 +1513,8 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     uint32_t n_words = loop_end - header;
     uint32_t n_branches = 0;
     uint32_t mega_sites = 0;
+    uint32_t mega_call_sites = 0;
+    uint32_t poly_sites = 0;
     uint32_t path_fanout = 1u;
     int is_dict_foriter = header_is_dict_foriter(entry, frame, target);
     int has_build_list = 0;
@@ -1569,7 +1584,8 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
                 n_branches++;
             }
             account_word_feedback(words, word, handler, family,
-                                  &mega_sites, &path_fanout);
+                                  &mega_sites, &mega_call_sites,
+                                  &poly_sites, &path_fanout);
         }
         w += wlen;
     }
@@ -1577,6 +1593,8 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
          ((has_build_list && has_dict_put) ||
           (n_words <= 16u && (has_build_list || has_dict_put)))) ||
         (has_generic_foriter && has_poly_generic_call && !has_hot_work) ||
+        (!has_hot_work && (poly_sites > pol->max_poly_sites ||
+                           mega_call_sites > pol->max_mega_call_sites)) ||
         mega_sites > pol->max_mega_sites ||
         path_fanout > pol->max_path_fanout ||
         n_words > pol->max_loop_words ||
@@ -2835,7 +2853,9 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         }
         entry->state = _PyTRACE_BLACKLISTED;
         entry->short_trip_probing = 0;
-        if (prev_seen == 0 && entry->retired >= _PyTRACE_MAX_RETIREMENTS) {
+        if ((prev_seen == 0 && entry->retired >= _PyTRACE_MAX_RETIREMENTS) ||
+            entry->retired > _PyTRACE_MAX_RETIREMENTS)
+        {
             entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;
         }
         else {

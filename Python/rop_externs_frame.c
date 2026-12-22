@@ -1377,6 +1377,84 @@ _PyRop_SendStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
 }
 
+extern int _PyEval_FastAsyncGenExhaust(PyThreadState *tstate,
+                                       _PyInterpreterFrame *frame,
+                                       uint32_t expected_handler_w);
+
+/* Method-JIT fast-path step for Send.AsyncGen inside an async-for loop
+ * (invoked via _PyJIT_OP_call_CValue2).
+ *
+ * Returns an uncounted PyValue_TagIndex status (zero allocation), or
+ * PyValue_NULL with an exception set (exit_raise):
+ *   0: completed (published to slot_dst, send window retired, no fence)
+ *   1: yielded   (published to send.value, no fence)
+ *   2: exhausted (EndAsyncFor cleanup done, jump directly to handler_w + 1)
+ *   3: exhausted + observer fence (interpret at handler_w + 1)
+ *   4: completed + observer fence (interpret at done_w)
+ *   5: yielded   + observer fence (interpret at w + 1) */
+Py_NO_INLINE PyValue
+_PyMethodJit_SendAsyncGenStep(PyValueBorrow recv, const PyValue *args,
+                              Py_ssize_t nargs, PyObject *kwnames)
+{
+    (void)nargs;
+    (void)kwnames;
+    assert(nargs == 2);
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    PyValueBorrow sent = PyValue_Borrow(args[0]);
+    int64_t packed = PyValue_InlineInt64(PyValue_Borrow(args[1]));
+    uint16_t slot_rcv = (uint16_t)(packed & 0xFFFu);
+    uint16_t slot_dst = (uint16_t)((packed >> 12) & 0xFFFu);
+    uint32_t expected_handler_w = (uint32_t)((uint64_t)packed >> 24);
+
+    PyObject *rcv = PyValue_AsKnownObjectBorrow(recv);
+    assert(PyAsyncGenASend_CheckExact(rcv));
+    int exhausted = 0;
+    _PyStatusValue result = _PyAsyncGenASend_SendDirect(rcv, sent, &exhausted);
+    if (exhausted) {
+        int fast = _PyEval_FastAsyncGenExhaust(tstate, frame, expected_handler_w);
+        if (fast == 1) {
+            return PyValue_TagIndex(2);
+        }
+        if (fast == 2) {
+            return PyValue_TagIndex(3);
+        }
+        if (!_PyErr_Occurred(tstate)) {
+            PyErr_SetNone(PyExc_StopAsyncIteration);
+        }
+        return PyValue_NULL;
+    }
+    if (result.status == PYGEN_ERROR) {
+        _PyFinalizerQueue_DrainPending(tstate);
+        return PyValue_NULL;
+    }
+    PyValue *slots = _PyFrame_Slots(frame);
+    if (result.status == PYGEN_RETURN) {
+        PyValue own_rcv = _PyFrame_TakeHome(frame, &slots[slot_rcv]);
+        PyValue own_cur = _PyFrame_TakeHome(frame, &slots[slot_rcv + 1]);
+        PyValue own_val = _PyFrame_TakeHome(frame, &slots[slot_rcv + 2]);
+        PyValue old_dst = slots[slot_dst];
+        slots[slot_dst] = result.value;
+        PyValue_XCLOSE(own_rcv);
+        PyValue_XCLOSE(own_cur);
+        PyValue_XCLOSE(own_val);
+        PyValue_XCLOSE(old_dst);
+        _PyFinalizerQueue_DrainPending(tstate);
+        if (Py_UNLIKELY(_PyObserver_FenceRequired(tstate, frame))) {
+            return PyValue_TagIndex(4);
+        }
+        return PyValue_TagIndex(0);
+    }
+    PyValue old_val = slots[slot_rcv + 2];
+    slots[slot_rcv + 2] = result.value;
+    PyValue_XCLOSE(old_val);
+    _PyFinalizerQueue_DrainPending(tstate);
+    if (Py_UNLIKELY(_PyObserver_FenceRequired(tstate, frame))) {
+        return PyValue_TagIndex(5);
+    }
+    return PyValue_TagIndex(1);
+}
+
 /* The STOP_ITERATION event of Send.Observed's completions, before the window
  * is retired.  The value is given back (0), or closed (1 moved the frame, -1
  * raised). */

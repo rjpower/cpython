@@ -1864,6 +1864,16 @@ extern int _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
  * Idempotent: safe to re-run after CFG passes add new guard-exit blocks. */
 extern int _PyMethodSpecial_FinalizeVirtualIters(MJMethod *m);
 
+/* Exception-free async-generator exhaustion & step helpers (ceval.c,
+ * rop_externs_frame.c) used by Method-JIT Send.AsyncGen lowering. */
+extern int _PyEval_FastAsyncGenExhaust(PyThreadState *tstate,
+                                       _PyInterpreterFrame *frame,
+                                       uint32_t expected_handler_w);
+extern PyValue _PyMethodJit_SendAsyncGenStep(PyValueBorrow recv,
+                                             const PyValue *args,
+                                             Py_ssize_t nargs,
+                                             PyObject *kwnames);
+
 /* Native code generation (method/codegen.c): allocate, lower, place, and seal
  * into unit. Returns 0 on success, -1 on failure. */
 extern int _PyMethodJit_EmitMethod(MJMethod *m);

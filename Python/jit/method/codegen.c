@@ -12,6 +12,7 @@
 
 #include "Python.h"
 #include "pycore_bitutils.h"        // _Py_popcount32()
+#include "pycore_ceval.h"           // _PY_EVAL_EVENTS_MASK
 #include "pycore_ceval_jit.h"       // _PyEval_JitBadEntry
 #include "pycore_code.h"            // _PyCode_IRFixed()
 #include "pycore_interpframe.h"
@@ -220,6 +221,11 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
                        uint32_t resume_w)
 {
     if (b->is_cold || resume_w >= m->nwords) {
+        return 0;
+    }
+    if (m->regions.synced && b->id < m->regions.block_cap &&
+        m->regions.block_viter_mask[b->id] != 0)
+    {
         return 0;
     }
     if (mj_tpl_live_mask_after(m, b, k, tpl_live_in, tpl_live_out) != 0) {
@@ -1673,6 +1679,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             }
         }
         memcpy(c->cur, c->loc, (size_t)ir->nins * sizeof(_PyJitLoc));
+        int saw_deferred_close = 0;
         for (uint32_t k = 0; k < ir->nins && !c->a.failed; k++) {
             c->at = k;
             uint32_t sp_off0 = (ab != NULL) ? mj_annot_stream_off(ab, c->a.len) : 0;
@@ -1722,6 +1729,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 {
                     _PyMethodTarget_EmitFastDrainAndCheck(c, me, drain_rw, tramps);
                     lowered_drain_fence = 1;
+                    saw_deferred_close = 0;
                 }
             }
             if (!lowered_drain_fence &&
@@ -1769,6 +1777,26 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     c->colds[ci].safe_dealloc = 1;
                 }
                 mj_record_cold_wb_flush(c, &m->zone, wb, ci, close_fl);
+            }
+            if (ir->ins[k].op == _PyJIT_OP_own_Close) {
+                if (close_may_dealloc && !close_can_switch) {
+                    saw_deferred_close = 1;
+                }
+                else if (saw_deferred_close && close_has_resume &&
+                         close_resume_w < m->nwords &&
+                         mj_fence_can_switch_at(
+                             m, b, snap_plan, ir, ba,
+                             tpl_live_in, tpl_live_out,
+                             k, close_resume_w))
+                {
+                    if (cur_dirty != 0) {
+                        _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
+                        cur_dirty = 0;
+                    }
+                    _PyMethodTarget_EmitFastDrainAndCheck(
+                        c, me, close_resume_w, tramps);
+                    saw_deferred_close = 0;
+                }
             }
             for (int ei = prev_nexits; ei < c->nexits; ei++) {
                 int rel = ei - first_exit;
@@ -1830,12 +1858,268 @@ mj_fill_unit_tables(const MJMethod *m, uint32_t hot_len,
     }
 }
 
-/* Delegates exact backward template-slot liveness to tpl_analyze.c. */
-static inline void
+/* Exact tpl_slots read mask for one materialized inlined frame, matching
+ * materialize_one_frame() (jit.c) and _PyMethodJit_MaterializeCoro()
+ * (genobject.c): vframe[0] (func), vframe[1] only when MJ_MAT_F_BOUND_OWNED,
+ * and vframe[2 + s] only for non-constant slots s outside [const_first, cend).
+ * Excludes unwritten constant slots so backward tpl liveness never smears
+ * phantom live bits across loop backedges and suppresses observer fences. */
+static uint64_t
+mj_materialize_one_tpl_read_mask(const _PyCodeExec *callee_exec,
+                                 uint16_t base, uint16_t count, uint8_t flags)
+{
+    uint64_t mask = 0;
+    if (callee_exec == NULL || callee_exec->code == NULL) {
+        for (uint16_t i = 0; i < count; i++) {
+            uint32_t sl = (uint32_t)base + i;
+            if (sl < 64u) {
+                mask |= (1ULL << sl);
+            }
+        }
+        return mask;
+    }
+    if (count > 0 && base < 64u) {
+        mask |= (1ULL << base);
+    }
+    if ((flags & MJ_MAT_F_BOUND_OWNED) != 0 && count > 1 &&
+        (uint32_t)base + 1u < 64u)
+    {
+        mask |= (1ULL << (base + 1u));
+    }
+    int nslots = _PyFrame_NumSlotsForCodeObject(callee_exec->code);
+    int cfirst = (int)callee_exec->const_first;
+    int cend = cfirst + (int)callee_exec->nconst;
+    for (int s = 0; s < nslots && 2 + s < (int)count; s++) {
+        if (s >= cfirst && s < cend) {
+            continue;
+        }
+        uint32_t sl = (uint32_t)base + 2u + (uint32_t)s;
+        if (sl < 64u) {
+            mask |= (1ULL << sl);
+        }
+    }
+    return mask;
+}
+
+static uint64_t
+mj_materialize_tpl_read_mask(const MJBlock *b)
+{
+    if (b->term != MJ_TERM_MATERIALIZE || b->u.materialize.desc == NULL) {
+        return 0;
+    }
+    const MJMatDesc *md = b->u.materialize.desc;
+    if ((md->flags & MJ_MAT_F_CHAIN) != 0) {
+        const MJMatChain *ch = (const MJMatChain *)(const void *)md->callee_exec;
+        if (ch == NULL) {
+            return mj_materialize_one_tpl_read_mask(NULL, md->tpl_base,
+                                                    md->tpl_count, md->flags);
+        }
+        uint16_t off = ch->inner_vframe_off;
+        uint16_t outer_n = (off < md->tpl_count) ? off : md->tpl_count;
+        uint16_t inner_n = (off < md->tpl_count) ? (uint16_t)(md->tpl_count - off) : 0;
+        return mj_materialize_one_tpl_read_mask(
+                   ch->outer_exec, md->tpl_base, outer_n, ch->outer_flags) |
+               mj_materialize_one_tpl_read_mask(
+                   ch->inner_exec, (uint16_t)(md->tpl_base + off),
+                   inner_n, ch->inner_flags);
+    }
+    return mj_materialize_one_tpl_read_mask(
+        md->callee_exec, md->tpl_base, md->tpl_count, md->flags);
+}
+
+static inline uint64_t
+mj_cg_block_tpl_live_out(const MJBlock *b, int32_t bi,
+                         const uint64_t *tpl_live_in, uint8_t *back_target)
+{
+    uint64_t live = 0;
+    int nsucc = mj_term_nsucc(b);
+    for (int si = 0; si < nsucc; si++) {
+        int32_t s = b->succ[si];
+        if (s < 0) {
+            continue;
+        }
+        if (back_target != NULL && s <= bi) {
+            back_target[s] = 1;
+        }
+        uint64_t edge_live = tpl_live_in[s];
+        uint64_t edge_defs = mj_term_edge_tpl_defs(b, si);
+        live |= (edge_live & ~edge_defs);
+    }
+    if (b->term == MJ_TERM_MATERIALIZE) {
+        live |= mj_materialize_tpl_read_mask(b);
+    }
+    else if ((mj_term_spec(b->term)->effects & MJ_TE_READS_TPL) != 0) {
+        MJTermEffects te;
+        mj_term_effects(b, &te);
+        live |= te.tpl_reads;
+    }
+    return live;
+}
+
+static inline uint64_t
+mj_cg_block_fast_ret_use(const MJBlock *b)
+{
+    uint64_t u = 0;
+    if (b->has_fast_ret >= 1 && b->fast_ret_slot0 >= 0 && b->fast_ret_slot0 < 64) {
+        u |= (1ULL << b->fast_ret_slot0);
+    }
+    if (b->has_fast_ret == 2 && b->fast_ret_slot1 >= 0 && b->fast_ret_slot1 < 64) {
+        u |= (1ULL << b->fast_ret_slot1);
+    }
+    return u;
+}
+
+static uint64_t
+mj_cg_scan_tpl_with_guards(const MJBlock *b, uint64_t live,
+                           const uint64_t *tpl_live_in)
+{
+    const _PyJitIR *ir = b->ir;
+    for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            int32_t gt = b->guard_targets[ins->snap];
+            if (gt >= 0) {
+                live |= tpl_live_in[gt];
+            }
+        }
+        uint16_t op = ins->op;
+        if (op == _PyJIT_OP_trace_TplStore && ins->imm >= 0 && ins->imm < 64) {
+            live &= ~(1ULL << ins->imm);
+        }
+        else if (op == _PyJIT_OP_trace_TplLoad && ins->imm >= 0 && ins->imm < 64) {
+            live |= (1ULL << ins->imm);
+        }
+    }
+    return live;
+}
+
+/* Exact backward template-slot liveness with precise MJ_TERM_MATERIALIZE
+ * read masks (skipping unwritten callee constant slots). */
+static void
 mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
                         uint64_t *tpl_live_in, uint64_t *tpl_live_out)
 {
-    _PyMethodJit_ComputeTplLiveness(m, reachable, tpl_live_in, tpl_live_out);
+    uint32_t nb = m->nblocks;
+    memset(tpl_live_in, 0, (size_t)nb * sizeof(uint64_t));
+    memset(tpl_live_out, 0, (size_t)nb * sizeof(uint64_t));
+    if (m->max_tpl_slots == 0 || nb == 0) {
+        return;
+    }
+
+    uint64_t *blk_use = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
+    uint64_t *blk_kill = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
+    uint32_t *active = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint32_t));
+    uint8_t *blk_guard = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    uint8_t *back_target = _PyJitZone_Alloc(&m->zone, (size_t)nb);
+    if (blk_use == NULL || blk_kill == NULL || active == NULL ||
+        blk_guard == NULL || back_target == NULL)
+    {
+        m->failed = 1;
+        return;
+    }
+    memset(back_target, 0, (size_t)nb);
+
+    uint32_t nactive = 0;
+    int need_fixpoint = 0;
+    for (int32_t bi = (int32_t)nb - 1; bi >= 0; bi--) {
+        if (!reachable[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        uint64_t use = 0, kill = 0;
+        const _PyJitIR *ir = b->ir;
+        for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
+            uint16_t op = ir->ins[k].op;
+            if (op == _PyJIT_OP_trace_TplStore &&
+                ir->ins[k].imm >= 0 && ir->ins[k].imm < 64)
+            {
+                uint64_t bit = 1ULL << ir->ins[k].imm;
+                use &= ~bit;
+                kill |= bit;
+            }
+            else if (op == _PyJIT_OP_trace_TplLoad &&
+                     ir->ins[k].imm >= 0 && ir->ins[k].imm < 64)
+            {
+                use |= (1ULL << ir->ins[k].imm);
+            }
+        }
+        uint64_t fr_use = mj_cg_block_fast_ret_use(b);
+        use |= fr_use;
+        blk_use[bi] = use;
+        blk_kill[bi] = kill;
+
+        uint64_t live_out = mj_cg_block_tpl_live_out(b, bi, tpl_live_in, back_target);
+        tpl_live_out[bi] = live_out;
+
+        uint8_t has_guard = 0;
+        int any_gt_live = 0;
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t gt = b->guard_targets[g];
+            if (gt >= 0) {
+                if (gt <= bi) {
+                    back_target[gt] = 1;
+                }
+                const MJBlock *gb = &m->blocks[gt];
+                if (!(gb->ir->nins == 0 && gb->has_fast_ret == 0 &&
+                      (mj_term_spec(gb->term)->effects & MJ_TE_PURE_EXIT) != 0))
+                {
+                    has_guard = 1;
+                    if (tpl_live_in[gt] != 0) {
+                        any_gt_live = 1;
+                    }
+                }
+            }
+        }
+        blk_guard[bi] = has_guard;
+
+        uint64_t live_in = any_gt_live
+            ? (mj_cg_scan_tpl_with_guards(b, live_out, tpl_live_in) | fr_use)
+            : (use | (live_out & ~kill));
+        tpl_live_in[bi] = live_in;
+        if (live_in != 0 && back_target[bi]) {
+            need_fixpoint = 1;
+        }
+        if (mj_term_nsucc(b) > 0 || has_guard) {
+            active[nactive++] = (uint32_t)bi;
+        }
+    }
+    if (need_fixpoint) {
+        for (int iter = 1; iter < 32; iter++) {
+            int changed = 0;
+            for (uint32_t ai = 0; ai < nactive; ai++) {
+                uint32_t bi = active[ai];
+                const MJBlock *b = &m->blocks[bi];
+                uint64_t live_out = mj_cg_block_tpl_live_out(
+                    b, (int32_t)bi, tpl_live_in, NULL);
+                tpl_live_out[bi] = live_out;
+                uint64_t live_in;
+                if (blk_guard[bi]) {
+                    int any_gt_live = 0;
+                    for (uint16_t g = 0; g < b->nguards; g++) {
+                        int32_t gt = b->guard_targets[g];
+                        if (gt >= 0 && tpl_live_in[gt] != 0) {
+                            any_gt_live = 1;
+                            break;
+                        }
+                    }
+                    live_in = any_gt_live
+                        ? (mj_cg_scan_tpl_with_guards(b, live_out, tpl_live_in) |
+                           mj_cg_block_fast_ret_use(b))
+                        : (blk_use[bi] | (live_out & ~blk_kill[bi]));
+                }
+                else {
+                    live_in = blk_use[bi] | (live_out & ~blk_kill[bi]);
+                }
+                if (live_in != tpl_live_in[bi]) {
+                    tpl_live_in[bi] = live_in;
+                    changed = 1;
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
+    }
     if (m->epoch_tpl_slot_plus1 != 0) {
         uint16_t eslot = (uint16_t)(m->epoch_tpl_slot_plus1 - 1u);
         if (eslot < 64u) {
@@ -2870,7 +3154,9 @@ mj_share_gen_return_tails(MJMethod *m)
                 }
                 count++;
             }
-            if (count < 2) {
+            if (is_cold ? (count < 2)
+                        : (count < 4 && !(count >= 3 && m->nwords >= 64)))
+            {
                 continue;
             }
             if (!all_same_const && m->max_tpl_slots >= MJ_EBB_MAX_TPL) {
@@ -2950,6 +3236,182 @@ mj_share_gen_return_tails(MJMethod *m)
     return 0;
 }
 
+/* Return 1 when the loop spanning [hdr_w, loop_end) is statically unviable
+ * for Trace-JIT admission (matching score_loop_pre_admission in trace/policy.c). */
+static int
+mj_osr_loop_is_unviable(const MJMethod *m, uint32_t hdr_w, uint32_t back_w)
+{
+    if (_PyJitOsr_BackedgeIsPermanentlyBlacklisted(m->exec, back_w)) {
+        return 1;
+    }
+    if (hdr_w >= back_w || back_w >= m->nwords) {
+        return 0;
+    }
+    uint32_t loop_end = back_w;
+    uint32_t n_backedges = 0;
+    for (uint32_t bj = 0; bj < m->nblocks; bj++) {
+        const MJBlock *ob = &m->blocks[bj];
+        if (ob->term != MJ_TERM_JUMP_WARM || ob->u.jump_warm.target != hdr_w) {
+            continue;
+        }
+        n_backedges++;
+        if (ob->u.jump_warm.word > loop_end && ob->u.jump_warm.word < m->nwords) {
+            loop_end = ob->u.jump_warm.word;
+        }
+    }
+    if (loop_end - hdr_w > 128u) {
+        return 1;
+    }
+    uint32_t n_branches = 0;
+    for (uint32_t u = hdr_w; u < loop_end; u++) {
+        if (!m->winfo[u].is_head) {
+            continue;
+        }
+        if (m->winfo[u].buf_set2d_w != UINT32_MAX ||
+            m->winfo[u].buf_get2d_w != UINT32_MAX ||
+            m->winfo[u].buf_lease_end_w != UINT32_MAX ||
+            m->winfo[u].buf_2d_opt)
+        {
+            return 1;
+        }
+        uint16_t h = m->winfo[u].handler;
+        int fam = _PyIR_HandlerFamily[h];
+        if (fam == IR_FAMILY_BranchTruth ||
+            fam == IR_FAMILY_BranchNone ||
+            fam == IR_FAMILY_TestBranch)
+        {
+            n_branches++;
+        }
+    }
+    return (n_branches > 10u || (n_backedges >= 4u && n_branches >= 5u));
+}
+
+/* In default heat-gated trace mode (_PyTRACE_ON), convert statically
+ * trace-unviable or permanently-blacklisted Tier-2 MJ_TERM_JUMP_WARM sites
+ * into a lightweight eval_breaker periodic poll guard + MJ_TERM_JUMP and
+ * compact unit->sites.  This eliminates both loop-header entry increments
+ * and latch OSR gates/counters/cold stubs on never-traced Method-JIT loops
+ * (closing the +Tr vs -Tr gap without backend changes). */
+static int
+mj_elide_dead_osr_sites(MJMethod *m)
+{
+    if (m->tier != MJ_TIER_OPT || m->nsites == 0 || m->unit == NULL ||
+        m->unit->sites == NULL)
+    {
+        return 0;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp == NULL ||
+        interp->ceval.jit_config.trace_mode != _PyTRACE_ON ||
+        !_PyJitOsr_HeatGateEnabled(interp))
+    {
+        return 0;
+    }
+
+    uint8_t *elide_site = _PyJitZone_Alloc(&m->zone, (size_t)m->nsites);
+    if (elide_site == NULL) {
+        return -1;
+    }
+    memset(elide_site, 0, (size_t)m->nsites);
+
+    int any_elided = 0;
+    uint32_t nb = m->nblocks;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        MJBlock *b = &m->blocks[bi];
+        if (b->term != MJ_TERM_JUMP_WARM || b->succ[0] < 0) {
+            continue;
+        }
+        uint32_t sidx = b->u.jump_warm.site_idx;
+        if (sidx >= m->nsites) {
+            continue;
+        }
+        uint32_t back_w = b->u.jump_warm.word;
+        uint32_t hdr_w = b->u.jump_warm.target;
+        if (_PyJitOsr_BackedgeHasActiveTrace(m->exec, back_w) ||
+            !mj_osr_loop_is_unviable(m, hdr_w, back_w) ||
+            b->nguards >= MJ_MAX_BLOCK_GUARDS)
+        {
+            continue;
+        }
+        int32_t poll_bid = _PyMethodJit_GetInterpretBlock(m, back_w);
+        if (poll_bid < 0) {
+            return -1;
+        }
+        /* Re-fetch b after GetInterpretBlock may have grown m->blocks[]. */
+        b = &m->blocks[bi];
+        MJBlockEmit be;
+        _PyMethodJit_BeInit(&be, m, (int32_t)bi, back_w, MJ_FRAME_LIVE, NULL);
+        _PyJitRef tstate = _PyMethodJit_BeThread(&be);
+        _PyJitRef eb = _PyMethodJit_BeLoadFieldCached(
+            &be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+        _PyJitRef mask = _PyMethodJit_BeConst(
+            &be, _PyJIT_REP_I64, (int64_t)_PY_EVAL_EVENTS_MASK);
+        _PyJitRef ev = _PyMethodJit_BeEmitBinop(
+            &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, eb, mask);
+        _PyJitRef ok = _PyMethodJit_BeEmitBinop(
+            &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ev,
+            _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0));
+        if (_PyMethodJit_BeEmitGuard(&be, ok, poll_bid) < 0 || m->failed) {
+            return -1;
+        }
+        b = &m->blocks[bi];
+        b->term = MJ_TERM_JUMP;
+        elide_site[sidx] = 1;
+        if (back_w < m->nwords) {
+            m->winfo[back_w].site_idx = UINT32_MAX;
+        }
+        any_elided = 1;
+    }
+
+    if (!any_elided) {
+        return 0;
+    }
+
+    /* Compact m->unit->sites[], freeing slots for elided sites. */
+    uint32_t *remap = _PyJitZone_Alloc(&m->zone, (size_t)m->nsites * sizeof(uint32_t));
+    if (remap == NULL) {
+        return -1;
+    }
+    uint32_t new_nsites = 0;
+    for (uint32_t k = 0; k < m->nsites; k++) {
+        if (elide_site[k]) {
+            remap[k] = UINT32_MAX;
+            if (m->unit->sites[k].slot != NULL) {
+                _PyTrace_SlotFree(interp, m->unit->sites[k].slot);
+                m->unit->sites[k].slot = NULL;
+            }
+        }
+        else {
+            remap[k] = new_nsites;
+            if (new_nsites != k) {
+                m->unit->sites[new_nsites] = m->unit->sites[k];
+            }
+            new_nsites++;
+        }
+    }
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        MJBlock *b = &m->blocks[bi];
+        if (b->term == MJ_TERM_JUMP_WARM && b->u.jump_warm.site_idx < m->nsites) {
+            assert(remap[b->u.jump_warm.site_idx] != UINT32_MAX);
+            b->u.jump_warm.site_idx = remap[b->u.jump_warm.site_idx];
+        }
+    }
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        uint32_t s = m->winfo[w].site_idx;
+        if (s != UINT32_MAX && s < m->nsites) {
+            m->winfo[w].site_idx = remap[s];
+        }
+    }
+    m->nsites = new_nsites;
+    m->unit->nsites = new_nsites;
+    if (new_nsites == 0) {
+        PyMem_RawFree(m->unit->sites);
+        m->unit->sites = NULL;
+    }
+    mj_cfg_bump_epoch(m);
+    return 0;
+}
+
 static int mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
                                     uint8_t *entry_reasons, uint8_t *hot_entry,
                                     int32_t *block_hot_word);
@@ -2966,6 +3428,9 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     else {
         folded = _PyMethodJit_OptimizeCFG(m);
         if (folded < 0) {
+            return -1;
+        }
+        if (mj_elide_dead_osr_sites(m) < 0) {
             return -1;
         }
         if (mj_fixup_jump_warm_ext_adapters(m) < 0) {
@@ -7147,8 +7612,11 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
                     }
                 }
             }
-            /* Backward Jump.Warm loop headers can be entered via OSR. */
-            if (h == ROP_HANDLER_Jump_Warm) {
+            /* Backward Jump.Warm loop headers can be entered via OSR when the
+             * backedge retains an active OSR site. */
+            if (h == ROP_HANDLER_Jump_Warm &&
+                m->winfo[w].site_idx != UINT32_MAX)
+            {
                 int32_t tgt = _PyIR_StaticTarget(m->words, w);
                 if (tgt >= 0 && (uint32_t)tgt <= w &&
                     m->winfo[tgt].is_head && m->winfo[tgt].lowered)
@@ -7182,12 +7650,15 @@ mj_compute_entry_reasons(const MJMethod *m, int w0_inline,
         hot_entry[w] = hot_bits;
         has_hot_entries = 1;
         uint16_t h = m->winfo[w].handler;
+        int is_gen_w1_resume = (w == 1 && h == ROP_HANDLER_Resume_Poll &&
+            (m->code->co_flags &
+             (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0);
         if ((hot_bits & (MJ_ENTRY_CALL_CONT | MJ_ENTRY_GEN_RESUME)) != 0 &&
             block_hot_word[eb] < 0 &&
             m->blocks[eb].term != MJ_TERM_GEN_SUSPEND &&
             h != ROP_HANDLER_Yield_Ordinary &&
             h != ROP_HANDLER_YieldFrom_Delegated &&
-            h != ROP_HANDLER_Resume_Poll &&
+            (h != ROP_HANDLER_Resume_Poll || is_gen_w1_resume) &&
             h != ROP_HANDLER_Resume_Warm)
         {
             block_hot_word[eb] = (int32_t)w;

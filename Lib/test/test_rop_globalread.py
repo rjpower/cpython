@@ -3,6 +3,7 @@
 non-dict namespaces, and observation of its words."""
 
 import dis
+import functools
 import sys
 import types
 import unittest
@@ -21,6 +22,7 @@ ROOT = Path(test_tools.basepath)
 ARMS = ["Generic", "Module", "Builtin"]
 
 
+@functools.cache
 def program():
     return rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
 

@@ -14,6 +14,7 @@ compiled and its trace ran.
 import textwrap
 import unittest
 
+from test._pyjit_worker import WorkerPool
 from test.support import import_helper, script_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
@@ -46,11 +47,22 @@ class Neg:
 MODES = ("on", "always", "exits", "deopt")
 
 
-def run(source, trace):
+_WORKERS = WorkerPool()
+
+
+def tearDownModule():
+    _WORKERS.close_all()
+
+
+def run(source, trace, *, isolated=False):
     script = textwrap.dedent(PRELUDE) + "\n" + textwrap.dedent(source)
-    res = script_helper.assert_python_ok(
-        "-c", script, PYTHON_JIT="always", PYTHON_TRACE=trace, __isolated=False)
-    return res.out.decode().splitlines()
+    if isolated:
+        res = script_helper.assert_python_ok(
+            "-c", script, PYTHON_JIT="always", PYTHON_TRACE=trace, __isolated=False)
+        return res.out.decode().splitlines()
+    worker = _WORKERS.get({"PYTHON_JIT": "always", "PYTHON_TRACE": trace})
+    lines, _ = worker.run(script)
+    return lines
 
 
 class CallTests(unittest.TestCase):

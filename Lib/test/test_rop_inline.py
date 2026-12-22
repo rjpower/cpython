@@ -8,6 +8,7 @@ no stack protector.
 The interpreter is ir_evaluate() and, when it tail-calls, the function of
 each handler, label and routine (ir_tail_*, Python/ceval_tail.h)."""
 
+import functools
 import re
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ with test_tools.imports_under_tool("cases_generator"):
 ROOT = Path(test_tools.basepath)
 
 
+@functools.cache
 def load_program():
     program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
@@ -184,8 +186,7 @@ class EvaluatorLayoutTests(unittest.TestCase):
             cls.addr.setdefault(m.group(2), int(m.group(1), 16))
         if "ir_tail_Call_Exact" not in cls.addr:
             raise unittest.SkipTest("the interpreter's functions are not in this executable's symbols")
-        program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
-        assert not program.diagnostics
+        program = load_program()
         cls.hot, cls.rest = [], []
         for name, arm in program.arms.items():
             fam = program.families[arm.family]

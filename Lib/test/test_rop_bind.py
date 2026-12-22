@@ -3,6 +3,7 @@
 the generated binding macros and templates, each body against the generic
 call (_testinternalcapi.call_binding), and the bound calls in every tier."""
 
+import functools
 import math
 import struct
 import sys
@@ -35,16 +36,28 @@ MATH_BOUND = {name: 1 for name in ("sqrt", "sin", "cos", "tan", "atan", "exp", "
 METHOD_BOUND = {"append": 2}
 
 
+@functools.cache
+def _source_files():
+    return tuple(rop_check.source_files())
+
+
+@functools.cache
+def _parsed_sources():
+    return tuple((p, rop_syntax.parse(p.read_text(), str(p))) for p in _source_files())
+
+
 def program_with(old="", new="", path=MODULE):
     """The program with the first old of the file at path (the builtins
     module file) replaced by new"""
     files = []
-    for p in rop_check.source_files():
-        text = p.read_text()
+    for p, parsed in _parsed_sources():
         if p == path:
+            text = p.read_text()
             assert old in text, old
             text = text.replace(old, new, 1)
-        files.append(rop_syntax.parse(text, str(p)))
+            files.append(rop_syntax.parse(text, str(p)))
+        else:
+            files.append(parsed)
     return rop_check.load_files(files)
 
 
@@ -106,7 +119,8 @@ class GeneratedTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_verify.load(rop_check.source_files())
+        cls.program = rop_verify.verified(
+            rop_check.load_files([parsed for _, parsed in _parsed_sources()]))
         assert not cls.program.diagnostics, cls.program.diagnostics
         cls.products = rop_generator.lower_all(cls.program,
                                                rop_generator.number_arms(cls.program))
@@ -121,15 +135,13 @@ class GeneratedTests(unittest.TestCase):
         b = next(b for b in self.program.bound if b.bind.function == "isinstance")
         macro = self.program.macros[b.macro]
         self.assertEqual([c.name for c in macro.result.cases], ["value", "refused"])
+        parsed_tuple = tuple(parsed for _, parsed in _parsed_sources())
+        binding_sources = rop_bind.binding_source(parsed_tuple)[1]
         text = rop_print.print_file(rop_syntax.parse(
-            next(text for name, text in rop_bind.binding_source(
-                tuple(rop_syntax.parse_file(p) for p in rop_check.source_files()))[1]
-                 if "builtins" in name),
+            next(text for name, text in binding_sources if "builtins" in name),
             "bindings"))
         lists = rop_print.print_file(rop_syntax.parse(
-            next(text for name, text in rop_bind.binding_source(
-                tuple(rop_syntax.parse_file(p) for p in rop_check.source_files()))[1]
-                 if "list" in name),
+            next(text for name, text in binding_sources if "list" in name),
             "bindings"))
         self.assertIn("%self_admitted = obj.ExactList %self : Bool", lists)
         self.assertIn("builtins.Isinstance %x, %c -> value ^Case0, refused ^Refused", text)

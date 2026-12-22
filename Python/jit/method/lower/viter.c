@@ -80,13 +80,11 @@ viter_emit_guard_capture_pair(MJBlockEmit *be, int it_slot, int32_t fail_bid)
 {
     _PyJitRef sv = _PyMethodJit_BeLoadHome(be, it_slot);
     if (_PyMethodJit_BeEmitGuard(
-            be, _PyMethodJit_BeEmitUnary(be, _PyJIT_OP_val_IsObject,
-                                         _PyJIT_REP_BOOL, sv),
+            be, mj_emit_node(be, _PyJitB_val_IsObject(sv), _PyJIT_REP_BOOL),
             fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, tp,
@@ -110,18 +108,17 @@ viter_emit_guard_viter_tag(MJBlockEmit *be, int cur_slot, int32_t fail_bid,
                            _PyJitRef *out_raw)
 {
     _PyJitRef cur = _PyMethodJit_BeLoadHome(be, cur_slot);
-    _PyJitRef is_vac = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_CursorIsVacant, _PyJIT_REP_BOOL, cur);
+    _PyJitRef is_vac = mj_emit_node(be, _PyJitB_val_CursorIsVacant(cur), _PyJIT_REP_BOOL);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, is_vac,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0),
                      fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef raw = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_UntagIndex, _PyJIT_REP_I64, cur);
-    _PyJitRef bit = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, raw,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 46));
+    _PyJitRef raw = mj_emit_node(be, _PyJitB_val_UntagIndex(cur), _PyJIT_REP_I64);
+    _PyJitRef bit = mj_emit_node(
+                        be,
+                        _PyJitB_arith_Shr(raw, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 46)),
+                        _PyJIT_REP_I64);
     if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, bit,
                      _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1),
                      fail_bid) < 0) {
@@ -153,18 +150,17 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, start_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef sv = _PyMethodJit_BeLoadHome(&be, seq_slot);
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, sv);
+    _PyJitRef is_obj = mj_emit_node(&be, _PyJitB_val_IsObject(sv), _PyJIT_REP_BOOL);
     if (_PyMethodJit_BeEmitGuard(&be, is_obj, fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    _PyJitRef is_list = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tp,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyList_Type));
+    _PyJitRef is_list = mj_emit_node(
+                            &be,
+                            _PyJitB_arith_Eq(tp, _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyList_Type)),
+                            _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = is_list;
     be_block(&be)->succ[0] = ok_bid;
@@ -172,14 +168,14 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
 
     /* Tuple check */
     _PyMethodJit_BeInit(&be, m, tup_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef to = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, seq_slot));
+    _PyJitRef to = mj_emit_node(&be, _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, seq_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
         &be, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-    _PyJitRef is_tup = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ttp,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyTuple_Type));
+    _PyJitRef is_tup = mj_emit_node(
+                           &be,
+                           _PyJitB_arith_Eq(ttp, _PyMethodJit_BeConst(&be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyTuple_Type)),
+                           _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = is_tup;
     be_block(&be)->succ[0] = ok_bid;
@@ -187,9 +183,10 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
 
     if (allow_str) {
         _PyMethodJit_BeInit(&be, m, str_bid, w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef so = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-            _PyMethodJit_BeLoadHome(&be, seq_slot));
+        _PyJitRef so = mj_emit_node(
+                           &be,
+                           _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, seq_slot)),
+                           _PyJIT_REP_PTR);
         _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
             &be, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
         if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, stp,
@@ -207,9 +204,10 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
 
     if (allow_range) {
         _PyMethodJit_BeInit(&be, m, rng_bid, w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef ro = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-            _PyMethodJit_BeLoadHome(&be, seq_slot));
+        _PyJitRef ro = mj_emit_node(
+                           &be,
+                           _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, seq_slot)),
+                           _PyJIT_REP_PTR);
         _PyJitRef rtp = _PyMethodJit_BeLoadFieldCached(
             &be, ro, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
         if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, rtp,
@@ -225,20 +223,17 @@ viter_emit_seq_type_guard(MJMethod *m, uint32_t w, int32_t start_bid,
         _PyJitRef rlen = _PyMethodJit_BeLoadAtOff(
             &be, ro, (int64_t)offsetof(_PyRangeObject, length), _PyJIT_REP_WORD);
         if (_PyMethodJit_BeEmitGuard(
-                &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
-                                              _PyJIT_REP_BOOL, rstart, rstep),
+                &be, mj_emit_node(&be, _PyJitB_val_BothInlineInt(rstart, rstep), _PyJIT_REP_BOOL),
                 fail_bid) < 0 ||
             _PyMethodJit_BeEmitGuard(
-                &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
-                                              _PyJIT_REP_BOOL, rlen, rlen),
+                &be, mj_emit_node(&be, _PyJitB_val_BothInlineInt(rlen, rlen), _PyJIT_REP_BOOL),
                 fail_bid) < 0)
         {
             return -1;
         }
         /* Decline virtualization for ranges whose length cannot fit in
          * the 45-bit virtual cursor index without overflowing on advance. */
-        _PyJitRef rlen_i = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, rlen);
+        _PyJitRef rlen_i = mj_emit_node(&be, _PyJitB_val_IntIndex(rlen), _PyJIT_REP_I64);
         if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, rlen_i,
                          _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK),
                          fail_bid) < 0) {
@@ -257,8 +252,7 @@ viter_load_seq_val(MJBlockEmit *be, int seq_slot, int pair_idx)
     if (pair_idx < 0) {
         return sv;
     }
-    _PyJitRef pv = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef pv = mj_emit_node(be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     return _PyMethodJit_BeLoadFieldIndexed(
         be, pv, _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE, pair_idx),
         _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD);
@@ -293,13 +287,11 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
     _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef sv = viter_load_seq_val(&be, seq_slot, pair_idx);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_IsObject,
-                                          _PyJIT_REP_BOOL, sv),
+            &be, mj_emit_node(&be, _PyJitB_val_IsObject(sv), _PyJIT_REP_BOOL),
             fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, tp,
@@ -308,7 +300,7 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
                      tup_bid) < 0) {
         return -1;
     }
-    _PyJitRef idx = _PyMethodJit_BeLoadTpl(&be, idx_tpl, _PyJIT_REP_SIZE);
+    _PyJitRef idx = mj_load_tpl(&be, JIT_TPL_SLOT(idx_tpl), _PyJIT_REP_SIZE);
     _PyJitRef lsz = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_List_size, _PyJIT_REP_SIZE, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, idx, lsz, exhaust_bid) < 0) {
@@ -316,15 +308,16 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
     }
     _PyJitRef le = _PyMethodJit_BeLoadFieldIndexed(
         &be, obj, idx, _PyJIT_FIELD_List_items, _PyJIT_REP_WORD);
-    _PyMethodJit_BeStoreTpl(&be, out_tpl, _PyMethodJit_BeDup(&be, le));
+    mj_store_tpl(&be, JIT_TPL_SLOT(out_tpl), _PyMethodJit_BeDup(&be, le));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = cont_bid;
 
     /* Tuple */
     _PyMethodJit_BeInit(&be, m, tup_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tobj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        viter_load_seq_val(&be, seq_slot, pair_idx));
+    _PyJitRef tobj = mj_emit_node(
+                         &be,
+                         _PyJitB_val_AsObject(viter_load_seq_val(&be, seq_slot, pair_idx)),
+                         _PyJIT_REP_PTR);
     _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
         &be, tobj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ttp,
@@ -333,7 +326,7 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
                      str_bid) < 0) {
         return -1;
     }
-    _PyJitRef tidx = _PyMethodJit_BeLoadTpl(&be, idx_tpl, _PyJIT_REP_SIZE);
+    _PyJitRef tidx = mj_load_tpl(&be, JIT_TPL_SLOT(idx_tpl), _PyJIT_REP_SIZE);
     _PyJitRef tsz = _PyMethodJit_BeLoadFieldCached(
         &be, tobj, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_SIZE, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, tidx, tsz, exhaust_bid) < 0) {
@@ -341,15 +334,16 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
     }
     _PyJitRef te = _PyMethodJit_BeLoadFieldIndexed(
         &be, tobj, tidx, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD);
-    _PyMethodJit_BeStoreTpl(&be, out_tpl, _PyMethodJit_BeDup(&be, te));
+    mj_store_tpl(&be, JIT_TPL_SLOT(out_tpl), _PyMethodJit_BeDup(&be, te));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = cont_bid;
 
     /* Compact ASCII str */
     _PyMethodJit_BeInit(&be, m, str_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef sobj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        viter_load_seq_val(&be, seq_slot, pair_idx));
+    _PyJitRef sobj = mj_emit_node(
+                         &be,
+                         _PyJitB_val_AsObject(viter_load_seq_val(&be, seq_slot, pair_idx)),
+                         _PyJIT_REP_PTR);
     _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
         &be, sobj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, stp,
@@ -361,23 +355,23 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
     if (be_guard_compact_ascii(&be, sobj, fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef sidx = _PyMethodJit_BeLoadTpl(&be, idx_tpl, _PyJIT_REP_SIZE);
+    _PyJitRef sidx = mj_load_tpl(&be, JIT_TPL_SLOT(idx_tpl), _PyJIT_REP_SIZE);
     _PyJitRef slen = _PyMethodJit_BeLoadFieldCached(
         &be, sobj, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_SIZE, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, sidx, slen, exhaust_bid) < 0) {
         return -1;
     }
-    _PyJitRef ch = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_obj_AsciiCharAt, _PyJIT_REP_WORD, sobj, sidx);
-    _PyMethodJit_BeStoreTpl(&be, out_tpl, ch);
+    _PyJitRef ch = mj_emit_node(&be, _PyJitB_obj_AsciiCharAt(sobj, sidx), _PyJIT_REP_WORD);
+    mj_store_tpl(&be, JIT_TPL_SLOT(out_tpl), ch);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = cont_bid;
 
     /* Inline range */
     _PyMethodJit_BeInit(&be, m, rng_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef robj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        viter_load_seq_val(&be, seq_slot, pair_idx));
+    _PyJitRef robj = mj_emit_node(
+                         &be,
+                         _PyJitB_val_AsObject(viter_load_seq_val(&be, seq_slot, pair_idx)),
+                         _PyJIT_REP_PTR);
     _PyJitRef rtp = _PyMethodJit_BeLoadFieldCached(
         &be, robj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, rtp,
@@ -389,14 +383,12 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
     _PyJitRef rlen_w = _PyMethodJit_BeLoadAtOff(
         &be, robj, (int64_t)offsetof(_PyRangeObject, length), _PyJIT_REP_WORD);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
-                                          _PyJIT_REP_BOOL, rlen_w, rlen_w),
+            &be, mj_emit_node(&be, _PyJitB_val_BothInlineInt(rlen_w, rlen_w), _PyJIT_REP_BOOL),
             fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef rlen = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, rlen_w);
-    _PyJitRef ridx = _PyMethodJit_BeLoadTpl(&be, idx_tpl, _PyJIT_REP_I64);
+    _PyJitRef rlen = mj_emit_node(&be, _PyJitB_val_IntIndex(rlen_w), _PyJIT_REP_I64);
+    _PyJitRef ridx = mj_load_tpl(&be, JIT_TPL_SLOT(idx_tpl), _PyJIT_REP_I64);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, ridx, rlen, exhaust_bid) < 0) {
         return -1;
     }
@@ -405,23 +397,19 @@ viter_emit_seq_step_ex(MJMethod *m, uint32_t w, int32_t bid,
     _PyJitRef rstep_w = _PyMethodJit_BeLoadAtOff(
         &be, robj, (int64_t)offsetof(_PyRangeObject, step), _PyJIT_REP_WORD);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
-                                          _PyJIT_REP_BOOL, rstart_w, rstep_w),
+            &be, mj_emit_node(&be, _PyJitB_val_BothInlineInt(rstart_w, rstep_w), _PyJIT_REP_BOOL),
             fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef rstart = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, rstart_w);
-    _PyJitRef rstep = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, rstep_w);
+    _PyJitRef rstart = mj_emit_node(&be, _PyJitB_val_IntIndex(rstart_w), _PyJIT_REP_I64);
+    _PyJitRef rstep = mj_emit_node(&be, _PyJitB_val_IntIndex(rstep_w), _PyJIT_REP_I64);
     _PyJitRef off = be_arith_i64(&be, _PyJIT_OP_arith_Mul, ridx, rstep);
     _PyJitRef rval = be_arith_i64(&be, _PyJIT_OP_arith_Add, rstart, off);
     if (be_guard_inline_i64(&be, rval, fail_bid) < 0) {
         return -1;
     }
-    _PyJitRef rword = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, rval);
-    _PyMethodJit_BeStoreTpl(&be, out_tpl, rword);
+    _PyJitRef rword = mj_emit_node(&be, _PyJitB_val_FromInlineInt(rval), _PyJIT_REP_WORD);
+    mj_store_tpl(&be, JIT_TPL_SLOT(out_tpl), rword);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = cont_bid;
     return m->failed ? -1 : 0;
@@ -453,22 +441,22 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     {
         return -1;
     }
-    uint16_t next_slot = 0, snap_tpl = 0;
-    if (!special_try_alloc_tpl(m, &next_slot, 1, &snap_tpl)) {
+    uint16_t next_slot = 0;
+    JitTplSlot snap_tpl_slot = JIT_TPL_SLOT_NONE;
+    if (!special_try_alloc_tpl(m, &next_slot, 1, &snap_tpl_slot)) {
         m->failed = 1;
         return -1;
     }
+    uint16_t snap_tpl = snap_tpl_slot.idx;
 
     _PyMethodJit_BeInit(&be, m, check_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef sv = _PyMethodJit_BeLoadHome(&be, vl->seq1_slot);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_IsObject,
-                                          _PyJIT_REP_BOOL, sv),
+            &be, mj_emit_node(&be, _PyJitB_val_IsObject(sv), _PyJIT_REP_BOOL),
             bail_bid) < 0) {
         return -1;
     }
-    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, tp,
@@ -479,23 +467,26 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     }
     _PyJitRef lsz = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_List_size, _PyJIT_REP_SIZE, -1);
-    _PyJitRef has_pairs = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Lt, _PyJIT_REP_BOOL,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1), lsz);
+    _PyJitRef has_pairs = mj_emit_node(
+                              &be,
+                              _PyJitB_arith_Lt(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1), lsz),
+                              _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = has_pairs;
     be_block(&be)->succ[0] = list_ge2_bid;
     be_block(&be)->succ[1] = done_bid;
 
     _PyMethodJit_BeInit(&be, m, list_ge2_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef lo = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
+    _PyJitRef lo = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->seq1_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef lsz2 = _PyMethodJit_BeLoadFieldCached(
         &be, lo, _PyJIT_FIELD_List_size, _PyJIT_REP_SIZE, -1);
-    _PyJitRef is_len2 = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-        lsz2, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 2));
+    _PyJitRef is_len2 = mj_emit_node(
+                            &be,
+                            _PyJitB_arith_Eq(lsz2, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 2)),
+                            _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = is_len2;
     be_block(&be)->succ[0] = list_len2_bid;
@@ -503,10 +494,10 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
 
     _PyMethodJit_BeInit(&be, m, list_len2_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef l2v = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
-    _PyJitRef l2cur = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE,
-                             MJ_VITER_TAG_BIT | MJ_VITER_LEN2_BIT));
+    _PyJitRef l2cur = mj_emit_node(
+                          &be,
+                          _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT | MJ_VITER_LEN2_BIT)),
+                          _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, l2v);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, l2cur);
     be_block(&be)->term = MJ_TERM_JUMP;
@@ -514,14 +505,16 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
 
     _PyMethodJit_BeInit(&be, m, list_ge3_bid, w, MJ_FRAME_LIVE, NULL);
     if (!vl->seq_ref_in_body) {
-        _PyJitRef l3o = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-            _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
+        _PyJitRef l3o = mj_emit_node(
+                            &be,
+                            _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->seq1_slot)),
+                            _PyJIT_REP_PTR);
         _PyJitRef rc32 = _PyMethodJit_BeLoadU32At(
             &be, l3o, (int64_t)offsetof(PyObject, ob_refcnt));
-        _PyJitRef is_uniq = _PyMethodJit_BeEmitBinop(
-            &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-            rc32, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
+        _PyJitRef is_uniq = mj_emit_node(
+                                &be,
+                                _PyJitB_arith_Eq(rc32, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1)),
+                                _PyJIT_REP_BOOL);
         be_block(&be)->term = MJ_TERM_BRANCH;
         be_block(&be)->u.branch.cond = is_uniq;
         be_block(&be)->succ[0] = direct_bid;
@@ -533,9 +526,10 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     }
 
     _PyMethodJit_BeInit(&be, m, tup_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef to = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
+    _PyJitRef to = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->seq1_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
         &be, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ttp,
@@ -546,9 +540,10 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     }
     _PyJitRef tsz = _PyMethodJit_BeLoadFieldCached(
         &be, to, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_SIZE, -1);
-    _PyJitRef thas = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Lt, _PyJIT_REP_BOOL,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1), tsz);
+    _PyJitRef thas = mj_emit_node(
+                         &be,
+                         _PyJitB_arith_Lt(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1), tsz),
+                         _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = thas;
     be_block(&be)->succ[0] = direct_bid;
@@ -556,9 +551,10 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
 
     _PyMethodJit_BeInit(&be, m, direct_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef dv = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
-    _PyJitRef dcur = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+    _PyJitRef dcur = mj_emit_node(
+                         &be,
+                         _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                         _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, dv);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, dcur);
     be_block(&be)->term = MJ_TERM_JUMP;
@@ -584,10 +580,11 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     sb->u.cases.second_slot[1] = -1;
 
     _PyMethodJit_BeInit(&be, m, snap_ok_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef snap_v = _PyMethodJit_BeLoadTpl(&be, snap_tpl, _PyJIT_REP_WORD);
-    _PyJitRef scur = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+    _PyJitRef snap_v = mj_load_tpl(&be, JIT_TPL_SLOT(snap_tpl), _PyJIT_REP_WORD);
+    _PyJitRef scur = mj_emit_node(
+                         &be,
+                         _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                         _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, snap_v);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, scur);
     be_block(&be)->term = MJ_TERM_JUMP;
@@ -618,24 +615,24 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
         err_bid < 0 || bounds_bid < 0 || init_bid < 0) {
         return -1;
     }
-    uint16_t next_slot = 0, len_tpl = 0;
-    if (!special_try_alloc_tpl(m, &next_slot, 3, &len_tpl)) {
+    uint16_t next_slot = 0;
+    JitTplSlot len_tpl_slot = JIT_TPL_SLOT_NONE;
+    if (!special_try_alloc_tpl(m, &next_slot, 3, &len_tpl_slot)) {
         m->failed = 1;
         return -1;
     }
+    uint16_t len_tpl = len_tpl_slot.idx;
     uint16_t start_tpl = (uint16_t)(len_tpl + 1u);
     uint16_t snap_tpl = (uint16_t)(len_tpl + 2u);
 
     _PyMethodJit_BeInit(&be, m, check_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef sv = _PyMethodJit_BeLoadHome(&be, vl->seq1_slot);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_IsObject,
-                                          _PyJIT_REP_BOOL, sv),
+            &be, mj_emit_node(&be, _PyJitB_val_IsObject(sv), _PyJIT_REP_BOOL),
             bail_bid) < 0) {
         return -1;
     }
-    _PyJitRef lo = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef lo = mj_emit_node(&be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     _PyJitRef ltp = _PyMethodJit_BeLoadFieldCached(
         &be, lo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ltp,
@@ -663,7 +660,7 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
                          snap_bid) < 0) {
             return -1;
         }
-        _PyMethodJit_BeStoreTpl(&be, len_tpl, lsz);
+        mj_store_tpl(&be, JIT_TPL_SLOT(len_tpl), lsz);
         be_block(&be)->term = MJ_TERM_JUMP;
         be_block(&be)->succ[0] = bounds_bid;
     }
@@ -671,15 +668,18 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     /* Snapshot shared list slice into a single tuple (0 allocs if empty). */
     _PyMethodJit_BeInit(&be, m, snap_bid, w, MJ_FRAME_LIVE, NULL);
     _PyMethodJit_BePublishIp(&be);
-    _PyJitRef s_start_w = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_start));
-    _PyJitRef s_stop_w = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_stop));
-    _PyJitRef s_open_w = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->slice_open_stop));
+    _PyJitRef s_start_w = mj_emit_node(
+                              &be,
+                              _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_start)),
+                              _PyJIT_REP_WORD);
+    _PyJitRef s_stop_w = mj_emit_node(
+                             &be,
+                             _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_stop)),
+                             _PyJIT_REP_WORD);
+    _PyJitRef s_open_w = mj_emit_node(
+                             &be,
+                             _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->slice_open_stop)),
+                             _PyJIT_REP_WORD);
     MJBlock *sb = be_block(&be);
     sb->term = MJ_TERM_CASES;
     sb->u.cases.call_op = _PyJIT_OP_call_CValue3;
@@ -701,9 +701,8 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     sb->u.cases.second_slot[1] = -1;
 
     _PyMethodJit_BeInit(&be, m, snap_ok_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef snap_v = _PyMethodJit_BeLoadTpl(&be, snap_tpl, _PyJIT_REP_WORD);
-    _PyJitRef snap_o = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, snap_v);
+    _PyJitRef snap_v = mj_load_tpl(&be, JIT_TPL_SLOT(snap_tpl), _PyJIT_REP_WORD);
+    _PyJitRef snap_o = mj_emit_node(&be, _PyJitB_val_AsObject(snap_v), _PyJIT_REP_PTR);
     _PyJitRef snap_sz = _PyMethodJit_BeLoadFieldCached(
         &be, snap_o, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_SIZE, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Ne, snap_sz,
@@ -711,10 +710,10 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
                      done_bid) < 0) {
         return -1;
     }
-    _PyJitRef snap_cur = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE,
-                             MJ_VITER_TAG_BIT | MJ_VITER_LEN2_BIT));
+    _PyJitRef snap_cur = mj_emit_node(
+                             &be,
+                             _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT | MJ_VITER_LEN2_BIT)),
+                             _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, snap_v);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, snap_cur);
     be_block(&be)->term = MJ_TERM_JUMP;
@@ -727,9 +726,10 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     eb->u.exit_raise.use_frame_ip = 0;
 
     _PyMethodJit_BeInit(&be, m, tup_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef to = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
+    _PyJitRef to = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->seq1_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
         &be, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ttp,
@@ -738,16 +738,16 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
                      str_bid) < 0) {
         return -1;
     }
-    _PyMethodJit_BeStoreTpl(&be, len_tpl,
-        _PyMethodJit_BeLoadFieldCached(&be, to, _PyJIT_FIELD_Tuple_size,
-                                       _PyJIT_REP_SIZE, -1));
+    mj_store_tpl(&be, JIT_TPL_SLOT(len_tpl),
+        _PyMethodJit_BeLoadFieldCached(&be, to, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_SIZE, -1));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = bounds_bid;
 
     _PyMethodJit_BeInit(&be, m, str_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef so = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
+    _PyJitRef so = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->seq1_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
         &be, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, stp,
@@ -759,20 +759,18 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     if (be_guard_compact_ascii(&be, so, bail_bid) < 0) {
         return -1;
     }
-    _PyMethodJit_BeStoreTpl(&be, len_tpl,
-        _PyMethodJit_BeLoadFieldCached(&be, so, _PyJIT_FIELD_Unicode_length,
-                                       _PyJIT_REP_SIZE, -1));
+    mj_store_tpl(&be, JIT_TPL_SLOT(len_tpl),
+        _PyMethodJit_BeLoadFieldCached(&be, so, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_SIZE, -1));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = bounds_bid;
 
     _PyMethodJit_BeInit(&be, m, bounds_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef slen = _PyMethodJit_BeLoadTpl(&be, len_tpl, _PyJIT_REP_I64);
+    _PyJitRef slen = mj_load_tpl(&be, JIT_TPL_SLOT(len_tpl), _PyJIT_REP_I64);
     _PyJitRef st = viter_emit_clamp_bound(&be, slen, vl->const_start);
     _PyJitRef en = vl->slice_open_stop
         ? slen : viter_emit_clamp_bound(&be, slen, vl->const_stop);
-    _PyMethodJit_BeStoreTpl(&be, start_tpl, st);
-    _PyJitRef non_empty = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Lt, _PyJIT_REP_BOOL, st, en);
+    mj_store_tpl(&be, JIT_TPL_SLOT(start_tpl), st);
+    _PyJitRef non_empty = mj_emit_node(&be, _PyJitB_arith_Lt(st, en), _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = non_empty;
     be_block(&be)->succ[0] = init_bid;
@@ -780,12 +778,12 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
 
     _PyMethodJit_BeInit(&be, m, init_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef sv_dup = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
-    _PyJitRef st_i = _PyMethodJit_BeLoadTpl(&be, start_tpl, _PyJIT_REP_I64);
-    _PyJitRef tagged = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Or, _PyJIT_REP_SIZE, st_i,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
-    _PyJitRef cur = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD, tagged);
+    _PyJitRef st_i = mj_load_tpl(&be, JIT_TPL_SLOT(start_tpl), _PyJIT_REP_I64);
+    _PyJitRef tagged = mj_emit_node(
+                           &be,
+                           _PyJitB_arith_Or(st_i, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                           _PyJIT_REP_SIZE);
+    _PyJitRef cur = mj_emit_node(&be, _PyJitB_val_TagIndex(tagged), _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, sv_dup);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, cur);
     be_block(&be)->term = MJ_TERM_JUMP;
@@ -822,22 +820,21 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
             return -1;
         }
     }
-    uint16_t enum_start_tpl = 0;
+    JitTplSlot enum_start_slot = JIT_TPL_SLOT(0);
     if (vl->kind == MJ_VITER_ENUM && !vl->has_const_start) {
         uint16_t next_slot = 0;
-        if (!special_try_alloc_tpl(m, &next_slot, 1, &enum_start_tpl)) {
+        if (!special_try_alloc_tpl(m, &next_slot, 1, &enum_start_slot)) {
             m->failed = 1;
             return -1;
         }
         _PyJitRef st = _PyMethodJit_BeLoadHome(&be, vl->start_slot);
         if (_PyMethodJit_BeEmitGuard(
-                &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
-                                              _PyJIT_REP_BOOL, st, st),
+                &be, mj_emit_node(&be, _PyJitB_val_BothInlineInt(st, st), _PyJIT_REP_BOOL),
                 bail_bid) < 0) {
             return -1;
         }
         /* Capture validated inline int start before any allocation or guard. */
-        _PyMethodJit_BeStoreTpl(&be, enum_start_tpl, st);
+        mj_store_tpl(&be, enum_start_slot, st);
     }
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = check_bid;
@@ -852,9 +849,10 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
             }
             _PyMethodJit_BeInit(&be, m, init_bid, w, MJ_FRAME_LIVE, NULL);
             _PyJitRef sv = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
-            _PyJitRef cur = _PyMethodJit_BeEmitUnary(
-                &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-                _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+            _PyJitRef cur = mj_emit_node(
+                                &be,
+                                _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                                _PyJIT_REP_WORD);
             _PyMethodJit_BeStoreHome(&be, vl->it_slot, sv);
             _PyMethodJit_BeStoreHome(&be, vl->cur_slot, cur);
             be_block(&be)->term = MJ_TERM_JUMP;
@@ -872,7 +870,8 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
                                       alloc_bid, bail_bid) < 0) {
             return -1;
         }
-        uint16_t next_slot = (uint16_t)(enum_start_tpl + 1u), pair_tpl = 0;
+        uint16_t next_slot = (uint16_t)(enum_start_slot.idx + 1u);
+        JitTplSlot pair_tpl = JIT_TPL_SLOT_NONE;
         if (!special_try_alloc_tpl(m, &next_slot, 1, &pair_tpl)) {
             m->failed = 1;
             return -1;
@@ -889,7 +888,7 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
         ab->u.cases.call_args[0] = _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 2);
         ab->succ[0] = init_bid;
         ab->succ[1] = err_bid;
-        ab->u.cases.payload_slot[0] = (int16_t)pair_tpl;
+        ab->u.cases.payload_slot[0] = (int16_t)pair_tpl.idx;
         ab->u.cases.payload_slot[1] = -1;
         ab->u.cases.second_slot[0] = -1;
         ab->u.cases.second_slot[1] = -1;
@@ -901,17 +900,17 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
         eb->u.exit_raise.use_frame_ip = 0;
 
         _PyMethodJit_BeInit(&be, m, init_bid, w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef pair = _PyMethodJit_BeLoadTpl(&be, pair_tpl, _PyJIT_REP_WORD);
-        _PyJitRef pv = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, pair);
+        _PyJitRef pair = mj_load_tpl(&be, pair_tpl, _PyJIT_REP_WORD);
+        _PyJitRef pv = mj_emit_node(&be, _PyJitB_val_AsObject(pair), _PyJIT_REP_PTR);
         _PyJitRef s1 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
-        _PyJitRef st_cap = _PyMethodJit_BeLoadTpl(&be, enum_start_tpl, _PyJIT_REP_WORD);
+        _PyJitRef st_cap = mj_load_tpl(&be, enum_start_slot, _PyJIT_REP_WORD);
         _PyMethodJit_BeInitField(&be, pv, _PyJIT_FIELD_Tuple_items, 0, s1);
         _PyMethodJit_BeInitField(&be, pv, _PyJIT_FIELD_Tuple_items, 1, st_cap);
-        _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_obj_TupleTrack, _PyJIT_REP_NONE, pv);
-        _PyJitRef cur = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+        mj_emit_node(&be, _PyJitB_obj_TupleTrack(pv), _PyJIT_REP_NONE);
+        _PyJitRef cur = mj_emit_node(
+                            &be,
+                            _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                            _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreHome(&be, vl->it_slot, pair);
         _PyMethodJit_BeStoreHome(&be, vl->cur_slot, cur);
         _PyMethodOpt_BlockSetTermJump(m, init_bid, header_bid);
@@ -930,7 +929,8 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
                                       alloc_bid, bail_bid) < 0) {
             return -1;
         }
-        uint16_t next_slot = 0, pair_tpl = 0;
+        uint16_t next_slot = 0;
+        JitTplSlot pair_tpl = JIT_TPL_SLOT_NONE;
         if (!special_try_alloc_tpl(m, &next_slot, 1, &pair_tpl)) {
             m->failed = 1;
             return -1;
@@ -950,7 +950,7 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
         ab->u.cases.call_args[0] = _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 2);
         ab->succ[0] = init_bid;
         ab->succ[1] = err_bid;
-        ab->u.cases.payload_slot[0] = (int16_t)pair_tpl;
+        ab->u.cases.payload_slot[0] = (int16_t)pair_tpl.idx;
         ab->u.cases.payload_slot[1] = -1;
         ab->u.cases.second_slot[0] = -1;
         ab->u.cases.second_slot[1] = -1;
@@ -962,17 +962,17 @@ _PyMethodSpecial_ExpandVirtualIterPrologue(MJMethod *m, uint32_t w)
         eb->u.exit_raise.use_frame_ip = 0;
 
         _PyMethodJit_BeInit(&be, m, init_bid, w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef pair = _PyMethodJit_BeLoadTpl(&be, pair_tpl, _PyJIT_REP_WORD);
-        _PyJitRef pv = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, pair);
+        _PyJitRef pair = mj_load_tpl(&be, pair_tpl, _PyJIT_REP_WORD);
+        _PyJitRef pv = mj_emit_node(&be, _PyJitB_val_AsObject(pair), _PyJIT_REP_PTR);
         _PyJitRef s1 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
         _PyJitRef s2 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq2_slot));
         _PyMethodJit_BeInitField(&be, pv, _PyJIT_FIELD_Tuple_items, 0, s1);
         _PyMethodJit_BeInitField(&be, pv, _PyJIT_FIELD_Tuple_items, 1, s2);
-        _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_obj_TupleTrack, _PyJIT_REP_NONE, pv);
-        _PyJitRef cur = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+        mj_emit_node(&be, _PyJitB_obj_TupleTrack(pv), _PyJIT_REP_NONE);
+        _PyJitRef cur = mj_emit_node(
+                            &be,
+                            _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                            _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreHome(&be, vl->it_slot, pair);
         _PyMethodJit_BeStoreHome(&be, vl->cur_slot, cur);
         _PyMethodOpt_BlockSetTermJump(m, init_bid, header_bid);
@@ -1002,11 +1002,13 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
     }
     m->blocks[entry_bid].viter_mat_id = (int8_t)vid;
     m->blocks[call_bid].viter_mat_id = (int8_t)vid;
-    uint16_t next_slot = 0, mat_tpl = 0;
-    if (!special_try_alloc_tpl(m, &next_slot, 1, &mat_tpl)) {
+    uint16_t next_slot = 0;
+    JitTplSlot mat_tpl_slot = JIT_TPL_SLOT_NONE;
+    if (!special_try_alloc_tpl(m, &next_slot, 1, &mat_tpl_slot)) {
         m->failed = 1;
         return -1;
     }
+    uint16_t mat_tpl = mat_tpl_slot.idx;
 
     /* Guard: only materialize if cur_slot still carries MJ_VITER_TAG_BIT
      * (and for pair-captured viters, it_slot is an exact 2-tuple). */
@@ -1026,13 +1028,12 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
     _PyMethodJit_BeInit(&be, m, call_bid, exit_w, MJ_FRAME_LIVE, NULL);
     _PyMethodJit_BePublishIp(&be);
     _PyJitRef cur2 = _PyMethodJit_BeLoadHome(&be, vl->cur_slot);
-    _PyJitRef raw2 = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_UntagIndex, _PyJIT_REP_I64, cur2);
-    _PyJitRef idx = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, raw2,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK));
-    _PyJitRef idx_w = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, idx);
+    _PyJitRef raw2 = mj_emit_node(&be, _PyJitB_val_UntagIndex(cur2), _PyJIT_REP_I64);
+    _PyJitRef idx = mj_emit_node(
+                        &be,
+                        _PyJitB_arith_And(raw2, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK)),
+                        _PyJIT_REP_I64);
+    _PyJitRef idx_w = mj_emit_node(&be, _PyJitB_val_FromInlineInt(idx), _PyJIT_REP_WORD);
     _PyJitRef seq_w = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
 
     MJBlock *cb = be_block(&be);
@@ -1051,9 +1052,10 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
         _PyJitRef enum_seq_w = vl->has_const_start
             ? seq_w : viter_load_seq_val(&be, vl->it_slot, 0);
         _PyJitRef start_w = vl->has_const_start
-            ? _PyMethodJit_BeEmitUnary(
-                  &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-                  _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_start))
+            ? mj_emit_node(
+                  &be,
+                  _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_start)),
+                  _PyJIT_REP_WORD)
             : viter_load_seq_val(&be, vl->it_slot, 1);
         cb->u.cases.call_op = _PyJIT_OP_call_CValue2;
         cb->u.cases.call_nargs = 4;
@@ -1072,10 +1074,10 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
         cb->u.cases.call_args[2] = idx_w;
     }
     else if (vl->kind == MJ_VITER_ADJ_ZIP || vl->kind == MJ_VITER_ENUM_ADJ_ZIP) {
-        _PyJitRef is_en = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_I64,
-                                 vl->kind == MJ_VITER_ENUM_ADJ_ZIP ? 1 : 0));
+        _PyJitRef is_en = mj_emit_node(
+                              &be,
+                              _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->kind == MJ_VITER_ENUM_ADJ_ZIP ? 1 : 0)),
+                              _PyJIT_REP_WORD);
         cb->u.cases.call_op = _PyJIT_OP_call_CValue2;
         cb->u.cases.call_nargs = 4;
         cb->u.cases.call_args[0] = _PyMethodJit_BeConst(
@@ -1085,14 +1087,15 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
         cb->u.cases.call_args[3] = is_en;
     }
     else {
-        _PyJitRef raw_w = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, raw2);
-        _PyJitRef stop_w = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_stop));
-        _PyJitRef open_w = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->slice_open_stop));
+        _PyJitRef raw_w = mj_emit_node(&be, _PyJitB_val_FromInlineInt(raw2), _PyJIT_REP_WORD);
+        _PyJitRef stop_w = mj_emit_node(
+                               &be,
+                               _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_stop)),
+                               _PyJIT_REP_WORD);
+        _PyJitRef open_w = mj_emit_node(
+                               &be,
+                               _PyJitB_val_FromInlineInt(_PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->slice_open_stop)),
+                               _PyJIT_REP_WORD);
         cb->u.cases.call_op = _PyJIT_OP_call_CValue3;
         cb->u.cases.call_nargs = 5;
         cb->u.cases.call_args[0] = _PyMethodJit_BeConst(
@@ -1105,7 +1108,7 @@ viter_emit_materialize_tramp(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
 
     /* Install materialized real iterator, clear cur_slot, close old it_slot. */
     _PyMethodJit_BeInit(&be, m, ok_bid, exit_w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef mat_it = _PyMethodJit_BeLoadTpl(&be, mat_tpl, _PyJIT_REP_WORD);
+    _PyJitRef mat_it = mj_load_tpl(&be, JIT_TPL_SLOT(mat_tpl), _PyJIT_REP_WORD);
     _PyJitRef old_it = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
     _PyMethodJit_BeStoreHome(&be, vl->it_slot, mat_it);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot,
@@ -1156,12 +1159,12 @@ viter_emit_enum_header(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
     m->blocks[pub_bid].viter_hdr_id = (int8_t)vid;
     m->blocks[ovf_bid].viter_hdr_id = (int8_t)vid;
     _PyMethodJit_BeInit(&be, m, ovf_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BeClose(&be, _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD));
+    _PyMethodJit_BeClose(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->mat_for_bid;
 
     _PyMethodJit_BeInit(&be, m, pub_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef si = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64);
+    _PyJitRef si = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
     _PyJitRef st_i;
     if (vl->has_const_start) {
         st_i = _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, vl->const_start);
@@ -1170,30 +1173,27 @@ viter_emit_enum_header(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
         /* Load captured immutable start from it_slot 2-tuple (never start_slot). */
         _PyJitRef st_w = viter_load_seq_val(&be, vl->it_slot, 1);
         if (_PyMethodJit_BeEmitGuard(
-                &be, _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_val_BothInlineInt,
-                                              _PyJIT_REP_BOOL, st_w, st_w),
+                &be, mj_emit_node(&be, _PyJitB_val_BothInlineInt(st_w, st_w), _PyJIT_REP_BOOL),
                 ovf_bid) < 0) {
             return -1;
         }
-        st_i = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_IntIndex, _PyJIT_REP_I64, st_w);
+        st_i = mj_emit_node(&be, _PyJitB_val_IntIndex(st_w), _PyJIT_REP_I64);
     }
     _PyJitRef cnt = be_arith_i64(&be, _PyJIT_OP_arith_Add, st_i, si);
     if (be_guard_inline_i64(&be, cnt, ovf_bid) < 0) {
         return -1;
     }
-    _PyJitRef cnt_w = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, cnt);
+    _PyJitRef cnt_w = mj_emit_node(&be, _PyJitB_val_FromInlineInt(cnt), _PyJIT_REP_WORD);
     _PyJitRef next_i = be_arith_i64(
         &be, _PyJIT_OP_arith_Add, si,
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
-    _PyJitRef next_raw = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Or, _PyJIT_REP_SIZE, next_i,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
-    _PyJitRef next_cur = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD, next_raw);
+    _PyJitRef next_raw = mj_emit_node(
+                             &be,
+                             _PyJitB_arith_Or(next_i, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                             _PyJIT_REP_SIZE);
+    _PyJitRef next_cur = mj_emit_node(&be, _PyJitB_val_TagIndex(next_raw), _PyJIT_REP_WORD);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, next_cur);
-    _PyJitRef elem = _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD);
+    _PyJitRef elem = mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD);
     _PyJitRef old0 = _PyMethodJit_BeLoadHome(&be, vl->dst0_slot);
     _PyMethodJit_BeStoreHome(&be, vl->dst0_slot, cnt_w);
     _PyMethodJit_BeClose(&be, old0);
@@ -1226,29 +1226,29 @@ viter_emit_zip2_header(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
         return -1;
     }
     _PyMethodJit_BeInit(&be, m, exhaust2_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BeClose(&be, _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD));
+    _PyMethodJit_BeClose(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->exhaust_bid;
 
     _PyMethodJit_BeInit(&be, m, fail2_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BeClose(&be, _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD));
+    _PyMethodJit_BeClose(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->mat_for_bid;
 
     if (vl->has_unpack2) {
         _PyMethodJit_BeInit(&be, m, pub_bid, hc->w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef si = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64);
+        _PyJitRef si = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
         _PyJitRef next_i = be_arith_i64(
             &be, _PyJIT_OP_arith_Add, si,
             _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
-        _PyJitRef next_raw = _PyMethodJit_BeEmitBinop(
-            &be, _PyJIT_OP_arith_Or, _PyJIT_REP_SIZE, next_i,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+        _PyJitRef next_raw = mj_emit_node(
+                                 &be,
+                                 _PyJitB_arith_Or(next_i, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                                 _PyJIT_REP_SIZE);
         _PyMethodJit_BeStoreHome(&be, vl->cur_slot,
-            _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_TagIndex,
-                                     _PyJIT_REP_WORD, next_raw));
-        _PyJitRef v0 = _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD);
-        _PyJitRef v1 = _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD);
+            mj_emit_node(&be, _PyJitB_val_TagIndex(next_raw), _PyJIT_REP_WORD));
+        _PyJitRef v0 = mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD);
+        _PyJitRef v1 = mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD);
         _PyJitRef old0 = _PyMethodJit_BeLoadHome(&be, vl->dst0_slot);
         _PyMethodJit_BeStoreHome(&be, vl->dst0_slot, v0);
         _PyMethodJit_BeClose(&be, old0);
@@ -1283,30 +1283,29 @@ viter_emit_zip2_header(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
     ab->u.cases.second_slot[1] = -1;
 
     _PyMethodJit_BeInit(&be, m, alloc_err_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BeCloseEx(&be, _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD), 1);
-    _PyMethodJit_BeCloseEx(&be, _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD), 1);
+    _PyMethodJit_BeCloseEx(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD), 1);
+    _PyMethodJit_BeCloseEx(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD), 1);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->err_bid;
 
     _PyMethodJit_BeInit(&be, m, fill_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef t = _PyMethodJit_BeLoadTpl(&be, hc->tup_tpl, _PyJIT_REP_WORD);
-    _PyJitRef tv = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, t);
+    _PyJitRef t = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
+    _PyJitRef tv = mj_emit_node(&be, _PyJitB_val_AsObject(t), _PyJIT_REP_PTR);
     _PyMethodJit_BeInitField(&be, tv, _PyJIT_FIELD_Tuple_items, 0,
-        _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD));
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD));
     _PyMethodJit_BeInitField(&be, tv, _PyJIT_FIELD_Tuple_items, 1,
-        _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD));
-    _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_obj_TupleTrack, _PyJIT_REP_NONE, tv);
-    _PyJitRef si = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64);
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD));
+    mj_emit_node(&be, _PyJitB_obj_TupleTrack(tv), _PyJIT_REP_NONE);
+    _PyJitRef si = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
     _PyJitRef next_i = be_arith_i64(
         &be, _PyJIT_OP_arith_Add, si,
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
-    _PyJitRef next_raw = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Or, _PyJIT_REP_SIZE, next_i,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+    _PyJitRef next_raw = mj_emit_node(
+                             &be,
+                             _PyJitB_arith_Or(next_i, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                             _PyJIT_REP_SIZE);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot,
-        _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_TagIndex,
-                                 _PyJIT_REP_WORD, next_raw));
+        mj_emit_node(&be, _PyJitB_val_TagIndex(next_raw), _PyJIT_REP_WORD));
     _PyJitRef old_item = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
     _PyMethodJit_BeStoreHome(&be, vl->item_slot, t);
     _PyMethodJit_BeClose(&be, old_item);
@@ -1332,8 +1331,7 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
 
     _PyMethodJit_BeInit(&be, m, hc->step_bid, hc->w, MJ_FRAME_LIVE, NULL);
     _PyJitRef sv = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
-    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, sv);
+    _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(sv), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, tp,
@@ -1342,7 +1340,7 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
                      tup_step_bid) < 0) {
         return -1;
     }
-    _PyJitRef ti = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_SIZE);
+    _PyJitRef ti = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_SIZE);
     _PyJitRef ti1 = be_arith_i64(&be, _PyJIT_OP_arith_Add, ti,
                                  _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
     _PyJitRef tsz = _PyMethodJit_BeLoadFieldCached(
@@ -1354,15 +1352,16 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
         _PyMethodJit_BeLoadFieldIndexed(&be, obj, ti, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
     _PyJitRef te1 = _PyMethodJit_BeDup(&be,
         _PyMethodJit_BeLoadFieldIndexed(&be, obj, ti1, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
-    _PyMethodJit_BeStoreTpl(&be, hc->e0_tpl, te0);
-    _PyMethodJit_BeStoreTpl(&be, hc->e1_tpl, te1);
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), te0);
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), te1);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = adv_bid;
 
     _PyMethodJit_BeInit(&be, m, tup_step_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef lo = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->it_slot));
+    _PyJitRef lo = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->it_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef ltp = _PyMethodJit_BeLoadFieldCached(
         &be, lo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ltp,
@@ -1371,7 +1370,7 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
                      hc->mat_for_bid) < 0) {
         return -1;
     }
-    _PyJitRef li = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_SIZE);
+    _PyJitRef li = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_SIZE);
     _PyJitRef li1 = be_arith_i64(&be, _PyJIT_OP_arith_Add, li,
                                  _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
     _PyJitRef lsz = _PyMethodJit_BeLoadFieldCached(
@@ -1383,19 +1382,21 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
         _PyMethodJit_BeLoadFieldIndexed(&be, lo, li, _PyJIT_FIELD_List_items, _PyJIT_REP_WORD));
     _PyJitRef le1 = _PyMethodJit_BeDup(&be,
         _PyMethodJit_BeLoadFieldIndexed(&be, lo, li1, _PyJIT_FIELD_List_items, _PyJIT_REP_WORD));
-    _PyMethodJit_BeStoreTpl(&be, hc->e0_tpl, le0);
-    _PyMethodJit_BeStoreTpl(&be, hc->e1_tpl, le1);
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), le0);
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), le1);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = adv_bid;
 
     _PyMethodJit_BeInit(&be, m, adv_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef rcur = _PyMethodJit_BeLoadTpl(&be, hc->raw_tpl, _PyJIT_REP_I64);
-    _PyJitRef is_l2 = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, rcur,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_LEN2_BIT));
-    _PyJitRef is_l2_b = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, is_l2,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0));
+    _PyJitRef rcur = mj_load_tpl(&be, JIT_TPL_SLOT(hc->raw_tpl), _PyJIT_REP_I64);
+    _PyJitRef is_l2 = mj_emit_node(
+                          &be,
+                          _PyJitB_arith_And(rcur, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_LEN2_BIT)),
+                          _PyJIT_REP_I64);
+    _PyJitRef is_l2_b = mj_emit_node(
+                            &be,
+                            _PyJitB_arith_Ne(is_l2, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0)),
+                            _PyJIT_REP_BOOL);
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = is_l2_b;
     be_block(&be)->succ[0] = adv_len2_bid;
@@ -1408,29 +1409,31 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
     _PyMethodJit_BeStoreHome(&be, vl->it_slot,
         _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, empty_tup_w));
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot,
-        _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD,
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)));
+        mj_emit_node(
+            &be,
+            _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+            _PyJIT_REP_WORD));
     _PyMethodJit_BeClose(&be, old_l2);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = pub_bid;
 
     _PyMethodJit_BeInit(&be, m, adv_norm_bid, hc->w, MJ_FRAME_LIVE, NULL);
     _PyJitRef ni = be_arith_i64(&be, _PyJIT_OP_arith_Add,
-        _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64),
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64),
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
-    _PyJitRef nraw = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Or, _PyJIT_REP_SIZE, ni,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT));
+    _PyJitRef nraw = mj_emit_node(
+                         &be,
+                         _PyJitB_arith_Or(ni, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT)),
+                         _PyJIT_REP_SIZE);
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot,
-        _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_TagIndex,
-                                 _PyJIT_REP_WORD, nraw));
+        mj_emit_node(&be, _PyJitB_val_TagIndex(nraw), _PyJIT_REP_WORD));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = pub_bid;
 
     if (vl->kind == MJ_VITER_ADJ_ZIP && vl->has_unpack2) {
         _PyMethodJit_BeInit(&be, m, pub_bid, hc->w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef v0 = _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD);
-        _PyJitRef v1 = _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD);
+        _PyJitRef v0 = mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD);
+        _PyJitRef v1 = mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD);
         _PyJitRef old0 = _PyMethodJit_BeLoadHome(&be, vl->dst0_slot);
         _PyMethodJit_BeStoreHome(&be, vl->dst0_slot, v0);
         _PyMethodJit_BeClose(&be, old0);
@@ -1465,24 +1468,24 @@ viter_emit_adj_zip_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJVite
     ab->u.cases.second_slot[1] = -1;
 
     _PyMethodJit_BeInit(&be, m, alloc_err_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BeCloseEx(&be, _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD), 1);
-    _PyMethodJit_BeCloseEx(&be, _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD), 1);
+    _PyMethodJit_BeCloseEx(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD), 1);
+    _PyMethodJit_BeCloseEx(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD), 1);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->err_bid;
 
     _PyMethodJit_BeInit(&be, m, fill_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef t = _PyMethodJit_BeLoadTpl(&be, hc->tup_tpl, _PyJIT_REP_WORD);
-    _PyJitRef tv = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, t);
+    _PyJitRef t = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
+    _PyJitRef tv = mj_emit_node(&be, _PyJitB_val_AsObject(t), _PyJIT_REP_PTR);
     _PyMethodJit_BeInitField(&be, tv, _PyJIT_FIELD_Tuple_items, 0,
-        _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD));
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD));
     _PyMethodJit_BeInitField(&be, tv, _PyJIT_FIELD_Tuple_items, 1,
-        _PyMethodJit_BeLoadTpl(&be, hc->e1_tpl, _PyJIT_REP_WORD));
-    _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_obj_TupleTrack, _PyJIT_REP_NONE, tv);
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->e1_tpl), _PyJIT_REP_WORD));
+    mj_emit_node(&be, _PyJitB_obj_TupleTrack(tv), _PyJIT_REP_NONE);
     if (vl->kind == MJ_VITER_ENUM_ADJ_ZIP) {
-        _PyJitRef i_w = _PyMethodJit_BeEmitUnary(
-            &be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD,
-            _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64));
+        _PyJitRef i_w = mj_emit_node(
+                            &be,
+                            _PyJitB_val_FromInlineInt(mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64)),
+                            _PyJIT_REP_WORD);
         _PyJitRef old0 = _PyMethodJit_BeLoadHome(&be, vl->dst0_slot);
         _PyMethodJit_BeStoreHome(&be, vl->dst0_slot, i_w);
         _PyMethodJit_BeClose(&be, old0);
@@ -1512,9 +1515,10 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     }
 
     _PyMethodJit_BeInit(&be, m, hc->step_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef lo = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->it_slot));
+    _PyJitRef lo = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->it_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef ltp = _PyMethodJit_BeLoadFieldCached(
         &be, lo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ltp,
@@ -1523,7 +1527,7 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
                      tup_bid) < 0) {
         return -1;
     }
-    _PyJitRef li = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64);
+    _PyJitRef li = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
     _PyJitRef lsz = _PyMethodJit_BeLoadFieldCached(
         &be, lo, _PyJIT_FIELD_List_size, _PyJIT_REP_SIZE, -1);
     _PyJitRef lstop = vl->slice_open_stop
@@ -1531,15 +1535,18 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, li, lstop, hc->exhaust_bid) < 0) {
         return -1;
     }
-    _PyMethodJit_BeStoreTpl(&be, hc->e0_tpl, _PyMethodJit_BeDup(&be,
-        _PyMethodJit_BeLoadFieldIndexed(&be, lo, li, _PyJIT_FIELD_List_items, _PyJIT_REP_WORD)));
+    mj_store_tpl(
+        &be,
+        JIT_TPL_SLOT(hc->e0_tpl),
+        _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadFieldIndexed(&be, lo, li, _PyJIT_FIELD_List_items, _PyJIT_REP_WORD)));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = pub_bid;
 
     _PyMethodJit_BeInit(&be, m, tup_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef to = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->it_slot));
+    _PyJitRef to = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->it_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
         &be, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ttp,
@@ -1548,7 +1555,7 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
                      str_bid) < 0) {
         return -1;
     }
-    _PyJitRef ti = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64);
+    _PyJitRef ti = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
     _PyJitRef tsz = _PyMethodJit_BeLoadFieldCached(
         &be, to, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_SIZE, -1);
     _PyJitRef tstop;
@@ -1559,10 +1566,10 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
         /* If LEN2_BIT is set, it_slot is an already-sliced tuple snapshot so
          * stop is tsz directly; otherwise clamp vl->const_stop against tsz. */
         _PyJitRef clamped = viter_emit_clamp_bound(&be, tsz, vl->const_stop);
-        _PyJitRef sbit = _PyMethodJit_BeEmitBinop(
-            &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-            _PyMethodJit_BeLoadTpl(&be, hc->raw_tpl, _PyJIT_REP_I64),
-            _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_LEN2_BIT));
+        _PyJitRef sbit = mj_emit_node(
+                             &be,
+                             _PyJitB_arith_And(mj_load_tpl(&be, JIT_TPL_SLOT(hc->raw_tpl), _PyJIT_REP_I64), _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_LEN2_BIT)),
+                             _PyJIT_REP_I64);
         _PyJitRef smask = be_arith_i64(
             &be, _PyJIT_OP_arith_Sub,
             _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0),
@@ -1575,15 +1582,18 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, ti, tstop, hc->exhaust_bid) < 0) {
         return -1;
     }
-    _PyMethodJit_BeStoreTpl(&be, hc->e0_tpl, _PyMethodJit_BeDup(&be,
-        _PyMethodJit_BeLoadFieldIndexed(&be, to, ti, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD)));
+    mj_store_tpl(
+        &be,
+        JIT_TPL_SLOT(hc->e0_tpl),
+        _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadFieldIndexed(&be, to, ti, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD)));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = pub_bid;
 
     _PyMethodJit_BeInit(&be, m, str_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef so = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR,
-        _PyMethodJit_BeLoadHome(&be, vl->it_slot));
+    _PyJitRef so = mj_emit_node(
+                       &be,
+                       _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->it_slot)),
+                       _PyJIT_REP_PTR);
     _PyJitRef stp = _PyMethodJit_BeLoadFieldCached(
         &be, so, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, stp,
@@ -1595,7 +1605,7 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     if (be_guard_compact_ascii(&be, so, hc->mat_for_bid) < 0) {
         return -1;
     }
-    _PyJitRef si = _PyMethodJit_BeLoadTpl(&be, hc->idx_tpl, _PyJIT_REP_I64);
+    _PyJitRef si = mj_load_tpl(&be, JIT_TPL_SLOT(hc->idx_tpl), _PyJIT_REP_I64);
     _PyJitRef slen = _PyMethodJit_BeLoadFieldCached(
         &be, so, _PyJIT_FIELD_Unicode_length, _PyJIT_REP_SIZE, -1);
     _PyJitRef sstop = vl->slice_open_stop
@@ -1603,21 +1613,21 @@ viter_emit_slice_header(MJMethod *m, const MJVirtualIterLoop *vl, const MJViterH
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, si, sstop, hc->exhaust_bid) < 0) {
         return -1;
     }
-    _PyMethodJit_BeStoreTpl(&be, hc->e0_tpl,
-        _PyMethodJit_BeEmitBinop(&be, _PyJIT_OP_obj_AsciiCharAt, _PyJIT_REP_WORD, so, si));
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl),
+        mj_emit_node(&be, _PyJitB_obj_AsciiCharAt(so, si), _PyJIT_REP_WORD));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = pub_bid;
 
     _PyMethodJit_BeInit(&be, m, pub_bid, hc->w, MJ_FRAME_LIVE, NULL);
     _PyJitRef praw = be_arith_i64(
         &be, _PyJIT_OP_arith_Add,
-        _PyMethodJit_BeLoadTpl(&be, hc->raw_tpl, _PyJIT_REP_I64),
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->raw_tpl), _PyJIT_REP_I64),
         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1));
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot,
-        _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_TagIndex, _PyJIT_REP_WORD, praw));
+        mj_emit_node(&be, _PyJitB_val_TagIndex(praw), _PyJIT_REP_WORD));
     _PyJitRef old_item = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
     _PyMethodJit_BeStoreHome(&be, vl->item_slot,
-        _PyMethodJit_BeLoadTpl(&be, hc->e0_tpl, _PyJIT_REP_WORD));
+        mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD));
     _PyMethodJit_BeClose(&be, old_item);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->body_bid;
@@ -1644,8 +1654,7 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     _PyMethodJit_BeInit(&be, m, slot_step_bid, hc->w, MJ_FRAME_LIVE, NULL);
     _PyJitRef it_v = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_IsObject,
-                                          _PyJIT_REP_BOOL, it_v),
+            &be, mj_emit_node(&be, _PyJitB_val_IsObject(it_v), _PyJIT_REP_BOOL),
             interp_for) < 0)
     {
         return -1;
@@ -1672,13 +1681,13 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     sb->u.cases.second_slot[2] = -1;
 
     _PyMethodJit_BeInit(&be, m, slot_end_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BeClose(&be, _PyMethodJit_BeLoadTpl(&be, hc->tup_tpl, _PyJIT_REP_WORD));
+    _PyMethodJit_BeClose(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD));
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = hc->exhaust_bid;
 
     if (!vl->has_unpack2) {
         _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_LIVE, NULL);
-        _PyJitRef item = _PyMethodJit_BeLoadTpl(&be, hc->tup_tpl, _PyJIT_REP_WORD);
+        _PyJitRef item = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
         _PyJitRef old_item = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
         _PyMethodJit_BeStoreHome(&be, vl->item_slot, item);
         _PyMethodJit_BeClose(&be, old_item);
@@ -1693,7 +1702,7 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
         return -1;
     }
     _PyMethodJit_BeInit(&be, m, unpack_bail_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef bitem = _PyMethodJit_BeLoadTpl(&be, hc->tup_tpl, _PyJIT_REP_WORD);
+    _PyJitRef bitem = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
     _PyJitRef bold = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
     _PyMethodJit_BeStoreHome(&be, vl->item_slot, bitem);
     _PyMethodJit_BeClose(&be, bold);
@@ -1701,16 +1710,14 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     be_block(&be)->succ[0] = interp_unpack;
 
     _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef item = _PyMethodJit_BeLoadTpl(&be, hc->tup_tpl, _PyJIT_REP_WORD);
+    _PyJitRef item = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
     if (_PyMethodJit_BeEmitGuard(
-            &be, _PyMethodJit_BeEmitUnary(&be, _PyJIT_OP_val_IsObject,
-                                          _PyJIT_REP_BOOL, item),
+            &be, mj_emit_node(&be, _PyJitB_val_IsObject(item), _PyJIT_REP_BOOL),
             unpack_bail_bid) < 0)
     {
         return -1;
     }
-    _PyJitRef obj = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, item);
+    _PyJitRef obj = mj_emit_node(&be, _PyJitB_val_AsObject(item), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         &be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, tp,
@@ -1788,11 +1795,13 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
     }
     vl->step_bid = step_bid;
 
-    uint16_t next_slot = 0, idx_tpl = 0;
-    if (!special_try_alloc_tpl(m, &next_slot, 5, &idx_tpl)) {
+    uint16_t next_slot = 0;
+    JitTplSlot idx_tpl_slot = JIT_TPL_SLOT_NONE;
+    if (!special_try_alloc_tpl(m, &next_slot, 5, &idx_tpl_slot)) {
         m->failed = 1;
         return -1;
     }
+    uint16_t idx_tpl = idx_tpl_slot.idx;
     MJViterHdrCtx hc = {
         .w = w,
         .step_bid = step_bid,
@@ -1830,18 +1839,17 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
 
     _PyMethodJit_BeInit(&be, m, entry_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef cur = _PyMethodJit_BeLoadHome(&be, vl->cur_slot);
-    _PyJitRef is_vac = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_CursorIsVacant, _PyJIT_REP_BOOL, cur);
+    _PyJitRef is_vac = mj_emit_node(&be, _PyJitB_val_CursorIsVacant(cur), _PyJIT_REP_BOOL);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, is_vac,
                      _PyMethodJit_BeConst(&be, _PyJIT_REP_BOOL, 0),
                      slot_fb_bid) < 0) {
         return -1;
     }
-    _PyJitRef raw = _PyMethodJit_BeEmitUnary(
-        &be, _PyJIT_OP_val_UntagIndex, _PyJIT_REP_I64, cur);
-    _PyJitRef bit = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, raw,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 46));
+    _PyJitRef raw = mj_emit_node(&be, _PyJitB_val_UntagIndex(cur), _PyJIT_REP_I64);
+    _PyJitRef bit = mj_emit_node(
+                        &be,
+                        _PyJitB_arith_Shr(raw, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 46)),
+                        _PyJIT_REP_I64);
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, bit,
                      _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1),
                      interp_for) < 0) {
@@ -1851,9 +1859,10 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
         viter_emit_guard_capture_pair(&be, vl->it_slot, interp_for) < 0) {
         return -1;
     }
-    _PyJitRef idx = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, raw,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK));
+    _PyJitRef idx = mj_emit_node(
+                        &be,
+                        _PyJitB_arith_And(raw, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, MJ_VITER_IDX_MASK)),
+                        _PyJIT_REP_I64);
     /* Guard 45-bit virtual cursor index against overflow before advancing
      * (idx == (1<<45)-1 would wrap next_i into bit 45 and decode as 0). */
     if (be_guard_cmp(&be, _PyJIT_OP_arith_LtU, idx,
@@ -1862,8 +1871,8 @@ _PyMethodSpecial_ExpandVirtualIterHeader(MJMethod *m, uint32_t w)
         return -1;
     }
     _PyJitRef idx_stored = idx;
-    _PyMethodJit_BeStoreTpl(&be, hc.raw_tpl, raw);
-    _PyMethodJit_BeStoreTpl(&be, hc.idx_tpl, idx_stored);
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc.raw_tpl), raw);
+    mj_store_tpl(&be, JIT_TPL_SLOT(hc.idx_tpl), idx_stored);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = step_bid;
 

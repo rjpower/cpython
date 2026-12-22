@@ -15,13 +15,51 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* ---- Strongly typed template-slot handle (JitTplSlot) ---- */
+
+/* Zero-cost uint16_t newtype separating template slot indices from SSA
+ * _PyJitRef values so reversing (slot, val) arguments is a C11 compile error. */
+typedef struct {
+    uint16_t idx;
+} JitTplSlot;
+
+static_assert(sizeof(JitTplSlot) == sizeof(uint16_t),
+              "JitTplSlot must stay a zero-overhead uint16_t newtype");
+
+#define JIT_TPL_SLOT(i) ((JitTplSlot){ .idx = (uint16_t)(i) })
+#define JIT_TPL_SLOT_NONE ((JitTplSlot){ .idx = UINT16_MAX })
+
+static inline int
+jit_tpl_slot_valid(JitTplSlot slot)
+{
+    return slot.idx < MJ_EBB_MAX_TPL;
+}
+
+static inline JitTplSlot
+jit_tpl_slot_add(JitTplSlot base, uint16_t offset)
+{
+    return JIT_TPL_SLOT(base.idx + offset);
+}
+
+static inline _PyJitRef
+mj_load_tpl(MJBlockEmit *be, JitTplSlot slot, uint8_t rep)
+{
+    return _PyMethodJit_BeLoadTpl(be, slot.idx, rep);
+}
+
+static inline void
+mj_store_tpl(MJBlockEmit *be, JitTplSlot slot, _PyJitRef val)
+{
+    _PyMethodJit_BeStoreTpl(be, slot.idx, val);
+}
+
 /* Bounds-checked tpl_slot range allocator: allocates `count` contiguous
  * template slots iff `*next_slot + count <= MJ_EBB_MAX_TPL`, updating
- * `m->max_tpl_slots` and writing the base index to `*out_base`.
+ * `m->max_tpl_slots` and writing the base handle to `*out_base`.
  * Returns 1 on success, 0 on overflow (leaving `*next_slot` unchanged). */
 static inline int
 special_try_alloc_tpl(MJMethod *m, uint16_t *next_slot, uint16_t count,
-                      uint16_t *out_base)
+                      JitTplSlot *out_base)
 {
     if ((uint32_t)(*next_slot) + (uint32_t)count > (uint32_t)MJ_EBB_MAX_TPL) {
         return 0;
@@ -32,9 +70,58 @@ special_try_alloc_tpl(MJMethod *m, uint16_t *next_slot, uint16_t count,
         m->max_tpl_slots = *next_slot;
     }
     if (out_base != NULL) {
-        *out_base = base;
+        *out_base = JIT_TPL_SLOT(base);
     }
     return 1;
+}
+
+/* ---- Typed _PyJitB_* node adapters (MJBlockEmit and _PyJitEmitSink) ---- */
+
+/* Emit a typed _PyJitB_* node through the Method-JIT EBB choke point,
+ * preserving constant folding, CSE, fact tracking, and invalidation. */
+static inline _PyJitRef
+mj_emit_node(MJBlockEmit *be, _PyJitNode node, uint8_t rep)
+{
+    return _PyMethodJit_BeEmitOp(
+        be, node.ins.op, rep, node.ins.field, node.ins.imm,
+        node.ins.nargs ? node.args : NULL, (int)node.ins.nargs);
+}
+
+/* Emit a guarded/checked _PyJitB_* node whose failure branches to fail_bid. */
+static inline _PyJitRef
+mj_emit_checked_node(MJBlockEmit *be, _PyJitNode node, uint8_t rep,
+                     int32_t fail_bid)
+{
+    int g = _PyMethodJit_AddGuard(be->m, be_block(be), fail_bid);
+    if (g < 0) {
+        be->m->failed = 1;
+        return _PyJIT_NO_REF;
+    }
+    node.ins.rep = rep;
+    node.ins.own = _PyJIT_OWN_NONE;
+    node.ins.keeper = _PyJIT_NO_REF;
+    node.ins.snap = (uint16_t)g;
+    return _PyMethodJit_BeEmit(be, &node.ins,
+                               node.ins.nargs ? node.args : NULL);
+}
+
+/* Emit a typed _PyJitB_* node through a shared _PyJitEmitSink. */
+static inline _PyJitRef
+jit_sink_node(const _PyJitEmitSink *sink, _PyJitNode node, uint8_t rep)
+{
+    return sink->emit_op(
+        sink->ctx, node.ins.op, rep, node.ins.field, node.ins.imm,
+        node.ins.nargs ? node.args : NULL, (int)node.ins.nargs);
+}
+
+/* Emit a checked _PyJitB_* node through a shared _PyJitEmitSink. */
+static inline _PyJitRef
+jit_sink_checked_node(const _PyJitEmitSink *sink, _PyJitNode node,
+                      uint8_t rep)
+{
+    return sink->emit_checked_op(
+        sink->ctx, node.ins.op, rep,
+        node.ins.nargs ? node.args : NULL, (int)node.ins.nargs);
 }
 
 /* ---- Shared _PyJitEmitSink / _PyJitCfgSink Method-JIT adapters ---- */
@@ -197,21 +284,28 @@ mj_sink_alloc_tpl(void *ctx, uint16_t count, uint16_t *out_base)
     if (sc->next_slot == NULL) {
         return 0;
     }
-    return special_try_alloc_tpl(sc->be->m, sc->next_slot, count, out_base);
+    JitTplSlot base;
+    if (!special_try_alloc_tpl(sc->be->m, sc->next_slot, count, &base)) {
+        return 0;
+    }
+    if (out_base != NULL) {
+        *out_base = base.idx;
+    }
+    return 1;
 }
 
 static inline _PyJitRef
 mj_sink_load_tpl(void *ctx, uint16_t slot, uint8_t rep)
 {
     MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    return _PyMethodJit_BeLoadTpl(sc->be, slot, rep);
+    return mj_load_tpl(sc->be, JIT_TPL_SLOT(slot), rep);
 }
 
 static inline void
 mj_sink_store_tpl(void *ctx, uint16_t slot, _PyJitRef val)
 {
     MJIntrinsicSinkCtx *sc = (MJIntrinsicSinkCtx *)ctx;
-    _PyMethodJit_BeStoreTpl(sc->be, slot, val);
+    mj_store_tpl(sc->be, JIT_TPL_SLOT(slot), val);
 }
 
 static inline _PyJitCfgSink
@@ -262,14 +356,14 @@ site_find_src_slot(const MJInlineSite *site, int src_idx)
     return -1;
 }
 
-static inline int16_t
+static inline JitTplSlot
 special_alloc_tpl(MJMethod *m, uint16_t *next_slot)
 {
-    int16_t s = (int16_t)(*next_slot)++;
+    uint16_t s = (*next_slot)++;
     if (*next_slot > m->max_tpl_slots) {
         m->max_tpl_slots = *next_slot;
     }
-    return s;
+    return JIT_TPL_SLOT(s);
 }
 
 /* ---- Low-level IR field, indexing, bitmask, and inline-int builders ---- */
@@ -278,9 +372,9 @@ static inline void
 be_store_field(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
                int64_t imm, _PyJitRef val)
 {
-    _PyJitRef sa[2] = {obj, val};
-    (void)_PyMethodJit_BeEmitOp(
-        be, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE, field, imm, sa, 2);
+    (void)mj_emit_node(
+        be, _PyJitB_obj_StoreField(obj, _PyJIT_NO_REF, val, field, imm),
+        _PyJIT_REP_NONE);
 }
 
 static inline _PyJitRef
@@ -289,18 +383,17 @@ be_ptr_at_indexed_off(MJBlockEmit *be, _PyJitRef base, _PyJitRef idx,
 {
     _PyJitRef scaled = idx;
     if (shift != 0) {
-        scaled = _PyMethodJit_BeEmitBinop(
-            be, _PyJIT_OP_arith_Shl, _PyJIT_REP_I64,
-            idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, shift));
+        scaled = mj_emit_node(
+            be, _PyJitB_arith_Shl(idx, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, shift)),
+            _PyJIT_REP_I64);
     }
     _PyJitRef off = scaled;
     if (disp != 0) {
-        off = _PyMethodJit_BeEmitBinop(
-            be, _PyJIT_OP_arith_Add, _PyJIT_REP_I64,
-            scaled, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, disp));
+        off = mj_emit_node(
+            be, _PyJitB_arith_Add(scaled, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, disp)),
+            _PyJIT_REP_I64);
     }
-    return _PyMethodJit_BeEmitBinop(be, _PyJIT_OP_obj_AddressAt,
-                                    _PyJIT_REP_PTR, base, off);
+    return mj_emit_node(be, _PyJitB_obj_AddressAt(base, off), _PyJIT_REP_PTR);
 }
 
 /* Sign-extended u16 (log2 8..15) or u32 (log2 16..31) dict entry index at
@@ -324,8 +417,8 @@ be_load_dict_wide_index(MJBlockEmit *be, _PyJitRef keys, _PyJitRef log2,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
     *out_shift = idx_shift;
     _PyJitRef slot_bytes = be_arith_i64(be, _PyJIT_OP_arith_Shl, slot, idx_shift);
-    _PyJitRef ix_ptr = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, keys, slot_bytes);
+    _PyJitRef ix_ptr = mj_emit_node(
+        be, _PyJitB_obj_AddressAt(keys, slot_bytes), _PyJIT_REP_PTR);
     _PyJitRef raw = _PyMethodJit_BeLoadU32At(be, ix_ptr, idx_disp);
     _PyJitRef bit16 = be_arith_i64(
         be, _PyJIT_OP_arith_And, log2,
@@ -340,14 +433,14 @@ be_load_dict_wide_index(MJBlockEmit *be, _PyJitRef keys, _PyJitRef log2,
 static inline _PyJitRef
 be_test_bit_in_mask(MJBlockEmit *be, _PyJitRef bit_idx, _PyJitRef mask_ref)
 {
-    _PyJitRef shifted = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Shr, _PyJIT_REP_I64, mask_ref, bit_idx);
-    _PyJitRef lsb = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-        shifted, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-    return _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
-        lsb, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    _PyJitRef shifted = mj_emit_node(
+        be, _PyJitB_arith_Shr(mask_ref, bit_idx), _PyJIT_REP_I64);
+    _PyJitRef lsb = mj_emit_node(
+        be, _PyJitB_arith_And(shifted, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1)),
+        _PyJIT_REP_I64);
+    return mj_emit_node(
+        be, _PyJitB_arith_Ne(lsb, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)),
+        _PyJIT_REP_BOOL);
 }
 
 static inline _PyJitRef
@@ -372,8 +465,8 @@ be_test_bit_in_mask128(MJBlockEmit *be, _PyJitRef ch,
 static inline int
 be_guard_inline_i64(MJBlockEmit *be, _PyJitRef iv, int32_t fail_bid)
 {
-    _PyJitRef outside = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IntOutsideInline, _PyJIT_REP_BOOL, iv);
+    _PyJitRef outside = mj_emit_node(
+        be, _PyJitB_val_IntOutsideInline(iv), _PyJIT_REP_BOOL);
     return be_guard_cmp(be, _PyJIT_OP_arith_Eq, outside,
                         _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0),
                         fail_bid);
@@ -386,8 +479,8 @@ be_guard_box_inline_i64(MJBlockEmit *be, _PyJitRef iv, int32_t fail_bid,
     if (be_guard_inline_i64(be, iv, fail_bid) < 0) {
         return -1;
     }
-    *out_word = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_FromInlineInt, _PyJIT_REP_WORD, iv);
+    *out_word = mj_emit_node(
+        be, _PyJitB_val_FromInlineInt(iv), _PyJIT_REP_WORD);
     return 0;
 }
 
@@ -404,16 +497,17 @@ static inline _PyJitRef
 be_emit_obj_inline_values_ptr(MJBlockEmit *be, _PyJitRef obj, int known_bsize16)
 {
     if (known_bsize16) {
-        return _PyMethodJit_BeEmitBinop(
-            be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj,
-            _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(PyObject)));
+        return mj_emit_node(
+            be,
+            _PyJitB_obj_AddressAt(
+                obj, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)sizeof(PyObject))),
+            _PyJIT_REP_PTR);
     }
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
     _PyJitRef bsize = _PyMethodJit_BeLoadAtOff(
         be, tp, (int64_t)offsetof(PyTypeObject, tp_basicsize), _PyJIT_REP_I64);
-    return _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, obj, bsize);
+    return mj_emit_node(be, _PyJitB_obj_AddressAt(obj, bsize), _PyJIT_REP_PTR);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

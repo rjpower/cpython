@@ -136,9 +136,9 @@ typedef struct {
 
 typedef struct {
     int32_t hit_bid;
-    int16_t meta_slot;
-    int16_t val_slot;
-    int16_t val_ptr_slot;
+    JitTplSlot meta_slot;
+    JitTplSlot val_slot;
+    JitTplSlot val_ptr_slot;
 } MJL1ProbeResult;
 
 /* ---- Freelist recycle descriptor ---- */

@@ -3001,7 +3001,7 @@ _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx)
     if (m->code == NULL || m->nblocks < 2) {
         return 0;
     }
-    const MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    const MJDomTree *shared_dt = (ctx->valid_an & MJ_AN_DOM_STRUCT) ? &ctx->dt : NULL;
     if (shared_dt != NULL) {
         assert(shared_dt->nb == m->nblocks);
     }
@@ -3730,7 +3730,12 @@ mj_rc_post_ref_uncounted(const MJBlock *b, const _PyJitIR *ir,
  * after frame.MarkDeparture in unobserved return epilogues), combines with
  * per-block _PyJitFacts and always_{uncounted,int,float}_slots to eliminate
  * remaining own.Dup / own.Close on proven-uncounted values, and retries
- * intra-block Dup/Close cancellation exposed by PEA / fwd_slots. */
+ * intra-block Dup/Close cancellation exposed by PEA / fwd_slots.
+ *
+ * Requires MJ_AN_DOM_FULL in mj_passes[] so the pass driver supplies cached
+ * structural and summary dominator data via ctx->dt (gracefully falling back
+ * to intra-block elision when DomGetCached declines on small/non-convergent
+ * CFGs) instead of running a hidden local DomBuild. */
 int
 _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
 {
@@ -3738,20 +3743,8 @@ _PyMethodPass_ElideRcPost(MJMethod *m, MJPassCtx *ctx)
     if (orig_nb == 0 || m->code == NULL) {
         return MJ_PASS_UNCHANGED;
     }
-    MJDomTree local_dt;
-    const MJDomTree *dt = NULL;
-    if (ctx->valid_an & MJ_AN_DOM) {
-        dt = &ctx->dt;
-    }
-    else if (orig_nb >= 3) {
-        int built = _PyMethodOpt_DomBuild(m, &local_dt, MJ_DOM_F_FULL);
-        if (built < 0) {
-            return -1;
-        }
-        if (built > 0) {
-            dt = &local_dt;
-        }
-    }
+    const MJDomTree *dt = ((ctx->valid_an & MJ_AN_DOM_FULL) == MJ_AN_DOM_FULL)
+        ? &ctx->dt : NULL;
     const uint8_t *reach = (dt != NULL) ? dt->reach : NULL;
     int nfixed = _PyCode_IRFixed(m->code);
     uint64_t local_mask = (nfixed >= 64) ? ~0ULL

@@ -3,9 +3,11 @@
  *
  * Eliminates redundant val.TagIndex re-tagging in ForIter step blocks for
  * List, Tuple, Dict, DictView, and Set loops by forwarding the tagged index
- * directly across the single-predecessor header-to-step edge. Mutates IR only
- * and preserves dominator analyses (multiply-mask fusion runs separately in
- * mask_fusion.c).
+ * directly across the single-predecessor header-to-step edge. Mutates IR only,
+ * consumes cached structural reachability opportunistically when available,
+ * and preserves structural dominator analyses (MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM)
+ * while invalidating instruction-sensitive summaries (MJ_AN_DOM_SUMMARY).
+ * Multiply-mask fusion runs separately in mask_fusion.c.
  */
 
 #include "Python.h"
@@ -202,7 +204,7 @@ mj_foriter_pred_cb(const MJBlockEdge *edge, void *vctx)
 int
 _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
 {
-    const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+    const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM_STRUCT) ? &ctx->dt : NULL;
     int rc = MJ_PASS_UNCHANGED;
     uint32_t nb = m->nblocks;
     if (nb < 2 || m->max_tpl_slots >= MJ_EBB_MAX_TPL || !m->exec->jit_has_loop) {

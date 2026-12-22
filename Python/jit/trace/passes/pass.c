@@ -3,21 +3,28 @@
  * driver (_PyTracePasses_Run, _PyTracePasses_RunOne, _PyTraceOpt_Passes).
  *
  * Lists emit-time rule rows (fold.c, mem.c, vframe.c) and whole-trace pass
- * callbacks (sink, refcount, dce, nan, share, mandatory compact and verify).
- * Executes enabled whole-trace passes in registry order, committing deferred
- * rewrites (rewrite.c), writing optional dumps, and running _PyJitIR_Verify()
- * in debug builds after each pass.
+ * callbacks (sink, refcount, dce, nan, share, unroll, mandatory compact and
+ * verify). Under debug builds, validates _PyTrace_Passes[] across minimal,
+ * single-pass, and full masks, checks that each whole-trace pass only builds
+ * declared analyses and preserves _PyTracePass_Writes()'s skip_home_keepers=0
+ * contract, and runs _PyJitIR_Verify() after each pass.
  */
 
 #include "Python.h"
-#include "pycore_interp.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_interp.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "jit_trace_pass.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
 #include <string.h>
+
+typedef enum {
+    TRACE_STAGE_EMIT_RULES = 0, /* emit-time FOLD/CSE/mem/vframe rule groups */
+    TRACE_STAGE_WHOLE_OPT  = 1, /* whole-trace optimization passes */
+    TRACE_STAGE_FINALIZE   = 2, /* mandatory compact + verify */
+} TracePassStage;
 
 static int
 pass_verify(_PyTracePass *p)
@@ -31,45 +38,118 @@ pass_verify(_PyTracePass *p)
  * compiler's, and the "evaluate" rule) has no row. */
 const _PyTracePassInfo _PyTrace_Passes[] = {
     {{"fold", _PyTRACE_PASS_FOLD, _PyJIT_PASS_F_RULES,
-      _PyTRACE_AN_FACTS, 0}, NULL, "folds"},
+      _PyTRACE_AN_FACTS, 0, 0, TRACE_STAGE_EMIT_RULES}, NULL, "folds"},
     {{"cse", _PyTRACE_PASS_CSE, _PyJIT_PASS_F_RULES,
-      0, 0}, NULL, "pure_cse"},
+      0, 0, 0, TRACE_STAGE_EMIT_RULES}, NULL, "pure_cse"},
     {{"guards", _PyTRACE_PASS_GUARDS, _PyJIT_PASS_F_RULES,
-      _PyTRACE_AN_FACTS, 0}, NULL, "guards_elided"},
+      _PyTRACE_AN_FACTS, 0, 0, TRACE_STAGE_EMIT_RULES}, NULL, "guards_elided"},
     {{"load_cse", _PyTRACE_PASS_LOAD_CSE,
       _PyJIT_PASS_F_RULES | _PyJIT_PASS_F_COST_NLOGN,
-      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0}, NULL, "loads_cse"},
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, 0, TRACE_STAGE_EMIT_RULES},
+     NULL, "loads_cse"},
     {{"forward", _PyTRACE_PASS_FORWARD,
       _PyJIT_PASS_F_RULES | _PyJIT_PASS_F_COST_NLOGN,
-      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0}, NULL, "loads_forwarded"},
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, 0, TRACE_STAGE_EMIT_RULES},
+     NULL, "loads_forwarded"},
     {{"peel", _PyTRACE_PASS_PEEL,
       _PyJIT_PASS_F_RULES | _PyJIT_PASS_F_COST_NLOGN,
-      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0}, NULL, "hoisted"},
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_WRITES, 0, 0, TRACE_STAGE_EMIT_RULES},
+     NULL, "hoisted"},
     /* Placement at emission (Python/jit/trace/passes/vframe.c): where an
      * inlined frame materializes */
     {{"vframe", _PyTRACE_PASS_VFRAME, _PyJIT_PASS_F_RULES,
-      0, 0}, NULL, "materialized"},
+      0, 0, 0, TRACE_STAGE_EMIT_RULES}, NULL, "materialized"},
     {{"sink", _PyTRACE_PASS_SINK, 0,
-      _PyTRACE_AN_FACTS | _PyTRACE_AN_USES, 0}, _PyTracePass_Sink, "sunk"},
+      _PyTRACE_AN_FACTS | _PyTRACE_AN_USES, 0, 0, TRACE_STAGE_WHOLE_OPT},
+     _PyTracePass_Sink, "sunk"},
     {{"refcount", _PyTRACE_PASS_REFCOUNT, _PyJIT_PASS_F_COST_NLOGN,
-      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_USES | _PyTRACE_AN_WRITES, 0},
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_USES | _PyTRACE_AN_WRITES,
+      0, 0, TRACE_STAGE_WHOLE_OPT},
      _PyTracePass_Refcount, "dups closes pairs"},
     {{"dce", _PyTRACE_PASS_DCE, 0,
-      0, 0}, _PyTracePass_Dce, "dead dead_loads"},
+      0, 0, 0, TRACE_STAGE_WHOLE_OPT}, _PyTracePass_Dce, "dead dead_loads"},
     {{"nan", _PyTRACE_PASS_NAN, 0,
-      0, 0}, _PyTracePass_Nan, "nan_checks"},
+      0, 0, 0, TRACE_STAGE_WHOLE_OPT}, _PyTracePass_Nan, "nan_checks"},
     {{"share", _PyTRACE_PASS_SHARE, 0,
-      0, 0}, _PyTracePass_Share, "snaps_shared"},
+      0, 0, 0, TRACE_STAGE_WHOLE_OPT}, _PyTracePass_Share, "snaps_shared"},
     {{"unroll", _PyTRACE_PASS_UNROLL, 0,
-      0, 0}, _PyTracePass_Unroll, ""},
+      0, 0, 0, TRACE_STAGE_WHOLE_OPT}, _PyTracePass_Unroll, ""},
     /* Mandatory: the trace without unused snapshots, then the checks */
-    {{"compact", 0, _PyJIT_PASS_F_REQUIRED, 0, 0}, NULL, ""},
+    {{"compact", 0, _PyJIT_PASS_F_REQUIRED,
+      0, 0, 0, TRACE_STAGE_FINALIZE}, NULL, ""},
     {{"verify", 0, _PyJIT_PASS_F_REQUIRED | _PyJIT_PASS_F_COST_NLOGN,
-      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_WRITES, _PyTRACE_AN_ALL},
+      _PyTRACE_AN_ROOTS | _PyTRACE_AN_FACTS | _PyTRACE_AN_WRITES,
+      _PyTRACE_AN_ALL, 0, TRACE_STAGE_FINALIZE},
      pass_verify, ""},
 };
 
+static_assert(offsetof(_PyTracePassInfo, meta) == 0,
+              "_PyTracePassInfo must embed _PyJitPassMeta at offset 0");
+static_assert(Py_ARRAY_LENGTH(_PyTrace_Passes) <= _PyTRACE_MAX_PASSES,
+              "_PyTrace_Passes[] exceeds _PyTRACE_MAX_PASSES");
+
 const int _PyTrace_NPasses = (int)Py_ARRAY_LENGTH(_PyTrace_Passes);
+
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+static const _PyJitPassOrderRule trace_order_rules[] = {
+    {"sink",     "refcount", _PyJIT_ORDER_BEFORE_IF_BOTH},
+    {"refcount", "dce",      _PyJIT_ORDER_BEFORE_IF_BOTH},
+    {"nan",      "share",    _PyJIT_ORDER_BEFORE_IF_BOTH},
+    {"share",    "unroll",   _PyJIT_ORDER_BEFORE_IF_BOTH},
+    {"compact",  "verify",   _PyJIT_ORDER_REQUIRES_PASS},
+    {"verify",   NULL,       _PyJIT_ORDER_MUST_BE_LAST},
+};
+
+static int trace_pass_registry_validated = 0;
+
+static void
+trace_validate_pass_registry_once(void)
+{
+    if (_Py_atomic_load_int_relaxed(&trace_pass_registry_validated)) {
+        return;
+    }
+    const _PyJitPassRegistrySpec spec = {
+        .table = _PyTrace_Passes,
+        .count = Py_ARRAY_LENGTH(_PyTrace_Passes),
+        .stride = sizeof(_PyTracePassInfo),
+        .valid_bits = _PyTRACE_PASS_ALL,
+        .shared_bits = 0u,
+        .known_analyses = _PyTRACE_AN_ALL,
+        .buildable_analyses = _PyTRACE_AN_ALL,
+        .cfg_invalidated_analyses = 0u,
+        .max_stage = TRACE_STAGE_FINALIZE,
+        .rules = trace_order_rules,
+        .nrules = Py_ARRAY_LENGTH(trace_order_rules),
+    };
+    /* Verify stage-to-flag consistency on every row. */
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(_PyTrace_Passes); i++) {
+        const _PyJitPassMeta *meta = &_PyTrace_Passes[i].meta;
+        if (_PyJitPassMeta_IsRules(meta)) {
+            assert(meta->stage == TRACE_STAGE_EMIT_RULES);
+            assert(_PyTrace_Passes[i].run == NULL);
+        }
+        else if (_PyJitPassMeta_IsRequired(meta)) {
+            assert(meta->stage == TRACE_STAGE_FINALIZE);
+        }
+        else {
+            assert(meta->stage == TRACE_STAGE_WHOLE_OPT);
+            assert(_PyTrace_Passes[i].run != NULL);
+        }
+    }
+    /* Validate minimal (mask=0), full (_PyTRACE_PASS_ALL), and every single-pass mask. */
+    _PyJitPassRegistry_AssertValid(&spec, 0u, 0u);
+    _PyJitPassRegistry_AssertValid(&spec, _PyTRACE_PASS_ALL, 0u);
+    for (unsigned bit = 1u; (bit & _PyTRACE_PASS_ALL) != 0; bit <<= 1) {
+        _PyJitPassRegistry_AssertValid(&spec, bit, 0u);
+    }
+    _Py_atomic_store_int_relaxed(&trace_pass_registry_validated, 1);
+}
+#else
+static inline void
+trace_validate_pass_registry_once(void)
+{
+}
+#endif
 
 /* The passes compilation runs (per-interpreter; a test hook sets it) */
 unsigned
@@ -127,6 +207,13 @@ run_pass_work(const _PyTracePassInfo *info, _PyJitIR **ir, unsigned mask,
         }
         return -1;
     }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    /* Every lazily built cached analysis must be declared in meta.requires or
+     * meta.optional_requires, and cached _PyTracePass_Writes() must always use
+     * skip_home_keepers = 0 (never mixed with RC's skip_home_keepers = 1). */
+    assert((p.built & ~(unsigned)_PyJitPassMeta_AllConsumed(&info->meta)) == 0);
+    assert(!(p.built & _PyTRACE_AN_WRITES) || p.writes.skip_home_keepers == 0);
+#endif
     if (edited != NULL) {
         *edited = p.edited;
     }
@@ -192,6 +279,7 @@ int
 _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *dump,
                    char *why, size_t size)
 {
+    trace_validate_pass_registry_once();
     why[0] = '\0';
     dump_after(dump, "emission", *ir, 0, (*ir)->nins, 0, stats->emit_work);
     if (verify_after("emission", *ir, why, size) < 0) {
@@ -222,6 +310,7 @@ _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *
 int
 _PyTracePasses_RunOne(_PyJitIR **ir, const char *name, _PyTraceOptStats *stats)
 {
+    trace_validate_pass_registry_once();
     char why[256];
     for (int i = 0; i < _PyTrace_NPasses; i++) {
         const _PyTracePassInfo *info = &_PyTrace_Passes[i];

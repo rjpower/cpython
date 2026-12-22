@@ -16,11 +16,32 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Analyses tracked automatically by MJPassCtx */
+/* Analyses tracked automatically by MJPassCtx.
+ * Split structural CFG/dominator state from instruction-sensitive write/heap
+ * summaries so IR-only passes can preserve structural dominance without
+ * falsely claiming preserved block, loop, or cold-rejoin effect summaries. */
 enum {
-    MJ_AN_DOM      = 1u << 0, /* shared MJDomTree (reach/summary/loops) */
-    MJ_AN_DOM_IDOM = 1u << 1, /* idom[] computed on shared MJDomTree */
+    MJ_AN_DOM_STRUCT  = 1u << 0, /* structural CFG (reach/pred/rpo/loops/cold-rejoin shape) */
+    MJ_AN_DOM_IDOM    = 1u << 1, /* idom[] and Euler dom_pre[]/dom_post[] on shared MJDomTree */
+    MJ_AN_DOM_SUMMARY = 1u << 2, /* instruction-sensitive block/loop/cold write & heap summaries */
+    MJ_AN_DOM         = MJ_AN_DOM_STRUCT, /* structural alias for single-bit callers */
+    MJ_AN_DOM_FULL    = MJ_AN_DOM_STRUCT | MJ_AN_DOM_SUMMARY,
+    MJ_AN_DOM_ALL     = MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM | MJ_AN_DOM_SUMMARY,
 };
+
+static_assert((MJ_AN_DOM_STRUCT & MJ_AN_DOM_IDOM) == 0 &&
+              (MJ_AN_DOM_STRUCT & MJ_AN_DOM_SUMMARY) == 0 &&
+              (MJ_AN_DOM_IDOM & MJ_AN_DOM_SUMMARY) == 0,
+              "MJ_AN_DOM_* validity bits must be distinct");
+
+/* Monotonic pipeline stages validated over mj_passes[] in pass.c. */
+typedef enum {
+    MJ_STAGE_CFG_NORMALIZE = 0, /* thread_cfg, fold_tpl */
+    MJ_STAGE_EARLY_OPT     = 1, /* elide_rc, stage2_pre */
+    MJ_STAGE_DOM_LOOP_OPT  = 2, /* dom_opt, form_switches, mask_fusion, foriter_idx */
+    MJ_STAGE_SCALAR_LOWER  = 3, /* pea, lower_tuple, stage2_temps */
+    MJ_STAGE_LATE_CLEANUP  = 4, /* fwd_slots, elide_rc_post, late_cleanup, sink_copies */
+} MJPassStage;
 
 /* Optional optimization pass enable bits (pass.c) */
 enum {

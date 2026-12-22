@@ -38,17 +38,22 @@ owned_slot_hash(_PyJitRef frame, int64_t slot)
     return (uint32_t)(h ^ (h >> 29));
 }
 
-static int
-owned_slots_build(owned_slot_map *m, const _PyJitIR *ir)
+static inline int
+is_owned_frame_slot_load(const _PyJitIns *ins)
 {
+    return ins->op == _PyJIT_OP_obj_LoadField &&
+           ins->field == _PyJIT_FIELD_Frame_slots &&
+           ins->own == _PyJIT_OWN_OWNED &&
+           ins->nargs == 1;
+}
+
+static int
+owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
+{
+    const _PyJitIR *ir = p->ir;
     uint32_t count = 0;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_obj_LoadField &&
-            ins->field == _PyJIT_FIELD_Frame_slots &&
-            ins->own == _PyJIT_OWN_OWNED && ins->nargs == 1) {
-            count++;
-        }
+    _PyTracePass_ForIns(p, k) {
+        count += is_owned_frame_slot_load(&ir->ins[k]);
     }
     m->entries = NULL;
     m->cap = 0;
@@ -65,11 +70,8 @@ owned_slots_build(owned_slot_map *m, const _PyJitIR *ir)
     }
     memset(m->entries, 0, cap * sizeof(owned_slot_entry));
     m->cap = cap;
-    for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op != _PyJIT_OP_obj_LoadField ||
-            ins->field != _PyJIT_FIELD_Frame_slots ||
-            ins->own != _PyJIT_OWN_OWNED || ins->nargs != 1) {
+    _PyTracePass_ForIns(p, k) {
+        if (!is_owned_frame_slot_load(&ir->ins[k])) {
             continue;
         }
         _PyJitV_obj_LoadField ld = _PyJitV_obj_LoadField_of(ir, k);
@@ -89,6 +91,7 @@ static int
 owned_slot_taken(const owned_slot_map *m, _PyJitRef frame, int64_t slot,
                  uint32_t v, uint32_t to, uint32_t loop)
 {
+    _PyTrace_Work.queries++;
     if (m->cap == 0) {
         return 0;
     }
@@ -137,6 +140,9 @@ static int
 borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *retired_at,
              const owned_slot_map *owned_slots, _PyJitRef v, uint32_t from, uint32_t to)
 {
+    /* RC borrow proofs depend on skip_home_keepers=1 (not _PyTracePass_Writes()'s
+     * skip_home_keepers=0 table), paired with owned_slots for taken frame slots. */
+    assert(writes->skip_home_keepers == 1);
     const _PyJitIR *ir = p->ir;
     for (int depth = 0; depth < 16; depth++) {
         const _PyJitIns *ins = &ir->ins[v];
@@ -343,15 +349,20 @@ _PyTracePass_Refcount(_PyTracePass *p)
     if (roots == NULL || facts == NULL || _PyTracePass_DefUse(p) == NULL) {
         return -1;
     }
-    /* Match verify.c's write model (skip_home_keepers = 1) so borrows of
-     * untouched Frame.slots survive flushes and keeps_homes calls, guarded by
-     * owned_slots for any slot whose ownership was explicitly taken. */
+    /* _PyTracePass_Writes(p) builds WRITES with skip_home_keepers = 0 so load
+     * CSE and forwarding treat trace.Flush and Python-reentrant calls as
+     * Frame.slots writers. Refcount elision MUST NOT share that cached table:
+     * it requires skip_home_keepers = 1 (matching trace/passes/verify.c) so
+     * borrows of untouched Frame.slots survive flushes and keeps_homes calls,
+     * guarded by owned_slots for any slot whose ownership was explicitly taken. */
     _PyTraceWrites writes_rc;
     owned_slot_map owned_slots;
     if (_PyTraceWrites_Build(&writes_rc, ir, roots, 1) < 0 ||
-        owned_slots_build(&owned_slots, ir) < 0) {
+        owned_slots_build(&owned_slots, p) < 0) {
         return -1;
     }
+    assert(writes_rc.skip_home_keepers == 1);
+    assert(!(p->built & _PyTRACE_AN_WRITES));
     _PyTracePass_ForIns(p, k) {
         const _PyJitIns *ins = &ir->ins[k];
         if (ins->op == _PyJIT_OP_trace_Phi && ins->rep == _PyJIT_REP_WORD) {
@@ -422,6 +433,9 @@ _PyTracePass_Refcount(_PyTracePass *p)
             break;
         }
     }
+    /* Confirm RC never populated or mixed in _PyTracePass_Writes()'s
+     * skip_home_keepers = 0 cache. */
+    assert(!(p->built & _PyTRACE_AN_WRITES));
     return 0;
 }
 

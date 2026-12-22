@@ -31,7 +31,7 @@ All 4 configurations must stay green before advancing the local golden:
 | `release` | `BASE/tj95-release` | GCC 15.2 `-O3` (`no_callee_saved_registers`); fast release baseline & merge gate |
 | `clang` | `BASE/tj95-clang` | Clang 21 (`preserve_none`); catches Clang-only attribute/warning errors |
 | `bolt` | `BASE/tj95-bolt` → `BASE/tj95-pgo-prefix` | Clang 21 + Full-LTO + PGO + BOLT (`-hugify`); headline performance, ASM capture & ports prefix |
-| `manylinux` | `BASE/tj95-manylinux` → `BASE/tj95-manylinux-prefix` | AlmaLinux 9 Clang 22.1.8 Full-LTO + dual-mode PGO (`GLIBC <= 2.34`); portable tarball & 70-wheel release builder |
+| `manylinux` | `BASE/tj95-manylinux` → `BASE/tj95-manylinux-prefix` | AlmaLinux 9 Clang 22.1.8 Full-LTO + dual-mode PGO (`GLIBC <= 2.34`); portable tarball & 71-wheel release builder |
 
 Typical incremental rebuild (from a build dir, e.g. `BASE/tj95-release`):
 
@@ -59,7 +59,7 @@ Run host Python as `UV_CACHE_DIR=/home/power/.cache/uv uv run --no-project pytho
 when no extra packages are needed).
 
 ```bash
-# 1. Static lint (all 83 mechanical pj-* rules, ~5.5s)
+# 1. Static lint (all 86 mechanical pj-* rules, ~5.5s)
 python3 pyjit/tools/lint_static.py --strict
 
 # 2. Makefile header dependency check (must exit 0)
@@ -68,14 +68,11 @@ python3 .../worktrees/tj95/Tools/build/check_header_deps.py .../build/tj95-relea
 # 3. Verify _testinternalcapi is built (prevents silent test skips)
 .../build/tj95-assert/python -c "import _testinternalcapi"
 
-# 4. Targeted PYTHONMALLOC=debug test sweep (cgroup-scoped via run_scoped.sh)
-pyjit/tools/run_scoped.sh 300 env PYTHONMALLOC=debug .../build/tj95-assert/python -m test -j8 \
-  test_register_construct test_register_speculation test_rop_eval test_rop_bind \
-  test_jit test_trace_contracts test_machine_lowerings
+# 4. Parallel cgroup-scoped stdlib sweep (replaces manual regrtest loops)
+python3 pyjit/tools/run_stdlib_sweep.py --python .../build/tj95-assert/python --jobs 8
 
-# 5. Distributed full-suite qualification (32 workers via iris-forge)
-python3 pyjit/tools/forge.py --matrix all
-python3 pyjit/tools/forge.py --local-build release --only-container-excluded
+# 5. Unified local-main version-keyed benchmark runner (pyperformance/apps16/real8/showcase)
+python3 pyjit/tools/run_bench_suite.py --suite all --pyjit .../build/tj95-bolt/python
 
 # 6. Merge check script (release/assert/clang, smoke set, lower_all, PYC_MAGIC_NUMBER guard)
 T/int/merge-check.sh LABEL [mods]
@@ -83,7 +80,7 @@ T/int/merge-check.sh LABEL [mods]
 
 ## Containerized Ports Commands
 
-Full details and the 112-wheel inventory (plus 70 live `manylinux_2_34` R2 wheels at Iter 44 / `45b8fd13da6`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
+Full details and the 112-wheel inventory (plus 71 live `manylinux_2_34` R2 wheels incl. `coverage==7.3.2` at Iter 46 / `d675f9efec1`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
 
 ```bash
 # Build minimal-privilege builder images (one-time)

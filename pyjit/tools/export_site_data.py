@@ -598,7 +598,7 @@ def extract_mode_digests(raw_runs_entry: dict[str, Any] | None) -> dict[str, str
                     return str(r["digest"])
         return None
 
-    base_d = first_digest(("baseline", "cpython_main_bolt", "main_bolt", "cpython_316", "cpython_315"))
+    base_d = first_digest(("upstream_main", "baseline", "cpython_main_bolt", "main_bolt", "cpython_316", "cpython_315"))
     return {
         "baseline": base_d,
         "cpython_315": base_d,
@@ -722,14 +722,14 @@ def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries:
     mb_path = require_file(scratch / "iter20_16_main_bolt.json", "apps16 frozen main-bolt baseline")
     bg_path = require_file(scratch / "iter20_16_base_gcc.json", "apps16 frozen base-gcc baseline")
     on_path = require_file(scratch / f"{iter_tag}_16_tj95_bolt_on.json", f"{iter_tag} apps16 bolt+tr")
-    off_path = require_file(scratch / f"{iter_tag}_16_tj95_bolt_off.json", f"{iter_tag} apps16 bolt-tr")
-    gcc_path = require_file(scratch / f"{iter_tag}_16_tj95_gcc_on.json", f"{iter_tag} apps16 gcc+tr")
+    off_path = scratch / f"{iter_tag}_16_tj95_bolt_off.json"
+    gcc_path = scratch / f"{iter_tag}_16_tj95_gcc_on.json"
 
     main_bolt = load_json(mb_path)["results"]
     base_gcc = load_json(bg_path)["results"]
     tj_bolt_on = load_json(on_path)["results"]
-    tj_bolt_off = load_json(off_path)["results"]
-    tj_gcc_on = load_json(gcc_path)["results"]
+    tj_bolt_off = load_json(off_path)["results"] if off_path.is_file() else {}
+    tj_gcc_on = load_json(gcc_path)["results"] if gcc_path.is_file() else {}
 
     rows: list[dict[str, Any]] = []
     sp_bolt_on: list[float] = []
@@ -744,14 +744,16 @@ def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries:
     for name in sorted(tj_bolt_on.keys()):
         mb = float(main_bolt[name]["median"])
         on = float(tj_bolt_on[name]["median"])
-        off = float(tj_bolt_off[name]["median"])
-        gc = float(tj_gcc_on[name]["median"])
+        off = float(tj_bolt_off[name]["median"]) if name in tj_bolt_off else None
+        gc = float(tj_gcc_on[name]["median"]) if name in tj_gcc_on else None
         s_on = mb / on
-        s_off = mb / off
-        s_gc = mb / gc
+        s_off = (mb / off) if off is not None else None
+        s_gc = (mb / gc) if gc is not None else None
         sp_bolt_on.append(s_on)
-        sp_bolt_off.append(s_off)
-        sp_gcc_on.append(s_gc)
+        if s_off is not None:
+            sp_bolt_off.append(s_off)
+        if s_gc is not None:
+            sp_gcc_on.append(s_gc)
 
         bg = base_gcc.get(name, {})
         base_med: float | None = None
@@ -761,13 +763,15 @@ def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries:
         if "median" in bg:
             base_med = float(bg["median"])
             s_base_bolt_on = base_med / on
-            s_base_bolt_off = base_med / off
-            s_base_gcc_on = base_med / gc
             sp_bolt_on_14.append(s_on)
-            sp_bolt_off_14.append(s_off)
             sp_vs_base_bolt_on.append(s_base_bolt_on)
-            sp_vs_base_bolt_off.append(s_base_bolt_off)
-            sp_vs_base_gcc_on.append(s_base_gcc_on)
+            if off is not None and s_off is not None:
+                s_base_bolt_off = base_med / off
+                sp_bolt_off_14.append(s_off)
+                sp_vs_base_bolt_off.append(s_base_bolt_off)
+            if gc is not None:
+                s_base_gcc_on = base_med / gc
+                sp_vs_base_gcc_on.append(s_base_gcc_on)
 
         row: dict[str, Any] = {
             "name": name,
@@ -799,17 +803,21 @@ def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries:
         "baseline_group": "vs frozen CPython 3.16 main-bolt (3a440b65695)",
         "baseline_note": f"Baselines (main_bolt, base_gcc) are frozen from Iter 20; PyJIT runs are Iter {iter_num}. 13 of 16 benchmarks also appear in pyperformance 1.14.0.",
         "baseline_files": {"main_bolt": mb_path.name, "base_gcc": bg_path.name},
-        "candidate_files": {"bolt_on": on_path.name, "bolt_off": off_path.name, "gcc_on": gcc_path.name},
+        "candidate_files": {
+            "bolt_on": on_path.name,
+            "bolt_off": off_path.name if off_path.is_file() else None,
+            "gcc_on": gcc_path.name if gcc_path.is_file() else None,
+        },
         "wins_vs_main_bolt": sum(1 for s in sp_bolt_on if s >= 1.0),
         "wins_vs_baseline_14": sum(1 for s in sp_vs_base_bolt_on if s >= 1.0),
         "geomean_vs_main_bolt": geomean(sp_bolt_on),
-        "geomean_vs_main_bolt_off": geomean(sp_bolt_off),
-        "geomean_gcc_vs_main_bolt": geomean(sp_gcc_on),
+        "geomean_vs_main_bolt_off": geomean(sp_bolt_off) if sp_bolt_off else None,
+        "geomean_gcc_vs_main_bolt": geomean(sp_gcc_on) if sp_gcc_on else None,
         "geomean_vs_main_bolt_14": geomean(sp_bolt_on_14),
-        "geomean_vs_main_bolt_off_14": geomean(sp_bolt_off_14),
+        "geomean_vs_main_bolt_off_14": geomean(sp_bolt_off_14) if sp_bolt_off_14 else None,
         "geomean_vs_baseline_14": geomean(sp_vs_base_bolt_on),
-        "geomean_bolt_off_vs_baseline_14": geomean(sp_vs_base_bolt_off),
-        "geomean_gcc_vs_baseline_14": geomean(sp_vs_base_gcc_on),
+        "geomean_bolt_off_vs_baseline_14": geomean(sp_vs_base_bolt_off) if sp_vs_base_bolt_off else None,
+        "geomean_gcc_vs_baseline_14": geomean(sp_vs_base_gcc_on) if sp_vs_base_gcc_on else None,
         "rows": rows,
     }
 
@@ -1536,17 +1544,18 @@ def build_site(
     pyperf, run_order_stats = build_pyperformance(scratch, iter_tag, asm_entries)
 
     # 4. Copy raw unmodified timing JSONs explicitly used in this build
-    raw_sources = [
-        scratch / showcase["candidate_file"],
-        scratch / real8["candidate_file"],
-        scratch / apps16["candidate_files"]["bolt_on"],
-        scratch / apps16["candidate_files"]["bolt_off"],
-        scratch / apps16["candidate_files"]["gcc_on"],
-        scratch / apps16["baseline_files"]["main_bolt"],
-        scratch / apps16["baseline_files"]["base_gcc"],
-        scratch / pyperf["baseline_file"],
-        scratch / pyperf["candidate_file"],
+    raw_names = [
+        showcase["candidate_file"],
+        real8["candidate_file"],
+        apps16["candidate_files"]["bolt_on"],
+        apps16["candidate_files"]["bolt_off"],
+        apps16["candidate_files"]["gcc_on"],
+        apps16["baseline_files"]["main_bolt"],
+        apps16["baseline_files"]["base_gcc"],
+        pyperf["baseline_file"],
+        pyperf["candidate_file"],
     ]
+    raw_sources = [scratch / fn for fn in raw_names if fn]
     copied_raw: list[dict[str, Any]] = []
     seen_raw: set[str] = set()
     for src in raw_sources:

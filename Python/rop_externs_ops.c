@@ -684,10 +684,11 @@ _PyRop_JoinText(PyValue *vals, Py_ssize_t n)
     PyObject *objects[n + 1];
     // The pieces are str objects (constants and the results of Format),
     // never inline words
-    for (int i = 0; i < n; i++) {
+    for (Py_ssize_t i = 0; i < n; i++) {
         assert(PyValue_IsObject(vals[i]));
         objects[i] = PyValue_AsKnownObjectBorrow(vals[i]);
     }
+    objects[n] = NULL;
     PyObject *res = _PyUnicode_JoinArray(&_Py_STR(empty), objects, n);
     rop_close_items(vals, n);
     return res == NULL ? PyValue_NULL : PyValue_FromObjectSteal(res);

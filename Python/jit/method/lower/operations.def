@@ -1,0 +1,89 @@
+/*
+ * Declarative registry of Method-JIT template-op cases lowerings.
+ *
+ * Included by Python/jit/method/lower/dispatch.c to drive
+ * _PyMethodJit_TryInlineCasesOp().  Row order is semantic and preserved
+ * verbatim:
+ *   - For _PyJIT_OP_obj_Subscript, dict subscript lowering runs strictly
+ *     before typed-buffer getitem lowering.
+ *   - For _PyJIT_OP_call_CValue1 and _PyJIT_OP_call_ClassValues, container
+ *     fast paths run before generic builtin intrinsic dispatch.
+ *   - Rows tagged MJ_LOWER_TIER_ANY execute in both baseline and optimized
+ *     tiers; rows tagged MJ_LOWER_TIER_OPT execute only when
+ *     site->m->tier != MJ_TIER_BASELINE.
+ *
+ * Macro contract:
+ *   MJ_LOWER_CASE_OP(op, ncases, nargs, tier, adapter_fn)
+ *   MJ_LOWER_CASE_DISPATCH(tier, adapter_fn)
+ */
+
+/* ---- Container, allocation, buffer, and dict-iteration lowerings (all tiers) ---- */
+
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_AllocTuple, 2, 1, MJ_LOWER_TIER_ANY,
+                 case_alloc_tuple)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_BuildList, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_build_list)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_BuildMap, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_build_map)
+MJ_LOWER_CASE_OP(_PyJIT_OP_arith_ConcatText, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_concat_text)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_SetContains, 3, 2, MJ_LOWER_TIER_ANY,
+                 case_frozenset_contains)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_ValueContains, 3, 2, MJ_LOWER_TIER_ANY,
+                 case_frozenset_contains)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_DictFirstProbe, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_dict_first_probe)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_DictContains, 3, 2, MJ_LOWER_TIER_ANY,
+                 case_dict_contains)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_DictStore, 2, 3, MJ_LOWER_TIER_ANY,
+                 case_dict_store)
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_DictPut, 2, 3, MJ_LOWER_TIER_ANY,
+                 case_dict_put)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_SetAdd, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_set_add)
+MJ_LOWER_CASE_OP(_PyJIT_OP_call_CValue1, 2, 3, MJ_LOWER_TIER_ANY,
+                 case_set_add_call)
+#endif
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_BuildSet, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_alloc_set_empty)
+MJ_LOWER_CASE_OP(_PyJIT_OP_call_ClassValues, 2, 4, MJ_LOWER_TIER_ANY,
+                 case_alloc_set_empty)
+/* Precedence invariant: dict subscript runs strictly before buffer getitem. */
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_Subscript, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_dict_subscript_try)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_Subscript, 2, 2, MJ_LOWER_TIER_ANY,
+                 case_buffer_getitem)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_ValueSetItem, 2, 3, MJ_LOWER_TIER_ANY,
+                 case_buffer_setitem)
+#if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_DictItemsStep, 3, 1, MJ_LOWER_TIER_ANY,
+                 case_dict_items_step)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_SlotStep, 3, 3, MJ_LOWER_TIER_ANY,
+                 case_dict_slot_step)
+#endif
+
+/* ---- Truth test, __init__ push, and builtin intrinsics (all tiers) ---- */
+
+MJ_LOWER_CASE_OP(_PyJIT_OP_val_SlotTruth, 3, 1, MJ_LOWER_TIER_ANY,
+                 case_slot_truth_deque)
+MJ_LOWER_CASE_OP(_PyJIT_OP_call_PushInit, 2, 4, MJ_LOWER_TIER_ANY,
+                 case_push_init)
+MJ_LOWER_CASE_DISPATCH(MJ_LOWER_TIER_ANY, case_builtin_intrinsic)
+
+/* ---- Optimized-tier call, attribute L1/PIC, and super() lowerings ---- */
+
+MJ_LOWER_CASE_OP(_PyJIT_OP_call_Native, 2, 4, MJ_LOWER_TIER_OPT,
+                 case_call_native)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_ValueGetattr, 2, 2, MJ_LOWER_TIER_OPT,
+                 case_getattr_l1)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_ValueGetmethod, 2, 3, MJ_LOWER_TIER_OPT,
+                 case_getmethod_l1)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_ValueSetattr, 2, 3, MJ_LOWER_TIER_OPT,
+                 case_setattr_l1)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_StoreHintedLocked, 2, 4, MJ_LOWER_TIER_OPT,
+                 case_store_hinted)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_SuperLookupBuiltinMethod, 2, 5, MJ_LOWER_TIER_OPT,
+                 case_super_lookup_method)
+MJ_LOWER_CASE_OP(_PyJIT_OP_obj_SuperLookupBuiltin, 2, 4, MJ_LOWER_TIER_OPT,
+                 case_super_lookup_attr)

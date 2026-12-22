@@ -941,7 +941,7 @@ mj_inline_float_cmp(_PyJitCodegen *c, _PyJitRef v)
 }
 
 #ifdef Py_REF_DEBUG
-/* In Py_REF_DEBUG builds, own.Dup / own.Close delegate to trace_lower.c's C helpers. */
+/* In Py_REF_DEBUG builds, own.Dup / own.Close delegate to lower.c's C helpers. */
 #else
 static int
 mj_emit_skip_uncounted(_PyJitCodegen *c, const _PyJitMethodEmit *m,
@@ -1042,7 +1042,7 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
         }
     }
     if (typed == _PyJIT_CLOSE_TYPE_TUPLE) {
-        /* Preserve trace_lower.c leaf tuple freelist close stub. */
+        /* Preserve lower.c leaf tuple freelist close stub. */
         return 0;
     }
     int r = use_gpr(c, v, R10);
@@ -1335,46 +1335,21 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                         MJTrampolines *tramps, int32_t close_ip_word,
                         uint8_t *cur_dirty)
 {
-    const _PyJitIns *ins = &c->ir->ins[k];
-    if (m->npinned_locals > 0) {
-        int slot = -1;
-        if (mj_is_cur_frame_slot_load(c->ir, ins, &slot)) {
-            for (int p = 0; p < m->npinned_locals; p++) {
-                if (slot == m->pinned_slot[p]) {
-                    _PyMethodTarget_LoadPinnedToLoc(c, m, p, c->cur[k]);
-                    _PyJitCodegen_Define(c, k);
-                    return 1;
-                }
-            }
-        }
-        else if (b->wb_mask != 0 && mj_is_cur_frame_slot_store(c->ir, ins, &slot)) {
-            for (int p = 0; p < m->npinned_locals; p++) {
-                if (slot == m->pinned_slot[p] && (b->wb_mask & (1u << p))) {
-                    _PyJitRef vr = _PyJitIR_Operands(c->ir, ins)[1];
-                    _PyMethodTarget_SyncPinnedStore(c, m, p, c->cur[vr]);
-                    *cur_dirty |= (uint8_t)(1u << p);
-                    return 1;
-                }
-            }
-        }
+    int fused_neg = 0;
+    _PyMethodLowerCommonResult common = _PyMethodTarget_LowerCommonOp(
+        c, m, b, k, cur_dirty, &fused_neg);
+    if (common == _PyJIT_LOWER_COMMON_DONE) {
+        return 1;
     }
-    if (ins->op == _PyJIT_OP_trace_Guard) {
-        _PyJitRef cond = _PyJitV_trace_Guard_of(c->ir, k).cond;
-        if (c->fused_value == cond && c->fused_cc == -2) {
-            c->fused_value = _PyJIT_NO_REF;
-            return 1;
-        }
+    if (common == _PyJIT_LOWER_COMMON_DEFER) {
         return 0;
     }
-    if (c->fused_cc >= 0 && c->fused_value != _PyJIT_NO_REF) {
-        int neg = 0;
-        if (_PyJitCodegen_MatchBoolConstCmp(c->ir, ins, c->fused_value, &neg)) {
-            int cc = neg ? x64_negate_cc(c->fused_cc) : c->fused_cc;
-            c->fused_value = _PyJIT_NO_REF;
-            mj_test_done(c, k, cc);
-            return 1;
-        }
+    if (common == _PyJIT_LOWER_COMMON_FUSED_BOOL) {
+        int cc = fused_neg ? x64_negate_cc(c->fused_cc) : c->fused_cc;
+        mj_test_done(c, k, cc);
+        return 1;
     }
+    const _PyJitIns *ins = &c->ir->ins[k];
 #ifndef Py_REF_DEBUG
     if (ins->op == _PyJIT_OP_own_Dup) {
         return lower_mj_dup(c, m, k);

@@ -6,7 +6,7 @@
  *
  * R10/R11 and XMM14/XMM15 remain unallocatable emitter scratch, and RSP/RBP
  * stay reserved across all traces. MACHINE-op lowering and shared x86-64
- * MacroAssembler primitives live in trace_lower.c and masm.c.
+ * MacroAssembler primitives live in lower.c and masm.c.
  */
 
 #include "Python.h"
@@ -930,9 +930,10 @@ fast_emit_store_homes(_PyJitAsm *a, const _PyCompiledTrace *trace,
  * When exec != NULL, links to a method-JIT word entry (checking compile
  * generation, entry table, lltrace, thrash window, updating frame->instr_ptr,
  * and passing 4 tail-call args); when exec == NULL, links to a side trace. */
-static void
-link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t exit,
-               _PyCodeExec *exec, const void *target)
+void
+_PyTraceTarget_EmitExitLink(struct _PyTraceManager *mgr,
+                            _PyCompiledTrace *trace, uint32_t exit,
+                            _PyCodeExec *exec, const void *target)
 {
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
@@ -1042,48 +1043,13 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
     _PyJitX64_EmitEpilogue(&a, &_PyJitTarget_TailAbi, trace->frame_size, npushes, 1);
     x64_jmp_abs(&a, target);
 
-    _PyJitCode block = {0};
-    _PyJitPlaceOpts opts = {.pool = _PyJIT_MEM_COLD, .with_unwind = 0};
-    if (_PyJitAsm_Place(&a, &opts, &block, NULL) < 0) {
-        _PyJitZone_Fini(&zone);
-        return;
-    }
-    if (_PyJitX64_PatchJmp5(info->stub, block.start) < 0) {
-        _PyJitMemory_Free(&block);
-        _PyJitZone_Fini(&zone);
-        return;
-    }
-    info->fast_link = block;
-    _PyJitZone_Fini(&zone);
+    _PyTraceTarget_CommitExitLink(&a, &zone, info, _PyJitX64_PatchJmp5);
 }
 
-void
-_PyTraceTarget_LinkExit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace,
-                        uint32_t exit, const void *target)
+int
+_PyTraceTarget_PatchExitNop(void *stub)
 {
-    link_exit_emit(mgr, trace, exit, NULL, target);
-}
-
-void
-_PyTraceTarget_LinkMethodExit(struct _PyTraceManager *mgr,
-                              _PyCompiledTrace *trace,
-                              uint32_t exit, _PyCodeExec *exec,
-                              const void *target)
-{
-    if (!_PyTraceCodegen_CanLinkMethodExit(trace, exit, exec, target)) {
-        return;
-    }
-    link_exit_emit(mgr, trace, exit, exec, target);
-}
-
-void
-_PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit)
-{
-    assert(exit < trace->nexits);
-    _PyTraceExitInfo *info = &trace->exits[exit];
-    if (info->fast_link.start != NULL && info->stub != NULL) {
-        (void)_PyJitX64_PatchNop5(info->stub);
-    }
+    return _PyJitX64_PatchNop5(stub);
 }
 
 static _PyOnceFlag g_sse41_once = {0};

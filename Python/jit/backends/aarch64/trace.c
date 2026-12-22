@@ -6,7 +6,7 @@
  *
  * x16/x17 and d30/d31 remain scratch, x18/x29/x30/sp remain unallocatable, and
  * d8-d15 stay excluded so traces incur zero FPR prologue saves. MACHINE-op
- * lowering and shared AArch64 MacroAssembler primitives live in trace_lower.c
+ * lowering and shared AArch64 MacroAssembler primitives live in lower.c
  * and masm.c.
  */
 
@@ -1036,9 +1036,10 @@ fast_inc_mem32(_PyJitAsm *a, const void *addr)
     a64_store(a, A64_SCRATCH0, A64_SCRATCH1, 0, 4);
 }
 
-static void
-link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t exit,
-               _PyCodeExec *exec, const void *target)
+void
+_PyTraceTarget_EmitExitLink(struct _PyTraceManager *mgr,
+                            _PyCompiledTrace *trace, uint32_t exit,
+                            _PyCodeExec *exec, const void *target)
 {
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
@@ -1142,48 +1143,13 @@ link_exit_emit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace, uint32_t ex
     _PyJitA64_EmitEpilogue(&a, &_PyJitTarget_TailAbi, trace->frame_size, npushes);
     a64_b_abs(&a, target);
 
-    _PyJitCode block = {0};
-    _PyJitPlaceOpts opts = {.pool = _PyJIT_MEM_COLD, .with_unwind = 0};
-    if (_PyJitAsm_Place(&a, &opts, &block, NULL) < 0) {
-        _PyJitZone_Fini(&zone);
-        return;
-    }
-    if (_PyJitA64_PatchBranch(info->stub, block.start) < 0) {
-        _PyJitMemory_Free(&block);
-        _PyJitZone_Fini(&zone);
-        return;
-    }
-    info->fast_link = block;
-    _PyJitZone_Fini(&zone);
+    _PyTraceTarget_CommitExitLink(&a, &zone, info, _PyJitA64_PatchBranch);
 }
 
-void
-_PyTraceTarget_LinkExit(struct _PyTraceManager *mgr, _PyCompiledTrace *trace,
-                        uint32_t exit, const void *target)
+int
+_PyTraceTarget_PatchExitNop(void *stub)
 {
-    link_exit_emit(mgr, trace, exit, NULL, target);
-}
-
-void
-_PyTraceTarget_LinkMethodExit(struct _PyTraceManager *mgr,
-                              _PyCompiledTrace *trace,
-                              uint32_t exit, _PyCodeExec *exec,
-                              const void *target)
-{
-    if (!_PyTraceCodegen_CanLinkMethodExit(trace, exit, exec, target)) {
-        return;
-    }
-    link_exit_emit(mgr, trace, exit, exec, target);
-}
-
-void
-_PyTraceTarget_UnlinkExit(_PyCompiledTrace *trace, uint32_t exit)
-{
-    assert(exit < trace->nexits);
-    _PyTraceExitInfo *info = &trace->exits[exit];
-    if (info->fast_link.start != NULL && info->stub != NULL) {
-        (void)_PyJitA64_PatchNop(info->stub);
-    }
+    return _PyJitA64_PatchNop(stub);
 }
 
 int

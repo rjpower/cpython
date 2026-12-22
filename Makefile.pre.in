@@ -536,19 +536,30 @@ PYTHON_OBJS=	\
 		Python/jit/target/abi.o \
 		Python/jit/target/alloc.o \
 		Python/jit/target/backend.o \
+		Python/jit/target/lower_plan.o \
 		Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.o \
 		Python/jit/backends/$(JIT_BACKEND_ARCH)/unwind.o \
 		Python/jit/backends/$(JIT_BACKEND_ARCH)/method.o \
 		Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o \
-		Python/jit/backends/$(JIT_BACKEND_ARCH)/trace_lower.o \
+		Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o \
 		Python/jit/method/jit.o \
 		Python/jit/method/plan.o \
 		Python/jit/method/ebb.o \
-		Python/jit/method/special_alloc.o \
-		Python/jit/method/special_attr.o \
-		Python/jit/method/special_containers.o \
-		Python/jit/method/special_intrinsics.o \
-		Python/jit/method/special_calls.o \
+		Python/jit/method/lower/dispatch.o \
+		Python/jit/method/lower/alloc.o \
+		Python/jit/method/lower/attr.o \
+		Python/jit/method/lower/dict.o \
+		Python/jit/method/lower/set.o \
+		Python/jit/method/lower/iter.o \
+		Python/jit/method/lower/viter.o \
+		Python/jit/method/lower/buffer.o \
+		Python/jit/method/lower/calls.o \
+		Python/jit/method/lower/generators.o \
+		Python/jit/method/lower/numeric.o \
+		Python/jit/method/lower/intrinsics.o \
+		Python/jit/method/lower/unpack.o \
+		Python/jit/method/runtime/unpack.o \
+		Python/jit/method/runtime/viter.o \
 		Python/jit/method/tpl_analyze.o \
 		Python/jit/method/expand.o \
 		Python/jit/method/inline_plan.o \
@@ -3660,6 +3671,12 @@ Python/jit/target/backend.o: $(srcdir)/Python/jit/target/backend.c \
 		$(srcdir)/Python/jit/generated/generated_jit_machine.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
+Python/jit/target/lower_plan.o: $(srcdir)/Python/jit/target/lower_plan.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
+		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
+		$(JIT_METHOD_TARGET_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 
 # JIT Backends (arch-private + core/api + ir/api + target/api ONLY;
 # compile-time blocked from method/internal.h, trace/internal.h, and Python/*.h)
@@ -3690,8 +3707,8 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o: \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
-Python/jit/backends/$(JIT_BACKEND_ARCH)/trace_lower.o: \
-		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/trace_lower.c \
+Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o: \
+		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
@@ -3710,6 +3727,11 @@ JIT_METHOD_BASE_DEPS= \
 		$(srcdir)/Python/jit/method/effects.h \
 		$(srcdir)/Python/jit/method/internal.h
 
+JIT_METHOD_LOWER_HEADERS= \
+		$(srcdir)/Python/jit/method/special.h \
+		$(srcdir)/Python/jit/method/lower/lower.h \
+		$(srcdir)/Python/jit/method/lower/sink.h
+
 Python/jit/method/jit.o: $(srcdir)/Python/jit/method/jit.c $(JIT_METHOD_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
@@ -3719,25 +3741,55 @@ Python/jit/method/plan.o: $(srcdir)/Python/jit/method/plan.c $(JIT_METHOD_BASE_D
 Python/jit/method/ebb.o: $(srcdir)/Python/jit/method/ebb.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/generated/generated_jit_patterns.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/special_alloc.o: $(srcdir)/Python/jit/method/special_alloc.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/lower/dispatch.o: $(srcdir)/Python/jit/method/lower/dispatch.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS) $(srcdir)/Python/jit/method/lower/handlers.def $(srcdir)/Python/jit/method/lower/operations.def
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/special_attr.o: $(srcdir)/Python/jit/method/special_attr.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/lower/alloc.o: $(srcdir)/Python/jit/method/lower/alloc.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/special_containers.o: $(srcdir)/Python/jit/method/special_containers.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/lower/attr.o: $(srcdir)/Python/jit/method/lower/attr.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/special_intrinsics.o: $(srcdir)/Python/jit/method/special_intrinsics.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/lower/dict.o: $(srcdir)/Python/jit/method/lower/dict.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/special_calls.o: $(srcdir)/Python/jit/method/special_calls.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/lower/set.o: $(srcdir)/Python/jit/method/lower/set.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/iter.o: $(srcdir)/Python/jit/method/lower/iter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/viter.o: $(srcdir)/Python/jit/method/lower/viter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/buffer.o: $(srcdir)/Python/jit/method/lower/buffer.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/calls.o: $(srcdir)/Python/jit/method/lower/calls.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/generators.o: $(srcdir)/Python/jit/method/lower/generators.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/numeric.o: $(srcdir)/Python/jit/method/lower/numeric.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/intrinsics.o: $(srcdir)/Python/jit/method/lower/intrinsics.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/lower/unpack.o: $(srcdir)/Python/jit/method/lower/unpack.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/runtime/unpack.o: $(srcdir)/Python/jit/method/runtime/unpack.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
+Python/jit/method/runtime/viter.o: $(srcdir)/Python/jit/method/runtime/viter.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/tpl_analyze.o: $(srcdir)/Python/jit/method/tpl_analyze.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/expand.o: $(srcdir)/Python/jit/method/expand.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/expand.o: $(srcdir)/Python/jit/method/expand.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/inline_plan.o: $(srcdir)/Python/jit/method/inline_plan.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h
@@ -3746,13 +3798,13 @@ Python/jit/method/inline_plan.o: $(srcdir)/Python/jit/method/inline_plan.c $(JIT
 Python/jit/method/inline_vframe.o: $(srcdir)/Python/jit/method/inline_vframe.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(srcdir)/Python/jit/method/special.h
+Python/jit/method/inline_call.o: $(srcdir)/Python/jit/method/inline_call.c $(JIT_METHOD_BASE_DEPS) $(JIT_TEMPLATE_HEADERS) $(srcdir)/Python/jit/method/expand.h $(srcdir)/Python/jit/method/inline.h $(JIT_METHOD_LOWER_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/snap.o: $(srcdir)/Python/jit/method/snap.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
-Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/snap.h
+Python/jit/method/codegen.o: $(srcdir)/Python/jit/method/codegen.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h $(srcdir)/Python/jit/method/snap.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_METHOD_CFLAGS) -o $@ $<
 Python/jit/method/passes/pass.o: $(srcdir)/Python/jit/method/passes/pass.c $(JIT_METHOD_BASE_DEPS) $(srcdir)/Python/jit/method/opt.h
@@ -3848,7 +3900,7 @@ Python/jit/trace/telemetry.o: $(srcdir)/Python/jit/trace/telemetry.c $(JIT_TRACE
 Python/jit/trace/record.o: $(srcdir)/Python/jit/trace/record.c $(JIT_TRACE_BASE_DEPS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
-Python/jit/trace/exit.o: $(srcdir)/Python/jit/trace/exit.c $(JIT_TRACE_BASE_DEPS)
+Python/jit/trace/exit.o: $(srcdir)/Python/jit/trace/exit.c $(JIT_TRACE_BASE_DEPS) $(srcdir)/Python/jit/trace/manager.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TRACE_CFLAGS) -o $@ $<
 Python/jit/trace/eval.o: $(srcdir)/Python/jit/trace/eval.c $(JIT_TRACE_BASE_DEPS) $(JIT_TEMPLATE_HEADERS)

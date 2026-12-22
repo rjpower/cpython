@@ -1,0 +1,81 @@
+/*
+ * Declarative registry of whole-ROP-handler overrides for the Method JIT.
+ *
+ * Included by Python/jit/method/lower/dispatch.c to populate
+ * _PyMethodJit_SpecialDescs[MJ_SPECIAL_COUNT].  Every MJ_SPECIAL_* enumerator
+ * in method/internal.h has exactly one entry here in matching order.
+ *
+ * Macro contract:
+ *   MJ_LOWER_HANDLER(kind, handler0, handler1, check_kind,
+ *                    has_generic_fb, generic_extra, expand_fn, generic_fn)
+ */
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_NONE,
+                 0, 0,
+                 MJ_SPCHK_NONE, 0, 0,
+                 NULL, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_JUMP_WARM,
+                 ROP_HANDLER_Jump_Warm, ROP_HANDLER_Jump_Poll,
+                 MJ_SPCHK_STATIC_TGT, 0, 0,
+                 _PyMethodLower_ExpandJumpWarm, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_START_FRAME,
+                 ROP_HANDLER_Start_Frame, 0,
+                 MJ_SPCHK_START_FRAME, 0, 0,
+                 _PyMethodLower_ExpandStartFrame, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_RESUME_POLL,
+                 ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm,
+                 MJ_SPCHK_NEXT_WORD, 0, 0,
+                 _PyMethodLower_ExpandResumePoll, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_CALL_POLY_EXACT,
+                 ROP_HANDLER_Call_PolyExact, 0,
+                 MJ_SPCHK_WORD_BOUNDS, 0, 0,
+                 expand_call_poly_exact, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_UNPACK_TUPLE,
+                 ROP_HANDLER_Unpack_Tuple, 0,
+                 MJ_SPCHK_UNPACK_COUNT, 0, 0,
+                 expand_unpack_tuple, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_UNPACK_LIST,
+                 ROP_HANDLER_Unpack_List, 0,
+                 MJ_SPCHK_UNPACK_COUNT, 0, 0,
+                 expand_unpack_list, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_UNPACK_GENERIC,
+                 ROP_HANDLER_Unpack_Generic, 0,
+                 MJ_SPCHK_GENERIC_FALLBACK, 1, 0,
+                 expand_unpack_generic_entry, _PyMethodSpecial_ExpandUnpackGeneric)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_BINARY_GENERIC,
+                 ROP_HANDLER_Binary_Generic, 0,
+                 MJ_SPCHK_GENERIC_FALLBACK, 1, 2,
+                 expand_binary_generic_entry, expand_binary_generic_fb)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_ADD_GENERIC,
+                 ROP_HANDLER_Add_Generic, 0,
+                 MJ_SPCHK_GENERIC_FALLBACK, 1, 1,
+                 expand_add_generic_entry, expand_add_generic_fb)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_FOR_ITER_GEN,
+                 ROP_HANDLER_ForIter_Gen, 0,
+                 MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0,
+                 _PyMethodLower_ExpandForIterGen, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_SEND_GEN,
+                 ROP_HANDLER_Send_Gen, 0,
+                 MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0,
+                 _PyMethodLower_ExpandSendGen, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_YIELD,
+                 ROP_HANDLER_Yield_Ordinary, ROP_HANDLER_YieldFrom_Delegated,
+                 MJ_SPCHK_SINGLE_WORD_NEXT, 0, 0,
+                 _PyMethodLower_ExpandYield, NULL)
+
+MJ_LOWER_HANDLER(MJ_SPECIAL_RETURN_GENERATOR,
+                 ROP_HANDLER_Return_Generator, ROP_HANDLER_Return_GeneratorEmpty,
+                 MJ_SPCHK_WORD_BOUNDS, 0, 0,
+                 _PyMethodLower_ExpandReturnGenerator, NULL)

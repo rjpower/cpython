@@ -1,12 +1,14 @@
 /*
- * Read-only SSA IR field-access decoding, fresh-object aliasing, write/spend
- * effect queries, and debug sink-ownership inference shared by Method and
+ * Read-only SSA IR field-access decoding, fresh-object aliasing,
+ * instruction-sensitive effect/overwrite queries, raw-memory provenance
+ * classification, and debug sink-ownership inference shared by Method and
  * Trace optimizers.
  *
  * _PyJitIR_Access(), _PyJitIR_ObjectRoot(), _PyJitIR_RootsMayAlias(),
- * _PyJitIR_MayAlias(), and _PyJitIR_MayWrite() inspect field ops and
- * trace.Slot bases without mutating IR; _PyJitOp_SinkOwn() computes
- * expected word ownership for debug verifier checks.
+ * _PyJitIR_MayAlias(), _PyJitIR_MayWrite(), _PyJitIR_InsEffects(), and
+ * _PyJitIR_InsMayOverwrite() inspect field, raw-memory, and own.Close ops
+ * without mutating IR; _PyJitOp_SinkOwn() computes expected word ownership
+ * for debug verifier checks.
  *
  * Trace-pass ROOTS, USES, and WRITES indices live in
  * trace/passes/analysis.c.
@@ -115,22 +117,520 @@ writes_field(const _PyJitOpInfo *info, uint16_t field)
     return (info->writes[field / 64] >> (field % 64)) & 1;
 }
 
-/* Scalar fields marked `init` in layouts.rop are immutable after object
- * publication, so wholesale runs_python calls (which conservatively set all
- * write bits) cannot mutate them on any already-live object. */
-static inline int
-skips_init_field(const _PyJitOpInfo *info, int f)
+static int
+ptr_may_alias_frame_slots(const _PyJitIR *ir, _PyJitRef r, int depth)
 {
+    if (depth > 8 || ir == NULL || r >= ir->nins) {
+        return 1;
+    }
+    const _PyJitIns *ins = &ir->ins[r];
+    if (ins->op == _PyJIT_OP_trace_Frame) {
+        return 1;
+    }
+    if (ins->op == _PyJIT_OP_obj_AddressAt) {
+        if (ins->field == _PyJIT_FIELD_Frame_slots) {
+            return 1;
+        }
+        return ins->nargs >= 1
+            ? ptr_may_alias_frame_slots(ir, _PyJitIR_Operands(ir, ins)[0], depth + 1)
+            : 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    if (info->pure && ins->nargs == 2 &&
+        (ins->rep == _PyJIT_REP_PTR ||
+         ins->rep == _PyJIT_REP_I64 ||
+         ins->rep == _PyJIT_REP_SIZE))
+    {
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        return ptr_may_alias_frame_slots(ir, a[0], depth + 1) ||
+               ptr_may_alias_frame_slots(ir, a[1], depth + 1);
+    }
+    if (ins->rep != _PyJIT_REP_PTR ||
+        info->new_frame != 0 ||
+        info->fresh != 0 ||
+        _PyJitOp_IsBlockPrelude(ins->op) ||
+        ins->op == _PyJIT_OP_trace_Slot ||
+        ins->op == _PyJIT_OP_val_AsObject)
+    {
+        return 0;
+    }
+    if (_PyJitOp_IsLoad(ins->op)) {
+        if (_PyJitOp_IsFieldOp(ins->op)) {
+            if (ins->field == _PyJIT_FIELD_Thread_current_frame) {
+                return 1;
+            }
+            if (ins->field == _PyJIT_FIELD_Frame_slots) {
+                /* obj.LoadField(frame, Frame.slots, -1) yields a pointer
+                 * directly to Frame.slots[]; only a fresh child frame cannot alias. */
+                if (ins->nargs >= 1) {
+                    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+                    if (base < ir->nins &&
+                        _PyJit_Ops[ir->ins[base].op].new_frame != 0)
+                    {
+                        return 0;
+                    }
+                }
+                return 1;
+            }
+            return 0;
+        }
+        /* Raw mem.Load* returning a pointer has unknown provenance. */
+        return 1;
+    }
+    return 1;
+}
+
+int
+_PyJitIR_PtrMayAliasFrameSlots(const _PyJitIR *ir, _PyJitRef r)
+{
+    return ptr_may_alias_frame_slots(ir, r, 0);
+}
+
+static int
+is_array_header_load(const _PyJitIR *ir, _PyJitRef r, int64_t want_off,
+                     uint8_t want_rep)
+{
+    if (r >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *ins = &ir->ins[r];
+    if (ins->op != _PyJIT_OP_mem_Load64 || ins->rep != want_rep ||
+        ins->own != _PyJIT_OWN_NONE || ins->imm != want_off || ins->nargs != 1)
+    {
+        return 0;
+    }
+    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+    return base < ir->nins && ir->ins[base].op == _PyJIT_OP_val_AsObject;
+}
+
+int
+_PyJitIR_ClassifyRawAccess(const _PyJitIR *ir, const _PyJitMemAccess *ma,
+                           uint32_t ins_k)
+{
+    _PyJitRef base = ma->base;
+    if (ir == NULL || base >= ir->nins) {
+        return _PyJIT_RAWMEM_UNKNOWN;
+    }
+    const _PyJitIns *ins = &ir->ins[ins_k];
+    /* Direct loads from a PyObject pointer: distinguish array.array header
+     * fields (ob_size: SIZE@16, ob_item: PTR@24, ob_descr: PTR@40) from
+     * __slots__ word accesses (which always have rep WORD). */
+    if (ir->ins[base].op == _PyJIT_OP_val_AsObject && ma->role == _PyJIT_MEM_LOAD &&
+        ins->op == _PyJIT_OP_mem_Load64 && ins->own == _PyJIT_OWN_NONE)
+    {
+        const int64_t off_size = (int64_t)offsetof(PyVarObject, ob_size);
+        const int64_t off_item = (int64_t)sizeof(PyVarObject);
+        const int64_t off_descr = (int64_t)(sizeof(PyVarObject) + 2 * sizeof(void *));
+        if (ins->imm == off_descr && ins->rep == _PyJIT_REP_PTR) {
+            return _PyJIT_RAWMEM_IMMUTABLE;
+        }
+        if ((ins->imm == off_size && ins->rep == _PyJIT_REP_SIZE) ||
+            (ins->imm == off_item && ins->rep == _PyJIT_REP_PTR))
+        {
+            return _PyJIT_RAWMEM_CONTAINER_HDR;
+        }
+    }
+    /* Strip AddressAt pointer arithmetic to find the buffer base. */
+    _PyJitRef root = _PyJitIR_ObjectRoot(ir, base);
+    if (root >= ir->nins) {
+        return _PyJIT_RAWMEM_UNKNOWN;
+    }
+    const _PyJitIns *rins = &ir->ins[root];
+    if (rins->op == _PyJIT_OP_obj_LoadField) {
+        switch (rins->field) {
+            case _PyJIT_FIELD_MemoryView_format:
+            case _PyJIT_FIELD_MemoryView_shape:
+            case _PyJIT_FIELD_MemoryView_strides:
+                return _PyJIT_RAWMEM_IMMUTABLE;
+            case _PyJIT_FIELD_MemoryView_buf:
+            case _PyJIT_FIELD_ByteArray_start:
+                return _PyJIT_RAWMEM_DATA_BUF;
+            default:
+                return _PyJIT_RAWMEM_UNKNOWN;
+        }
+    }
+    const int64_t off_item = (int64_t)sizeof(PyVarObject);
+    const int64_t off_descr = (int64_t)(sizeof(PyVarObject) + 2 * sizeof(void *));
+    if (is_array_header_load(ir, root, off_descr, _PyJIT_REP_PTR)) {
+        return _PyJIT_RAWMEM_IMMUTABLE;
+    }
+    if (is_array_header_load(ir, root, off_item, _PyJIT_REP_PTR)) {
+        return _PyJIT_RAWMEM_DATA_BUF;
+    }
+    return _PyJIT_RAWMEM_UNKNOWN;
+}
+
+static int
+raw_mem_may_touch_frame_slots(const _PyJitIR *ir, const _PyJitIns *ins,
+                              int require_single_arg)
+{
+    if (ir != NULL && ins->nargs >= 1) {
+        _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+        if ((!require_single_arg || ins->nargs == 1) &&
+            base < ir->nins && ir->ins[base].op == _PyJIT_OP_trace_Frame)
+        {
+            int64_t width = _PyJit_Ops[ins->op].mem_width
+                ? (int64_t)_PyJit_Ops[ins->op].mem_width : 8;
+            int64_t slots_off = (int64_t)_PyJit_Fields[_PyJIT_FIELD_Frame_slots].offset;
+            return ins->imm < 0 || ins->imm + width > slots_off;
+        }
+        return ptr_may_alias_frame_slots(ir, base, 0);
+    }
+    return 1;
+}
+
+int
+_PyJitIR_InsMayReadFrame(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsTplSlot(op)) {
+        return 0;
+    }
+    if (_PyJitOp_IsRawMem(op)) {
+        return _PyJitOp_IsStore(op)
+            ? 0 : raw_mem_may_touch_frame_slots(ir, ins, 1);
+    }
+    if (_PyJitOp_IsFieldOp(op)) {
+        if (ins->field != _PyJIT_FIELD_Frame_slots) {
+            return 0;
+        }
+        if (ir != NULL && ins->nargs >= 1) {
+            _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+            if (base < ir->nins && _PyJit_Ops[ir->ins[base].op].new_frame != 0) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if (op == _PyJIT_OP_own_Close) {
+        return _PyJitClose_MayInvokeDealloc(ins);
+    }
+    if ((_PyJit_OpEffectAspects[op] & _PyJIT_EFF_READS_FRAME_SLOTS) == 0) {
+        return 0;
+    }
+    if (ir != NULL) {
+        const _PyJitOpInfo *info = &_PyJit_Ops[op];
+        if (info->reentry == _PyJIT_REENTRY_NONE &&
+            (info->effects & ~_PyJIT_EFFECT_reads) == 0 &&
+            !info->frame_args && !info->binds_args && !info->dead_frame)
+        {
+            const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+            for (int i = 0; i < ins->nargs; i++) {
+                if (ptr_may_alias_frame_slots(ir, args[i], 0)) {
+                    return 1;
+                }
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int
+_PyJitIR_InsMayWriteFrame(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsRawMem(op)) {
+        return _PyJitOp_IsStore(op)
+            ? raw_mem_may_touch_frame_slots(ir, ins, 0) : 0;
+    }
+    if (_PyJitOp_IsTplSlot(op)) {
+        return 0;
+    }
+    if (_PyJitOp_IsFieldOp(op)) {
+        if (!_PyJitOp_IsStore(op) || ins->field != _PyJIT_FIELD_Frame_slots) {
+            return 0;
+        }
+        if (ir != NULL && ins->nargs >= 1) {
+            _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+            if (base < ir->nins && _PyJit_Ops[ir->ins[base].op].new_frame != 0) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (info->pure || info->effects == 0) {
+        return 0;
+    }
+    if (_PyJitOp_IsLinkWriter(op) &&
+        info->reentry == _PyJIT_REENTRY_NONE &&
+        (info->effects & ~_PyJIT_EFFECT_writes) == 0)
+    {
+        return 0;
+    }
+    if (op == _PyJIT_OP_own_Close) {
+        return _PyJitClose_MayInvokeDealloc(ins);
+    }
+    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+        (info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame |
+                          _PyJIT_EFFECT_releases)) != 0 ||
+        info->binds_args || info->dead_frame)
+    {
+        return 1;
+    }
+    return (info->effects & _PyJIT_EFFECT_writes) != 0 &&
+           _PyJitOp_WritesField(op, _PyJIT_FIELD_Frame_slots);
+}
+
+int
+_PyJitIR_InsWritesNonFrame(const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    if (op == _PyJIT_OP_own_Close) {
+        return _PyJitClose_MayInvokeDealloc(ins);
+    }
+    if (_PyJitOp_MayRelease(op)) {
+        return 1;
+    }
+    if (_PyJitOp_IsTplSlot(op)) {
+        return 0;
+    }
+    if (_PyJitOp_IsRawMem(op)) {
+        return _PyJitOp_IsStore(op);
+    }
+    if (_PyJitOp_IsFieldOp(op)) {
+        return _PyJitOp_IsStore(op) && ins->field != _PyJIT_FIELD_Frame_slots;
+    }
+    return (_PyJit_Ops[op].effects & _PyJIT_EFFECT_writes) != 0;
+}
+
+int
+_PyJitIR_InsWritesRaw(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsRawMem(op)) {
+        if (!_PyJitOp_IsStore(op)) {
+            return 0;
+        }
+        if (ir != NULL && ins->nargs >= 1) {
+            _PyJitRef root = _PyJitIR_ObjectRoot(ir, _PyJitIR_Operands(ir, ins)[0]);
+            if (root < ir->nins && ir->ins[root].op == _PyJIT_OP_trace_Slot) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if ((info->effects & _PyJIT_EFFECT_runs_python) != 0) {
+        return 1;
+    }
     return info->writes_through == 0 &&
-           (info->effects & _PyJIT_EFFECT_runs_python) != 0 &&
-           _PyJit_Fields[f].is_init &&
-           _PyJit_Fields[f].shape == _PyJIT_SHAPE_SCALAR;
+           (_PyJitOp_WritesField(op, _PyJIT_FIELD_ByteArray_start) ||
+            _PyJitOp_WritesField(op, _PyJIT_FIELD_MemoryView_buf));
+}
+
+_PyJitInsnEffects
+_PyJitIR_InsEffects(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    uint8_t may_exit = (uint8_t)(ins->snap != _PyJIT_NO_SNAP);
+    if (info->pure || (info->effects == 0 && !info->frame_args &&
+                       !info->binds_args && !info->dead_frame &&
+                       op != _PyJIT_OP_frame_DrainFinalizers))
+    {
+        return (_PyJitInsnEffects){0, 0, 0, may_exit, may_exit};
+    }
+
+    _PyJitInsnEffects out = {0, 0, 0, may_exit, may_exit};
+    uint16_t flags = _PyJIT_IEFF_NONE;
+
+    if (op == _PyJIT_OP_own_Close) {
+        out.may_dealloc = (uint8_t)(_PyJitClose_MayInvokeDealloc(ins) != 0);
+        out.may_drain = (uint8_t)(
+            (ins->imm & (_PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC)) == 0);
+    }
+    else {
+        out.may_dealloc = (uint8_t)((info->effects & _PyJIT_EFFECT_releases) != 0);
+        out.may_drain = (uint8_t)(info->reentry >= _PyJIT_REENTRY_DRAINS ||
+                                  op == _PyJIT_OP_frame_DrainFinalizers);
+    }
+
+    if ((info->effects & _PyJIT_EFFECT_raises) != 0) {
+        flags |= _PyJIT_IEFF_RAISES;
+    }
+    if ((info->effects & _PyJIT_EFFECT_allocates) != 0) {
+        flags |= _PyJIT_IEFF_ALLOCATES;
+    }
+    if ((info->effects & (_PyJIT_EFFECT_runs_python |
+                          _PyJIT_EFFECT_polls |
+                          _PyJIT_EFFECT_switches_frame)) != 0 ||
+        out.may_drain || out.may_dealloc)
+    {
+        flags |= _PyJIT_IEFF_RUNS_PYTHON;
+    }
+    if (_PyJitIR_InsMayReadFrame(ir, ins)) {
+        flags |= _PyJIT_IEFF_READS_FRAME;
+        out.observes_frame = 1;
+    }
+    if (_PyJitIR_InsMayWriteFrame(ir, ins)) {
+        flags |= _PyJIT_IEFF_WRITES_FRAME;
+    }
+    if (_PyJitIR_InsWritesNonFrame(ins)) {
+        flags |= _PyJIT_IEFF_WRITES_NON_FRAME;
+    }
+    if (_PyJitIR_InsWritesRaw(ir, ins)) {
+        flags |= _PyJIT_IEFF_WRITES_RAW;
+    }
+
+    out.flags = flags;
+    return out;
+}
+
+const uint16_t _PyJit_RawAliasItemFields[_PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT] = {
+    _PyJIT_FIELD_List_items,
+    _PyJIT_FIELD_Tuple_items,
+    _PyJIT_FIELD_InlineValues_values,
+};
+
+static int
+is_raw_alias_item_field(uint16_t field)
+{
+    for (int i = 0; i < _PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT; i++) {
+        if (_PyJit_RawAliasItemFields[i] == field) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+ranges_may_overlap(int64_t off_a, uint8_t width_a, int64_t off_b, uint8_t width_b)
+{
+    if (width_a == 0 || width_b == 0) {
+        return 1;
+    }
+    return off_a < off_b + (int64_t)width_b && off_b < off_a + (int64_t)width_a;
+}
+
+int
+_PyJitIR_InsMayOverwrite(const _PyJitIR *ir, _PyJitRef ref,
+                         const _PyJitMemAccess *access)
+{
+    if (ir == NULL || access == NULL || ref >= ir->nins) {
+        return 1;
+    }
+    const _PyJitIns *ins = &ir->ins[ref];
+    if (ins->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ins)) {
+        return 0;
+    }
+
+    _PyJitMemAccess ma;
+    int is_store = _PyJitIR_MemAccess(ir, ref, &ma) && ma.role >= _PyJIT_MEM_STORE;
+
+    if (access->kind == _PyJIT_MEMKIND_FIELD) {
+        if (_PyJitField_IsImmutable(access->field)) {
+            return 0;
+        }
+        if (is_store) {
+            if (ma.kind == _PyJIT_MEMKIND_FIELD) {
+                if (ma.field != access->field) {
+                    return 0;
+                }
+                if (ma.base == access->base) {
+                    if (ma.index == _PyJIT_NO_REF && access->index == _PyJIT_NO_REF) {
+                        if (ma.width == 0 || access->width == 0) {
+                            return ma.offset == access->offset && ma.width == access->width;
+                        }
+                        return ranges_may_overlap(ma.offset, ma.width,
+                                                  access->offset, access->width);
+                    }
+                    return 1;
+                }
+                return _PyJitIR_RootsMayAlias(ir, _PyJitIR_ObjectRoot(ir, ma.base),
+                                              _PyJitIR_ObjectRoot(ir, access->base));
+            }
+            /* RAW store vs FIELD access */
+            _PyJitRef root = _PyJitIR_ObjectRoot(ir, ma.base);
+            if (root < ir->nins && ir->ins[root].op == _PyJIT_OP_trace_Slot) {
+                return 0;
+            }
+            if (_PyJitIR_ClassifyRawAccess(ir, &ma, ref) == _PyJIT_RAWMEM_DATA_BUF) {
+                return 0;
+            }
+            if (access->field == _PyJIT_FIELD_Frame_slots) {
+                return ptr_may_alias_frame_slots(ir, ma.base, 0);
+            }
+            return 1;
+        }
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        if (!writes_field(info, access->field) ||
+            _PyJitOp_SkipsInitField(info, access->field))
+        {
+            return 0;
+        }
+        if (info->writes_through) {
+            _PyJitRef obj = _PyJitIR_Operands(ir, ins)[info->writes_through - 1];
+            return obj == access->base ||
+                   _PyJitIR_RootsMayAlias(ir, _PyJitIR_ObjectRoot(ir, obj),
+                                          _PyJitIR_ObjectRoot(ir, access->base));
+        }
+        return 1;
+    }
+
+    if (access->kind == _PyJIT_MEMKIND_RAW) {
+        if (access->base < ir->nins &&
+            ir->ins[access->base].op == _PyJIT_OP_trace_Slot)
+        {
+            if (!is_store || ma.kind != _PyJIT_MEMKIND_RAW) {
+                return 0;
+            }
+            _PyJitRef root = _PyJitIR_ObjectRoot(ir, ma.base);
+            if (root != access->base) {
+                return 0;
+            }
+            if (ma.base == access->base) {
+                return ranges_may_overlap(ma.offset, ma.width,
+                                          access->offset, access->width);
+            }
+            return 1;
+        }
+        if (is_store) {
+            if (ma.kind == _PyJIT_MEMKIND_RAW) {
+                _PyJitRef root = _PyJitIR_ObjectRoot(ir, ma.base);
+                if (root < ir->nins && ir->ins[root].op == _PyJIT_OP_trace_Slot) {
+                    return 0;
+                }
+                if (ma.base == access->base) {
+                    return ranges_may_overlap(ma.offset, ma.width,
+                                              access->offset, access->width);
+                }
+                return 1;
+            }
+            /* FIELD store vs RAW access: only container item buffers can alias. */
+            if (!is_raw_alias_item_field(ma.field)) {
+                return 0;
+            }
+            return _PyJitIR_RootsMayAlias(ir, _PyJitIR_ObjectRoot(ir, ma.base),
+                                          _PyJitIR_ObjectRoot(ir, access->base));
+        }
+        _PyJitInsnEffects ie = _PyJitIR_InsEffects(ir, ins);
+        if ((ie.flags & _PyJIT_IEFF_WRITES_RAW) != 0) {
+            return 1;
+        }
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        for (int i = 0; i < _PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT; i++) {
+            uint16_t f = _PyJit_RawAliasItemFields[i];
+            if (writes_field(info, f) && !_PyJitOp_SkipsInitField(info, f)) {
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    return 1;
 }
 
 int
 _PyJitIR_MayWrite(const _PyJitIR *ir, uint32_t k, const _PyTraceAccess *a)
 {
     const _PyJitIns *ins = &ir->ins[k];
+    if (ins->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ins)) {
+        return 0;
+    }
     _PyJitMemAccess ma;
     if (_PyJitIR_MemAccess(ir, (_PyJitRef)k, &ma) && ma.role >= _PyJIT_MEM_STORE) {
         if (ma.kind == _PyJIT_MEMKIND_FIELD) {
@@ -138,10 +638,16 @@ _PyJitIR_MayWrite(const _PyJitIR *ir, uint32_t k, const _PyTraceAccess *a)
             return _PyJitIR_MayAlias(ir, &w, a);
         }
         _PyJitRef root = _PyJitIR_ObjectRoot(ir, ma.base);
-        return root >= ir->nins || ir->ins[root].op != _PyJIT_OP_trace_Slot;
+        if (root < ir->nins && ir->ins[root].op == _PyJIT_OP_trace_Slot) {
+            return 0;
+        }
+        if (_PyJitIR_ClassifyRawAccess(ir, &ma, k) == _PyJIT_RAWMEM_DATA_BUF) {
+            return 0;
+        }
+        return 1;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    if (!writes_field(info, a->field) || skips_init_field(info, a->field)) {
+    if (!writes_field(info, a->field) || _PyJitOp_SkipsInitField(info, a->field)) {
         return 0;
     }
     if (info->writes_through) {

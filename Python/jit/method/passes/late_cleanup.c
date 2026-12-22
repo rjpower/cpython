@@ -16,23 +16,6 @@
 #include "opt.h"
 
 static int
-mj_late_op_is_commutative(uint16_t op)
-{
-    switch (op) {
-        case _PyJIT_OP_arith_Add:
-        case _PyJIT_OP_arith_Mul:
-        case _PyJIT_OP_arith_Or:
-        case _PyJIT_OP_arith_Xor:
-        case _PyJIT_OP_arith_SameBool:
-        case _PyJIT_OP_arith_AddDoubles:
-        case _PyJIT_OP_arith_MulDoubles:
-            return 1;
-        default:
-            return 0;
-    }
-}
-
-static int
 mj_late_op_can_cse(const _PyJitIns *ins)
 {
     uint16_t op = ins->op;
@@ -75,7 +58,7 @@ mj_late_ins_equal(const _PyJitIR *ir, const _PyJitIns *a, const _PyJitIns *b)
     if (oa[0] == ob[0] && oa[1] == ob[1]) {
         return 1;
     }
-    return mj_late_op_is_commutative(a->op) && oa[0] == ob[1] && oa[1] == ob[0];
+    return _PyJitOp_IsCommutative(a->op) && oa[0] == ob[1] && oa[1] == ob[0];
 }
 
 #define MJ_LATE_MAX_FIELDS 64

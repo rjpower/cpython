@@ -180,6 +180,7 @@ enum {
     _PyJIT_ASPECT_LINK_WRITER      = 1u << 10,
     _PyJIT_ASPECT_INLINE_CASES     = 1u << 11,
     _PyJIT_ASPECT_RESTARTABLE      = 1u << 12,
+    _PyJIT_ASPECT_COMMUTATIVE      = 1u << 13,
 };
 
 /* The effects of rop_catalog.Effect, in its order */
@@ -1147,6 +1148,41 @@ _PyJitOp_IsLinkWriter(uint16_t op)
 }
 
 static inline int
+_PyJitOp_IsCommutative(uint16_t op)
+{
+    return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_COMMUTATIVE) != 0;
+}
+
+static inline const _PyJitOpLegality *
+_PyJitOp_Legality(uint16_t op)
+{
+    return &_PyJit_OpLegality[op];
+}
+
+static inline int
+_PyJitOp_IsLegal(uint16_t op, uint8_t mode, uint8_t stage)
+{
+    if (op >= _PyJIT_OP_COUNT) {
+        return 0;
+    }
+    const _PyJitOpLegality *leg = &_PyJit_OpLegality[op];
+    return (leg->allowed_modes & mode) != 0 &&
+           (leg->allowed_stages & stage) != 0;
+}
+
+/* Scalar fields marked `init` in layouts.rop are immutable after object
+ * publication, so wholesale runs_python calls (which conservatively set all
+ * write bits) cannot mutate them on any already-live object. */
+static inline int
+_PyJitOp_SkipsInitField(const _PyJitOpInfo *info, uint16_t field)
+{
+    return info->writes_through == 0 &&
+           (info->effects & _PyJIT_EFFECT_runs_python) != 0 &&
+           _PyJit_Fields[field].is_init &&
+           _PyJit_Fields[field].shape == _PyJIT_SHAPE_SCALAR;
+}
+
+static inline int
 _PyJitOp_WritesField(uint16_t op, uint16_t field)
 {
     return (_PyJit_Ops[op].writes[field / 64] &
@@ -1507,6 +1543,66 @@ PyAPI_FUNC(_PyJitRef) _PyJitIR_StoredValue(const _PyJitIR *ir, uint32_t k);
 PyAPI_FUNC(int) _PyJitIR_MayAlias(const _PyJitIR *ir, const _PyTraceAccess *a,
                                     const _PyTraceAccess *b);
 
+/* Instruction-sensitive effect flags refining static _PyJit_Ops /
+ * _PyJit_OpEffectAspects descriptors per instruction (e.g. own.Close
+ * SAFE_DEALLOC/NODRAIN flags, raw-memory frame offsets, and new_frame bases). */
+typedef enum {
+    _PyJIT_IEFF_NONE             = 0,
+    _PyJIT_IEFF_READS_FRAME      = 1u << 0,
+    _PyJIT_IEFF_WRITES_FRAME     = 1u << 1,
+    _PyJIT_IEFF_WRITES_NON_FRAME = 1u << 2,
+    _PyJIT_IEFF_WRITES_RAW       = 1u << 3,
+    _PyJIT_IEFF_RUNS_PYTHON      = 1u << 4,
+    _PyJIT_IEFF_RAISES           = 1u << 5,
+    _PyJIT_IEFF_ALLOCATES        = 1u << 6,
+} _PyJitInsnEffectFlags;
+
+typedef struct {
+    uint16_t flags;          /* _PyJitInsnEffectFlags bitmask */
+    uint8_t  may_dealloc;    /* may invoke C tp_dealloc (refines own.Close) */
+    uint8_t  may_drain;      /* may drain finalizer queue (refines own.Close) */
+    uint8_t  may_exit;       /* ins->snap != _PyJIT_NO_SNAP */
+    uint8_t  observes_frame; /* may_exit || (_PyJIT_IEFF_READS_FRAME) */
+} _PyJitInsnEffects;
+
+/* Provenance class for raw memory accesses (mem.{Load,Store}{8,16,32,64}). */
+typedef enum {
+    _PyJIT_RAWMEM_UNKNOWN       = 0,
+    _PyJIT_RAWMEM_IMMUTABLE     = 1, /* MemoryView.{format,shape,strides}, array.ob_descr */
+    _PyJIT_RAWMEM_CONTAINER_HDR = 2, /* arrayobject.{ob_size,ob_item} */
+    _PyJIT_RAWMEM_DATA_BUF      = 3, /* MemoryView.buf, ByteArray.start, array.ob_item data */
+} _PyJitRawMemClass;
+
+/* Compute instruction-sensitive effects for `ins` (optional `ir` enables
+ * pointer-provenance and base-frame non-aliasing refinement). */
+PyAPI_FUNC(_PyJitInsnEffects) _PyJitIR_InsEffects(const _PyJitIR *ir,
+                                                  const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_InsMayReadFrame(const _PyJitIR *ir,
+                                         const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_InsMayWriteFrame(const _PyJitIR *ir,
+                                          const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_InsWritesNonFrame(const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_InsWritesRaw(const _PyJitIR *ir,
+                                      const _PyJitIns *ins);
+
+/* True if SSA pointer `r` may alias the current frame's Frame.slots[] array. */
+PyAPI_FUNC(int) _PyJitIR_PtrMayAliasFrameSlots(const _PyJitIR *ir, _PyJitRef r);
+
+/* Classify raw memory access `ma` at instruction `ins_k` by pointer provenance. */
+PyAPI_FUNC(int) _PyJitIR_ClassifyRawAccess(const _PyJitIR *ir,
+                                           const _PyJitMemAccess *ma,
+                                           uint32_t ins_k);
+
+/* Container item-array fields that raw memory operations may alias
+ * (List.items, Tuple.items, InlineValues.values). */
+#define _PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT 3
+PyAPI_DATA(const uint16_t) _PyJit_RawAliasItemFields[_PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT];
+
+/* Instruction-sensitive overwrite check: returns 1 if instruction `ref` may
+ * overwrite the memory location described by `access` (field or raw), else 0. */
+PyAPI_FUNC(int) _PyJitIR_InsMayOverwrite(const _PyJitIR *ir, _PyJitRef ref,
+                                         const _PyJitMemAccess *access);
+
 /* Whether instruction k may write the memory of access a: a field op's
  * store, or an op whose table entry writes a's field */
 PyAPI_FUNC(int) _PyJitIR_MayWrite(const _PyJitIR *ir, uint32_t k,
@@ -1551,9 +1647,12 @@ PyAPI_FUNC(int64_t) _PyJitFrameKeys_FieldKey(const _PyJitFrameKeys *fk,
 
 /* Structural verification flags for _PyJitIR_VerifyBlockStruct() */
 enum {
-    _PyJIT_VERIFY_LINEAR = 1u << 0,   // whole linear trace (allows trace.Phi backedge)
-    _PyJIT_VERIFY_METHOD = 1u << 1,   // method-JIT basic block (no trace-only control ops)
-    _PyJIT_VERIFY_KERNEL = 1u << 2,   // frameless kernel form (allows test_only ops)
+    _PyJIT_VERIFY_LINEAR          = 1u << 0, // whole linear trace (allows trace.Phi backedge)
+    _PyJIT_VERIFY_METHOD          = 1u << 1, // method-JIT basic block (no trace-only control ops)
+    _PyJIT_VERIFY_KERNEL          = 1u << 2, // frameless kernel form (allows test_only ops)
+    _PyJIT_VERIFY_STAGE_EXPANDED  = 1u << 3, // post-expansion stage legality
+    _PyJIT_VERIFY_STAGE_OPTIMIZED = 1u << 4, // post-optimization stage legality
+    _PyJIT_VERIFY_STAGE_CODEGEN   = 1u << 5, // pre-codegen stage legality
 };
 
 /* Verify block-level SSA structure, op/field bounds, arity, operand and
@@ -1646,6 +1745,14 @@ _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
 {
     assert(ir->ins[k].op == _PyJIT_OP_trace_Phi);
     ir->operands[ir->ins[k].args + 1] = back;
+}
+
+/* Whether trace.Flush instruction k, whose snapshot is s, stores home. */
+static inline int
+_PyJitIR_InsFlushStores(const _PyJitIR *ir, uint32_t k,
+                        const _PyJitSnap *s, const _PyJitHome *home)
+{
+    return _PyJitIR_FlushStores(ir, (int)_PyJitV_trace_Flush_of(ir, k).window, s, home);
 }
 
 #ifdef __cplusplus

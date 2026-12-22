@@ -164,9 +164,46 @@ def check_registers(lo: LowerRow, report) -> None:
         seen.add(r)
 
 
+def check_arch_coverage(program: Program) -> None:
+    """Build-time coverage guardrail: assert every `machine` op has exactly
+    one `lower` row for every supported target in TARGETS, and every `lower`
+    row names a declared `machine` op on a supported target."""
+    machines = machine_rows(program)
+    lowers = lower_rows(program)
+    if not machines and not lowers:
+        return
+    machine_ops: set[str] = set()
+    for m in machines:
+        if m.op in machine_ops:
+            raise ValueError(f"duplicate machine row for {m.op}")
+        machine_ops.add(m.op)
+    per_target: dict[str, set[str]] = {t: set() for t in TARGETS}
+    for lo in lowers:
+        if lo.target not in per_target:
+            raise ValueError(f"{lo.op}: unsupported lower target {lo.target!r}")
+        if lo.op not in machine_ops:
+            raise ValueError(f"{lo.op}: `lower {lo.target}` has no matching `machine` row")
+        if lo.op in per_target[lo.target]:
+            raise ValueError(f"{lo.op}: duplicate `lower {lo.target}` row")
+        per_target[lo.target].add(lo.op)
+    for target in TARGETS:
+        missing = sorted(machine_ops - per_target[target])
+        if missing:
+            raise ValueError(
+                f"target {target} missing `lower` rows for {len(missing)} machine op(s): "
+                f"{', '.join(missing[:5])}"
+            )
+        if len(per_target[target]) != len(machine_ops):
+            raise ValueError(
+                f"target {target} has {len(per_target[target])} lower rows, "
+                f"expected {len(machine_ops)}"
+            )
+
+
 # Generation
 
 def write_machine(out: TextIO, program: Program, sources: list[str]) -> None:
+    check_arch_coverage(program)
     write_header(__file__, sources, out)
     out.write("/* What the backend of every target needs of each machine op "
               "(lib/machine.rop),\n * included by Python/trace_backend.c */\n\n")
@@ -204,6 +241,7 @@ def register_bit(target: str, name: str) -> tuple[str, str]:
 
 def _write_target(out: TextIO, program: Program, sources: list[str],
                   target: str, label: str, rop_name: str, c_path: str) -> None:
+    check_arch_coverage(program)
     write_header(__file__, sources, out)
     out.write(f"/* What the {label} target adds to each machine op (lib/{rop_name}): the family\n"
               f" * function that lowers it and the fixed registers it writes, included by\n"

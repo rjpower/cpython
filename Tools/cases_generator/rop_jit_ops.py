@@ -168,6 +168,36 @@ class Aspect(enum.IntFlag):
     LINK_WRITER = 1 << 10
     INLINE_CASES = 1 << 11
     RESTARTABLE = 1 << 12
+    COMMUTATIVE = 1 << 13
+
+
+class ModeMask(enum.IntFlag):
+    """Compilation modes where an op may legally appear (_PyJitModeMask)."""
+    METHOD = 1 << 0
+    TRACE = 1 << 1
+    KERNEL = 1 << 2
+    ALL = METHOD | TRACE | KERNEL
+
+
+class StageMask(enum.IntFlag):
+    """Pipeline stages where an op may legally appear (_PyJitStageMask)."""
+    EXPANDED = 1 << 0
+    OPTIMIZED = 1 << 1
+    CODEGEN = 1 << 2
+    ALL = EXPANDED | OPTIMIZED | CODEGEN
+
+
+class VerifierFlag(enum.IntFlag):
+    """Compact per-op structural verifier flags (_PyJitVerifierFlags)."""
+    NONE = 0
+    NO_LOWERING = 1 << 0
+    REQUIRES_SNAP = 1 << 1
+    REQUIRES_FRAME = 1 << 2
+    TEST_ONLY = 1 << 3
+    METHOD_ONLY = 1 << 4
+    FIELD_OP = 1 << 5
+    RAW_MEM = 1 << 6
+    CONCRETE_REP = 1 << 7
 
 
 MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
@@ -209,7 +239,8 @@ INLINE_CASES_OPS = frozenset(("frame.Unobserved", "fb.PolyShape",
 
 
 def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
-               test_only: bool, restartable: bool = False) -> Aspect:
+               test_only: bool, restartable: bool = False,
+               commutative: bool = False) -> Aspect:
     bits = Aspect(0)
     has_cases = len(cases) > 1
     if name == "trace.Guard" or has_cases:
@@ -238,7 +269,47 @@ def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
         bits |= Aspect.INLINE_CASES
     if restartable:
         bits |= Aspect.RESTARTABLE
+    if commutative:
+        bits |= Aspect.COMMUTATIVE
     return bits
+
+
+def op_legality(name: str, lowering: Lowering, test_only: bool,
+                mem_kind: MemKind, aspects: Aspect) -> tuple[ModeMask, StageMask, VerifierFlag]:
+    """Compute (allowed_modes, allowed_stages, verifier_flags) for an op."""
+    if test_only:
+        modes = ModeMask.KERNEL
+    elif Aspect.METHOD_ONLY in aspects:
+        modes = ModeMask.METHOD
+    else:
+        modes = ModeMask.ALL
+        if Aspect.METHOD_FORBIDDEN in aspects or lowering is Lowering.NONE:
+            modes &= ~ModeMask.METHOD
+        if Aspect.KERNEL_FORBIDDEN in aspects:
+            modes &= ~ModeMask.KERNEL
+
+    stages = StageMask.ALL if lowering is not Lowering.NONE else (
+        StageMask.EXPANDED | StageMask.OPTIMIZED
+    )
+
+    vflags = VerifierFlag.NONE
+    if lowering is Lowering.NONE:
+        vflags |= VerifierFlag.NO_LOWERING
+    if Aspect.NEEDS_SNAP in aspects:
+        vflags |= VerifierFlag.REQUIRES_SNAP
+    if Aspect.KERNEL_FORBIDDEN in aspects:
+        vflags |= VerifierFlag.REQUIRES_FRAME
+    if test_only:
+        vflags |= VerifierFlag.TEST_ONLY
+    if Aspect.METHOD_ONLY in aspects:
+        vflags |= VerifierFlag.METHOD_ONLY
+    if mem_kind is MemKind.FIELD:
+        vflags |= VerifierFlag.FIELD_OP
+    if mem_kind is MemKind.RAW:
+        vflags |= VerifierFlag.RAW_MEM
+    if Aspect.CONCRETE_REP in aspects:
+        vflags |= VerifierFlag.CONCRETE_REP
+    return modes, stages, vflags
 
 
 EFFECT_BITS = {e: 1 << i for i, e in enumerate(Effect)}
@@ -1071,6 +1142,9 @@ class Entry:
     mem_kind: MemKind = MemKind.NONE
     mem_width: int = 0
     aspects: Aspect = Aspect(0)
+    allowed_modes: ModeMask = ModeMask(0)
+    allowed_stages: StageMask = StageMask(0)
+    verifier_flags: VerifierFlag = VerifierFlag.NONE
 
     def __post_init__(self) -> None:
         if self.reentry is None:
@@ -1080,9 +1154,14 @@ class Entry:
         object.__setattr__(self, "mem_role", role)
         object.__setattr__(self, "mem_kind", kind)
         object.__setattr__(self, "mem_width", width)
-        object.__setattr__(self, "aspects",
-                           op_aspects(self.name, self.cases, self.effects,
-                                      self.test_only, self.restartable))
+        aspects = op_aspects(self.name, self.cases, self.effects,
+                             self.test_only, self.restartable, self.commutative)
+        object.__setattr__(self, "aspects", aspects)
+        modes, stages, vflags = op_legality(self.name, self.lowering, self.test_only,
+                                            kind, aspects)
+        object.__setattr__(self, "allowed_modes", modes)
+        object.__setattr__(self, "allowed_stages", stages)
+        object.__setattr__(self, "verifier_flags", vflags)
 
 
 def field_index(program: Program) -> dict[str, int]:
@@ -1526,6 +1605,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                              held=held_case(call), **contract))
         calls.append(call)
     check_names(entries)
+    check_coverage(entries, require_machine=False)
     return entries, calls, refused
 
 
@@ -1617,6 +1697,69 @@ def check_names(entries: list[Entry]) -> None:
                 raise OpNamesError(f"{e.name}: {name!r} is no name a view can hold")
             if every.count(name) > 1:
                 raise OpNamesError(f"{e.name}: the name {name!r} is used twice")
+
+
+def check_coverage(entries: list[Entry], require_machine: bool = True) -> None:
+    """Build-time coverage guardrail: verify every op in the table carries an
+    explicit, internally consistent effect, commutativity, and stage/mode
+    legality contract."""
+    seen: set[str] = set()
+    for e in entries:
+        if not e.name:
+            raise ContractError("empty op name in JIT op table")
+        if e.name in seen:
+            raise ContractError(f"{e.name}: duplicate op in JIT op table")
+        seen.add(e.name)
+        if not isinstance(e.lowering, Lowering):
+            raise ContractError(f"{e.name}: invalid lowering {e.lowering!r}")
+        if not e.allowed_modes:
+            raise ContractError(f"{e.name}: empty allowed_modes contract")
+        if not e.allowed_stages:
+            raise ContractError(f"{e.name}: empty allowed_stages contract")
+        if e.lowering is Lowering.NONE:
+            if ModeMask.METHOD in e.allowed_modes and (
+                require_machine or Aspect.METHOD_ONLY not in e.aspects
+            ):
+                raise ContractError(f"{e.name}: unlowered op cannot allow METHOD mode")
+            if StageMask.CODEGEN in e.allowed_stages:
+                raise ContractError(f"{e.name}: unlowered op cannot allow CODEGEN stage")
+        elif StageMask.CODEGEN not in e.allowed_stages:
+            raise ContractError(f"{e.name}: lowered op must allow CODEGEN stage")
+        if e.test_only and e.allowed_modes is not ModeMask.KERNEL:
+            raise ContractError(f"{e.name}: test_only op must allow KERNEL mode only")
+        if Aspect.METHOD_ONLY in e.aspects:
+            if e.allowed_modes is not ModeMask.METHOD:
+                raise ContractError(f"{e.name}: METHOD_ONLY op must allow METHOD mode only")
+            if Aspect.METHOD_FORBIDDEN in e.aspects or e.test_only:
+                raise ContractError(f"{e.name}: conflicting METHOD_ONLY and forbidden/test_only")
+        if Aspect.METHOD_FORBIDDEN in e.aspects and ModeMask.METHOD in e.allowed_modes:
+            raise ContractError(f"{e.name}: METHOD_FORBIDDEN op cannot allow METHOD mode")
+        if Aspect.KERNEL_FORBIDDEN in e.aspects and ModeMask.KERNEL in e.allowed_modes:
+            raise ContractError(f"{e.name}: KERNEL_FORBIDDEN op cannot allow KERNEL mode")
+        if any(not isinstance(eff, Effect) for eff in e.effects):
+            raise ContractError(f"{e.name}: non-Effect value in effects {e.effects!r}")
+        want_reentry = reentry_class(e.effects, e.frame_args, e.nodrain)
+        if e.reentry is not want_reentry:
+            raise ContractError(f"{e.name}: reentry {e.reentry} != {want_reentry}")
+        if e.pure and (
+            e.effects or e.reentry in (Reentry.DRAINS, Reentry.PYTHON) or e.spends
+        ):
+            raise ContractError(f"{e.name}: pure op cannot declare effects, drain/python reentry, or spends")
+        if (Aspect.COMMUTATIVE in e.aspects) != e.commutative:
+            raise ContractError(f"{e.name}: COMMUTATIVE aspect out of sync with Entry.commutative")
+        if e.commutative:
+            if not e.pure or len(e.args) != 2 or len(e.cases) != 1 or e.args[0] is not e.args[1]:
+                raise ContractError(
+                    f"{e.name}: commutative op must be pure, 2 identical-rep args, 1 result case"
+                )
+        if Effect.runs_python in e.effects and (
+            e.writes is not ALL_FIELDS or e.reentry is not Reentry.PYTHON
+        ):
+            raise ContractError(f"{e.name}: runs_python op must write ALL_FIELDS with PYTHON reentry")
+        if e.mem_role is MemRole.LOAD and Effect.reads not in e.effects:
+            raise ContractError(f"{e.name}: memory load op must declare reads effect")
+        if e.mem_role in (MemRole.STORE, MemRole.INIT) and Effect.writes not in e.effects:
+            raise ContractError(f"{e.name}: memory store/init op must declare writes effect")
 
 
 def allocator_set(program: Program, lay: Layout | None) -> str | None:
@@ -1794,6 +1937,7 @@ def fields(program: Program) -> list[tuple[Layout, LayoutField]]:
 def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
     entries, _, _ = table(program)
+    check_coverage(entries, require_machine=True)
     out.write("#ifndef Py_INTERNAL_JIT_OPS_H\n#define Py_INTERNAL_JIT_OPS_H\n\n"
               "/* The ops a trace may hold and the fields its field ops name\n"
               " * (Tools/cases_generator/rop_jit_ops.py) */\n\n"
@@ -1820,6 +1964,34 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "    _PyJIT_EFF_NEEDS_DRAIN_AFTER    = 1u << 3,\n"
               "};\n"
               "PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];\n\n"
+              "/* Stage-aware op legality table (3 bytes/op; Tools/cases_generator/rop_jit_ops.py) */\n"
+              "typedef enum {\n"
+              "    _PyJIT_MODE_METHOD = 1u << 0,\n"
+              "    _PyJIT_MODE_TRACE  = 1u << 1,\n"
+              "    _PyJIT_MODE_KERNEL = 1u << 2,\n"
+              "} _PyJitModeMask;\n\n"
+              "typedef enum {\n"
+              "    _PyJIT_STAGE_EXPANDED  = 1u << 0,\n"
+              "    _PyJIT_STAGE_OPTIMIZED = 1u << 1,\n"
+              "    _PyJIT_STAGE_CODEGEN   = 1u << 2,\n"
+              "} _PyJitStageMask;\n\n"
+              "typedef enum {\n"
+              "    _PyJIT_VFLAG_NONE           = 0,\n"
+              "    _PyJIT_VFLAG_NO_LOWERING    = 1u << 0,\n"
+              "    _PyJIT_VFLAG_REQUIRES_SNAP  = 1u << 1,\n"
+              "    _PyJIT_VFLAG_REQUIRES_FRAME = 1u << 2,\n"
+              "    _PyJIT_VFLAG_TEST_ONLY      = 1u << 3,\n"
+              "    _PyJIT_VFLAG_METHOD_ONLY    = 1u << 4,\n"
+              "    _PyJIT_VFLAG_FIELD_OP       = 1u << 5,\n"
+              "    _PyJIT_VFLAG_RAW_MEM        = 1u << 6,\n"
+              "    _PyJIT_VFLAG_CONCRETE_REP   = 1u << 7,\n"
+              "} _PyJitVerifierFlags;\n\n"
+              "typedef struct {\n"
+              "    uint8_t allowed_modes;\n"
+              "    uint8_t allowed_stages;\n"
+              "    uint8_t verifier_flags;\n"
+              "} _PyJitOpLegality;\n\n"
+              "PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];\n\n"
               "/* The most operands, cases and test facts of any op, and the words of\n"
               " * a field bitset */\n"
               f"#define _PyJIT_MAX_ARGS {max(len(e.args) for e in entries)}\n"
@@ -2015,6 +2187,34 @@ def aspects_text(aspects: Aspect) -> str:
     return " | ".join(bits) if bits else "0"
 
 
+def modes_text(modes: ModeMask) -> str:
+    bits = [f"_PyJIT_MODE_{m.name}" for m in (
+        ModeMask.METHOD, ModeMask.TRACE, ModeMask.KERNEL
+    ) if m in modes]
+    return " | ".join(bits) if bits else "0"
+
+
+def stages_text(stages: StageMask) -> str:
+    bits = [f"_PyJIT_STAGE_{s.name}" for s in (
+        StageMask.EXPANDED, StageMask.OPTIMIZED, StageMask.CODEGEN
+    ) if s in stages]
+    return " | ".join(bits) if bits else "0"
+
+
+def vflags_text(vflags: VerifierFlag) -> str:
+    bits = [f"_PyJIT_VFLAG_{f.name}" for f in (
+        VerifierFlag.NO_LOWERING,
+        VerifierFlag.REQUIRES_SNAP,
+        VerifierFlag.REQUIRES_FRAME,
+        VerifierFlag.TEST_ONLY,
+        VerifierFlag.METHOD_ONLY,
+        VerifierFlag.FIELD_OP,
+        VerifierFlag.RAW_MEM,
+        VerifierFlag.CONCRETE_REP,
+    ) if f in vflags]
+    return " | ".join(bits) if bits else "_PyJIT_VFLAG_NONE"
+
+
 def effects_text(effects: frozenset[Effect]) -> str:
     bits = [f"_PyJIT_EFFECT_{e.name}" for e in Effect if e in effects]
     return " | ".join(bits) if bits else "0"
@@ -2033,6 +2233,7 @@ def sets_text(sets: str | None) -> str:
 def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
     entries, calls, refused = table(program)
+    check_coverage(entries, require_machine=True)
     recipes = {c for call in calls if isinstance(call, RowCall)
                for k, c in enumerate(call.ctypes) if call.structs & (1 << k)}
     out.write("\n/* The structs that calls pass and return by value (rop_jit_ops.BY_VALUE,\n"
@@ -2092,6 +2293,12 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     out.write("};\n\nconst uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {\n")
     for ename, ea in eff_aspects_list:
         out.write(f"    [{op_id(ename)}] = {eff_aspects_text(ea)},\n")
+    out.write("};\n\nstatic_assert(sizeof(_PyJitOpLegality) == 3, "
+              "\"_PyJitOpLegality must stay compact (3 bytes per op)\");\n"
+              "const _PyJitOpLegality _PyJit_OpLegality[_PyJIT_OP_COUNT] = {\n")
+    for e in entries:
+        out.write(f"    [{op_id(e.name)}] = {{{modes_text(e.allowed_modes)}, "
+                  f"{stages_text(e.allowed_stages)}, {vflags_text(e.verifier_flags)}}},\n")
     out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_jit_ops.fact_implies) */\n"
               "const _PyJitFactInfo _PyJit_Facts[_PyJIT_FACT_COUNT] = {\n")

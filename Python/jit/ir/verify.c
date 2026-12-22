@@ -242,13 +242,6 @@ snap_call_word(const _PyJitIR *ir, const _PyJitSnap *s)
     return &code->_co_exec->words[f->word];
 }
 
-/* Whether trace.Flush k, whose snapshot is s, stores home. */
-static int
-flush_stores(const _PyJitIR *ir, uint32_t k, const _PyJitSnap *s, const _PyJitHome *home)
-{
-    return _PyJitIR_FlushStores(ir, (int)_PyJitV_trace_Flush_of(ir, k).window, s, home);
-}
-
 /* A call of class FRAME reads the homes of its call's window through the
  * frame: in its snapshot, if it has one, each of them is committed (a
  * window flush or a flush of every frame stored it).  A window flush names
@@ -330,7 +323,9 @@ flush_step(flush_state *fs, const _PyJitIR *ir, uint32_t k)
                 const _PyJitHome *home = &ir->homes[s->homes + h];
                 /* A window or frame flush leaves the dirty homes it does
                  * not store. */
-                if (home->restore != _PyJIT_RESTORE_KEEP && !flush_stores(ir, k, s, home)) {
+                if (home->restore != _PyJIT_RESTORE_KEEP &&
+                    !_PyJitIR_InsFlushStores(ir, k, s, home))
+                {
                     continue;
                 }
                 int64_t key = _PyJitFrameKeys_HomeKey(&fs->fk, ir, s, home);
@@ -642,6 +637,15 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
     int is_linear = (flags & _PyJIT_VERIFY_LINEAR) != 0;
     int is_method = (flags & _PyJIT_VERIFY_METHOD) != 0;
     int is_kernel = (flags & _PyJIT_VERIFY_KERNEL) != 0;
+    uint8_t mode = is_method ? _PyJIT_MODE_METHOD
+                   : (is_kernel ? _PyJIT_MODE_KERNEL : _PyJIT_MODE_TRACE);
+    uint8_t stage = _PyJIT_STAGE_EXPANDED;
+    if ((flags & _PyJIT_VERIFY_STAGE_CODEGEN) != 0) {
+        stage = _PyJIT_STAGE_CODEGEN;
+    }
+    else if ((flags & _PyJIT_VERIFY_STAGE_OPTIMIZED) != 0) {
+        stage = _PyJIT_STAGE_OPTIMIZED;
+    }
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTrace_Work.steps++;
         const _PyJitIns *ins = &ir->ins[k];
@@ -652,35 +656,40 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             return fail(msg, size, "%%%u: operand range out of bounds", k);
         }
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+        const _PyJitOpLegality *leg = _PyJitOp_Legality(ins->op);
         /* The structure check reads every op alike, by operand position:
          * a view of an op whose operand count is wrong would assert. */
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
-        if (info->test_only && !is_kernel) {
-            return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form",
-                        k, info->name);
-        }
-        if (is_kernel && _PyJitOp_IsKernelForbidden(ins->op)) {
-            return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
-                        info->name);
-        }
-        if (is_method) {
-            if (_PyJitOp_IsMethodForbidden(ins->op)) {
+        if ((leg->allowed_modes & mode) == 0) {
+            if ((leg->verifier_flags & _PyJIT_VFLAG_TEST_ONLY) != 0 && !is_kernel) {
+                return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form",
+                            k, info->name);
+            }
+            if (is_kernel && (leg->verifier_flags & _PyJIT_VFLAG_REQUIRES_FRAME) != 0) {
+                return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
+                            info->name);
+            }
+            if (!is_method && (leg->verifier_flags & _PyJIT_VFLAG_METHOD_ONLY) != 0) {
+                return fail(msg, size, "%%%u: %s is only allowed in a method-JIT block",
+                            k, info->name);
+            }
+            if (is_method && (leg->verifier_flags & _PyJIT_VFLAG_NO_LOWERING) != 0) {
+                return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
+            }
+            if (is_method) {
                 return fail(msg, size, "%%%u: %s is not allowed in a method-JIT block",
                             k, info->name);
             }
-            if (info->lowering == _PyJIT_LOWER_NONE) {
-                return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
-            }
+            return fail(msg, size, "%%%u: %s is not legal in mode 0x%x", k, info->name, mode);
         }
-        if (!is_method && _PyJitOp_IsMethodOnly(ins->op)) {
-            return fail(msg, size, "%%%u: %s is only allowed in a method-JIT block",
-                        k, info->name);
+        if ((leg->allowed_stages & stage) == 0) {
+            return fail(msg, size, "%%%u: %s is not legal at stage 0x%x", k, info->name, stage);
         }
         if (_PyJitOp_IsTplSlot(ins->op) && ins->imm < 0) {
             return fail(msg, size, "%%%u: %s has negative slot %lld",
                         k, info->name, (long long)ins->imm);
         }
-        if (_PyJitOp_IsRawMem(ins->op)) {
+        if ((leg->verifier_flags & _PyJIT_VFLAG_RAW_MEM) != 0) {
             if (ins->imm < INT32_MIN || ins->imm > INT32_MAX) {
                 return fail(msg, size, "%%%u: %s offset %lld out of 32-bit range",
                             k, info->name, (long long)ins->imm);
@@ -698,7 +707,7 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
                 }
             }
         }
-        int field_op = _PyJitOp_IsFieldOp(ins->op);
+        int field_op = (leg->verifier_flags & _PyJIT_VFLAG_FIELD_OP) != 0;
         if (field_op && ins->field >= _PyJIT_FIELD_COUNT) {
             return fail(msg, size, "%%%u: no field %u", k, ins->field);
         }
@@ -752,7 +761,7 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
         /* Its rep is the one its op declares (a constant, a kernel's
          * argument, a template spill load, and a raw 64-bit load state their
          * own concrete rep; a phi's is checked against its operands above). */
-        if (_PyJitOp_HasConcreteRep(ins->op)) {
+        if ((leg->verifier_flags & _PyJIT_VFLAG_CONCRETE_REP) != 0) {
             if (ins->rep == _PyJIT_REP_NONE || ins->rep == _PyJIT_REP_ANY) {
                 return fail(msg, size, "%%%u: %s needs a concrete rep", k, info->name);
             }
@@ -767,7 +776,9 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             ins->own != _PyJIT_OWN_NONE) {
             return fail(msg, size, "%%%u: an unboxed phi claims an ownership", k);
         }
-        if (_PyJitOp_NeedsSnap(ins->op) && ins->snap == _PyJIT_NO_SNAP) {
+        if ((leg->verifier_flags & _PyJIT_VFLAG_REQUIRES_SNAP) != 0 &&
+            ins->snap == _PyJIT_NO_SNAP)
+        {
             return fail(msg, size, "%%%u: %s needs a snapshot", k, info->name);
         }
         if (!is_method && ins->snap != _PyJIT_NO_SNAP && ins->snap >= ir->nsnaps) {
@@ -780,7 +791,8 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
 static int
 verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
 {
-    unsigned vflags = _PyJIT_VERIFY_LINEAR | (ir->kernel ? _PyJIT_VERIFY_KERNEL : 0);
+    unsigned vflags = _PyJIT_VERIFY_LINEAR | _PyJIT_VERIFY_STAGE_EXPANDED |
+                      (ir->kernel ? _PyJIT_VERIFY_KERNEL : 0);
     if (_PyJitIR_VerifyBlockStruct(ir, vflags, msg, size) < 0) {
         return -1;
     }
@@ -850,7 +862,7 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
              * action to run there. */
             for (uint32_t h = 0; ins->op == _PyJIT_OP_trace_Flush && h < s->nhomes; h++) {
                 uint8_t restore = ir->homes[s->homes + h].restore;
-                if (flush_stores(ir, k, s, &ir->homes[s->homes + h]) &&
+                if (_PyJitIR_InsFlushStores(ir, k, s, &ir->homes[s->homes + h]) &&
                     restore != _PyJIT_RESTORE_STORE && restore != _PyJIT_RESTORE_DUP) {
                     return fail(msg, size, "%%%u: trace.Flush stores home s%u, which is "
                                 "not a word", k, (unsigned)ir->homes[s->homes + h].slot);

@@ -71,69 +71,92 @@ typedef enum {
     MJ_TERM_EW_ALLOC_RESULT, /* ALLOC_INIT: succ[0] defines result_slot, succ[1] none */
 } MJTermEdgeWriteKind;
 
+/* Exhaustive SSA ref-layout descriptor for every MJTermKind enumerator.
+ * Declared alongside successor/effect metadata in MJ_TERM_TABLE so adding a
+ * terminator kind without declaring its SSA ref layout is a compile error. */
+typedef enum {
+    MJ_REFS_NONE = 0,
+    MJ_REFS_BRANCH,
+    MJ_REFS_CASES,
+    MJ_REFS_TAKE_ARGS,
+    MJ_REFS_ALLOC_INIT,
+    MJ_REFS_GEN_SUSPEND,
+    MJ_REFS_GEN_RETURN,
+    MJ_REFS_EXIT_DISPATCH,
+} MJTermRefLayout;
+
+#define MJ_TERM_ROW_8(X, kind, name, skind, smin, smax, eff, ew, lowered, refs) \
+    X(kind, name, skind, smin, smax, eff, ew, lowered)
+#define MJ_TERM_ROW_9(X, kind, name, skind, smin, smax, eff, ew, lowered, refs) \
+    X(kind, name, skind, smin, smax, eff, ew, lowered, refs)
+
 /* Canonical X-macro table covering every MJTermKind enumerator.
- * X(kind, name, succ_kind, nsucc_min, nsucc_max, effects, edge_write, lowered_before_emit) */
-#define MJ_TERM_LIST(X)                                                       \
-    X(MJ_TERM_NONE,           "none",           MJ_TERM_SUCC_FIXED, 0, 0,     \
+ * ROW(X, kind, name, succ_kind, nsucc_min, nsucc_max, effects, edge_write,
+ *     lowered_before_emit, ref_layout) */
+#define MJ_TERM_TABLE(ROW, X)                                                 \
+    ROW(X, MJ_TERM_NONE,           "none",           MJ_TERM_SUCC_FIXED, 0, 0,\
       0u,                                                                     \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_JUMP,           "jump",           MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_JUMP,           "jump",           MJ_TERM_SUCC_FIXED, 1, 1,\
       0u,                                                                     \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_BRANCH,         "branch",         MJ_TERM_SUCC_FIXED, 2, 2,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_BRANCH,         "branch",         MJ_TERM_SUCC_FIXED, 2, 2,\
       0u,                                                                     \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_CASES,          "cases",          MJ_TERM_SUCC_CASES, 1,        \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_BRANCH)                                     \
+    ROW(X, MJ_TERM_CASES,          "cases",          MJ_TERM_SUCC_CASES, 1,   \
       MJ_MAX_CASES,                                                           \
       MJ_TE_DYNAMIC_CALL,                                                     \
-      MJ_TERM_EW_CASES, 1)                                                    \
-    X(MJ_TERM_JUMP_WARM,      "jump_warm",      MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TERM_EW_CASES, 1, MJ_REFS_CASES)                                     \
+    ROW(X, MJ_TERM_JUMP_WARM,      "jump_warm",      MJ_TERM_SUCC_FIXED, 1, 1,\
       MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT,                                      \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_TAKE_ARGS,      "take_args",      MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_TAKE_ARGS,      "take_args",      MJ_TERM_SUCC_FIXED, 1, 1,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_CALLER,                                  \
-      MJ_TERM_EW_NONE, 1)                                                     \
-    X(MJ_TERM_SPEND_ARGS,     "spend_args",     MJ_TERM_SUCC_FIXED, 1, 1,     \
+      MJ_TERM_EW_NONE, 1, MJ_REFS_TAKE_ARGS)                                  \
+    ROW(X, MJ_TERM_SPEND_ARGS,     "spend_args",     MJ_TERM_SUCC_FIXED, 1, 1,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_MAY_DEALLOC,                 \
-      MJ_TERM_EW_NONE, 1)                                                     \
-    X(MJ_TERM_ALLOC_INIT,     "alloc_init",     MJ_TERM_SUCC_FIXED, 2, 2,     \
+      MJ_TERM_EW_NONE, 1, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_ALLOC_INIT,     "alloc_init",     MJ_TERM_SUCC_FIXED, 2, 2,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
       MJ_TE_MAY_RAISE | MJ_TE_ALLOCATES | MJ_TE_MAY_DEALLOC,                  \
-      MJ_TERM_EW_ALLOC_RESULT, 1)                                             \
-    X(MJ_TERM_MATERIALIZE,    "materialize",    MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_ALLOC_RESULT, 1, MJ_REFS_ALLOC_INIT)                         \
+    ROW(X, MJ_TERM_MATERIALIZE,    "materialize",    MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
       MJ_TE_MAY_DEOPT | MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME |              \
       MJ_TE_READS_TPL,                                                        \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_GEN_SUSPEND,    "gen_suspend",    MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_GEN_SUSPEND,    "gen_suspend",    MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
       MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME,                                 \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_GEN_RETURN,     "gen_return",     MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_GEN_SUSPEND)                                \
+    ROW(X, MJ_TERM_GEN_RETURN,     "gen_return",     MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
       MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME,                                 \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_EXIT_INTERPRET, "exit_interpret", MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_GEN_RETURN)                                 \
+    ROW(X, MJ_TERM_EXIT_INTERPRET, "exit_interpret", MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT | MJ_TE_LEAVES_FRAME |                \
       MJ_TE_PURE_EXIT,                                                        \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_EXIT_MISS,      "exit_miss",      MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_EXIT_MISS,      "exit_miss",      MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT | MJ_TE_LEAVES_FRAME |                \
       MJ_TE_PURE_EXIT,                                                        \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_EXIT_RAISE,     "exit_raise",     MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_EXIT_RAISE,     "exit_raise",     MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_MAY_RAISE | MJ_TE_MAY_DEOPT |                   \
       MJ_TE_LEAVES_FRAME | MJ_TE_PURE_EXIT,                                   \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_EXIT_REDIRECT,  "exit_redirect",  MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_EXIT_REDIRECT,  "exit_redirect",  MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_MAY_DEOPT | MJ_TE_LEAVES_FRAME |                \
       MJ_TE_PURE_EXIT,                                                        \
-      MJ_TERM_EW_NONE, 0)                                                     \
-    X(MJ_TERM_EXIT_DISPATCH,  "exit_dispatch",  MJ_TERM_SUCC_FIXED, 0, 0,     \
+      MJ_TERM_EW_NONE, 0, MJ_REFS_NONE)                                       \
+    ROW(X, MJ_TERM_EXIT_DISPATCH,  "exit_dispatch",  MJ_TERM_SUCC_FIXED, 0, 0,\
       MJ_TE_READS_ALL | MJ_TE_WRITES_ALL | MJ_TE_RUNS_PYTHON |                \
       MJ_TE_MAY_DEOPT | MJ_TE_MAY_DEALLOC | MJ_TE_LEAVES_FRAME |              \
       MJ_TE_READS_TPL,                                                        \
-      MJ_TERM_EW_NONE, 0)
+      MJ_TERM_EW_NONE, 0, MJ_REFS_EXIT_DISPATCH)
+
+#define MJ_TERM_LIST(X)    MJ_TERM_TABLE(MJ_TERM_ROW_8, X)
+#define MJ_TERM_LIST_EX(X) MJ_TERM_TABLE(MJ_TERM_ROW_9, X)
 
 #define MJ_TERM_COUNT ((int)MJ_TERM_EXIT_DISPATCH + 1)
 
@@ -379,50 +402,107 @@ typedef struct MJMatChain {
     uint16_t inner_vframe_off;
 } MJMatChain;
 
+/* Map every MJTermKind to its MJTermRefLayout via an exhaustive switch
+ * expanded from MJ_TERM_LIST_EX (no default:, so -Wswitch catches any
+ * MJTermKind missing a ref-layout declaration). */
+static inline MJTermRefLayout
+mj_term_ref_layout(MJTermKind term)
+{
+    switch (term) {
+#define MJ_TERM_REF_LAYOUT_CASE(kind, tname, skind, smin, smax, eff, ew, lowered, refs) \
+        case (kind): return (refs);
+        MJ_TERM_LIST_EX(MJ_TERM_REF_LAYOUT_CASE)
+#undef MJ_TERM_REF_LAYOUT_CASE
+    }
+    assert(0 && "unhandled MJTermKind");
+    return MJ_REFS_NONE;
+}
+
+/* Single exhaustive switch over MJTermRefLayout (no default: fallback) shared
+ * by mutable mj_block_term_refs() and const-correct MJTermUseIter. */
+#define MJ_TERM_VISIT_REFS(b, EMIT)                                           \
+    do {                                                                      \
+        switch (mj_term_ref_layout((b)->term)) {                              \
+            case MJ_REFS_NONE:                                                \
+                break;                                                        \
+            case MJ_REFS_BRANCH:                                              \
+                EMIT((b)->u.branch.cond);                                     \
+                break;                                                        \
+            case MJ_REFS_CASES:                                               \
+                for (int _ti = 0; _ti < (b)->u.cases.call_nargs; _ti++) {     \
+                    EMIT((b)->u.cases.call_args[_ti]);                        \
+                }                                                             \
+                if ((b)->u.cases.call_out_slot != _PyJIT_NO_REF) {            \
+                    EMIT((b)->u.cases.call_out_slot);                         \
+                }                                                             \
+                break;                                                        \
+            case MJ_REFS_TAKE_ARGS:                                           \
+                EMIT((b)->u.take_args.child);                                 \
+                EMIT((b)->u.take_args.dst_off);                               \
+                EMIT((b)->u.take_args.first);                                 \
+                EMIT((b)->u.take_args.count);                                 \
+                break;                                                        \
+            case MJ_REFS_ALLOC_INIT:                                          \
+                EMIT((b)->u.alloc_init.cls);                                  \
+                break;                                                        \
+            case MJ_REFS_GEN_SUSPEND:                                         \
+                EMIT((b)->u.gen_suspend.value);                               \
+                break;                                                        \
+            case MJ_REFS_GEN_RETURN:                                          \
+                EMIT((b)->u.gen_return.value);                                \
+                break;                                                        \
+            case MJ_REFS_EXIT_DISPATCH:                                       \
+                EMIT((b)->u.dispatch.frame);                                  \
+                if ((b)->u.dispatch.pc != _PyJIT_NO_REF) {                    \
+                    EMIT((b)->u.dispatch.pc);                                 \
+                }                                                             \
+                break;                                                        \
+        }                                                                     \
+    } while (0)
+
 /* Collect pointers to every live SSA _PyJitRef slot owned by b's terminator.
- * Single source of truth across passes/opt.c and passes/pea.c so no pass can
- * silently omit a terminator kind (such as MJ_TERM_ALLOC_INIT). */
+ * Single source of truth across Method-JIT passes, derived exhaustively from
+ * MJ_TERM_LIST_EX's MJ_REFS_* column. */
 static inline int
 mj_block_term_refs(MJBlock *b, _PyJitRef **out)
 {
     int n = 0;
-    switch (b->term) {
-        case MJ_TERM_BRANCH:
-            out[n++] = &b->u.branch.cond;
-            break;
-        case MJ_TERM_CASES:
-            for (int i = 0; i < b->u.cases.call_nargs; i++) {
-                out[n++] = &b->u.cases.call_args[i];
-            }
-            if (b->u.cases.call_out_slot != _PyJIT_NO_REF) {
-                out[n++] = &b->u.cases.call_out_slot;
-            }
-            break;
-        case MJ_TERM_TAKE_ARGS:
-            out[n++] = &b->u.take_args.child;
-            out[n++] = &b->u.take_args.dst_off;
-            out[n++] = &b->u.take_args.first;
-            out[n++] = &b->u.take_args.count;
-            break;
-        case MJ_TERM_ALLOC_INIT:
-            out[n++] = &b->u.alloc_init.cls;
-            break;
-        case MJ_TERM_GEN_SUSPEND:
-            out[n++] = &b->u.gen_suspend.value;
-            break;
-        case MJ_TERM_GEN_RETURN:
-            out[n++] = &b->u.gen_return.value;
-            break;
-        case MJ_TERM_EXIT_DISPATCH:
-            out[n++] = &b->u.dispatch.frame;
-            if (b->u.dispatch.pc != _PyJIT_NO_REF) {
-                out[n++] = &b->u.dispatch.pc;
-            }
-            break;
-        default:
-            break;
-    }
+#define MJ_TERM_EMIT_PTR(slot) (out[n++] = &(slot))
+    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_PTR);
+#undef MJ_TERM_EMIT_PTR
+    assert(n <= MJ_MAX_TERM_REFS);
     return n;
+}
+
+/* Const-correct pull iterator over the SSA _PyJitRef values read by b's
+ * terminator, backed by the same exhaustive MJ_TERM_VISIT_REFS dispatch. */
+typedef struct {
+    _PyJitRef refs[MJ_MAX_TERM_REFS];
+    uint8_t   index;
+    uint8_t   count;
+} MJTermUseIter;
+
+static inline MJTermUseIter
+mj_term_uses(const MJBlock *b)
+{
+    MJTermUseIter it;
+    it.index = 0;
+    it.count = 0;
+#define MJ_TERM_EMIT_VAL(slot) (it.refs[it.count++] = (slot))
+    MJ_TERM_VISIT_REFS(b, MJ_TERM_EMIT_VAL);
+#undef MJ_TERM_EMIT_VAL
+    assert(it.count <= MJ_MAX_TERM_REFS);
+    return it;
+}
+
+static inline int
+mj_term_use_next(MJTermUseIter *it, _PyJitRef *out)
+{
+    if (it->index < it->count) {
+        *out = it->refs[it->index++];
+        return 1;
+    }
+    return 0;
 }
 
 static inline void
@@ -447,10 +527,10 @@ mj_erase_ins(_PyJitIR *ir, uint32_t k)
 static inline int
 mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
 {
-    _PyJitRef *refs[MJ_MAX_TERM_REFS];
-    int n = mj_block_term_refs((MJBlock *)b, refs);
-    for (int i = 0; i < n; i++) {
-        if (*refs[i] == r) {
+    MJTermUseIter it = mj_term_uses(b);
+    _PyJitRef tr;
+    while (mj_term_use_next(&it, &tr)) {
+        if (tr == r) {
             return 1;
         }
     }

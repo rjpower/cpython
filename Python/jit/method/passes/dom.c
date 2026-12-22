@@ -297,42 +297,16 @@ _PyMethodOpt_CallMayMutateHeap(uint16_t op)
 }
 
 static void
-mj_mark_term_uses(const MJBlock *b, uint32_t *uses, uint32_t nins)
+mj_mark_term_uses(MJBlock *b, uint32_t *uses, uint32_t nins)
 {
-#define MJ_USE(r) do { if ((r) < nins) uses[(r)]++; } while (0)
-    switch (b->term) {
-        case MJ_TERM_BRANCH:
-            MJ_USE(b->u.branch.cond);
-            break;
-        case MJ_TERM_CASES:
-            for (int i = 0; i < b->u.cases.call_nargs; i++) {
-                MJ_USE(b->u.cases.call_args[i]);
-            }
-            MJ_USE(b->u.cases.call_out_slot);
-            break;
-        case MJ_TERM_TAKE_ARGS:
-            MJ_USE(b->u.take_args.child);
-            MJ_USE(b->u.take_args.dst_off);
-            MJ_USE(b->u.take_args.first);
-            MJ_USE(b->u.take_args.count);
-            break;
-        case MJ_TERM_ALLOC_INIT:
-            MJ_USE(b->u.alloc_init.cls);
-            break;
-        case MJ_TERM_GEN_SUSPEND:
-            MJ_USE(b->u.gen_suspend.value);
-            break;
-        case MJ_TERM_GEN_RETURN:
-            MJ_USE(b->u.gen_return.value);
-            break;
-        case MJ_TERM_EXIT_DISPATCH:
-            MJ_USE(b->u.dispatch.frame);
-            MJ_USE(b->u.dispatch.pc);
-            break;
-        default:
-            break;
+    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+    int nt = mj_block_term_refs(b, trefs);
+    for (int i = 0; i < nt; i++) {
+        _PyJitRef r = *trefs[i];
+        if (r < nins) {
+            uses[r]++;
+        }
     }
-#undef MJ_USE
 }
 
 void
@@ -350,15 +324,13 @@ _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b)
     memset(uses, 0, (size_t)nins * sizeof(uint32_t));
     mj_mark_term_uses(b, uses, nins);
     for (uint32_t k = 0; k < nins; k++) {
-        const _PyJitIns *ins = &ir->ins[k];
-        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-        for (int i = 0; i < ins->nargs; i++) {
-            if (a[i] < nins) {
-                uses[a[i]]++;
+        JitUseIter uit;
+        JitUse u;
+        _PyJitUseIter_Init(&uit, ir, k);
+        while (_PyJitUseIter_Next(&uit, &u)) {
+            if (u.value < nins) {
+                uses[u.value]++;
             }
-        }
-        if (ins->keeper < nins) {
-            uses[ins->keeper]++;
         }
     }
     for (int32_t k = (int32_t)nins - 1; k >= 0; k--) {
@@ -377,14 +349,13 @@ _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b)
             (info->effects & ~_PyJIT_EFFECT_reads) != 0) {
             continue;
         }
-        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-        for (int i = 0; i < ins->nargs; i++) {
-            if (a[i] < nins && uses[a[i]] > 0) {
-                uses[a[i]]--;
+        JitUseIter uit;
+        JitUse u;
+        _PyJitUseIter_Init(&uit, ir, (uint32_t)k);
+        while (_PyJitUseIter_Next(&uit, &u)) {
+            if (u.value < nins && uses[u.value] > 0) {
+                uses[u.value]--;
             }
-        }
-        if (ins->keeper < nins && uses[ins->keeper] > 0) {
-            uses[ins->keeper]--;
         }
         mj_erase_ins(ir, (uint32_t)k);
     }

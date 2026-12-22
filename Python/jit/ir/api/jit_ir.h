@@ -491,6 +491,8 @@ typedef struct {
     uint8_t mem_width;      // bytes (1/2/4/8), or 0 for field-dependent / non-mem
     uint16_t aspects;       // _PyJIT_ASPECT_* bitmask
     uint8_t writes_heap;    // bitwise OR of _PyJitHeapClass across writes[]
+    uint8_t imm_kind;       // _PyJitOpImmKind
+    uint8_t ns;             // _PyJitOpNamespace
 } _PyJitOpInfo;
 
 /* A fact of a value (_PyJIT_FACT_*): its name in lib/facts.rop, the facts
@@ -578,9 +580,7 @@ PyAPI_DATA(const _PyJitExactInfo) _PyJit_ExactTypes[_PyJIT_EXACT_TYPES];
 static inline int
 _PyJitField_IsImmutable(uint16_t field)
 {
-    if (field >= _PyJIT_FIELD_COUNT) {
-        return 0;
-    }
+    if (field >= _PyJIT_FIELD_COUNT) { return 0; }
     const _PyJitFieldInfo *f = &_PyJit_Fields[field];
     return f->is_init && f->shape == _PyJIT_SHAPE_SCALAR &&
            !f->owned && f->rep != _PyJIT_REP_WORD;
@@ -1063,21 +1063,17 @@ static inline int
 _PyJitOp_MayRelease(uint16_t op)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    return op == _PyJIT_OP_own_Close ||
-           info->dead_frame != 0 ||
+    return op == _PyJIT_OP_own_Close || info->dead_frame != 0 ||
            info->reentry >= _PyJIT_REENTRY_DRAINS ||
-           (info->effects & (_PyJIT_EFFECT_releases |
-                             _PyJIT_EFFECT_runs_python |
-                             _PyJIT_EFFECT_allocates |
-                             _PyJIT_EFFECT_polls |
+           (info->effects & (_PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python |
+                             _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame)) != 0;
 }
 
 static inline int
 _PyJitOp_IsBlockPrelude(uint16_t op)
 {
-    return op == _PyJIT_OP_trace_Const ||
-           op == _PyJIT_OP_trace_Frame ||
+    return op == _PyJIT_OP_trace_Const || op == _PyJIT_OP_trace_Frame ||
            op == _PyJIT_OP_trace_Thread;
 }
 
@@ -1093,10 +1089,34 @@ _PyJitOp_NeedsSnap(uint16_t op)
     return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_NEEDS_SNAP) != 0;
 }
 
+static inline uint8_t
+_PyJitOp_ImmKind(uint16_t op)
+{
+    return _PyJit_Ops[op].imm_kind;
+}
+
+static inline uint8_t
+_PyJitOp_Namespace(uint16_t op)
+{
+    return _PyJit_Ops[op].ns;
+}
+
+/* True when op carries any semantic immediate (`imm_kind != _PyJIT_OP_IMM_NONE`). */
+static inline int
+_PyJitOp_HasAnyImm(uint16_t op)
+{
+    return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_HAS_IMM) != 0;
+}
+
+/* True when op's immediate is always printed in IR dumps (even when 0).
+ * Excludes optional-default-zero flag/window immediates (CLOSE_FLAGS,
+ * PHI_FLAGS, FLUSH_WINDOW). */
 static inline int
 _PyJitOp_HasImm(uint16_t op)
 {
-    return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_HAS_IMM) != 0;
+    uint8_t k = _PyJit_Ops[op].imm_kind;
+    return k != _PyJIT_OP_IMM_NONE && k != _PyJIT_OP_IMM_CLOSE_FLAGS &&
+           k != _PyJIT_OP_IMM_PHI_FLAGS && k != _PyJIT_OP_IMM_FLUSH_WINDOW;
 }
 
 static inline int
@@ -1162,12 +1182,22 @@ _PyJitOp_Legality(uint16_t op)
 static inline int
 _PyJitOp_IsLegal(uint16_t op, uint8_t mode, uint8_t stage)
 {
-    if (op >= _PyJIT_OP_COUNT) {
-        return 0;
-    }
-    const _PyJitOpLegality *leg = &_PyJit_OpLegality[op];
-    return (leg->allowed_modes & mode) != 0 &&
-           (leg->allowed_stages & stage) != 0;
+    return op < _PyJIT_OP_COUNT &&
+           (_PyJit_OpLegality[op].allowed_modes & mode) != 0 &&
+           (_PyJit_OpLegality[op].allowed_stages & stage) != 0;
+}
+
+static inline int
+_PyJitOp_InBitset(const uint64_t *bits, uint16_t op)
+{
+    return op < _PyJIT_OP_COUNT &&
+           (bits[op / 64u] & (UINT64_C(1) << (op % 64u))) != 0;
+}
+
+static inline int
+_PyJitOp_IsLowerable(uint16_t op)
+{
+    return _PyJitOp_InBitset(_PyJit_LegalOps_Lowerable, op);
 }
 
 /* Scalar fields marked `init` in layouts.rop are immutable after object
@@ -1176,17 +1206,14 @@ _PyJitOp_IsLegal(uint16_t op, uint8_t mode, uint8_t stage)
 static inline int
 _PyJitOp_SkipsInitField(const _PyJitOpInfo *info, uint16_t field)
 {
-    return info->writes_through == 0 &&
-           (info->effects & _PyJIT_EFFECT_runs_python) != 0 &&
-           _PyJit_Fields[field].is_init &&
-           _PyJit_Fields[field].shape == _PyJIT_SHAPE_SCALAR;
+    return info->writes_through == 0 && (info->effects & _PyJIT_EFFECT_runs_python) != 0 &&
+           _PyJit_Fields[field].is_init && _PyJit_Fields[field].shape == _PyJIT_SHAPE_SCALAR;
 }
 
 static inline int
 _PyJitOp_WritesField(uint16_t op, uint16_t field)
 {
-    return (_PyJit_Ops[op].writes[field / 64] &
-            (UINT64_C(1) << (field % 64))) != 0;
+    return (_PyJit_Ops[op].writes[field / 64] & (UINT64_C(1) << (field % 64))) != 0;
 }
 
 static inline int
@@ -1216,6 +1243,60 @@ _PyJitIR_Operands(const _PyJitIR *ir, const _PyJitIns *ins)
 /* Whether instruction k takes the owner of its operand i: own.Close, a
  * spent operand of a row, the value of a store into a field that owns */
 PyAPI_FUNC(int) _PyJitIR_Spends(const _PyJitIR *ir, uint32_t k, int i);
+
+/* ---- Shared const-correct instruction use iterator ---- */
+
+/* Canonical read-only iterator over every SSA reference an instruction
+ * directly uses: args[0..nargs-1] followed by ins->keeper whenever
+ * ins->keeper != _PyJIT_NO_REF. Shared across Method and Trace passes so no
+ * instruction-use walk can accidentally omit ins->keeper. Callers that also
+ * need snapshot/continuation references or mutable u.at pointers use
+ * _PyTraceUses below. */
+typedef enum {
+    _PyJIT_USE_ARG    = 0,
+    _PyJIT_USE_KEEPER = 1,
+} JitUseKind;
+
+typedef struct {
+    _PyJitRef value;
+    uint8_t   kind;      // JitUseKind
+    uint8_t   arg_index; // operand index for _PyJIT_USE_ARG, 0 for _PyJIT_USE_KEEPER
+} JitUse;
+
+typedef struct {
+    const _PyJitRef *args;
+    _PyJitRef        keeper;
+    uint8_t          nargs;
+    uint8_t          index;
+    uint8_t          keeper_done;
+} JitUseIter;
+
+static inline void
+_PyJitUseIter_Init(JitUseIter *it, const _PyJitIR *ir, uint32_t k)
+{
+    assert(ir != NULL && k < ir->nins);
+    const _PyJitIns *ins = &ir->ins[k];
+    *it = (JitUseIter){
+        &ir->operands[ins->args], ins->keeper, ins->nargs, 0,
+        (uint8_t)(ins->keeper == _PyJIT_NO_REF),
+    };
+}
+
+static inline int
+_PyJitUseIter_Next(JitUseIter *it, JitUse *out)
+{
+    if (it->index < it->nargs) {
+        uint8_t i = it->index++;
+        *out = (JitUse){it->args[i], _PyJIT_USE_ARG, i};
+        return 1;
+    }
+    if (!it->keeper_done) {
+        it->keeper_done = 1;
+        *out = (JitUse){it->keeper, _PyJIT_USE_KEEPER, 0};
+        return 1;
+    }
+    return 0;
+}
 
 /* ---- The walker ---- */
 
@@ -1304,33 +1385,26 @@ static inline void
 _PyTraceUses_Ins(_PyTraceUses *it, const _PyJitIR *ir, uint32_t k, unsigned roles)
 {
     const _PyJitIns *ins = &ir->ins[k];
-    it->ir = ir;
-    it->k = k;
-    it->i = 0;
-    it->snap = (roles & _PyTRACE_USES_SNAPSHOT) && ins->snap != _PyJIT_NO_SNAP
-               ? &ir->snaps[ins->snap] : NULL;
-    it->stage = (roles & _PyTRACE_USES_OPERANDS) ? _PyTRACE_USES_STAGE_ARGS
-                                                 : _PyTRACE_USES_STAGE_FRAMES;
+    *it = (_PyTraceUses){
+        ir, k,
+        (roles & _PyTRACE_USES_SNAPSHOT) && ins->snap != _PyJIT_NO_SNAP
+            ? &ir->snaps[ins->snap] : NULL,
+        (uint8_t)((roles & _PyTRACE_USES_OPERANDS) ? _PyTRACE_USES_STAGE_ARGS
+                                                   : _PyTRACE_USES_STAGE_FRAMES),
+        0,
+    };
 }
 
 static inline void
 _PyTraceUses_Snap(_PyTraceUses *it, const _PyJitIR *ir, uint16_t snap)
 {
-    it->ir = ir;
-    it->k = UINT32_MAX;
-    it->i = 0;
-    it->snap = &ir->snaps[snap];
-    it->stage = _PyTRACE_USES_STAGE_FRAMES;
+    *it = (_PyTraceUses){ir, UINT32_MAX, &ir->snaps[snap], _PyTRACE_USES_STAGE_FRAMES, 0};
 }
 
 static inline int
 _PyTraceUses_Yield(_PyTraceUse *u, _PyJitRef *at, uint8_t role, uint32_t index, int takes)
 {
-    u->value = *at;
-    u->role = role;
-    u->takes = (uint8_t)takes;
-    u->index = index;
-    u->at = at;
+    *u = (_PyTraceUse){*at, role, (uint8_t)takes, index, at};
     _PyTrace_Work.visits++;
     return 1;
 }
@@ -1498,25 +1572,14 @@ _PyJitIR_MemAccess(const _PyJitIR *ir, _PyJitRef k, _PyJitMemAccess *out)
         out->width = f->size;
         out->offset = f->offset;
     }
-    else if (f->shape == _PyJIT_SHAPE_INLINE) {
-        if (!indexed && ins->imm < 0) {
-            out->width = 0;
-            out->offset = f->offset;
-        }
-        else {
-            out->width = f->size;
-            out->offset = indexed ? f->offset : f->offset + ins->imm * (int64_t)f->size;
-        }
+    else if (!indexed && ins->imm < 0) {
+        out->width = f->shape == _PyJIT_SHAPE_INLINE ? 0 : 8;
+        out->offset = f->offset;
     }
     else {
-        if (!indexed && ins->imm < 0) {
-            out->width = 8;
-            out->offset = f->offset;
-        }
-        else {
-            out->width = f->size;
-            out->offset = indexed ? 0 : ins->imm * (int64_t)f->size;
-        }
+        int64_t base_off = f->shape == _PyJIT_SHAPE_INLINE ? f->offset : 0;
+        out->width = f->size;
+        out->offset = indexed ? base_off : base_off + ins->imm * (int64_t)f->size;
     }
     return 1;
 }

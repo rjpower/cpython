@@ -702,6 +702,39 @@ typedef enum {
     _PyJIT_FIELD_COUNT
 } _PyJitFieldId;
 
+/* Semantic immediate kinds (Tools/cases_generator/rop_jit_ops.py) */
+typedef enum {
+    _PyJIT_OP_IMM_NONE = 0,
+    _PyJIT_OP_IMM_CONSTANT_BITS = 1,
+    _PyJIT_OP_IMM_FIELD_AT = 2,
+    _PyJIT_OP_IMM_BYTE_OFFSET = 3,
+    _PyJIT_OP_IMM_TEMPLATE_SLOT = 4,
+    _PyJIT_OP_IMM_CASE_INDEX = 5,
+    _PyJIT_OP_IMM_CLOSE_FLAGS = 6,
+    _PyJIT_OP_IMM_PHI_FLAGS = 7,
+    _PyJIT_OP_IMM_FLUSH_WINDOW = 8,
+    _PyJIT_OP_IMM_STACK_SLOT_SIZE = 9,
+    _PyJIT_OP_IMM_FRAME_SKIP = 10,
+    _PyJIT_OP_IMM_KERNEL_INDEX = 11,
+    _PyJIT_OP_IMM_COUNT = 12,
+} _PyJitOpImmKind;
+
+/* Canonical 11 op namespaces (Tools/cases_generator/rop_jit_ops.py) */
+typedef enum {
+    _PyJIT_NS_ARITH = 0,
+    _PyJIT_NS_BUILTINS = 1,
+    _PyJIT_NS_CALL = 2,
+    _PyJIT_NS_FB = 3,
+    _PyJIT_NS_FRAME = 4,
+    _PyJIT_NS_MATH = 5,
+    _PyJIT_NS_MEM = 6,
+    _PyJIT_NS_OBJ = 7,
+    _PyJIT_NS_OWN = 8,
+    _PyJIT_NS_TRACE = 9,
+    _PyJIT_NS_VAL = 10,
+    _PyJIT_NS_COUNT = 11,
+} _PyJitOpNamespace;
+
 /* The facts of a value that a trace states (rop_jit_ops.Fact), and
  * their bits in a fact set; the subject of a case's fact that is its
  * payload; the facts of a value that owns no count */
@@ -742,12 +775,14 @@ typedef enum {
     _PyJIT_MODE_METHOD = 1u << 0,
     _PyJIT_MODE_TRACE  = 1u << 1,
     _PyJIT_MODE_KERNEL = 1u << 2,
+    _PyJIT_MODE_ALL    = _PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL,
 } _PyJitModeMask;
 
 typedef enum {
     _PyJIT_STAGE_EXPANDED  = 1u << 0,
     _PyJIT_STAGE_OPTIMIZED = 1u << 1,
     _PyJIT_STAGE_CODEGEN   = 1u << 2,
+    _PyJIT_STAGE_ALL       = _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN,
 } _PyJitStageMask;
 
 typedef enum {
@@ -769,6 +804,13 @@ typedef struct {
 } _PyJitOpLegality;
 
 PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];
+
+/* Compact IR-form legality bitsets (7 x uint64_t = 56 bytes each) */
+#define _PyJIT_OP_WORDS 7
+PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Method[_PyJIT_OP_WORDS];
+PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS];
+PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Kernel[_PyJIT_OP_WORDS];
+PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Lowerable[_PyJIT_OP_WORDS];
 
 /* The most operands, cases and test facts of any op, and the words of
  * a field bitset */

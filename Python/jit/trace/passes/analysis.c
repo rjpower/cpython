@@ -121,16 +121,29 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir)
     if (du->start == NULL) {
         return -1;
     }
+    JitUseIter uit;
+    JitUse iu;
     _PyTraceUses it;
     _PyTraceUse u;
     /* Count each value's uses into start[v + 1], sum, then fill, which
-     * moves each start to the next value's: shift back. */
+     * moves each start to the next value's: shift back. Instruction operand
+     * and keeper uses flow through the const-correct shared JitUseIter;
+     * snapshot/continuation uses follow via _PyTraceUses_Snap. */
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
-        while (_PyTraceUses_Next(&it, &u)) {
-            if (u.value < n) {
-                du->start[u.value + 1]++;
+        _PyJitUseIter_Init(&uit, ir, k);
+        while (_PyJitUseIter_Next(&uit, &iu)) {
+            _PyTrace_Work.visits++;
+            if (iu.value < n) {
+                du->start[iu.value + 1]++;
+            }
+        }
+        if (ir->ins[k].snap != _PyJIT_NO_SNAP) {
+            _PyTraceUses_Snap(&it, ir, ir->ins[k].snap);
+            while (_PyTraceUses_Next(&it, &u)) {
+                if (u.value < n) {
+                    du->start[u.value + 1]++;
+                }
             }
         }
     }
@@ -143,10 +156,26 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir)
     }
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
-        while (_PyTraceUses_Next(&it, &u)) {
-            if (u.value < n) {
-                du->uses[du->start[u.value]++] = (_PyTraceUseOf){k, u.role, u.takes};
+        const _PyJitIns *ins = &ir->ins[k];
+        int is_phi = (ins->op == _PyJIT_OP_trace_Phi);
+        _PyJitUseIter_Init(&uit, ir, k);
+        while (_PyJitUseIter_Next(&uit, &iu)) {
+            _PyTrace_Work.visits++;
+            if (iu.value < n) {
+                uint8_t role = iu.kind == _PyJIT_USE_KEEPER
+                               ? _PyTRACE_USE_KEEPER : _PyTRACE_USE_ARG;
+                uint8_t takes = (iu.kind == _PyJIT_USE_ARG &&
+                                 (is_phi || _PyJitIR_Spends(ir, k, (int)iu.arg_index)))
+                                ? 1u : 0u;
+                du->uses[du->start[iu.value]++] = (_PyTraceUseOf){k, role, takes};
+            }
+        }
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            _PyTraceUses_Snap(&it, ir, ins->snap);
+            while (_PyTraceUses_Next(&it, &u)) {
+                if (u.value < n) {
+                    du->uses[du->start[u.value]++] = (_PyTraceUseOf){k, u.role, u.takes};
+                }
             }
         }
     }

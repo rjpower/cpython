@@ -154,6 +154,129 @@ class MemKind(enum.IntEnum):
     TPL = 3         # trace.Tpl{Load,Store}
 
 
+class ImmediateKind(enum.IntEnum):
+    """Semantic kind of an instruction's `ins->imm` field (_PyJitOpImmKind).
+
+    Every op whose generated builder takes an `int64_t` immediate (`Entry.imm`
+    is not None) plus `own.Close` (optional packed drain/type/safe-dealloc
+    flags, default 0) maps to a distinct non-NONE kind; all other ops use NONE.
+    """
+    NONE = 0
+    CONSTANT_BITS = 1    # trace.Const (`value`)
+    FIELD_AT = 2         # obj.{Load,Store,Init}Field (`at`: const index or -1)
+    BYTE_OFFSET = 3      # mem.{Load,Store}{8,16,32,64}, mem.Prefetch (`offset`)
+    TEMPLATE_SLOT = 4    # trace.Tpl{Load,Store} (`slot`)
+    CASE_INDEX = 5       # multi-case ops (`ncase`)
+    CLOSE_FLAGS = 6      # own.Close (packed drain/type/safe-dealloc flags; 0 = default)
+    PHI_FLAGS = 7        # trace.Phi (`not_nan`; 0 = default)
+    FLUSH_WINDOW = 8     # trace.Flush (_PyTraceFlushKind `window`; 0 = default ALL)
+    STACK_SLOT_SIZE = 9  # trace.Slot (`size` in bytes)
+    FRAME_SKIP = 10      # frame.Allocate (`skip` leading zero-init count)
+    KERNEL_INDEX = 11    # trace.{Arg,Result} (`index`)
+
+
+class OpNamespace(enum.IntEnum):
+    """Canonical 11 JIT operation namespaces (_PyJitOpNamespace)."""
+    ARITH = 0
+    BUILTINS = 1
+    CALL = 2
+    FB = 3
+    FRAME = 4
+    MATH = 5
+    MEM = 6
+    OBJ = 7
+    OWN = 8
+    TRACE = 9
+    VAL = 10
+    UNKNOWN = 11
+
+
+OP_NAMESPACE_BY_PREFIX: dict[str, OpNamespace] = {
+    "arith": OpNamespace.ARITH,
+    "builtins": OpNamespace.BUILTINS,
+    "call": OpNamespace.CALL,
+    "fb": OpNamespace.FB,
+    "frame": OpNamespace.FRAME,
+    "math": OpNamespace.MATH,
+    "mem": OpNamespace.MEM,
+    "obj": OpNamespace.OBJ,
+    "own": OpNamespace.OWN,
+    "trace": OpNamespace.TRACE,
+    "val": OpNamespace.VAL,
+}
+
+
+class UnloweredReason(enum.Enum):
+    """Explicit classification for every `_PyJIT_LOWER_NONE` op."""
+    TRANSFER_ROW = "transfer_row"
+    INLINE_ONLY_PARAM = "inline_only_param"
+
+
+UNLOWERED_OPS: dict[str, UnloweredReason] = {
+    "frame.GeneratorReturn": UnloweredReason.TRANSFER_ROW,
+    "frame.GeneratorReturnEmpty": UnloweredReason.TRANSFER_ROW,
+    "frame.CompleteCall": UnloweredReason.TRANSFER_ROW,
+    "frame.JitWarm": UnloweredReason.TRANSFER_ROW,
+    "own.RetireFailedCall": UnloweredReason.INLINE_ONLY_PARAM,
+    "own.RetireSources": UnloweredReason.INLINE_ONLY_PARAM,
+    "frame.RotateHomes": UnloweredReason.INLINE_ONLY_PARAM,
+}
+
+# Immediate kinds whose 0 value is the canonical default (omitted in compact IR dumps).
+OPTIONAL_ZERO_IMM_KINDS = frozenset((
+    ImmediateKind.CLOSE_FLAGS,
+    ImmediateKind.PHI_FLAGS,
+    ImmediateKind.FLUSH_WINDOW,
+))
+
+# Single source of truth for non-CASE_INDEX immediate ops (22 ops: 21 builder-imm
+# ops + own.Close packed flags). Multi-case ops derive ImmediateKind.CASE_INDEX.
+OP_IMM_KINDS: dict[str, ImmediateKind] = {
+    "trace.Const": ImmediateKind.CONSTANT_BITS,
+    rop_layouts.LOAD_FIELD: ImmediateKind.FIELD_AT,
+    rop_layouts.STORE_FIELD: ImmediateKind.FIELD_AT,
+    rop_layouts.INIT_FIELD: ImmediateKind.FIELD_AT,
+    "mem.Load8": ImmediateKind.BYTE_OFFSET,
+    "mem.Load16": ImmediateKind.BYTE_OFFSET,
+    "mem.Load32": ImmediateKind.BYTE_OFFSET,
+    "mem.Load64": ImmediateKind.BYTE_OFFSET,
+    "mem.Store8": ImmediateKind.BYTE_OFFSET,
+    "mem.Store16": ImmediateKind.BYTE_OFFSET,
+    "mem.Store32": ImmediateKind.BYTE_OFFSET,
+    "mem.Store64": ImmediateKind.BYTE_OFFSET,
+    "mem.Prefetch": ImmediateKind.BYTE_OFFSET,
+    "trace.TplLoad": ImmediateKind.TEMPLATE_SLOT,
+    "trace.TplStore": ImmediateKind.TEMPLATE_SLOT,
+    "own.Close": ImmediateKind.CLOSE_FLAGS,
+    "trace.Phi": ImmediateKind.PHI_FLAGS,
+    "trace.Flush": ImmediateKind.FLUSH_WINDOW,
+    "trace.Slot": ImmediateKind.STACK_SLOT_SIZE,
+    FRAME_ALLOCATE: ImmediateKind.FRAME_SKIP,
+    "trace.Arg": ImmediateKind.KERNEL_INDEX,
+    "trace.Result": ImmediateKind.KERNEL_INDEX,
+}
+
+
+def op_namespace(name: str) -> OpNamespace:
+    prefix, sep, _ = name.partition(".")
+    if not sep:
+        return OpNamespace.UNKNOWN
+    return OP_NAMESPACE_BY_PREFIX.get(prefix, OpNamespace.UNKNOWN)
+
+
+def op_imm_kind(name: str, cases: tuple[Rep, ...]) -> ImmediateKind:
+    """Derive the canonical ImmediateKind for op `name` with `cases`."""
+    has_cases = len(cases) > 1
+    explicit = OP_IMM_KINDS.get(name)
+    if has_cases and explicit is not None:
+        raise ContractError(
+            f"{name}: multi-case op cannot also declare explicit immediate {explicit.name}"
+        )
+    if has_cases:
+        return ImmediateKind.CASE_INDEX
+    return explicit if explicit is not None else ImmediateKind.NONE
+
+
 class Aspect(enum.IntFlag):
     GUARD = 1 << 0
     RC = 1 << 1
@@ -219,10 +342,10 @@ MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
 RC_OPS = frozenset(("own.Dup", "own.Close"))
 SNAP_OPS = frozenset(("trace.Guard", "trace.PollGuard", "trace.Flush",
                       "trace.Exit", "trace.Link"))
-ALWAYS_IMM_OPS = frozenset(("trace.Const", "trace.TplLoad", "trace.TplStore",
-                            "mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
-                            "mem.Store8", "mem.Store16", "mem.Store32", "mem.Store64",
-                            "mem.Prefetch", FRAME_ALLOCATE))
+ALWAYS_IMM_OPS = frozenset(
+    name for name, kind in OP_IMM_KINDS.items()
+    if kind not in OPTIONAL_ZERO_IMM_KINDS
+)
 CONCRETE_REP_OPS = frozenset(("trace.TplLoad", "mem.Load64"))
 DCE_ROOT_OPS = frozenset(("trace.Guard", "trace.Loop", "trace.Phi",
                           "trace.Thread", "trace.Frame", "own.Dup",
@@ -237,19 +360,37 @@ LINK_WRITER_OPS = frozenset(("obj.TupleTrack",))
 INLINE_CASES_OPS = frozenset(("frame.Unobserved", "fb.PolyShape",
                               "fb.PolyInstance", "fb.PolyMethod"))
 
+# All 11 handwritten op-trait collections validated at generation time.
+HANDWRITTEN_TRAIT_SETS: dict[str, frozenset[str]] = {
+    "RC_OPS": RC_OPS,
+    "SNAP_OPS": SNAP_OPS,
+    "OP_IMM_KINDS": frozenset(OP_IMM_KINDS),
+    "CONCRETE_REP_OPS": CONCRETE_REP_OPS,
+    "DCE_ROOT_OPS": DCE_ROOT_OPS,
+    "PINNED_OPS": PINNED_OPS,
+    "METHOD_ONLY_OPS": METHOD_ONLY_OPS,
+    "METHOD_FORBIDDEN_OPS": METHOD_FORBIDDEN_OPS,
+    "KERNEL_FORBIDDEN_OPS": KERNEL_FORBIDDEN_OPS,
+    "LINK_WRITER_OPS": LINK_WRITER_OPS,
+    "INLINE_CASES_OPS": INLINE_CASES_OPS,
+}
+
 
 def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
                test_only: bool, restartable: bool = False,
-               commutative: bool = False) -> Aspect:
+               commutative: bool = False,
+               imm_kind: ImmediateKind | None = None) -> Aspect:
     bits = Aspect(0)
     has_cases = len(cases) > 1
+    if imm_kind is None:
+        imm_kind = op_imm_kind(name, cases)
     if name == "trace.Guard" or has_cases:
         bits |= Aspect.GUARD
     if name in RC_OPS:
         bits |= Aspect.RC
     if name in SNAP_OPS or has_cases:
         bits |= Aspect.NEEDS_SNAP
-    if name in ALWAYS_IMM_OPS or has_cases:
+    if imm_kind is not ImmediateKind.NONE:
         bits |= Aspect.HAS_IMM
     if name in CONCRETE_REP_OPS:
         bits |= Aspect.CONCRETE_REP
@@ -1145,6 +1286,9 @@ class Entry:
     allowed_modes: ModeMask = ModeMask(0)
     allowed_stages: StageMask = StageMask(0)
     verifier_flags: VerifierFlag = VerifierFlag.NONE
+    imm_kind: ImmediateKind = ImmediateKind.NONE
+    namespace: OpNamespace = OpNamespace.UNKNOWN
+    unlowered_reason: UnloweredReason | None = None
 
     def __post_init__(self) -> None:
         if self.reentry is None:
@@ -1154,8 +1298,14 @@ class Entry:
         object.__setattr__(self, "mem_role", role)
         object.__setattr__(self, "mem_kind", kind)
         object.__setattr__(self, "mem_width", width)
+        imm_kind = op_imm_kind(self.name, self.cases)
+        object.__setattr__(self, "imm_kind", imm_kind)
+        object.__setattr__(self, "namespace", op_namespace(self.name))
+        unlowered = UNLOWERED_OPS.get(self.name) if self.lowering is Lowering.NONE else None
+        object.__setattr__(self, "unlowered_reason", unlowered)
         aspects = op_aspects(self.name, self.cases, self.effects,
-                             self.test_only, self.restartable, self.commutative)
+                             self.test_only, self.restartable, self.commutative,
+                             imm_kind=imm_kind)
         object.__setattr__(self, "aspects", aspects)
         modes, stages, vflags = op_legality(self.name, self.lowering, self.test_only,
                                             kind, aspects)
@@ -1760,6 +1910,159 @@ def check_coverage(entries: list[Entry], require_machine: bool = True) -> None:
             raise ContractError(f"{e.name}: memory load op must declare reads effect")
         if e.mem_role in (MemRole.STORE, MemRole.INIT) and Effect.writes not in e.effects:
             raise ContractError(f"{e.name}: memory store/init op must declare writes effect")
+        if not isinstance(e.imm_kind, ImmediateKind):
+            raise ContractError(f"{e.name}: invalid imm_kind {e.imm_kind!r}")
+        if (Aspect.HAS_IMM in e.aspects) != (e.imm_kind is not ImmediateKind.NONE):
+            raise ContractError(
+                f"{e.name}: HAS_IMM aspect out of sync with imm_kind {e.imm_kind.name}"
+            )
+        if (e.imm_kind is ImmediateKind.CASE_INDEX) != (len(e.cases) > 1):
+            raise ContractError(
+                f"{e.name}: imm_kind {e.imm_kind.name} disagrees with ncases={len(e.cases)}"
+            )
+
+
+def check_immediate_schema(entries: list[Entry]) -> None:
+    """Verify 100% parity between Entry.imm_kind, builder immediate parameters
+    (Entry.imm), and Aspect.HAS_IMM across all entries."""
+    for e in entries:
+        if (Aspect.HAS_IMM in e.aspects) != (e.imm_kind is not ImmediateKind.NONE):
+            raise ContractError(
+                f"{e.name}: HAS_IMM aspect disagrees with imm_kind {e.imm_kind.name}"
+            )
+        if e.name == "own.Close":
+            if e.imm_kind is not ImmediateKind.CLOSE_FLAGS or e.imm is not None:
+                raise ContractError(
+                    f"{e.name}: must use ImmediateKind.CLOSE_FLAGS with builder imm=None"
+                )
+            continue
+        if e.imm_kind is ImmediateKind.CLOSE_FLAGS:
+            raise ContractError(f"{e.name}: only own.Close may use ImmediateKind.CLOSE_FLAGS")
+        has_builder_imm = e.imm is not None
+        has_schema_imm = e.imm_kind is not ImmediateKind.NONE
+        if has_builder_imm != has_schema_imm:
+            raise ContractError(
+                f"{e.name}: builder imm={e.imm!r} disagrees with imm_kind={e.imm_kind.name}"
+            )
+        if (e.imm_kind is ImmediateKind.FIELD_AT) != (e.name in FIELD_OPS):
+            raise ContractError(
+                f"{e.name}: FIELD_AT immediate mismatch (field_op={e.name in FIELD_OPS})"
+            )
+
+
+def check_trait_sets(
+    entries: list[Entry],
+    trait_sets: dict[str, frozenset[str]] | None = None,
+) -> None:
+    """Validate all 11 handwritten trait sets (plus MEM_OPS/NO_DRAIN_OPS) at
+    generation time: reject unknown/misspelled op names and contradictory traits."""
+    by_name = {e.name: e for e in entries}
+    sets = HANDWRITTEN_TRAIT_SETS if trait_sets is None else trait_sets
+    for set_name, ops in sets.items():
+        unknown = sorted(op for op in ops if op not in by_name)
+        if unknown:
+            raise ContractError(
+                f"trait set {set_name} references unknown op(s): {', '.join(unknown)}"
+            )
+    for extra_name, extra_ops in (("MEM_OPS", frozenset(MEM_OPS)),
+                                  ("NO_DRAIN_OPS", NO_DRAIN_OPS)):
+        unknown = sorted(op for op in extra_ops if op not in by_name)
+        if unknown:
+            raise ContractError(
+                f"trait set {extra_name} references unknown op(s): {', '.join(unknown)}"
+            )
+
+    m_only = sets.get("METHOD_ONLY_OPS", METHOD_ONLY_OPS)
+    m_forb = sets.get("METHOD_FORBIDDEN_OPS", METHOD_FORBIDDEN_OPS)
+    k_forb = sets.get("KERNEL_FORBIDDEN_OPS", KERNEL_FORBIDDEN_OPS)
+    overlap_mf = sorted(m_only & m_forb)
+    if overlap_mf:
+        raise ContractError(
+            f"contradictory METHOD_ONLY_OPS & METHOD_FORBIDDEN_OPS: {', '.join(overlap_mf)}"
+        )
+    overlap_mk = sorted(m_only & k_forb)
+    if overlap_mk:
+        raise ContractError(
+            f"contradictory METHOD_ONLY_OPS & KERNEL_FORBIDDEN_OPS: {', '.join(overlap_mk)}"
+        )
+    for op in sorted(m_only):
+        if by_name[op].test_only:
+            raise ContractError(f"contradictory METHOD_ONLY op {op} is test_only")
+    for op in sorted(sets.get("INLINE_CASES_OPS", INLINE_CASES_OPS)):
+        if len(by_name[op].cases) <= 1:
+            raise ContractError(
+                f"contradictory INLINE_CASES_OPS entry {op}: requires len(cases) > 1"
+            )
+    for op in sorted(sets.get("RC_OPS", RC_OPS)):
+        if by_name[op].namespace is not OpNamespace.OWN:
+            raise ContractError(f"contradictory RC_OPS entry {op}: must be in own namespace")
+    for op in sorted(sets.get("LINK_WRITER_OPS", LINK_WRITER_OPS)):
+        if Effect.writes not in by_name[op].effects:
+            raise ContractError(
+                f"contradictory LINK_WRITER_OPS entry {op}: must declare writes effect"
+            )
+    for op in sorted(sets.get("CONCRETE_REP_OPS", CONCRETE_REP_OPS)):
+        if by_name[op].cases != (Rep.ANY,):
+            raise ContractError(
+                f"contradictory CONCRETE_REP_OPS entry {op}: expected cases=(Rep.ANY,)"
+            )
+    pinned = sets.get("PINNED_OPS", PINNED_OPS)
+    dce_root = sets.get("DCE_ROOT_OPS", DCE_ROOT_OPS)
+    for op in sorted(pinned):
+        if op not in dce_root:
+            raise ContractError(f"contradictory PINNED_OPS entry {op}: missing from DCE_ROOT_OPS")
+        if op not in k_forb:
+            raise ContractError(
+                f"contradictory PINNED_OPS entry {op}: missing from KERNEL_FORBIDDEN_OPS"
+            )
+    for op in sorted(sets.get("SNAP_OPS", SNAP_OPS)):
+        if Aspect.NEEDS_SNAP not in by_name[op].aspects:
+            raise ContractError(f"contradictory SNAP_OPS entry {op}: missing NEEDS_SNAP aspect")
+
+
+def check_unlowered_ops(
+    entries: list[Entry],
+    refused: list[str] | None = None,
+    allowlist: dict[str, UnloweredReason] = UNLOWERED_OPS,
+) -> None:
+    """Require an explicit classification in UNLOWERED_OPS for every
+    _PyJIT_LOWER_NONE op and forbid stale allowlist entries."""
+    unlowered = {e.name for e in entries if e.lowering is Lowering.NONE}
+    expected = set(allowlist)
+    extra = sorted(unlowered - expected)
+    if extra:
+        raise ContractError(
+            f"unclassified _PyJIT_LOWER_NONE op(s): {', '.join(extra)}"
+        )
+    stale = sorted(expected - unlowered)
+    if stale:
+        raise ContractError(
+            f"stale UNLOWERED_OPS entry(ies) not Lowering.NONE: {', '.join(stale)}"
+        )
+    if refused is not None:
+        refused_map: dict[str, str] = {}
+        for item in refused:
+            op, _, why = item.partition(": ")
+            refused_map[op] = why
+        for op, reason in allowlist.items():
+            why = refused_map.get(op)
+            if why is None:
+                raise ContractError(f"{op}: classified unlowered but missing from refused list")
+            if reason is UnloweredReason.TRANSFER_ROW and "transfer row" not in why:
+                raise ContractError(f"{op}: expected transfer row reason, got {why!r}")
+            if reason is UnloweredReason.INLINE_ONLY_PARAM and "no C type" not in why:
+                raise ContractError(f"{op}: expected inline-only no C type reason, got {why!r}")
+
+
+def check_full_schema(entries: list[Entry], refused: list[str] | None = None) -> None:
+    """Full build-time schema validation run on every generated output."""
+    check_coverage(entries, require_machine=True)
+    check_immediate_schema(entries)
+    check_trait_sets(entries)
+    check_unlowered_ops(entries, refused)
+    for e in entries:
+        if e.namespace is OpNamespace.UNKNOWN:
+            raise ContractError(f"{e.name}: unknown op namespace")
 
 
 def allocator_set(program: Program, lay: Layout | None) -> str | None:
@@ -1934,10 +2237,23 @@ def fields(program: Program) -> list[tuple[Layout, LayoutField]]:
     return [(lay, f) for lay in program.layouts.by_name.values() for f in lay.fields]
 
 
+def op_words(entries: list[Entry]) -> int:
+    return (len(entries) + 63) // 64
+
+
+def op_bitset_text(entries: list[Entry], predicate) -> str:
+    nwords = op_words(entries)
+    words = [0] * nwords
+    for i, e in enumerate(entries):
+        if predicate(e):
+            words[i // 64] |= 1 << (i % 64)
+    return "{" + ", ".join(f"UINT64_C({w:#x})" for w in words) + "}"
+
+
 def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
-    entries, _, _ = table(program)
-    check_coverage(entries, require_machine=True)
+    entries, _, refused = table(program)
+    check_full_schema(entries, refused)
     out.write("#ifndef Py_INTERNAL_JIT_OPS_H\n#define Py_INTERNAL_JIT_OPS_H\n\n"
               "/* The ops a trace may hold and the fields its field ops name\n"
               " * (Tools/cases_generator/rop_jit_ops.py) */\n\n"
@@ -1948,6 +2264,17 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
     for lay, f in fields(program):
         out.write(f"    {field_id(lay.name, f.name)},\n")
     out.write("    _PyJIT_FIELD_COUNT\n} _PyJitFieldId;\n\n")
+    out.write("/* Semantic immediate kinds (Tools/cases_generator/rop_jit_ops.py) */\n"
+              "typedef enum {\n"
+              + "".join(f"    _PyJIT_OP_IMM_{k.name} = {int(k)},\n" for k in ImmediateKind)
+              + f"    _PyJIT_OP_IMM_COUNT = {len(ImmediateKind)},\n"
+              + "} _PyJitOpImmKind;\n\n")
+    out.write("/* Canonical 11 op namespaces (Tools/cases_generator/rop_jit_ops.py) */\n"
+              "typedef enum {\n"
+              + "".join(f"    _PyJIT_NS_{ns.name} = {int(ns)},\n"
+                        for ns in OpNamespace if ns is not OpNamespace.UNKNOWN)
+              + f"    _PyJIT_NS_COUNT = {int(OpNamespace.UNKNOWN)},\n"
+              + "} _PyJitOpNamespace;\n\n")
     out.write("/* The facts of a value that a trace states (rop_jit_ops.Fact), and\n"
               " * their bits in a fact set; the subject of a case's fact that is its\n"
               " * payload; the facts of a value that owns no count */\n"
@@ -1969,11 +2296,13 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "    _PyJIT_MODE_METHOD = 1u << 0,\n"
               "    _PyJIT_MODE_TRACE  = 1u << 1,\n"
               "    _PyJIT_MODE_KERNEL = 1u << 2,\n"
+              "    _PyJIT_MODE_ALL    = _PyJIT_MODE_METHOD | _PyJIT_MODE_TRACE | _PyJIT_MODE_KERNEL,\n"
               "} _PyJitModeMask;\n\n"
               "typedef enum {\n"
               "    _PyJIT_STAGE_EXPANDED  = 1u << 0,\n"
               "    _PyJIT_STAGE_OPTIMIZED = 1u << 1,\n"
               "    _PyJIT_STAGE_CODEGEN   = 1u << 2,\n"
+              "    _PyJIT_STAGE_ALL       = _PyJIT_STAGE_EXPANDED | _PyJIT_STAGE_OPTIMIZED | _PyJIT_STAGE_CODEGEN,\n"
               "} _PyJitStageMask;\n\n"
               "typedef enum {\n"
               "    _PyJIT_VFLAG_NONE           = 0,\n"
@@ -1992,6 +2321,12 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "    uint8_t verifier_flags;\n"
               "} _PyJitOpLegality;\n\n"
               "PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];\n\n"
+              "/* Compact IR-form legality bitsets (7 x uint64_t = 56 bytes each) */\n"
+              f"#define _PyJIT_OP_WORDS {op_words(entries)}\n"
+              "PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Method[_PyJIT_OP_WORDS];\n"
+              "PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS];\n"
+              "PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Kernel[_PyJIT_OP_WORDS];\n"
+              "PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Lowerable[_PyJIT_OP_WORDS];\n\n"
               "/* The most operands, cases and test facts of any op, and the words of\n"
               " * a field bitset */\n"
               f"#define _PyJIT_MAX_ARGS {max(len(e.args) for e in entries)}\n"
@@ -2094,7 +2429,8 @@ def builder_lines(e: Entry) -> list[str]:
 
 def write_views(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
-    entries, _, _ = table(program)
+    entries, _, refused = table(program)
+    check_full_schema(entries, refused)
     out.write("#ifndef Py_INTERNAL_JIT_VIEWS_H\n#define Py_INTERNAL_JIT_VIEWS_H\n\n"
               "/* The views and builders of the trace ops, which pycore_jit_ir.h\n"
               " * includes after the IR's types (rop_jit_ops.write_views).\n"
@@ -2233,7 +2569,7 @@ def sets_text(sets: str | None) -> str:
 def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     write_generated_header(__file__, sources, out)
     entries, calls, refused = table(program)
-    check_coverage(entries, require_machine=True)
+    check_full_schema(entries, refused)
     recipes = {c for call in calls if isinstance(call, RowCall)
                for k, c in enumerate(call.ctypes) if call.structs & (1 << k)}
     out.write("\n/* The structs that calls pass and return by value (rop_jit_ops.BY_VALUE,\n"
@@ -2289,7 +2625,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{int(e.sufficient_decides)}, _PyJIT_REENTRY_{e.reentry.name}, '
                   f'{e.virtual_case}, _PyJIT_MEM_{e.mem_role.name}, '
                   f'_PyJIT_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
-                  f'{aspects_text(e.aspects)}, {heap_class_text(writes_hc)}}},\n')
+                  f'{aspects_text(e.aspects)}, {heap_class_text(writes_hc)}, '
+                  f'_PyJIT_OP_IMM_{e.imm_kind.name}, _PyJIT_NS_{e.namespace.name}}},\n')
     out.write("};\n\nconst uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {\n")
     for ename, ea in eff_aspects_list:
         out.write(f"    [{op_id(ename)}] = {eff_aspects_text(ea)},\n")
@@ -2299,7 +2636,18 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     for e in entries:
         out.write(f"    [{op_id(e.name)}] = {{{modes_text(e.allowed_modes)}, "
                   f"{stages_text(e.allowed_stages)}, {vflags_text(e.verifier_flags)}}},\n")
-    out.write("};\n\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
+    out.write("};\n\n"
+              "static_assert(_PyJIT_OP_WORDS * 64 >= _PyJIT_OP_COUNT, "
+              "\"_PyJIT_OP_WORDS must cover every op\");\n"
+              "const uint64_t _PyJit_LegalOps_Method[_PyJIT_OP_WORDS] = "
+              f"{op_bitset_text(entries, lambda e: ModeMask.METHOD in e.allowed_modes)};\n"
+              "const uint64_t _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS] = "
+              f"{op_bitset_text(entries, lambda e: ModeMask.TRACE in e.allowed_modes)};\n"
+              "const uint64_t _PyJit_LegalOps_Kernel[_PyJIT_OP_WORDS] = "
+              f"{op_bitset_text(entries, lambda e: ModeMask.KERNEL in e.allowed_modes)};\n"
+              "const uint64_t _PyJit_LegalOps_Lowerable[_PyJIT_OP_WORDS] = "
+              f"{op_bitset_text(entries, lambda e: StageMask.CODEGEN in e.allowed_stages)};\n")
+    out.write("\n/* What each fact of a value implies (lib/facts.rop), itself included,\n"
               " * and the exact type it implies (rop_jit_ops.fact_implies) */\n"
               "const _PyJitFactInfo _PyJit_Facts[_PyJIT_FACT_COUNT] = {\n")
     deciders = versioned_deciders(program)

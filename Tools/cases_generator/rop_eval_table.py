@@ -65,8 +65,9 @@ def callee(x: Extern) -> str:
 
 def linkable_symbols() -> set[str]:
     """The functions that the test module can call: those that a header of Include/ (or
-    the evaluator's ceval headers) declares PyAPI_FUNC and those it defines static inline"""
-    decl = re.compile(r"(?:PyAPI_FUNC\([^)]*\)|static\s+(?:inline|Py_ALWAYS_INLINE))[\w\s*]*?\b(\w+)\s*\(")
+    the evaluator's ceval headers) declares PyAPI_FUNC / PYJIT_EXTERN and those it defines
+    static inline"""
+    decl = re.compile(r"(?:(?:PyAPI_FUNC|PYJIT_EXTERN)\([^)]*\)|static\s+(?:inline|Py_ALWAYS_INLINE))[\w\s*]*?\b(\w+)\s*\(")
     found: set[str] = set()
     for header in (*(ROOT / "Include").rglob("*.h"), *(ROOT / "Python").glob("ceval*.h")):
         text = header.read_text()

@@ -324,20 +324,80 @@ is_residual_call_op(uint16_t op)
     }
 }
 
-/* Single-root L1i / spill / unelided-frame profitability gate (default mode
- * only): reject a compiled root trace when:
- *   1. its machine code alone exceeds 36 KiB (past L1i),
- *   2. its loop body materializes >= 3 real frames (Push + Flush + RetireFixed)
- *      with > 16 KiB of code (paying full frame push/retire + L1i pressure
- *      instead of Method JIT's compact shared code),
- *   3. its loop body contains opaque residual Python calls (call.Native*, not
- *      fast C call.CValue* helpers) with > 20 KiB of code, or
- *   4. its spill frame is heavy (>= 48 spill slots = 384 B) inside a loop that
- *      also pays Python-reentrant calls or >= 2 materialized real frames.
- * Also marks trace->base.has_mat_residual when the loop body both materializes
- * a real callee frame and executes an opaque residual Python call, so branchy
- * trees retire cleanly instead of multiplying materialized-frame residual calls
- * across side traces (while straight-line roots like json.dumps still run). */
+static int
+is_opaque_c_call_op(uint16_t op, const _PyJitOpInfo *info)
+{
+    return info->lowering == _PyJIT_LOWER_CALL &&
+           info->reentry == _PyJIT_REENTRY_PYTHON &&
+           info->dead_frame == 0 &&
+           !is_residual_call_op(op);
+}
+
+static int
+is_unboxed_arith_op(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_arith_AddDoubles:
+        case _PyJIT_OP_arith_SubDoubles:
+        case _PyJIT_OP_arith_MulDoubles:
+        case _PyJIT_OP_arith_DivDoubles:
+        case _PyJIT_OP_arith_SqrtDouble:
+        case _PyJIT_OP_arith_NegDouble:
+        case _PyJIT_OP_arith_AbsDouble:
+        case _PyJIT_OP_arith_MinDoubles:
+        case _PyJIT_OP_arith_MaxDoubles:
+        case _PyJIT_OP_arith_EqDoubles:
+        case _PyJIT_OP_arith_LtDoubles:
+        case _PyJIT_OP_arith_LeDoubles:
+        case _PyJIT_OP_arith_IntToDouble:
+        case _PyJIT_OP_arith_AddChecked:
+        case _PyJIT_OP_arith_SubChecked:
+        case _PyJIT_OP_arith_MulChecked:
+        case _PyJIT_OP_arith_NegChecked:
+        case _PyJIT_OP_arith_LshiftChecked:
+        case _PyJIT_OP_arith_RshiftScaled:
+        case _PyJIT_OP_arith_FloorDivChecked:
+        case _PyJIT_OP_arith_ModScaled:
+        case _PyJIT_OP_arith_AbsChecked:
+        case _PyJIT_OP_arith_MinScaled:
+        case _PyJIT_OP_arith_MaxScaled:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+is_container_fast_op(uint16_t op)
+{
+    return _PyJitOp_IsRawMem(op) ||
+           op == _PyJIT_OP_obj_BufferGet1D ||
+           op == _PyJIT_OP_obj_BufferSet1D ||
+           op == _PyJIT_OP_obj_DictFirstProbe ||
+           op == _PyJIT_OP_obj_DictStore;
+}
+
+/* Post-optimization Trace-JIT profitability profile (TierROI) computed over
+ * the steady-state loop body (after trace.Loop) before linking a root trace.
+ * Decouples IR expansion legality (trace/expand.c) from emission profitability:
+ * a loop that expands cleanly must still beat Method-JIT once residual C/Python
+ * call density, real frame materializations, guard density, spill pressure,
+ * and unboxed arithmetic / container fast-path work are accounted for. */
+typedef struct {
+    uint32_t loop_insns;
+    uint32_t c_calls;
+    uint32_t python_calls;
+    uint32_t c_ext_calls;
+    uint32_t residual_calls;
+    uint32_t real_frames;
+    uint32_t frame_pushes;
+    uint32_t guards;
+    uint32_t unboxed_arith_ops;
+    uint32_t container_fast_ops;
+    uint32_t code_len;
+    uint32_t nspills;
+} _PyTraceProfitabilityBudget;
+
 /* Honesty-scope instrumentation in assertion builds emits ~95 bytes of
  * enter/leave code per C helper call; scale code-size gates accordingly so
  * release-sized roots (e.g. json.dumps) are not falsely declined in asserts. */
@@ -346,14 +406,138 @@ is_residual_call_op(uint16_t op)
 #else
 #  define _PyTRACE_CODE_LEN_SCALE 1u
 #endif
-#define _PyTRACE_MAX_ROOT_CODE_LEN      (36864u * _PyTRACE_CODE_LEN_SCALE)
-#define _PyTRACE_HEAVY_SPILLS           36u
-#define _PyTRACE_MAX_REAL_FRAMES        3u
+#define _PyTRACE_MAX_ROOT_CODE_LEN          (36864u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_HEAVY_SPILLS               36u
+#define _PyTRACE_MAX_REAL_FRAMES            3u
 #define _PyTRACE_REAL_FRAME_CODE_LEN        (16384u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_MAT_RESIDUAL_CODE_LEN      (8192u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_RESIDUAL_CALL_CODE_LEN     (20480u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_POLY_NO_WORK_CODE_LEN      (12288u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN  (4096u * _PyTRACE_CODE_LEN_SCALE)
+/* Post-opt C-call wrapper & real-frame-materializing call-density gates. */
+#define _PyTRACE_CWRAPPER_MIN_EXT_CALLS     3u
+#define _PyTRACE_CWRAPPER_INSNS_PER_CALL    52u
+#define _PyTRACE_CWRAPPER_GUARDS_PER_CALL   2u
+#define _PyTRACE_MAT_CALL_MIN_CALLS         6u
+#define _PyTRACE_MAT_CALL_MIN_GUARDS        20u
+#define _PyTRACE_MAT_CALL_INSNS_PER_CALL    28u
+
+static void
+compute_trace_profitability_budget(const _PyCompiledTrace *trace,
+                                   const _PyJitIR *ir,
+                                   _PyTraceProfitabilityBudget *b)
+{
+    memset(b, 0, sizeof(*b));
+    b->code_len = trace->code_len;
+    b->nspills = trace->nspills;
+    if (ir == NULL) {
+        return;
+    }
+    uint32_t start = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {
+            start = k + 1;
+            break;
+        }
+    }
+    b->loop_insns = ir->nins > start ? (ir->nins - start) : 0u;
+    for (uint32_t k = start; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        uint16_t op = ins->op;
+        const _PyJitOpInfo *info = &_PyJit_Ops[op];
+        if (info->lowering == _PyJIT_LOWER_CALL) {
+            b->c_calls++;
+            if (info->reentry == _PyJIT_REENTRY_PYTHON) {
+                b->python_calls++;
+            }
+        }
+        if (is_opaque_c_call_op(op, info) && !is_container_fast_op(op)) {
+            b->c_ext_calls++;
+        }
+        if (is_residual_call_op(op)) {
+            b->residual_calls++;
+        }
+        if (info->dead_frame != 0) {
+            b->real_frames++;
+        }
+        if (op == _PyJIT_OP_call_PushInit ||
+            op == _PyJIT_OP_call_PushPlan ||
+            op == _PyJIT_OP_frame_Materialize ||
+            op == _PyJIT_OP_frame_InitImage)
+        {
+            b->frame_pushes++;
+        }
+        if (op == _PyJIT_OP_trace_Guard) {
+            b->guards++;
+        }
+        if (is_unboxed_arith_op(op)) {
+            b->unboxed_arith_ops++;
+        }
+        if (is_container_fast_op(op)) {
+            b->container_fast_ops++;
+        }
+    }
+}
+
+static int
+trace_profitability_accept(const _PyTraceProfitabilityBudget *b)
+{
+    uint32_t total_work = b->unboxed_arith_ops + b->container_fast_ops;
+
+    if (b->code_len > _PyTRACE_MAX_ROOT_CODE_LEN) {
+        return 0;
+    }
+    if (b->real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
+        (b->code_len > _PyTRACE_REAL_FRAME_CODE_LEN ||
+         (b->residual_calls > 0 &&
+          b->code_len > _PyTRACE_MAT_RESIDUAL_CODE_LEN)))
+    {
+        return 0;
+    }
+    if (b->residual_calls > 0 &&
+        b->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN)
+    {
+        return 0;
+    }
+    if ((b->residual_calls > 0 || b->real_frames >= 2u) &&
+        total_work == 0 &&
+        (b->code_len > _PyTRACE_POLY_NO_WORK_CODE_LEN ||
+         (b->real_frames >= 2u && b->residual_calls >= 2u &&
+          b->code_len > _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN)))
+    {
+        return 0;
+    }
+    if (b->nspills >= _PyTRACE_HEAVY_SPILLS &&
+        (b->python_calls > 0 || b->real_frames >= 2u))
+    {
+        return 0;
+    }
+    /* Pure C-extension/builtin call wrapper loop: high opaque C-call density
+     * and guard overhead with zero unboxed arithmetic or container fast-path
+     * work (e.g. tight pickle/unpickle C-call loops).  Method-JIT handles
+     * these with zero trace compile cost and zero extra trace guards. */
+    if (b->c_ext_calls >= _PyTRACE_CWRAPPER_MIN_EXT_CALLS &&
+        total_work == 0 &&
+        b->loop_insns < b->c_ext_calls * _PyTRACE_CWRAPPER_INSNS_PER_CALL &&
+        b->guards >= b->c_ext_calls * _PyTRACE_CWRAPPER_GUARDS_PER_CALL)
+    {
+        return 0;
+    }
+    /* Real-frame-materializing C-call-heavy loop with zero unboxed arithmetic
+     * or container fast-path work: paying full callee frame push/retire plus
+     * dense C calls and guards without any unboxed/container fast-path payoff
+     * (never rejecting loops with real unboxed float/int work). */
+    if (b->real_frames >= 1u &&
+        b->frame_pushes >= 1u &&
+        b->c_calls >= _PyTRACE_MAT_CALL_MIN_CALLS &&
+        b->guards >= _PyTRACE_MAT_CALL_MIN_GUARDS &&
+        b->loop_insns < b->c_calls * _PyTRACE_MAT_CALL_INSNS_PER_CALL &&
+        total_work == 0)
+    {
+        return 0;
+    }
+    return 1;
+}
 
 int
 _PyTracePolicy_AcceptFramelessInlineL3(const _PyTraceEntry *entry,
@@ -388,101 +572,30 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
     if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
         return 1;
     }
-    if (trace->code_len > _PyTRACE_MAX_ROOT_CODE_LEN) {
-        return 0;
-    }
+    _PyTraceProfitabilityBudget budget;
+    compute_trace_profitability_budget(trace, ir, &budget);
     if (ir != NULL) {
-        uint32_t start = 0;
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {
-                start = k + 1;
-                break;
-            }
-        }
-        uint32_t python_calls = 0, residual_calls = 0, real_frames = 0;
-        uint32_t frame_pushes = 0;
-        int has_numeric_work = 0;
-        for (uint32_t k = start; k < ir->nins; k++) {
-            const _PyJitIns *ins = &ir->ins[k];
-            uint16_t op = ins->op;
-            const _PyJitOpInfo *info = &_PyJit_Ops[op];
-            if (is_residual_call_op(op)) {
-                residual_calls++;
-            }
-            if (info->lowering == _PyJIT_LOWER_CALL &&
-                info->reentry == _PyJIT_REENTRY_PYTHON) {
-                python_calls++;
-            }
-            if (info->dead_frame != 0) {
-                real_frames++;
-            }
-            if (op == _PyJIT_OP_call_PushPlan ||
-                op == _PyJIT_OP_frame_Materialize ||
-                op == _PyJIT_OP_frame_InitImage)
-            {
-                frame_pushes++;
-            }
-            if (!has_numeric_work) {
-                if ((info->lowering == _PyJIT_LOWER_MACHINE &&
-                     (ins->rep == _PyJIT_REP_F64 || ins->rep == _PyJIT_REP_SCALED)) ||
-                    _PyJitOp_IsRawMem(op) ||
-                    op == _PyJIT_OP_obj_BufferGet1D ||
-                    op == _PyJIT_OP_obj_BufferSet1D ||
-                    op == _PyJIT_OP_obj_DictFirstProbe ||
-                    op == _PyJIT_OP_obj_DictStore) {
-                    has_numeric_work = 1;
-                }
-            }
-        }
-        /* Method-vs-Trace tier handoff gate (L3): if the enclosing Method-JIT
-         * loop already framelessly inlined call site(s) (e.g. compile-time
-         * kwarg binding or closure cell inlining), reject a trace root that
-         * falls back to materializing real frames (call.PushPlan /
-         * frame.Materialize / frame.InitImage + own.RetireFixed) or residual
-         * Python calls exceeding the uninlined Python calls left in the
-         * Method-JIT loop.  Retain the cost summary on trace->base so unit
-         * republication in _PyTrace_UnitTransition re-applies the same gate. */
-        uint32_t trace_frames = real_frames;
-        if (frame_pushes > 0 && trace_frames == 0) {
-            trace_frames = 1;
+        /* Method-vs-Trace tier handoff gate (L3): retain frame/residual counts
+         * on trace->base so unit republication re-applies the same gate. */
+        uint32_t trace_frames = budget.real_frames;
+        if (budget.frame_pushes > 0 && trace_frames == 0) {
+            trace_frames = 1u;
         }
         trace->base.l3_trace_frames =
             (uint8_t)(trace_frames > UINT8_MAX ? UINT8_MAX : trace_frames);
         trace->base.l3_residual_calls =
-            (uint8_t)(residual_calls > UINT8_MAX ? UINT8_MAX : residual_calls);
+            (uint8_t)(budget.residual_calls > UINT8_MAX
+                      ? UINT8_MAX : budget.residual_calls);
         if (!_PyTracePolicy_AcceptFramelessInlineL3(entry, trace_frames,
-                                                    residual_calls))
+                                                    budget.residual_calls))
         {
             return 0;
         }
-        if (residual_calls > 0 && real_frames > 0) {
+        if (budget.residual_calls > 0 && budget.real_frames > 0) {
             trace->base.has_mat_residual = 1;
         }
-        if (real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
-            (trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN ||
-             (residual_calls > 0 &&
-              trace->code_len > _PyTRACE_MAT_RESIDUAL_CODE_LEN)))
-        {
-            return 0;
-        }
-        if (residual_calls > 0 &&
-            trace->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN) {
-            return 0;
-        }
-        if ((residual_calls > 0 || real_frames >= 2) &&
-            !has_numeric_work &&
-            (trace->code_len > _PyTRACE_POLY_NO_WORK_CODE_LEN ||
-             (real_frames >= 2 && residual_calls >= 2 &&
-              trace->code_len > _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN)))
-        {
-            return 0;
-        }
-        if (trace->nspills >= _PyTRACE_HEAVY_SPILLS &&
-            (python_calls > 0 || real_frames >= 2)) {
-            return 0;
-        }
     }
-    return 1;
+    return trace_profitability_accept(&budget);
 }
 
 /* Method-exit fast-link eligibility: lazily link repeatedly-taken unlinked

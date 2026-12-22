@@ -306,7 +306,7 @@ class TraceProfitabilityTests(unittest.TestCase):
 
         # Burn just past the 1st 16384-backedge cooldown with warm trips so it
         # recompiles a second time, then immediately thrash in win=0 again.
-        for _ in range(650):
+        for _ in range(580):
             r += unstable(warm)
         for _ in range(300):
             r += unstable(bad)

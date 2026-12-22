@@ -147,7 +147,8 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
             }
             continue;
         }
-        if (_PyMethodEffects_OpMayObserveFrameSlots(pins) ||
+        if (pins->op == _PyJIT_OP_own_Close ||
+            _PyMethodEffects_OpMayObserveFrameSlots(pins) ||
             _PyMethodEffects_InsMayWriteFrameSlots(pir, pins))
         {
             break;

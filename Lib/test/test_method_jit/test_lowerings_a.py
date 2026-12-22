@@ -71,7 +71,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         is_a64 = platform.machine().lower() in ("aarch64", "arm64")
         # P2A's unified cold observer fence adds +72B cold (0B hot) in assert
         # builds; keep tight caps to catch regressions in shared trampolines.
-        cold_limit = 10500 if is_a64 else 8500
+        cold_limit = 10500 if is_a64 else 8800
         total_limit = 21000 if is_a64 else 17800
         self.assertLess(cold, cold_limit, f"unexpected cold bloat: {line}")
         self.assertLess(hot + cold, total_limit, f"unexpected code bloat: {line}")

@@ -3974,7 +3974,9 @@ mj_fslot_overwritten_before_observe(const MJEmitCtx *ec, const MJBlock *b,
             }
             continue;
         }
-        if (mj_ins_may_observe_frame(ir, ins)) {
+        if (ins->op == _PyJIT_OP_own_Close ||
+            mj_ins_may_observe_frame(ir, ins))
+        {
             return 0;
         }
     }
@@ -4175,7 +4177,9 @@ mj_match_edge_fslot_carry(const MJEmitCtx *ec, const MJBlock *b,
             }
             continue;
         }
-        if (mj_ins_may_observe_frame(pir, pins)) {
+        if (pins->op == _PyJIT_OP_own_Close ||
+            mj_ins_may_observe_frame(pir, pins))
+        {
             pred_obs_after = 1;
         }
     }
@@ -5760,7 +5764,10 @@ mj_mark_dead_frame_stores_respecting_commits(MJEmitCtx *ec, uint32_t bi)
             }
             continue;
         }
-        if ((overwritten[0] | overwritten[1]) && mj_ins_may_observe_frame(ir, ins)) {
+        if ((overwritten[0] | overwritten[1]) &&
+            (ins->op == _PyJIT_OP_own_Close ||
+             mj_ins_may_observe_frame(ir, ins)))
+        {
             overwritten[0] = 0;
             overwritten[1] = 0;
         }

@@ -424,7 +424,13 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
             continue;
         }
         if (overwritten[0] | overwritten[1]) {
-            if (mj_ins_may_observe_frame(ir, ins)) {
+            /* own.Close is always an ownership barrier for Frame.slots even
+             * when SAFE_DEALLOC/NODRAIN prevents observing frame contents:
+             * eliding a preceding slot-clearing store (Frame.slots[s] = 0)
+             * across own.Close leaves slot s still owning the closed ref. */
+            if (ins->op == _PyJIT_OP_own_Close ||
+                mj_ins_may_observe_frame(ir, ins))
+            {
                 overwritten[0] = 0;
                 overwritten[1] = 0;
             }

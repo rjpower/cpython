@@ -1170,7 +1170,12 @@ class ReentryClassTests(unittest.TestCase):
         # attribute of h
         self.assertEqual([ins for ins in self.second_read(out["trace"])
                           if "obj.LoadField" in ins], [])
-        self.assertNotIn("Thread.eval_breaker", out["trace"])
+        # The peeled iteration may check the observer-switch bit (#256) after
+        # closing a bound-method temp, but the loop body must not check
+        # Thread.eval_breaker and no finalizer-queue (#512) check is emitted.
+        loop_text = "\n".join("; ".join(body) for _, body in loop_lines(out["trace"]))
+        self.assertNotIn("Thread.eval_breaker", loop_text)
+        self.assertNotIn("trace.Const #512", out["trace"])
         self.assertNotIn("frame.DrainFinalizers", out["trace"])
         polls = [head for head, body in lines_of(out["trace"])
                  if any("trace.PollGuard" in ins for ins in body)]

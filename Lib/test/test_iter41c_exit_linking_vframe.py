@@ -187,8 +187,11 @@ class ExitLinkingPolicyTests(unittest.TestCase):
         got, _ = run_child(body, jit="on", trace="on")
         self.assertEqual(got[0], want[0])
         entries = got[1]
-        self.assertTrue(any(e[1] == 3 and not e[5] and e[6] == 2147483647 for e in entries),
-                        f"expected permanent blacklist: {entries}")
+        # 2D buffer Tier-2 loops either statically elide their OSR backedge site
+        # (entries == []) or remain permanently blacklisted with no trace.
+        self.assertTrue(
+            not entries or any(e[1] == 3 and not e[5] and e[6] == 2147483647 for e in entries),
+            f"expected elided OSR site or permanent blacklist: {entries}")
 
     def test_prelinked_loop_exit_exception_and_deopt(self):
         # Exceptions, breaks, and post-loop type changes immediately after a

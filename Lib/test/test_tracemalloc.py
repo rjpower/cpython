@@ -246,10 +246,11 @@ class TestTracemallocEnabled(unittest.TestCase):
         # calls, then a few more.  Run the assertions and the allocation past
         # both before they are measured.
         obj_size = 1024 * 1024
-        for _ in range(1100):
+        for _ in range(2200):
             self.assertGreaterEqual(0, 0)
             self.assertLessEqual(0, 0)
             self.assertLess(0, 1)
+        for _ in range(1100):
             allocate_bytes(obj_size)
 
         # allocate one object

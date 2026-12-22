@@ -31,7 +31,7 @@ All 4 configurations must stay green before advancing the local golden:
 | `release` | `BASE/tj95-release` | GCC 15.2 `-O3` (`no_callee_saved_registers`); fast release baseline & merge gate |
 | `clang` | `BASE/tj95-clang` | Clang 21 (`preserve_none`); catches Clang-only attribute/warning errors |
 | `bolt` | `BASE/tj95-bolt` → `BASE/tj95-pgo-prefix` | Clang 21 + Full-LTO + PGO + BOLT (`-hugify`); headline performance, ASM capture & ports prefix |
-| `manylinux` | `BASE/tj95-manylinux` → `BASE/tj95-manylinux-prefix` | AlmaLinux 9 Clang 22.1.8 Full-LTO + dual-mode PGO (`GLIBC <= 2.34`); portable tarball & 71-wheel release builder |
+| `manylinux` | `BASE/tj95-manylinux` → `BASE/tj95-manylinux-prefix` | AlmaLinux 9 Clang 22.1.8 Full-LTO + PGO + BOLT (`GLIBC <= 2.34`, built on Iris); portable tarball & 71-wheel release builder |
 
 Typical incremental rebuild (from a build dir, e.g. `BASE/tj95-release`):
 
@@ -80,7 +80,7 @@ T/int/merge-check.sh LABEL [mods]
 
 ## Containerized Ports Commands
 
-Full details and the 112-wheel inventory (plus 71 live `manylinux_2_34` R2 wheels incl. `coverage==7.3.2` at Iter 46 / `d675f9efec1`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
+Full details and the 112-wheel inventory (plus 71 live `manylinux_2_34` R2 wheels incl. `coverage==7.3.2` at Iter 47 / `2009497d34e`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
 
 ```bash
 # Build minimal-privilege builder images (one-time)

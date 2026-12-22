@@ -1310,6 +1310,108 @@ _PyEval_MarkAsyncGenExhausted(PyThreadState *tstate, _PyInterpreterFrame *frame)
     return 1;
 }
 
+/* Direct exception-free async-generator exhaustion for Method-JIT Send.AsyncGen.
+ * Runs the exact eligibility checks, exception-edge recipe, slot clearing,
+ * async-iterator close, and finalizer drain of _PyEval_MarkAsyncGenExhausted() +
+ * _PyEval_ProcessError(), allowing compiled code to branch straight to
+ * `expected_handler_w + 1` without entering exit_raise or the interpreter.
+ *
+ * Returns:
+ *   1: exhausted cleanly, no observer fence tripped (frame->instr_ptr at
+ *      expected_handler_w + 1; caller may jump directly in JIT code).
+ *   2: exhausted cleanly, observer fence tripped during iterator close/drain
+ *      (frame->instr_ptr at expected_handler_w, return_pc at +1; caller must
+ *      hand off to the interpreter at expected_handler_w + 1).
+ *   0: ineligible (observed/tracing/error/unexpected handler); caller must
+ *      materialize StopAsyncIteration if no exception is set and take exit_raise. */
+int
+_PyEval_FastAsyncGenExhaust(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            uint32_t expected_handler_w)
+{
+    _PyFinalizerQueue_DrainPending(tstate);
+    if (Py_UNLIKELY(fast_asyncgen_stop.frame != NULL ||
+                    tstate->current_frame != frame ||
+                    _PyErr_Occurred(tstate) ||
+                    frame->owner == FRAME_OWNED_BY_INTERPRETER ||
+                    _PyFrame_IsIncomplete(frame)))
+    {
+        return 0;
+    }
+    _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
+    _PyEvalActivation *activation = tstate_impl->eval_activation;
+    if (Py_UNLIKELY(activation == NULL ||
+                    activation->source_error_frame == frame ||
+                    tstate_impl->trace_recording != 0 ||
+                    tstate->tracing != 0))
+    {
+        return 0;
+    }
+#ifdef Py_DEBUG
+    if (Py_UNLIKELY(_PyFrame_HasLLTraceFull(frame))) {
+        return 0;
+    }
+#endif
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (Py_UNLIKELY((FT_ATOMIC_LOAD_UINTPTR_RELAXED(
+                         code->_co_instrumentation_version) &
+                     _PyCode_OBSERVED_MARK) != 0))
+    {
+        return 0;
+    }
+    if (Py_UNLIKELY(!no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_RAISE) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_EXCEPTION_HANDLED) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_BRANCH_RIGHT) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_LINE) ||
+                    !no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_INSTRUCTION)))
+    {
+        return 0;
+    }
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyInstr *origin = frame->instr_ptr;
+    if (Py_UNLIKELY(origin < frame->ir_words ||
+                    (uint32_t)(origin - frame->ir_words) >= exec->nwords))
+    {
+        return 0;
+    }
+    _PyExceptionHandler found = get_exception_handler(
+        code, (int)_PyFrame_InstrOffset(frame, origin));
+    if (!found.handled || found.lasti ||
+        found.handler < 0 || (uint32_t)found.handler != expected_handler_w ||
+        (uint32_t)found.handler + 1 >= exec->nwords)
+    {
+        return 0;
+    }
+    _PyInstr *handler_instr = _PyFrame_InstrAt(frame, found.handler);
+    _PyIRWord end_w = *handler_instr;
+    if (IR_HANDLER(end_w) != ROP_HANDLER_EndAsyncFor_Generic ||
+        (int)IR_B(end_w) != found.exc_slot ||
+        (end_w & IR_F_LOCAL_B) != 0)
+    {
+        return 0;
+    }
+
+    consume_frame_source_error(tstate, frame);
+    if (found.recipe) {
+        error_apply_recipe(frame, found.recipe);
+    }
+    error_clear_slots(frame, found.exc_slot);
+    frame->instr_ptr = handler_instr;
+    if (!(end_w & IR_F_LOCAL_A)) {
+        PyValue *home_iter = &frame->slots[IR_A(end_w)];
+        if (!PyValue_IsNull(*home_iter)) {
+            PyValue own_iter = _PyFrame_TakeHome(frame, home_iter);
+            PyValue_XCLOSE(own_iter);
+        }
+    }
+    _PyFinalizerQueue_DrainPending(tstate);
+    if (Py_UNLIKELY(_PyObserver_FenceRequired(tstate, frame))) {
+        frame->return_pc = handler_instr + 1;
+        return 2;
+    }
+    frame->instr_ptr = handler_instr + 1;
+    return 1;
+}
+
 void
 _PyEval_MaterializeAsyncGenFastStop(PyThreadState *tstate)
 {

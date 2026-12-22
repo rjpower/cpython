@@ -1,17 +1,20 @@
 /*
- * Cross-tier compilation admission, warmup thresholds, compile-spend
- * accounting, effort-level pass selection, and code-budget pressure
- * declarations implemented in core/policy.c.
+ * Cross-tier compilation admission, warmup thresholds, unified JitBudget
+ * spend accounting, CompileInvestment recompile arbitration, effort-level pass
+ * selection, and code-budget pressure declarations implemented in
+ * core/policy.c.
  *
  * Arbitrates Tier-0 RegCFG lowering (_PyJitPolicy_LowerMode), Method JIT
  * Tier-1/Tier-2 warmup, effort selection, and promotion
  * (_PyJitPolicy_OnMethodEvent, _PyJitPolicy_AcceptCompileEstimate,
- * _PyJitPolicy_SelectEffort, _PyJitPolicy_RecordMethodCompile,
- * _PyJitPolicy_CanPromoteTier2, _PyJitPolicy_UpdateWarmup), and Trace root
- * eligibility (_PyJitPolicy_AllowTraceRoot) from live hot/cold code byte
- * counters, cumulative compile time, and per-code compile caps.
+ * _PyJitPolicy_SelectEffort, _PyJitPolicy_RequestRecompile,
+ * _PyJitPolicy_RecordMethodCompile, _PyJitPolicy_CanPromoteTier2,
+ * _PyJitPolicy_UpdateWarmup), and Trace root eligibility
+ * (_PyJitPolicy_AllowTraceRoot) from live hot/cold code byte counters,
+ * active compile-time ratio hysteresis, and a single per-code compile budget.
  *
- * Loop-level trace admission and OSR blacklisting live in trace/policy.c.
+ * Loop-level trace admission, post-opt profitability, and OSR blacklisting
+ * live in trace/policy.c.
  */
 
 #ifndef Py_JIT_CORE_API_POLICY_H
@@ -45,6 +48,33 @@ typedef enum {
     _PyJIT_EFFORT_NORMAL  = 1, /* single-dom + linear passes; skip PEA/stage2/sink */
     _PyJIT_EFFORT_FULL    = 2, /* full optimization pipeline */
 } _PyJitCompileEffort;
+
+/* Unified recompile trigger reasons arbitrated by
+ * _PyJitPolicy_RequestRecompile() under a single per-code CompileInvestment
+ * cap and interpreter-wide JitBudget spend-band hysteresis. */
+typedef enum {
+    _PyJIT_RECOMPILE_WARMUP           = 0, /* initial or heat-driven compile */
+    _PyJIT_RECOMPILE_SPEC_UPGRADE     = 1, /* specialization transition / deopt */
+    _PyJIT_RECOMPILE_MISS_REPAIR      = 2, /* sustained guard-miss fallback repair */
+    _PyJIT_RECOMPILE_INTERPRET_REPAIR = 3, /* per-word interpret-exit repair */
+    _PyJIT_RECOMPILE_DIVERT_REPAIR    = 4, /* sustained diverted-exit repair */
+    _PyJIT_RECOMPILE_BURST_PROMOTE    = 5, /* one-time post-burst effort promote */
+} _PyJitRecompileReason;
+
+typedef enum {
+    _PyJIT_RECOMP_DENY    = 0, /* keep executing / accumulating evidence */
+    _PyJIT_RECOMP_ALLOW   = 1, /* approved: caller may stale/promote */
+    _PyJIT_RECOMP_SILENCE = 2, /* capped or unrepairable: stop polling */
+} _PyJitRecompileAction;
+
+#define _PyJIT_RECOMP_F_DEOPT      1u /* SPEC_UPGRADE: backward deopt */
+#define _PyJIT_RECOMP_F_REPAIRABLE 2u /* INTERPRET_REPAIR: unlowered or arm-drifted */
+
+typedef struct {
+    uint32_t word_idx;      /* triggering word index, or UINT32_MAX if N/A */
+    uint32_t evidence_hits; /* sampled hits or stride for evidence gating */
+    uint8_t  flags;         /* _PyJIT_RECOMP_F_* */
+} _PyJitRecompileRequest;
 
 /* Lightweight pre-expansion compile-cost estimate computed from the RegCFG
  * word mix and current feedback without constructing an expanded CFG. */
@@ -120,24 +150,16 @@ extern int _PyJitPolicy_IsBurstDowngraded(const PyInterpreterState *interp,
                                           uint32_t loop_sites,
                                           _PyJitCompileEffort effort);
 
-/* Check whether a live burst-downgraded Tier-2 unit may promote to FULL;
- * writes the next countdown into *backoff_out (or INT32_MAX if disallowed). */
-extern int _PyJitPolicy_CanPromoteEffort(const PyInterpreterState *interp,
-                                         const _PyCodeExec *exec,
-                                         const _PyJitUnit *unit,
-                                         int32_t *backoff_out);
-
-/* Record that `exec` has used its one-time burst-downgrade effort promotion. */
-extern void _PyJitPolicy_MarkEffortPromoted(PyInterpreterState *interp,
-                                            const _PyCodeExec *exec);
-
-/* Check and record bounded _PyEval_JitInterpret gap-repair eligibility for
- * unlowered `word_idx` on `exec` given accumulated `hits`; returns 1 to
- * schedule a repair recompile. */
-extern int _PyJitPolicy_AllowInterpretRepair(PyInterpreterState *interp,
-                                             const _PyCodeExec *exec,
-                                             uint32_t word_idx,
-                                             uint32_t hits);
+/* Single authoritative recompile arbiter routing SPEC_UPGRADE, MISS_REPAIR,
+ * INTERPRET_REPAIR, DIVERT_REPAIR, and BURST_PROMOTE through one per-code
+ * CompileInvestment budget and JitBudget storm-window guard. */
+extern _PyJitRecompileAction _PyJitPolicy_RequestRecompile(
+    PyInterpreterState *interp,
+    _PyCodeExec *exec,
+    const _PyJitUnit *unit,
+    _PyJitRecompileReason reason,
+    const _PyJitRecompileRequest *req,
+    int32_t *backoff_out);
 
 /* Release per-interpreter spend accounting slot during interpreter shutdown. */
 extern void _PyJitPolicy_FiniInterpreter(const PyInterpreterState *interp);

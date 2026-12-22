@@ -136,20 +136,24 @@ typedef enum {
 /* The recompiles per code that words newly missing in compiled code ask for
  * (_PyJit_MissReached()), apart from the deopts */
 #define _PyJIT_MAX_MISS_RECOMPILES  3
-/* Bounded rate-based repair for hot _PyEval_JitInterpret exits on cold-pruned
- * words: after sustained interpreter bounces, mark the unit stale so newly
- * warm branches get lowered natively (capped per code to avoid thrashing on
- * genuinely unlowerable words). */
-#define _PyJIT_MAX_INTERPRET_REPAIRS 2u
-#define _PyJIT_INTERPRET_REPAIR_HITS 512u
+/* Bounded rate-based repair for hot _PyEval_JitInterpret exits: sample every
+ * _PyJIT_INTERPRET_SAMPLE_STRIDE (power-of-2) interpret exits into per-word
+ * profiles inside core/policy.c so newly warm cold-pruned or arm-drifted words
+ * trigger a bounded repair recompile while genuinely unrepairable words silence
+ * cleanly with zero steady-state overhead. */
+#define _PyJIT_MAX_INTERPRET_REPAIRS   2u
+#define _PyJIT_INTERPRET_REPAIR_HITS   512u
+#define _PyJIT_INTERPRET_SAMPLE_STRIDE 64u
+#define _PyJIT_INTERPRET_SAMPLE_MASK   (_PyJIT_INTERPRET_SAMPLE_STRIDE - 1u)
 /* Post-compile execution entries required before a burst-downgraded
  * COMPACT/NORMAL Tier-2 unit promotes once to FULL effort. */
 #define _PyJIT_EFFORT_PROMOTE_HEAT   4096
 /* _PyJitUnit.stale_reason values distinguishing specialized transitions from
- * hot miss/interpret repair triggers. */
+ * hot miss/interpret/divert repair triggers. */
 #define _PyJIT_STALE_REASON_NONE      0u
 #define _PyJIT_STALE_REASON_MISS      1u
 #define _PyJIT_STALE_REASON_INTERPRET 2u
+#define _PyJIT_STALE_REASON_DIVERT    3u
 /* Bounded evidence-based diversion repair under jit=on: when a live unit at
  * the compile cap accumulates sustained dynamic exits via _PyEval_JitDiverted,
  * grant up to _PyJIT_MAX_DIVERT_REPAIRS extra compiles so hot steady-state
@@ -194,7 +198,7 @@ typedef struct _PyJitUnit {
     /* 1 if compiled below its band-0 effort during a spend-band burst and
      * eligible for one bounded promotion to FULL once hot. */
     uint8_t burst_downgraded;
-    /* Saturating counter of _PyEval_JitInterpret exits on unlowered words. */
+    /* Sampling counter for _PyEval_JitInterpret exits (UINT16_MAX = silenced). */
     uint16_t interpret_hits;
     /* Wall-clock compile duration for this unit in microseconds (clamped). */
     uint32_t compile_us;
@@ -364,9 +368,9 @@ extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
  * bounded evidence-based repair compile. */
 extern void _PyJit_DivertReached(struct _PyInterpreterFrame *frame);
 
-/* A compiled unit exited through _PyEval_JitInterpret() to an unlowered word:
- * sustained dynamic bounces on newly warm cold-pruned words trigger a bounded
- * repair recompile. */
+/* A compiled unit exited through _PyEval_JitInterpret() at instr: sample
+ * per-word interpret exits into the CompileInvestment arbiter so newly warm
+ * cold-pruned or arm-drifted words repair while unrepairable words silence. */
 extern void _PyJit_InterpretReached(struct _PyInterpreterFrame *frame,
                                     const _PyInstr *instr);
 

@@ -371,7 +371,7 @@ _PyEval_JitInterpret(Py_IR_TAIL_PARAMS)
             ir_u->interpret_hits != UINT16_MAX)
         {
             uint16_t hits = ++ir_u->interpret_hits;
-            if (Py_UNLIKELY((hits & (_PyJIT_INTERPRET_REPAIR_HITS - 1u)) == 0)) {
+            if (Py_UNLIKELY((hits & _PyJIT_INTERPRET_SAMPLE_MASK) == 0)) {
                 _PyJit_InterpretReached(frame, next_instr);
             }
         }

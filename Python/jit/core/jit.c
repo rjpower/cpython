@@ -176,18 +176,13 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
     }
     exec->jit_entries = unit->entries;
     _PyJit_SyncEntry0(exec);
-    if (track_promote) {
-        exec->jit_fast_entry = NULL;
-        exec->jit_fast_entry_tuple2 = NULL;
-        exec->jit_leaf_entry = NULL;
-        exec->jit_leaf_pure = 0;
-    }
-    else {
-        exec->jit_fast_entry = unit->fast_entry;
-        exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
-        exec->jit_leaf_entry = unit->leaf_entry;
-        exec->jit_leaf_pure = unit->leaf_pure;
-    }
+    /* Always keep direct native fast_entry/leaf_entry paths intact even while
+     * a burst-downgraded unit counts interpreter/dispatch entries toward
+     * promotion: never pessimize compiled callers during promotion countdown. */
+    exec->jit_fast_entry = unit->fast_entry;
+    exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
+    exec->jit_leaf_entry = unit->leaf_entry;
+    exec->jit_leaf_pure = unit->leaf_pure;
     _PyMethodJit_SyncCallSites(exec);
 }
 
@@ -256,43 +251,23 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     int use_backoff = (interp != NULL &&
                        interp->ceval.jit_config.jit == _PyJIT_ON &&
                        interp->ceval.jit_warmup >= _PyJIT_WARMUP);
-    if (!use_backoff) {
-        if (h->jit_missed) {
-            return;
-        }
-        h->jit_missed = 1;
-    }
-    else {
-        h->jit_missed = 1;
-    }
-    _PyJitUnit *unit = exec->jit_unit;
-    uint32_t max_miss_recompiles = use_backoff ? _PyJIT_MAX_MISS_RECOMPILES : 1u;
-    if (unit == NULL || unit->invalid != 0 ||
-        exec->jit_miss_recompiles >= max_miss_recompiles) {
+    if (!use_backoff && h->jit_missed) {
         return;
     }
-    if (use_backoff) {
-        if (exec->jit_miss_count < UINT16_MAX) {
-            exec->jit_miss_count++;
-        }
-        /* Clean escalating thresholds across the 3 allowed miss repairs:
-         * 1st repair: 32 misses, 2nd: 256 misses, 3rd: 1024 misses. */
-        static const uint32_t miss_thresholds[_PyJIT_MAX_MISS_RECOMPILES] = {
-            32u, 256u, 1024u
-        };
-        uint32_t idx = exec->jit_miss_recompiles < _PyJIT_MAX_MISS_RECOMPILES
-            ? (uint32_t)exec->jit_miss_recompiles
-            : (uint32_t)(_PyJIT_MAX_MISS_RECOMPILES - 1);
-        uint32_t miss_thresh = miss_thresholds[idx];
-        if ((uint32_t)exec->jit_miss_count < miss_thresh) {
-            return;
-        }
-        exec->jit_miss_count = 0;
+    h->jit_missed = 1;
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit->invalid != 0) {
+        return;
     }
-    /* The recompile raises the cap that it is under: a code at the cap
-     * still recompiles, one that compiles no more does not */
-    exec->jit_miss_recompiles++;
-    if (!_PyJitPolicy_CompilesLeft(exec)) {
+    _PyJitRecompileRequest req = {
+        .word_idx = (uint32_t)(instr - exec->words),
+        .evidence_hits = 1u,
+        .flags = 0u,
+    };
+    if (_PyJitPolicy_RequestRecompile(interp, exec, unit,
+                                      _PyJIT_RECOMPILE_MISS_REPAIR,
+                                      &req, NULL) != _PyJIT_RECOMP_ALLOW)
+    {
         return;
     }
     exec->jit_heat = 0;
@@ -312,31 +287,37 @@ _PyJit_InterpretReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
         return;
     }
     uint32_t w = (uint32_t)(instr - exec->words);
-    if (w >= unit->nwords || unit->arms[w] != 0) {
+    if (w >= unit->nwords) {
         return;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (interp == NULL || interp->ceval.jit_config.jit != _PyJIT_ON ||
-        interp->ceval.jit_warmup < _PyJIT_WARMUP)
-    {
+    /* Distinguish repairable exits (cold-pruned unlowered gap words or words
+     * whose IR handler drifted from the compiled arm) from unrepairable exits
+     * on compiled words with unchanged arms (e.g. non-rejoinable interiors or
+     * guard/redirect bailouts) so unrepairable sites silence cleanly without
+     * blinding repairable words elsewhere in the unit. */
+    int repairable = (unit->arms[w] == 0) ||
+                     (unit->arms[w] != IR_HANDLER(exec->words[w]));
+    _PyJitRecompileRequest req = {
+        .word_idx = w,
+        .evidence_hits = _PyJIT_INTERPRET_SAMPLE_STRIDE,
+        .flags = repairable ? _PyJIT_RECOMP_F_REPAIRABLE : 0u,
+    };
+    _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
+        interp, exec, unit, _PyJIT_RECOMPILE_INTERPRET_REPAIR, &req, NULL);
+    if (act == _PyJIT_RECOMP_SILENCE) {
         unit->interpret_hits = UINT16_MAX;
         return;
     }
-    int allow = _PyJitPolicy_AllowInterpretRepair(
-        interp, exec, w, (uint32_t)unit->interpret_hits);
-    if (allow < 0) {
-        /* Permanently capped or unlowerable word: silence further checks. */
-        unit->interpret_hits = UINT16_MAX;
-        return;
-    }
-    if (allow == 0) {
+    if (act != _PyJIT_RECOMP_ALLOW) {
+        /* Prevent the sampling counter from saturating into UINT16_MAX while
+         * repairable sites are still accumulating evidence. */
+        if (unit->interpret_hits >= 32768u) {
+            unit->interpret_hits = 0;
+        }
         return;
     }
     unit->interpret_hits = 0;
-    if (!_PyJitPolicy_CompilesLeft(exec)) {
-        unit->interpret_hits = UINT16_MAX;
-        return;
-    }
     exec->jit_heat = 0;
     unit->stale_reason = _PyJIT_STALE_REASON_INTERPRET;
     mark_stale(unit);
@@ -347,37 +328,23 @@ _PyJit_DivertReached(_PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyJitUnit *unit = exec->jit_unit;
-    if (unit == NULL || unit->invalid != 0 || unit->stale_nongated ||
-        exec->jit_compiles >= _PyJIT_MAX_COMPILES ||
-        exec->jit_divert_repairs >= _PyJIT_MAX_DIVERT_REPAIRS)
-    {
-        return;
-    }
-    /* Only count toward evidence-based diversion repair once the normal
-     * compile cap is reached; before the cap, _PyJit_MarkWordChanged already
-     * marks stale on specialization transitions. */
-    if (_PyJitPolicy_CompilesLeft(exec)) {
+    if (unit == NULL || unit->invalid != 0 || unit->stale_nongated) {
         return;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (interp == NULL || interp->ceval.jit_config.jit != _PyJIT_ON ||
-        interp->ceval.jit_warmup < _PyJIT_WARMUP)
+    _PyJitRecompileRequest req = {
+        .word_idx = UINT32_MAX,
+        .evidence_hits = 1u,
+        .flags = 0u,
+    };
+    if (_PyJitPolicy_RequestRecompile(interp, exec, unit,
+                                      _PyJIT_RECOMPILE_DIVERT_REPAIR,
+                                      &req, NULL) != _PyJIT_RECOMP_ALLOW)
     {
         return;
     }
-    if (exec->jit_divert_hits < UINT16_MAX) {
-        exec->jit_divert_hits++;
-    }
-    uint32_t thresh = _PyJIT_DIVERT_REPAIR_HITS << (exec->jit_divert_repairs * 2u);
-    if ((uint32_t)exec->jit_divert_hits < thresh) {
-        return;
-    }
-    exec->jit_divert_hits = 0;
-    exec->jit_divert_repairs++;
-    if (!_PyJitPolicy_CompilesLeft(exec)) {
-        return;
-    }
     exec->jit_heat = 0;
+    unit->stale_reason = _PyJIT_STALE_REASON_DIVERT;
     mark_stale(unit);
 }
 
@@ -452,18 +419,18 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
         return;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    if (!_PyJitPolicy_CompilesLeft(exec)) {
-        return;
-    }
-    /* A word that the unit compiled as its family's generic arm has new
-     * feedback; one that leaves a specialised arm deoptimises, which only
-     * jit_max_deopts recompiles answer */
     int deopt = old_specialized && !forward;
-    if (deopt &&
-        exec->jit_deopts >= interp->ceval.jit_config.jit_max_deopts) {
+    _PyJitRecompileRequest req = {
+        .word_idx = i,
+        .evidence_hits = 1u,
+        .flags = deopt ? _PyJIT_RECOMP_F_DEOPT : 0u,
+    };
+    if (_PyJitPolicy_RequestRecompile(interp, exec, unit,
+                                      _PyJIT_RECOMPILE_SPEC_UPGRADE,
+                                      &req, NULL) != _PyJIT_RECOMP_ALLOW)
+    {
         return;
     }
-    exec->jit_deopts += deopt;
     /* The recompile waits for the code to earn another warm-up */
     exec->jit_heat = 0;
     exec->jit_miss_count = 0;
@@ -713,18 +680,24 @@ _PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
     int32_t backoff = 0;
     if (is_effort_promote) {
-        if (!_PyJitPolicy_CanPromoteEffort(interp, exec, unit, &backoff)) {
-            if (backoff == INT32_MAX) {
+        _PyJitRecompileRequest req = {
+            .word_idx = UINT32_MAX,
+            .evidence_hits = _PyJIT_EFFORT_PROMOTE_HEAT,
+            .flags = 0u,
+        };
+        _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
+            interp, exec, unit, _PyJIT_RECOMPILE_BURST_PROMOTE, &req, &backoff);
+        if (act != _PyJIT_RECOMP_ALLOW) {
+            if (act == _PyJIT_RECOMP_SILENCE || backoff == INT32_MAX) {
                 exec->jit_tier2_countdown = 0;
-                publish(exec, unit);
                 unit->burst_downgraded = 0;
+                publish(exec, unit);
             }
             else {
                 exec->jit_tier2_countdown = backoff;
             }
             return unit;
         }
-        _PyJitPolicy_MarkEffortPromoted(interp, exec);
         _PyJitUnit *promoted = compile(_PyFrame_GetCode(frame), exec, frame,
                                        _PyJIT_TIER_OPT);
         if (promoted != NULL) {
@@ -732,8 +705,8 @@ _PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
         }
         if (exec->jit_unit == unit && unit->invalid == 0) {
             exec->jit_tier2_countdown = 0;
-            publish(exec, unit);
             unit->burst_downgraded = 0;
+            publish(exec, unit);
             return unit;
         }
         return NULL;

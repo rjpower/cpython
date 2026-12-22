@@ -2680,7 +2680,10 @@ _PyMethodPlan_Build(MJMethod *m)
     plan_virtual_iters(m);
     /* Assign OSR site indices after virtual-iter planning, skipping Jump.Warm
      * words inside virtual-iter loops (they use inline eval_breaker branches so
-     * side exits can materialize virtual iterators before interpreter reentry). */
+     * side exits can materialize virtual iterators before interpreter reentry).
+     * Effort selection and pass gating must count total loops as
+     * (m->nsites + (uint32_t)m->nviter_loops) so pure virtual-iterator loops
+     * are never misclassified as loop-free. */
     if (m->tier != MJ_TIER_BASELINE) {
         for (uint32_t w = 0; w < nwords; w++) {
             if (!m->winfo[w].is_head || !m->winfo[w].lowered) {

@@ -157,12 +157,37 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
     if (unit->warm_heads) {
         rewrite_heads(exec, ROP_HANDLER_Resume_Warm, ROP_HANDLER_Resume_Poll);
     }
+    int track_promote = (unit->burst_downgraded != 0 &&
+                         exec->jit_tier2_countdown > 0);
+    if (track_promote) {
+        if (unit->entries != NULL && unit->nwords > 0 &&
+            unit->entry0_saved == NULL &&
+            _PyJitUnit_CanRejoin(unit, 0))
+        {
+            unit->entry0_saved = unit->entries[0];
+            ((const void **)unit->entries)[0] = _PyEval_JitPromoteEntryAddr();
+        }
+    }
+    else if (unit->entry0_saved != NULL) {
+        if (unit->entries != NULL && unit->nwords > 0) {
+            ((const void **)unit->entries)[0] = unit->entry0_saved;
+        }
+        unit->entry0_saved = NULL;
+    }
     exec->jit_entries = unit->entries;
-    exec->jit_fast_entry = unit->fast_entry;
-    exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
-    exec->jit_leaf_entry = unit->leaf_entry;
-    exec->jit_leaf_pure = unit->leaf_pure;
     _PyJit_SyncEntry0(exec);
+    if (track_promote) {
+        exec->jit_fast_entry = NULL;
+        exec->jit_fast_entry_tuple2 = NULL;
+        exec->jit_leaf_entry = NULL;
+        exec->jit_leaf_pure = 0;
+    }
+    else {
+        exec->jit_fast_entry = unit->fast_entry;
+        exec->jit_fast_entry_tuple2 = unit->fast_entry_tuple2;
+        exec->jit_leaf_entry = unit->leaf_entry;
+        exec->jit_leaf_pure = unit->leaf_pure;
+    }
     _PyMethodJit_SyncCallSites(exec);
 }
 
@@ -173,6 +198,13 @@ publish(_PyCodeExec *exec, _PyJitUnit *unit)
 static void
 unpublish(_PyCodeExec *exec)
 {
+    if (exec->jit_unit != NULL && exec->jit_unit->entry0_saved != NULL) {
+        _PyJitUnit *u = exec->jit_unit;
+        if (u->entries != NULL && u->nwords > 0) {
+            ((const void **)u->entries)[0] = u->entry0_saved;
+        }
+        u->entry0_saved = NULL;
+    }
     if (exec->jit_entries != NULL && exec->jit_unit->warm_heads) {
         rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
     }
@@ -234,17 +266,24 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
         h->jit_missed = 1;
     }
     _PyJitUnit *unit = exec->jit_unit;
+    uint32_t max_miss_recompiles = use_backoff ? _PyJIT_MAX_MISS_RECOMPILES : 1u;
     if (unit == NULL || unit->invalid != 0 ||
-        exec->jit_miss_recompiles >= _PyJIT_MAX_MISS_RECOMPILES) {
+        exec->jit_miss_recompiles >= max_miss_recompiles) {
         return;
     }
     if (use_backoff) {
         if (exec->jit_miss_count < UINT16_MAX) {
             exec->jit_miss_count++;
         }
-        uint32_t shift = exec->jit_compiles < _PyJIT_MISS_BACKOFF_MAX_SHIFT
-            ? (uint32_t)exec->jit_compiles : _PyJIT_MISS_BACKOFF_MAX_SHIFT;
-        uint32_t miss_thresh = _PyJIT_MISS_BACKOFF_BASE << shift;
+        /* Clean escalating thresholds across the 3 allowed miss repairs:
+         * 1st repair: 32 misses, 2nd: 256 misses, 3rd: 1024 misses. */
+        static const uint32_t miss_thresholds[_PyJIT_MAX_MISS_RECOMPILES] = {
+            32u, 256u, 1024u
+        };
+        uint32_t idx = exec->jit_miss_recompiles < _PyJIT_MAX_MISS_RECOMPILES
+            ? (uint32_t)exec->jit_miss_recompiles
+            : (uint32_t)(_PyJIT_MAX_MISS_RECOMPILES - 1);
+        uint32_t miss_thresh = miss_thresholds[idx];
         if ((uint32_t)exec->jit_miss_count < miss_thresh) {
             return;
         }
@@ -257,6 +296,49 @@ _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
         return;
     }
     exec->jit_heat = 0;
+    unit->stale_reason = _PyJIT_STALE_REASON_MISS;
+    mark_stale(unit);
+}
+
+void
+_PyJit_InterpretReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
+{
+    if (IR_IS_STATIC_WORD(instr)) {
+        return;
+    }
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit->invalid != 0 || unit->arms == NULL) {
+        return;
+    }
+    uint32_t w = (uint32_t)(instr - exec->words);
+    if (w >= unit->nwords || unit->arms[w] != 0) {
+        return;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    if (interp == NULL || interp->ceval.jit_config.jit != _PyJIT_ON ||
+        interp->ceval.jit_warmup < _PyJIT_WARMUP)
+    {
+        unit->interpret_hits = UINT16_MAX;
+        return;
+    }
+    int allow = _PyJitPolicy_AllowInterpretRepair(
+        interp, exec, w, (uint32_t)unit->interpret_hits);
+    if (allow < 0) {
+        /* Permanently capped or unlowerable word: silence further checks. */
+        unit->interpret_hits = UINT16_MAX;
+        return;
+    }
+    if (allow == 0) {
+        return;
+    }
+    unit->interpret_hits = 0;
+    if (!_PyJitPolicy_CompilesLeft(exec)) {
+        unit->interpret_hits = UINT16_MAX;
+        return;
+    }
+    exec->jit_heat = 0;
+    unit->stale_reason = _PyJIT_STALE_REASON_INTERPRET;
     mark_stale(unit);
 }
 
@@ -511,8 +593,16 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
     exec->jit_compiles++;
     exec->jit_miss_count = 0;
     exec->jit_divert_hits = 0;
-    exec->jit_tier2_countdown = (tier == _PyJIT_TIER_BASELINE)
-        ? (int32_t)interp->ceval.jit_config.jit_tier2_promote : 0;
+    if (tier == _PyJIT_TIER_BASELINE) {
+        exec->jit_tier2_countdown =
+            (int32_t)interp->ceval.jit_config.jit_tier2_promote;
+    }
+    else if (unit->burst_downgraded) {
+        exec->jit_tier2_countdown = _PyJIT_EFFORT_PROMOTE_HEAT;
+    }
+    else {
+        exec->jit_tier2_countdown = 0;
+    }
     interp->ceval.jit_compiled_codes += exec->jit_compiles == 1;
     interp->ceval.jit_compiles++;
     interp->ceval.jit_compiled_words += nwords;
@@ -571,6 +661,14 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0) {
+        if (unit->burst_downgraded != 0 &&
+            unit->effort < _PyJIT_EFFORT_FULL &&
+            exec->jit_tier2_countdown > 0)
+        {
+            if (--exec->jit_tier2_countdown == 0) {
+                return _PyJit_PromoteTier2(tstate, frame);
+            }
+        }
         return unit;
     }
     PyCodeObject *code = _PyFrame_GetCode(frame);
@@ -602,13 +700,44 @@ _PyJit_PromoteTier2(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyJitUnit *unit = exec->jit_unit;
-    if (unit == NULL || unit->invalid != 0 ||
-        unit->tier != _PyJIT_TIER_BASELINE) {
+    if (unit == NULL || unit->invalid != 0) {
+        return unit;
+    }
+    int is_effort_promote = (unit->tier == _PyJIT_TIER_OPT &&
+                             unit->burst_downgraded &&
+                             unit->effort < _PyJIT_EFFORT_FULL);
+    if (unit->tier != _PyJIT_TIER_BASELINE && !is_effort_promote) {
         return unit;
     }
     PyInterpreterState *interp = tstate->interp;
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
     int32_t backoff = 0;
+    if (is_effort_promote) {
+        if (!_PyJitPolicy_CanPromoteEffort(interp, exec, unit, &backoff)) {
+            if (backoff == INT32_MAX) {
+                exec->jit_tier2_countdown = 0;
+                publish(exec, unit);
+                unit->burst_downgraded = 0;
+            }
+            else {
+                exec->jit_tier2_countdown = backoff;
+            }
+            return unit;
+        }
+        _PyJitPolicy_MarkEffortPromoted(interp, exec);
+        _PyJitUnit *promoted = compile(_PyFrame_GetCode(frame), exec, frame,
+                                       _PyJIT_TIER_OPT);
+        if (promoted != NULL) {
+            return promoted;
+        }
+        if (exec->jit_unit == unit && unit->invalid == 0) {
+            exec->jit_tier2_countdown = 0;
+            publish(exec, unit);
+            unit->burst_downgraded = 0;
+            return unit;
+        }
+        return NULL;
+    }
     if (!_PyJitPolicy_CanPromoteTier2(interp, exec, unit, &backoff)) {
         exec->jit_tier2_countdown = backoff;
         publish(exec, unit);
@@ -669,7 +798,10 @@ _PyJit_WarmBackedge(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyJitUnit *unit = exec->jit_unit;
     if (unit != NULL && unit->invalid == 0 && exec->jit_entries != NULL) {
-        if (unit->tier == _PyJIT_TIER_BASELINE && exec->jit_tier2_countdown <= 0) {
+        if ((unit->tier == _PyJIT_TIER_BASELINE ||
+             (unit->burst_downgraded && unit->effort < _PyJIT_EFFORT_FULL)) &&
+            exec->jit_tier2_countdown <= 0)
+        {
             *resume_at = next_instr;
             return _PyJit_PromoteTier2(tstate, frame);
         }

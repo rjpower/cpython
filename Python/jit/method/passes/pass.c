@@ -200,7 +200,8 @@ mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
                    MJ_PASS_ELIDE_RC |
                    MJ_PASS_DOM_OPT |
                    MJ_PASS_SWITCH |
-                   (m->nsites > 0 ? MJ_PASS_FORITER : 0u) |
+                   ((m->nsites + (uint32_t)m->nviter_loops) > 0
+                    ? MJ_PASS_FORITER : 0u) |
                    MJ_PASS_LOWER_TUP |
                    MJ_PASS_FWD_SLOTS |
                    MJ_PASS_LATE_CLEANUP;
@@ -216,8 +217,11 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
     MJPassCtx ctx;
     memset(&ctx, 0, sizeof(ctx));
     const PyInterpreterState *interp = _PyInterpreterState_GET();
-    MJCompileEffort effort = (MJCompileEffort)_PyJitPolicy_SelectEffort(
-        interp, m->exec, m->nblocks, m->nsites);
+    uint32_t total_loops = m->nsites + (uint32_t)m->nviter_loops;
+    MJCompileEffort effort = (m->unit != NULL)
+        ? (MJCompileEffort)m->unit->effort
+        : (MJCompileEffort)_PyJitPolicy_SelectEffort(
+              interp, m->exec, m->nblocks, total_loops);
     uint32_t mask = mj_select_optimization_passes(m, effort);
     if (mj_cfg_sync_regions(m) < 0) {
         return -1;

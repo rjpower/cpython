@@ -135,7 +135,21 @@ typedef enum {
 #define _PyJIT_MISS_BACKOFF_MAX_SHIFT 5u
 /* The recompiles per code that words newly missing in compiled code ask for
  * (_PyJit_MissReached()), apart from the deopts */
-#define _PyJIT_MAX_MISS_RECOMPILES  1
+#define _PyJIT_MAX_MISS_RECOMPILES  3
+/* Bounded rate-based repair for hot _PyEval_JitInterpret exits on cold-pruned
+ * words: after sustained interpreter bounces, mark the unit stale so newly
+ * warm branches get lowered natively (capped per code to avoid thrashing on
+ * genuinely unlowerable words). */
+#define _PyJIT_MAX_INTERPRET_REPAIRS 2u
+#define _PyJIT_INTERPRET_REPAIR_HITS 512u
+/* Post-compile execution entries required before a burst-downgraded
+ * COMPACT/NORMAL Tier-2 unit promotes once to FULL effort. */
+#define _PyJIT_EFFORT_PROMOTE_HEAT   4096
+/* _PyJitUnit.stale_reason values distinguishing specialized transitions from
+ * hot miss/interpret repair triggers. */
+#define _PyJIT_STALE_REASON_NONE      0u
+#define _PyJIT_STALE_REASON_MISS      1u
+#define _PyJIT_STALE_REASON_INTERPRET 2u
 /* Bounded evidence-based diversion repair under jit=on: when a live unit at
  * the compile cap accumulates sustained dynamic exits via _PyEval_JitDiverted,
  * grant up to _PyJIT_MAX_DIVERT_REPAIRS extra compiles so hot steady-state
@@ -173,6 +187,17 @@ typedef struct _PyJitUnit {
     uint8_t stale_nongated;
     /* Compilation tier (_PyJIT_TIER_BASELINE or _PyJIT_TIER_OPT) */
     uint8_t tier;
+    /* Optimization effort selected for this unit (_PyJIT_EFFORT_*) */
+    uint8_t effort;
+    /* Reason the unit was marked stale (_PyJIT_STALE_REASON_*) */
+    uint8_t stale_reason;
+    /* 1 if compiled below its band-0 effort during a spend-band burst and
+     * eligible for one bounded promotion to FULL once hot. */
+    uint8_t burst_downgraded;
+    /* Saturating counter of _PyEval_JitInterpret exits on unlowered words. */
+    uint16_t interpret_hits;
+    /* Wall-clock compile duration for this unit in microseconds (clamped). */
+    uint32_t compile_us;
     uint32_t nwords;
     const _PyIRWord *words;         // word 0 of the exec
     /* The bytes of the copies' hot parts, and of their cold parts and jump
@@ -198,6 +223,9 @@ typedef struct _PyJitUnit {
     /* Heap-allocated dispatch pointer table (one address per word): a head
      * word's entry (in hot or cold RX code), or _PyEval_JitBadEntry. */
     const void *const *entries;
+    /* Saved native word-0 entry while entries[0] holds the burst-promotion
+     * countdown trampoline (_PyEval_JitPromoteEntryAddr()), or NULL. */
+    const void *entry0_saved;
     /* Direct native call/ret entry points for single-value and 2-tuple returns,
      * or NULL if this unit is not eligible. */
     const void *fast_entry;
@@ -336,6 +364,21 @@ extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
  * bounded evidence-based repair compile. */
 extern void _PyJit_DivertReached(struct _PyInterpreterFrame *frame);
 
+/* A compiled unit exited through _PyEval_JitInterpret() to an unlowered word:
+ * sustained dynamic bounces on newly warm cold-pruned words trigger a bounded
+ * repair recompile. */
+extern void _PyJit_InterpretReached(struct _PyInterpreterFrame *frame,
+                                    const _PyInstr *instr);
+
+/* Return the evaluator tail-call trampoline for burst-downgraded effort
+ * promotion (defined in Python/ceval_evaluator.h). */
+extern const void *_PyEval_JitPromoteEntryAddr(void);
+
+/* Read-only policy and effort telemetry helpers for _testinternalcapi. */
+PyAPI_FUNC(uint32_t) _PyJit_GetSpendBand(const PyInterpreterState *interp);
+PyAPI_FUNC(uint64_t) _PyJit_GetTotalCompileUs(const PyInterpreterState *interp);
+PyAPI_FUNC(const char *) _PyJit_EffortName(uint8_t effort);
+
 /* Whether word i's entry in unit goes to the evaluator, which
  * _PyJit_MarkWordChanged() makes it do */
 PyAPI_FUNC(int) _PyJit_IsDiverted(const _PyJitUnit *unit, uint32_t i);
@@ -365,6 +408,9 @@ static inline void _PyJit_MarkWordChanged(_PyCodeExec *Py_UNUSED(exec),
                                           int Py_UNUSED(forward)) {}
 static inline void _PyJit_Reclaim(PyInterpreterState *Py_UNUSED(interp)) {}
 static inline void _PyJit_FiniInterpreter(PyInterpreterState *Py_UNUSED(interp)) {}
+static inline uint32_t _PyJit_GetSpendBand(const PyInterpreterState *Py_UNUSED(interp)) { return 0u; }
+static inline uint64_t _PyJit_GetTotalCompileUs(const PyInterpreterState *Py_UNUSED(interp)) { return 0ULL; }
+static inline const char *_PyJit_EffortName(uint8_t Py_UNUSED(effort)) { return "full"; }
 
 #endif  /* _PY_JIT_SUPPORTED */
 

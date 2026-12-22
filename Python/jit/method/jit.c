@@ -919,6 +919,10 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
             _PyMethodJit_SyncCallSites(exec);
         }
     }
+    if (i == 0 && unit->entry0_saved != NULL) {
+        ((const void **)unit->entries)[0] = unit->entry0_saved;
+        unit->entry0_saved = NULL;
+    }
     uint8_t *start = (uint8_t *)unit->entries[i];
     assert((unit->code.start != NULL &&
             start >= unit->code.start && start < unit->code.start + unit->code.size) ||
@@ -959,6 +963,12 @@ _PyMethodJit_DivertWord(_PyJitUnit *unit, uint32_t i)
 void
 _PyMethodJit_DivertAll(_PyJitUnit *unit)
 {
+    if (unit->entry0_saved != NULL) {
+        if (unit->entries != NULL && unit->nwords > 0) {
+            ((const void **)unit->entries)[0] = unit->entry0_saved;
+        }
+        unit->entry0_saved = NULL;
+    }
     unit->fast_entry = NULL;
     unit->fast_entry_tuple2 = NULL;
     unit->leaf_entry = NULL;
@@ -1221,13 +1231,15 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
     }
 
     return Py_BuildValue(
-        "{sisKsIsKsIsisNsNsNsN}",
+        "{sisKsIsKsIsisssIsNsNsNsN}",
         "schema_version", 1,
         "hot_addr", (unsigned long long)(uintptr_t)unit->code.start,
         "hot_bytes", unit->hot_bytes,
         "cold_addr", (unsigned long long)(uintptr_t)unit->cold_code.start,
         "cold_bytes", unit->cold_bytes,
         "tier", (int)ua->tier,
+        "effort", _PyJit_EffortName(unit->effort),
+        "compile_us", unit->compile_us,
         "stats", stats,
         "pinned_locals", pinned,
         "blocks", blocks,
@@ -1760,7 +1772,8 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             }
         }
 #ifndef Py_GIL_DISABLED
-        if (evaluating != NULL && m.tier == MJ_TIER_OPT)
+        if (evaluating != NULL && m.tier == MJ_TIER_OPT &&
+            evaluating->instr_ptr != exec->words)
         {
             int nf = _PyCode_IRFixed(code);
             if (nf > 64) {
@@ -1826,9 +1839,16 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             goto attempt_done;
         }
         last_expanded_blocks = m.nblocks;
+        uint32_t total_loops = m.nsites + (uint32_t)m.nviter_loops;
         last_effort = (m.tier == MJ_TIER_BASELINE)
             ? _PyJIT_EFFORT_COMPACT
-            : _PyJitPolicy_SelectEffort(interp, exec, m.nblocks, m.nsites);
+            : _PyJitPolicy_SelectEffort(interp, exec, m.nblocks, total_loops);
+        unit->effort = (uint8_t)last_effort;
+        unit->burst_downgraded =
+            (m.tier == MJ_TIER_OPT &&
+             _PyJitPolicy_IsBurstDowngraded(interp, exec, m.nblocks,
+                                            total_loops, last_effort))
+            ? 1u : 0u;
         annotate_osr_site_inline_flags(&m);
         _PyMethodJit_VerifyIR(&m, MJ_VERIFY_EXPAND, NULL);
         rc = _PyMethodJit_EmitMethod(&m);
@@ -1841,6 +1861,9 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
                 compile_ns = (uint64_t)(compile_t1 - compile_t0);
             }
+            uint64_t compile_us = compile_ns / 1000ULL;
+            unit->compile_us = compile_us > UINT32_MAX
+                ? UINT32_MAX : (uint32_t)compile_us;
             _PyJitPolicy_RecordMethodCompile(
                 interp, exec, compile_ns, last_expanded_blocks, last_effort, 1);
             spend_recorded = 1;

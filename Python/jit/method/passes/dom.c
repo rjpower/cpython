@@ -390,51 +390,82 @@ _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b)
     }
 }
 
+static void
+mj_dom_add_hot_succ(int32_t s, const uint8_t *reach, uint32_t reach_nb,
+                    const uint8_t *is_cold,
+                    int32_t out[MJ_DOM_MAX_HOT_SUCCS], int *n,
+                    int *out_overflow)
+{
+    if (s < 0 || (uint32_t)s >= reach_nb || !reach[s] || is_cold[s]) {
+        return;
+    }
+    for (int j = 0; j < *n; j++) {
+        if (out[j] == s) {
+            return;
+        }
+    }
+    if (*n < MJ_DOM_MAX_HOT_SUCCS) {
+        out[(*n)++] = s;
+    }
+    else if (out_overflow != NULL) {
+        *out_overflow = 1;
+    }
+}
+
 /* Collect deduplicated hot successors of b (terminator successors plus hot
- * guard targets when b itself is hot).  If b has more distinct hot guard
- * targets than fit in MJ_DOM_MAX_HOT_SUCCS, *out_overflow is set to 1. */
+ * guard targets when b itself is hot).  When structural_loops is set (used
+ * only by _PyMethodJit_AnnotateLoops), also bridge non-inlined call-return
+ * continuations on MJ_TERM_EXIT_DISPATCH so call-containing natural loops
+ * receive accurate structural loop_depth and loop_id.  If b has more distinct
+ * hot successors than fit in MJ_DOM_MAX_HOT_SUCCS, *out_overflow is set to 1. */
 static int
-mj_dom_block_hot_succs(const MJBlock *b, const uint8_t *is_cold,
-                       int32_t out[MJ_DOM_MAX_HOT_SUCCS], int *out_overflow)
+mj_dom_block_hot_succs(const MJMethod *m, const MJBlock *b,
+                       const uint8_t *reach, uint32_t reach_nb,
+                       const uint8_t *is_cold,
+                       int32_t out[MJ_DOM_MAX_HOT_SUCCS], int *out_overflow,
+                       int structural_loops)
 {
     int32_t raw[MJ_MAX_CASES];
     int nr = 0;
     _PyMethodJit_BlockSuccs(b, raw, &nr);
     int n = 0;
     for (int i = 0; i < nr; i++) {
-        int32_t s = raw[i];
-        if (s >= 0 && !is_cold[s]) {
-            int dup = 0;
-            for (int j = 0; j < n; j++) {
-                if (out[j] == s) {
-                    dup = 1;
-                    break;
-                }
-            }
-            if (!dup) {
-                out[n++] = s;
-            }
-        }
+        mj_dom_add_hot_succ(raw[i], reach, reach_nb, is_cold,
+                            out, &n, out_overflow);
     }
     if (!is_cold[b->id]) {
         for (uint16_t g = 0; g < b->nguards; g++) {
-            int32_t gt = b->guard_targets[g];
-            if (gt < 0 || is_cold[gt]) {
-                continue;
-            }
-            int dup = 0;
-            for (int j = 0; j < n; j++) {
-                if (out[j] == gt) {
-                    dup = 1;
-                    break;
+            mj_dom_add_hot_succ(b->guard_targets[g], reach, reach_nb, is_cold,
+                                out, &n, out_overflow);
+        }
+        if (structural_loops && b->term == MJ_TERM_EXIT_DISPATCH) {
+            if (b->u.dispatch.fast_call || b->u.dispatch.leaf_call) {
+                mj_dom_add_hot_succ(b->u.dispatch.ret1_bid, reach, reach_nb,
+                                    is_cold, out, &n, out_overflow);
+                if (b->u.dispatch.fast_call) {
+                    mj_dom_add_hot_succ(b->u.dispatch.ret2_bid, reach, reach_nb,
+                                        is_cold, out, &n, out_overflow);
+                    mj_dom_add_hot_succ(b->u.dispatch.tail_t2_bid, reach,
+                                        reach_nb, is_cold, out, &n,
+                                        out_overflow);
                 }
             }
-            if (!dup) {
-                if (n < MJ_DOM_MAX_HOT_SUCCS) {
-                    out[n++] = gt;
-                }
-                else if (out_overflow != NULL) {
-                    *out_overflow = 1;
+            if (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords) {
+                uint16_t h = m->winfo[b->py_word].handler;
+                if (((_PyIR_FormatOf(h)->effects & _PyIR_PUSHES_FRAME) != 0) ||
+                    _PyIR_HandlerFamily[h] == IR_FAMILY_Send)
+                {
+                    uint32_t wlen = (uint32_t)_PyIR_WordLength(m->words[b->py_word]);
+                    uint32_t next_w = (uint32_t)b->py_word + wlen;
+                    if (wlen > 0 && next_w < m->nwords &&
+                        m->winfo[next_w].is_head && m->winfo[next_w].lowered)
+                    {
+                        int32_t eb = m->winfo[next_w].entry_block;
+                        if (eb >= 0 && (uint32_t)eb < reach_nb) {
+                            mj_dom_add_hot_succ(eb, reach, reach_nb, is_cold,
+                                                out, &n, out_overflow);
+                        }
+                    }
                 }
             }
         }
@@ -445,11 +476,12 @@ mj_dom_block_hot_succs(const MJBlock *b, const uint8_t *is_cold,
 static int
 mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                      const uint8_t *is_cold, uint8_t *is_must_ext,
-                     uint8_t *is_cold_rejoin, uint8_t *is_jw_hdr)
+                     uint8_t *is_cold_rejoin, uint8_t *is_jw_hdr,
+                     int structural_loops)
 {
     uint32_t nb = reach_nb;
     /* is_must_ext and is_jw_hdr are already populated for JUMP_WARM loops
-     * during the fused is_cold pass in _PyMethodOpt_DomBuild. */
+     * during the fused is_cold pass in mj_dom_build_impl. */
     if (is_cold_rejoin != NULL) {
         memset(is_cold_rejoin, 0, (size_t)nb);
     }
@@ -466,9 +498,21 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
         int32_t eb = m->winfo[w].entry_block;
         if (m->winfo[w].lowered && eb >= 0 && (uint32_t)eb < nb && reach[eb]) {
             int jw_h = (is_jw_hdr != NULL && is_jw_hdr[eb]);
-            if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb] ||
-                m->winfo[w].viter_role == MJ_VITER_ROLE_HEADER ||
-                ((ext_resume || after_resume) && !jw_h)) {
+            if (structural_loops) {
+                /* Decouple structural natural-loop detection from call-resume
+                 * external entries (ext_resume / after_resume / viter headers)
+                 * so call-containing loops retain header domination. */
+                if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb]) {
+                    is_must_ext[eb] = 1;
+                    if (jw_h) {
+                        is_jw_hdr[eb] = 0;
+                    }
+                }
+            }
+            else if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb] ||
+                     m->winfo[w].viter_role == MJ_VITER_ROLE_HEADER ||
+                     ((ext_resume || after_resume) && !jw_h))
+            {
                 is_must_ext[eb] = 1;
                 if (jw_h) {
                     is_jw_hdr[eb] = 0;
@@ -493,7 +537,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                         is_cold_rejoin[succs[i]] = 1;
                         any_cold_rejoin = 1;
                     }
-                    else {
+                    else if (!structural_loops) {
                         is_must_ext[succs[i]] = 1;
                     }
                 }
@@ -502,7 +546,8 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
         int32_t hsuccs[MJ_DOM_MAX_HOT_SUCCS];
         int hoverflow = 0;
         int nhs = !is_cold[bi]
-            ? mj_dom_block_hot_succs(b, is_cold, hsuccs, &hoverflow)
+            ? mj_dom_block_hot_succs(m, b, reach, nb, is_cold, hsuccs,
+                                     &hoverflow, structural_loops)
             : 0;
         for (uint16_t g = 0; g < b->nguards; g++) {
             int32_t gt = b->guard_targets[g];
@@ -522,7 +567,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     is_cold_rejoin[gt] = 1;
                     any_cold_rejoin = 1;
                 }
-                else {
+                else if (!structural_loops) {
                     is_must_ext[gt] = 1;
                     if (is_jw_hdr != NULL) {
                         is_jw_hdr[gt] = 0;
@@ -541,7 +586,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
  * directly instead of reconstructing deduplicated successor lists per visit. */
 static int
 mj_dom_build_hot_succs(MJMethod *m, const MJDomTree *dt,
-                       const uint8_t *is_cold,
+                       const uint8_t *is_cold, int structural_loops,
                        uint32_t **out_off, int32_t **out_edges)
 {
     uint32_t nb = dt->nb;
@@ -561,7 +606,8 @@ mj_dom_build_hot_succs(MJMethod *m, const MJDomTree *dt,
             continue;
         }
         int32_t tmp[MJ_DOM_MAX_HOT_SUCCS];
-        int ns = mj_dom_block_hot_succs(&m->blocks[bi], is_cold, tmp, NULL);
+        int ns = mj_dom_block_hot_succs(m, &m->blocks[bi], dt->reach, nb,
+                                        is_cold, tmp, NULL, structural_loops);
         if (ns > 0) {
             if (total + (uint32_t)ns > cap) {
                 uint32_t want = cap;
@@ -1566,8 +1612,8 @@ mj_dom_compute_cold_rejoins(MJMethod *m, MJDomTree *dt, const uint8_t *is_cold,
     return m->budget.exhausted ? MJ_PASS_BUDGET : 0;
 }
 
-int
-_PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
+static int
+mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
 {
     uint32_t nb = m->nblocks;
     /* Zero only the header/pointer fields; loop_writes_slot[0..nloops-1] and
@@ -1613,7 +1659,10 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
             break;
         }
     }
-    if (nhot_raw < 3 || (loops_only && !has_hot_back_id)) {
+    if (nhot_raw < 3 ||
+        (loops_only && !has_hot_back_id &&
+         !(structural_loops && (m->nsites > 0 || m->nviter_loops > 0))))
+    {
         return 0;
     }
     if (!mj_budget_take_dom_build(m)) {
@@ -1674,7 +1723,7 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
                 uint32_t wl = (uint32_t)_PyIR_WordLength(m->words[u]);
                 u += wl ? wl : 1;
             }
-            if (has_gap) {
+            if (has_gap && !structural_loops) {
                 /* _PyJit_WarmBackedge resumes at Jump.Warm itself when a loop
                  * has an unlowered word; keep both Jump.Warm and header open. */
                 dt->is_must_ext[bi] = 1;
@@ -1691,10 +1740,12 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
 
     int any_cold_rejoin = mj_dom_mark_must_ext(
         m, dt->reach, dt->nb, is_cold, dt->is_must_ext, dt->is_cold_rejoin,
-        dt->is_jw_hdr);
+        dt->is_jw_hdr, structural_loops);
     uint32_t *hsucc_off = NULL;
     int32_t *hsucc_edges = NULL;
-    if (mj_dom_build_hot_succs(m, dt, is_cold, &hsucc_off, &hsucc_edges) < 0) {
+    if (mj_dom_build_hot_succs(m, dt, is_cold, structural_loops,
+                               &hsucc_off, &hsucc_edges) < 0)
+    {
         return -1;
     }
     mj_dom_compute_rpo(dt, is_cold, hsucc_off, hsucc_edges, scratch);
@@ -1763,7 +1814,7 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
     }
     uint32_t *ap_off = NULL, *ap_edges = NULL;
     uint8_t *is_ext = NULL;
-    if (any_cold_rejoin && (has_be || has_cold_rejoin)) {
+    if (!structural_loops && any_cold_rejoin && (has_be || has_cold_rejoin)) {
         if (mj_dom_build_all_preds(m, dt, is_cold, scratch,
                                    &ap_off, &ap_edges, &is_ext) < 0) {
             return -1;
@@ -1784,6 +1835,12 @@ _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
         }
     }
     return 1;
+}
+
+int
+_PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags)
+{
+    return mj_dom_build_impl(m, dt, flags, 0);
 }
 
 #if !defined(NDEBUG) || defined(Py_DEBUG)
@@ -1893,7 +1950,7 @@ _PyMethodJit_AnnotateLoops(MJMethod *m)
         m->blocks[bi].loop_id = -1;
     }
     MJDomTree dt;
-    if (_PyMethodOpt_DomBuild(m, &dt, MJ_DOM_F_LOOPS) <= 0 || dt.nloops == 0) {
+    if (mj_dom_build_impl(m, &dt, MJ_DOM_F_LOOPS, 1) <= 0 || dt.nloops == 0) {
         return;
     }
     /* Single-loop fast path: dt.loop_hdr already records exact membership

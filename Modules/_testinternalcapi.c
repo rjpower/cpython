@@ -5989,7 +5989,7 @@ jit_unit(PyObject *self, PyObject *code_object)
         (Py_ssize_t)((unit->code.size + 4095) / 4096) +
         (Py_ssize_t)((unit->cold_code.size + 4095) / 4096);
     PyObject *result = Py_BuildValue(
-        "{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sy#sKsKsNsNsN}",
+        "{sIsisnsnsIsIsIsisIsIsIsisisNsNsy#sy#sKsKsNsNsNsssI}",
         "nwords", unit->nwords,
         "heads", heads,
         "code_bytes", (Py_ssize_t)total_code,
@@ -6011,7 +6011,9 @@ jit_unit(PyObject *self, PyObject *code_object)
         "entries_addr", (unsigned long long)(uintptr_t)unit->entries,
         "plans", plans,
         "entries", entries,
-        "chain", chain);
+        "chain", chain,
+        "effort", _PyJit_EffortName(unit->effort),
+        "compile_us", unit->compile_us);
     return result;
 #else
     (void)code;
@@ -6135,7 +6137,7 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
     if (exits == NULL) {
         return NULL;
     }
-    PyObject *stats = Py_BuildValue("{sKsKsKsKsKsKsnsnsNsI}",
+    PyObject *stats = Py_BuildValue("{sKsKsKsKsKsKsnsnsNsIsIsK}",
         "codes", (unsigned long long)interp->ceval.jit_compiled_codes,
         "compiles", (unsigned long long)interp->ceval.jit_compiles,
         "words", (unsigned long long)interp->ceval.jit_compiled_words,
@@ -6145,7 +6147,9 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
         "memory_in_use", (Py_ssize_t)in_use,
         "dead", dead,
         "exits", exits,
-        "warmup", interp->ceval.jit_warmup);
+        "warmup", interp->ceval.jit_warmup,
+        "spend_band", (unsigned int)_PyJit_GetSpendBand(interp),
+        "total_compile_us", (unsigned long long)_PyJit_GetTotalCompileUs(interp));
 #ifdef Py_STATS
     PyObject *switches = PyLong_FromUnsignedLongLong(interp->ceval.jit_switches);
     if (stats != NULL &&

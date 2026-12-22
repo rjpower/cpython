@@ -109,6 +109,36 @@ extern void _PyJitPolicy_RecordMethodCompile(
 /* Return cumulative Method-JIT compilation time (nanoseconds) for `interp`. */
 extern uint64_t _PyJitPolicy_MethodCompileNs(const PyInterpreterState *interp);
 
+/* Return current interpreter compile-spend band (0 = healthy, 1 = med, 2 = high). */
+extern uint32_t _PyJitPolicy_SpendBand(const PyInterpreterState *interp);
+
+/* Return 1 if `effort` was downgraded below the band-0 effort due to a
+ * spend-band burst and `exec` is eligible for one bounded promotion to FULL. */
+extern int _PyJitPolicy_IsBurstDowngraded(const PyInterpreterState *interp,
+                                          const _PyCodeExec *exec,
+                                          uint32_t expanded_blocks,
+                                          uint32_t loop_sites,
+                                          _PyJitCompileEffort effort);
+
+/* Check whether a live burst-downgraded Tier-2 unit may promote to FULL;
+ * writes the next countdown into *backoff_out (or INT32_MAX if disallowed). */
+extern int _PyJitPolicy_CanPromoteEffort(const PyInterpreterState *interp,
+                                         const _PyCodeExec *exec,
+                                         const _PyJitUnit *unit,
+                                         int32_t *backoff_out);
+
+/* Record that `exec` has used its one-time burst-downgrade effort promotion. */
+extern void _PyJitPolicy_MarkEffortPromoted(PyInterpreterState *interp,
+                                            const _PyCodeExec *exec);
+
+/* Check and record bounded _PyEval_JitInterpret gap-repair eligibility for
+ * unlowered `word_idx` on `exec` given accumulated `hits`; returns 1 to
+ * schedule a repair recompile. */
+extern int _PyJitPolicy_AllowInterpretRepair(PyInterpreterState *interp,
+                                             const _PyCodeExec *exec,
+                                             uint32_t word_idx,
+                                             uint32_t hits);
+
 /* Release per-interpreter spend accounting slot during interpreter shutdown. */
 extern void _PyJitPolicy_FiniInterpreter(const PyInterpreterState *interp);
 

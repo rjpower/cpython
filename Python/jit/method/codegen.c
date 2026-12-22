@@ -1207,30 +1207,100 @@ mj_ref_is_carried_out(const MJBlock *b, const MJCarry *carries, _PyJitRef k)
     return 0;
 }
 
+/* Plan direct flag-only predicate fusion for instruction k:
+ * returns 1 if every live use of k in block b is a flag-only consumer
+ * (trace.Guard, MJ_TERM_BRANCH, or final trace.ColdCallIfFalse / SameBool /
+ * bool-constant Eq/Ne) and every intervening instruction preserves CPU flags.
+ * In leaf_mode, restricts to single-use consumers handled directly by lower.c.
+ * When returning 1, sets *out_last_use to the last consumer index (ir->nins
+ * if MJ_TERM_BRANCH consumes k). */
 static int
-mj_can_fuse_compare(const _PyJitCodegen *c, const MJBlock *b,
-                    const _PyJitIR *ir, const BlockAlloc *ba,
-                    const MJCarry *carries, uint32_t k, int leaf_mode)
+mj_plan_predicate_fuse(const _PyJitCodegen *c, const MJBlock *b,
+                       const _PyJitIR *ir, const BlockAlloc *ba,
+                       const MJCarry *carries, uint32_t k, int leaf_mode,
+                       int saw_deferred_close, uint32_t *out_last_use)
 {
     uint16_t op = ir->ins[k].op;
-    if (c->uses == NULL || c->uses[k] == 0 ||
+    if (c->uses == NULL || c->uses[k] == 0 || c->uses[k] == UINT16_MAX ||
+        _PyTrace_IsStress(c->stress) ||
+        ir->ins[k].rep != _PyJIT_REP_BOOL ||
         _PyJit_Ops[op].lowering != _PyJIT_LOWER_MACHINE ||
         (_PyJit_Machine[op].flags & _PyJIT_CON_FUSES) == 0 ||
         op == _PyJIT_OP_obj_ListEnsureRoom ||
-        op == _PyJIT_OP_trace_ColdCallIfFalse) {
+        op == _PyJIT_OP_trace_ColdCallIfFalse ||
+        mj_ref_is_carried_out(b, carries, (_PyJitRef)k))
+    {
         return 0;
     }
-    uint32_t end = c->end[k];
-    if (c->uses[k] != 1) {
-        if (ba == NULL || ba->skip == NULL ||
-            mj_ref_is_carried_out(b, carries, (_PyJitRef)k)) {
+
+    uint32_t end_hint = c->end[k];
+    uint32_t branch_uses = 0;
+    if (b->term == MJ_TERM_BRANCH && b->u.branch.cond == k) {
+        if (b->succ[0] == b->succ[1]) {
             return 0;
         }
+        branch_uses = 1;
+    }
+    else if (mj_ref_used_by_term(b, (_PyJitRef)k)) {
+        return 0;
+    }
+
+    uint32_t last_use = 0;
+    if (c->uses[k] == 1) {
+        if (branch_uses) {
+            if (end_hint != ir->nins) {
+                return 0;
+            }
+            last_use = ir->nins;
+        }
+        else {
+            if (end_hint >= ir->nins || end_hint <= k ||
+                (ba != NULL && ba->skip != NULL && ba->skip[end_hint]))
+            {
+                return 0;
+            }
+            const _PyJitIns *consumer = &ir->ins[end_hint];
+            if (consumer->keeper == k) {
+                return 0;
+            }
+            if (consumer->op == _PyJIT_OP_trace_Guard) {
+                if (_PyJitV_trace_Guard_of(ir, (_PyJitRef)end_hint).cond != k) {
+                    return 0;
+                }
+            }
+            else if (!leaf_mode &&
+                     consumer->op == _PyJIT_OP_trace_ColdCallIfFalse)
+            {
+                _PyJitV_trace_ColdCallIfFalse cv =
+                    _PyJitV_trace_ColdCallIfFalse_of(ir, (_PyJitRef)end_hint);
+                if (cv.cond != k || cv.arg == k || cv.fn == k ||
+                    ir->ins[cv.fn].op != _PyJIT_OP_trace_Const)
+                {
+                    return 0;
+                }
+            }
+            else if (_PyJitCodegen_MatchBoolConstCmp(
+                         ir, consumer, (_PyJitRef)k, NULL))
+            {
+                /* Fusable into SameBool / Eq(bool, 0/1) / Ne(bool, 0/1). */
+            }
+            else {
+                return 0;
+            }
+            last_use = end_hint;
+        }
+    }
+    else {
+        uint32_t scan_end = (end_hint < ir->nins) ? (end_hint + 1u) : ir->nins;
         uint32_t skipped_uses = 0;
-        uint32_t live_ins_uses = 0;
-        uint32_t last_live_ins = UINT32_MAX;
-        for (uint32_t j = k + 1; j < ir->nins; j++) {
+        uint32_t guard_uses = 0;
+        uint32_t final_ins_uses = 0;
+        uint32_t last_ins_use = 0;
+        for (uint32_t j = k + 1; j < scan_end; j++) {
             const _PyJitIns *jins = &ir->ins[j];
+            if (jins->keeper == k) {
+                return 0;
+            }
             const _PyJitRef *a = _PyJitIR_Operands(ir, jins);
             uint32_t cnt = 0;
             for (int oi = 0; oi < jins->nargs; oi++) {
@@ -1241,57 +1311,72 @@ mj_can_fuse_compare(const _PyJitCodegen *c, const MJBlock *b,
             if (cnt == 0) {
                 continue;
             }
-            if (ba->skip[j]) {
+            if (ba != NULL && ba->skip != NULL && ba->skip[j]) {
                 skipped_uses += cnt;
+                continue;
+            }
+            if (cnt != 1 || final_ins_uses != 0) {
+                return 0;
+            }
+            if (jins->op == _PyJIT_OP_trace_Guard &&
+                _PyJitV_trace_Guard_of(ir, (_PyJitRef)j).cond == k)
+            {
+                guard_uses++;
+                last_ins_use = j;
+            }
+            else if (!leaf_mode && jins->op == _PyJIT_OP_trace_ColdCallIfFalse &&
+                     branch_uses == 0)
+            {
+                _PyJitV_trace_ColdCallIfFalse cv =
+                    _PyJitV_trace_ColdCallIfFalse_of(ir, (_PyJitRef)j);
+                if (cv.cond != k || cv.arg == k || cv.fn == k ||
+                    ir->ins[cv.fn].op != _PyJIT_OP_trace_Const)
+                {
+                    return 0;
+                }
+                final_ins_uses = 1;
+                last_ins_use = j;
+            }
+            else if (branch_uses == 0 &&
+                     _PyJitCodegen_MatchBoolConstCmp(ir, jins, (_PyJitRef)k, NULL))
+            {
+                final_ins_uses = 1;
+                last_ins_use = j;
             }
             else {
-                live_ins_uses += cnt;
-                last_live_ins = j;
-            }
-        }
-        if ((uint32_t)c->uses[k] <= skipped_uses ||
-            (uint32_t)c->uses[k] - skipped_uses != 1u) {
-            return 0;
-        }
-        if (live_ins_uses == 0) {
-            end = ir->nins;
-        }
-        else if (live_ins_uses == 1) {
-            end = last_live_ins;
-        }
-        else {
-            return 0;
-        }
-    }
-    if (b->term == MJ_TERM_BRANCH && b->succ[0] != b->succ[1] &&
-        b->u.branch.cond == k && end == ir->nins) {
-        for (uint32_t j = k + 1; j < ir->nins; j++) {
-            if (!mj_ins_preserves_flags(c, ir, ba, j, leaf_mode)) {
                 return 0;
             }
         }
-        return 1;
-    }
-    if (end >= ir->nins || end <= k ||
-        (ba != NULL && ba->skip != NULL && ba->skip[end])) {
-        return 0;
-    }
-    const _PyJitIns *consumer = &ir->ins[end];
-    if (consumer->op == _PyJIT_OP_trace_Guard) {
-        if (_PyJitV_trace_Guard_of(ir, (_PyJitRef)end).cond != k) {
+        uint32_t live_uses = guard_uses + final_ins_uses + branch_uses;
+        if (live_uses == 0 || skipped_uses + live_uses != (uint32_t)c->uses[k]) {
             return 0;
         }
+        if (leaf_mode && live_uses != 1) {
+            return 0;
+        }
+        last_use = branch_uses ? ir->nins : last_ins_use;
     }
-    else if (_PyJitCodegen_MatchBoolConstCmp(ir, consumer, (_PyJitRef)k, NULL)) {
-        /* Fusable into SameBool / Eq(bool, 0/1) / Ne(bool, 0/1). */
-    }
-    else {
-        return 0;
-    }
-    for (uint32_t j = k + 1; j < end; j++) {
+
+    for (uint32_t j = k + 1; j < last_use; j++) {
+        if (ba != NULL && ba->skip != NULL && ba->skip[j]) {
+            continue;
+        }
+        const _PyJitIns *jins = &ir->ins[j];
+        if (!leaf_mode && jins->op == _PyJIT_OP_trace_Guard &&
+            _PyJitV_trace_Guard_of(ir, (_PyJitRef)j).cond == k)
+        {
+            /* Fused non-final trace.Guard emits only jcc and preserves flags. */
+            continue;
+        }
+        if (saw_deferred_close && jins->op == _PyJIT_OP_own_Close) {
+            return 0;
+        }
         if (!mj_ins_preserves_flags(c, ir, ba, j, leaf_mode)) {
             return 0;
         }
+    }
+    if (out_last_use != NULL) {
+        *out_last_use = last_use;
     }
     return 1;
 }
@@ -1660,7 +1745,9 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
         }
         if (need_facts && _PyJitFacts_Build(&c->facts, ir) == 0) {
             c->has_facts = 1;
-            if ((b->always_int_slots | b->always_float_slots) != 0) {
+            if ((b->always_uncounted_slots | b->always_int_slots |
+                 b->always_float_slots) != 0)
+            {
                 for (uint32_t fk = 0; fk < ir->nins; fk++) {
                     int fsl = -1;
                     if (mj_is_cur_frame_slot_load(ir, &ir->ins[fk], &fsl) &&
@@ -1674,12 +1761,17 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                             _PyJitFacts_SeedFact(&c->facts, (_PyJitRef)fk,
                                                  _PyJIT_FACT_INLINE_FLOAT);
                         }
+                        else if (b->always_uncounted_slots & (1ULL << fsl)) {
+                            _PyJitFacts_SeedFact(&c->facts, (_PyJitRef)fk,
+                                                 _PyJIT_FACT_IMMORTAL);
+                        }
                     }
                 }
             }
         }
         memcpy(c->cur, c->loc, (size_t)ir->nins * sizeof(_PyJitLoc));
         int saw_deferred_close = 0;
+        uint32_t fused_last_use = 0;
         for (uint32_t k = 0; k < ir->nins && !c->a.failed; k++) {
             c->at = k;
             uint32_t sp_off0 = (ab != NULL) ? mj_annot_stream_off(ab, c->a.len) : 0;
@@ -1709,8 +1801,13 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     cur_dirty &= ~fl;
                 }
             }
-            c->fuse_want = mj_can_fuse_compare(c, b, ir, ba, carries, k, 0)
-                ? (_PyJitRef)k : _PyJIT_NO_REF;
+            uint32_t next_fused_last = 0;
+            int can_fuse_k = mj_plan_predicate_fuse(
+                c, b, ir, ba, carries, k, 0, saw_deferred_close,
+                &next_fused_last);
+            c->fuse_want = can_fuse_k ? (_PyJitRef)k : _PyJIT_NO_REF;
+            int keep_fused_guard =
+                (c->fused_value != _PyJIT_NO_REF && k < fused_last_use);
             uint8_t close_has_resume = 0;
             uint32_t close_resume_w = 0;
             int32_t close_ip = (ir->ins[k].op == _PyJIT_OP_own_Close)
@@ -1734,10 +1831,17 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             }
             if (!lowered_drain_fence &&
                 !_PyMethodTarget_LowerOp(c, me, b, (_PyJitRef)k, tramps,
-                                         close_ip, &cur_dirty))
+                                         close_ip, &cur_dirty,
+                                         keep_fused_guard))
             {
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
                 mj_after_lower_pinned(c, m, me, tramps, b->is_cold, ir, k);
+            }
+            if (can_fuse_k && c->fused_value == (_PyJitRef)k) {
+                fused_last_use = next_fused_last;
+            }
+            else if (c->fused_value == _PyJIT_NO_REF) {
+                fused_last_use = 0;
             }
             if (ab != NULL) {
                 uint8_t srole = MJ_SPAN_ALU;
@@ -4417,40 +4521,7 @@ mj_pred_list_add(MJPredList *pl, int32_t pred, int8_t pcase)
     pl->n++;
 }
 
-static void mj_select_pinned_locals(MJEmitCtx *ec);
-
-static void
-mj_select_pinned_owned_mask(MJEmitCtx *ec)
-{
-    ec->pinned_owned_mask_reg = 0;
-#ifndef Py_REF_DEBUG
-    MJMethod *m = ec->m;
-    if (m->npinned_locals >= MJ_MAX_PINNED_LOCALS) {
-        return;
-    }
-    int reg = _PyMethodTarget_PinOwnedMaskReg(m->npinned_locals);
-    if (reg < 0) {
-        return;
-    }
-    uint32_t hot_rc_ops = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        if (!ec->reachable[bi] || m->blocks[bi].is_cold) {
-            continue;
-        }
-        const _PyJitIR *ir = m->blocks[bi].ir;
-        for (uint32_t k = 0; k < ir->nins; k++) {
-            uint16_t op = ir->ins[k].op;
-            if (op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close) {
-                hot_rc_ops++;
-            }
-        }
-    }
-    uint32_t min_ops = (m->npinned_locals <= 1) ? 12u : 32u;
-    if (hot_rc_ops >= min_ops) {
-        ec->pinned_owned_mask_reg = (uint8_t)(reg + 1);
-    }
-#endif
-}
+static void mj_allocate_pinned_budget(MJEmitCtx *ec);
 
 static int
 mj_ref_is_consumed_in_block(const MJBlock *b, _PyJitRef ref)
@@ -4823,8 +4894,7 @@ mj_emit_plan_carries(MJEmitCtx *ec)
         return 0;
     }
 
-    mj_select_pinned_locals(ec);
-    mj_select_pinned_owned_mask(ec);
+    mj_allocate_pinned_budget(ec);
     mj_forward_safe_temp_loads(ec);
 
     if (_PyMethodSnap_BuildPlan(m, ec->reachable, ec->w0_entry_block,
@@ -5125,16 +5195,50 @@ typedef struct {
     int nlocals;
     uint64_t candidate;
     uint64_t ro_mask;
-    uint32_t hot_loads[64];
-    uint32_t hot_stores[64];
-    uint32_t raw_loads[64];
-    uint32_t hot_blocks[64];
-    uint32_t loop_loads[64];
-    uint32_t loop_stores[64];
+    uint32_t hot_loads[MJ_REG_BUDGET_MAX_LOCALS];
+    uint32_t hot_stores[MJ_REG_BUDGET_MAX_LOCALS];
+    uint32_t raw_loads[MJ_REG_BUDGET_MAX_LOCALS];
+    uint32_t hot_blocks[MJ_REG_BUDGET_MAX_LOCALS];
+    uint32_t loop_loads[MJ_REG_BUDGET_MAX_LOCALS];
+    uint32_t loop_stores[MJ_REG_BUDGET_MAX_LOCALS];
     uint32_t hot_clobbers;
     uint32_t raw_clobbers;
     uint32_t loop_clobbers;
+    uint32_t hot_mask_rc_ops;
+    uint32_t raw_mask_rc_ops;
+    uint32_t hot_mask_dup_ops;
 } MJPinScan;
+
+static int
+mj_rc_op_needs_owned_mask(const MJBlock *b, const _PyJitIR *ir,
+                          const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    if (op != _PyJIT_OP_own_Dup && op != _PyJIT_OP_own_Close) {
+        return 0;
+    }
+    if (op == _PyJIT_OP_own_Close && ins->snap != _PyJIT_NO_SNAP) {
+        return 0;
+    }
+    _PyJitRef v = (op == _PyJIT_OP_own_Dup)
+        ? _PyJitV_own_Dup_in(ir, ins).value
+        : _PyJitV_own_Close_in(ir, ins).value;
+    if (v >= ir->nins || ir->ins[v].rep != _PyJIT_REP_WORD ||
+        ir->ins[v].op == _PyJIT_OP_trace_Const)
+    {
+        return 0;
+    }
+    int fsl = -1;
+    uint64_t unc_slots = b->always_uncounted_slots |
+                         b->always_int_slots |
+                         b->always_float_slots;
+    if (unc_slots != 0 && mj_is_cur_frame_slot_load(ir, &ir->ins[v], &fsl) &&
+        fsl >= 0 && fsl < 64 && (unc_slots & (UINT64_C(1) << fsl)) != 0)
+    {
+        return 0;
+    }
+    return 1;
+}
 
 static void
 mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
@@ -5189,6 +5293,13 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
         if (b->is_cold) {
             continue;
         }
+        if (mj_rc_op_needs_owned_mask(b, ir, ins)) {
+            ps->raw_mask_rc_ops++;
+            ps->hot_mask_rc_ops += wt;
+            if (ins->op == _PyJIT_OP_own_Dup) {
+                ps->hot_mask_dup_ops += wt;
+            }
+        }
         int slot = -1;
         if (!seen_depart && mj_is_cur_frame_slot_load(ir, ins, &slot) &&
             slot < ps->nlocals && (ps->candidate & (1ULL << slot))) {
@@ -5219,131 +5330,131 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
     }
 }
 
-/* Select up to MJ_MAX_PINNED_LOCALS hot read-only parameters or write-through
- * mutable loop locals to pin in callee-saved GPRs across the compiled method. */
+/* Jointly allocate the shared callee-saved register pool across hot read-only
+ * parameters, mutable loop locals, and the Py_OWNED_MASK RC tag-mask register
+ * via the target-neutral MJRegBudget cost model. */
 static void
-mj_select_pinned_locals(MJEmitCtx *ec)
+mj_allocate_pinned_budget(MJEmitCtx *ec)
 {
     MJMethod *m = ec->m;
     m->npinned_locals = 0;
-    PyCodeObject *co = m->code;
-    if (!(co->co_flags & CO_OPTIMIZED)) {
+    ec->pinned_owned_mask_reg = 0;
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        m->blocks[bi].wb_mask = 0;
+        m->blocks[bi].wb_uncounted_mask = 0;
+    }
+
+    int cap = 0;
+    while (cap < MJ_MAX_PINNED_LOCALS && _PyMethodTarget_PinLocalReg(cap) >= 0) {
+        cap++;
+    }
+    if (cap == 0) {
         return;
     }
-    int nlocals = co->co_nlocalsplus;
-    if (nlocals > 64) {
-        nlocals = 64;
+
+    int target_wants_mask = 0;
+#ifndef Py_REF_DEBUG
+    if (_PyMethodTarget_PinOwnedMaskReg(0) >= 0) {
+        target_wants_mask = 1;
     }
-    if (nlocals <= 0) {
-        return;
-    }
-    int nparams = co->co_argcount + co->co_kwonlyargcount +
-                  ((co->co_flags & CO_VARARGS) ? 1 : 0) +
-                  ((co->co_flags & CO_VARKEYWORDS) ? 1 : 0);
-    if (nparams > nlocals) {
-        nparams = nlocals;
-    }
+#endif
 
     MJPinScan ps;
     memset(&ps, 0, sizeof(ps));
-    ps.nlocals = nlocals;
-    for (int s = 0; s < nlocals; s++) {
-        if ((_PyLocals_GetKind(co->co_localspluskinds, s) & ~CO_FAST_ARG) == CO_FAST_LOCAL) {
-            ps.candidate |= (1ULL << s);
+    PyCodeObject *co = m->code;
+    if (co->co_flags & CO_OPTIMIZED) {
+        int nlocals = co->co_nlocalsplus;
+        if (nlocals > MJ_REG_BUDGET_MAX_LOCALS) {
+            nlocals = MJ_REG_BUDGET_MAX_LOCALS;
+        }
+        if (nlocals > 0) {
+            int nparams = co->co_argcount + co->co_kwonlyargcount +
+                          ((co->co_flags & CO_VARARGS) ? 1 : 0) +
+                          ((co->co_flags & CO_VARKEYWORDS) ? 1 : 0);
+            if (nparams > nlocals) {
+                nparams = nlocals;
+            }
+            ps.nlocals = nlocals;
+            for (int s = 0; s < nlocals; s++) {
+                if ((_PyLocals_GetKind(co->co_localspluskinds, s) & ~CO_FAST_ARG) ==
+                    CO_FAST_LOCAL)
+                {
+                    ps.candidate |= (1ULL << s);
+                }
+            }
+            if (ps.candidate != 0) {
+                ps.ro_mask = mj_compute_readonly_params(m, nparams);
+            }
         }
     }
-    if (ps.candidate == 0) {
+    if (ps.candidate == 0 && !target_wants_mask) {
         return;
     }
-    ps.ro_mask = mj_compute_readonly_params(m, nparams);
 
-    for (uint32_t bi = 0; bi < m->nblocks && ps.candidate != 0; bi++) {
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         if (!ec->reachable[bi]) {
             continue;
         }
         mj_scan_pinned_block(&ps, &m->blocks[bi]);
     }
 
-    uint64_t picked = 0;
-    for (int p = 0; p < MJ_MAX_PINNED_LOCALS; p++) {
+    MJRegBudgetInput in;
+    memset(&in, 0, sizeof(in));
+    in.nlocals = ps.nlocals;
+    in.capacity = cap;
+    in.target_wants_owned_mask = target_wants_mask;
+    in.hot_clobbers = ps.hot_clobbers;
+    in.raw_clobbers = ps.raw_clobbers;
+    in.loop_clobbers = ps.loop_clobbers;
+    in.hot_mask_rc_ops = ps.hot_mask_rc_ops;
+    in.raw_mask_rc_ops = ps.raw_mask_rc_ops;
+    in.hot_mask_dup_ops = ps.hot_mask_dup_ops;
+    for (int s = 0; s < ps.nlocals; s++) {
+        uint64_t bit = UINT64_C(1) << s;
+        in.locals[s] = (MJRegBudgetLocal){
+            .hot_loads = ps.hot_loads[s],
+            .hot_stores = ps.hot_stores[s],
+            .raw_loads = ps.raw_loads[s],
+            .hot_blocks = ps.hot_blocks[s],
+            .loop_loads = ps.loop_loads[s],
+            .loop_stores = ps.loop_stores[s],
+            .eligible = (ps.candidate & bit) != 0,
+            .is_ro = (ps.ro_mask & bit) != 0,
+        };
+    }
+
+    MJRegBudgetPlan plan;
+    _PyMethodTarget_SolveRegBudget(&in, &plan);
+    int np = plan.npinned_locals;
+    if (np < 0) {
+        np = 0;
+    }
+    else if (np > cap) {
+        np = cap;
+    }
+    for (int p = 0; p < np; p++) {
         int reg = _PyMethodTarget_PinLocalReg(p);
-        if (reg < 0) {
-            break;
+        assert(reg >= 0);
+        m->pinned_slot[p] = plan.pinned_slot[p];
+        m->pinned_reg[p] = (uint8_t)reg;
+        m->pinned_is_mut[p] = plan.pinned_is_mut[p];
+    }
+    m->npinned_locals = np;
+    if (plan.pin_owned_mask) {
+        int mreg = _PyMethodTarget_PinOwnedMaskReg(m->npinned_locals);
+        if (mreg >= 0) {
+            ec->pinned_owned_mask_reg = (uint8_t)(mreg + 1);
+#ifndef NDEBUG
+            for (int p = 0; p < m->npinned_locals; p++) {
+                assert(m->pinned_reg[p] != (uint8_t)mreg);
+            }
+#endif
         }
-        int best = -1;
-        uint32_t best_score = 0;
-        for (int s = 0; s < nlocals; s++) {
-            uint64_t bit = 1ULL << s;
-            if (!(ps.candidate & bit) || (picked & bit)) {
-                continue;
-            }
-            int is_ro = (ps.ro_mask & bit) != 0;
-            uint32_t loop_ops = ps.loop_loads[s] + ps.loop_stores[s];
-            int loop_hot_clean = (loop_ops >= 2u && ps.loop_clobbers == 0);
-            if (is_ro) {
-                /* Post-call reloads are cold-only (_PyFRAME_F_DISTURBED test),
-                 * but pinning a callee-saved register still reduces regalloc
-                 * pressure and adds a 7-byte flags check at every call site.
-                 * Reserve p==2 (RBX) for hot loops and require enough reads to
-                 * amortize spills and code size across call-heavy methods. */
-                if (p >= 2 && ps.loop_loads[s] < 4u) {
-                    continue;
-                }
-                uint32_t min_raw = (p == 0) ? 4u : 6u;
-                uint32_t min_loop = (p == 0) ? 2u : 3u;
-                uint32_t min_blks = (ps.loop_loads[s] >= min_loop) ? 1u : 2u;
-                uint32_t clob_cost = (p == 0 ? 3u : 5u) + (ps.raw_clobbers / 2u);
-                if (ps.raw_loads[s] < min_raw && ps.loop_loads[s] < min_loop) {
-                    continue;
-                }
-                if (ps.hot_blocks[s] < min_blks ||
-                    (ps.loop_loads[s] < min_loop && ps.hot_loads[s] < clob_cost))
-                {
-                    continue;
-                }
-            }
-            else {
-                /* Mutable pinning uses write-back inside natural loops without
-                 * in-loop flushes; weight clob_cost by loop_clobbers for
-                 * zero-call inner loops so all 3 pinned local slots activate. */
-                uint32_t benefit = ps.hot_loads[s] * 2u +
-                    (ps.loop_clobbers == 0 ? ps.hot_stores[s] : 0u);
-                uint32_t clob_cost = loop_hot_clean
-                    ? (ps.loop_clobbers * 2u + (ps.raw_clobbers / 2u) +
-                       (p == 2 ? 2u : 1u))
-                    : ((p == 2)
-                       ? (ps.hot_clobbers * 2u + ps.raw_clobbers + 6u)
-                       : (ps.hot_clobbers * 2u + ps.raw_clobbers + 2u));
-                if (loop_ops < 2u || ps.loop_loads[s] < 1u ||
-                    benefit <= clob_cost) {
-                    continue;
-                }
-            }
-            uint32_t score = is_ro
-                ? (ps.hot_loads[s] * 2u + 1u)
-                : (ps.hot_loads[s] * 2u + ps.hot_stores[s]);
-            if (score > best_score) {
-                best = s;
-                best_score = score;
-            }
-        }
-        if (best < 0) {
-            break;
-        }
-        picked |= (1ULL << best);
-        m->pinned_slot[m->npinned_locals] = (uint16_t)best;
-        m->pinned_reg[m->npinned_locals] = (uint8_t)reg;
-        m->pinned_is_mut[m->npinned_locals] = !(ps.ro_mask & (1ULL << best));
-        m->npinned_locals++;
     }
 
     /* Enable write-back mode on natural loops where a mutable pinned local is
      * stored and does not require in-loop flushes (uncounted across the loop or
      * loop has no allocating/frame-reading calls). */
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        m->blocks[bi].wb_mask = 0;
-        m->blocks[bi].wb_uncounted_mask = 0;
-    }
     if (m->npinned_locals == 0) {
         return;
     }
@@ -6767,7 +6878,8 @@ mj_emit_leaf_stream(MJEmitCtx *ec, MJTrampolines *tramps,
                     }
                     continue;
                 }
-                c->fuse_want = mj_can_fuse_compare(c, b, ir, NULL, NULL, k, 1)
+                c->fuse_want = mj_plan_predicate_fuse(
+                    c, b, ir, NULL, NULL, k, 1, 0, NULL)
                     ? (_PyJitRef)k : _PyJIT_NO_REF;
                 _PyJitCodegen_Lower(c, (_PyJitRef)k);
             }

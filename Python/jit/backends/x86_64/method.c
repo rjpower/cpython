@@ -993,7 +993,7 @@ lower_mj_dup(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     }
     if (cst) {
         uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
-        if (bits != 0 && (bits & (uint64_t)Py_OWNED_MASK) == 0) {
+        if (!_PyMethodTarget_ConstBitsUncounted(bits)) {
             x64_inc_mem(&c->a, dst, (int32_t)offsetof(PyObject, ob_refcnt),
                         (int)sizeof(((PyObject *)0)->ob_refcnt));
         }
@@ -1024,7 +1024,7 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     }
     if (is_const(c, v)) {
         uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
-        if (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0) {
+        if (_PyMethodTarget_ConstBitsUncounted(bits)) {
             return 1;
         }
     }
@@ -1041,10 +1041,6 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
             typed = _PyJIT_CLOSE_TYPE_UNICODE;
         }
     }
-    if (typed == _PyJIT_CLOSE_TYPE_TUPLE) {
-        /* Preserve lower.c leaf tuple freelist close stub. */
-        return 0;
-    }
     int r = use_gpr(c, v, R10);
     int done = _PyJitAsm_Label(&c->a);
     int cold = _PyJitAsm_Label(&c->a);
@@ -1053,9 +1049,26 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     if (!is_const(c, v)) {
         nsk = mj_emit_skip_uncounted(c, m, v, r, sk);
     }
-    x64_dec_mem(&c->a, r, (int32_t)offsetof(PyObject, ob_refcnt),
-                (int)sizeof(((PyObject *)0)->ob_refcnt));
-    x64_jcc(&c->a, CC_E, cold);
+    const void *fast_fn = (typed == _PyJIT_CLOSE_TYPE_TUPLE &&
+                           _PyJitCodegen_PinnedThread(c) == R12)
+        ? _PyJitTarget_GetTypedCloseStub(typed) : NULL;
+    if (fast_fn != NULL && _PyJitMemory_InRel32Range(fast_fn)) {
+        x64_dec_mem(&c->a, r, (int32_t)offsetof(PyObject, ob_refcnt),
+                    (int)sizeof(((PyObject *)0)->ob_refcnt));
+        uint32_t skip_zero = x64_jcc_short_fwd(&c->a, CC_NE);
+        if (r != R10) {
+            x64_mov_rr(&c->a, R10, r);
+        }
+        x64_call_abs(&c->a, fast_fn);
+        x64_test_rr(&c->a, R10, R10);
+        x64_jcc(&c->a, CC_NE, cold);
+        x64_patch_short_fwd(&c->a, skip_zero);
+    }
+    else {
+        x64_dec_mem(&c->a, r, (int32_t)offsetof(PyObject, ob_refcnt),
+                    (int)sizeof(((PyObject *)0)->ob_refcnt));
+        x64_jcc(&c->a, CC_E, cold);
+    }
     for (int i = 0; i < nsk; i++) {
         x64_patch_short_fwd(&c->a, sk[i]);
     }
@@ -1078,6 +1091,57 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
     return 1;
 }
 #endif
+
+static int
+lower_mj_val_as_object(_PyJitCodegen *c, _PyJitRef k)
+{
+    _PyJitRef v = _PyJitV_val_AsObject_of(c->ir, k).v;
+    uint64_t obj_bits = 0;
+    int plan = _PyMethodTarget_PlanValAsObject(c, v, &obj_bits);
+    if (plan == 0) {
+        return 0;
+    }
+    int dst = def_reg(c, k);
+    if (plan == 1) {
+        mj_load_into(c, dst, v);
+    }
+    else {
+        x64_mov_imm(&c->a, dst, (int64_t)obj_bits);
+    }
+    def_done(c, k, dst);
+    return 1;
+}
+
+static void
+lower_mj_cold_call_fused(_PyJitCodegen *c, _PyJitRef k, int cc)
+{
+    const _PyJitIR *ir = c->ir;
+    _PyJitV_trace_ColdCallIfFalse v = _PyJitV_trace_ColdCallIfFalse_of(ir, k);
+    const void *fn =
+        (const void *)(uintptr_t)_PyJitV_trace_Const_of(ir, v.fn).value;
+    int r = use_gpr(c, v.arg, R10);
+    int cold = _PyJitAsm_Label(&c->a);
+    int done = _PyJitAsm_Label(&c->a);
+    x64_jcc(&c->a, x64_negate_cc(cc), cold);
+    _PyJitAsm_Bind(&c->a, done);
+    if (_PyJitCodegen_CanFuseColdGuard(c, k)) {
+        _PyJitCodegen_PushColdCall1(c, cold, done, r, fn, -1);
+        c->fuse_want = _PyJIT_NO_REF;
+        c->fused_value = k;
+        c->fused_cc = -1;
+        return;
+    }
+    int fail = _PyJitAsm_Label(&c->a);
+    int after = _PyJitAsm_Label(&c->a);
+    _PyJitCodegen_PushColdCall1(c, cold, done, r, fn, fail);
+    int dst = def_reg(c, k);
+    x64_mov_imm(&c->a, dst, 1);
+    x64_jmp(&c->a, after);
+    _PyJitAsm_Bind(&c->a, fail);
+    x64_xor_rr(&c->a, dst, dst);
+    _PyJitAsm_Bind(&c->a, after);
+    def_done(c, k, dst);
+}
 
 /* Return 1 if lowering instruction j preserves x86-64 EFLAGS, or 0
  * conservatively otherwise.  Kept alongside lower_mj_dup() and
@@ -1107,11 +1171,10 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
             if (!_PyTrace_OpRefDebugCalls(op) && ins->snap == _PyJIT_NO_SNAP &&
                 v < ir->nins && _PyJitOp_IsConst(ir->ins[v].op))
             {
-                /* Only zero or Py_OWNED_MASK-tagged (inline/immortal) constants
-                 * are uncounted; counted heap constants emit dec/test in
-                 * lower_mj_close(), which clobber EFLAGS. */
+                /* Only uncounted/immortal constants skip dec/test in
+                 * lower_mj_close(); counted heap constants clobber EFLAGS. */
                 uint64_t bits = (uint64_t)ir->ins[v].imm;
-                return bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0;
+                return _PyMethodTarget_ConstBitsUncounted(bits);
             }
             return 0;
         }
@@ -1126,17 +1189,24 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
                 /* Counted nonzero heap constants emit x64_inc_mem() in
                  * lower_mj_dup(), which clobbers EFLAGS. */
                 uint64_t bits = (uint64_t)ir->ins[v].imm;
-                return bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0;
+                return _PyMethodTarget_ConstBitsUncounted(bits);
             }
             return 0;
         }
         return 0;
     }
-    if (_PyJitOp_IsTplSlot(op) && _PyJitOp_IsStore(op)) {
+    if (_PyJitOp_IsTplSlot(op)) {
         return 1;
     }
-    int wslot = -1;
-    if (mj_is_cur_frame_slot_store(ir, ins, &wslot) &&
+    if (op == _PyJIT_OP_val_AsObject) {
+        _PyJitRef v = _PyJitV_val_AsObject_of(ir, j).v;
+        return _PyMethodTarget_PlanValAsObject(c, v, NULL) != 0;
+    }
+    int slot = -1;
+    if (mj_is_cur_frame_slot_load(ir, ins, &slot)) {
+        return 1;
+    }
+    if (mj_is_cur_frame_slot_store(ir, ins, &slot) &&
         !_PyJitCodegen_HasResult(ins)) {
         return 1;
     }
@@ -1333,16 +1403,28 @@ int
 _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                         const MJBlock *b, _PyJitRef k,
                         MJTrampolines *tramps, int32_t close_ip_word,
-                        uint8_t *cur_dirty)
+                        uint8_t *cur_dirty, int keep_fused_guard)
 {
     int fused_neg = 0;
     _PyMethodLowerCommonResult common = _PyMethodTarget_LowerCommonOp(
-        c, m, b, k, cur_dirty, &fused_neg);
+        c, m, b, k, cur_dirty, keep_fused_guard, &fused_neg);
     if (common == _PyJIT_LOWER_COMMON_DONE) {
         return 1;
     }
     if (common == _PyJIT_LOWER_COMMON_DEFER) {
         return 0;
+    }
+    if (common == _PyJIT_LOWER_COMMON_FUSED_GUARD_KEEP) {
+        const _PyJitIns *gins = &c->ir->ins[k];
+        int e = _PyJitCodegen_NewExit(c, gins->snap);
+        if (!c->a.failed) {
+            x64_jcc(&c->a, x64_negate_cc(c->fused_cc), c->exits[e].label);
+        }
+        return 1;
+    }
+    if (common == _PyJIT_LOWER_COMMON_FUSED_COLD_CALL) {
+        lower_mj_cold_call_fused(c, k, c->fused_cc);
+        return 1;
     }
     if (common == _PyJIT_LOWER_COMMON_FUSED_BOOL) {
         int cc = fused_neg ? x64_negate_cc(c->fused_cc) : c->fused_cc;
@@ -1364,6 +1446,9 @@ _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         return 0;
     }
 #endif
+    if (ins->op == _PyJIT_OP_val_AsObject) {
+        return lower_mj_val_as_object(c, k);
+    }
     if (ins->op == _PyJIT_OP_val_FloatWord ||
         ins->op == _PyJIT_OP_val_DoubleWord ||
         ins->op == _PyJIT_OP_val_AsDouble ||

@@ -2134,7 +2134,7 @@ AC_ARG_VAR([PROFILE_TASK], [Python args for PGO generation task])
 AC_MSG_CHECKING([PROFILE_TASK])
 if test -z "$PROFILE_TASK"
 then
-	PROFILE_TASK='-m test --pgo --timeout=$(TESTTIMEOUT)'
+	PROFILE_TASK='$(srcdir)/Tools/pyjit/pgo_train.py --with-pgo-tests --timeout=$(TESTTIMEOUT)'
 fi
 AC_MSG_RESULT([$PROFILE_TASK])
 
@@ -2524,12 +2524,11 @@ AC_ARG_VAR(
 AC_MSG_CHECKING([BOLT_APPLY_FLAGS])
 if test -z "${BOLT_APPLY_FLAGS}"
 then
-  dnl The frame optimizer is only implemented for x86. BOLT 22 and newer
-  dnl refuse to run it on other architectures.
-  AS_CASE([$host_cpu],
-    [x86_64], [bolt_frame_opt_flags="-frame-opt=hot"],
-    [bolt_frame_opt_flags=""]
-  )
+  dnl PyJIT's preserve_none tail-call interpreter passes next_instr in %r14,
+  dnl not as a SysV callee-saved register. LLVM-BOLT -frame-opt=hot assumes
+  dnl SysV callee-saved registers and can inject a restore of %r14 before an
+  dnl indirect tail jump, clobbering next_instr into an infinite loop.
+  bolt_frame_opt_flags=""
   AS_VAR_SET(
     [BOLT_APPLY_FLAGS],
     [m4_normalize("

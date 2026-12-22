@@ -8976,7 +8976,7 @@ fi
 printf %s "checking PROFILE_TASK... " >&6; }
 if test -z "$PROFILE_TASK"
 then
-	PROFILE_TASK='-m test --pgo --timeout=$(TESTTIMEOUT)'
+	PROFILE_TASK='$(srcdir)/Tools/pyjit/pgo_train.py --with-pgo-tests --timeout=$(TESTTIMEOUT)'
 fi
 { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $PROFILE_TASK" >&5
 printf "%s\n" "$PROFILE_TASK" >&6; }
@@ -10052,13 +10052,7 @@ printf "%s\n" "$BOLT_INSTRUMENT_FLAGS" >&6; }
 printf %s "checking BOLT_APPLY_FLAGS... " >&6; }
 if test -z "${BOLT_APPLY_FLAGS}"
 then
-      case $host_cpu in #(
-  x86_64) :
-    bolt_frame_opt_flags="-frame-opt=hot" ;; #(
-  *) :
-    bolt_frame_opt_flags=""
-   ;;
-esac
+      bolt_frame_opt_flags=""
   BOLT_APPLY_FLAGS=" ${BOLT_COMMON_FLAGS} -reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -icf=0 -inline-all -split-eh -reorder-functions-use-hot-size -peepholes=none -jump-tables=aggressive -inline-ap -indirect-call-promotion=all -dyno-stats -use-gnu-stack ${bolt_frame_opt_flags} "
 
 fi

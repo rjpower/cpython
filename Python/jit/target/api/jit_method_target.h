@@ -46,6 +46,39 @@ extern "C" {
 #define MJ_MAX_PINNED_LOCALS 3
 /* Frame-slot range tracked for pinned-local / dead-store queries */
 #define MJ_DEAD_STORE_SLOTS 128
+/* Maximum local slots scored by the unified callee-saved register budget */
+#define MJ_REG_BUDGET_MAX_LOCALS 64
+
+typedef struct {
+    uint32_t hot_loads;
+    uint32_t hot_stores;
+    uint32_t raw_loads;
+    uint32_t hot_blocks;
+    uint32_t loop_loads;
+    uint32_t loop_stores;
+    uint8_t eligible;
+    uint8_t is_ro;
+} MJRegBudgetLocal;
+
+typedef struct {
+    int nlocals;
+    int capacity;
+    int target_wants_owned_mask;
+    uint32_t hot_clobbers;
+    uint32_t raw_clobbers;
+    uint32_t loop_clobbers;
+    uint32_t hot_mask_rc_ops;
+    uint32_t raw_mask_rc_ops;
+    uint32_t hot_mask_dup_ops;
+    MJRegBudgetLocal locals[MJ_REG_BUDGET_MAX_LOCALS];
+} MJRegBudgetInput;
+
+typedef struct {
+    int npinned_locals;
+    uint16_t pinned_slot[MJ_MAX_PINNED_LOCALS];
+    uint8_t pinned_is_mut[MJ_MAX_PINNED_LOCALS];
+    uint8_t pin_owned_mask;
+} MJRegBudgetPlan;
 
 /* Cold bailout codes returned when a fast_entry callee exits abnormally */
 typedef enum {
@@ -797,6 +830,24 @@ extern void _PyMethodTarget_StoreTplSlot(_PyJitCodegen *c, int16_t slot,
 extern int _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c,
                                              const _PyJitIR *ir,
                                              uint32_t j);
+/* Unified callee-saved register budget solver shared across targets
+ * (target/lower_plan.c): jointly ranks candidate pinned locals and the
+ * Py_OWNED_MASK register by net loop-weighted dynamic savings. */
+extern void _PyMethodTarget_SolveRegBudget(const MJRegBudgetInput *in,
+                                           MJRegBudgetPlan *out);
+
+/* Return 1 if constant PyValue bits are statically uncounted (null, inline
+ * number/index, immortal-tagged, or immortal heap object pointer). */
+extern int _PyMethodTarget_ConstBitsUncounted(uint64_t bits);
+
+/* Plan tag-strip elision for val.AsObject(v):
+ *   0 = generic (backend must strip Py_TAG_REFCNT)
+ *   1 = v is statically a counted heap pointer (bit 0 already 0; move only)
+ *   2 = v is a constant (*const_obj_out receives pre-stripped pointer bits). */
+extern int _PyMethodTarget_PlanValAsObject(const _PyJitCodegen *c,
+                                           _PyJitRef v,
+                                           uint64_t *const_obj_out);
+
 /* Outcome of shared target-neutral Method-JIT lowering preamble
  * (_PyMethodTarget_LowerCommonOp in target/lower_plan.c). */
 typedef enum {
@@ -804,19 +855,24 @@ typedef enum {
     _PyJIT_LOWER_COMMON_DONE = 1,
     _PyJIT_LOWER_COMMON_FUSED_BOOL = 2,
     _PyJIT_LOWER_COMMON_DEFER = 3,
+    _PyJIT_LOWER_COMMON_FUSED_GUARD_KEEP = 4,
+    _PyJIT_LOWER_COMMON_FUSED_COLD_CALL = 5,
 } _PyMethodLowerCommonResult;
 
 /* Shared Method-JIT LowerOp preamble (pinned-local load/store dirty tracking,
- * fused trace.Guard elision, and bool-constant compare fusion detection). */
+ * fused trace.Guard elision / multi-use flag preservation, fused
+ * trace.ColdCallIfFalse detection, and bool-constant compare fusion). */
 extern _PyMethodLowerCommonResult _PyMethodTarget_LowerCommonOp(
     _PyJitCodegen *c, const _PyJitMethodEmit *m, const MJBlock *b,
-    _PyJitRef k, uint8_t *cur_dirty, int *out_fused_neg);
+    _PyJitRef k, uint8_t *cur_dirty, int keep_fused_guard,
+    int *out_fused_neg);
 
 extern int _PyMethodTarget_LowerOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                                    const MJBlock *b, _PyJitRef k,
                                    MJTrampolines *tramps,
                                    int32_t close_ip_word,
-                                   uint8_t *cur_dirty);
+                                   uint8_t *cur_dirty,
+                                   int keep_fused_guard);
 extern void _PyMethodTarget_EmitDrainCheck(_PyJitCodegen *c,
                                            MJTrampolines *tramps,
                                            int preserve_ret);

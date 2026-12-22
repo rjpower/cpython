@@ -3,15 +3,19 @@
  * x86-64 and AArch64 backends (Python/jit/backends/{x86_64,aarch64}/).
  *
  * Centralizes integer comparison decoding (_PyJitTarget_PlanCompare), the
- * Method-JIT pinned-local / guard-fusion preamble (_PyMethodTarget_LowerCommonOp),
- * shared close-stub placement and lookup (_PyJitTarget_GetTypedCloseStub /
- * _PyJitTarget_GetDeallocTrampoline), and trace exit fast-link lifecycle
- * (_PyTraceTarget_LinkExit / LinkMethodExit / UnlinkExit / CommitExitLink).
+ * unified callee-saved register budget (_PyMethodTarget_SolveRegBudget),
+ * uncounted-constant and val.AsObject tag-strip planning, the Method-JIT
+ * pinned-local / multi-use predicate-fusion preamble
+ * (_PyMethodTarget_LowerCommonOp), shared close-stub placement and lookup
+ * (_PyJitTarget_GetTypedCloseStub / _PyJitTarget_GetDeallocTrampoline), and
+ * trace exit fast-link lifecycle (_PyTraceTarget_LinkExit / LinkMethodExit /
+ * UnlinkExit / CommitExitLink).
  */
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
 #include "pycore_lock.h"
+#include "pycore_value.h"           // PyValue, PyValue_IsNull, _PyValue_OwnsCountNotNull
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -75,12 +79,196 @@ _PyJitTarget_PlanCompare(const _PyJitIR *ir, _PyJitRef k,
     }
 }
 
+/* ---- Unified callee-saved register budget (pinned locals + RC tag mask) ---- */
+
+static uint32_t
+reg_budget_mask_score(const MJRegBudgetInput *in)
+{
+    if (!in->target_wants_owned_mask ||
+        in->raw_mask_rc_ops < 4u || in->hot_mask_rc_ops < 12u)
+    {
+        return 0u;
+    }
+    /* Physical memory-op scale shared across all budget candidates:
+     *   1 unit = read-only L1D constant load (test r, [rip+disp] -> test r, reg)
+     *   2 units = data-dependent Frame.slots load or write-back Frame.slots store.
+     * Fixed prologue movabs/save overhead is 8 units; zero call-clobber cost. */
+    uint32_t benefit = in->hot_mask_rc_ops;
+    const uint32_t overhead = 8u;
+    return (benefit > overhead) ? (benefit - overhead) : 0u;
+}
+
+static uint32_t
+reg_budget_local_score(const MJRegBudgetInput *in, int slot,
+                       int picked_locals, int budget_idx)
+{
+    const MJRegBudgetLocal *lc = &in->locals[slot];
+    if (!lc->eligible) {
+        return 0u;
+    }
+    uint32_t loop_ops = lc->loop_loads + lc->loop_stores;
+    /* Reserve the final callee-saved register for loop-active values. */
+    if (budget_idx >= 2 && loop_ops < 2u) {
+        return 0u;
+    }
+    /* Going from 0 -> 1 pinned locals adds a _PyFRAME_F_DISTURBED flags test
+     * at every call site that may write frame slots; subsequent locals share it. */
+    uint32_t first_local_cost = (picked_locals == 0) ? (in->raw_clobbers / 2u) : 0u;
+    if (lc->is_ro) {
+        uint32_t min_raw = (picked_locals == 0) ? 4u : 6u;
+        uint32_t min_loop = (picked_locals == 0) ? 2u : 3u;
+        uint32_t min_blks = (lc->loop_loads >= min_loop) ? 1u : 2u;
+        if ((lc->raw_loads < min_raw && lc->loop_loads < min_loop) ||
+            lc->hot_blocks < min_blks)
+        {
+            return 0u;
+        }
+        uint32_t benefit = lc->hot_loads * 2u + 1u;
+        uint32_t call_pressure = (in->loop_clobbers > 0u)
+            ? (in->hot_clobbers / 2u)
+            : (in->raw_clobbers / 2u);
+        uint32_t overhead = first_local_cost + call_pressure;
+        if (lc->loop_loads < min_loop &&
+            lc->hot_loads < (picked_locals == 0 ? 3u : 5u) + (in->raw_clobbers / 2u))
+        {
+            return 0u;
+        }
+        return (benefit > overhead) ? (benefit - overhead) : 0u;
+    }
+    /* Mutable local: write-back eligible when loop has no clobbering calls
+     * (eliminates both Frame.slots loads and store-to-load forwarding stalls). */
+    if (loop_ops < 2u || lc->loop_loads < 1u) {
+        return 0u;
+    }
+    int loop_hot_clean = (in->loop_clobbers == 0u);
+    uint32_t benefit = lc->hot_loads * 2u +
+        (loop_hot_clean ? lc->hot_stores * 2u : 0u);
+    uint32_t overhead = loop_hot_clean
+        ? (first_local_cost + (in->raw_clobbers / 2u))
+        : (in->hot_clobbers * 2u + in->raw_clobbers + 2u);
+    return (benefit > overhead) ? (benefit - overhead) : 0u;
+}
+
+void
+_PyMethodTarget_SolveRegBudget(const MJRegBudgetInput *in,
+                               MJRegBudgetPlan *out)
+{
+    memset(out, 0, sizeof(*out));
+    int cap = in->capacity;
+    if (cap <= 0) {
+        return;
+    }
+    if (cap > MJ_MAX_PINNED_LOCALS) {
+        cap = MJ_MAX_PINNED_LOCALS;
+    }
+    int nlocals = in->nlocals;
+    if (nlocals > MJ_REG_BUDGET_MAX_LOCALS) {
+        nlocals = MJ_REG_BUDGET_MAX_LOCALS;
+    }
+    /* Rising reserve cost per callee-saved register; taking the 3rd (last)
+     * callee-saved GPR when loops contain calls adds cross-call spill pressure
+     * for linear-scan, while call-free numeric loops claim all 3 freely. */
+    uint32_t slot_cost[MJ_MAX_PINNED_LOCALS] = {
+        6u,
+        10u,
+        (in->loop_clobbers == 0u) ? 10u : 20u,
+    };
+    uint64_t picked_mask = 0;
+    for (int idx = 0; idx < cap; idx++) {
+        int best_is_mask = 0;
+        int best_local = -1;
+        uint32_t best_score = slot_cost[idx];
+
+        if (!out->pin_owned_mask) {
+            uint32_t mscore = reg_budget_mask_score(in);
+            if (mscore > best_score) {
+                best_score = mscore;
+                best_is_mask = 1;
+            }
+        }
+        for (int s = 0; s < nlocals; s++) {
+            if (picked_mask & (UINT64_C(1) << s)) {
+                continue;
+            }
+            uint32_t lscore = reg_budget_local_score(
+                in, s, out->npinned_locals, idx);
+            if (lscore > best_score) {
+                best_score = lscore;
+                best_is_mask = 0;
+                best_local = s;
+            }
+        }
+        if (!best_is_mask && best_local < 0) {
+            break;
+        }
+#ifndef NDEBUG
+        /* Verify greedy optimality against every remaining candidate at idx. */
+        if (!best_is_mask && !out->pin_owned_mask) {
+            assert(reg_budget_mask_score(in) <= best_score);
+        }
+        for (int s = 0; s < nlocals; s++) {
+            if (!(picked_mask & (UINT64_C(1) << s))) {
+                assert(reg_budget_local_score(in, s, out->npinned_locals, idx) <=
+                       best_score);
+            }
+        }
+#endif
+        if (best_is_mask) {
+            out->pin_owned_mask = 1;
+        }
+        else {
+            picked_mask |= (UINT64_C(1) << best_local);
+            int p = out->npinned_locals++;
+            out->pinned_slot[p] = (uint16_t)best_local;
+            out->pinned_is_mut[p] = !in->locals[best_local].is_ro;
+        }
+    }
+    assert(out->npinned_locals + (int)out->pin_owned_mask <= cap);
+}
+
+/* ---- Shared uncounted-constant & val.AsObject tag-strip planning ---- */
+
+int
+_PyMethodTarget_ConstBitsUncounted(uint64_t bits)
+{
+    PyValue w = {(uintptr_t)bits};
+    if (PyValue_IsNull(w) || !_PyValue_OwnsCountNotNull(w)) {
+        return 1;
+    }
+    if (PyValue_IsPointerSpace(w)) {
+        PyObject *o = PyValue_AsKnownObjectBorrow(w);
+        return _Py_IsImmortal(o) != 0;
+    }
+    return 0;
+}
+
+int
+_PyMethodTarget_PlanValAsObject(const _PyJitCodegen *c, _PyJitRef v,
+                                uint64_t *const_obj_out)
+{
+    if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED))) {
+        return 1;
+    }
+    if (c->ir->ins[v].op == _PyJIT_OP_trace_Const) {
+        PyValue w = {(uintptr_t)_PyJitV_trace_Const_of(c->ir, v).value};
+        if (!PyValue_IsNull(w) && PyValue_IsPointerSpace(w)) {
+            if (const_obj_out != NULL) {
+                *const_obj_out =
+                    (uint64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(w);
+            }
+            return 2;
+        }
+    }
+    return 0;
+}
+
 /* ---- Shared Method-JIT pinned-local and guard-fusion preamble ---- */
 
 _PyMethodLowerCommonResult
 _PyMethodTarget_LowerCommonOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                               const MJBlock *b, _PyJitRef k,
-                              uint8_t *cur_dirty, int *out_fused_neg)
+                              uint8_t *cur_dirty, int keep_fused_guard,
+                              int *out_fused_neg)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
     if (m->npinned_locals > 0) {
@@ -113,7 +301,22 @@ _PyMethodTarget_LowerCommonOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             c->fused_value = _PyJIT_NO_REF;
             return _PyJIT_LOWER_COMMON_DONE;
         }
+        if (keep_fused_guard && c->fused_value == cond && c->fused_cc >= 0) {
+            return _PyJIT_LOWER_COMMON_FUSED_GUARD_KEEP;
+        }
         return _PyJIT_LOWER_COMMON_DEFER;
+    }
+    if (ins->op == _PyJIT_OP_trace_ColdCallIfFalse &&
+        c->fused_cc >= 0 && c->fused_value != _PyJIT_NO_REF)
+    {
+        _PyJitV_trace_ColdCallIfFalse v =
+            _PyJitV_trace_ColdCallIfFalse_of(c->ir, k);
+        if (v.cond == c->fused_value &&
+            c->ir->ins[v.fn].op == _PyJIT_OP_trace_Const)
+        {
+            c->fused_value = _PyJIT_NO_REF;
+            return _PyJIT_LOWER_COMMON_FUSED_COLD_CALL;
+        }
     }
     if (c->fused_cc >= 0 && c->fused_value != _PyJIT_NO_REF) {
         int neg = 0;

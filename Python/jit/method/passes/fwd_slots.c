@@ -6,7 +6,9 @@
  * same block across pure operations, applies generated_jit_patterns.c.h
  * rewrite rules using provenance-aware constant facts, and runs
  * _PyMethodJit_MarkDeadFrameStores to drop overwritten dead stores. Does not
- * mutate the CFG and preserves dominator analyses.
+ * mutate the CFG, consumes cached structural reachability opportunistically,
+ * and preserves structural dominator analyses (MJ_AN_DOM_STRUCT | MJ_AN_DOM_IDOM)
+ * while invalidating instruction-sensitive summaries (MJ_AN_DOM_SUMMARY).
  */
 
 #include "Python.h"
@@ -445,7 +447,7 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
 int
 _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
 {
-    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM) ? ctx->dt.reach : NULL;
+    const uint8_t *reach = (ctx->valid_an & MJ_AN_DOM_STRUCT) ? ctx->dt.reach : NULL;
     if (m->code == NULL || m->nblocks == 0) {
         return 0;
     }

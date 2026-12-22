@@ -12,9 +12,10 @@
  */
 
 #include "Python.h"
+#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_ir.h"              // _PyCode_IR(), IR_HANDLER()
-#include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_lock.h"            // PyMutex
 #include "jit_ir.h"
 #include "jit_template.h"           // template_of()
 
@@ -625,6 +626,138 @@ retire(flush_state *fs, const _PyJitIR *ir, uint32_t k, uint32_t loop, int has_l
     return 0;
 }
 
+/* ---- Compact 56-byte (7 x uint64_t) debug op-legality bitsets ---- */
+
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+#define JIT_OP_BITSET_WORDS 7u
+#define JIT_OP_BITSET_MODES 3u
+#define JIT_OP_BITSET_STAGES 3u
+
+typedef struct {
+    uint64_t words[JIT_OP_BITSET_WORDS];
+} JitOpBitset;
+
+static_assert(sizeof(JitOpBitset) == 56,
+              "JitOpBitset must be 56 bytes (7 x uint64_t)");
+static_assert(_PyJIT_OP_COUNT <= JIT_OP_BITSET_WORDS * 64u,
+              "JitOpBitset capacity (448 ops) exceeded");
+
+static inline void
+jit_op_bitset_set(JitOpBitset *bs, uint16_t op)
+{
+    bs->words[op >> 6] |= UINT64_C(1) << (op & 63u);
+}
+
+static inline int
+jit_op_bitset_test(const JitOpBitset *bs, uint16_t op)
+{
+    return (bs->words[op >> 6] & (UINT64_C(1) << (op & 63u))) != 0;
+}
+
+static inline int
+jit_op_bitset_is_subset(const JitOpBitset *sub, const JitOpBitset *sup)
+{
+    for (size_t w = 0; w < JIT_OP_BITSET_WORDS; w++) {
+        if ((sub->words[w] & ~sup->words[w]) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Precomputed 3 modes x 3 stages x 56 bytes = 504 bytes in static BSS:
+ * zero heap allocation, O(1) bit-test in debug verifier walks, and zero
+ * footprint in release builds. */
+static JitOpBitset jit_legal_op_sets[JIT_OP_BITSET_MODES][JIT_OP_BITSET_STAGES];
+static PyMutex jit_legal_op_sets_lock = {0};
+static int jit_legal_op_sets_ready = 0;
+
+static inline unsigned
+jit_mode_index(uint8_t mode)
+{
+    switch (mode) {
+        case _PyJIT_MODE_TRACE:  return 0u;
+        case _PyJIT_MODE_METHOD: return 1u;
+        case _PyJIT_MODE_KERNEL: return 2u;
+        default:
+            assert(0 && "unknown _PyJitOpMode");
+            return 0u;
+    }
+}
+
+static inline unsigned
+jit_stage_index(uint8_t stage)
+{
+    switch (stage) {
+        case _PyJIT_STAGE_EXPANDED:  return 0u;
+        case _PyJIT_STAGE_OPTIMIZED: return 1u;
+        case _PyJIT_STAGE_CODEGEN:   return 2u;
+        default:
+            assert(0 && "unknown _PyJitOpStage");
+            return 0u;
+    }
+}
+
+static const JitOpBitset *
+jit_op_legality_bitset(uint8_t mode, uint8_t stage)
+{
+    if (!_Py_atomic_load_int_acquire(&jit_legal_op_sets_ready)) {
+        PyMutex_Lock(&jit_legal_op_sets_lock);
+        if (!_Py_atomic_load_int_relaxed(&jit_legal_op_sets_ready)) {
+            static const uint8_t modes[JIT_OP_BITSET_MODES] = {
+                _PyJIT_MODE_TRACE, _PyJIT_MODE_METHOD, _PyJIT_MODE_KERNEL,
+            };
+            static const uint8_t stages[JIT_OP_BITSET_STAGES] = {
+                _PyJIT_STAGE_EXPANDED, _PyJIT_STAGE_OPTIMIZED, _PyJIT_STAGE_CODEGEN,
+            };
+            memset(jit_legal_op_sets, 0, sizeof(jit_legal_op_sets));
+            for (uint16_t op = 0; op < _PyJIT_OP_COUNT; op++) {
+                const _PyJitOpLegality *leg = _PyJitOp_Legality(op);
+                int legal_somewhere = 0;
+                for (unsigned mi = 0; mi < JIT_OP_BITSET_MODES; mi++) {
+                    if ((leg->allowed_modes & modes[mi]) == 0) {
+                        continue;
+                    }
+                    for (unsigned si = 0; si < JIT_OP_BITSET_STAGES; si++) {
+                        if ((leg->allowed_stages & stages[si]) != 0) {
+                            jit_op_bitset_set(&jit_legal_op_sets[mi][si], op);
+                            legal_somewhere = 1;
+                        }
+                    }
+                }
+                assert(legal_somewhere);
+                if ((leg->verifier_flags & _PyJIT_VFLAG_NO_LOWERING) != 0) {
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[1][0], op));
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[0][2], op));
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[2][2], op));
+                }
+                if ((leg->verifier_flags & _PyJIT_VFLAG_METHOD_ONLY) != 0) {
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[0][0], op));
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[2][0], op));
+                }
+                if ((leg->verifier_flags & _PyJIT_VFLAG_TEST_ONLY) != 0) {
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[0][0], op));
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[1][0], op));
+                }
+                if ((leg->verifier_flags & _PyJIT_VFLAG_REQUIRES_FRAME) != 0) {
+                    assert(!jit_op_bitset_test(&jit_legal_op_sets[2][0], op));
+                }
+            }
+            /* Stage monotonicity: CODEGEN <= OPTIMIZED <= EXPANDED per mode. */
+            for (unsigned mi = 0; mi < JIT_OP_BITSET_MODES; mi++) {
+                assert(jit_op_bitset_is_subset(&jit_legal_op_sets[mi][2],
+                                               &jit_legal_op_sets[mi][1]));
+                assert(jit_op_bitset_is_subset(&jit_legal_op_sets[mi][1],
+                                               &jit_legal_op_sets[mi][0]));
+            }
+            _Py_atomic_store_int_release(&jit_legal_op_sets_ready, 1);
+        }
+        PyMutex_Unlock(&jit_legal_op_sets_lock);
+    }
+    return &jit_legal_op_sets[jit_mode_index(mode)][jit_stage_index(stage)];
+}
+#endif
+
 /* ---- Structural verification entry points ---- */
 
 int
@@ -646,6 +779,9 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
     else if ((flags & _PyJIT_VERIFY_STAGE_OPTIMIZED) != 0) {
         stage = _PyJIT_STAGE_OPTIMIZED;
     }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    const JitOpBitset *legal_bs = jit_op_legality_bitset(mode, stage);
+#endif
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyTrace_Work.steps++;
         const _PyJitIns *ins = &ir->ins[k];
@@ -660,29 +796,38 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
         /* The structure check reads every op alike, by operand position:
          * a view of an op whose operand count is wrong would assert. */
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
-        if ((leg->allowed_modes & mode) == 0) {
-            if ((leg->verifier_flags & _PyJIT_VFLAG_TEST_ONLY) != 0 && !is_kernel) {
-                return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form",
-                            k, info->name);
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+        int bs_legal = jit_op_bitset_test(legal_bs, ins->op);
+        int tab_legal = ((leg->allowed_modes & mode) != 0) &&
+                        ((leg->allowed_stages & stage) != 0);
+        assert(bs_legal == tab_legal);
+        if (!bs_legal)
+#else
+        if ((leg->allowed_modes & mode) == 0 || (leg->allowed_stages & stage) == 0)
+#endif
+        {
+            if ((leg->allowed_modes & mode) == 0) {
+                if ((leg->verifier_flags & _PyJIT_VFLAG_TEST_ONLY) != 0 && !is_kernel) {
+                    return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form",
+                                k, info->name);
+                }
+                if (is_kernel && (leg->verifier_flags & _PyJIT_VFLAG_REQUIRES_FRAME) != 0) {
+                    return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
+                                info->name);
+                }
+                if (!is_method && (leg->verifier_flags & _PyJIT_VFLAG_METHOD_ONLY) != 0) {
+                    return fail(msg, size, "%%%u: %s is only allowed in a method-JIT block",
+                                k, info->name);
+                }
+                if (is_method && (leg->verifier_flags & _PyJIT_VFLAG_NO_LOWERING) != 0) {
+                    return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
+                }
+                if (is_method) {
+                    return fail(msg, size, "%%%u: %s is not allowed in a method-JIT block",
+                                k, info->name);
+                }
+                return fail(msg, size, "%%%u: %s is not legal in mode 0x%x", k, info->name, mode);
             }
-            if (is_kernel && (leg->verifier_flags & _PyJIT_VFLAG_REQUIRES_FRAME) != 0) {
-                return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
-                            info->name);
-            }
-            if (!is_method && (leg->verifier_flags & _PyJIT_VFLAG_METHOD_ONLY) != 0) {
-                return fail(msg, size, "%%%u: %s is only allowed in a method-JIT block",
-                            k, info->name);
-            }
-            if (is_method && (leg->verifier_flags & _PyJIT_VFLAG_NO_LOWERING) != 0) {
-                return fail(msg, size, "%%%u: %s has no machine/call lowering", k, info->name);
-            }
-            if (is_method) {
-                return fail(msg, size, "%%%u: %s is not allowed in a method-JIT block",
-                            k, info->name);
-            }
-            return fail(msg, size, "%%%u: %s is not legal in mode 0x%x", k, info->name, mode);
-        }
-        if ((leg->allowed_stages & stage) == 0) {
             return fail(msg, size, "%%%u: %s is not legal at stage 0x%x", k, info->name, stage);
         }
         if (_PyJitOp_IsTplSlot(ins->op) && ins->imm < 0) {

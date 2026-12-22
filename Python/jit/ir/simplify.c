@@ -471,7 +471,8 @@ _PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
             }
             return 1;
         case _PyJIT_REWRITE_CONST:
-            if (sink->constant == NULL) {
+            if (sink->constant == NULL ||
+                !_pyjit_rewrite_op_allowed(_PyJIT_OP_trace_Const, sink)) {
                 return 0;
             }
             if (out_need_ins != NULL) {
@@ -495,6 +496,9 @@ _PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
                 if (o->nargs > 2 || o->op >= _PyJIT_OP_COUNT) {
                     return -1;
                 }
+                if (!_pyjit_rewrite_op_allowed(o->op, sink)) {
+                    return 0;
+                }
                 for (uint8_t i = 0; i < o->nargs; i++) {
                     _PyJitRef a = o->args[i];
                     if (a == _PyJIT_REWRITE_TEMP0) {
@@ -504,7 +508,8 @@ _PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
                     }
                     else if (a == _PyJIT_REWRITE_IMM) {
                         if ((sink->flags & _PyJIT_REWRITE_F_NO_IMM) != 0 ||
-                            sink->constant == NULL)
+                            sink->constant == NULL ||
+                            !_pyjit_rewrite_op_allowed(_PyJIT_OP_trace_Const, sink))
                         {
                             return 0;
                         }

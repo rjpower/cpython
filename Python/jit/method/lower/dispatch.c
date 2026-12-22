@@ -48,15 +48,17 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
                                             (int64_t)(uintptr_t)fb);
     _PyJitRef cur = _PyMethodJit_BeLoadFieldCached(
         be, fb_ptr, _PyJIT_FIELD_FbHeader_counter, _PyJIT_REP_I64, -1);
-    _PyJitRef dec_ok = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Le, _PyJIT_REP_BOOL,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS), cur);
+    _PyJitRef dec_ok = mj_emit_node(
+                           be,
+                           _PyJitB_arith_Le(_PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS), cur),
+                           _PyJIT_REP_BOOL);
     if (_PyMethodJit_BeEmitGuard(be, dec_ok, low_bid) < 0) {
         return -1;
     }
-    _PyJitRef next = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Sub, _PyJIT_REP_I64,
-        cur, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS));
+    _PyJitRef next = mj_emit_node(
+                         be,
+                         _PyJitB_arith_Sub(cur, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS)),
+                         _PyJIT_REP_I64);
     be_store_field(be, fb_ptr, _PyJIT_FIELD_FbHeader_counter, -1, next);
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = cont_bid;
@@ -67,9 +69,10 @@ _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
                                           (int64_t)(uintptr_t)fb);
     _PyJitRef l_cur = _PyMethodJit_BeLoadFieldCached(
         &lbe, l_fb, _PyJIT_FIELD_FbHeader_counter, _PyJIT_REP_I64, -1);
-    _PyJitRef is_unreach = _PyMethodJit_BeEmitBinop(
-        &lbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-        l_cur, _PyMethodJit_BeConst(&lbe, _PyJIT_REP_I64, UNREACHABLE_BACKOFF));
+    _PyJitRef is_unreach = mj_emit_node(
+                               &lbe,
+                               _PyJitB_arith_Eq(l_cur, _PyMethodJit_BeConst(&lbe, _PyJIT_REP_I64, UNREACHABLE_BACKOFF)),
+                               _PyJIT_REP_BOOL);
     if (_PyMethodJit_BeEmitGuard(&lbe, is_unreach, due_bid) < 0) {
         return -1;
     }
@@ -132,16 +135,18 @@ _PyMethodSpecial_EmitBakedHintGuard(MJBlockEmit *be, _PyJitRef val_ref,
         _PyJitRef vptr = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&cell->valid);
         _PyJitRef vbyte = _PyMethodJit_BeLoadU8At(be, vptr, 0);
-        _PyJitRef vok = _PyMethodJit_BeEmitBinop(
-            be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
-            vbyte, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+        _PyJitRef vok = mj_emit_node(
+                            be,
+                            _PyJitB_arith_Ne(vbyte, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)),
+                            _PyJIT_REP_BOOL);
         if (_PyMethodJit_BeEmitGuard(be, vok, fallback_bid) < 0) {
             return -1;
         }
     }
-    _PyJitRef eq = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-        val_ref, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, hint_word));
+    _PyJitRef eq = mj_emit_node(
+                       be,
+                       _PyJitB_arith_Eq(val_ref, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, hint_word)),
+                       _PyJIT_REP_BOOL);
     return _PyMethodJit_BeEmitGuard(be, eq, fallback_bid);
 }
 

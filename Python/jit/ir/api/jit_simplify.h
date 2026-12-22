@@ -150,7 +150,36 @@ typedef struct {
     uint8_t max_ops;
     /* Bitmask of _PyJIT_REWRITE_F_* flags. */
     uint8_t flags;
+    /* Optional consumer IR-form legality filter checked against
+     * _PyJit_OpLegality[] in _PyJitSimplify_ValidateRewrite():
+     *   allowed_mode:  0 = unchecked, else _PyJIT_MODE_* bitmask.
+     *   allowed_stage: 0 = unchecked, else _PyJIT_STAGE_* bitmask.
+     * Rewrites materializing any op illegal for the caller's mode or stage
+     * are atomically declined (return 0, zero mutation). */
+    uint8_t allowed_mode;
+    uint8_t allowed_stage;
 } JitRewriteSink;
+
+static inline int
+_pyjit_rewrite_op_allowed(uint16_t op, const JitRewriteSink *sink)
+{
+    if (sink->allowed_mode == 0 && sink->allowed_stage == 0) {
+        return 1;
+    }
+    if (op >= _PyJIT_OP_COUNT) {
+        return 0;
+    }
+    const _PyJitOpLegality *leg = _PyJitOp_Legality(op);
+    if (sink->allowed_mode != 0 &&
+        (leg->allowed_modes & sink->allowed_mode) == 0) {
+        return 0;
+    }
+    if (sink->allowed_stage != 0 &&
+        (leg->allowed_stages & sink->allowed_stage) == 0) {
+        return 0;
+    }
+    return 1;
+}
 
 /* Validate a _PyJitRewrite against `sink` capabilities and ref bounds without
  * mutating IR or invoking mutating callbacks.  On return 1, writes the exact
@@ -222,7 +251,8 @@ _PyJitSimplify_ApplyRewriteInline(const _PyJitRewrite *rw,
         return 1;
     }
     if (rw->kind == _PyJIT_REWRITE_CONST) {
-        if (sink->constant == NULL) {
+        if (sink->constant == NULL ||
+            !_pyjit_rewrite_op_allowed(_PyJIT_OP_trace_Const, sink)) {
             return 0;
         }
         if (sink->can_apply != NULL) {

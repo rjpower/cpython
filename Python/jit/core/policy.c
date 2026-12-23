@@ -225,24 +225,35 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 
 /* Unit-health demotion thresholds for post-cap / unrepairable exits under
  * default jit=on: once a live unit can no longer be repaired and bleeds
- * sustained exits faster than _PyJIT_DEMOTE_MAX_NS_* per exit, unpublish and
- * demote it instead of leaving it silenced in place bleeding transitions. */
-#define _PyJIT_DEMOTE_WINDOW_MISS_DIVERT  1024u
-#define _PyJIT_DEMOTE_WINDOW_INTERPRET    2048u
-#define _PyJIT_DEMOTE_HARD_EXITS          16384u
-#define _PyJIT_DEMOTE_MAX_NS_LOOP         10000ULL /* 10 us/exit (100k/s) */
-#define _PyJIT_DEMOTE_MAX_NS_LOOPFREE     25000ULL /* 25 us/exit (40k/s) */
-#define _PyJIT_DEMOTE_HEALTHY_WINDOWS     2u
-#define _PyJIT_DEMOTE_COOLDOWN_HEAT       16384
-#define _PyJIT_MAX_INLINED_MISS_REPAIRS   1u
+ * sustained exits faster than max_ns per exit, unpublish and demote it instead
+ * of leaving it silenced in place bleeding transitions.  Deterministic word
+ * diversions (DIVERT_REPAIR) unconditionally exit on every execution and use a
+ * much tighter evidence window than probabilistic guard misses or sampled
+ * interpret exits. */
+#define _PyJIT_DEMOTE_WINDOW_MISS            1024u
+#define _PyJIT_DEMOTE_WINDOW_DIVERT            64u
+#define _PyJIT_DEMOTE_WINDOW_INTERPRET       2048u
+#define _PyJIT_DEMOTE_HARD_EXITS            16384u
+#define _PyJIT_DEMOTE_MAX_NS_LOOP           10000ULL /*  10 us/exit (100k/s) */
+#define _PyJIT_DEMOTE_MAX_NS_LOOPFREE       25000ULL /*  25 us/exit ( 40k/s) */
+#define _PyJIT_DEMOTE_MAX_NS_DIVERT_LOOP    50000ULL /*  50 us/exit ( 20k/s) */
+#define _PyJIT_DEMOTE_MAX_NS_DIVERT_LOOPFREE 100000ULL /* 100 us/exit (10k/s) */
+#define _PyJIT_DEMOTE_HEALTHY_WINDOWS           2u
+#define _PyJIT_DEMOTE_COOLDOWN_HEAT         16384
+#define _PyJIT_MAX_INLINED_MISS_REPAIRS         1u
+#define _PyJIT_DIVERT_REPAIR_FIRST_HITS        64u
+#define _PyJIT_DIVERT_STORM_MAX_WORDS         150u
 
 /* Effort-level size-stratified initial thresholds and post-expansion CFG
- * block thresholds.  Large functions (>= 200 IR words or >= 512 expanded
- * blocks) start at linear O(N) COMPACT effort on initial warmup and promote
- * once to their steady-state Band-0 effort after proving sustained post-compile
- * execution volume. */
-#define _PyJIT_GIANT_INIT_WORDS          200u
-#define _PyJIT_GIANT_INIT_BLOCKS         512u
+ * block thresholds.  In healthy Band 0, only genuinely giant functions
+ * (>= 400 IR words or >= 1024 expanded blocks) start at linear O(N) COMPACT
+ * effort on initial warmup so medium-large hot kernels (200-399 words) compile
+ * directly at FULL; under Band 1-2 spend pressure, tighten COMPACT-first
+ * stratification to >= 200 IR words or >= 512 expanded blocks. */
+#define _PyJIT_GIANT_INIT_WORDS_BAND0    400u
+#define _PyJIT_GIANT_INIT_BLOCKS_BAND0  1024u
+#define _PyJIT_GIANT_INIT_WORDS_STORM    200u
+#define _PyJIT_GIANT_INIT_BLOCKS_STORM   512u
 #define _PyJIT_EFFORT_LF_STORM_BLKS      96u
 #define _PyJIT_EFFORT_LF_NORMAL_BLKS    256u
 #define _PyJIT_EFFORT_LF_COMPACT_BLKS   448u
@@ -1296,10 +1307,15 @@ typedef struct {
 } JitEffortPlan;
 
 static inline int
-is_giant_initial_candidate(const _PyCodeExec *exec, uint32_t expanded_blocks)
+is_giant_initial_candidate(const _PyCodeExec *exec, uint32_t expanded_blocks,
+                           uint32_t spend)
 {
-    return (exec != NULL && exec->nwords >= _PyJIT_GIANT_INIT_WORDS) ||
-           expanded_blocks >= _PyJIT_GIANT_INIT_BLOCKS;
+    uint32_t min_words = spend >= 1u
+        ? _PyJIT_GIANT_INIT_WORDS_STORM : _PyJIT_GIANT_INIT_WORDS_BAND0;
+    uint32_t min_blocks = spend >= 1u
+        ? _PyJIT_GIANT_INIT_BLOCKS_STORM : _PyJIT_GIANT_INIT_BLOCKS_BAND0;
+    return (exec != NULL && exec->nwords >= min_words) ||
+           expanded_blocks >= min_blocks;
 }
 
 /* Unified two-stage effort planner shared by _PyJitPolicy_SelectEffort() and
@@ -1348,12 +1364,12 @@ policy_plan_effort(const PyInterpreterState *interp,
     uint32_t spend = compile_spend_band(interp);
     _PyJitCompileEffort selected = apply_callee_effort_cap(
         effort_for_spend(spend, has_active_loop, expanded_blocks), slow_tier);
-    if (is_giant_initial_candidate(exec, expanded_blocks) &&
+    if (is_giant_initial_candidate(exec, expanded_blocks, spend) &&
         selected > _PyJIT_EFFORT_COMPACT)
     {
-        /* Stratify large methods to fast linear COMPACT first; promote once
-         * to target effort only if post-compile execution proves steady-state
-         * volume. */
+        /* Stratify giant functions (and >=200-word functions under Band 1-2
+         * storms) to fast linear COMPACT first; promote once to target effort
+         * only if post-compile execution proves steady-state volume. */
         selected = _PyJIT_EFFORT_COMPACT;
     }
     plan.selected = selected;
@@ -1437,6 +1453,33 @@ find_interpret_site(JitCompileInvestment *ec, uint32_t word_idx, int create)
     return dst;
 }
 
+/* Declarative per-exit-kind health policy differentiating 100%-deterministic
+ * permanent word diversions from probabilistic guard misses and sampled
+ * interpret exits. */
+typedef struct {
+    uint32_t window_hits;
+    uint64_t max_ns_loop;
+    uint64_t max_ns_loopfree;
+} JitExitHealthSpec;
+
+static const JitExitHealthSpec HEALTH_SPEC_MISS = {
+    .window_hits     = _PyJIT_DEMOTE_WINDOW_MISS,
+    .max_ns_loop     = _PyJIT_DEMOTE_MAX_NS_LOOP,
+    .max_ns_loopfree = _PyJIT_DEMOTE_MAX_NS_LOOPFREE,
+};
+
+static const JitExitHealthSpec HEALTH_SPEC_DIVERT = {
+    .window_hits     = _PyJIT_DEMOTE_WINDOW_DIVERT,
+    .max_ns_loop     = _PyJIT_DEMOTE_MAX_NS_DIVERT_LOOP,
+    .max_ns_loopfree = _PyJIT_DEMOTE_MAX_NS_DIVERT_LOOPFREE,
+};
+
+static const JitExitHealthSpec HEALTH_SPEC_INTERPRET = {
+    .window_hits     = _PyJIT_DEMOTE_WINDOW_INTERPRET,
+    .max_ns_loop     = _PyJIT_DEMOTE_MAX_NS_LOOP,
+    .max_ns_loopfree = _PyJIT_DEMOTE_MAX_NS_LOOPFREE,
+};
+
 /* Evaluate sustained post-cap / unrepairable exit rate for a live unit.
  * Returns _PyJIT_RECOMP_DEMOTE once a window proves an unprofitable exit storm
  * (with one cooldown retry when blocked only by a transient spend-band storm,
@@ -1448,7 +1491,7 @@ policy_evaluate_unit_health(const PyInterpreterState *interp,
                             const _PyCodeExec *exec,
                             JitCompileInvestment *ec,
                             uint32_t stride,
-                            uint32_t window_hits,
+                            const JitExitHealthSpec *spec,
                             int has_trace,
                             int allow_cooldown,
                             int32_t *backoff_out)
@@ -1477,7 +1520,7 @@ policy_evaluate_unit_health(const PyInterpreterState *interp,
             ec->exit_window_start_ns = now_ns;
         }
     }
-    if (ec->exit_window_hits < window_hits) {
+    if (ec->exit_window_hits < spec->window_hits) {
         return _PyJIT_RECOMP_DENY;
     }
 
@@ -1489,7 +1532,7 @@ policy_evaluate_unit_health(const PyInterpreterState *interp,
     uint64_t ns_per_exit = ec->exit_window_hits > 0
         ? (elapsed_ns / (uint64_t)ec->exit_window_hits) : 0ULL;
     uint64_t max_ns = exec_has_active_loop(interp, exec)
-        ? _PyJIT_DEMOTE_MAX_NS_LOOP : _PyJIT_DEMOTE_MAX_NS_LOOPFREE;
+        ? spec->max_ns_loop : spec->max_ns_loopfree;
 
     if (ns_per_exit <= max_ns ||
         (ec->unrepaired_exits >= _PyJIT_DEMOTE_HARD_EXITS &&
@@ -1584,7 +1627,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                     return _PyJIT_RECOMP_DENY;
                 }
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, 1u, _PyJIT_DEMOTE_WINDOW_MISS_DIVERT,
+                    interp, exec, ec, 1u, &HEALTH_SPEC_MISS,
                     has_trace, /*allow_cooldown=*/0, backoff_out);
             }
             if (default_on) {
@@ -1616,7 +1659,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                     return _PyJIT_RECOMP_DENY;
                 }
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, 1u, _PyJIT_DEMOTE_WINDOW_MISS_DIVERT,
+                    interp, exec, ec, 1u, &HEALTH_SPEC_MISS,
                     has_trace, /*allow_cooldown=*/0, backoff_out);
             }
             if (ec == NULL) {
@@ -1649,7 +1692,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                 ec->interpret_repairs >= _PyJIT_MAX_INTERPRET_REPAIRS)
             {
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, stride, _PyJIT_DEMOTE_WINDOW_INTERPRET,
+                    interp, exec, ec, stride, &HEALTH_SPEC_INTERPRET,
                     has_trace, /*allow_cooldown=*/0, backoff_out);
             }
             int repairable = (req->flags & _PyJIT_RECOMP_F_REPAIRABLE) != 0;
@@ -1676,7 +1719,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                  * demote hot exit storms or silence harmless low-rate exits. */
                 if (ec->active_repairable_hits == 0) {
                     return policy_evaluate_unit_health(
-                        interp, exec, ec, stride, _PyJIT_DEMOTE_WINDOW_INTERPRET,
+                        interp, exec, ec, stride, &HEALTH_SPEC_INTERPRET,
                         has_trace, /*allow_cooldown=*/0, backoff_out);
                 }
                 return _PyJIT_RECOMP_DENY;
@@ -1716,25 +1759,34 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                 !unit->stale_nongated &&
                 spend >= 1u &&
                 exec->jit_divert_repairs < _PyJIT_MAX_DIVERT_REPAIRS &&
-                exec->jit_compiles >= hard_cap;
+                (exec->jit_compiles >= hard_cap ||
+                 spend >= 2u ||
+                 (exec->jit_compiles >= base_cap &&
+                  exec->nwords > _PyJIT_DIVERT_STORM_MAX_WORDS));
             int cannot_repair =
                 unit->stale_nongated ||
                 exec->jit_divert_repairs >= _PyJIT_MAX_DIVERT_REPAIRS ||
                 exec->jit_compiles >= hard_cap ||
+                storm_blocked ||
                 (exec->jit_compiles < base_cap &&
                  exec->jit_deopts >= cfg->jit_max_deopts);
             if (cannot_repair) {
                 return policy_evaluate_unit_health(
-                    interp, exec, ec, 1u, _PyJIT_DEMOTE_WINDOW_MISS_DIVERT,
+                    interp, exec, ec, 1u, &HEALTH_SPEC_DIVERT,
                     has_trace, /*allow_cooldown=*/storm_blocked, backoff_out);
             }
-            if (exec->jit_compiles < base_cap) {
-                return _PyJIT_RECOMP_DENY;
-            }
+            /* Reaching DIVERT_REPAIR on a live unit (unit->invalid == 0)
+             * proves a permanently diverted word whose SPEC_UPGRADE was
+             * declined under an earlier cap/band.  Unpublish promptly once
+             * hit evidence confirms the word is live rather than bleeding
+             * hundreds of deterministic bounces; if spend relaxed back to
+             * Band 0 (jit_compiles < base_cap), repair cleanly instead of
+             * stranding the unit. */
             if (exec->jit_divert_hits < UINT16_MAX) {
                 exec->jit_divert_hits++;
             }
-            uint32_t thresh = _PyJIT_DIVERT_REPAIR_HITS << (exec->jit_divert_repairs * 2u);
+            uint32_t thresh = _PyJIT_DIVERT_REPAIR_FIRST_HITS <<
+                              (exec->jit_divert_repairs * 2u);
             if ((uint32_t)exec->jit_divert_hits < thresh) {
                 return _PyJIT_RECOMP_DENY;
             }
@@ -1780,7 +1832,8 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
              * back to Band 0, allow one bounded promotion to target effort. */
             if (spend >= 2u ||
                 (spend >= 1u &&
-                 (is_giant_initial_candidate(exec, (uint32_t)ec->last_blocks) ||
+                 (is_giant_initial_candidate(exec, (uint32_t)ec->last_blocks,
+                                              spend) ||
                   (s != NULL &&
                    ec->downgrade_storm_id == s->storm_window_id &&
                    interp->ceval.jit_compiles > ec->downgrade_interp_compiles))))

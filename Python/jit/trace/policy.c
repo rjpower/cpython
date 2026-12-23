@@ -767,6 +767,22 @@ _PyTracePolicy_AcceptRootIR(PyInterpreterState *interp,
     return trace_tier_roi_accept_ir(mgr, entry, out_roi);
 }
 
+/* Forward declaration for per-manager policy state shared between
+ * _PyTracePolicy_AcceptCompiledRoot() and _PyTracePolicy_OnRootInstalled(). */
+typedef struct TraceTreeWindow TraceTreeWindow;
+
+static void policy_record_pending_roi(const _PyTraceManager *mgr,
+                                      const _PyTrace *root,
+                                      const _PyTraceTierROI *roi);
+static TraceTreeWindow *tree_window_find(const _PyTraceManager *mgr,
+                                         const _PyTrace *root);
+static int trace_is_non_numeric_call_bearing(const TraceTreeWindow *ws);
+static void window_iters_and_total_exits(const _PyCompiledTrace *ct_root,
+                                         const TraceTreeWindow *ws,
+                                         uint64_t now_iters,
+                                         uint64_t *out_iters,
+                                         uint64_t *out_total_exits);
+
 int
 _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
                                   const _PyTraceEntry *entry,
@@ -822,6 +838,7 @@ _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
     {
         return 0;
     }
+    policy_record_pending_roi(mgr, &trace->base, roi);
     return 1;
 }
 
@@ -2274,6 +2291,9 @@ _PyTracePolicy_ArmExits(_PyTraceManager *mgr, _PyCompiledTrace *trace)
     }
 }
 
+#define _PyTRACE_NON_NUMERIC_SIDE_ADMIT_MIN_ITERS  4u
+#define _PyTRACE_NON_NUMERIC_MULTI_SIDE_MIN_ITERS  5u
+
 int
 _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
                                 _PyCompiledTrace *trace, uint32_t exit)
@@ -2314,6 +2334,21 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
             return 0;
         }
         const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
+        const TraceTreeWindow *ws = tree_window_find(mgr, root);
+        if (trace_is_non_numeric_call_bearing(ws) && root->nsides >= 1u) {
+            uint64_t obs_iters = 0;
+            uint64_t obs_total_exits = 0;
+            window_iters_and_total_exits(ct_root, ws, iters,
+                                         &obs_iters, &obs_total_exits);
+            if (obs_total_exits >= 32u &&
+                obs_iters < (uint64_t)_PyTRACE_NON_NUMERIC_SIDE_ADMIT_MIN_ITERS *
+                            obs_total_exits)
+            {
+                info->side_state = _PyTRACE_SIDE_INELIGIBLE;
+                info->side_count = 0;
+                return 0;
+            }
+        }
         uint64_t win_iters = iters >= ct_root->seen_iters
             ? (iters - ct_root->seen_iters) : 0;
         uint64_t linked_entries = _PyTrace_TreeLinkedSideEntries(root);
@@ -2403,6 +2438,8 @@ typedef struct TraceTreeWindow {
     uint64_t accum_warmup_linked;
     uint32_t window_num;
     uint32_t loop_end;
+    uint16_t unboxed_arith_ops;
+    uint16_t c_calls;
     uint8_t enclosed;
     uint8_t anchor_is_for_iter;
 } TraceTreeWindow;
@@ -2449,6 +2486,9 @@ typedef struct TracePolicyState {
     struct TracePolicyState *next;
     const _PyTraceManager *mgr;
     TraceTreeWindow *trees;
+    const _PyTrace *pending_root;
+    uint16_t pending_unboxed_ops;
+    uint16_t pending_c_calls;
     uint32_t nretirements;
     uint64_t total_retirements;
     TraceRetirementRecord *retirements;
@@ -2492,6 +2532,78 @@ tree_window_free(TraceTreeWindow *ws)
     }
     PyMem_RawFree(ws->nodes);
     PyMem_RawFree(ws);
+}
+
+static void
+policy_record_pending_roi(const _PyTraceManager *mgr,
+                          const _PyTrace *root,
+                          const _PyTraceTierROI *roi)
+{
+    TracePolicyState *st = policy_state_find(mgr, 1);
+    if (st == NULL || roi == NULL) {
+        return;
+    }
+    st->pending_root = root;
+    st->pending_unboxed_ops = roi->unboxed_arith_ops > UINT16_MAX
+        ? UINT16_MAX : (uint16_t)roi->unboxed_arith_ops;
+    st->pending_c_calls = roi->c_calls > UINT16_MAX
+        ? UINT16_MAX : (uint16_t)roi->c_calls;
+}
+
+/* Return 1 when the root trace lacks a strong unboxed numeric kernel and
+ * executes C helper calls in its loop body (e.g. dict/list/allocation loops):
+ * churning across multiple linked side traces at low iters/exit cannot beat
+ * Method JIT, whereas pure call-free register loops pay only direct jumps. */
+static int
+trace_is_non_numeric_call_bearing(const TraceTreeWindow *ws)
+{
+    return ws != NULL &&
+           ws->unboxed_arith_ops < _PyTRACE_ROI_UNBOXED_KERNEL_OPS &&
+           ws->c_calls > 0u;
+}
+
+static void
+window_iters_and_total_exits(const _PyCompiledTrace *ct_root,
+                             const TraceTreeWindow *ws,
+                             uint64_t now_iters,
+                             uint64_t *out_iters,
+                             uint64_t *out_total_exits)
+{
+    if (ws != NULL) {
+        uint64_t win_iters = now_iters >= ws->win_start_iters
+            ? (now_iters - ws->win_start_iters) : 0u;
+        uint64_t win_exits = ws->accum_expensive;
+        for (uint32_t n = 0; n < ws->nnodes; n++) {
+            const TraceNodeWindow *node = &ws->nodes[n];
+            const _PyCompiledTrace *ct = node->trace;
+            for (uint32_t e = 0; e < node->nexits; e++) {
+                const _PyTraceExitInfo *info = &ct->exits[e];
+                uint64_t cur = info->count;
+                uint64_t delta = cur >= node->baseline[e]
+                    ? (cur - node->baseline[e]) : 0u;
+                if (delta == 0u) {
+                    continue;
+                }
+                if (info->link != NULL) {
+                    if (!info->end) {
+                        win_exits += delta;
+                    }
+                }
+                else {
+                    win_exits += delta;
+                }
+            }
+        }
+        *out_iters = win_iters;
+        *out_total_exits = win_exits;
+        return;
+    }
+    uint64_t win_iters = now_iters >= ct_root->seen_iters
+        ? (now_iters - ct_root->seen_iters) : 0u;
+    uint64_t total_exits = (uint64_t)ct_root->window_exits +
+                           _PyTrace_TreeLinkedSideEntries(&ct_root->base);
+    *out_iters = win_iters;
+    *out_total_exits = total_exits;
 }
 
 static TraceTreeWindow *
@@ -2616,6 +2728,13 @@ _PyTracePolicy_OnRootInstalled(_PyTraceManager *mgr, _PyTrace *root)
     uint32_t backedge = root->owner != NULL ? root->owner->word : ct_root->anchor;
     PyInterpreterState *interp = _PyInterpreterState_GET();
     ws->root = root;
+    if (st->pending_root == root) {
+        ws->unboxed_arith_ops = st->pending_unboxed_ops;
+        ws->c_calls = st->pending_c_calls;
+        st->pending_root = NULL;
+        st->pending_unboxed_ops = 0u;
+        st->pending_c_calls = 0u;
+    }
     ws->enclosed = (uint8_t)for_iter_has_enclosing_loop(ct_root->root, ct_root->anchor);
     ws->anchor_is_for_iter = (uint8_t)is_for_iter_word(ct_root->root, ct_root->anchor);
     ws->loop_end = find_loop_end_word(root_exec, ct_root->anchor, backedge);
@@ -2659,13 +2778,16 @@ _PyTracePolicy_OnSideInstalled(_PyTraceManager *mgr, _PyTrace *root,
         (void)tree_window_add_node(ws, side);
     }
     uint64_t now = _PyTrace_TreeCompletedIterations(root);
-    uint64_t delta_iters = now >= ct_root->seen_iters
-        ? (now - ct_root->seen_iters) : 0u;
-    uint64_t linked_entries = _PyTrace_TreeLinkedSideEntries(root);
-    uint64_t total_exits = (uint64_t)ct_root->window_exits + linked_entries;
+    uint64_t delta_iters = 0;
+    uint64_t total_exits = 0;
+    window_iters_and_total_exits(ct_root, ws, now, &delta_iters, &total_exits);
+    int non_numeric_multi = trace_is_non_numeric_call_bearing(ws) &&
+                            root->nsides >= 2u;
+    uint64_t grace_mul = non_numeric_multi
+        ? (uint64_t)_PyTRACE_NON_NUMERIC_MULTI_SIDE_MIN_ITERS : 2u;
     if (delta_iters > 0 &&
-        (delta_iters >= 2u * total_exits ||
-         (!root->has_inlined && root->nsides <= 3 &&
+        (delta_iters >= grace_mul * total_exits ||
+         (!non_numeric_multi && !root->has_inlined && root->nsides <= 3 &&
           (delta_iters >= (uint64_t)ct_root->window_exits ||
            root->nsides == 1))))
     {
@@ -3165,11 +3287,14 @@ measure_window_deltas(const PyInterpreterState *interp,
  *  1. Traces with residual calls or materialized frames that bounce out into
  *     uncompiled callees via frame switches on every iteration (>= 1 switch
  *     per completed iteration).
- *  2. Low-trip indirect/polymorphic dispatchers (such as event loops) that
- *     stay pinned by linked side exits at < 1..2 iterations per total exit
- *     and low trip counts per unlinked exit. */
+ *  2. Low-trip indirect/polymorphic dispatchers (such as event loops or
+ *     multi-side non-numeric branching loops) that stay pinned by linked side
+ *     exits at low iterations per total exit (< 5 iters/total-exit for
+ *     non-numeric traces with >= 2 side traces, or < 1..2 for numeric/1-side
+ *     dispatchers). */
 static const char *
 check_switch_or_dispatch_thrash(const _PyCompiledTrace *root,
+                                const TraceTreeWindow *ws,
                                 const TraceWindowMetrics *wm,
                                 uint32_t window_hits,
                                 uint64_t *out_min_iters)
@@ -3190,6 +3315,15 @@ check_switch_or_dispatch_thrash(const _PyCompiledTrace *root,
     {
         if (wm->iters < total_exits && wm->iters < 4u * wm->unlinked) {
             *out_min_iters = total_exits;
+            return "low_trip_dispatch";
+        }
+        if (trace_is_non_numeric_call_bearing(ws) &&
+            root->base.nsides >= 2u &&
+            wm->iters < (uint64_t)_PyTRACE_NON_NUMERIC_MULTI_SIDE_MIN_ITERS *
+                        total_exits)
+        {
+            *out_min_iters = (uint64_t)_PyTRACE_NON_NUMERIC_MULTI_SIDE_MIN_ITERS *
+                             total_exits;
             return "low_trip_dispatch";
         }
         if ((root->seen_iters > 0 || root->base.has_inlined) &&
@@ -3245,7 +3379,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         TraceWindowMetrics early_wm;
         measure_window_deltas(interp, root, ws, early_iters, &early_wm);
         const char *sw_reason = check_switch_or_dispatch_thrash(
-            root, &early_wm, w, &early_min_iters);
+            root, ws, &early_wm, w, &early_min_iters);
         if (sw_reason != NULL) {
             early_thrash = 1;
             retire_reason = sw_reason;
@@ -3321,7 +3455,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     if (!early_thrash && mgr->use_heat_gate) {
         uint64_t sw_min = 0;
         const char *sw_reason = check_switch_or_dispatch_thrash(
-            root, &wm, _PyTRACE_THRASH_WINDOW, &sw_min);
+            root, ws, &wm, _PyTRACE_THRASH_WINDOW, &sw_min);
         if (sw_reason != NULL) {
             linked_churn = 1;
             retire_reason = sw_reason;

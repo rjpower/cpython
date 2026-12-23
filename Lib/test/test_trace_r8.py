@@ -436,21 +436,23 @@ class OptimizerPassTests(unittest.TestCase):
         # guard is eliminated.
         list_tp = id(list)
         ins = [
-            I("core.Frame"),                                   # 0
+            I("core.Frame"),                                    # 0
             I("frame.LoadSlot", 0, field="Frame.slots", imm=0,
               own="borrowed", keeper=0),                        # 1
-            I("val.IsObject", 1),                               # 2
-            I("core.Guard", 2, snap=0),                        # 3
-            I("val.AsObject", 1),                               # 4
-            I("obj.LoadField", 4, field="Object.type", imm=-1), # 5
-            I("core.Const", imm=list_tp, rep="ptr"),           # 6
-            I("arith.Eq", 5, 6),                                # 7
-            I("core.Guard", 7, snap=0),                        # 8: exact list
-            I("trace.Loop"),                                    # 9
-            I("obj.LoadField", 4, field="Object.type", imm=-1), # 10 -> Const(list)
-            I("arith.Eq", 10, 6),                               # 11 -> Const(1)
-            I("core.Guard", 11, snap=0),                       # 12 -> elided
-            I("trace.PollGuard", snap=0),                       # 13
+            I("val.Present", 1),                                # 2
+            I("core.Guard", 2, snap=0),                         # 3
+            I("val.IsObject", 1),                               # 4
+            I("core.Guard", 4, snap=0),                         # 5
+            I("val.AsObject", 1),                               # 6
+            I("obj.LoadField", 6, field="Object.type", imm=-1), # 7
+            I("core.Const", imm=list_tp, rep="ptr"),            # 8
+            I("arith.Eq", 7, 8),                                # 9
+            I("core.Guard", 9, snap=0),                         # 10: exact list
+            I("trace.Loop"),                                    # 11
+            I("obj.LoadField", 6, field="Object.type", imm=-1), # 12 -> Const(list)
+            I("arith.Eq", 12, 8),                               # 13 -> Const(1)
+            I("core.Guard", 13, snap=0),                        # 14 -> elided
+            I("trace.PollGuard", snap=0),                       # 15
         ]
         snaps = [dict(word=0)]
         self.assertIsNone(capi.trace_verify(ins, snaps, False))

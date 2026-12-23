@@ -57,6 +57,8 @@ def type_named(symbol):
             "PySlice_Type": slice,
             "PyFunction_Type": types.FunctionType,
             "PyCell_Type": types.CellType,
+            "PyCFunction_Type": type(len),
+            "PyMethodDescr_Type": type(list.append),
             "PyRangeIter_Type": type(iter(range(0)))}[symbol]
 
 

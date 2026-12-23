@@ -42,7 +42,8 @@ class VerifierTests(unittest.TestCase):
             if info is None or info[0] != "call" or not info[4] & (32 | 64):
                 continue
             nargs = len(info[2])
-            args = [I("core.Const", imm=0, rep=r if r != "any" else "i64")
+            args = [I("core.Const", imm=1 if r == "word" else 0,
+                      rep=r if r != "any" else "i64")
                     for r in info[2]]
             ins = args + [I(name,
                             *range(nargs), snap=0),

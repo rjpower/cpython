@@ -265,6 +265,25 @@ def holds(cx, fact: str, w: int, type_arg=None) -> bool:
         return exact_type(type_arg.value)(cx, w)
     if fact == rop_facts.NOT_NAN:
         return not math.isnan(w)
+    if fact == "call.BuiltinClass":
+        if not (w != 0 and is_pointer_space(cx, w)):
+            return False
+        o = object_of(cx, w)
+        tp = type_of(cx, w)
+        flags = cx.load(tp + cx.off("Type.flags"), "u64")
+        if (flags & (1 << 31)) == 0:  # Py_TPFLAGS_TYPE_SUBCLASS
+            return False
+        return cx.load(o + cx.off("Type.vectorcall"), "u64") != 0
+    if fact == "call.NativeTarget":
+        if not (w != 0 and is_pointer_space(cx, w)):
+            return True
+        tp = type_of(cx, w)
+        if tp == cx.addr("PyFunction_Type"):
+            return False
+        if tp == cx.addr("PyMethod_Type"):
+            fn = cx.load(object_of(cx, w) + cx.off("Method.func"), "u64")
+            return not (fn != 0 and type_of(cx, fn) == cx.addr("PyFunction_Type"))
+        return True
     raise NotModelled(f"the fact {fact}")
 
 

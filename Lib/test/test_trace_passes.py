@@ -98,7 +98,7 @@ def held_owners(n):
         ins.append(I("frame.LoadSlot", 0, field="Frame.slots", imm=i, rep="word",
                      own="owned"))
     for i in range(n // 3):
-        ins.append(I("val.IsObject", i + 1))
+        ins.append(I("val.Present", i + 1))
         ins.append(I("core.Guard", len(ins) - 1, snap=0))
     ins.append(I("trace.Exit", snap=0))
     return ins, [dict(word=0)], False

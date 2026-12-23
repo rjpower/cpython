@@ -592,7 +592,8 @@ class FactProofTests(unittest.TestCase):
         self.assertIsNone(self.verify([x, I("val.BothInlineInt", 3, 3),
                                        I("core.Guard", 4, snap=4), I("val.IntScaled", 3)]))
         # A guard of another fact does not
-        msg = self.verify([x, I("val.IsObject", 3), I("core.Guard", 4, snap=4),
+        msg = self.verify([x, I("val.Present", 3), I("core.Guard", 4, snap=4),
+                           I("val.IsObject", 3), I("core.Guard", 6, snap=4),
                            I("val.IntScaled", 3)])
         self.assertIn("val.IntScaled needs val.IsInlineInt(%3)", msg)
 
@@ -644,13 +645,14 @@ class FactProofTests(unittest.TestCase):
         static type, proves the fact a row requires"""
         x = I("frame.LoadSlot", 0, field="Frame.slots", imm=SLOT["obj"], own="borrowed",
               keeper=0)
-        exact = [x, I("val.IsObject", 3), I("core.Guard", 4, snap=4),
-                 I("val.AsObject", 3), I("obj.LoadField", 6, field="Object.type", imm=-1),
-                 I("core.Const", imm=id(bool), rep="ptr"), I("arith.Eq", 7, 8),
-                 I("core.Guard", 9, snap=4)]
+        exact = [x, I("val.Present", 3), I("core.Guard", 4, snap=4),
+                 I("val.IsObject", 3), I("core.Guard", 6, snap=4),
+                 I("val.AsObject", 3), I("obj.LoadField", 8, field="Object.type", imm=-1),
+                 I("core.Const", imm=id(bool), rep="ptr"), I("arith.Eq", 9, 10),
+                 I("core.Guard", 11, snap=4)]
         use = I("val.BoolIsTrue", 3)
         self.assertIsNone(self.verify(exact + [use]))
-        msg = self.verify(exact[:3] + [use])
+        msg = self.verify(exact[:5] + [use])
         self.assertIn("val.BoolIsTrue needs obj.IsExact(%3) of bool", msg)
 
     def test_uncounted_claim_needs_a_proof(self):

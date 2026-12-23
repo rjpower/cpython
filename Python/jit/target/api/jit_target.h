@@ -296,8 +296,10 @@ typedef struct _PyJitCodegen {
     uint64_t *consts;
     int *const_label;
     uint32_t nconsts;
-    /* Lazily-allocated constant-pool label for Py_OWNED_MASK (-1: unused). */
+    /* Lazily-allocated constant-pool label for owned-mask tests (-1: unused). */
     int owned_mask_label;
+    /* Method-JIT unit-pinned GPR holding the owned-mask constant (0: none, else reg + 1). */
+    uint8_t pinned_owned_mask_reg;
     /* 64-bit constants promoted into unused loop GPRs for [loop + 1 .. n]. */
     _PyJitLoopConst loop_consts[_PyJIT_MAX_LOOP_CONSTS];
     uint8_t nloop_consts;

@@ -789,7 +789,9 @@ skip_uncounted_short(_PyJitCodegen *c, _PyJitCountTest t, int r, uint32_t sk[2])
                 x64_test_rr(&c->a, r, r);
                 sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
             }
-            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_OWNED_MASK);
+            int creg = c->pinned_owned_mask_reg != 0
+                ? (int)c->pinned_owned_mask_reg - 1
+                : _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_OWNED_MASK);
             if (creg >= 0) {
                 x64_test_rr(&c->a, r, creg);
             }
@@ -1388,7 +1390,9 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             /* Non-null B has no heap refcount iff (bits & Py_OWNED_MASK) != 0 */
             _PyJitV_val_IsUncounted v = _PyJitV_val_IsUncounted_of(ir, k);
             int r = use_gpr(c, v.v, R10);
-            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_OWNED_MASK);
+            int creg = c->pinned_owned_mask_reg != 0
+                ? (int)c->pinned_owned_mask_reg - 1
+                : _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_OWNED_MASK);
             if (creg >= 0) {
                 x64_test_rr(&c->a, r, creg);
             }

@@ -672,11 +672,6 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
                 establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
             }
             break;
-        case _PyJIT_OP_trace_Arg:
-            if (ins->rep == _PyJIT_REP_WORD) {
-                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
-            }
-            break;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     int ncase = (int)_PyJitIR_Case(ins);
@@ -954,6 +949,11 @@ _PyJitFacts_CheckOperands(const _PyJitFacts *f, const _PyJitOpInfo *info,
             continue;
         }
         int fact = info->requires[i].fact;
+        if (f->ir->kernel && fact == _PyJIT_FACT_PRESENT) {
+            /* Kernel test IR passes raw word args without val.Present guards
+             * (matching ir/verify.c's !ir->kernel scope for Rule P1). */
+            continue;
+        }
         _PyJitRef v = args[info->requires[i].arg];
         int proved = fact == _PyJIT_FACT_EXACT
                      ? _PyJitFacts_Type(f, v, at) == info->requires[i].type

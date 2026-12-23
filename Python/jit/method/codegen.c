@@ -8314,6 +8314,7 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
     if (ec->pinned_owned_mask_reg != 0) {
         base_reserved |= (1u << (ec->pinned_owned_mask_reg - 1));
     }
+    c->pinned_owned_mask_reg = ec->pinned_owned_mask_reg;
     c->reserved_gprs = base_reserved;
     c->pinned_thread = (uint8_t)(pin_tstate + 1);
     c->pinned_frame = (uint8_t)(pin_frame + 1);

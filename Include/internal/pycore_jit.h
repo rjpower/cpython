@@ -18,6 +18,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_interpframe_structs.h" // _PyInterpreterFrame
 #include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit_memory.h"      // _PyJitCode, _PY_JIT_SUPPORTED
 #include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
@@ -286,6 +287,49 @@ extern _PyJitUnit *_PyJit_Event(PyThreadState *tstate,
  * warmup settings change (Python/jit/core/policy.c). */
 PyAPI_FUNC(void) _PyJit_BumpPolicyGen(PyInterpreterState *interp);
 
+/* Classify whether the current warm-up event is a frame entry/resume
+ * (Resume.Warm) rather than a loop backedge (Jump.Warm).  Both handlers
+ * publish frame->instr_ptr to their own word before invoking _PyJit_TryEnter. */
+static inline int
+_PyJit_IsWarmupEntry(const struct _PyInterpreterFrame *frame)
+{
+    if (frame == NULL || frame->instr_ptr == NULL) {
+        return 0;
+    }
+    int h = IR_HANDLER(*frame->instr_ptr);
+    return h >= 0 && h < IR_NUM_HANDLERS &&
+           _PyIR_HandlerFamily[h] == IR_FAMILY_Resume;
+}
+
+/* During cold pre-compile warmup (exec->jit_unit == NULL), reuse the
+ * otherwise-unused jit_miss_count field to count Resume.Warm frame entries on
+ * looping code objects so benefit-rate sampling can distinguish in-invocation
+ * loop backedges from inter-call arrival spacing. */
+static inline void
+_PyJit_RecordWarmupEntry(_PyCodeExec *exec)
+{
+    if (exec->jit_unit == NULL && exec->jit_has_loop &&
+        exec->jit_miss_count < UINT16_MAX)
+    {
+        exec->jit_miss_count++;
+    }
+}
+
+static inline uint32_t
+_PyJit_WarmupEntries(const _PyCodeExec *exec)
+{
+    return (exec != NULL && exec->jit_unit == NULL)
+        ? (uint32_t)exec->jit_miss_count : 0u;
+}
+
+static inline void
+_PyJit_ResetWarmupEntries(_PyCodeExec *exec)
+{
+    if (exec != NULL && exec->jit_unit == NULL) {
+        exec->jit_miss_count = 0;
+    }
+}
+
 /* Fast-path warm-up check: suppresses heat accumulation when suppress_heat
  * is set (for example during imports under jit=on), increments cold or
  * demoted-code heat inline up to the cached effective threshold when the
@@ -303,6 +347,11 @@ _PyJit_TryEnter(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
             uint32_t limit = exec->jit_eff_warmup;
             if (limit > 1u && exec->jit_heat < limit - 1u) {
                 exec->jit_heat++;
+                if (exec->jit_unit == NULL && exec->jit_has_loop &&
+                    _PyJit_IsWarmupEntry(frame))
+                {
+                    _PyJit_RecordWarmupEntry(exec);
+                }
                 return NULL;
             }
         }

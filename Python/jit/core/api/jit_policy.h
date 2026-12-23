@@ -106,11 +106,14 @@ extern int _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec);
 extern uint32_t _PyJitPolicy_MethodWarmup(const PyInterpreterState *interp,
                                           const PyCodeObject *co);
 
-/* Advance warm-up heat on `exec` and decide the Method JIT tier transition. */
+/* Advance warm-up heat on `exec` and decide the Method JIT tier transition.
+ * `is_entry` is nonzero for frame entries/resumes (Resume.Warm) and zero for
+ * loop backedges (Jump.Warm). */
 extern _PyJitMethodDecision _PyJitPolicy_OnMethodEvent(
     PyInterpreterState *interp,
     const PyCodeObject *co,
-    _PyCodeExec *exec);
+    _PyCodeExec *exec,
+    int is_entry);
 
 /* Apply pre-expansion compile estimate to `exec`: returns 1 to proceed with
  * Tier-2 compilation immediately, or 0 to defer with scaled warmup. */

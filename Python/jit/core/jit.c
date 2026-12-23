@@ -663,6 +663,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating,
         else {
             /* Deferred (e.g. near C stack soft limit): retry once headroom returns */
             exec->jit_heat = 0;
+            _PyJit_ResetWarmupEntries(exec);
         }
         if (unit->warm_heads) {
             rewrite_heads(exec, ROP_HANDLER_Resume_Poll, ROP_HANDLER_Resume_Warm);
@@ -759,7 +760,8 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
         return unit;
     }
     PyCodeObject *code = _PyFrame_GetCode(frame);
-    switch (_PyJitPolicy_OnMethodEvent(interp, code, exec)) {
+    int is_entry = _PyJit_IsWarmupEntry(frame);
+    switch (_PyJitPolicy_OnMethodEvent(interp, code, exec, is_entry)) {
         case _PyJIT_DECISION_STAY:
             return NULL;
         case _PyJIT_DECISION_REPRIEVE:

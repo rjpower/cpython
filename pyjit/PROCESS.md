@@ -50,9 +50,13 @@ Work runs in a repeating 4-phase loop (`reflect & analyze → cleanup → speedu
 3. **Speedup**: Execute disjoint units in parallel worktrees, iterating locally on unit tests and
    the fast 8-benchmark core ([design/measurement.md](design/measurement.md)), then verifying on
    the full 16-app + 29-kernel suites.
-4. **Commit & qualify**: Run the 4-config qualification sweep (`assert`, `release`, `clang`, `pgo`)
-   with `PYTHONMALLOC=debug`, `lint_static.py --strict`, and `check_header_deps.py`; update
-   [STATUS.md](STATUS.md); advance the local golden.
+4. **Commit, qualify & fuzz (defer packaging until final release)**: Run the
+   32-worker `iris-forge` 3-mode stdlib sweep (`PYTHONMALLOC=debug`),
+   `lint_static.py --strict`, `check_header_deps.py`, `check_bolt_layout.py`,
+   and 30-minute Opus/Astra differential fuzz hunts **before** cutting any
+   release packages; update [STATUS.md](STATUS.md) and advance the local
+   golden. Full `manylinux_2_34` BOLT tarballs, 71-wheel builds, R2 syncs, and
+   site/blog deploys run only when shipping a final release.
 
 ## Git & Local Golden Tagging
 

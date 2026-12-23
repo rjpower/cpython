@@ -36,7 +36,13 @@ local runs for heavy builds, sweeps, wheels, and distributed benchmarks:
 
 - **3-mode stdlib sweeps** (especially slow `PYTHON_JIT=always` + `PYTHONMALLOC=debug`):
   run via `iris-forge run --prebuilt-dir <assert-dir> --env-matrix 'off:PYTHON_JIT=off,PYTHON_TRACE=off,PYTHONMALLOC=debug;on:PYTHON_JIT=on,PYTHON_TRACE=on,PYTHONMALLOC=debug;always:PYTHON_JIT=always,PYTHONMALLOC=debug' --shard-stragglers always` (plus quick local check of container-excluded tests). Use local `pyjit/tools/run_stdlib_sweep.py` only for small targeted suites or when Iris is unavailable.
-- **`manylinux_2_34` BOLT runtime builds**:
+- **Release cadence (fuzz BEFORE packaging):**
+  On intermediate iterations, run 32-worker `iris-forge` 3-mode stdlib sweeps,
+  fast paired `iris-forge bench` A/B screening, and 30-minute Opus/Astra
+  differential fuzz hunts **first**. Defer full `manylinux_2_34` BOLT runtime
+  tarballs, 71-wheel PyPI builds, R2 syncs, and site/blog rollouts until a
+  final release is ready to ship.
+- **`manylinux_2_34` BOLT runtime builds** (final releases only):
   `iris-forge --manylinux --repo-root <wt> build --build-type pyjit-bolt --package-runtime --max-glibc 2.34`
 - **Portable `manylinux_2_34` PyPI wheels**:
   `iris-forge --manylinux --repo-root <wt> wheels --runtime-tarball <tarball> --ports-dir pyjit/ports --sandbox bwrap --auditwheel-plat manylinux_2_34_x86_64 --skip-existing` (use a dedicated `userns` forge name so non-`userns` workers don't steal `bwrap` leases; release idle workers when done).

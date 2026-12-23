@@ -49,6 +49,7 @@ _PyJit_InitInterpreter(PyInterpreterState *interp)
     interp->ceval.jit_live_tier1_hot_bytes = 0;
 #ifdef _PY_JIT_SUPPORTED
     interp->ceval.jit_config.cpu_has_sse41 = (uint8_t)_PyJitTarget_HasSse41();
+    _PyJitPolicy_InitInterpreter(interp);
     _PyJitPolicy_UpdateWarmup(interp);
 #endif
     return PyStatus_Ok();
@@ -224,6 +225,81 @@ mark_stale(_PyJitUnit *unit)
     }
 }
 
+/* Whether any backedge OSR site of unit currently hosts an active Trace-JIT
+ * trace (either compiled or recording).  Demoting such a unit would unlink
+ * its winning trace loop, so high-exit demotion defers while a trace is live. */
+static int
+unit_has_active_trace(const _PyCodeExec *exec, const _PyJitUnit *unit)
+{
+    if (exec == NULL || unit == NULL || unit->sites == NULL) {
+        return 0;
+    }
+    for (uint32_t i = 0; i < unit->nsites; i++) {
+        const _PyTraceSlot *slot = unit->sites[i].slot;
+        if (slot != NULL && _PyJitOsr_BackedgeHasActiveTrace(exec, slot->word)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Unpublish and divert an unprofitable unit that exhausted repairs and kept
+ * bleeding sustained exits.  Setting _PyJIT_STALE | _PyJIT_RETIRED |
+ * _PyJIT_DEMOTED prevents compile-cap reprieve, marks sys._jit.is_active()
+ * false, and keeps exec->jit_unit attached until code death or cooldown
+ * recompile so trace_entries invariants remain intact. */
+static void
+demote_unit(PyInterpreterState *interp, _PyCodeExec *exec, _PyJitUnit *unit,
+            int32_t backoff)
+{
+    int was_retired = (unit->invalid & _PyJIT_RETIRED) != 0;
+    unit->invalid |= (_PyJIT_STALE | _PyJIT_RETIRED | _PyJIT_DEMOTED);
+    unit->interpret_hits = UINT16_MAX;
+    unit->burst_downgraded = 0;
+    if (exec->jit_unit == unit) {
+        unpublish(exec);
+        _PyTrace_UnitTransition(interp, exec, NULL, 0);
+    }
+    if (!was_retired && unit->method_meta != NULL) {
+        _PyMethodJit_DivertAll(unit);
+    }
+    exec->jit_heat = 0;
+    exec->jit_miss_count = 0;
+    exec->jit_divert_hits = 0;
+    exec->jit_tier2_countdown = 0;
+    if (backoff == INT32_MAX || backoff <= 0) {
+        never_again(exec);
+        exec->jit_eff_warmup = UINT32_MAX;
+    }
+    else {
+        exec->jit_eff_warmup = (uint32_t)backoff;
+    }
+    exec->jit_policy_gen = interp != NULL ? interp->ceval.jit_policy_gen : 0ULL;
+}
+
+/* Find the live compiled enclosing caller when a materialized inlined callee
+ * frame (whose own exec->jit_entries == NULL) takes a guard miss via
+ * _PyMethodJit_MaterializeInlined -> _PyEval_JitMiss.  Walks at most two
+ * frames to cover 2-deep MJ_MAT_F_CHAIN inlining. */
+static _PyInterpreterFrame *
+find_inlined_miss_caller(_PyInterpreterFrame *frame)
+{
+    _PyInterpreterFrame *cur = frame->previous;
+    for (int depth = 0; depth < 2 && cur != NULL; depth++, cur = cur->previous) {
+        if (cur->owner >= FRAME_OWNED_BY_INTERPRETER || cur->ir_words == NULL) {
+            return NULL;
+        }
+        _PyCodeExec *cexec = _PyFrame_Exec(cur);
+        if (cexec->jit_entries != NULL &&
+            cexec->jit_unit != NULL &&
+            cexec->jit_unit->invalid == 0)
+        {
+            return cur;
+        }
+    }
+    return NULL;
+}
+
 int
 _PyJit_IsDiverted(const _PyJitUnit *unit, uint32_t i)
 {
@@ -238,39 +314,68 @@ _PyJit_IsDiverted(const _PyJitUnit *unit, uint32_t i)
  * stale, and the next warm-up event recompiles.  Such recompiles have a cap
  * of their own per code (_PyJIT_MAX_MISS_RECOMPILES), apart from the deopts,
  * so that a word that starts missing after the deopts are used still gets
- * its fallback. */
+ * its fallback.  When an unpublished frame misses after being materialized by
+ * an inlining caller, attribute the miss to that enclosing compiled caller so
+ * broken inlined guards repair or demote instead of bleeding forever. */
 void
 _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyFbHeader *h = _PyIR_InstrFeedback(_PyFrame_GetCode(frame), exec, instr);
-    if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
-        return;
-    }
     PyInterpreterState *interp = _PyInterpreterState_GET();
     int use_backoff = (interp != NULL &&
                        interp->ceval.jit_config.jit == _PyJIT_ON &&
                        interp->ceval.jit_warmup >= _PyJIT_WARMUP);
-    if (!use_backoff && h->jit_missed) {
+    if (h != NULL && h != _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
+        if (!use_backoff && h->jit_missed) {
+            return;
+        }
+        h->jit_missed = 1;
+    }
+    else if (!use_backoff) {
         return;
     }
-    h->jit_missed = 1;
+
+    _PyCodeExec *target_exec = exec;
     _PyJitUnit *unit = exec->jit_unit;
-    if (unit == NULL || unit->invalid != 0) {
-        return;
+    uint32_t word_idx = (uint32_t)(instr - exec->words);
+    uint8_t flags = 0u;
+    if (unit == NULL || unit->invalid != 0 || exec->jit_entries == NULL) {
+        if (!use_backoff || exec->jit_entries != NULL) {
+            return;
+        }
+        _PyInterpreterFrame *caller = find_inlined_miss_caller(frame);
+        if (caller == NULL) {
+            return;
+        }
+        target_exec = _PyFrame_Exec(caller);
+        unit = target_exec->jit_unit;
+        word_idx = (!IR_IS_STATIC_WORD(caller->instr_ptr) &&
+                    caller->instr_ptr >= target_exec->words &&
+                    caller->instr_ptr < target_exec->words + target_exec->nwords)
+            ? (uint32_t)(caller->instr_ptr - target_exec->words)
+            : UINT32_MAX;
+        flags |= _PyJIT_RECOMP_F_INLINED_MISS;
+    }
+    if (unit_has_active_trace(target_exec, unit)) {
+        flags |= _PyJIT_RECOMP_F_HAS_TRACE;
     }
     _PyJitRecompileRequest req = {
-        .word_idx = (uint32_t)(instr - exec->words),
+        .word_idx = word_idx,
         .evidence_hits = 1u,
-        .flags = 0u,
+        .flags = flags,
     };
-    if (_PyJitPolicy_RequestRecompile(interp, exec, unit,
-                                      _PyJIT_RECOMPILE_MISS_REPAIR,
-                                      &req, NULL) != _PyJIT_RECOMP_ALLOW)
-    {
+    int32_t backoff = 0;
+    _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
+        interp, target_exec, unit, _PyJIT_RECOMPILE_MISS_REPAIR, &req, &backoff);
+    if (act == _PyJIT_RECOMP_DEMOTE) {
+        demote_unit(interp, target_exec, unit, backoff);
         return;
     }
-    exec->jit_heat = 0;
+    if (act != _PyJIT_RECOMP_ALLOW) {
+        return;
+    }
+    target_exec->jit_heat = 0;
     unit->stale_reason = _PyJIT_STALE_REASON_MISS;
     mark_stale(unit);
 }
@@ -294,24 +399,33 @@ _PyJit_InterpretReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     /* Distinguish repairable exits (cold-pruned unlowered gap words or words
      * whose IR handler drifted from the compiled arm) from unrepairable exits
      * on compiled words with unchanged arms (e.g. non-rejoinable interiors or
-     * guard/redirect bailouts) so unrepairable sites silence cleanly without
-     * blinding repairable words elsewhere in the unit. */
+     * guard/redirect bailouts) so unrepairable sites evaluate demotion or
+     * silence cleanly without blinding repairable words elsewhere in the unit. */
     int repairable = (unit->arms[w] == 0) ||
                      (unit->arms[w] != IR_HANDLER(exec->words[w]));
+    uint8_t flags = repairable ? _PyJIT_RECOMP_F_REPAIRABLE : 0u;
+    if (unit_has_active_trace(exec, unit)) {
+        flags |= _PyJIT_RECOMP_F_HAS_TRACE;
+    }
     _PyJitRecompileRequest req = {
         .word_idx = w,
         .evidence_hits = _PyJIT_INTERPRET_SAMPLE_STRIDE,
-        .flags = repairable ? _PyJIT_RECOMP_F_REPAIRABLE : 0u,
+        .flags = flags,
     };
+    int32_t backoff = 0;
     _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
-        interp, exec, unit, _PyJIT_RECOMPILE_INTERPRET_REPAIR, &req, NULL);
+        interp, exec, unit, _PyJIT_RECOMPILE_INTERPRET_REPAIR, &req, &backoff);
+    if (act == _PyJIT_RECOMP_DEMOTE) {
+        demote_unit(interp, exec, unit, backoff);
+        return;
+    }
     if (act == _PyJIT_RECOMP_SILENCE) {
         unit->interpret_hits = UINT16_MAX;
         return;
     }
     if (act != _PyJIT_RECOMP_ALLOW) {
         /* Prevent the sampling counter from saturating into UINT16_MAX while
-         * repairable sites are still accumulating evidence. */
+         * repairable sites or health windows are still accumulating evidence. */
         if (unit->interpret_hits >= 32768u) {
             unit->interpret_hits = 0;
         }
@@ -328,19 +442,25 @@ _PyJit_DivertReached(_PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyJitUnit *unit = exec->jit_unit;
-    if (unit == NULL || unit->invalid != 0 || unit->stale_nongated) {
+    if (unit == NULL || unit->invalid != 0) {
         return;
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
+    uint8_t flags = unit_has_active_trace(exec, unit)
+        ? _PyJIT_RECOMP_F_HAS_TRACE : 0u;
     _PyJitRecompileRequest req = {
         .word_idx = UINT32_MAX,
         .evidence_hits = 1u,
-        .flags = 0u,
+        .flags = flags,
     };
-    if (_PyJitPolicy_RequestRecompile(interp, exec, unit,
-                                      _PyJIT_RECOMPILE_DIVERT_REPAIR,
-                                      &req, NULL) != _PyJIT_RECOMP_ALLOW)
-    {
+    int32_t backoff = 0;
+    _PyJitRecompileAction act = _PyJitPolicy_RequestRecompile(
+        interp, exec, unit, _PyJIT_RECOMPILE_DIVERT_REPAIR, &req, &backoff);
+    if (act == _PyJIT_RECOMP_DEMOTE) {
+        demote_unit(interp, exec, unit, backoff);
+        return;
+    }
+    if (act != _PyJIT_RECOMP_ALLOW) {
         return;
     }
     exec->jit_heat = 0;
@@ -399,7 +519,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
         diverted = 1;
         diverted_gate = _PyMethodJit_DivertWord(unit, i);
     }
-    if (unit == NULL) {
+    if (unit == NULL || (unit->invalid & _PyJIT_DEMOTED) != 0) {
         return;
     }
     /* If a lowered word changed without an internal body gate, unpublish and

@@ -980,6 +980,11 @@ struct MJMethod {
 
     /* Demand-driven saved type_epoch tpl_slot + 1 (0 = unused) */
     uint16_t epoch_tpl_slot_plus1;
+    /* Bitmask of tpl_slots holding purely borrowed / reconstructible caches
+     * (epoch cache, LICM hoisted pointers/scalars).  These never hold owned
+     * references, PEA virtual objects, or inlined vframe state, so they do
+     * not block observer-fence transitions to the interpreter. */
+    uint64_t cache_tpl_mask;
     /* Planned zero-alloc virtual iterator loops (enumerate, zip, slice). */
     MJVirtualIterLoop viters[MJ_MAX_VITER_LOOPS];
     int nviter_loops;

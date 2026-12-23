@@ -2001,12 +2001,15 @@ _PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyCodeObject *code = exec->code;
     int offset = (int)(site - frame->ir_words);
     int base = base_handler(code, offset);
-    /* Only fused two-opcode branches (compare/contains/truth + conditional
-     * jump) have a pending jump event after their Python-reentrant first half
-     * enables monitoring.  FOR_ITER (has_stop_slot) is a single CPython
-     * opcode, so enabling monitoring inside __next__ does not retroactively
-     * fire BRANCH_LEFT/BRANCH_RIGHT for the in-flight FOR_ITER. */
-    if (!is_branch(base) || has_stop_slot(base) ||
+    /* Fused two-opcode branches (compare/contains/truth + conditional jump)
+     * have a pending jump event after their Python-reentrant first half
+     * enables monitoring.  For FOR_ITER (has_stop_slot), the fallthrough
+     * (taken == 0) is a single CPython opcode so enabling monitoring inside
+     * __next__ does not retroactively fire BRANCH_LEFT; however, the
+     * exhaustion edge (taken == 1) fuses FOR_ITER + END_FOR + POP_ITER,
+     * where CPython's INSTRUMENTED_POP_ITER fires BRANCH_RIGHT after
+     * tp_iternext / END_FOR enables monitoring. */
+    if (!is_branch(base) || (has_stop_slot(base) && !taken) ||
         !is_observed_as(code, offset, _PyIR_OBSERVE_EVENTS))
     {
         return (_PyIRObserverResult){0, next};

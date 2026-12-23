@@ -7055,10 +7055,9 @@ mj_pea_split_close_ips(MJMethod *m, MJBlock *b, MJBlock *cont,
         }
         else if (idx > (uint16_t)k_track && idx < old_nins &&
                  map[idx] != _PyJIT_NO_REF) {
-            cont->close_ips[cont->nclose_ips++] = (MJCloseIp){
-                .ins_idx = (uint16_t)map[idx],
-                .py_word = b->close_ips[ci].py_word,
-            };
+            MJCloseIp copied = b->close_ips[ci];
+            copied.ins_idx = (uint16_t)map[idx];
+            cont->close_ips[cont->nclose_ips++] = copied;
         }
     }
     b->nclose_ips = kept;

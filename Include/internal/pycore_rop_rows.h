@@ -392,8 +392,8 @@ _PyRop_PublishItemsOwned(_PyInterpreterFrame *frame, const _PyIRWord *head,
  * finalizers run (falling back to keeping `hold` intact on wide-span OOM).
  * Otherwise (local exact tuple, or GIL exact list, up to _PY_ROP_PARK), if
  * any displaced value hits refcount 0, _PyRop_PublishItemsSequential()
- * finishes sequentially. */
-static inline Py_ALWAYS_INLINE void
+ * finishes sequentially.  Returns true iff a slow draining path ran. */
+static inline Py_ALWAYS_INLINE bool
 _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v, PyValue own_source)
 {
     assert(v->count == d->count);
@@ -403,7 +403,7 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v, PyValue own_source)
                                  d->nhead, d->fixed, v->items, v->hold,
                                  own_source);
         v->hold = PyValue_NULL;
-        return;
+        return true;
     }
     PyValue *homes = d->frame->slots;
     int i = 0;
@@ -416,7 +416,7 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v, PyValue own_source)
         if (_PyValue_DropNoDealloc(old)) {
             _PyRop_PublishItemsSequential(d->frame, d->head, d->first, d->count,
                                           d->nhead, d->fixed, v->items, i, old);
-            return;
+            return true;
         }
     }
     /* The operand words: one load for four fields */
@@ -441,9 +441,10 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v, PyValue own_source)
         if (_PyValue_DropNoDealloc(old)) {
             _PyRop_PublishItemsSequential(d->frame, d->head, d->first, d->count,
                                           d->nhead, d->fixed, v->items, i, old);
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 /* The sources of a span operand (at most four), for a call that reads them */

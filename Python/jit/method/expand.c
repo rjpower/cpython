@@ -2080,8 +2080,15 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                                   _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
                 }
             }
-            _PyMethodJit_BeEmitNodrainClosesPreservingExc(
-                be, to_close, nc, op->flags != 0);
+            if (op->flags != 0) {
+                _PyMethodJit_BeEmitNodrainClosesPreservingExc(
+                    be, to_close, nc, 1);
+            }
+            else {
+                for (int k = 0; k < nc; k++) {
+                    _PyMethodJit_BeClose(be, to_close[k]);
+                }
+            }
             return tw->m->failed ? -1 : 0;
         }
         case _PyJIT_TPL_PUBLISH_ITEMS: {

@@ -392,16 +392,24 @@
  * after the leaf returns.  Also mark that this handler ran reentrant Python
  * so its DISPATCH/IR_BRANCH checks for a monitoring/trace loop switch (and
  * pending fused-branch observation) immediately on exit; non-reentrant
- * handlers fold ir_leaf_drained == false to zero instructions. */
+ * handlers fold ir_leaf_drained == false to zero instructions.
+ * ROP_MARK_DRAINED() marks handlers that already drained finalizers inline
+ * (e.g., _PyRop_CloseSpan, _PyRop_PublishItems, _PyRop_SpendArgs, or
+ * frame.DrainFinalizers) so they observe the same exit barrier. */
 #if defined(IR_OBSERVING)
-#define ROP_LEAF_DRAIN() \
+#define ROP_MARK_DRAINED() \
     do { \
-        _PyFinalizerQueue_DrainPending(tstate); \
         *_Generic(&(ir_leaf_drained), \
                   bool *: &(ir_leaf_drained), \
                   const int *: &(bool){0}) = true; \
     } while (0)
+#define ROP_LEAF_DRAIN() \
+    do { \
+        _PyFinalizerQueue_DrainPending(tstate); \
+        ROP_MARK_DRAINED(); \
+    } while (0)
 #else
+#define ROP_MARK_DRAINED() ((void)0)
 #define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
 #endif
 #define ROP_TAIL_DISPATCH() JUMP_TO_LABEL(close_dispatch)

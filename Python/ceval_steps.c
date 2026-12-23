@@ -191,6 +191,19 @@ _PyMethodJit_GenReturn(PyThreadState *tstate,
         if (frame->return_pc == &_PyEval_SwitchWord) {
             _PyEval_SwitchDrop(tstate, frame);
         }
+        if (!observed && _PyEval_SwitchesLoop(frame, 0)) {
+            _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
+                tstate, frame, site, after, (status & _PyIR_BRANCH) != 0);
+            if (br.status < 0) {
+                _PyEvalActivation *ir_exit = IR_ACTIVATION();
+                ir_exit->exit_kind = _PyIR_EXIT_RAISE;
+                ir_exit->exit_next = br.next;
+                ir_exit->exit_entry =
+                    _PyIR_ERROR_ENTRY(_PyIR_ERROR_INGRESS_RAISE, 0);
+                return NULL;
+            }
+            after = br.next;
+        }
         frame->return_pc = after;
     }
     return frame;

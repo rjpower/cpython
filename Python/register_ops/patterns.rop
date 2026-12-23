@@ -112,14 +112,13 @@ extern obj.MatchClass(%count: U16, %subject: B, %cls: B, %names: B)
 // taken out of its home and closed, in the order listed
 extern own.RetireSources(s: Span<Src>)
   -> Unit
-  effects(writes(Frame.slots), releases(nodrain))
+  effects(writes(Frame.slots), releases)
   spends(s)
   c _PyRop_RetireSources as unit
   evidence(
     review: "pycore_rop_rows.h: the closes of the sources that the bytecode popped.",
     contract: "Takes each temporary source out of its home and closes it; a local is left."
-              "It does not fail."
-              "Drains nothing: its closes queue finalizers for a later drain point."
+              "It does not fail. Its closes queue finalizers drained at ROP_LEAF_DRAIN."
               "Writes: the sources' homes, emptied by _PyFrame_TakeHome (_PyRop_RetireSources).");
 
 arm py.PatternClass.Match(parts: [subject: Src, cls: Src, names: Src<tuple>]) shared

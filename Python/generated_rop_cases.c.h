@@ -1428,7 +1428,8 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     }
     z = ret1;
     span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+    _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+    ROP_LEAF_DRAIN();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -1527,7 +1528,8 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -1595,7 +1597,8 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     }
     z = ret1;
     span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+    _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+    ROP_LEAF_DRAIN();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -1694,7 +1697,8 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -1771,7 +1775,8 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     f = arg3;
     s = arg4;
     span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+    _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+    ROP_LEAF_DRAIN();
     old_callable = IR_HOME_LOAD(home_callable, A, 0);
     old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
     IR_HOME_WRITE(home_callable, A, 0, f);
@@ -1896,7 +1901,8 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_Failed) {
             f = arg3;
             s = arg4;
             span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+            ROP_LEAF_DRAIN();
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -1984,7 +1990,8 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     f = arg3;
     s = arg4;
     span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+    _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+    ROP_LEAF_DRAIN();
     old_callable = IR_HOME_LOAD(home_callable, A, 0);
     old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
     IR_HOME_WRITE(home_callable, A, 0, f);
@@ -2109,7 +2116,8 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_Failed) {
             f = arg3;
             s = arg4;
             span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+            ROP_LEAF_DRAIN();
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -2684,25 +2692,30 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call5_Sample) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -3137,25 +3150,30 @@ IR_OUTLINED_FN(Cold_Call_Generic_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -3381,25 +3399,30 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw3_Sample) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -3582,25 +3605,30 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -3792,25 +3820,30 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex3_Sample) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -4157,25 +4190,30 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -4348,7 +4386,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
     adapt_before_use_unpack8_source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
@@ -4602,7 +4642,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
     src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
     _PyValue_XCloseDraining(src_own);
     span8 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span8, &vals_iter, PyValue_NULL);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span8, &vals_iter, PyValue_NULL))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 206, this_instr);
@@ -4700,7 +4742,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items_ft1_Changed) {
     src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
     _PyValue_XCloseDraining(src_own);
     span8 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span8, &vals_iter, PyValue_NULL);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span8, &vals_iter, PyValue_NULL))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 206, this_instr);
@@ -4796,7 +4840,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_tuple_items2_Held:
     tuple_items2_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleItemsHeld", _PyRop_TupleItemsHeld(source_v, count2));
@@ -4931,7 +4977,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
             }
             IR_PUBLISH_IP();
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-            _PyRop_PublishItems(&span1, &vals, own_source);
+            if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+                ROP_MARK_DRAINED();
+            }
             DISPATCH();
             rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
             { rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
@@ -5167,7 +5215,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack8_Sample) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
     adapt_before_use_unpack8_source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
@@ -5422,7 +5472,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
     src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
     _PyValue_XCloseDraining(src_own);
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 206, this_instr);
@@ -5519,7 +5571,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Iterable:
     count4 = (Py_ssize_t)IR_A(ir_word);
@@ -5533,7 +5587,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy) {
     src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
     _PyValue_XCloseDraining(src_own);
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_list_items1_Copy:
     IR_PUBLISH_IP();
@@ -5646,7 +5702,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_tuple_items2_Held:
     tuple_items2_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleItemsHeld", _PyRop_TupleItemsHeld(source_v, count2));
@@ -5785,7 +5843,9 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_tuple_items2_Held) {
             }
             IR_PUBLISH_IP();
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-            _PyRop_PublishItems(&span1, &vals, own_source);
+            if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+                ROP_MARK_DRAINED();
+            }
             DISPATCH();
             rop_Unpack_Generic_adapt_before_use_unpack8_Sample:
             { rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack8_Sample);
@@ -20604,7 +20664,8 @@ IR_OUTLINED_FN(Cold_SuperAttr_Builtin_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -20650,7 +20711,8 @@ IR_OUTLINED_FN(Cold_SuperAttr_Builtin_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -20730,7 +20792,8 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Builtin_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -20776,7 +20839,8 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Builtin_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -20871,7 +20935,8 @@ IR_OUTLINED_FN(Cold_SuperMethod_Builtin_Failed) {
             f = arg3;
             s = arg4;
             span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+            ROP_LEAF_DRAIN();
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -20937,7 +21002,8 @@ IR_OUTLINED_FN(Cold_SuperMethod_Builtin_Failed) {
             f = arg3;
             s = arg4;
             span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+            ROP_LEAF_DRAIN();
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -21043,7 +21109,8 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Builtin_Failed) {
             f = arg3;
             s = arg4;
             span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+            ROP_LEAF_DRAIN();
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -21109,7 +21176,8 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Builtin_Failed) {
             f = arg3;
             s = arg4;
             span5 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span5));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span5));
+            ROP_LEAF_DRAIN();
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
             IR_HOME_WRITE(home_callable, A, 0, f);
@@ -22183,25 +22251,30 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -22926,25 +22999,30 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             ROP_TAIL_CLOSE(own_fn, rop_Call_PlanGenerator_Tail1_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_PlanGenerator_Tail1_1);
@@ -23119,25 +23197,30 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             ROP_TAIL_CLOSE(own_fn, rop_Call_BoundGeneral_Tail0_0);
             ROP_TAIL_CLOSE(old_dst, rop_Call_BoundGeneral_Tail0_1);
@@ -23273,25 +23356,30 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -23395,25 +23483,30 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -23682,25 +23775,30 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -23836,25 +23934,30 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -23988,25 +24091,30 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -24169,25 +24277,30 @@ IR_OUTLINED_FN(Cold_Call_Str1_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -24443,25 +24556,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static1) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -24993,25 +25111,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -25208,25 +25331,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_Static0) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -26183,25 +26311,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_LT_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -26655,25 +26788,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static1) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -27063,25 +27201,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -27278,25 +27421,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_Static0) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -27801,25 +27949,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_TT_invoke_c_value6_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -28275,25 +28428,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static1) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -28685,25 +28843,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -28902,25 +29065,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_Static0) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -29426,25 +29594,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFast_invoke_c_value6_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -29872,25 +30045,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_StaticSelf) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -30285,25 +30463,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -30751,25 +30934,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinFastKeywords_invoke_c_value5_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -31069,25 +31257,30 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -31186,25 +31379,30 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -31304,25 +31502,30 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -31410,25 +31613,30 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -31565,25 +31773,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_receiver_is_type4_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -31992,25 +32205,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorO_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -32483,25 +32701,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -32724,25 +32947,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_receiver_is_type8_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -33551,25 +33779,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_TT_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -34099,25 +34332,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -34340,25 +34578,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_receiver_is_type8_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -34867,25 +35110,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_LT_invoke_c_value6_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -35417,25 +35665,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -35660,25 +35913,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_receiver_is_type8_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -36188,25 +36446,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFast_invoke_c_value6_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -36637,25 +36900,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -36851,25 +37119,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_receiver_is_type6_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -37307,25 +37580,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorFastKeywords_invoke_c_value5_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -37553,25 +37831,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -37780,25 +38063,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorNoargs_receiver_is_type4_Inline) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -38019,25 +38307,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_StaticSelf) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -38343,25 +38636,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs4_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -38580,25 +38878,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_invoke_c_varargs5_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -39013,25 +39316,30 @@ IR_OUTLINED_FN(Cold_Call_BuiltinVarargs_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -39320,25 +39628,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_SelfAbsent) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -39639,25 +39952,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_receiver_is_type6_Inline) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -39976,25 +40294,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
         case 1:
             if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                 _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 2:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                 _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 3:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                 _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         case 4:
             if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                 _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                ROP_MARK_DRAINED();
             }
             break;
         default:
             _PyRop_SpendArgs(frame, this_instr, home_dst);
+            ROP_MARK_DRAINED();
     }
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
@@ -40255,25 +40578,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -40493,25 +40821,30 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             ROP_TAIL_CLOSE(own_fn, rop_CallKw_Generator_Tail1_0);
             ROP_TAIL_CLOSE(old_dst, rop_CallKw_Generator_Tail1_1);
@@ -40741,25 +41074,30 @@ IR_OUTLINED_FN(Cold_CallKw_NonPy_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -40950,25 +41288,30 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -41185,25 +41528,30 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -41351,25 +41699,30 @@ IR_OUTLINED_FN(Cold_CallEx_Py_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -41696,25 +42049,30 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_events_pending1_Pending) {
                 case 1:
                     if ((this_instr[1] & (IR_F_LOCAL_A)) != (IR_F_LOCAL_A)) {
                         _PyRop_SpendArgs1(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 2:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B)) != (IR_F_LOCAL_A | IR_F_LOCAL_B)) {
                         _PyRop_SpendArgs2(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 3:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) {
                         _PyRop_SpendArgs3(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 case 4:
                     if ((this_instr[1] & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) != (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C | IR_F_LOCAL_D)) {
                         _PyRop_SpendArgs4(frame, this_instr, home_dst);
+                        ROP_MARK_DRAINED();
                     }
                     break;
                 default:
                     _PyRop_SpendArgs(frame, this_instr, home_dst);
+                    ROP_MARK_DRAINED();
             }
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
@@ -43133,7 +43491,9 @@ IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Tuple_tuple_items2_Held:
     tuple_items2_held = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.TupleItemsHeld", _PyRop_TupleItemsHeld(v, count1));
@@ -43213,7 +43573,9 @@ IR_OUTLINED_FN(Cold_Unpack_Tuple_tuple_items2_Held) {
             }
             IR_PUBLISH_IP();
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-            _PyRop_PublishItems(&span1, &vals, own_source);
+            if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+                ROP_MARK_DRAINED();
+            }
             IR_OUTLINE_DISPATCH();
             rop_Unpack_Tuple_exact_tuple3_No:
             tuple_has_length1_exact_tuple = false;
@@ -43287,7 +43649,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
     src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
     _PyValue_XCloseDraining(src_own);
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
 }
 
@@ -43368,7 +43732,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-            _PyRop_PublishItems(&span3, &vals, own_source);
+            if (Py_UNLIKELY(_PyRop_PublishItems(&span3, &vals, own_source))) {
+                ROP_MARK_DRAINED();
+            }
             IR_OUTLINE_DISPATCH();
             rop_Unpack_List_exact_list3_No:
             list_has_length1_exact_list = false;
@@ -43442,7 +43808,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
     }
     IR_PUBLISH_IP();
     span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span1, &vals, own_source);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
     rop_Unpack_List_list_items2_Copy:
     IR_PUBLISH_IP();
@@ -43470,7 +43838,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
     src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
     _PyValue_XCloseDraining(src_own);
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-    _PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL);
+    if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
+        ROP_MARK_DRAINED();
+    }
     IR_OUTLINE_DISPATCH();
 }
 
@@ -43554,7 +43924,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
             }
             IR_PUBLISH_IP();
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
-            _PyRop_PublishItems(&span1, &vals, own_source);
+            if (Py_UNLIKELY(_PyRop_PublishItems(&span1, &vals, own_source))) {
+                ROP_MARK_DRAINED();
+            }
             IR_OUTLINE_DISPATCH();
             rop_Unpack_List_exact_list3_No:
             list_has_length1_exact_list = false;
@@ -43599,7 +43971,9 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
             src_own = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
             _PyValue_XCloseDraining(src_own);
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 0, 0};
-            _PyRop_PublishItems(&span3, &vals, PyValue_NULL);
+            if (Py_UNLIKELY(_PyRop_PublishItems(&span3, &vals, PyValue_NULL))) {
+                ROP_MARK_DRAINED();
+            }
             IR_OUTLINE_DISPATCH();
             rop_UnpackStar_Iterable_Failed:
             PROCESS_ERROR_AT(RAISE, 208, this_instr);
@@ -60897,7 +61271,8 @@ IR_OUTLINED_FN(Cold_PatternClass_Match_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -66527,7 +66902,8 @@ IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -66575,7 +66951,8 @@ IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -66620,7 +66997,8 @@ IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed) {
             }
             z = ret1;
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 1, 0};
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources(&span2));
+            _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources(&span2));
+            ROP_LEAF_DRAIN();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -70511,5 +70889,6 @@ IR_OUTLINED_FN(Cold_LocalDelete_Checked_Unbound) {
             IR_PUBLISH_IP();
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 3, 0};
             _PyRop_CloseSpan(&span1);
+            ROP_MARK_DRAINED();
             DISPATCH();
         }

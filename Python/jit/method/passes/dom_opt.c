@@ -706,6 +706,9 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     int newly_allocated_epoch = (epoch_slot >= 0 && m->epoch_tpl_slot_plus1 == 0);
     if (newly_allocated_epoch) {
         m->epoch_tpl_slot_plus1 = (uint16_t)(epoch_slot + 1);
+        if ((uint32_t)epoch_slot < MJ_EBB_MAX_TPL) {
+            m->cache_tpl_mask |= (1ULL << (uint32_t)epoch_slot);
+        }
     }
 
     if (converged) {

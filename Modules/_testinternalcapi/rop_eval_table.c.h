@@ -4596,7 +4596,7 @@ static int rop_leaf_352(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_353(const uint64_t *in, uint64_t *out)
 {
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireSources", _PyRop_RetireSources((void *)(uintptr_t)in[0]));
+    _PyRop_Extern(0, "own.RetireSources", _PyRop_RetireSources((void *)(uintptr_t)in[0]));
     if (1) {
         return 0;
     }

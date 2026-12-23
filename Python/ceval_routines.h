@@ -67,9 +67,29 @@ IR_ROUTINE(gen_return)
         generator_control_generation(frame) != generation) {
         GEN_STEP_JUMP(GEN_REDIRECT_EFFECT, frame, frame->instr_ptr, value);
     }
-    int status = _PyEval_ir_complete(tstate, frame, site, value,
-                                     IR_COMPLETIONS_OBSERVED(site));
-    IR_COMPLETED(site, status, GEN_DISPATCH);
+    bool was_observed = IR_COMPLETIONS_OBSERVED(site);
+    int status = _PyEval_ir_complete(tstate, frame, site, value, was_observed);
+    if (!(status & _PyIR_RAISED)) {
+        _PyFinalizerQueue_DrainPending(tstate);
+    }
+    if ((status & _PyIR_RAISED) || (status & _PyIR_REDIRECT) || was_observed) {
+        IR_COMPLETED(site, status, GEN_DISPATCH);
+    }
+    else {
+        _PyIRWord ir_consumer = FT_ATOMIC_LOAD_UINT64_RELAXED(*site);
+        _PyInstr *ir_after = (status & _PyIR_BRANCH)
+            ? site + 1 + _PyIR_FormatDistance(
+                  _PyIR_FormatOf(IR_HANDLER(ir_consumer)), ir_consumer)
+            : site + _PyIR_WordLength(ir_consumer);
+        if (frame->return_pc == &_PyEval_SwitchWord) {
+            _PyEval_SwitchDrop(tstate, frame);
+        }
+        frame->return_pc = ir_after;
+        next_instr = frame->return_pc;
+        LLTRACE_RESUME_FRAME();
+        IR_SWITCH_TO_OBSERVING_AT(site, (status & _PyIR_BRANCH) != 0);
+        GEN_DISPATCH();
+    }
 }
 
 /* An error at exit_next unwinds by the exception table, with the ingress

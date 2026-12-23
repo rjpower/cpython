@@ -234,13 +234,16 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     }
     int is_cold = m->blocks[entry_bid].is_cold;
     int32_t pub_step_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t generic_pub_step_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t pub_adv_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t exhaust_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t exhaust_ev_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t generic_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t err_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    if (pub_step_bid < 0 || pub_adv_bid < 0 || exhaust_bid < 0 ||
-        exhaust_ev_bid < 0 || generic_bid < 0 || err_bid < 0) {
+    if (pub_step_bid < 0 || generic_pub_step_bid < 0 || pub_adv_bid < 0 ||
+        exhaust_bid < 0 || exhaust_ev_bid < 0 || generic_bid < 0 ||
+        err_bid < 0)
+    {
         return -1;
     }
 
@@ -255,7 +258,7 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     int16_t obj_tpl = (int16_t)(tpl_base.idx + 2u);
     int16_t tp_tpl = (int16_t)(tpl_base.idx + 3u);
 
-    /* Publish (item, next_cursor) -> next_bid */
+    /* Publish (item, next_cursor) from fast indexed path -> next_bid */
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, pub_step_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef iv = mj_load_tpl(&be, JIT_TPL_SLOT(item_tpl), _PyJIT_REP_WORD);
@@ -266,6 +269,21 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     _PyMethodJit_BeClose(&be, old);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = next_bid;
+
+    /* Publish (item, next_cursor) from obj.GenericStep -> next_bid with
+     * post-call observer fence so monitoring armed inside tp_iternext
+     * switches even when old_dst is vacant/uncounted. */
+    _PyMethodJit_BeInit(&be, m, generic_pub_step_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef giv = mj_load_tpl(&be, JIT_TPL_SLOT(item_tpl), _PyJIT_REP_WORD);
+    _PyJitRef gnc = mj_load_tpl(&be, JIT_TPL_SLOT(cur_tpl), _PyJIT_REP_WORD);
+    _PyJitRef gold = _PyMethodJit_BeLoadHome(&be, dst_slot);
+    _PyMethodJit_BeStoreHome(&be, dst_slot, giv);
+    _PyMethodJit_BeStoreHome(&be, cur_slot, gnc);
+    _PyMethodJit_BeClose(&be, gold);
+    be_block(&be)->term = MJ_TERM_JUMP;
+    be_block(&be)->succ[0] = next_bid;
+    be_block(&be)->fast_drain_after = 1;
+    be_block(&be)->fast_drain_word = w + 1;
 
     /* Publish (item only, cursor stays vacant) -> next_bid */
     _PyMethodJit_BeInit(&be, m, pub_adv_bid, w, MJ_FRAME_LIVE, NULL);
@@ -286,8 +304,10 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = done_bid;
 
-    /* Exhausted (obj.GenericStep end(%ev)) */
-    _PyMethodJit_BeInit(&be, m, exhaust_ev_bid, w, MJ_FRAME_LIVE, NULL);
+    /* Exhausted (obj.GenericStep end(%ev)) with post-call observer fence so
+     * monitoring (including BRANCH_RIGHT) armed inside tp_iternext switches
+     * immediately even when the iterator has refcount > 1. */
+    _PyMethodJit_BeInit(&be, m, exhaust_ev_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef ezword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
     _PyJitRef ev = mj_load_tpl(&be, JIT_TPL_SLOT(item_tpl), _PyJIT_REP_WORD);
     _PyJitRef evr = _PyMethodJit_BeLoadHome(&be, recv_slot);
@@ -297,6 +317,8 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     _PyMethodJit_BeClose(&be, ev);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = done_bid;
+    be_block(&be)->fast_drain_after = 1;
+    be_block(&be)->fast_drain_word = (uint32_t)done_w;
 
     /* Error path */
     MJBlock *eb = &m->blocks[err_bid];
@@ -322,7 +344,7 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     gb->u.cases.call_args[2] = _PyMethodJit_BeLoadHome(&be, recv_slot);
     gb->u.cases.call_args[3] = _PyMethodJit_BeLoadHome(&be, cur_slot);
     gb->u.cases.call_args[4] = out_slot;
-    gb->succ[0] = pub_step_bid;
+    gb->succ[0] = generic_pub_step_bid;
     gb->succ[1] = exhaust_ev_bid;
     gb->succ[2] = err_bid;
     gb->u.cases.payload_slot[0] = item_tpl;

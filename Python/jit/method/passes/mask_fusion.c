@@ -526,10 +526,9 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
             for (uint16_t ci = 0; ci < and_b->nclose_ips; ci++) {
                 uint16_t oi = and_b->close_ips[ci].ins_idx;
                 if (oi < an && amap[oi] != _PyJIT_NO_REF) {
-                    b->close_ips[b->nclose_ips++] = (MJCloseIp){
-                        .ins_idx = (uint16_t)amap[oi],
-                        .py_word = and_b->close_ips[ci].py_word,
-                    };
+                    MJCloseIp copied = and_b->close_ips[ci];
+                    copied.ins_idx = (uint16_t)amap[oi];
+                    b->close_ips[b->nclose_ips++] = copied;
                 }
             }
         }

@@ -2052,6 +2052,8 @@ class ArmLowerer:
         self.emit(f"{s.name} = {text};")
         if x is not None and drains(x):
             self.emit("ROP_LEAF_DRAIN();")
+        elif x is not None and x.name == DRAIN_ROW:
+            self.emit("ROP_MARK_DRAINED();")
 
     def miss(self) -> str:
         generic = self.generic.get(self.arm.family)
@@ -2138,7 +2140,9 @@ class ArmLowerer:
                     own_src = owners[d.subject]
                     consumed_spent.add(d.subject)
                     break
-            self.emit(f"_PyRop_PublishItems({self.span(target)}, &{value}, {own_src});")
+            self.emit(f"if (Py_UNLIKELY(_PyRop_PublishItems({self.span(target)}, &{value}, {own_src}))) {{")
+            self.emit("    ROP_MARK_DRAINED();")
+            self.emit("}")
         for b in s.bindings:
             if b.vector:
                 continue
@@ -2159,6 +2163,7 @@ class ArmLowerer:
             elif d.kind is DebtKind.spent and self.is_span_operand(d.subject):
                 self.escape()
                 self.emit(f"_PyRop_CloseSpan({self.span(d.subject)});")
+                self.emit("ROP_MARK_DRAINED();")
             elif d.kind is DebtKind.spent and self.is_vector(d.subject):
                 self.escape()
                 self.emit_spend_args(kept)
@@ -2185,10 +2190,12 @@ class ArmLowerer:
             self.emit(f"    case {n}:")
             self.emit(f"        if ((this_instr[1] & ({locals_})) != ({locals_})) {{")
             self.emit(f"            _PyRop_SpendArgs{n}(frame, this_instr, {kept});")
+            self.emit("            ROP_MARK_DRAINED();")
             self.emit("        }")
             self.emit("        break;")
         self.emit("    default:")
         self.emit(f"        _PyRop_SpendArgs(frame, this_instr, {kept});")
+        self.emit("        ROP_MARK_DRAINED();")
         self.emit("}")
 
     def emit_temporary(self, flag: str | None, line: str) -> None:

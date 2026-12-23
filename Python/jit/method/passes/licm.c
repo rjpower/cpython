@@ -2953,6 +2953,7 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
             be, _PyJIT_OP_mem_Load64, _PyJIT_REP_I64, 0, 8, &strides, 1);
 
         mv->sh1_tpl = (int16_t)m->max_tpl_slots++;
+        m->cache_tpl_mask |= (1ULL << (uint32_t)mv->sh1_tpl);
         _PyMethodJit_BeStoreTpl(be, (uint16_t)mv->sh1_tpl, sh1);
         if (mv->contig_guard) {
             _PyJitRef c_ok = _PyMethodJit_BeEmitBinop(
@@ -2964,14 +2965,18 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         }
         else {
             mv->s1_tpl = (int16_t)m->max_tpl_slots++;
+            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->s1_tpl);
             _PyMethodJit_BeStoreTpl(be, (uint16_t)mv->s1_tpl, s1);
         }
         if (mv->need_full_meta) {
             mv->buf_tpl = (int16_t)m->max_tpl_slots++;
+            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->buf_tpl);
             _PyMethodJit_BeStoreTpl(be, (uint16_t)mv->buf_tpl, buf);
             mv->sh0_tpl = (int16_t)m->max_tpl_slots++;
+            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->sh0_tpl);
             _PyMethodJit_BeStoreTpl(be, (uint16_t)mv->sh0_tpl, sh0);
             mv->s0_tpl = (int16_t)m->max_tpl_slots++;
+            m->cache_tpl_mask |= (1ULL << (uint32_t)mv->s0_tpl);
             _PyMethodJit_BeStoreTpl(be, (uint16_t)mv->s0_tpl, s0);
         }
 
@@ -3005,6 +3010,7 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
             _PyJitRef rptr = _PyMethodJit_BeEmitBinop(
                 be, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR, buf, roff);
             row->row_ptr_tpl = (int16_t)m->max_tpl_slots++;
+            m->cache_tpl_mask |= (1ULL << (uint32_t)row->row_ptr_tpl);
             _PyMethodJit_BeStoreTpl(be, (uint16_t)row->row_ptr_tpl, rptr);
         }
     }
@@ -3337,6 +3343,8 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
             val = _PyMethodJit_BeLoadFieldCached(
                 cbe_ptr, obj, chains[ci].field, chains[ci].rep, chains[ci].imm);
         }
+        assert(m->blocks[cbe_ptr->bid].ir->ins[val].own != _PyJIT_OWN_OWNED);
+        m->cache_tpl_mask |= (1ULL << (uint32_t)tsl);
         _PyMethodJit_BeStoreTpl(cbe_ptr, tsl, val);
     }
     if (m->failed) {

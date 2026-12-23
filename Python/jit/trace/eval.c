@@ -510,6 +510,9 @@ eval_retire_span(evaluator *e, const _PyJitTplOp *op)
     if (saved_exc != NULL) {
         PyErr_SetRaisedException(saved_exc);
     }
+    else if (!op->flags) {
+        _PyFinalizerQueue_DrainPending(e->tstate);
+    }
     return 0;
 }
 

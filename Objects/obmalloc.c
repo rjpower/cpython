@@ -359,16 +359,77 @@ py_mi_heap_calloc_small_fast(mi_heap_t *heap, size_t nelem, size_t elsize)
     return mi_heap_calloc(heap, nelem, elsize);
 }
 
+/* Mimalloc aligns large blocks (>= 4 KiB) to page/slab boundaries
+ * (addr % 4096 == 0), so two simultaneously live large buffers (e.g. src and
+ * dst in bytes.upper, binascii codecs, bytearray, or memoryview transforms)
+ * land at congruent offsets mod 4096 and trigger x86-64 4K-aliasing
+ * store-to-load forwarding stalls.  Stagger large allocations across 8
+ * cache-line phases (64..448, 0 mod 512) via mi_heap_malloc_aligned_at so
+ * consecutive buffers never alias mod 4096 while preserving 64-byte SIMD
+ * alignment and fitting within mimalloc's large-class slack. */
+#define PY_MI_LARGE_STAGGER_MIN   ((size_t)3585)
+#define PY_MI_LARGE_STAGGER_ALIGN ((size_t)512)
+#define PY_MI_LARGE_STAGGER_STEP  ((size_t)64)
+#define PY_MI_LARGE_STAGGER_MAX   ((size_t)MI_LARGE_OBJ_SIZE_MAX - PY_MI_LARGE_STAGGER_ALIGN)
+
+static _Py_thread_local unsigned int py_mi_large_phase = 0;
+
+static inline int
+py_mi_should_stagger_large(size_t nbytes)
+{
+    return nbytes >= PY_MI_LARGE_STAGGER_MIN && nbytes <= PY_MI_LARGE_STAGGER_MAX;
+}
+
+static inline size_t
+py_mi_next_stagger_offset(void)
+{
+    unsigned int phase = ((++py_mi_large_phase) & 7u) * (unsigned int)PY_MI_LARGE_STAGGER_STEP;
+    return (PY_MI_LARGE_STAGGER_ALIGN - (size_t)phase) & (PY_MI_LARGE_STAGGER_ALIGN - 1u);
+}
+
+static Py_NO_INLINE void *
+py_mi_heap_malloc_large_staggered(mi_heap_t *heap, size_t nbytes)
+{
+    return mi_heap_malloc_aligned_at(heap, nbytes,
+                                     PY_MI_LARGE_STAGGER_ALIGN,
+                                     py_mi_next_stagger_offset());
+}
+
+static Py_NO_INLINE void *
+py_mi_heap_calloc_large_staggered(mi_heap_t *heap, size_t nelem, size_t elsize)
+{
+    return mi_heap_calloc_aligned_at(heap, nelem, elsize,
+                                     PY_MI_LARGE_STAGGER_ALIGN,
+                                     py_mi_next_stagger_offset());
+}
+
+static Py_NO_INLINE void *
+py_mi_heap_realloc_large_staggered(mi_heap_t *heap, void *ptr, size_t nbytes)
+{
+    if (ptr != NULL) {
+        size_t usable = mi_usable_size(ptr);
+        if (nbytes <= usable && nbytes >= (usable / 2)) {
+            return ptr;
+        }
+    }
+    return mi_heap_realloc_aligned_at(heap, ptr, nbytes,
+                                      PY_MI_LARGE_STAGGER_ALIGN,
+                                      py_mi_next_stagger_offset());
+}
+
 static inline void *
 _PyMem_MiMallocInline(size_t size)
 {
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
-    return py_mi_heap_malloc_small_fast(heap, size);
 #else
-    return py_mi_heap_malloc_small_fast(_PyMem_MiHeap(), size);
+    mi_heap_t *heap = _PyMem_MiHeap();
 #endif
+    if (Py_UNLIKELY(py_mi_should_stagger_large(size))) {
+        return py_mi_heap_malloc_large_staggered(heap, size);
+    }
+    return py_mi_heap_malloc_small_fast(heap, size);
 }
 
 void *
@@ -383,10 +444,15 @@ _PyMem_MiCallocInline(size_t nelem, size_t elsize)
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
-    return py_mi_heap_calloc_small_fast(heap, nelem, elsize);
 #else
-    return py_mi_heap_calloc_small_fast(_PyMem_MiHeap(), nelem, elsize);
+    mi_heap_t *heap = _PyMem_MiHeap();
 #endif
+    if (Py_UNLIKELY(elsize != 0 && nelem <= SIZE_MAX / elsize &&
+                    py_mi_should_stagger_large(nelem * elsize)))
+    {
+        return py_mi_heap_calloc_large_staggered(heap, nelem, elsize);
+    }
+    return py_mi_heap_calloc_small_fast(heap, nelem, elsize);
 }
 
 void *
@@ -401,10 +467,13 @@ _PyMem_MiRealloc(void *ctx, void *ptr, size_t size)
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM];
-    return mi_heap_realloc(heap, ptr, size);
 #else
-    return mi_heap_realloc(_PyMem_MiHeap(), ptr, size);
+    mi_heap_t *heap = _PyMem_MiHeap();
 #endif
+    if (Py_UNLIKELY(py_mi_should_stagger_large(size))) {
+        return py_mi_heap_realloc_large_staggered(heap, ptr, size);
+    }
+    return mi_heap_realloc(heap, ptr, size);
 }
 
 void
@@ -463,11 +532,27 @@ _PyObject_MiMallocInline(size_t nbytes)
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = tstate->mimalloc.current_object_heap;
+    if (Py_UNLIKELY(py_mi_should_stagger_large(nbytes) &&
+                    heap == &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_OBJECT]))
+    {
+        return py_mi_heap_malloc_large_staggered(
+            &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM], nbytes);
+    }
     return py_mi_heap_malloc_small_fast(heap, nbytes);
 #else
     mi_heap_t *heap = _Py_tss_object_heap;
     if (Py_UNLIKELY(heap == NULL)) {
         return _PyObject_MiMallocSlow(nbytes);
+    }
+    if (Py_UNLIKELY(py_mi_should_stagger_large(nbytes))) {
+        mi_heap_t *heaps = _Py_tss_mi_heaps;
+        if (heaps != NULL && heap == &heaps[_Py_MIMALLOC_HEAP_OBJECT]) {
+            /* Route staggered large non-GC objects (e.g. large bytes/unicode)
+             * to the thread's MEM heap so GC enumeration (GC heaps only) and
+             * gc_verify's block-start invariant on OBJECT pages remain exact. */
+            return py_mi_heap_malloc_large_staggered(
+                &heaps[_Py_MIMALLOC_HEAP_MEM], nbytes);
+        }
     }
     return py_mi_heap_malloc_small_fast(heap, nbytes);
 #endif
@@ -511,8 +596,24 @@ _PyObject_MiCallocInline(size_t nelem, size_t elsize)
 #ifdef Py_GIL_DISABLED
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     mi_heap_t *heap = tstate->mimalloc.current_object_heap;
+    if (Py_UNLIKELY(elsize != 0 && nelem <= SIZE_MAX / elsize &&
+                    py_mi_should_stagger_large(nelem * elsize) &&
+                    heap == &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_OBJECT]))
+    {
+        return py_mi_heap_calloc_large_staggered(
+            &tstate->mimalloc.heaps[_Py_MIMALLOC_HEAP_MEM], nelem, elsize);
+    }
 #else
     mi_heap_t *heap = _PyObject_MiHeap();
+    if (Py_UNLIKELY(elsize != 0 && nelem <= SIZE_MAX / elsize &&
+                    py_mi_should_stagger_large(nelem * elsize)))
+    {
+        mi_heap_t *heaps = _Py_tss_mi_heaps;
+        if (heaps != NULL && heap == &heaps[_Py_MIMALLOC_HEAP_OBJECT]) {
+            return py_mi_heap_calloc_large_staggered(
+                &heaps[_Py_MIMALLOC_HEAP_MEM], nelem, elsize);
+        }
+    }
 #endif
     return py_mi_heap_calloc_small_fast(heap, nelem, elsize);
 }
@@ -572,7 +673,15 @@ _PyObject_MiRealloc(void *ctx, void *ptr, size_t nbytes)
     mi_free(ptr);
     return newp;
 #else
-    return mi_heap_realloc(_PyObject_MiHeap(), ptr, nbytes);
+    mi_heap_t *heap = _PyObject_MiHeap();
+    if (Py_UNLIKELY(py_mi_should_stagger_large(nbytes))) {
+        mi_heap_t *heaps = _Py_tss_mi_heaps;
+        if (heaps != NULL && heap == &heaps[_Py_MIMALLOC_HEAP_OBJECT]) {
+            return py_mi_heap_realloc_large_staggered(
+                &heaps[_Py_MIMALLOC_HEAP_MEM], ptr, nbytes);
+        }
+    }
+    return mi_heap_realloc(heap, ptr, nbytes);
 #endif
 }
 
@@ -2082,11 +2191,17 @@ has_own_state(PyInterpreterState *interp)
             _Py_IsMainInterpreterFinalizing(interp));
 }
 
+static int ensure_obmalloc_state(PyInterpreterState *interp);
+
 static inline OMState *
 get_state(void)
 {
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    assert(interp->obmalloc != NULL); // otherwise not initialized or freed
+    if (Py_UNLIKELY(interp->obmalloc == NULL)) {
+        if (ensure_obmalloc_state(interp) < 0) {
+            _Py_FatalErrorFunc(__func__, "failed to initialize obmalloc state");
+        }
+    }
     return interp->obmalloc;
 }
 
@@ -3879,11 +3994,12 @@ init_obmalloc_pools(PyInterpreterState *interp)
         _obmalloc_pools_INIT(interp->obmalloc->pools);
     memcpy(&interp->obmalloc->pools.used, temp, sizeof(temp));
 }
-#endif /* WITH_PYMALLOC */
-
-int _PyMem_init_obmalloc(PyInterpreterState *interp)
+static int
+ensure_obmalloc_state(PyInterpreterState *interp)
 {
-#ifdef WITH_PYMALLOC
+    if (interp->obmalloc != NULL) {
+        return 0;
+    }
     /* Initialize obmalloc, but only for subinterpreters,
        since the main interpreter is initialized statically. */
     if (_Py_IsMainInterpreter(interp)
@@ -3901,6 +4017,22 @@ int _PyMem_init_obmalloc(PyInterpreterState *interp)
         }
         init_obmalloc_pools(interp);
     }
+    return 0;
+}
+#endif /* WITH_PYMALLOC */
+
+int _PyMem_init_obmalloc(PyInterpreterState *interp)
+{
+#ifdef WITH_PYMALLOC
+#ifdef WITH_MIMALLOC
+    /* Under mimalloc (PyJIT default), pymalloc pools are unused at startup:
+     * defer touching obmalloc_state_main (.bss) or allocating a 256 KiB
+     * subinterpreter _obmalloc_state until pymalloc is actually invoked. */
+    if (_PyMem_MimallocEnabled()) {
+        return 0;
+    }
+#endif
+    return ensure_obmalloc_state(interp);
 #endif /* WITH_PYMALLOC */
     return 0; // success
 }

@@ -32,6 +32,8 @@ from __future__ import annotations
 import argparse
 import array
 import asyncio
+import base64
+import binascii
 import collections
 import html.parser
 import json
@@ -790,10 +792,101 @@ def train_jit_core_externs() -> int:
     return acc
 
 
+def train_bytes_and_binascii() -> int:
+    """Exercise binascii codecs, base64 wrappers, and bulk bytes/bytearray kernels.
+
+    Under Clang PGO on a large working-set binary (such as PyJIT), LLVM PGSO
+    (--pgso-cutoff-instr-prof=950000) downgrades functions below the 95%
+    cumulative count threshold to -Os, disabling loop/SLP SIMD vectorization,
+    peeling, and loop alignment.  Training bulk C kernels on realistic 64 KiB
+    buffers keeps every binascii and bytes inner loop comfortably above the
+    hotness cutoff while adding <0.4s per pass.
+    """
+    acc = 0
+
+    # 64 KiB binary payload + ascii85 payload containing 'z'/'y' runs and spaces
+    raw_64k = bytes(range(256)) * 256
+    raw_yz = (b"\x00\x00\x00\x00    " + bytes(range(32, 128))) * 600
+    raw_small = bytes(range(48))
+
+    a85_64k = binascii.b2a_ascii85(raw_64k)
+    a85_yz = binascii.b2a_ascii85(raw_yz, foldspaces=True)
+    b85_64k = binascii.b2a_base85(raw_64k)
+    b64_64k = binascii.b2a_base64(raw_64k, newline=False)
+    b32_64k = binascii.b2a_base32(raw_64k)
+    hex_64k = binascii.b2a_hex(raw_64k)
+    qp_64k = binascii.b2a_qp(raw_64k[:16384])
+    uu_line = binascii.b2a_uu(raw_small[:45])
+
+    # 1. ascii85 / base85 (bulk + y/z prescan + small)
+    for _ in range(320):
+        acc += len(binascii.b2a_ascii85(raw_64k))
+        acc += len(binascii.b2a_base85(raw_64k))
+    for _ in range(120):
+        acc += len(binascii.a2b_ascii85(a85_64k))
+        acc += len(binascii.a2b_ascii85(a85_yz, foldspaces=True))
+        acc += len(binascii.a2b_base85(b85_64k))
+
+    # 2. base64 / base32 / hex / qp / uu / crc32
+    #    Keep per-codec loop counts well above LLVM PGSO's 95% cutoff (~4-10M):
+    #    b2a/a2b_base64 process 3->4 bytes/iter (~21.8K iters per 64 KiB call),
+    #    b2a/a2b_base32 process 5->8 bytes/iter (~13.1K iters per 64 KiB call).
+    for _ in range(360):
+        acc += len(binascii.b2a_base64(raw_64k, newline=False))
+        acc += len(binascii.a2b_base64(b64_64k))
+    for _ in range(480):
+        acc += len(binascii.b2a_base32(raw_64k))
+        acc += len(binascii.a2b_base32(b32_64k))
+    for _ in range(240):
+        acc += len(binascii.b2a_hex(raw_64k))
+        acc += len(binascii.a2b_hex(hex_64k))
+        acc += len(binascii.hexlify(raw_64k))
+        acc += len(binascii.unhexlify(hex_64k))
+        acc += binascii.crc32(raw_64k) & 0xFFFF
+    for _ in range(120):
+        acc += len(binascii.b2a_qp(raw_64k[:16384]))
+        acc += len(binascii.a2b_qp(qp_64k))
+    uu_in = raw_small[:45]
+    for _ in range(80_000):
+        acc += len(binascii.b2a_uu(uu_in))
+        acc += len(binascii.a2b_uu(uu_line))
+
+    # 3. High-level base64 wrappers (both large & small buffers)
+    for _ in range(40):
+        acc += len(base64.b64decode(base64.b64encode(raw_64k)))
+        acc += len(base64.urlsafe_b64decode(base64.urlsafe_b64encode(raw_64k)))
+        acc += len(base64.b32decode(base64.b32encode(raw_64k)))
+        acc += len(base64.b16decode(base64.b16encode(raw_64k)))
+        acc += len(base64.a85decode(base64.a85encode(raw_64k)))
+        acc += len(base64.b85decode(base64.b85encode(raw_64k)))
+    for _ in range(2000):
+        acc += len(base64.b64decode(base64.b64encode(raw_small)))
+        acc += len(base64.b32decode(base64.b32encode(raw_small)))
+        acc += len(base64.b16decode(base64.b16encode(raw_small)))
+
+    # 4. Bulk bytes & bytearray C kernels (upper/lower/translate/replace/find/join)
+    ascii_64k = (b"aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789_-+=,.;:/?! ") * 1365
+    ba_64k = bytearray(ascii_64k)
+    trans_tbl = bytes(range(255, -1, -1))
+    chunks = [b"chunk_" + bytes([65 + (i % 26)]) * 32 for i in range(128)]
+    for _ in range(160):
+        up = ascii_64k.upper()
+        lo = up.lower()
+        tr = lo.translate(trans_tbl)
+        acc += len(up) + len(lo) + len(tr)
+        acc += len(ba_64k.upper()) + len(ba_64k.lower())
+        acc += ascii_64k.count(b"XyZ") + ascii_64k.find(b"9_-+=")
+        acc += len(ascii_64k.replace(b"_-+=", b"::::"))
+        acc += len(b",".join(chunks))
+
+    return acc
+
+
 def _run_phases() -> int:
     t0 = time.perf_counter()
     phases = [
         ("capi_extensions", train_capi_extensions),
+        ("bytes_and_binascii", train_bytes_and_binascii),
         ("generators_coroutines", train_generators_and_coroutines),
         ("caught_exceptions", train_caught_exceptions),
         ("dicts_and_sets", train_dicts_and_sets),
@@ -827,14 +920,26 @@ def main(argv: list[str] | None = None) -> int:
         default="1200",
         help="Timeout passed to `python -m test --pgo`",
     )
+    parser.add_argument(
+        "--allow-pgo-test-failures",
+        action="store_true",
+        help="Continue training even if `-m test --pgo` exits non-zero",
+    )
     args = parser.parse_args(argv)
     if not args.with_pgo_tests:
         return _run_phases()
 
-    subprocess.run(
-        [sys.executable, "-m", "test", "--pgo", "-j", "8", f"--timeout={args.timeout}"],
-        check=False,
-    )
+    pgo_cmd = [sys.executable, "-m", "test", "--pgo", "-j", "8"]
+    if args.timeout:
+        pgo_cmd.append(f"--timeout={args.timeout}")
+    pgo_res = subprocess.run(pgo_cmd, check=False)
+    if pgo_res.returncode != 0:
+        msg = f"pgo_train: `-m test --pgo` exited with code {pgo_res.returncode}"
+        if args.allow_pgo_test_failures:
+            print(f"WARNING: {msg} (continuing due to --allow-pgo-test-failures)", file=sys.stderr)
+        else:
+            print(f"ERROR: {msg}", file=sys.stderr)
+            return pgo_res.returncode
     script = os.path.abspath(__file__)
     for mode_name, extra_env in (
         ("jit_on", {"PYTHON_JIT": "on", "PYTHON_TRACE": "on"}),

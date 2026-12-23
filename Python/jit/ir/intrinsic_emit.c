@@ -1295,11 +1295,18 @@ _pyjit_sink_isinstance_nonobj_type_hit(const _PyJitEmitSink *s,
 
 static inline int
 _pyjit_sink_isinstance_guard_decided(const _PyJitEmitSink *s, _PyJitRef tp,
-                                     _PyJitRef hit)
+                                     _PyJitRef hit0, _PyJitRef hit)
 {
-    /* On mismatch (hit == 0), False is sound iff tp's complete MRO lies in
-     * tp_primary_supers (tp_mro_in_primary != 0) AND tp keeps object.__class__
-     * (_tp_attr_flags & _Py_TPATTR_OBJECT_CLASS).  Otherwise exit to C. */
+    /* Soundness conditions:
+     * - hit0 == 1: element 0 matched tp's primary supers directly -> True
+     *   without reading obj.__class__ or scanning secondary MRO.
+     * - hit0 == 0, hit == 1: a later tuple element matched; valid iff tp keeps
+     *   object.__class__ (otherwise an earlier non-matching element must read
+     *   obj.__class__, which may raise or execute side effects).
+     * - hit == 0: False is valid iff tp keeps object.__class__ AND tp's full
+     *   MRO fits in tp_primary_supers (tp_mro_in_primary != 0).
+     * Combined: hit0 || (oc_ok && (hit || mro_ok)).
+     * For single-type checks (hit0 == hit), this reduces to hit || (mro_ok && oc_ok). */
     _PyJitRef mro_pri = _pyjit_sink_load_field(
         s, tp, _PyJIT_FIELD_Type_mro_in_primary, _PyJIT_REP_I64, -1);
     _PyJitRef mro_ok = _pyjit_sink_ne(
@@ -1311,8 +1318,11 @@ _pyjit_sink_isinstance_guard_decided(const _PyJitEmitSink *s, _PyJitRef tp,
         s->emit_const(s->ctx, _PyJIT_REP_I64, (int64_t)_Py_TPATTR_OBJECT_CLASS));
     _PyJitRef oc_ok = _pyjit_sink_ne(
         s, has_oc, s->emit_const(s->ctx, _PyJIT_REP_I64, 0));
-    _PyJitRef false_safe = _pyjit_sink_and(s, _PyJIT_REP_BOOL, mro_ok, oc_ok);
-    _PyJitRef decided = _pyjit_sink_or(s, _PyJIT_REP_BOOL, hit, false_safe);
+    _PyJitRef rest_safe = (hit0 == hit)
+        ? _pyjit_sink_and(s, _PyJIT_REP_BOOL, mro_ok, oc_ok)
+        : _pyjit_sink_and(s, _PyJIT_REP_BOOL, oc_ok,
+                          _pyjit_sink_or(s, _PyJIT_REP_BOOL, hit, mro_ok));
+    _PyJitRef decided = _pyjit_sink_or(s, _PyJIT_REP_BOOL, hit0, rest_safe);
     return s->emit_guard(s->ctx, decided);
 }
 
@@ -1440,6 +1450,7 @@ _PyJitIntrinsic_EmitIsInstance(const _PyJitEmitSink *s, int x_kind,
     _PyJitRef tp = _pyjit_sink_load_field(
         s, xo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
 
+    _PyJitRef hit0 = _PyJIT_NO_REF;
     _PyJitRef hit = _PyJIT_NO_REF;
     if (ntypes > 0) {
         if (!cls_known) {
@@ -1466,9 +1477,13 @@ _PyJitIntrinsic_EmitIsInstance(const _PyJitEmitSink *s, int x_kind,
                 s, sup,
                 s->emit_const(s->ctx, _PyJIT_REP_PTR,
                               (int64_t)(uintptr_t)expected_types[i]));
-            hit = (hit == _PyJIT_NO_REF)
-                ? eq
-                : _pyjit_sink_or(s, _PyJIT_REP_BOOL, hit, eq);
+            if (i == 0) {
+                hit0 = eq;
+                hit = eq;
+            }
+            else {
+                hit = _pyjit_sink_or(s, _PyJIT_REP_BOOL, hit, eq);
+            }
         }
     }
     else {
@@ -1487,9 +1502,10 @@ _PyJitIntrinsic_EmitIsInstance(const _PyJitEmitSink *s, int x_kind,
         _PyJitRef sup = _pyjit_sink_load_field_idx(
             s, tp, _PyJIT_FIELD_Type_primary_supers, _PyJIT_REP_SIZE, dm1);
         hit = _pyjit_sink_eq(s, sup, co);
+        hit0 = hit;
     }
 
-    if (_pyjit_sink_isinstance_guard_decided(s, tp, hit) < 0) {
+    if (_pyjit_sink_isinstance_guard_decided(s, tp, hit0, hit) < 0) {
         return -1;
     }
     *out_res = _pyjit_sink_binop(
@@ -1583,11 +1599,10 @@ _PyJitIntrinsic_EmitIsInstanceTuple2(const _PyJitEmitSink *s, int x_kind,
         s, tp, _PyJIT_FIELD_Type_primary_supers, _PyJIT_REP_SIZE, d0m1);
     _PyJitRef sup1 = _pyjit_sink_load_field_idx(
         s, tp, _PyJIT_FIELD_Type_primary_supers, _PyJIT_REP_SIZE, d1m1);
-    _PyJitRef hit = _pyjit_sink_or(
-        s, _PyJIT_REP_BOOL,
-        _pyjit_sink_eq(s, sup0, t0),
-        _pyjit_sink_eq(s, sup1, t1));
-    if (_pyjit_sink_isinstance_guard_decided(s, tp, hit) < 0) {
+    _PyJitRef hit0 = _pyjit_sink_eq(s, sup0, t0);
+    _PyJitRef hit1 = _pyjit_sink_eq(s, sup1, t1);
+    _PyJitRef hit = _pyjit_sink_or(s, _PyJIT_REP_BOOL, hit0, hit1);
+    if (_pyjit_sink_isinstance_guard_decided(s, tp, hit0, hit) < 0) {
         return -1;
     }
     *out_res = _pyjit_sink_binop(

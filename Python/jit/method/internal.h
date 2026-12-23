@@ -652,8 +652,12 @@ typedef struct {
     uint8_t kind;            /* MJVirtualIterKind */
     uint8_t has_const_start;
     uint8_t slice_open_stop;
+    uint8_t has_unpack2;
     int16_t it_slot;
     int16_t cur_slot;
+    int16_t dst0_slot;
+    int16_t dst1_slot;
+    int16_t item_slot;
     int64_t const_start;
     int64_t const_stop;
 } MJViterDesc;

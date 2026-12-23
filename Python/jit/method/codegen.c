@@ -3036,7 +3036,13 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
 
     int consumed[MJ_LEAF_MAX_ARGS + 3];
     int ncons = 0;
-    if ((head & IR_F_LOCAL_B) == 0) {
+    int is_bound = m->blocks[bi].u.dispatch.leaf_is_bound;
+    int fn_consumed = ((head & IR_F_LOCAL_B) == 0);
+    /* Match PyJIT callee-frame teardown order (slots 0..n-1 forward, then
+     * f_funcobj): for Call.BoundExact, slot 0 is Method.self (owned by fn)
+     * followed by positional args; for Call.Exact, slots are [self,] args
+     * followed by f_funcobj (fn). */
+    if (is_bound && fn_consumed) {
         consumed[ncons++] = (int)IR_B(head);
     }
     int nops = _PyIR_CallSlotOperands(head);
@@ -3045,6 +3051,19 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
             continue;
         }
         int sl = _PyIR_CallOperand(&m->words[call_w], oi);
+        int dup = 0;
+        for (int ci = 0; ci < ncons; ci++) {
+            if (consumed[ci] == sl) {
+                dup = 1;
+                break;
+            }
+        }
+        if (!dup && ncons < MJ_LEAF_MAX_ARGS + 3) {
+            consumed[ncons++] = sl;
+        }
+    }
+    if (!is_bound && fn_consumed) {
+        int sl = (int)IR_B(head);
         int dup = 0;
         for (int ci = 0; ci < ncons; ci++) {
             if (consumed[ci] == sl) {
@@ -3077,8 +3096,7 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
         return -1;
     }
     MJBlockEmit obe;
-    _PyMethodJit_BeInit(&obe, m, ok_bid, ret_w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef rv = _PyMethodJit_BeLoadTpl(&obe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+    _PyMethodJit_BeInit(&obe, m, ok_bid, call_w, MJ_FRAME_LIVE, NULL);
     _PyJitRef zero = _PyMethodJit_BeConst(&obe, _PyJIT_REP_WORD, 0);
     _PyJitRef old_cons[MJ_LEAF_MAX_ARGS + 3];
     int dst_in_cons = 0;
@@ -3089,15 +3107,19 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
             dst_in_cons = 1;
         }
     }
+    /* Release consumed caller temporaries in callee-frame teardown order
+     * before overwriting dst_slot and closing old_dst.  The return value stays
+     * owned in *fc_s0 across any destructor invocations. */
+    for (int i = 0; i < ncons; i++) {
+        _PyMethodJit_BeClose(&obe, old_cons[i]);
+    }
+    _PyJitRef rv = _PyMethodJit_BeLoadTpl(&obe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
     _PyJitRef old_dst = (!dst_is_temp && !dst_in_cons)
         ? _PyMethodJit_BeLoadHome(&obe, dst_slot)
         : _PyJIT_NO_REF;
     _PyMethodJit_BeStoreHome(&obe, dst_slot, rv);
     if (old_dst != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(&obe, old_dst);
-    }
-    for (int i = ncons - 1; i >= 0; i--) {
-        _PyMethodJit_BeClose(&obe, old_cons[i]);
     }
     if (m->failed) {
         return -1;
@@ -7305,6 +7327,7 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
 static int
 mj_leaf_check_block_ir(const MJMethod *m, const MJBlock *b,
                        uint32_t *read_slots, uint32_t *written_slots,
+                       uint32_t *closed_slots, int *closed_unknown,
                        int *uses_fn, int *max_tpl)
 {
     const _PyJitIR *ir = b->ir;
@@ -7336,6 +7359,24 @@ mj_leaf_check_block_ir(const MJMethod *m, const MJBlock *b,
             continue;
         }
         const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        if (op == _PyJIT_OP_own_Close) {
+            int tracked = 0;
+            if (ins->nargs >= 1 && a[0] < k) {
+                const _PyJitIns *src = &ir->ins[a[0]];
+                if (src->op == _PyJIT_OP_frame_LoadSlot &&
+                    src->imm >= 0 && src->imm < 32) {
+                    const _PyJitRef *sa = _PyJitIR_Operands(ir, src);
+                    if (src->nargs >= 1 && sa[0] < a[0] &&
+                        ir->ins[sa[0]].op == _PyJIT_OP_core_Frame) {
+                        *closed_slots |= (1u << (uint32_t)src->imm);
+                        tracked = 1;
+                    }
+                }
+            }
+            if (!tracked) {
+                *closed_unknown = 1;
+            }
+        }
         int is_rc = (info->aspects & _PyJIT_ASPECT_RC) != 0;
         if (!is_rc && (info->effects & _PyJIT_EFFECT_writes) != 0) {
             if (!(op == _PyJIT_OP_frame_WriteSlot &&
@@ -7404,6 +7445,8 @@ mj_leaf_collect_blocks(const MJMethod *m, int32_t *orig_to_leaf,
                        int *out_uses_fn, int *out_max_tpl)
 {
     uint32_t nleaf = 0, nrets = 0, read_slots = 0, written_slots = 0;
+    uint32_t closed_slots = 0;
+    int closed_unknown = 0;
     int is_rec = 0, calls_other = 0, uses_fn = 0, max_tpl = -1;
     (void)mj_leaf_enqueue(m, orig_to_leaf, lblocks, &nleaf, m->winfo[2].entry_block);
 
@@ -7423,6 +7466,7 @@ mj_leaf_collect_blocks(const MJMethod *m, int32_t *orig_to_leaf,
             continue;
         }
         if (!mj_leaf_check_block_ir(m, b, &read_slots, &written_slots,
+                                    &closed_slots, &closed_unknown,
                                     &uses_fn, &max_tpl)) {
             return 0;
         }
@@ -7503,6 +7547,17 @@ mj_leaf_collect_blocks(const MJMethod *m, int32_t *orig_to_leaf,
         }
     }
     if (nrets == 0) {
+        return 0;
+    }
+    /* Leaf execution elides all own.Dup/own.Close ops and runs strictly
+     * borrowed.  Because a leaf cannot allocate or mutate heap containers, the
+     * only way an elided own.Close could drop an object's refcount to zero is
+     * when a parameter slot (potentially holding a uniquely-referenced caller
+     * temporary) is overwritten without being statically proven uncounted. */
+    uint32_t param_mask = (m->code->co_argcount >= 32)
+        ? ~0u : ((1u << (uint32_t)m->code->co_argcount) - 1u);
+    if ((written_slots & param_mask) != 0 &&
+        (closed_unknown || (closed_slots & param_mask) != 0)) {
         return 0;
     }
     uint32_t leaf_nins = 0;
@@ -9529,8 +9584,12 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
             .kind = vl->kind,
             .has_const_start = vl->has_const_start,
             .slice_open_stop = vl->slice_open_stop,
+            .has_unpack2 = vl->has_unpack2,
             .it_slot = vl->it_slot,
             .cur_slot = vl->cur_slot,
+            .dst0_slot = vl->dst0_slot,
+            .dst1_slot = vl->dst1_slot,
+            .item_slot = vl->item_slot,
             .const_start = vl->const_start,
             .const_stop = vl->const_stop,
         };

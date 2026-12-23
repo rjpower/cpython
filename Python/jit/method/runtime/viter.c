@@ -10,6 +10,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"
+#include "pycore_enumobject.h"
 #include "pycore_global_objects.h"
 #include "pycore_list.h"
 #include "pycore_object.h"
@@ -26,25 +27,106 @@
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
 
-/* Shallow immutable tuple snapshot of a list (1 alloc vs 7 for zip slices). */
+/* Prepare an exact list or tuple for adjacent-zip virtualization.
+ * Returns PyValue_None (sentinel to bail to two-slice zip) if any element is
+ * refcounted, so single-snapshot teardown can never reorder element __del__.
+ * Otherwise returns a zero-copy tuple ref or a 1-alloc tuple snapshot. */
 PyValue
-_PyMethodRuntime_ViterSnapshotList(PyValueBorrow seq_v, const PyValue *args,
-                       Py_ssize_t nargs, PyObject *kwnames)
+_PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
+                                    Py_ssize_t nargs, PyObject *kwnames)
 {
     (void)args;
     (void)nargs;
     (void)kwnames;
-    PyObject *lst = PyValue_AsKnownObjectBorrow(seq_v);
-    assert(PyList_CheckExact(lst));
-    Py_ssize_t n = PyList_GET_SIZE(lst);
+    PyObject *seq = PyValue_AsKnownObjectBorrow(seq_v);
+    if (PyTuple_CheckExact(seq)) {
+        Py_ssize_t n = PyTuple_GET_SIZE(seq);
+        const PyValue *src = ((PyTupleObject *)seq)->ob_item;
+        for (Py_ssize_t i = 0; i < n; i++) {
+            if (_PyValue_OwnsCountNotNull(src[i])) {
+                return PyValue_None;
+            }
+        }
+        return PyValue_DUP(seq_v);
+    }
+    assert(PyList_CheckExact(seq));
+    Py_ssize_t n = PyList_GET_SIZE(seq);
+    const PyValue *src = ((PyListObject *)seq)->ob_item;
+    for (Py_ssize_t i = 0; i < n; i++) {
+        if (_PyValue_OwnsCountNotNull(src[i])) {
+            return PyValue_None;
+        }
+    }
     PyObject *tup = PyTuple_New(n);
     if (tup == NULL) {
         return PyValue_NULL;
     }
+    PyValue *dst = ((PyTupleObject *)tup)->ob_item;
     for (Py_ssize_t i = 0; i < n; i++) {
-        PyTuple_SET_VALUE(tup, i, PyValue_DUP(PyList_GET_VALUE(lst, i)));
+        /* Every element was just proven uncounted above, so no INCREF needed. */
+        dst[i] = src[i];
     }
     return PyValue_FromObjectSteal(tup);
+}
+
+typedef struct {
+    Py_ssize_t seen;
+    PyObject *result_tuple;
+} MJZipResultFind;
+
+static int
+mj_viter_find_zip_result_cb(PyObject *op, void *arg)
+{
+    MJZipResultFind *ctx = (MJZipResultFind *)arg;
+    ctx->seen++;
+    /* zip_traverse visits lz->ittuple first, then lz->result. */
+    if (ctx->seen == 2 && PyTuple_CheckExact(op) &&
+        PyTuple_GET_SIZE(op) == 2 && _PyObject_IsUniquelyReferenced(op))
+    {
+        ctx->result_tuple = op;
+    }
+    return 0;
+}
+
+/* Populate a freshly-created zip object's internal recycled result pair so
+ * materialized virtual zip iterators retain the current iteration's yielded
+ * pair until the next zip_next() or zip_dealloc(), matching CPython. */
+static void
+mj_viter_set_zip_result(PyObject *zip_obj, PyValueBorrow v0, PyValueBorrow v1)
+{
+    assert(Py_IS_TYPE(zip_obj, &PyZip_Type));
+    traverseproc trav = Py_TYPE(zip_obj)->tp_traverse;
+    if (trav == NULL) {
+        return;
+    }
+    MJZipResultFind ctx = { .seen = 0, .result_tuple = NULL };
+    (void)trav(zip_obj, mj_viter_find_zip_result_cb, &ctx);
+    PyObject *res = ctx.result_tuple;
+    if (res == NULL) {
+        return;
+    }
+    _PyTuple_ReplaceTakeValue(res, 0, PyValue_DUP(v0));
+    _PyTuple_ReplaceTakeValue(res, 1, PyValue_DUP(v1));
+    _PyTuple_RecycleAfterFill(res);
+}
+
+/* Populate a freshly-created enumerate object's internal recycled result pair
+ * so materialized virtual enumerate iterators retain the current yielded item
+ * until the next enum_next() or enum_dealloc(). */
+static void
+mj_viter_set_enum_result(PyObject *en_obj, PyValueBorrow v0, PyValueBorrow v1)
+{
+    assert(Py_IS_TYPE(en_obj, &PyEnum_Type));
+    enumobject *en = (enumobject *)en_obj;
+    PyObject *res = en->en_result;
+    if (res == NULL || !PyTuple_CheckExact(res) ||
+        PyTuple_GET_SIZE(res) != 2 || !_PyObject_IsUniquelyReferenced(res))
+    {
+        return;
+    }
+    _PyTuple_ReplaceTakeValue(res, 0, PyValue_DUP(v0));
+    _PyTuple_ReplaceTakeValue(res, 1, PyValue_DUP(v1));
+    _PyTuple_RecycleAfterFill(res);
 }
 
 /* Open a real iterator for seq and advance it to idx (cold side-exit only). */
@@ -136,6 +218,25 @@ _PyMethodRuntime_ViterMaterializeEnum(PyValueBorrow seq_v, const PyValue *args,
         call_args, 2, NULL);
     PyValue_CLOSE(cur_count);
     Py_DECREF(sit);
+    if (!PyValue_IsNull(res) && idx > 0 && nargs >= 3 &&
+        !PyValue_IsNull(args[2]) && PyValue_IsObject(res))
+    {
+        PyValue prev_idx_v = PyValue_FromInt64((int64_t)(idx - 1));
+        if (PyValue_IsNull(prev_idx_v)) {
+            PyValue_CLOSE(res);
+            return PyValue_NULL;
+        }
+        PyValue prev_count = _PyValue_Add(start_v, PyValue_Borrow(prev_idx_v));
+        PyValue_CLOSE(prev_idx_v);
+        if (PyValue_IsNull(prev_count)) {
+            PyValue_CLOSE(res);
+            return PyValue_NULL;
+        }
+        mj_viter_set_enum_result(PyValue_AsKnownObjectBorrow(res),
+                                 PyValue_Borrow(prev_count),
+                                 PyValue_Borrow(args[2]));
+        PyValue_CLOSE(prev_count);
+    }
     return res;
 }
 
@@ -143,7 +244,6 @@ PyValue
 _PyMethodRuntime_ViterMaterializeZip2(PyValueBorrow pair_v, const PyValue *args,
                           Py_ssize_t nargs, PyObject *kwnames)
 {
-    (void)nargs;
     (void)kwnames;
     if (!PyValue_IsObject(pair_v)) {
         PyErr_BadInternalCall();
@@ -174,6 +274,23 @@ _PyMethodRuntime_ViterMaterializeZip2(PyValueBorrow pair_v, const PyValue *args,
         call_args, 2, NULL);
     Py_DECREF(it1);
     Py_DECREF(it0);
+    if (!PyValue_IsNull(res) && idx > 0 && nargs >= 3 && PyValue_IsObject(res)) {
+        PyValueBorrow v0 = PyValue_Borrow(args[1]);
+        PyValueBorrow v1 = PyValue_Borrow(args[2]);
+        if (!PyValue_IsNull(v0) && !PyValue_IsNull(v1)) {
+            mj_viter_set_zip_result(PyValue_AsKnownObjectBorrow(res), v0, v1);
+        }
+        else if (!PyValue_IsNull(v0) && PyValue_IsNull(v1) &&
+                 PyValue_IsObject(v0))
+        {
+            PyObject *tup = PyValue_AsKnownObjectBorrow(v0);
+            if (PyTuple_CheckExact(tup) && PyTuple_GET_SIZE(tup) == 2) {
+                mj_viter_set_zip_result(
+                    PyValue_AsKnownObjectBorrow(res),
+                    PyTuple_GET_VALUE(tup, 0), PyTuple_GET_VALUE(tup, 1));
+            }
+        }
+    }
     return res;
 }
 
@@ -346,17 +463,32 @@ _PyMethodRuntime_MaterializeViter(PyValue *slots, const MJViterDesc *vl)
         PyValueBorrow enum_seq = vl->has_const_start
             ? seq_v
             : PyTuple_GET_VALUE(PyValue_AsKnownObjectBorrow(seq_v), 0);
-        PyValue args[2];
+        PyValue args[3];
         _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(idx)));
         _PyValue_WindowPut(&args[1], vl->has_const_start
             ? PyValue_Borrow(PyValue_FromInlineInt(vl->const_start))
             : PyTuple_GET_VALUE(PyValue_AsKnownObjectBorrow(seq_v), 1));
-        mat = _PyMethodRuntime_ViterMaterializeEnum(enum_seq, args, 2, NULL);
+        _PyValue_WindowPut(&args[2], (vl->has_unpack2 && vl->dst1_slot >= 0)
+            ? PyValue_Borrow(slots[vl->dst1_slot])
+            : PyValue_Borrow(PyValue_NULL));
+        mat = _PyMethodRuntime_ViterMaterializeEnum(enum_seq, args, 3, NULL);
     }
     else if (vl->kind == MJ_VITER_ZIP2) {
-        PyValue args[1];
+        PyValue args[3];
         _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(idx)));
-        mat = _PyMethodRuntime_ViterMaterializeZip2(seq_v, args, 1, NULL);
+        if (vl->has_unpack2 && vl->dst0_slot >= 0 && vl->dst1_slot >= 0) {
+            _PyValue_WindowPut(&args[1], PyValue_Borrow(slots[vl->dst0_slot]));
+            _PyValue_WindowPut(&args[2], PyValue_Borrow(slots[vl->dst1_slot]));
+        }
+        else if (vl->item_slot >= 0) {
+            _PyValue_WindowPut(&args[1], PyValue_Borrow(slots[vl->item_slot]));
+            _PyValue_WindowPut(&args[2], PyValue_Borrow(PyValue_NULL));
+        }
+        else {
+            _PyValue_WindowPut(&args[1], PyValue_Borrow(PyValue_NULL));
+            _PyValue_WindowPut(&args[2], PyValue_Borrow(PyValue_NULL));
+        }
+        mat = _PyMethodRuntime_ViterMaterializeZip2(seq_v, args, 3, NULL);
     }
     else if (vl->kind == MJ_VITER_ADJ_ZIP ||
              vl->kind == MJ_VITER_ENUM_ADJ_ZIP)

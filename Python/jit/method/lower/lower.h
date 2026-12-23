@@ -540,10 +540,10 @@ extern PyValue _PyMethodRuntime_UnpackCompactRunNodisturb(PyValueBorrow src_v,
 #define MJ_VITER_LEN2_BIT  ((int64_t)1 << 45)
 #define MJ_VITER_IDX_MASK  (((int64_t)1 << 45) - 1)
 
-extern PyValue _PyMethodRuntime_ViterSnapshotList(PyValueBorrow seq_v,
-                                                  const PyValue *args,
-                                                  Py_ssize_t nargs,
-                                                  PyObject *kwnames);
+extern PyValue _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v,
+                                                   const PyValue *args,
+                                                   Py_ssize_t nargs,
+                                                   PyObject *kwnames);
 extern PyValue _PyMethodRuntime_ViterMaterializeEnum(PyValueBorrow seq_v,
                                                      const PyValue *args,
                                                      Py_ssize_t nargs,

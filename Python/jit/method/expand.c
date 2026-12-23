@@ -5151,6 +5151,19 @@ try_expand_leaf_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_be)
         if (_PyMethodJit_BeEmitGuard(ebb_be, mtp_ok, fallback_bid) < 0) {
             return -1;
         }
+        if ((head & IR_F_LOCAL_B) == 0) {
+            /* CPython releases a temporary bound method before entering the
+             * callee body; bail to the regular call path if weakrefs exist so
+             * callbacks fire before the callee executes. */
+            _PyJitRef wrefs = _PyMethodJit_BeLoadFieldCached(
+                ebb_be, obj, _PyJIT_FIELD_Method_weakrefs, _PyJIT_REP_PTR, -1);
+            _PyJitRef no_wrefs = _PyMethodJit_BeEmitBinop(
+                ebb_be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+                wrefs, _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_PTR, 0));
+            if (_PyMethodJit_BeEmitGuard(ebb_be, no_wrefs, fallback_bid) < 0) {
+                return -1;
+            }
+        }
         fn_obj = _PyMethodJit_BeLoadFieldCached(
             ebb_be, obj, _PyJIT_FIELD_Method_func, _PyJIT_REP_PTR, -1);
         _PyJitRef ftp = _PyMethodJit_BeLoadFieldCached(

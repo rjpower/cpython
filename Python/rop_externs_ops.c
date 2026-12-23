@@ -1834,18 +1834,32 @@ _PyRop_IsInstanceOfAny(PyValueBorrow x, const PyTupleObject *t)
 {
     PyTypeObject *type = PyValue_TYPE(x);
     Py_ssize_t n = Py_SIZE(t);
+    if (n == 0) {
+        return false;
+    }
     const PyValue *items = _PyTuple_ITEMS(t);
+    PyTypeObject *c0 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
+        PyValue_Borrow(items[0]));
+    if (type == c0 || _PyType_IsSubtypeFast(type, c0)) {
+        return true;
+    }
+    if (n == 1) {
+        return false;
+    }
+    /* Advancing past a non-matching element is only valid when type keeps
+     * object.__class__; otherwise element 0 must read obj.__class__ (which may
+     * raise or have side effects) before later tuple elements are tested.
+     * Returning false lets the caller's HasObjectClass check refuse to the
+     * full PyObject_IsInstance fallback. */
+    if (!_PyType_HasObjectClassFast(type)) {
+        return false;
+    }
     if (n == 2) {
-        PyTypeObject *c0 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
-            PyValue_Borrow(items[0]));
-        if (type == c0 || _PyType_IsSubtypeFast(type, c0)) {
-            return true;
-        }
         PyTypeObject *c1 = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
             PyValue_Borrow(items[1]));
         return type == c1 || _PyType_IsSubtypeFast(type, c1) != 0;
     }
-    for (Py_ssize_t i = 0; i < n; i++) {
+    for (Py_ssize_t i = 1; i < n; i++) {
         PyTypeObject *cls = (PyTypeObject *)PyValue_AsKnownObjectBorrow(
             PyValue_Borrow(items[i]));
         if (type == cls || _PyType_IsSubtypeFast(type, cls)) {

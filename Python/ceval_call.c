@@ -3659,6 +3659,10 @@ _PyRop_CallResidualInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyErr_SetRaisedException(exc);
         return PyValue_NULL;
     }
+    /* _PyRop_PushInit uses _PyFrame_PushUncheckedFrom, which leaves
+     * tstate->current_frame at frame; publish child to match
+     * rop_run_pushed_child's entry invariant. */
+    tstate->current_frame = child;
     PyValue res = rop_run_pushed_child(tstate, frame, child);
     if (PyValue_IsNull(res)) {
         PyObject *exc = PyErr_GetRaisedException();

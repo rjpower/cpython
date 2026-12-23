@@ -2302,20 +2302,24 @@ emit_residual_init_guards(compiler *c, const _PyIRWord *head, _PyIRWord w0,
     return 0;
 }
 
-/* Guard datastack room after BeforeCall has materialized any pending virtual
- * frames onto datastack_top so _PyRop_PushInit's unchecked push is in bounds. */
+/* Materialize any pending virtual frames onto datastack_top and guard room
+ * before BeforeCall flushes homes, so _PyRop_PushInit's unchecked push is in
+ * bounds without clearing the verifier's flushed state before call.ResidualInit. */
 static int
 guard_residual_init_datastack(compiler *c, uint16_t init_nslots)
 {
+    if (_PyTraceVFrame_Materialize(c) < 0) {
+        return -1;
+    }
     int64_t need_bytes = (int64_t)((uint32_t)init_nslots + FRAME_SPECIALS_SIZE) *
                          (int64_t)sizeof(PyValue);
     _PyJitRef top = emit_node(
-        c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Thread_datastack_top, -1),
+        c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
+                               _PyJIT_FIELD_Thread_datastack_top, -1),
         _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef limit = emit_node(
-        c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
-                                 _PyJIT_FIELD_Thread_datastack_limit, -1),
+        c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
+                               _PyJIT_FIELD_Thread_datastack_limit, -1),
         _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef room = emit_node(
         c, _PyJitB_arith_Sub(limit, top),
@@ -2381,7 +2385,9 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
             return -1;
         }
         if (call_mode == _PyTRACE_RESIDUAL_INIT) {
-            if (emit_residual_init_guards(c, head, w0, fn_v, &init_nslots) < 0) {
+            if (emit_residual_init_guards(c, head, w0, fn_v, &init_nslots) < 0 ||
+                guard_residual_init_datastack(c, init_nslots) < 0)
+            {
                 return -1;
             }
             row_op = _PyJIT_OP_call_ResidualInit;
@@ -2482,11 +2488,6 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
     }
     else {
         args[0] = c->act.frame;
-    }
-    if (call_mode == _PyTRACE_RESIDUAL_INIT &&
-        guard_residual_init_datastack(c, init_nslots) < 0)
-    {
-        return -1;
     }
     uint16_t err_snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_RAISE, c->w.entry->word, 0);
     if (failed(c)) {

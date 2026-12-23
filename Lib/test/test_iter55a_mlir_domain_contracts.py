@@ -532,6 +532,66 @@ class TestBehavioralParity(unittest.TestCase):
         with self.assertRaises(UnboundLocalError):
             maybe_unbound(10, True)
 
+    def test_residual_init_compiles_and_executes_on_trace(self):
+        # Verify call.ResidualInit passes Trace IR verification (thread.Load
+        # datastack guard placed before BeforeCall's trace.Flush) and executes
+        # cleanly via _PyRop_CallResidualInit with current_frame published.
+        import os
+        import subprocess
+        import sys
+
+        script = """
+import sys
+log = []
+
+class D:
+    __slots__ = ("n",)
+    def __init__(self, n):
+        self.n = n
+    def __del__(self):
+        fr = sys._getframe(1)
+        if fr.f_code.co_name == "__init__":
+            fr.f_locals["stage"] = 77
+        log.append(fr.f_code.co_name)
+
+class Target:
+    def __init__(self, x, y=1):
+        for _ in range(2):
+            pass
+        stage = 1
+        x = 0
+        self.v = stage + y
+
+def drive(n):
+    acc = 0
+    for i in range(n):
+        t = Target(D(i), 8)
+        acc += t.v
+    return acc
+
+for _ in range(4):
+    log.clear()
+    res = drive(450)
+print(res, len(log), log[0], log[-1])
+"""
+        env = os.environ.copy()
+        env["PYTHON_JIT"] = "on"
+        env["PYTHON_TRACE"] = "always"
+        proc = subprocess.run(
+            [sys.executable, "-X", "trace_dump=passes", "-c", script],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("38250 450 __init__ __init__", proc.stdout)
+        combined = proc.stdout + proc.stderr
+        self.assertIn("call.ResidualInit", combined)
+        self.assertIn("thread.Load Thread.datastack_top", combined)
+        self.assertNotIn("domain mismatch", combined)
+        self.assertNotIn("with no trace.Flush before it", combined)
+
 
 if __name__ == "__main__":
     unittest.main()

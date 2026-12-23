@@ -245,6 +245,43 @@ inl_is_call_query_op(uint16_t op)
     return inl_call_query_kind(op) != INL_CALL_Q_NONE;
 }
 
+/* Single source of truth for builtin-call ROP arms supported by the small-callee
+ * inliner. Shared between inline_plan.c (admission) and inline_vframe.c
+ * (emission) so the planner can never admit a call arm that the emitter does
+ * not explicitly lower. */
+typedef enum {
+    MJ_INL_BUILTIN_ARM_UNSUPPORTED   = 0,
+    MJ_INL_BUILTIN_ARM_BOUND1        = 1,
+    MJ_INL_BUILTIN_ARM_BOUND2        = 2,
+    MJ_INL_BUILTIN_ARM_BOUND_METHOD2 = 3,
+    MJ_INL_BUILTIN_ARM_BUILTIN_CLASS = 4,
+    MJ_INL_BUILTIN_ARM_DESCR_FAST    = 5,
+    MJ_INL_BUILTIN_ARM_BUILTIN_FAST  = 6,
+} MJInlBuiltinCallArm;
+
+static inline MJInlBuiltinCallArm
+inl_classify_builtin_call_arm(int handler)
+{
+    switch (_PyIR_DeclaredArm(handler)) {
+        case ROP_HANDLER_Call_Bound1:
+            return MJ_INL_BUILTIN_ARM_BOUND1;
+        case ROP_HANDLER_Call_Bound2:
+            return MJ_INL_BUILTIN_ARM_BOUND2;
+        case ROP_HANDLER_Call_BoundMethod2:
+            return MJ_INL_BUILTIN_ARM_BOUND_METHOD2;
+        case ROP_HANDLER_Call_BuiltinClass:
+            return MJ_INL_BUILTIN_ARM_BUILTIN_CLASS;
+        case ROP_HANDLER_Call_DescriptorFast:
+        case ROP_HANDLER_Call_DescriptorFastKeywords:
+            return MJ_INL_BUILTIN_ARM_DESCR_FAST;
+        case ROP_HANDLER_Call_BuiltinFast:
+        case ROP_HANDLER_Call_BuiltinFastKeywords:
+            return MJ_INL_BUILTIN_ARM_BUILTIN_FAST;
+        default:
+            return MJ_INL_BUILTIN_ARM_UNSUPPORTED;
+    }
+}
+
 static inline int
 inl_tpl_arg_static_int(const uint64_t *opd, const int64_t *consts,
                        const _PyJitTplArg *a, int64_t *out)

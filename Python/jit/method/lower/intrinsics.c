@@ -1421,10 +1421,129 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     return m->failed ? -1 : 1;
 }
 
+/* Return 1 iff immutable PyType_Type has no attribute `name`, so type_getattro
+ * on an exact PyType_Type instance cannot find a metaclass attribute on MRO
+ * absence and cannot invoke a metaclass descriptor. */
+static int
+pytype_has_no_attr(PyObject *name)
+{
+    PyObject *meta_attr = _PyType_LookupRef(&PyType_Type, name);
+    if (meta_attr != NULL) {
+        Py_DECREF(meta_attr);
+        return 0;
+    }
+    if (PyErr_Occurred()) {
+        PyErr_Clear();
+        return 0;
+    }
+    return 1;
+}
+
+/* L1 type-cache fast path for hasattr(cls, const_name) when cls is an exact
+ * PyType_Type object and PyType_Type defines no attribute `name`. Resolves
+ * cached-absent MRO lookups directly to False, plain/function/method_descr/
+ * built-in self-returning descriptors directly to True, and falls back to C
+ * for custom descriptors that may raise AttributeError. */
+static int32_t
+emit_type_hasattr_l1_block(const MJInlineSite *site, MJFramePhase phase,
+                           uint16_t *next_slot, int obj_slot, PyObject *name,
+                           int32_t true_bid, int32_t false_bid,
+                           int32_t fallback_bid)
+{
+    MJMethod *m = site->m;
+    int32_t type_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t present_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    int32_t wrap_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    if (type_bid < 0 || present_bid < 0 || wrap_bid < 0) {
+        return -1;
+    }
+
+    MJBlockEmit tbe;
+    _PyMethodJit_BeInit(&tbe, m, type_bid, site->py_word, phase, NULL);
+    _PyJitRef tv = site_load_slot(site, &tbe, obj_slot);
+    _PyJitRef to = mj_emit_node(&tbe, _PyJitB_val_AsObject(tv), _PyJIT_REP_PTR);
+    _PyJitRef ttp = _PyMethodJit_BeLoadFieldCached(
+        &tbe, to, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    if (be_guard_cmp(&tbe, _PyJIT_OP_arith_Eq, ttp,
+                     _PyMethodJit_BeConst(&tbe, _PyJIT_REP_PTR,
+                                          (int64_t)(uintptr_t)&PyType_Type),
+                     fallback_bid) < 0) {
+        return -1;
+    }
+    MJL1ProbeSpec tspec = {
+        .obj_slot = obj_slot,
+        .tp_reload_kind = 1,
+        .fallback_bid = fallback_bid,
+        .want_meta = 1,
+        .want_val = 1,
+    };
+    MJL1ProbeResult tprobe;
+    if (_PyMethodSpecial_EmitTypeCacheL1Probe(
+            m, site->py_word, phase, site, next_slot, &tbe, to, name,
+            &tspec, &tprobe) < 0) {
+        return -1;
+    }
+
+    MJBlockEmit hbe;
+    _PyMethodJit_BeInit(&hbe, m, tprobe.hit_bid, site->py_word, phase, NULL);
+    _PyJitRef val = mj_load_tpl(&hbe, tprobe.val_slot, _PyJIT_REP_WORD);
+    _PyJitRef present = be_cmp_bool(
+        &hbe, _PyJIT_OP_arith_Ne, val,
+        _PyMethodJit_BeConst(&hbe, _PyJIT_REP_WORD, 0));
+    be_block(&hbe)->term = MJ_TERM_BRANCH;
+    be_block(&hbe)->u.branch.cond = present;
+    be_block(&hbe)->succ[0] = present_bid;
+    be_block(&hbe)->succ[1] = false_bid;
+
+    MJBlockEmit pbe;
+    _PyMethodJit_BeInit(&pbe, m, present_bid, site->py_word, phase, NULL);
+    _PyJitRef meta = mj_load_tpl(&pbe, tprobe.meta_slot, _PyJIT_REP_I64);
+    if (be_guard_cmp(&pbe, _PyJIT_OP_arith_LtU, meta,
+                     _PyMethodJit_BeConst(&pbe, _PyJIT_REP_I64,
+                                          (int64_t)_Py_TYPECACHE_META_CLASS_DIRECT_END),
+                     wrap_bid) < 0) {
+        return -1;
+    }
+    be_block(&pbe)->term = MJ_TERM_JUMP;
+    be_block(&pbe)->succ[0] = true_bid;
+
+    MJBlockEmit wbe;
+    _PyMethodJit_BeInit(&wbe, m, wrap_bid, site->py_word, phase, NULL);
+    _PyJitRef wval = mj_load_tpl(&wbe, tprobe.val_slot, _PyJIT_REP_WORD);
+    _PyJitRef w_is_obj = mj_emit_node(&wbe, _PyJitB_val_IsObject(wval), _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&wbe, w_is_obj, fallback_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef wo = mj_emit_node(&wbe, _PyJitB_val_AsObject(wval), _PyJIT_REP_PTR);
+    _PyJitRef wtp = _PyMethodJit_BeLoadFieldCached(
+        &wbe, wo, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef is_wrap = be_cmp_bool(
+        &wbe, _PyJIT_OP_arith_Eq, wtp,
+        _PyMethodJit_BeConst(&wbe, _PyJIT_REP_PTR,
+                             (int64_t)(uintptr_t)&PyWrapperDescr_Type));
+    _PyJitRef is_mem = be_cmp_bool(
+        &wbe, _PyJIT_OP_arith_Eq, wtp,
+        _PyMethodJit_BeConst(&wbe, _PyJIT_REP_PTR,
+                             (int64_t)(uintptr_t)&PyMemberDescr_Type));
+    _PyJitRef is_gs = be_cmp_bool(
+        &wbe, _PyJIT_OP_arith_Eq, wtp,
+        _PyMethodJit_BeConst(&wbe, _PyJIT_REP_PTR,
+                             (int64_t)(uintptr_t)&PyGetSetDescr_Type));
+    _PyJitRef is_wm = mj_emit_node(&wbe, _PyJitB_arith_Or(is_wrap, is_mem), _PyJIT_REP_BOOL);
+    _PyJitRef is_self_descr = mj_emit_node(&wbe, _PyJitB_arith_Or(is_wm, is_gs), _PyJIT_REP_BOOL);
+    if (_PyMethodJit_BeEmitGuard(&wbe, is_self_descr, fallback_bid) < 0) {
+        return -1;
+    }
+    be_block(&wbe)->term = MJ_TERM_JUMP;
+    be_block(&wbe)->succ[0] = true_bid;
+    return type_bid;
+}
+
 /* Inline hasattr(obj, name) (constant or dynamic exact str) via the L1 type
- * cache for generic getattro types. Handles DESCR_NONE (inline slot, no-dict,
- * not-in-keys, both present and cached-absent) and DESCR_FUNC (always True
- * without allocating a bound method); descriptors that may raise fall back to C. */
+ * cache for generic getattro types and exact PyType_Type class objects. Handles
+ * DESCR_NONE (inline slot, no-dict, not-in-keys, both present and cached-absent)
+ * and DESCR_FUNC (always True without allocating a bound method); descriptors
+ * that may raise fall back to C. */
 static int
 emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
 {
@@ -1434,7 +1553,7 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     int32_t ok_bid = ctx->succ[0];
     int16_t ok_pslot = ctx->pslot[0];
     if (!mj_can_inline_typecache_l1() || ok_pslot < 0 || ctx->arg_n != 2 ||
-        *ctx->next_slot + 6u > MJ_EBB_MAX_TPL ||
+        *ctx->next_slot + 8u > MJ_EBB_MAX_TPL ||
         be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16) {
         return 0;
     }
@@ -1503,6 +1622,15 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     _PyJitRef obj = mj_emit_node(be, _PyJitB_val_AsObject(obj_v), _PyJIT_REP_PTR);
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
         be, obj, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    int32_t non_generic_bid = fallback_bid;
+    if (has_const_name && pytype_has_no_attr(name)) {
+        non_generic_bid = emit_type_hasattr_l1_block(
+            site, be->frame_phase, ctx->next_slot, obj_slot, name,
+            true_bid, false_bid, fallback_bid);
+        if (non_generic_bid < 0) {
+            return -1;
+        }
+    }
     MJL1ProbeSpec pspec = {
         .obj_slot = obj_slot,
         .tp_reload_kind = 0,
@@ -1510,7 +1638,7 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
         .dyn_name_ptr = dyn_name_ptr,
         .slot_guard_off = (int64_t)offsetof(PyTypeObject, tp_value.getattro),
         .slot_guard_fn = (uintptr_t)_PyObject_GenericGetAttrValue,
-        .non_generic_bid = fallback_bid,
+        .non_generic_bid = non_generic_bid,
         .fallback_bid = fallback_bid,
         .want_meta = 1,
         .want_val_ptr = 1,
@@ -1987,6 +2115,9 @@ _PyMethodSpecial_CanInlineBuiltinWord(const MJMethod *m,
         return 0;
     }
     const _PyIRWord *wp = &exec->words[w];
+    if (IR_IS_KW_WORD(wp[0]) || IR_IS_EX_WORD(wp[0])) {
+        return 0;
+    }
     uint32_t fb_idx = IR_D(wp[0]);
     if (fb_idx == IR_FB_SHARED) {
         return 0;

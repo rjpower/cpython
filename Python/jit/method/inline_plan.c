@@ -3042,7 +3042,10 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
             continue;
         }
         if (owned_mode) {
-            int bkind = _PyMethodSpecial_CanInlineBuiltinWord(NULL, exec, cw, h);
+            int bkind = (inl_classify_builtin_call_arm(h) !=
+                         MJ_INL_BUILTIN_ARM_UNSUPPORTED)
+                ? _PyMethodSpecial_CanInlineBuiltinWord(NULL, exec, cw, h)
+                : 0;
             if (bkind > 0) {
                 plan->is_builtin_call[cw] = (uint8_t)bkind;
                 plan->eff_handler[cw] = (uint16_t)h;
@@ -3052,7 +3055,8 @@ analyze_callee_cfg(MJInlinePlan *plan, int depth,
                 continue;
             }
         }
-        else if (is_pure_len_builtin_word(exec, cw, h)) {
+        else if (inl_classify_builtin_call_arm(h) == MJ_INL_BUILTIN_ARM_BOUND1 &&
+                 is_pure_len_builtin_word(exec, cw, h)) {
             plan->is_builtin_call[cw] = 1;
             plan->eff_handler[cw] = (uint16_t)h;
             plan->has_branches = 1;

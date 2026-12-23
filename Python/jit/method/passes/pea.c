@@ -2586,9 +2586,10 @@ mj_pea_verify_region(MJPeaCtx *ctx)
                 !mj_dom_dominates(ctx->dt, (uint32_t)cur_host, bid))
             {
                 /* Force idom-based host lookup by temporarily checking idom. */
-                MJPeaCtx tmp = *ctx;
-                tmp.gate_host_bid = -1;
-                int32_t idom_host = mj_pea_find_clone_gate_host(&tmp, bid);
+                int32_t saved_gate_host = ctx->gate_host_bid;
+                ctx->gate_host_bid = -1;
+                int32_t idom_host = mj_pea_find_clone_gate_host(ctx, bid);
+                ctx->gate_host_bid = saved_gate_host;
                 if (idom_host < 0) {
                     return 0;
                 }
@@ -6306,42 +6307,41 @@ mj_pea_has_cand(const MJMethod *m, MJPeaKind kind)
 static int
 mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
                    const uint32_t *pred_count, const uint8_t *is_entry_blk,
-                   MJPeaKind kind, uint32_t bi)
+                   MJPeaKind kind, uint32_t bi, MJPeaCtx *ctx)
 {
-    MJPeaCtx ctx;
-    memset(&ctx, 0, offsetof(MJPeaCtx, blks));
-    ctx.nblks = 0;
-    ctx.nexits = 0;
-    ctx.kind = kind;
-    ctx.m = m;
-    ctx.dt = dt;
-    ctx.nfixed = nfixed;
-    ctx.pred_count = pred_count;
-    ctx.is_entry_blk = is_entry_blk;
+    memset(ctx, 0, offsetof(MJPeaCtx, blks));
+    ctx->nblks = 0;
+    ctx->nexits = 0;
+    ctx->kind = kind;
+    ctx->m = m;
+    ctx->dt = dt;
+    ctx->nfixed = nfixed;
+    ctx->pred_count = pred_count;
+    ctx->is_entry_blk = is_entry_blk;
 
-    int parsed = (kind == MJ_PEA_KIND_TUPLE) ? mj_pea_tuple_parse_init(&ctx, bi)
-               : (kind == MJ_PEA_KIND_LIST)  ? mj_pea_list_parse_init(&ctx, bi)
-                                             : mj_pea_inst_parse_init(&ctx, bi);
+    int parsed = (kind == MJ_PEA_KIND_TUPLE) ? mj_pea_tuple_parse_init(ctx, bi)
+               : (kind == MJ_PEA_KIND_LIST)  ? mj_pea_list_parse_init(ctx, bi)
+                                             : mj_pea_inst_parse_init(ctx, bi);
     if (!parsed) return 0;
 
     uint32_t start_k = (kind == MJ_PEA_KIND_INST)
-        ? (uint32_t)(ctx.pub_k > ctx.vslot_k ? ctx.pub_k : ctx.vslot_k) + 1u
-        : (uint32_t)ctx.pub_k + 1u;
+        ? (uint32_t)(ctx->pub_k > ctx->vslot_k ? ctx->pub_k : ctx->vslot_k) + 1u
+        : (uint32_t)ctx->pub_k + 1u;
     MJPeaBlkState init_st;
     memset(&init_st, 0, sizeof(init_st));
-    init_st.loc_kind = ctx.init_loc_kind;
-    init_st.loc_idx = ctx.init_loc_idx;
+    init_st.loc_kind = ctx->init_loc_kind;
+    init_st.loc_idx = ctx->init_loc_idx;
     if (kind == MJ_PEA_KIND_INST) {
         init_st.alias_live = 1u;
         init_st.alias_owned = 1u;
         init_st.alias_kind[0] = MJ_PEA_LOC_TPL;
-        init_st.alias_idx[0] = ctx.vslot_tpl;
+        init_st.alias_idx[0] = ctx->vslot_tpl;
     }
     else {
-        init_st.cslot_mask = ctx.init_cslot_mask;
-        memcpy(init_st.cslot_val, ctx.init_cslot_val, sizeof(init_st.cslot_val));
+        init_st.cslot_mask = ctx->init_cslot_mask;
+        memcpy(init_st.cslot_val, ctx->init_cslot_val, sizeof(init_st.cslot_val));
     }
-    if (!mj_pea_add_blk(&ctx, ctx.init_bid, start_k, &init_st, 0)) return 0;
+    if (!mj_pea_add_blk(ctx, ctx->init_bid, start_k, &init_st, 0)) return 0;
 
     /* Fixed-point classification over the discovered escape-free region.
      *
@@ -6354,7 +6354,7 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
      * read and expose additional successors, so the block's per-pass
      * classification fields are reset and recomputed.
      *
-     * Previously recorded ctx.exits stay valid across revisits because
+     * Previously recorded ctx->exits stay valid across revisits because
      * mj_pea_add_exit() deduplicates by (bid, guard_idx) and records only
      * the structural materialization state that mj_pea_add_blk() requires
      * to match identically on every entry edge.  Because this loop is
@@ -6365,8 +6365,8 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
     int reclass_iters = 0;
     for (;;) {
         int any_work = 0;
-        for (int idx = 0; idx < ctx.nblks; idx++) {
-            MJPeaBlk *rb = &ctx.blks[idx];
+        for (int idx = 0; idx < ctx->nblks; idx++) {
+            MJPeaBlk *rb = &ctx->blks[idx];
             if (!rb->needs_reclassify) {
                 continue;
             }
@@ -6407,7 +6407,7 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
                 if (gor == NULL || gov == NULL || gog == NULL) return -1;
             }
             if (tag == NULL || ic == NULL || cv == NULL) return -1;
-            if (!mj_pea_classify_block(&ctx, rb, tag, ic, cv,
+            if (!mj_pea_classify_block(ctx, rb, tag, ic, cv,
                                        gor, gov, gog, 1)) {
                 return 0;
             }
@@ -6419,12 +6419,12 @@ mj_pea_try_sink_at(MJMethod *m, const MJDomTree *dt, int nfixed,
             return 0;
         }
     }
-    if (!mj_pea_verify_region(&ctx)) return 0;
-    return mj_pea_commit(&ctx);
+    if (!mj_pea_verify_region(ctx)) return 0;
+    return mj_pea_commit(ctx);
 }
 
 static int
-mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind)
+mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind, MJPeaCtx **pctx)
 {
     int any_sunk = 0;
     for (int round = 0; round < 16; round++) {
@@ -6467,8 +6467,14 @@ mj_pea_run_pass(MJMethod *m, int nfixed, MJPeaKind kind)
             if (!mj_work(m, 32u)) {
                 return MJ_PASS_BUDGET;
             }
+            if (*pctx == NULL) {
+                *pctx = PyMem_RawMalloc(sizeof(MJPeaCtx));
+                if (*pctx == NULL) {
+                    return -1;
+                }
+            }
             int r = mj_pea_try_sink_at(m, dt, nfixed, pred_count, is_entry_blk,
-                                       kind, bi);
+                                       kind, bi, *pctx);
             if (m->budget.exhausted) {
                 return MJ_PASS_BUDGET;
             }
@@ -6904,18 +6910,27 @@ _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx)
         MJ_PEA_KIND_TUPLE, MJ_PEA_KIND_INST, MJ_PEA_KIND_LIST
     };
     int nfixed = _PyCode_IRFixed(m->code);
+    MJPeaCtx *pea_ctx = NULL;
+    int status = MJ_PASS_UNCHANGED;
     for (int i = 0; i < 3; i++) {
-        int r = mj_pea_run_pass(m, nfixed, order[i]);
+        int r = mj_pea_run_pass(m, nfixed, order[i], &pea_ctx);
         if (r == MJ_PASS_BUDGET || m->budget.exhausted) {
-            return MJ_PASS_BUDGET;
+            status = MJ_PASS_BUDGET;
+            goto done;
         }
-        if (r < 0) return -1;
+        if (r < 0) {
+            status = -1;
+            goto done;
+        }
         if (r > 0) {
             any_sunk = 1;
         }
     }
-    return any_sunk ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
-                    : MJ_PASS_UNCHANGED;
+    status = any_sunk ? (MJ_PASS_CHANGED_IR | MJ_PASS_CHANGED_CFG)
+                      : MJ_PASS_UNCHANGED;
+done:
+    PyMem_RawFree(pea_ctx);
+    return status;
 }
 
 /* ---- Post-PEA inline lowering for escaping 2/3-tuple alloc & track ---- */

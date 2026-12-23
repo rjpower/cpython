@@ -85,6 +85,7 @@ assert bench() == 2500 * 82
 print("OK")
 """
         proc = run_jit_script(code, {"PYTHON_JIT": "on",
+                                     "PYTHON_JIT_WARMUP": "200",
                                      "PYTHON_METHOD_DUMP": "summary"})
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), "OK")

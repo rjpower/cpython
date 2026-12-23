@@ -15,6 +15,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "pycore_ir.h"              // IR_B(), _PyIRWord
 #include "pycore_object.h"          // _Py_IsImmortal()
 #include "jit_facts.h"              // _PyJitFacts, _PyTrace_Work
 #include "pycore_value.h"
@@ -180,12 +181,14 @@ word_facts_on(_PyJitFacts *f, _PyJitRef v, uint64_t bits, uint32_t k)
     }
     else if (PyValue_IsPointerSpace(w)) {
         PyObject *o = PyValue_AsKnownObjectBorrow(w);
-        establish(f, v, _PyJIT_FACT_EXACT, Py_TYPE(o), k);
-        if (_Py_IsImmortal(o)) {
-            establish(f, v, _PyJIT_FACT_IMMORTAL, NULL, k);
-        }
-        else if (_PyValue_OwnsCountNotNull(w)) {
-            establish(f, v, _PyJIT_FACT_COUNTED, NULL, k);
+        if (o != NULL) {
+            establish(f, v, _PyJIT_FACT_EXACT, Py_TYPE(o), k);
+            if (_Py_IsImmortal(o)) {
+                establish(f, v, _PyJIT_FACT_IMMORTAL, NULL, k);
+            }
+            else if (_PyValue_OwnsCountNotNull(w)) {
+                establish(f, v, _PyJIT_FACT_COUNTED, NULL, k);
+            }
         }
     }
 }
@@ -435,12 +438,17 @@ establish_conditional_return_facts(_PyJitFacts *f, const _PyJitIns *ins,
     }
 }
 
-/* Return 1 when a mem.Load64 word reads from a non-maybe pointer field or a
- * PyTupleObject/PyListObject element buffer whose entries are always Present. */
+/* Return 1 when a mem.Load64 word reads a PyValue-aligned element from a
+ * PyListObject or PyTupleObject element buffer whose entries are always
+ * Present.  Other non-maybe pointer fields (e.g. Enumerate.result, Frame.slots,
+ * DictKeys.entries) may point to structs or buffers containing NULL words. */
 static int
 mem_load64_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k)
 {
     if (ins->rep != _PyJIT_REP_WORD || ins->nargs < 1) {
+        return 0;
+    }
+    if (ins->imm < 0 || (ins->imm % (int64_t)sizeof(PyValue)) != 0) {
         return 0;
     }
     const _PyJitIR *ir = f->ir;
@@ -450,8 +458,7 @@ mem_load64_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k
     }
     const _PyJitIns *bi = &ir->ins[base];
     if (bi->op == _PyJIT_OP_obj_LoadField &&
-        bi->field < _PyJIT_FIELD_COUNT &&
-        !_PyJit_Fields[bi->field].is_maybe)
+        bi->field == _PyJIT_FIELD_List_items)
     {
         return 1;
     }
@@ -475,9 +482,10 @@ mem_load64_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k
                _PyJit_Fields[_PyJIT_FIELD_Tuple_items].offset;
 }
 
-/* Return 1 when a word arith.Or is provably non-NULL: either the canonical
- * non-null normalization arith.Or(x, arith.Eq(val.Present(x), 0)), or a
- * branchless poly-select whose mask conditions cover the active Bool Or guard. */
+/* Return 1 when a word arith.Or is provably non-NULL: either a non-null
+ * normalization (arith.Or(x, arith.Eq(val.Present(x), 0)) or masked
+ * arith.Or(x, arith.And(arith.Sub(0, arith.Eq(val.Present(x), 0)), Const nz))),
+ * or a branchless poly-select whose mask conditions cover the active Bool Or guard. */
 static int
 arith_or_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k)
 {
@@ -489,12 +497,17 @@ arith_or_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k)
     for (int side = 0; side < 2; side++) {
         _PyJitRef wref = oa[side];
         _PyJitRef mref = oa[1 - side];
-        if (mref >= k || ir->ins[mref].op != _PyJIT_OP_arith_Eq ||
-            ir->ins[mref].nargs != 2)
+        _PyJitRef eq_ref = mref;
+        _PyJitRef masked_cond = _PyJIT_NO_REF;
+        if (mref < k && match_poly_mask_term(ir, mref, &masked_cond)) {
+            eq_ref = masked_cond;
+        }
+        if (eq_ref >= k || ir->ins[eq_ref].op != _PyJIT_OP_arith_Eq ||
+            ir->ins[eq_ref].nargs != 2)
         {
             continue;
         }
-        const _PyJitRef *ea = _PyJitIR_Operands(ir, &ir->ins[mref]);
+        const _PyJitRef *ea = _PyJitIR_Operands(ir, &ir->ins[eq_ref]);
         _PyJitRef pref = _PyJIT_NO_REF;
         if (ea[0] < k && ir->ins[ea[0]].op == _PyJIT_OP_val_Present &&
             ea[1] < k && ir->ins[ea[1]].op == _PyJIT_OP_core_Const &&
@@ -650,11 +663,27 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             break;
         case _PyJIT_OP_frame_LoadSlot:
             /* A frame-slot reload immediately after call.PushInit reads the
-             * newly allocated instance placed in the callable home. */
+             * newly allocated instance placed in the callable home (IR_B(*head)).
+             * call.ResidualInit (JIT_HOMES_TRANSFER_INIT) empties the callable
+             * home instead of leaving the instance there, so only
+             * JIT_HOMES_PUSH_INIT on its entered case proves PRESENT. */
             if (ins->rep == _PyJIT_REP_WORD && ins->own == _PyJIT_OWN_OWNED &&
-                k > 0 && _PyJitOp_ReplacesCallableHome(ir->ins[k - 1].op))
+                k > 0 &&
+                _PyJitOp_CallHomesProtocol(ir->ins[k - 1].op) == JIT_HOMES_PUSH_INIT &&
+                _PyJitIR_Case(&ir->ins[k - 1]) == 0)
             {
-                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+                _PyJitV_frame_LoadSlot ls = _PyJitV_frame_LoadSlot_in(ir, ins);
+                _PyJitV_call_PushInit pi = _PyJitV_call_PushInit_in(ir, &ir->ins[k - 1]);
+                if (ls.frame == pi.f &&
+                    pi.a < k - 1 &&
+                    ir->ins[pi.a].op == _PyJIT_OP_core_Const)
+                {
+                    const _PyIRWord *head = (const _PyIRWord *)(uintptr_t)
+                        _PyJitV_core_Const_of(ir, pi.a).value;
+                    if (head != NULL && ls.slot == (int64_t)IR_B(*head)) {
+                        establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+                    }
+                }
             }
             break;
         case _PyJIT_OP_arith_And:

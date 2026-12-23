@@ -22731,6 +22731,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed);
 
 typedef struct __attribute__((__may_alias__)) {
     _PyInterpreterFrame * dc;
+    PyValue dv;
 } rop_in_Cold_Return_Empty_finalizers_pending2_Pending;
 static_assert(sizeof(rop_in_Cold_Return_Empty_finalizers_pending2_Pending) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending);
@@ -22749,19 +22750,18 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
-    uint16_t deliver1_slot;
-    PyValue deliver1_old;
-    _PyInstr * deliver1_head;
     uint64_t finalizers_pending2_breaker;
     uint64_t finalizers_pending2_queued;
     bool finalizers_pending2_any;
+    uint16_t deliver1_slot;
+    PyValue deliver1_old;
+    _PyInstr * deliver1_head;
     PyValue or;
     _PyInterpreterFrame * ocaller;
     _PyInterpreterFrame * depart3_caller;
     _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
-    _PyInstr * dh;
     _PyInterpreterFrame * dc;
     PyValue dv;
     _PyInstr * h;
@@ -22769,6 +22769,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     _PyInterpreterFrame * dying;
     goto rop_Return_Empty_Observed;
     rop_Return_Empty_Deliver:
+    finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+    finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
+    finalizers_pending2_any = (finalizers_pending2_queued != 0);
+    if (Py_UNLIKELY(finalizers_pending2_any)) {
+        goto rop_Return_Empty_finalizers_pending2_Pending;
+    }
     deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
     deliver1_old = ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot];
     ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot] = dv;
@@ -22776,12 +22782,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     _PyValue_XCloseDraining(deliver1_old);
     deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
     h = deliver1_head;
-    finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-    finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
-    finalizers_pending2_any = (finalizers_pending2_queued != 0);
-    if (Py_UNLIKELY(finalizers_pending2_any)) {
-        goto rop_Return_Empty_finalizers_pending2_Pending;
-    }
     ROP_RETURN(dc, h);
     rop_Return_Empty_Observed:
     or = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
@@ -22799,6 +22799,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     rop_Return_Empty_finalizers_pending2_Pending:
     { rop_in_Cold_Return_Empty_finalizers_pending2_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_finalizers_pending2_Pending);
       ir_in->dc = dc;
+      ir_in->dv = dv;
     }
     IR_OUTLINE_GOTO(Cold_Return_Empty_finalizers_pending2_Pending);
 }
@@ -22817,19 +22818,18 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
     _PyInterpreterFrame * depart4_d;
     _PyInterpreterFrame * arg1;
     PyValue arg2;
-    uint16_t deliver1_slot;
-    PyValue deliver1_old;
-    _PyInstr * deliver1_head;
     uint64_t finalizers_pending2_breaker;
     uint64_t finalizers_pending2_queued;
     bool finalizers_pending2_any;
+    uint16_t deliver1_slot;
+    PyValue deliver1_old;
+    _PyInstr * deliver1_head;
     PyValue or;
     _PyInterpreterFrame * ocaller;
     _PyInterpreterFrame * depart3_caller;
     _PyInterpreterFrame * depart3_d;
     _PyInterpreterFrame * arg3;
     PyValue arg4;
-    _PyInstr * dh;
     _PyInterpreterFrame * dc;
     PyValue dv;
     _PyInstr * h;
@@ -22837,13 +22837,22 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
     _PyInterpreterFrame * dying;
     { const rop_in_Cold_Return_Empty_finalizers_pending2_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_finalizers_pending2_Pending);
       dc = ir_in->dc;
+      dv = ir_in->dv;
     }
     goto rop_Return_Empty_finalizers_pending2_Pending;
+    rop_Return_Empty_Store:
+    deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
+    deliver1_old = ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot];
+    ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot] = dv;
+    _PyValue_CheckHome(((_PyInterpreterFrame *)(dc))->slots[deliver1_slot]);
+    _PyValue_XCloseDraining(deliver1_old);
+    deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
+    h = deliver1_head;
+    ROP_RETURN(dc, h);
     rop_Return_Empty_finalizers_pending2_Pending:
     _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
     ROP_MARK_DRAINED();
-    dh = ((_PyInterpreterFrame *)(dc))->return_pc;
-    ROP_RETURN(dc, dh);
+    goto rop_Return_Empty_Store;
 }
 
         TARGET(Return_Empty) {
@@ -22862,19 +22871,18 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             _PyInterpreterFrame * depart4_d;
             _PyInterpreterFrame * arg1;
             PyValue arg2;
-            uint16_t deliver1_slot;
-            PyValue deliver1_old;
-            _PyInstr * deliver1_head;
             uint64_t finalizers_pending2_breaker;
             uint64_t finalizers_pending2_queued;
             bool finalizers_pending2_any;
+            uint16_t deliver1_slot;
+            PyValue deliver1_old;
+            _PyInstr * deliver1_head;
             PyValue or;
             _PyInterpreterFrame * ocaller;
             _PyInterpreterFrame * depart3_caller;
             _PyInterpreterFrame * depart3_d;
             _PyInterpreterFrame * arg3;
             PyValue arg4;
-            _PyInstr * dh;
             _PyInterpreterFrame * dc;
             PyValue dv;
             _PyInstr * h;
@@ -22895,6 +22903,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             arg2 = r;
             dc = arg1;
             dv = arg2;
+            finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
+            finalizers_pending2_any = (finalizers_pending2_queued != 0);
+            if (Py_UNLIKELY(finalizers_pending2_any)) {
+                goto rop_Return_Empty_finalizers_pending2_Pending;
+            }
             deliver1_slot = ((_PyInterpreterFrame *)(dc))->return_slot;
             deliver1_old = ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot];
             ((_PyInterpreterFrame *)(dc))->slots[deliver1_slot] = dv;
@@ -22902,18 +22916,13 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             _PyValue_XCloseDraining(deliver1_old);
             deliver1_head = ((_PyInterpreterFrame *)(dc))->return_pc;
             h = deliver1_head;
-            finalizers_pending2_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            finalizers_pending2_queued = ((uint64_t)(finalizers_pending2_breaker) & (uint64_t)(512));
-            finalizers_pending2_any = (finalizers_pending2_queued != 0);
-            if (Py_UNLIKELY(finalizers_pending2_any)) {
-                goto rop_Return_Empty_finalizers_pending2_Pending;
-            }
             ROP_RETURN(dc, h);
             rop_Return_Empty_Observed:
             IR_OUTLINE_GOTO(Cold_Return_Empty_Observed);
             rop_Return_Empty_finalizers_pending2_Pending:
             { rop_in_Cold_Return_Empty_finalizers_pending2_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_finalizers_pending2_Pending);
               ir_in->dc = dc;
+              ir_in->dv = dv;
             }
             IR_OUTLINE_GOTO(Cold_Return_Empty_finalizers_pending2_Pending);
         }

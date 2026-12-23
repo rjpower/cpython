@@ -399,14 +399,23 @@ old_pinned_by_live_seq(compiler *c, _PyJitRef old, _PyJitRef cur_seq,
 static _PyJitRef
 unpack_old_safe_cond(compiler *c, _PyJitRef old, int n)
 {
-    /* Normalize PyValue_NULL (0) to 1 (Py_TAG_REFCNT, uncounted) while
-     * leaving every non-null word unchanged, then test val.IsUncounted. */
+    /* Normalize PyValue_NULL (0) to PyValue_None (a valid Present uncounted
+     * PyValue, avoiding the invalid raw word 1) while leaving every non-null
+     * word unchanged, then test val.IsUncounted. */
     _PyJitRef present = emit_node(c, _PyJitB_val_Present(old),
                                   _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef is_null = emit_node(
         c, _PyJitB_arith_Eq(present, konst(c, _PyJIT_REP_BOOL, 0)),
         _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef nonnull = emit_node(c, _PyJitB_arith_Or(old, is_null),
+    _PyJitRef null_mask = emit_node(
+        c, _PyJitB_arith_Sub(konst(c, _PyJIT_REP_I64, 0), is_null),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef none_word = konst(c, _PyJIT_REP_I64,
+                                (int64_t)_PyValue_Word(PyValue_None));
+    _PyJitRef null_fill = emit_node(
+        c, _PyJitB_arith_And(null_mask, none_word),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef nonnull = emit_node(c, _PyJitB_arith_Or(old, null_fill),
                                   _PyJIT_REP_WORD, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef is_unc = emit_node(c, _PyJitB_val_IsUncounted(nonnull),
                                  _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);

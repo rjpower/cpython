@@ -841,6 +841,9 @@ extern obj.RefillPair(%t: O, %index: O, %item: O)
 // slot in en->en_result holds a counted object; when both cached slots and
 // the next list element are uncounted, the trace builds a fresh pair that
 // allocation sinking (Python/jit/trace/passes/sink.c) removes when unpacked.
+// If the pair survives sinking (escapes or sinking is disabled), the pass
+// driver (Python/jit/trace/passes/pass.c) inserts an obj.PairIdle == 0 guard
+// before the allocation so uniquely-referenced en->en_result exits to ^Refill.
 macro obj.EnumerateListStep(%it: B)
   cases(item(%pair: O), other())
   effects(reads, writes(Enumerate.index, ListIter.index, Tuple.items, GcLinks.*), allocates, releases)

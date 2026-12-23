@@ -781,6 +781,15 @@ eval_run(evaluator *e, int block, int first, uint32_t *next, uint32_t *entry)
                             return 2;
                         case _PyJIT_TPL_EXIT_REDIRECT:
                             return 3;
+                        case _PyJIT_TPL_EXIT_RETURN: {
+                            const _PyInstr *head = (const _PyInstr *)(uintptr_t)
+                                eval_arg(e, TPL_ARG(t, op, 1));
+                            if (head == IR_COMPLETE_HEAD) {
+                                return 4;
+                            }
+                            *next = (uint32_t)(head - frame->ir_words);
+                            return 0;
+                        }
                     }
                     return eval_refuse(e, "%s", _PyJit_TplStrings[op->flags]);
                 case _PyJIT_TPL_MISS:

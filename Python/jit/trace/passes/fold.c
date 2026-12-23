@@ -172,7 +172,8 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 }
 
 /* Normalize a potentially-NULL loaded word into a Present word where NULL (0)
- * maps to 1 (Py_TAG_REFCNT, uncounted) and every non-null word is unchanged. */
+ * maps to PyValue_None (valid uncounted PyValue, avoiding raw word 1) and
+ * every non-null word is unchanged. */
 static _PyJitRef
 trace_emit_is_null_or_uncounted(_PyTraceEmitter *em, _PyJitRef w)
 {
@@ -186,10 +187,25 @@ trace_emit_is_null_or_uncounted(_PyTraceEmitter *em, _PyJitRef w)
     _PyJitNode eq_n = _PyJitB_arith_Eq(pres, zero_b);
     eq_n.ins.rep = _PyJIT_REP_BOOL;
     _PyJitRef is_null = _PyTraceEmit(em, &eq_n.ins, eq_n.args);
-    if (is_null == _PyJIT_NO_REF) {
+    _PyJitRef zero_i = _PyTraceEmit_Const(em, _PyJIT_REP_I64, 0);
+    if (is_null == _PyJIT_NO_REF || zero_i == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
-    _PyJitNode or_n = _PyJitB_arith_Or(w, is_null);
+    _PyJitNode sub_n = _PyJitB_arith_Sub(zero_i, is_null);
+    sub_n.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef null_mask = _PyTraceEmit(em, &sub_n.ins, sub_n.args);
+    _PyJitRef none_w = _PyTraceEmit_Const(
+        em, _PyJIT_REP_I64, (int64_t)_PyValue_Word(PyValue_None));
+    if (null_mask == _PyJIT_NO_REF || none_w == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode and_n = _PyJitB_arith_And(null_mask, none_w);
+    and_n.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef null_fill = _PyTraceEmit(em, &and_n.ins, and_n.args);
+    if (null_fill == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode or_n = _PyJitB_arith_Or(w, null_fill);
     or_n.ins.rep = _PyJIT_REP_WORD;
     _PyJitRef nonnull = _PyTraceEmit(em, &or_n.ins, or_n.args);
     if (nonnull == _PyJIT_NO_REF) {
@@ -202,8 +218,9 @@ trace_emit_is_null_or_uncounted(_PyTraceEmitter *em, _PyJitRef w)
 
 /* mandatory: in a trace, obj.EnumerateListStep may bypass recycling
  * en->en_result (and let allocation sinking dissolve the fresh pair) only
- * when neither cached tuple slot holds a counted object; the new element was
- * already guarded val.IsUncounted in obj.EnumerateListStep.  Reading the two
+ * when neither cached tuple slot holds a counted object AND the fresh pair
+ * is dissolved by sink.c (passes/pass.c inserts an obj.PairIdle == 0 guard
+ * before any surviving EnumerateListStep pair allocation).  Reading the two
  * slots via mem.Load64 lets loop_invariants hoist the check before trace.Loop
  * whenever the loop body neither writes tuple items nor calls Python. */
 _PyJitRef

@@ -1248,10 +1248,9 @@ extern frame.Unobserved(%t: Thread, %d: Frame)
     contract: "Reads the frame and the thread: no memory, no failure.");
 
 // The finalizers that the frame's retirement queued, run with the caller
-// current: before the result is delivered (Return.Ordinary, whose finalizer
-// that writes the local the call stores to loses to the store), or after it
-// (Return.Empty, whose trace tests the queue only once the caller is the
-// frame again; pyjit/design/jit.md 2.5)
+// current, before the result is delivered into the caller's destination slot
+// (both Return.Ordinary and Return.Empty drain before frame.Deliver so a
+// callee destructor inspecting caller f_locals observes the pre-call value).
 extern frame.DrainFinalizers(%t: Thread)
   -> Unit
   effects(runs_python)
@@ -1273,7 +1272,7 @@ extern own.RetireFixed(%t: Thread, %d: DeadFrame, %nlocals: U12, %nconst: U12)
             "layout that the word carries; optimized code has no locals namespace.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
               "the frame while they close.  Drains nothing: its closes queue finalizers, which"
-              "Return.Empty drains after the deliver (frame.FinalizersPending).");
+              "Return.Empty drains before the deliver (frame.FinalizersPending).");
 
 // The value goes to the caller's return slot (_PyFrame_SetReturnValue),
 // and the caller goes on at its return head.  The slot's old value is
@@ -1626,22 +1625,20 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
   %odying = frame.Depart %thread, %frame : DeadFrame
   own.RetireFrame %thread, %odying : Unit
   cf.Goto ^Deliver(%ocaller, %or)
-// The retirement's finalizers run once the result is delivered, with the
-// caller current: a trace's inlined return has no snapshot before the
-// deliver, and tests the queue here as any guard.  A finalizer can change
-// the caller's tracing, which moves its return head: the drain reads it
-// again
+// Queued callee finalizers drain before frame.Deliver writes the return value
+// into the caller's destination slot, so a callee destructor inspecting caller
+// f_locals sees the pre-call value and runs before the displaced owner closes.
+// frame.Deliver reads Frame.return_pc after both the drain and the displaced
+// owner's close so any tracing change made by a finalizer takes effect.
 ^Deliver(%dc: Frame, %dv: O):
-  %h = frame.Deliver %dc, %dv : Head
-  frame.FinalizersPending %thread -> cold pending ^Drain, quiet ^Delivered
-^Delivered:
-  frame.Publish {} retire [] at py.Return.Delivered
-  cf.Exit return(%dc, %h)
+  frame.FinalizersPending %thread -> cold pending ^Drain, quiet ^Store
 ^Drain:
   frame.DrainFinalizers %thread : Unit
-  %dh = obj.LoadField %dc, Frame.return_pc : Head
+  cf.Goto ^Store
+^Store:
+  %h = frame.Deliver %dc, %dv : Head
   frame.Publish {} retire [] at py.Return.Delivered
-  cf.Exit return(%dc, %dh)
+  cf.Exit return(%dc, %h)
 }
 
 arm py.Return.Generator split select(generator_frame, live_scratch)

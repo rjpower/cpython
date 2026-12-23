@@ -14,6 +14,7 @@
 #include "pycore_backoff.h"       // MAX_BACKOFF, BACKOFF_MASK, backoff_counter_is_unreachable
 #include "pycore_ceval.h"         // IR_COMPLETE_HEAD
 #include "pycore_feedback.h"      // FB_MEGA
+#include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_frame.h"
 #include "pycore_object.h"
 #include "pycore_setobject.h"     // _PySet_Dummy
@@ -935,6 +936,30 @@ untaken_is_drain_next(compiler *c, int first, int chosen)
     return 0;
 }
 
+/* Return the value operand (`%dv`) that Return.Empty's frame.Deliver will
+ * write into the caller's return slot, even when expanding inside the inlined
+ * frame.FinalizersPending macro block rather than ^Deliver itself. */
+static _PyJitRef
+find_return_deliver_value(compiler *c)
+{
+    const _PyJitTpl *t = c->w.tpl;
+    for (int b = 0; b < t->nblocks; b++) {
+        const _PyJitTplBlock *blk = TPL_BLOCK(t, b);
+        for (int i = 0; i < blk->nops; i++) {
+            const _PyJitTplOp *o = TPL_OP(t, blk->ops + i);
+            if (o->code == _PyJIT_TPL_OP &&
+                o->op == _PyJIT_OP_frame_WriteSlot && o->nargs >= 2)
+            {
+                const _PyJitTplArg *a = TPL_ARG(t, o, o->nargs - 1);
+                if (a->kind == _PyJIT_TPLARG_VALUE && a->index < t->nvalues) {
+                    return c->w.val[a->index];
+                }
+            }
+        }
+    }
+    return _PyJIT_NO_REF;
+}
+
 static int
 expand_branch(compiler *c, const _PyJitTplOp *op, int *block)
 {
@@ -999,15 +1024,59 @@ expand_branch(compiler *c, const _PyJitTplOp *op, int *block)
         return refuse(c, "the case edge at block %u is not settled by the log",
                       (unsigned)(op - TPL_OP(c->w.tpl, 0)));
     }
-    if (guard) {
+    if (guard && !(c->w.returned_virtual && !c->w.return_delivered && chosen == 1)) {
         /* A completion's own result is its one outstanding owner, which
          * makes its other edges post-action; before its effects a guard
-         * exits to the completion word, which dispatches it afresh */
+         * exits to the completion word, which dispatches it afresh.
+         * For Return.Empty's pre-deliver FinalizersPending check:
+         * - a virtual return skips the pre-deliver check because its retired
+         *   owners close at frame.Deliver and the queue check runs at exit;
+         * - a materialized return into an unobservable temporary destination
+         *   (slot >= nlocals, uncounted old owner) delivers in virtual state
+         *   so the guard keeps an AT snapshot;
+         * - any observable local/counted destination uses a continuation
+         *   snapshot (with zero releases) so callee finalizers drain before
+         *   frame.Deliver writes the caller's slot. */
+        int pre_deliver_cont = 0;
+        if (c->w.returned && !c->w.return_delivered) {
+            const _PyTraceLFrame *lf = _PyTraceState_ReturnedLFrame(c);
+            const _PyTraceLFrame *caller_lf = &c->ir->lframes[lf->caller];
+            _PyJitRef dv = find_return_deliver_value(c);
+            int has_other_pending = 0;
+            for (int pi = 0; pi < c->w.npending; pi++) {
+                if (c->w.pending[pi] != dv) {
+                    has_other_pending = 1;
+                    break;
+                }
+            }
+            if (!lf->complete && lf->return_slot >= caller_lf->nlocals &&
+                !has_other_pending && dv != _PyJIT_NO_REF &&
+                (uncounted(c, dv) || c->ir->ins[dv].own == _PyJIT_OWN_OWNED))
+            {
+                _PyJitRef old_dst = _PyTraceState_ReadSlot(c, lf->return_slot, 0);
+                if (failed(c)) {
+                    return -1;
+                }
+                if (old_dst == _PyJIT_NO_REF || uncounted(c, old_dst)) {
+                    pending_remove(c, dv);
+                    _PyTraceState_SetHome(c, lf->return_slot, dv);
+                    c->w.return_delivered = 1;
+                    c->w.return_saved_old = old_dst;
+                }
+                else {
+                    pre_deliver_cont = 1;
+                }
+            }
+            else {
+                pre_deliver_cont = 1;
+            }
+        }
         int snap_next = c->w.published && !c->w.returned &&
                         c->w.npending == 0 && c->w.nretired_span == 0 &&
                         c->w.next == c->w.entry->word + _PyTraceExpand_WordLength(c) &&
                         untaken_is_drain_next(c, op->aux, chosen);
-        int cont = snap_next ? -1
+        int cont = pre_deliver_cont ? 1
+                   : snap_next ? -1
                    : (((c->w.python || (c->w.published && !c->w.returned)) &&
                        c->w.effect) ||
                       ((!c->w.completing || c->w.effect) &&
@@ -1369,7 +1438,7 @@ expand_cases(compiler *c, const _PyJitTplOp *op, int *block)
              * the frame's slots, which the callee's reads load */
             _PyTraceState_Bound(c, payload);
             _PyTraceExpand_BinderTookOperands(c);
-            if (_PyJitOp_ReplacesCallableHome(op->op)) {
+            if (_PyJitOp_CallHomesProtocol(op->op) == JIT_HOMES_PUSH_INIT) {
                 /* The binder put the new instance in the callable's home
                  * (a count of its own) and in __init__'s first slot.  The
                  * trace owns the home's count: it loads from the home, not
@@ -1544,6 +1613,38 @@ expand_completion(compiler *c, const _PyTraceLFrame *lf)
     return status;
 }
 
+/* Emit the deferred finalizer-queue guard for a virtual inlined return after
+ * frame.Deliver has closed the retired virtual owners and displaced old slot. */
+static int
+emit_virtual_return_finalizer_guard(compiler *c, uint32_t word)
+{
+    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, word);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef breaker = emit_node(
+        c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
+                               _PyJIT_FIELD_Thread_eval_breaker, -1),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    uint8_t rep = c->ir->ins[breaker].rep;
+    _PyJitRef mask = konst(c, rep, _PY_FINALIZERS_PENDING_BIT);
+    _PyJitRef queued = emit_node(
+        c, _PyJitB_arith_And(breaker, mask),
+        rep, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef zero = konst(c, rep, 0);
+    _PyJitRef quiet = emit_node(
+        c, _PyJitB_arith_Eq(queued, zero),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    emit_guard(c, quiet, snap);
+    return failed(c) ? -1 : 0;
+}
+
 static int
 expand_exit_op(compiler *c, const _PyJitTplOp *op)
 {
@@ -1583,6 +1684,11 @@ expand_exit_op(compiler *c, const _PyJitTplOp *op)
             if (c->w.npending) {
                 return refuse(c, "%d owners left at the word's end", c->w.npending);
             }
+            if (c->w.returned_virtual &&
+                emit_virtual_return_finalizer_guard(c, lf->call_word) < 0)
+            {
+                return -1;
+            }
             return expand_completion(c, lf);
         }
         to = (uint32_t)((const _PyIRWord *)(uintptr_t)const_value(c, head) - c->act.words);
@@ -1612,6 +1718,11 @@ expand_exit_op(compiler *c, const _PyJitTplOp *op)
     }
     if (c->w.npending) {
         return refuse(c, "%d owners left at the word's end", c->w.npending);
+    }
+    if (op->aux == _PyJIT_TPL_EXIT_RETURN && c->w.returned_virtual &&
+        emit_virtual_return_finalizer_guard(c, to) < 0)
+    {
+        return -1;
     }
     return check_destinations(c);
 }
@@ -1829,7 +1940,9 @@ _PyTraceExpand_From(compiler *c, int block)
     }
     c->w.nrecipes = c->w.nroots = c->w.npending = c->w.nwrote = c->w.nitems_old =
         c->w.nretired_span = 0;
-    c->w.effect = c->w.published = c->w.ncases = c->w.python = c->w.returned = 0;
+    c->w.effect = c->w.published = c->w.ncases = c->w.python = c->w.returned =
+        c->w.returned_virtual = c->w.return_delivered = 0;
+    c->w.return_saved_old = _PyJIT_NO_REF;
     _PyTraceState_ClearPush(c);
     _PyTraceExpand_DecodeOperands(c);
     if (block == 0 && !c->w.completing &&

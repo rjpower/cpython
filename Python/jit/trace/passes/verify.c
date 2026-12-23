@@ -479,9 +479,242 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
     return holds ? 0 : elided_reads(pc, cond, k);
 }
 
+static int
+same_obj_root(const pass_check *pc, _PyJitRef obj_ptr, _PyJitRef word_ref)
+{
+    _PyJitRef po = _PyTraceRoots_Object(&pc->roots, obj_ptr);
+    return po == _PyTraceRoots_Object(&pc->roots, word_ref) ||
+           po == _PyTraceRoots_Source(&pc->roots, word_ref);
+}
+
+static PyObject *
+const_word_object(const pass_check *pc, _PyJitRef v)
+{
+    const _PyJitIR *ir = pc->ir;
+    _PyJitRef r = _PyTraceRoots_Word(&pc->roots, v);
+    if (r >= pc->n || ir->ins[r].op != _PyJIT_OP_core_Const ||
+        ir->ins[r].rep != _PyJIT_REP_WORD)
+    {
+        return NULL;
+    }
+    PyValue w = {(uintptr_t)_PyJitV_core_Const_in(ir, &ir->ins[r]).value};
+    return PyValue_IsObject(w) ? PyValue_AsKnownObjectBorrow(w) : NULL;
+}
+
+static int
+const_word_inline_int(const pass_check *pc, _PyJitRef v, int64_t *out)
+{
+    const _PyJitIR *ir = pc->ir;
+    _PyJitRef r = _PyTraceRoots_Word(&pc->roots, v);
+    if (r >= pc->n || ir->ins[r].op != _PyJIT_OP_core_Const ||
+        ir->ins[r].rep != _PyJIT_REP_WORD)
+    {
+        return 0;
+    }
+    PyValue w = {(uintptr_t)_PyJitV_core_Const_in(ir, &ir->ins[r]).value};
+    if (!PyValue_IsInlineInt(w)) {
+        return 0;
+    }
+    *out = PyValue_InlineInt64(w);
+    return 1;
+}
+
+static int
+witness_matches_str_index(const pass_check *pc, _PyJitRef idx_val,
+                          _PyJitRef key_word, _PyJitRef len_ref,
+                          uint32_t bound)
+{
+    const _PyJitIR *ir = pc->ir;
+    if (idx_val >= bound) {
+        return 0;
+    }
+    const _PyJitIns *ii = &ir->ins[idx_val];
+    if (ii->op == _PyJIT_OP_arith_FoldFromEnd && ii->nargs == 2) {
+        const _PyJitRef *fa = _PyJitIR_Operands(ir, ii);
+        if (fa[1] != len_ref) {
+            return 0;
+        }
+        idx_val = fa[0];
+        if (idx_val >= bound) {
+            return 0;
+        }
+        ii = &ir->ins[idx_val];
+    }
+    if (ii->op == _PyJIT_OP_val_IntIndex && ii->nargs == 1) {
+        _PyJitRef kw = _PyJitV_val_IntIndex_in(ir, ii).k;
+        return _PyTraceRoots_Word(&pc->roots, kw) ==
+               _PyTraceRoots_Word(&pc->roots, key_word);
+    }
+    if (ii->op == _PyJIT_OP_core_Const) {
+        int64_t kv = 0;
+        if (const_word_inline_int(pc, key_word, &kv)) {
+            int64_t cv = _PyJitV_core_Const_in(ir, ii).value;
+            return cv == kv;
+        }
+    }
+    return 0;
+}
+
+/* Verify that witness dep->by actually proves the predicate required by row k
+ * and is bound to row k's operands (not an unrelated guarded Bool). */
+static int
+check_witness_identity(const pass_check *pc, uint32_t k, const _PyTraceDep *dep)
+{
+    const _PyJitIR *ir = pc->ir;
+    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+    const _PyJitIns *w = &ir->ins[dep->by];
+    const _PyJitRef *wargs = _PyJitIR_Operands(ir, w);
+    switch (ins->op) {
+        case _PyJIT_OP_call_Native:
+        case _PyJIT_OP_call_NativeExDirect:
+        case _PyJIT_OP_call_NativeEx:
+        case _PyJIT_OP_call_NativeObservedHeld:
+        case _PyJIT_OP_call_NativeObservedEx: {
+            int fn_idx = (ins->op == _PyJIT_OP_call_NativeObservedHeld ||
+                          ins->op == _PyJIT_OP_call_NativeObservedEx) ? 3 : 2;
+            if (ins->nargs <= fn_idx) {
+                return fail(pc->msg, pc->size,
+                            "%%%u: %s lacks callable operand for witness",
+                            k, _PyJit_Ops[ins->op].name);
+            }
+            _PyJitRef fn_root = _PyTraceRoots_Word(&pc->roots, args[fn_idx]);
+            if (w->op == _PyJIT_OP_call_PythonTarget && !dep->want &&
+                w->nargs >= 3 && wargs[1] == args[1] &&
+                _PyTraceRoots_Word(&pc->roots, wargs[2]) == fn_root)
+            {
+                return 0;
+            }
+            if (w->op == _PyJIT_OP_call_NotPythonCallable && dep->want &&
+                w->nargs >= 1 &&
+                _PyTraceRoots_Word(&pc->roots, wargs[0]) == fn_root)
+            {
+                return 0;
+            }
+            return fail(pc->msg, pc->size,
+                        "%%%u: %s witness %%%u (%s, want=%u) does not prove "
+                        "call.NativeTarget on its callable",
+                        k, _PyJit_Ops[ins->op].name, dep->by,
+                        _PyJit_Ops[w->op].name, (unsigned)dep->want);
+        }
+        case _PyJIT_OP_call_ClassValues: {
+            if (!dep->want || ins->nargs < 3) {
+                return fail(pc->msg, pc->size,
+                            "%%%u: call.ClassValues witness %%%u has wrong polarity",
+                            k, dep->by);
+            }
+            _PyJitRef fn = args[2];
+            if (w->op == _PyJIT_OP_arith_Ne && w->nargs == 2) {
+                _PyJitRef vc = _PyJIT_NO_REF;
+                if (wargs[0] < dep->by && ir->ins[wargs[0]].op == _PyJIT_OP_core_Const &&
+                    _PyJitV_core_Const_in(ir, &ir->ins[wargs[0]]).value == 0)
+                {
+                    vc = wargs[1];
+                }
+                else if (wargs[1] < dep->by && ir->ins[wargs[1]].op == _PyJIT_OP_core_Const &&
+                         _PyJitV_core_Const_in(ir, &ir->ins[wargs[1]]).value == 0)
+                {
+                    vc = wargs[0];
+                }
+                if (vc < dep->by &&
+                    ir->ins[vc].op == _PyJIT_OP_obj_LoadField &&
+                    ir->ins[vc].field == _PyJIT_FIELD_Type_vectorcall)
+                {
+                    _PyJitRef t = _PyJitV_obj_LoadField_in(ir, &ir->ins[vc]).obj;
+                    if (same_obj_root(pc, t, fn)) {
+                        return 0;
+                    }
+                }
+                if (vc < dep->by && ir->ins[vc].op == _PyJIT_OP_core_Const &&
+                    _PyJitV_core_Const_in(ir, &ir->ins[vc]).value != 0)
+                {
+                    PyObject *o = const_word_object(pc, fn);
+                    if (o != NULL && PyType_Check(o) &&
+                        ((PyTypeObject *)o)->tp_vectorcall != NULL)
+                    {
+                        return 0;
+                    }
+                }
+            }
+            else if (w->op == _PyJIT_OP_core_Const &&
+                     _PyJitV_core_Const_in(ir, w).value != 0)
+            {
+                PyObject *o = const_word_object(pc, fn);
+                if (o != NULL && PyType_Check(o) &&
+                    ((PyTypeObject *)o)->tp_vectorcall != NULL)
+                {
+                    return 0;
+                }
+            }
+            return fail(pc->msg, pc->size,
+                        "%%%u: call.ClassValues witness %%%u (%s) does not prove "
+                        "call.BuiltinClass on its callable",
+                        k, dep->by, _PyJit_Ops[w->op].name);
+        }
+        case _PyJIT_OP_obj_UnicodeAsciiChar: {
+            if (!dep->want || ins->nargs < 2) {
+                return fail(pc->msg, pc->size,
+                            "%%%u: obj.UnicodeAsciiChar witness %%%u has wrong polarity",
+                            k, dep->by);
+            }
+            _PyJitRef str_v = args[0];
+            _PyJitRef key_v = args[1];
+            if (w->op == _PyJIT_OP_arith_LtU && w->nargs == 2) {
+                _PyJitRef lhs = wargs[0];
+                _PyJitRef rhs = wargs[1];
+                int len_ok = 0;
+                if (rhs < dep->by &&
+                    ir->ins[rhs].op == _PyJIT_OP_obj_LoadField &&
+                    ir->ins[rhs].field == _PyJIT_FIELD_Unicode_length)
+                {
+                    _PyJitRef s = _PyJitV_obj_LoadField_in(ir, &ir->ins[rhs]).obj;
+                    len_ok = same_obj_root(pc, s, str_v);
+                }
+                else if (rhs < dep->by && ir->ins[rhs].op == _PyJIT_OP_core_Const) {
+                    PyObject *so = const_word_object(pc, str_v);
+                    if (so != NULL && PyUnicode_CheckExact(so) &&
+                        _PyJitV_core_Const_in(ir, &ir->ins[rhs]).value ==
+                            PyUnicode_GET_LENGTH(so))
+                    {
+                        len_ok = 1;
+                    }
+                }
+                if (len_ok &&
+                    witness_matches_str_index(pc, lhs, key_v, rhs, dep->by))
+                {
+                    return 0;
+                }
+            }
+            else if (w->op == _PyJIT_OP_core_Const &&
+                     _PyJitV_core_Const_in(ir, w).value != 0)
+            {
+                PyObject *so = const_word_object(pc, str_v);
+                int64_t kv = 0;
+                if (so != NULL && PyUnicode_CheckExact(so) &&
+                    const_word_inline_int(pc, key_v, &kv))
+                {
+                    Py_ssize_t len = PyUnicode_GET_LENGTH(so);
+                    if (kv >= -len && kv < len) {
+                        return 0;
+                    }
+                }
+            }
+            return fail(pc->msg, pc->size,
+                        "%%%u: obj.UnicodeAsciiChar witness %%%u (%s) does not prove "
+                        "obj.InBounds on its string and index",
+                        k, dep->by, _PyJit_Ops[w->op].name);
+        }
+        default:
+            return fail(pc->msg, pc->size,
+                        "%%%u: %s has unhandled witnessed predicate %%%u",
+                        k, _PyJit_Ops[ins->op].name, dep->by);
+    }
+}
+
 /* The witnesses of row k (_PyTraceDep, from deps[*d] on): one for each of
  * its witnessed requirements, each a check before it that still holds
- * there, which check_elided proves.  Advances *d past them. */
+ * there, which check_elided and check_witness_identity prove.  Advances *d
+ * past them. */
 static int
 check_witnesses(pass_check *pc, uint32_t k, uint32_t *d)
 {
@@ -495,6 +728,9 @@ check_witnesses(pass_check *pc, uint32_t k, uint32_t *d)
         }
         _PyTraceElided e = {k, dep->by, dep->want};
         if (check_elided(pc, &e, k) < 0) {
+            return -1;
+        }
+        if (check_witness_identity(pc, k, dep) < 0) {
             return -1;
         }
         have++;

@@ -2126,6 +2126,9 @@ dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
                                 }
                             }
                         }
+                        else if (Py_SIZE(ep_tup) != 0) {
+                            return PyValue_Borrow(PyValue_NULL);
+                        }
                     }
                 }
                 else if (index == DKIX_EMPTY) {
@@ -2205,6 +2208,9 @@ dict_try_get_fast_borrow_tuple(PyDictObject *dict, PyDictKeysObject *keys,
                         assert(_PyValue_IsHome(entry->me_value));
                         return PyValue_Borrow(entry->me_value);
                     }
+                }
+                else if (Py_SIZE(ep_tup) != 0) {
+                    return PyValue_Borrow(PyValue_NULL);
                 }
             }
         }
@@ -2427,10 +2433,13 @@ compare_generic(PyDictObject *mp, PyDictKeysObject *dk,
             }
             if (PyTuple_CheckExact(ko) && PyTuple_CheckExact(eo)) {
                 Py_ssize_t n = Py_SIZE(ko);
-                if (n != Py_SIZE(eo)) {
-                    return 0;
+                Py_ssize_t en = Py_SIZE(eo);
+                if (n != en) {
+                    if (n == 0 || en == 0) {
+                        return 0;
+                    }
                 }
-                if (n == 2) {
+                else if (n == 2) {
                     PyTupleObject *kt = (PyTupleObject *)ko;
                     PyTupleObject *et = (PyTupleObject *)eo;
                     int r0 = dict_fast_borrowed_elem_eq(kt->ob_item[0], et->ob_item[0]);
@@ -2701,27 +2710,29 @@ dict_lookup_general_tuple3(PyDictObject *mp, PyValueBorrow key,
                 if (PyValue_IsObject(ep->me_key)) {
                     PyObject *eo = _PyValue_AsKnownObjectBorrowPointer(ep->me_key);
                     if (PyTuple_CheckExact(eo)) {
-                        if (Py_SIZE(eo) != 3) {
+                        if (Py_SIZE(eo) == 0) {
                             goto next_t3_probe;
                         }
-                        PyTupleObject *et = (PyTupleObject *)eo;
-                        int eq0 = dict_fast_borrowed_elem_eq(et->ob_item[0], k0);
-                        if (eq0 == 0) {
-                            goto next_t3_probe;
-                        }
-                        if (eq0 == 1) {
-                            int eq1 = dict_fast_borrowed_elem_eq(et->ob_item[1], k1);
-                            if (eq1 == 0) {
+                        if (Py_SIZE(eo) == 3) {
+                            PyTupleObject *et = (PyTupleObject *)eo;
+                            int eq0 = dict_fast_borrowed_elem_eq(et->ob_item[0], k0);
+                            if (eq0 == 0) {
                                 goto next_t3_probe;
                             }
-                            if (eq1 == 1) {
-                                int eq2 = dict_fast_borrowed_elem_eq(et->ob_item[2], k2);
-                                if (eq2 == 1) {
-                                    *value_addr = PyValue_Borrow(ep->me_value);
-                                    return ix;
-                                }
-                                if (eq2 == 0) {
+                            if (eq0 == 1) {
+                                int eq1 = dict_fast_borrowed_elem_eq(et->ob_item[1], k1);
+                                if (eq1 == 0) {
                                     goto next_t3_probe;
+                                }
+                                if (eq1 == 1) {
+                                    int eq2 = dict_fast_borrowed_elem_eq(et->ob_item[2], k2);
+                                    if (eq2 == 1) {
+                                        *value_addr = PyValue_Borrow(ep->me_value);
+                                        return ix;
+                                    }
+                                    if (eq2 == 0) {
+                                        goto next_t3_probe;
+                                    }
                                 }
                             }
                         }
@@ -2888,8 +2899,12 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
                                             PyObject *eo =
                                                 _PyValue_AsKnownObjectBorrowPointer(ep->me_key);
                                             if (PyTuple_CheckExact(eo)) {
-                                                if (Py_SIZE(eo) != 2) {
+                                                if (Py_SIZE(eo) == 0) {
                                                     goto next_str2_probe;
+                                                }
+                                                if (Py_SIZE(eo) != 2) {
+                                                    return dict_lookup_general_slow(
+                                                        mp, key, hash, value_addr);
                                                 }
                                                 PyTupleObject *et = (PyTupleObject *)eo;
                                                 PyValue e0 = et->ob_item[0];
@@ -2994,8 +3009,12 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
                                             PyObject *eo =
                                                 _PyValue_AsKnownObjectBorrowPointer(ep->me_key);
                                             if (PyTuple_CheckExact(eo)) {
-                                                if (Py_SIZE(eo) != 2) {
+                                                if (Py_SIZE(eo) == 0) {
                                                     goto next_bytes2_probe;
+                                                }
+                                                if (Py_SIZE(eo) != 2) {
+                                                    return dict_lookup_general_slow(
+                                                        mp, key, hash, value_addr);
                                                 }
                                                 PyTupleObject *et = (PyTupleObject *)eo;
                                                 PyValue e0 = et->ob_item[0];
@@ -3078,8 +3097,12 @@ dict_lookup_general(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
                                     PyObject *eo =
                                         _PyValue_AsKnownObjectBorrowPointer(ep->me_key);
                                     if (PyTuple_CheckExact(eo)) {
-                                        if (Py_SIZE(eo) != 2) {
+                                        if (Py_SIZE(eo) == 0) {
                                             goto next_t2_probe;
+                                        }
+                                        if (Py_SIZE(eo) != 2) {
+                                            return dict_lookup_general_slow(
+                                                mp, key, hash, value_addr);
                                         }
                                         PyTupleObject *et = (PyTupleObject *)eo;
                                         int eq0 = dict_fast_borrowed_elem_eq(
@@ -5250,6 +5273,9 @@ insertdict_tuple2_leaf(PyDictObject *mp, PyValueBorrow key,
                     if (PyValue_IsObject(ep->me_key)) {
                         PyObject *eo = PyValue_AsKnownObjectBorrow(ep->me_key);
                         if (PyTuple_CheckExact(eo)) {
+                            if (Py_SIZE(eo) == 0) {
+                                goto next_ins_t2;
+                            }
                             if (Py_SIZE(eo) == 2) {
                                 PyTupleObject *et = _PyTuple_CAST(eo);
                                 int r0 = dict_tuple2_leaf_elem_eq(
@@ -5271,9 +5297,6 @@ insertdict_tuple2_leaf(PyDictObject *mp, PyValueBorrow key,
                                         return 0;
                                     }
                                 }
-                            }
-                            else {
-                                goto next_ins_t2;
                             }
                         }
                     }

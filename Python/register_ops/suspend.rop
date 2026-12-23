@@ -432,7 +432,6 @@ extern frame.SendStopEvent(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
 extern frame.SendExitEvent(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
-  requires(instrumented(at))
   c _PyRop_SendExitEvent as int_redirect
   evidence(
     review: "ceval_leaves.c _PyRop_SendExitEvent: instrumentation.c _PyIR_ObserveStep, phase 1.",

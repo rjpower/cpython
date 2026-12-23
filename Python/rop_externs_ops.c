@@ -37,12 +37,27 @@ value_dict_merge_uniq(PyObject *dict, PyObject *update)
     return result;
 }
 
+/* Whether iterating `tp` uses direct `_tp_iteritem` indexing instead of
+ * allocating an iterator object.  Delegated iteration (`yield from`) exposes
+ * the receiver through `gi_yieldfrom` and dispatches `.send`/`.throw`/`.close`
+ * on it, so restrict indexed delegation to the exact built-in sequence types
+ * whose native `_tp_iteritem` cannot be shadowed by subclass methods. */
+static inline bool
+rop_type_iterates_by_index(PyTypeObject *tp, int yield_from)
+{
+    if (yield_from) {
+        return tp == &PyList_Type || tp == &PyTuple_Type ||
+               tp == &PyUnicode_Type || tp == &PyBytes_Type;
+    }
+    return _PyType_IteratesByIndex(tp);
+}
+
 static Py_NO_INLINE _PyValuePair
 _PyEval_GetIter(PyValue iterable, int yield_from)
 {
     _PyValuePair result = {PyValue_NULL, PyValue_NULL};
     PyTypeObject *tp = PyValue_TYPE(iterable);
-    if (_PyType_IteratesByIndex(tp)) {
+    if (rop_type_iterates_by_index(tp, yield_from)) {
         /* Leave iterable on stack and push tagged index 0 */
         result.first = iterable;
         result.second = PyValue_TagIndex(0);
@@ -304,12 +319,11 @@ _PyRop_OpenIter(_PyInterpreterFrame *frame, PyValueBorrow source, uint32_t mode)
         [ROP_ITERMODE_DELEGATE_NO_COROUTINE] = GET_ITER_YIELD_FROM_CORO_CHECK,
     };
     assert(mode <= ROP_ITERMODE_DELEGATE_NO_COROUTINE);
-    bool indexed = _PyType_IteratesByIndex(PyValue_TYPE(source));
     _PyValuePair got = _PyEval_GetIter(PyValue_DUP(source), oparg_of_mode[mode]);
     if (PyValue_IsNull(got.first)) {
         return (_PyStatusValue){-1, PyValue_NULL};
     }
-    return (_PyStatusValue){indexed ? 1 : 0, got.first};
+    return (_PyStatusValue){!PyValue_IsNull(got.second) ? 1 : 0, got.first};
 }
 
 /* Packed-cursor helpers for zero-alloc dict / dict_items / dict_values / set

@@ -1920,36 +1920,26 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             frame->slots[i] = PyValue_None;
         }
     }
+    bool has_exc_restore = false;
+    PyValue exc_restore_val = PyValue_NULL;
     for (int i = 0; i < plan.nrestores; i++) {
         if (plan.restores[i].local >= 0) {
             frame->slots[plan.restores[i].local] = restored_values[i];
             restored_values[i] = PyValue_NULL;
         }
         else {
-            PyValue exc_val = restored_values[i];
+            assert(!has_exc_restore);
+            has_exc_restore = true;
+            exc_restore_val = restored_values[i];
             restored_values[i] = PyValue_NULL;
-            PyThreadState *ts = PyThreadState_GET();
-            PyObject *old_exc = ts->exc_info->exc_value;
-            if (PyValue_IsNone(exc_val)) {
-                ts->exc_info->exc_value = NULL;
-                PyValue_CLOSE(exc_val);
-            }
-            else {
-                assert(PyValue_IsObject(exc_val) &&
-                       PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(exc_val)));
-                ts->exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_val);
-            }
-            if (old_exc != NULL) {
-                retired[nretired++] = PyValue_FromObjectSteal(old_exc);
-            }
         }
     }
     PyMem_Free(restored_values);
     _PyFrameJump_PlanClear(&plan);
-    /* Close detached surplus owners before publishing the destination PC /
-     * f_lineno so any destructor (__del__) observes the source line (matching
-     * upstream CPython's stack pop before instr_ptr update).  All surplus
-     * owners are already detached from frame->slots above. */
+    /* Close detached surplus owners before restoring sys.exception() and
+     * before publishing the destination PC / f_lineno so destructors (__del__)
+     * of discarded loop iterators observe both the source line and the active
+     * enclosing exception, matching CPython's LIFO evaluation-stack unwind. */
     for (int i = 0; i < nretired; i++) {
         PyValue value = retired[i];
         retired[i] = PyValue_NULL;
@@ -1959,7 +1949,31 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     if (self->f_frame != frame ||
         self->f_lineno_generation != before_generation)
     {
+        if (has_exc_restore) {
+            _PyValue_XCloseDraining(exc_restore_val);
+        }
         return 0;
+    }
+    if (has_exc_restore) {
+        PyThreadState *ts = PyThreadState_GET();
+        PyObject *old_exc = ts->exc_info->exc_value;
+        if (PyValue_IsNone(exc_restore_val)) {
+            ts->exc_info->exc_value = NULL;
+            PyValue_CLOSE(exc_restore_val);
+        }
+        else {
+            assert(PyValue_IsObject(exc_restore_val) &&
+                   PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(exc_restore_val)));
+            ts->exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_restore_val);
+        }
+        if (old_exc != NULL) {
+            _PyValue_XCloseDraining(PyValue_FromObjectSteal(old_exc));
+        }
+        if (self->f_frame != frame ||
+            self->f_lineno_generation != before_generation)
+        {
+            return 0;
+        }
     }
     /* Publish the new continuation. */
     self->f_lineno_generation++;

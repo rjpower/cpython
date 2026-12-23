@@ -1761,7 +1761,9 @@ source_line_event(PyThreadState *tstate, _PyInterpreterFrame *frame,
             _PyEval_StartTheWorld(interp);
         }
         if (observer_redirected(frame, before)) {
-            object->f_lineno = 0;
+            if (object->f_line_next < 0) {
+                object->f_lineno = 0;
+            }
             return 1;
         }
     }
@@ -1985,13 +1987,27 @@ record_branch_dest_error_handler(PyThreadState *tstate, _PyInterpreterFrame *fra
     int base = base_handler(code, from);
     PyBcPC src_pc = _PyBc_FromBytes(src_bc_off);
     PyBcPC dest_pc = _PyBc_FromBytes(dest_bc_off);
+    PyBcPC tb_pc = src_pc;
+    if (frame->instr_ptr != site) {
+        tb_pc = _PyBc_FromBytes(_PyCode_WordOffset(code, instr_offset(frame, frame->instr_ptr)));
+    }
+    if (frame->frame_obj != NULL &&
+        frame->frame_obj->f_lineno > 0 &&
+        frame->frame_obj->f_line_next >= 0 &&
+        frame->frame_obj->f_source_event_error < 0)
+    {
+        /* A callback redirected frame.f_lineno onto an elided source line
+         * before raising; keep the redirected line authoritative for
+         * PyTraceBack_Here and PY_UNWIND instead of the physical landing PC. */
+        frame->frame_obj->f_source_event_error = 0;
+    }
     _PyIRBcLoc loc = {
         .event_bc = dest_pc.unit,
         .handler_bc = dest_pc.unit,
-        .tb_bc = src_pc.unit,
+        .tb_bc = tb_pc.unit,
         .anchor_bc = -1,
         .flags = (_PyBc_IsValid(dest_pc) ? (_PY_IR_LOC_EVENT | _PY_IR_LOC_HANDLER) : 0) |
-                 (_PyBc_IsValid(src_pc) ? _PY_IR_LOC_TB : 0),
+                 (_PyBc_IsValid(tb_pc) ? _PY_IR_LOC_TB : 0),
     };
     _PyExceptionHandler found = {0};
     if (event == PY_MONITORING_EVENT_BRANCH_LEFT &&
@@ -2038,6 +2054,26 @@ record_branch_dest_error_handler(PyThreadState *tstate, _PyInterpreterFrame *fra
     _PyEval_RecordObserverError(tstate, &err_site);
 }
 
+/* Resolve the Send word that owns BRANCH_LEFT for a CleanupThrow recovering
+ * an `async for` iteration onto `dest_word`.  Returns -1 for non-`async for`
+ * delegations and for async comprehensions without a NOT_TAKEN branch. */
+static int
+cleanup_throw_async_for_send_word(PyCodeObject *code, int dest_word)
+{
+    int code_len = (int)_PyCode_IRSize(code);
+    for (int i = 0; i < code_len; i += instr_length(code, i)) {
+        int h = base_handler(code, i);
+        if (_PyIR_HandlerFamily[h] != IR_FAMILY_EndAsyncFor) {
+            continue;
+        }
+        int send_word = left_site(code, i, h);
+        if (send_word >= 0 && jump_dest(code, send_word) == dest_word) {
+            return send_word;
+        }
+    }
+    return -1;
+}
+
 _PyIRStepResult
 _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *site, _PyInstr *next, PyValueBorrow value,
@@ -2063,9 +2099,20 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
     else {
         int event = kind == _PY_IR_FOR_ITER
             ? PY_MONITORING_EVENT_BRANCH_RIGHT : PY_MONITORING_EVENT_BRANCH_LEFT;
-        if (get_tools_for_instruction(code, tstate->interp, from, event)) {
-            int src_bc = event_offset(code, from, event);
-            int dest_bc = event_dest_offset(code, from, dest_offset(frame, next), event);
+        int dest_word = dest_offset(frame, next);
+        int report_word = from;
+        _PyInstr *report_site = site;
+        if (kind == _PY_IR_SEND &&
+            _PyIR_HandlerFamily[base_handler(code, from)] == IR_FAMILY_CleanupThrow)
+        {
+            report_word = cleanup_throw_async_for_send_word(code, dest_word);
+            report_site = report_word >= 0 ? frame->ir_words + report_word : NULL;
+        }
+        if (report_site != NULL &&
+            get_tools_for_instruction(code, tstate->interp, report_word, event))
+        {
+            int src_bc = event_offset(code, report_word, event);
+            int dest_bc = event_dest_offset(code, report_word, dest_word, event);
             PyValue args[4] = {PyValue_NULL, PyValue_NULL, PyValue_NULL,
                               PyValue_FromInt64(dest_bc)};
             PyBcPC src_pc = _PyBc_FromBytes(src_bc);
@@ -2090,7 +2137,7 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 },
             };
             if (call_instrumentation_vector_context(
-                    site, tstate, event, frame, site, 3, args, &context)) {
+                    report_site, tstate, event, frame, report_site, 3, args, &context)) {
                 record_branch_dest_error_handler(tstate, frame, site, next,
                                                  _PyIR_EDGE_TAKEN, event,
                                                  src_bc, dest_bc);
@@ -2224,6 +2271,35 @@ _PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyCodeObject *code = exec->code;
     int offset = (int)(site - frame->ir_words);
     int base = base_handler(code, offset);
+    if (!is_observed_as(code, offset, _PyIR_OBSERVE_EVENTS)) {
+        return (_PyIRObserverResult){0, next};
+    }
+    if (_PyIR_HandlerFamily[base] == IR_FAMILY_Send) {
+        /* An initially unobserved Send whose Python step (e.g. a custom
+         * awaitable's __next__) dynamically armed BRANCH_LEFT completes with
+         * frame->instr_ptr still at `site` and `taken != 0`.  Send.Observed
+         * already ran SendExitEvent and advanced frame->instr_ptr to `next`. */
+        if (!taken || frame->instr_ptr != site) {
+            return (_PyIRObserverResult){0, next};
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(base);
+        _PyInstr *expected = site + 1 + _PyIR_FormatDistance(fmt, *site);
+        if (next != expected) {
+            return (_PyIRObserverResult){0, next};
+        }
+        frame->instr_ptr = site;
+        frame->return_pc = next;
+        _PyIRStepResult observed = _PyIR_ObserveStep(
+            tstate, frame, site, next, PyValue_Borrow(PyValue_None), _PY_IR_SEND, 1);
+        if (observed.status < 0) {
+            return (_PyIRObserverResult){-1, frame->instr_ptr};
+        }
+        if (observed.status == _PY_IR_STEP_REDIRECT) {
+            return (_PyIRObserverResult){1, observed.next};
+        }
+        frame->instr_ptr = next;
+        return (_PyIRObserverResult){0, next};
+    }
     /* Fused two-opcode branches (compare/contains/truth + conditional jump)
      * have a pending jump event after their Python-reentrant first half
      * enables monitoring.  For FOR_ITER, fallthrough is a single opcode and
@@ -2231,8 +2307,7 @@ _PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
      * ForIter.Generic) already fire STOP_ITERATION and BRANCH_RIGHT before
      * retiring the iterator pair via _PyRop_ForIterLateExit. */
     if (!is_branch(base) ||
-        _PyIR_HandlerFamily[base] == IR_FAMILY_ForIter ||
-        !is_observed_as(code, offset, _PyIR_OBSERVE_EVENTS))
+        _PyIR_HandlerFamily[base] == IR_FAMILY_ForIter)
     {
         return (_PyIRObserverResult){0, next};
     }
@@ -2598,6 +2673,7 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
                 tstate->tracing++;
                 /* Call value_tracefunc directly, having set the line number. */
                 Py_INCREF(frame_obj);
+                ObserverRedirectState before = observer_redirect_state(frame);
                 frame_obj->f_lineno = line;
                 _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
                 _PyInterpreterFrame *old_observed = impl->observed_frame;
@@ -2609,7 +2685,9 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
                     PyValue_Borrow(PyValue_None));
                 _PyEval_LeaveObserverContext(tstate, &scope);
                 impl->observed_frame = old_observed;
-                frame_obj->f_lineno = 0;
+                if (!observer_redirected(frame, before)) {
+                    frame_obj->f_lineno = 0;
+                }
                 tstate->tracing--;
                 tstate->what_event = old_what;
                 Py_DECREF(frame_obj);

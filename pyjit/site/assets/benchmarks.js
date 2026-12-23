@@ -342,7 +342,7 @@
     document.getElementById("suite-controls").innerHTML = `
       <label style="font-size:0.84rem;">Baseline:
         <select id="apps16-base" class="select-input">
-          <option value="main_bolt" ${!useBase ? "selected" : ""}>CPython 3.16 main-bolt (16 apps, Iter 20)</option>
+          <option value="main_bolt" ${!useBase ? "selected" : ""}>${esc(a16.baseline_short || "CPython 3.16 main-bolt")} (16 apps)</option>
           <option value="baseline_default" ${useBase ? "selected" : ""}>CPython 3.16 GCC -O3 (14 apps, Iter 20)</option>
         </select>
       </label>

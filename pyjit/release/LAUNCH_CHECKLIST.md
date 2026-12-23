@@ -1,21 +1,21 @@
 # `python-jit` Public Rollout Runbook (Cloudflare R2 + Workers + PyPI CLI)
 
-Copy-pasteable launch checklist for the live hardened **`manylinux_2_34`** (`GLIBC <= 2.34`) `python-jit` release built from Iter 47 golden **`2009497d34e`** (`pyjit-golden-20261221-iter47`) and deployed to **`https://pyjit.rjp.io`**.
+Copy-pasteable launch checklist for the live hardened **`manylinux_2_34`** (`GLIBC <= 2.34`) `python-jit` release built from Iter 48 golden **`ca6a4c1d964`** (`pyjit-golden-20261222-iter48-bolt`) and deployed to **`https://pyjit.rjp.io`**.
 
-## Live Release Snapshot (Verified at `2009497d34e`)
+## Live Release Snapshot (Verified at `ca6a4c1d964`)
 
 | Artifact | Value |
 |---|---|
-| Interpreter commit | `2009497d34e` (`pyjit/tj95:2009497d34`, tag `pyjit-golden-20261221-iter47`, Clang 22.1.8 Full-LTO + PGO + BOLT + mimalloc + shapes via Iris) |
+| Interpreter commit | `ca6a4c1d964` (`pyjit/tj95:ca6a4c1d96`, tag `pyjit-golden-20261222-iter48-bolt`, Clang 22.1.8 Full-LTO + dual-mode PGO + BOLT 22 + mimalloc + shapes via Iris; `check_bolt_layout.py --check-bolt` PASS, `0` core-hot in `.bolt.org.text`) |
 | `SOABI` / `EXT_SUFFIX` | `boilvalrc3-316-x86_64-linux-gnu` / `.boilvalrc3-316-x86_64-linux-gnu.so` (`.abi3.so` disabled) |
-| Standalone tarball | `releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst` (**23.26 MiB** / `24,391,662` bytes, **95/95 ELFs `<= GLIBC_2.34`**, 16 bundled libs) |
-| Tarball SHA-256 | `e8b6f88a188213fa0a1751e8f33c1c5e7c3b5e15553db84abdcb85588fac14c2` |
-| Runtime manifest | `runtime-manifest.json` (`runtime_commit=2009497d34`, `python_bin_sha256=4a2e0232b730...`, `headers_tree_sha256=bebe084d598f...`, 340 headers) |
-| `manylinux_2_34` wheelhouse | **71/71** `releasable: true` wheels across 70 packages bound to `2009497d34` (incl. `coverage-7.3.2` + `coverage-7.18.0`, **434.47 MiB**, **610/610 ELFs `<= GLIBC_2.34`**, 100% SHA-256 verified across `manifest.json`, PEP 691 `index.json`, PEP 503 `index.html`) |
+| Standalone tarball | `releases/python-jit-3.16-x86_64-manylinux_2_34.tar.zst` (**24.08 MiB** / `25,251,658` bytes, **95/95 ELFs `<= GLIBC_2.34`**, 16 bundled libs) |
+| Tarball SHA-256 | `473d98f9889a423c0edda4c17b9940b740c8906f064d37b41129c4ec4fd9892d` |
+| Runtime manifest | `runtime-manifest.json` (`runtime_commit=ca6a4c1d96`, `python_bin_sha256=4b4b95c3f232...`, `headers_tree_sha256=4251018dc136...`, 340 headers) |
+| `manylinux_2_34` wheelhouse | **71/71** `releasable: true` wheels across 70 packages bound to `ca6a4c1d96` (54 Iris `bwrap`-verified + 17 local warm-`ccache` builds incl. OpenBLAS-bundled `numpy`, plus both `coverage-7.3.2` & `coverage-7.18.0`, **434.47 MiB**, **610/610 ELFs `<= GLIBC_2.34`**, 100% SHA-256 verified across `manifest.json`, PEP 691 `index.json`, PEP 503 `index.html`) |
 | Fail-closed ELF audit | **705/705 total ELFs** (95 tarball + 610 wheel) audited via shared fail-closed `pyjit/release/elf_audit.py` (`<= GLIBC_2.34`, zero header shadow shim) |
-| Staged bucket root | `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/r2-staging` (**457.73 MiB** total) |
-| Stock `ubuntu:22.04` E2E | Offline (`--network=none`, glibc 2.35, zero apt packages): standalone boot (`165` stdlib sweep incl. `ssl`, `sqlite3`, `compression.zstd`) + hot JIT loop + `coverage-7.3.2` `CTracer` + **28 flagship wheels** unpacked & executed |
-| Live origin / R2 bucket | **`https://pyjit.rjp.io`** (Workers Static Assets for Site v4.3 — all 150 benchmarks vs unified local `main-bolt` `3a440b65695`, 150/150 static `/sources/<suite>/<name>.py` links, 143/150 schema-v4 ASM profiles + Worker Cache API fronting R2 bucket `python-jit-pypi`, Worker version `c831d026-3b4f-48bc-9531-f8739f1fe19a`, `worker.test.mjs` `10/10 PASS`, headless Playwright live E2E `0` console/page/HTTP errors) |
+| Staged bucket root | `/home/power/code/cpython/.worktrees/python-boil-the-ocean/build/release-dist/r2-staging` (**458.56 MiB** total) |
+| Stock `ubuntu:22.04` E2E | Offline (`--network=none`, glibc 2.35, zero apt packages): standalone boot (17 core bundled-lib stdlib modules incl. `ssl`, `sqlite3`, `compression.zstd`) + hot JIT loop + `coverage-7.3.2` `CTracer` + **28 flagship wheels** unpacked & verified |
+| Live origin / R2 bucket | **`https://pyjit.rjp.io`** (Workers Static Assets for Site v4.3 — **151** benchmarks vs matched Iris `main-bolt` `3a440b65695` `--with-tail-call-interp` + Clang 22.1.8 + BOLT 22, 151/151 static `/sources/<suite>/<name>.py` links, 150/150 canonical zero-error schema-v4 ASM profiles [`138 captured`, `12 no_compiled_units`] + Worker Cache API fronting R2 bucket `python-jit-pypi`, Worker version `86250d93-5a29-4292-b0dc-fe6be0fd4441`, `worker.test.mjs` `10/10 PASS`, headless Playwright live E2E `0` console/page/HTTP errors) |
 
 ### Hardening & Value-Aware Cython Highlights (Iter 30–39c)
 

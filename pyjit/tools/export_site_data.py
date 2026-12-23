@@ -719,13 +719,14 @@ def _attach_asm_fields(row: dict[str, Any], suite: str, asm_entries: dict[str, A
 
 
 def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries: dict[str, Any]) -> dict[str, Any]:
-    mb_path = require_file(scratch / "iter20_16_main_bolt.json", "apps16 frozen main-bolt baseline")
+    mb_path, mb_iter = resolve_baseline_file(scratch, iter_tag, "16_main_bolt.json", "iter20")
     bg_path = require_file(scratch / "iter20_16_base_gcc.json", "apps16 frozen base-gcc baseline")
     on_path = require_file(scratch / f"{iter_tag}_16_tj95_bolt_on.json", f"{iter_tag} apps16 bolt+tr")
     off_path = scratch / f"{iter_tag}_16_tj95_bolt_off.json"
     gcc_path = scratch / f"{iter_tag}_16_tj95_gcc_on.json"
 
-    main_bolt = load_json(mb_path)["results"]
+    mb_raw = load_json(mb_path)
+    main_bolt = mb_raw["results"]
     base_gcc = load_json(bg_path)["results"]
     tj_bolt_on = load_json(on_path)["results"]
     tj_bolt_off = load_json(off_path)["results"] if off_path.is_file() else {}
@@ -795,13 +796,33 @@ def build_apps16(scratch: Path, iter_tag: str, iter_num: str | int, asm_entries:
         rows.append(row)
 
     rows.sort(key=lambda r: r["speedup_vs_main_bolt"], reverse=True)
+    iris_cpu = str(mb_raw.get("iris_cpu_model") or "").strip()
+    is_iris_clang22 = bool(iris_cpu) or "Clang 22" in str(mb_raw.get("build") or "")
+    if is_iris_clang22:
+        cpu_desc = iris_cpu or "Intel(R) Xeon(R) Platinum 8462Y+"
+        a16_base_label = (
+            f"matched upstream CPython 3.16 main-bolt (3a440b65695, --with-tail-call-interp, "
+            f"Clang 22.1.8 + Full-LTO + PGO + BOLT 22 on Iris {cpu_desc})"
+        )
+        a16_base_short = "CPython 3.16 main-bolt (Clang 22, Iris)"
+        a16_base_group = "vs matched CPython 3.16 main-bolt (3a440b65695, Clang 22 + BOLT 22, Iris Xeon 8462Y+)"
+        a16_base_note = (
+            f"Paired same-worker on Iris {cpu_desc} against matched upstream CPython 3.16 main-bolt "
+            f"(3a440b65695, --with-tail-call-interp, Clang 22.1.8 + Full-LTO + PGO + BOLT 22). "
+            f"13 of 16 benchmarks also appear in pyperformance 1.14.0."
+        )
+    else:
+        a16_base_label = f"frozen CPython 3.16 main-bolt ({mb_iter} baseline)"
+        a16_base_short = f"CPython 3.16 main-bolt ({mb_iter})"
+        a16_base_group = "vs frozen CPython 3.16 main-bolt (3a440b65695)"
+        a16_base_note = f"Baselines (main_bolt, base_gcc) are frozen from {mb_iter}; PyJIT runs are Iter {iter_num}. 13 of 16 benchmarks also appear in pyperformance 1.14.0."
     return {
         "count": len(rows),
-        "baseline_label": "frozen CPython 3.16 main-bolt (Iter 20 baseline)",
-        "baseline_short": "CPython 3.16 main-bolt (iter20)",
+        "baseline_label": a16_base_label,
+        "baseline_short": a16_base_short,
         "baseline_col": "main-bolt",
-        "baseline_group": "vs frozen CPython 3.16 main-bolt (3a440b65695)",
-        "baseline_note": f"Baselines (main_bolt, base_gcc) are frozen from Iter 20; PyJIT runs are Iter {iter_num}. 13 of 16 benchmarks also appear in pyperformance 1.14.0.",
+        "baseline_group": a16_base_group,
+        "baseline_note": a16_base_note,
         "baseline_files": {"main_bolt": mb_path.name, "base_gcc": bg_path.name},
         "candidate_files": {
             "bolt_on": on_path.name,
@@ -837,7 +858,34 @@ def build_real8(scratch: Path, iter_tag: str, asm_entries: dict[str, Any]) -> di
 
         stages_list: list[dict[str, Any]] = []
         best_py_stage: dict[str, Any] | None = None
-        for sname, sdata in item.get("stages", {}).items():
+        item_stages = item.get("stages") or {}
+        if not item_stages and isinstance(raw_runs.get(name), dict):
+            rr = raw_runs[name]
+            base_runs = next(
+                (rr[k] for k in ("upstream_main", "baseline", "cpython_main_bolt", "main_bolt", "cpython_316", "cpython_315") if rr.get(k)),
+                [],
+            )
+            on_runs = rr.get("pyjit_trace_on") or []
+            off_runs = rr.get("pyjit_trace_off") or []
+            if base_runs and on_runs and off_runs and isinstance(base_runs[0].get("stage_medians_s"), dict):
+                derived: dict[str, dict[str, float]] = {}
+                for sname in base_runs[0]["stage_medians_s"].keys():
+                    b_vals = [float(r["stage_medians_s"][sname]) for r in base_runs if sname in (r.get("stage_medians_s") or {})]
+                    on_vals = [float(r["stage_medians_s"][sname]) for r in on_runs if sname in (r.get("stage_medians_s") or {})]
+                    off_vals = [float(r["stage_medians_s"][sname]) for r in off_runs if sname in (r.get("stage_medians_s") or {})]
+                    if b_vals and on_vals and off_vals:
+                        b_med = statistics.median(b_vals)
+                        on_med = statistics.median(on_vals)
+                        off_med = statistics.median(off_vals)
+                        derived[sname] = {
+                            "baseline_s": b_med,
+                            "pyjit_trace_on_s": on_med,
+                            "pyjit_trace_off_s": off_med,
+                            "speedup_trace_on": b_med / on_med if on_med > 0 else 1.0,
+                            "speedup_trace_off": b_med / off_med if off_med > 0 else 1.0,
+                        }
+                item_stages = derived
+        for sname, sdata in item_stages.items():
             is_py = sname.startswith("python_") or "jinja2" in sname
             cpy_s = _pick_first_float(sdata, ("baseline_s", "main_bolt_s", "cpython_main_bolt_s", "cpython_316_s", "cpython_315_s"))
             on_s = float(sdata["pyjit_trace_on_s"])
@@ -1050,24 +1098,45 @@ def build_pyperformance(scratch: Path, iter_tag: str, asm_entries: dict[str, Any
     slower_rows = sorted([r for r in rows if r["speedup"] < 1.0], key=lambda r: r["speedup"])
 
     baseline_meta = mb_raw.get("metadata") or {}
-    baseline_date = str(baseline_meta.get("date") or "2026-12-16")[:10]
+    baseline_date = str(baseline_meta.get("date") or "2026-12-23")[:10]
+    baseline_cpu = str(baseline_meta.get("cpu_model_name") or "").strip()
+    baseline_compiler = str(baseline_meta.get("python_compiler") or "").strip()
+    is_iris_clang22 = "8462Y+" in baseline_cpu or "Clang 22" in baseline_compiler
+    if is_iris_clang22:
+        cpu_desc = baseline_cpu or "Intel(R) Xeon(R) Platinum 8462Y+"
+        pp_base_label = (
+            f"matched upstream CPython 3.16 main-bolt (3a440b65695, --with-tail-call-interp, "
+            f"Clang 22.1.8 + Full-LTO + PGO + BOLT 22 on Iris {cpu_desc})"
+        )
+        pp_base_short = "CPython 3.16 main-bolt (Clang 22, Iris)"
+        pp_base_group = "vs matched CPython 3.16 main-bolt (3a440b65695, Clang 22 + BOLT 22, Iris Xeon 8462Y+)"
+    else:
+        pp_base_label = f"frozen upstream CPython 3.16 main-bolt (3a440b65695, {mb_iter}, {baseline_date})"
+        pp_base_short = f"CPython 3.16 main-bolt ({mb_iter})"
+        pp_base_group = "vs frozen CPython 3.16 main-bolt (3a440b65695)"
+
+    skipped_notes = (
+        {"genshi": "genshi==0.7.7 fails identically on both upstream CPython 3.16 main-bolt and PyJIT 3.16."}
+        if not skipped
+        else {"fastapi_http": "Skipped on PyJIT: upstream pydantic-core 2.50.5 required vs ported 2.50.0. (genshi fails on both builds.)"}
+    )
 
     suite_obj = {
         "completed": len(rows),
         "total": len(mb_map),
-        "targets_completed": 95,
+        "targets_completed": 96 if not skipped else 95,
         "targets_total": 97,
         "skipped": skipped,
-        "skipped_notes": {
-            "fastapi_http": "Skipped on PyJIT: upstream pydantic-core 2.50.5 required vs ported 2.50.0. (genshi fails on both builds.)",
-        },
-        "baseline_label": f"frozen upstream CPython 3.16 main-bolt (3a440b65695, {mb_iter}, {baseline_date})",
-        "baseline_short": f"CPython 3.16 main-bolt ({mb_iter})",
+        "skipped_notes": skipped_notes,
+        "baseline_label": pp_base_label,
+        "baseline_short": pp_base_short,
         "baseline_col": "main-bolt",
-        "baseline_group": "vs frozen CPython 3.16 main-bolt (3a440b65695)",
+        "baseline_group": pp_base_group,
         "baseline_file": mb_path.name,
         "baseline_iter": mb_iter,
         "baseline_date": baseline_date,
+        "baseline_cpu": baseline_cpu,
+        "baseline_compiler": baseline_compiler,
         "candidate_file": tj_path.name,
         "geomean": geomean(speedups),
         "geomean_excluding_coverage": geomean(speedups_no_cov),
@@ -1583,20 +1652,51 @@ def build_site(
     container_same_base = r8_base_short == sc_base_short
     container_verif_base = r8_base_short if container_same_base else f"{r8_base_short} / {sc_base_short}"
 
+    is_iris_run = (
+        "8462Y+" in str(pyperf.get("baseline_cpu") or "")
+        or "Clang 22" in str(pyperf.get("baseline_compiler") or "")
+    )
+    if is_iris_run:
+        pp_a16_detail = (
+            f"Matched upstream CPython 3.16 main-bolt (3a440b65695, --with-tail-call-interp, "
+            f"Clang 22.1.8 + Full-LTO + PGO + BOLT 22 on Iris Xeon Platinum 8462Y+) — "
+            f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; "
+            f"{apps16['baseline_files']['main_bolt']} for Apps-16."
+        )
+        cpu_desc = (
+            "Paired same-worker on Iris Intel(R) Xeon(R) Platinum 8462Y+ (32 homogeneous workers, pinned non-overlapping cores) "
+            "for pyperformance & Apps-16; matched Iris binaries in Docker on isolated quiet CPU 15 (AMD Ryzen 7 3800X) for Real-8 & Showcase"
+        )
+        pyjit_build_desc = (
+            f"PyJIT 3.16 ({iter_tag}, {commit}) — NaN-boxed PyValue + Register-IR + Tier-1/2 Method-JIT + Trace-JIT "
+            f"(AlmaLinux 9 manylinux_2_34, Clang 22.1.8 Full-LTO + dual-mode PGO + BOLT 22)."
+        )
+    else:
+        pp_a16_detail = (
+            f"Frozen upstream CPython 3.16 main-bolt (3a440b65695, Clang 21.1.8 + Full-LTO + PGO + BOLT) — "
+            f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; {apps16['baseline_files']['main_bolt']} for Apps-16."
+        )
+        cpu_desc = "Isolated quiet CPU core (CPU 15, bench.slice, <15% host CPU gate, Ryzen 7 3800X)"
+        pyjit_build_desc = (
+            f"PyJIT 3.16 ({iter_tag}, {commit}) — NaN-boxed PyValue + Register-IR + Tier-1/2 Method-JIT + Trace-JIT "
+            f"(Clang + Full-LTO + PGO + BOLT -hugify)."
+        )
+
     method_baselines: list[dict[str, str]] = [
         {
             "label": "pyperformance & Apps-16 baseline",
-            "detail": (
-                f"Frozen upstream CPython 3.16 main-bolt (3a440b65695, Clang 21.1.8 + Full-LTO + PGO + BOLT) — "
-                f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; {apps16['baseline_files']['main_bolt']} for Apps-16."
-            ),
+            "detail": pp_a16_detail,
         },
         {
             "label": "Real-8 & Showcase baseline",
             "detail": (
-                f"{real8['baseline_label']} — used for Real-8 ({real8['candidate_file']}) and Showcase ({showcase['candidate_file']})."
-                if container_same_base
-                else f"Real-8: {real8['baseline_label']}; Showcase: {showcase['baseline_label']}."
+                f"{real8['baseline_label']} — matched Iris AlmaLinux 9 Clang 22.1.8 + BOLT 22 binaries in Docker on Ryzen 7 3800X CPU 15 for Real-8 ({real8['candidate_file']}) and Showcase ({showcase['candidate_file']})."
+                if (container_same_base and is_iris_run)
+                else (
+                    f"{real8['baseline_label']} — used for Real-8 ({real8['candidate_file']}) and Showcase ({showcase['candidate_file']})."
+                    if container_same_base
+                    else f"Real-8: {real8['baseline_label']}; Showcase: {showcase['baseline_label']}."
+                )
             ),
         },
     ]
@@ -1618,18 +1718,15 @@ def build_site(
             },
         },
         "methodology": {
-            "cpu": "Isolated quiet CPU core (CPU 15, bench.slice, <15% host CPU gate, Ryzen 7 3800X)",
+            "cpu": cpu_desc,
             "hashseed": "PYTHONHASHSEED=0",
             "baselines": method_baselines,
-            "baseline_main_bolt": (
-                f"Frozen upstream CPython 3.16 main-bolt (3a440b65695, Clang 21.1.8 + Full-LTO + PGO + BOLT) — "
-                f"{pyperf['baseline_file']} ({pyperf['baseline_date']}) for pyperformance; {apps16['baseline_files']['main_bolt']} for Apps-16."
-            ),
+            "baseline_main_bolt": pp_a16_detail,
             "baseline_315_bolt": (
                 f"{real8['baseline_label']} — used for Real-8 and Pure JIT Showcase."
             ),
             "baseline_default": f"Frozen CPython 3.16 GCC -O3 build ({apps16['baseline_files']['base_gcc']}, 14 common apps; missing _sqlite3/_bz2).",
-            "pyjit_build": f"PyJIT 3.16 ({iter_tag}, {commit}) — NaN-boxed PyValue + Register-IR + Tier-1/2 Method-JIT + Trace-JIT (Clang + Full-LTO + PGO + BOLT -hugify).",
+            "pyjit_build": pyjit_build_desc,
             "verification": f"3-way SHA-256 output digests verified across {container_verif_base}, PyJIT +Tr, and PyJIT -Tr on {real8['sha_verified']}/{real8['count']} Real-8 apps and {showcase['sha_verified']}/{showcase['count']} Showcase kernels.",
             "memory_summary": {
                 "real8_higher_count": sum(1 for d in real8_rss_deltas if d > 0),

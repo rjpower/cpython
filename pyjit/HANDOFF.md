@@ -80,7 +80,7 @@ T/int/merge-check.sh LABEL [mods]
 
 ## Containerized Ports Commands
 
-Full details and the 112-wheel inventory (plus 71 live `manylinux_2_34` R2 wheels incl. `coverage==7.3.2` at Iter 47 / `2009497d34e`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
+Full details and the 112-wheel inventory (plus 71 live `manylinux_2_34` R2 wheels incl. `coverage==7.3.2` & `7.18.0` at Iter 48 / `ca6a4c1d964`) live in [ports/README.md](ports/README.md) and [release/LAUNCH_CHECKLIST.md](release/LAUNCH_CHECKLIST.md).
 
 ```bash
 # Build minimal-privilege builder images (one-time)

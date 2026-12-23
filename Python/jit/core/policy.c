@@ -155,7 +155,8 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
     PyInterpreterState *interp = _PyInterpreterState_GET();
     int has_approved_repair =
         (exec->jit_unit != NULL &&
-         exec->jit_unit->stale_reason != _PyJIT_STALE_REASON_NONE) ||
+         (exec->jit_unit->stale_reason != _PyJIT_STALE_REASON_NONE ||
+          exec->jit_unit->tier == _PyJIT_TIER_BASELINE)) ||
         exec->jit_divert_repairs > 0;
     uint32_t cap = policy_exec_compile_cap(interp, exec, has_approved_repair);
     return exec->jit_compiles < cap;
@@ -206,12 +207,17 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 #define _PyJIT_SPEND_BACKSTOP_EXIT_HIGH   60ULL  /*  6.0% */
 
 /* Benefit-rate (callee/C-dominated) deferral thresholds: record one monotonic
- * timestamp once active heat reaches _PyJIT_RATE_PROBE_HEAT (256) and measure
- * ns_per_event across the remaining warmup window.  Call-bearing wrappers that
- * spend >= 15 us/event (tier 1) or >= 35 us/event (tier 2) are dominated by C
- * extensions or heavy callees and defer warmup + cap effort accordingly. */
+ * timestamp and entry-count snapshot once active heat reaches
+ * _PyJIT_RATE_PROBE_HEAT (256) on looping functions, and measure ns_per_event
+ * across the remaining warmup window ONLY when heat was overwhelmingly
+ * accumulated by in-invocation loop backedges (entries_delta <= 8 and
+ * backedge_delta >= 16 * max(entries_delta, 1)).  This prevents inter-call
+ * arrival gaps between separate invocations from falsely classifying hot
+ * pure-Python functions as C-dominated. */
 #define _PyJIT_RATE_PROBE_HEAT            256u
 #define _PyJIT_RATE_MIN_DELTA             128u
+#define _PyJIT_RATE_MAX_ENTRIES_DELTA     8u
+#define _PyJIT_RATE_MIN_BACKEDGE_RATIO    16u
 #define _PyJIT_CALLEE_SLOW_MED_NS         15000ULL
 #define _PyJIT_CALLEE_SLOW_HIGH_NS        35000ULL
 #define _PyJIT_CALLEE_SLOW_MED_MULT       4u
@@ -230,14 +236,20 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
 #define _PyJIT_DEMOTE_COOLDOWN_HEAT       16384
 #define _PyJIT_MAX_INLINED_MISS_REPAIRS   1u
 
-/* Effort-level post-expansion CFG block thresholds. */
+/* Effort-level size-stratified initial thresholds and post-expansion CFG
+ * block thresholds.  Large functions (>= 200 IR words or >= 512 expanded
+ * blocks) start at linear O(N) COMPACT effort on initial warmup and promote
+ * once to their steady-state Band-0 effort after proving sustained post-compile
+ * execution volume. */
+#define _PyJIT_GIANT_INIT_WORDS          200u
+#define _PyJIT_GIANT_INIT_BLOCKS         512u
 #define _PyJIT_EFFORT_LF_STORM_BLKS      96u
 #define _PyJIT_EFFORT_LF_NORMAL_BLKS    256u
 #define _PyJIT_EFFORT_LF_COMPACT_BLKS   448u
 #define _PyJIT_EFFORT_LOOP_STORM_BLKS   256u
 #define _PyJIT_EFFORT_LOOP_MED_BLKS     384u
 #define _PyJIT_EFFORT_LOOP_MED_COMPACT  896u
-#define _PyJIT_EFFORT_LOOP_NORMAL_BLKS 1600u
+#define _PyJIT_EFFORT_LOOP_NORMAL_BLKS 1024u
 #define _PyJIT_EFFORT_LOOP_COMPACT_BLKS 2048u
 #define _PyJIT_EFFORT_ALWAYS_COMPACT   2048u
 
@@ -245,14 +257,14 @@ _PyJitPolicy_CompilesLeft(const _PyCodeExec *exec)
  * compile time on large methods) so broad compile storms and giant functions
  * earn sustained execution before rebuilding while small/medium hot kernels
  * under healthy spend (spend == 0) stay responsive. */
-#define _PyJIT_RECOMP_LOOP_MIN_BLKS         1024u
+#define _PyJIT_RECOMP_LOOP_MIN_BLKS          512u
 #define _PyJIT_RECOMP_LOOP_STORM_MIN_BLKS    256u
 #define _PyJIT_RECOMP_LOOPFREE_MIN_BLKS      128u
 #define _PyJIT_RECOMP_HEAT_PER_BLK_LOOP       24ULL
 #define _PyJIT_RECOMP_HEAT_PER_BLK_LOOPFREE   48ULL
-#define _PyJIT_RECOMP_TIME_MIN_BLKS          512u
+#define _PyJIT_RECOMP_TIME_MIN_BLKS          384u
 #define _PyJIT_RECOMP_STORM_TIME_MIN_BLKS    256u
-#define _PyJIT_RECOMP_MIN_COST_US          12000u
+#define _PyJIT_RECOMP_MIN_COST_US           8000u
 #define _PyJIT_RECOMP_STORM_MIN_COST_US     8000u
 #define _PyJIT_RECOMP_HEAT_PER_US_LOOP         8ULL
 #define _PyJIT_RECOMP_HEAT_PER_US_LOOPFREE    24ULL
@@ -278,13 +290,19 @@ typedef struct {
 } JitInterpretSite;
 
 typedef struct {
+    uint32_t start_heat;
+    uint32_t start_entries;
+    PyTime_t start_ns;
+} JitWarmupWindow;
+
+typedef struct {
     uintptr_t exec_key;
     uint32_t  total_compile_us;
     uint32_t  last_compile_us;
     uint16_t  last_blocks;
     uint8_t   has_active_loop;   /* 0 = unknown, 1 = inactive, 2 = active */
     uint8_t   last_effort;
-    uint8_t   effort_promoted;   /* 1 once burst-downgraded unit promoted */
+    uint8_t   effort_promoted;   /* 1 once burst/size-downgraded unit promoted */
     uint8_t   interpret_repairs; /* bounded interpret-exit repairs granted */
     uint8_t   miss_repairs;      /* bounded miss repairs granted */
     uint8_t   divert_repairs;    /* bounded divert repairs granted */
@@ -297,8 +315,7 @@ typedef struct {
     uint64_t  downgrade_interp_compiles;
     uint32_t  active_repairable_hits;
     uint32_t  silenced_interpret_hits;
-    uint32_t  warmup_start_heat;
-    PyTime_t  warmup_start_ns;
+    JitWarmupWindow warmup_window;
     uint32_t  unrepaired_exits;
     uint32_t  exit_window_hits;
     PyTime_t  exit_window_start_ns;
@@ -468,6 +485,7 @@ policy_exec_compile_cap(const PyInterpreterState *interp,
 {
     int default_on = (interp != NULL &&
                       interp->ceval.jit_config.jit == _PyJIT_ON &&
+                      !interp->ceval.jit_config.jit_tier1_explicit &&
                       interp->ceval.jit_warmup >= _PyJIT_WARMUP);
     if (!default_on) {
         /* Test modes (jit=always or explicit low warmup) keep the full cap
@@ -478,16 +496,13 @@ policy_exec_compile_cap(const PyInterpreterState *interp,
     uint32_t spend = compile_spend_band(interp);
     int has_loop = exec_has_active_loop(interp, exec);
     if (spend >= 2u) {
-        if (has_loop) {
-            return allow_repair_reserve ? 3u : 2u;
-        }
         return allow_repair_reserve ? 2u : 1u;
     }
     if (spend >= 1u) {
         if (has_loop) {
-            return 3u;
+            return allow_repair_reserve ? 3u : 2u;
         }
-        return 2u;
+        return allow_repair_reserve ? 2u : 1u;
     }
     return allow_repair_reserve
         ? (_PyJIT_MAX_COMPILES_ON + 1u)
@@ -865,27 +880,88 @@ policy_exec_callee_slow_tier(const PyInterpreterState *interp,
     return ec != NULL ? ec->callee_slow_tier : 0u;
 }
 
-/* Measure ns_per_event across [ec->warmup_start_heat, exec->jit_heat] for a
- * call-bearing function and classify callee/C-extension dominance (0/1/2). */
+/* Anchor an in-invocation warmup sampling window on a cold looping function
+ * once heat crosses _PyJIT_RATE_PROBE_HEAT. */
+static void
+policy_warmup_window_start(JitCompileInvestment *ec, const _PyCodeExec *exec)
+{
+    if (ec == NULL || exec == NULL || !exec->jit_has_loop ||
+        ec->warmup_window.start_ns > 0)
+    {
+        return;
+    }
+    PyTime_t now_ns = 0;
+    if (PyTime_MonotonicRaw(&now_ns) == 0 && now_ns > 0) {
+        ec->warmup_window.start_ns = now_ns;
+        ec->warmup_window.start_heat = exec->jit_heat;
+        ec->warmup_window.start_entries = _PyJit_WarmupEntries(exec);
+    }
+}
+
+/* Return 1 only when [start_heat, jit_heat] was overwhelmingly accumulated by
+ * in-invocation loop backedges (low entry count, high backedge/entry ratio) so
+ * wall-clock elapsed_ns / delta_events reflects loop-body cost rather than
+ * inter-call arrival gaps spent in external callers. */
+static int
+policy_warmup_window_is_inloop(const _PyCodeExec *exec,
+                               const JitCompileInvestment *ec,
+                               uint64_t delta_events)
+{
+    if (exec == NULL || ec == NULL || !exec->jit_has_loop ||
+        ec->has_active_loop != 2u)
+    {
+        return 0;
+    }
+    uint32_t cur_entries = _PyJit_WarmupEntries(exec);
+    if (cur_entries < ec->warmup_window.start_entries) {
+        return 0;
+    }
+    uint32_t entries_delta = cur_entries - ec->warmup_window.start_entries;
+    if ((uint64_t)entries_delta > delta_events ||
+        entries_delta > _PyJIT_RATE_MAX_ENTRIES_DELTA)
+    {
+        return 0;
+    }
+    uint64_t backedge_delta = delta_events - (uint64_t)entries_delta;
+    uint64_t entry_denom = entries_delta > 0u ? (uint64_t)entries_delta : 1ULL;
+    return backedge_delta >= (uint64_t)_PyJIT_RATE_MIN_BACKEDGE_RATIO * entry_denom;
+}
+
+/* Measure ns_per_event across [start_heat, exec->jit_heat] for a call-bearing
+ * looping function and classify callee/C-extension dominance (0/1/2).  Always
+ * clears callee_slow_tier to 0 when the window was not in-invocation
+ * backedge-dominated so inter-call gaps never trigger false deferral. */
 static uint8_t
 policy_sample_callee_slow_tier(JitCompileInvestment *ec,
                                const _PyCodeExec *exec)
 {
-    if (ec == NULL || exec == NULL || !ec->has_call_sites ||
-        ec->warmup_start_ns <= 0 ||
-        exec->jit_heat < ec->warmup_start_heat + _PyJIT_RATE_MIN_DELTA)
-    {
-        return ec != NULL ? ec->callee_slow_tier : 0u;
-    }
-    PyTime_t now_ns = 0;
-    if (PyTime_MonotonicRaw(&now_ns) != 0 || now_ns <= ec->warmup_start_ns) {
+    if (ec == NULL || exec == NULL || !ec->has_call_sites || !exec->jit_has_loop) {
+        if (ec != NULL) {
+            ec->callee_slow_tier = 0u;
+        }
         return 0u;
     }
-    uint64_t delta_events = (uint64_t)(exec->jit_heat - ec->warmup_start_heat);
-    uint64_t elapsed_ns = (uint64_t)(now_ns - ec->warmup_start_ns);
+    if (ec->warmup_window.start_ns <= 0 ||
+        exec->jit_heat < ec->warmup_window.start_heat + _PyJIT_RATE_MIN_DELTA)
+    {
+        return ec->callee_slow_tier;
+    }
+    uint64_t delta_events = (uint64_t)(exec->jit_heat - ec->warmup_window.start_heat);
+    PyTime_t now_ns = 0;
+    if (PyTime_MonotonicRaw(&now_ns) != 0 || now_ns <= ec->warmup_window.start_ns) {
+        ec->callee_slow_tier = 0u;
+        return 0u;
+    }
+    int inloop = policy_warmup_window_is_inloop(exec, ec, delta_events);
+    uint64_t elapsed_ns = (uint64_t)(now_ns - ec->warmup_window.start_ns);
+    ec->warmup_window.start_ns = now_ns;
+    ec->warmup_window.start_heat = exec->jit_heat;
+    ec->warmup_window.start_entries = _PyJit_WarmupEntries(exec);
+    if (!inloop) {
+        ec->callee_slow_tier = 0u;
+        return 0u;
+    }
     uint64_t ns_per_event = elapsed_ns / delta_events;
-    ec->warmup_start_ns = now_ns;
-    ec->warmup_start_heat = exec->jit_heat;
     if (ns_per_event >= _PyJIT_CALLEE_SLOW_HIGH_NS) {
         ec->callee_slow_tier = 2u;
     }
@@ -1213,20 +1289,44 @@ effort_for_spend(uint32_t spend, int has_active_loop, uint32_t expanded_blocks)
     return _PyJIT_EFFORT_FULL;
 }
 
-_PyJitCompileEffort
-_PyJitPolicy_SelectEffort(const PyInterpreterState *interp,
-                          const _PyCodeExec *exec,
-                          uint32_t expanded_blocks,
-                          uint32_t loop_sites)
+typedef struct {
+    _PyJitCompileEffort selected;
+    _PyJitCompileEffort target;
+    uint8_t promotable;
+} JitEffortPlan;
+
+static inline int
+is_giant_initial_candidate(const _PyCodeExec *exec, uint32_t expanded_blocks)
 {
+    return (exec != NULL && exec->nwords >= _PyJIT_GIANT_INIT_WORDS) ||
+           expanded_blocks >= _PyJIT_GIANT_INIT_BLOCKS;
+}
+
+/* Unified two-stage effort planner shared by _PyJitPolicy_SelectEffort() and
+ * _PyJitPolicy_IsBurstDowngraded() so initial stratification, spend-band
+ * throttling, and promotion eligibility can never diverge. */
+static JitEffortPlan
+policy_plan_effort(const PyInterpreterState *interp,
+                   const _PyCodeExec *exec,
+                   uint32_t expanded_blocks,
+                   uint32_t loop_sites)
+{
+    JitEffortPlan plan = {
+        .selected = _PyJIT_EFFORT_FULL,
+        .target = _PyJIT_EFFORT_FULL,
+        .promotable = 0u,
+    };
     if (interp == NULL) {
-        return _PyJIT_EFFORT_FULL;
+        return plan;
     }
     /* Preserve full optimization under jit=always and custom test warmup
      * unless a synthetic CFG exceeds the giant-block ceiling. */
     if (!default_pressure_policy_active(interp)) {
-        return expanded_blocks >= _PyJIT_EFFORT_ALWAYS_COMPACT
+        _PyJitCompileEffort e = expanded_blocks >= _PyJIT_EFFORT_ALWAYS_COMPACT
             ? _PyJIT_EFFORT_COMPACT : _PyJIT_EFFORT_FULL;
+        plan.selected = e;
+        plan.target = e;
+        return plan;
     }
 
     int has_active_loop = (loop_sites > 0) &&
@@ -1234,16 +1334,42 @@ _PyJitPolicy_SelectEffort(const PyInterpreterState *interp,
     JitBudget *s = policy_spend_find(interp, 0);
     const JitCompileInvestment *ec = policy_exec_cost_lookup(s, exec, 0);
     uint8_t slow_tier = ec != NULL ? ec->callee_slow_tier : 0u;
+    _PyJitCompileEffort target = apply_callee_effort_cap(
+        effort_for_spend(0u, has_active_loop, expanded_blocks), slow_tier);
+    plan.target = target;
+
     if (ec != NULL && ec->effort_promoted) {
-        /* A unit that earned one-time promotion from a burst downgrade gets
-         * its healthy band-0 effort (still respecting callee-slow caps). */
-        return apply_callee_effort_cap(
-            effort_for_spend(0u, has_active_loop, expanded_blocks), slow_tier);
+        /* A unit that earned one-time promotion from a burst or giant-initial
+         * downgrade gets its healthy band-0 effort (respecting slow caps). */
+        plan.selected = target;
+        return plan;
     }
 
     uint32_t spend = compile_spend_band(interp);
-    return apply_callee_effort_cap(
+    _PyJitCompileEffort selected = apply_callee_effort_cap(
         effort_for_spend(spend, has_active_loop, expanded_blocks), slow_tier);
+    if (is_giant_initial_candidate(exec, expanded_blocks) &&
+        selected > _PyJIT_EFFORT_COMPACT)
+    {
+        /* Stratify large methods to fast linear COMPACT first; promote once
+         * to target effort only if post-compile execution proves steady-state
+         * volume. */
+        selected = _PyJIT_EFFORT_COMPACT;
+    }
+    plan.selected = selected;
+    plan.promotable = (selected < target &&
+                       expanded_blocks < _PyJIT_EFFORT_ALWAYS_COMPACT)
+        ? 1u : 0u;
+    return plan;
+}
+
+_PyJitCompileEffort
+_PyJitPolicy_SelectEffort(const PyInterpreterState *interp,
+                          const _PyCodeExec *exec,
+                          uint32_t expanded_blocks,
+                          uint32_t loop_sites)
+{
+    return policy_plan_effort(interp, exec, expanded_blocks, loop_sites).selected;
 }
 
 int
@@ -1259,27 +1385,24 @@ _PyJitPolicy_IsBurstDowngraded(const PyInterpreterState *interp,
     {
         return 0;
     }
+    JitEffortPlan plan = policy_plan_effort(interp, exec, expanded_blocks,
+                                            loop_sites);
+    if (!plan.promotable || effort >= plan.target) {
+        return 0;
+    }
     JitBudget *s = policy_spend_find(interp, 1);
     JitCompileInvestment *ec = policy_exec_cost_lookup(s, exec, 1);
     if (ec != NULL && ec->effort_promoted) {
         return 0;
     }
-    uint8_t slow_tier = ec != NULL ? ec->callee_slow_tier : 0u;
-    int has_active_loop = (loop_sites > 0) &&
-                          exec_has_active_loop(interp, exec);
-    _PyJitCompileEffort band0 = apply_callee_effort_cap(
-        effort_for_spend(0u, has_active_loop, expanded_blocks), slow_tier);
-    if (effort < band0) {
-        if (s != NULL && ec != NULL) {
-            /* Record the storm window and post-compile interpreter count so
-             * BURST_PROMOTE refuses to thrash while the same storm is still
-             * actively compiling other functions. */
-            ec->downgrade_storm_id = s->storm_window_id;
-            ec->downgrade_interp_compiles = interp->ceval.jit_compiles + 1ULL;
-        }
-        return 1;
+    if (s != NULL && ec != NULL) {
+        /* Record the storm window and post-compile interpreter count so
+         * BURST_PROMOTE refuses to thrash while the same storm is still
+         * actively compiling other functions. */
+        ec->downgrade_storm_id = s->storm_window_id;
+        ec->downgrade_interp_compiles = interp->ceval.jit_compiles + 1ULL;
     }
-    return 0;
+    return 1;
 }
 
 /* ---- Unified CompileInvestment recompile arbiter ---- */
@@ -1650,16 +1773,17 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                 return _PyJIT_RECOMP_DENY;
             }
             /* Prevent downgrade -> promote thrash inside an active storm:
-             * refuse promotion while in severe Band 2, or while in Band 1 and
-             * other functions are still actively compiling in the same storm
-             * window.  Once compilation settles (0 intervening compiles) or
-             * steady-state work amortizes spend back to Band 0, allow one
-             * bounded promotion to FULL. */
+             * refuse promotion while in severe Band 2, refuse giant-function
+             * promotion while in Band 1+, and refuse promotion while other
+             * functions are still actively compiling in the same storm window.
+             * Once compilation settles or steady-state work amortizes spend
+             * back to Band 0, allow one bounded promotion to target effort. */
             if (spend >= 2u ||
                 (spend >= 1u &&
-                 s != NULL &&
-                 ec->downgrade_storm_id == s->storm_window_id &&
-                 interp->ceval.jit_compiles > ec->downgrade_interp_compiles))
+                 (is_giant_initial_candidate(exec, (uint32_t)ec->last_blocks) ||
+                  (s != NULL &&
+                   ec->downgrade_storm_id == s->storm_window_id &&
+                   interp->ceval.jit_compiles > ec->downgrade_interp_compiles))))
             {
                 if (backoff_out != NULL) {
                     *backoff_out = _PyJIT_EFFORT_PROMOTE_HEAT;
@@ -1704,7 +1828,8 @@ _PyJitPolicy_MethodWarmup(const PyInterpreterState *interp,
 _PyJitMethodDecision
 _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
                            const PyCodeObject *co,
-                           _PyCodeExec *exec)
+                           _PyCodeExec *exec,
+                           int is_entry)
 {
     const _PyJitConfig *cfg = &interp->ceval.jit_config;
     uint64_t pkey = interp->ceval.jit_policy_gen;
@@ -1722,6 +1847,9 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (has_pep523_eval_hook(interp)) {
         if (exec->jit_heat < UINT32_MAX) {
             ++exec->jit_heat;
+        }
+        if (exec->jit_unit == NULL && exec->jit_has_loop && is_entry) {
+            _PyJit_RecordWarmupEntry(exec);
         }
         if ((exec->jit_lower_flags &
              (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
@@ -1762,6 +1890,9 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (exec->jit_heat < UINT32_MAX) {
         ++exec->jit_heat;
     }
+    if (unit == NULL && exec->jit_has_loop && is_entry) {
+        _PyJit_RecordWarmupEntry(exec);
+    }
     if ((exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
         _PyEXEC_F_FAST_LOWERED)
     {
@@ -1786,6 +1917,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
             return _PyJIT_DECISION_STAY;
         }
         exec->jit_heat = 0;
+        _PyJit_ResetWarmupEntries(exec);
         exec->jit_tier2_countdown = 0;
         exec->jit_policy_gen = 0;
         return _PyJIT_DECISION_COMPILE_T1;
@@ -1795,19 +1927,14 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     }
     uint32_t threshold = _PyJitPolicy_MethodWarmup(interp, co);
     int use_rate_probe =
-        unit == NULL && exec->jit_compiles == 0 && threshold != UINT32_MAX &&
+        unit == NULL && exec->jit_compiles == 0 && exec->jit_has_loop &&
+        threshold != UINT32_MAX &&
         default_pressure_policy_active(interp) &&
         co != NULL && (co->co_flags & CO_OPTIMIZED) != 0;
     if (use_rate_probe && exec->jit_heat >= _PyJIT_RATE_PROBE_HEAT) {
         JitBudget *s = policy_spend_find(interp, 1);
         JitCompileInvestment *ec = policy_exec_cost_lookup(s, exec, 1);
-        if (ec != NULL && ec->warmup_start_ns <= 0) {
-            PyTime_t now_ns = 0;
-            if (PyTime_MonotonicRaw(&now_ns) == 0 && now_ns > 0) {
-                ec->warmup_start_ns = now_ns;
-                ec->warmup_start_heat = exec->jit_heat;
-            }
-        }
+        policy_warmup_window_start(ec, exec);
     }
     if (threshold != UINT32_MAX &&
         default_pressure_policy_active(interp) &&
@@ -1859,6 +1986,7 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         }
     }
     exec->jit_heat = 0;
+    _PyJit_ResetWarmupEntries(exec);
     exec->jit_policy_gen = 0;
     return _PyJIT_DECISION_COMPILE_T2;
 }
@@ -1878,7 +2006,9 @@ _PyJitPolicy_AcceptCompileEstimate(PyInterpreterState *interp,
     if (ec != NULL) {
         ec->has_active_loop = est->active_loop_headers > 0 ? 2u : 1u;
         ec->has_call_sites = est->call_sites > 0 ? 1u : 0u;
-        if (default_pressure_policy_active(interp) && ec->has_call_sites) {
+        if (default_pressure_policy_active(interp) &&
+            ec->has_call_sites && ec->has_active_loop == 2u)
+        {
             (void)policy_sample_callee_slow_tier(ec, exec);
         }
         else {
@@ -1899,6 +2029,7 @@ _PyJitPolicy_AcceptCompileEstimate(PyInterpreterState *interp,
         }
     }
     exec->jit_heat = 0;
+    _PyJit_ResetWarmupEntries(exec);
     exec->jit_policy_gen = 0;
     return 1;
 }

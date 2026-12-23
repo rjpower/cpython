@@ -241,7 +241,7 @@ extern obj.ExactRangeIter(%v: B)
             "_PyObject_IsUniquelyReferenced. Establishes obj.IsExact(v, range_iterator).",
     contract: "Reads the type and the count: no memory, no failure.");
 
-pure extern val.CursorIsVacant(%c: B)
+pure extern val.CursorIsVacant(%c: Maybe<B>)
   -> Bool
   effects()
   c _PyRop_CursorIsVacant as bool
@@ -1514,7 +1514,7 @@ arm py.ForIter.Gen split in_place
   exits(enter, raise, miss)
 {
 ^entry outline:
-  %pair_cursor_v = frame.Use pair.cursor : B
+  %pair_cursor_v = frame.Use pair.cursor : Maybe<B>
   %cursor_is_vacant = val.CursorIsVacant %pair_cursor_v : Bool
   cf.Check %cursor_is_vacant
   %pair_receiver_v = frame.Use pair.receiver : B
@@ -1798,7 +1798,7 @@ arm py.ForIter.DictItemIter split
   exits(next, branch, miss, raise)
 {
 ^entry:
-  %pair_cursor_v = frame.Use pair.cursor : B
+  %pair_cursor_v = frame.Use pair.cursor : Maybe<B>
   %cursor_is_vacant = val.CursorIsVacant %pair_cursor_v : Bool
   cf.Check %cursor_is_vacant
   %a0 = frame.Use pair.receiver : B
@@ -1822,7 +1822,7 @@ arm py.ForIter.Slot split
   exits(next, branch, miss, raise, redirect)
 {
 ^entry:
-  %pair_cursor_v = frame.Use pair.cursor : B
+  %pair_cursor_v = frame.Use pair.cursor : Maybe<B>
   %cursor_is_vacant = val.CursorIsVacant %pair_cursor_v : Bool
   cf.Check %cursor_is_vacant
   %pair_receiver_v = frame.Use pair.receiver : B

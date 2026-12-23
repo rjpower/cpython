@@ -1348,27 +1348,39 @@ _PyRop_ForIterLateExit(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyInstr *site, PyValueBorrow receiver, PyValue value)
 {
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
-    if (!Py_UNLIKELY(exec->observe != NULL &&
-                     (_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_EVENTS) != 0))
-    {
-        PyValue_XCLOSE(value);
-        return 0;
+    int was_observed = Py_UNLIKELY(
+        exec->observe != NULL &&
+        (_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_EVENTS) != 0);
+    if (!was_observed) {
+        frame->instr_ptr = site;
+        _PyValue_XCloseDraining(value);
+        /* Closing a generator's StopIteration return value may run __del__
+         * and dynamically arm BRANCH_RIGHT on this ForIter site. */
+        exec = _PyFrame_Exec(frame);
+        if (!Py_UNLIKELY(
+                exec->observe != NULL &&
+                (_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_EVENTS) != 0))
+        {
+            return 0;
+        }
     }
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(*site));
     _PyInstr *next = site + 1 + _PyIR_FormatDistance(fmt, *site);
     frame->instr_ptr = site;
     frame->return_pc = next;
-    int stop_res = _PyIR_ObserveStopIteration(
-        tstate, frame, site, next, receiver, PyValue_Borrow(value));
-    PyObject *error = stop_res < 0 ? PyErr_GetRaisedException() : NULL;
-    PyValue_XCLOSE(value);
-    if (stop_res < 0) {
-        PyErr_SetRaisedException(error);
-        return -1;
-    }
-    if (stop_res > 0) {
-        frame->return_pc = frame->instr_ptr;
-        return 1;
+    if (was_observed) {
+        int stop_res = _PyIR_ObserveStopIteration(
+            tstate, frame, site, next, receiver, PyValue_Borrow(value));
+        PyObject *error = stop_res < 0 ? PyErr_GetRaisedException() : NULL;
+        _PyValue_XCloseDraining(value);
+        if (stop_res < 0) {
+            PyErr_SetRaisedException(error);
+            return -1;
+        }
+        if (stop_res > 0) {
+            frame->return_pc = frame->instr_ptr;
+            return 1;
+        }
     }
     _PyIRObserverResult br = _PyIR_ObserveCommittedBranch(
         tstate, frame, site, site, next,

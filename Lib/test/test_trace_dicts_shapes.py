@@ -255,13 +255,17 @@ class ShapesAndAttrWriteTraceTests(unittest.TestCase):
                         self.y = 1
 
             def write_replace(items):
-                for idx, o in enumerate(items):
+                idx = 0
+                for o in items:
                     o.x = idx
+                    idx += 1
                 return sum(o.x for o in items)
 
             def write_add(items):
-                for idx, o in enumerate(items):
+                idx = 0
+                for o in items:
                     o.tag = idx
+                    idx += 1
                 return sum(o.tag for o in items)
 
             objs = [Node(0, i % 2 == 0) for i in range(200)]
@@ -296,13 +300,17 @@ class ShapesAndAttrWriteTraceTests(unittest.TestCase):
                     self.v = v
 
             def write_v_comb(items):
-                for idx, o in enumerate(items):
+                idx = 0
+                for o in items:
                     o.v = idx
+                    idx += 1
                 return sum(o.v for o in items)
 
             def write_v_split(items):
-                for idx, o in enumerate(items):
+                idx = 0
+                for o in items:
                     o.v = idx
+                    idx += 1
                 return sum(o.v for o in items)
 
             comb = []

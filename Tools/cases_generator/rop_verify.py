@@ -331,6 +331,31 @@ def is_nonnull_word_type(t: Type | None) -> bool:
     return isinstance(t, HandleType) and t.handle in (Handle.B, Handle.O)
 
 
+def arg_is_statically_present(w: Walk, st: State, arg: str | None) -> bool:
+    """Whether SSA value `arg` is statically guaranteed present (non-NULL) by
+    its definition or parameter declaration, without bypassing `local`'s
+    `select(bound)` requirement or `Maybe<...>` checks."""
+    if arg is None:
+        return False
+    canon = st.canonical(arg)
+    t = w.operands.get(canon)
+    if t is not None:
+        if w.family is None:
+            return is_nonnull_word_type(t) or (isinstance(t, HandleType) and is_source(t))
+        return isinstance(t, HandleType) and is_source(t) and canon != "local"
+    let = w.lets.get(canon)
+    if let is not None:
+        if let.value.callee == "frame.Use":
+            return False
+        return is_nonnull_word_type(let.type)
+    # Block parameter of a non-optional B/O type (e.g. from val.Unwrap / case payload)
+    for b in w.blocks.values():
+        for p in b.params:
+            if p.name == canon:
+                return is_nonnull_word_type(p.type)
+    return False
+
+
 def handle_of(t: Type) -> Handle | None:
     if isinstance(t, WrapType) and t.wrap == Wrap.Maybe:
         t = t.arg
@@ -1680,7 +1705,7 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
         if not st.has(FactT(f.fact, f.type_arg, subjects)):
             if (f.fact == rop_facts.PRESENT and len(f.subjects) == 1
                     and f.subjects[0] in params
-                    and is_nonnull_word_type(params[f.subjects[0]][0].type)):
+                    and arg_is_statically_present(w, st, params[f.subjects[0]][1])):
                 continue
             shown = fact_text(f.fact, f.type_arg, (
                 expr_text(exprs[list(params).index(s)]) if s in params else s

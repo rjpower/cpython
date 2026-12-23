@@ -3067,6 +3067,217 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
     return 0;
 }
 
+/* Detect a clean Retire.Close prefix on temp `dst_slot` at the start of `rb`:
+ *   [only pure core.Frame/core.Thread/core.Const prelude]
+ *   k_ld:    %ld = frame.LoadSlot[dst_slot] %frame
+ *   k_clr:   frame.WriteSlot[dst_slot] %frame, #0
+ *   k_close: own.Close %ld
+ * with zero guards or effects before k_close and %ld used only by k_close.
+ * If matched, sets *out_k_close and *out_has_tail and returns 1. */
+static int
+mj_match_retire_close_prefix(const MJBlock *rb, uint16_t dst_slot,
+                             uint32_t *out_k_close, int *out_has_tail)
+{
+    const _PyJitIR *ir = rb->ir;
+    if (ir == NULL || ir->nins < 3 || ir->nhomes != 0 || ir->nreleases != 0 ||
+        rb->is_cold || rb->term != MJ_TERM_JUMP || rb->succ[0] < 0 ||
+        rb->fast_drain_after || rb->has_fast_ret != 0 ||
+        rb->fast_t2_bid >= 0 || rb->viter_mat_id >= 0 ||
+        rb->viter_hdr_id >= 0 || rb->nsunk_copies != 0)
+    {
+        return 0;
+    }
+    uint32_t k_ld = UINT32_MAX;
+    uint32_t k_clr = UINT32_MAX;
+    uint32_t k_close = UINT32_MAX;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            return 0;
+        }
+        if (_PyJitOp_IsBlockPrelude(ins->op)) {
+            continue;
+        }
+        int sl = -1;
+        if (mj_is_cur_frame_slot_load(ir, ins, &sl) && sl == (int)dst_slot &&
+            k_ld == UINT32_MAX && k_clr == UINT32_MAX)
+        {
+            k_ld = k;
+            continue;
+        }
+        if (mj_is_cur_frame_slot_store(ir, ins, &sl) && sl == (int)dst_slot &&
+            k_ld != UINT32_MAX && k_clr == UINT32_MAX)
+        {
+            _PyJitRef cv = _PyJitIR_Operands(ir, ins)[1];
+            if (cv < k && ir->ins[cv].op == _PyJIT_OP_core_Const &&
+                ir->ins[cv].imm == 0)
+            {
+                k_clr = k;
+                continue;
+            }
+            return 0;
+        }
+        if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1 &&
+            k_ld != UINT32_MAX && k_clr != UINT32_MAX &&
+            _PyJitIR_Operands(ir, ins)[0] == (_PyJitRef)k_ld)
+        {
+            k_close = k;
+            break;
+        }
+        return 0;
+    }
+    if (k_close == UINT32_MAX) {
+        return 0;
+    }
+    /* Ensure %ld has no use after k_close, and any instruction after k_close
+     * only depends on ops > k_close or re-emittable core.Frame/Thread/Const. */
+    int has_tail = 0;
+    for (uint32_t k = k_close + 1; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op != _PyJIT_OP_core_Const || ins->snap != _PyJIT_NO_SNAP) {
+            has_tail = 1;
+        }
+        JitUseIter uit;
+        JitUse u;
+        _PyJitUseIter_Init(&uit, ir, k);
+        while (_PyJitUseIter_Next(&uit, &u)) {
+            if (u.value <= k_close) {
+                uint16_t uop = ir->ins[u.value].op;
+                if (u.value == k_ld || !_PyJitOp_IsBlockPrelude(uop)) {
+                    return 0;
+                }
+            }
+        }
+    }
+    if (mj_ref_used_by_term(rb, (_PyJitRef)k_ld)) {
+        return 0;
+    }
+    *out_k_close = k_close;
+    *out_has_tail = has_tail;
+    return 1;
+}
+
+/* Split `ret_bid` right after `k_close` so `ret_bid` keeps the cold-fallback
+ * Retire.Close prefix (jumping to `tail_bid`) and `tail_bid` holds all suffix
+ * instructions, guards, close_ips, and optional body gate. Returns tail_bid or
+ * -1 on failure. */
+static int32_t
+mj_split_retire_close_tail(MJMethod *m, int32_t ret_bid, uint32_t ret_w,
+                           uint32_t k_close)
+{
+    int32_t tail_bid = _PyMethodJit_NewBlock(m, -1, 0);
+    if (tail_bid < 0) {
+        return -1;
+    }
+    MJBlock *rb = &m->blocks[ret_bid];
+    MJBlock *tb = &m->blocks[tail_bid];
+    _PyJitIR *old_ir = rb->ir;
+    uint32_t old_n = old_ir->nins;
+    _PyJitIR *tir = tb->ir;
+    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
+    if (map == NULL) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < old_n; i++) {
+        map[i] = _PyJIT_NO_REF;
+    }
+    /* Re-emit any core.Frame/Thread/Const from [0..k_close] used by suffix. */
+    for (uint32_t k = k_close + 1; k < old_n; k++) {
+        JitUseIter uit;
+        JitUse u;
+        _PyJitUseIter_Init(&uit, old_ir, k);
+        while (_PyJitUseIter_Next(&uit, &u)) {
+            if (u.value <= k_close && map[u.value] == _PyJIT_NO_REF) {
+                _PyJitIns copy = old_ir->ins[u.value];
+                _PyJitRef dummy = 0;
+                map[u.value] = _PyJitIR_Emit(tir, &copy, &dummy);
+                if (map[u.value] == _PyJIT_NO_REF || tir->error) {
+                    return -1;
+                }
+            }
+        }
+    }
+    for (uint32_t k = k_close + 1; k < old_n; k++) {
+        const _PyJitIns *ins = &old_ir->ins[k];
+        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
+        _PyJitRef na[_PyJIT_MAX_ARGS];
+        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
+            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
+        }
+        _PyJitIns copy = *ins;
+        if (copy.keeper < old_n) {
+            copy.keeper = map[copy.keeper];
+        }
+        map[k] = _PyJitIR_Emit(tir, &copy, na);
+        if (map[k] == _PyJIT_NO_REF || tir->error) {
+            return -1;
+        }
+    }
+    /* Move guards/snapshots (all occur after k_close) to tail_bid. */
+    tb->guard_targets = rb->guard_targets;
+    tb->nguards = rb->nguards;
+    tb->guards_cap = rb->guards_cap;
+    tir->snaps = old_ir->snaps;
+    tir->nsnaps = old_ir->nsnaps;
+    tir->snaps_cap = old_ir->snaps_cap;
+    rb->guard_targets = NULL;
+    rb->nguards = 0;
+    rb->guards_cap = 0;
+    old_ir->snaps = NULL;
+    old_ir->nsnaps = 0;
+    old_ir->snaps_cap = 0;
+
+    /* Partition close_ips between prefix (<= k_close) and tail (> k_close). */
+    uint16_t ntail_ci = 0;
+    for (uint16_t i = 0; i < rb->nclose_ips; i++) {
+        if (rb->close_ips[i].ins_idx > k_close) {
+            ntail_ci++;
+        }
+    }
+    if (ntail_ci > 0) {
+        MJCloseIp *tci = _PyJitZone_Alloc(&m->zone, (size_t)ntail_ci * sizeof(MJCloseIp));
+        if (tci == NULL) {
+            return -1;
+        }
+        uint16_t w_t = 0;
+        uint16_t w_r = 0;
+        for (uint16_t i = 0; i < rb->nclose_ips; i++) {
+            if (rb->close_ips[i].ins_idx > k_close) {
+                tci[w_t] = rb->close_ips[i];
+                tci[w_t].ins_idx = (uint16_t)map[rb->close_ips[i].ins_idx];
+                w_t++;
+            }
+            else {
+                rb->close_ips[w_r++] = rb->close_ips[i];
+            }
+        }
+        rb->nclose_ips = w_r;
+        tb->close_ips = tci;
+        tb->nclose_ips = w_t;
+        tb->close_ips_cap = ntail_ci;
+    }
+
+    /* Move body gate to tail_bid so both cold (ret_bid) and hot (ret1_bid)
+     * paths pass through it cleanly after Retire.Close has cleared dst_slot. */
+    if (rb->has_body_gate) {
+        tb->has_body_gate = 1;
+        tb->py_word = (int32_t)ret_w;
+        rb->has_body_gate = 0;
+    }
+    else {
+        tb->py_word = rb->py_word;
+    }
+    tb->no_ext_entry = 1;
+    tb->term = MJ_TERM_JUMP;
+    tb->succ[0] = rb->succ[0];
+
+    /* Truncate ret_bid IR to [0..k_close] and link to tail_bid. */
+    old_ir->nins = k_close + 1;
+    rb->term = MJ_TERM_JUMP;
+    rb->succ[0] = tail_bid;
+    return tail_bid;
+}
+
 static int
 mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
                            int16_t *fc_s0, int16_t *fc_s1,
@@ -3090,7 +3301,82 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     uint8_t direct_ret1 = ((int)dst_slot >= nfixed &&
                            (m->words[call_w] & IR_F_LOCAL_A) == 0) ? 1 : 0;
     int32_t ret1_bid;
-    if (direct_ret1) {
+
+    /* Discarded call result fast path: when a temp-slot fast_call returns
+     * straight into Retire.Close on dst_slot, pass RAX via tpl_slot directly to
+     * own.Close, avoiding Frame.slots[dst_slot] store + reload + zero-clear
+     * while keeping Frame.slots[dst_slot] == 0 for any __del__ observer. */
+    uint32_t rc_k_close = 0;
+    int rc_has_tail = 0;
+    int can_discard_ret = 0;
+    if (direct_ret1 && !has_u2 && !m->blocks[bi].u.dispatch.tail_tuple2 &&
+        ret_w < m->nwords &&
+        m->winfo[ret_w].handler == ROP_HANDLER_Retire_Close &&
+        !m->winfo[ret_w].needs_gate &&
+        mj_match_retire_close_prefix(&m->blocks[ret_bid], dst_slot,
+                                     &rc_k_close, &rc_has_tail))
+    {
+        if (!m->blocks[ret_bid].has_body_gate ||
+            (rc_has_tail && m->blocks[ret_bid].py_word == (int32_t)ret_w))
+        {
+            can_discard_ret = 1;
+        }
+    }
+    if (can_discard_ret) {
+        if (*fc_s0 < 0) {
+            int16_t s = mj_alloc_codegen_tpl_slot(m, tpl_used, tpl_mask_ready);
+            if (s < 0) {
+                can_discard_ret = 0;
+            }
+            else {
+                *fc_s0 = s;
+            }
+        }
+    }
+    if (can_discard_ret) {
+        /* Copy exact own.Close flags and close_ip metadata before any split. */
+        int64_t close_imm = m->blocks[ret_bid].ir->ins[rc_k_close].imm;
+        MJCloseIp close_ip_rec = {0};
+        int has_close_ip = 0;
+        for (uint16_t ci = 0; ci < m->blocks[ret_bid].nclose_ips; ci++) {
+            if (m->blocks[ret_bid].close_ips[ci].ins_idx == rc_k_close) {
+                close_ip_rec = m->blocks[ret_bid].close_ips[ci];
+                has_close_ip = 1;
+                break;
+            }
+        }
+        int32_t cont_bid = rc_has_tail
+            ? mj_split_retire_close_tail(m, ret_bid, ret_w, rc_k_close)
+            : m->blocks[ret_bid].succ[0];
+        if (cont_bid < 0) {
+            return -1;
+        }
+        ret1_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        if (ret1_bid < 0) {
+            return -1;
+        }
+        MJBlockEmit dbe;
+        _PyMethodJit_BeInit(&dbe, m, ret1_bid, ret_w, MJ_FRAME_LIVE, NULL);
+        _PyJitRef rv = _PyMethodJit_BeLoadTpl(&dbe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
+        _PyMethodJit_BeClose(&dbe, rv);
+        if (m->failed) {
+            return -1;
+        }
+        MJBlock *db = &m->blocks[ret1_bid];
+        uint32_t ck = db->ir->nins - 1;
+        db->ir->ins[ck].imm = close_imm;
+        if (has_close_ip && db->nclose_ips > 0) {
+            db->close_ips[db->nclose_ips - 1] = close_ip_rec;
+            db->close_ips[db->nclose_ips - 1].ins_idx = (uint16_t)ck;
+        }
+        db->no_ext_entry = 1;
+        db->term = MJ_TERM_JUMP;
+        db->succ[0] = cont_bid;
+        db->annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
+        m->dead_stores_elided += 2;
+        direct_ret1 = 0;
+    }
+    else if (direct_ret1) {
         /* Temp dst_slot is guaranteed NULL and never pinned: store RAX directly
          * in emit_fast_call_post_ret_raw with zero tpl spill/reload or Close. */
         ret1_bid = ret_bid;

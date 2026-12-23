@@ -204,8 +204,7 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
     if (cur_init_in != NULL) {
         *cur_init_in = (MJDomInitSet){0};
     }
-    int is_fc_r = (ro_slots != 0 && fc != NULL && fc->is_fc_ret != NULL &&
-                   fc->is_fc_ret[bi]);
+    int is_fc_r = (fc != NULL && fc->is_fc_ret != NULL && fc->is_fc_ret[bi]);
     if (dt->is_must_ext[bi] && !is_fc_r) {
         mj_dom_seed_entry_facts(m, dt, bi, cur_in);
         return;
@@ -562,7 +561,11 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         }
     }
     MJFcMap fc = {0};
-    if (ro_slots != 0) {
+    int want_fc = (m->tier != MJ_TIER_BASELINE &&
+                   (ro_slots != 0 ||
+                    m->compile_globals != NULL ||
+                    m->compile_builtins != NULL));
+    if (want_fc) {
         mj_dom_collect_fc_edges(m, &dt, &fc);
     }
 
@@ -659,7 +662,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 if (m->tier != MJ_TIER_BASELINE) {
                     slot_rc_mask = mj_dom_compute_rc_slot_mask(m, &dt);
                 }
-                if (ro_slots != 0) {
+                if (want_fc) {
                     mj_dom_collect_fc_edges(m, &dt, &fc);
                 }
                 converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, br_idx, br_out,
@@ -711,7 +714,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         }
     }
 
-    if (converged) {
+    if (converged && m->nsites == 0) {
         int retire_inlined = mj_inline_hot_retire_fixed(
             m, &dt, in_f, used_cross, &any_cross);
         if (retire_inlined < 0) {

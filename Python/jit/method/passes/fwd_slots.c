@@ -448,6 +448,162 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
     return changed;
 }
 
+/* Elide adjacent intra-block temp-slot WriteSlot -> LoadSlot -> WriteSlot(#0)
+ * -> own.Close (Retire.Close) sequences when the temp slot (s >= nfixed) is
+ * proven known-zero before the store and no guard, own.Close, raising op, or
+ * frame-slot observer/writer intervenes. Transfers ownership of the stored
+ * value directly into own.Close while keeping Frame.slots[s] == 0 throughout. */
+static int
+mj_find_writeslot_retire_close(const MJBlock *b, uint32_t k, int sl,
+                               uint32_t *out_ld, uint32_t *out_clr,
+                               uint32_t *out_close)
+{
+    const _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    uint32_t k_ld = UINT32_MAX;
+    uint32_t k_clr = UINT32_MAX;
+    uint32_t k_close = UINT32_MAX;
+
+    for (uint32_t j = k + 1; j < nins; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        if (ji->snap != _PyJIT_NO_SNAP) {
+            return 0;
+        }
+        if (ji->op == _PyJIT_OP_own_Close && ji->nargs == 1) {
+            if (k_ld != UINT32_MAX && k_clr != UINT32_MAX &&
+                _PyJitIR_Operands(ir, ji)[0] == (_PyJitRef)k_ld)
+            {
+                k_close = j;
+                break;
+            }
+            return 0;
+        }
+        int jsl = -1;
+        if (mj_is_cur_frame_slot_load(ir, ji, &jsl)) {
+            if (jsl == sl) {
+                if (k_ld != UINT32_MAX || k_clr != UINT32_MAX) {
+                    return 0;
+                }
+                k_ld = j;
+            }
+            continue;
+        }
+        if (mj_is_cur_frame_slot_store(ir, ji, &jsl)) {
+            if (jsl != sl) {
+                continue;
+            }
+            _PyJitRef cv = _PyJitIR_Operands(ir, ji)[1];
+            if (k_ld != UINT32_MAX && k_clr == UINT32_MAX &&
+                cv < j && ir->ins[cv].op == _PyJIT_OP_core_Const &&
+                ir->ins[cv].imm == 0)
+            {
+                k_clr = j;
+                continue;
+            }
+            return 0;
+        }
+        if (mj_is_frame_slot_addr(ji) ||
+            _PyJitOp_IsRawMem(ji->op) ||
+            _PyMethodEffects_OpMayObserveFrameSlots(ji) ||
+            _PyMethodEffects_InsMayWriteFrameSlots(ir, ji))
+        {
+            return 0;
+        }
+        const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
+        if (jinfo->lowering != _PyJIT_LOWER_MACHINE ||
+            (jinfo->effects & ~_PyJIT_EFFECT_reads) != 0)
+        {
+            return 0;
+        }
+    }
+    if (k_close == UINT32_MAX || mj_ref_used_by_term(b, (_PyJitRef)k_ld)) {
+        return 0;
+    }
+    int ld_uses = 0;
+    for (uint32_t j = k_ld + 1; j < nins && ld_uses <= 1; j++) {
+        JitUseIter uit;
+        JitUse u;
+        _PyJitUseIter_Init(&uit, ir, j);
+        while (_PyJitUseIter_Next(&uit, &u)) {
+            if (u.value == (_PyJitRef)k_ld) {
+                ld_uses++;
+            }
+        }
+    }
+    if (ld_uses != 1) {
+        return 0;
+    }
+    *out_ld = k_ld;
+    *out_clr = k_clr;
+    *out_close = k_close;
+    return 1;
+}
+
+static int
+mj_elide_writeslot_retire_close(MJMethod *m, MJBlock *b, int nfixed,
+                                const uint64_t kz_in[2])
+{
+    _PyJitIR *ir = b->ir;
+    uint32_t nins = ir->nins;
+    if (nins < 4) {
+        return 0;
+    }
+    uint64_t kz[2] = { kz_in[0], kz_in[1] };
+    int changed = 0;
+
+    for (uint32_t k = 0; k < nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        int sl = -1;
+        if (mj_is_cur_frame_slot_store(ir, ins, &sl) &&
+            sl >= nfixed && sl < MJ_DEAD_STORE_SLOTS &&
+            (kz[sl >> 6] & (UINT64_C(1) << (sl & 63))) != 0)
+        {
+            _PyJitRef res = _PyJitIR_Operands(ir, ins)[1];
+            uint32_t k_ld = 0, k_clr = 0, k_close = 0;
+            if (res < k && ir->ins[res].rep == _PyJIT_REP_WORD &&
+                mj_find_writeslot_retire_close(b, k, sl, &k_ld, &k_clr, &k_close))
+            {
+                ir->operands[ir->ins[k_close].args] = res;
+                mj_erase_ins(ir, k);
+                mj_erase_ins(ir, k_ld);
+                mj_erase_ins(ir, k_clr);
+                m->dead_stores_elided += 2;
+                b->annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
+                changed = 1;
+                /* Slot sl remained 0; do not clear kz bit for k. */
+                continue;
+            }
+        }
+        _PyMethodOpt_KnownZeroTransferIns(ir, &ir->ins[k], nfixed, kz);
+    }
+    return changed;
+}
+
+/* Quick syntactic pre-check: return 1 if block `b` contains any temp-slot
+ * WriteSlot followed by an own.Close, avoiding ComputeKnownZero on blocks
+ * that cannot match mj_elide_writeslot_retire_close. */
+static int
+mj_block_has_temp_writeslot_close(const MJBlock *b, int nfixed)
+{
+    const _PyJitIR *ir = b->ir;
+    int saw_temp_store = 0;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (!saw_temp_store) {
+            int sl = -1;
+            if (mj_is_cur_frame_slot_store(ir, ins, &sl) &&
+                sl >= nfixed && sl < MJ_DEAD_STORE_SLOTS)
+            {
+                saw_temp_store = 1;
+            }
+        }
+        else if (ins->op == _PyJIT_OP_own_Close) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int
 _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
 {
@@ -456,6 +612,13 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
         return 0;
     }
     int nfixed = _PyCode_IRFixed(m->code);
+    const _PyCodeIR *cir = _PyCode_IR(m->code);
+    int nslots = (cir != NULL) ? (int)cir->nslots : 0;
+    if (nslots > MJ_DEAD_STORE_SLOTS) {
+        nslots = MJ_DEAD_STORE_SLOTS;
+    }
+    uint64_t (*kz_in)[2] = NULL;
+    int kz_computed = 0;
     uint64_t lmask_lo = (nfixed >= 64) ? ~0ULL
         : (nfixed <= 0 ? 0ULL : ((UINT64_C(1) << nfixed) - 1ULL));
     uint64_t lmask_hi = (nfixed <= 64) ? 0ULL
@@ -469,6 +632,23 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
         int has_frame_store = 0;
         int bchg = mj_forward_block_frame_slots(m, b, lmask_lo, lmask_hi,
                                                 &has_frame_store);
+        if (has_frame_store && nfixed < nslots && reach != NULL &&
+            mj_block_has_temp_writeslot_close(b, nfixed))
+        {
+            if (!kz_computed) {
+                int32_t w0_entry = (m->nwords > 0 && m->winfo[0].is_head && m->winfo[0].lowered)
+                    ? m->winfo[0].entry_block : -1;
+                const MJDomTree *dt = (ctx->valid_an & MJ_AN_DOM) ? &ctx->dt : NULL;
+                kz_in = _PyMethodOpt_ComputeKnownZero(
+                    m, reach, m->nblocks, w0_entry, dt, nfixed, nslots);
+                kz_computed = 1;
+            }
+            if (kz_in != NULL &&
+                mj_elide_writeslot_retire_close(m, b, nfixed, kz_in[bi]))
+            {
+                bchg = 1;
+            }
+        }
         if (mj_simplify_block_patterns(m, b)) {
             bchg = 1;
         }

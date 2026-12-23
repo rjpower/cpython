@@ -377,6 +377,18 @@ _PyMethodJit_BeConst(MJBlockEmit *be, uint8_t rep, int64_t val)
     if (rep == _PyJIT_REP_NONE || rep == _PyJIT_REP_ANY) {
         rep = _PyJIT_REP_I64;
     }
+    const _PyJitIR *ir = be_block(be)->ir;
+    uint32_t n = ir->nins;
+    uint32_t lo = (n > 64u) ? (n - 64u) : 0u;
+    for (uint32_t k = n; k-- > lo; ) {
+        const _PyJitIns *ins = &ir->ins[k];
+        if (ins->op == _PyJIT_OP_core_Const && ins->rep == rep &&
+            ins->imm == val && ins->snap == _PyJIT_NO_SNAP &&
+            mj_const_origin(ins) == MJ_CONST_IMMEDIATE)
+        {
+            return (_PyJitRef)k;
+        }
+    }
     return ebb_emit_raw(be, _PyJitB_core_Const(val), rep);
 }
 
@@ -621,6 +633,41 @@ be_try_fold_const_op(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_t field,
         int64_t out = 0;
         if (all_const && _PyJitFold_EvalPureOp(op, cv, nargs, &out)) {
             return _PyMethodJit_BeConst(be, rep, out);
+        }
+        /* Reassociate integer Add(Add(x, c1), c2) -> Add(x, c1 + c2),
+         * collapsing module/global dict-entry offset arithmetic into one op. */
+        if (op == _PyJIT_OP_arith_Add && nargs == 2 &&
+            (rep == _PyJIT_REP_I64 || rep == _PyJIT_REP_SIZE))
+        {
+            for (int ci = 0; ci < 2; ci++) {
+                _PyJitRef cref = args[ci];
+                _PyJitRef oref = args[1 - ci];
+                if (cref < ir->nins && oref < ir->nins &&
+                    ir->ins[cref].op == _PyJIT_OP_core_Const &&
+                    ir->ins[oref].op == _PyJIT_OP_arith_Add &&
+                    ir->ins[oref].nargs == 2 && ir->ins[oref].rep == rep)
+                {
+                    const _PyJitRef *oa = _PyJitIR_Operands(ir, &ir->ins[oref]);
+                    int inner_ci = -1;
+                    if (oa[1] < oref && ir->ins[oa[1]].op == _PyJIT_OP_core_Const) {
+                        inner_ci = 1;
+                    }
+                    else if (oa[0] < oref && ir->ins[oa[0]].op == _PyJIT_OP_core_Const) {
+                        inner_ci = 0;
+                    }
+                    if (inner_ci >= 0) {
+                        _PyJitRef base = oa[1 - inner_ci];
+                        int64_t sum = (int64_t)((uint64_t)ir->ins[oa[inner_ci]].imm +
+                                                (uint64_t)ir->ins[cref].imm);
+                        if (sum == 0) {
+                            return base;
+                        }
+                        _PyJitRef new_c = _PyMethodJit_BeConst(be, ir->ins[cref].rep, sum);
+                        _PyJitRef na[2] = {base, new_c};
+                        return _PyMethodJit_BeEmitOp(be, op, rep, field, imm, na, 2);
+                    }
+                }
+            }
         }
     }
 

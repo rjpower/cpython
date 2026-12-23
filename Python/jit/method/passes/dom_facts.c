@@ -153,6 +153,11 @@ void
 mj_dom_make_fc_tentative(MJDomFacts *f, uint64_t ro_slots)
 {
     MJDomFacts out = {0};
+    /* Frame.funcobj, Function.globals, and Function.builtins are immutable for
+     * the lifetime of the live caller frame across any Python call; only dict
+     * contents (globals_valid_ok / builtins_valid_ok) are invalidated. */
+    out.globals_checked = f->globals_checked;
+    out.builtins_checked = f->builtins_checked;
     out.slot_is_obj = f->slot_is_obj & ro_slots;
     uint64_t has = out.slot_is_obj;
     for (uint8_t i = 0; i < f->nobj; i++) {

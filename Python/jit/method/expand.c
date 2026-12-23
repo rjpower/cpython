@@ -1182,7 +1182,12 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
                 nlive++;
             }
         }
-        if (nlive > 16) {
+        /* For loop-containing methods, Return.Empty outside loops runs once per
+         * call; use the compact _PyRop_RetireFixed helper (with pruned hwm) when
+         * > 1 local is live instead of inlining a burst of own.Close diamonds. */
+        int max_inline_live =
+            (wc->m->nsites > 0 && !wc->m->winfo[wc->w].in_loop) ? 1 : 16;
+        if (nlive > max_inline_live) {
             can_inline = 0;
         }
     }
@@ -1866,9 +1871,11 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
     }
     if (!guarded && a->kind == _PyJIT_TPLARG_FB &&
         wc->m->tier == MJ_TIER_OPT &&
+        !be_block(be)->is_cold &&
         op->aux != _PyJIT_FIELD_AttrEntry_class_value)
     {
         int h = wc->m->winfo[wc->w].handler;
+        int arm = _PyIR_DeclaredArm(h);
         int is_shape_get = (h == ROP_HANDLER_GetAttr_Shape ||
                             h == ROP_HANDLER_GetAttr_Shape_TL);
         int is_shape_set = (h == ROP_HANDLER_AttrWrite_Shape ||
@@ -1876,13 +1883,45 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
                             h == ROP_HANDLER_AttrWrite_Shape_TT);
         int is_shape_add = (h == ROP_HANDLER_AttrWrite_ShapeAdd ||
                             h == ROP_HANDLER_AttrWrite_ShapeAdd_LL);
-        if (is_shape_get || is_shape_set || is_shape_add) {
+        int is_mod_attr = (arm == ROP_HANDLER_GetAttr_Module ||
+                           arm == ROP_HANDLER_GetMethod_Module);
+        int is_glob_read = (arm == ROP_HANDLER_GlobalRead_Module ||
+                            arm == ROP_HANDLER_GlobalRead_Builtin);
+        if (is_shape_get || is_shape_set || is_shape_add || is_mod_attr) {
             const _PyFbHeader *fb = word_fb_entry(wc);
             if (fb != NULL && fb->kind == FB_ATTR) {
                 const _PyFbAttr *afb = (const _PyFbAttr *)fb;
-                int valid = (afb->type_version != 0 && afb->shape != 0 &&
+                int valid = 0;
+                if (is_mod_attr) {
+                    /* Soundness: hot path still guards IsObject, PyModule_Type,
+                     * DictKeys.version == keys_version (non-zero monotonic tag
+                     * invalidated on any key layout change/delete/insert/resize),
+                     * offset < dk_nentries, and val.Present. */
+                    valid = (afb->dict_version != 0);
+                }
+                else {
+                    valid = (afb->type_version != 0 && afb->shape != 0 &&
                              (!is_shape_get || afb->read_kind == _Py_FB_READ_SHAPE) &&
                              (!is_shape_add || afb->shape_to != 0));
+                }
+                int64_t cval = 0;
+                if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, h, &cval)) {
+                    wc_def_val(wc, be, op->dst,
+                               _PyMethodJit_BeConst(be, op->rep, cval));
+                    return wc->m->failed ? -1 : 0;
+                }
+            }
+        }
+        else if (is_glob_read) {
+            const _PyFbHeader *fb = word_fb_entry(wc);
+            if (fb != NULL && fb->kind == FB_GLOBAL) {
+                const _PyFbGlobal *gfb = (const _PyFbGlobal *)fb;
+                /* Soundness: hot path still guards DictKeys.version against
+                 * globals_version (and builtins_version for Builtin arm),
+                 * index < dk_nentries, and val.Present. */
+                int valid = (gfb->globals_version != 0 &&
+                             (arm != ROP_HANDLER_GlobalRead_Builtin ||
+                              gfb->builtins_version != 0));
                 int64_t cval = 0;
                 if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, h, &cval)) {
                     wc_def_val(wc, be, op->dst,
@@ -5214,6 +5253,9 @@ typedef struct {
     Py_ssize_t baked_ndefaults;
     int first_default;
     uint16_t def_mask;
+    uint16_t def_const_mask;
+    uint16_t def_immortal_mask;
+    int64_t def_const_val[16];
     int nkw_defs;
     int64_t kw_val_off[16];
     int kw_dst_slot[16];
@@ -5341,6 +5383,8 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
     Py_ssize_t baked_ndefaults = 0;
     int first_default = 0;
     uint16_t def_mask = plan->default_mask;
+    uint16_t def_const_mask = 0;
+    uint16_t def_immortal_mask = 0;
     if (def_mask != 0) {
         if (plan->need == 0 || plan->need > cco->co_argcount ||
             live_func == NULL || live_func->func_defaults == NULL ||
@@ -5358,6 +5402,22 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
             if (s < first_default || s >= cco->co_argcount ||
                 (filled_mask & (1u << s))) {
                 return 0;
+            }
+            /* Under the Function.version guard, func_defaults is an immutable
+             * tuple with fixed size and elements (Objects/funcobject.c clears
+             * func_version under StopTheWorld in every setter). Bake uncounted
+             * / immortal defaults directly as constants so we skip both the
+             * Tuple.items load and own.Dup. */
+            PyValueBorrow dv = PyTuple_GET_VALUE(live_func->func_defaults,
+                                                 s - first_default);
+            if (PyValue_IsNull(dv) || !PyValue_IsObject(dv)) {
+                def_const_mask |= (uint16_t)(1u << s);
+                out->def_const_val[s] = (int64_t)_PyValue_Word(dv);
+            }
+            else if (_Py_IsImmortal(PyValue_AsKnownObjectBorrow(dv))) {
+                def_const_mask |= (uint16_t)(1u << s);
+                def_immortal_mask |= (uint16_t)(1u << s);
+                out->def_const_val[s] = (int64_t)_PyValue_Word(dv);
             }
             filled_mask |= (uint16_t)(1u << s);
         }
@@ -5434,6 +5494,8 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
     out->baked_ndefaults = baked_ndefaults;
     out->first_default = first_default;
     out->def_mask = def_mask;
+    out->def_const_mask = def_const_mask;
+    out->def_immortal_mask = def_immortal_mask;
     out->nkw_defs = nkw_defs;
     return 1;
 }
@@ -5485,36 +5547,30 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
         }
     }
 
-    _PyJitRef zptr = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_PTR, 0);
     _PyJitRef defs_ptr = _PyJIT_NO_REF;
-    if (pc->def_mask != 0) {
+    /* Soundness: Objects/funcobject.c (func_set_defaults, PyFunction_SetDefaults,
+     * func_set_kwdefaults, PyFunction_SetKwDefaults) all call func_clear_version
+     * under StopTheWorld before replacing func_defaults / func_kwdefaults.
+     * Thus Function.version == pc->fver already guarantees func_defaults is
+     * non-NULL with exact Tuple.size == baked_ndefaults, and func_kwdefaults is
+     * non-NULL. Only load func_defaults when a mortal default needs runtime Dup. */
+    if ((pc->def_mask & (uint16_t)~pc->def_const_mask) != 0) {
         defs_ptr = _PyMethodJit_BeLoadAtOff(
             ebb_be, fn_obj, (int64_t)offsetof(PyFunctionObject, func_defaults),
             _PyJIT_REP_PTR);
-        _PyJitRef defs_nn = _PyMethodJit_BeEmitBinop(
-            ebb_be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, defs_ptr, zptr);
-        if (_PyMethodJit_BeEmitGuard(ebb_be, defs_nn, fallback_bid) < 0) {
-            return -1;
-        }
-        _PyJitRef defs_sz = _PyMethodJit_BeLoadFieldCached(
-            ebb_be, defs_ptr, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_I64, -1);
-        _PyJitRef defs_sz_ok = _PyMethodJit_BeEmitBinop(
-            ebb_be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, defs_sz,
-            _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_I64, (int64_t)pc->baked_ndefaults));
-        if (_PyMethodJit_BeEmitGuard(ebb_be, defs_sz_ok, fallback_bid) < 0) {
-            return -1;
-        }
     }
 
     if (pc->nkw_defs > 0) {
+        _PyJitRef zptr = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_PTR, 0);
         _PyJitRef kwd_ptr = _PyMethodJit_BeLoadAtOff(
             ebb_be, fn_obj, (int64_t)offsetof(PyFunctionObject, func_kwdefaults),
             _PyJIT_REP_PTR);
-        _PyJitRef kwd_nn = _PyMethodJit_BeEmitBinop(
-            ebb_be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, kwd_ptr, zptr);
-        if (_PyMethodJit_BeEmitGuard(ebb_be, kwd_nn, fallback_bid) < 0) {
-            return -1;
-        }
+        /* Dict contents remain mutable in place, so keep Dict.values == NULL and
+         * DictKeys.version == baked_kwver. Because every delete/pop/clear/insert
+         * on a combined unicode dict clears dk_version = 0 (or swaps ma_keys to
+         * Py_EMPTY_KEYS whose dk_version == 1 != baked_kwver), matching
+         * baked_kwver guarantees every compiled-present entry stays non-NULL
+         * while dynamic loads pick up in-place value updates. */
         _PyJitRef kwd_vals = _PyMethodJit_BeLoadFieldCached(
             ebb_be, kwd_ptr, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
         _PyJitRef kwd_comb = _PyMethodJit_BeEmitBinop(
@@ -5535,11 +5591,6 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
         for (int ki = 0; ki < pc->nkw_defs; ki++) {
             out_kw_vals[ki] = _PyMethodJit_BeLoadAtOff(
                 ebb_be, kkeys_ptr, pc->kw_val_off[ki], _PyJIT_REP_WORD);
-            _PyJitRef present = _PyMethodJit_BeEmitUnary(
-                ebb_be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, out_kw_vals[ki]);
-            if (_PyMethodJit_BeEmitGuard(ebb_be, present, fallback_bid) < 0) {
-                return -1;
-            }
         }
     }
 
@@ -5634,10 +5685,19 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
     if (pc.def_mask != 0) {
         for (unsigned int bm = pc.def_mask; bm; bm &= bm - 1) {
             int s = __builtin_ctz(bm);
-            int idx = s - pc.first_default;
-            _PyJitRef dv = _PyMethodJit_BeLoadFieldCached(
-                ebb_be, defs_ptr, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD, (int64_t)idx);
-            dv = _PyMethodJit_BeDup(ebb_be, dv);
+            _PyJitRef dv;
+            if ((pc.def_const_mask & (1u << s)) != 0) {
+                MJConstOrigin origin = (pc.def_immortal_mask & (1u << s))
+                    ? MJ_CONST_IMMORTAL : MJ_CONST_IMMEDIATE;
+                dv = _PyMethodJit_BeConstOrigin(
+                    ebb_be, _PyJIT_REP_WORD, pc.def_const_val[s], origin);
+            }
+            else {
+                int idx = s - pc.first_default;
+                dv = _PyMethodJit_BeLoadFieldCached(
+                    ebb_be, defs_ptr, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD, (int64_t)idx);
+                dv = _PyMethodJit_BeDup(ebb_be, dv);
+            }
             _PyMethodJit_BeInitField(
                 ebb_be, child, _PyJIT_FIELD_Frame_slots, (int64_t)s, dv);
         }
@@ -6147,6 +6207,126 @@ prescan_method_expansion(const MJMethod *m, int is_baseline,
     *out_hot_yields = n_hot_yields;
 }
 
+static void
+mj_expand_compact_dead_consts(MJMethod *m)
+{
+    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        MJBlock *b = &m->blocks[bi];
+        _PyJitIR *ir = b->ir;
+        if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
+            continue;
+        }
+        uint32_t nins = ir->nins;
+        uint32_t uses_s[256];
+        uint8_t dead_s[256];
+        _PyJitRef map_s[256];
+        uint32_t *uses = (nins <= 256u)
+            ? uses_s : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint32_t));
+        uint8_t *dead = (nins <= 256u)
+            ? dead_s : _PyJitZone_Alloc(&m->zone, (size_t)nins);
+        _PyJitRef *map = (nins <= 256u)
+            ? map_s : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(_PyJitRef));
+        if (uses == NULL || dead == NULL || map == NULL) {
+            continue;
+        }
+        memset(uses, 0, (size_t)nins * sizeof(uint32_t));
+        memset(dead, 0, (size_t)nins);
+        MJTermUseIter tit = mj_term_uses(b);
+        _PyJitRef tr;
+        while (mj_term_use_next(&tit, &tr)) {
+            if (tr < nins) {
+                uses[tr]++;
+            }
+        }
+        for (uint32_t k = 0; k < nins; k++) {
+            JitUseIter uit;
+            JitUse u;
+            _PyJitUseIter_Init(&uit, ir, k);
+            while (_PyJitUseIter_Next(&uit, &u)) {
+                if (u.value < nins) {
+                    uses[u.value]++;
+                }
+            }
+        }
+        uint32_t ndead = 0;
+        for (uint32_t k = nins; k-- > 0; ) {
+            if (uses[k] != 0) {
+                continue;
+            }
+            const _PyJitIns *ins = &ir->ins[k];
+            if (ins->snap != _PyJIT_NO_SNAP || ins->own != _PyJIT_OWN_NONE) {
+                continue;
+            }
+            int removable = (ins->op == _PyJIT_OP_core_Const);
+            if (!removable) {
+                const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+                removable = (info->lowering == _PyJIT_LOWER_MACHINE &&
+                             ins->rep != _PyJIT_REP_NONE &&
+                             !_PyJitOp_IsBlockPrelude(ins->op) &&
+                             ins->op != _PyJIT_OP_core_Slot &&
+                             !_PyJitOp_IsDceRoot(ins->op) &&
+                             !_PyJitOp_IsRc(ins->op) &&
+                             (info->effects & ~_PyJIT_EFFECT_reads) == 0);
+            }
+            if (!removable) {
+                continue;
+            }
+            dead[k] = 1;
+            ndead++;
+            JitUseIter uit;
+            JitUse u;
+            _PyJitUseIter_Init(&uit, ir, k);
+            while (_PyJitUseIter_Next(&uit, &u)) {
+                if (u.value < nins && uses[u.value] > 0) {
+                    uses[u.value]--;
+                }
+            }
+        }
+        if (ndead == 0) {
+            continue;
+        }
+        uint32_t w_ins = 0;
+        uint32_t w_op = 0;
+        for (uint32_t k = 0; k < nins; k++) {
+            if (dead[k]) {
+                map[k] = _PyJIT_NO_REF;
+                continue;
+            }
+            _PyJitIns ins = ir->ins[k];
+            uint32_t old_args = ins.args;
+            ins.args = w_op;
+            for (int a = 0; a < ins.nargs; a++) {
+                _PyJitRef ref = ir->operands[old_args + (uint32_t)a];
+                ir->operands[w_op++] = (ref < nins) ? map[ref] : ref;
+            }
+            if (ins.keeper < nins) {
+                ins.keeper = map[ins.keeper];
+            }
+            map[k] = (_PyJitRef)w_ins;
+            ir->ins[w_ins++] = ins;
+        }
+        ir->nins = w_ins;
+        ir->noperands = w_op;
+        _PyJitRef *trefs[MJ_MAX_TERM_REFS];
+        int nt = mj_block_term_refs(b, trefs);
+        for (int i = 0; i < nt; i++) {
+            if (*trefs[i] < nins) {
+                *trefs[i] = map[*trefs[i]];
+            }
+        }
+        uint16_t w_ci = 0;
+        for (uint16_t i = 0; i < b->nclose_ips; i++) {
+            uint16_t old_idx = b->close_ips[i].ins_idx;
+            if (old_idx < nins && map[old_idx] != _PyJIT_NO_REF) {
+                b->close_ips[w_ci] = b->close_ips[i];
+                b->close_ips[w_ci].ins_idx = (uint16_t)map[old_idx];
+                w_ci++;
+            }
+        }
+        b->nclose_ips = w_ci;
+    }
+}
+
 int
 _PyMethodJit_ExpandMethod(MJMethod *m)
 {
@@ -6166,7 +6346,7 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
      * per-site BTB prediction and avoid tpl spill/reload overhead while
      * large / high-multiplicity functions still get full I-cache compaction. */
     m->enable_shared_ret_tails = (!is_baseline &&
-        (n_hot_ret_empty >= 5 || (n_hot_ret_empty >= 3 && m->nwords >= 96)))
+        (n_hot_ret_empty >= 3 || (n_hot_ret_empty >= 2 && m->nwords >= 48)))
         ? 1 : 0;
     m->compact_unpack = (unpack_elems_total > MJ_UNPACK_INLINE_BUDGET) ? 1 : 0;
     m->local_read_mask = (m->compact_unpack || unpack_elems_total > (uint32_t)MJ_UNPACK_SINGLE_INLINE_MAX)
@@ -6370,6 +6550,9 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             return -1;
         }
     }
+    /* Compact dead core.Const / dead pure ops emitted during template
+     * expansion and EBB folding before any optimization pass runs. */
+    mj_expand_compact_dead_consts(m);
     return 0;
 }
 

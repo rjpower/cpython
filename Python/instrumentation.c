@@ -1940,6 +1940,41 @@ error:
         phase == 0 ? _PY_IR_STEP_ERROR_PRE : _PY_IR_STEP_ERROR_POST};
 }
 
+/* When a committed branch or jump callback raises without redirecting the
+ * frame, match upstream INSTRUMENTED_JUMP by attributing the error to the
+ * branch destination.  If PyJIT elided an intermediate source-only instruction
+ * (such as `pass` or a standalone `try:` NOP) on `(from, to, edge)`, record
+ * that first elided instruction's exception handler so unwinding matches
+ * CPython bytecode's exact `_dest`. */
+static void
+record_branch_dest_source_error(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                                _PyInstr *site, _PyInstr *next, int edge)
+{
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    int from = instr_offset(frame, site);
+    int to = dest_offset(frame, next);
+    _PyIRObservationMap map = observation_map(code);
+    for (uint32_t j = 0; j < map.nrecords; j++) {
+        _PyIRObservationEvent ev;
+        _PyIRObservation_Event(&map, j, &ev);
+        if (ev.from == from && ev.to == to && ev.edge == edge) {
+            _PyExceptionHandler handler = {
+                .exc_slot = ev.exc_slot,
+                .handler = ev.handler,
+                .recipe = ev.recipe,
+                .handled = ev.handler >= 0,
+                .lasti = ev.lasti,
+            };
+            _PyEval_RecordSourceError(tstate, frame, handler);
+            if (frame->frame_obj != NULL) {
+                frame->frame_obj->f_source_event_error = (int)j;
+                frame->frame_obj->f_lineno = ev.line;
+            }
+            return;
+        }
+    }
+}
+
 _PyIRObserverResult
 _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyInstr *site, _PyInstr *reported_source, _PyInstr *next, int event, int edge)
@@ -1958,7 +1993,15 @@ _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       PyValue_FromInt64(event_dest_offset(code, instr_offset(frame, reported_source), dest_offset(frame, next), event))};
     if (call_instrumentation_vector_context(site, tstate, event, frame,
                                             reported_source, 3, args, &context)) {
-        return (_PyIRObserverResult){-1, frame->instr_ptr};
+        /* Match upstream INSTRUMENTED_JUMP: when a committed branch or jump
+         * callback raises without redirecting the frame, attribute the error
+         * to the destination word (`next`, or the first elided source-only
+         * instruction on the edge) rather than the branch source. */
+        if (observer_redirected(frame, before)) {
+            return (_PyIRObserverResult){-1, frame->instr_ptr};
+        }
+        record_branch_dest_source_error(tstate, frame, site, next, edge);
+        return (_PyIRObserverResult){-1, next};
     }
     if (observer_redirected(frame, before)) {
         return (_PyIRObserverResult){1, frame->instr_ptr};
@@ -2056,7 +2099,9 @@ _Py_call_instrumentation_jump(
         ObserverRedirectState before = observer_redirect_state(frame);
         int err = call_instrumentation_vector(instr, tstate, event, frame, src, 3, args);
         if (err) {
-            return (_PyIRObserverResult){-1, NULL};
+            _PyInstr *err_pc = observer_redirected(frame, before)
+                               ? frame->instr_ptr : dest;
+            return (_PyIRObserverResult){-1, err_pc};
         }
         if (observer_redirected(frame, before)) {
             return (_PyIRObserverResult){1, frame->instr_ptr};

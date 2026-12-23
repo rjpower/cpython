@@ -2898,6 +2898,7 @@ rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyBindPlan plan;
     const _PyBindPlan *planned = &plan;
     if (dict_items == NULL && fb->h.kind == FB_CALL &&
+        _PyFunction_IsVersionValid(fb->func_version) &&
         fb->func_version == callee_code->co_version &&
         fb->plan.positional == count &&
         !!(fb->plan.flags & _Py_CALL_BIND_LEAD) == lead &&

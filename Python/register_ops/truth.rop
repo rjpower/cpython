@@ -22,12 +22,13 @@ point py.BranchTruth.Kept(current, target, clear) keep(value) spent() defs();
 point py.BranchTruth.Failed(current, site, pending) keep() spent(value) defs();
 
 // A branch event's callback failed: the operand was retired before the event,
-// except where a keep mode jumps
-point py.BranchTruth.Event(current, site, pending) keep() spent(value) defs();
+// except where a keep mode jumps.  The event left the error origin (the
+// destination, or a callback's redirect) in frame->instr_ptr.
+point py.BranchTruth.Event(current, left, pending) keep() spent(value) defs();
 
-point py.BranchTruth.KeptEvent(current, site, pending) keep(value) spent() defs();
+point py.BranchTruth.KeptEvent(current, left, pending) keep(value) spent() defs();
 
-point py.BranchNone.Event(current, site, pending) keep() spent(value) defs();
+point py.BranchNone.Event(current, left, pending) keep() spent(value) defs();
 
 point py.BranchNone.Jumped(current, target, clear) keep() spent(value) defs();
 
@@ -1328,7 +1329,7 @@ arm py.BranchNone.Observed split observes
 
 point py.Jump.PollFailed(current, site, pending) keep() spent() defs();
 
-point py.Jump.EventFailed(current, site, pending) keep() spent() defs();
+point py.Jump.EventFailed(current, left, pending) keep() spent() defs();
 
 // The word's JUMP event, which a callback may raise from or move the frame
 extern frame.JumpEvent(%t: Thread, %f: Frame, %at: Site)

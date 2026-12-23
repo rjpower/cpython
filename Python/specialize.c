@@ -1117,7 +1117,8 @@ _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorr
         PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
         uint32_t func_version = _PyFunction_GetVersionForCurrentState((PyFunctionObject *)func);
         if (_PySpec_FunctionSignature(code) == SIMPLE_SIGNATURE && code->co_argcount == 2 &&
-            _PySpec_PrepareFunctionForInline(code) && func_version != 0 &&
+            _PySpec_PrepareFunctionForInline(code) &&
+            _PyFunction_IsVersionValid(func_version) &&
             tp_version != 0 && tp_version == fb->lhs_version &&
             fb->rhs_version != 0 && fb->rhs_version == fb_type_version(tr))
         {

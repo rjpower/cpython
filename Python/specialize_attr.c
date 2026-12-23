@@ -580,7 +580,7 @@ specialize_property_load(_PyFbAttr *fb, PyObject *descr, unsigned int tp_version
     }
 #endif
     uint32_t func_version = _PySpec_FunctionGetVersion(fget_obj, IR_FAMILY_GetAttr);
-    if (func_version == 0) {
+    if (!_PyFunction_IsVersionValid(func_version)) {
         return -1;
     }
     fb->type_version = tp_version;
@@ -642,7 +642,7 @@ specialize_getattribute_load(_PyFbAttr *fb, PyObject *descr,
         return -1;
     }
     uint32_t version = _PySpec_FunctionGetVersion(descr, IR_FAMILY_GetAttr);
-    if (version == 0) {
+    if (!_PyFunction_IsVersionValid(version)) {
         return -1;
     }
     /* Don't specialize if PEP 523 is active */

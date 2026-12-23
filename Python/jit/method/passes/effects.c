@@ -415,6 +415,12 @@ mj_ins_is_owned_ssa_barrier(const _PyJitIR *ir, uint32_t k)
     if (ins->op == _PyJIT_OP_own_Close) {
         return 1;
     }
+    if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs >= 1) {
+        _PyJitRef val = _PyJitIR_Operands(ir, ins)[0];
+        if (val < k && _PyMethodEffects_RefCarriesOwned(ir, val)) {
+            return 1;
+        }
+    }
     if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
         ins->field < _PyJIT_FIELD_COUNT &&
         (_PyJit_Fields[ins->field].owned ||

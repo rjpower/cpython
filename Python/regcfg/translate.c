@@ -149,23 +149,99 @@ tr_note_canon(_PyRegTr *t, int k)
 }
 
 /* The depth that the block needs at its start not to underflow, or -1 with
- * an exception set. */
+ * an exception set.  Uses the same read-width calculation as _PyRegTr_Stack()
+ * (max(popped, fmt->ninputs) for non-window ops) so unreachable blocks cannot
+ * underflow during translation. */
 static int
 unreached_depth(const _PyRegCfg *cfg, const _PyRegBlock *blk)
 {
     int d = 0, low = 0;
     for (int i = blk->start; i < blk->end; i++) {
         const _PyRegOp *op = &cfg->ops[i];
-        int popped = _PyOpcode_num_popped(op->opcode, op->oparg);
-        int pushed = _PyOpcode_num_pushed(op->opcode, op->oparg);
+        int popped = tr_num_popped(op->opcode, op->oparg);
+        int pushed = tr_num_pushed(op->opcode, op->oparg);
         if (popped < 0 || pushed < 0) {
             PyErr_SetString(PyExc_SystemError, "invalid opcode");
             return -1;
         }
-        low = Py_MIN(low, d - popped);
+        const _PyStackFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+        int window = (fmt->flags & _PyStack_WINDOW) != 0;
+        int nread = window ? popped : Py_MAX(popped, fmt->ninputs);
+        low = Py_MIN(low, d - nread);
         d += pushed - popped;
     }
     return -low;
+}
+
+/* Compute per-block minimum entry depths across unreachable subgraphs.
+ * local_min[b] is the minimum depth needed by block b alone; req[b] propagates
+ * successor depth requirements backward along dead-to-dead CFG edges so a
+ * multi-block dead region (such as an unreachable `except` block inside a
+ * `for` or `with` that falls through into `POP_EXCEPT; POP_TOP; POP_TOP`)
+ * seeds its root deep enough for all downstream pops. */
+static int
+compute_dead_min_depths(const _PyRegCfg *cfg, int n_dead,
+                        int *local_min, int *req)
+{
+    int n = cfg->nblocks;
+    int max_local = 0;
+    for (int b = 0; b < n; b++) {
+        const _PyRegBlock *blk = &cfg->blocks[b];
+        if (blk->reachable) {
+            local_min[b] = 0;
+            req[b] = 0;
+            continue;
+        }
+        int need = unreached_depth(cfg, blk);
+        if (need < 0) {
+            return ERROR;
+        }
+        local_min[b] = need;
+        req[b] = need;
+        if (need > max_local) {
+            max_local = need;
+        }
+    }
+    int dead_cap = Py_MAX(IR_MAX_SLOTS, max_local);
+    int changed = 1;
+    for (int iter = 0; changed && iter < n_dead; iter++) {
+        changed = 0;
+        for (int b = n - 1; b >= 0; b--) {
+            const _PyRegBlock *blk = &cfg->blocks[b];
+            if (blk->reachable) {
+                continue;
+            }
+            int d = 0;
+            int best = req[b];
+            for (int i = blk->start; i < blk->end; i++) {
+                const _PyRegOp *op = &cfg->ops[i];
+                int popped = tr_num_popped(op->opcode, op->oparg);
+                int pushed = tr_num_pushed(op->opcode, op->oparg);
+                d += pushed - popped;
+                if (_PyRegCfg_OpJumps(op) &&
+                    !cfg->blocks[op->target].reachable)
+                {
+                    int need = req[op->target] - d;
+                    if (need > best && need <= dead_cap) {
+                        best = need;
+                    }
+                }
+            }
+            if (blk->falls_through && b + 1 < n &&
+                !cfg->blocks[b + 1].reachable)
+            {
+                int need = req[b + 1] - d;
+                if (need > best && need <= dead_cap) {
+                    best = need;
+                }
+            }
+            if (best > req[b]) {
+                req[b] = best;
+                changed = 1;
+            }
+        }
+    }
+    return SUCCESS;
 }
 
 /* Fill in the flags of the blocks and their depths at entry. */
@@ -200,9 +276,13 @@ mark_blocks(_PyRegCfg *cfg)
     // Depths, from the entry and from the handlers that ops name
     int depth_buf[128];
     int todo_buf[128];
+    int dead_local_buf[128];
+    int dead_req_buf[128];
     int heap_tmp = (n > 128);
     int *depth = heap_tmp ? PyMem_Malloc(Py_MAX(n, 1) * sizeof(int)) : depth_buf;
     int *todo = heap_tmp ? PyMem_Malloc(Py_MAX(n, 1) * sizeof(int)) : todo_buf;
+    int *dead_local = NULL;
+    int *dead_req = NULL;
     if (depth == NULL || todo == NULL) {
         if (heap_tmp) {
             PyMem_Free(depth);
@@ -218,6 +298,7 @@ mark_blocks(_PyRegCfg *cfg)
     // A push that disagrees with a depth already found is an error in code
     // that runs; code that never runs keeps the depth it found first
     int dead = 0;
+    int n_dead = 0;
 #define PUSH(B, D) \
     do { \
         int b_ = (B), d_ = (D); \
@@ -270,14 +351,30 @@ mark_blocks(_PyRegCfg *cfg)
         }
         if (!dead) {
             for (int b = 0; b < n; b++) {
-                cfg->blocks[b].reachable = depth[b] >= 0;
+                int r = depth[b] >= 0;
+                cfg->blocks[b].reachable = r;
+                if (!r) {
+                    n_dead++;
+                }
             }
             dead = 1;
+            if (n_dead == 0) {
+                break;
+            }
+            dead_local = heap_tmp ? PyMem_Malloc((size_t)n * sizeof(int)) : dead_local_buf;
+            dead_req = heap_tmp ? PyMem_Malloc((size_t)n * sizeof(int)) : dead_req_buf;
+            if (dead_local == NULL || dead_req == NULL) {
+                PyErr_NoMemory();
+                goto error;
+            }
+            if (compute_dead_min_depths(cfg, n_dead, dead_local, dead_req) < 0) {
+                goto error;
+            }
         }
         // Code that never runs still has stack depths that agree along its
         // own edges, which the loops in it need.  Start from each block that
-        // no other block enters, with the depth its handler entry or the
-        // flowgraph gives, or the depth it needs not to underflow.
+        // no other block enters, with at least the backward-propagated depth
+        // required by its dead subgraph so downstream pops cannot underflow.
         int seed = -1;
         while (scan < n) {
             _PyRegBlock *blk = &cfg->blocks[scan];
@@ -287,9 +384,9 @@ mark_blocks(_PyRegCfg *cfg)
             {
                 seed = blk->is_handler ? blk->startdepth
                        : blk->word >= 0 ? blk->word
-                       : unreached_depth(cfg, blk);
-                if (seed < 0) {
-                    goto error;
+                       : dead_req[scan];
+                if (seed < dead_req[scan]) {
+                    seed = dead_req[scan];
                 }
                 break;
             }
@@ -309,23 +406,27 @@ mark_blocks(_PyRegCfg *cfg)
             blk->startdepth = depth[b];
             if (!blk->reachable) {
                 blk->continued = 0;
+                if (blk->startdepth < dead_local[b]) {
+                    blk->startdepth = dead_local[b];
+                }
             }
             continue;
         }
         // No path reaches the block, so it never runs.  It gets the depth
-        // the flowgraph found, or the depth it needs not to underflow.
+        // the flowgraph found, or the depth its dead subgraph needs not to
+        // underflow.
         blk->continued = 0;
         if (blk->is_handler) {
+            if (blk->startdepth < dead_local[b]) {
+                blk->startdepth = dead_local[b];
+            }
             continue;
         }
         if (hint >= 0) {
-            blk->startdepth = hint;
+            blk->startdepth = Py_MAX(hint, dead_local[b]);
             continue;
         }
-        blk->startdepth = unreached_depth(cfg, blk);
-        if (blk->startdepth < 0) {
-            goto error;
-        }
+        blk->startdepth = dead_req[b];
     }
     // A continued block is entered with its predecessor's names, so both
     // must be reachable or neither
@@ -338,12 +439,16 @@ mark_blocks(_PyRegCfg *cfg)
     if (heap_tmp) {
         PyMem_Free(depth);
         PyMem_Free(todo);
+        PyMem_Free(dead_local);
+        PyMem_Free(dead_req);
     }
     return SUCCESS;
 error:
     if (heap_tmp) {
         PyMem_Free(depth);
         PyMem_Free(todo);
+        PyMem_Free(dead_local);
+        PyMem_Free(dead_req);
     }
     return ERROR;
 }

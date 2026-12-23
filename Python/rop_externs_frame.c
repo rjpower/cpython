@@ -151,6 +151,7 @@ _PyRop_EndAsyncForEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyIRObserverResult result = _Py_call_instrumentation_jump(
         site, tstate, PY_MONITORING_EVENT_BRANCH_RIGHT, frame, send, dest);
     if (result.status < 0) {
+        frame->instr_ptr = result.next != NULL ? result.next : dest;
         return -1;
     }
     if (result.status > 0) {
@@ -1902,7 +1903,7 @@ _PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyFbPoly *poly = _PyFb_PolyOf(_PyIR_FbBlock(frame->ir_words), &fb->h);
     if (Py_IS_TYPE(obj, &PyFunction_Type)) {
         uint32_t ver = ((PyFunctionObject *)obj)->func_version;
-        if (ver == 0) {
+        if (!_PyFunction_IsVersionValid(ver)) {
             return 2;
         }
         int self_slot = (head[0] & IR_F_NO_SELF) == 0;
@@ -1937,7 +1938,7 @@ _PyRop_PolyProbe(PyThreadState *tstate, _PyInterpreterFrame *frame,
             return 2;
         }
         uint32_t ver = ((PyFunctionObject *)method->im_func)->func_version;
-        if (ver == 0) {
+        if (!_PyFunction_IsVersionValid(ver)) {
             return 2;
         }
         for (int i = 0; i < FB_POLY_SIZE; i++) {

@@ -423,20 +423,21 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     MJBlockEmit be;
     /* Handle exact list and exact tuple:
      *   len <= 1 -> done_bid (0 allocs)
-     *   tuple -> direct zero-copy
-     *   list len == 2 -> LEN2_BIT zero-copy (100% mutation-safe)
-     *   list len >= 3 && !seq_ref_in_body && refcnt == 1 -> direct zero-copy
-     *   list len >= 3 shared -> 1-alloc tuple snapshot (vs 7 allocs!) */
+     *   tuple -> direct zero-copy (immutable)
+     *   list len == 2 -> LEN2_BIT zero-copy (reads both items before the body
+     *     runs and clears it_slot immediately, so body mutations cannot affect it)
+     *   list len >= 3 -> 1-alloc tuple snapshot (preserves slice snapshot
+     *     semantics against body mutations, __del__ f_locals mutation, signal
+     *     handlers, and GC callbacks, vs 7 allocs in unspecialized Python) */
     int32_t tup_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t list_ge2_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t list_len2_bid = _PyMethodJit_NewBlock(m, -1, 0);
-    int32_t list_ge3_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t snap_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t snap_ok_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t direct_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t err_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (tup_bid < 0 || list_ge2_bid < 0 || list_len2_bid < 0 ||
-        list_ge3_bid < 0 || snap_bid < 0 || snap_ok_bid < 0 ||
+        snap_bid < 0 || snap_ok_bid < 0 ||
         direct_bid < 0 || err_bid < 0)
     {
         return -1;
@@ -490,7 +491,7 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     be_block(&be)->term = MJ_TERM_BRANCH;
     be_block(&be)->u.branch.cond = is_len2;
     be_block(&be)->succ[0] = list_len2_bid;
-    be_block(&be)->succ[1] = list_ge3_bid;
+    be_block(&be)->succ[1] = snap_bid;
 
     _PyMethodJit_BeInit(&be, m, list_len2_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef l2v = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
@@ -502,28 +503,6 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     _PyMethodJit_BeStoreHome(&be, vl->cur_slot, l2cur);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = header_bid;
-
-    _PyMethodJit_BeInit(&be, m, list_ge3_bid, w, MJ_FRAME_LIVE, NULL);
-    if (!vl->seq_ref_in_body) {
-        _PyJitRef l3o = mj_emit_node(
-                            &be,
-                            _PyJitB_val_AsObject(_PyMethodJit_BeLoadHome(&be, vl->seq1_slot)),
-                            _PyJIT_REP_PTR);
-        _PyJitRef rc32 = _PyMethodJit_BeLoadU32At(
-            &be, l3o, (int64_t)offsetof(PyObject, ob_refcnt));
-        _PyJitRef is_uniq = mj_emit_node(
-                                &be,
-                                _PyJitB_arith_Eq(rc32, _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1)),
-                                _PyJIT_REP_BOOL);
-        be_block(&be)->term = MJ_TERM_BRANCH;
-        be_block(&be)->u.branch.cond = is_uniq;
-        be_block(&be)->succ[0] = direct_bid;
-        be_block(&be)->succ[1] = snap_bid;
-    }
-    else {
-        be_block(&be)->term = MJ_TERM_JUMP;
-        be_block(&be)->succ[0] = snap_bid;
-    }
 
     _PyMethodJit_BeInit(&be, m, tup_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef to = mj_emit_node(
@@ -648,22 +627,13 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
                      done_bid) < 0) {
         return -1;
     }
-    if (vl->seq_ref_in_body) {
-        be_block(&be)->term = MJ_TERM_JUMP;
-        be_block(&be)->succ[0] = snap_bid;
-    }
-    else {
-        _PyJitRef rc32 = _PyMethodJit_BeLoadU32At(
-            &be, lo, (int64_t)offsetof(PyObject, ob_refcnt));
-        if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, rc32,
-                         _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 1),
-                         snap_bid) < 0) {
-            return -1;
-        }
-        mj_store_tpl(&be, JIT_TPL_SLOT(len_tpl), lsz);
-        be_block(&be)->term = MJ_TERM_JUMP;
-        be_block(&be)->succ[0] = bounds_bid;
-    }
+    /* Always snapshot a non-empty mutable list into an immutable tuple: even
+     * when refcnt == 1 and the body has no direct reference to seq1_slot,
+     * __del__ (from body closes or overwriting the loop target), GC callbacks,
+     * or signal handlers can mutate the list through f_locals or gc.get_objects.
+     * Immutable tuples and compact ASCII strings still take zero-copy bounds_bid. */
+    be_block(&be)->term = MJ_TERM_JUMP;
+    be_block(&be)->succ[0] = snap_bid;
 
     /* Snapshot shared list slice into a single tuple (0 allocs if empty). */
     _PyMethodJit_BeInit(&be, m, snap_bid, w, MJ_FRAME_LIVE, NULL);

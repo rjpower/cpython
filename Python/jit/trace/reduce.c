@@ -605,8 +605,8 @@ _PyTraceReduce_PrepareWord(compiler *c)
         if (c->w.entry->arm == ROP_HANDLER_GetItem_Getitem) {
             /* GetItem.Getitem has no feedback entry: guard that the receiver's
              * cached __getitem__ function has the version the log entered. */
-            if (want_ver == 0) {
-                (void)refuse(c, "inlined __getitem__ has no function version");
+            if (!_PyFunction_IsVersionValid(want_ver)) {
+                (void)refuse(c, "inlined __getitem__ has no valid function version");
                 c->rd.refused_call = c->w.k;
                 return -1;
             }
@@ -691,7 +691,7 @@ _PyTraceReduce_PrepareWord(compiler *c)
          * (a site that saw two functions may have respecialised between
          * the recording and the compile).  An __init__ call's entry names
          * the class's cached __init__ */
-        if (want_ver != func_version) {
+        if (!_PyFunction_IsVersionValid(want_ver) || want_ver != func_version) {
             (void)refuse(c, "the call's entry names another function than the log entered");
             /* A retry runs this call residually (_PyTrace_CompileLog) */
             c->rd.refused_call = c->w.k;

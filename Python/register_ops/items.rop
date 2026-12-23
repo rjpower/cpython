@@ -199,9 +199,8 @@ macro obj.GetItemFrameReady(%t: Thread, %o: B)
   %cached = arith.Ne %getitem, 0 : Bool
   cf.Branch %cached -> ^Cached, ^No
 ^Cached:
-  %version = obj.LoadField %getitem, Function.version : U32
   %want = obj.LoadField %heap, HeapType.getitem_version : U32
-  %current = arith.Eq %version, %want : Bool
+  %current = obj.FuncVersionMatches %getitem, %want : Bool
   cf.Branch %current -> ^Current, ^No
 ^Current:
   %code = obj.LoadField %getitem, Function.code : Obj<Code>

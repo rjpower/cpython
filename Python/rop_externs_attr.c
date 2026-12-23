@@ -351,7 +351,8 @@ _PyAttr_FrameReady(PyThreadState *tstate, _PyAttrRecipe r)
 {
     PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(
         _PyValueGuarded_LoadObject(r.class_value));
-    return func->func_version == r.aux &&
+    return _PyFunction_IsVersionValid(r.aux) &&
+        func->func_version == r.aux &&
         _PyThreadState_HasStackSpace(
             tstate, ((PyCodeObject *)func->func_code)->co_framesize);
 }

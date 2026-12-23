@@ -79,7 +79,7 @@ point py.EndAsyncFor.Done(current, next_head, clear) keep() spent(iter, exc) def
 point py.EndAsyncFor.Raised(current, site, pending) keep(iter, exc) spent() defs();
 
 // A callback of the event raised before the exception was tested
-point py.EndAsyncFor.EventFailed(current, site, pending) keep(iter, exc) spent() defs();
+point py.EndAsyncFor.EventFailed(current, left, pending) keep(iter, exc) spent() defs();
 
 // Whether the exception is a StopAsyncIteration
 extern obj.IsStopAsyncIteration(%e: B)

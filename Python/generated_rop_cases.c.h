@@ -14,7 +14,7 @@
 
 IR_OUTLINED_FN(Out_Add_Generic_Framed);
 
-IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample);
+IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample);
 
 IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed);
 
@@ -33,13 +33,13 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     PyValueBorrow r;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -55,9 +55,10 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -70,39 +71,39 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    PyValueBorrow adapt_before_use_add6_x_v;
-    PyValueBorrow adapt_before_use_add6_y_v;
-    PyValueBorrow adapt_before_use_add6_x_v0;
-    PyValueBorrow adapt_before_use_add6_y_v0;
-    bool adapt_before_use_add6_both_inline_int;
-    int adapt_before_use_add6_c;
+    PyValueBorrow adapt_before_use_add7_x_v;
+    PyValueBorrow adapt_before_use_add7_y_v;
+    PyValueBorrow adapt_before_use_add7_x_v0;
+    PyValueBorrow adapt_before_use_add7_y_v0;
+    bool adapt_before_use_add7_both_inline_int;
+    int adapt_before_use_add7_c;
     int ret1;
-    PyValueBorrow adapt_before_use_add6_x_v1;
-    PyValueBorrow adapt_before_use_add6_y_v1;
-    bool adapt_before_use_add6_float_operands;
-    int adapt_before_use_add6_cf;
+    PyValueBorrow adapt_before_use_add7_x_v1;
+    PyValueBorrow adapt_before_use_add7_y_v1;
+    bool adapt_before_use_add7_float_operands;
+    int adapt_before_use_add7_cf;
     int ret2;
-    PyValueBorrow adapt_before_use_add6_x_v2;
-    PyValueBorrow adapt_before_use_add6_y_v2;
+    PyValueBorrow adapt_before_use_add7_x_v2;
+    PyValueBorrow adapt_before_use_add7_y_v2;
+    bool exact_str10_is_object;
+    PyObject * exact_str10_o;
+    PyTypeObject * exact_str10_type;
+    PyTypeObject * exact_str10_of;
+    bool exact_str10_exact;
     bool exact_str9_is_object;
     PyObject * exact_str9_o;
     PyTypeObject * exact_str9_type;
     PyTypeObject * exact_str9_of;
     bool exact_str9_exact;
-    bool exact_str8_is_object;
-    PyObject * exact_str8_o;
-    PyTypeObject * exact_str8_type;
-    PyTypeObject * exact_str8_of;
-    bool exact_str8_exact;
-    int adapt_before_use_add6_ct;
+    int adapt_before_use_add7_ct;
     int ret3;
-    PyValueBorrow adapt_before_use_add6_x_v3;
-    PyValueBorrow adapt_before_use_add6_y_v3;
-    int adapt_before_use_add6_ce;
+    PyValueBorrow adapt_before_use_add7_x_v3;
+    PyValueBorrow adapt_before_use_add7_y_v3;
+    int adapt_before_use_add7_ce;
     int ret4;
-    PyValueBorrow adapt_before_use_add6_x_v4;
-    PyValueBorrow adapt_before_use_add6_y_v4;
-    int adapt_before_use_add6_cm;
+    PyValueBorrow adapt_before_use_add7_x_v4;
+    PyValueBorrow adapt_before_use_add7_y_v4;
+    int adapt_before_use_add7_cm;
     int ret5;
     uint32_t binary_method_applies3_kind;
     bool binary_method_applies3_int_kind;
@@ -121,11 +122,12 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    bool adapt_before_use_add6_both_exact_str;
-    bool both_exact_str7_b_str;
-    bool both_exact_str7_a_str;
+    bool adapt_before_use_add7_both_exact_str;
+    bool both_exact_str8_b_str;
+    bool both_exact_str8_a_str;
     goto rop_Add_Generic_Framed;
     rop_Add_Generic_Framed:
     l1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -143,8 +145,8 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 0
 
-IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
-    // Add.Generic: the cold region from rop_Add_Generic_adapt_before_use_add6_Sample
+IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
+    // Add.Generic: the cold region from rop_Add_Generic_adapt_before_use_add7_Sample
     int opcode = ROP_HANDLER_Add_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -156,13 +158,13 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     PyValueBorrow r;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -178,9 +180,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -193,39 +196,39 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    PyValueBorrow adapt_before_use_add6_x_v;
-    PyValueBorrow adapt_before_use_add6_y_v;
-    PyValueBorrow adapt_before_use_add6_x_v0;
-    PyValueBorrow adapt_before_use_add6_y_v0;
-    bool adapt_before_use_add6_both_inline_int;
-    int adapt_before_use_add6_c;
+    PyValueBorrow adapt_before_use_add7_x_v;
+    PyValueBorrow adapt_before_use_add7_y_v;
+    PyValueBorrow adapt_before_use_add7_x_v0;
+    PyValueBorrow adapt_before_use_add7_y_v0;
+    bool adapt_before_use_add7_both_inline_int;
+    int adapt_before_use_add7_c;
     int ret1;
-    PyValueBorrow adapt_before_use_add6_x_v1;
-    PyValueBorrow adapt_before_use_add6_y_v1;
-    bool adapt_before_use_add6_float_operands;
-    int adapt_before_use_add6_cf;
+    PyValueBorrow adapt_before_use_add7_x_v1;
+    PyValueBorrow adapt_before_use_add7_y_v1;
+    bool adapt_before_use_add7_float_operands;
+    int adapt_before_use_add7_cf;
     int ret2;
-    PyValueBorrow adapt_before_use_add6_x_v2;
-    PyValueBorrow adapt_before_use_add6_y_v2;
+    PyValueBorrow adapt_before_use_add7_x_v2;
+    PyValueBorrow adapt_before_use_add7_y_v2;
+    bool exact_str10_is_object;
+    PyObject * exact_str10_o;
+    PyTypeObject * exact_str10_type;
+    PyTypeObject * exact_str10_of;
+    bool exact_str10_exact;
     bool exact_str9_is_object;
     PyObject * exact_str9_o;
     PyTypeObject * exact_str9_type;
     PyTypeObject * exact_str9_of;
     bool exact_str9_exact;
-    bool exact_str8_is_object;
-    PyObject * exact_str8_o;
-    PyTypeObject * exact_str8_type;
-    PyTypeObject * exact_str8_of;
-    bool exact_str8_exact;
-    int adapt_before_use_add6_ct;
+    int adapt_before_use_add7_ct;
     int ret3;
-    PyValueBorrow adapt_before_use_add6_x_v3;
-    PyValueBorrow adapt_before_use_add6_y_v3;
-    int adapt_before_use_add6_ce;
+    PyValueBorrow adapt_before_use_add7_x_v3;
+    PyValueBorrow adapt_before_use_add7_y_v3;
+    int adapt_before_use_add7_ce;
     int ret4;
-    PyValueBorrow adapt_before_use_add6_x_v4;
-    PyValueBorrow adapt_before_use_add6_y_v4;
-    int adapt_before_use_add6_cm;
+    PyValueBorrow adapt_before_use_add7_x_v4;
+    PyValueBorrow adapt_before_use_add7_y_v4;
+    int adapt_before_use_add7_cm;
     int ret5;
     uint32_t binary_method_applies3_kind;
     bool binary_method_applies3_int_kind;
@@ -244,13 +247,14 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    bool adapt_before_use_add6_both_exact_str;
-    bool both_exact_str7_b_str;
-    bool both_exact_str7_a_str;
-    goto rop_Add_Generic_adapt_before_use_add6_Sample;
-    rop_Add_Generic_adapt_before_use_add6_Run:
+    bool adapt_before_use_add7_both_exact_str;
+    bool both_exact_str8_b_str;
+    bool both_exact_str8_a_str;
+    goto rop_Add_Generic_adapt_before_use_add7_Sample;
+    rop_Add_Generic_adapt_before_use_add7_Run:
     rop_Add_Generic_Run:
     l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -261,20 +265,20 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     }
     goto rop_Add_Generic_binary_method_applies3_No;
     rop_Add_Generic_binary_method_applies3_Hook:
-    default_eval_frame5_interp = ((PyThreadState *)(tstate))->interp;
-    default_eval_frame5_hook = ((PyInterpreterState *)(default_eval_frame5_interp))->eval_frame;
-    default_eval_frame5_unhooked = (default_eval_frame5_hook == 0);
-    binary_method_applies3_default_eval_frame = default_eval_frame5_unhooked;
+    default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
+    default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
+    default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
+    binary_method_applies3_default_eval_frame = default_eval_frame6_unhooked;
     if (binary_method_applies3_default_eval_frame) {
         goto rop_Add_Generic_binary_method_applies3_Budget;
     }
     goto rop_Add_Generic_binary_method_applies3_No;
     rop_Add_Generic_binary_method_applies3_Budget:
-    recursion_budget4_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-    recursion_budget4_depth = ((_PyInterpreterFrame *)(frame))->depth;
-    recursion_budget4_left = ((int64_t)((uint64_t)(recursion_budget4_limit) - (uint64_t)(recursion_budget4_depth)));
-    recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
-    binary_method_applies3_recursion_budget = recursion_budget4_enough;
+    recursion_budget5_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+    recursion_budget5_depth = ((_PyInterpreterFrame *)(frame))->depth;
+    recursion_budget5_left = ((int64_t)((uint64_t)(recursion_budget5_limit) - (uint64_t)(recursion_budget5_depth)));
+    recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
+    binary_method_applies3_recursion_budget = recursion_budget5_enough;
     if (binary_method_applies3_recursion_budget) {
         goto rop_Add_Generic_binary_method_applies3_Left;
     }
@@ -320,9 +324,17 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     goto rop_Add_Generic_binary_method_applies3_No;
     rop_Add_Generic_binary_method_applies3_Method:
     binary_method_applies3_method = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->method;
-    binary_method_applies3_fv = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
     binary_method_applies3_fw = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->func_version;
-    binary_method_applies3_f_same = (binary_method_applies3_fv == binary_method_applies3_fw);
+    func_version_matches4_valid = ((uint64_t)(1) < (uint64_t)(binary_method_applies3_fw));
+    if (func_version_matches4_valid) {
+        goto rop_Add_Generic_func_version_matches4_Versioned;
+    }
+    goto rop_Add_Generic_func_version_matches4_No;
+    rop_Add_Generic_func_version_matches4_Versioned:
+    func_version_matches4_version = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
+    func_version_matches4_same = (func_version_matches4_version == binary_method_applies3_fw);
+    binary_method_applies3_f_same = func_version_matches4_same;
+    rop_Add_Generic_func_version_matches4_rest:
     if (binary_method_applies3_f_same) {
         goto rop_Add_Generic_binary_method_applies3_Space;
     }
@@ -343,135 +355,135 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
     goto rop_Add_Generic_Lookup;
     rop_Add_Generic_Framed:
     IR_OUTLINE_HOT_GOTO(Out_Add_Generic_Framed);
-    rop_Add_Generic_adapt_before_use_add6_Sample:
-    adapt_before_use_add6_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_add6_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordOperands", _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_add6_x_v, adapt_before_use_add6_y_v));
-    adapt_before_use_add6_x_v0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_add6_y_v0 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    adapt_before_use_add6_both_inline_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(adapt_before_use_add6_x_v0, adapt_before_use_add6_y_v0));
-    if (adapt_before_use_add6_both_inline_int) {
-        goto rop_Add_Generic_adapt_before_use_add6_Chosen;
+    rop_Add_Generic_adapt_before_use_add7_Sample:
+    adapt_before_use_add7_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add7_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordOperands", _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_add7_x_v, adapt_before_use_add7_y_v));
+    adapt_before_use_add7_x_v0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add7_y_v0 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_add7_both_inline_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(adapt_before_use_add7_x_v0, adapt_before_use_add7_y_v0));
+    if (adapt_before_use_add7_both_inline_int) {
+        goto rop_Add_Generic_adapt_before_use_add7_Chosen;
     }
-    goto rop_Add_Generic_adapt_before_use_add6_Other;
-    rop_Add_Generic_adapt_before_use_add6_Chosen:
-    adapt_before_use_add6_c = ROP_HANDLER_Add_Int;
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add6_c));
+    goto rop_Add_Generic_adapt_before_use_add7_Other;
+    rop_Add_Generic_adapt_before_use_add7_Chosen:
+    adapt_before_use_add7_c = ROP_HANDLER_Add_Int;
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add7_c));
     if (ret1 == 0) {
-        goto rop_Add_Generic_adapt_before_use_add6_Run;
+        goto rop_Add_Generic_adapt_before_use_add7_Run;
     }
     if (ret1 < 0) {
-        goto rop_Add_Generic_adapt_before_use_add6_Run;
+        goto rop_Add_Generic_adapt_before_use_add7_Run;
     }
-    rop_Add_Generic_adapt_before_use_add6_Changed:
+    rop_Add_Generic_adapt_before_use_add7_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_Add_Generic_adapt_before_use_add6_Other:
-    adapt_before_use_add6_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_add6_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    adapt_before_use_add6_float_operands = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatOperands", _PyRop_FloatOperands(adapt_before_use_add6_x_v1, adapt_before_use_add6_y_v1));
-    if (adapt_before_use_add6_float_operands) {
-        goto rop_Add_Generic_adapt_before_use_add6_ChosenFloat;
+    rop_Add_Generic_adapt_before_use_add7_Other:
+    adapt_before_use_add7_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add7_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_add7_float_operands = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatOperands", _PyRop_FloatOperands(adapt_before_use_add7_x_v1, adapt_before_use_add7_y_v1));
+    if (adapt_before_use_add7_float_operands) {
+        goto rop_Add_Generic_adapt_before_use_add7_ChosenFloat;
     }
-    goto rop_Add_Generic_adapt_before_use_add6_TryText;
-    rop_Add_Generic_adapt_before_use_add6_ChosenFloat:
-    adapt_before_use_add6_cf = ROP_HANDLER_Add_Float;
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add6_cf));
+    goto rop_Add_Generic_adapt_before_use_add7_TryText;
+    rop_Add_Generic_adapt_before_use_add7_ChosenFloat:
+    adapt_before_use_add7_cf = ROP_HANDLER_Add_Float;
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add7_cf));
     if (Py_UNLIKELY(ret2 > 0)) {
-        goto rop_Add_Generic_adapt_before_use_add6_Changed;
+        goto rop_Add_Generic_adapt_before_use_add7_Changed;
     }
     if (ret2 == 0) {
-        goto rop_Add_Generic_adapt_before_use_add6_Run;
+        goto rop_Add_Generic_adapt_before_use_add7_Run;
     }
-    goto rop_Add_Generic_adapt_before_use_add6_Run;
-    rop_Add_Generic_adapt_before_use_add6_TryText:
-    adapt_before_use_add6_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_add6_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    exact_str9_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_add6_x_v2));
+    goto rop_Add_Generic_adapt_before_use_add7_Run;
+    rop_Add_Generic_adapt_before_use_add7_TryText:
+    adapt_before_use_add7_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add7_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    exact_str10_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_add7_x_v2));
+    if (exact_str10_is_object) {
+        goto rop_Add_Generic_exact_str10_Object;
+    }
+    goto rop_Add_Generic_exact_str10_No;
+    rop_Add_Generic_exact_str10_Object:
+    exact_str10_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_add7_x_v2));
+    exact_str10_type = ((PyObject *)(exact_str10_o))->ob_type;
+    exact_str10_of = (&PyUnicode_Type);
+    exact_str10_exact = (exact_str10_type == exact_str10_of);
+    both_exact_str8_a_str = exact_str10_exact;
+    rop_Add_Generic_exact_str10_rest:
+    if (both_exact_str8_a_str) {
+        goto rop_Add_Generic_both_exact_str8_First;
+    }
+    goto rop_Add_Generic_both_exact_str8_No;
+    rop_Add_Generic_both_exact_str8_First:
+    exact_str9_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_add7_y_v2));
     if (exact_str9_is_object) {
         goto rop_Add_Generic_exact_str9_Object;
     }
     goto rop_Add_Generic_exact_str9_No;
     rop_Add_Generic_exact_str9_Object:
-    exact_str9_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_add6_x_v2));
+    exact_str9_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_add7_y_v2));
     exact_str9_type = ((PyObject *)(exact_str9_o))->ob_type;
     exact_str9_of = (&PyUnicode_Type);
     exact_str9_exact = (exact_str9_type == exact_str9_of);
-    both_exact_str7_a_str = exact_str9_exact;
+    both_exact_str8_b_str = exact_str9_exact;
     rop_Add_Generic_exact_str9_rest:
-    if (both_exact_str7_a_str) {
-        goto rop_Add_Generic_both_exact_str7_First;
+    adapt_before_use_add7_both_exact_str = both_exact_str8_b_str;
+    rop_Add_Generic_both_exact_str8_rest:
+    if (adapt_before_use_add7_both_exact_str) {
+        goto rop_Add_Generic_adapt_before_use_add7_ChosenText;
     }
-    goto rop_Add_Generic_both_exact_str7_No;
-    rop_Add_Generic_both_exact_str7_First:
-    exact_str8_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_add6_y_v2));
-    if (exact_str8_is_object) {
-        goto rop_Add_Generic_exact_str8_Object;
-    }
-    goto rop_Add_Generic_exact_str8_No;
-    rop_Add_Generic_exact_str8_Object:
-    exact_str8_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_add6_y_v2));
-    exact_str8_type = ((PyObject *)(exact_str8_o))->ob_type;
-    exact_str8_of = (&PyUnicode_Type);
-    exact_str8_exact = (exact_str8_type == exact_str8_of);
-    both_exact_str7_b_str = exact_str8_exact;
-    rop_Add_Generic_exact_str8_rest:
-    adapt_before_use_add6_both_exact_str = both_exact_str7_b_str;
-    rop_Add_Generic_both_exact_str7_rest:
-    if (adapt_before_use_add6_both_exact_str) {
-        goto rop_Add_Generic_adapt_before_use_add6_ChosenText;
-    }
-    goto rop_Add_Generic_adapt_before_use_add6_TryExtended;
-    rop_Add_Generic_adapt_before_use_add6_ChosenText:
-    adapt_before_use_add6_ct = ROP_HANDLER_Add_Text;
-    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add6_ct));
+    goto rop_Add_Generic_adapt_before_use_add7_TryExtended;
+    rop_Add_Generic_adapt_before_use_add7_ChosenText:
+    adapt_before_use_add7_ct = ROP_HANDLER_Add_Text;
+    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add7_ct));
     if (Py_UNLIKELY(ret3 > 0)) {
-        goto rop_Add_Generic_adapt_before_use_add6_Changed;
+        goto rop_Add_Generic_adapt_before_use_add7_Changed;
     }
     if (ret3 == 0) {
-        goto rop_Add_Generic_adapt_before_use_add6_Run;
+        goto rop_Add_Generic_adapt_before_use_add7_Run;
     }
-    goto rop_Add_Generic_adapt_before_use_add6_Run;
+    goto rop_Add_Generic_adapt_before_use_add7_Run;
+    rop_Add_Generic_exact_str10_No:
+    both_exact_str8_a_str = false;
+    goto rop_Add_Generic_exact_str10_rest;
+    rop_Add_Generic_both_exact_str8_No:
+    adapt_before_use_add7_both_exact_str = false;
+    goto rop_Add_Generic_both_exact_str8_rest;
     rop_Add_Generic_exact_str9_No:
-    both_exact_str7_a_str = false;
+    both_exact_str8_b_str = false;
     goto rop_Add_Generic_exact_str9_rest;
-    rop_Add_Generic_both_exact_str7_No:
-    adapt_before_use_add6_both_exact_str = false;
-    goto rop_Add_Generic_both_exact_str7_rest;
-    rop_Add_Generic_exact_str8_No:
-    both_exact_str7_b_str = false;
-    goto rop_Add_Generic_exact_str8_rest;
-    rop_Add_Generic_adapt_before_use_add6_TryExtended:
-    adapt_before_use_add6_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_add6_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindExtension", _PyRop_FindExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add6_x_v3, adapt_before_use_add6_y_v3))) {
-        goto rop_Add_Generic_adapt_before_use_add6_TryPyMethod;
+    rop_Add_Generic_adapt_before_use_add7_TryExtended:
+    adapt_before_use_add7_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add7_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindExtension", _PyRop_FindExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add7_x_v3, adapt_before_use_add7_y_v3))) {
+        goto rop_Add_Generic_adapt_before_use_add7_TryPyMethod;
     }
-    adapt_before_use_add6_ce = ROP_HANDLER_Add_Extended;
-    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add6_ce));
+    adapt_before_use_add7_ce = ROP_HANDLER_Add_Extended;
+    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add7_ce));
     if (Py_UNLIKELY(ret4 > 0)) {
-        goto rop_Add_Generic_adapt_before_use_add6_Changed;
+        goto rop_Add_Generic_adapt_before_use_add7_Changed;
     }
     if (ret4 == 0) {
-        goto rop_Add_Generic_adapt_before_use_add6_Run;
+        goto rop_Add_Generic_adapt_before_use_add7_Run;
     }
-    goto rop_Add_Generic_adapt_before_use_add6_Run;
-    rop_Add_Generic_adapt_before_use_add6_TryPyMethod:
-    adapt_before_use_add6_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_add6_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add6_x_v4, adapt_before_use_add6_y_v4))) {
-        goto rop_Add_Generic_adapt_before_use_add6_NoArm;
+    goto rop_Add_Generic_adapt_before_use_add7_Run;
+    rop_Add_Generic_adapt_before_use_add7_TryPyMethod:
+    adapt_before_use_add7_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add7_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add7_x_v4, adapt_before_use_add7_y_v4))) {
+        goto rop_Add_Generic_adapt_before_use_add7_NoArm;
     }
-    adapt_before_use_add6_cm = ROP_HANDLER_Add_PyMethod;
-    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add6_cm));
+    adapt_before_use_add7_cm = ROP_HANDLER_Add_PyMethod;
+    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_add7_cm));
     if (Py_UNLIKELY(ret5 > 0)) {
-        goto rop_Add_Generic_adapt_before_use_add6_Changed;
+        goto rop_Add_Generic_adapt_before_use_add7_Changed;
     }
     if (ret5 == 0) {
-        goto rop_Add_Generic_adapt_before_use_add6_Run;
+        goto rop_Add_Generic_adapt_before_use_add7_Run;
     }
-    goto rop_Add_Generic_adapt_before_use_add6_Run;
-    rop_Add_Generic_adapt_before_use_add6_NoArm:
+    goto rop_Add_Generic_adapt_before_use_add7_Run;
+    rop_Add_Generic_adapt_before_use_add7_NoArm:
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h));
     goto rop_Add_Generic_Run;
     rop_Add_Generic_binary_method_applies3_RightInline:
@@ -501,6 +513,9 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add6_Sample) {
         goto rop_Add_Generic_binary_method_applies3_Method;
     }
     goto rop_Add_Generic_binary_method_applies3_No;
+    rop_Add_Generic_func_version_matches4_No:
+    binary_method_applies3_f_same = false;
+    goto rop_Add_Generic_func_version_matches4_rest;
     rop_Add_Generic_Lookup:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -557,13 +572,13 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     PyValueBorrow r;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -579,9 +594,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -594,39 +610,39 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    PyValueBorrow adapt_before_use_add6_x_v;
-    PyValueBorrow adapt_before_use_add6_y_v;
-    PyValueBorrow adapt_before_use_add6_x_v0;
-    PyValueBorrow adapt_before_use_add6_y_v0;
-    bool adapt_before_use_add6_both_inline_int;
-    int adapt_before_use_add6_c;
+    PyValueBorrow adapt_before_use_add7_x_v;
+    PyValueBorrow adapt_before_use_add7_y_v;
+    PyValueBorrow adapt_before_use_add7_x_v0;
+    PyValueBorrow adapt_before_use_add7_y_v0;
+    bool adapt_before_use_add7_both_inline_int;
+    int adapt_before_use_add7_c;
     int ret1;
-    PyValueBorrow adapt_before_use_add6_x_v1;
-    PyValueBorrow adapt_before_use_add6_y_v1;
-    bool adapt_before_use_add6_float_operands;
-    int adapt_before_use_add6_cf;
+    PyValueBorrow adapt_before_use_add7_x_v1;
+    PyValueBorrow adapt_before_use_add7_y_v1;
+    bool adapt_before_use_add7_float_operands;
+    int adapt_before_use_add7_cf;
     int ret2;
-    PyValueBorrow adapt_before_use_add6_x_v2;
-    PyValueBorrow adapt_before_use_add6_y_v2;
+    PyValueBorrow adapt_before_use_add7_x_v2;
+    PyValueBorrow adapt_before_use_add7_y_v2;
+    bool exact_str10_is_object;
+    PyObject * exact_str10_o;
+    PyTypeObject * exact_str10_type;
+    PyTypeObject * exact_str10_of;
+    bool exact_str10_exact;
     bool exact_str9_is_object;
     PyObject * exact_str9_o;
     PyTypeObject * exact_str9_type;
     PyTypeObject * exact_str9_of;
     bool exact_str9_exact;
-    bool exact_str8_is_object;
-    PyObject * exact_str8_o;
-    PyTypeObject * exact_str8_type;
-    PyTypeObject * exact_str8_of;
-    bool exact_str8_exact;
-    int adapt_before_use_add6_ct;
+    int adapt_before_use_add7_ct;
     int ret3;
-    PyValueBorrow adapt_before_use_add6_x_v3;
-    PyValueBorrow adapt_before_use_add6_y_v3;
-    int adapt_before_use_add6_ce;
+    PyValueBorrow adapt_before_use_add7_x_v3;
+    PyValueBorrow adapt_before_use_add7_y_v3;
+    int adapt_before_use_add7_ce;
     int ret4;
-    PyValueBorrow adapt_before_use_add6_x_v4;
-    PyValueBorrow adapt_before_use_add6_y_v4;
-    int adapt_before_use_add6_cm;
+    PyValueBorrow adapt_before_use_add7_x_v4;
+    PyValueBorrow adapt_before_use_add7_y_v4;
+    int adapt_before_use_add7_cm;
     int ret5;
     uint32_t binary_method_applies3_kind;
     bool binary_method_applies3_int_kind;
@@ -645,11 +661,12 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    bool adapt_before_use_add6_both_exact_str;
-    bool both_exact_str7_b_str;
-    bool both_exact_str7_a_str;
+    bool adapt_before_use_add7_both_exact_str;
+    bool both_exact_str8_b_str;
+    bool both_exact_str8_a_str;
     goto rop_Add_Generic_binary_at_origin1_Failed;
     rop_Add_Generic_binary_at_origin1_Failed:
     srcs7 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
@@ -672,13 +689,13 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             PyValueBorrow r;
             PyFunctionObject * binary_method_applies3_m;
             bool binary_method_applies3_named;
-            PyInterpreterState * default_eval_frame5_interp;
-            void * default_eval_frame5_hook;
-            bool default_eval_frame5_unhooked;
-            int32_t recursion_budget4_limit;
-            int32_t recursion_budget4_depth;
-            int64_t recursion_budget4_left;
-            bool recursion_budget4_enough;
+            PyInterpreterState * default_eval_frame6_interp;
+            void * default_eval_frame6_hook;
+            bool default_eval_frame6_unhooked;
+            int32_t recursion_budget5_limit;
+            int32_t recursion_budget5_depth;
+            int64_t recursion_budget5_left;
+            bool recursion_budget5_enough;
             bool binary_method_applies3_a_is_object;
             PyObject * binary_method_applies3_ao;
             PyTypeObject * binary_method_applies3_at;
@@ -694,9 +711,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             uint32_t binary_method_applies3_bw;
             bool binary_method_applies3_b_same;
             PyFunctionObject * binary_method_applies3_method;
-            uint32_t binary_method_applies3_fv;
             uint32_t binary_method_applies3_fw;
-            bool binary_method_applies3_f_same;
+            bool func_version_matches4_valid;
+            uint32_t func_version_matches4_version;
+            bool func_version_matches4_same;
             PyCodeObject * binary_method_applies3_code;
             int32_t binary_method_applies3_framesize;
             void * binary_method_applies3_top;
@@ -709,39 +727,39 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
             _PyInstr * enter_links_completing2_word;
-            PyValueBorrow adapt_before_use_add6_x_v;
-            PyValueBorrow adapt_before_use_add6_y_v;
-            PyValueBorrow adapt_before_use_add6_x_v0;
-            PyValueBorrow adapt_before_use_add6_y_v0;
-            bool adapt_before_use_add6_both_inline_int;
-            int adapt_before_use_add6_c;
+            PyValueBorrow adapt_before_use_add7_x_v;
+            PyValueBorrow adapt_before_use_add7_y_v;
+            PyValueBorrow adapt_before_use_add7_x_v0;
+            PyValueBorrow adapt_before_use_add7_y_v0;
+            bool adapt_before_use_add7_both_inline_int;
+            int adapt_before_use_add7_c;
             int ret1;
-            PyValueBorrow adapt_before_use_add6_x_v1;
-            PyValueBorrow adapt_before_use_add6_y_v1;
-            bool adapt_before_use_add6_float_operands;
-            int adapt_before_use_add6_cf;
+            PyValueBorrow adapt_before_use_add7_x_v1;
+            PyValueBorrow adapt_before_use_add7_y_v1;
+            bool adapt_before_use_add7_float_operands;
+            int adapt_before_use_add7_cf;
             int ret2;
-            PyValueBorrow adapt_before_use_add6_x_v2;
-            PyValueBorrow adapt_before_use_add6_y_v2;
+            PyValueBorrow adapt_before_use_add7_x_v2;
+            PyValueBorrow adapt_before_use_add7_y_v2;
+            bool exact_str10_is_object;
+            PyObject * exact_str10_o;
+            PyTypeObject * exact_str10_type;
+            PyTypeObject * exact_str10_of;
+            bool exact_str10_exact;
             bool exact_str9_is_object;
             PyObject * exact_str9_o;
             PyTypeObject * exact_str9_type;
             PyTypeObject * exact_str9_of;
             bool exact_str9_exact;
-            bool exact_str8_is_object;
-            PyObject * exact_str8_o;
-            PyTypeObject * exact_str8_type;
-            PyTypeObject * exact_str8_of;
-            bool exact_str8_exact;
-            int adapt_before_use_add6_ct;
+            int adapt_before_use_add7_ct;
             int ret3;
-            PyValueBorrow adapt_before_use_add6_x_v3;
-            PyValueBorrow adapt_before_use_add6_y_v3;
-            int adapt_before_use_add6_ce;
+            PyValueBorrow adapt_before_use_add7_x_v3;
+            PyValueBorrow adapt_before_use_add7_y_v3;
+            int adapt_before_use_add7_ce;
             int ret4;
-            PyValueBorrow adapt_before_use_add6_x_v4;
-            PyValueBorrow adapt_before_use_add6_y_v4;
-            int adapt_before_use_add6_cm;
+            PyValueBorrow adapt_before_use_add7_x_v4;
+            PyValueBorrow adapt_before_use_add7_y_v4;
+            int adapt_before_use_add7_cm;
             int ret5;
             uint32_t binary_method_applies3_kind;
             bool binary_method_applies3_int_kind;
@@ -760,13 +778,14 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             PyValue binary_at_origin1_value;
             uint16_t _;
             bool applies;
+            bool binary_method_applies3_f_same;
             bool binary_method_applies3_recursion_budget;
             bool binary_method_applies3_default_eval_frame;
-            bool adapt_before_use_add6_both_exact_str;
-            bool both_exact_str7_b_str;
-            bool both_exact_str7_a_str;
+            bool adapt_before_use_add7_both_exact_str;
+            bool both_exact_str8_b_str;
+            bool both_exact_str8_a_str;
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h)))) {
-                goto rop_Add_Generic_adapt_before_use_add6_Sample;
+                goto rop_Add_Generic_adapt_before_use_add7_Sample;
             }
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -777,20 +796,20 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             }
             goto rop_Add_Generic_binary_method_applies3_No;
             rop_Add_Generic_binary_method_applies3_Hook:
-            default_eval_frame5_interp = ((PyThreadState *)(tstate))->interp;
-            default_eval_frame5_hook = ((PyInterpreterState *)(default_eval_frame5_interp))->eval_frame;
-            default_eval_frame5_unhooked = (default_eval_frame5_hook == 0);
-            binary_method_applies3_default_eval_frame = default_eval_frame5_unhooked;
+            default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
+            default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
+            default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
+            binary_method_applies3_default_eval_frame = default_eval_frame6_unhooked;
             if (binary_method_applies3_default_eval_frame) {
                 goto rop_Add_Generic_binary_method_applies3_Budget;
             }
             goto rop_Add_Generic_binary_method_applies3_No;
             rop_Add_Generic_binary_method_applies3_Budget:
-            recursion_budget4_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-            recursion_budget4_depth = ((_PyInterpreterFrame *)(frame))->depth;
-            recursion_budget4_left = ((int64_t)((uint64_t)(recursion_budget4_limit) - (uint64_t)(recursion_budget4_depth)));
-            recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
-            binary_method_applies3_recursion_budget = recursion_budget4_enough;
+            recursion_budget5_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget5_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget5_left = ((int64_t)((uint64_t)(recursion_budget5_limit) - (uint64_t)(recursion_budget5_depth)));
+            recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
+            binary_method_applies3_recursion_budget = recursion_budget5_enough;
             if (binary_method_applies3_recursion_budget) {
                 goto rop_Add_Generic_binary_method_applies3_Left;
             }
@@ -836,9 +855,17 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             goto rop_Add_Generic_binary_method_applies3_No;
             rop_Add_Generic_binary_method_applies3_Method:
             binary_method_applies3_method = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->method;
-            binary_method_applies3_fv = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
             binary_method_applies3_fw = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->func_version;
-            binary_method_applies3_f_same = (binary_method_applies3_fv == binary_method_applies3_fw);
+            func_version_matches4_valid = ((uint64_t)(1) < (uint64_t)(binary_method_applies3_fw));
+            if (func_version_matches4_valid) {
+                goto rop_Add_Generic_func_version_matches4_Versioned;
+            }
+            goto rop_Add_Generic_func_version_matches4_No;
+            rop_Add_Generic_func_version_matches4_Versioned:
+            func_version_matches4_version = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
+            func_version_matches4_same = (func_version_matches4_version == binary_method_applies3_fw);
+            binary_method_applies3_f_same = func_version_matches4_same;
+            rop_Add_Generic_func_version_matches4_rest:
             if (binary_method_applies3_f_same) {
                 goto rop_Add_Generic_binary_method_applies3_Space;
             }
@@ -859,8 +886,8 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             goto rop_Add_Generic_Lookup;
             rop_Add_Generic_Framed:
             IR_OUTLINE_HOT_GOTO(Out_Add_Generic_Framed);
-            rop_Add_Generic_adapt_before_use_add6_Sample:
-            IR_OUTLINE_GOTO(Cold_Add_Generic_adapt_before_use_add6_Sample);
+            rop_Add_Generic_adapt_before_use_add7_Sample:
+            IR_OUTLINE_GOTO(Cold_Add_Generic_adapt_before_use_add7_Sample);
             rop_Add_Generic_binary_method_applies3_RightInline:
             binary_method_applies3_kind = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->rhs_kind;
             binary_method_applies3_int_kind = (binary_method_applies3_kind == 1);
@@ -888,6 +915,9 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
                 goto rop_Add_Generic_binary_method_applies3_Method;
             }
             goto rop_Add_Generic_binary_method_applies3_No;
+            rop_Add_Generic_func_version_matches4_No:
+            binary_method_applies3_f_same = false;
+            goto rop_Add_Generic_func_version_matches4_rest;
             rop_Add_Generic_Lookup:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -6904,7 +6934,7 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed) {
 
 IR_OUTLINED_FN(Out_GetItem_Generic_Framed);
 
-IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample);
+IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample);
 
 IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed);
 
@@ -6919,26 +6949,27 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
-    PyInterpreterState * default_eval_frame7_interp;
-    void * default_eval_frame7_hook;
-    bool default_eval_frame7_unhooked;
-    int32_t recursion_budget6_limit;
-    int32_t recursion_budget6_depth;
-    int64_t recursion_budget6_left;
-    bool recursion_budget6_enough;
+    PyInterpreterState * default_eval_frame8_interp;
+    void * default_eval_frame8_hook;
+    bool default_eval_frame8_unhooked;
+    int32_t recursion_budget7_limit;
+    int32_t recursion_budget7_depth;
+    int64_t recursion_budget7_left;
+    bool recursion_budget7_enough;
     bool get_item_frame_ready4_is_object;
     PyObject * get_item_frame_ready4_obj;
     PyTypeObject * get_item_frame_ready4_type;
-    uint64_t is_heap_type5_flags;
-    uint64_t is_heap_type5_heap_type_flag;
-    uint64_t is_heap_type5_heap;
-    bool is_heap_type5_is_heap;
+    uint64_t is_heap_type6_flags;
+    uint64_t is_heap_type6_heap_type_flag;
+    uint64_t is_heap_type6_heap;
+    bool is_heap_type6_is_heap;
     PyHeapTypeObject * get_item_frame_ready4_heap;
     PyFunctionObject * get_item_frame_ready4_getitem;
     bool get_item_frame_ready4_cached;
-    uint32_t get_item_frame_ready4_version;
     uint32_t get_item_frame_ready4_want;
-    bool get_item_frame_ready4_current;
+    bool func_version_matches5_valid;
+    uint32_t func_version_matches5_version;
+    bool func_version_matches5_same;
     PyCodeObject * get_item_frame_ready4_code;
     int32_t get_item_frame_ready4_framesize;
     void * get_item_frame_ready4_top;
@@ -6951,22 +6982,22 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     PyValue subscript;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_getitem8_o_v;
-    PyValueBorrow adapt_before_use_getitem8_k_v;
+    PyValueBorrow adapt_before_use_getitem9_o_v;
+    PyValueBorrow adapt_before_use_getitem9_k_v;
     int ret1;
-    int adapt_before_use_getitem8_c1;
+    int adapt_before_use_getitem9_c1;
     int ret2;
-    int adapt_before_use_getitem8_cgi;
+    int adapt_before_use_getitem9_cgi;
     int ret3;
-    int adapt_before_use_getitem8_c6;
+    int adapt_before_use_getitem9_c6;
     int ret4;
-    int adapt_before_use_getitem8_c5;
+    int adapt_before_use_getitem9_c5;
     int ret5;
-    int adapt_before_use_getitem8_c4;
+    int adapt_before_use_getitem9_c4;
     int ret6;
-    int adapt_before_use_getitem8_c3;
+    int adapt_before_use_getitem9_c3;
     int ret7;
-    int adapt_before_use_getitem8_c2;
+    int adapt_before_use_getitem9_c2;
     int ret8;
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -6981,6 +7012,7 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
+    bool get_item_frame_ready4_current;
     bool get_item_frame_ready4_is_heap_type;
     bool get_item_frame_claimable3_recursion_budget;
     bool get_item_frame_claimable3_default_eval_frame;
@@ -7000,8 +7032,8 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 0
 
-IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
-    // GetItem.Generic: the cold region from rop_GetItem_Generic_adapt_before_use_getitem8_Sample
+IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample) {
+    // GetItem.Generic: the cold region from rop_GetItem_Generic_adapt_before_use_getitem9_Sample
     int opcode = ROP_HANDLER_GetItem_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -7009,26 +7041,27 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
-    PyInterpreterState * default_eval_frame7_interp;
-    void * default_eval_frame7_hook;
-    bool default_eval_frame7_unhooked;
-    int32_t recursion_budget6_limit;
-    int32_t recursion_budget6_depth;
-    int64_t recursion_budget6_left;
-    bool recursion_budget6_enough;
+    PyInterpreterState * default_eval_frame8_interp;
+    void * default_eval_frame8_hook;
+    bool default_eval_frame8_unhooked;
+    int32_t recursion_budget7_limit;
+    int32_t recursion_budget7_depth;
+    int64_t recursion_budget7_left;
+    bool recursion_budget7_enough;
     bool get_item_frame_ready4_is_object;
     PyObject * get_item_frame_ready4_obj;
     PyTypeObject * get_item_frame_ready4_type;
-    uint64_t is_heap_type5_flags;
-    uint64_t is_heap_type5_heap_type_flag;
-    uint64_t is_heap_type5_heap;
-    bool is_heap_type5_is_heap;
+    uint64_t is_heap_type6_flags;
+    uint64_t is_heap_type6_heap_type_flag;
+    uint64_t is_heap_type6_heap;
+    bool is_heap_type6_is_heap;
     PyHeapTypeObject * get_item_frame_ready4_heap;
     PyFunctionObject * get_item_frame_ready4_getitem;
     bool get_item_frame_ready4_cached;
-    uint32_t get_item_frame_ready4_version;
     uint32_t get_item_frame_ready4_want;
-    bool get_item_frame_ready4_current;
+    bool func_version_matches5_valid;
+    uint32_t func_version_matches5_version;
+    bool func_version_matches5_same;
     PyCodeObject * get_item_frame_ready4_code;
     int32_t get_item_frame_ready4_framesize;
     void * get_item_frame_ready4_top;
@@ -7041,22 +7074,22 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     PyValue subscript;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_getitem8_o_v;
-    PyValueBorrow adapt_before_use_getitem8_k_v;
+    PyValueBorrow adapt_before_use_getitem9_o_v;
+    PyValueBorrow adapt_before_use_getitem9_k_v;
     int ret1;
-    int adapt_before_use_getitem8_c1;
+    int adapt_before_use_getitem9_c1;
     int ret2;
-    int adapt_before_use_getitem8_cgi;
+    int adapt_before_use_getitem9_cgi;
     int ret3;
-    int adapt_before_use_getitem8_c6;
+    int adapt_before_use_getitem9_c6;
     int ret4;
-    int adapt_before_use_getitem8_c5;
+    int adapt_before_use_getitem9_c5;
     int ret5;
-    int adapt_before_use_getitem8_c4;
+    int adapt_before_use_getitem9_c4;
     int ret6;
-    int adapt_before_use_getitem8_c3;
+    int adapt_before_use_getitem9_c3;
     int ret7;
-    int adapt_before_use_getitem8_c2;
+    int adapt_before_use_getitem9_c2;
     int ret8;
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -7071,27 +7104,28 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
+    bool get_item_frame_ready4_current;
     bool get_item_frame_ready4_is_heap_type;
     bool get_item_frame_claimable3_recursion_budget;
     bool get_item_frame_claimable3_default_eval_frame;
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Sample;
-    rop_GetItem_Generic_adapt_before_use_getitem8_Run:
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Sample;
+    rop_GetItem_Generic_adapt_before_use_getitem9_Run:
     rop_GetItem_Generic_Run:
     obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    default_eval_frame7_interp = ((PyThreadState *)(tstate))->interp;
-    default_eval_frame7_hook = ((PyInterpreterState *)(default_eval_frame7_interp))->eval_frame;
-    default_eval_frame7_unhooked = (default_eval_frame7_hook == 0);
-    get_item_frame_claimable3_default_eval_frame = default_eval_frame7_unhooked;
+    default_eval_frame8_interp = ((PyThreadState *)(tstate))->interp;
+    default_eval_frame8_hook = ((PyInterpreterState *)(default_eval_frame8_interp))->eval_frame;
+    default_eval_frame8_unhooked = (default_eval_frame8_hook == 0);
+    get_item_frame_claimable3_default_eval_frame = default_eval_frame8_unhooked;
     if (get_item_frame_claimable3_default_eval_frame) {
         goto rop_GetItem_Generic_get_item_frame_claimable3_Budget;
     }
     goto rop_GetItem_Generic_get_item_frame_claimable3_No;
     rop_GetItem_Generic_get_item_frame_claimable3_Budget:
-    recursion_budget6_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-    recursion_budget6_depth = ((_PyInterpreterFrame *)(frame))->depth;
-    recursion_budget6_left = ((int64_t)((uint64_t)(recursion_budget6_limit) - (uint64_t)(recursion_budget6_depth)));
-    recursion_budget6_enough = ((int64_t)(1) < (int64_t)(recursion_budget6_left));
-    get_item_frame_claimable3_recursion_budget = recursion_budget6_enough;
+    recursion_budget7_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+    recursion_budget7_depth = ((_PyInterpreterFrame *)(frame))->depth;
+    recursion_budget7_left = ((int64_t)((uint64_t)(recursion_budget7_limit) - (uint64_t)(recursion_budget7_depth)));
+    recursion_budget7_enough = ((int64_t)(1) < (int64_t)(recursion_budget7_left));
+    get_item_frame_claimable3_recursion_budget = recursion_budget7_enough;
     if (get_item_frame_claimable3_recursion_budget) {
         goto rop_GetItem_Generic_get_item_frame_claimable3_Ready;
     }
@@ -7105,11 +7139,11 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     rop_GetItem_Generic_get_item_frame_ready4_Object:
     get_item_frame_ready4_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(obj_v));
     get_item_frame_ready4_type = ((PyObject *)(get_item_frame_ready4_obj))->ob_type;
-    is_heap_type5_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready4_type))->tp_flags);
-    is_heap_type5_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
-    is_heap_type5_heap = ((uint64_t)(is_heap_type5_flags) & (uint64_t)(is_heap_type5_heap_type_flag));
-    is_heap_type5_is_heap = (is_heap_type5_heap != 0);
-    get_item_frame_ready4_is_heap_type = is_heap_type5_is_heap;
+    is_heap_type6_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready4_type))->tp_flags);
+    is_heap_type6_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+    is_heap_type6_heap = ((uint64_t)(is_heap_type6_flags) & (uint64_t)(is_heap_type6_heap_type_flag));
+    is_heap_type6_is_heap = (is_heap_type6_heap != 0);
+    get_item_frame_ready4_is_heap_type = is_heap_type6_is_heap;
     if (get_item_frame_ready4_is_heap_type) {
         goto rop_GetItem_Generic_get_item_frame_ready4_Heap;
     }
@@ -7123,9 +7157,17 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     }
     goto rop_GetItem_Generic_get_item_frame_ready4_No;
     rop_GetItem_Generic_get_item_frame_ready4_Cached:
-    get_item_frame_ready4_version = ((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_version;
     get_item_frame_ready4_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(get_item_frame_ready4_heap))->_spec_cache.getitem_version);
-    get_item_frame_ready4_current = (get_item_frame_ready4_version == get_item_frame_ready4_want);
+    func_version_matches5_valid = ((uint64_t)(1) < (uint64_t)(get_item_frame_ready4_want));
+    if (func_version_matches5_valid) {
+        goto rop_GetItem_Generic_func_version_matches5_Versioned;
+    }
+    goto rop_GetItem_Generic_func_version_matches5_No;
+    rop_GetItem_Generic_func_version_matches5_Versioned:
+    func_version_matches5_version = ((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_version;
+    func_version_matches5_same = (func_version_matches5_version == get_item_frame_ready4_want);
+    get_item_frame_ready4_current = func_version_matches5_same;
+    rop_GetItem_Generic_func_version_matches5_rest:
     if (get_item_frame_ready4_current) {
         goto rop_GetItem_Generic_get_item_frame_ready4_Current;
     }
@@ -7148,108 +7190,111 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample) {
     goto rop_GetItem_Generic_Lookup;
     rop_GetItem_Generic_Framed:
     IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
-    rop_GetItem_Generic_adapt_before_use_getitem8_Sample:
-    adapt_before_use_getitem8_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    adapt_before_use_getitem8_k_v = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-    ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_getitem8_o_v, adapt_before_use_getitem8_k_v));
+    rop_GetItem_Generic_adapt_before_use_getitem9_Sample:
+    adapt_before_use_getitem9_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    adapt_before_use_getitem9_k_v = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
+    ret1 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.ClassifyGetitem", _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_getitem9_o_v, adapt_before_use_getitem9_k_v));
     if (ret1 == 1) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_TupleIndex;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_TupleIndex;
     }
     if (ret1 == 2) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Ascii;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Ascii;
     }
     if (ret1 == 3) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_UnicodeChar;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_UnicodeChar;
     }
     if (ret1 == 4) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Dict;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Dict;
     }
     if (ret1 == 5) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_ListSlice;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_ListSlice;
     }
     if (ret1 == 6) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Getitem;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Getitem;
     }
     if (ret1 == 7) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Other;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Other;
     }
-    adapt_before_use_getitem8_c1 = ROP_HANDLER_GetItem_ListIndex;
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_c1));
+    adapt_before_use_getitem9_c1 = ROP_HANDLER_GetItem_ListIndex;
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_c1));
     if (ret2 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
     if (ret2 < 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    rop_GetItem_Generic_adapt_before_use_getitem8_Changed:
+    rop_GetItem_Generic_adapt_before_use_getitem9_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_GetItem_Generic_adapt_before_use_getitem8_Other:
+    rop_GetItem_Generic_adapt_before_use_getitem9_Other:
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h));
     goto rop_GetItem_Generic_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem8_Getitem:
-    adapt_before_use_getitem8_cgi = ROP_HANDLER_GetItem_Getitem;
-    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_cgi));
+    rop_GetItem_Generic_adapt_before_use_getitem9_Getitem:
+    adapt_before_use_getitem9_cgi = ROP_HANDLER_GetItem_Getitem;
+    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_cgi));
     if (Py_UNLIKELY(ret3 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Changed;
     }
     if (ret3 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem8_ListSlice:
-    adapt_before_use_getitem8_c6 = ROP_HANDLER_GetItem_ListSlice;
-    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_c6));
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem9_ListSlice:
+    adapt_before_use_getitem9_c6 = ROP_HANDLER_GetItem_ListSlice;
+    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_c6));
     if (Py_UNLIKELY(ret4 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Changed;
     }
     if (ret4 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem8_Dict:
-    adapt_before_use_getitem8_c5 = ROP_HANDLER_GetItem_Dict;
-    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_c5));
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem9_Dict:
+    adapt_before_use_getitem9_c5 = ROP_HANDLER_GetItem_Dict;
+    ret5 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_c5));
     if (Py_UNLIKELY(ret5 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Changed;
     }
     if (ret5 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem8_UnicodeChar:
-    adapt_before_use_getitem8_c4 = ROP_HANDLER_GetItem_UnicodeAsciiChar;
-    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_c4));
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem9_UnicodeChar:
+    adapt_before_use_getitem9_c4 = ROP_HANDLER_GetItem_UnicodeAsciiChar;
+    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_c4));
     if (Py_UNLIKELY(ret6 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Changed;
     }
     if (ret6 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem8_Ascii:
-    adapt_before_use_getitem8_c3 = ROP_HANDLER_GetItem_Ascii;
-    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_c3));
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem9_Ascii:
+    adapt_before_use_getitem9_c3 = ROP_HANDLER_GetItem_Ascii;
+    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_c3));
     if (Py_UNLIKELY(ret7 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Changed;
     }
     if (ret7 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem8_TupleIndex:
-    adapt_before_use_getitem8_c2 = ROP_HANDLER_GetItem_TupleIndex;
-    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem8_c2));
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem9_TupleIndex:
+    adapt_before_use_getitem9_c2 = ROP_HANDLER_GetItem_TupleIndex;
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem9_c2));
     if (Py_UNLIKELY(ret8 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Changed;
     }
     if (ret8 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem8_Run;
+    goto rop_GetItem_Generic_adapt_before_use_getitem9_Run;
     rop_GetItem_Generic_get_item_frame_claimable3_No:
     getitem_frame_claimable = false;
     goto rop_GetItem_Generic_get_item_frame_claimable3_rest;
+    rop_GetItem_Generic_func_version_matches5_No:
+    get_item_frame_ready4_current = false;
+    goto rop_GetItem_Generic_func_version_matches5_rest;
     rop_GetItem_Generic_get_item_frame_ready4_No:
     get_item_frame_claimable3_ready = false;
     goto rop_GetItem_Generic_get_item_frame_ready4_rest;
@@ -7305,26 +7350,27 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow obj_v;
-    PyInterpreterState * default_eval_frame7_interp;
-    void * default_eval_frame7_hook;
-    bool default_eval_frame7_unhooked;
-    int32_t recursion_budget6_limit;
-    int32_t recursion_budget6_depth;
-    int64_t recursion_budget6_left;
-    bool recursion_budget6_enough;
+    PyInterpreterState * default_eval_frame8_interp;
+    void * default_eval_frame8_hook;
+    bool default_eval_frame8_unhooked;
+    int32_t recursion_budget7_limit;
+    int32_t recursion_budget7_depth;
+    int64_t recursion_budget7_left;
+    bool recursion_budget7_enough;
     bool get_item_frame_ready4_is_object;
     PyObject * get_item_frame_ready4_obj;
     PyTypeObject * get_item_frame_ready4_type;
-    uint64_t is_heap_type5_flags;
-    uint64_t is_heap_type5_heap_type_flag;
-    uint64_t is_heap_type5_heap;
-    bool is_heap_type5_is_heap;
+    uint64_t is_heap_type6_flags;
+    uint64_t is_heap_type6_heap_type_flag;
+    uint64_t is_heap_type6_heap;
+    bool is_heap_type6_is_heap;
     PyHeapTypeObject * get_item_frame_ready4_heap;
     PyFunctionObject * get_item_frame_ready4_getitem;
     bool get_item_frame_ready4_cached;
-    uint32_t get_item_frame_ready4_version;
     uint32_t get_item_frame_ready4_want;
-    bool get_item_frame_ready4_current;
+    bool func_version_matches5_valid;
+    uint32_t func_version_matches5_version;
+    bool func_version_matches5_same;
     PyCodeObject * get_item_frame_ready4_code;
     int32_t get_item_frame_ready4_framesize;
     void * get_item_frame_ready4_top;
@@ -7337,22 +7383,22 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     PyValue subscript;
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
-    PyValueBorrow adapt_before_use_getitem8_o_v;
-    PyValueBorrow adapt_before_use_getitem8_k_v;
+    PyValueBorrow adapt_before_use_getitem9_o_v;
+    PyValueBorrow adapt_before_use_getitem9_k_v;
     int ret1;
-    int adapt_before_use_getitem8_c1;
+    int adapt_before_use_getitem9_c1;
     int ret2;
-    int adapt_before_use_getitem8_cgi;
+    int adapt_before_use_getitem9_cgi;
     int ret3;
-    int adapt_before_use_getitem8_c6;
+    int adapt_before_use_getitem9_c6;
     int ret4;
-    int adapt_before_use_getitem8_c5;
+    int adapt_before_use_getitem9_c5;
     int ret5;
-    int adapt_before_use_getitem8_c4;
+    int adapt_before_use_getitem9_c4;
     int ret6;
-    int adapt_before_use_getitem8_c3;
+    int adapt_before_use_getitem9_c3;
     int ret7;
-    int adapt_before_use_getitem8_c2;
+    int adapt_before_use_getitem9_c2;
     int ret8;
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -7367,6 +7413,7 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
+    bool get_item_frame_ready4_current;
     bool get_item_frame_ready4_is_heap_type;
     bool get_item_frame_claimable3_recursion_budget;
     bool get_item_frame_claimable3_default_eval_frame;
@@ -7388,26 +7435,27 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             INSTRUCTION_STATS(ROP_HANDLER_GetItem_Generic);
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow obj_v;
-            PyInterpreterState * default_eval_frame7_interp;
-            void * default_eval_frame7_hook;
-            bool default_eval_frame7_unhooked;
-            int32_t recursion_budget6_limit;
-            int32_t recursion_budget6_depth;
-            int64_t recursion_budget6_left;
-            bool recursion_budget6_enough;
+            PyInterpreterState * default_eval_frame8_interp;
+            void * default_eval_frame8_hook;
+            bool default_eval_frame8_unhooked;
+            int32_t recursion_budget7_limit;
+            int32_t recursion_budget7_depth;
+            int64_t recursion_budget7_left;
+            bool recursion_budget7_enough;
             bool get_item_frame_ready4_is_object;
             PyObject * get_item_frame_ready4_obj;
             PyTypeObject * get_item_frame_ready4_type;
-            uint64_t is_heap_type5_flags;
-            uint64_t is_heap_type5_heap_type_flag;
-            uint64_t is_heap_type5_heap;
-            bool is_heap_type5_is_heap;
+            uint64_t is_heap_type6_flags;
+            uint64_t is_heap_type6_heap_type_flag;
+            uint64_t is_heap_type6_heap;
+            bool is_heap_type6_is_heap;
             PyHeapTypeObject * get_item_frame_ready4_heap;
             PyFunctionObject * get_item_frame_ready4_getitem;
             bool get_item_frame_ready4_cached;
-            uint32_t get_item_frame_ready4_version;
             uint32_t get_item_frame_ready4_want;
-            bool get_item_frame_ready4_current;
+            bool func_version_matches5_valid;
+            uint32_t func_version_matches5_version;
+            bool func_version_matches5_same;
             PyCodeObject * get_item_frame_ready4_code;
             int32_t get_item_frame_ready4_framesize;
             void * get_item_frame_ready4_top;
@@ -7420,22 +7468,22 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             PyValue subscript;
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
-            PyValueBorrow adapt_before_use_getitem8_o_v;
-            PyValueBorrow adapt_before_use_getitem8_k_v;
+            PyValueBorrow adapt_before_use_getitem9_o_v;
+            PyValueBorrow adapt_before_use_getitem9_k_v;
             int ret1;
-            int adapt_before_use_getitem8_c1;
+            int adapt_before_use_getitem9_c1;
             int ret2;
-            int adapt_before_use_getitem8_cgi;
+            int adapt_before_use_getitem9_cgi;
             int ret3;
-            int adapt_before_use_getitem8_c6;
+            int adapt_before_use_getitem9_c6;
             int ret4;
-            int adapt_before_use_getitem8_c5;
+            int adapt_before_use_getitem9_c5;
             int ret5;
-            int adapt_before_use_getitem8_c4;
+            int adapt_before_use_getitem9_c4;
             int ret6;
-            int adapt_before_use_getitem8_c3;
+            int adapt_before_use_getitem9_c3;
             int ret7;
-            int adapt_before_use_getitem8_c2;
+            int adapt_before_use_getitem9_c2;
             int ret8;
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -7450,27 +7498,28 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             uint16_t _;
             bool getitem_frame_claimable;
             bool get_item_frame_claimable3_ready;
+            bool get_item_frame_ready4_current;
             bool get_item_frame_ready4_is_heap_type;
             bool get_item_frame_claimable3_recursion_budget;
             bool get_item_frame_claimable3_default_eval_frame;
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h)))) {
-                goto rop_GetItem_Generic_adapt_before_use_getitem8_Sample;
+                goto rop_GetItem_Generic_adapt_before_use_getitem9_Sample;
             }
             obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            default_eval_frame7_interp = ((PyThreadState *)(tstate))->interp;
-            default_eval_frame7_hook = ((PyInterpreterState *)(default_eval_frame7_interp))->eval_frame;
-            default_eval_frame7_unhooked = (default_eval_frame7_hook == 0);
-            get_item_frame_claimable3_default_eval_frame = default_eval_frame7_unhooked;
+            default_eval_frame8_interp = ((PyThreadState *)(tstate))->interp;
+            default_eval_frame8_hook = ((PyInterpreterState *)(default_eval_frame8_interp))->eval_frame;
+            default_eval_frame8_unhooked = (default_eval_frame8_hook == 0);
+            get_item_frame_claimable3_default_eval_frame = default_eval_frame8_unhooked;
             if (get_item_frame_claimable3_default_eval_frame) {
                 goto rop_GetItem_Generic_get_item_frame_claimable3_Budget;
             }
             goto rop_GetItem_Generic_get_item_frame_claimable3_No;
             rop_GetItem_Generic_get_item_frame_claimable3_Budget:
-            recursion_budget6_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-            recursion_budget6_depth = ((_PyInterpreterFrame *)(frame))->depth;
-            recursion_budget6_left = ((int64_t)((uint64_t)(recursion_budget6_limit) - (uint64_t)(recursion_budget6_depth)));
-            recursion_budget6_enough = ((int64_t)(1) < (int64_t)(recursion_budget6_left));
-            get_item_frame_claimable3_recursion_budget = recursion_budget6_enough;
+            recursion_budget7_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget7_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget7_left = ((int64_t)((uint64_t)(recursion_budget7_limit) - (uint64_t)(recursion_budget7_depth)));
+            recursion_budget7_enough = ((int64_t)(1) < (int64_t)(recursion_budget7_left));
+            get_item_frame_claimable3_recursion_budget = recursion_budget7_enough;
             if (get_item_frame_claimable3_recursion_budget) {
                 goto rop_GetItem_Generic_get_item_frame_claimable3_Ready;
             }
@@ -7484,11 +7533,11 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             rop_GetItem_Generic_get_item_frame_ready4_Object:
             get_item_frame_ready4_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(obj_v));
             get_item_frame_ready4_type = ((PyObject *)(get_item_frame_ready4_obj))->ob_type;
-            is_heap_type5_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready4_type))->tp_flags);
-            is_heap_type5_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
-            is_heap_type5_heap = ((uint64_t)(is_heap_type5_flags) & (uint64_t)(is_heap_type5_heap_type_flag));
-            is_heap_type5_is_heap = (is_heap_type5_heap != 0);
-            get_item_frame_ready4_is_heap_type = is_heap_type5_is_heap;
+            is_heap_type6_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready4_type))->tp_flags);
+            is_heap_type6_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type6_heap = ((uint64_t)(is_heap_type6_flags) & (uint64_t)(is_heap_type6_heap_type_flag));
+            is_heap_type6_is_heap = (is_heap_type6_heap != 0);
+            get_item_frame_ready4_is_heap_type = is_heap_type6_is_heap;
             if (get_item_frame_ready4_is_heap_type) {
                 goto rop_GetItem_Generic_get_item_frame_ready4_Heap;
             }
@@ -7502,9 +7551,17 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             }
             goto rop_GetItem_Generic_get_item_frame_ready4_No;
             rop_GetItem_Generic_get_item_frame_ready4_Cached:
-            get_item_frame_ready4_version = ((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_version;
             get_item_frame_ready4_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(get_item_frame_ready4_heap))->_spec_cache.getitem_version);
-            get_item_frame_ready4_current = (get_item_frame_ready4_version == get_item_frame_ready4_want);
+            func_version_matches5_valid = ((uint64_t)(1) < (uint64_t)(get_item_frame_ready4_want));
+            if (func_version_matches5_valid) {
+                goto rop_GetItem_Generic_func_version_matches5_Versioned;
+            }
+            goto rop_GetItem_Generic_func_version_matches5_No;
+            rop_GetItem_Generic_func_version_matches5_Versioned:
+            func_version_matches5_version = ((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_version;
+            func_version_matches5_same = (func_version_matches5_version == get_item_frame_ready4_want);
+            get_item_frame_ready4_current = func_version_matches5_same;
+            rop_GetItem_Generic_func_version_matches5_rest:
             if (get_item_frame_ready4_current) {
                 goto rop_GetItem_Generic_get_item_frame_ready4_Current;
             }
@@ -7527,11 +7584,14 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             goto rop_GetItem_Generic_Lookup;
             rop_GetItem_Generic_Framed:
             IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
-            rop_GetItem_Generic_adapt_before_use_getitem8_Sample:
-            IR_OUTLINE_GOTO(Cold_GetItem_Generic_adapt_before_use_getitem8_Sample);
+            rop_GetItem_Generic_adapt_before_use_getitem9_Sample:
+            IR_OUTLINE_GOTO(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample);
             rop_GetItem_Generic_get_item_frame_claimable3_No:
             getitem_frame_claimable = false;
             goto rop_GetItem_Generic_get_item_frame_claimable3_rest;
+            rop_GetItem_Generic_func_version_matches5_No:
+            get_item_frame_ready4_current = false;
+            goto rop_GetItem_Generic_func_version_matches5_rest;
             rop_GetItem_Generic_get_item_frame_ready4_No:
             get_item_frame_claimable3_ready = false;
             goto rop_GetItem_Generic_get_item_frame_ready4_rest;
@@ -11039,35 +11099,35 @@ IR_OUTLINED_FN(Cold_GlobalRead_Generic_adapt_before_use_global2_Sample) {
 
 IR_OUTLINED_FN(Out_Binary_Generic_Run);
 
-IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample);
+IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary11_Sample);
 
 IR_OUTLINED_FN(Cold_Binary_Generic_Slots);
 
 typedef struct __attribute__((__may_alias__)) {
     double v;
-} rop_in_Cold_Binary_Generic_float_result6_NaN;
-static_assert(sizeof(rop_in_Cold_Binary_Generic_float_result6_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN);
+} rop_in_Cold_Binary_Generic_float_result7_NaN;
+static_assert(sizeof(rop_in_Cold_Binary_Generic_float_result7_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Binary_Generic_float_result7_NaN);
 
 typedef struct __attribute__((__may_alias__)) {
     int64_t a;
     int64_t b;
-} rop_in_Cold_Binary_Generic_int_binary8_Shifted;
-static_assert(sizeof(rop_in_Cold_Binary_Generic_int_binary8_Shifted) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted);
+} rop_in_Cold_Binary_Generic_int_binary9_Shifted;
+static_assert(sizeof(rop_in_Cold_Binary_Generic_int_binary9_Shifted) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Shifted);
 
 typedef struct __attribute__((__may_alias__)) {
-    int64_t int_binary8_w;
-} rop_in_Cold_Binary_Generic_int_binary8_Overflow;
-static_assert(sizeof(rop_in_Cold_Binary_Generic_int_binary8_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow);
+    int64_t int_binary9_w;
+} rop_in_Cold_Binary_Generic_int_binary9_Overflow;
+static_assert(sizeof(rop_in_Cold_Binary_Generic_int_binary9_Overflow) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Overflow);
 
 typedef struct __attribute__((__may_alias__)) {
     int64_t a;
     int64_t b;
-} rop_in_Cold_Binary_Generic_int_binary8_Product;
-static_assert(sizeof(rop_in_Cold_Binary_Generic_int_binary8_Product) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product);
+} rop_in_Cold_Binary_Generic_int_binary9_Product;
+static_assert(sizeof(rop_in_Cold_Binary_Generic_int_binary9_Product) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Product);
 
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 1
@@ -11089,56 +11149,56 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -11147,13 +11207,13 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -11169,9 +11229,10 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -11184,19 +11245,19 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -11228,22 +11289,23 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
     goto rop_Binary_Generic_Run;
     rop_Binary_Generic_Run:
     l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -11258,104 +11320,104 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     b = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(r));
     switch ((uint32_t)IR_D(ir_word)) {
         case ROP_NUMERIC_NB_INPLACE_ADD:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_SUBTRACT:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_MULTIPLY:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_AND:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_INPLACE_AND:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_OR:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_INPLACE_OR:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_XOR:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_INPLACE_XOR:
-            goto rop_Binary_Generic_int_admits9_Yes;
+            goto rop_Binary_Generic_int_admits10_Yes;
         case ROP_NUMERIC_NB_FLOOR_DIVIDE:
-            goto rop_Binary_Generic_int_admits9_Divisor;
+            goto rop_Binary_Generic_int_admits10_Divisor;
         case ROP_NUMERIC_NB_INPLACE_FLOOR_DIVIDE:
-            goto rop_Binary_Generic_int_admits9_Divisor;
+            goto rop_Binary_Generic_int_admits10_Divisor;
         case ROP_NUMERIC_NB_REMAINDER:
-            goto rop_Binary_Generic_int_admits9_Divisor;
+            goto rop_Binary_Generic_int_admits10_Divisor;
         case ROP_NUMERIC_NB_INPLACE_REMAINDER:
-            goto rop_Binary_Generic_int_admits9_Divisor;
+            goto rop_Binary_Generic_int_admits10_Divisor;
         case ROP_NUMERIC_NB_LSHIFT:
-            goto rop_Binary_Generic_int_admits9_Count;
+            goto rop_Binary_Generic_int_admits10_Count;
         case ROP_NUMERIC_NB_INPLACE_LSHIFT:
-            goto rop_Binary_Generic_int_admits9_Count;
+            goto rop_Binary_Generic_int_admits10_Count;
         case ROP_NUMERIC_NB_RSHIFT:
-            goto rop_Binary_Generic_int_admits9_Count;
+            goto rop_Binary_Generic_int_admits10_Count;
         case ROP_NUMERIC_NB_INPLACE_RSHIFT:
-            goto rop_Binary_Generic_int_admits9_Count;
+            goto rop_Binary_Generic_int_admits10_Count;
         default:
-            goto rop_Binary_Generic_int_admits9_No;
+            goto rop_Binary_Generic_int_admits10_No;
     }
-    rop_Binary_Generic_int_admits9_Yes:
-    int_binary8_admits = true;
-    rop_Binary_Generic_int_admits9_rest:
-    if (int_binary8_admits) {
-        goto rop_Binary_Generic_int_binary8_Run;
+    rop_Binary_Generic_int_admits10_Yes:
+    int_binary9_admits = true;
+    rop_Binary_Generic_int_admits10_rest:
+    if (int_binary9_admits) {
+        goto rop_Binary_Generic_int_binary9_Run;
     }
-    goto rop_Binary_Generic_int_binary8_Refused;
-    rop_Binary_Generic_int_binary8_Run:
+    goto rop_Binary_Generic_int_binary9_Refused;
+    rop_Binary_Generic_int_binary9_Run:
     switch ((uint32_t)IR_D(ir_word)) {
         case ROP_NUMERIC_NB_INPLACE_ADD:
-            goto rop_Binary_Generic_int_binary8_Add;
+            goto rop_Binary_Generic_int_binary9_Add;
         case ROP_NUMERIC_NB_SUBTRACT:
-            goto rop_Binary_Generic_int_binary8_Sub;
+            goto rop_Binary_Generic_int_binary9_Sub;
         case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            goto rop_Binary_Generic_int_binary8_Sub;
+            goto rop_Binary_Generic_int_binary9_Sub;
         case ROP_NUMERIC_NB_MULTIPLY:
-            goto rop_Binary_Generic_int_binary8_Mul;
+            goto rop_Binary_Generic_int_binary9_Mul;
         case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            goto rop_Binary_Generic_int_binary8_Mul;
+            goto rop_Binary_Generic_int_binary9_Mul;
         case ROP_NUMERIC_NB_FLOOR_DIVIDE:
-            goto rop_Binary_Generic_int_binary8_FloorDiv;
+            goto rop_Binary_Generic_int_binary9_FloorDiv;
         case ROP_NUMERIC_NB_INPLACE_FLOOR_DIVIDE:
-            goto rop_Binary_Generic_int_binary8_FloorDiv;
+            goto rop_Binary_Generic_int_binary9_FloorDiv;
         case ROP_NUMERIC_NB_REMAINDER:
-            goto rop_Binary_Generic_int_binary8_Mod;
+            goto rop_Binary_Generic_int_binary9_Mod;
         case ROP_NUMERIC_NB_INPLACE_REMAINDER:
-            goto rop_Binary_Generic_int_binary8_Mod;
+            goto rop_Binary_Generic_int_binary9_Mod;
         case ROP_NUMERIC_NB_AND:
-            goto rop_Binary_Generic_int_binary8_And;
+            goto rop_Binary_Generic_int_binary9_And;
         case ROP_NUMERIC_NB_INPLACE_AND:
-            goto rop_Binary_Generic_int_binary8_And;
+            goto rop_Binary_Generic_int_binary9_And;
         case ROP_NUMERIC_NB_OR:
-            goto rop_Binary_Generic_int_binary8_Or;
+            goto rop_Binary_Generic_int_binary9_Or;
         case ROP_NUMERIC_NB_INPLACE_OR:
-            goto rop_Binary_Generic_int_binary8_Or;
+            goto rop_Binary_Generic_int_binary9_Or;
         case ROP_NUMERIC_NB_XOR:
-            goto rop_Binary_Generic_int_binary8_Xor;
+            goto rop_Binary_Generic_int_binary9_Xor;
         case ROP_NUMERIC_NB_INPLACE_XOR:
-            goto rop_Binary_Generic_int_binary8_Xor;
+            goto rop_Binary_Generic_int_binary9_Xor;
         case ROP_NUMERIC_NB_LSHIFT:
-            goto rop_Binary_Generic_int_binary8_Lshift;
+            goto rop_Binary_Generic_int_binary9_Lshift;
         case ROP_NUMERIC_NB_INPLACE_LSHIFT:
-            goto rop_Binary_Generic_int_binary8_Lshift;
+            goto rop_Binary_Generic_int_binary9_Lshift;
         case ROP_NUMERIC_NB_RSHIFT:
-            goto rop_Binary_Generic_int_binary8_Rshift;
+            goto rop_Binary_Generic_int_binary9_Rshift;
         case ROP_NUMERIC_NB_INPLACE_RSHIFT:
-            goto rop_Binary_Generic_int_binary8_Rshift;
+            goto rop_Binary_Generic_int_binary9_Rshift;
         default:
-            goto rop_Binary_Generic_int_binary8_Refused;
+            goto rop_Binary_Generic_int_binary9_Refused;
     }
-    rop_Binary_Generic_int_binary8_Add:
+    rop_Binary_Generic_int_binary9_Add:
     if (Py_UNLIKELY(_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddChecked", _PyValue_AddCheckedScaled(a, b, &out1)))) {
-        int_binary8_w = out1;
-        goto rop_Binary_Generic_int_binary8_Overflow;
+        int_binary9_w = out1;
+        goto rop_Binary_Generic_int_binary9_Overflow;
     }
-    int_binary8_s = out1;
-    rop_Binary_Generic_int_binary8_Fits:
-    s = int_binary8_s;
+    int_binary9_s = out1;
+    rop_Binary_Generic_int_binary9_Fits:
+    s = int_binary9_s;
     from_int_scaled = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FromIntScaled", _PyValue_FromIntScaled(s));
     inline_result = from_int_scaled;
     rop_Binary_Generic_Inline:
@@ -11383,159 +11445,159 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     yd = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(r));
     switch ((uint32_t)IR_D(ir_word)) {
         case ROP_NUMERIC_NB_INPLACE_ADD:
-            goto rop_Binary_Generic_float_binary7_Add;
+            goto rop_Binary_Generic_float_binary8_Add;
         case ROP_NUMERIC_NB_SUBTRACT:
-            goto rop_Binary_Generic_float_binary7_Sub;
+            goto rop_Binary_Generic_float_binary8_Sub;
         case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            goto rop_Binary_Generic_float_binary7_Sub;
+            goto rop_Binary_Generic_float_binary8_Sub;
         case ROP_NUMERIC_NB_MULTIPLY:
-            goto rop_Binary_Generic_float_binary7_Mul;
+            goto rop_Binary_Generic_float_binary8_Mul;
         case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            goto rop_Binary_Generic_float_binary7_Mul;
+            goto rop_Binary_Generic_float_binary8_Mul;
         case ROP_NUMERIC_NB_TRUE_DIVIDE:
-            goto rop_Binary_Generic_float_binary7_Div;
+            goto rop_Binary_Generic_float_binary8_Div;
         case ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE:
-            goto rop_Binary_Generic_float_binary7_Div;
+            goto rop_Binary_Generic_float_binary8_Div;
         case ROP_NUMERIC_NB_POWER:
-            goto rop_Binary_Generic_float_binary7_Power;
+            goto rop_Binary_Generic_float_binary8_Power;
         case ROP_NUMERIC_NB_INPLACE_POWER:
-            goto rop_Binary_Generic_float_binary7_Power;
+            goto rop_Binary_Generic_float_binary8_Power;
         default:
-            goto rop_Binary_Generic_float_binary7_Refused;
+            goto rop_Binary_Generic_float_binary8_Refused;
     }
-    rop_Binary_Generic_float_binary7_Add:
-    float_binary7_sum = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddDoubles", _PyRop_AddDoubles(xd, yd));
-    v = float_binary7_sum;
+    rop_Binary_Generic_float_binary8_Add:
+    float_binary8_sum = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddDoubles", _PyRop_AddDoubles(xd, yd));
+    v = float_binary8_sum;
     rop_Binary_Generic_FloatValue:
     if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatWord", _PyValue_FloatWord(v, &out10)))) {
-        goto rop_Binary_Generic_float_result6_NaN;
+        goto rop_Binary_Generic_float_result7_NaN;
     }
-    float_result6_z = out10;
-    float_result = float_result6_z;
+    float_result7_z = out10;
+    float_result = float_result7_z;
     inline_result = float_result;
     goto rop_Binary_Generic_Inline;
-    rop_Binary_Generic_float_binary7_Power:
+    rop_Binary_Generic_float_binary8_Power:
     ret11 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloatPower", _PyRop_FloatPower(xd, yd));
     if (Py_UNLIKELY(ret11.index == 1)) {
-        goto rop_Binary_Generic_float_binary7_Refused;
+        goto rop_Binary_Generic_float_binary8_Refused;
     }
-    float_binary7_z = ret11.payload;
-    rop_Binary_Generic_float_binary7_Value:
-    v = float_binary7_z;
+    float_binary8_z = ret11.payload;
+    rop_Binary_Generic_float_binary8_Value:
+    v = float_binary8_z;
     goto rop_Binary_Generic_FloatValue;
-    rop_Binary_Generic_float_binary7_Div:
+    rop_Binary_Generic_float_binary8_Div:
     ret13 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DivDoubles", _PyRop_DivDoubles(xd, yd, &out12));
     if (ret13 == 0) {
-        float_binary7_z = out12;
-        goto rop_Binary_Generic_float_binary7_Value;
+        float_binary8_z = out12;
+        goto rop_Binary_Generic_float_binary8_Value;
     }
-    rop_Binary_Generic_float_binary7_Refused:
+    rop_Binary_Generic_float_binary8_Refused:
     rop_Binary_Generic_Slots:
     IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
-    rop_Binary_Generic_float_binary7_Mul:
-    float_binary7_product = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulDoubles", _PyRop_MulDoubles(xd, yd));
-    v = float_binary7_product;
+    rop_Binary_Generic_float_binary8_Mul:
+    float_binary8_product = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulDoubles", _PyRop_MulDoubles(xd, yd));
+    v = float_binary8_product;
     goto rop_Binary_Generic_FloatValue;
-    rop_Binary_Generic_float_binary7_Sub:
-    float_binary7_difference = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubDoubles", _PyRop_SubDoubles(xd, yd));
-    v = float_binary7_difference;
+    rop_Binary_Generic_float_binary8_Sub:
+    float_binary8_difference = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubDoubles", _PyRop_SubDoubles(xd, yd));
+    v = float_binary8_difference;
     goto rop_Binary_Generic_FloatValue;
-    rop_Binary_Generic_float_result6_NaN:
-    { rop_in_Cold_Binary_Generic_float_result6_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result6_NaN);
+    rop_Binary_Generic_float_result7_NaN:
+    { rop_in_Cold_Binary_Generic_float_result7_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result7_NaN);
       ir_in->v = v;
     }
-    IR_OUTLINE_GOTO(Cold_Binary_Generic_float_result6_NaN);
-    rop_Binary_Generic_int_admits9_No:
-    int_binary8_admits = false;
-    goto rop_Binary_Generic_int_admits9_rest;
-    rop_Binary_Generic_int_admits9_Count:
-    int_admits9_counts = ((int64_t)(0) <= (int64_t)(b));
-    int_binary8_admits = int_admits9_counts;
-    goto rop_Binary_Generic_int_admits9_rest;
-    rop_Binary_Generic_int_admits9_Divisor:
-    int_admits9_nonzero = (b != 0);
-    int_binary8_admits = int_admits9_nonzero;
-    goto rop_Binary_Generic_int_admits9_rest;
-    rop_Binary_Generic_int_binary8_Rshift:
+    IR_OUTLINE_GOTO(Cold_Binary_Generic_float_result7_NaN);
+    rop_Binary_Generic_int_admits10_No:
+    int_binary9_admits = false;
+    goto rop_Binary_Generic_int_admits10_rest;
+    rop_Binary_Generic_int_admits10_Count:
+    int_admits10_counts = ((int64_t)(0) <= (int64_t)(b));
+    int_binary9_admits = int_admits10_counts;
+    goto rop_Binary_Generic_int_admits10_rest;
+    rop_Binary_Generic_int_admits10_Divisor:
+    int_admits10_nonzero = (b != 0);
+    int_binary9_admits = int_admits10_nonzero;
+    goto rop_Binary_Generic_int_admits10_rest;
+    rop_Binary_Generic_int_binary9_Rshift:
     ret15 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.RshiftScaled", _PyRop_RshiftScaled(a, b, &out14));
     if (ret15 == 0) {
-        int_binary8_s = out14;
-        goto rop_Binary_Generic_int_binary8_Fits;
+        int_binary9_s = out14;
+        goto rop_Binary_Generic_int_binary9_Fits;
     }
-    rop_Binary_Generic_int_binary8_Refused:
+    rop_Binary_Generic_int_binary9_Refused:
     goto rop_Binary_Generic_Slots;
-    rop_Binary_Generic_int_binary8_Lshift:
+    rop_Binary_Generic_int_binary9_Lshift:
     ret17 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.LshiftChecked", _PyRop_LshiftScaled(a, b, &out16));
     if (Py_UNLIKELY(ret17 == 2)) {
-        goto rop_Binary_Generic_int_binary8_Refused;
+        goto rop_Binary_Generic_int_binary9_Refused;
     }
     if (ret17 == 0) {
-        int_binary8_s = out16;
-        goto rop_Binary_Generic_int_binary8_Fits;
+        int_binary9_s = out16;
+        goto rop_Binary_Generic_int_binary9_Fits;
     }
-    { rop_in_Cold_Binary_Generic_int_binary8_Shifted *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary8_Shifted);
+    { rop_in_Cold_Binary_Generic_int_binary9_Shifted *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary9_Shifted);
       ir_in->a = a;
       ir_in->b = b;
     }
-    IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary8_Shifted);
-    rop_Binary_Generic_int_binary8_Xor:
-    int_binary8_xor = ((int64_t)(a) ^ (int64_t)(b));
-    int_binary8_s = int_binary8_xor;
-    goto rop_Binary_Generic_int_binary8_Fits;
-    rop_Binary_Generic_int_binary8_Or:
-    int_binary8_or = ((int64_t)(a) | (int64_t)(b));
-    int_binary8_s = int_binary8_or;
-    goto rop_Binary_Generic_int_binary8_Fits;
-    rop_Binary_Generic_int_binary8_And:
-    int_binary8_and = ((int64_t)(a) & (int64_t)(b));
-    int_binary8_s = int_binary8_and;
-    goto rop_Binary_Generic_int_binary8_Fits;
-    rop_Binary_Generic_int_binary8_Mod:
+    IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary9_Shifted);
+    rop_Binary_Generic_int_binary9_Xor:
+    int_binary9_xor = ((int64_t)(a) ^ (int64_t)(b));
+    int_binary9_s = int_binary9_xor;
+    goto rop_Binary_Generic_int_binary9_Fits;
+    rop_Binary_Generic_int_binary9_Or:
+    int_binary9_or = ((int64_t)(a) | (int64_t)(b));
+    int_binary9_s = int_binary9_or;
+    goto rop_Binary_Generic_int_binary9_Fits;
+    rop_Binary_Generic_int_binary9_And:
+    int_binary9_and = ((int64_t)(a) & (int64_t)(b));
+    int_binary9_s = int_binary9_and;
+    goto rop_Binary_Generic_int_binary9_Fits;
+    rop_Binary_Generic_int_binary9_Mod:
     ret20 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.ModScaled", _PyRop_ModScaled(a, b, &out19));
     if (Py_UNLIKELY(ret20 == 1)) {
-        goto rop_Binary_Generic_int_binary8_Refused;
+        goto rop_Binary_Generic_int_binary9_Refused;
     }
-    int_binary8_s = out19;
-    goto rop_Binary_Generic_int_binary8_Fits;
-    rop_Binary_Generic_int_binary8_FloorDiv:
+    int_binary9_s = out19;
+    goto rop_Binary_Generic_int_binary9_Fits;
+    rop_Binary_Generic_int_binary9_FloorDiv:
     ret22 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloorDivChecked", _PyRop_FloorDivScaled(a, b, &out21));
     if (Py_UNLIKELY(ret22 == 2)) {
-        goto rop_Binary_Generic_int_binary8_Refused;
+        goto rop_Binary_Generic_int_binary9_Refused;
     }
     if (ret22 == 0) {
-        int_binary8_s = out21;
-        goto rop_Binary_Generic_int_binary8_Fits;
+        int_binary9_s = out21;
+        goto rop_Binary_Generic_int_binary9_Fits;
     }
-    int_binary8_w = out21;
-    rop_Binary_Generic_int_binary8_Overflow:
-    { rop_in_Cold_Binary_Generic_int_binary8_Overflow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary8_Overflow);
-      ir_in->int_binary8_w = int_binary8_w;
+    int_binary9_w = out21;
+    rop_Binary_Generic_int_binary9_Overflow:
+    { rop_in_Cold_Binary_Generic_int_binary9_Overflow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary9_Overflow);
+      ir_in->int_binary9_w = int_binary9_w;
     }
-    IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary8_Overflow);
-    rop_Binary_Generic_int_binary8_Mul:
+    IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary9_Overflow);
+    rop_Binary_Generic_int_binary9_Mul:
     ret27 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulChecked", _PyRop_MulScaled(a, b, &out26));
     if (ret27 == 0) {
-        int_binary8_s = out26;
-        goto rop_Binary_Generic_int_binary8_Fits;
+        int_binary9_s = out26;
+        goto rop_Binary_Generic_int_binary9_Fits;
     }
-    { rop_in_Cold_Binary_Generic_int_binary8_Product *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary8_Product);
+    { rop_in_Cold_Binary_Generic_int_binary9_Product *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary9_Product);
       ir_in->a = a;
       ir_in->b = b;
     }
-    IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary8_Product);
-    rop_Binary_Generic_int_binary8_Sub:
+    IR_OUTLINE_GOTO(Cold_Binary_Generic_int_binary9_Product);
+    rop_Binary_Generic_int_binary9_Sub:
     if (Py_UNLIKELY(_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubChecked", _PyRop_SubScaled(a, b, &out29)))) {
-        int_binary8_w = out29;
-        goto rop_Binary_Generic_int_binary8_Overflow;
+        int_binary9_w = out29;
+        goto rop_Binary_Generic_int_binary9_Overflow;
     }
-    int_binary8_s = out29;
-    goto rop_Binary_Generic_int_binary8_Fits;
+    int_binary9_s = out29;
+    goto rop_Binary_Generic_int_binary9_Fits;
 }
 #undef IR_SHARED_REGION
 #define IR_SHARED_REGION 0
 
-IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample) {
-    // Binary.Generic: the cold region from rop_Binary_Generic_adapt_before_use_binary10_Sample
+IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary11_Sample) {
+    // Binary.Generic: the cold region from rop_Binary_Generic_adapt_before_use_binary11_Sample
     int opcode = ROP_HANDLER_Binary_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -11552,56 +11614,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -11610,13 +11672,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -11632,9 +11694,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -11647,19 +11710,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -11691,289 +11754,290 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary10_Sample) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
-    goto rop_Binary_Generic_adapt_before_use_binary10_Sample;
-    rop_Binary_Generic_adapt_before_use_binary10_Run:
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
+    goto rop_Binary_Generic_adapt_before_use_binary11_Sample;
+    rop_Binary_Generic_adapt_before_use_binary11_Run:
     rop_Binary_Generic_Run:
     IR_OUTLINE_HOT_GOTO(Out_Binary_Generic_Run);
-    rop_Binary_Generic_adapt_before_use_binary10_Sample:
-    adapt_before_use_binary10_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_binary10_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordOperands", _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), adapt_before_use_binary10_x_v, adapt_before_use_binary10_y_v));
-    adapt_before_use_binary10_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_binary10_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    adapt_before_use_binary10_both_inline_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(adapt_before_use_binary10_x_v1, adapt_before_use_binary10_y_v1));
-    if (adapt_before_use_binary10_both_inline_int) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_IntPair;
+    rop_Binary_Generic_adapt_before_use_binary11_Sample:
+    adapt_before_use_binary11_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary11_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.RecordOperands", _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), adapt_before_use_binary11_x_v, adapt_before_use_binary11_y_v));
+    adapt_before_use_binary11_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary11_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_binary11_both_inline_int = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.BothInlineInt", PyValue_BothInlineInt(adapt_before_use_binary11_x_v1, adapt_before_use_binary11_y_v1));
+    if (adapt_before_use_binary11_both_inline_int) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_IntPair;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_Other;
-    rop_Binary_Generic_adapt_before_use_binary10_IntPair:
-    adapt_before_use_binary10_y_s = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(adapt_before_use_binary10_y_v1));
+    goto rop_Binary_Generic_adapt_before_use_binary11_Other;
+    rop_Binary_Generic_adapt_before_use_binary11_IntPair:
+    adapt_before_use_binary11_y_s = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IntScaled", _PyValue_IntScaled(adapt_before_use_binary11_y_v1));
     switch ((uint32_t)IR_D(ir_word)) {
         case ROP_NUMERIC_NB_INPLACE_ADD:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_SUBTRACT:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_MULTIPLY:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_AND:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_INPLACE_AND:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_OR:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_INPLACE_OR:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_XOR:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_INPLACE_XOR:
-            goto rop_Binary_Generic_int_admits17_Yes;
+            goto rop_Binary_Generic_int_admits18_Yes;
         case ROP_NUMERIC_NB_FLOOR_DIVIDE:
-            goto rop_Binary_Generic_int_admits17_Divisor;
+            goto rop_Binary_Generic_int_admits18_Divisor;
         case ROP_NUMERIC_NB_INPLACE_FLOOR_DIVIDE:
-            goto rop_Binary_Generic_int_admits17_Divisor;
+            goto rop_Binary_Generic_int_admits18_Divisor;
         case ROP_NUMERIC_NB_REMAINDER:
-            goto rop_Binary_Generic_int_admits17_Divisor;
+            goto rop_Binary_Generic_int_admits18_Divisor;
         case ROP_NUMERIC_NB_INPLACE_REMAINDER:
-            goto rop_Binary_Generic_int_admits17_Divisor;
+            goto rop_Binary_Generic_int_admits18_Divisor;
         case ROP_NUMERIC_NB_LSHIFT:
-            goto rop_Binary_Generic_int_admits17_Count;
+            goto rop_Binary_Generic_int_admits18_Count;
         case ROP_NUMERIC_NB_INPLACE_LSHIFT:
-            goto rop_Binary_Generic_int_admits17_Count;
+            goto rop_Binary_Generic_int_admits18_Count;
         case ROP_NUMERIC_NB_RSHIFT:
-            goto rop_Binary_Generic_int_admits17_Count;
+            goto rop_Binary_Generic_int_admits18_Count;
         case ROP_NUMERIC_NB_INPLACE_RSHIFT:
-            goto rop_Binary_Generic_int_admits17_Count;
+            goto rop_Binary_Generic_int_admits18_Count;
         default:
-            goto rop_Binary_Generic_int_admits17_No;
+            goto rop_Binary_Generic_int_admits18_No;
     }
-    rop_Binary_Generic_int_admits17_Yes:
-    adapt_before_use_binary10_int_admits = true;
-    rop_Binary_Generic_int_admits17_rest:
-    if (adapt_before_use_binary10_int_admits) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Chosen;
+    rop_Binary_Generic_int_admits18_Yes:
+    adapt_before_use_binary11_int_admits = true;
+    rop_Binary_Generic_int_admits18_rest:
+    if (adapt_before_use_binary11_int_admits) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_Chosen;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_Other;
-    rop_Binary_Generic_adapt_before_use_binary10_Chosen:
-    adapt_before_use_binary10_c = _PyRop_Members_Binary_Int[(uint32_t)IR_D(ir_word)];
-    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary10_c));
+    goto rop_Binary_Generic_adapt_before_use_binary11_Other;
+    rop_Binary_Generic_adapt_before_use_binary11_Chosen:
+    adapt_before_use_binary11_c = _PyRop_Members_Binary_Int[(uint32_t)IR_D(ir_word)];
+    ret2 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary11_c));
     if (ret2 == 0) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Run;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Run;
     }
     if (ret2 < 0) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Run;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Run;
     }
-    rop_Binary_Generic_adapt_before_use_binary10_Changed:
+    rop_Binary_Generic_adapt_before_use_binary11_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_Binary_Generic_int_admits17_No:
-    adapt_before_use_binary10_int_admits = false;
-    goto rop_Binary_Generic_int_admits17_rest;
-    rop_Binary_Generic_int_admits17_Count:
-    int_admits17_counts = ((int64_t)(0) <= (int64_t)(adapt_before_use_binary10_y_s));
-    adapt_before_use_binary10_int_admits = int_admits17_counts;
-    goto rop_Binary_Generic_int_admits17_rest;
-    rop_Binary_Generic_int_admits17_Divisor:
-    int_admits17_nonzero = (adapt_before_use_binary10_y_s != 0);
-    adapt_before_use_binary10_int_admits = int_admits17_nonzero;
-    goto rop_Binary_Generic_int_admits17_rest;
-    rop_Binary_Generic_adapt_before_use_binary10_Other:
-    adapt_before_use_binary10_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_binary10_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    adapt_before_use_binary10_float_operands = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatOperands", _PyRop_FloatOperands(adapt_before_use_binary10_x_v2, adapt_before_use_binary10_y_v2));
-    if (adapt_before_use_binary10_float_operands) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_FloatPair;
+    rop_Binary_Generic_int_admits18_No:
+    adapt_before_use_binary11_int_admits = false;
+    goto rop_Binary_Generic_int_admits18_rest;
+    rop_Binary_Generic_int_admits18_Count:
+    int_admits18_counts = ((int64_t)(0) <= (int64_t)(adapt_before_use_binary11_y_s));
+    adapt_before_use_binary11_int_admits = int_admits18_counts;
+    goto rop_Binary_Generic_int_admits18_rest;
+    rop_Binary_Generic_int_admits18_Divisor:
+    int_admits18_nonzero = (adapt_before_use_binary11_y_s != 0);
+    adapt_before_use_binary11_int_admits = int_admits18_nonzero;
+    goto rop_Binary_Generic_int_admits18_rest;
+    rop_Binary_Generic_adapt_before_use_binary11_Other:
+    adapt_before_use_binary11_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary11_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_binary11_float_operands = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.FloatOperands", _PyRop_FloatOperands(adapt_before_use_binary11_x_v2, adapt_before_use_binary11_y_v2));
+    if (adapt_before_use_binary11_float_operands) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_FloatPair;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_TryText;
-    rop_Binary_Generic_adapt_before_use_binary10_FloatPair:
-    adapt_before_use_binary10_x_d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(adapt_before_use_binary10_x_v2));
-    adapt_before_use_binary10_y_d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(adapt_before_use_binary10_y_v2));
+    goto rop_Binary_Generic_adapt_before_use_binary11_TryText;
+    rop_Binary_Generic_adapt_before_use_binary11_FloatPair:
+    adapt_before_use_binary11_x_d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(adapt_before_use_binary11_x_v2));
+    adapt_before_use_binary11_y_d = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsDouble", PyValue_NumberAsDouble(adapt_before_use_binary11_y_v2));
     switch ((uint32_t)IR_D(ir_word)) {
         case ROP_NUMERIC_NB_INPLACE_ADD:
-            goto rop_Binary_Generic_float_binary16_Add;
+            goto rop_Binary_Generic_float_binary17_Add;
         case ROP_NUMERIC_NB_SUBTRACT:
-            goto rop_Binary_Generic_float_binary16_Sub;
+            goto rop_Binary_Generic_float_binary17_Sub;
         case ROP_NUMERIC_NB_INPLACE_SUBTRACT:
-            goto rop_Binary_Generic_float_binary16_Sub;
+            goto rop_Binary_Generic_float_binary17_Sub;
         case ROP_NUMERIC_NB_MULTIPLY:
-            goto rop_Binary_Generic_float_binary16_Mul;
+            goto rop_Binary_Generic_float_binary17_Mul;
         case ROP_NUMERIC_NB_INPLACE_MULTIPLY:
-            goto rop_Binary_Generic_float_binary16_Mul;
+            goto rop_Binary_Generic_float_binary17_Mul;
         case ROP_NUMERIC_NB_TRUE_DIVIDE:
-            goto rop_Binary_Generic_float_binary16_Div;
+            goto rop_Binary_Generic_float_binary17_Div;
         case ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE:
-            goto rop_Binary_Generic_float_binary16_Div;
+            goto rop_Binary_Generic_float_binary17_Div;
         case ROP_NUMERIC_NB_POWER:
-            goto rop_Binary_Generic_float_binary16_Power;
+            goto rop_Binary_Generic_float_binary17_Power;
         case ROP_NUMERIC_NB_INPLACE_POWER:
-            goto rop_Binary_Generic_float_binary16_Power;
+            goto rop_Binary_Generic_float_binary17_Power;
         default:
-            goto rop_Binary_Generic_float_binary16_Refused;
+            goto rop_Binary_Generic_float_binary17_Refused;
     }
-    rop_Binary_Generic_float_binary16_Add:
-    float_binary16_sum = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddDoubles", _PyRop_AddDoubles(adapt_before_use_binary10_x_d, adapt_before_use_binary10_y_d));
-    float_admits15_z = float_binary16_sum;
-    rop_Binary_Generic_float_admits15_Yes:
-    adapt_before_use_binary10_float_admits = true;
-    rop_Binary_Generic_float_admits15_rest:
-    if (adapt_before_use_binary10_float_admits) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_ChosenFloat;
+    rop_Binary_Generic_float_binary17_Add:
+    float_binary17_sum = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.AddDoubles", _PyRop_AddDoubles(adapt_before_use_binary11_x_d, adapt_before_use_binary11_y_d));
+    float_admits16_z = float_binary17_sum;
+    rop_Binary_Generic_float_admits16_Yes:
+    adapt_before_use_binary11_float_admits = true;
+    rop_Binary_Generic_float_admits16_rest:
+    if (adapt_before_use_binary11_float_admits) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_ChosenFloat;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_TryText;
-    rop_Binary_Generic_adapt_before_use_binary10_ChosenFloat:
-    adapt_before_use_binary10_cf = _PyRop_Members_Binary_Float[(uint32_t)IR_D(ir_word)];
-    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary10_cf));
+    goto rop_Binary_Generic_adapt_before_use_binary11_TryText;
+    rop_Binary_Generic_adapt_before_use_binary11_ChosenFloat:
+    adapt_before_use_binary11_cf = _PyRop_Members_Binary_Float[(uint32_t)IR_D(ir_word)];
+    ret3 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary11_cf));
     if (Py_UNLIKELY(ret3 > 0)) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Changed;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Changed;
     }
     if (ret3 == 0) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Run;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Run;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_Run;
-    rop_Binary_Generic_float_binary16_Power:
-    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloatPower", _PyRop_FloatPower(adapt_before_use_binary10_x_d, adapt_before_use_binary10_y_d));
+    goto rop_Binary_Generic_adapt_before_use_binary11_Run;
+    rop_Binary_Generic_float_binary17_Power:
+    ret4 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.FloatPower", _PyRop_FloatPower(adapt_before_use_binary11_x_d, adapt_before_use_binary11_y_d));
     if (Py_UNLIKELY(ret4.index == 1)) {
-        goto rop_Binary_Generic_float_binary16_Refused;
+        goto rop_Binary_Generic_float_binary17_Refused;
     }
-    float_binary16_z = ret4.payload;
-    rop_Binary_Generic_float_binary16_Value:
-    float_admits15_z = float_binary16_z;
-    goto rop_Binary_Generic_float_admits15_Yes;
-    rop_Binary_Generic_float_binary16_Div:
-    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DivDoubles", _PyRop_DivDoubles(adapt_before_use_binary10_x_d, adapt_before_use_binary10_y_d, &out5));
+    float_binary17_z = ret4.payload;
+    rop_Binary_Generic_float_binary17_Value:
+    float_admits16_z = float_binary17_z;
+    goto rop_Binary_Generic_float_admits16_Yes;
+    rop_Binary_Generic_float_binary17_Div:
+    ret6 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.DivDoubles", _PyRop_DivDoubles(adapt_before_use_binary11_x_d, adapt_before_use_binary11_y_d, &out5));
     if (ret6 == 0) {
-        float_binary16_z = out5;
-        goto rop_Binary_Generic_float_binary16_Value;
+        float_binary17_z = out5;
+        goto rop_Binary_Generic_float_binary17_Value;
     }
-    rop_Binary_Generic_float_binary16_Refused:
-    adapt_before_use_binary10_float_admits = false;
-    goto rop_Binary_Generic_float_admits15_rest;
-    rop_Binary_Generic_float_binary16_Mul:
-    float_binary16_product = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulDoubles", _PyRop_MulDoubles(adapt_before_use_binary10_x_d, adapt_before_use_binary10_y_d));
-    float_admits15_z = float_binary16_product;
-    goto rop_Binary_Generic_float_admits15_Yes;
-    rop_Binary_Generic_float_binary16_Sub:
-    float_binary16_difference = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubDoubles", _PyRop_SubDoubles(adapt_before_use_binary10_x_d, adapt_before_use_binary10_y_d));
-    float_admits15_z = float_binary16_difference;
-    goto rop_Binary_Generic_float_admits15_Yes;
-    rop_Binary_Generic_adapt_before_use_binary10_TryText:
-    adapt_before_use_binary10_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_binary10_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    text_binary_applies11_is_add = ((uint32_t)IR_D(ir_word) == ROP_NUMERIC_NB_INPLACE_ADD);
-    if (text_binary_applies11_is_add) {
-        goto rop_Binary_Generic_text_binary_applies11_Text;
+    rop_Binary_Generic_float_binary17_Refused:
+    adapt_before_use_binary11_float_admits = false;
+    goto rop_Binary_Generic_float_admits16_rest;
+    rop_Binary_Generic_float_binary17_Mul:
+    float_binary17_product = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.MulDoubles", _PyRop_MulDoubles(adapt_before_use_binary11_x_d, adapt_before_use_binary11_y_d));
+    float_admits16_z = float_binary17_product;
+    goto rop_Binary_Generic_float_admits16_Yes;
+    rop_Binary_Generic_float_binary17_Sub:
+    float_binary17_difference = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "arith.SubDoubles", _PyRop_SubDoubles(adapt_before_use_binary11_x_d, adapt_before_use_binary11_y_d));
+    float_admits16_z = float_binary17_difference;
+    goto rop_Binary_Generic_float_admits16_Yes;
+    rop_Binary_Generic_adapt_before_use_binary11_TryText:
+    adapt_before_use_binary11_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary11_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    text_binary_applies12_is_add = ((uint32_t)IR_D(ir_word) == ROP_NUMERIC_NB_INPLACE_ADD);
+    if (text_binary_applies12_is_add) {
+        goto rop_Binary_Generic_text_binary_applies12_Text;
     }
-    goto rop_Binary_Generic_text_binary_applies11_No;
-    rop_Binary_Generic_text_binary_applies11_Text:
-    exact_str14_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_binary10_x_v3));
+    goto rop_Binary_Generic_text_binary_applies12_No;
+    rop_Binary_Generic_text_binary_applies12_Text:
+    exact_str15_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_binary11_x_v3));
+    if (exact_str15_is_object) {
+        goto rop_Binary_Generic_exact_str15_Object;
+    }
+    goto rop_Binary_Generic_exact_str15_No;
+    rop_Binary_Generic_exact_str15_Object:
+    exact_str15_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_binary11_x_v3));
+    exact_str15_type = ((PyObject *)(exact_str15_o))->ob_type;
+    exact_str15_of = (&PyUnicode_Type);
+    exact_str15_exact = (exact_str15_type == exact_str15_of);
+    both_exact_str13_a_str = exact_str15_exact;
+    rop_Binary_Generic_exact_str15_rest:
+    if (both_exact_str13_a_str) {
+        goto rop_Binary_Generic_both_exact_str13_First;
+    }
+    goto rop_Binary_Generic_both_exact_str13_No;
+    rop_Binary_Generic_both_exact_str13_First:
+    exact_str14_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_binary11_y_v3));
     if (exact_str14_is_object) {
         goto rop_Binary_Generic_exact_str14_Object;
     }
     goto rop_Binary_Generic_exact_str14_No;
     rop_Binary_Generic_exact_str14_Object:
-    exact_str14_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_binary10_x_v3));
+    exact_str14_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_binary11_y_v3));
     exact_str14_type = ((PyObject *)(exact_str14_o))->ob_type;
     exact_str14_of = (&PyUnicode_Type);
     exact_str14_exact = (exact_str14_type == exact_str14_of);
-    both_exact_str12_a_str = exact_str14_exact;
+    both_exact_str13_b_str = exact_str14_exact;
     rop_Binary_Generic_exact_str14_rest:
-    if (both_exact_str12_a_str) {
-        goto rop_Binary_Generic_both_exact_str12_First;
+    text_binary_applies12_both_str = both_exact_str13_b_str;
+    rop_Binary_Generic_both_exact_str13_rest:
+    adapt_before_use_binary11_text_binary_applies = text_binary_applies12_both_str;
+    rop_Binary_Generic_text_binary_applies12_rest:
+    if (adapt_before_use_binary11_text_binary_applies) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_ChosenText;
     }
-    goto rop_Binary_Generic_both_exact_str12_No;
-    rop_Binary_Generic_both_exact_str12_First:
-    exact_str13_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(adapt_before_use_binary10_y_v3));
-    if (exact_str13_is_object) {
-        goto rop_Binary_Generic_exact_str13_Object;
-    }
-    goto rop_Binary_Generic_exact_str13_No;
-    rop_Binary_Generic_exact_str13_Object:
-    exact_str13_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(adapt_before_use_binary10_y_v3));
-    exact_str13_type = ((PyObject *)(exact_str13_o))->ob_type;
-    exact_str13_of = (&PyUnicode_Type);
-    exact_str13_exact = (exact_str13_type == exact_str13_of);
-    both_exact_str12_b_str = exact_str13_exact;
-    rop_Binary_Generic_exact_str13_rest:
-    text_binary_applies11_both_str = both_exact_str12_b_str;
-    rop_Binary_Generic_both_exact_str12_rest:
-    adapt_before_use_binary10_text_binary_applies = text_binary_applies11_both_str;
-    rop_Binary_Generic_text_binary_applies11_rest:
-    if (adapt_before_use_binary10_text_binary_applies) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_ChosenText;
-    }
-    goto rop_Binary_Generic_adapt_before_use_binary10_TryExtended;
-    rop_Binary_Generic_adapt_before_use_binary10_ChosenText:
-    adapt_before_use_binary10_ct = ROP_HANDLER_Binary_Text;
-    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary10_ct));
+    goto rop_Binary_Generic_adapt_before_use_binary11_TryExtended;
+    rop_Binary_Generic_adapt_before_use_binary11_ChosenText:
+    adapt_before_use_binary11_ct = ROP_HANDLER_Binary_Text;
+    ret7 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary11_ct));
     if (Py_UNLIKELY(ret7 > 0)) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Changed;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Changed;
     }
     if (ret7 == 0) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Run;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Run;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_Run;
-    rop_Binary_Generic_text_binary_applies11_No:
-    adapt_before_use_binary10_text_binary_applies = false;
-    goto rop_Binary_Generic_text_binary_applies11_rest;
+    goto rop_Binary_Generic_adapt_before_use_binary11_Run;
+    rop_Binary_Generic_text_binary_applies12_No:
+    adapt_before_use_binary11_text_binary_applies = false;
+    goto rop_Binary_Generic_text_binary_applies12_rest;
+    rop_Binary_Generic_exact_str15_No:
+    both_exact_str13_a_str = false;
+    goto rop_Binary_Generic_exact_str15_rest;
+    rop_Binary_Generic_both_exact_str13_No:
+    text_binary_applies12_both_str = false;
+    goto rop_Binary_Generic_both_exact_str13_rest;
     rop_Binary_Generic_exact_str14_No:
-    both_exact_str12_a_str = false;
+    both_exact_str13_b_str = false;
     goto rop_Binary_Generic_exact_str14_rest;
-    rop_Binary_Generic_both_exact_str12_No:
-    text_binary_applies11_both_str = false;
-    goto rop_Binary_Generic_both_exact_str12_rest;
-    rop_Binary_Generic_exact_str13_No:
-    both_exact_str12_b_str = false;
-    goto rop_Binary_Generic_exact_str13_rest;
-    rop_Binary_Generic_adapt_before_use_binary10_TryExtended:
-    adapt_before_use_binary10_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_binary10_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindExtension", _PyRop_FindExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary10_x_v4, adapt_before_use_binary10_y_v4))) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_TryPyMethod;
+    rop_Binary_Generic_adapt_before_use_binary11_TryExtended:
+    adapt_before_use_binary11_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary11_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindExtension", _PyRop_FindExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary11_x_v4, adapt_before_use_binary11_y_v4))) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_TryPyMethod;
     }
-    adapt_before_use_binary10_ce = ROP_HANDLER_Binary_Extended;
-    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary10_ce));
+    adapt_before_use_binary11_ce = ROP_HANDLER_Binary_Extended;
+    ret8 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary11_ce));
     if (Py_UNLIKELY(ret8 > 0)) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Changed;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Changed;
     }
     if (ret8 == 0) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Run;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Run;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_Run;
-    rop_Binary_Generic_adapt_before_use_binary10_TryPyMethod:
-    adapt_before_use_binary10_x_v5 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    adapt_before_use_binary10_y_v5 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary10_x_v5, adapt_before_use_binary10_y_v5))) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_NoArm;
+    goto rop_Binary_Generic_adapt_before_use_binary11_Run;
+    rop_Binary_Generic_adapt_before_use_binary11_TryPyMethod:
+    adapt_before_use_binary11_x_v5 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary11_y_v5 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.FindPyMethod", _PyRop_FindPyMethod(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary11_x_v5, adapt_before_use_binary11_y_v5))) {
+        goto rop_Binary_Generic_adapt_before_use_binary11_NoArm;
     }
-    adapt_before_use_binary10_cm = ROP_HANDLER_Binary_PyMethod;
-    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary10_cm));
+    adapt_before_use_binary11_cm = ROP_HANDLER_Binary_PyMethod;
+    ret9 = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Install", _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_binary11_cm));
     if (Py_UNLIKELY(ret9 > 0)) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Changed;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Changed;
     }
     if (ret9 == 0) {
-        goto rop_Binary_Generic_adapt_before_use_binary10_Run;
+        goto rop_Binary_Generic_adapt_before_use_binary11_Run;
     }
-    goto rop_Binary_Generic_adapt_before_use_binary10_Run;
-    rop_Binary_Generic_adapt_before_use_binary10_NoArm:
+    goto rop_Binary_Generic_adapt_before_use_binary11_Run;
+    rop_Binary_Generic_adapt_before_use_binary11_NoArm:
     _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Backoff", _PyRop_Backoff(&((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h));
     goto rop_Binary_Generic_Run;
 }
@@ -11996,56 +12060,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -12054,13 +12118,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -12076,9 +12140,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -12091,19 +12156,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -12135,22 +12200,23 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
     goto rop_Binary_Generic_Slots;
     rop_Binary_Generic_Slots:
     sl = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -12162,20 +12228,20 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     }
     goto rop_Binary_Generic_binary_method_applies3_No;
     rop_Binary_Generic_binary_method_applies3_Hook:
-    default_eval_frame5_interp = ((PyThreadState *)(tstate))->interp;
-    default_eval_frame5_hook = ((PyInterpreterState *)(default_eval_frame5_interp))->eval_frame;
-    default_eval_frame5_unhooked = (default_eval_frame5_hook == 0);
-    binary_method_applies3_default_eval_frame = default_eval_frame5_unhooked;
+    default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
+    default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
+    default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
+    binary_method_applies3_default_eval_frame = default_eval_frame6_unhooked;
     if (binary_method_applies3_default_eval_frame) {
         goto rop_Binary_Generic_binary_method_applies3_Budget;
     }
     goto rop_Binary_Generic_binary_method_applies3_No;
     rop_Binary_Generic_binary_method_applies3_Budget:
-    recursion_budget4_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-    recursion_budget4_depth = ((_PyInterpreterFrame *)(frame))->depth;
-    recursion_budget4_left = ((int64_t)((uint64_t)(recursion_budget4_limit) - (uint64_t)(recursion_budget4_depth)));
-    recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
-    binary_method_applies3_recursion_budget = recursion_budget4_enough;
+    recursion_budget5_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+    recursion_budget5_depth = ((_PyInterpreterFrame *)(frame))->depth;
+    recursion_budget5_left = ((int64_t)((uint64_t)(recursion_budget5_limit) - (uint64_t)(recursion_budget5_depth)));
+    recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
+    binary_method_applies3_recursion_budget = recursion_budget5_enough;
     if (binary_method_applies3_recursion_budget) {
         goto rop_Binary_Generic_binary_method_applies3_Left;
     }
@@ -12221,9 +12287,17 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     goto rop_Binary_Generic_binary_method_applies3_No;
     rop_Binary_Generic_binary_method_applies3_Method:
     binary_method_applies3_method = (((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->method;
-    binary_method_applies3_fv = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
     binary_method_applies3_fw = (((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->func_version;
-    binary_method_applies3_f_same = (binary_method_applies3_fv == binary_method_applies3_fw);
+    func_version_matches4_valid = ((uint64_t)(1) < (uint64_t)(binary_method_applies3_fw));
+    if (func_version_matches4_valid) {
+        goto rop_Binary_Generic_func_version_matches4_Versioned;
+    }
+    goto rop_Binary_Generic_func_version_matches4_No;
+    rop_Binary_Generic_func_version_matches4_Versioned:
+    func_version_matches4_version = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
+    func_version_matches4_same = (func_version_matches4_version == binary_method_applies3_fw);
+    binary_method_applies3_f_same = func_version_matches4_same;
+    rop_Binary_Generic_func_version_matches4_rest:
     if (binary_method_applies3_f_same) {
         goto rop_Binary_Generic_binary_method_applies3_Space;
     }
@@ -12281,6 +12355,9 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
         goto rop_Binary_Generic_binary_method_applies3_Method;
     }
     goto rop_Binary_Generic_binary_method_applies3_No;
+    rop_Binary_Generic_func_version_matches4_No:
+    binary_method_applies3_f_same = false;
+    goto rop_Binary_Generic_func_version_matches4_rest;
     rop_Binary_Generic_Lookup:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -12326,8 +12403,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PROCESS_ERROR_AT(RAISE, 26, this_instr);
 }
 
-IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
-    // Binary.Generic: the cold region from rop_Binary_Generic_float_result6_NaN
+IR_OUTLINED_FN(Cold_Binary_Generic_float_result7_NaN) {
+    // Binary.Generic: the cold region from rop_Binary_Generic_float_result7_NaN
     int opcode = ROP_HANDLER_Binary_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -12344,56 +12421,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -12402,13 +12479,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -12424,9 +12501,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -12439,19 +12517,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -12483,26 +12561,27 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
-    { const rop_in_Cold_Binary_Generic_float_result6_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result6_NaN);
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
+    { const rop_in_Cold_Binary_Generic_float_result7_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result7_NaN);
       v = ir_in->v;
     }
-    goto rop_Binary_Generic_float_result6_NaN;
+    goto rop_Binary_Generic_float_result7_NaN;
     rop_Binary_Generic_Inline:
     if (!(ir_word & IR_F_LOCAL_B)) {
         IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
@@ -12519,19 +12598,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result6_NaN) {
     IR_PUBLISH_IP();
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_Binary_Generic_float_result6_Done:
-    float_result = float_result6_z;
+    rop_Binary_Generic_float_result7_Done:
+    float_result = float_result7_z;
     inline_result = float_result;
     goto rop_Binary_Generic_Inline;
-    rop_Binary_Generic_float_result6_NaN:
+    rop_Binary_Generic_float_result7_NaN:
     IR_PUBLISH_IP();
-    float_result6_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
-    float_result6_z = float_result6_box_float;
-    goto rop_Binary_Generic_float_result6_Done;
+    float_result7_box_float = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxFloat", PyValue_FromDouble(v));
+    float_result7_z = float_result7_box_float;
+    goto rop_Binary_Generic_float_result7_Done;
 }
 
-IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
-    // Binary.Generic: the cold region from rop_Binary_Generic_int_binary8_Shifted
+IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Shifted) {
+    // Binary.Generic: the cold region from rop_Binary_Generic_int_binary9_Shifted
     int opcode = ROP_HANDLER_Binary_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -12548,56 +12627,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -12606,13 +12685,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -12628,9 +12707,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -12643,19 +12723,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -12687,27 +12767,28 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
-    { const rop_in_Cold_Binary_Generic_int_binary8_Shifted *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary8_Shifted);
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
+    { const rop_in_Cold_Binary_Generic_int_binary9_Shifted *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary9_Shifted);
       a = ir_in->a;
       b = ir_in->b;
     }
-    goto rop_Binary_Generic_int_binary8_Shifted;
+    goto rop_Binary_Generic_int_binary9_Shifted;
     rop_Binary_Generic_Inline:
     if (!(ir_word & IR_F_LOCAL_B)) {
         IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
@@ -12724,7 +12805,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     IR_PUBLISH_IP();
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_Binary_Generic_int_binary8_Shifted:
+    rop_Binary_Generic_int_binary9_Shifted:
     IR_PUBLISH_IP();
     ret18 = _PyRop_Extern(_PyHonesty_PYTHON, "arith.LshiftWide", _PyRop_LshiftWide(a, b));
     if (Py_UNLIKELY(PyValue_IsNull(ret18))) {
@@ -12737,8 +12818,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Shifted) {
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
 
-IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
-    // Binary.Generic: the cold region from rop_Binary_Generic_int_binary8_Overflow
+IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Overflow) {
+    // Binary.Generic: the cold region from rop_Binary_Generic_int_binary9_Overflow
     int opcode = ROP_HANDLER_Binary_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -12755,56 +12836,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -12813,13 +12894,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -12835,9 +12916,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -12850,19 +12932,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -12894,26 +12976,27 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
-    { const rop_in_Cold_Binary_Generic_int_binary8_Overflow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary8_Overflow);
-      int_binary8_w = ir_in->int_binary8_w;
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
+    { const rop_in_Cold_Binary_Generic_int_binary9_Overflow *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary9_Overflow);
+      int_binary9_w = ir_in->int_binary9_w;
     }
-    goto rop_Binary_Generic_int_binary8_Overflow;
+    goto rop_Binary_Generic_int_binary9_Overflow;
     rop_Binary_Generic_Inline:
     if (!(ir_word & IR_F_LOCAL_B)) {
         IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
@@ -12930,8 +13013,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     IR_PUBLISH_IP();
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_Binary_Generic_int_binary8_Overflow:
-    w = int_binary8_w;
+    rop_Binary_Generic_int_binary9_Overflow:
+    w = int_binary9_w;
     IR_PUBLISH_IP();
     ret23 = _PyRop_Extern(_PyHonesty_PYTHON, "arith.BoxI64", _PyValue_BoxInt64(w));
     if (Py_UNLIKELY(PyValue_IsNull(ret23))) {
@@ -12944,8 +13027,8 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Overflow) {
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
 
-IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
-    // Binary.Generic: the cold region from rop_Binary_Generic_int_binary8_Product
+IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Product) {
+    // Binary.Generic: the cold region from rop_Binary_Generic_int_binary9_Product
     int opcode = ROP_HANDLER_Binary_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -12962,56 +13045,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
     PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow adapt_before_use_binary10_x_v;
-    PyValueBorrow adapt_before_use_binary10_y_v;
-    PyValueBorrow adapt_before_use_binary10_x_v1;
-    PyValueBorrow adapt_before_use_binary10_y_v1;
-    bool adapt_before_use_binary10_both_inline_int;
-    int64_t adapt_before_use_binary10_y_s;
-    int adapt_before_use_binary10_c;
+    PyValueBorrow adapt_before_use_binary11_x_v;
+    PyValueBorrow adapt_before_use_binary11_y_v;
+    PyValueBorrow adapt_before_use_binary11_x_v1;
+    PyValueBorrow adapt_before_use_binary11_y_v1;
+    bool adapt_before_use_binary11_both_inline_int;
+    int64_t adapt_before_use_binary11_y_s;
+    int adapt_before_use_binary11_c;
     int ret2;
-    bool int_admits17_counts;
-    bool int_admits17_nonzero;
-    PyValueBorrow adapt_before_use_binary10_x_v2;
-    PyValueBorrow adapt_before_use_binary10_y_v2;
-    bool adapt_before_use_binary10_float_operands;
-    double adapt_before_use_binary10_x_d;
-    double adapt_before_use_binary10_y_d;
-    double float_binary16_sum;
-    int adapt_before_use_binary10_cf;
+    bool int_admits18_counts;
+    bool int_admits18_nonzero;
+    PyValueBorrow adapt_before_use_binary11_x_v2;
+    PyValueBorrow adapt_before_use_binary11_y_v2;
+    bool adapt_before_use_binary11_float_operands;
+    double adapt_before_use_binary11_x_d;
+    double adapt_before_use_binary11_y_d;
+    double float_binary17_sum;
+    int adapt_before_use_binary11_cf;
     int ret3;
     _PyRopCaseDouble ret4;
     double out5;
     int ret6;
-    double float_binary16_product;
-    double float_binary16_difference;
-    PyValueBorrow adapt_before_use_binary10_x_v3;
-    PyValueBorrow adapt_before_use_binary10_y_v3;
-    bool text_binary_applies11_is_add;
+    double float_binary17_product;
+    double float_binary17_difference;
+    PyValueBorrow adapt_before_use_binary11_x_v3;
+    PyValueBorrow adapt_before_use_binary11_y_v3;
+    bool text_binary_applies12_is_add;
+    bool exact_str15_is_object;
+    PyObject * exact_str15_o;
+    PyTypeObject * exact_str15_type;
+    PyTypeObject * exact_str15_of;
+    bool exact_str15_exact;
     bool exact_str14_is_object;
     PyObject * exact_str14_o;
     PyTypeObject * exact_str14_type;
     PyTypeObject * exact_str14_of;
     bool exact_str14_exact;
-    bool exact_str13_is_object;
-    PyObject * exact_str13_o;
-    PyTypeObject * exact_str13_type;
-    PyTypeObject * exact_str13_of;
-    bool exact_str13_exact;
-    int adapt_before_use_binary10_ct;
+    int adapt_before_use_binary11_ct;
     int ret7;
-    PyValueBorrow adapt_before_use_binary10_x_v4;
-    PyValueBorrow adapt_before_use_binary10_y_v4;
-    int adapt_before_use_binary10_ce;
+    PyValueBorrow adapt_before_use_binary11_x_v4;
+    PyValueBorrow adapt_before_use_binary11_y_v4;
+    int adapt_before_use_binary11_ce;
     int ret8;
-    PyValueBorrow adapt_before_use_binary10_x_v5;
-    PyValueBorrow adapt_before_use_binary10_y_v5;
-    int adapt_before_use_binary10_cm;
+    PyValueBorrow adapt_before_use_binary11_x_v5;
+    PyValueBorrow adapt_before_use_binary11_y_v5;
+    int adapt_before_use_binary11_cm;
     int ret9;
     bool float_operands;
     double xd;
     double yd;
-    double float_binary7_sum;
+    double float_binary8_sum;
     PyValue out10;
     _PyRopCaseDouble ret11;
     double out12;
@@ -13020,13 +13103,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
     PyValueBorrow sr;
     PyFunctionObject * binary_method_applies3_m;
     bool binary_method_applies3_named;
-    PyInterpreterState * default_eval_frame5_interp;
-    void * default_eval_frame5_hook;
-    bool default_eval_frame5_unhooked;
-    int32_t recursion_budget4_limit;
-    int32_t recursion_budget4_depth;
-    int64_t recursion_budget4_left;
-    bool recursion_budget4_enough;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_limit;
+    int32_t recursion_budget5_depth;
+    int64_t recursion_budget5_left;
+    bool recursion_budget5_enough;
     bool binary_method_applies3_a_is_object;
     PyObject * binary_method_applies3_ao;
     PyTypeObject * binary_method_applies3_at;
@@ -13042,9 +13125,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
     uint32_t binary_method_applies3_bw;
     bool binary_method_applies3_b_same;
     PyFunctionObject * binary_method_applies3_method;
-    uint32_t binary_method_applies3_fv;
     uint32_t binary_method_applies3_fw;
-    bool binary_method_applies3_f_same;
+    bool func_version_matches4_valid;
+    uint32_t func_version_matches4_version;
+    bool func_version_matches4_same;
     PyCodeObject * binary_method_applies3_code;
     int32_t binary_method_applies3_framesize;
     void * binary_method_applies3_top;
@@ -13057,19 +13141,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
     _PyInterpreterFrame * c;
     uint16_t enter_slot;
     _PyInstr * enter_links_completing2_word;
-    double float_binary7_product;
-    double float_binary7_difference;
-    PyValue float_result6_box_float;
-    bool int_admits9_counts;
-    bool int_admits9_nonzero;
+    double float_binary8_product;
+    double float_binary8_difference;
+    PyValue float_result7_box_float;
+    bool int_admits10_counts;
+    bool int_admits10_nonzero;
     int64_t out14;
     int ret15;
     int64_t out16;
     int ret17;
     PyValue ret18;
-    int64_t int_binary8_xor;
-    int64_t int_binary8_or;
-    int64_t int_binary8_and;
+    int64_t int_binary9_xor;
+    int64_t int_binary9_or;
+    int64_t int_binary9_and;
     int64_t out19;
     int ret20;
     int64_t out21;
@@ -13101,27 +13185,28 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
+    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
-    PyValue float_result6_z;
+    PyValue float_result7_z;
     PyValue float_result;
-    double float_binary7_z;
-    int64_t int_binary8_s;
-    int64_t int_binary8_w;
-    bool int_binary8_admits;
-    bool adapt_before_use_binary10_text_binary_applies;
-    bool text_binary_applies11_both_str;
-    bool both_exact_str12_b_str;
-    bool both_exact_str12_a_str;
-    double float_admits15_z;
-    bool adapt_before_use_binary10_float_admits;
-    double float_binary16_z;
-    bool adapt_before_use_binary10_int_admits;
-    { const rop_in_Cold_Binary_Generic_int_binary8_Product *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary8_Product);
+    double float_binary8_z;
+    int64_t int_binary9_s;
+    int64_t int_binary9_w;
+    bool int_binary9_admits;
+    bool adapt_before_use_binary11_text_binary_applies;
+    bool text_binary_applies12_both_str;
+    bool both_exact_str13_b_str;
+    bool both_exact_str13_a_str;
+    double float_admits16_z;
+    bool adapt_before_use_binary11_float_admits;
+    double float_binary17_z;
+    bool adapt_before_use_binary11_int_admits;
+    { const rop_in_Cold_Binary_Generic_int_binary9_Product *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_int_binary9_Product);
       a = ir_in->a;
       b = ir_in->b;
     }
-    goto rop_Binary_Generic_int_binary8_Product;
+    goto rop_Binary_Generic_int_binary9_Product;
     rop_Binary_Generic_Inline:
     if (!(ir_word & IR_F_LOCAL_B)) {
         IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
@@ -13138,7 +13223,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
     IR_PUBLISH_IP();
     ROP_TAIL_PARK_FIRST(old_dst);
     ROP_TAIL_DISPATCH();
-    rop_Binary_Generic_int_binary8_Product:
+    rop_Binary_Generic_int_binary9_Product:
     IR_PUBLISH_IP();
     ret28 = _PyRop_Extern(_PyHonesty_PYTHON, "arith.MultiplyWide", _PyRop_MultiplyWide(a, b));
     if (Py_UNLIKELY(PyValue_IsNull(ret28))) {
@@ -13171,56 +13256,56 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
             PyValue from_int_scaled;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow adapt_before_use_binary10_x_v;
-            PyValueBorrow adapt_before_use_binary10_y_v;
-            PyValueBorrow adapt_before_use_binary10_x_v1;
-            PyValueBorrow adapt_before_use_binary10_y_v1;
-            bool adapt_before_use_binary10_both_inline_int;
-            int64_t adapt_before_use_binary10_y_s;
-            int adapt_before_use_binary10_c;
+            PyValueBorrow adapt_before_use_binary11_x_v;
+            PyValueBorrow adapt_before_use_binary11_y_v;
+            PyValueBorrow adapt_before_use_binary11_x_v1;
+            PyValueBorrow adapt_before_use_binary11_y_v1;
+            bool adapt_before_use_binary11_both_inline_int;
+            int64_t adapt_before_use_binary11_y_s;
+            int adapt_before_use_binary11_c;
             int ret2;
-            bool int_admits17_counts;
-            bool int_admits17_nonzero;
-            PyValueBorrow adapt_before_use_binary10_x_v2;
-            PyValueBorrow adapt_before_use_binary10_y_v2;
-            bool adapt_before_use_binary10_float_operands;
-            double adapt_before_use_binary10_x_d;
-            double adapt_before_use_binary10_y_d;
-            double float_binary16_sum;
-            int adapt_before_use_binary10_cf;
+            bool int_admits18_counts;
+            bool int_admits18_nonzero;
+            PyValueBorrow adapt_before_use_binary11_x_v2;
+            PyValueBorrow adapt_before_use_binary11_y_v2;
+            bool adapt_before_use_binary11_float_operands;
+            double adapt_before_use_binary11_x_d;
+            double adapt_before_use_binary11_y_d;
+            double float_binary17_sum;
+            int adapt_before_use_binary11_cf;
             int ret3;
             _PyRopCaseDouble ret4;
             double out5;
             int ret6;
-            double float_binary16_product;
-            double float_binary16_difference;
-            PyValueBorrow adapt_before_use_binary10_x_v3;
-            PyValueBorrow adapt_before_use_binary10_y_v3;
-            bool text_binary_applies11_is_add;
+            double float_binary17_product;
+            double float_binary17_difference;
+            PyValueBorrow adapt_before_use_binary11_x_v3;
+            PyValueBorrow adapt_before_use_binary11_y_v3;
+            bool text_binary_applies12_is_add;
+            bool exact_str15_is_object;
+            PyObject * exact_str15_o;
+            PyTypeObject * exact_str15_type;
+            PyTypeObject * exact_str15_of;
+            bool exact_str15_exact;
             bool exact_str14_is_object;
             PyObject * exact_str14_o;
             PyTypeObject * exact_str14_type;
             PyTypeObject * exact_str14_of;
             bool exact_str14_exact;
-            bool exact_str13_is_object;
-            PyObject * exact_str13_o;
-            PyTypeObject * exact_str13_type;
-            PyTypeObject * exact_str13_of;
-            bool exact_str13_exact;
-            int adapt_before_use_binary10_ct;
+            int adapt_before_use_binary11_ct;
             int ret7;
-            PyValueBorrow adapt_before_use_binary10_x_v4;
-            PyValueBorrow adapt_before_use_binary10_y_v4;
-            int adapt_before_use_binary10_ce;
+            PyValueBorrow adapt_before_use_binary11_x_v4;
+            PyValueBorrow adapt_before_use_binary11_y_v4;
+            int adapt_before_use_binary11_ce;
             int ret8;
-            PyValueBorrow adapt_before_use_binary10_x_v5;
-            PyValueBorrow adapt_before_use_binary10_y_v5;
-            int adapt_before_use_binary10_cm;
+            PyValueBorrow adapt_before_use_binary11_x_v5;
+            PyValueBorrow adapt_before_use_binary11_y_v5;
+            int adapt_before_use_binary11_cm;
             int ret9;
             bool float_operands;
             double xd;
             double yd;
-            double float_binary7_sum;
+            double float_binary8_sum;
             PyValue out10;
             _PyRopCaseDouble ret11;
             double out12;
@@ -13229,13 +13314,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
             PyValueBorrow sr;
             PyFunctionObject * binary_method_applies3_m;
             bool binary_method_applies3_named;
-            PyInterpreterState * default_eval_frame5_interp;
-            void * default_eval_frame5_hook;
-            bool default_eval_frame5_unhooked;
-            int32_t recursion_budget4_limit;
-            int32_t recursion_budget4_depth;
-            int64_t recursion_budget4_left;
-            bool recursion_budget4_enough;
+            PyInterpreterState * default_eval_frame6_interp;
+            void * default_eval_frame6_hook;
+            bool default_eval_frame6_unhooked;
+            int32_t recursion_budget5_limit;
+            int32_t recursion_budget5_depth;
+            int64_t recursion_budget5_left;
+            bool recursion_budget5_enough;
             bool binary_method_applies3_a_is_object;
             PyObject * binary_method_applies3_ao;
             PyTypeObject * binary_method_applies3_at;
@@ -13251,9 +13336,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
             uint32_t binary_method_applies3_bw;
             bool binary_method_applies3_b_same;
             PyFunctionObject * binary_method_applies3_method;
-            uint32_t binary_method_applies3_fv;
             uint32_t binary_method_applies3_fw;
-            bool binary_method_applies3_f_same;
+            bool func_version_matches4_valid;
+            uint32_t func_version_matches4_version;
+            bool func_version_matches4_same;
             PyCodeObject * binary_method_applies3_code;
             int32_t binary_method_applies3_framesize;
             void * binary_method_applies3_top;
@@ -13266,19 +13352,19 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
             _PyInterpreterFrame * c;
             uint16_t enter_slot;
             _PyInstr * enter_links_completing2_word;
-            double float_binary7_product;
-            double float_binary7_difference;
-            PyValue float_result6_box_float;
-            bool int_admits9_counts;
-            bool int_admits9_nonzero;
+            double float_binary8_product;
+            double float_binary8_difference;
+            PyValue float_result7_box_float;
+            bool int_admits10_counts;
+            bool int_admits10_nonzero;
             int64_t out14;
             int ret15;
             int64_t out16;
             int ret17;
             PyValue ret18;
-            int64_t int_binary8_xor;
-            int64_t int_binary8_or;
-            int64_t int_binary8_and;
+            int64_t int_binary9_xor;
+            int64_t int_binary9_or;
+            int64_t int_binary9_and;
             int64_t out19;
             int ret20;
             int64_t out21;
@@ -13310,28 +13396,29 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary8_Product) {
             PyValue binary_at_origin1_value;
             uint16_t _;
             bool applies;
+            bool binary_method_applies3_f_same;
             bool binary_method_applies3_recursion_budget;
             bool binary_method_applies3_default_eval_frame;
-            PyValue float_result6_z;
+            PyValue float_result7_z;
             PyValue float_result;
-            double float_binary7_z;
-            int64_t int_binary8_s;
-            int64_t int_binary8_w;
-            bool int_binary8_admits;
-            bool adapt_before_use_binary10_text_binary_applies;
-            bool text_binary_applies11_both_str;
-            bool both_exact_str12_b_str;
-            bool both_exact_str12_a_str;
-            double float_admits15_z;
-            bool adapt_before_use_binary10_float_admits;
-            double float_binary16_z;
-            bool adapt_before_use_binary10_int_admits;
+            double float_binary8_z;
+            int64_t int_binary9_s;
+            int64_t int_binary9_w;
+            bool int_binary9_admits;
+            bool adapt_before_use_binary11_text_binary_applies;
+            bool text_binary_applies12_both_str;
+            bool both_exact_str13_b_str;
+            bool both_exact_str13_a_str;
+            double float_admits16_z;
+            bool adapt_before_use_binary11_float_admits;
+            double float_binary17_z;
+            bool adapt_before_use_binary11_int_admits;
             if (Py_UNLIKELY(!_PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "fb.Tick", _PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h)))) {
-                goto rop_Binary_Generic_adapt_before_use_binary10_Sample;
+                goto rop_Binary_Generic_adapt_before_use_binary11_Sample;
             }
             IR_OUTLINE_HOT_GOTO(Out_Binary_Generic_Run);
-            rop_Binary_Generic_adapt_before_use_binary10_Sample:
-            IR_OUTLINE_GOTO(Cold_Binary_Generic_adapt_before_use_binary10_Sample);
+            rop_Binary_Generic_adapt_before_use_binary11_Sample:
+            IR_OUTLINE_GOTO(Cold_Binary_Generic_adapt_before_use_binary11_Sample);
         }
 
 IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample);
@@ -18127,13 +18214,13 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             PyValueBorrow r;
             PyFunctionObject * binary_method_applies1_m;
             bool binary_method_applies1_named;
-            PyInterpreterState * default_eval_frame4_interp;
-            void * default_eval_frame4_hook;
-            bool default_eval_frame4_unhooked;
-            int32_t recursion_budget3_limit;
-            int32_t recursion_budget3_depth;
-            int64_t recursion_budget3_left;
-            bool recursion_budget3_enough;
+            PyInterpreterState * default_eval_frame5_interp;
+            void * default_eval_frame5_hook;
+            bool default_eval_frame5_unhooked;
+            int32_t recursion_budget4_limit;
+            int32_t recursion_budget4_depth;
+            int64_t recursion_budget4_left;
+            bool recursion_budget4_enough;
             bool binary_method_applies1_a_is_object;
             PyObject * binary_method_applies1_ao;
             PyTypeObject * binary_method_applies1_at;
@@ -18149,9 +18236,10 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             uint32_t binary_method_applies1_bw;
             bool binary_method_applies1_b_same;
             PyFunctionObject * binary_method_applies1_method;
-            uint32_t binary_method_applies1_fv;
             uint32_t binary_method_applies1_fw;
-            bool binary_method_applies1_f_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             PyCodeObject * binary_method_applies1_code;
             int32_t binary_method_applies1_framesize;
             void * binary_method_applies1_top;
@@ -18171,6 +18259,7 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             bool binary_method_applies1_inline_float;
             bool applies;
             uint16_t _;
+            bool binary_method_applies1_f_same;
             bool binary_method_applies1_recursion_budget;
             bool binary_method_applies1_default_eval_frame;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -18182,20 +18271,20 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             }
             goto rop_Add_PyMethod_binary_method_applies1_No;
             rop_Add_PyMethod_binary_method_applies1_Hook:
-            default_eval_frame4_interp = ((PyThreadState *)(tstate))->interp;
-            default_eval_frame4_hook = ((PyInterpreterState *)(default_eval_frame4_interp))->eval_frame;
-            default_eval_frame4_unhooked = (default_eval_frame4_hook == 0);
-            binary_method_applies1_default_eval_frame = default_eval_frame4_unhooked;
+            default_eval_frame5_interp = ((PyThreadState *)(tstate))->interp;
+            default_eval_frame5_hook = ((PyInterpreterState *)(default_eval_frame5_interp))->eval_frame;
+            default_eval_frame5_unhooked = (default_eval_frame5_hook == 0);
+            binary_method_applies1_default_eval_frame = default_eval_frame5_unhooked;
             if (binary_method_applies1_default_eval_frame) {
                 goto rop_Add_PyMethod_binary_method_applies1_Budget;
             }
             goto rop_Add_PyMethod_binary_method_applies1_No;
             rop_Add_PyMethod_binary_method_applies1_Budget:
-            recursion_budget3_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-            recursion_budget3_depth = ((_PyInterpreterFrame *)(frame))->depth;
-            recursion_budget3_left = ((int64_t)((uint64_t)(recursion_budget3_limit) - (uint64_t)(recursion_budget3_depth)));
-            recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-            binary_method_applies1_recursion_budget = recursion_budget3_enough;
+            recursion_budget4_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget4_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget4_left = ((int64_t)((uint64_t)(recursion_budget4_limit) - (uint64_t)(recursion_budget4_depth)));
+            recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
+            binary_method_applies1_recursion_budget = recursion_budget4_enough;
             if (binary_method_applies1_recursion_budget) {
                 goto rop_Add_PyMethod_binary_method_applies1_Left;
             }
@@ -18241,9 +18330,17 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             goto rop_Add_PyMethod_binary_method_applies1_No;
             rop_Add_PyMethod_binary_method_applies1_Method:
             binary_method_applies1_method = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->method;
-            binary_method_applies1_fv = ((PyFunctionObject *)(binary_method_applies1_method))->func_version;
             binary_method_applies1_fw = (((_PyFbBinary *)IR_FB(IR_D(ir_word))))->func_version;
-            binary_method_applies1_f_same = (binary_method_applies1_fv == binary_method_applies1_fw);
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(binary_method_applies1_fw));
+            if (func_version_matches3_valid) {
+                goto rop_Add_PyMethod_func_version_matches3_Versioned;
+            }
+            goto rop_Add_PyMethod_func_version_matches3_No;
+            rop_Add_PyMethod_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(binary_method_applies1_method))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == binary_method_applies1_fw);
+            binary_method_applies1_f_same = func_version_matches3_same;
+            rop_Add_PyMethod_func_version_matches3_rest:
             if (binary_method_applies1_f_same) {
                 goto rop_Add_PyMethod_binary_method_applies1_Space;
             }
@@ -18299,6 +18396,9 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
                 goto rop_Add_PyMethod_binary_method_applies1_Method;
             }
             goto rop_Add_PyMethod_binary_method_applies1_No;
+            rop_Add_PyMethod_func_version_matches3_No:
+            binary_method_applies1_f_same = false;
+            goto rop_Add_PyMethod_func_version_matches3_rest;
         }
 
 typedef struct __attribute__((__may_alias__)) {
@@ -21320,16 +21420,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_Exact);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function6_is_object;
-            PyObject * exact_function6_o;
-            PyTypeObject * exact_function6_type;
-            PyTypeObject * exact_function6_of;
-            bool exact_function6_exact;
+            bool exact_function7_is_object;
+            PyObject * exact_function7_o;
+            PyTypeObject * exact_function7_type;
+            PyTypeObject * exact_function7_of;
+            bool exact_function7_exact;
             PyFunctionObject * function_version1_func;
             uint32_t function_version1_want;
-            bool function_version1_valid;
-            uint32_t function_version1_version;
-            bool function_version1_same;
+            bool func_version_matches6_valid;
+            uint32_t func_version_matches6_version;
+            bool func_version_matches6_same;
             bool exact_positional2_has_self;
             PyValueBorrow exact_positional2_self;
             bool exact_positional2_present;
@@ -21361,20 +21461,21 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             bool space;
             _PyInterpreterFrame * c;
             uint16_t _;
+            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function6_is_object) {
-                goto rop_Call_Exact_exact_function6_Object;
+            exact_function7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function7_is_object) {
+                goto rop_Call_Exact_exact_function7_Object;
             }
-            goto rop_Call_Exact_exact_function6_No;
-            rop_Call_Exact_exact_function6_Object:
-            exact_function6_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function6_type = ((PyObject *)(exact_function6_o))->ob_type;
-            exact_function6_of = (&PyFunction_Type);
-            exact_function6_exact = (exact_function6_type == exact_function6_of);
-            function_version1_exact_function = exact_function6_exact;
-            rop_Call_Exact_exact_function6_rest:
+            goto rop_Call_Exact_exact_function7_No;
+            rop_Call_Exact_exact_function7_Object:
+            exact_function7_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function7_type = ((PyObject *)(exact_function7_o))->ob_type;
+            exact_function7_of = (&PyFunction_Type);
+            exact_function7_exact = (exact_function7_type == exact_function7_of);
+            function_version1_exact_function = exact_function7_exact;
+            rop_Call_Exact_exact_function7_rest:
             if (function_version1_exact_function) {
                 goto rop_Call_Exact_function_version1_Function;
             }
@@ -21382,14 +21483,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Exact_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            function_version1_valid = (function_version1_want != 0);
-            if (function_version1_valid) {
-                goto rop_Call_Exact_function_version1_Versioned;
+            func_version_matches6_valid = ((uint64_t)(1) < (uint64_t)(function_version1_want));
+            if (func_version_matches6_valid) {
+                goto rop_Call_Exact_func_version_matches6_Versioned;
             }
-            goto rop_Call_Exact_function_version1_No;
-            rop_Call_Exact_function_version1_Versioned:
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
-            function_version1_same = (function_version1_version == function_version1_want);
+            goto rop_Call_Exact_func_version_matches6_No;
+            rop_Call_Exact_func_version_matches6_Versioned:
+            func_version_matches6_version = ((PyFunctionObject *)(function_version1_func))->func_version;
+            func_version_matches6_same = (func_version_matches6_version == function_version1_want);
+            function_version1_same = func_version_matches6_same;
+            rop_Call_Exact_func_version_matches6_rest:
             function_version = function_version1_same;
             rop_Call_Exact_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
@@ -21447,12 +21550,15 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_Call_Exact_exact_function6_No:
+            rop_Call_Exact_exact_function7_No:
             function_version1_exact_function = false;
-            goto rop_Call_Exact_exact_function6_rest;
+            goto rop_Call_Exact_exact_function7_rest;
             rop_Call_Exact_function_version1_No:
             function_version = false;
             goto rop_Call_Exact_function_version1_rest;
+            rop_Call_Exact_func_version_matches6_No:
+            function_version1_same = false;
+            goto rop_Call_Exact_func_version_matches6_rest;
             rop_Call_Exact_exact_positional2_Fixed:
             exact_positional = true;
             goto rop_Call_Exact_exact_positional2_rest;
@@ -21467,26 +21573,26 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BoundExact);
-            bool self_present9_has_self;
-            PyValueBorrow self_present9_self;
-            bool self_present9_present;
+            bool self_present10_has_self;
+            PyValueBorrow self_present10_self;
+            bool self_present10_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method8_is_object;
-            PyObject * exact_method8_o;
-            PyTypeObject * exact_method8_type;
-            PyTypeObject * exact_method8_of;
-            bool exact_method8_exact;
+            bool exact_method9_is_object;
+            PyObject * exact_method9_o;
+            PyTypeObject * exact_method9_type;
+            PyTypeObject * exact_method9_of;
+            bool exact_method9_exact;
             PyMethodObject * method_version2_m;
             PyObject * method_version2_callee;
-            PyTypeObject * exact_function_object7_type;
-            PyTypeObject * exact_function_object7_of;
-            bool exact_function_object7_exact;
+            PyTypeObject * exact_function_object8_type;
+            PyTypeObject * exact_function_object8_of;
+            bool exact_function_object8_exact;
             PyFunctionObject * method_version2_func;
             uint32_t method_version2_want;
-            bool method_version2_valid;
-            uint32_t method_version2_version;
-            bool method_version2_same;
+            bool func_version_matches7_valid;
+            uint32_t func_version_matches7_version;
+            bool func_version_matches7_same;
             PyValueBorrow fn_v1;
             PyMethodObject * no_weakrefs3_m;
             PyObject * no_weakrefs3_refs;
@@ -21522,19 +21628,20 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             bool space;
             _PyInterpreterFrame * c;
             uint16_t _;
+            bool method_version2_same;
             bool method_version2_exact_function_object;
             bool method_version2_exact_method;
             bool self_absent1_self_present;
-            self_present9_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (self_present9_has_self) {
-                goto rop_Call_BoundExact_self_present9_Self;
+            self_present10_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (self_present10_has_self) {
+                goto rop_Call_BoundExact_self_present10_Self;
             }
-            goto rop_Call_BoundExact_self_present9_No;
-            rop_Call_BoundExact_self_present9_Self:
-            self_present9_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            self_present9_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present9_self));
-            self_absent1_self_present = self_present9_present;
-            rop_Call_BoundExact_self_present9_rest:
+            goto rop_Call_BoundExact_self_present10_No;
+            rop_Call_BoundExact_self_present10_Self:
+            self_present10_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            self_present10_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present10_self));
+            self_absent1_self_present = self_present10_present;
+            rop_Call_BoundExact_self_present10_rest:
             if (self_absent1_self_present) {
                 goto rop_Call_BoundExact_self_absent1_Present;
             }
@@ -21546,18 +21653,18 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method8_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method8_is_object) {
-                goto rop_Call_BoundExact_exact_method8_Object;
+            exact_method9_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method9_is_object) {
+                goto rop_Call_BoundExact_exact_method9_Object;
             }
-            goto rop_Call_BoundExact_exact_method8_No;
-            rop_Call_BoundExact_exact_method8_Object:
-            exact_method8_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method8_type = ((PyObject *)(exact_method8_o))->ob_type;
-            exact_method8_of = (&PyMethod_Type);
-            exact_method8_exact = (exact_method8_type == exact_method8_of);
-            method_version2_exact_method = exact_method8_exact;
-            rop_Call_BoundExact_exact_method8_rest:
+            goto rop_Call_BoundExact_exact_method9_No;
+            rop_Call_BoundExact_exact_method9_Object:
+            exact_method9_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method9_type = ((PyObject *)(exact_method9_o))->ob_type;
+            exact_method9_of = (&PyMethod_Type);
+            exact_method9_exact = (exact_method9_type == exact_method9_of);
+            method_version2_exact_method = exact_method9_exact;
+            rop_Call_BoundExact_exact_method9_rest:
             if (method_version2_exact_method) {
                 goto rop_Call_BoundExact_method_version2_Method;
             }
@@ -21565,10 +21672,10 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_BoundExact_method_version2_Method:
             method_version2_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             method_version2_callee = ((PyMethodObject *)(method_version2_m))->im_func;
-            exact_function_object7_type = ((PyObject *)(method_version2_callee))->ob_type;
-            exact_function_object7_of = (&PyFunction_Type);
-            exact_function_object7_exact = (exact_function_object7_type == exact_function_object7_of);
-            method_version2_exact_function_object = exact_function_object7_exact;
+            exact_function_object8_type = ((PyObject *)(method_version2_callee))->ob_type;
+            exact_function_object8_of = (&PyFunction_Type);
+            exact_function_object8_exact = (exact_function_object8_type == exact_function_object8_of);
+            method_version2_exact_function_object = exact_function_object8_exact;
             if (method_version2_exact_function_object) {
                 goto rop_Call_BoundExact_method_version2_Function;
             }
@@ -21576,14 +21683,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_BoundExact_method_version2_Function:
             method_version2_func = ((PyFunctionObject *)(method_version2_callee));
             method_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            method_version2_valid = (method_version2_want != 0);
-            if (method_version2_valid) {
-                goto rop_Call_BoundExact_method_version2_Versioned;
+            func_version_matches7_valid = ((uint64_t)(1) < (uint64_t)(method_version2_want));
+            if (func_version_matches7_valid) {
+                goto rop_Call_BoundExact_func_version_matches7_Versioned;
             }
-            goto rop_Call_BoundExact_method_version2_No;
-            rop_Call_BoundExact_method_version2_Versioned:
-            method_version2_version = ((PyFunctionObject *)(method_version2_func))->func_version;
-            method_version2_same = (method_version2_version == method_version2_want);
+            goto rop_Call_BoundExact_func_version_matches7_No;
+            rop_Call_BoundExact_func_version_matches7_Versioned:
+            func_version_matches7_version = ((PyFunctionObject *)(method_version2_func))->func_version;
+            func_version_matches7_same = (func_version_matches7_version == method_version2_want);
+            method_version2_same = func_version_matches7_same;
+            rop_Call_BoundExact_func_version_matches7_rest:
             method_version = method_version2_same;
             rop_Call_BoundExact_method_version2_rest:
             if (Py_UNLIKELY(!(method_version))) {
@@ -21641,18 +21750,21 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_Call_BoundExact_self_present9_No:
+            rop_Call_BoundExact_self_present10_No:
             self_absent1_self_present = false;
-            goto rop_Call_BoundExact_self_present9_rest;
+            goto rop_Call_BoundExact_self_present10_rest;
             rop_Call_BoundExact_self_absent1_Absent:
             self_absent = true;
             goto rop_Call_BoundExact_self_absent1_rest;
-            rop_Call_BoundExact_exact_method8_No:
+            rop_Call_BoundExact_exact_method9_No:
             method_version2_exact_method = false;
-            goto rop_Call_BoundExact_exact_method8_rest;
+            goto rop_Call_BoundExact_exact_method9_rest;
             rop_Call_BoundExact_method_version2_No:
             method_version = false;
             goto rop_Call_BoundExact_method_version2_rest;
+            rop_Call_BoundExact_func_version_matches7_No:
+            method_version2_same = false;
+            goto rop_Call_BoundExact_func_version_matches7_rest;
         }
 
         TARGET(Call_PolyExact) {
@@ -21715,43 +21827,43 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Init);
-            bool self_present9_has_self;
-            PyValueBorrow self_present9_self;
-            bool self_present9_present;
+            bool self_present10_has_self;
+            PyValueBorrow self_present10_self;
+            bool self_present10_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
             bool class_version3_is_object;
             uint32_t class_version3_want;
             bool class_version3_live;
             PyObject * class_version3_o;
-            PyTypeObject * is_type8_type;
-            uint64_t is_type8_flags;
-            uint64_t is_type8_type_subclass_flag;
-            uint64_t is_type8_subclass;
-            bool is_type8_is_type;
+            PyTypeObject * is_type9_type;
+            uint64_t is_type9_flags;
+            uint64_t is_type9_type_subclass_flag;
+            uint64_t is_type9_subclass;
+            bool is_type9_is_type;
             PyTypeObject * class_version3_t;
             uint32_t class_version3_version;
             bool class_version3_same;
             PyValueBorrow fn_v1;
             bool init_version4_is_object;
             PyObject * init_version4_o;
-            PyTypeObject * is_type7_type;
-            uint64_t is_type7_flags;
-            uint64_t is_type7_type_subclass_flag;
-            uint64_t is_type7_subclass;
-            bool is_type7_is_type;
+            PyTypeObject * is_type8_type;
+            uint64_t is_type8_flags;
+            uint64_t is_type8_type_subclass_flag;
+            uint64_t is_type8_subclass;
+            bool is_type8_is_type;
             PyTypeObject * init_version4_t;
-            uint64_t is_heap_type6_flags;
-            uint64_t is_heap_type6_heap_type_flag;
-            uint64_t is_heap_type6_heap;
-            bool is_heap_type6_is_heap;
+            uint64_t is_heap_type7_flags;
+            uint64_t is_heap_type7_heap_type_flag;
+            uint64_t is_heap_type7_heap;
+            bool is_heap_type7_is_heap;
             PyHeapTypeObject * init_version4_heap;
             PyFunctionObject * init_version4_init;
             bool init_version4_cached;
             uint32_t init_version4_want;
-            bool init_version4_valid;
-            uint32_t init_version4_version;
-            bool init_version4_same;
+            bool func_version_matches6_valid;
+            uint32_t func_version_matches6_version;
+            bool func_version_matches6_same;
             void * space5_top;
             void * space5_limit;
             _PyFbCallee * space5_ce;
@@ -21771,20 +21883,21 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             bool class_version;
             bool init_version;
             bool space;
+            bool init_version4_same;
             bool init_version4_is_heap;
             bool init_version4_is_type;
             bool class_version3_is_type;
             bool self_absent2_self_present;
-            self_present9_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (self_present9_has_self) {
-                goto rop_Call_Init_self_present9_Self;
+            self_present10_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (self_present10_has_self) {
+                goto rop_Call_Init_self_present10_Self;
             }
-            goto rop_Call_Init_self_present9_No;
-            rop_Call_Init_self_present9_Self:
-            self_present9_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            self_present9_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present9_self));
-            self_absent2_self_present = self_present9_present;
-            rop_Call_Init_self_present9_rest:
+            goto rop_Call_Init_self_present10_No;
+            rop_Call_Init_self_present10_Self:
+            self_present10_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            self_present10_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present10_self));
+            self_absent2_self_present = self_present10_present;
+            rop_Call_Init_self_present10_rest:
             if (self_absent2_self_present) {
                 goto rop_Call_Init_self_absent2_Present;
             }
@@ -21810,12 +21923,12 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             goto rop_Call_Init_class_version3_No;
             rop_Call_Init_class_version3_Live:
             class_version3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            is_type8_type = ((PyObject *)(class_version3_o))->ob_type;
-            is_type8_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type8_type))->tp_flags);
-            is_type8_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
-            is_type8_subclass = ((uint64_t)(is_type8_flags) & (uint64_t)(is_type8_type_subclass_flag));
-            is_type8_is_type = (is_type8_subclass != 0);
-            class_version3_is_type = is_type8_is_type;
+            is_type9_type = ((PyObject *)(class_version3_o))->ob_type;
+            is_type9_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type9_type))->tp_flags);
+            is_type9_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+            is_type9_subclass = ((uint64_t)(is_type9_flags) & (uint64_t)(is_type9_type_subclass_flag));
+            is_type9_is_type = (is_type9_subclass != 0);
+            class_version3_is_type = is_type9_is_type;
             if (class_version3_is_type) {
                 goto rop_Call_Init_class_version3_Type;
             }
@@ -21837,23 +21950,23 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             goto rop_Call_Init_init_version4_No;
             rop_Call_Init_init_version4_Object:
             init_version4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v1));
-            is_type7_type = ((PyObject *)(init_version4_o))->ob_type;
-            is_type7_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type7_type))->tp_flags);
-            is_type7_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
-            is_type7_subclass = ((uint64_t)(is_type7_flags) & (uint64_t)(is_type7_type_subclass_flag));
-            is_type7_is_type = (is_type7_subclass != 0);
-            init_version4_is_type = is_type7_is_type;
+            is_type8_type = ((PyObject *)(init_version4_o))->ob_type;
+            is_type8_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type8_type))->tp_flags);
+            is_type8_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+            is_type8_subclass = ((uint64_t)(is_type8_flags) & (uint64_t)(is_type8_type_subclass_flag));
+            is_type8_is_type = (is_type8_subclass != 0);
+            init_version4_is_type = is_type8_is_type;
             if (init_version4_is_type) {
                 goto rop_Call_Init_init_version4_Type;
             }
             goto rop_Call_Init_init_version4_No;
             rop_Call_Init_init_version4_Type:
             init_version4_t = ((PyTypeObject *)(init_version4_o));
-            is_heap_type6_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(init_version4_t))->tp_flags);
-            is_heap_type6_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
-            is_heap_type6_heap = ((uint64_t)(is_heap_type6_flags) & (uint64_t)(is_heap_type6_heap_type_flag));
-            is_heap_type6_is_heap = (is_heap_type6_heap != 0);
-            init_version4_is_heap = is_heap_type6_is_heap;
+            is_heap_type7_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(init_version4_t))->tp_flags);
+            is_heap_type7_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type7_heap = ((uint64_t)(is_heap_type7_flags) & (uint64_t)(is_heap_type7_heap_type_flag));
+            is_heap_type7_is_heap = (is_heap_type7_heap != 0);
+            init_version4_is_heap = is_heap_type7_is_heap;
             if (init_version4_is_heap) {
                 goto rop_Call_Init_init_version4_Heap;
             }
@@ -21868,14 +21981,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             goto rop_Call_Init_init_version4_No;
             rop_Call_Init_init_version4_Cached:
             init_version4_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            init_version4_valid = (init_version4_want != 0);
-            if (init_version4_valid) {
-                goto rop_Call_Init_init_version4_Versioned;
+            func_version_matches6_valid = ((uint64_t)(1) < (uint64_t)(init_version4_want));
+            if (func_version_matches6_valid) {
+                goto rop_Call_Init_func_version_matches6_Versioned;
             }
-            goto rop_Call_Init_init_version4_No;
-            rop_Call_Init_init_version4_Versioned:
-            init_version4_version = ((PyFunctionObject *)(init_version4_init))->func_version;
-            init_version4_same = (init_version4_version == init_version4_want);
+            goto rop_Call_Init_func_version_matches6_No;
+            rop_Call_Init_func_version_matches6_Versioned:
+            func_version_matches6_version = ((PyFunctionObject *)(init_version4_init))->func_version;
+            func_version_matches6_same = (func_version_matches6_version == init_version4_want);
+            init_version4_same = func_version_matches6_same;
+            rop_Call_Init_func_version_matches6_rest:
             init_version = init_version4_same;
             rop_Call_Init_init_version4_rest:
             if (Py_UNLIKELY(!(init_version))) {
@@ -21907,9 +22022,9 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_Call_Init_self_present9_No:
+            rop_Call_Init_self_present10_No:
             self_absent2_self_present = false;
-            goto rop_Call_Init_self_present9_rest;
+            goto rop_Call_Init_self_present10_rest;
             rop_Call_Init_self_absent2_Absent:
             self_absent = true;
             goto rop_Call_Init_self_absent2_rest;
@@ -21919,6 +22034,9 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Init_init_version4_No:
             init_version = false;
             goto rop_Call_Init_init_version4_rest;
+            rop_Call_Init_func_version_matches6_No:
+            init_version4_same = false;
+            goto rop_Call_Init_func_version_matches6_rest;
             rop_Call_Init_Failed:
             PROCESS_ERROR_AT(RAISE, 48, this_instr);
         }
@@ -21934,16 +22052,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_Generator);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function3_is_object;
-            PyObject * exact_function3_o;
-            PyTypeObject * exact_function3_type;
-            PyTypeObject * exact_function3_of;
-            bool exact_function3_exact;
+            bool exact_function4_is_object;
+            PyObject * exact_function4_o;
+            PyTypeObject * exact_function4_type;
+            PyTypeObject * exact_function4_of;
+            bool exact_function4_exact;
             PyFunctionObject * function_version1_func;
             uint32_t function_version1_want;
-            bool function_version1_valid;
-            uint32_t function_version1_version;
-            bool function_version1_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             bool exact_positional2_has_self;
             PyValueBorrow exact_positional2_self;
             bool exact_positional2_present;
@@ -21957,20 +22075,21 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             PyValue z;
             bool function_version;
             bool exact_positional;
+            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function3_is_object) {
-                goto rop_Call_Generator_exact_function3_Object;
+            exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function4_is_object) {
+                goto rop_Call_Generator_exact_function4_Object;
             }
-            goto rop_Call_Generator_exact_function3_No;
-            rop_Call_Generator_exact_function3_Object:
-            exact_function3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
-            exact_function3_of = (&PyFunction_Type);
-            exact_function3_exact = (exact_function3_type == exact_function3_of);
-            function_version1_exact_function = exact_function3_exact;
-            rop_Call_Generator_exact_function3_rest:
+            goto rop_Call_Generator_exact_function4_No;
+            rop_Call_Generator_exact_function4_Object:
+            exact_function4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
+            exact_function4_of = (&PyFunction_Type);
+            exact_function4_exact = (exact_function4_type == exact_function4_of);
+            function_version1_exact_function = exact_function4_exact;
+            rop_Call_Generator_exact_function4_rest:
             if (function_version1_exact_function) {
                 goto rop_Call_Generator_function_version1_Function;
             }
@@ -21978,14 +22097,16 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Generator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            function_version1_valid = (function_version1_want != 0);
-            if (function_version1_valid) {
-                goto rop_Call_Generator_function_version1_Versioned;
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(function_version1_want));
+            if (func_version_matches3_valid) {
+                goto rop_Call_Generator_func_version_matches3_Versioned;
             }
-            goto rop_Call_Generator_function_version1_No;
-            rop_Call_Generator_function_version1_Versioned:
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
-            function_version1_same = (function_version1_version == function_version1_want);
+            goto rop_Call_Generator_func_version_matches3_No;
+            rop_Call_Generator_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == function_version1_want);
+            function_version1_same = func_version_matches3_same;
+            rop_Call_Generator_func_version_matches3_rest:
             function_version = function_version1_same;
             rop_Call_Generator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
@@ -22022,12 +22143,15 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Generator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_Call_Generator_exact_function3_No:
+            rop_Call_Generator_exact_function4_No:
             function_version1_exact_function = false;
-            goto rop_Call_Generator_exact_function3_rest;
+            goto rop_Call_Generator_exact_function4_rest;
             rop_Call_Generator_function_version1_No:
             function_version = false;
             goto rop_Call_Generator_function_version1_rest;
+            rop_Call_Generator_func_version_matches3_No:
+            function_version1_same = false;
+            goto rop_Call_Generator_func_version_matches3_rest;
             rop_Call_Generator_exact_positional2_Fixed:
             exact_positional = true;
             goto rop_Call_Generator_exact_positional2_rest;
@@ -22771,35 +22895,36 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_Plan);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function3_is_object;
-            PyObject * exact_function3_o;
-            PyTypeObject * exact_function3_type;
-            PyTypeObject * exact_function3_of;
-            bool exact_function3_exact;
+            bool exact_function4_is_object;
+            PyObject * exact_function4_o;
+            PyTypeObject * exact_function4_type;
+            PyTypeObject * exact_function4_of;
+            bool exact_function4_exact;
             PyFunctionObject * function_version2_func;
             uint32_t function_version2_want;
-            bool function_version2_valid;
-            uint32_t function_version2_version;
-            bool function_version2_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             void * ret1;
             uint16_t enter_slot;
             _PyInterpreterFrame * c;
             uint16_t _;
             bool function_version;
+            bool function_version2_same;
             bool function_version2_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function3_is_object) {
-                goto rop_CallKw_Plan_exact_function3_Object;
+            exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function4_is_object) {
+                goto rop_CallKw_Plan_exact_function4_Object;
             }
-            goto rop_CallKw_Plan_exact_function3_No;
-            rop_CallKw_Plan_exact_function3_Object:
-            exact_function3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
-            exact_function3_of = (&PyFunction_Type);
-            exact_function3_exact = (exact_function3_type == exact_function3_of);
-            function_version2_exact_function = exact_function3_exact;
-            rop_CallKw_Plan_exact_function3_rest:
+            goto rop_CallKw_Plan_exact_function4_No;
+            rop_CallKw_Plan_exact_function4_Object:
+            exact_function4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
+            exact_function4_of = (&PyFunction_Type);
+            exact_function4_exact = (exact_function4_type == exact_function4_of);
+            function_version2_exact_function = exact_function4_exact;
+            rop_CallKw_Plan_exact_function4_rest:
             if (function_version2_exact_function) {
                 goto rop_CallKw_Plan_function_version2_Function;
             }
@@ -22807,14 +22932,16 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_CallKw_Plan_function_version2_Function:
             function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            function_version2_valid = (function_version2_want != 0);
-            if (function_version2_valid) {
-                goto rop_CallKw_Plan_function_version2_Versioned;
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(function_version2_want));
+            if (func_version_matches3_valid) {
+                goto rop_CallKw_Plan_func_version_matches3_Versioned;
             }
-            goto rop_CallKw_Plan_function_version2_No;
-            rop_CallKw_Plan_function_version2_Versioned:
-            function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
-            function_version2_same = (function_version2_version == function_version2_want);
+            goto rop_CallKw_Plan_func_version_matches3_No;
+            rop_CallKw_Plan_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(function_version2_func))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == function_version2_want);
+            function_version2_same = func_version_matches3_same;
+            rop_CallKw_Plan_func_version_matches3_rest:
             function_version = function_version2_same;
             rop_CallKw_Plan_function_version2_rest:
             if (Py_UNLIKELY(!(function_version))) {
@@ -22832,12 +22959,15 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_CallKw_Plan_exact_function3_No:
+            rop_CallKw_Plan_exact_function4_No:
             function_version2_exact_function = false;
-            goto rop_CallKw_Plan_exact_function3_rest;
+            goto rop_CallKw_Plan_exact_function4_rest;
             rop_CallKw_Plan_function_version2_No:
             function_version = false;
             goto rop_CallKw_Plan_function_version2_rest;
+            rop_CallKw_Plan_func_version_matches3_No:
+            function_version2_same = false;
+            goto rop_CallKw_Plan_func_version_matches3_rest;
             rop_CallKw_Plan_Failed:
             PROCESS_ERROR_AT(RAISE, 56, this_instr);
         }
@@ -22853,35 +22983,36 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_PyGeneral);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function3_is_object;
-            PyObject * exact_function3_o;
-            PyTypeObject * exact_function3_type;
-            PyTypeObject * exact_function3_of;
-            bool exact_function3_exact;
+            bool exact_function4_is_object;
+            PyObject * exact_function4_o;
+            PyTypeObject * exact_function4_type;
+            PyTypeObject * exact_function4_of;
+            bool exact_function4_exact;
             PyFunctionObject * function_version2_func;
             uint32_t function_version2_want;
-            bool function_version2_valid;
-            uint32_t function_version2_version;
-            bool function_version2_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             void * ret1;
             uint16_t enter_slot;
             _PyInterpreterFrame * c;
             uint16_t _;
             bool function_version;
+            bool function_version2_same;
             bool function_version2_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function3_is_object) {
-                goto rop_Call_PyGeneral_exact_function3_Object;
+            exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function4_is_object) {
+                goto rop_Call_PyGeneral_exact_function4_Object;
             }
-            goto rop_Call_PyGeneral_exact_function3_No;
-            rop_Call_PyGeneral_exact_function3_Object:
-            exact_function3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
-            exact_function3_of = (&PyFunction_Type);
-            exact_function3_exact = (exact_function3_type == exact_function3_of);
-            function_version2_exact_function = exact_function3_exact;
-            rop_Call_PyGeneral_exact_function3_rest:
+            goto rop_Call_PyGeneral_exact_function4_No;
+            rop_Call_PyGeneral_exact_function4_Object:
+            exact_function4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
+            exact_function4_of = (&PyFunction_Type);
+            exact_function4_exact = (exact_function4_type == exact_function4_of);
+            function_version2_exact_function = exact_function4_exact;
+            rop_Call_PyGeneral_exact_function4_rest:
             if (function_version2_exact_function) {
                 goto rop_Call_PyGeneral_function_version2_Function;
             }
@@ -22889,14 +23020,16 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PyGeneral_function_version2_Function:
             function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            function_version2_valid = (function_version2_want != 0);
-            if (function_version2_valid) {
-                goto rop_Call_PyGeneral_function_version2_Versioned;
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(function_version2_want));
+            if (func_version_matches3_valid) {
+                goto rop_Call_PyGeneral_func_version_matches3_Versioned;
             }
-            goto rop_Call_PyGeneral_function_version2_No;
-            rop_Call_PyGeneral_function_version2_Versioned:
-            function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
-            function_version2_same = (function_version2_version == function_version2_want);
+            goto rop_Call_PyGeneral_func_version_matches3_No;
+            rop_Call_PyGeneral_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(function_version2_func))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == function_version2_want);
+            function_version2_same = func_version_matches3_same;
+            rop_Call_PyGeneral_func_version_matches3_rest:
             function_version = function_version2_same;
             rop_Call_PyGeneral_function_version2_rest:
             if (Py_UNLIKELY(!(function_version))) {
@@ -22914,12 +23047,15 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_Call_PyGeneral_exact_function3_No:
+            rop_Call_PyGeneral_exact_function4_No:
             function_version2_exact_function = false;
-            goto rop_Call_PyGeneral_exact_function3_rest;
+            goto rop_Call_PyGeneral_exact_function4_rest;
             rop_Call_PyGeneral_function_version2_No:
             function_version = false;
             goto rop_Call_PyGeneral_function_version2_rest;
+            rop_Call_PyGeneral_func_version_matches3_No:
+            function_version2_same = false;
+            goto rop_Call_PyGeneral_func_version_matches3_rest;
             rop_Call_PyGeneral_Failed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
         }
@@ -22935,16 +23071,16 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             INSTRUCTION_STATS(ROP_HANDLER_Call_PlanGenerator);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function3_is_object;
-            PyObject * exact_function3_o;
-            PyTypeObject * exact_function3_type;
-            PyTypeObject * exact_function3_of;
-            bool exact_function3_exact;
+            bool exact_function4_is_object;
+            PyObject * exact_function4_o;
+            PyTypeObject * exact_function4_type;
+            PyTypeObject * exact_function4_of;
+            bool exact_function4_exact;
             PyFunctionObject * function_version1_func;
             uint32_t function_version1_want;
-            bool function_version1_valid;
-            uint32_t function_version1_version;
-            bool function_version1_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             int32_t recursion_budget2_limit;
             int32_t recursion_budget2_depth;
             int64_t recursion_budget2_left;
@@ -22961,20 +23097,21 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyValue r;
             bool function_version;
             bool recursion_budget;
+            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function3_is_object) {
-                goto rop_Call_PlanGenerator_exact_function3_Object;
+            exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function4_is_object) {
+                goto rop_Call_PlanGenerator_exact_function4_Object;
             }
-            goto rop_Call_PlanGenerator_exact_function3_No;
-            rop_Call_PlanGenerator_exact_function3_Object:
-            exact_function3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
-            exact_function3_of = (&PyFunction_Type);
-            exact_function3_exact = (exact_function3_type == exact_function3_of);
-            function_version1_exact_function = exact_function3_exact;
-            rop_Call_PlanGenerator_exact_function3_rest:
+            goto rop_Call_PlanGenerator_exact_function4_No;
+            rop_Call_PlanGenerator_exact_function4_Object:
+            exact_function4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
+            exact_function4_of = (&PyFunction_Type);
+            exact_function4_exact = (exact_function4_type == exact_function4_of);
+            function_version1_exact_function = exact_function4_exact;
+            rop_Call_PlanGenerator_exact_function4_rest:
             if (function_version1_exact_function) {
                 goto rop_Call_PlanGenerator_function_version1_Function;
             }
@@ -22982,14 +23119,16 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PlanGenerator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            function_version1_valid = (function_version1_want != 0);
-            if (function_version1_valid) {
-                goto rop_Call_PlanGenerator_function_version1_Versioned;
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(function_version1_want));
+            if (func_version_matches3_valid) {
+                goto rop_Call_PlanGenerator_func_version_matches3_Versioned;
             }
-            goto rop_Call_PlanGenerator_function_version1_No;
-            rop_Call_PlanGenerator_function_version1_Versioned:
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
-            function_version1_same = (function_version1_version == function_version1_want);
+            goto rop_Call_PlanGenerator_func_version_matches3_No;
+            rop_Call_PlanGenerator_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == function_version1_want);
+            function_version1_same = func_version_matches3_same;
+            rop_Call_PlanGenerator_func_version_matches3_rest:
             function_version = function_version1_same;
             rop_Call_PlanGenerator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
@@ -23025,12 +23164,15 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PlanGenerator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_Call_PlanGenerator_exact_function3_No:
+            rop_Call_PlanGenerator_exact_function4_No:
             function_version1_exact_function = false;
-            goto rop_Call_PlanGenerator_exact_function3_rest;
+            goto rop_Call_PlanGenerator_exact_function4_rest;
             rop_Call_PlanGenerator_function_version1_No:
             function_version = false;
             goto rop_Call_PlanGenerator_function_version1_rest;
+            rop_Call_PlanGenerator_func_version_matches3_No:
+            function_version1_same = false;
+            goto rop_Call_PlanGenerator_func_version_matches3_rest;
             rop_Call_PlanGenerator_Vector:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
@@ -23104,26 +23246,26 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BoundGeneral);
-            bool self_present6_has_self;
-            PyValueBorrow self_present6_self;
-            bool self_present6_present;
+            bool self_present7_has_self;
+            PyValueBorrow self_present7_self;
+            bool self_present7_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method5_is_object;
-            PyObject * exact_method5_o;
-            PyTypeObject * exact_method5_type;
-            PyTypeObject * exact_method5_of;
-            bool exact_method5_exact;
+            bool exact_method6_is_object;
+            PyObject * exact_method6_o;
+            PyTypeObject * exact_method6_type;
+            PyTypeObject * exact_method6_of;
+            bool exact_method6_exact;
             PyMethodObject * method_version3_m;
             PyObject * method_version3_callee;
-            PyTypeObject * exact_function_object4_type;
-            PyTypeObject * exact_function_object4_of;
-            bool exact_function_object4_exact;
+            PyTypeObject * exact_function_object5_type;
+            PyTypeObject * exact_function_object5_of;
+            bool exact_function_object5_exact;
             PyFunctionObject * method_version3_func;
             uint32_t method_version3_want;
-            bool method_version3_valid;
-            uint32_t method_version3_version;
-            bool method_version3_same;
+            bool func_version_matches4_valid;
+            uint32_t func_version_matches4_version;
+            bool func_version_matches4_same;
             PyValueBorrow fn_python_target;
             bool python_target;
             void * ret1;
@@ -23138,19 +23280,20 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             uint16_t _;
             bool self_absent;
             bool method_version;
+            bool method_version3_same;
             bool method_version3_exact_function_object;
             bool method_version3_exact_method;
             bool self_absent2_self_present;
-            self_present6_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (self_present6_has_self) {
-                goto rop_Call_BoundGeneral_self_present6_Self;
+            self_present7_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (self_present7_has_self) {
+                goto rop_Call_BoundGeneral_self_present7_Self;
             }
-            goto rop_Call_BoundGeneral_self_present6_No;
-            rop_Call_BoundGeneral_self_present6_Self:
-            self_present6_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            self_present6_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present6_self));
-            self_absent2_self_present = self_present6_present;
-            rop_Call_BoundGeneral_self_present6_rest:
+            goto rop_Call_BoundGeneral_self_present7_No;
+            rop_Call_BoundGeneral_self_present7_Self:
+            self_present7_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            self_present7_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present7_self));
+            self_absent2_self_present = self_present7_present;
+            rop_Call_BoundGeneral_self_present7_rest:
             if (self_absent2_self_present) {
                 goto rop_Call_BoundGeneral_self_absent2_Present;
             }
@@ -23162,18 +23305,18 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method5_is_object) {
-                goto rop_Call_BoundGeneral_exact_method5_Object;
+            exact_method6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method6_is_object) {
+                goto rop_Call_BoundGeneral_exact_method6_Object;
             }
-            goto rop_Call_BoundGeneral_exact_method5_No;
-            rop_Call_BoundGeneral_exact_method5_Object:
-            exact_method5_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method5_type = ((PyObject *)(exact_method5_o))->ob_type;
-            exact_method5_of = (&PyMethod_Type);
-            exact_method5_exact = (exact_method5_type == exact_method5_of);
-            method_version3_exact_method = exact_method5_exact;
-            rop_Call_BoundGeneral_exact_method5_rest:
+            goto rop_Call_BoundGeneral_exact_method6_No;
+            rop_Call_BoundGeneral_exact_method6_Object:
+            exact_method6_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method6_type = ((PyObject *)(exact_method6_o))->ob_type;
+            exact_method6_of = (&PyMethod_Type);
+            exact_method6_exact = (exact_method6_type == exact_method6_of);
+            method_version3_exact_method = exact_method6_exact;
+            rop_Call_BoundGeneral_exact_method6_rest:
             if (method_version3_exact_method) {
                 goto rop_Call_BoundGeneral_method_version3_Method;
             }
@@ -23181,10 +23324,10 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_BoundGeneral_method_version3_Method:
             method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             method_version3_callee = ((PyMethodObject *)(method_version3_m))->im_func;
-            exact_function_object4_type = ((PyObject *)(method_version3_callee))->ob_type;
-            exact_function_object4_of = (&PyFunction_Type);
-            exact_function_object4_exact = (exact_function_object4_type == exact_function_object4_of);
-            method_version3_exact_function_object = exact_function_object4_exact;
+            exact_function_object5_type = ((PyObject *)(method_version3_callee))->ob_type;
+            exact_function_object5_of = (&PyFunction_Type);
+            exact_function_object5_exact = (exact_function_object5_type == exact_function_object5_of);
+            method_version3_exact_function_object = exact_function_object5_exact;
             if (method_version3_exact_function_object) {
                 goto rop_Call_BoundGeneral_method_version3_Function;
             }
@@ -23192,14 +23335,16 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_BoundGeneral_method_version3_Function:
             method_version3_func = ((PyFunctionObject *)(method_version3_callee));
             method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            method_version3_valid = (method_version3_want != 0);
-            if (method_version3_valid) {
-                goto rop_Call_BoundGeneral_method_version3_Versioned;
+            func_version_matches4_valid = ((uint64_t)(1) < (uint64_t)(method_version3_want));
+            if (func_version_matches4_valid) {
+                goto rop_Call_BoundGeneral_func_version_matches4_Versioned;
             }
-            goto rop_Call_BoundGeneral_method_version3_No;
-            rop_Call_BoundGeneral_method_version3_Versioned:
-            method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
-            method_version3_same = (method_version3_version == method_version3_want);
+            goto rop_Call_BoundGeneral_func_version_matches4_No;
+            rop_Call_BoundGeneral_func_version_matches4_Versioned:
+            func_version_matches4_version = ((PyFunctionObject *)(method_version3_func))->func_version;
+            func_version_matches4_same = (func_version_matches4_version == method_version3_want);
+            method_version3_same = func_version_matches4_same;
+            rop_Call_BoundGeneral_func_version_matches4_rest:
             method_version = method_version3_same;
             rop_Call_BoundGeneral_method_version3_rest:
             if (Py_UNLIKELY(!(method_version))) {
@@ -23224,18 +23369,21 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_Call_BoundGeneral_self_present6_No:
+            rop_Call_BoundGeneral_self_present7_No:
             self_absent2_self_present = false;
-            goto rop_Call_BoundGeneral_self_present6_rest;
+            goto rop_Call_BoundGeneral_self_present7_rest;
             rop_Call_BoundGeneral_self_absent2_Absent:
             self_absent = true;
             goto rop_Call_BoundGeneral_self_absent2_rest;
-            rop_Call_BoundGeneral_exact_method5_No:
+            rop_Call_BoundGeneral_exact_method6_No:
             method_version3_exact_method = false;
-            goto rop_Call_BoundGeneral_exact_method5_rest;
+            goto rop_Call_BoundGeneral_exact_method6_rest;
             rop_Call_BoundGeneral_method_version3_No:
             method_version = false;
             goto rop_Call_BoundGeneral_method_version3_rest;
+            rop_Call_BoundGeneral_func_version_matches4_No:
+            method_version3_same = false;
+            goto rop_Call_BoundGeneral_func_version_matches4_rest;
             rop_Call_BoundGeneral_Created:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
@@ -40773,16 +40921,16 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_Generator);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_function3_is_object;
-            PyObject * exact_function3_o;
-            PyTypeObject * exact_function3_type;
-            PyTypeObject * exact_function3_of;
-            bool exact_function3_exact;
+            bool exact_function4_is_object;
+            PyObject * exact_function4_o;
+            PyTypeObject * exact_function4_type;
+            PyTypeObject * exact_function4_of;
+            bool exact_function4_exact;
             PyFunctionObject * function_version1_func;
             uint32_t function_version1_want;
-            bool function_version1_valid;
-            uint32_t function_version1_version;
-            bool function_version1_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             int32_t recursion_budget2_limit;
             int32_t recursion_budget2_depth;
             int64_t recursion_budget2_left;
@@ -40799,20 +40947,21 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             PyValue r;
             bool function_version;
             bool recursion_budget;
+            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_function3_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_function3_is_object) {
-                goto rop_CallKw_Generator_exact_function3_Object;
+            exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_function4_is_object) {
+                goto rop_CallKw_Generator_exact_function4_Object;
             }
-            goto rop_CallKw_Generator_exact_function3_No;
-            rop_CallKw_Generator_exact_function3_Object:
-            exact_function3_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
-            exact_function3_of = (&PyFunction_Type);
-            exact_function3_exact = (exact_function3_type == exact_function3_of);
-            function_version1_exact_function = exact_function3_exact;
-            rop_CallKw_Generator_exact_function3_rest:
+            goto rop_CallKw_Generator_exact_function4_No;
+            rop_CallKw_Generator_exact_function4_Object:
+            exact_function4_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
+            exact_function4_of = (&PyFunction_Type);
+            exact_function4_exact = (exact_function4_type == exact_function4_of);
+            function_version1_exact_function = exact_function4_exact;
+            rop_CallKw_Generator_exact_function4_rest:
             if (function_version1_exact_function) {
                 goto rop_CallKw_Generator_function_version1_Function;
             }
@@ -40820,14 +40969,16 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_Generator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            function_version1_valid = (function_version1_want != 0);
-            if (function_version1_valid) {
-                goto rop_CallKw_Generator_function_version1_Versioned;
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(function_version1_want));
+            if (func_version_matches3_valid) {
+                goto rop_CallKw_Generator_func_version_matches3_Versioned;
             }
-            goto rop_CallKw_Generator_function_version1_No;
-            rop_CallKw_Generator_function_version1_Versioned:
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
-            function_version1_same = (function_version1_version == function_version1_want);
+            goto rop_CallKw_Generator_func_version_matches3_No;
+            rop_CallKw_Generator_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == function_version1_want);
+            function_version1_same = func_version_matches3_same;
+            rop_CallKw_Generator_func_version_matches3_rest:
             function_version = function_version1_same;
             rop_CallKw_Generator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
@@ -40863,12 +41014,15 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_Generator_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_CallKw_Generator_exact_function3_No:
+            rop_CallKw_Generator_exact_function4_No:
             function_version1_exact_function = false;
-            goto rop_CallKw_Generator_exact_function3_rest;
+            goto rop_CallKw_Generator_exact_function4_rest;
             rop_CallKw_Generator_function_version1_No:
             function_version = false;
             goto rop_CallKw_Generator_function_version1_rest;
+            rop_CallKw_Generator_func_version_matches3_No:
+            function_version1_same = false;
+            goto rop_CallKw_Generator_func_version_matches3_rest;
             rop_CallKw_Generator_Vector:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
@@ -40942,45 +41096,46 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             frame->instr_ptr = next_instr;
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_BoundMethod);
-            bool self_present6_has_self;
-            PyValueBorrow self_present6_self;
-            bool self_present6_present;
+            bool self_present7_has_self;
+            PyValueBorrow self_present7_self;
+            bool self_present7_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow fn_v;
-            bool exact_method5_is_object;
-            PyObject * exact_method5_o;
-            PyTypeObject * exact_method5_type;
-            PyTypeObject * exact_method5_of;
-            bool exact_method5_exact;
+            bool exact_method6_is_object;
+            PyObject * exact_method6_o;
+            PyTypeObject * exact_method6_type;
+            PyTypeObject * exact_method6_of;
+            bool exact_method6_exact;
             PyMethodObject * method_version3_m;
             PyObject * method_version3_callee;
-            PyTypeObject * exact_function_object4_type;
-            PyTypeObject * exact_function_object4_of;
-            bool exact_function_object4_exact;
+            PyTypeObject * exact_function_object5_type;
+            PyTypeObject * exact_function_object5_of;
+            bool exact_function_object5_exact;
             PyFunctionObject * method_version3_func;
             uint32_t method_version3_want;
-            bool method_version3_valid;
-            uint32_t method_version3_version;
-            bool method_version3_same;
+            bool func_version_matches4_valid;
+            uint32_t func_version_matches4_version;
+            bool func_version_matches4_same;
             void * ret1;
             uint16_t enter_slot;
             _PyInterpreterFrame * c;
             uint16_t _;
             bool self_absent;
             bool method_version;
+            bool method_version3_same;
             bool method_version3_exact_function_object;
             bool method_version3_exact_method;
             bool self_absent2_self_present;
-            self_present6_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
-            if (self_present6_has_self) {
-                goto rop_CallKw_BoundMethod_self_present6_Self;
+            self_present7_has_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.HasSelf", _PyRop_CallHasSelf(this_instr));
+            if (self_present7_has_self) {
+                goto rop_CallKw_BoundMethod_self_present7_Self;
             }
-            goto rop_CallKw_BoundMethod_self_present6_No;
-            rop_CallKw_BoundMethod_self_present6_Self:
-            self_present6_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
-            self_present6_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present6_self));
-            self_absent2_self_present = self_present6_present;
-            rop_CallKw_BoundMethod_self_present6_rest:
+            goto rop_CallKw_BoundMethod_self_present7_No;
+            rop_CallKw_BoundMethod_self_present7_Self:
+            self_present7_self = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "frame.SelfOperand", _PyRop_CallSelfOperand(frame, this_instr));
+            self_present7_present = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.Present", _PyValue_BorrowPresent(self_present7_self));
+            self_absent2_self_present = self_present7_present;
+            rop_CallKw_BoundMethod_self_present7_rest:
             if (self_absent2_self_present) {
                 goto rop_CallKw_BoundMethod_self_absent2_Present;
             }
@@ -40992,18 +41147,18 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            exact_method5_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
-            if (exact_method5_is_object) {
-                goto rop_CallKw_BoundMethod_exact_method5_Object;
+            exact_method6_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
+            if (exact_method6_is_object) {
+                goto rop_CallKw_BoundMethod_exact_method6_Object;
             }
-            goto rop_CallKw_BoundMethod_exact_method5_No;
-            rop_CallKw_BoundMethod_exact_method5_Object:
-            exact_method5_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
-            exact_method5_type = ((PyObject *)(exact_method5_o))->ob_type;
-            exact_method5_of = (&PyMethod_Type);
-            exact_method5_exact = (exact_method5_type == exact_method5_of);
-            method_version3_exact_method = exact_method5_exact;
-            rop_CallKw_BoundMethod_exact_method5_rest:
+            goto rop_CallKw_BoundMethod_exact_method6_No;
+            rop_CallKw_BoundMethod_exact_method6_Object:
+            exact_method6_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(fn_v));
+            exact_method6_type = ((PyObject *)(exact_method6_o))->ob_type;
+            exact_method6_of = (&PyMethod_Type);
+            exact_method6_exact = (exact_method6_type == exact_method6_of);
+            method_version3_exact_method = exact_method6_exact;
+            rop_CallKw_BoundMethod_exact_method6_rest:
             if (method_version3_exact_method) {
                 goto rop_CallKw_BoundMethod_method_version3_Method;
             }
@@ -41011,10 +41166,10 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_BoundMethod_method_version3_Method:
             method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             method_version3_callee = ((PyMethodObject *)(method_version3_m))->im_func;
-            exact_function_object4_type = ((PyObject *)(method_version3_callee))->ob_type;
-            exact_function_object4_of = (&PyFunction_Type);
-            exact_function_object4_exact = (exact_function_object4_type == exact_function_object4_of);
-            method_version3_exact_function_object = exact_function_object4_exact;
+            exact_function_object5_type = ((PyObject *)(method_version3_callee))->ob_type;
+            exact_function_object5_of = (&PyFunction_Type);
+            exact_function_object5_exact = (exact_function_object5_type == exact_function_object5_of);
+            method_version3_exact_function_object = exact_function_object5_exact;
             if (method_version3_exact_function_object) {
                 goto rop_CallKw_BoundMethod_method_version3_Function;
             }
@@ -41022,14 +41177,16 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_BoundMethod_method_version3_Function:
             method_version3_func = ((PyFunctionObject *)(method_version3_callee));
             method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
-            method_version3_valid = (method_version3_want != 0);
-            if (method_version3_valid) {
-                goto rop_CallKw_BoundMethod_method_version3_Versioned;
+            func_version_matches4_valid = ((uint64_t)(1) < (uint64_t)(method_version3_want));
+            if (func_version_matches4_valid) {
+                goto rop_CallKw_BoundMethod_func_version_matches4_Versioned;
             }
-            goto rop_CallKw_BoundMethod_method_version3_No;
-            rop_CallKw_BoundMethod_method_version3_Versioned:
-            method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
-            method_version3_same = (method_version3_version == method_version3_want);
+            goto rop_CallKw_BoundMethod_func_version_matches4_No;
+            rop_CallKw_BoundMethod_func_version_matches4_Versioned:
+            func_version_matches4_version = ((PyFunctionObject *)(method_version3_func))->func_version;
+            func_version_matches4_same = (func_version_matches4_version == method_version3_want);
+            method_version3_same = func_version_matches4_same;
+            rop_CallKw_BoundMethod_func_version_matches4_rest:
             method_version = method_version3_same;
             rop_CallKw_BoundMethod_method_version3_rest:
             if (Py_UNLIKELY(!(method_version))) {
@@ -41047,18 +41204,21 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
-            rop_CallKw_BoundMethod_self_present6_No:
+            rop_CallKw_BoundMethod_self_present7_No:
             self_absent2_self_present = false;
-            goto rop_CallKw_BoundMethod_self_present6_rest;
+            goto rop_CallKw_BoundMethod_self_present7_rest;
             rop_CallKw_BoundMethod_self_absent2_Absent:
             self_absent = true;
             goto rop_CallKw_BoundMethod_self_absent2_rest;
-            rop_CallKw_BoundMethod_exact_method5_No:
+            rop_CallKw_BoundMethod_exact_method6_No:
             method_version3_exact_method = false;
-            goto rop_CallKw_BoundMethod_exact_method5_rest;
+            goto rop_CallKw_BoundMethod_exact_method6_rest;
             rop_CallKw_BoundMethod_method_version3_No:
             method_version = false;
             goto rop_CallKw_BoundMethod_method_version3_rest;
+            rop_CallKw_BoundMethod_func_version_matches4_No:
+            method_version3_same = false;
+            goto rop_CallKw_BoundMethod_func_version_matches4_rest;
             rop_CallKw_BoundMethod_Failed:
             PROCESS_ERROR_AT(RAISE, 56, this_instr);
         }
@@ -42925,7 +43085,7 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
             rop_EndAsyncFor_Observed_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_EndAsyncFor_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 81, this_instr);
+            PROCESS_ERROR_AT(RAISE, 81, frame->instr_ptr);
             rop_EndAsyncFor_Observed_Moved:
             IR_REDIRECT();
             rop_EndAsyncFor_Observed_Reraise:
@@ -47708,16 +47868,17 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             bool get_item_frame_ready1_is_object;
             PyObject * get_item_frame_ready1_obj;
             PyTypeObject * get_item_frame_ready1_type;
-            uint64_t is_heap_type3_flags;
-            uint64_t is_heap_type3_heap_type_flag;
-            uint64_t is_heap_type3_heap;
-            bool is_heap_type3_is_heap;
+            uint64_t is_heap_type4_flags;
+            uint64_t is_heap_type4_heap_type_flag;
+            uint64_t is_heap_type4_heap;
+            bool is_heap_type4_is_heap;
             PyHeapTypeObject * get_item_frame_ready1_heap;
             PyFunctionObject * get_item_frame_ready1_getitem;
             bool get_item_frame_ready1_cached;
-            uint32_t get_item_frame_ready1_version;
             uint32_t get_item_frame_ready1_want;
-            bool get_item_frame_ready1_current;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             PyCodeObject * get_item_frame_ready1_code;
             int32_t get_item_frame_ready1_framesize;
             void * get_item_frame_ready1_top;
@@ -47732,6 +47893,7 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             uint16_t enter_slot;
             bool get_item_frame_ready;
             uint16_t _;
+            bool get_item_frame_ready1_current;
             bool get_item_frame_ready1_is_heap_type;
             obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             get_item_frame_ready1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(obj_v));
@@ -47742,11 +47904,11 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             rop_GetItem_Getitem_get_item_frame_ready1_Object:
             get_item_frame_ready1_obj = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(obj_v));
             get_item_frame_ready1_type = ((PyObject *)(get_item_frame_ready1_obj))->ob_type;
-            is_heap_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready1_type))->tp_flags);
-            is_heap_type3_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
-            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(is_heap_type3_heap_type_flag));
-            is_heap_type3_is_heap = (is_heap_type3_heap != 0);
-            get_item_frame_ready1_is_heap_type = is_heap_type3_is_heap;
+            is_heap_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready1_type))->tp_flags);
+            is_heap_type4_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(is_heap_type4_heap_type_flag));
+            is_heap_type4_is_heap = (is_heap_type4_heap != 0);
+            get_item_frame_ready1_is_heap_type = is_heap_type4_is_heap;
             if (get_item_frame_ready1_is_heap_type) {
                 goto rop_GetItem_Getitem_get_item_frame_ready1_Heap;
             }
@@ -47760,9 +47922,17 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             }
             goto rop_GetItem_Getitem_get_item_frame_ready1_No;
             rop_GetItem_Getitem_get_item_frame_ready1_Cached:
-            get_item_frame_ready1_version = ((PyFunctionObject *)(get_item_frame_ready1_getitem))->func_version;
             get_item_frame_ready1_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(get_item_frame_ready1_heap))->_spec_cache.getitem_version);
-            get_item_frame_ready1_current = (get_item_frame_ready1_version == get_item_frame_ready1_want);
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(get_item_frame_ready1_want));
+            if (func_version_matches3_valid) {
+                goto rop_GetItem_Getitem_func_version_matches3_Versioned;
+            }
+            goto rop_GetItem_Getitem_func_version_matches3_No;
+            rop_GetItem_Getitem_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(get_item_frame_ready1_getitem))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == get_item_frame_ready1_want);
+            get_item_frame_ready1_current = func_version_matches3_same;
+            rop_GetItem_Getitem_func_version_matches3_rest:
             if (get_item_frame_ready1_current) {
                 goto rop_GetItem_Getitem_get_item_frame_ready1_Current;
             }
@@ -47790,6 +47960,9 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             ((PyThreadState *)(tstate))->current_frame = c;
             _ = enter_slot;
             ROP_ENTER(c);
+            rop_GetItem_Getitem_func_version_matches3_No:
+            get_item_frame_ready1_current = false;
+            goto rop_GetItem_Getitem_func_version_matches3_rest;
             rop_GetItem_Getitem_get_item_frame_ready1_No:
             get_item_frame_ready = false;
             goto rop_GetItem_Getitem_get_item_frame_ready1_rest;
@@ -51970,16 +52143,17 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     bool iter_gen_method1_is_object;
     PyObject * iter_gen_method1_o;
     PyTypeObject * iter_gen_method1_type;
-    uint64_t is_heap_type2_flags;
-    uint64_t is_heap_type2_heap_type_flag;
-    uint64_t is_heap_type2_heap;
-    bool is_heap_type2_is_heap;
+    uint64_t is_heap_type3_flags;
+    uint64_t is_heap_type3_heap_type_flag;
+    uint64_t is_heap_type3_heap;
+    bool is_heap_type3_is_heap;
     PyHeapTypeObject * iter_gen_method1_heap;
     PyFunctionObject * iter_gen_method1_iter;
     bool iter_gen_method1_cached;
-    uint32_t iter_gen_method1_version;
     uint32_t iter_gen_method1_want;
-    bool iter_gen_method1_current;
+    bool func_version_matches2_valid;
+    uint32_t func_version_matches2_version;
+    bool func_version_matches2_same;
     PyValue ret1;
     PyValue own_source = PyValue_NULL;
     PyValue old_pair_receiver;
@@ -51989,6 +52163,7 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     _PyRopSrcs srcs2;
     PyValue g;
     bool iter_gen_method;
+    bool iter_gen_method1_current;
     bool iter_gen_method1_is_heap_type;
     goto rop_IterOpen_GenMethod_Failed;
     rop_IterOpen_GenMethod_Failed:
@@ -52011,16 +52186,17 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             bool iter_gen_method1_is_object;
             PyObject * iter_gen_method1_o;
             PyTypeObject * iter_gen_method1_type;
-            uint64_t is_heap_type2_flags;
-            uint64_t is_heap_type2_heap_type_flag;
-            uint64_t is_heap_type2_heap;
-            bool is_heap_type2_is_heap;
+            uint64_t is_heap_type3_flags;
+            uint64_t is_heap_type3_heap_type_flag;
+            uint64_t is_heap_type3_heap;
+            bool is_heap_type3_is_heap;
             PyHeapTypeObject * iter_gen_method1_heap;
             PyFunctionObject * iter_gen_method1_iter;
             bool iter_gen_method1_cached;
-            uint32_t iter_gen_method1_version;
             uint32_t iter_gen_method1_want;
-            bool iter_gen_method1_current;
+            bool func_version_matches2_valid;
+            uint32_t func_version_matches2_version;
+            bool func_version_matches2_same;
             PyValue ret1;
             PyValue own_source = PyValue_NULL;
             PyValue old_pair_receiver;
@@ -52030,6 +52206,7 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             _PyRopSrcs srcs2;
             PyValue g;
             bool iter_gen_method;
+            bool iter_gen_method1_current;
             bool iter_gen_method1_is_heap_type;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             iter_gen_method1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
@@ -52040,11 +52217,11 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             rop_IterOpen_GenMethod_iter_gen_method1_Object:
             iter_gen_method1_o = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.AsObject", PyValue_AsKnownObjectBorrow(v));
             iter_gen_method1_type = ((PyObject *)(iter_gen_method1_o))->ob_type;
-            is_heap_type2_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(iter_gen_method1_type))->tp_flags);
-            is_heap_type2_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
-            is_heap_type2_heap = ((uint64_t)(is_heap_type2_flags) & (uint64_t)(is_heap_type2_heap_type_flag));
-            is_heap_type2_is_heap = (is_heap_type2_heap != 0);
-            iter_gen_method1_is_heap_type = is_heap_type2_is_heap;
+            is_heap_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(iter_gen_method1_type))->tp_flags);
+            is_heap_type3_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(is_heap_type3_heap_type_flag));
+            is_heap_type3_is_heap = (is_heap_type3_heap != 0);
+            iter_gen_method1_is_heap_type = is_heap_type3_is_heap;
             if (iter_gen_method1_is_heap_type) {
                 goto rop_IterOpen_GenMethod_iter_gen_method1_Heap;
             }
@@ -52058,9 +52235,17 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             }
             goto rop_IterOpen_GenMethod_iter_gen_method1_No;
             rop_IterOpen_GenMethod_iter_gen_method1_Cached:
-            iter_gen_method1_version = ((PyFunctionObject *)(iter_gen_method1_iter))->func_version;
             iter_gen_method1_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(iter_gen_method1_heap))->_spec_cache.iter_version);
-            iter_gen_method1_current = (iter_gen_method1_version == iter_gen_method1_want);
+            func_version_matches2_valid = ((uint64_t)(1) < (uint64_t)(iter_gen_method1_want));
+            if (func_version_matches2_valid) {
+                goto rop_IterOpen_GenMethod_func_version_matches2_Versioned;
+            }
+            goto rop_IterOpen_GenMethod_func_version_matches2_No;
+            rop_IterOpen_GenMethod_func_version_matches2_Versioned:
+            func_version_matches2_version = ((PyFunctionObject *)(iter_gen_method1_iter))->func_version;
+            func_version_matches2_same = (func_version_matches2_version == iter_gen_method1_want);
+            iter_gen_method1_current = func_version_matches2_same;
+            rop_IterOpen_GenMethod_func_version_matches2_rest:
             iter_gen_method = iter_gen_method1_current;
             rop_IterOpen_GenMethod_iter_gen_method1_rest:
             if (Py_UNLIKELY(!(iter_gen_method))) {
@@ -52103,6 +52288,9 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             rop_IterOpen_GenMethod_iter_gen_method1_No:
             iter_gen_method = false;
             goto rop_IterOpen_GenMethod_iter_gen_method1_rest;
+            rop_IterOpen_GenMethod_func_version_matches2_No:
+            iter_gen_method1_current = false;
+            goto rop_IterOpen_GenMethod_func_version_matches2_rest;
             rop_IterOpen_GenMethod_Failed:
             IR_OUTLINE_GOTO(Cold_IterOpen_GenMethod_Failed);
         }
@@ -55761,7 +55949,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StepEventFailed) {
     rop_ForIter_Observed_StepEventFailed:
     _PyValue_XCloseDraining(iv);
     _PyValue_XCloseDraining(nc);
-    PROCESS_ERROR_AT(RAISE, 96, this_instr);
+    PROCESS_ERROR_AT(RAISE, 96, frame->instr_ptr);
 }
 
 IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
@@ -55903,7 +56091,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             rop_ForIter_Observed_StopMoved:
             IR_OUTLINE_GOTO(Cold_ForIter_Observed_StopMoved);
             rop_ForIter_Observed_ExitEventFailed:
-            PROCESS_ERROR_AT(RAISE, 94, this_instr);
+            PROCESS_ERROR_AT(RAISE, 94, frame->instr_ptr);
             rop_ForIter_Observed_ExitMoved:
             IR_REDIRECT();
             rop_ForIter_Observed_StepEventFailed:
@@ -55982,7 +56170,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             }
             DISPATCH();
             rop_IterClose_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 126, this_instr);
+            PROCESS_ERROR_AT(RAISE, 126, frame->instr_ptr);
             rop_IterClose_Observed_Moved:
             IR_REDIRECT();
         }
@@ -60650,13 +60838,13 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             PyValueBorrow r;
             PyFunctionObject * binary_method_applies1_m;
             bool binary_method_applies1_named;
-            PyInterpreterState * default_eval_frame4_interp;
-            void * default_eval_frame4_hook;
-            bool default_eval_frame4_unhooked;
-            int32_t recursion_budget3_limit;
-            int32_t recursion_budget3_depth;
-            int64_t recursion_budget3_left;
-            bool recursion_budget3_enough;
+            PyInterpreterState * default_eval_frame5_interp;
+            void * default_eval_frame5_hook;
+            bool default_eval_frame5_unhooked;
+            int32_t recursion_budget4_limit;
+            int32_t recursion_budget4_depth;
+            int64_t recursion_budget4_left;
+            bool recursion_budget4_enough;
             bool binary_method_applies1_a_is_object;
             PyObject * binary_method_applies1_ao;
             PyTypeObject * binary_method_applies1_at;
@@ -60672,9 +60860,10 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             uint32_t binary_method_applies1_bw;
             bool binary_method_applies1_b_same;
             PyFunctionObject * binary_method_applies1_method;
-            uint32_t binary_method_applies1_fv;
             uint32_t binary_method_applies1_fw;
-            bool binary_method_applies1_f_same;
+            bool func_version_matches3_valid;
+            uint32_t func_version_matches3_version;
+            bool func_version_matches3_same;
             PyCodeObject * binary_method_applies1_code;
             int32_t binary_method_applies1_framesize;
             void * binary_method_applies1_top;
@@ -60694,6 +60883,7 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             bool binary_method_applies1_inline_float;
             bool applies;
             uint16_t _;
+            bool binary_method_applies1_f_same;
             bool binary_method_applies1_recursion_budget;
             bool binary_method_applies1_default_eval_frame;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -60705,20 +60895,20 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             }
             goto rop_Binary_PyMethod_binary_method_applies1_No;
             rop_Binary_PyMethod_binary_method_applies1_Hook:
-            default_eval_frame4_interp = ((PyThreadState *)(tstate))->interp;
-            default_eval_frame4_hook = ((PyInterpreterState *)(default_eval_frame4_interp))->eval_frame;
-            default_eval_frame4_unhooked = (default_eval_frame4_hook == 0);
-            binary_method_applies1_default_eval_frame = default_eval_frame4_unhooked;
+            default_eval_frame5_interp = ((PyThreadState *)(tstate))->interp;
+            default_eval_frame5_hook = ((PyInterpreterState *)(default_eval_frame5_interp))->eval_frame;
+            default_eval_frame5_unhooked = (default_eval_frame5_hook == 0);
+            binary_method_applies1_default_eval_frame = default_eval_frame5_unhooked;
             if (binary_method_applies1_default_eval_frame) {
                 goto rop_Binary_PyMethod_binary_method_applies1_Budget;
             }
             goto rop_Binary_PyMethod_binary_method_applies1_No;
             rop_Binary_PyMethod_binary_method_applies1_Budget:
-            recursion_budget3_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
-            recursion_budget3_depth = ((_PyInterpreterFrame *)(frame))->depth;
-            recursion_budget3_left = ((int64_t)((uint64_t)(recursion_budget3_limit) - (uint64_t)(recursion_budget3_depth)));
-            recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-            binary_method_applies1_recursion_budget = recursion_budget3_enough;
+            recursion_budget4_limit = ((PyThreadState *)(tstate))->py_recursion_limit;
+            recursion_budget4_depth = ((_PyInterpreterFrame *)(frame))->depth;
+            recursion_budget4_left = ((int64_t)((uint64_t)(recursion_budget4_limit) - (uint64_t)(recursion_budget4_depth)));
+            recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
+            binary_method_applies1_recursion_budget = recursion_budget4_enough;
             if (binary_method_applies1_recursion_budget) {
                 goto rop_Binary_PyMethod_binary_method_applies1_Left;
             }
@@ -60764,9 +60954,17 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             goto rop_Binary_PyMethod_binary_method_applies1_No;
             rop_Binary_PyMethod_binary_method_applies1_Method:
             binary_method_applies1_method = (((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->method;
-            binary_method_applies1_fv = ((PyFunctionObject *)(binary_method_applies1_method))->func_version;
             binary_method_applies1_fw = (((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->func_version;
-            binary_method_applies1_f_same = (binary_method_applies1_fv == binary_method_applies1_fw);
+            func_version_matches3_valid = ((uint64_t)(1) < (uint64_t)(binary_method_applies1_fw));
+            if (func_version_matches3_valid) {
+                goto rop_Binary_PyMethod_func_version_matches3_Versioned;
+            }
+            goto rop_Binary_PyMethod_func_version_matches3_No;
+            rop_Binary_PyMethod_func_version_matches3_Versioned:
+            func_version_matches3_version = ((PyFunctionObject *)(binary_method_applies1_method))->func_version;
+            func_version_matches3_same = (func_version_matches3_version == binary_method_applies1_fw);
+            binary_method_applies1_f_same = func_version_matches3_same;
+            rop_Binary_PyMethod_func_version_matches3_rest:
             if (binary_method_applies1_f_same) {
                 goto rop_Binary_PyMethod_binary_method_applies1_Space;
             }
@@ -60822,6 +61020,9 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
                 goto rop_Binary_PyMethod_binary_method_applies1_Method;
             }
             goto rop_Binary_PyMethod_binary_method_applies1_No;
+            rop_Binary_PyMethod_func_version_matches3_No:
+            binary_method_applies1_f_same = false;
+            goto rop_Binary_PyMethod_func_version_matches3_rest;
         }
 
 typedef struct __attribute__((__may_alias__)) {
@@ -66863,7 +67064,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             }
             DISPATCH();
             rop_TestBranch_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 196, this_instr);
+            PROCESS_ERROR_AT(RAISE, 196, frame->instr_ptr);
             rop_TestBranch_Observed_Moved:
             IR_REDIRECT();
             rop_TestBranch_Observed_IdentityFall:
@@ -66887,7 +67088,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             }
             DISPATCH();
             rop_TestBranch_Observed_IdentityEventFailed:
-            PROCESS_ERROR_AT(RAISE, 196, this_instr);
+            PROCESS_ERROR_AT(RAISE, 196, frame->instr_ptr);
             rop_TestBranch_Observed_IdentityMoved:
             IR_REDIRECT();
         }
@@ -70235,11 +70436,11 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             }
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 30, this_instr);
+            PROCESS_ERROR_AT(RAISE, 30, frame->instr_ptr);
             rop_BranchTruth_Observed_Moved:
             IR_REDIRECT();
             rop_BranchTruth_Observed_KeptEventFailed:
-            PROCESS_ERROR_AT(RAISE, 35, this_instr);
+            PROCESS_ERROR_AT(RAISE, 35, frame->instr_ptr);
             rop_BranchTruth_Observed_KeptMoved:
             IR_REDIRECT();
         }
@@ -70302,7 +70503,7 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             }
             DISPATCH();
             rop_BranchNone_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 27, this_instr);
+            PROCESS_ERROR_AT(RAISE, 27, frame->instr_ptr);
             rop_BranchNone_Observed_Moved:
             IR_REDIRECT();
         }
@@ -70480,7 +70681,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
     rop_Jump_Observed_PollFailed:
     PROCESS_ERROR_AT(RAISE, 130, this_instr);
     rop_Jump_Observed_EventFailed:
-    PROCESS_ERROR_AT(RAISE, 129, this_instr);
+    PROCESS_ERROR_AT(RAISE, 129, frame->instr_ptr);
     rop_Jump_Observed_Moved:
     IR_REDIRECT();
 }
@@ -70525,7 +70726,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
             rop_Jump_Observed_events_pending1_Pending:
             IR_OUTLINE_GOTO(Cold_Jump_Observed_events_pending1_Pending);
             rop_Jump_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 129, this_instr);
+            PROCESS_ERROR_AT(RAISE, 129, frame->instr_ptr);
             rop_Jump_Observed_Moved:
             IR_REDIRECT();
         }

@@ -45,18 +45,18 @@ point py.ForIter.Exhausted(current, target, clear) keep() spent(pair) defs();
 point py.ForIter.Failed(current, site, pending) keep(pair) spent() defs();
 
 // A callback of the observed word raised or redirected before the item was published
-point py.ForIter.StepEvent(current, site, pending) keep(pair) spent() defs();
+point py.ForIter.StepEvent(current, left, pending) keep(pair) spent() defs();
 
 // The completion value was closed before a failed or redirecting
 // STOP_ITERATION callback; the pair stays
 point py.ForIter.Closed(current, site, pending) keep(pair) spent() defs();
 
 // A callback of the exhausted loop raised after the pair was retired
-point py.ForIter.ExitEvent(current, site, pending) keep() spent(pair) defs();
+point py.ForIter.ExitEvent(current, left, pending) keep() spent(pair) defs();
 
 point py.IterClose.Done(current, next_head, clear) keep() spent(pair) defs();
 
-point py.IterClose.Event(current, site, pending) keep() spent(pair) defs();
+point py.IterClose.Event(current, left, pending) keep() spent(pair) defs();
 
 // GET_ITER's open: the iterator of the source, and whether it is indexed
 // (a tagged cursor) or not (no cursor).  The source is borrowed from its
@@ -914,9 +914,8 @@ macro obj.IterGenMethod(%v: B)
   %cached = arith.Ne %iter, 0 : Bool
   cf.Branch %cached -> ^Cached, ^No
 ^Cached:
-  %version = obj.LoadField %iter, Function.version : U32
   %want = obj.LoadField %heap, HeapType.iter_version : U32
-  %current = arith.Eq %version, %want : Bool
+  %current = obj.FuncVersionMatches %iter, %want : Bool
   cf.Exit %current
 ^No:
   cf.Exit false

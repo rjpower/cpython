@@ -248,9 +248,10 @@ _PyRop_CachedGetItem(PyValueBorrow owner)
     PyHeapTypeObject *ht = (PyHeapTypeObject *)tp;
     PyFunctionObject *getitem = (PyFunctionObject *)
         FT_ATOMIC_LOAD_PTR_ACQUIRE(ht->_spec_cache.getitem);
+    uint32_t want = FT_ATOMIC_LOAD_UINT32_RELAXED(ht->_spec_cache.getitem_version);
     if (getitem == NULL ||
-        getitem->func_version !=
-            FT_ATOMIC_LOAD_UINT32_RELAXED(ht->_spec_cache.getitem_version))
+        !_PyFunction_IsVersionValid(want) ||
+        getitem->func_version != want)
     {
         return NULL;
     }

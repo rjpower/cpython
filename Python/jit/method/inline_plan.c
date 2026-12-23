@@ -2764,12 +2764,7 @@ inl_finalize_plan_budget(MJInlinePlan *plan, int owned_mode, int depth)
     if (plan->has_loop && !inl_validate_leaf_loop(plan, has_non_err_mat)) {
         return 0;
     }
-    if (owned_mode) {
-        inl_compute_ro_params(plan);
-    }
-    else {
-        plan->ro_param_mask = 0;
-    }
+    inl_compute_ro_params(plan);
     return 1;
 }
 
@@ -3137,26 +3132,30 @@ inl_plan_has_deferred_unpack(const MJInlinePlan *plan)
 }
 
 /* Mode-0 borrowed virtual frames do not own parameter references, so
- * LocalDelete on a parameter slot only clears the borrowed vslot and defers
- * any synchronous __del__ side effect past the inlined callee body.  Require
- * Mode-1 (owned virtual frame) so del param closes and drains synchronously
- * inside the callee. */
+ * overwriting or deleting any parameter slot only updates the borrowed vslot
+ * and defers any synchronous __del__ side effect past the inlined callee body
+ * (until the caller retires the argument temporary).  Require Mode-1 (owned
+ * virtual frame) whenever any parameter slot is written or deleted so the
+ * displaced owner closes and drains synchronously inside the callee. */
 static int
-inl_plan_has_mode0_param_delete(const MJInlinePlan *plan)
+inl_plan_has_mode0_param_write(const MJInlinePlan *plan)
 {
     if (plan->use_owned) {
         return 0;
     }
-    const _PyCodeExec *exec = plan->exec;
-    for (uint32_t cw = plan->start_w; cw < exec->nwords; ) {
-        uint32_t wl = plan->wlen[cw] ? plan->wlen[cw] : 1u;
-        if (plan->reach[cw] && !plan->mat_only[cw] &&
-            plan->eff_handler[cw] == ROP_HANDLER_LocalDelete_Checked &&
-            IR_A(exec->words[cw]) < (uint32_t)plan->total_params)
-        {
-            return 1;
-        }
-        cw += wl;
+    int tp = (int)plan->total_params;
+    if (tp <= 0) {
+        return 0;
+    }
+    if (tp > 32) {
+        return 1;
+    }
+    uint32_t all_p = (tp == 32) ? ~0u : ((1u << tp) - 1u);
+    if ((plan->ro_param_mask & all_p) != all_p) {
+        return 1;
+    }
+    if (plan->trailing_get_w >= 0 && (int)plan->trailing_dst < tp) {
+        return 1;
     }
     return 0;
 }
@@ -3187,7 +3186,7 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
     if (!plan->use_owned) {
         tried_mode0 = 1;
         if (analyze_callee_cfg(plan, depth, ancestors, 0, 0) &&
-            !inl_plan_has_mode0_param_delete(plan) &&
+            !inl_plan_has_mode0_param_write(plan) &&
             (depth < 2 ||
              (depth < MJ_INLINE_MAX_DEPTH && plan->hot_words <= 32u &&
               plan->nwrites <= 1) ||
@@ -3232,7 +3231,8 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
         const _PyFbBinary *bfb = (const _PyFbBinary *)fh;
-        if (bfb->method == NULL || bfb->lhs_version == 0 || bfb->func_version == 0 ||
+        if (bfb->method == NULL || bfb->lhs_version == 0 ||
+            !_PyFunction_IsVersionValid(bfb->func_version) ||
             bfb->rhs_kind > 2 || (bfb->rhs_kind == 0 && bfb->rhs_version == 0)) {
             return 0;
         }
@@ -3250,7 +3250,7 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
             return 0;
         }
         const _PyFbAttr *afb = (const _PyFbAttr *)fh;
-        if (afb->type_version == 0 || afb->func_version == 0) {
+        if (afb->type_version == 0 || !_PyFunction_IsVersionValid(afb->func_version)) {
             return 0;
         }
         PyValueBorrow fv = _PyValueGuarded_Load(afb->class_value);
@@ -3290,7 +3290,7 @@ _PyMethodInline_AnalyzeCallee(const _PyIRWord *caller_words, uint32_t call_w,
         PyFunctionObject *gi = (PyFunctionObject *)
             FT_ATOMIC_LOAD_PTR_ACQUIRE(ht->_spec_cache.getitem);
         uint32_t gv = FT_ATOMIC_LOAD_UINT32_RELAXED(ht->_spec_cache.getitem_version);
-        if (gi == NULL || gv == 0 || gi->func_version != gv) {
+        if (gi == NULL || !_PyFunction_IsVersionValid(gv) || gi->func_version != gv) {
             return 0;
         }
         return _PyMethodInline_AnalyzeCalleeFromParts(

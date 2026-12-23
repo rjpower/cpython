@@ -2279,9 +2279,6 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         {
             return 0;
         }
-        if (viter_word_touches_slot(words, u, uh, cand->seq1_slot, 1)) {
-            cand->seq_ref_in_body = 1;
-        }
         u += ulen;
     }
     if (cand->has_unpack2) {
@@ -2297,9 +2294,6 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
             (cand->dst0_slot == cand->start_slot || cand->dst1_slot == cand->start_slot))
         {
             return 0;
-        }
-        if (cand->dst0_slot == cand->seq1_slot || cand->dst1_slot == cand->seq1_slot) {
-            cand->seq_ref_in_body = 1;
         }
     }
     return 1;

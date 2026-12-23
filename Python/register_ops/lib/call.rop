@@ -91,6 +91,25 @@ extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)
               "Writes: the thread's arena and the new frame, which no earlier value points into; no home"
               "of the caller (_PyRop_PushBinary, _PyFrame_PushUnchecked).");
 
+// A function's version matches a cached version, and the cached version is
+// valid (>= FUNC_VERSION_FIRST_VALID == 2, rejecting both FUNC_VERSION_UNSET
+// == 0 and FUNC_VERSION_CLEARED == 1).
+macro obj.FuncVersionMatches(%func: Obj<Function>, %want: U32)
+  -> Bool
+  effects(reads(Function.version))
+  feedback()
+{
+^entry:
+  %valid = arith.LtU 1, %want : Bool
+  cf.Branch %valid -> ^Versioned, ^No
+^Versioned:
+  %version = obj.LoadField %func, Function.version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
+
 // The guards of the PyMethod arms: no PEP 523 hook, a unit of the recursion
 // budget, the operand types and the dunder as the entry has them, and a
 // frame for the function
@@ -152,9 +171,8 @@ macro obj.BinaryMethodApplies(%t: Thread, %fr: Frame, %f: Fb<Binary>, %a: B, %b:
   cf.Branch %b_same -> ^Method, ^No
 ^Method:
   %method = fb.Load %f, method : Obj<Function>
-  %fv = obj.LoadField %method, Function.version : U32
   %fw = fb.Load %f, func_version : U32
-  %f_same = arith.Eq %fv, %fw : Bool
+  %f_same = obj.FuncVersionMatches %method, %fw : Bool
   cf.Branch %f_same -> ^Space, ^No
 ^Space:
   %code = obj.LoadField %method, Function.code : Obj<Code>

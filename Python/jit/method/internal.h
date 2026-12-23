@@ -757,7 +757,6 @@ typedef struct {
     uint8_t has_const_start;    /* 1 if enumerate/slice start is compile-time int64 */
     uint8_t has_const_stop;     /* 1 if slice stop is compile-time int64 */
     uint8_t slice_open_stop;    /* 1 if slice stop is None */
-    uint8_t seq_ref_in_body;    /* 1 if seq1_slot is read or written in loop body */
     uint32_t prologue_w;        /* first word of prologue */
     uint32_t open_w;            /* IterOpen word */
     uint32_t for_w;             /* ForIter word */

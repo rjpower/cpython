@@ -45,7 +45,7 @@ point py.TestBranch.Fell(current, next_head, clear) keep() spent(y, x) defs();
 point py.TestBranch.Failed(current, site, pending) keep() spent(y, x) defs();
 
 // A branch event's callback failed: the operands were retired before it
-point py.TestBranch.Event(current, site, pending) keep() spent(y, x) defs();
+point py.TestBranch.Event(current, left, pending) keep() spent(y, x) defs();
 
 // Tests of the word's own immediates: they fold into a template
 

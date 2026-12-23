@@ -229,7 +229,7 @@ _PyRop_Complete_ForIter_CompleteObserved(
     rop_ForIter_CompleteObserved_StopMoved:
     IR_REDIRECT();
     rop_ForIter_CompleteObserved_ExitEventFailed:
-    PROCESS_ERROR_AT(RAISE, 94, this_instr);
+    PROCESS_ERROR_AT(RAISE, 94, frame->instr_ptr);
     rop_ForIter_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }

@@ -63,11 +63,7 @@ macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
 ^Function:
   %func = obj.As %fn, Function : Obj<Function>
   %want = fb.Load %f, func_version : U32
-  %valid = arith.Ne %want, 0 : Bool
-  cf.Branch %valid -> ^Versioned, ^No
-^Versioned:
-  %version = obj.LoadField %func, Function.version : U32
-  %same = arith.Eq %version, %want : Bool
+  %same = obj.FuncVersionMatches %func, %want : Bool
   cf.Exit %same
 ^No:
   cf.Exit false
@@ -219,11 +215,7 @@ macro obj.MethodVersion(%fn: B, %f: Fb<Call>)
 ^Function:
   %func = obj.As %callee, Function : Obj<Function>
   %want = fb.Load %f, func_version : U32
-  %valid = arith.Ne %want, 0 : Bool
-  cf.Branch %valid -> ^Versioned, ^No
-^Versioned:
-  %version = obj.LoadField %func, Function.version : U32
-  %same = arith.Eq %version, %want : Bool
+  %same = obj.FuncVersionMatches %func, %want : Bool
   cf.Exit %same
 ^No:
   cf.Exit false
@@ -402,11 +394,7 @@ macro obj.InitVersion(%fn: B, %f: Fb<Call>)
   cf.Branch %cached -> ^Cached, ^No
 ^Cached:
   %want = fb.Load %f, func_version : U32
-  %valid = arith.Ne %want, 0 : Bool
-  cf.Branch %valid -> ^Versioned, ^No
-^Versioned:
-  %version = obj.LoadField %init, Function.version : U32
-  %same = arith.Eq %version, %want : Bool
+  %same = obj.FuncVersionMatches %init, %want : Bool
   cf.Exit %same
 ^No:
   cf.Exit false

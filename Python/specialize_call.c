@@ -269,7 +269,7 @@ call_function_facts(_PyFbCall *fb, PyFunctionObject *func, int nargs, bool gener
     {
         return false;
     }
-    int version = _PyFunction_GetVersionForCurrentState(func);
+    uint32_t version = _PyFunction_GetVersionForCurrentState(func);
     if (!_PyFunction_IsVersionValid(version)) {
         return false;
     }
@@ -296,7 +296,7 @@ call_classify_plan(_PyFbCall *fb, PyFunctionObject *func, int nargs, int skip)
     {
         return false;
     }
-    int version = _PyFunction_GetVersionForCurrentState(func);
+    uint32_t version = _PyFunction_GetVersionForCurrentState(func);
     if (!_PyFunction_IsVersionValid(version) ||
         !_PyBindPlan_Init(&fb->plan, code, nargs, skip, 0, NULL, 0))
     {
@@ -320,7 +320,7 @@ call_classify_bound_general(_PyFbCall *fb, PyFunctionObject *func)
     {
         return false;
     }
-    int version = _PyFunction_GetVersionForCurrentState(func);
+    uint32_t version = _PyFunction_GetVersionForCurrentState(func);
     if (!_PyFunction_IsVersionValid(version)) {
         return false;
     }
@@ -621,7 +621,9 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, const _PyFbCall *staged,
     uint16_t new_handler = (result == CALL_CASE_EXACT)
         ? ROP_HANDLER_Call_Exact : ROP_HANDLER_Call_BoundExact;
     if (cur_arm == ROP_HANDLER_Call_Exact || cur_arm == ROP_HANDLER_Call_BoundExact) {
-        if (prev_ver == 0 || (staged->func_version == prev_ver && new_handler == cur_arm)) {
+        if (!_PyFunction_IsVersionValid(prev_ver) ||
+            (staged->func_version == prev_ver && new_handler == cur_arm))
+        {
             return result;
         }
         _PyFbPoly *poly = fb->h.poly != 0
@@ -713,7 +715,7 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         PyFunctionObject *func = (PyFunctionObject *)callable;
         if (call_classify_function(&staged, func, nargs, false)) {
             call_record_operands(&staged, nargs, self_slot, self_present);
-            assert(staged.func_version != FUNC_VERSION_UNSET &&
+            assert(_PyFunction_IsVersionValid(staged.func_version) &&
                    staged.callee.exec != NULL);
             chosen = call_poly_promote(site, fb, &staged, cur_arm,
                                        prev_ver, prev_tp_ver,
@@ -721,12 +723,12 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         }
         else if (call_classify_function(&staged, func, nargs, true)) {
             call_record_operands(&staged, nargs, self_slot, self_present);
-            assert(staged.func_version != FUNC_VERSION_UNSET &&
+            assert(_PyFunction_IsVersionValid(staged.func_version) &&
                    staged.callee.exec != NULL);
             chosen = CALL_CASE_GENERATOR;
         }
         else if (call_classify_plan(&staged, func, nargs, self_slot && !self_present)) {
-            assert(staged.func_version != FUNC_VERSION_UNSET);
+            assert(_PyFunction_IsVersionValid(staged.func_version));
             chosen = _PySpec_CodeCreatesGenerator((PyCodeObject *)func->func_code)
                 ? CALL_CASE_PLAN_GENERATOR : CALL_CASE_PLAN;
         }
@@ -748,14 +750,14 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
             if (call_classify_function(&staged, (PyFunctionObject *)func, nargs + 1, false)) {
                 // The receiver leads; the operands follow the NULL self slot
                 call_record_operands(&staged, nargs, self_slot, 0);
-                assert(staged.func_version != FUNC_VERSION_UNSET &&
+                assert(_PyFunction_IsVersionValid(staged.func_version) &&
                        staged.callee.exec != NULL);
                 chosen = call_poly_promote(site, fb, &staged, cur_arm,
                                            prev_ver, prev_tp_ver,
                                            &prev_callee, CALL_CASE_BOUND_EXACT);
             }
             else if (call_classify_bound_general(&staged, (PyFunctionObject *)func)) {
-                assert(staged.func_version != FUNC_VERSION_UNSET);
+                assert(_PyFunction_IsVersionValid(staged.func_version));
                 chosen = CALL_CASE_BOUND_GENERAL;
             }
         }
@@ -766,7 +768,7 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
             chosen = call_classify_builtin_class(tp, word);
         }
         else if (call_classify_class(&staged, tp, word, nargs, self_slot)) {
-            assert(staged.func_version != FUNC_VERSION_UNSET &&
+            assert(_PyFunction_IsVersionValid(staged.func_version) &&
                    staged.callee.exec != NULL);
             chosen = CALL_CASE_INIT;
         }
@@ -846,7 +848,7 @@ callkw_admits_function(_PyFbCall *fb, PyFunctionObject *func)
     {
         return false;
     }
-    int version = _PyFunction_GetVersionForCurrentState(func);
+    uint32_t version = _PyFunction_GetVersionForCurrentState(func);
     if (!_PyFunction_IsVersionValid(version)) {
         return false;
     }
@@ -883,7 +885,7 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                 (PyCodeObject *)((PyFunctionObject *)func)->func_code) &&
             callkw_admits_function(&staged, (PyFunctionObject *)func))
         {
-            assert(staged.func_version != FUNC_VERSION_UNSET);
+            assert(_PyFunction_IsVersionValid(staged.func_version));
             chosen = CALLKW_CASE_BOUND;
         }
     }
@@ -893,7 +895,7 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     else {
         PyFunctionObject *func = (PyFunctionObject *)callable;
         if (callkw_admits_function(&staged, func)) {
-            assert(staged.func_version != FUNC_VERSION_UNSET);
+            assert(_PyFunction_IsVersionValid(staged.func_version));
             PyCodeObject *code = (PyCodeObject *)func->func_code;
             _PyIRWord word = head[0];
             // The self slot of the word, which is NULL at run time for a class
@@ -953,6 +955,7 @@ _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         Py_ssize_t count = lead +
             PyTuple_GET_SIZE(PyValue_AsKnownObjectBorrow(args));
         if (count <= UINT8_MAX &&
+            _PyFunction_IsVersionValid(code->co_version) &&
             _PyBindPlan_Init(&staged.plan, code, (int)count, 0, lead, NULL, 0))
         {
             staged.func_version = code->co_version;

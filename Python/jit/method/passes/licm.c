@@ -3427,11 +3427,10 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
             (void)mj_cfg_mark_no_ext_entry(m, (int32_t)li->loop_wk[i]);
         }
     }
-    if (m->blocks[h].py_word >= 0 &&
-        m->winfo[m->blocks[h].py_word].entry_block == (int32_t)h)
-    {
-        mj_cfg_set_entry(m, (uint32_t)m->blocks[h].py_word, ph_bid);
-    }
+    /* Reroute every lowered word entry pointing at `h` (both `h->py_word` and
+     * any empty-jump word threaded onto `h` by mj_thread_empty_jumps) so no
+     * external entry can remain on `h` bypassing `ph_bid`. */
+    (void)mj_cfg_redirect_entries(m, (int32_t)h, ph_bid);
     if (hoist_lease && mj_cfg_sync_regions(m) < 0) {
         return -1;
     }

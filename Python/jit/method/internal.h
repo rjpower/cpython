@@ -1596,6 +1596,8 @@ extern int _PyMethodCfg_RemapEdges(MJMethod *m, int32_t bid,
                                    int32_t (*map_fn)(int32_t target, void *ctx),
                                    void *ctx);
 extern void _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, int32_t bid);
+extern int _PyMethodCfg_RedirectEntries(MJMethod *m, int32_t old_bid,
+                                        int32_t new_bid);
 extern int _PyMethodCfg_MarkNoExtEntry(MJMethod *m, int32_t bid);
 extern void _PyMethodCfg_TransferViterDivert(MJMethod *m, uint32_t src_bid,
                                              uint32_t dst_bid);
@@ -1801,6 +1803,12 @@ static inline void
 mj_cfg_set_entry(MJMethod *m, uint32_t word, int32_t bid)
 {
     _PyMethodCfg_SetEntry(m, word, bid);
+}
+
+static inline int
+mj_cfg_redirect_entries(MJMethod *m, int32_t old_bid, int32_t new_bid)
+{
+    return _PyMethodCfg_RedirectEntries(m, old_bid, new_bid);
 }
 
 static inline int

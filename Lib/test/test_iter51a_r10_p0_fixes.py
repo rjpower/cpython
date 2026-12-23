@@ -196,6 +196,52 @@ class Iter51AR10P0FixesTests(unittest.TestCase):
         del r
         self.assertEqual(del_count, 7)
 
+    def test_licm_preheader_empty_jump_aliased_header(self):
+        # Empty-jump threading can alias multiple words onto the same loop
+        # header block.  When LICM creates a preheader `ph` and post-LICM
+        # dom_opt wraps `ph` with an external-entry adapter, every aliased
+        # word entry must redirect through `ph` (never directly to `h`
+        # bypassing hoisted tpl_Store initializations).
+        import io
+        import mailbox
+        import os
+        import tempfile
+
+        class Reader:
+            def __init__(self, lines):
+                self._file = io.BytesIO(lines)
+
+            def scan(self, stop_at):
+                # Pattern matching Babyl.get_bytes: an outer loop whose `break`
+                # lands on an empty-jump block threaded onto an inner loop
+                # header whose body hoists `self._file.readline`.
+                while True:
+                    line = self._file.readline()
+                    if line == b"*** EOOH ***\n" or not line:
+                        break
+                chunks = []
+                while True:
+                    line = self._file.readline()
+                    if not line or line == stop_at:
+                        break
+                    chunks.append(line)
+                return b"".join(chunks)
+
+        payload = b"hdr\n*** EOOH ***\nline1\nline2\nEND\n"
+        for _ in range(300):
+            r = Reader(payload)
+            self.assertEqual(r.scan(b"END\n"), b"line1\nline2\n")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = os.path.join(tmpdir, "test.babyl")
+            mb = mailbox.Babyl(path)
+            try:
+                key = mb.add(b"From: a@b\n\nhello\n")
+                for _ in range(50):
+                    self.assertIn(b"hello", mb.get_bytes(key))
+            finally:
+                mb.close()
+
     # ---- Bug #3: PEA cold drain publishes close_w (f_lineno & E.LINE) ----
 
     def test_pea_drain_del_f_lineno_tuple_list_instance(self):

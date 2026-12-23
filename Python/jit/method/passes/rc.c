@@ -2129,12 +2129,8 @@ mj_reg_commit(MJDomRegCtx *rc, uint32_t dup_k, uint32_t st_k, _PyJitRef src_ref,
             }
             _PyMethodOpt_RedirectColdEdgesTo(m, m->nblocks,
                                              (int32_t)rb->bid, cold_tgt);
-            MJBlock *b = &m->blocks[rb->bid];
-            if (b->py_word >= 0 &&
-                m->winfo[b->py_word].entry_block == (int32_t)rb->bid)
-            {
+            if (mj_cfg_redirect_entries(m, (int32_t)rb->bid, cold_tgt)) {
                 (void)mj_cfg_mark_no_ext_entry(m, (int32_t)rb->bid);
-                mj_cfg_set_entry(m, (uint32_t)b->py_word, cold_tgt);
             }
             rc->split_rejoin[rb->bid] = 1;
         }

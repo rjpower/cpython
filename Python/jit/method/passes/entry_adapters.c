@@ -188,10 +188,17 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
                            const int32_t *licm_ph_of_hdr, uint32_t licm_ph_len,
                            const MJFcMap *fc, int is_fc_r, uint8_t *fc_has_ext)
 {
+    int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
+        ? licm_ph_of_hdr[u] : -1;
     /* Resolve owning word via winfo[].entry_block as well as b->py_word so
      * synthetic blocks installed as external entries (e.g. LICM preheaders
-     * with py_word == -1) are sealed or wrapped with an entry adapter. */
-    int32_t entry_w = mj_cfg_entry_word_of_block(m, u);
+     * with py_word == -1) are sealed or wrapped with an entry adapter.  When
+     * `u` is a loop header with an LICM preheader `ph`, prefer `u->py_word`
+     * so we inspect `winfo[u->py_word].entry_block == ph` rather than any
+     * aliased word. */
+    int32_t entry_w = (ph >= 0 && m->blocks[u].py_word >= 0)
+        ? m->blocks[u].py_word
+        : mj_cfg_entry_word_of_block(m, u);
     if (entry_w < 0 && m->blocks[u].py_word >= 0) {
         entry_w = m->blocks[u].py_word;
     }
@@ -199,17 +206,25 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         return 0;
     }
     int changed = mj_cfg_mark_no_ext_entry(m, (int32_t)u);
-    int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
-        ? licm_ph_of_hdr[u] : -1;
     int32_t cur_eb = m->winfo[entry_w].entry_block;
-    if (!(dt->is_jw_hdr[u] || is_fc_r) ||
-        (cur_eb != (int32_t)u && (ph < 0 || cur_eb != ph))) {
+    if (!(dt->is_jw_hdr[u] || is_fc_r)) {
+        return changed;
+    }
+    if (ph >= 0) {
+        /* Never install an external adapter jumping directly to `u` when LICM
+         * hoisted invariants into `ph`; only wrap `ph` itself if it is still
+         * the active entry block. */
+        if (cur_eb != ph) {
+            return changed;
+        }
+    }
+    else if (cur_eb != (int32_t)u) {
         return changed;
     }
     /* When LICM placed a preheader `ph` at winfo[entry_w].entry_block, guard
      * `in_f[ph]` (not `in_f[u]`, which the loop backedge may have weakened)
      * and seal `ph` so external entries cannot bypass the adapter. */
-    uint32_t target_bid = (ph >= 0 && cur_eb == ph) ? (uint32_t)ph : u;
+    uint32_t target_bid = (ph >= 0) ? (uint32_t)ph : u;
     if (target_bid != u) {
         if (target_bid >= nb || dt->is_must_ext[target_bid]) {
             return changed;
@@ -220,6 +235,10 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
         m, target_bid, (uint32_t)entry_w, &in_f[target_bid]);
     if (ext_bid < 0) {
         return changed;
+    }
+    (void)mj_cfg_redirect_entries(m, (int32_t)target_bid, ext_bid);
+    if (target_bid != u) {
+        (void)mj_cfg_redirect_entries(m, (int32_t)u, ext_bid);
     }
     mj_cfg_set_entry(m, (uint32_t)entry_w, ext_bid);
     _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
@@ -327,11 +346,10 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
      * adapter still needs external entry and cold edges routed through PH. */
     if (licm_ph_of_hdr != NULL) {
         for (uint32_t h = 0; h < licm_ph_len; h++) {
-            if (licm_ph_of_hdr[h] >= 0 && m->blocks[h].py_word >= 0 &&
-                m->winfo[m->blocks[h].py_word].entry_block == (int32_t)h) {
+            if (licm_ph_of_hdr[h] >= 0 &&
+                mj_cfg_redirect_entries(m, (int32_t)h, licm_ph_of_hdr[h]))
+            {
                 (void)mj_cfg_mark_no_ext_entry(m, (int32_t)h);
-                mj_cfg_set_entry(m, (uint32_t)m->blocks[h].py_word,
-                                 licm_ph_of_hdr[h]);
                 _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)h, licm_ph_of_hdr[h]);
             }
         }

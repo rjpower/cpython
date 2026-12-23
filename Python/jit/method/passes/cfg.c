@@ -1399,6 +1399,30 @@ _PyMethodCfg_SetEntry(MJMethod *m, uint32_t word, int32_t bid)
 }
 
 int
+_PyMethodCfg_RedirectEntries(MJMethod *m, int32_t old_bid, int32_t new_bid)
+{
+    assert(old_bid >= 0 && (uint32_t)old_bid < m->nblocks);
+    assert(new_bid == -1 || (new_bid >= 0 && (uint32_t)new_bid < m->nblocks));
+    if (old_bid == new_bid) {
+        return 0;
+    }
+    int changed = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].is_head && m->winfo[w].lowered &&
+            m->winfo[w].ebb_head == w &&
+            m->winfo[w].entry_block == old_bid)
+        {
+            m->winfo[w].entry_block = new_bid;
+            changed = 1;
+        }
+    }
+    if (changed) {
+        mj_cfg_bump_epoch(m);
+    }
+    return changed;
+}
+
+int
 _PyMethodCfg_MarkNoExtEntry(MJMethod *m, int32_t bid)
 {
     assert(bid >= 0 && (uint32_t)bid < m->nblocks);
@@ -1746,6 +1770,18 @@ _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, uint32_t bid)
             m->winfo[w].entry_block == (int32_t)bid)
         {
             return (int32_t)w;
+        }
+    }
+    if (b->py_word < 0 && b->term == MJ_TERM_JUMP &&
+        b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->nblocks)
+    {
+        int32_t sw = m->blocks[b->succ[0]].py_word;
+        if (sw >= 0 && (uint32_t)sw < m->nwords &&
+            m->winfo[sw].is_head && m->winfo[sw].lowered &&
+            m->winfo[sw].ebb_head == (uint32_t)sw &&
+            m->winfo[sw].entry_block == (int32_t)bid)
+        {
+            return sw;
         }
     }
     for (uint32_t w = 0; w < m->nwords; w++) {

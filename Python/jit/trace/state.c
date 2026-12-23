@@ -547,7 +547,8 @@ flush_stores(compiler *c, int window, int d, int slot)
 uint16_t
 _PyTraceState_SnapshotOf(compiler *c, _PyJitSnapKind kind, uint32_t word, int releases)
 {
-    if (kind == _PyJIT_SNAP_AT && c->w.returned && c->w.published) {
+    if (kind == _PyJIT_SNAP_AT && c->w.returned && c->w.published &&
+        c->w.return_delivered) {
         /* A point after a return that delivered into a completing call's
          * discard slot: the caller's word has not completed, so the exit
          * runs the completion on the delivered result, not the word after
@@ -1059,9 +1060,67 @@ retire_virtual(compiler *c)
         sync_loc(c);
     }
     c->w.returned = 1;
+    c->w.returned_virtual = 1;
     c->w.published = 1;
     c->w.effect = 1;
     return failed(c) ? -1 : 0;
+}
+
+static int
+home_held_by_outer_level(compiler *c, _PyJitRef ref)
+{
+    for (int d = 0; d < c->act.depth; d++) {
+        const level *ol = &c->fs->lv[d];
+        for (int s = 0; s < ol->nslots; s++) {
+            if (ol->home[s] == ref) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static _PyJitRef
+unwrap_dup(const _PyJitIR *ir, _PyJitRef r)
+{
+    while (r < ir->nins && ir->ins[r].op == _PyJIT_OP_own_Dup) {
+        r = _PyJitV_own_Dup_of(ir, r).value;
+    }
+    return r;
+}
+
+/* True if closing owned ref v when retiring virtual level TOP(c) cannot
+ * drop its object's refcount to zero because an outer frame still holds an
+ * independent reference to the same object (or to an immutable tuple keeping
+ * a borrowed element load alive). */
+static int
+owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
+{
+    if (v >= c->ir->nins || c->ir->ins[v].op != _PyJIT_OP_own_Dup) {
+        return 0;
+    }
+    _PyJitRef src = unwrap_dup(c->ir, _PyJitV_own_Dup_of(c->ir, v).value);
+    if (home_held_by_outer_level(c, src)) {
+        return 1;
+    }
+    if (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_obj_LoadField &&
+        c->ir->ins[src].field == _PyJIT_FIELD_Tuple_items)
+    {
+        _PyJitRef keeper = c->ir->ins[src].keeper;
+        if (keeper != _PyJIT_NO_REF &&
+            home_held_by_outer_level(c, unwrap_dup(c->ir, keeper)))
+        {
+            return 1;
+        }
+        _PyJitRef base = _PyJitIR_Operands(c->ir, &c->ir->ins[src])[0];
+        if (base < c->ir->nins && c->ir->ins[base].op == _PyJIT_OP_val_AsObject) {
+            _PyJitRef tw = unwrap_dup(c->ir, _PyJitV_val_AsObject_of(c->ir, base).v);
+            if (home_held_by_outer_level(c, tw)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 /* A row that retires a frame (its dead_frame operand): the innermost
@@ -1084,7 +1143,41 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
         return refuse(c, "%d owners held at an inlined frame's retirement", c->w.npending);
     }
     if (TOP(c)->virt) {
-        return retire_virtual(c);
+        const level *l = TOP(c);
+        const _PyTraceLFrame *lf = &c->ir->lframes[l->lframe];
+        const _PyTraceLFrame *caller_lf = &c->ir->lframes[lf->caller];
+        int observable = lf->complete || lf->return_slot < caller_lf->nlocals;
+        int has_dying_local = 0;
+        if (observable) {
+            for (int i = 0; i < l->ndirty; i++) {
+                _PyJitRef v = l->home[l->dirty_list[i]];
+                if (v != _PyJIT_NO_REF && c->ir->ins[v].rep == _PyJIT_REP_WORD &&
+                    c->ir->ins[v].own == _PyJIT_OWN_OWNED && !uncounted(c, v) &&
+                    !owner_kept_alive_by_caller(c, v))
+                {
+                    has_dying_local = 1;
+                    break;
+                }
+            }
+        }
+        if (!observable || !has_dying_local) {
+            return retire_virtual(c);
+        }
+        /* An observable caller return slot with counted callee locals must
+         * close callee locals and drain finalizers before frame.Deliver writes
+         * the caller's slot; materialize the virtual callee so own.RetireFixed
+         * runs before Return.Empty's pre-deliver FinalizersPending check. */
+        if (_PyTraceVFrame_Materialize(c) < 0) {
+            return -1;
+        }
+        emit_node(c, _PyJitB_thread_Write(c->thread, _PyJIT_NO_REF,
+                                          c->fs->lv[c->act.depth - 1].frame,
+                                          _PyJIT_FIELD_Thread_current_frame, 0),
+                  _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c)) {
+            return -1;
+        }
+        args[info->dead_frame - 1] = c->act.frame;
     }
     /* The row closes the frame's slots, which hold its homes after a frame
      * flush; the callers' homes stay dirty */
@@ -1228,6 +1321,10 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
     }
     if (c->w.returned && obj == c->act.frame && op->op == _PyJIT_OP_frame_WriteSlot &&
         n == 2) {
+        if (c->w.return_delivered) {
+            *r = c->w.return_saved_old;
+            return 1;
+        }
         /* The deliver: a write of the caller's home, whose old value the
          * macro closes */
         int slot = (int)imm;
@@ -1242,6 +1339,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
         pending_remove(c, v);
         pending_add(c, old);
         _PyTraceState_SetHome(c, slot, v);
+        c->w.return_delivered = 1;
         *r = old;
         /* A virtual callee's owners, which its retirement left to close */
         for (int i = 0; i < c->fs->nretired; i++) {

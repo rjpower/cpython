@@ -1334,9 +1334,6 @@ richcompare_exit(PyValueBorrow left, PyValueBorrow right, int op)
         PyTupleObject *wt = (PyTupleObject *)b;
         Py_ssize_t vlen = Py_SIZE(vt);
         Py_ssize_t wlen = Py_SIZE(wt);
-        if (vlen != wlen && (op == Py_EQ || op == Py_NE)) {
-            return op == Py_NE;
-        }
         Py_ssize_t n = vlen < wlen ? vlen : wlen;
         for (Py_ssize_t i = 0; i < n; i++) {
             PyValue vi = vt->ob_item[i];

@@ -570,8 +570,9 @@ rule le_doubles_self_not_nan in fold
   => true;
 
 // A trace skips recycling en->en_result in obj.EnumerateListStep only when
-// neither cached slot holds a counted object; otherwise it guards out to
-// refill en->en_result and release the displaced owner.
+// neither cached slot holds a counted object AND allocation sinking dissolves
+// the fresh pair (any surviving pair is guarded by obj.PairIdle == 0 in
+// passes/pass.c so uniquely-referenced en->en_result exits to ^Refill).
 rule no_pair_recycling in mandatory on obj.PairIdle witness(enumerate_uncounted_pair) c _PyTraceRule_NoPairRecycling;
 
 // A pure instruction is the earlier one that computes the same

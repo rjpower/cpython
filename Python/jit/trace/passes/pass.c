@@ -275,6 +275,111 @@ dump_after(FILE *dump, const char *name, const _PyJitIR *ir,
     }
 }
 
+/* Enforce the soundness contract of _PyTraceRule_NoPairRecycling: bypassing
+ * en->en_result recycling in obj.EnumerateListStep is observationally sound
+ * only when allocation sinking (sink.c) dissolves the fresh 2-tuple so it
+ * never escapes.  For any surviving obj.AllocTuple belonging to an
+ * EnumerateListStep (paired with its following obj.StoreField Enumerate.index),
+ * insert an obj.PairIdle(en->en_result) == 0 guard at the allocation's
+ * pre-effect snapshot so uniquely-referenced en->en_result exits to ^Refill. */
+static int
+guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
+                              _PyTraceOptStats *stats, char *why, size_t size)
+{
+    const _PyJitIR *in = *ir;
+    if (in->kernel) {
+        return 0;
+    }
+    _PyTracePass p;
+    int started = 0;
+    for (uint32_t k = 0; k < in->nins; k++) {
+        const _PyJitIns *ins = &in->ins[k];
+        if (ins->op != _PyJIT_OP_obj_StoreField ||
+            ins->field != _PyJIT_FIELD_Enumerate_index)
+        {
+            continue;
+        }
+        uint32_t alloc_k = UINT32_MAX;
+        for (uint32_t j = k; j > 0; j--) {
+            uint32_t idx = j - 1;
+            uint16_t op = in->ins[idx].op;
+            if (op == _PyJIT_OP_obj_AllocTuple) {
+                alloc_k = idx;
+                break;
+            }
+            if (op == _PyJIT_OP_trace_Loop || op == _PyJIT_OP_core_Guard ||
+                (op == _PyJIT_OP_obj_StoreField &&
+                 in->ins[idx].field == _PyJIT_FIELD_Enumerate_index))
+            {
+                break;
+            }
+        }
+        if (alloc_k == UINT32_MAX) {
+            continue;
+        }
+        _PyJitRef en_obj = _PyJitV_obj_StoreField_in(in, ins).obj;
+        uint16_t snap = in->ins[alloc_k].snap;
+        if (en_obj >= alloc_k || snap == _PyJIT_NO_SNAP) {
+            PyOS_snprintf(why, size,
+                          "enumerate pair escapes without pre-effect snapshot");
+            return -1;
+        }
+        if (!started) {
+            if (_PyTracePass_Begin(&p, in, mask, stats) < 0) {
+                PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+                return -1;
+            }
+            started = 1;
+        }
+        _PyJitNode ld_n = _PyJitB_obj_LoadField(
+            en_obj, _PyJIT_NO_REF, _PyJIT_FIELD_Enumerate_result, -1);
+        ld_n.ins.rep = _PyJIT_REP_PTR;
+        _PyJitRef held = _PyTraceRw_InsertBefore(&p, alloc_k, &ld_n.ins, ld_n.args);
+        if (held == _PyJIT_NO_REF) {
+            PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+            return -1;
+        }
+        _PyJitNode idle_n = _PyJitB_obj_PairIdle(held);
+        idle_n.ins.rep = _PyJIT_REP_BOOL;
+        _PyJitRef idle = _PyTraceRw_InsertBefore(&p, alloc_k, &idle_n.ins, idle_n.args);
+        if (idle == _PyJIT_NO_REF) {
+            PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+            return -1;
+        }
+        _PyJitNode z_n = _PyJitB_core_Const(0);
+        z_n.ins.rep = _PyJIT_REP_BOOL;
+        _PyJitRef zero = _PyTraceRw_InsertBefore(&p, alloc_k, &z_n.ins, z_n.args);
+        if (zero == _PyJIT_NO_REF) {
+            PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+            return -1;
+        }
+        _PyJitNode eq_n = _PyJitB_arith_Eq(idle, zero);
+        eq_n.ins.rep = _PyJIT_REP_BOOL;
+        _PyJitRef not_idle = _PyTraceRw_InsertBefore(&p, alloc_k, &eq_n.ins, eq_n.args);
+        if (not_idle == _PyJIT_NO_REF) {
+            PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+            return -1;
+        }
+        _PyJitNode g_n = _PyJitB_core_Guard(not_idle);
+        g_n.ins.rep = _PyJIT_REP_NONE;
+        g_n.ins.snap = snap;
+        if (_PyTraceRw_InsertBefore(&p, alloc_k, &g_n.ins, g_n.args) == _PyJIT_NO_REF) {
+            PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+            return -1;
+        }
+    }
+    if (!started) {
+        return 0;
+    }
+    _PyJitIR *out = _PyTraceRw_Commit(&p);
+    if (out == NULL) {
+        PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
+        return -1;
+    }
+    *ir = out;
+    return 0;
+}
+
 int
 _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *dump,
                    char *why, size_t size)
@@ -287,21 +392,30 @@ _PyTracePasses_Run(_PyJitIR **ir, unsigned mask, _PyTraceOptStats *stats, FILE *
     }
     for (int i = 0; i < _PyTrace_NPasses; i++) {
         const _PyTracePassInfo *info = &_PyTrace_Passes[i];
-        if (_PyJitPassMeta_IsRules(&info->meta) ||
-            !_PyJitPassMeta_Enabled(&info->meta, mask)) {
+        if (_PyJitPassMeta_IsRules(&info->meta)) {
             continue;
         }
-        uint32_t prev_nins = (*ir)->nins;
-        int edited = 0;
-        if (run_pass(info, ir, mask, stats, &edited, why, size) < 0) {
-            return -1;
+        if (_PyJitPassMeta_Enabled(&info->meta, mask)) {
+            uint32_t prev_nins = (*ir)->nins;
+            int edited = 0;
+            if (run_pass(info, ir, mask, stats, &edited, why, size) < 0) {
+                return -1;
+            }
+            if (info->run == pass_verify) {
+                continue;
+            }
+            dump_after(dump, info->meta.name, *ir, 1, prev_nins, edited, stats->work[i]);
+            if (verify_after(info->meta.name, *ir, why, size) < 0) {
+                return -1;
+            }
         }
-        if (info->run == pass_verify) {
-            continue;
-        }
-        dump_after(dump, info->meta.name, *ir, 1, prev_nins, edited, stats->work[i]);
-        if (verify_after(info->meta.name, *ir, why, size) < 0) {
-            return -1;
+        if (info->meta.bit == _PyTRACE_PASS_SINK) {
+            if (guard_escaped_enumerate_pairs(ir, mask, stats, why, size) < 0) {
+                return -1;
+            }
+            if (verify_after("enumerate_pair_guard", *ir, why, size) < 0) {
+                return -1;
+            }
         }
     }
     return 0;

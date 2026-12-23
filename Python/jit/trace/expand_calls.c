@@ -293,7 +293,10 @@ _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase
         }
         values[nvalues++] = (_PyTraceContValue){(uint16_t)v, r};
     }
-    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_AT, c->w.entry->word, 0);
+    uint32_t snap_word = (c->w.returned && !c->w.return_delivered)
+        ? _PyTraceState_ReturnedLFrame(c)->call_word
+        : c->w.entry->word;
+    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_AT, snap_word, 0);
     if (failed(c)) {
         return _PyJIT_NO_SNAP;
     }

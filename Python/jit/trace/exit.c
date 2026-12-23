@@ -225,6 +225,8 @@ run_continuation(PyThreadState *tstate, _PyInterpreterFrame *frame,
             return raise_at(tstate, frame, next, entry, state);
         case 3:
             return redirect_to(frame, state);
+        case 4:
+            return complete_at(frame, state);
     }
     /* The compiler admits only continuations the evaluation mode runs to
      * the word's end; the word's effects cannot be undone */

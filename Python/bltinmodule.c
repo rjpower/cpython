@@ -10,6 +10,7 @@
 #include "pycore_compile.h"       // _PyAST_Compile()
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_fileutils.h"     // _PyFile_Flush
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_floatobject.h"   // _PyFloat_ExactDealloc()
 #include "pycore_genobject.h"     // _PyGen_SetStopIterationValue()
 #include "pycore_interp.h"        // _PyInterpreterState_GetConfig()
@@ -3810,6 +3811,39 @@ zip_next_value(PyObject *self)
         if ((Py_IS_TYPE(it0, &PyListIter_Type) || Py_IS_TYPE(it0, &PyTupleIter_Type)) &&
             (Py_IS_TYPE(it1, &PyListIter_Type) || Py_IS_TYPE(it1, &PyTupleIter_Type)))
         {
+            if (_PyObject_IsUniquelyReferenced(result)) {
+                Py_INCREF(result);
+                PyValue v0;
+                if (!zip_fast_seqiter_next(it0, &v0)) {
+                    Py_DECREF(result);
+                    if (lz->strict) {
+                        i = 0;
+                        item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+                        goto check;
+                    }
+                    return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+                }
+                /* Install item 0 and release (and drain any queued finalizer
+                 * from) the displaced slot-0 owner before advancing iterator 1,
+                 * matching CPython's zip_next() schedule and retaining item 0
+                 * in lz->result if iterator 1 exhausts. */
+                _PyTuple_ReplaceTakeValue(result, 0, v0);
+                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+                PyValue v1;
+                if (!zip_fast_seqiter_next(it1, &v1)) {
+                    _PyTuple_RecycleAfterFill(result);
+                    Py_DECREF(result);
+                    if (lz->strict) {
+                        i = 1;
+                        item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+                        goto check;
+                    }
+                    return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+                }
+                _PyTuple_ReplaceTakeValue(result, 1, v1);
+                _PyTuple_RecycleAfterFill(result);
+                return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
+            }
             PyValue v0, v1;
             if (!zip_fast_seqiter_next(it0, &v0)) {
                 if (lz->strict) {
@@ -3827,18 +3861,6 @@ zip_next_value(PyObject *self)
                     goto check;
                 }
                 return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
-            }
-            if (_PyObject_IsUniquelyReferenced(result)) {
-                Py_INCREF(result);
-                PyTupleObject *t = (PyTupleObject *)result;
-                PyValue old0 = t->ob_item[0];
-                PyValue old1 = t->ob_item[1];
-                t->ob_item[0] = v0;
-                t->ob_item[1] = v1;
-                _PyTuple_RecycleAfterFill(result);
-                PyValue_XCLOSE(old0);
-                PyValue_XCLOSE(old1);
-                return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
             }
             result = _PyTuple_FromPairTakeValue(v0, v1);
             if (result == NULL) {
@@ -3862,6 +3884,9 @@ zip_next_value(PyObject *self)
                 return item;
             }
             _PyTuple_ReplaceTakeValue(result, i, item.value);
+            if (i + 1 < tuplesize) {
+                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+            }
         }
         // bpo-42536: The GC may have untracked this result tuple. Since we're
         // recycling it, make sure it's tracked again:

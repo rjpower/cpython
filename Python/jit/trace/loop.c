@@ -210,6 +210,9 @@ _PyTraceLoop_Walk(compiler *c)
         /* An inlined return is the word's own: a guard before the next
          * word's template, or a walk that runs again, does not see it */
         c->w.returned = 0;
+        c->w.returned_virtual = 0;
+        c->w.return_delivered = 0;
+        c->w.return_saved_old = _PyJIT_NO_REF;
         if (c->w.entry->depth != c->act.depth) {
             return refuse(c, "a word of depth %d at the trace's level %d",
                           (int)c->w.entry->depth, c->act.depth);

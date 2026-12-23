@@ -111,6 +111,9 @@ typedef struct {
     int published;          // the word's homes are written (frame.Publish's point)
     int python;             // the word ran a row that runs Python (Calls into Python)
     int returned;           // the word's callee level returned: the frame is its caller
+    int returned_virtual;   // the inlined return retired a virtual frame (closes at Deliver)
+    int return_delivered;   // the inlined return wrote caller's return_slot
+    _PyJitRef return_saved_old; // displaced old value when delivered before queue check
     int inlining;           // the word is a call whose callee the trace inlines
     /* The word is the completion of a callee that returned into its call
      * word (expand.c expand_completion): the callee's result, which

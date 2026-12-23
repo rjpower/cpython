@@ -464,12 +464,26 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
             return own;
         }
     }
-    /* A residual Call / CallKw that entered a Python function in place must
-     * transfer temporary operand ownership before entering the callee (just
-     * like Call.Generic's Python path), rather than borrowing caller slots
-     * across call.Native. */
-    if (t != NULL && r >= 0 && e->arm != ROP_HANDLER_Call_Init) {
-        c->w.tpl = t;
+    /* A residual Call / CallKw that entered a Python function or __init__ in
+     * place must transfer temporary operand ownership before entering the
+     * callee (just like Call.Generic's Python path and Call.Init), rather than
+     * borrowing caller slots across call.Native. */
+    if (t != NULL && r >= 0) {
+        int residual_mode = _PyTRACE_RESIDUAL_PYTHON;
+        const _PyJitTpl *res_tpl = t;
+        if (e->arm == ROP_HANDLER_Call_Init) {
+            const _PyJitTpl *own = template_of(e->arm);
+            if (own == NULL ||
+                (int)IR_HANDLER(c->act.words[e->word]) != ROP_HANDLER_Call_Init ||
+                (c->act.words[e->word] & IR_F_LOCAL_B) != 0)
+            {
+                (void)refuse(c, "Call.Init adapted after the log");
+                return NULL;
+            }
+            residual_mode = _PyTRACE_RESIDUAL_INIT;
+            res_tpl = own;
+        }
+        c->w.tpl = res_tpl;
         uint32_t next = e->word + _PyTraceExpand_WordLength(c);
         if (log->entries[r].word != next) {
             (void)refuse(c, "the caller goes on at w%u after the callee, not w%u",
@@ -479,8 +493,8 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
         c->w.knext = r;
         c->w.next = next;
         target->kind = _PyTRACE_REDUCE_RESIDUAL_OP;
-        target->block = 1;
-        return t;
+        target->block = residual_mode;
+        return res_tpl;
     }
     target->block = native;
     if (t == NULL) {
@@ -531,7 +545,9 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
                     c->w.next = next;
                 }
                 target->kind = _PyTRACE_REDUCE_RESIDUAL_OP;
-                target->block = (family == ROP_FAMILY_CallEx && r >= 0) ? 1 : 0;
+                target->block = (family == ROP_FAMILY_CallEx && r >= 0)
+                    ? _PyTRACE_RESIDUAL_PYTHON
+                    : _PyTRACE_RESIDUAL_DEFAULT;
                 return own;
             }
         }

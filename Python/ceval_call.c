@@ -3639,6 +3639,46 @@ _PyRop_CallResidualPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return rop_run_pushed_child(tstate, frame, child);
 }
 
+/* Residual class-instantiation (__init__) helper for compiled traces:
+ * allocates the instance and steals temporary argument operands into the
+ * __init__ child frame via _PyRop_PushInit before entering __init__, matching
+ * Call.Init's ownership semantics so argument refcounts are not inflated
+ * across __init__.  Always empties the temporary callable/instance slot before
+ * returning (taking the instance on success, closing it with any raised
+ * exception preserved on failure). */
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyAPI_FUNC(PyValue)
+_PyRop_CallResidualInit(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        PyValueBorrow cls, const _PyIRWord *head)
+{
+    PyValue *home = &_PyFrame_Slots(frame)[IR_B(head[0])];
+    _PyInterpreterFrame *child = _PyRop_PushInit(tstate, frame, cls, head);
+    if (child == NULL) {
+        PyObject *exc = PyErr_GetRaisedException();
+        PyValue owner = _PyFrame_TakeHome(frame, home);
+        _PyValue_XCloseDraining(owner);
+        PyErr_SetRaisedException(exc);
+        return PyValue_NULL;
+    }
+    PyValue res = rop_run_pushed_child(tstate, frame, child);
+    if (PyValue_IsNull(res)) {
+        PyObject *exc = PyErr_GetRaisedException();
+        PyValue instance = _PyFrame_TakeHome(frame, home);
+        _PyValue_XCloseDraining(instance);
+        PyErr_SetRaisedException(exc);
+        return PyValue_NULL;
+    }
+    if (!_PyRop_OwnerIsNone(res)) {
+        _PyRop_InitResultError(res);
+        PyObject *exc = PyErr_GetRaisedException();
+        PyValue instance = _PyFrame_TakeHome(frame, home);
+        _PyValue_XCloseDraining(instance);
+        PyErr_SetRaisedException(exc);
+        return PyValue_NULL;
+    }
+    PyValue_CLOSE(res);
+    return _PyFrame_TakeHome(frame, home);
+}
+
 /* Residual Python CALL_FUNCTION_EX helper for compiled traces: materializes
  * *args and **kwargs, transfers ownership via _PyRop_PushPythonEx (retiring
  * caller temporaries and closing the callargs tuple before entering the

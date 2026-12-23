@@ -3600,6 +3600,17 @@ extern call.ResidualPythonEx(%t: Thread, %f: Frame, %fn: B, a: Args)
     contract: "Steals/retires temporary operands and closes the temporary callargs tuple before"
               "entering the callee, matching CallEx.Generic's Python path.");
 
+extern call.ResidualInit(%t: Thread, %f: Frame, %cls: B, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_CallResidualInit as value_or_null
+  evidence(
+    review: "ceval_call.c: _PyRop_CallResidualInit, runs _PyRop_PushInit, evaluates the pushed"
+            "__init__ child frame synchronously, checks None return, and returns the instance.",
+    contract: "Steals temporary argument operands into __init__ before entering it, matching"
+              "Call.Init's ownership semantics; takes the instance from fn on success and"
+              "retires fn on failure.");
+
 extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)

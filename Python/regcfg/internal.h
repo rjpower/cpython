@@ -205,7 +205,6 @@ int _PyRegTr_EmitTerminalRaise(_PyRegTr *t, const _PyRegOp *src, int cfg_op,
 int _PyRegTr_EmitIntConst(_PyRegTr *t, const _PyRegOp *src, int64_t val,
                           int *dst);
 int _PyRegTr_PushLazyUnpack(_PyRegTr *t, int container, int count);
-int _PyRegTr_DupLazy(_PyRegTr *t, int sentinel);
 int _PyRegTr_PopLazy(_PyRegTr *t, const _PyRegOp *src);
 int _PyRegTr_MaterializePos(_PyRegTr *t, const _PyRegOp *src, int pos);
 

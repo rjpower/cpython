@@ -136,7 +136,10 @@ rule_copy(_PyRegTr *t, const _PyRegOp *src)
     }
     int v = t->stack[t->sp - n];
     if (v < 0) {
-        return _PyRegTr_DupLazy(t, v);
+        /* Materialize before copying so every staging-list slot has a single
+         * unique owner and can be transferred out cleanly on first read. */
+        RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, t->sp - n));
+        v = t->stack[t->sp - n];
     }
     int x = stable_local(t, v, src);
     if (x >= 0) {
@@ -1611,9 +1614,9 @@ rule_build(_PyRegTr *t, const _PyRegOp *src)
     return _PyRegTr_Push(t, dst);
 }
 
-/* Wide unpacks above this threshold stage the iterable into a single
- * temporary tuple and materialize elements lazily on demand so peak register
- * slot usage stays O(1) instead of hitting IR_MAX_SLOTS or int16_t limits. */
+/* Wide unpacks above this threshold stage the iterable into a single mutable
+ * list (in reverse target order) and move elements out on demand so peak
+ * register slot usage stays O(1) without pinning consumed elements. */
 #define WIDE_UNPACK_THRESHOLD 255
 
 /* UNPACK_SEQUENCE and UNPACK_EX: the Unpack and UnpackStar families

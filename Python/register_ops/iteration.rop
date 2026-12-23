@@ -832,13 +832,15 @@ extern obj.RefillPair(%t: O, %index: O, %item: O)
 // `for i, x in enumerate(a_list)`: the list iterator's step and an
 // (index, item) pair.  other() leaves what is not this step to
 // obj.SlotStep, which also ends the loop: an exhausted list iterator, a
-// count past int51 or PY_SSIZE_T_MAX.  It writes the two counts only when it
-// gives the pair, after its one failure, the allocation.  The pair is the
-// enumerate's own, refilled in place, when nothing else holds it, as the
-// iterator of the C step recycled it; otherwise a new one.  A trace never
-// recycles (obj.PairIdle is false there, rules.rop): it builds the pair, and
-// allocation sinking (Python/jit/trace/passes/sink.c) removes it when the loop unpacks
-// the pair at once.
+// count past int51 or PY_SSIZE_T_MAX, or a counted element (whose lifetime
+// must stay tied to en->en_result via enum_next_value).  It writes the two
+// counts only when it gives the pair, after its one failure, the allocation.
+// The pair is the enumerate's own, refilled in place, when nothing else holds
+// it, as the iterator of the C step recycled it; otherwise a new one.  In a
+// trace, obj.PairIdle is rewritten (rules.rop) to check that neither cached
+// slot in en->en_result holds a counted object; when both cached slots and
+// the next list element are uncounted, the trace builds a fresh pair that
+// allocation sinking (Python/jit/trace/passes/sink.c) removes when unpacked.
 macro obj.EnumerateListStep(%it: B)
   cases(item(%pair: O), cold other())
   effects(reads, writes(Enumerate.index, ListIter.index, Tuple.items, GcLinks.*), allocates, releases)
@@ -863,11 +865,15 @@ gil {
 ^Count:
   %n = obj.LoadField %e, Enumerate.index : I64
   %outside_inline = val.IntOutsideInline %n : Bool
-  cf.Branch %outside_inline -> cold ^Other, ^Step
+  cf.Branch %outside_inline -> cold ^Other, ^Item
+^Item:
+  %probe = obj.LoadField %seq, List.items[%i] : B
+  %item_uncounted = val.IsUncounted %probe : Bool
+  cf.Branch %item_uncounted -> ^Step, cold ^Other
 ^Step:
   %held = obj.LoadField %e, Enumerate.result : Obj<Object>
   %idle = obj.PairIdle %held : Bool
-  cf.Branch %idle -> ^Refill, ^Build
+  cf.Branch %idle -> cold ^Refill, ^Build
 ^Refill:
   %rword = obj.LoadField %seq, List.items[%i] : B
   %rx = own.Dup %rword : O

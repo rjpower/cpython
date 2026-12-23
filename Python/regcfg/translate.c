@@ -17,6 +17,7 @@
 #include "pycore_opcode_metadata.h"   // _PyOpcode_num_popped()
 #include "pycore_opcode_utils.h"      // IS_TERMINATOR_OPCODE()
 #include "pycore_regcfg.h"
+#include "pycore_rop_externs_frame.h" // _PyROP_INTRINSIC_UNPACK_TAKE
 #include "pycore_rop_metadata.h"      // ROP_OP_Move_Copy, ROP_OP_TestBranch_Generic
 
 #include "internal.h"
@@ -982,26 +983,17 @@ _PyRegTr_PushLazyUnpack(_PyRegTr *t, int container, int count)
     int base = t->nlazy_items;
     t->nlazy_items += count;
     for (int k = 0; k < count; k++) {
+        /* The staging list stores elements in reverse target order: index k
+         * matches stack position k (bottom = last target, top = first target),
+         * so list_dealloc on unwind destroys remaining targets in LIFO order. */
         t->lazy_items[base + k] = (_PyRegLazyItem){
             .cid = cid,
-            .index = count - 1 - k,
+            .index = k,
         };
         RETURN_IF_ERROR(_PyRegTr_Push(t, -(base + k + 1)));
     }
     t->nlazy_live += count;
     return SUCCESS;
-}
-
-int
-_PyRegTr_DupLazy(_PyRegTr *t, int sentinel)
-{
-    assert(sentinel < 0);
-    int idx = -(sentinel + 1);
-    assert(idx >= 0 && idx < t->nlazy_items);
-    int cid = t->lazy_items[idx].cid;
-    t->lazy_containers[cid].refcnt++;
-    t->nlazy_live++;
-    return _PyRegTr_Push(t, sentinel);
 }
 
 int
@@ -1013,9 +1005,9 @@ _PyRegTr_PopLazy(_PyRegTr *t, const _PyRegOp *src)
     assert(idx >= 0 && idx < t->nlazy_items);
     _PyRegLazyContainer *c = &t->lazy_containers[t->lazy_items[idx].cid];
     assert(c->refcnt > 0);
-    c->refcnt--;
-    t->nlazy_live--;
-    if (c->refcnt == 0) {
+    if (c->refcnt == 1) {
+        c->refcnt = 0;
+        t->nlazy_live--;
         t->nlazy_containers_live--;
         _PyRegOp *op;
         RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_Retire_Close,
@@ -1023,21 +1015,18 @@ _PyRegTr_PopLazy(_PyRegTr *t, const _PyRegOp *src)
         op->oparg = 0;
         op->target = -1;
         op->flags = 0;
+        return _PyRegTr_Pop(t, 1, NULL);
     }
-    else {
-        int src_lineno = _PyRegTr_SrcCold(t, src)->loc.lineno;
-        int redundant = t->nops > t->block_op &&
-                        t->ops[t->nops - 1].opcode == NOP &&
-                        t->ops[t->nops - 1].except == src->except &&
-                        t->op_cold[t->nops - 1].loc.lineno == src_lineno;
-        if (!redundant) {
-            _PyRegOp *op;
-            RETURN_IF_ERROR(_PyRegTr_Emit(t, src, NOP, NULL, 0, NULL, 0, &op));
-            op->oparg = 0;
-            op->target = -1;
-            op->flags = 0;
-        }
-    }
+    /* Extract and close this slot immediately while other targets remain in
+     * the staging list so its destructor runs at this POP_TOP. */
+    RETURN_IF_ERROR(_PyRegTr_MaterializePos(t, src, t->sp - 1));
+    int val_reg = t->stack[t->sp - 1];
+    _PyRegOp *op;
+    RETURN_IF_ERROR(_PyRegTr_Emit(t, src, ROP_OP_Retire_Close,
+                                  &val_reg, 1, NULL, 0, &op));
+    op->oparg = 0;
+    op->target = -1;
+    op->flags = 0;
     return _PyRegTr_Pop(t, 1, NULL);
 }
 
@@ -1088,19 +1077,33 @@ _PyRegTr_MaterializePos(_PyRegTr *t, const _PyRegOp *src, int pos)
     if (err == SUCCESS) {
         err = _PyRegTr_EmitIntConst(t, src, (int64_t)item.index, &idx_reg);
     }
+    int pair_reg = -1;
+    if (err == SUCCESS) {
+        err = _PyRegTr_Fresh(t, &pair_reg);
+    }
+    if (err == SUCCESS) {
+        int pair_uses[2] = {src_container, idx_reg};
+        _PyRegOp *pair_op;
+        err = _PyRegTr_Emit(t, src, ROP_SELECT_Build_tuple,
+                            pair_uses, 2, &pair_reg, 1, &pair_op);
+        if (err == SUCCESS) {
+            pair_op->oparg = 0;
+            pair_op->target = -1;
+            pair_op->flags = 0;
+        }
+    }
     int val_reg = -1;
     if (err == SUCCESS) {
         err = _PyRegTr_Fresh(t, &val_reg);
     }
     if (err == SUCCESS) {
-        int uses[2] = {src_container, idx_reg};
-        _PyRegOp *get_op;
-        err = _PyRegTr_Emit(t, src, ROP_OP_GetItem_Generic,
-                            uses, 2, &val_reg, 1, &get_op);
+        _PyRegOp *take_op;
+        err = _PyRegTr_Emit(t, src, ROP_OP_Intrinsic_Unary,
+                            &pair_reg, 1, &val_reg, 1, &take_op);
         if (err == SUCCESS) {
-            get_op->oparg = 0;
-            get_op->target = -1;
-            get_op->flags = 0;
+            take_op->oparg = _PyROP_INTRINSIC_UNPACK_TAKE;
+            take_op->target = -1;
+            take_op->flags = 0;
         }
     }
     t->suppress_recipe = saved_suppress;

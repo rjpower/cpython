@@ -331,9 +331,10 @@ class TracePolicyTests(unittest.TestCase):
         self.assertTrue(all(s == BLACKLISTED for s in states))
 
     def test_megamorphic_call_stays_residual_without_side_explosion(self):
-        # A hot loop with a megamorphic call site (5+ distinct callables,
-        # FB_MEGA) keeps the call residual in default mode rather than
-        # specializing to 1 callee and exploding into side traces.
+        # Under default heat-gated mode, a loop with a saturated FB_MEGA call
+        # site (5+ distinct callables) is rejected before recording (0 roots,
+        # 0 thrash).  With explicit threshold override (heat gate off), the
+        # megamorphic call site stays residual without side-trace explosion.
         got = run_eval("""
             import _testinternalcapi as t
 
@@ -350,20 +351,35 @@ class TracePolicyTests(unittest.TestCase):
                     s = fns[i % 6](s)
                 return s
 
+            def run_mega_configured(fns, n):
+                s = 0
+                for i in range(n):
+                    s = fns[i % 6](s)
+                return s
+
             fns = (f0, f1, f2, f3, f4, f5)
             # Warm the call site to FB_MEGA before the backedge compiles.
             assert run_mega(fns, 300) == 50 * 21
             assert run_mega(fns, 3000) == 500 * 21
+            trees_def = [t.trace_side_info(run_mega.__code__, e[0])
+                         for e in t.trace_entries(run_mega.__code__)]
+            trees_def = [tr for tr in trees_def if tr]
+
+            t.trace_configure(500, 10)
+            assert run_mega_configured(fns, 300) == 50 * 21
+            assert run_mega_configured(fns, 3000) == 500 * 21
             s = t.trace_summary()
-            trees = [t.trace_side_info(run_mega.__code__, e[0])
-                     for e in t.trace_entries(run_mega.__code__)]
-            trees = [tr for tr in trees if tr]
-            print((len(trees), len(trees[0]) if trees else 0,
+            trees_cfg = [t.trace_side_info(run_mega_configured.__code__, e[0])
+                         for e in t.trace_entries(run_mega_configured.__code__)]
+            trees_cfg = [tr for tr in trees_cfg if tr]
+            print((len(trees_def), len(trees_cfg),
+                   len(trees_cfg[0]) if trees_cfg else 0,
                    s["aborts"].get("thrash", 0)))
         """, jit="always", trace="on")
-        ntrees, tree_len, thrash = got
-        self.assertEqual(ntrees, 1)
-        self.assertEqual(tree_len, 1)  # Root only, no side explosion
+        ntrees_def, ntrees_cfg, tree_len_cfg, thrash = got
+        self.assertEqual(ntrees_def, 0)
+        self.assertEqual(ntrees_cfg, 1)
+        self.assertEqual(tree_len_cfg, 1)  # Root only, no side explosion
         self.assertEqual(thrash, 0)
 
     def test_inline_poly_attr_and_method_in_virtual_frame(self):
@@ -436,9 +452,11 @@ class TracePolicyTests(unittest.TestCase):
         self.assertEqual(got, (True,))
 
     def test_residual_retry_on_nested_loop_callee_default_mode(self):
-        # Default mode allows bounded residual retries so an outer loop calling
-        # a callee with an inner Jump.Warm loop compiles with that callee
-        # running residually instead of permanently blacklisting the outer loop.
+        # Under default heat-gated mode, an outer loop whose body retains a
+        # residual Python call to a nested-loop callee is declined before
+        # native emission (staying in Method JIT).  With explicit threshold
+        # override (heat gate off), bounded residual retry compiles the outer
+        # loop with that callee running residually without refusing.
         got = run_eval("""
             import _testinternalcapi as t
 
@@ -448,24 +466,42 @@ class TracePolicyTests(unittest.TestCase):
                     acc += j
                 return acc
 
-            def outer_loop(n):
+            def outer_loop_default(n):
+                total = 0
+                for i in range(n):
+                    total += inner_loop(3) + i
+                return total
+
+            def outer_loop_configured(n):
                 total = 0
                 for i in range(n):
                     total += inner_loop(3) + i
                 return total
 
             expect = sum(3 + i for i in range(800))
-            assert outer_loop(800) == expect
-            assert outer_loop(800) == expect
-            entries = t.trace_entries(outer_loop.__code__)
+            assert outer_loop_default(800) == expect
+            assert outer_loop_default(800) == expect
             COMPILED = 2
+            def_entries = t.trace_entries(outer_loop_default.__code__)
+            def_compiled = any(e[1] == COMPILED and e[5] for e in def_entries)
+            declined = t.trace_aborts().get("declined", 0)
+
+            t.trace_configure(50, 0)
+            assert outer_loop_configured(800) == expect
+            assert outer_loop_configured(800) == expect
+            cfg_entries = t.trace_entries(outer_loop_configured.__code__)
+            cfg_compiled = any(e[1] == COMPILED and e[5] for e in cfg_entries)
             print((
-                any(e[1] == COMPILED and e[5] for e in entries),
+                def_compiled,
+                declined,
+                cfg_compiled,
                 t.trace_aborts().get("refused", 0),
             ))
         """, jit="always", trace="on")
-        compiled, refused = got
-        self.assertTrue(compiled)
+        def_compiled, declined, cfg_compiled, refused = got
+        self.assertFalse(def_compiled)
+        self.assertGreaterEqual(declined, 1)
+        self.assertTrue(cfg_compiled)
         self.assertEqual(refused, 0)
 
     def test_depth0_poly_call_stays_residual_and_reactive_demotion_retains_loop(self):
@@ -1073,8 +1109,8 @@ class TraceObservabilityTests(unittest.TestCase):
     def test_materialized_frame_with_residual_call_refuses_sides_and_retires(self):
         # Under default mode with heat gating, a branchy root loop whose body
         # both materializes a real callee frame and executes an opaque residual
-        # Python call (call.Native*) refuses side-trace expansion and retires
-        # cleanly via thrash instead of growing a bloated multi-side tree.
+        # Python call (call.Native*) is declined before native emission instead
+        # of compiling and thrashing a bloated multi-side tree.
         got = run_eval("""
             import _testinternalcapi as t
 
@@ -1112,13 +1148,15 @@ class TraceObservabilityTests(unittest.TestCase):
             COMPILED = 2
             states = [e[1] for e in t.trace_entries(schedule_like.__code__)]
             s = t.trace_summary()
-            print((COMPILED in states, s["sides_compiled"],
-                   s["aborts"].get("thrash", 0)))
+            print((COMPILED in states, s["roots_compiled"], s["sides_compiled"],
+                   s["aborts"].get("declined", 0), s["aborts"].get("thrash", 0)))
         """, jit="always", trace="on")
-        is_compiled, sides_compiled, thrash = got
+        is_compiled, roots_compiled, sides_compiled, declined, thrash = got
         self.assertFalse(is_compiled)
+        self.assertEqual(roots_compiled, 0)
         self.assertEqual(sides_compiled, 0)
-        self.assertGreaterEqual(thrash, 1)
+        self.assertGreaterEqual(declined, 1)
+        self.assertEqual(thrash, 0)
 
     def test_monomorphic_callee_internal_thrash_retires_instead_of_demoting(self):
         # Reactive polymorphic call demotion triggers only on depth-0 call-site

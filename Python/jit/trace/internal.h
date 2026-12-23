@@ -22,6 +22,26 @@ extern "C" {
 
 #ifdef _PY_JIT_SUPPORTED
 
+/* Post-optimization Trace-JIT Tier-ROI summary computed over the steady-state
+ * loop body (after trace.Loop) before native code emission.  Shared between
+ * _PyTracePolicy_AcceptRootIR() (pre-emission positive-signal gate) and
+ * _PyTracePolicy_AcceptCompiledRoot() (post-emission code-size/spill gate) so
+ * the IR is scanned once and declined traces never pay native codegen cost. */
+typedef struct {
+    uint32_t loop_insns;
+    uint32_t c_calls;
+    uint32_t python_calls;
+    uint32_t c_ext_calls;
+    uint32_t residual_py_calls;
+    uint32_t inlined_py_calls;
+    uint32_t real_frames;
+    uint32_t frame_pushes;
+    uint32_t guards;
+    uint32_t unboxed_arith_ops;
+    uint32_t container_fast_ops;
+    uint32_t explicit_container_ops;
+} _PyTraceTierROI;
+
 /* Trace policy internal hooks (Python/jit/trace/policy.c) */
 extern _PyTraceStatus _PyTracePolicy_ClassifyCompileError(void);
 extern int _PyTracePolicy_CalleeMarkedResidual(PyInterpreterState *interp,
@@ -41,10 +61,18 @@ extern void _PyTracePolicy_OnRootUnprofitable(PyInterpreterState *interp,
 extern int _PyTracePolicy_AcceptFramelessInlineL3(const _PyTraceEntry *entry,
                                                   uint32_t trace_frames,
                                                   uint32_t residual_calls);
+extern int _PyTracePolicy_AcceptRootIR(PyInterpreterState *interp,
+                                       const _PyTraceEntry *entry,
+                                       const _PyTraceLog *log,
+                                       const _PyJitIR *ir,
+                                       _PyTraceTierROI *out_roi);
 extern int _PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
                                              const _PyTraceEntry *entry,
                                              _PyCompiledTrace *trace,
-                                             const _PyJitIR *ir);
+                                             const _PyTraceTierROI *roi);
+
+/* Trace-tree side-exit accounting shared with policy.c (Python/jit/trace/tree.c) */
+extern uint64_t _PyTrace_TreeLinkedSideEntries(const _PyTrace *root);
 
 /* Recorder <-> log compiler internal hooks */
 extern uint16_t _PyTrace_ClassifyLogged(int arm, _PyInterpreterFrame *frame,

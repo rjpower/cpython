@@ -75,6 +75,25 @@ _PyTrace_TreeLinkedExits(const _PyTrace *root)
     return total;
 }
 
+/* Count linked non-end exits (guard exits entering a side trace, excluding
+ * side-trace loop-back completion jumps) so retirement can measure true
+ * per-iteration exit rate across both unlinked and linked side transitions. */
+uint64_t
+_PyTrace_TreeLinkedSideEntries(const _PyTrace *root)
+{
+    uint64_t total = 0;
+    for (const _PyTrace *t = root; t != NULL;
+         t = t == root ? root->sides : t->next_side) {
+        const _PyCompiledTrace *ct = (const _PyCompiledTrace *)t;
+        for (uint32_t e = 0; e < ct->nexits; e++) {
+            if (ct->exits[e].link != NULL && !ct->exits[e].end) {
+                total += ct->exits[e].count;
+            }
+        }
+    }
+    return total;
+}
+
 /* Side traces */
 
 /* Validate any pre-existing inlined frames and their waiting callers'

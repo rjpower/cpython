@@ -22,6 +22,7 @@
 #include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()
+#include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_range.h"           // _PyRangeIterObject
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Call_Generic, ROP_FAMILY_ForIter
 #include "pycore_setobject.h"       // _PySetIterObject
@@ -72,7 +73,7 @@ static const _PyTraceRootCostPolicy TRACE_ROOT_COST_POLICY = {
     .max_path_fanout                 = 6u,
     .max_mega_sites                  = 0u,
     .max_poly_sites                  = 3u,
-    .max_mega_call_sites             = 1u,
+    .max_mega_call_sites             = 0u,
     .foriter_nested_min_len          = 8,
     .foriter_top_level_min_len       = 20,
     .foriter_max_indexed_short_trips = 6u,
@@ -310,7 +311,7 @@ _PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp)
 }
 
 static int
-is_residual_call_op(uint16_t op)
+is_residual_py_call_op(uint16_t op)
 {
     switch (op) {
         case _PyJIT_OP_call_Native:
@@ -318,6 +319,9 @@ is_residual_call_op(uint16_t op)
         case _PyJIT_OP_call_NativeExDirect:
         case _PyJIT_OP_call_NativeObservedHeld:
         case _PyJIT_OP_call_NativeObservedEx:
+        case _PyJIT_OP_call_ResidualGetAttr:
+        case _PyJIT_OP_call_ResidualGetItem:
+        case _PyJIT_OP_call_ResidualBinary:
             return 1;
         default:
             return 0;
@@ -330,7 +334,7 @@ is_opaque_c_call_op(uint16_t op, const _PyJitOpInfo *info)
     return info->lowering == _PyJIT_LOWER_CALL &&
            info->reentry == _PyJIT_REENTRY_PYTHON &&
            info->dead_frame == 0 &&
-           !is_residual_call_op(op);
+           !is_residual_py_call_op(op);
 }
 
 static int
@@ -350,6 +354,9 @@ is_unboxed_arith_op(uint16_t op)
         case _PyJIT_OP_arith_LtDoubles:
         case _PyJIT_OP_arith_LeDoubles:
         case _PyJIT_OP_arith_IntToDouble:
+        case _PyJIT_OP_arith_TruncDoubleToInt51:
+        case _PyJIT_OP_arith_DoubleNonzero:
+        case _PyJIT_OP_arith_FloatPower:
         case _PyJIT_OP_arith_AddChecked:
         case _PyJIT_OP_arith_SubChecked:
         case _PyJIT_OP_arith_MulChecked:
@@ -361,6 +368,88 @@ is_unboxed_arith_op(uint16_t op)
         case _PyJIT_OP_arith_AbsChecked:
         case _PyJIT_OP_arith_MinScaled:
         case _PyJIT_OP_arith_MaxScaled:
+        case _PyJIT_OP_arith_MultiplyWide:
+        case _PyJIT_OP_arith_LshiftWide:
+        case _PyJIT_OP_math_SinDouble:
+        case _PyJIT_OP_math_CosDouble:
+        case _PyJIT_OP_math_TanDouble:
+        case _PyJIT_OP_math_AtanDouble:
+        case _PyJIT_OP_math_ExpDouble:
+        case _PyJIT_OP_math_LogDouble:
+        case _PyJIT_OP_math_Log2Double:
+        case _PyJIT_OP_math_Log10Double:
+        case _PyJIT_OP_math_FloorDouble:
+        case _PyJIT_OP_math_CeilDouble:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* Return 1 if SSA ref `r` directly comes from an unboxed integer value
+ * (val.IntScaled / val.IntIndex / unboxed integer arithmetic) rather than
+ * tag-bit masking on a boxed PyValue word. */
+static int
+is_unboxed_int_ref(const _PyJitIR *ir, _PyJitRef r)
+{
+    if (r == _PyJIT_NO_REF || r >= ir->nins) {
+        return 0;
+    }
+    uint16_t op = ir->ins[r].op;
+    return op == _PyJIT_OP_val_IntScaled ||
+           op == _PyJIT_OP_val_IntIndex ||
+           op == _PyJIT_OP_arith_AddChecked ||
+           op == _PyJIT_OP_arith_SubChecked ||
+           op == _PyJIT_OP_arith_MulChecked ||
+           op == _PyJIT_OP_arith_NegChecked ||
+           op == _PyJIT_OP_arith_LshiftChecked ||
+           op == _PyJIT_OP_arith_RshiftScaled ||
+           op == _PyJIT_OP_arith_FloorDivChecked ||
+           op == _PyJIT_OP_arith_ModScaled ||
+           op == _PyJIT_OP_arith_AbsChecked ||
+           op == _PyJIT_OP_arith_MinScaled ||
+           op == _PyJIT_OP_arith_MaxScaled;
+}
+
+static int
+is_unboxed_arith_ins(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    if (is_unboxed_arith_op(ins->op)) {
+        return 1;
+    }
+    if (ins->op >= _PyJIT_OP_arith_And &&
+        ins->op <= _PyJIT_OP_arith_Shr &&
+        ins->nargs >= 2)
+    {
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        return is_unboxed_int_ref(ir, args[0]) ||
+               is_unboxed_int_ref(ir, args[1]);
+    }
+    return 0;
+}
+
+/* Explicit container, buffer, and typed-sequence fast-path IR ops.
+ * Deliberately excludes blanket _PyJitOp_IsRawMem() so incidental refcount
+ * reads, frame out-slot loads, and fixed-offset object metadata accesses
+ * never grant spurious container credit to call-heavy traces. */
+static int
+is_explicit_container_fast_op(uint16_t op)
+{
+    switch (op) {
+        case _PyJIT_OP_obj_BufferGet1D:
+        case _PyJIT_OP_obj_BufferSet1D:
+        case _PyJIT_OP_obj_BufferSet2D:
+        case _PyJIT_OP_obj_DictFirstProbe:
+        case _PyJIT_OP_obj_DictStore:
+        case _PyJIT_OP_obj_DictSubscriptSlot:
+        case _PyJIT_OP_obj_DictAssignSlot:
+        case _PyJIT_OP_obj_DictContains:
+        case _PyJIT_OP_obj_SetContains:
+        case _PyJIT_OP_obj_ListEnsureRoom:
+        case _PyJIT_OP_obj_ListPlaceItem:
+        case _PyJIT_OP_obj_ListAppend:
+        case _PyJIT_OP_obj_AsciiCharAt:
+        case _PyJIT_OP_obj_UnicodeAsciiChar:
             return 1;
         default:
             return 0;
@@ -368,68 +457,132 @@ is_unboxed_arith_op(uint16_t op)
 }
 
 static int
-is_container_fast_op(uint16_t op)
+is_vm_root_ptr_op(uint16_t op)
 {
-    return _PyJitOp_IsRawMem(op) ||
-           op == _PyJIT_OP_obj_BufferGet1D ||
-           op == _PyJIT_OP_obj_BufferSet1D ||
-           op == _PyJIT_OP_obj_DictFirstProbe ||
-           op == _PyJIT_OP_obj_DictStore;
+    return op == _PyJIT_OP_trace_Frame || op == _PyJIT_OP_trace_Thread;
 }
 
-/* Post-optimization Trace-JIT profitability profile (TierROI) computed over
- * the steady-state loop body (after trace.Loop) before linking a root trace.
- * Decouples IR expansion legality (trace/expand.c) from emission profitability:
- * a loop that expands cleanly must still beat Method-JIT once residual C/Python
- * call density, real frame materializations, guard density, spill pressure,
- * and unboxed arithmetic / container fast-path work are accounted for. */
-typedef struct {
-    uint32_t loop_insns;
-    uint32_t c_calls;
-    uint32_t python_calls;
-    uint32_t c_ext_calls;
-    uint32_t residual_calls;
-    uint32_t real_frames;
-    uint32_t frame_pushes;
-    uint32_t guards;
-    uint32_t unboxed_arith_ops;
-    uint32_t container_fast_ops;
-    uint32_t code_len;
-    uint32_t nspills;
-} _PyTraceProfitabilityBudget;
+/* Return 1 if `ins` is a dynamic indexed raw-memory element load/store on a
+ * typed buffer or container ring buffer (e.g. array.array, memoryview,
+ * bytearray, deque block): imm == 0 with a dynamic address computation
+ * (arith.Add or obj.AddressAt with a non-prelude dynamic index/offset) whose
+ * base is not rooted directly in trace.Frame or trace.Thread. */
+static int
+is_indexed_buffer_raw_mem_ins(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    if (!_PyJitOp_IsRawMem(ins->op) || ins->imm != 0 || ins->nargs < 1) {
+        return 0;
+    }
+    _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
+    if (base == _PyJIT_NO_REF || base >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *addr = &ir->ins[base];
+    if (addr->op == _PyJIT_OP_arith_Add && addr->nargs >= 2) {
+        const _PyJitRef *aargs = _PyJitIR_Operands(ir, addr);
+        for (int i = 0; i < 2; i++) {
+            _PyJitRef r = aargs[i];
+            if (r != _PyJIT_NO_REF && r < ir->nins &&
+                is_vm_root_ptr_op(ir->ins[r].op))
+            {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    if (addr->op == _PyJIT_OP_obj_AddressAt && addr->nargs >= 2) {
+        const _PyJitRef *aargs = _PyJitIR_Operands(ir, addr);
+        _PyJitRef r_base = aargs[0];
+        _PyJitRef r_off = aargs[1];
+        if (r_base != _PyJIT_NO_REF && r_base < ir->nins &&
+            is_vm_root_ptr_op(ir->ins[r_base].op))
+        {
+            return 0;
+        }
+        if (r_off != _PyJIT_NO_REF && r_off < ir->nins &&
+            !_PyJitOp_IsBlockPrelude(ir->ins[r_off].op))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Classify genuine container/buffer fast-path IR instructions.
+ * Returns 2 for explicit container mutations/lookups/typed-buffer element ops,
+ * 1 for indexed List.items/Tuple.items loads (which also occur in ForIter.List
+ * headers and therefore do not count as explicit body work alone), and 0
+ * otherwise. */
+static int
+classify_container_fast_ins(const _PyJitIns *ins)
+{
+    if (is_explicit_container_fast_op(ins->op)) {
+        return 2;
+    }
+    if (ins->op == _PyJIT_OP_obj_LoadField ||
+        ins->op == _PyJIT_OP_obj_StoreField)
+    {
+        switch (ins->field) {
+            case _PyJIT_FIELD_Bytes_sval:
+            case _PyJIT_FIELD_ByteArray_start:
+            case _PyJIT_FIELD_MemoryView_buf:
+            case _PyJIT_FIELD_BufferLeaseView_buf:
+                return 2;
+            case _PyJIT_FIELD_List_items:
+            case _PyJIT_FIELD_Tuple_items:
+                if (ins->op == _PyJIT_OP_obj_StoreField) {
+                    return 2;
+                }
+                return ins->nargs >= 2 ? 1 : 0;
+            default:
+                break;
+        }
+    }
+    return 0;
+}
 
 /* Honesty-scope instrumentation in assertion builds emits ~95 bytes of
  * enter/leave code per C helper call; scale code-size gates accordingly so
- * release-sized roots (e.g. json.dumps) are not falsely declined in asserts. */
+ * release-sized roots are not falsely declined in assertion builds. */
 #ifdef Py_HONESTY_SCOPES
 #  define _PyTRACE_CODE_LEN_SCALE 2u
 #else
 #  define _PyTRACE_CODE_LEN_SCALE 1u
 #endif
 #define _PyTRACE_MAX_ROOT_CODE_LEN          (36864u * _PyTRACE_CODE_LEN_SCALE)
+#define _PyTRACE_MAX_NON_NUMERIC_CODE_LEN   (16384u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_HEAVY_SPILLS               36u
 #define _PyTRACE_MAX_REAL_FRAMES            3u
 #define _PyTRACE_REAL_FRAME_CODE_LEN        (16384u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_MAT_RESIDUAL_CODE_LEN      (8192u * _PyTRACE_CODE_LEN_SCALE)
 #define _PyTRACE_RESIDUAL_CALL_CODE_LEN     (20480u * _PyTRACE_CODE_LEN_SCALE)
-#define _PyTRACE_POLY_NO_WORK_CODE_LEN      (12288u * _PyTRACE_CODE_LEN_SCALE)
-#define _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN  (4096u * _PyTRACE_CODE_LEN_SCALE)
-/* Post-opt C-call wrapper & real-frame-materializing call-density gates. */
-#define _PyTRACE_CWRAPPER_MIN_EXT_CALLS     3u
-#define _PyTRACE_CWRAPPER_INSNS_PER_CALL    52u
-#define _PyTRACE_CWRAPPER_GUARDS_PER_CALL   2u
-#define _PyTRACE_MAT_CALL_MIN_CALLS         6u
-#define _PyTRACE_MAT_CALL_MIN_GUARDS        20u
-#define _PyTRACE_MAT_CALL_INSNS_PER_CALL    28u
+/* Positive-signal Tier-ROI acceptance thresholds (default heat-gated mode). */
+#define _PyTRACE_ROI_UNBOXED_KERNEL_OPS     4u
+#define _PyTRACE_ROI_CONTAINER_FAST_OPS     4u
+#define _PyTRACE_ROI_MAX_C_EXT_CALLS        2u
+#define _PyTRACE_ROI_INLINED_MAX_INSNS      450u
+#define _PyTRACE_ROI_TIGHT_NUMERIC_INSNS    160u
+#define _PyTRACE_ROI_TIGHT_CONTAINER_INSNS  120u
+#define _PyTRACE_ROI_NUMERIC_INIT_OPS       6u
+#define _PyTRACE_ROI_NUMERIC_INIT_INSNS     256u
 
 static void
-compute_trace_profitability_budget(const _PyCompiledTrace *trace,
-                                   const _PyJitIR *ir,
-                                   _PyTraceProfitabilityBudget *b)
+compute_trace_tier_roi(const _PyTraceLog *log, const _PyJitIR *ir,
+                       _PyTraceTierROI *b)
 {
     memset(b, 0, sizeof(*b));
-    b->code_len = trace->code_len;
-    b->nspills = trace->nspills;
+    if (log != NULL) {
+        uint32_t entered = 0;
+        for (int i = 0; i < log->nentries; i++) {
+            if (log->entries[i].event == _PyTrace_EVENT_ENTER) {
+                entered++;
+            }
+        }
+        if (entered == 0 && log->ncodes > 1) {
+            entered = (uint32_t)(log->ncodes - 1);
+        }
+        b->inlined_py_calls = entered;
+    }
     if (ir == NULL) {
         return;
     }
@@ -451,17 +604,20 @@ compute_trace_profitability_budget(const _PyCompiledTrace *trace,
                 b->python_calls++;
             }
         }
-        if (is_opaque_c_call_op(op, info) && !is_container_fast_op(op)) {
+        if (is_opaque_c_call_op(op, info) && !is_explicit_container_fast_op(op)) {
             b->c_ext_calls++;
         }
-        if (is_residual_call_op(op)) {
-            b->residual_calls++;
+        if (is_residual_py_call_op(op)) {
+            b->residual_py_calls++;
         }
         if (info->dead_frame != 0) {
             b->real_frames++;
         }
         if (op == _PyJIT_OP_call_PushInit ||
             op == _PyJIT_OP_call_PushPlan ||
+            op == _PyJIT_OP_call_PushPython ||
+            op == _PyJIT_OP_call_PushPythonHeld ||
+            op == _PyJIT_OP_call_PushPythonEx ||
             op == _PyJIT_OP_frame_Materialize ||
             op == _PyJIT_OP_frame_InitImage)
         {
@@ -470,73 +626,106 @@ compute_trace_profitability_budget(const _PyCompiledTrace *trace,
         if (op == _PyJIT_OP_trace_Guard) {
             b->guards++;
         }
-        if (is_unboxed_arith_op(op)) {
+        if (is_unboxed_arith_ins(ir, ins)) {
             b->unboxed_arith_ops++;
         }
-        if (is_container_fast_op(op)) {
-            b->container_fast_ops++;
+        if (is_indexed_buffer_raw_mem_ins(ir, ins)) {
+            /* A dynamic indexed element load/store on a typed buffer or
+             * container ring buffer (e.g. array, memoryview, deque.append)
+             * replaces an entire Python subscript/append operation. */
+            b->container_fast_ops += 2u;
+            b->explicit_container_ops += 2u;
+        }
+        else {
+            int ckind = classify_container_fast_ins(ins);
+            if (ckind > 0) {
+                b->container_fast_ops++;
+                if (ckind >= 2) {
+                    b->explicit_container_ops++;
+                }
+            }
         }
     }
 }
 
+/* Positive-signal Trace-vs-Method Tier-ROI gate evaluated on optimized IR
+ * BEFORE native emission.  Unlike a default-accept negative filter, a trace
+ * in default heat-gated mode must prove positive value over the enclosing
+ * Method-JIT unit through one of three signals:
+ *  (a) unboxed numeric kernel (or tight call-free scalar loop),
+ *  (b) genuine container/buffer fast-op loop (excluding raw-mem noise), or
+ *  (c) frameless pure-Python inlined loop with zero residual/C calls. */
 static int
-trace_profitability_accept(const _PyTraceProfitabilityBudget *b)
+trace_tier_roi_accept_ir(const _PyTraceManager *mgr, const _PyTraceEntry *entry,
+                         const _PyTraceTierROI *b)
 {
-    uint32_t total_work = b->unboxed_arith_ops + b->container_fast_ops;
-
-    if (b->code_len > _PyTRACE_MAX_ROOT_CODE_LEN) {
-        return 0;
+    uint32_t eff_frames = b->real_frames;
+    if (b->frame_pushes > 0 && eff_frames == 0) {
+        eff_frames = 1u;
     }
-    if (b->real_frames >= _PyTRACE_MAX_REAL_FRAMES &&
-        (b->code_len > _PyTRACE_REAL_FRAME_CODE_LEN ||
-         (b->residual_calls > 0 &&
-          b->code_len > _PyTRACE_MAT_RESIDUAL_CODE_LEN)))
+    if (!_PyTracePolicy_AcceptFramelessInlineL3(entry, eff_frames,
+                                                b->residual_py_calls))
     {
         return 0;
     }
-    if (b->residual_calls > 0 &&
-        b->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN)
+    if (!mgr->use_heat_gate) {
+        /* Explicit trace_configure() override: preserve test-mode flexibility
+         * while keeping post-emission physical limits active. */
+        return 1;
+    }
+    /* Reject call-wrapper thrash and residual Python call bounces before
+     * spending native backend compile time. */
+    if (b->residual_py_calls > 0 ||
+        b->c_ext_calls > _PyTRACE_ROI_MAX_C_EXT_CALLS)
     {
         return 0;
     }
-    if ((b->residual_calls > 0 || b->real_frames >= 2u) &&
-        total_work == 0 &&
-        (b->code_len > _PyTRACE_POLY_NO_WORK_CODE_LEN ||
-         (b->real_frames >= 2u && b->residual_calls >= 2u &&
-          b->code_len > _PyTRACE_CWRAPPER_NO_WORK_CODE_LEN)))
-    {
-        return 0;
+    /* Materialized callee frames defeat frameless tracing; allow only a single
+     * constructor frame when the loop executes a heavy unboxed numeric kernel
+     * with zero residual Python calls. */
+    if (eff_frames > 0) {
+        return eff_frames == 1u &&
+               b->unboxed_arith_ops >= _PyTRACE_ROI_NUMERIC_INIT_OPS &&
+               b->loop_insns <= _PyTRACE_ROI_NUMERIC_INIT_INSNS;
     }
-    if (b->nspills >= _PyTRACE_HEAVY_SPILLS &&
-        (b->python_calls > 0 || b->real_frames >= 2u))
-    {
-        return 0;
+    /* Signal (a): Unboxed numeric kernel (or tight call-free scalar loop). */
+    if (b->unboxed_arith_ops >= _PyTRACE_ROI_UNBOXED_KERNEL_OPS) {
+        return 1;
     }
-    /* Pure C-extension/builtin call wrapper loop: high opaque C-call density
-     * and guard overhead with zero unboxed arithmetic or container fast-path
-     * work (e.g. tight pickle/unpickle C-call loops).  Method-JIT handles
-     * these with zero trace compile cost and zero extra trace guards. */
-    if (b->c_ext_calls >= _PyTRACE_CWRAPPER_MIN_EXT_CALLS &&
-        total_work == 0 &&
-        b->loop_insns < b->c_ext_calls * _PyTRACE_CWRAPPER_INSNS_PER_CALL &&
-        b->guards >= b->c_ext_calls * _PyTRACE_CWRAPPER_GUARDS_PER_CALL)
+    if (b->c_ext_calls == 0 &&
+        b->unboxed_arith_ops >= 1u &&
+        b->loop_insns <= _PyTRACE_ROI_TIGHT_NUMERIC_INSNS)
     {
-        return 0;
+        return 1;
     }
-    /* Real-frame-materializing C-call-heavy loop with zero unboxed arithmetic
-     * or container fast-path work: paying full callee frame push/retire plus
-     * dense C calls and guards without any unboxed/container fast-path payoff
-     * (never rejecting loops with real unboxed float/int work). */
-    if (b->real_frames >= 1u &&
-        b->frame_pushes >= 1u &&
-        b->c_calls >= _PyTRACE_MAT_CALL_MIN_CALLS &&
-        b->guards >= _PyTRACE_MAT_CALL_MIN_GUARDS &&
-        b->loop_insns < b->c_calls * _PyTRACE_MAT_CALL_INSNS_PER_CALL &&
-        total_work == 0)
+    /* Signal (b): Genuine container/buffer fast-op loop. */
+    if (b->container_fast_ops >= _PyTRACE_ROI_CONTAINER_FAST_OPS &&
+        b->explicit_container_ops >= 2u)
     {
-        return 0;
+        return 1;
     }
-    return 1;
+    if (b->c_ext_calls <= 1u &&
+        b->unboxed_arith_ops >= 2u &&
+        b->container_fast_ops >= 2u &&
+        b->explicit_container_ops >= 1u)
+    {
+        return 1;
+    }
+    if (b->c_ext_calls == 0 &&
+        b->explicit_container_ops >= 2u &&
+        b->loop_insns <= _PyTRACE_ROI_TIGHT_CONTAINER_INSNS)
+    {
+        return 1;
+    }
+    /* Signal (c): Frameless pure-Python inlined loop with zero residual/C calls. */
+    if (b->inlined_py_calls >= 1u &&
+        b->c_ext_calls == 0 &&
+        b->loop_insns <= _PyTRACE_ROI_INLINED_MAX_INSNS)
+    {
+        return 1;
+    }
+    /* Default-reject: stay in Method-JIT when no positive trace payoff exists. */
+    return 0;
 }
 
 int
@@ -563,39 +752,77 @@ _PyTracePolicy_AcceptFramelessInlineL3(const _PyTraceEntry *entry,
 }
 
 int
-_PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
-                                  const _PyTraceEntry *entry,
-                                  _PyCompiledTrace *trace,
-                                  const _PyJitIR *ir)
+_PyTracePolicy_AcceptRootIR(PyInterpreterState *interp,
+                            const _PyTraceEntry *entry,
+                            const _PyTraceLog *log,
+                            const _PyJitIR *ir,
+                            _PyTraceTierROI *out_roi)
 {
+    memset(out_roi, 0, sizeof(*out_roi));
     const _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
     if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
         return 1;
     }
-    _PyTraceProfitabilityBudget budget;
-    compute_trace_profitability_budget(trace, ir, &budget);
-    if (ir != NULL) {
-        /* Method-vs-Trace tier handoff gate (L3): retain frame/residual counts
-         * on trace->base so unit republication re-applies the same gate. */
-        uint32_t trace_frames = budget.real_frames;
-        if (budget.frame_pushes > 0 && trace_frames == 0) {
-            trace_frames = 1u;
-        }
-        trace->base.l3_trace_frames =
-            (uint8_t)(trace_frames > UINT8_MAX ? UINT8_MAX : trace_frames);
-        trace->base.l3_residual_calls =
-            (uint8_t)(budget.residual_calls > UINT8_MAX
-                      ? UINT8_MAX : budget.residual_calls);
-        if (!_PyTracePolicy_AcceptFramelessInlineL3(entry, trace_frames,
-                                                    budget.residual_calls))
-        {
-            return 0;
-        }
-        if (budget.residual_calls > 0 && budget.real_frames > 0) {
-            trace->base.has_mat_residual = 1;
-        }
+    compute_trace_tier_roi(log, ir, out_roi);
+    return trace_tier_roi_accept_ir(mgr, entry, out_roi);
+}
+
+int
+_PyTracePolicy_AcceptCompiledRoot(PyInterpreterState *interp,
+                                  const _PyTraceEntry *entry,
+                                  _PyCompiledTrace *trace,
+                                  const _PyTraceTierROI *roi)
+{
+    (void)entry;
+    const _PyTraceManager *mgr = interp != NULL ? interp->ceval.trace : NULL;
+    if (mgr == NULL || mgr->mode != _PyTRACE_ON) {
+        return 1;
     }
-    return trace_profitability_accept(&budget);
+    uint32_t trace_frames = roi != NULL ? roi->real_frames : 0u;
+    if (roi != NULL && roi->frame_pushes > 0 && trace_frames == 0) {
+        trace_frames = 1u;
+    }
+    uint32_t residual_calls = roi != NULL ? roi->residual_py_calls : 0u;
+    /* Retain frame and residual counts on trace->base so unit republication
+     * re-applies the Method-vs-Trace frameless-inline gate and runtime
+     * retirement can distinguish call-bouncing traces. */
+    trace->base.l3_trace_frames =
+        (uint8_t)(trace_frames > UINT8_MAX ? UINT8_MAX : trace_frames);
+    trace->base.l3_residual_calls =
+        (uint8_t)(residual_calls > UINT8_MAX ? UINT8_MAX : residual_calls);
+    if (residual_calls > 0 && trace_frames > 0) {
+        trace->base.has_mat_residual = 1;
+    }
+    if (trace->code_len > _PyTRACE_MAX_ROOT_CODE_LEN) {
+        return 0;
+    }
+    if (roi == NULL) {
+        return 1;
+    }
+    if (mgr->use_heat_gate &&
+        roi->unboxed_arith_ops < _PyTRACE_ROI_UNBOXED_KERNEL_OPS &&
+        trace->code_len > _PyTRACE_MAX_NON_NUMERIC_CODE_LEN)
+    {
+        return 0;
+    }
+    if (trace_frames >= _PyTRACE_MAX_REAL_FRAMES &&
+        (trace->code_len > _PyTRACE_REAL_FRAME_CODE_LEN ||
+         (residual_calls > 0 &&
+          trace->code_len > _PyTRACE_MAT_RESIDUAL_CODE_LEN)))
+    {
+        return 0;
+    }
+    if (residual_calls > 0 &&
+        trace->code_len > _PyTRACE_RESIDUAL_CALL_CODE_LEN)
+    {
+        return 0;
+    }
+    if (trace->nspills >= _PyTRACE_HEAVY_SPILLS &&
+        (roi->python_calls > 0 || trace_frames >= 1u))
+    {
+        return 0;
+    }
+    return 1;
 }
 
 /* Method-exit fast-link eligibility: lazily link repeatedly-taken unlinked
@@ -1572,23 +1799,130 @@ word_is_poly_generic_call(const _PyIRWord *words, _PyIRWord word,
     return fb != NULL && (fb->state == FB_MEGA || fb->state == FB_POLY);
 }
 
-/* Principled pre-admission cost model over [header, loop_end) (default
- * heat-gated mode only):
+/* Positive-signal pre-admission classifiers over [header, loop_end).
+ * Iterator bookkeeping (ForIter.*) never counts as productive loop-body work;
+ * a candidate loop must exhibit genuine numeric, indexed-container, or
+ * non-megamorphic inlinable Python call work and zero megamorphic sites. */
+#define _PyTRACE_PRE_ADMIT_MAX_INLINE_WORDS 96u
+
+static int
+is_pre_admission_numeric_word(int handler, int family)
+{
+    if (family == ROP_FAMILY_Add) {
+        return handler == ROP_HANDLER_Add_Int_TLL ||
+               handler == ROP_HANDLER_Add_Int_TTL ||
+               handler == ROP_HANDLER_Add_Int ||
+               handler == ROP_HANDLER_Add_Float_TTT ||
+               handler == ROP_HANDLER_Add_Float;
+    }
+    if (family == ROP_FAMILY_Binary) {
+        return handler >= ROP_HANDLER_Binary_Int_NB_INPLACE_ADD_LLL &&
+               handler <= ROP_HANDLER_Binary_Float_NB_INPLACE_POWER;
+    }
+    if (family == ROP_FAMILY_Compare) {
+        return handler >= ROP_HANDLER_Compare_Int_LT &&
+               handler <= ROP_HANDLER_Compare_Float_GE;
+    }
+    return 0;
+}
+
+static int
+is_pre_admission_container_word(int handler, int family)
+{
+    if (family == ROP_FAMILY_GetItem) {
+        return handler != ROP_HANDLER_GetItem_Getitem;
+    }
+    if (family == ROP_FAMILY_SetItem || family == ROP_FAMILY_AddElement) {
+        return 1;
+    }
+    if (family == ROP_FAMILY_Contains) {
+        return handler == ROP_HANDLER_Contains_Set ||
+               handler == ROP_HANDLER_Contains_Dict;
+    }
+    if (family == ROP_FAMILY_TestBranch) {
+        return handler == ROP_HANDLER_TestBranch_Set_CONTAINS_TT ||
+               handler == ROP_HANDLER_TestBranch_Set_CONTAINS ||
+               handler == ROP_HANDLER_TestBranch_Dict_CONTAINS;
+    }
+    /* Bound/descriptor intrinsic candidates (list.append, deque.append,
+     * dict.get, set.add, len, math.*); non-intrinsic C calls are filtered
+     * out before native emission by _PyTracePolicy_AcceptRootIR(). */
+    switch (handler) {
+        case ROP_HANDLER_Call_BoundMethod2:
+        case ROP_HANDLER_Call_Bound1:
+        case ROP_HANDLER_Call_Bound2:
+        case ROP_HANDLER_Call_Bound2_TT:
+        case ROP_HANDLER_Call_BuiltinFast:
+        case ROP_HANDLER_Call_BuiltinFast_LT:
+        case ROP_HANDLER_Call_BuiltinFast_TT:
+        case ROP_HANDLER_Call_DescriptorFast:
+        case ROP_HANDLER_Call_DescriptorFast_LT:
+        case ROP_HANDLER_Call_DescriptorFast_TT:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int
+is_pre_admission_inlinable_py_call(const _PyIRWord *words, _PyIRWord word,
+                                   int handler)
+{
+    switch (handler) {
+        case ROP_HANDLER_Call_Exact:
+        case ROP_HANDLER_Call_BoundExact: {
+            const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+            if (fmt->fb == _PyIR_LOC_D) {
+                uint32_t fb_idx = (uint32_t)IR_D(word);
+                if (fb_idx != IR_FB_SHARED) {
+                    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
+                    if (fh != NULL && fh->state == FB_MEGA) {
+                        return 0;
+                    }
+                    if (fh != NULL && fh->kind == FB_CALL) {
+                        const _PyFbCall *cfb = (const _PyFbCall *)fh;
+                        if (cfb->callee.exec != NULL &&
+                            cfb->callee.exec->nwords >
+                                _PyTRACE_PRE_ADMIT_MAX_INLINE_WORDS)
+                        {
+                            return 0;
+                        }
+                    }
+                }
+            }
+            return 1;
+        }
+        case ROP_HANDLER_Call_Init:
+        case ROP_HANDLER_Call_PyGeneral:
+        case ROP_HANDLER_Call_BoundGeneral:
+        case ROP_HANDLER_Call_PolyExact: {
+            const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+            if (fmt->fb == _PyIR_LOC_D) {
+                uint32_t fb_idx = (uint32_t)IR_D(word);
+                if (fb_idx != IR_FB_SHARED) {
+                    const _PyFbHeader *fh = _PyIR_FbEntry(words, fb_idx);
+                    if (fh != NULL && fh->state == FB_MEGA) {
+                        return 0;
+                    }
+                }
+            }
+            return 1;
+        }
+        default:
+            return 0;
+    }
+}
+
+/* Principled positive-signal pre-admission cost model over [header, loop_end)
+ * (default heat-gated mode only):
  *  1. Mean loop trip count (total_backedges / completed entries) from
- *     preheader entry counters: rejects short-trip `for` and `while` loops
- *     before ever recording or compiling a doomed trace.
- *  2. Static & feedback loop complexity scan over full [header, loop_end):
- *     - Generator ops (Yield / YieldFrom / Send / ForIter.Gen) -> blacklist.
- *     - Dict-comprehension Build.List / AddEntry loops over dict iterators ->
- *       blacklist.
- *     - Polymorphic ForIter.Generic + Call.Generic/Call.PolyExact loops with
- *       zero hot numeric/container work -> blacklist (avoids compile-then-unlink
- *       thrash on symbolic/AST dispatch loops).
- *     - Loop IR word count, branch count, and multi-backedge dispatch count ->
- *       rejects huge branchy lexer/dispatcher loops before recording.
- *     - Polymorphic path fan-out product (prod arity_i over FB_POLY sites) &
- *       megamorphic (FB_MEGA) attr/method/iter sites -> rejects combinatorial
- *       path blowup before recording. */
+ *     preheader entry counters rejects short-trip `for` and `while` loops
+ *     before recording.
+ *  2. Static & feedback scan over [header, loop_end) requires genuine positive
+ *     loop-body work (specialized int/float ops, indexed container ops, or
+ *     non-megamorphic inlinable Python calls — never ForIter bookkeeping
+ *     alone) and zero megamorphic sites, while rejecting generators, dict-comp
+ *     anti-patterns, and excessive size/branch/fanout loops before recording. */
 static int
 score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
                          _PyTraceEntry *entry, const _PyInterpreterFrame *frame,
@@ -1629,6 +1963,9 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     uint32_t mega_call_sites = 0;
     uint32_t poly_sites = 0;
     uint32_t path_fanout = 1u;
+    uint32_t numeric_ops = 0;
+    uint32_t container_ops = 0;
+    uint32_t inlinable_py_calls = 0;
     int is_dict_foriter = header_is_dict_foriter(entry, frame, target);
     int has_build_list = 0;
     int has_dict_put = 0;
@@ -1636,7 +1973,6 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
     int has_generic_foriter = (hdr_h == ROP_HANDLER_ForIter_Generic ||
                                hdr_h == ROP_HANDLER_ForIter_Slot);
     int has_poly_generic_call = 0;
-    int has_hot_work = 0;
     for (uint32_t w = header; w < loop_end; ) {
         _PyIRWord word = words[w];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
@@ -1670,22 +2006,14 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
             else if (family == ROP_FAMILY_AddEntry) {
                 has_dict_put = 1;
             }
-            if (family == ROP_FAMILY_Binary ||
-                family == ROP_FAMILY_Add ||
-                family == ROP_FAMILY_GetItem ||
-                family == ROP_FAMILY_SetItem ||
-                family == ROP_FAMILY_SliceRead ||
-                family == ROP_FAMILY_SliceWrite ||
-                family == ROP_FAMILY_Contains ||
-                handler == ROP_HANDLER_ForIter_Range ||
-                handler == ROP_HANDLER_ForIter_List ||
-                handler == ROP_HANDLER_ForIter_Tuple ||
-                handler == ROP_HANDLER_ForIter_Set ||
-                handler == ROP_HANDLER_ForIter_Dict ||
-                handler == ROP_HANDLER_ForIter_DictItems ||
-                handler == ROP_HANDLER_ForIter_DictValues)
-            {
-                has_hot_work = 1;
+            if (is_pre_admission_numeric_word(handler, family)) {
+                numeric_ops++;
+            }
+            if (is_pre_admission_container_word(handler, family)) {
+                container_ops++;
+            }
+            if (is_pre_admission_inlinable_py_call(words, word, handler)) {
+                inlinable_py_calls++;
             }
             if (word_is_poly_generic_call(words, word, handler, family)) {
                 has_poly_generic_call = 1;
@@ -1702,13 +2030,18 @@ score_loop_pre_admission(PyInterpreterState *interp, const _PyTraceManager *mgr,
         }
         w += wlen;
     }
-    if ((is_dict_foriter &&
+    int has_positive_work = (numeric_ops > 0 || container_ops > 0 ||
+                             inlinable_py_calls > 0);
+    int has_scalar_or_container = (numeric_ops > 0 || container_ops > 0);
+    if (!has_positive_work ||
+        (is_dict_foriter &&
          ((has_build_list && has_dict_put) ||
           (n_words <= 16u && (has_build_list || has_dict_put)))) ||
-        (has_generic_foriter && has_poly_generic_call && !has_hot_work) ||
-        (!has_hot_work && (poly_sites > pol->max_poly_sites ||
-                           mega_call_sites > pol->max_mega_call_sites)) ||
+        (has_generic_foriter && has_poly_generic_call &&
+         !has_scalar_or_container) ||
+        (!has_scalar_or_container && poly_sites > pol->max_poly_sites) ||
         mega_sites > pol->max_mega_sites ||
+        mega_call_sites > pol->max_mega_call_sites ||
         path_fanout > pol->max_path_fanout ||
         n_words > pol->max_loop_words ||
         n_branches > pol->max_loop_branches ||
@@ -1969,7 +2302,7 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
      * retire + call.Native across many side traces), and block giant
      * inlined-frame side traces on a large zero-progress root. */
     if (mgr->use_heat_gate) {
-        if (root->has_mat_residual) {
+        if (root->has_mat_residual || root->l3_residual_calls > 0) {
             info->side_state = _PyTRACE_SIDE_INELIGIBLE;
             info->side_count = 0;
             return 0;
@@ -1983,7 +2316,14 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
         const _PyCompiledTrace *ct_root = (const _PyCompiledTrace *)root;
         uint64_t win_iters = iters >= ct_root->seen_iters
             ? (iters - ct_root->seen_iters) : 0;
-        if ((ct_root->seen_iters > 0 &&
+        uint64_t linked_entries = _PyTrace_TreeLinkedSideEntries(root);
+        if (((ct_root->seen_iters > 0 || root->has_inlined) &&
+             root->nsides >= 1u &&
+             linked_entries > 0 &&
+             ct_root->window_exits >= 32u &&
+             win_iters < (uint64_t)ct_root->window_exits + linked_entries &&
+             win_iters < 4u * (uint64_t)ct_root->window_exits) ||
+            (ct_root->seen_iters > 0 &&
              ct_root->window_exits >= 32u &&
              (uint64_t)ct_root->window_exits * 2u > win_iters) ||
             (ct_root->seen_iters == 0 &&
@@ -2057,6 +2397,7 @@ typedef struct TraceTreeWindow {
     TraceNodeWindow *nodes;
     uint64_t win_start_iters;
     uint64_t win_start_mat_frames;
+    uint64_t win_start_switch_exits;
     uint64_t accum_expensive;
     uint64_t accum_terminal;
     uint64_t accum_warmup_linked;
@@ -2069,11 +2410,13 @@ typedef struct TraceTreeWindow {
 typedef struct {
     uint64_t iters;
     uint64_t linked;
+    uint64_t linked_entries;
     uint64_t unlinked;
     uint64_t method_exits;
     uint64_t terminal_exits;
     uint64_t method_terminal;
     uint64_t expensive_exits;
+    uint64_t switch_exits;
     uint64_t mat_frames;
     uint32_t dom_word;
     uint64_t dom_count;
@@ -2091,6 +2434,7 @@ typedef struct {
     uint64_t window_terminal;
     uint64_t window_expensive;
     uint64_t window_linked;
+    uint64_t window_switch_exits;
     uint64_t window_mat_frames;
     uint64_t min_iters;
     uint32_t dom_word;
@@ -2233,7 +2577,8 @@ tree_window_add_node(TraceTreeWindow *ws, const _PyCompiledTrace *ct)
 }
 
 static void
-tree_window_advance(TraceTreeWindow *ws, const _PyTrace *root, uint64_t now_iters)
+tree_window_advance(const PyInterpreterState *interp, TraceTreeWindow *ws,
+                    const _PyTrace *root, uint64_t now_iters)
 {
     if (ws == NULL) {
         return;
@@ -2247,6 +2592,8 @@ tree_window_advance(TraceTreeWindow *ws, const _PyTrace *root, uint64_t now_iter
     }
     ws->win_start_iters = now_iters;
     ws->win_start_mat_frames = root->mat_frames;
+    ws->win_start_switch_exits = interp != NULL
+        ? interp->ceval.jit_exits[_PyJIT_EXIT_SWITCH] : 0u;
     ws->accum_expensive = 0;
     ws->accum_terminal = 0;
     ws->accum_warmup_linked = 0;
@@ -2267,12 +2614,15 @@ _PyTracePolicy_OnRootInstalled(_PyTraceManager *mgr, _PyTrace *root)
     }
     _PyCodeExec *root_exec = root->owner != NULL ? root->owner->exec : NULL;
     uint32_t backedge = root->owner != NULL ? root->owner->word : ct_root->anchor;
+    PyInterpreterState *interp = _PyInterpreterState_GET();
     ws->root = root;
     ws->enclosed = (uint8_t)for_iter_has_enclosing_loop(ct_root->root, ct_root->anchor);
     ws->anchor_is_for_iter = (uint8_t)is_for_iter_word(ct_root->root, ct_root->anchor);
     ws->loop_end = find_loop_end_word(root_exec, ct_root->anchor, backedge);
     ws->win_start_iters = 0;
     ws->win_start_mat_frames = root->mat_frames;
+    ws->win_start_switch_exits = interp != NULL
+        ? interp->ceval.jit_exits[_PyJIT_EXIT_SWITCH] : 0u;
     if (tree_window_add_node(ws, ct_root) < 0) {
         tree_window_free(ws);
         return;
@@ -2285,7 +2635,8 @@ _PyTracePolicy_OnRootInstalled(_PyTraceManager *mgr, _PyTrace *root)
  * newly linked parent exit so its pre-link warmup hits neither leak into
  * window_linked nor poison steady-state unlinked exit accounting, attach a
  * window node for the new side trace, and grant partial window_exits grace
- * when the tree is making forward progress. */
+ * only when the tree averages >= 2 iterations per total exit (including
+ * linked side entries), so low-trip dispatchers never evade retirement. */
 void
 _PyTracePolicy_OnSideInstalled(_PyTraceManager *mgr, _PyTrace *root,
                                const _PyCompiledTrace *parent, uint32_t exit,
@@ -2308,9 +2659,15 @@ _PyTracePolicy_OnSideInstalled(_PyTraceManager *mgr, _PyTrace *root,
         (void)tree_window_add_node(ws, side);
     }
     uint64_t now = _PyTrace_TreeCompletedIterations(root);
-    if (now > ct_root->seen_iters &&
-        (now - ct_root->seen_iters >= (uint64_t)ct_root->window_exits ||
-         (!root->has_inlined && root->nsides == 1)))
+    uint64_t delta_iters = now >= ct_root->seen_iters
+        ? (now - ct_root->seen_iters) : 0u;
+    uint64_t linked_entries = _PyTrace_TreeLinkedSideEntries(root);
+    uint64_t total_exits = (uint64_t)ct_root->window_exits + linked_entries;
+    if (delta_iters > 0 &&
+        (delta_iters >= 2u * total_exits ||
+         (!root->has_inlined && root->nsides <= 3 &&
+          (delta_iters >= (uint64_t)ct_root->window_exits ||
+           root->nsides == 1))))
     {
         ct_root->window_exits /= 2;
     }
@@ -2404,6 +2761,7 @@ record_retirement(_PyTraceManager *mgr, const _PyCompiledTrace *root,
         .window_terminal = wm->terminal_exits,
         .window_expensive = wm->expensive_exits,
         .window_linked = wm->linked,
+        .window_switch_exits = wm->switch_exits,
         .window_mat_frames = wm->mat_frames,
         .min_iters = min_iters,
         .dom_word = wm->dom_word,
@@ -2435,14 +2793,16 @@ _PyTracePolicy_DumpRetirements(FILE *out, const _PyTraceManager *mgr)
                 "  win=%" PRIu32 " reason=%s window_iters=%" PRIu64
                 " window_unlinked=%" PRIu64 " (method=%" PRIu64
                 " terminal=%" PRIu64 " expensive=%" PRIu64 ")"
-                " window_linked=%" PRIu64 " mat_frames=%" PRIu64
+                " window_linked=%" PRIu64 " switch_exits=%" PRIu64
+                " mat_frames=%" PRIu64
                 " min_iters=%" PRIu64 " dom_word=%" PRIu32 "(%" PRIu64 ")"
                 " total_iters=%" PRIu64 " sides=%u bytes=%zu retired=%u"
                 " trace=%s\n",
                 r->window_num, r->reason, r->window_iters,
                 r->window_unlinked, r->window_method,
                 r->window_terminal, r->window_expensive,
-                r->window_linked, r->window_mat_frames,
+                r->window_linked, r->window_switch_exits,
+                r->window_mat_frames,
                 r->min_iters, r->dom_word, r->dom_count,
                 r->total_iters, (unsigned)r->nsides, r->code_bytes,
                 (unsigned)r->retired_count, r->name);
@@ -2704,7 +3064,8 @@ find_thrashing_call_word(const _PyCompiledTrace *root,
 #define _PyTRACE_METHOD_EXIT_THRASH_ITERS 5
 
 static void
-measure_window_deltas(const _PyCompiledTrace *root,
+measure_window_deltas(const PyInterpreterState *interp,
+                      const _PyCompiledTrace *root,
                       const TraceTreeWindow *ws,
                       uint64_t now_iters,
                       TraceWindowMetrics *wm)
@@ -2716,6 +3077,11 @@ measure_window_deltas(const _PyCompiledTrace *root,
             ? (now_iters - ws->win_start_iters) : 0;
         wm->mat_frames = root->base.mat_frames >= ws->win_start_mat_frames
             ? (root->base.mat_frames - ws->win_start_mat_frames) : 0;
+        if (interp != NULL) {
+            uint64_t now_sw = interp->ceval.jit_exits[_PyJIT_EXIT_SWITCH];
+            wm->switch_exits = now_sw >= ws->win_start_switch_exits
+                ? (now_sw - ws->win_start_switch_exits) : 0;
+        }
         wm->expensive_exits = ws->accum_expensive;
         wm->terminal_exits = ws->accum_terminal;
         for (uint32_t n = 0; n < ws->nnodes; n++) {
@@ -2731,6 +3097,9 @@ measure_window_deltas(const _PyCompiledTrace *root,
                 }
                 if (info->link != NULL) {
                     wm->linked += delta;
+                    if (!info->end) {
+                        wm->linked_entries += delta;
+                    }
                     continue;
                 }
                 if (info->fast_link.start != NULL) {
@@ -2764,6 +3133,7 @@ measure_window_deltas(const _PyCompiledTrace *root,
     uint64_t total_linked = _PyTrace_TreeLinkedExits(&root->base);
     wm->linked = total_linked >= root->seen_linked
         ? (total_linked - root->seen_linked) : 0;
+    wm->linked_entries = _PyTrace_TreeLinkedSideEntries(&root->base);
     for (const _PyTrace *t = &root->base; t != NULL;
          t = (t == &root->base) ? root->base.sides : t->next_side)
     {
@@ -2787,6 +3157,51 @@ measure_window_deltas(const _PyCompiledTrace *root,
         }
     }
     wm->unlinked = wm->method_exits + wm->expensive_exits;
+}
+
+/* Switch-aware and total-exit (unlinked + linked side-entry) low-trip
+ * retirement predicate.  Catches two pathologies missed by unlinked-only
+ * exit windows:
+ *  1. Traces with residual calls or materialized frames that bounce out into
+ *     uncompiled callees via frame switches on every iteration (>= 1 switch
+ *     per completed iteration).
+ *  2. Low-trip indirect/polymorphic dispatchers (such as event loops) that
+ *     stay pinned by linked side exits at < 1..2 iterations per total exit
+ *     and low trip counts per unlinked exit. */
+static const char *
+check_switch_or_dispatch_thrash(const _PyCompiledTrace *root,
+                                const TraceWindowMetrics *wm,
+                                uint32_t window_hits,
+                                uint64_t *out_min_iters)
+{
+    if ((root->base.l3_residual_calls > 0 || root->base.has_mat_residual) &&
+        wm->switch_exits >= (uint64_t)window_hits &&
+        wm->switch_exits >= wm->iters)
+    {
+        *out_min_iters = wm->switch_exits;
+        return "switch_thrash";
+    }
+    uint64_t total_exits = wm->unlinked + wm->linked_entries;
+    if ((root->seen_iters > 0 || root->base.has_inlined ||
+         root->base.nsides >= 2u) &&
+        root->base.nsides >= 1u &&
+        wm->linked_entries > 0 &&
+        total_exits >= (uint64_t)_PyTRACE_FAST_THRASH_WINDOW)
+    {
+        if (wm->iters < total_exits && wm->iters < 4u * wm->unlinked) {
+            *out_min_iters = total_exits;
+            return "low_trip_dispatch";
+        }
+        if ((root->seen_iters > 0 || root->base.has_inlined) &&
+            root->base.nsides >= 2u &&
+            wm->iters < 2u * total_exits &&
+            wm->iters < 8u * wm->unlinked)
+        {
+            *out_min_iters = 2u * total_exits;
+            return "low_trip_dispatch";
+        }
+    }
+    return NULL;
 }
 
 static uint64_t
@@ -2816,53 +3231,67 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     _PyCompiledTrace *root = (_PyCompiledTrace *)trace->base.tree;
     uint32_t w = ++root->window_exits;
     int early_thrash = 0;
+    int permanent_retire = 0;
     const char *retire_reason = NULL;
     uint64_t early_min_iters = 0;
     TraceTreeWindow *ws = NULL;
-    if (mgr->use_heat_gate && root->seen_iters == 0 && root->iterations != NULL) {
-        if (w == _PyTRACE_FAST_THRASH_WINDOW) {
-            uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-            if (early_iters < (uint64_t)_PyTRACE_FAST_THRASH_ZERO_ITERS) {
-                early_thrash = 1;
-                retire_reason = "fast_thrash_zero";
-                early_min_iters = (uint64_t)_PyTRACE_FAST_THRASH_ZERO_ITERS;
-            }
-            else if ((root->base.has_inlined || root->base.has_mat_residual ||
-                      root->base.tree_code_bytes >= 8192u) &&
-                     early_iters < (uint64_t)_PyTRACE_FAST_THRASH_WINDOW)
-            {
-                early_thrash = 1;
-                retire_reason = "fast_thrash_heavy";
-                early_min_iters = (uint64_t)_PyTRACE_FAST_THRASH_WINDOW;
-            }
-        }
-        else if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
-            uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-            uint64_t early_min = (root->base.nsides >= 1)
-                ? ((uint64_t)_PyTRACE_EARLY_THRASH_SIDE_ITERS *
-                   _PyTRACE_EARLY_THRASH_WINDOW)
-                : ((uint64_t)_PyTRACE_EARLY_THRASH_ROOT_ITERS *
-                   _PyTRACE_EARLY_THRASH_WINDOW);
-            if (early_iters < early_min) {
-                early_thrash = 1;
-                retire_reason = "early_thrash";
-                early_min_iters = early_min;
+    if (mgr->use_heat_gate && root->iterations != NULL &&
+        (w == _PyTRACE_FAST_THRASH_WINDOW ||
+         w == _PyTRACE_EARLY_THRASH_WINDOW ||
+         w == _PyTRACE_MEAN_TRIP_WINDOW))
+    {
+        uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
+        ws = tree_window_find(mgr, &root->base);
+        TraceWindowMetrics early_wm;
+        measure_window_deltas(interp, root, ws, early_iters, &early_wm);
+        const char *sw_reason = check_switch_or_dispatch_thrash(
+            root, &early_wm, w, &early_min_iters);
+        if (sw_reason != NULL) {
+            early_thrash = 1;
+            retire_reason = sw_reason;
+            if (strcmp(sw_reason, "switch_thrash") == 0) {
+                permanent_retire = 1;
             }
         }
-        else if (w == _PyTRACE_MEAN_TRIP_WINDOW) {
-            uint64_t early_iters = _PyTrace_TreeCompletedIterations(&root->base);
-            ws = tree_window_find(mgr, &root->base);
-            TraceWindowMetrics early_wm;
-            measure_window_deltas(root, ws, early_iters, &early_wm);
-            uint64_t mean_min = weighted_window_min_iters(
-                &early_wm,
-                (uint64_t)_PyTRACE_MEAN_TRIP_MIN_ITERS,
-                (uint64_t)_PyTRACE_METHOD_EXIT_THRASH_ITERS,
-                (uint64_t)_PyTRACE_MEAN_TRIP_WINDOW);
-            if (early_iters < mean_min) {
-                early_thrash = 1;
-                retire_reason = "mean_trip";
-                early_min_iters = mean_min;
+        else if (root->seen_iters == 0) {
+            if (w == _PyTRACE_FAST_THRASH_WINDOW) {
+                if (early_iters < (uint64_t)_PyTRACE_FAST_THRASH_ZERO_ITERS) {
+                    early_thrash = 1;
+                    retire_reason = "fast_thrash_zero";
+                    early_min_iters = (uint64_t)_PyTRACE_FAST_THRASH_ZERO_ITERS;
+                }
+                else if ((root->base.has_inlined || root->base.has_mat_residual ||
+                          root->base.tree_code_bytes >= 8192u) &&
+                         early_iters < (uint64_t)_PyTRACE_FAST_THRASH_WINDOW)
+                {
+                    early_thrash = 1;
+                    retire_reason = "fast_thrash_heavy";
+                    early_min_iters = (uint64_t)_PyTRACE_FAST_THRASH_WINDOW;
+                }
+            }
+            else if (w == _PyTRACE_EARLY_THRASH_WINDOW) {
+                uint64_t early_min = (root->base.nsides >= 1)
+                    ? ((uint64_t)_PyTRACE_EARLY_THRASH_SIDE_ITERS *
+                       _PyTRACE_EARLY_THRASH_WINDOW)
+                    : ((uint64_t)_PyTRACE_EARLY_THRASH_ROOT_ITERS *
+                       _PyTRACE_EARLY_THRASH_WINDOW);
+                if (early_iters < early_min) {
+                    early_thrash = 1;
+                    retire_reason = "early_thrash";
+                    early_min_iters = early_min;
+                }
+            }
+            else if (w == _PyTRACE_MEAN_TRIP_WINDOW) {
+                uint64_t mean_min = weighted_window_min_iters(
+                    &early_wm,
+                    (uint64_t)_PyTRACE_MEAN_TRIP_MIN_ITERS,
+                    (uint64_t)_PyTRACE_METHOD_EXIT_THRASH_ITERS,
+                    (uint64_t)_PyTRACE_MEAN_TRIP_WINDOW);
+                if (early_iters < mean_min) {
+                    early_thrash = 1;
+                    retire_reason = "mean_trip";
+                    early_min_iters = mean_min;
+                }
             }
         }
     }
@@ -2882,7 +3311,7 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         ws = tree_window_find(mgr, &root->base);
     }
     TraceWindowMetrics wm;
-    measure_window_deltas(root, ws, now, &wm);
+    measure_window_deltas(interp, root, ws, now, &wm);
     uint64_t window_linked = wm.linked;
     root->seen_linked = linked;
     uint64_t min_iters = early_thrash
@@ -2890,37 +3319,50 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
         : (uint64_t)_PyTRACE_THRASH_ITERS * _PyTRACE_THRASH_WINDOW;
     int linked_churn = 0;
     if (!early_thrash && mgr->use_heat_gate) {
-        uint64_t exp_req = (prev_seen < 65536u)
-            ? (uint64_t)_PyTRACE_HEAT_THRASH_ITERS
-            : (uint64_t)_PyTRACE_THRASH_ITERS;
-        uint64_t meth_req = (uint64_t)_PyTRACE_METHOD_EXIT_THRASH_ITERS;
-        min_iters = weighted_window_min_iters(
-            &wm, exp_req, meth_req, (uint64_t)_PyTRACE_THRASH_WINDOW);
-        if (root->base.nsides >= 1) {
-            /* After the initial 65536-iteration probation window, retire
-             * non-inlined trace trees that exit to linked side traces on >80%
-             * of completed iterations: each linked exit pays a frame
-             * transition where displaced Method JIT executes an in-loop
-             * branch. */
-            if (!root->base.has_inlined &&
-                prev_seen >= 65536u &&
-                iterations >= _PyTRACE_THRASH_WINDOW &&
-                window_linked * 5u > iterations * 4u)
-            {
-                linked_churn = 1;
-                retire_reason = "linked_churn";
+        uint64_t sw_min = 0;
+        const char *sw_reason = check_switch_or_dispatch_thrash(
+            root, &wm, _PyTRACE_THRASH_WINDOW, &sw_min);
+        if (sw_reason != NULL) {
+            linked_churn = 1;
+            retire_reason = sw_reason;
+            min_iters = sw_min;
+            if (strcmp(sw_reason, "switch_thrash") == 0) {
+                permanent_retire = 1;
             }
-            if (window_linked * 2u > iterations) {
-                uint64_t side_min = (uint64_t)_PyTRACE_HEAT_SIDE_THRASH_ITERS *
-                                    _PyTRACE_THRASH_WINDOW;
-                if (side_min > min_iters) {
-                    min_iters = side_min;
+        }
+        else {
+            uint64_t exp_req = (prev_seen < 65536u)
+                ? (uint64_t)_PyTRACE_HEAT_THRASH_ITERS
+                : (uint64_t)_PyTRACE_THRASH_ITERS;
+            uint64_t meth_req = (uint64_t)_PyTRACE_METHOD_EXIT_THRASH_ITERS;
+            min_iters = weighted_window_min_iters(
+                &wm, exp_req, meth_req, (uint64_t)_PyTRACE_THRASH_WINDOW);
+            if (root->base.nsides >= 1) {
+                /* After the initial 65536-iteration probation window, retire
+                 * non-inlined trace trees that exit to linked side traces on
+                 * >80% of completed iterations: each linked exit pays a frame
+                 * transition where displaced Method JIT executes an in-loop
+                 * branch. */
+                if (!root->base.has_inlined &&
+                    prev_seen >= 65536u &&
+                    iterations >= _PyTRACE_THRASH_WINDOW &&
+                    window_linked * 5u > iterations * 4u)
+                {
+                    linked_churn = 1;
+                    retire_reason = "linked_churn";
+                }
+                if (window_linked * 2u > iterations) {
+                    uint64_t side_min = (uint64_t)_PyTRACE_HEAT_SIDE_THRASH_ITERS *
+                                        _PyTRACE_THRASH_WINDOW;
+                    if (side_min > min_iters) {
+                        min_iters = side_min;
+                    }
                 }
             }
         }
     }
     if (!early_thrash && !linked_churn && iterations >= min_iters) {
-        tree_window_advance(ws, &root->base, now);
+        tree_window_advance(interp, ws, &root->base, now);
         if (root->base.owner != NULL && now >= 65536u) {
             root->base.owner->temp_resamples = 0;
             root->base.owner->retired = 0;
@@ -2957,16 +3399,16 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
     if (mgr->use_heat_gate) {
         /* First thrash retirement enters exponential-backoff cooldown so
          * phase-change loops can recover once their input profile stabilizes.
-         * If the loop fails its very first window (prev_seen == 0) twice in a
-         * row without ever proving steady-state profitability, graduate to a
-         * permanent blacklist so the OSR gate is bypassed and Method JIT runs
-         * without further compile-thrash or backedge counter overhead. */
+         * Switch-bouncing call wrappers or loops failing their very first
+         * window twice in a row graduate to a permanent blacklist so the OSR
+         * gate is bypassed and Method JIT runs without further overhead. */
         if (entry->retired < UINT8_MAX) {
             entry->retired++;
         }
         entry->state = _PyTRACE_BLACKLISTED;
         entry->short_trip_probing = 0;
-        if ((prev_seen == 0 && entry->retired >= _PyTRACE_MAX_RETIREMENTS) ||
+        if (permanent_retire ||
+            (prev_seen == 0 && entry->retired >= _PyTRACE_MAX_RETIREMENTS) ||
             entry->retired > _PyTRACE_MAX_RETIREMENTS)
         {
             entry->reject_reason = _PyTRACE_REJECT_SEMANTIC_BARRIER;

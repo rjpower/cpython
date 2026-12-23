@@ -1332,6 +1332,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ValidateGenMethod)
               "extern obj.ValidateGenMethod: _PyRop_ValidateGenMethod has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_NewIterGenerator), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow)),
               "extern obj.NewIterGenerator: _PyRop_NewIterGenerator has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ForIterLateExit), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow, PyValue)),
+              "extern frame.ForIterLateExit: _PyRop_ForIterLateExit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CloseCompletedReceiver), void (*)(PyValue)),
               "extern own.CloseCompletedReceiver: _PyRop_CloseCompletedReceiver has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_SameBool), bool (*)(bool, bool)),
@@ -1590,7 +1592,7 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyEval_GetAIter), PyValu
               "extern obj.GetAiter: _PyEval_GetAIter has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_GetANext), PyValue (*)(PyValueBorrow)),
               "extern obj.GetAnext: _PyRop_GetANext has another prototype");
-static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_YieldEvent), int (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow)),
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_YieldEvent), _PyStatusValue (*)(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, PyValueBorrow)),
               "extern frame.YieldEvent: _PyRop_YieldEvent has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_EnterGenerator), _PyInterpreterFrame * (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue)),
               "extern frame.EnterGenerator: _PyRop_EnterGenerator has another prototype");

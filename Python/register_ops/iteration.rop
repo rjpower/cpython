@@ -1167,10 +1167,24 @@ arm py.IterOpen.Generic shared
   cf.Raise py.IterOpen.Failed, %saved
 }
 
+// If a Python iterator step dynamically armed monitoring on this ForIter site
+// before exhausting, fire STOP_ITERATION / BRANCH_RIGHT before retiring the
+// iterator pair so __del__ observes the callbacks first.
+extern frame.ForIterLateExit(%t: Thread, %f: Frame, %at: Site, %receiver: B, %v: O)
+  cases(ok(), moved(%r: Route), err(%e: Err))
+  effects(reads, writes, runs_python, raises, releases)
+  c _PyRop_ForIterLateExit as int_redirect
+  evidence(
+    review: "rop_externs_frame.c _PyRop_ForIterLateExit: fast check on exec->observe"
+            "before running _PyIR_ObserveStopIteration and _PyIR_ObserveCommittedBranch.",
+    contract: "Consumes and closes v on every path. No-op beyond closing v unless site"
+              "became event-observed during the step; otherwise fires STOP_ITERATION and"
+              "BRANCH_RIGHT before pair retirement.");
+
 arm py.ForIter.Generic split
   effects(reads, writes, allocates, runs_python, raises, releases on (item), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, enter, raise, again)
+  exits(next, branch, enter, raise, again, redirect)
 {
 ^entry:
   %pair_receiver_v = frame.Use pair.receiver : B
@@ -1195,8 +1209,18 @@ arm py.ForIter.Generic split
       old pair.cursor] at py.ForIter.Stepped
   cf.Exit next
 ^Exhausted(%ev: O):
-  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  frame.ForIterLateExit %thread, %frame, %site, %a0, %ev ->
+      ok ^Exit,
+      cold moved ^ExitMoved,
+      cold err ^ExitEventFailed
+^Exit:
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   cf.Exit branch(%done)
+^ExitMoved(%xr: Route):
+  frame.Publish {} retire [] at py.ForIter.ExitEvent
+  cf.Exit redirect(%xr)
+^ExitEventFailed(%xe: Err):
+  cf.Raise py.ForIter.ExitEvent, %xe
 ^Failed(%e: Err):
   cf.Raise py.ForIter.Failed, %e
 }
@@ -1440,7 +1464,7 @@ arm py.ForIter.Range inline
 arm py.ForIter.Indexed split
   effects(reads, writes, allocates, runs_python, raises, releases on (item))
   feedback()
-  exits(next, branch, miss, raise)
+  exits(next, branch, miss, raise, redirect)
 {
 ^entry:
   %a0 = frame.Use pair.receiver : B
@@ -1458,8 +1482,18 @@ arm py.ForIter.Indexed split
       old pair.cursor] at py.ForIter.Stepped
   cf.Exit next
 ^Exhausted(%ev: O):
-  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  frame.ForIterLateExit %thread, %frame, %site, %a0, %ev ->
+      ok ^Exit,
+      cold moved ^ExitMoved,
+      cold err ^ExitEventFailed
+^Exit:
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   cf.Exit branch(%done)
+^ExitMoved(%xr: Route):
+  frame.Publish {} retire [] at py.ForIter.ExitEvent
+  cf.Exit redirect(%xr)
+^ExitEventFailed(%xe: Err):
+  cf.Raise py.ForIter.ExitEvent, %xe
 ^Failed(%e: Err):
   cf.Raise py.ForIter.Failed, %e
 }
@@ -1508,17 +1542,29 @@ extern own.CloseCompletedReceiver(%r: O)
 
 // The completion of the generator that ForIter.Gen entered: its return value
 // is closed, and the loop is retired as at any exhaustion, its receiver by
-// close_completed_receiver
+// close_completed_receiver.  If the generator armed monitoring before
+// returning, fire STOP_ITERATION / BRANCH_RIGHT before retiring the pair.
 arm py.ForIter.Complete completion(py.ForIter.Entered) split
-  effects(writes(Frame.slots), releases)
+  effects(reads, writes, releases, runs_python, raises)
   feedback()
-  exits(branch)
+  exits(branch, raise, redirect)
 {
 ^entry(%v: O):
+  %a0 = frame.Use pair.receiver : B
+  frame.ForIterLateExit %thread, %frame, %site, %a0, %v ->
+      ok ^Exit,
+      cold moved ^ExitMoved,
+      cold err ^ExitEventFailed
+^Exit:
   %rcv = own.Take pair.receiver : O
   own.CloseCompletedReceiver %rcv : Unit
-  frame.Publish {} retire [spent pair.cursor, owned %v] at py.ForIter.Exhausted
+  frame.Publish {} retire [spent pair.cursor] at py.ForIter.Exhausted
   cf.Exit branch(%done)
+^ExitMoved(%xr: Route):
+  frame.Publish {} retire [] at py.ForIter.ExitEvent
+  cf.Exit redirect(%xr)
+^ExitEventFailed(%xe: Err):
+  cf.Raise py.ForIter.ExitEvent, %xe
 }
 
 // Zero-alloc dict / dict_items / dict_values / set / frozenset iteration arms
@@ -1767,7 +1813,7 @@ arm py.ForIter.DictItemIter split
 arm py.ForIter.Slot split
   effects(reads, writes, allocates, runs_python, raises, releases on (item))
   feedback()
-  exits(next, branch, miss, raise)
+  exits(next, branch, miss, raise, redirect)
 {
 ^entry:
   %pair_cursor_v = frame.Use pair.cursor : B
@@ -1794,8 +1840,18 @@ arm py.ForIter.Slot split
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
   cf.Exit next
 ^Exhausted(%ev: O):
-  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
+  frame.ForIterLateExit %thread, %frame, %site, %a0, %ev ->
+      ok ^Exit,
+      cold moved ^ExitMoved,
+      cold err ^ExitEventFailed
+^Exit:
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   cf.Exit branch(%done)
+^ExitMoved(%xr: Route):
+  frame.Publish {} retire [] at py.ForIter.ExitEvent
+  cf.Exit redirect(%xr)
+^ExitEventFailed(%xe: Err):
+  cf.Raise py.ForIter.ExitEvent, %xe
 ^Failed(%e: Err):
   cf.Raise py.ForIter.Failed, %e
 }

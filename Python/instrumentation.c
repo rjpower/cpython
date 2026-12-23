@@ -336,15 +336,28 @@ async_for_branch_offsets(PyCodeObject *code, int eaf_word,
         int opcode = decode_bytecode_at(units, nunits, &scan_u, &oparg);
         int next_u = scan_u + 1 + _PyOpcode_Caches[opcode];
         if (opcode == END_ASYNC_FOR) {
-            int end_send_u = next_u - oparg;
-            if (end_send_u >= 0 && end_send_u + 1 < nunits &&
-                _PyOpcode_Deopt[units[end_send_u].op.code] == END_SEND)
-            {
-                *src_off = end_send_u * (int)sizeof(_Py_CODEUNIT);
-                *left_off = (end_send_u + 2) * (int)sizeof(_Py_CODEUNIT);
+            int src_u = next_u - oparg;
+            int end_send_u = -1;
+            if (src_u >= 0 && src_u < nunits) {
+                int src_op = _PyOpcode_Deopt[units[src_u].op.code];
+                if (src_op == END_SEND) {
+                    end_send_u = src_u;
+                }
+                else if (src_op == CLEANUP_THROW && src_u + 1 < nunits &&
+                         _PyOpcode_Deopt[units[src_u + 1].op.code] == END_SEND)
+                {
+                    /* Multi/set/dict/nested async comprehensions place
+                     * CLEANUP_THROW directly before END_SEND and anchor
+                     * END_ASYNC_FOR's oparg on CLEANUP_THROW. */
+                    end_send_u = src_u + 1;
+                }
+            }
+            if (end_send_u >= 0) {
+                *src_off = src_u * (int)sizeof(_Py_CODEUNIT);
+                *left_off = (src_u + 2) * (int)sizeof(_Py_CODEUNIT);
                 *right_off = next_u * (int)sizeof(_Py_CODEUNIT);
-                *has_not_taken =
-                    (_PyOpcode_Deopt[units[end_send_u + 1].op.code] == NOT_TAKEN);
+                *has_not_taken = (end_send_u + 1 < nunits &&
+                    _PyOpcode_Deopt[units[end_send_u + 1].op.code] == NOT_TAKEN);
                 return true;
             }
             return false;
@@ -1525,15 +1538,17 @@ call_instrumentation_vector_offset(
             return 0;
         }
     }
-    int reported_offset = event_offset(code, instr_offset(frame, arg2), event);
     assert(PyValue_IsNull(args[1]));
     /* A borrowed word: the frame owns the code for the call. */
     args[1] = _borrowed_word(code);
     /* Offsets visible to users are byte offsets into co_code, like those of
      * dis and of the line and exception tables. They are inline ints: no
-     * allocation. */
-    assert(PyValue_IsNull(args[2]));
-    args[2] = PyValue_FromInt64(reported_offset);
+     * allocation. Callers may pre-populate args[2] with an exact bytecode
+     * offset (e.g. END_ASYNC_FOR BRANCH_RIGHT or committed-branch RAISE/UNWIND). */
+    if (PyValue_IsNull(args[2])) {
+        int reported_offset = event_offset(code, instr_offset(frame, arg2), event);
+        args[2] = PyValue_FromInt64(reported_offset);
+    }
     size_t nargsf = (size_t) nargs | PY_VECTORCALL_ARGUMENTS_OFFSET;
     PyValue *callargs = &args[1];
     int err = 0;
@@ -1686,6 +1701,23 @@ Py_NO_INLINE int
 }
 
 Py_NO_INLINE int
+_Py_call_instrumentation_arg_at_offset(
+    PyThreadState *tstate, int event,
+    _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow arg,
+    int reported_offset)
+{
+    PyValue args[4] = {
+        PyValue_NULL,
+        PyValue_NULL,
+        reported_offset >= 0 ? PyValue_FromInt64(reported_offset) : PyValue_NULL,
+        PyValue_XDUP(arg),
+    };
+    int err = call_instrumentation_vector(instr, tstate, event, frame, instr, 3, args);
+    PyValue_XCLOSE(args[3]);
+    return err;
+}
+
+Py_NO_INLINE int
 (_Py_call_instrumentation_2args)(
     PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *instr,
@@ -1823,7 +1855,7 @@ error:
             .exc_slot = event.exc_slot, .handler = event.handler,
             .recipe = event.recipe, .handled = event.handler >= 0,
             .lasti = event.lasti};
-        _PyEval_RecordSourceError(tstate, frame, handler);
+        _PyEval_RecordSourceError(tstate, frame, handler, -1);
         if (frame->frame_obj) {
             frame->frame_obj->f_source_event_error = (int)index;
             frame->frame_obj->f_lineno = event.line;
@@ -1998,25 +2030,44 @@ find_exception_handler_at(PyCodeObject *code, int index)
  * callbacks (BRANCH_LEFT, BRANCH_RIGHT, JUMP, END_ASYNC_FOR, and SEND exit).
  *
  * Matches upstream INSTRUMENTED_JUMP by separating:
- *   1. Exception-handler lookup: always uses the branch/jump destination
- *      (`next`, or the first elided source-only instruction on `(from, to, edge)`),
+ *   1. Exception-handler lookup: uses the branch/jump destination's handler
+ *      (FOR_ITER BRANCH_LEFT targets STORE_FAST i fused into `site`; other
+ *      branches match an elided source event at `dest_bc_off`, else `next`),
  *      even if the callback redirected `frame.f_lineno` before raising.
- *   2. Traceback / frame location: leaves `frame->instr_ptr` untouched at
+ *   2. RAISE / PY_UNWIND monitoring event offset: records `dest_bc_off` so
+ *      RAISE and PY_UNWIND report the destination offset/line.
+ *   3. Traceback / frame location: leaves `frame->instr_ptr` untouched at
  *      the branch/jump source (or at the callback's redirected PC) and does
  *      NOT overwrite `f_source_event_error` / `f_lineno`, so `tb_lineno` and
  *      `tb_frame.f_lineno` report the source (or redirected) line. */
 static void
 record_branch_dest_error_handler(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                                 _PyInstr *site, _PyInstr *next, int edge)
+                                 _PyInstr *site, _PyInstr *next, int edge,
+                                 int event, int dest_bc_off)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
     int from = instr_offset(frame, site);
     int to = dest_offset(frame, next);
+    int base = base_handler(code, from);
+    if (event == PY_MONITORING_EVENT_BRANCH_LEFT &&
+        _PyIR_HandlerFamily[base] == IR_FAMILY_ForIter)
+    {
+        /* FOR_ITER's fallthrough targets the loop variable store fused into
+         * the ForIter word itself; elided source events (e.g. a body-opening
+         * `try:` NOP) and `to` lie past that store in the loop body. */
+        _PyEval_RecordSourceError(tstate, frame,
+                                  find_exception_handler_at(code, from),
+                                  dest_bc_off);
+        return;
+    }
+    int dest_bc_u = dest_bc_off >= 0 ? dest_bc_off / (int)sizeof(_Py_CODEUNIT) : -1;
     _PyIRObservationMap map = observation_map(code);
     for (uint32_t j = 0; j < map.nrecords; j++) {
         _PyIRObservationEvent ev;
         _PyIRObservation_Event(&map, j, &ev);
-        if (ev.from == from && ev.to == to && ev.edge == edge) {
+        if (ev.from == from && ev.to == to && ev.edge == edge &&
+            (dest_bc_u < 0 || ev.offset < 0 || ev.offset == dest_bc_u))
+        {
             _PyExceptionHandler handler = {
                 .exc_slot = ev.exc_slot,
                 .handler = ev.handler,
@@ -2024,11 +2075,12 @@ record_branch_dest_error_handler(PyThreadState *tstate, _PyInterpreterFrame *fra
                 .handled = ev.handler >= 0,
                 .lasti = ev.lasti,
             };
-            _PyEval_RecordSourceError(tstate, frame, handler);
+            _PyEval_RecordSourceError(tstate, frame, handler, dest_bc_off);
             return;
         }
     }
-    _PyEval_RecordSourceError(tstate, frame, find_exception_handler_at(code, to));
+    _PyEval_RecordSourceError(tstate, frame, find_exception_handler_at(code, to),
+                              dest_bc_off);
 }
 
 _PyIRStepResult
@@ -2057,15 +2109,16 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
         int event = kind == _PY_IR_FOR_ITER
             ? PY_MONITORING_EVENT_BRANCH_RIGHT : PY_MONITORING_EVENT_BRANCH_LEFT;
         if (get_tools_for_instruction(code, tstate->interp, from, event)) {
+            int dest_bc = event_dest_offset(code, from, dest_offset(frame, next), event);
             PyValue args[4] = {PyValue_NULL, PyValue_NULL, PyValue_NULL,
-                              PyValue_FromInt64(event_dest_offset(code, from, dest_offset(frame, next), event))};
+                              PyValue_FromInt64(dest_bc)};
             _PyIRObserverSpec context = {frame, site, next, before.generation,
                 event, _PY_IR_OBSERVER_POST_COMMITTED,
                 _PyIR_EDGE_TAKEN, UINT32_MAX};
             if (call_instrumentation_vector_context(
                     site, tstate, event, frame, site, 3, args, &context)) {
                 record_branch_dest_error_handler(tstate, frame, site, next,
-                                                 _PyIR_EDGE_TAKEN);
+                                                 _PyIR_EDGE_TAKEN, event, dest_bc);
                 goto error;
             }
         }
@@ -2122,11 +2175,14 @@ _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     ObserverRedirectState before = observer_redirect_state(frame);
     _PyIRObserverSpec context = {frame, site, next, before.generation,
         event, _PY_IR_OBSERVER_POST_COMMITTED, edge, UINT32_MAX};
+    int dest_bc = event_dest_offset(code, instr_offset(frame, reported_source),
+                                    dest_offset(frame, next), event);
     PyValue args[4] = {PyValue_NULL, PyValue_NULL, PyValue_NULL,
-                      PyValue_FromInt64(event_dest_offset(code, instr_offset(frame, reported_source), dest_offset(frame, next), event))};
+                      PyValue_FromInt64(dest_bc)};
     if (call_instrumentation_vector_context(site, tstate, event, frame,
                                             reported_source, 3, args, &context)) {
-        record_branch_dest_error_handler(tstate, frame, site, next, edge);
+        record_branch_dest_error_handler(tstate, frame, site, next, edge,
+                                         event, dest_bc);
         return (_PyIRObserverResult){-1, frame->instr_ptr};
     }
     if (observer_redirected(frame, before)) {
@@ -2172,16 +2228,29 @@ _PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int base = base_handler(code, offset);
     /* Fused two-opcode branches (compare/contains/truth + conditional jump)
      * have a pending jump event after their Python-reentrant first half
-     * enables monitoring.  For FOR_ITER (has_stop_slot), the fallthrough
-     * (taken == 0) is a single CPython opcode so enabling monitoring inside
-     * __next__ does not retroactively fire BRANCH_LEFT; however, the
-     * exhaustion edge (taken == 1) fuses FOR_ITER + END_FOR + POP_ITER,
-     * where CPython's INSTRUMENTED_POP_ITER fires BRANCH_RIGHT after
-     * tp_iternext / END_FOR enables monitoring. */
-    if (!is_branch(base) || (has_stop_slot(base) && !taken) ||
+     * enables monitoring.  For FOR_ITER, the fallthrough (taken == 0) is a
+     * single CPython opcode so enabling monitoring inside __next__ does not
+     * retroactively fire BRANCH_LEFT; on exhaustion (taken == 1), ROP ForIter
+     * arms fire BRANCH_RIGHT before retiring the pair via _PyRop_ForIterLateExit
+     * and stamp eval_activation->foriter_late_observed_site so we do not
+     * double-fire here, while Method-JIT's custom GenericStep exhaustion path
+     * still synthesizes BRANCH_RIGHT through this switch fallback. */
+    if (!is_branch(base) ||
+        (_PyIR_HandlerFamily[base] == IR_FAMILY_ForIter && !taken) ||
         !is_observed_as(code, offset, _PyIR_OBSERVE_EVENTS))
     {
         return (_PyIRObserverResult){0, next};
+    }
+    if (_PyIR_HandlerFamily[base] == IR_FAMILY_ForIter) {
+        _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
+        if (act != NULL &&
+            act->foriter_late_observed_frame == frame &&
+            act->foriter_late_observed_site == site)
+        {
+            act->foriter_late_observed_frame = NULL;
+            act->foriter_late_observed_site = NULL;
+            return (_PyIRObserverResult){0, next};
+        }
     }
     const _PyIRFormat *fmt = _PyIR_FormatOf(base);
     _PyInstr *expected = taken
@@ -2229,24 +2298,31 @@ _Py_call_instrumentation_jump(
     if (get_tools_for_instruction(code, tstate->interp, site_word, event))
     {
         int to;
+        int src_override = -1;
         int eaf_src, eaf_left, eaf_right;
         bool eaf_has_not_taken = false;
         if (is_end_async_for && event == PY_MONITORING_EVENT_BRANCH_RIGHT &&
             async_for_branch_offsets(code, site_word, &eaf_src, &eaf_left,
                                      &eaf_right, &eaf_has_not_taken))
         {
+            src_override = eaf_src;
             to = eaf_right;
         }
         else {
             to = event_dest_offset(code, instr_offset(frame, src),
                                    dest_offset(frame, dest), event);
         }
-        PyValue args[4] = { PyValue_NULL, PyValue_NULL, PyValue_NULL,
-                            PyValue_FromInt64(to) };
+        PyValue args[4] = {
+            PyValue_NULL,
+            PyValue_NULL,
+            src_override >= 0 ? PyValue_FromInt64(src_override) : PyValue_NULL,
+            PyValue_FromInt64(to),
+        };
         ObserverRedirectState before = observer_redirect_state(frame);
         int err = call_instrumentation_vector(instr, tstate, event, frame, src, 3, args);
         if (err) {
-            record_branch_dest_error_handler(tstate, frame, instr, dest, edge);
+            record_branch_dest_error_handler(tstate, frame, instr, dest, edge,
+                                             event, to);
             return (_PyIRObserverResult){-1, frame->instr_ptr};
         }
         if (observer_redirected(frame, before)) {
@@ -4567,41 +4643,53 @@ error:
     return NULL;
 }
 
-/* The tuple of three word indices of code, as byte offsets into co_code */
-static PyObject *
-int_triple(PyCodeObject *code, int a, int b, int c) {
-    int src = a;
-    a = event_offset(code, src, PY_MONITORING_EVENT_BRANCH_LEFT);
-    b = event_dest_offset(code, src, b, PY_MONITORING_EVENT_BRANCH_LEFT);
-    c = event_dest_offset(code, src, c, PY_MONITORING_EVENT_BRANCH_RIGHT);
-    return make_int_triple(a, b, c);
-}
-
+/* Derive co_branches() directly from immutable bytecode (matching upstream
+ * CPython) so IR lowering and dead-block elimination never hide or distort
+ * static branch metadata. */
 static PyObject *
 branchesiter_next(PyObject *op)
 {
     branchesiterator *bi = branchesiterator_CAST(op);
     PyCodeObject *code = bi->bi_code;
+    const _Py_CODEUNIT *units = _PyCode_CODE(code);
+    int nunits = (int)Py_SIZE(code);
     int offset = bi->bi_offset;
-    while (offset < _PyCode_IRSize(code)) {
-        int handler = base_handler(code, offset);
-        int next_offset = offset + instr_length(code, offset);
-        if (is_branch(handler)) {
-            bi->bi_offset = next_offset;
-            return int_triple(code, offset, next_offset, jump_dest(code, offset));
-        }
-        if (_PyIR_HandlerFamily[handler] == IR_FAMILY_EndAsyncFor) {
-            bi->bi_offset = next_offset;
-            int src_off, left_off, right_off;
-            bool has_not_taken = false;
-            if (async_for_branch_offsets(code, offset, &src_off, &left_off,
-                                         &right_off, &has_not_taken))
-            {
-                return make_int_triple(src_off, left_off, right_off);
+    int oparg = 0;
+    while (offset < nunits) {
+        _Py_CODEUNIT inst = units[offset];
+        int opcode = _PyOpcode_Deopt[inst.op.code];
+        int next_offset = offset + 1 + _PyOpcode_Caches[opcode];
+        switch (opcode) {
+            case EXTENDED_ARG:
+                oparg = (oparg << 8) | inst.op.arg;
+                break;
+            case FOR_ITER: {
+                oparg = (oparg << 8) | inst.op.arg;
+                bi->bi_offset = next_offset;
+                int target = next_offset + oparg + 2; /* Skips END_FOR and POP_ITER */
+                return make_int_triple(offset * 2, next_offset * 2, target * 2);
             }
-            int src_offset = _PyCode_InstrTarget(code, offset);
-            assert(has_left(base_handler(code, src_offset)));
-            return int_triple(code, src_offset, jump_dest(code, src_offset), next_offset);
+            case POP_JUMP_IF_FALSE:
+            case POP_JUMP_IF_TRUE:
+            case POP_JUMP_IF_NONE:
+            case POP_JUMP_IF_NOT_NONE: {
+                oparg = (oparg << 8) | inst.op.arg;
+                int not_taken = next_offset + 1; /* Skip NOT_TAKEN */
+                bi->bi_offset = not_taken;
+                return make_int_triple(offset * 2, not_taken * 2,
+                                       (next_offset + oparg) * 2);
+            }
+            case END_ASYNC_FOR: {
+                oparg = (oparg << 8) | inst.op.arg;
+                int src_offset = next_offset - oparg;
+                bi->bi_offset = next_offset;
+                int not_taken = src_offset + 2;
+                return make_int_triple(src_offset * 2, not_taken * 2,
+                                       next_offset * 2);
+            }
+            default:
+                oparg = 0;
+                break;
         }
         offset = next_offset;
     }
@@ -4640,10 +4728,6 @@ static PyTypeObject _PyBranchesIterator = {
 PyObject *
 _PyInstrumentation_BranchesIterator(PyCodeObject *code)
 {
-    // The branches are those of the IR, which code that has not run lacks
-    if (_PyCode_GetIR(code) == NULL) {
-        return NULL;
-    }
     branchesiterator *bi = (branchesiterator *)PyType_GenericAlloc(&_PyBranchesIterator, 0);
     if (bi == NULL) {
         return NULL;

@@ -1259,8 +1259,10 @@ _PyRop_ArmAdmits(int handler, _PyIRWord word)
 #define ROP_POINT_WithExit_Failed 212
 #define ROP_POINT_Yield_EventFailed 213
 #define ROP_POINT_Yield_Resumed 214
-#define ROP_POINT_YieldFrom_EventFailed 215
-#define ROP_POINT_YieldFrom_Resumed 216
+#define ROP_POINT_Yield_Retire 215
+#define ROP_POINT_YieldFrom_EventFailed 216
+#define ROP_POINT_YieldFrom_Resumed 217
+#define ROP_POINT_YieldFrom_Retire 218
 
 /* How a family's operands sit in its words (Program.encodings): the field
  * kind, the role of a home, the bit offset in the 64-bit-per-word image of
@@ -3172,7 +3174,7 @@ static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {
     [ROP_HANDLER_Retire_Close - ROP_FIRST_HANDLER] = {0, 0},  /* Retire.Close */
 };
 
-static const _PyRopPoint _PyRop_Points[216] = {
+static const _PyRopPoint _PyRop_Points[218] = {
     {"Add.AllocFailed", ROP_FAMILY_Add, 1, 0, 0, 1, (1 << 1) | (1 << 2), 0, 0},
     {"Add.Done", ROP_FAMILY_Add, 2, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
     {"Add.Entered", ROP_FAMILY_Add, 3, 1, 1, 0, (1 << 2) | (1 << 1), 0, 0},
@@ -3387,8 +3389,10 @@ static const _PyRopPoint _PyRop_Points[216] = {
     {"WithExit.Failed", ROP_FAMILY_WithExit, 212, 0, 0, 1, (1 << 1) | (1 << 2) | (1 << 3), 0, 0},
     {"Yield.EventFailed", ROP_FAMILY_Yield, 213, 0, 0, 1, (1 << 0), 0, 0},
     {"Yield.Resumed", ROP_FAMILY_Yield, 214, 0, 1, 0, 0, (1 << 0), (1 << 1)},
-    {"YieldFrom.EventFailed", ROP_FAMILY_YieldFrom, 215, 0, 0, 1, (1 << 0), 0, 0},
-    {"YieldFrom.Resumed", ROP_FAMILY_YieldFrom, 216, 0, 1, 0, 0, (1 << 0), (1 << 1)},
+    {"Yield.Retire", ROP_FAMILY_Yield, 215, 0, 0, 0, 0, (1 << 0), 0},
+    {"YieldFrom.EventFailed", ROP_FAMILY_YieldFrom, 216, 0, 0, 1, (1 << 0), 0, 0},
+    {"YieldFrom.Resumed", ROP_FAMILY_YieldFrom, 217, 0, 1, 0, 0, (1 << 0), (1 << 1)},
+    {"YieldFrom.Retire", ROP_FAMILY_YieldFrom, 218, 0, 0, 0, 0, (1 << 0), 0},
 };
 
 /* Static selection (rop_catalog.Select): the members of each dimension */

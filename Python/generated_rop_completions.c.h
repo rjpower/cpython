@@ -157,28 +157,35 @@ _PyRop_Complete_ForIter_Complete(
     _PyIRWord *const this_instr = site;
     (void)this_instr;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
+    int ret1;
     PyValue rcv;
     PyValue own_pair_cursor = PyValue_NULL;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
     PyValue v;
     v = ir_value;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    ret1 = _PyRop_Extern(0, "frame.ForIterLateExit", _PyRop_ForIterLateExit(tstate, frame, this_instr, a0, v));
+    ROP_LEAF_DRAIN();
+    if (Py_UNLIKELY(ret1 > 0)) {
+        goto rop_ForIter_Complete_ExitMoved;
+    }
+    if (Py_UNLIKELY(ret1 < 0)) {
+        goto rop_ForIter_Complete_ExitEventFailed;
+    }
     rcv = IR_HOME_TAKE(home_pair_receiver, B, 0);
     _PyRop_Extern(0, "own.CloseCompletedReceiver", _PyRop_CloseCompletedReceiver(rcv));
     ROP_LEAF_DRAIN();
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
     ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Complete_Tail0_0);
-    ROP_TAIL_CLOSE(v, rop_ForIter_Complete_Tail0_1);
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_Complete_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_pair_cursor);
-    goto rop_ForIter_Complete_Tail0_Rest1;
-    rop_ForIter_Complete_Tail0_1:
-    ROP_TAIL_PARK_FIRST(v);
-    goto rop_ForIter_Complete_Tail0_Rest2;
-    rop_ForIter_Complete_Tail0_Rest1:
-    ROP_TAIL_PARK(v);
-    rop_ForIter_Complete_Tail0_Rest2:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_ForIter_Complete_ExitEventFailed:
+    PROCESS_ERROR_AT(RAISE, 94, frame->instr_ptr);
+    rop_ForIter_Complete_ExitMoved:
+    IR_REDIRECT();
 }
 
 static Py_NO_INLINE int

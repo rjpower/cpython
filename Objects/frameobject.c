@@ -6,6 +6,7 @@
 #include "pycore_code.h"          // CO_FAST_LOCAL
 #include "pycore_dict.h"          // _PyDict_LoadBuiltinsFromGlobals()
 #include "pycore_descrobject.h"   // _Py_VALUE_GETTER()
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_frame.h"         // PyFrameObject
 #include "pycore_frame_jump.h"    // _PyFrameJump_Plan()
 #include "pycore_function.h"      // _PyFunction_FromConstructor()
@@ -1442,11 +1443,14 @@ marklines(PyCodeObject *code, int len)
     }
 
     // The line table counts the code units of co_code; a line starts at the
-    // first word of its first instruction that has one
+    // first live IR word that actually belongs to that line (ignoring dead
+    // bytecode blocks dropped during register-IR lowering).
     while (_PyLineTable_NextAddressRange(&bounds)) {
         if (bounds.ar_line != last_line && bounds.ar_line != -1) {
             int word = _PyCode_OffsetWord(code, bounds.ar_start);
-            if (word < len) {
+            if (word >= 0 && word < len &&
+                PyCode_Addr2Line(code, _PyCode_WordOffset(code, word)) == bounds.ar_line)
+            {
                 linestarts[word] = bounds.ar_line;
             }
             last_line = bounds.ar_line;
@@ -1455,13 +1459,23 @@ marklines(PyCodeObject *code, int len)
     return linestarts;
 }
 
+/* Resolve the requested f_lineno against immutable bytecode (co_linetable),
+ * matching upstream CPython's marklines() + first_line_not_before().  Dead
+ * blocks dropped by register-IR lowering still have their bytecode lines so a
+ * jump into a dead except/finally handler is never rounded up to a later line. */
 static int
-first_line_not_before(int *lines, int len, int line)
+first_line_not_before_bytecode(PyCodeObject *code, int line)
 {
+    PyCodeAddressRange bounds;
+    _PyCode_InitAddressRange(code, &bounds);
+    int last_line = -1;
     int result = INT_MAX;
-    for (int i = 0; i < len; i++) {
-        if (lines[i] < result && lines[i] >= line) {
-            result = lines[i];
+    while (_PyLineTable_NextAddressRange(&bounds)) {
+        if (bounds.ar_line != last_line && bounds.ar_line != -1) {
+            if (bounds.ar_line >= line && bounds.ar_line < result) {
+                result = bounds.ar_line;
+            }
+            last_line = bounds.ar_line;
         }
     }
     if (result == INT_MAX) {
@@ -1591,11 +1605,13 @@ frame_bc_compatible_stack(int64_t from_stack, int64_t to_stack)
 
 static int
 frame_preferred_bytecode_target(PyCodeObject *code, int current, int bc_cur,
-                                bool has_source_event, int new_lineno,
-                                bool *bc_analyzed, int *bc_landing_out)
+                                bool anchor_exact_bc, int new_lineno,
+                                bool *bc_analyzed, int *bc_landing_out,
+                                bool *upstream_accepted_out)
 {
     *bc_analyzed = false;
     *bc_landing_out = -1;
+    *upstream_accepted_out = false;
     int bc_len = (int)Py_SIZE(code);
     if (bc_len <= 0 || bc_cur < 0 || bc_cur >= bc_len) {
         return -1;
@@ -1886,8 +1902,11 @@ frame_preferred_bytecode_target(PyCodeObject *code, int current, int bc_cur,
      * LOAD_FAST_BORROW before LOAD_ATTR), leaving bc_cur inside the line at a
      * deeper stack than the statement's line start.  Walk back ONLY across
      * elided bytecode instructions that map to the same IR word `current` and
-     * do not cross a control-flow join (e.g. FOR_ITER backedge target). */
-    if (!has_source_event) {
+     * do not cross a control-flow join (e.g. FOR_ITER backedge target).
+     * Skip the walk-back when `anchor_exact_bc` is set (source-only LINE
+     * callbacks and PY_YIELD, whose semantic bytecode offset is YIELD_VALUE
+     * with the yielded operand already on the evaluation stack). */
+    if (!anchor_exact_bc) {
         while (bc_cur > 0 && bc_lines[bc_cur] < 0 && !is_target[bc_cur]) {
             int prev = prev_inst[bc_cur];
             if (prev < 0 ||
@@ -1913,6 +1932,7 @@ frame_preferred_bytecode_target(PyCodeObject *code, int current, int bc_cur,
             }
         }
         if (bc_best >= 0) {
+            *upstream_accepted_out = true;
             int bc_target = bc_best;
             if (_PyOpcode_Deopt[units[bc_target].op.code] == END_FOR) {
                 bc_target++;
@@ -1926,8 +1946,27 @@ frame_preferred_bytecode_target(PyCodeObject *code, int current, int bc_cur,
                 if (bc_target != bc_best) {
                     *bc_landing_out = bc_target;
                 }
-                best_word = _PyCode_OffsetWord(
+                int candidate = _PyCode_OffsetWord(
                     code, bc_target * (int)sizeof(_Py_CODEUNIT));
+                int ir_len = (int)_PyCode_IRSize(code);
+                if (candidate >= 0 && candidate < ir_len) {
+                    bool maps_to_line = (bc_target != bc_best) ||
+                        PyCode_Addr2Line(code, _PyCode_WordOffset(code, candidate)) == new_lineno;
+                    if (!maps_to_line) {
+                        _PyIRObservationMap obs = _PyIRObservation_Stored(code);
+                        for (uint32_t j = 0; j < obs.nrecords; j++) {
+                            _PyIRObservationEvent ev;
+                            _PyIRObservation_Event(&obs, j, &ev);
+                            if (ev.to == candidate && ev.line == new_lineno) {
+                                maps_to_line = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (maps_to_line) {
+                        best_word = candidate;
+                    }
+                }
             }
         }
     }
@@ -2053,17 +2092,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
 
     int requested_line = new_lineno;
-    new_lineno = first_line_not_before(lines, len, requested_line);
+    new_lineno = first_line_not_before_bytecode(code, requested_line);
     _PyIRObservationMap source = _PyIRObservation_Stored(code);
-    for (uint32_t j = 0; j < source.nrecords; j++) {
-        _PyIRObservationEvent event;
-        _PyIRObservation_Event(&source, j, &event);
-        if (event.line >= 0 && event.line >= requested_line &&
-            (new_lineno < 0 || event.line < new_lineno))
-        {
-            new_lineno = event.line;
-        }
-    }
     if (new_lineno < 0) {
         PyErr_Format(PyExc_ValueError,
                     "line %d comes after the current code block",
@@ -2172,13 +2202,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         return -1;
     }
     int bound = _PyFrameJump_BindStoppedState(self, &analysis, &phase);
-    if (bound <= 0) {
+    if (bound < 0) {
         _PyFrameJump_AnalysisClear(&analysis);
         PyMem_Free(lines);
-        if (bound == 0) {
-            PyErr_SetString(PyExc_ValueError,
-                            "jump requires an incoming temporary register owner");
-        }
         return -1;
     }
     plan.stride = analysis.stride;
@@ -2240,12 +2266,38 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                 bc_cur = cur_event.offset;
             }
         }
+        else if (what_event == PY_MONITORING_EVENT_PY_YIELD) {
+            /* Anchor PY_YIELD on the YIELD_VALUE bytecode instruction inside
+             * the fused yield word so start_stack includes the yielded operand. */
+            int bc_len = (int)Py_SIZE(code);
+            int next_w = current + _PyIR_WordLength(_PyCode_IRWords(code)[current]);
+            int span_end = (next_w < len)
+                ? (_PyCode_WordOffset(code, next_w) / (int)sizeof(_Py_CODEUNIT))
+                : bc_len;
+            if (span_end > bc_len) {
+                span_end = bc_len;
+            }
+            const _Py_CODEUNIT *units = _PyCode_CODE(code);
+            for (int u = bc_cur; u < span_end; ) {
+                int op = _PyOpcode_Deopt[units[u].op.code];
+                if (op == YIELD_VALUE) {
+                    bc_cur = u;
+                    break;
+                }
+                u += 1 + _PyOpcode_Caches[op];
+            }
+        }
         bool bc_analyzed = false;
+        bool bc_upstream_ok = false;
+        bool anchor_exact = (self->f_source_event >= 0) ||
+                            (what_event == PY_MONITORING_EVENT_PY_YIELD);
         int preferred = frame_preferred_bytecode_target(
-            code, current, bc_cur, self->f_source_event >= 0, new_lineno,
-            &bc_analyzed, &bc_landing);
-        if (bc_analyzed && preferred >= 0 && preferred < len) {
+            code, current, bc_cur, anchor_exact, new_lineno,
+            &bc_analyzed, &bc_landing, &bc_upstream_ok);
+        if (bc_upstream_ok) {
             upstream_accepted = true;
+        }
+        if (bound > 0 && bc_analyzed && preferred >= 0 && preferred < len) {
             recipe = _PyFrameJump_Plan(self->f_frame, current, preferred,
                                        &analysis, phase, &plan);
             if (recipe > 0) {
@@ -2396,7 +2448,22 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     PyMem_Free(restored_values);
     _PyFrameJump_PlanClear(&plan);
-    /* Commit the continuation before any closing callback */
+    /* Close detached surplus owners before publishing the destination PC /
+     * f_lineno so any destructor (__del__) observes the source line (matching
+     * upstream CPython's stack pop before instr_ptr update).  All surplus
+     * owners are already detached from frame->slots above. */
+    for (int i = 0; i < nretired; i++) {
+        PyValue value = retired[i];
+        retired[i] = PyValue_NULL;
+        _PyValue_XCloseDraining(value);
+    }
+    PyMem_Free(retired);
+    if (self->f_frame != frame ||
+        self->f_lineno_generation != before_generation)
+    {
+        return 0;
+    }
+    /* Publish the new continuation. */
     self->f_lineno_generation++;
     bool landing_differs =
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, best_addr)) != new_lineno;
@@ -2435,14 +2502,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_source_event_error = -1;
     self->f_frame->instr_ptr = self->f_frame->return_pc;
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
-    /* All surplus owners are detached before the first callback. A nested
-     * redirect can now install new owners without later closes clearing them. */
-    for (int i = 0; i < nretired; i++) {
-        PyValue value = retired[i];
-        retired[i] = PyValue_NULL;
-        PyValue_XCLOSE(value);
-    }
-    PyMem_Free(retired);
     return 0;
 }
 

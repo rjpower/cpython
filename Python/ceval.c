@@ -1490,8 +1490,10 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
         int has_source = activation != NULL && activation->source_error_frame == frame;
         _PyExceptionHandler source = {0};
+        int source_event_offset = -1;
         if (has_source) {
             source = activation->source_error_handler;
+            source_event_offset = activation->source_error_offset;
         }
         if (ingress == _PyIR_ERROR_INGRESS_THROW) {
             monitor_throw(tstate, frame, origin + 1);
@@ -1542,7 +1544,16 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyTraceBack_Here(f);
                 }
             }
-            _PyEval_MonitorRaise(tstate, frame, origin);
+            if (source_event_offset >= 0) {
+                if (!no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_RAISE)) {
+                    do_monitor_exc_at_offset(tstate, frame, origin,
+                                             PY_MONITORING_EVENT_RAISE,
+                                             source_event_offset);
+                }
+            }
+            else {
+                _PyEval_MonitorRaise(tstate, frame, origin);
+            }
         }
 #ifndef Py_GIL_DISABLED
     after_tb_and_monitor_raise:
@@ -1590,7 +1601,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * stack */
         _PyFinalizerQueue_DrainPending(tstate);
         if (!exiting) {
-            monitor_unwind(tstate, frame, origin);
+            monitor_unwind_at(tstate, frame, origin, source_event_offset);
         }
         if (ingress != _PyIR_ERROR_INGRESS_EXIT_NOTRACE) {
             DTRACE_FUNCTION_RETURN();
@@ -1639,11 +1650,12 @@ ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 
 void
 _PyEval_RecordSourceError(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                          _PyExceptionHandler handler)
+                          _PyExceptionHandler handler, int event_offset)
 {
     _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
     assert(activation != NULL);
     activation->source_error_handler = handler;
+    activation->source_error_offset = event_offset;
     activation->source_error_frame = frame;
 }
 
@@ -1655,6 +1667,7 @@ _PyEval_InvalidateSourceErrors(PyThreadState *tstate, _PyInterpreterFrame *frame
         if (activation->source_error_frame == frame) {
             activation->source_error_frame = NULL;
             activation->source_error_handler = (_PyExceptionHandler){0};
+            activation->source_error_offset = -1;
         }
     }
 }

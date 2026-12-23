@@ -65,10 +65,13 @@ typedef enum {
     _PyJIT_RECOMP_DENY    = 0, /* keep executing / accumulating evidence */
     _PyJIT_RECOMP_ALLOW   = 1, /* approved: caller may stale/promote */
     _PyJIT_RECOMP_SILENCE = 2, /* capped or unrepairable: stop polling */
+    _PyJIT_RECOMP_DEMOTE  = 3, /* sustained high-exit unit: unpublish/demote */
 } _PyJitRecompileAction;
 
-#define _PyJIT_RECOMP_F_DEOPT      1u /* SPEC_UPGRADE: backward deopt */
-#define _PyJIT_RECOMP_F_REPAIRABLE 2u /* INTERPRET_REPAIR: unlowered or arm-drifted */
+#define _PyJIT_RECOMP_F_DEOPT        1u /* SPEC_UPGRADE: backward deopt */
+#define _PyJIT_RECOMP_F_REPAIRABLE   2u /* INTERPRET_REPAIR: unlowered or arm-drifted */
+#define _PyJIT_RECOMP_F_HAS_TRACE    4u /* unit currently hosts an active Trace-JIT loop */
+#define _PyJIT_RECOMP_F_INLINED_MISS 8u /* MISS_REPAIR: attributed from inlined callee */
 
 typedef struct {
     uint32_t word_idx;      /* triggering word index, or UINT32_MAX if N/A */
@@ -160,6 +163,9 @@ extern _PyJitRecompileAction _PyJitPolicy_RequestRecompile(
     _PyJitRecompileReason reason,
     const _PyJitRecompileRequest *req,
     int32_t *backoff_out);
+
+/* Initialize per-interpreter spend accounting and process-age clock anchor. */
+extern void _PyJitPolicy_InitInterpreter(const PyInterpreterState *interp);
 
 /* Release per-interpreter spend accounting slot during interpreter shutdown. */
 extern void _PyJitPolicy_FiniInterpreter(const PyInterpreterState *interp);

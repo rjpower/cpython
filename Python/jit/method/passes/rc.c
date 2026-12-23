@@ -3671,7 +3671,7 @@ mj_rc_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
     int cfg_changed = 0;
     while (qh < qt) {
         uint32_t u = q[qh++];
-        if (m->blocks[u].py_word >= 0 &&
+        if ((m->blocks[u].py_word >= 0 || mj_block_is_ext_entry(m, u)) &&
             mj_cfg_mark_no_ext_entry(m, (int32_t)u))
         {
             cfg_changed = 1;

@@ -1732,29 +1732,38 @@ _PyMethodCfg_WordIsExtEntry(const MJMethod *m, uint32_t w)
     return w == 0 || !m->blocks[eb].no_ext_entry;
 }
 
-int
-_PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid)
+int32_t
+_PyMethodCfg_EntryWordOfBlock(const MJMethod *m, uint32_t bid)
 {
     if (bid >= m->nblocks) {
-        return 0;
+        return -1;
     }
     const MJBlock *b = &m->blocks[bid];
     if (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords) {
         uint32_t w = (uint32_t)b->py_word;
-        if (m->winfo[w].entry_block == (int32_t)bid &&
-            _PyMethodCfg_WordIsExtEntry(m, w))
+        if (m->winfo[w].is_head && m->winfo[w].lowered &&
+            m->winfo[w].ebb_head == w &&
+            m->winfo[w].entry_block == (int32_t)bid)
         {
-            return 1;
+            return (int32_t)w;
         }
     }
     for (uint32_t w = 0; w < m->nwords; w++) {
-        if (m->winfo[w].entry_block == (int32_t)bid &&
-            _PyMethodCfg_WordIsExtEntry(m, w))
+        if (m->winfo[w].is_head && m->winfo[w].lowered &&
+            m->winfo[w].ebb_head == w &&
+            m->winfo[w].entry_block == (int32_t)bid)
         {
-            return 1;
+            return (int32_t)w;
         }
     }
-    return 0;
+    return -1;
+}
+
+int
+_PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid)
+{
+    int32_t w = _PyMethodCfg_EntryWordOfBlock(m, bid);
+    return (w >= 0) && _PyMethodCfg_WordIsExtEntry(m, (uint32_t)w);
 }
 
 void

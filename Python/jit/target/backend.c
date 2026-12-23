@@ -2978,8 +2978,9 @@ const _PyTraceCSig _PyMethodTarget_BoxTuple2Sig = {
     {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(8, 0), _PyTRACE_CS_INT(8, 0)}
 };
 const _PyTraceCSig _PyMethodTarget_FastDrainSig = {
-    3, 1, {_PyTRACE_CS_INT(4, 1)},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR}
+    5, 1, {_PyTRACE_CS_INT(4, 1)},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_PTR,
+     _PyTRACE_CS_PTR, _PyTRACE_CS_INT(4, 0)}
 };
 
 uint32_t

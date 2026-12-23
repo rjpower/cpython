@@ -1490,41 +1490,6 @@ _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr, int64_t byte_off,
     (void)ebb_emit_node(be, _PyJitB_mem_Store32(base_ptr, val, byte_off), _PyJIT_REP_NONE);
 }
 
-int
-_PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w)
-{
-    MJMethod *m = be->m;
-    int32_t drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
-    int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, ret_w);
-    if (drain_bid < 0 || interp_next < 0) {
-        return -1;
-    }
-    _PyJitRef tstate = _PyMethodJit_BeThread(be);
-    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
-        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
-    _PyJitRef pend = ebb_emit_node(
-        be,
-        _PyJitB_arith_And(
-            brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)_PY_FINALIZERS_PENDING_BIT)),
-        _PyJIT_REP_I64);
-    _PyJitRef quiet = ebb_emit_node(
-        be, _PyJitB_arith_Eq(pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)),
-        _PyJIT_REP_BOOL);
-    if (_PyMethodJit_BeEmitGuard(be, quiet, drain_bid) < 0) {
-        return -1;
-    }
-
-    MJBlockEmit dbe;
-    _PyMethodJit_BeInit(&dbe, m, drain_bid, ret_w, MJ_FRAME_LIVE, NULL);
-    _PyMethodJit_BePublishIp(&dbe);
-    (void)ebb_emit_node(
-        &dbe, _PyJitB_frame_DrainFinalizers(_PyMethodJit_BeThread(&dbe)),
-        _PyJIT_REP_NONE);
-    m->blocks[drain_bid].term = MJ_TERM_JUMP;
-    m->blocks[drain_bid].succ[0] = interp_next;
-    return m->failed ? -1 : 0;
-}
-
 /* Guard strict datastack headroom matching _PyThreadState_HasStackSpace():
  * `need_bytes < (datastack_limit - datastack_top)`, preserving the strict
  * `datastack_top < datastack_limit` invariant after pushing the callee frame. */

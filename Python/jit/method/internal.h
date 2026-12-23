@@ -645,6 +645,19 @@ typedef struct MJUnitAnnot {
     MJSpanAnnot  *spans;    /* PyMem_RawMalloc */
 } MJUnitAnnot;
 
+/* Compact runtime descriptor of an expanded virtual iterator loop stored on
+ * MJUnitMeta so cold observer-switch fences inside viter loops can materialize
+ * only the active virtual iterators on exit to the interpreter. */
+typedef struct {
+    uint8_t kind;            /* MJVirtualIterKind */
+    uint8_t has_const_start;
+    uint8_t slice_open_stop;
+    int16_t it_slot;
+    int16_t cur_slot;
+    int64_t const_start;
+    int64_t const_stop;
+} MJViterDesc;
+
 /* Attached to unit->method_meta for diversion on word specialization changes */
 typedef struct {
     uint32_t nwords;
@@ -656,6 +669,8 @@ typedef struct {
     MJMatChain *mat_chains;     // nested Mode-1 materialization chains (or NULL)
     MJCallPatchSite *call_sites;// outgoing direct call rel32 patch sites (or NULL)
     uint32_t ncall_sites;
+    MJViterDesc *viters;        // expanded virtual-iterator descriptors (or NULL)
+    uint8_t nviters;
     uint32_t pea_tuples_sunk;   // non-escaping temp tuples sunk by PEA
     uint32_t dead_stores_elided;
     uint32_t const_guards_folded;
@@ -663,6 +678,9 @@ typedef struct {
     uint32_t rc_ops_elided;
     MJUnitAnnot *annot;         // opt-in native compiler annotations (NULL unless PYTHON_JIT_ANNOTATE=1)
 } MJUnitMeta;
+
+extern int _PyMethodRuntime_MaterializeViter(PyValue *slots,
+                                             const MJViterDesc *vl);
 
 typedef enum {
     MJ_VITER_ROLE_NONE = 0,
@@ -1814,6 +1832,7 @@ typedef enum {
 } MJReachView;
 
 extern int _PyMethodCfg_WordIsExtEntry(const MJMethod *m, uint32_t w);
+extern int32_t _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, uint32_t bid);
 extern int _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid);
 extern void _PyMethodCfg_CollectExtEntries(const MJMethod *m, uint8_t *out_ext,
                                            uint32_t nb);
@@ -1824,6 +1843,12 @@ static inline int
 mj_word_is_ext_entry(const MJMethod *m, uint32_t w)
 {
     return _PyMethodCfg_WordIsExtEntry(m, w);
+}
+
+static inline int32_t
+mj_cfg_entry_word_of_block(const MJMethod *m, uint32_t bid)
+{
+    return _PyMethodCfg_EntryWordOfBlock(m, bid);
 }
 
 static inline int

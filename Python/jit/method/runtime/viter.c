@@ -314,6 +314,83 @@ _PyMethodRuntime_ViterMaterializeSlice(PyValueBorrow seq_v, const PyValue *args,
     return PyValue_FromObjectSteal(it);
 }
 
+int
+_PyMethodRuntime_MaterializeViter(PyValue *slots, const MJViterDesc *vl)
+{
+    if (vl == NULL || vl->kind == MJ_VITER_NONE) {
+        return 0;
+    }
+    PyValueBorrow cur = PyValue_Borrow(slots[vl->cur_slot]);
+    if (!PyValue_IsTaggedIndex(cur)) {
+        return 0;
+    }
+    int64_t raw = (int64_t)PyValue_UntagIndex(cur);
+    if ((raw >> 46) != 1) {
+        return 0;
+    }
+    PyValueBorrow seq_v = PyValue_Borrow(slots[vl->it_slot]);
+    int uses_pair = (vl->kind == MJ_VITER_ZIP2 ||
+                     (vl->kind == MJ_VITER_ENUM && !vl->has_const_start));
+    if (uses_pair) {
+        if (!PyValue_IsObject(seq_v)) {
+            return 0;
+        }
+        PyObject *obj = PyValue_AsKnownObjectBorrow(seq_v);
+        if (!PyTuple_CheckExact(obj) || PyTuple_GET_SIZE(obj) != 2) {
+            return 0;
+        }
+    }
+    int64_t idx = raw & MJ_VITER_IDX_MASK;
+    PyValue mat = PyValue_NULL;
+    if (vl->kind == MJ_VITER_ENUM) {
+        PyValueBorrow enum_seq = vl->has_const_start
+            ? seq_v
+            : PyTuple_GET_VALUE(PyValue_AsKnownObjectBorrow(seq_v), 0);
+        PyValue args[2];
+        _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(idx)));
+        _PyValue_WindowPut(&args[1], vl->has_const_start
+            ? PyValue_Borrow(PyValue_FromInlineInt(vl->const_start))
+            : PyTuple_GET_VALUE(PyValue_AsKnownObjectBorrow(seq_v), 1));
+        mat = _PyMethodRuntime_ViterMaterializeEnum(enum_seq, args, 2, NULL);
+    }
+    else if (vl->kind == MJ_VITER_ZIP2) {
+        PyValue args[1];
+        _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(idx)));
+        mat = _PyMethodRuntime_ViterMaterializeZip2(seq_v, args, 1, NULL);
+    }
+    else if (vl->kind == MJ_VITER_ADJ_ZIP ||
+             vl->kind == MJ_VITER_ENUM_ADJ_ZIP)
+    {
+        PyValue args[2];
+        _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(idx)));
+        _PyValue_WindowPut(&args[1], PyValue_Borrow(PyValue_FromInlineInt(
+            vl->kind == MJ_VITER_ENUM_ADJ_ZIP ? 1 : 0)));
+        mat = _PyMethodRuntime_ViterMaterializeAdjZip(seq_v, args, 2, NULL);
+    }
+    else {
+        PyValue args[3];
+        _PyValue_WindowPut(&args[0], PyValue_Borrow(PyValue_FromInlineInt(raw)));
+        _PyValue_WindowPut(&args[1], PyValue_Borrow(PyValue_FromInlineInt(vl->const_stop)));
+        _PyValue_WindowPut(&args[2], PyValue_Borrow(PyValue_FromInlineInt(vl->slice_open_stop)));
+        mat = _PyMethodRuntime_ViterMaterializeSlice(seq_v, args, 3, NULL);
+    }
+    if (PyValue_IsNull(mat)) {
+        return -1;
+    }
+    slots[vl->cur_slot] = PyValue_NULL;
+    PyValue_XSETREF(slots[vl->it_slot], mat);
+    return 0;
+}
+
+#else
+
+int
+_PyMethodRuntime_MaterializeViter(PyValue *slots, const MJViterDesc *vl)
+{
+    (void)slots;
+    (void)vl;
+    return 0;
+}
 
 #endif
 

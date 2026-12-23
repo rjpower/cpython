@@ -597,12 +597,22 @@ call_poly_count(const _PyFbPoly *poly)
     return count;
 }
 
+/* Commit a staged specialized call payload into a live entry only after
+ * classification has selected a concrete specialized arm.  Returning
+ * *_CASE_OTHER leaves the existing live entry payload untouched so the
+ * site's currently installed arm never observes a half-zeroed entry. */
+static inline void
+call_commit_fb(_PyFbCall *fb, const _PyFbCall *staged)
+{
+    memcpy(&fb->h + 1, &staged->h + 1, _PyFbCall_SPECIALISED_SIZE);
+}
+
 /* Promote a monomorphic or polymorphic exact call site to Call.PolyExact
  * (2..FB_POLY_SIZE distinct exact Python targets) once alternation is proven,
  * or transition to FB_MEGA once a 5th distinct target is observed. */
 static int
-call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
-                  uint32_t prev_ver, uint32_t prev_tp_ver,
+call_poly_promote(_PyInstr *site, _PyFbCall *fb, const _PyFbCall *staged,
+                  int cur_arm, uint32_t prev_ver, uint32_t prev_tp_ver,
                   const _PyFbCallee *prev_callee, int result)
 {
     if (fb->h.state == FB_MEGA) {
@@ -611,7 +621,7 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
     uint16_t new_handler = (result == CALL_CASE_EXACT)
         ? ROP_HANDLER_Call_Exact : ROP_HANDLER_Call_BoundExact;
     if (cur_arm == ROP_HANDLER_Call_Exact || cur_arm == ROP_HANDLER_Call_BoundExact) {
-        if (prev_ver == 0 || (fb->func_version == prev_ver && new_handler == cur_arm)) {
+        if (prev_ver == 0 || (staged->func_version == prev_ver && new_handler == cur_arm)) {
             return result;
         }
         _PyFbPoly *poly = fb->h.poly != 0
@@ -620,17 +630,19 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
         if (poly == NULL) {
             return result;
         }
-        bool bounced = call_poly_contains(poly, fb->func_version, new_handler);
+        bool bounced = call_poly_contains(poly, staged->func_version, new_handler);
         if (!call_poly_upsert(poly, prev_ver, prev_tp_ver,
                               (uint16_t)cur_arm, prev_callee) ||
-            !call_poly_upsert(poly, fb->func_version, fb->callable_type_version,
-                              new_handler, &fb->callee))
+            !call_poly_upsert(poly, staged->func_version, staged->callable_type_version,
+                              new_handler, &staged->callee))
         {
             fb->h.state = FB_MEGA;
-            if (fb->h.prior == ROP_HANDLER_Call_Exact) {
+            if (fb->h.prior == ROP_HANDLER_Call_Exact && result == CALL_CASE_EXACT) {
                 return CALL_CASE_EXACT;
             }
-            if (fb->h.prior == ROP_HANDLER_Call_BoundExact) {
+            if (fb->h.prior == ROP_HANDLER_Call_BoundExact &&
+                result == CALL_CASE_BOUND_EXACT)
+            {
                 return CALL_CASE_BOUND_EXACT;
             }
             set_counter(&fb->h, initial_unreachable_backoff_counter());
@@ -648,25 +660,27 @@ call_poly_promote(_PyInstr *site, _PyFbCall *fb, int cur_arm,
     }
     if (cur_arm == ROP_HANDLER_Call_PolyExact && fb->h.poly != 0) {
         _PyFbPoly *poly = _PyFb_PolyOf(_PySpec_FbBlock(site), &fb->h);
-        if (call_poly_upsert(poly, fb->func_version, fb->callable_type_version,
-                             new_handler, &fb->callee))
+        if (call_poly_upsert(poly, staged->func_version, staged->callable_type_version,
+                             new_handler, &staged->callee))
         {
             fb->h.state = FB_POLY;
             return CALL_CASE_POLY_EXACT;
         }
         /* 5th distinct exact target: transition to megamorphic generic arm. */
         fb->h.state = FB_MEGA;
-        if (fb->h.prior == ROP_HANDLER_Call_Exact) {
+        if (fb->h.prior == ROP_HANDLER_Call_Exact && result == CALL_CASE_EXACT) {
             return CALL_CASE_EXACT;
         }
-        if (fb->h.prior == ROP_HANDLER_Call_BoundExact) {
+        if (fb->h.prior == ROP_HANDLER_Call_BoundExact &&
+            result == CALL_CASE_BOUND_EXACT)
+        {
             return CALL_CASE_BOUND_EXACT;
         }
         set_counter(&fb->h, initial_unreachable_backoff_counter());
         (void)set_opcode(site, ROP_HANDLER_Call_Generic);
         return CALL_CASE_OTHER;
     }
-    if (fb->h.prior == ROP_HANDLER_Call_PolyExact) {
+    if (fb->h.prior == ROP_HANDLER_Call_PolyExact && fb->h.poly != 0) {
         return CALL_CASE_POLY_EXACT;
     }
     return result;
@@ -684,7 +698,8 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
     uint32_t prev_ver = fb->func_version;
     uint32_t prev_tp_ver = fb->callable_type_version;
     _PyFbCallee prev_callee = fb->callee;
-    memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
+    _PyFbCall staged;
+    memset(&staged, 0, sizeof(staged));
     _PyIRWord word = head[0];
     // The arguments the callee receives, a self that is present among them
     int self_slot = (word & IR_F_NO_SELF) == 0;
@@ -692,61 +707,74 @@ _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         _PyFrame_Slots(current_frame())[_PyIR_CallOperand(head, 0)]);
     int nargs = (int)IR_C(word) - (self_slot && !self_present);
     PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
-    fb->callable_type_version = fb_type_version(Py_TYPE(callable));
+    staged.callable_type_version = fb_type_version(Py_TYPE(callable));
+    int chosen = CALL_CASE_OTHER;
     if (PyFunction_Check(callable)) {
         PyFunctionObject *func = (PyFunctionObject *)callable;
-        if (call_classify_function(fb, func, nargs, false)) {
-            call_record_operands(fb, nargs, self_slot, self_present);
-            return call_poly_promote(site, fb, cur_arm, prev_ver, prev_tp_ver,
-                                     &prev_callee, CALL_CASE_EXACT);
+        if (call_classify_function(&staged, func, nargs, false)) {
+            call_record_operands(&staged, nargs, self_slot, self_present);
+            assert(staged.func_version != FUNC_VERSION_UNSET &&
+                   staged.callee.exec != NULL);
+            chosen = call_poly_promote(site, fb, &staged, cur_arm,
+                                       prev_ver, prev_tp_ver,
+                                       &prev_callee, CALL_CASE_EXACT);
         }
-        if (call_classify_function(fb, func, nargs, true)) {
-            call_record_operands(fb, nargs, self_slot, self_present);
-            return CALL_CASE_GENERATOR;
+        else if (call_classify_function(&staged, func, nargs, true)) {
+            call_record_operands(&staged, nargs, self_slot, self_present);
+            assert(staged.func_version != FUNC_VERSION_UNSET &&
+                   staged.callee.exec != NULL);
+            chosen = CALL_CASE_GENERATOR;
         }
-        if (!call_classify_plan(fb, func, nargs, self_slot && !self_present)) {
-            return CALL_CASE_OTHER;
+        else if (call_classify_plan(&staged, func, nargs, self_slot && !self_present)) {
+            assert(staged.func_version != FUNC_VERSION_UNSET);
+            chosen = _PySpec_CodeCreatesGenerator((PyCodeObject *)func->func_code)
+                ? CALL_CASE_PLAN_GENERATOR : CALL_CASE_PLAN;
         }
-        return _PySpec_CodeCreatesGenerator((PyCodeObject *)func->func_code)
-            ? CALL_CASE_PLAN_GENERATOR : CALL_CASE_PLAN;
     }
-    if (PyCFunction_CheckExact(callable)) {
-        int bound = call_classify_bound(fb, callable, nargs, self_present, word);
-        return bound >= 0 ? bound : call_classify_c_function(fb, callable, nargs);
+    else if (PyCFunction_CheckExact(callable)) {
+        int bound = call_classify_bound(&staged, callable, nargs, self_present, word);
+        chosen = bound >= 0 ? bound : call_classify_c_function(&staged, callable, nargs);
     }
-    if (Py_IS_TYPE(callable, &PyMethodDescr_Type)) {
-        return call_classify_descriptor(
-            fb, (PyMethodDescrObject *)callable,
+    else if (Py_IS_TYPE(callable, &PyMethodDescr_Type)) {
+        chosen = call_classify_descriptor(
+            &staged, (PyMethodDescrObject *)callable,
             self_present ? _PyFrame_Slots(current_frame())[_PyIR_CallOperand(head, 0)]
                          : PyValue_NULL,
             nargs, word);
     }
-    if (self_present) {
-        return CALL_CASE_OTHER;
-    }
-    if (PyMethod_Check(callable)) {
+    else if (!self_present && PyMethod_Check(callable)) {
         PyObject *func = ((PyMethodObject *)callable)->im_func;
-        if (!PyFunction_Check(func)) {
-            return CALL_CASE_OTHER;
+        if (PyFunction_Check(func)) {
+            if (call_classify_function(&staged, (PyFunctionObject *)func, nargs + 1, false)) {
+                // The receiver leads; the operands follow the NULL self slot
+                call_record_operands(&staged, nargs, self_slot, 0);
+                assert(staged.func_version != FUNC_VERSION_UNSET &&
+                       staged.callee.exec != NULL);
+                chosen = call_poly_promote(site, fb, &staged, cur_arm,
+                                           prev_ver, prev_tp_ver,
+                                           &prev_callee, CALL_CASE_BOUND_EXACT);
+            }
+            else if (call_classify_bound_general(&staged, (PyFunctionObject *)func)) {
+                assert(staged.func_version != FUNC_VERSION_UNSET);
+                chosen = CALL_CASE_BOUND_GENERAL;
+            }
         }
-        if (call_classify_function(fb, (PyFunctionObject *)func, nargs + 1, false)) {
-            // The receiver leads; the operands follow the NULL self slot
-            call_record_operands(fb, nargs, self_slot, 0);
-            return call_poly_promote(site, fb, cur_arm, prev_ver, prev_tp_ver,
-                                     &prev_callee, CALL_CASE_BOUND_EXACT);
-        }
-        return call_classify_bound_general(fb, (PyFunctionObject *)func)
-            ? CALL_CASE_BOUND_GENERAL : CALL_CASE_OTHER;
     }
-    if (PyType_Check(callable)) {
+    else if (!self_present && PyType_Check(callable)) {
         PyTypeObject *tp = (PyTypeObject *)callable;
         if (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) {
-            return call_classify_builtin_class(tp, word);
+            chosen = call_classify_builtin_class(tp, word);
         }
-        return call_classify_class(fb, tp, word, nargs, self_slot)
-            ? CALL_CASE_INIT : CALL_CASE_OTHER;
+        else if (call_classify_class(&staged, tp, word, nargs, self_slot)) {
+            assert(staged.func_version != FUNC_VERSION_UNSET &&
+                   staged.callee.exec != NULL);
+            chosen = CALL_CASE_INIT;
+        }
     }
-    return CALL_CASE_OTHER;
+    if (chosen != CALL_CASE_OTHER) {
+        call_commit_fb(fb, &staged);
+    }
+    return chosen;
 }
 
 /* The cases of call.ClassifyLogged, in the row's declared order */
@@ -838,44 +866,55 @@ _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         return CALLKW_CASE_OTHER;
     }
     PyObject *callable = PyValue_AsKnownObjectBorrow(fn);
-    memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
-    fb->callable_type_version = fb_type_version(Py_TYPE(callable));
+    _PyFbCall staged;
+    memset(&staged, 0, sizeof(staged));
+    staged.callable_type_version = fb_type_version(Py_TYPE(callable));
+    int chosen = CALLKW_CASE_OTHER;
     if (_PyInterpreterState_CallsHooked(_PyInterpreterState_GET())) {
         // Plan, Generator and BoundMethod enter a frame in place
-        return PyMethod_Check(callable) || PyFunction_Check(callable)
+        chosen = PyMethod_Check(callable) || PyFunction_Check(callable)
             ? CALLKW_CASE_OTHER : CALLKW_CASE_NONPY;
     }
-    if (PyMethod_Check(callable)) {
+    else if (PyMethod_Check(callable)) {
         PyObject *func = ((PyMethodObject *)callable)->im_func;
         // A generator function takes the vectorcall (python_target)
-        return PyFunction_Check(func) &&
+        if (PyFunction_Check(func) &&
             !_PySpec_CodeCreatesGenerator(
                 (PyCodeObject *)((PyFunctionObject *)func)->func_code) &&
-            callkw_admits_function(fb, (PyFunctionObject *)func)
-            ? CALLKW_CASE_BOUND : CALLKW_CASE_OTHER;
+            callkw_admits_function(&staged, (PyFunctionObject *)func))
+        {
+            assert(staged.func_version != FUNC_VERSION_UNSET);
+            chosen = CALLKW_CASE_BOUND;
+        }
     }
-    if (!PyFunction_Check(callable)) {
-        return CALLKW_CASE_NONPY;
+    else if (!PyFunction_Check(callable)) {
+        chosen = CALLKW_CASE_NONPY;
     }
-    PyFunctionObject *func = (PyFunctionObject *)callable;
-    if (!callkw_admits_function(fb, func)) {
-        return CALLKW_CASE_OTHER;
+    else {
+        PyFunctionObject *func = (PyFunctionObject *)callable;
+        if (callkw_admits_function(&staged, func)) {
+            assert(staged.func_version != FUNC_VERSION_UNSET);
+            PyCodeObject *code = (PyCodeObject *)func->func_code;
+            _PyIRWord word = head[0];
+            // The self slot of the word, which is NULL at run time for a class
+            // attribute that is not a method: the arguments follow it
+            int self_slot = (word & IR_F_NO_SELF) == 0;
+            int self_present = self_slot && !PyValue_IsNull(
+                _PyFrame_Slots(current_frame())[_PyIR_CallOperand(head, 0)]);
+            int nargs = (int)IR_C(word) - 1 - self_slot;
+            PyCodeObject *caller = _PyFrame_GetCode(current_frame());
+            PyValueBorrow names = PyTuple_GET_VALUE(
+                caller->co_consts, _PyIR_CallOperand(head, (int)IR_C(word) - 1));
+            specialize_keyword_binding(func, &staged, nargs + self_present,
+                                       self_slot && !self_present, names);
+            chosen = _PySpec_CodeCreatesGenerator(code)
+                ? CALLKW_CASE_GENERATOR : CALLKW_CASE_PLAN;
+        }
     }
-    PyCodeObject *code = (PyCodeObject *)func->func_code;
-    _PyIRWord word = head[0];
-    // The self slot of the word, which is NULL at run time for a class
-    // attribute that is not a method: the arguments follow it
-    int self_slot = (word & IR_F_NO_SELF) == 0;
-    int self_present = self_slot && !PyValue_IsNull(
-        _PyFrame_Slots(current_frame())[_PyIR_CallOperand(head, 0)]);
-    int nargs = (int)IR_C(word) - 1 - self_slot;
-    PyCodeObject *caller = _PyFrame_GetCode(current_frame());
-    PyValueBorrow names = PyTuple_GET_VALUE(
-        caller->co_consts, _PyIR_CallOperand(head, (int)IR_C(word) - 1));
-    specialize_keyword_binding(func, fb, nargs + self_present,
-                               self_slot && !self_present, names);
-    return _PySpec_CodeCreatesGenerator(code) ? CALLKW_CASE_GENERATOR
-                                        : CALLKW_CASE_PLAN;
+    if (chosen != CALLKW_CASE_OTHER) {
+        call_commit_fb(fb, &staged);
+    }
+    return chosen;
 }
 
 /* The evidence row of CallEx (classify_call_ex): a function with the
@@ -897,8 +936,9 @@ _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         return CALLEX_CASE_OTHER;
     }
     PyObject *func = PyValue_AsKnownObjectBorrow(fn);
-    memset(&fb->h + 1, 0, _PyFbCall_SPECIALISED_SIZE);
-    fb->callable_type_version = fb_type_version(Py_TYPE(func));
+    _PyFbCall staged;
+    memset(&staged, 0, sizeof(staged));
+    staged.callable_type_version = fb_type_version(Py_TYPE(func));
     PyObject *target = func;
     int lead = 0;
     if (PyMethod_Check(target)) {
@@ -913,17 +953,21 @@ _PyRop_ClassifyCallEx(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
         Py_ssize_t count = lead +
             PyTuple_GET_SIZE(PyValue_AsKnownObjectBorrow(args));
         if (count <= UINT8_MAX &&
-            _PyBindPlan_Init(&fb->plan, code, (int)count, 0, lead, NULL, 0))
+            _PyBindPlan_Init(&staged.plan, code, (int)count, 0, lead, NULL, 0))
         {
-            fb->func_version = code->co_version;
+            staged.func_version = code->co_version;
         }
     }
+    int chosen = CALLEX_CASE_NONPY;
     if (Py_TYPE(func) == &PyFunction_Type &&
         ((PyFunctionObject *)func)->vectorcall == _PyFunction_Vectorcall)
     {
         // CallEx.Py enters a frame in place
-        return _PyInterpreterState_CallsHooked(_PyInterpreterState_GET())
+        chosen = _PyInterpreterState_CallsHooked(_PyInterpreterState_GET())
             ? CALLEX_CASE_OTHER : CALLEX_CASE_PY;
     }
-    return CALLEX_CASE_NONPY;
+    if (chosen != CALLEX_CASE_OTHER) {
+        call_commit_fb(fb, &staged);
+    }
+    return chosen;
 }

@@ -440,7 +440,6 @@ extern _PyJitRef _PyMethodJit_BeLoadU8At(MJBlockEmit *be, _PyJitRef base_ptr,
                                          int64_t byte_off);
 extern void _PyMethodJit_BeStoreU32At(MJBlockEmit *be, _PyJitRef base_ptr,
                                       int64_t byte_off, _PyJitRef val);
-extern int _PyMethodJit_BeEmitFinalizerDrainCheck(MJBlockEmit *be, uint32_t ret_w);
 extern int _PyMethodSpecial_EmitFreelistOrMiHeapPop(MJMethod *m,
                                                     uint32_t py_word,
                                                     MJFramePhase phase,

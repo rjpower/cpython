@@ -264,7 +264,7 @@ instr_fb(_PyInstr *instr)
 /* Whether h is entry 0, the header that the sites without an entry share and
  * which never specialises */
 static inline int
-is_shared_entry(_PyFbHeader *h)
+is_shared_entry(const _PyFbHeader *h)
 {
     return h == _PyIR_FbEntry(_PyFrame_Exec(current_frame())->words, IR_FB_SHARED);
 }

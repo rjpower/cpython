@@ -55,9 +55,34 @@ _PyMethodJit_BoxTuple2(PyThreadState *Py_UNUSED(tstate),
     return PyValue_PrepareOwned(t);
 }
 
+static int
+mj_materialize_active_viters(_PyInterpreterFrame *frame,
+                             const _PyJitUnit *unit, uint32_t viter_mask)
+{
+    if (viter_mask == 0u || unit == NULL || unit->method_meta == NULL) {
+        return 0;
+    }
+    const MJUnitMeta *meta = (const MJUnitMeta *)unit->method_meta;
+    if (meta->viters == NULL || meta->nviters == 0) {
+        return 0;
+    }
+    PyValue *slots = _PyFrame_Slots(frame);
+    while (viter_mask != 0u) {
+        uint32_t vid = (uint32_t)__builtin_ctz(viter_mask);
+        viter_mask &= viter_mask - 1u;
+        if (vid < meta->nviters &&
+            _PyMethodRuntime_MaterializeViter(slots, &meta->viters[vid]) < 0)
+        {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 int
 _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       const _PyIRWord *resume_pc)
+                       const _PyIRWord *resume_pc, const _PyJitUnit *unit,
+                       uint32_t viter_mask)
 {
     int switched = (frame->return_pc == &_PyEval_SwitchWord);
     if (switched) {
@@ -96,6 +121,18 @@ _PyMethodJit_FastDrain(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     const _PyCodeExec *exec = _PyFrame_Exec(frame);
     int observe = _PyObserver_FenceRequired(tstate, frame);
+    int exiting = (observe || switched || exec->jit_entries == NULL);
+    if (exiting && viter_mask != 0u) {
+        /* Materialize active virtual iterators before leaving compiled code
+         * for either the observing or standard interpreter, while preserving
+         * frame->instr_ptr so LINE/BRANCH events see the closing word. */
+        _PyInstr *saved_ip = frame->instr_ptr;
+        if (mj_materialize_active_viters(frame, unit, viter_mask) < 0) {
+            frame->instr_ptr = (_PyInstr *)resume_pc;
+            return 3;
+        }
+        frame->instr_ptr = saved_ip;
+    }
     if (observe || switched) {
         if (observe) {
             _PyInstr *site = frame->instr_ptr;
@@ -1049,6 +1086,7 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
         PyMem_RawFree(meta->body_gate_off);
         PyMem_RawFree(meta->divert_stub_off);
         PyMem_RawFree(meta->gate_word);
+        PyMem_RawFree(meta->viters);
         if (meta->annot != NULL) {
             PyMem_RawFree(meta->annot->blocks);
             PyMem_RawFree(meta->annot->spans);

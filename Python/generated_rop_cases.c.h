@@ -21326,8 +21326,9 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             PyTypeObject * exact_function6_of;
             bool exact_function6_exact;
             PyFunctionObject * function_version1_func;
-            uint32_t function_version1_version;
             uint32_t function_version1_want;
+            bool function_version1_valid;
+            uint32_t function_version1_version;
             bool function_version1_same;
             bool exact_positional2_has_self;
             PyValueBorrow exact_positional2_self;
@@ -21380,8 +21381,14 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             goto rop_Call_Exact_function_version1_No;
             rop_Call_Exact_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            function_version1_valid = (function_version1_want != 0);
+            if (function_version1_valid) {
+                goto rop_Call_Exact_function_version1_Versioned;
+            }
+            goto rop_Call_Exact_function_version1_No;
+            rop_Call_Exact_function_version1_Versioned:
+            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_same = (function_version1_version == function_version1_want);
             function_version = function_version1_same;
             rop_Call_Exact_function_version1_rest:
@@ -21476,8 +21483,9 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             PyTypeObject * exact_function_object7_of;
             bool exact_function_object7_exact;
             PyFunctionObject * method_version2_func;
-            uint32_t method_version2_version;
             uint32_t method_version2_want;
+            bool method_version2_valid;
+            uint32_t method_version2_version;
             bool method_version2_same;
             PyValueBorrow fn_v1;
             PyMethodObject * no_weakrefs3_m;
@@ -21567,8 +21575,14 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             goto rop_Call_BoundExact_method_version2_No;
             rop_Call_BoundExact_method_version2_Function:
             method_version2_func = ((PyFunctionObject *)(method_version2_callee));
-            method_version2_version = ((PyFunctionObject *)(method_version2_func))->func_version;
             method_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            method_version2_valid = (method_version2_want != 0);
+            if (method_version2_valid) {
+                goto rop_Call_BoundExact_method_version2_Versioned;
+            }
+            goto rop_Call_BoundExact_method_version2_No;
+            rop_Call_BoundExact_method_version2_Versioned:
+            method_version2_version = ((PyFunctionObject *)(method_version2_func))->func_version;
             method_version2_same = (method_version2_version == method_version2_want);
             method_version = method_version2_same;
             rop_Call_BoundExact_method_version2_rest:
@@ -21734,8 +21748,9 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             PyHeapTypeObject * init_version4_heap;
             PyFunctionObject * init_version4_init;
             bool init_version4_cached;
-            uint32_t init_version4_version;
             uint32_t init_version4_want;
+            bool init_version4_valid;
+            uint32_t init_version4_version;
             bool init_version4_same;
             void * space5_top;
             void * space5_limit;
@@ -21852,8 +21867,14 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             }
             goto rop_Call_Init_init_version4_No;
             rop_Call_Init_init_version4_Cached:
-            init_version4_version = ((PyFunctionObject *)(init_version4_init))->func_version;
             init_version4_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            init_version4_valid = (init_version4_want != 0);
+            if (init_version4_valid) {
+                goto rop_Call_Init_init_version4_Versioned;
+            }
+            goto rop_Call_Init_init_version4_No;
+            rop_Call_Init_init_version4_Versioned:
+            init_version4_version = ((PyFunctionObject *)(init_version4_init))->func_version;
             init_version4_same = (init_version4_version == init_version4_want);
             init_version = init_version4_same;
             rop_Call_Init_init_version4_rest:
@@ -21919,8 +21940,9 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             PyTypeObject * exact_function3_of;
             bool exact_function3_exact;
             PyFunctionObject * function_version1_func;
-            uint32_t function_version1_version;
             uint32_t function_version1_want;
+            bool function_version1_valid;
+            uint32_t function_version1_version;
             bool function_version1_same;
             bool exact_positional2_has_self;
             PyValueBorrow exact_positional2_self;
@@ -21955,8 +21977,14 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             goto rop_Call_Generator_function_version1_No;
             rop_Call_Generator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            function_version1_valid = (function_version1_want != 0);
+            if (function_version1_valid) {
+                goto rop_Call_Generator_function_version1_Versioned;
+            }
+            goto rop_Call_Generator_function_version1_No;
+            rop_Call_Generator_function_version1_Versioned:
+            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_same = (function_version1_version == function_version1_want);
             function_version = function_version1_same;
             rop_Call_Generator_function_version1_rest:
@@ -22749,8 +22777,9 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyTypeObject * exact_function3_of;
             bool exact_function3_exact;
             PyFunctionObject * function_version2_func;
-            uint32_t function_version2_version;
             uint32_t function_version2_want;
+            bool function_version2_valid;
+            uint32_t function_version2_version;
             bool function_version2_same;
             void * ret1;
             uint16_t enter_slot;
@@ -22777,8 +22806,14 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             goto rop_CallKw_Plan_function_version2_No;
             rop_CallKw_Plan_function_version2_Function:
             function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            function_version2_valid = (function_version2_want != 0);
+            if (function_version2_valid) {
+                goto rop_CallKw_Plan_function_version2_Versioned;
+            }
+            goto rop_CallKw_Plan_function_version2_No;
+            rop_CallKw_Plan_function_version2_Versioned:
+            function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
             function_version = function_version2_same;
             rop_CallKw_Plan_function_version2_rest:
@@ -22824,8 +22859,9 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyTypeObject * exact_function3_of;
             bool exact_function3_exact;
             PyFunctionObject * function_version2_func;
-            uint32_t function_version2_version;
             uint32_t function_version2_want;
+            bool function_version2_valid;
+            uint32_t function_version2_version;
             bool function_version2_same;
             void * ret1;
             uint16_t enter_slot;
@@ -22852,8 +22888,14 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             goto rop_Call_PyGeneral_function_version2_No;
             rop_Call_PyGeneral_function_version2_Function:
             function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            function_version2_valid = (function_version2_want != 0);
+            if (function_version2_valid) {
+                goto rop_Call_PyGeneral_function_version2_Versioned;
+            }
+            goto rop_Call_PyGeneral_function_version2_No;
+            rop_Call_PyGeneral_function_version2_Versioned:
+            function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
             function_version = function_version2_same;
             rop_Call_PyGeneral_function_version2_rest:
@@ -22899,8 +22941,9 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyTypeObject * exact_function3_of;
             bool exact_function3_exact;
             PyFunctionObject * function_version1_func;
-            uint32_t function_version1_version;
             uint32_t function_version1_want;
+            bool function_version1_valid;
+            uint32_t function_version1_version;
             bool function_version1_same;
             int32_t recursion_budget2_limit;
             int32_t recursion_budget2_depth;
@@ -22938,8 +22981,14 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             goto rop_Call_PlanGenerator_function_version1_No;
             rop_Call_PlanGenerator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            function_version1_valid = (function_version1_want != 0);
+            if (function_version1_valid) {
+                goto rop_Call_PlanGenerator_function_version1_Versioned;
+            }
+            goto rop_Call_PlanGenerator_function_version1_No;
+            rop_Call_PlanGenerator_function_version1_Versioned:
+            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_same = (function_version1_version == function_version1_want);
             function_version = function_version1_same;
             rop_Call_PlanGenerator_function_version1_rest:
@@ -23071,8 +23120,9 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyTypeObject * exact_function_object4_of;
             bool exact_function_object4_exact;
             PyFunctionObject * method_version3_func;
-            uint32_t method_version3_version;
             uint32_t method_version3_want;
+            bool method_version3_valid;
+            uint32_t method_version3_version;
             bool method_version3_same;
             PyValueBorrow fn_python_target;
             bool python_target;
@@ -23141,8 +23191,14 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             goto rop_Call_BoundGeneral_method_version3_No;
             rop_Call_BoundGeneral_method_version3_Function:
             method_version3_func = ((PyFunctionObject *)(method_version3_callee));
-            method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            method_version3_valid = (method_version3_want != 0);
+            if (method_version3_valid) {
+                goto rop_Call_BoundGeneral_method_version3_Versioned;
+            }
+            goto rop_Call_BoundGeneral_method_version3_No;
+            rop_Call_BoundGeneral_method_version3_Versioned:
+            method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             method_version3_same = (method_version3_version == method_version3_want);
             method_version = method_version3_same;
             rop_Call_BoundGeneral_method_version3_rest:
@@ -40723,8 +40779,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             PyTypeObject * exact_function3_of;
             bool exact_function3_exact;
             PyFunctionObject * function_version1_func;
-            uint32_t function_version1_version;
             uint32_t function_version1_want;
+            bool function_version1_valid;
+            uint32_t function_version1_version;
             bool function_version1_same;
             int32_t recursion_budget2_limit;
             int32_t recursion_budget2_depth;
@@ -40762,8 +40819,14 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             goto rop_CallKw_Generator_function_version1_No;
             rop_CallKw_Generator_function_version1_Function:
             function_version1_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
-            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            function_version1_valid = (function_version1_want != 0);
+            if (function_version1_valid) {
+                goto rop_CallKw_Generator_function_version1_Versioned;
+            }
+            goto rop_CallKw_Generator_function_version1_No;
+            rop_CallKw_Generator_function_version1_Versioned:
+            function_version1_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             function_version1_same = (function_version1_version == function_version1_want);
             function_version = function_version1_same;
             rop_CallKw_Generator_function_version1_rest:
@@ -40895,8 +40958,9 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             PyTypeObject * exact_function_object4_of;
             bool exact_function_object4_exact;
             PyFunctionObject * method_version3_func;
-            uint32_t method_version3_version;
             uint32_t method_version3_want;
+            bool method_version3_valid;
+            uint32_t method_version3_version;
             bool method_version3_same;
             void * ret1;
             uint16_t enter_slot;
@@ -40957,8 +41021,14 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             goto rop_CallKw_BoundMethod_method_version3_No;
             rop_CallKw_BoundMethod_method_version3_Function:
             method_version3_func = ((PyFunctionObject *)(method_version3_callee));
-            method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
+            method_version3_valid = (method_version3_want != 0);
+            if (method_version3_valid) {
+                goto rop_CallKw_BoundMethod_method_version3_Versioned;
+            }
+            goto rop_CallKw_BoundMethod_method_version3_No;
+            rop_CallKw_BoundMethod_method_version3_Versioned:
+            method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             method_version3_same = (method_version3_version == method_version3_want);
             method_version = method_version3_same;
             rop_CallKw_BoundMethod_method_version3_rest:

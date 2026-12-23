@@ -389,6 +389,10 @@ typedef struct _PyJitMethodEmit {
     uint8_t leaf_uses_funcobj;
     uint8_t leaf_argc;
     uint8_t leaf_nslots;
+
+    uint8_t has_viters;
+    const uint32_t *block_viter_mask;
+    uint32_t block_viter_cap;
 } _PyJitMethodEmit;
 
 /* Pure _PyJitIR frame-slot load/store queries shared by method/ and backend. */
@@ -445,7 +449,9 @@ extern PyValue _PyMethodJit_BoxTuple2(PyThreadState *tstate,
                                       PyValue v0, PyValue v1);
 extern int _PyMethodJit_FastDrain(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame,
-                                  const _PyIRWord *resume_pc);
+                                  const _PyIRWord *resume_pc,
+                                  const _PyJitUnit *unit,
+                                  uint32_t viter_mask);
 
 /* Proven-null jit_entries handoff into the normal interpreter
  * (defined in Python/ceval_evaluator.h). */
@@ -480,6 +486,7 @@ typedef struct {
     uint16_t dst_slot;
     uint8_t direct_ret1;
     uint8_t discard_ret1;
+    uint8_t viter_mask;
     int32_t ret1_bid;
     int16_t ret_tpl0;
 } MJFastCallStub;
@@ -488,6 +495,7 @@ typedef struct {
     int stub_lbl;
     int back_lbl;
     uint32_t resume_w;
+    uint8_t viter_mask;
 } MJFastDrainStub;
 
 typedef struct {
@@ -639,6 +647,8 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     if (c->a.failed) {
         return -1;
     }
+    uint8_t vm = (m->block_viter_mask != NULL && b->id < m->block_viter_cap)
+        ? (uint8_t)m->block_viter_mask[b->id] : 0u;
     tramps->fast_stubs[tramps->nfast_stubs++] = (MJFastCallStub){
         .fallback_lbl = fallback_lbl,
         .bail_lbl = bail_lbl,
@@ -651,11 +661,15 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         .dst_slot = b->u.dispatch.dst_slot,
         .direct_ret1 = b->u.dispatch.direct_ret1,
         .discard_ret1 = b->u.dispatch.discard_ret1,
+        .viter_mask = vm,
         .ret1_bid = b->u.dispatch.ret1_bid,
         .ret_tpl0 = b->u.dispatch.ret_tpl0,
     };
     tramps->used |= MJ_TRAMP_DISPATCH | MJ_TRAMP_FAST_BAIL |
                     MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
+    if (vm != 0u) {
+        tramps->used |= MJ_TRAMP_RAISE;
+    }
     if (box_t2_lbl >= 0) {
         tramps->used |= MJ_TRAMP_RAISE_WORD;
     }
@@ -818,6 +832,7 @@ extern void _PyMethodTarget_EmitFastTuple2Branch(_PyJitCodegen *c,
 extern void _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
                                                   const _PyJitMethodEmit *m,
                                                   uint32_t resume_w,
+                                                  uint8_t viter_mask,
                                                   MJTrampolines *tramps);
 extern void _PyMethodTarget_EmitBodyGate(_PyJitCodegen *c);
 extern void _PyMethodTarget_EmitLoopEntryCount(_PyJitCodegen *c,

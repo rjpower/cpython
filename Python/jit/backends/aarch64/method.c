@@ -674,7 +674,8 @@ _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 void
 _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
                                       const _PyJitMethodEmit *m,
-                                      uint32_t resume_w, MJTrampolines *tramps)
+                                      uint32_t resume_w, uint8_t viter_mask,
+                                      MJTrampolines *tramps)
 {
     if (mj_reserve_drain_stub(c, tramps) < 0) {
         return;
@@ -688,8 +689,12 @@ _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c,
         .stub_lbl = stub_lbl,
         .back_lbl = back_lbl,
         .resume_w = resume_w,
+        .viter_mask = viter_mask,
     };
     tramps->used |= MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
+    if (viter_mask != 0u) {
+        tramps->used |= MJ_TRAMP_RAISE;
+    }
     (void)m;
     a64_load(&c->a, A64_SCRATCH1, MJ_PIN_TSTATE,
              (int32_t)offsetof(PyThreadState, eval_breaker), 8, 0);
@@ -1331,7 +1336,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             if (!is_safe_dealloc) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
                 if (cc->has_switch_word) {
-                    _PyMethodTarget_EmitFastDrainAndCheck(c, m, cc->switch_word, tramps);
+                    _PyMethodTarget_EmitFastDrainAndCheck(
+                        c, m, cc->switch_word, cc->switch_viter_mask, tramps);
                 }
             }
             a64_b(&c->a, cc->back);
@@ -1384,7 +1390,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         if (!is_safe_dealloc) {
             _PyMethodTarget_ReloadPinnedLocals(c, m);
             if (cc->has_switch_word) {
-                _PyMethodTarget_EmitFastDrainAndCheck(c, m, cc->switch_word, tramps);
+                _PyMethodTarget_EmitFastDrainAndCheck(
+                    c, m, cc->switch_word, cc->switch_viter_mask, tramps);
             }
         }
         a64_b(&c->a, cc->back);
@@ -2677,9 +2684,9 @@ static void
 emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                       MJTrampolines *tramps, uint32_t above)
 {
-    /* Entered via intra-unit `bl` with A64_SCRATCH0 = resume_w.  Preserves all
-     * allocatable caller-saved GPRs/FPRs across the cold C call when
-     * _PyMethodJit_FastDrain returns 0 (continue in compiled code). */
+    /* Entered via intra-unit `bl` with A64_SCRATCH0 = resume_w | (viter_mask << 32).
+     * Preserves all allocatable caller-saved GPRs/FPRs across the cold C call
+     * when _PyMethodJit_FastDrain returns 0 (continue in compiled code). */
     static_assert(sizeof(_PyIRWord) == 8,
                   "fast_drain trampoline assumes 8-byte _PyIRWord");
     uint32_t cfa_on_call = above + c->frame_size;
@@ -2695,15 +2702,19 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     a64_sub_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
-    a64_store(&c->a, A64_SCRATCH0, A64_SP, (int32_t)drain_out, 8);
+    a64_mov_rr32(&c->a, A64_SCRATCH1, A64_SCRATCH0);
+    a64_store(&c->a, A64_SCRATCH1, A64_SP, (int32_t)drain_out, 8);
     _PyJitA64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
     a64_load(&c->a, A64_X0, MJ_PIN_FRAME,
              (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-    a64_add_rr_sh(&c->a, A64_SCRATCH0, A64_X0, A64_SCRATCH0, A64_SHIFT_LSL, 3);
-    a64_store(&c->a, A64_SCRATCH0, A64_SP, (int32_t)(drain_out + 8u), 8);
-    _PyTraceCallArg args[3] = {
+    a64_add_rr_sh(&c->a, A64_SCRATCH1, A64_X0, A64_SCRATCH1, A64_SHIFT_LSL, 3);
+    a64_store(&c->a, A64_SCRATCH1, A64_SP, (int32_t)(drain_out + 8u), 8);
+    a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 32);
+    _PyTraceCallArg args[5] = {
         value_arg(gpr_loc(MJ_PIN_TSTATE)),
         value_arg(gpr_loc(MJ_PIN_FRAME)),
+        value_arg(gpr_loc(A64_SCRATCH1)),
+        {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)m->unit},
         value_arg(gpr_loc(A64_SCRATCH0)),
     };
     _PyTraceCallLayout layout;
@@ -2724,12 +2735,28 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     _PyJitAsm_Bind(&c->a, exit_lbl);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     int obs_lbl = _PyJitAsm_Label(&c->a);
+    int raise_lbl = m->has_viters ? _PyJitAsm_Label(&c->a) : -1;
+    if (raise_lbl >= 0) {
+        tramps->used |= MJ_TRAMP_RAISE;
+        a64_cmp_imm32(&c->a, A64_X0, 3);
+        a64_b_cond(&c->a, A64_CC_EQ, raise_lbl);
+    }
     a64_cmp_imm32(&c->a, A64_X0, 2);
     a64_b_cond(&c->a, A64_CC_EQ, obs_lbl);
     a64_load(&c->a, A64_SCRATCH0, A64_SP, (int32_t)drain_out, 8, 0);
     a64_add_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
     a64_b(&c->a, tramps->tramp_interpret);
+
+    if (raise_lbl >= 0) {
+        _PyJitAsm_Bind(&c->a, raise_lbl);
+        a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
+        a64_load(&c->a, A64_SCRATCH0, A64_SP, (int32_t)(drain_out + 8u), 8, 0);
+        a64_mov_imm(&c->a, A64_SCRATCH1, 0);
+        a64_add_imm(&c->a, A64_SP, A64_SP, (int64_t)sub);
+        a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call);
+        a64_b(&c->a, tramps->tramp_raise);
+    }
 
     _PyJitAsm_Bind(&c->a, obs_lbl);
     a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
@@ -2852,7 +2879,9 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
                                      sizeof(PyValue) * (size_t)st->dst_slot);
             a64_store(&c->a, A64_X2, MJ_PIN_FRAME, off0, 8);
-            a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)st->ret_w);
+            uint64_t packed = (uint64_t)st->ret_w |
+                              ((uint64_t)st->viter_mask << 32);
+            a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)packed);
             a64_bl(&c->a, tramps->tramp_fast_drain);
             int32_t tgt_bid = st->discard_ret1
                 ? m->word_entries[st->ret_w].entry_block
@@ -2866,7 +2895,9 @@ emit_fast_call_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             if (deliver_lbl < 0) {
                 return;
             }
-            uint64_t packed = (uint64_t)st->ret_w | ((uint64_t)st->dst_slot << 32);
+            uint64_t packed = (uint64_t)st->ret_w |
+                              ((uint64_t)st->dst_slot << 32) |
+                              ((uint64_t)st->viter_mask << 48);
             a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)packed);
             a64_bl(&c->a, deliver_lbl);
             assert(m->blocks[st->ret1_bid].term == MJ_TERM_JUMP &&
@@ -2919,8 +2950,12 @@ emit_fast_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
             a64_stp64(&c->a, A64_FP, A64_LR, A64_SP, fp_off);
             a64_mov_rr32(&c->a, A64_X0, A64_SCRATCH0);
-            a64_store(&c->a, A64_X0, A64_SP, 0, 8);
             a64_lsr_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 32);
+            a64_lsr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, 16);
+            a64_lsl_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, 32);
+            a64_orr_rr(&c->a, A64_X0, A64_X0, A64_SCRATCH1);
+            a64_store(&c->a, A64_X0, A64_SP, 0, 8);
+            a64_and_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 0xffffULL);
             _PyTraceCallArg dargs[3] = {
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
                 value_arg(gpr_loc(A64_SCRATCH0)),
@@ -2941,7 +2976,9 @@ emit_fast_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_b(&c->a, (int)ds->resume_w);
         }
         else {
-            a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)ds->resume_w);
+            uint64_t packed = (uint64_t)ds->resume_w |
+                              ((uint64_t)ds->viter_mask << 32);
+            a64_mov_imm(&c->a, A64_SCRATCH0, (int64_t)packed);
             a64_bl(&c->a, tramps->tramp_fast_drain);
             a64_b(&c->a, ds->back_lbl);
         }

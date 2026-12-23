@@ -17,13 +17,13 @@
 #include "dom_internal.h"
 
 static int32_t
-mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, const MJDomFacts *f)
+mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, uint32_t entry_w,
+                            const MJDomFacts *f)
 {
-    int32_t py_word = m->blocks[h_bid].py_word;
-    if (py_word < 0 || (uint32_t)py_word >= m->nwords) {
+    if (entry_w >= m->nwords) {
         return -1;
     }
-    int32_t interp_bid = mj_cfg_get_interpret_block(m, (uint32_t)py_word);
+    int32_t interp_bid = mj_cfg_get_interpret_block(m, entry_w);
     int32_t ext_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)h_bid);
     if (interp_bid < 0 || ext_bid < 0) {
         return -1;
@@ -37,7 +37,7 @@ mj_dom_emit_hdr_ext_adapter(MJMethod *m, uint32_t h_bid, const MJDomFacts *f)
         return -1;
     }
     MJBlockEmit be;
-    _PyMethodJit_BeInit(&be, m, ext_bid, (uint32_t)py_word, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&be, m, ext_bid, entry_w, MJ_FRAME_LIVE, NULL);
     if (_PyMethodOpt_DomEmitFactGuards(&be, f, bail_bid) < 0) {
         return -1;
     }
@@ -184,32 +184,47 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
 
 static int
 mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
-                           const MJDomTree *dt, const MJDomFacts *in_u,
+                           const MJDomTree *dt, const MJDomFacts *in_f,
                            const int32_t *licm_ph_of_hdr, uint32_t licm_ph_len,
                            const MJFcMap *fc, int is_fc_r, uint8_t *fc_has_ext)
 {
-    if (m->blocks[u].py_word < 0) {
+    /* Resolve owning word via winfo[].entry_block as well as b->py_word so
+     * synthetic blocks installed as external entries (e.g. LICM preheaders
+     * with py_word == -1) are sealed or wrapped with an entry adapter. */
+    int32_t entry_w = mj_cfg_entry_word_of_block(m, u);
+    if (entry_w < 0 && m->blocks[u].py_word >= 0) {
+        entry_w = m->blocks[u].py_word;
+    }
+    if (entry_w < 0) {
         return 0;
     }
     int changed = mj_cfg_mark_no_ext_entry(m, (int32_t)u);
     int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
         ? licm_ph_of_hdr[u] : -1;
-    int32_t cur_eb = m->winfo[m->blocks[u].py_word].entry_block;
+    int32_t cur_eb = m->winfo[entry_w].entry_block;
     if (!(dt->is_jw_hdr[u] || is_fc_r) ||
         (cur_eb != (int32_t)u && (ph < 0 || cur_eb != ph))) {
         return changed;
     }
-    int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(m, u, in_u);
+    /* When LICM placed a preheader `ph` at winfo[entry_w].entry_block, guard
+     * `in_f[ph]` (not `in_f[u]`, which the loop backedge may have weakened)
+     * and seal `ph` so external entries cannot bypass the adapter. */
+    uint32_t target_bid = (ph >= 0 && cur_eb == ph) ? (uint32_t)ph : u;
+    if (target_bid != u) {
+        if (target_bid >= nb || dt->is_must_ext[target_bid]) {
+            return changed;
+        }
+        changed |= mj_cfg_mark_no_ext_entry(m, (int32_t)target_bid);
+    }
+    int32_t ext_bid = mj_dom_emit_hdr_ext_adapter(
+        m, target_bid, (uint32_t)entry_w, &in_f[target_bid]);
     if (ext_bid < 0) {
         return changed;
     }
-    if (ph >= 0) {
-        mj_cfg_set_succ(m, ext_bid, 0, ph);
-    }
-    mj_cfg_set_entry(m, (uint32_t)m->blocks[u].py_word, ext_bid);
+    mj_cfg_set_entry(m, (uint32_t)entry_w, ext_bid);
     _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)u, ext_bid);
-    if (ph >= 0) {
-        _PyMethodOpt_RedirectColdEdgesTo(m, nb, ph, ext_bid);
+    if (target_bid != u) {
+        _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)target_bid, ext_bid);
     }
     if (is_fc_r) {
         if (fc_has_ext != NULL) {
@@ -256,7 +271,7 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
     while (qh < qt) {
         uint32_t u = q[qh++];
         int is_fc_r = (fc != NULL && fc->is_fc_ret != NULL && fc->is_fc_ret[u]);
-        if (mj_dom_install_ext_adapter(m, nb, u, dt, &in_f[u],
+        if (mj_dom_install_ext_adapter(m, nb, u, dt, in_f,
                                        licm_ph_of_hdr, licm_ph_len,
                                        fc, is_fc_r, fc_has_ext)) {
             added_blocks = 1;

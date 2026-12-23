@@ -1689,6 +1689,8 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
         if (b->term == MJ_TERM_JUMP_WARM && b->succ[0] >= 0) {
             uint32_t tw = b->u.jump_warm.target;
             uint32_t jw = b->u.jump_warm.word;
+            int32_t teb = (tw < m->nwords && m->winfo[tw].lowered)
+                ? m->winfo[tw].entry_block : -1;
             int has_gap = 0;
             for (uint32_t u = tw; u < jw; ) {
                 if (m->winfo[u].is_head && !m->winfo[u].lowered) {
@@ -1700,12 +1702,29 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
             }
             if (has_gap && !structural_loops) {
                 /* _PyJit_WarmBackedge resumes at Jump.Warm itself when a loop
-                 * has an unlowered word; keep both Jump.Warm and header open. */
+                 * has an unlowered word; keep both Jump.Warm and header (plus
+                 * any LICM preheader installed as winfo[tw].entry_block) open. */
                 dt->is_must_ext[bi] = 1;
                 dt->is_must_ext[b->succ[0]] = 1;
+                if (teb >= 0 && (uint32_t)teb < nb && dt->reach[teb] &&
+                    !m->blocks[teb].no_ext_entry)
+                {
+                    dt->is_must_ext[teb] = 1;
+                }
             }
-            else if (!m->blocks[b->succ[0]].is_cold) {
-                dt->is_jw_hdr[b->succ[0]] = 1;
+            else {
+                if (!m->blocks[b->succ[0]].is_cold) {
+                    dt->is_jw_hdr[b->succ[0]] = 1;
+                }
+                /* If LICM already installed a preheader as winfo[tw].entry_block
+                 * (with py_word == -1), treat it as a Jump.Warm external entry
+                 * so post-LICM dom_opt filters its facts to guardable ones and
+                 * entry_adapters wraps it before folding any preheader guards. */
+                if (teb >= 0 && (uint32_t)teb < nb && dt->reach[teb] &&
+                    !m->blocks[teb].is_cold && !m->blocks[teb].no_ext_entry)
+                {
+                    dt->is_jw_hdr[teb] = 1;
+                }
             }
         }
     }

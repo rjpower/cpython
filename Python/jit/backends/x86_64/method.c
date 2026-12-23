@@ -716,7 +716,8 @@ _PyMethodTarget_EmitFastReturn(_PyJitCodegen *c, const _PyJitMethodEmit *m,
 
 void
 _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c, const _PyJitMethodEmit *m,
-                                      uint32_t resume_w, MJTrampolines *tramps)
+                                      uint32_t resume_w, uint8_t viter_mask,
+                                      MJTrampolines *tramps)
 {
     static_assert(_PY_EVAL_LOOP_SWITCH_BIT == (1U << 8),
                   "compact drain check assumes _PY_EVAL_LOOP_SWITCH_BIT is bit 8");
@@ -734,8 +735,12 @@ _PyMethodTarget_EmitFastDrainAndCheck(_PyJitCodegen *c, const _PyJitMethodEmit *
         .stub_lbl = stub_lbl,
         .back_lbl = back_lbl,
         .resume_w = resume_w,
+        .viter_mask = viter_mask,
     };
     tramps->used |= MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
+    if (viter_mask != 0u) {
+        tramps->used |= MJ_TRAMP_RAISE;
+    }
     (void)m;
     x64_test_mem8_imm(&c->a, MJ_PIN_TSTATE,
                       (int32_t)offsetof(PyThreadState, eval_breaker) + 1,
@@ -1804,7 +1809,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             if (!is_safe_dealloc) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
                 if (cc->has_switch_word) {
-                    _PyMethodTarget_EmitFastDrainAndCheck(c, m, cc->switch_word, tramps);
+                    _PyMethodTarget_EmitFastDrainAndCheck(
+                        c, m, cc->switch_word, cc->switch_viter_mask, tramps);
                 }
             }
             x64_jmp(&c->a, cc->back);
@@ -1862,7 +1868,8 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         if (!is_safe_dealloc) {
             _PyMethodTarget_ReloadPinnedLocals(c, m);
             if (cc->has_switch_word) {
-                _PyMethodTarget_EmitFastDrainAndCheck(c, m, cc->switch_word, tramps);
+                _PyMethodTarget_EmitFastDrainAndCheck(
+                    c, m, cc->switch_word, cc->switch_viter_mask, tramps);
             }
         }
         x64_jmp(&c->a, cc->back);
@@ -3231,9 +3238,9 @@ static void
 emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                       MJTrampolines *tramps, uint32_t above)
 {
-    /* Entered via intra-unit `call` with R10 = resume_w.  Preserves all
-     * allocatable caller-saved GPRs/FPRs across the cold C call when
-     * _PyMethodJit_FastDrain returns 0 (continue in compiled code). */
+    /* Entered via intra-unit `call` with R10 = resume_w | (viter_mask << 32).
+     * Preserves all allocatable caller-saved GPRs/FPRs across the cold C call
+     * when _PyMethodJit_FastDrain returns 0 (continue in compiled code). */
     static_assert(sizeof(_PyIRWord) == 8,
                   "fast_drain trampoline assumes 8-byte _PyIRWord");
     uint32_t cfa_on_call = above + c->frame_size + 8;
@@ -3251,15 +3258,19 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         x64_sub_imm(&c->a, RSP, (int32_t)sub);
         x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     }
-    x64_store(&c->a, R10, RSP, NO_INDEX, 1, (int32_t)drain_out, 8);
+    x64_mov_rr32(&c->a, R11, R10);
+    x64_store(&c->a, R11, RSP, NO_INDEX, 1, (int32_t)drain_out, 8);
     _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)save_off, 0);
     x64_load(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1,
              (int32_t)offsetof(_PyInterpreterFrame, ir_words), 8, 0);
-    x64_lea(&c->a, R10, RAX, R10, 8, 0);
-    x64_store(&c->a, R10, RSP, NO_INDEX, 1, (int32_t)(drain_out + 8), 8);
-    _PyTraceCallArg args[3] = {
+    x64_lea(&c->a, R11, RAX, R11, 8, 0);
+    x64_store(&c->a, R11, RSP, NO_INDEX, 1, (int32_t)(drain_out + 8), 8);
+    x64_shr_imm(&c->a, R10, 32);
+    _PyTraceCallArg args[5] = {
         value_arg(gpr_loc(MJ_PIN_TSTATE)),
         value_arg(gpr_loc(MJ_PIN_FRAME)),
+        value_arg(gpr_loc(R11)),
+        {_PyTRACE_SRC_IMM, {0}, (int64_t)(uintptr_t)m->unit},
         value_arg(gpr_loc(R10)),
     };
     _PyTraceCallLayout layout;
@@ -3281,12 +3292,28 @@ emit_tramp_fast_drain(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     _PyJitAsm_Bind(&c->a, exit_lbl);
     x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
     int obs_lbl = _PyJitAsm_Label(&c->a);
+    int raise_lbl = m->has_viters ? _PyJitAsm_Label(&c->a) : -1;
+    if (raise_lbl >= 0) {
+        tramps->used |= MJ_TRAMP_RAISE;
+        x64_cmp_r_imm(&c->a, RAX, 4, 3);
+        x64_jcc(&c->a, CC_E, raise_lbl);
+    }
     x64_cmp_r_imm(&c->a, RAX, 4, 2);
     x64_jcc(&c->a, CC_E, obs_lbl);
     x64_load(&c->a, R10, RSP, NO_INDEX, 1, (int32_t)drain_out, 8, 0);
     x64_add_imm(&c->a, RSP, (int32_t)(sub + 8));
     x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + c->frame_size);
     x64_jmp(&c->a, tramps->tramp_interpret);
+
+    if (raise_lbl >= 0) {
+        _PyJitAsm_Bind(&c->a, raise_lbl);
+        x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
+        x64_load(&c->a, R10, RSP, NO_INDEX, 1, (int32_t)(drain_out + 8), 8, 0);
+        x64_xor_rr32(&c->a, R11, R11);
+        x64_add_imm(&c->a, RSP, (int32_t)(sub + 8));
+        x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, above + c->frame_size);
+        x64_jmp(&c->a, tramps->tramp_raise);
+    }
 
     _PyJitAsm_Bind(&c->a, obs_lbl);
     x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
@@ -3407,7 +3434,14 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
                                      sizeof(PyValue) * (size_t)st->dst_slot);
             x64_store(&c->a, R8, MJ_PIN_FRAME, NO_INDEX, 1, off0, 8);
-            mov_word_idx(&c->a, R10, st->ret_w);
+            if (st->viter_mask != 0u) {
+                uint64_t packed = (uint64_t)st->ret_w |
+                                  ((uint64_t)st->viter_mask << 32);
+                x64_mov_imm(&c->a, R10, (int64_t)packed);
+            }
+            else {
+                mov_word_idx(&c->a, R10, st->ret_w);
+            }
             x64_call_rel32_label(&c->a, tramps->tramp_fast_drain);
             int32_t tgt_bid = st->discard_ret1
                 ? m->word_entries[st->ret_w].entry_block
@@ -3421,7 +3455,9 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             if (deliver_lbl < 0) {
                 return;
             }
-            uint64_t packed = (uint64_t)st->ret_w | ((uint64_t)st->dst_slot << 32);
+            uint64_t packed = (uint64_t)st->ret_w |
+                              ((uint64_t)st->dst_slot << 32) |
+                              ((uint64_t)st->viter_mask << 48);
             x64_mov_imm(&c->a, R10, (int64_t)packed);
             x64_call_rel32_label(&c->a, deliver_lbl);
             assert(m->blocks[st->ret1_bid].term == MJ_TERM_JUMP &&
@@ -3467,9 +3503,9 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_jmp(&c->a, tramps->tramp_fast_ret_bail);
         }
         else if (ds->back_lbl == MJ_DRAIN_STUB_DELIVER) {
-            /* Intra-unit call: R10 = ret_w | ((uint64_t)dst_slot << 32),
+            /* Intra-unit call: R10 = ret_w | (dst_slot << 32) | (viter_mask << 48),
              * R8 = retval.  Deliver retval into slots[dst_slot], close old,
-             * then tail-jump to tramp_fast_drain with R10 = ret_w. */
+             * then tail-jump to tramp_fast_drain with R10 = ret_w | (viter_mask << 32). */
             uint32_t cfa_on_call = above + c->frame_size + 8;
             uint32_t rem = cfa_on_call & 15u;
             uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(rem + 16u, 16) - rem;
@@ -3480,8 +3516,13 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 x64_cfi(&c->a, _PyJIT_CFI_OFFSET_CFA, 0, cfa_on_call + sub);
             }
             x64_mov_rr32(&c->a, RAX, R10);
-            x64_store(&c->a, RAX, RSP, NO_INDEX, 1, 0, 8);
             x64_shr_imm(&c->a, R10, 32);
+            x64_mov_rr(&c->a, R11, R10);
+            x64_shr_imm(&c->a, R11, 16);
+            x64_shl_imm(&c->a, R11, 32);
+            x64_or_rr(&c->a, RAX, R11);
+            x64_store(&c->a, RAX, RSP, NO_INDEX, 1, 0, 8);
+            x64_and_imm(&c->a, R10, 0xffff);
             _PyTraceCallArg dargs[3] = {
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
                 value_arg(gpr_loc(R10)),
@@ -3503,7 +3544,14 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_jmp(&c->a, (int)ds->resume_w);
         }
         else {
-            mov_word_idx(&c->a, R10, ds->resume_w);
+            if (ds->viter_mask != 0u) {
+                uint64_t packed = (uint64_t)ds->resume_w |
+                                  ((uint64_t)ds->viter_mask << 32);
+                x64_mov_imm(&c->a, R10, (int64_t)packed);
+            }
+            else {
+                mov_word_idx(&c->a, R10, ds->resume_w);
+            }
             x64_call_rel32_label(&c->a, tramps->tramp_fast_drain);
             x64_jmp(&c->a, ds->back_lbl);
         }

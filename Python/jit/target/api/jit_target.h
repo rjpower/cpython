@@ -205,6 +205,7 @@ typedef struct {
     uint8_t safe_dealloc;   // 1 => proven safe dealloc (no GIL release / frame observation)
     uint8_t typed_hint;     // _PyJIT_CLOSE_TYPE_* hint (tuple/unicode), 0 = none
     uint8_t has_switch_word;// 1 => check _PY_EVAL_LOOP_SWITCH_BIT at switch_word after dealloc
+    uint8_t switch_viter_mask; // active viter bitmask to materialize on cold observer switch
     int32_t ip_word;        // close: lazy instr_ptr word index, or -1
     uint32_t switch_word;   // close: next IR word for observing switch after word-end dealloc
     const void *fn;         // _PyJIT_COLD_CALL1: C helper int (*)(void *)

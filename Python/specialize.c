@@ -533,7 +533,11 @@ void
 _PyRop_Backoff(_PyFbHeader *h)
 {
     assert(!is_shared_entry(h));
-    set_counter(h, adaptive_counter_backoff(load_counter(h)));
+    _Py_BackoffCounter c = load_counter(h);
+    if (backoff_counter_is_unreachable(c)) {
+        return;
+    }
+    set_counter(h, adaptive_counter_backoff(c));
 }
 
 static int binary_op_extended_specialization(PyObject *lhs, PyObject *rhs, int oparg,
@@ -542,7 +546,6 @@ static int binary_op_extended_specialization(PyObject *lhs, PyObject *rhs, int o
 bool
 _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs_st, PyValueBorrow rhs_st)
 {
-    fb->descr = NULL;
     if (!PyValue_IsObject(lhs_st) || !PyValue_IsObject(rhs_st)) {
         return false;
     }
@@ -975,7 +978,8 @@ enum { GETITEM_LIST_INDEX, GETITEM_TUPLE_INDEX, GETITEM_ASCII, GETITEM_UNICODE_C
 enum { SETITEM_LIST_INDEX, SETITEM_DICT, SETITEM_NONE };
 
 static bool
-item_record(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
+item_stage_record(const _PyFbBinary *fb, _PyFbBinary *staged,
+                  PyValueBorrow v, PyValueBorrow k)
 {
     if (is_shared_entry(&fb->h) || !PyValue_IsObject(v) ||
         !_PyInterpreterState_IsSpecializationEnabled(_PyInterpreterState_GET()))
@@ -984,9 +988,9 @@ item_record(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
     }
     uint32_t prev_shape = (fb->container_shape & _Py_FB_CSHAPE_VALID)
         ? fb->container_shape : 0;
-    memset(&fb->h + 1, 0, sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
+    memset(staged, 0, sizeof(*staged));
     if (prev_shape != 0) {
-        fb->container_shape = prev_shape;
+        staged->container_shape = prev_shape;
     }
     PyTypeObject *vtp = PyValue_TYPE(v);
     PyTypeObject *ktp = PyValue_TYPE(k);
@@ -1000,9 +1004,16 @@ item_record(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
         PyUnstable_Type_AssignVersionTag(ktp);
         rv = fb_type_version_refresh(ktp);
     }
-    fb->lhs_version = lv;
-    fb->rhs_version = rv;
+    staged->lhs_version = lv;
+    staged->rhs_version = rv;
     return true;
+}
+
+static inline void
+item_commit_fb(_PyFbBinary *fb, const _PyFbBinary *staged)
+{
+    memcpy(&fb->h + 1, &staged->h + 1,
+           sizeof(_PyFbBinary) - sizeof(_PyFbHeader));
 }
 
 /* The old specialize_subscr_getitem: a heap type whose __getitem__ is a
@@ -1068,8 +1079,6 @@ binary_dunder_name(uint32_t op)
 bool
 _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorrow rhs)
 {
-    fb->method = NULL;
-    fb->func_version = 0;
     PyObject *name = binary_dunder_name(op);
     if (name == NULL || !PyValue_IsObject(lhs) ||
         is_shared_entry((_PyFbHeader *)fb) ||
@@ -1079,14 +1088,15 @@ _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorr
     }
     /* The right operand is an object or an inline int or float: its type
      * is what the guard checks, which an inline value shows by its tag */
+    uint32_t rhs_kind;
     if (PyValue_IsObject(rhs)) {
-        fb->rhs_kind = 0;
+        rhs_kind = 0;
     }
     else if (PyValue_IsInlineInt(rhs)) {
-        fb->rhs_kind = 1;
+        rhs_kind = 1;
     }
     else if (PyValue_IsInlineFloat(rhs)) {
-        fb->rhs_kind = 2;
+        rhs_kind = 2;
     }
     else {
         return false;
@@ -1111,6 +1121,7 @@ _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorr
             tp_version != 0 && tp_version == fb->lhs_version &&
             fb->rhs_version != 0 && fb->rhs_version == fb_type_version(tr))
         {
+            fb->rhs_kind = rhs_kind;
             fb->method = (PyFunctionObject *)func;
             fb->func_version = func_version;
             found = true;
@@ -1123,63 +1134,80 @@ _PyRop_FindPyMethod(_PyFbBinary *fb, uint32_t op, PyValueBorrow lhs, PyValueBorr
 int
 _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
 {
-    if (!item_record(fb, v, k)) {
+    _PyFbBinary staged;
+    if (!item_stage_record(fb, &staged, v, k)) {
         return GETITEM_NONE;
     }
     PyObject *container = PyValue_AsKnownObjectBorrow(v);
     PyTypeObject *tp = Py_TYPE(container);
     bool int_key = PyValue_IsInlineInt(k);
+    int chosen = GETITEM_NONE;
     if (tp == &PyList_Type) {
         if (int_key) {
-            return GETITEM_LIST_INDEX;
+            chosen = GETITEM_LIST_INDEX;
         }
-        return PyValue_TYPE(k) == &PySlice_Type ? GETITEM_LIST_SLICE : GETITEM_NONE;
-    }
-    if (tp == &PyTuple_Type) {
-        return int_key ? GETITEM_TUPLE_INDEX : GETITEM_NONE;
-    }
-    if (tp == &PyUnicode_Type) {
-        if (!int_key) {
-            return GETITEM_NONE;
+        else if (PyValue_TYPE(k) == &PySlice_Type) {
+            chosen = GETITEM_LIST_SLICE;
         }
-        return PyUnicode_IS_COMPACT_ASCII(container)
-            ? GETITEM_ASCII : GETITEM_UNICODE_CHAR;
     }
-    if (tp->tp_as_mapping != NULL &&
-        tp->tp_as_mapping->mp_subscript == _PyDict_Subscript)
+    else if (tp == &PyTuple_Type) {
+        if (int_key) {
+            chosen = GETITEM_TUPLE_INDEX;
+        }
+    }
+    else if (tp == &PyUnicode_Type) {
+        if (int_key) {
+            chosen = PyUnicode_IS_COMPACT_ASCII(container)
+                ? GETITEM_ASCII : GETITEM_UNICODE_CHAR;
+        }
+    }
+    else if (tp->tp_as_mapping != NULL &&
+             tp->tp_as_mapping->mp_subscript == _PyDict_Subscript)
     {
         uint32_t shape = fb_classify_container_key(k) |
                          fb_classify_dict_table(container);
         if (shape != 0) {
-            fb->container_shape |= shape | _Py_FB_CSHAPE_VALID;
+            staged.container_shape |= shape | _Py_FB_CSHAPE_VALID;
         }
-        return GETITEM_DICT;
+        chosen = GETITEM_DICT;
     }
-    return item_getitem_cached(tp) ? GETITEM_GETITEM : GETITEM_NONE;
+    else if (item_getitem_cached(tp)) {
+        chosen = GETITEM_GETITEM;
+    }
+    /* Every GetItem arm guards its own container/key types directly; the
+     * entry records operand type-version evidence (used by Method-JIT 1D/2D
+     * buffer planning even when GETITEM_NONE keeps GetItem.Generic). */
+    item_commit_fb(fb, &staged);
+    return chosen;
 }
 
 int
 _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k)
 {
-    if (!item_record(fb, v, k)) {
+    _PyFbBinary staged;
+    if (!item_stage_record(fb, &staged, v, k)) {
         return SETITEM_NONE;
     }
     PyObject *container = PyValue_AsKnownObjectBorrow(v);
     PyTypeObject *tp = Py_TYPE(container);
+    int chosen = SETITEM_NONE;
     if (tp == &PyList_Type) {
-        return PyValue_IsInlineInt(k) ? SETITEM_LIST_INDEX : SETITEM_NONE;
+        if (PyValue_IsInlineInt(k)) {
+            chosen = SETITEM_LIST_INDEX;
+        }
     }
-    if (tp->tp_as_mapping != NULL &&
-        tp->tp_as_mapping->mp_ass_subscript == _PyDict_StoreSubscript)
+    else if (tp->tp_as_mapping != NULL &&
+             tp->tp_as_mapping->mp_ass_subscript == _PyDict_StoreSubscript)
     {
         uint32_t shape = fb_classify_container_key(k) |
                          fb_classify_dict_table(container);
         if (shape != 0) {
-            fb->container_shape |= shape | _Py_FB_CSHAPE_VALID;
+            staged.container_shape |= shape | _Py_FB_CSHAPE_VALID;
         }
-        return SETITEM_DICT;
+        chosen = SETITEM_DICT;
     }
-    return SETITEM_NONE;
+    item_commit_fb(fb, &staged);
+    return chosen;
 }
 
 /** Binary Op Specialization Extensions */

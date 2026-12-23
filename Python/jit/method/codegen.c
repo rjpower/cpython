@@ -251,12 +251,24 @@ mj_is_carry_skip_clear(const MJCarry *carries, uint32_t bid, uint32_t ins_idx)
     return 0;
 }
 
+static inline uint8_t
+mj_block_viter_mask_u8(const MJMethod *m, const MJBlock *b)
+{
+    if (m->regions.synced && b->id < m->regions.block_cap) {
+        return (uint8_t)m->regions.block_viter_mask[b->id];
+    }
+    return 0u;
+}
+
 /* Return 1 when a post-dealloc / post-drain observer fence at instruction `k`
  * (or at block end when `k == ir->nins`) in block `b` can safely transition
  * to the observing interpreter at `resume_w` (while preserving all live
  * caller-saved registers on the no-switch return path via `tramp_fast_drain`).
  *
  * Requires:
+ * - No active buffer lease (`block_lease_mask == 0`); active virtual iterators
+ *   are materialized lazily on the cold observer/deopt exit path in
+ *   `_PyMethodJit_FastDrain` using the block's `block_viter_mask`;
  * - No live tpl_slots after `k` (no live PEA virtual objects or inline vframe);
  * - No un-overwritten skipped/deferred Frame.slots[] store spanning `k`
  *   (excluding carry skip_clear_ins whose slot is already NULL in memory);
@@ -274,7 +286,7 @@ mj_fence_can_switch_at_point(const MJMethod *m, const MJBlock *b,
         return 0;
     }
     if (m->regions.synced && b->id < m->regions.block_cap &&
-        m->regions.block_viter_mask[b->id] != 0)
+        m->regions.block_lease_mask[b->id] != 0)
     {
         return 0;
     }
@@ -418,6 +430,34 @@ mj_drain_resume_word(const MJMethod *m, const MJBlock *b,
             return UINT32_MAX;
         }
         const MJBlock *sb = &m->blocks[b->succ[0]];
+        /* Follow any cold viter materialization trampoline chain
+         * (entry -> call -> ok -> target) to its underlying EXIT_INTERPRET
+         * target so cold drain blocks inside viter loops (e.g. PEA drain exits)
+         * still lower via FastDrainAndCheck and preserve frame->instr_ptr. */
+        int steps = 0;
+        while (sb->viter_mat_id >= 0 && steps++ < 16) {
+            if (sb->term == MJ_TERM_JUMP && sb->succ[0] >= 0 &&
+                (uint32_t)sb->succ[0] < m->nblocks)
+            {
+                sb = &m->blocks[sb->succ[0]];
+            }
+            else if (sb->term == MJ_TERM_CASES && sb->succ[0] >= 0 &&
+                     (uint32_t)sb->succ[0] < m->nblocks)
+            {
+                const MJBlock *okb = &m->blocks[sb->succ[0]];
+                if (okb->term == MJ_TERM_JUMP && okb->succ[0] >= 0 &&
+                    (uint32_t)okb->succ[0] < m->nblocks)
+                {
+                    sb = &m->blocks[okb->succ[0]];
+                }
+                else {
+                    break;
+                }
+            }
+            else {
+                break;
+            }
+        }
         if (sb->term != MJ_TERM_EXIT_INTERPRET || sb->u.exit.word >= m->nwords) {
             return UINT32_MAX;
         }
@@ -1706,6 +1746,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                       MJSiteEmit *site_emits, MJWbEmit *wb, uint8_t cur_dirty,
                       MJDeferredFencePlan deferred_fence)
 {
+    uint8_t blk_vm = mj_block_viter_mask_u8(m, b);
     if (deferred_fence.kind == MJ_DEFERRED_FENCE_PRE_TERM) {
         assert(c->fused_value == _PyJIT_NO_REF);
         assert(deferred_fence.resume_word < m->nwords);
@@ -1714,7 +1755,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             cur_dirty = 0;
         }
         _PyMethodTarget_EmitFastDrainAndCheck(
-            c, me, deferred_fence.resume_word, tramps);
+            c, me, deferred_fence.resume_word, blk_vm, tramps);
     }
     /* Emit carry moves and edge writeback flushes; keep fallthrough contiguous. */
     int32_t term_next = (next_bid >= 0 && carries != NULL &&
@@ -1728,7 +1769,8 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
                     cur_dirty = 0;
                 }
-                _PyMethodTarget_EmitFastDrainAndCheck(c, me, b->fast_drain_word, tramps);
+                _PyMethodTarget_EmitFastDrainAndCheck(
+                    c, me, b->fast_drain_word, blk_vm, tramps);
             }
             emit_carry_moves(c, m, ballocs, (int32_t)b->id, b->succ[0], carries);
             uint8_t fl = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
@@ -1767,7 +1809,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                         fl_t = 0;
                     }
                     _PyMethodTarget_EmitFastDrainAndCheck(
-                        c, me, (uint32_t)t_pw, tramps);
+                        c, me, (uint32_t)t_pw, blk_vm, tramps);
                 }
                 if (fl_t != 0) {
                     _PyMethodTarget_FlushPinnedLocals(c, me, fl_t);
@@ -1797,7 +1839,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                         _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
                     }
                     _PyMethodTarget_EmitFastDrainAndCheck(
-                        c, me, (uint32_t)f_pw, tramps);
+                        c, me, (uint32_t)f_pw, blk_vm, tramps);
                     emit_carry_moves(c, m, ballocs, (int32_t)b->id, f_bid, carries);
                 }
                 else {
@@ -1813,7 +1855,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                         _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
                     }
                     _PyMethodTarget_EmitFastDrainAndCheck(
-                        c, me, (uint32_t)t_pw, tramps);
+                        c, me, (uint32_t)t_pw, blk_vm, tramps);
                     emit_carry_moves(c, m, ballocs, (int32_t)b->id, t_bid, carries);
                     _PyJitTarget_Jump(c, t_raw);
                 }
@@ -1911,6 +1953,7 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
                                 m, b, snap_plan, ir, ba, carries,
                                 tpl_live_in, tpl_live_out,
                                 k, close_resume_w));
+    uint8_t blk_vm = mj_block_viter_mask_u8(m, b);
     for (int ci = prev_ncolds; ci < c->ncolds; ci++) {
         if (c->colds[ci].kind != _PyJIT_COLD_CLOSE) {
             continue;
@@ -1919,6 +1962,7 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
         if (close_can_switch) {
             c->colds[ci].has_switch_word = 1;
             c->colds[ci].switch_word = close_resume_w;
+            c->colds[ci].switch_viter_mask = blk_vm;
         }
         if (close_typed != 0 && c->colds[ci].typed_hint == 0) {
             c->colds[ci].typed_hint = close_typed;
@@ -1948,7 +1992,7 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
                 *cur_dirty = 0;
             }
             _PyMethodTarget_EmitFastDrainAndCheck(
-                c, me, close_resume_w, tramps);
+                c, me, close_resume_w, blk_vm, tramps);
             dc->active = 0;
         }
     }
@@ -2205,7 +2249,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     cur_dirty = 0;
                 }
                 _PyMethodTarget_EmitFastDrainAndCheck(
-                    c, me, dc.resume_word, tramps);
+                    c, me, dc.resume_word, mj_block_viter_mask_u8(m, b), tramps);
                 dc.active = 0;
             }
             /* Sync dirty pinned locals read or observed by ins[k] before lowering. */
@@ -2246,7 +2290,8 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                                             tpl_live_in, tpl_live_out,
                                             k, drain_rw)))
                 {
-                    _PyMethodTarget_EmitFastDrainAndCheck(c, me, drain_rw, tramps);
+                    _PyMethodTarget_EmitFastDrainAndCheck(
+                        c, me, drain_rw, mj_block_viter_mask_u8(m, b), tramps);
                     lowered_drain_fence = 1;
                     dc.active = 0;
                 }
@@ -7814,6 +7859,9 @@ mj_sync_emit_desc(MJEmitCtx *ec, const _PyJitMethodWordEntry *word_entries)
     me->leaf_uses_funcobj = m->leaf_uses_funcobj;
     me->leaf_argc = m->leaf_argc;
     me->leaf_nslots = m->leaf_nslots;
+    me->has_viters = (m->nviter_loops > 0) ? 1u : 0u;
+    me->block_viter_mask = m->regions.synced ? m->regions.block_viter_mask : NULL;
+    me->block_viter_cap = m->regions.synced ? m->regions.block_cap : 0u;
 }
 
 static int
@@ -9454,18 +9502,38 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     MJCallPatchSite *call_sites = (ec->ncall_patches > 0)
         ? PyMem_RawCalloc((size_t)ec->ncall_patches, sizeof(MJCallPatchSite))
         : NULL;
+    MJViterDesc *viter_descs = (m->nviter_loops > 0)
+        ? PyMem_RawCalloc((size_t)m->nviter_loops, sizeof(MJViterDesc))
+        : NULL;
     if (entries == NULL || meta == NULL || rejoin_bits == NULL ||
-        (ec->ncall_patches > 0 && call_sites == NULL)) {
+        (ec->ncall_patches > 0 && call_sites == NULL) ||
+        (m->nviter_loops > 0 && viter_descs == NULL)) {
         _PyJitUnwind_FreeBuf(&unit->unwind);
         _PyJitMemory_Free(&unit->code);
         _PyJitMemory_Free(&unit->cold_code);
         PyMem_RawFree(entries);
         PyMem_RawFree(meta);
         PyMem_RawFree(call_sites);
+        PyMem_RawFree(viter_descs);
         if (rejoin_bits != NULL && rejoin_bits != &unit->rejoin_inline) {
             PyMem_RawFree(rejoin_bits);
         }
         return -1;
+    }
+    for (int vid = 0; vid < m->nviter_loops; vid++) {
+        const MJVirtualIterLoop *vl = &m->viters[vid];
+        if (!vl->expanded) {
+            continue;
+        }
+        viter_descs[vid] = (MJViterDesc){
+            .kind = vl->kind,
+            .has_const_start = vl->has_const_start,
+            .slice_open_stop = vl->slice_open_stop,
+            .it_slot = vl->it_slot,
+            .cur_slot = vl->cur_slot,
+            .const_start = vl->const_start,
+            .const_stop = vl->const_stop,
+        };
     }
 
     mj_fill_unit_tables(m, ec->hot_bytes, unit->code.start, unit->cold_code.start,
@@ -9510,6 +9578,8 @@ mj_emit_place_and_attach(MJEmitCtx *ec)
     meta->mat_chains = m->mat_chains;
     meta->call_sites = call_sites;
     meta->ncall_sites = ec->ncall_patches;
+    meta->viters = viter_descs;
+    meta->nviters = (uint8_t)m->nviter_loops;
     meta->pea_tuples_sunk = m->pea_tuples_sunk;
     meta->dead_stores_elided = m->dead_stores_elided;
     meta->const_guards_folded = m->const_guards_folded;

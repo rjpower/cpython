@@ -1189,9 +1189,13 @@ mj_pea_find_close_next_word(const MJMethod *m, const MJBlock *b, uint32_t k,
     return 1;
 }
 
+/* Emit a cold drain+interpret exit for a deferred own.Close: publish
+ * `close_w` (the closing word, not `next_w`) before `frame.DrainFinalizers`
+ * so __del__ observes the closing line in f_lineno and enabling sys.monitoring
+ * fires `next_w`'s LINE event on resume instead of suppressing it. */
 static int32_t
-mj_pea_make_drain_interpret_block(MJMethod *m, uint32_t next_w,
-                                  int32_t parent_bid)
+mj_pea_make_drain_interpret_block(MJMethod *m, uint32_t close_w,
+                                  uint32_t next_w, int32_t parent_bid)
 {
     int32_t interp_bid = mj_cfg_get_interpret_block(m, next_w);
     int32_t drain_bid = mj_cfg_add_block_from(m, -1, 1, parent_bid);
@@ -1199,10 +1203,10 @@ mj_pea_make_drain_interpret_block(MJMethod *m, uint32_t next_w,
     int32_t exit_bid = mj_cfg_seal_region_exit(m, drain_bid, interp_bid);
     if (exit_bid < 0) return -1;
     MJBlockEmit dbe;
-    _PyMethodJit_BeInit(&dbe, m, drain_bid, next_w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&dbe, m, drain_bid, close_w, MJ_FRAME_LIVE, NULL);
     _PyJitRef frame = _PyMethodJit_BeFrame(&dbe);
     _PyJitRef ip = _PyMethodJit_BeConst(
-        &dbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[next_w]);
+        &dbe, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[close_w]);
     _PyJitRef sa[2] = {frame, ip};
     _PyJitIns ip_st = {
         .op = _PyJIT_OP_frame_WriteHdr, .rep = _PyJIT_REP_NONE, .nargs = 2,
@@ -4336,7 +4340,20 @@ mj_pea_rebuild_close_defer_or_guard(MJPeaCtx *ctx, MJPeaBlk *rb, MJBlock **pb,
     map[k] = _PyJitIR_Emit(nir, &cp, &nv);
     if (!is_guard) return 0;
 
-    int32_t dbid = mj_pea_make_drain_interpret_block(m, next_w, (int32_t)rb->bid);
+    const MJBlock *b = *pb;
+    uint32_t close_w = UINT32_MAX;
+    for (uint16_t ci = 0; ci < b->nclose_ips; ci++) {
+        if (b->close_ips[ci].ins_idx == (uint16_t)k) {
+            close_w = b->close_ips[ci].py_word;
+            break;
+        }
+    }
+    if (close_w >= m->nwords) {
+        close_w = (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords)
+            ? (uint32_t)b->py_word : next_w;
+    }
+    int32_t dbid = mj_pea_make_drain_interpret_block(
+        m, close_w, next_w, (int32_t)rb->bid);
     if (dbid < 0) return -1;
     *pb = &m->blocks[rb->bid];
     int ng = _PyMethodJit_AddGuard(m, *pb, dbid);

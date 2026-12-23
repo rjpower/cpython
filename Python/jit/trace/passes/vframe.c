@@ -79,6 +79,26 @@ _PyTraceVFrame_Materialize(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
+/* Materialize every virtual level, outermost first, leaving the caller
+ * (depth - 1) as Thread.current_frame because frame.Depart has already run. */
+int
+_PyTraceVFrame_MaterializeDeparted(compiler *c)
+{
+    if (!any_virtual(c)) {
+        return 0;
+    }
+    for (int d = 1; d <= c->act.depth; d++) {
+        if (_PyTraceState_Virtual(c, d) && _PyTraceState_MaterializeLevel(c, d) < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef caller = _PyTraceState_LevelFrame(c, c->act.depth - 1);
+    emit_node(c, _PyJitB_thread_Write(c->thread, _PyJIT_NO_REF, caller,
+                                      _PyJIT_FIELD_Thread_current_frame, 0),
+              _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    return failed(c) ? -1 : 0;
+}
+
 /* The materialization, and args name the frames instead of the markers */
 static int
 escape(compiler *c, _PyJitRef *args, int n)

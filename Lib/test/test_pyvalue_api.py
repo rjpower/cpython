@@ -291,10 +291,11 @@ class RetirementTests(unittest.TestCase):
                                         ('nested-result', True)])
 
     def test_finalizer_mutates_caller_after_result_is_published(self):
-        # A returning frame's finalizers run once its result is delivered
-        # (Return.Empty's drain point after frame.Deliver, pyjit/design/jit.md
-        # 2.5): the finalizer sees the caller's local bound to the result, and
-        # its write through f_locals comes after that binding
+        # A returning frame's finalizers drain before its result is written to
+        # the caller's target slot (matching upstream CPython): the finalizer
+        # sees the caller's pre-call value in f_locals, the result object is
+        # already alive, and delivering the result overwrites any write made
+        # to f_locals['target'] inside the finalizer.
         caller = sys._getframe()
         observations = []
         references = []
@@ -316,10 +317,8 @@ class RetirementTests(unittest.TestCase):
             return Result()
 
         target = retire()
-        self.assertEqual(target, 'during')
-        self.assertEqual(len(observations), 1)
-        self.assertIs(observations[0][0], references[-1]())
-        self.assertTrue(observations[0][1])
+        self.assertIs(target, references[-1]())
+        self.assertEqual(observations, [('before', True)])
 
     def test_final_code_close_keeps_result(self):
         observations = []

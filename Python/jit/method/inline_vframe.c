@@ -2541,6 +2541,43 @@ _PyMethodInline_GuardUncounted(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef v)
                                     ic->fallback_bid);
 }
 
+static _PyJitRef
+inl_emit_node(MJBlockEmit *be, _PyJitNode n, _PyJitRep rep)
+{
+    return _PyMethodJit_BeEmitOp(be, n.ins.op, rep, n.ins.field, n.ins.imm,
+                                 n.args, n.ins.nargs);
+}
+
+int
+_PyMethodInline_GuardNotDying(MJBlockEmit *be, _PyJitRef v,
+                              int min_rc, int32_t fallback_bid)
+{
+    if (be->ebb != NULL && (_PyMethodJit_EbbFlags(be->ebb, v) & MJ_FACT_UNCOUNTED)) {
+        return 0;
+    }
+    _PyJitRef is_unc = inl_emit_is_uncounted(be, v);
+    _PyJitRef obj_p = inl_emit_node(be, _PyJitB_val_AsObject(v), _PyJIT_REP_PTR);
+    _PyJitRef none_p = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&_Py_NoneStruct);
+    _PyJitRef unc_mask = inl_emit_node(
+        be, _PyJitB_arith_Sub(_PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0), is_unc),
+        _PyJIT_REP_PTR);
+    _PyJitRef diff = inl_emit_node(
+        be, _PyJitB_arith_Xor(obj_p, none_p), _PyJIT_REP_PTR);
+    _PyJitRef masked = inl_emit_node(
+        be, _PyJitB_arith_And(diff, unc_mask), _PyJIT_REP_PTR);
+    _PyJitRef safe_obj = inl_emit_node(
+        be, _PyJitB_arith_Xor(obj_p, masked), _PyJIT_REP_PTR);
+    _PyJitRef rc32 = inl_emit_node(
+        be, _PyJitB_mem_Load32(safe_obj, (int64_t)offsetof(PyObject, ob_refcnt)),
+        _PyJIT_REP_I64);
+    _PyJitRef alive = inl_emit_node(
+        be, _PyJitB_arith_LtU(_PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)min_rc),
+                              rc32),
+        _PyJIT_REP_BOOL);
+    return _PyMethodJit_BeEmitGuard(be, alive, fallback_bid);
+}
+
 int
 _PyMethodInline_GuardAsObject(MJBlockEmit *be, _PyJitRef word,
                               int32_t fallback_bid, _PyJitRef *out_obj)

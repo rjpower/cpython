@@ -384,6 +384,8 @@ extern int32_t _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be,
                                           uint32_t cw);
 extern int _PyMethodInline_GuardUncounted(MJInlineCtx *ic, MJBlockEmit *be,
                                           _PyJitRef v);
+extern int _PyMethodInline_GuardNotDying(MJBlockEmit *be, _PyJitRef v,
+                                         int min_rc, int32_t fallback_bid);
 extern int _PyMethodInline_GuardAsObject(MJBlockEmit *be, _PyJitRef word,
                                          int32_t fallback_bid,
                                          _PyJitRef *out_obj);

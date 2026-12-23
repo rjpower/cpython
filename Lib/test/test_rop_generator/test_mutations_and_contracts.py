@@ -224,13 +224,15 @@ extern obj.StrInBoundsProbe(%v: B, %k: B)
                                "GetItem.Getitem", "Binary.Float_NB_MULTIPLY", "IterOpen.Self",
                                "IterOpen.Indexed")}
         # GetItem.Getitem's only test (obj.GetItemFrameReady) declares no
-        # facts: the log's facts never select it (unit RF's deltablue log)
+        # facts: the log's facts never select it (unit RF's deltablue log).
+        # IterOpen.Indexed checks mode == ORDINARY_ITER (so YIELD_FROM never
+        # specializes to it from operand facts alone).
         self.assertEqual(decided, {"TestBranch.Set_CONTAINS": True,
                                    "TestBranch.Dict_CONTAINS": True,
                                    "Binary.Int": True, "Add.Int": True,
                                    "GetItem.ListIndex": True, "GetItem.Getitem": False,
                                    "Binary.Float_NB_MULTIPLY": True, "IterOpen.Self": True,
-                                   "IterOpen.Indexed": True})
+                                   "IterOpen.Indexed": False})
         self.assertIn(F.EXACT_ANY_SET,
                       [f for f, *_ in self.tpls["TestBranch.Set_CONTAINS"].admits])
         self.assertIn(F.EXACT_ANY_DICT,

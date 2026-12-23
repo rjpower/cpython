@@ -69,10 +69,12 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         cold = int(parts["cold"].rstrip("B"))
         import platform
         is_a64 = platform.machine().lower() in ("aarch64", "arm64")
-        # P2A's unified cold observer fence adds +72B cold (0B hot) in assert
-        # builds; keep tight caps to catch regressions in shared trampolines.
-        cold_limit = 10500 if is_a64 else 8800
-        total_limit = 21000 if is_a64 else 17800
+        # P2A's unified cold observer fence (+72B cold) and Iter 56's
+        # drain-before-deliver cold exit blocks (Return.Empty + Mode-1 inlined
+        # return pre-deliver drain for Node.__init__) add cold bytes (0B hot
+        # bloat) in assert builds; keep tight caps to catch trampoline bloat.
+        cold_limit = 11500 if is_a64 else 10000
+        total_limit = 22500 if is_a64 else 19000
         self.assertLess(cold, cold_limit, f"unexpected cold bloat: {line}")
         self.assertLess(hot + cold, total_limit, f"unexpected code bloat: {line}")
 

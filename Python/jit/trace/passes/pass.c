@@ -275,13 +275,116 @@ dump_after(FILE *dump, const char *name, const _PyJitIR *ir,
     }
 }
 
+/* Return 1 if the obj.AllocTuple at `alloc_k` (from EnumerateListStep) can
+ * escape to Python or survive past this trace step; return 0 when it is only
+ * initialized, unpacked via Tuple/mem loads, closed within the trace, and not
+ * exposed in any live guard snapshot's frame homes. */
+static int
+enumerate_pair_escapes(const _PyJitIR *in, uint32_t alloc_k)
+{
+    _PyJitRef asobjs[8];
+    _PyJitRef addrs[8];
+    int nasobjs = 0, naddrs = 0;
+    int closed = 0;
+
+    for (uint32_t j = 0; j < alloc_k; j++) {
+        const _PyJitIns *ins = &in->ins[j];
+        if (ins->op != _PyJIT_OP_core_Phi) {
+            continue;
+        }
+        const _PyJitRef *args = _PyJitIR_Operands(in, ins);
+        for (int a = 0; a < ins->nargs; a++) {
+            if (args[a] == alloc_k) {
+                return 1;
+            }
+        }
+    }
+    for (uint32_t j = alloc_k + 1; j < in->nins; j++) {
+        const _PyJitIns *ins = &in->ins[j];
+        const _PyJitRef *args = _PyJitIR_Operands(in, ins);
+        for (int a = 0; a < ins->nargs; a++) {
+            _PyJitRef r = args[a];
+            if (r == alloc_k) {
+                if (ins->op == _PyJIT_OP_val_AsObject && a == 0) {
+                    if (nasobjs >= 8) {
+                        return 1;
+                    }
+                    asobjs[nasobjs++] = j;
+                }
+                else if (ins->op == _PyJIT_OP_own_Close && a == 0) {
+                    closed = 1;
+                }
+                else {
+                    return 1;
+                }
+                continue;
+            }
+            int is_asobj = 0;
+            for (int ai = 0; ai < nasobjs; ai++) {
+                if (r == asobjs[ai]) {
+                    is_asobj = 1;
+                    break;
+                }
+            }
+            if (is_asobj) {
+                if (a != 0) {
+                    return 1;
+                }
+                if ((ins->op == _PyJIT_OP_obj_InitField &&
+                     ins->field == _PyJIT_FIELD_Tuple_items) ||
+                    ins->op == _PyJIT_OP_obj_TupleTrack ||
+                    (ins->op == _PyJIT_OP_obj_LoadField &&
+                     (ins->field == _PyJIT_FIELD_Tuple_items ||
+                      ins->field == _PyJIT_FIELD_VarObject_size ||
+                      ins->field == _PyJIT_FIELD_Object_type)))
+                {
+                    continue;
+                }
+                if (ins->op == _PyJIT_OP_obj_AddressAt) {
+                    if (naddrs >= 8) {
+                        return 1;
+                    }
+                    addrs[naddrs++] = j;
+                    continue;
+                }
+                return 1;
+            }
+            for (int di = 0; di < naddrs; di++) {
+                if (r == addrs[di]) {
+                    if (ins->op != _PyJIT_OP_mem_Load64 || a != 0) {
+                        return 1;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    if (!closed) {
+        return 1;
+    }
+    for (uint32_t j = 0; j < in->nins; j++) {
+        uint16_t sid = in->ins[j].snap;
+        if (sid == _PyJIT_NO_SNAP || sid >= in->nsnaps) {
+            continue;
+        }
+        const _PyJitSnap *s = &in->snaps[sid];
+        for (uint32_t h = 0; h < s->nhomes; h++) {
+            if (in->homes[s->homes + h].value == alloc_k) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* Enforce the soundness contract of _PyTraceRule_NoPairRecycling: bypassing
  * en->en_result recycling in obj.EnumerateListStep is observationally sound
- * only when allocation sinking (sink.c) dissolves the fresh 2-tuple so it
- * never escapes.  For any surviving obj.AllocTuple belonging to an
- * EnumerateListStep (paired with its following obj.StoreField Enumerate.index),
- * insert an obj.PairIdle(en->en_result) == 0 guard at the allocation's
- * pre-effect snapshot so uniquely-referenced en->en_result exits to ^Refill. */
+ * only when the fresh 2-tuple never escapes to Python (either dissolved by
+ * sink.c or unpacked and closed without exposing it in any live snapshot
+ * home).  For any escaping obj.AllocTuple belonging to an EnumerateListStep
+ * (paired with its following obj.StoreField Enumerate.index), insert an
+ * obj.PairIdle(en->en_result) == 0 guard at the allocation's pre-effect
+ * snapshot so uniquely-referenced en->en_result exits to ^Refill. */
 static int
 guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
                               _PyTraceOptStats *stats, char *why, size_t size)
@@ -314,7 +417,7 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
                 break;
             }
         }
-        if (alloc_k == UINT32_MAX) {
+        if (alloc_k == UINT32_MAX || !enumerate_pair_escapes(in, alloc_k)) {
             continue;
         }
         _PyJitRef en_obj = _PyJitV_obj_StoreField_in(in, ins).obj;

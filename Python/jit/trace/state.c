@@ -1066,20 +1066,6 @@ retire_virtual(compiler *c)
     return failed(c) ? -1 : 0;
 }
 
-static int
-home_held_by_outer_level(compiler *c, _PyJitRef ref)
-{
-    for (int d = 0; d < c->act.depth; d++) {
-        const level *ol = &c->fs->lv[d];
-        for (int s = 0; s < ol->nslots; s++) {
-            if (ol->home[s] == ref) {
-                return 1;
-            }
-        }
-    }
-    return 0;
-}
-
 static _PyJitRef
 unwrap_dup(const _PyJitIR *ir, _PyJitRef r)
 {
@@ -1087,6 +1073,22 @@ unwrap_dup(const _PyJitIR *ir, _PyJitRef r)
         r = _PyJitV_own_Dup_of(ir, r).value;
     }
     return r;
+}
+
+static int
+home_held_by_outer_level(compiler *c, _PyJitRef ref)
+{
+    ref = unwrap_dup(c->ir, ref);
+    for (int d = 0; d < c->act.depth; d++) {
+        const level *ol = &c->fs->lv[d];
+        for (int s = 0; s < ol->nslots; s++) {
+            _PyJitRef h = ol->home[s];
+            if (h != _PyJIT_NO_REF && unwrap_dup(c->ir, h) == ref) {
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 /* True if closing owned ref v when retiring virtual level TOP(c) cannot
@@ -1167,14 +1169,7 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
          * close callee locals and drain finalizers before frame.Deliver writes
          * the caller's slot; materialize the virtual callee so own.RetireFixed
          * runs before Return.Empty's pre-deliver FinalizersPending check. */
-        if (_PyTraceVFrame_Materialize(c) < 0) {
-            return -1;
-        }
-        emit_node(c, _PyJitB_thread_Write(c->thread, _PyJIT_NO_REF,
-                                          c->fs->lv[c->act.depth - 1].frame,
-                                          _PyJIT_FIELD_Thread_current_frame, 0),
-                  _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (failed(c)) {
+        if (_PyTraceVFrame_MaterializeDeparted(c) < 0) {
             return -1;
         }
         args[info->dead_frame - 1] = c->act.frame;

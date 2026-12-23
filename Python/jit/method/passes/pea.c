@@ -2358,6 +2358,72 @@ mj_pea_verify_dead_spills(const MJPeaCtx *ctx)
 }
 
 static int
+mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
+                          const MJPeaExit *ge)
+{
+    int ok_mat = (ge->exit_tgt >= 0 &&
+                  m->blocks[ge->exit_tgt].term == MJ_TERM_MATERIALIZE);
+    if (!ok_mat && ctx->kind == MJ_PEA_KIND_INST && ge->exit_tgt >= 0) {
+        const MJBlock *eb = &m->blocks[ge->exit_tgt];
+        if (eb->term == MJ_TERM_JUMP && eb->succ[0] >= 0 &&
+            m->blocks[eb->succ[0]].term == MJ_TERM_MATERIALIZE) {
+            ok_mat = 1;
+        }
+        else if (eb->is_cold && eb->term == MJ_TERM_CASES &&
+                 eb->u.cases.ncases == 2 &&
+                 eb->u.cases.call_op == _PyJIT_OP_call_CValue1) {
+            int32_t cur = eb->succ[1];
+            for (int hops = 0; hops < 4 && cur >= 0 &&
+                 (uint32_t)cur < m->nblocks && m->blocks[cur].is_cold;
+                 hops++) {
+                const MJBlock *cb = &m->blocks[cur];
+                if (cb->term == MJ_TERM_EXIT_RAISE ||
+                    (cb->term == MJ_TERM_MATERIALIZE &&
+                     (cb->u.materialize.desc->flags & MJ_MAT_F_RAISE))) {
+                    ok_mat = 1;
+                    break;
+                }
+                if (cb->term != MJ_TERM_JUMP) break;
+                cur = cb->succ[0];
+            }
+        }
+    }
+    if (!ok_mat && ge->exit_tgt >= 0) {
+        const MJBlock *eb = &m->blocks[ge->exit_tgt];
+        if (eb->is_cold && eb->term == MJ_TERM_JUMP && eb->succ[0] >= 0 &&
+            m->blocks[eb->succ[0]].term == MJ_TERM_EXIT_INTERPRET &&
+            eb->ir != NULL)
+        {
+            for (uint32_t k = 0; k < eb->ir->nins; k++) {
+                if (eb->ir->ins[k].op == _PyJIT_OP_tpl_Load &&
+                    eb->ir->ins[k].imm == ge->loc_idx)
+                {
+                    ok_mat = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (ok_mat) {
+        return 1;
+    }
+    if (ctx->err_bid >= 0 &&
+        m->blocks[ctx->err_bid].term == MJ_TERM_EXIT_RAISE &&
+        m->blocks[ctx->err_bid].ir->nins == 0) {
+        return 1;
+    }
+    if (ctx->err_bid >= 0 &&
+        m->blocks[ctx->err_bid].term == MJ_TERM_MATERIALIZE) {
+        const MJMatDesc *md = m->blocks[ctx->err_bid].u.materialize.desc;
+        if (ge->loc_idx >= md->tpl_base &&
+            ge->loc_idx < md->tpl_base + (int16_t)md->tpl_count) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
 mj_pea_verify_region(MJPeaCtx *ctx)
 {
     const MJMethod *m = ctx->m;
@@ -2520,46 +2586,7 @@ mj_pea_verify_region(MJPeaCtx *ctx)
         for (int ei = 0; ei < ctx->nexits; ei++) {
             const MJPeaExit *ge = &ctx->exits[ei];
             if (ge->close_only || ge->loc_kind != MJ_PEA_LOC_TPL) continue;
-            int ok_mat = (ge->exit_tgt >= 0 &&
-                          m->blocks[ge->exit_tgt].term == MJ_TERM_MATERIALIZE);
-            if (!ok_mat && ctx->kind == MJ_PEA_KIND_INST && ge->exit_tgt >= 0) {
-                const MJBlock *eb = &m->blocks[ge->exit_tgt];
-                if (eb->term == MJ_TERM_JUMP && eb->succ[0] >= 0 &&
-                    m->blocks[eb->succ[0]].term == MJ_TERM_MATERIALIZE) {
-                    ok_mat = 1;
-                }
-                else if (eb->is_cold && eb->term == MJ_TERM_CASES &&
-                         eb->u.cases.ncases == 2 &&
-                         eb->u.cases.call_op == _PyJIT_OP_call_CValue1) {
-                    int32_t cur = eb->succ[1];
-                    for (int hops = 0; hops < 4 && cur >= 0 &&
-                         (uint32_t)cur < m->nblocks && m->blocks[cur].is_cold;
-                         hops++) {
-                        const MJBlock *cb = &m->blocks[cur];
-                        if (cb->term == MJ_TERM_EXIT_RAISE ||
-                            (cb->term == MJ_TERM_MATERIALIZE &&
-                             (cb->u.materialize.desc->flags & MJ_MAT_F_RAISE))) {
-                            ok_mat = 1;
-                            break;
-                        }
-                        if (cb->term != MJ_TERM_JUMP) break;
-                        cur = cb->succ[0];
-                    }
-                }
-            }
-            int ok_raise = (ctx->err_bid >= 0 &&
-                            m->blocks[ctx->err_bid].term == MJ_TERM_EXIT_RAISE &&
-                            m->blocks[ctx->err_bid].ir->nins == 0);
-            int ok_mat_raise = 0;
-            if (ctx->err_bid >= 0 &&
-                m->blocks[ctx->err_bid].term == MJ_TERM_MATERIALIZE) {
-                const MJMatDesc *md = m->blocks[ctx->err_bid].u.materialize.desc;
-                if (ge->loc_idx >= md->tpl_base &&
-                    ge->loc_idx < md->tpl_base + (int16_t)md->tpl_count) {
-                    ok_mat_raise = 1;
-                }
-            }
-            if (!ok_mat && !ok_raise && !ok_mat_raise) return 0;
+            if (!mj_pea_exit_tpl_target_ok(m, ctx, ge)) return 0;
         }
     }
     if (ctx->kind != MJ_PEA_KIND_INST && ctx->init_loc_kind == MJ_PEA_LOC_TPL) {

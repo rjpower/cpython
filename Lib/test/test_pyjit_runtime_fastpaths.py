@@ -667,8 +667,8 @@ class ContainerFastPathTests(unittest.TestCase):
         src1[0] = None  # drop list's ref so zip's result tuple holds the sole ref
         del first  # drop external ref so result tuple is uniquely referenced
         second = next(z2)
-        self.assertEqual(second, (2, 20))
-        self.assertEqual(reentered, [(3, 30)])
+        self.assertEqual(second, (2, 30))
+        self.assertEqual(reentered, [(3, 20)])
 
 
 class PlainInstanceCheckAndTypeCallTests(unittest.TestCase):

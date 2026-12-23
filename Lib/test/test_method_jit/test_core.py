@@ -525,7 +525,7 @@ class TestMethodJitObservability(unittest.TestCase):
         self.assertIn("[method-jit] m8_dump_loop ", err_cfg)
         self.assertIn("  B0 [hot]", err_cfg)
         self.assertIn("jump_warm(", err_cfg)
-        self.assertNotIn("    %0 = ", err_cfg)
+        self.assertNotIn("  %0 = ", err_cfg)
         self.assertNotIn("code=[", err_cfg)
 
         res_ir = self._run_dump(
@@ -534,7 +534,7 @@ class TestMethodJitObservability(unittest.TestCase):
         )
         err_ir = res_ir.err.decode()
         self.assertIn("  B0 [hot]", err_ir)
-        self.assertIn("    %0 = ", err_ir)
+        self.assertIn("  %0 = ", err_ir)
         self.assertNotIn("code=[", err_ir)
 
         res_all = self._run_dump(
@@ -546,7 +546,7 @@ class TestMethodJitObservability(unittest.TestCase):
         self.assertIn("frame_size=", err_all)
         self.assertIn("max_tpl_slots=", err_all)
         self.assertIn("  B0 [hot]", err_all)
-        self.assertIn("    %0 = ", err_all)
+        self.assertIn("  %0 = ", err_all)
 
     def test_method_dump_inline_channel(self):
         script = """

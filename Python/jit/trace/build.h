@@ -321,6 +321,9 @@ extern int _PyTraceVFrame_BeforeWord(compiler *c);
 /* Every virtual level's materialization, outermost first, and the
  * innermost frame current */
 extern int _PyTraceVFrame_Materialize(compiler *c);
+/* Materialize virtual levels 1..depth leaving level depth-1 as
+ * Thread.current_frame (for a virtual callee retiring after frame.Depart) */
+extern int _PyTraceVFrame_MaterializeDeparted(compiler *c);
 /* Before a call of op of operands args (_PyTraceState_BeforeCall): the
  * materialization if op escapes (class PYTHON, DRAINS or FRAME) or takes a
  * virtual frame; args then name the frames */

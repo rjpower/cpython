@@ -485,7 +485,8 @@ def dict_keys_kind_conds(blocks: Mapping[str, Block],
                 v = st.value
                 if ((v.callee == "obj.LoadField" and len(v.args) >= 2 and
                         getattr(v.args[1], "path", None) == "DictKeys.kind")
-                        or v.callee in ("mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64")):
+                        or v.callee in ("mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
+                                        "val.IsUncounted")):
                     derived.add(st.name)
                 elif any(isinstance(a, Name) and a.name in derived for a in v.args):
                     derived.add(st.name)

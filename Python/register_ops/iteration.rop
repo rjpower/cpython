@@ -842,7 +842,7 @@ extern obj.RefillPair(%t: O, %index: O, %item: O)
 // the next list element are uncounted, the trace builds a fresh pair that
 // allocation sinking (Python/jit/trace/passes/sink.c) removes when unpacked.
 macro obj.EnumerateListStep(%it: B)
-  cases(item(%pair: O), cold other())
+  cases(item(%pair: O), other())
   effects(reads, writes(Enumerate.index, ListIter.index, Tuple.items, GcLinks.*), allocates, releases)
   feedback()
   requires(obj.IsExact(it, enumerate))
@@ -869,7 +869,7 @@ gil {
 ^Item:
   %probe = obj.LoadField %seq, List.items[%i] : B
   %item_uncounted = val.IsUncounted %probe : Bool
-  cf.Branch %item_uncounted -> ^Step, cold ^Other
+  cf.Branch %item_uncounted -> ^Step, ^Other
 ^Step:
   %held = obj.LoadField %e, Enumerate.result : Obj<Object>
   %idle = obj.PairIdle %held : Bool
@@ -1832,7 +1832,7 @@ arm py.ForIter.Slot split
   %exact_enumerate = obj.ExactEnumerate %a0 : Bool
   cf.Branch %exact_enumerate -> ^Enumerate, ^Other
 ^Enumerate:
-  obj.EnumerateListStep %a0 -> item ^Item, cold other ^AnySlot
+  obj.EnumerateListStep %a0 -> item ^Item, other ^AnySlot
 ^Other:
   %o0 = val.AsObject %a0 : Obj
   %tp0 = obj.LoadField %o0, Object.type : Obj<Type>

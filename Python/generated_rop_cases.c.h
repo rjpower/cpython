@@ -55820,12 +55820,6 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_ForIter_Slot_enumerate_list_step1_Refill) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Refill);
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a0;
-} rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other;
-static_assert(sizeof(rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other);
-
 IR_OUTLINED_FN(Cold_ForIter_Slot_ExitMoved);
 
 IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Refill) {
@@ -55927,130 +55921,6 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Refill) {
     ROP_LEAF_DRAIN();
     iv = enumerate_list_step1_given;
     goto rop_ForIter_Slot_Item;
-}
-
-IR_OUTLINED_FN(Cold_ForIter_Slot_enumerate_list_step1_Other) {
-    // ForIter.Slot: the cold region from rop_ForIter_Slot_enumerate_list_step1_Other
-    int opcode = ROP_HANDLER_ForIter_Slot;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow pair_cursor_v;
-    bool cursor_is_vacant;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow pair_receiver_v;
-    bool is_object;
-    PyValueBorrow a0;
-    bool exact_enumerate3_is_object;
-    PyObject * exact_enumerate3_o;
-    PyTypeObject * exact_enumerate3_type;
-    PyTypeObject * exact_enumerate3_of;
-    bool exact_enumerate3_exact;
-    enumobject * enumerate_list_step1_e;
-    PyObject * enumerate_list_step1_sit;
-    PyTypeObject * exact_list_iter_object2_type;
-    PyTypeObject * exact_list_iter_object2_of;
-    bool exact_list_iter_object2_exact;
-    _PyListIterObject * enumerate_list_step1_li;
-    PyListObject * enumerate_list_step1_seq;
-    bool enumerate_list_step1_exhausted;
-    size_t enumerate_list_step1_i;
-    size_t enumerate_list_step1_size;
-    bool enumerate_list_step1_in;
-    int64_t enumerate_list_step1_n;
-    bool enumerate_list_step1_outside_inline;
-    PyValueBorrow enumerate_list_step1_probe;
-    bool enumerate_list_step1_item_uncounted;
-    PyObject * enumerate_list_step1_held;
-    bool enumerate_list_step1_idle;
-    PyValue ret1;
-    PyTupleObject * enumerate_list_step1_tv;
-    PyValueBorrow enumerate_list_step1_word;
-    PyValue enumerate_list_step1_x;
-    size_t enumerate_list_step1_j;
-    int64_t enumerate_list_step1_m;
-    PyValue enumerate_list_step1_index;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyObject * o0;
-    PyTypeObject * tp0;
-    void * iternext_fn;
-    bool has_iternext_value;
-    _PyStatusValue ret2;
-    int ret3;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValueBorrow enumerate_list_step1_rword;
-    PyValue enumerate_list_step1_rx;
-    size_t enumerate_list_step1_rj;
-    int64_t enumerate_list_step1_rm;
-    PyValue enumerate_list_step1_rindex;
-    PyObject * enumerate_list_step1_pair;
-    PyValueBorrow enumerate_list_step1_pword;
-    PyValue enumerate_list_step1_given;
-    PyValue iv;
-    PyValue ev;
-    PyValue enumerate_list_step1_t;
-    bool enumerate_list_step1_exact_list_iter;
-    bool exact_enumerate;
-    { const rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other);
-      a0 = ir_in->a0;
-    }
-    goto rop_ForIter_Slot_enumerate_list_step1_Other;
-    rop_ForIter_Slot_Item:
-    old_item = IR_HOME_LOAD(home_item, A, 0);
-    IR_HOME_WRITE(home_item, A, 0, iv);
-    _PyValue_CheckHome(*home_item);
-    ROP_TAIL_CLOSE(old_item, rop_ForIter_Slot_Tail0_0);
-    IR_OUTLINE_DISPATCH();
-    rop_ForIter_Slot_Tail0_0:
-    ROP_TAIL_PARK_FIRST(old_item);
-    ROP_TAIL_DISPATCH();
-    rop_ForIter_Slot_AnySlot:
-    IR_PUBLISH_IP();
-    ret2 = _PyRop_Extern(0, "obj.SlotStep", _PyRop_SlotStep(tstate, frame, a0));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret2.status < 0)) {
-        goto rop_ForIter_Slot_Failed;
-    }
-    if (ret2.status == 0) {
-        iv = ret2.value;
-        goto rop_ForIter_Slot_Item;
-    }
-    ev = ret2.value;
-    ret3 = _PyRop_Extern(0, "frame.ForIterLateExit", _PyRop_ForIterLateExit(tstate, frame, this_instr, a0, ev));
-    ROP_LEAF_DRAIN();
-    if (Py_UNLIKELY(ret3 > 0)) {
-        goto rop_ForIter_Slot_ExitMoved;
-    }
-    if (Py_UNLIKELY(ret3 < 0)) {
-        goto rop_ForIter_Slot_ExitEventFailed;
-    }
-    own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
-    own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-    ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Slot_Tail1_0);
-    ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Slot_Tail1_1);
-    IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-    rop_ForIter_Slot_Tail1_0:
-    ROP_TAIL_PARK_FIRST(own_pair_receiver);
-    goto rop_ForIter_Slot_Tail1_Rest1;
-    rop_ForIter_Slot_Tail1_1:
-    ROP_TAIL_PARK_FIRST(own_pair_cursor);
-    goto rop_ForIter_Slot_Tail1_Rest2;
-    rop_ForIter_Slot_Tail1_Rest1:
-    ROP_TAIL_PARK(own_pair_cursor);
-    rop_ForIter_Slot_Tail1_Rest2:
-    ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-    rop_ForIter_Slot_enumerate_list_step1_Other:
-    goto rop_ForIter_Slot_AnySlot;
-    rop_ForIter_Slot_Failed:
-    PROCESS_ERROR_AT(RAISE, 95, this_instr);
-    rop_ForIter_Slot_ExitEventFailed:
-    PROCESS_ERROR_AT(RAISE, 94, frame->instr_ptr);
-    rop_ForIter_Slot_ExitMoved:
-    IR_OUTLINE_GOTO(Cold_ForIter_Slot_ExitMoved);
 }
 
 IR_OUTLINED_FN(Cold_ForIter_Slot_ExitMoved) {
@@ -56248,9 +56118,13 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_ExitMoved) {
             }
             enumerate_list_step1_probe = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(enumerate_list_step1_seq))->ob_item)[enumerate_list_step1_i]);
             enumerate_list_step1_item_uncounted = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsUncounted", _PyRop_IsUncounted(enumerate_list_step1_probe));
-            if (Py_UNLIKELY(!(enumerate_list_step1_item_uncounted))) {
-                goto rop_ForIter_Slot_enumerate_list_step1_Other;
+            if (enumerate_list_step1_item_uncounted) {
+                IR_LOG_CASE(0);
+                goto rop_ForIter_Slot_enumerate_list_step1_Step;
             }
+            IR_LOG_CASE(1);
+            goto rop_ForIter_Slot_enumerate_list_step1_Other;
+            rop_ForIter_Slot_enumerate_list_step1_Step:
             enumerate_list_step1_held = ((enumobject *)(enumerate_list_step1_e))->en_result;
             enumerate_list_step1_idle = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "obj.PairIdle", _PyRop_PairIdle(enumerate_list_step1_held));
             if (Py_UNLIKELY(enumerate_list_step1_idle)) {
@@ -56296,6 +56170,7 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_ExitMoved) {
             if (Py_UNLIKELY(!(has_iternext_value))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
+            rop_ForIter_Slot_AnySlot:
             IR_PUBLISH_IP();
             ret2 = _PyRop_Extern(0, "obj.SlotStep", _PyRop_SlotStep(tstate, frame, a0));
             ROP_LEAF_DRAIN();
@@ -56342,10 +56217,7 @@ IR_OUTLINED_FN(Cold_ForIter_Slot_ExitMoved) {
             }
             IR_OUTLINE_GOTO(Cold_ForIter_Slot_enumerate_list_step1_Refill);
             rop_ForIter_Slot_enumerate_list_step1_Other:
-            { rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Slot_enumerate_list_step1_Other);
-              ir_in->a0 = a0;
-            }
-            IR_OUTLINE_GOTO(Cold_ForIter_Slot_enumerate_list_step1_Other);
+            goto rop_ForIter_Slot_AnySlot;
             rop_ForIter_Slot_Failed:
             PROCESS_ERROR_AT(RAISE, 95, this_instr);
             rop_ForIter_Slot_ExitEventFailed:

@@ -1122,6 +1122,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallResidualPython
               "extern call.ResidualPython: _PyRop_CallResidualPython has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallResidualPythonEx), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.ResidualPythonEx: _PyRop_CallResidualPythonEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallResidualInit), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ResidualInit: _PyRop_CallResidualInit has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeExDirect), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.NativeExDirect: _PyRop_CallNativeExDirect has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetAttr), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyObject *, const _PyIRWord *)),

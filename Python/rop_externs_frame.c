@@ -255,8 +255,10 @@ _PyRop_FunctionMake(_PyInterpreterFrame *frame, PyValue code,
  * (source, spec) where `spec` encodes (is_star, before, after):
  *   bit 0 == 0: UNPACK_SEQUENCE, count = spec >> 1
  *   bit 0 == 1: UNPACK_EX, before = (spec >> 1) & 0xFF, after = spec >> 9
- * Returns an exact tuple of unpacked elements in target order, or NULL with
- * the exact CPython TypeError/ValueError set. */
+ * Returns an exact mutable list of unpacked elements in reverse target order
+ * (so each slot can be moved out via _PyROP_INTRINSIC_UNPACK_TAKE and any
+ * exception unwind closes remaining elements in CPython's LIFO stack order),
+ * or NULL with the exact CPython TypeError/ValueError set. */
 static PyValue
 rop_unpack_stage_pair(PyThreadState *tstate, PyValueBorrow pair_v)
 {
@@ -291,7 +293,43 @@ rop_unpack_stage_pair(PyThreadState *tstate, PyValueBorrow pair_v)
     if (staged == NULL) {
         return PyValue_NULL;
     }
-    return PyValue_FromNonNumberSteal(staged);
+    PyObject *list = PyList_New(count);
+    if (list == NULL) {
+        Py_DECREF(staged);
+        return PyValue_NULL;
+    }
+    PyValue *src_items = _PyTuple_ITEMS(staged);
+    PyValue *dst_items = _PyList_ITEMS(list);
+    for (Py_ssize_t i = 0; i < count; i++) {
+        dst_items[count - 1 - i] = src_items[i];
+        src_items[i] = PyValue_None;
+    }
+    Py_DECREF(staged);
+    return PyValue_FromNonNumberSteal(list);
+}
+
+/* Wide unpack slot transfer helper invoked via Intrinsic.Unary with
+ * id == _PyROP_INTRINSIC_UNPACK_TAKE.  `pair_v` is an exact 2-tuple
+ * (staging_list, index).  Moves the owned value out of staging_list[index]
+ * and replaces the slot with immortal None so the staging list does not
+ * extend any unpacked element's lifetime past its target assignment. */
+static PyValue
+rop_unpack_take_pair(PyValueBorrow pair_v)
+{
+    PyObject *pair_o = PyValue_ObjectOrNull(pair_v);
+    assert(pair_o != NULL && PyTuple_CheckExact(pair_o) &&
+           PyTuple_GET_SIZE(pair_o) == 2);
+    PyObject *list_o = PyValue_ObjectOrNull(PyTuple_GET_VALUE(pair_o, 0));
+    PyValueBorrow idx_v = PyTuple_GET_VALUE(pair_o, 1);
+    assert(list_o != NULL && PyList_CheckExact(list_o));
+    Py_ssize_t idx = PyValue_IsInlineInt(idx_v)
+        ? (Py_ssize_t)PyValue_InlineInt64(idx_v)
+        : _PyValue_IntAsSsize_t(idx_v);
+    assert(idx >= 0 && idx < PyList_GET_SIZE(list_o));
+    PyValue *items = _PyList_ITEMS(list_o);
+    PyValue val = items[idx];
+    items[idx] = PyValue_None;
+    return val;
 }
 
 PyValue
@@ -299,6 +337,11 @@ _PyRop_IntrinsicUnary(PyThreadState *tstate, uint32_t id, PyValue x)
 {
     if (id == _PyROP_INTRINSIC_UNPACK_STAGE) {
         PyValue res = rop_unpack_stage_pair(tstate, PyValue_Borrow(x));
+        PyValue_XCLOSE(x);
+        return res;
+    }
+    if (id == _PyROP_INTRINSIC_UNPACK_TAKE) {
+        PyValue res = rop_unpack_take_pair(PyValue_Borrow(x));
         PyValue_XCLOSE(x);
         return res;
     }

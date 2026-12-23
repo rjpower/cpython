@@ -767,7 +767,8 @@ check_pass_ins(pass_check *pc, uint32_t k)
     }
     if ((_PyJit_Ops[ins->op].new_frame && _PyJit_Ops[ins->op].frame_args) ||
         ins->op == _PyJIT_OP_call_ResidualPython ||
-        ins->op == _PyJIT_OP_call_ResidualPythonEx)
+        ins->op == _PyJIT_OP_call_ResidualPythonEx ||
+        ins->op == _PyJIT_OP_call_ResidualInit)
     {
         binder_owners(pc, k);
     }

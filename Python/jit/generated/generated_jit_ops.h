@@ -176,6 +176,7 @@ typedef enum {
     _PyJIT_OP_call_ClassifyEx,
     _PyJIT_OP_call_ResidualPython,
     _PyJIT_OP_call_ResidualPythonEx,
+    _PyJIT_OP_call_ResidualInit,
     _PyJIT_OP_call_NativeExDirect,
     _PyJIT_OP_call_ResidualGetAttr,
     _PyJIT_OP_call_ResidualGetItem,

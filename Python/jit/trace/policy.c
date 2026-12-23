@@ -319,6 +319,7 @@ is_residual_py_call_op(uint16_t op)
         case _PyJIT_OP_call_NativeExDirect:
         case _PyJIT_OP_call_ResidualPython:
         case _PyJIT_OP_call_ResidualPythonEx:
+        case _PyJIT_OP_call_ResidualInit:
         case _PyJIT_OP_call_NativeObservedHeld:
         case _PyJIT_OP_call_NativeObservedEx:
         case _PyJIT_OP_call_ResidualGetAttr:

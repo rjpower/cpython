@@ -180,14 +180,58 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     return _PyTraceRule_FoldConst(em, proto, args);
 }
 
-/* mandatory: obj.PairIdle is false in a trace, which builds the enumerate's
- * pair (obj.EnumerateListStep) */
+/* mandatory: in a trace, obj.EnumerateListStep may bypass recycling
+ * en->en_result (and let allocation sinking dissolve the fresh pair) only
+ * when neither cached tuple slot holds a counted object; the new element was
+ * already guarded val.IsUncounted in obj.EnumerateListStep.  Reading the two
+ * slots via mem.Load64 lets loop_invariants hoist the check before trace.Loop
+ * whenever the loop body neither writes tuple items nor calls Python. */
 _PyJitRef
 _PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     (void)proto;
-    (void)args;
-    return _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, 0);
+    _PyJitRef held = args[0];
+    _PyJitNode l0 = _PyJitB_mem_Load64(
+        held, (int64_t)offsetof(PyTupleObject, ob_item));
+    l0.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef h0 = _PyTraceEmit(em, &l0.ins, l0.args);
+    if (h0 == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode l1 = _PyJitB_mem_Load64(
+        held, (int64_t)(offsetof(PyTupleObject, ob_item) + sizeof(PyValue)));
+    l1.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef h1 = _PyTraceEmit(em, &l1.ins, l1.args);
+    if (h1 == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitRef mask = _PyTraceEmit_Const(em, _PyJIT_REP_I64,
+                                        (int64_t)(uint64_t)Py_OWNED_MASK);
+    _PyJitRef zero = _PyTraceEmit_Const(em, _PyJIT_REP_I64, 0);
+    if (mask == _PyJIT_NO_REF || zero == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode m0 = _PyJitB_arith_And(h0, mask);
+    m0.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef a0 = _PyTraceEmit(em, &m0.ins, m0.args);
+    _PyJitNode m1 = _PyJitB_arith_And(h1, mask);
+    m1.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef a1 = _PyTraceEmit(em, &m1.ins, m1.args);
+    if (a0 == _PyJIT_NO_REF || a1 == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode c0 = _PyJitB_arith_Eq(a0, zero);
+    c0.ins.rep = _PyJIT_REP_BOOL;
+    _PyJitRef r0 = _PyTraceEmit(em, &c0.ins, c0.args);
+    _PyJitNode c1 = _PyJitB_arith_Eq(a1, zero);
+    c1.ins.rep = _PyJIT_REP_BOOL;
+    _PyJitRef r1 = _PyTraceEmit(em, &c1.ins, c1.args);
+    if (r0 == _PyJIT_NO_REF || r1 == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode any = _PyJitB_arith_Or(r0, r1);
+    any.ins.rep = _PyJIT_REP_BOOL;
+    return _PyTraceEmit(em, &any.ins, any.args);
 }
 
 /* fold: a test row whose operands' facts decide it is the Bool it gives */

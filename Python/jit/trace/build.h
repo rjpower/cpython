@@ -365,9 +365,16 @@ extern uint16_t _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, i
                                             _PyJitRef payload);
 extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 
+/* Residual call mode passed from reduce.c to _PyTraceExpand_ResidualOp */
+typedef enum {
+    _PyTRACE_RESIDUAL_DEFAULT = 0,
+    _PyTRACE_RESIDUAL_PYTHON = 1,
+    _PyTRACE_RESIDUAL_INIT = 2,
+} _PyTraceResidualMode;
+
 /* Span builders, inline poly attr/method and residual-op expansion (expand_spans.c) */
 extern int _PyTraceExpand_SpanBuild(compiler *c);
-extern int _PyTraceExpand_ResidualOp(compiler *c, int python_call);
+extern int _PyTraceExpand_ResidualOp(compiler *c, int call_mode);
 extern int _PyTraceExpand_ResidualForIter(compiler *c);
 extern int _PyTraceExpand_EmitBuffer1DGet(compiler *c, PyTypeObject *ltp,
                                           int scalar_fmt, _PyJitRef obj_v,

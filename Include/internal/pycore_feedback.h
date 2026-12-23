@@ -537,6 +537,10 @@ PyAPI_FUNC(PyValue) _PyRop_CallResidualPythonEx(PyThreadState *tstate,
                                                 struct _PyInterpreterFrame *frame,
                                                 PyValueBorrow fn,
                                                 const uint64_t *head);
+PyAPI_FUNC(PyValue) _PyRop_CallResidualInit(PyThreadState *tstate,
+                                            struct _PyInterpreterFrame *frame,
+                                            PyValueBorrow cls,
+                                            const uint64_t *head);
 PyAPI_FUNC(PyValue) _PyRop_CallNativeExDirect(PyThreadState *tstate,
                                               struct _PyInterpreterFrame *frame,
                                               PyValueBorrow fn,

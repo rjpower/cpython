@@ -569,9 +569,10 @@ rule le_doubles_self_not_nan in fold
   arith.LeDoubles(%x, %x) when val.NotNaN(%x)
   => true;
 
-// A trace builds the enumerate's pair and sinks it; it never recycles the
-// enumerate's own (obj.EnumerateListStep)
-rule no_pair_recycling in mandatory on obj.PairIdle operands_only false c _PyTraceRule_NoPairRecycling;
+// A trace skips recycling en->en_result in obj.EnumerateListStep only when
+// neither cached slot holds a counted object; otherwise it guards out to
+// refill en->en_result and release the displaced owner.
+rule no_pair_recycling in mandatory on obj.PairIdle operands_only c _PyTraceRule_NoPairRecycling;
 
 // A pure instruction is the earlier one that computes the same
 rule cse in cse on any operands_only c _PyTraceRule_Cse;

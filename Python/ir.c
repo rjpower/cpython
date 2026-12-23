@@ -255,36 +255,55 @@ make_exec(PyCodeObject *co, const _PyCodeIR *ir)
         exec->const_image = values;
     }
     /* The slot-class flags are a cache of the fields and nfixed,
-     * which handlers test in the word instead of loading nfixed. */
+     * which handlers test in the word instead of loading nfixed.
+     * Fuse word lowering, loop detection, and call-operand flag computation
+     * into a single pass over ir->words to trim startup exec creation cost. */
     const _PyIRWord *source = ir->words;
     uint32_t discard = ir->nfixed - 1;
-    for (Py_ssize_t i = 0; i < nwords; i++) {
-        assert(!(source[i] & IR_F_LOCAL_MASK));
-        words[i] = exec_discard_slot(source[i], discard);
-        words[i] |= _PyIR_ExecLocalFlags(words[i], exec->nfixed);
+    uint32_t nfixed = exec->nfixed;
+    for (Py_ssize_t i = 0; i < nwords; ) {
+        _PyIRWord src = source[i];
+        assert(!(src & IR_F_LOCAL_MASK));
+        int src_h = IR_HANDLER(src);
+        int wlen = _PyIR_WordLength(src);
+        _PyIRWord w = exec_discard_slot(src, discard);
+        w |= _PyIR_ExecLocalFlags(w, nfixed);
         /* An arm with slot-class members runs the member its flags select */
-        words[i] = (words[i] & ~(_PyIRWord)IR_HANDLER_MASK)
-                   | (_PyIRWord)_PyIR_LocalsArm(IR_HANDLER(words[i]), words[i]);
-        /* An arm's fixed operand words are payload: no handler field,
-         * no slot flags. */
-        int fixed = _PyIR_WordLength(source[i]) - 1;
-        if (!_PyIR_HandlerHasOperands(IR_HANDLER(source[i]))) {
-            for (int k = 0; k < fixed; k++) {
-                words[i + 1 + k] = source[i + 1 + k];
-            }
-            i += fixed;
-        }
-    }
-    /* A call is a head and its operand words, whose fields name its operands */
-    for (Py_ssize_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        uint32_t h = (uint32_t)IR_HANDLER(words[i]);
+        uint32_t h = (uint32_t)_PyIR_LocalsArm(src_h, w);
+        w = (w & ~(_PyIRWord)IR_HANDLER_MASK) | (_PyIRWord)h;
+        words[i] = w;
         if (h == ROP_HANDLER_Jump_Warm || h == ROP_HANDLER_Jump_Poll) {
             exec->jit_has_loop = 1;
         }
-        if (_PyIR_HandlerHasOperands(h)) {
-            words[i] = (words[i] & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
-                       | _PyIR_ExecCallFlags(&words[i], exec->nfixed);
+        if (wlen > 1) {
+            if (_PyIR_HandlerHasOperands(src_h)) {
+                /* A call is a head and its operand words, whose fields name
+                 * its operands. */
+                for (int k = 1; k < wlen; k++) {
+                    _PyIRWord osrc = source[i + k];
+                    assert(!(osrc & IR_F_LOCAL_MASK));
+                    _PyIRWord ow = exec_discard_slot(osrc, discard);
+                    ow |= _PyIR_ExecLocalFlags(ow, nfixed);
+                    ow = (ow & ~(_PyIRWord)IR_HANDLER_MASK)
+                         | (_PyIRWord)_PyIR_LocalsArm(IR_HANDLER(ow), ow);
+                    words[i + k] = ow;
+                }
+                words[i] = (w & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
+                           | _PyIR_ExecCallFlags(&words[i], nfixed);
+            }
+            else {
+                /* An arm's fixed operand words are payload: no handler field,
+                 * no slot flags. */
+                for (int k = 1; k < wlen; k++) {
+                    words[i + k] = source[i + k];
+                }
+            }
         }
+        else if (_PyIR_HandlerHasOperands(h)) {
+            words[i] = (w & ~(IR_F_CALL_OWES_CALLABLE | IR_F_CALL_OWES_OPERANDS))
+                       | _PyIR_ExecCallFlags(&words[i], nfixed);
+        }
+        i += wlen;
     }
     if (fb_size == 0) {
         return exec;
@@ -755,8 +774,12 @@ _PyCode_GetExec(PyCodeObject *co)
     PyInterpreterState *interp = _PyInterpreterState_GET();
     /* Perform frozen IR lookup before entering co's critical section: lazy
      * descriptor initialization uses global locks that may detach the thread
-     * and suspend active critical sections. */
-    _PyCodeIR *frozen_ir = (_PyCodeIR *)_PyFrozenIR_Lookup(interp, co);
+     * and suspend active critical sections.  Skip the lookup if co->_co_ir
+     * was already populated. */
+    _PyCodeIR *frozen_ir = NULL;
+    if (FT_ATOMIC_LOAD_PTR_RELAXED(co->_co_ir) == NULL) {
+        frozen_ir = (_PyCodeIR *)_PyFrozenIR_Lookup(interp, co);
+    }
     Py_BEGIN_CRITICAL_SECTION(co);
     exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(co->_co_exec);
     if (exec == NULL) {

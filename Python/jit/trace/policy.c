@@ -459,14 +459,14 @@ is_explicit_container_fast_op(uint16_t op)
 static int
 is_vm_root_ptr_op(uint16_t op)
 {
-    return op == _PyJIT_OP_trace_Frame || op == _PyJIT_OP_trace_Thread;
+    return op == _PyJIT_OP_core_Frame || op == _PyJIT_OP_core_Thread;
 }
 
 /* Return 1 if `ins` is a dynamic indexed raw-memory element load/store on a
  * typed buffer or container ring buffer (e.g. array.array, memoryview,
  * bytearray, deque block): imm == 0 with a dynamic address computation
  * (arith.Add or obj.AddressAt with a non-prelude dynamic index/offset) whose
- * base is not rooted directly in trace.Frame or trace.Thread. */
+ * base is not rooted directly in core.Frame or core.Thread. */
 static int
 is_indexed_buffer_raw_mem_ins(const _PyJitIR *ir, const _PyJitIns *ins)
 {

@@ -614,17 +614,21 @@ _PyMethodTarget_PatchDirectCall(uint8_t *call_at, const void *dest)
 }
 
 static void
-mj_fast_deliver_and_close(_PyInterpreterFrame *frame,
+mj_fast_deliver_and_close(PyThreadState *tstate,
+                          _PyInterpreterFrame *frame,
                           uint16_t dst_slot, PyValue val)
 {
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
+        _PyJit_DrainFinalizers(tstate);
+    }
     PyValue old = frame->slots[dst_slot];
     frame->slots[dst_slot] = val;
     PyValue_XCLOSE(old);
 }
 
 static const _PyTraceCSig FAST_DELIVER_SIG = {
-    3, 0, {{0}},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}
+    4, 0, {{0}},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}
 };
 
 static int
@@ -3506,8 +3510,9 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         else if (ds->back_lbl == MJ_DRAIN_STUB_DELIVER) {
             /* Intra-unit call: R10 = ret_w | (dst_slot << 32) | (viter_mask << 48),
-             * R8 = retval.  Deliver retval into slots[dst_slot], close old,
-             * then tail-jump to tramp_fast_drain with R10 = ret_w | (viter_mask << 32). */
+             * R8 = retval.  Drain callee finalizers before writing retval into
+             * slots[dst_slot] and closing old, then tail-jump to tramp_fast_drain
+             * with R10 = ret_w | (viter_mask << 32). */
             uint32_t cfa_on_call = above + c->frame_size + 8;
             uint32_t rem = cfa_on_call & 15u;
             uint32_t sub = (uint32_t)_Py_SIZE_ROUND_UP(rem + 16u, 16) - rem;
@@ -3525,7 +3530,8 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             x64_or_rr(&c->a, RAX, R11);
             x64_store(&c->a, RAX, RSP, NO_INDEX, 1, 0, 8);
             x64_and_imm(&c->a, R10, 0xffff);
-            _PyTraceCallArg dargs[3] = {
+            _PyTraceCallArg dargs[4] = {
+                value_arg(gpr_loc(MJ_PIN_TSTATE)),
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
                 value_arg(gpr_loc(R10)),
                 value_arg(gpr_loc(R8)),

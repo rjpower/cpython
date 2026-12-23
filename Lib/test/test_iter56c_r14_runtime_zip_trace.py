@@ -339,10 +339,12 @@ class ReturnEmptyDrainOrderTests(unittest.TestCase):
             events.append(("after", result))
             return result
 
-        # Single call matches repro_bug7 (Return.Empty); varargs loop exercises
-        # Return.Empty under Method/Trace JIT without hitting Mode-0 inlining.
-        r = caller([Tok("dst")], [Tok("arg")])
-        self.assertEqual((r, events), (73, [("arg", "old"), ("dst", 73), ("after", 73)]))
+        # Exercise single call and hot loop (Return.Empty, fast_entry, Mode-0/Mode-1,
+        # and nested Mode-0-in-Mode-1 inlining) plus varargs path.
+        for _ in range(300):
+            events.clear()
+            r = caller([Tok("dst")], [Tok("arg")])
+            self.assertEqual((r, events), (73, [("arg", "old"), ("dst", 73), ("after", 73)]))
 
         for _ in range(300):
             events.clear()
@@ -375,11 +377,6 @@ class ReturnEmptyDrainOrderTests(unittest.TestCase):
         self.assertEqual((ans, events), (20, [("check_varargs", -1), ("check_varargs", -2)]))
 
     def test_callee_local_destructor_inlined_trace_virtual_and_materialized(self):
-        # Method-JIT fast_entry return bypasses Return.Empty's ^Deliver (sibling in
-        # Python/jit/method/*); verify Interpreter + Trace JIT virtual & materialized.
-        if os.environ.get("PYTHON_JIT") == "always":
-            self.skipTest("Method-JIT fast_ret sibling is outside Return.Empty")
-
         events = []
 
         class Watch:

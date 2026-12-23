@@ -37,14 +37,18 @@
 
 /* C signature for AArch64-local fast-deliver helper. */
 static const _PyTraceCSig FAST_DELIVER_SIG = {
-    3, 0, {{0}},
-    {_PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}
+    4, 0, {{0}},
+    {_PyTRACE_CS_PTR, _PyTRACE_CS_PTR, _PyTRACE_CS_INT(2, 0), _PyTRACE_CS_INT(8, 0)}
 };
 
 static void
-mj_fast_deliver_and_close(_PyInterpreterFrame *frame,
+mj_fast_deliver_and_close(PyThreadState *tstate,
+                          _PyInterpreterFrame *frame,
                           uint16_t dst_slot, PyValue val)
 {
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
+        _PyJit_DrainFinalizers(tstate);
+    }
     PyValue old = frame->slots[dst_slot];
     frame->slots[dst_slot] = val;
     PyValue_XCLOSE(old);
@@ -2958,7 +2962,8 @@ emit_fast_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             a64_orr_rr(&c->a, A64_X0, A64_X0, A64_SCRATCH1);
             a64_store(&c->a, A64_X0, A64_SP, 0, 8);
             a64_and_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, 0xffffULL);
-            _PyTraceCallArg dargs[3] = {
+            _PyTraceCallArg dargs[4] = {
+                value_arg(gpr_loc(MJ_PIN_TSTATE)),
                 value_arg(gpr_loc(MJ_PIN_FRAME)),
                 value_arg(gpr_loc(A64_SCRATCH0)),
                 value_arg(gpr_loc(A64_X2)),

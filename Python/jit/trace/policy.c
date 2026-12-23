@@ -20,6 +20,7 @@
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_lock.h"            // PyMutex
 #include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
+#include "jit_trace_pass.h"  // _PyTracePass_IsResidualPythonCall()
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
@@ -313,13 +314,13 @@ _PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp)
 static int
 is_residual_py_call_op(uint16_t op)
 {
+    if (_PyTracePass_IsResidualPythonCall(op)) {
+        return 1;
+    }
     switch (op) {
         case _PyJIT_OP_call_Native:
         case _PyJIT_OP_call_NativeEx:
         case _PyJIT_OP_call_NativeExDirect:
-        case _PyJIT_OP_call_ResidualPython:
-        case _PyJIT_OP_call_ResidualPythonEx:
-        case _PyJIT_OP_call_ResidualInit:
         case _PyJIT_OP_call_NativeObservedHeld:
         case _PyJIT_OP_call_NativeObservedEx:
         case _PyJIT_OP_call_ResidualGetAttr:

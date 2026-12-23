@@ -219,7 +219,7 @@ _PyMethodRuntime_ViterMaterializeEnum(PyValueBorrow seq_v, const PyValue *args,
     PyValue_CLOSE(cur_count);
     Py_DECREF(sit);
     if (!PyValue_IsNull(res) && idx > 0 && nargs >= 3 &&
-        !PyValue_IsNull(args[2]) && PyValue_IsObject(res))
+        !PyValue_IsNull(PyValue_Borrow(args[2])) && PyValue_IsObject(res))
     {
         PyValue prev_idx_v = PyValue_FromInt64((int64_t)(idx - 1));
         if (PyValue_IsNull(prev_idx_v)) {

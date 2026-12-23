@@ -2190,6 +2190,145 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
 }
 #endif
 
+/* Emit the Call.Init type/version/heaptype/init-func guards required before
+ * dispatching a residual Call.Init site via call.ResidualInit.  Writes the
+ * callee slot count to *out_init_nslots on success. */
+static int
+emit_residual_init_guards(compiler *c, const _PyIRWord *head, _PyIRWord w0,
+                          _PyJitRef fn_v, uint16_t *out_init_nslots)
+{
+    const _PyFbCall *fb = NULL;
+    for (int j = 0; j < c->w.tpl->noperands; j++) {
+        const _PyJitTplOperand *o = TPL_OPERAND(c->w.tpl, j);
+        if (o->kind == _PyJIT_TPLOPD_FB) {
+            uint32_t k = (uint32_t)field_bits(head, o->offset, o->bits);
+            fb = (const _PyFbCall *)_PyIR_FbEntry(c->act.words, k);
+            break;
+        }
+    }
+    uint32_t want_type_ver =
+        fb != NULL ? FT_ATOMIC_LOAD_UINT32_RELAXED(fb->type_version) : 0;
+    uint32_t want_func_ver =
+        fb != NULL ? FT_ATOMIC_LOAD_UINT32_RELAXED(fb->func_version) : 0;
+    uint16_t init_nslots = fb != NULL ? fb->callee.nslots : 0;
+    if (want_type_ver == 0 ||
+        want_func_ver < FUNC_VERSION_FIRST_VALID ||
+        init_nslots == 0 ||
+        (w0 & IR_F_LOCAL_B) != 0)
+    {
+        return refuse(c, "Call.Init feedback entry is not ready for residual init");
+    }
+    if (!(w0 & IR_F_NO_SELF)) {
+        _PyJitRef self_v = _PyTraceState_ReadSlot(
+            c, _PyIR_CallOperand(head, 0), 0);
+        _PyJitRef absent = emit_node(
+            c, _PyJitB_arith_Eq(self_v, konst(c, _PyJIT_REP_WORD, 0)),
+            _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+        if (failed(c) || _PyTraceExpand_GuardWith(c, absent, 1, 0) < 0) {
+            return -1;
+        }
+    }
+    _PyJitRef present = emit_node(
+        c, _PyJitB_val_Present(fn_v),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, present, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef is_obj = emit_node(
+        c, _PyJitB_val_IsObject(fn_v),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_obj, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef cls_obj = emit_node(
+        c, _PyJitB_val_AsObject(fn_v),
+        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef cls_tp = emit_node(
+        c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_Object_type, -1),
+        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef is_type = emit_node(
+        c, _PyJitB_arith_Eq(
+            cls_tp, konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyType_Type)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_type, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef tp_flags = emit_node(
+        c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_Type_flags, -1),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef heap_bit = emit_node(
+        c, _PyJitB_arith_And(
+            tp_flags, konst(c, _PyJIT_REP_I64, (int64_t)Py_TPFLAGS_HEAPTYPE)),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef is_heap = emit_node(
+        c, _PyJitB_arith_Ne(heap_bit, konst(c, _PyJIT_REP_I64, 0)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_heap, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef tp_ver = emit_node(
+        c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_Type_version, -1),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef ver_ok = emit_node(
+        c, _PyJitB_arith_Eq(tp_ver, konst(c, _PyJIT_REP_I64, (int64_t)want_type_ver)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, ver_ok, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef init_fn = emit_node(
+        c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_HeapType_init, -1),
+        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef has_init = emit_node(
+        c, _PyJitB_arith_Ne(init_fn, konst(c, _PyJIT_REP_PTR, 0)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, has_init, 1, 0) < 0) {
+        return -1;
+    }
+    _PyJitRef fn_ver = emit_node(
+        c, _PyJitB_obj_LoadField(init_fn, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_Function_version, -1),
+        _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef init_ok = emit_node(
+        c, _PyJitB_arith_Eq(fn_ver, konst(c, _PyJIT_REP_I64, (int64_t)want_func_ver)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, init_ok, 1, 0) < 0) {
+        return -1;
+    }
+    *out_init_nslots = init_nslots;
+    return 0;
+}
+
+/* Guard datastack room after BeforeCall has materialized any pending virtual
+ * frames onto datastack_top so _PyRop_PushInit's unchecked push is in bounds. */
+static int
+guard_residual_init_datastack(compiler *c, uint16_t init_nslots)
+{
+    int64_t need_bytes = (int64_t)((uint32_t)init_nslots + FRAME_SPECIALS_SIZE) *
+                         (int64_t)sizeof(PyValue);
+    _PyJitRef top = emit_node(
+        c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_Thread_datastack_top, -1),
+        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef limit = emit_node(
+        c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
+                                 _PyJIT_FIELD_Thread_datastack_limit, -1),
+        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef room = emit_node(
+        c, _PyJitB_arith_Sub(limit, top),
+        _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef fits = emit_node(
+        c, _PyJitB_arith_LtU(konst(c, _PyJIT_REP_PTR, need_bytes), room),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, fits, 1, 0) < 0) {
+        return -1;
+    }
+    return 0;
+}
+
 /* Expand a residual Call, CallKw, CallEx, GetAttr, GetItem, Binary, or Add
  * word cleanly in a trace.  For Call/CallKw/CallEx:
  *  - _PyTRACE_RESIDUAL_PYTHON guards call.PythonTarget == 1 and steals
@@ -2242,105 +2381,7 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
             return -1;
         }
         if (call_mode == _PyTRACE_RESIDUAL_INIT) {
-            const _PyFbCall *fb = NULL;
-            for (int j = 0; j < c->w.tpl->noperands; j++) {
-                const _PyJitTplOperand *o = TPL_OPERAND(c->w.tpl, j);
-                if (o->kind == _PyJIT_TPLOPD_FB) {
-                    uint32_t k = (uint32_t)field_bits(head, o->offset, o->bits);
-                    fb = (const _PyFbCall *)_PyIR_FbEntry(c->act.words, k);
-                    break;
-                }
-            }
-            uint32_t want_type_ver =
-                fb != NULL ? FT_ATOMIC_LOAD_UINT32_RELAXED(fb->type_version) : 0;
-            uint32_t want_func_ver =
-                fb != NULL ? FT_ATOMIC_LOAD_UINT32_RELAXED(fb->func_version) : 0;
-            init_nslots = fb != NULL ? fb->callee.nslots : 0;
-            if (want_type_ver == 0 ||
-                want_func_ver < FUNC_VERSION_FIRST_VALID ||
-                init_nslots == 0 ||
-                (w0 & IR_F_LOCAL_B) != 0)
-            {
-                return refuse(c, "Call.Init feedback entry is not ready for residual init");
-            }
-            if (!(w0 & IR_F_NO_SELF)) {
-                _PyJitRef self_v = _PyTraceState_ReadSlot(
-                    c, _PyIR_CallOperand(head, 0), 0);
-                _PyJitRef absent = emit_node(
-                    c, _PyJitB_arith_Eq(self_v, konst(c, _PyJIT_REP_WORD, 0)),
-                    _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-                if (failed(c) || _PyTraceExpand_GuardWith(c, absent, 1, 0) < 0) {
-                    return -1;
-                }
-            }
-            _PyJitRef present = emit_node(
-                c, _PyJitB_val_Present(fn_v),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, present, 1, 0) < 0) {
-                return -1;
-            }
-            _PyJitRef is_obj = emit_node(
-                c, _PyJitB_val_IsObject(fn_v),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, is_obj, 1, 0) < 0) {
-                return -1;
-            }
-            _PyJitRef cls_obj = emit_node(
-                c, _PyJitB_val_AsObject(fn_v),
-                _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef cls_tp = emit_node(
-                c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
-                                         _PyJIT_FIELD_Object_type, -1),
-                _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef is_type = emit_node(
-                c, _PyJitB_arith_Eq(
-                    cls_tp, konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyType_Type)),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, is_type, 1, 0) < 0) {
-                return -1;
-            }
-            _PyJitRef tp_flags = emit_node(
-                c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
-                                         _PyJIT_FIELD_Type_flags, -1),
-                _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef heap_bit = emit_node(
-                c, _PyJitB_arith_And(
-                    tp_flags, konst(c, _PyJIT_REP_I64, (int64_t)Py_TPFLAGS_HEAPTYPE)),
-                _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef is_heap = emit_node(
-                c, _PyJitB_arith_Ne(heap_bit, konst(c, _PyJIT_REP_I64, 0)),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, is_heap, 1, 0) < 0) {
-                return -1;
-            }
-            _PyJitRef tp_ver = emit_node(
-                c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
-                                         _PyJIT_FIELD_Type_version, -1),
-                _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef ver_ok = emit_node(
-                c, _PyJitB_arith_Eq(tp_ver, konst(c, _PyJIT_REP_I64, (int64_t)want_type_ver)),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, ver_ok, 1, 0) < 0) {
-                return -1;
-            }
-            _PyJitRef init_fn = emit_node(
-                c, _PyJitB_obj_LoadField(cls_obj, _PyJIT_NO_REF,
-                                         _PyJIT_FIELD_HeapType_init, -1),
-                _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef has_init = emit_node(
-                c, _PyJitB_arith_Ne(init_fn, konst(c, _PyJIT_REP_PTR, 0)),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, has_init, 1, 0) < 0) {
-                return -1;
-            }
-            _PyJitRef fn_ver = emit_node(
-                c, _PyJitB_obj_LoadField(init_fn, _PyJIT_NO_REF,
-                                         _PyJIT_FIELD_Function_version, -1),
-                _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            _PyJitRef init_ok = emit_node(
-                c, _PyJitB_arith_Eq(fn_ver, konst(c, _PyJIT_REP_I64, (int64_t)want_func_ver)),
-                _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-            if (failed(c) || _PyTraceExpand_GuardWith(c, init_ok, 1, 0) < 0) {
+            if (emit_residual_init_guards(c, head, w0, fn_v, &init_nslots) < 0) {
                 return -1;
             }
             row_op = _PyJIT_OP_call_ResidualInit;
@@ -2444,29 +2485,10 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
     else {
         args[0] = c->act.frame;
     }
-    if (call_mode == _PyTRACE_RESIDUAL_INIT) {
-        /* Guard datastack room after BeforeCall has materialized any pending
-         * virtual frames onto datastack_top so _PyRop_PushInit's unchecked
-         * push is always in bounds. */
-        int64_t need_bytes = (int64_t)((uint32_t)init_nslots + FRAME_SPECIALS_SIZE) *
-                             (int64_t)sizeof(PyValue);
-        _PyJitRef top = emit_node(
-            c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
-                                     _PyJIT_FIELD_Thread_datastack_top, -1),
-            _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef limit = emit_node(
-            c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
-                                     _PyJIT_FIELD_Thread_datastack_limit, -1),
-            _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef room = emit_node(
-            c, _PyJitB_arith_Sub(limit, top),
-            _PyJIT_REP_PTR, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        _PyJitRef fits = emit_node(
-            c, _PyJitB_arith_LtU(konst(c, _PyJIT_REP_PTR, need_bytes), room),
-            _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-        if (failed(c) || _PyTraceExpand_GuardWith(c, fits, 1, 0) < 0) {
-            return -1;
-        }
+    if (call_mode == _PyTRACE_RESIDUAL_INIT &&
+        guard_residual_init_datastack(c, init_nslots) < 0)
+    {
+        return -1;
     }
     uint16_t err_snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_RAISE, c->w.entry->word, 0);
     if (failed(c)) {

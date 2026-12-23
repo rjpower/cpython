@@ -1059,6 +1059,14 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
             _PyTrace_Abort(interp, entry, _PyTrace_ABORT_REFUSED, NULL);
             return;
         }
+        /* Evaluate IR-level positive-signal Tier-ROI profitability BEFORE
+         * native register allocation and code emission so declined traces
+         * spend zero backend compile time and allocate zero RX code bytes. */
+        _PyTraceTierROI roi;
+        if (!_PyTracePolicy_AcceptRootIR(interp, entry, log, ir, &roi)) {
+            _PyTracePolicy_OnRootUnprofitable(interp, entry);
+            return;
+        }
         _PyCompiledTrace *trace = _PyTrace_Compile(ir, log->codes[0].code, log->header);
         if (trace == NULL) {
             /* An op the backend does not lower, frame overflow, or no code
@@ -1067,7 +1075,7 @@ report_end(PyInterpreterState *interp, const _PyTraceLog *log, const _PyJitIR *i
                            _PyTracePolicy_ClassifyCompileError(), NULL);
             return;
         }
-        if (!_PyTracePolicy_AcceptCompiledRoot(interp, entry, trace, ir)) {
+        if (!_PyTracePolicy_AcceptCompiledRoot(interp, entry, trace, &roi)) {
             _PyCompiledTrace_Free(trace);
             _PyTracePolicy_OnRootUnprofitable(interp, entry);
             return;

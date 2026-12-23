@@ -2806,6 +2806,8 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
     switch (b->term) {
         case MJ_TERM_JUMP_WARM: {
             MJSiteEmit *se = &site_emits[b->u.jump_warm.site_idx];
+            assert(!se->emitted);
+            se->emitted = 1;
             se->word = b->u.jump_warm.word;
             se->target = b->u.jump_warm.target;
             se->target_bid = b->succ[0];

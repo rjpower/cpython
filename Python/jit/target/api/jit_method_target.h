@@ -681,6 +681,7 @@ typedef struct {
     uint32_t target;
     int32_t target_bid;
     uint8_t wb_flush;
+    uint8_t emitted;
 } MJSiteEmit;
 
 typedef enum {

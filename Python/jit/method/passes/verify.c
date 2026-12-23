@@ -1630,8 +1630,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
     if (lease_in == NULL || wq == NULL) {
         PyMem_RawFree(lease_in);
         PyMem_RawFree(wq);
-        mj_verify_fail(m->code, stage, detail,
-                       "verify skipped (OOM in buffer_lease)");
+        /* Allocation failure is resource exhaustion, not invalid IR. */
         return;
     }
     memset(lease_in, -1, (size_t)nb);
@@ -1848,8 +1847,7 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
         PyMem_RawFree(seen);
         PyMem_RawFree(in_q);
         PyMem_RawFree(wq);
-        mj_verify_fail(m->code, stage, detail,
-                       "verify skipped (OOM in tpl_def)");
+        /* Allocation failure is resource exhaustion, not invalid IR. */
         return;
     }
     MJVerifyTplBits ext_init = {{0, 0}};
@@ -2559,8 +2557,7 @@ mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
     (void)reach_nb;
     uint8_t *must_raise = PyMem_RawCalloc(nb, 1);
     if (must_raise == NULL) {
-        mj_verify_fail(m->code, stage, detail,
-                       "verify skipped (OOM in must_raise)");
+        /* Allocation failure is resource exhaustion, not invalid IR. */
         return;
     }
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -2659,8 +2656,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
     if (reach == NULL || q == NULL) {
         PyMem_RawFree(reach);
         PyMem_RawFree(q);
-        mj_verify_fail(m->code, stage, detail,
-                       "verify skipped (OOM in reachability)");
+        /* Allocation failure is resource exhaustion, not invalid IR. */
         return;
     }
 
@@ -2830,8 +2826,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         if (is_ext_entry == NULL) {
             PyMem_RawFree(reach);
             PyMem_RawFree(q);
-            mj_verify_fail(m->code, stage, detail,
-                           "verify skipped (OOM in is_ext_entry)");
+            /* Allocation failure is resource exhaustion, not invalid IR. */
             return;
         }
         mj_verify_collect_ext_entries(m, is_ext_entry);

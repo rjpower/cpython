@@ -134,10 +134,11 @@ _PyMethodJit_SuspendGenerator(PyThreadState *tstate,
     int state = (int)(packed_slot_state >> 16);
     ((_PyThreadStateImpl *)tstate)->jit_departing = 1;
     frame->return_slot = slot;
-    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
     frame = _PyRop_SuspendFrame(tstate, frame, next_pc, state);
     frame = _PyRop_SuspendChain(tstate, frame);
     _PyFrame_SetReturnValue(frame, yielded);
+    _PyFinalizerQueue_DrainPending(tstate);
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
     return frame;
 }
 

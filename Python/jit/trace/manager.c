@@ -154,7 +154,8 @@ _PyTrace_SyncOsrGate(_PyTraceEntry *entry)
     }
     if (entry_is_permanently_blacklisted(entry)) {
         if (!entry->linked && !entry->gate_bypassed &&
-            entry->site.bypass != NULL)
+            entry->site.bypass != NULL &&
+            entry->site.bypass != entry->site.gate)
         {
             if (_PyJitTarget_BypassOsrGate(entry->site.gate,
                                            entry->site.bypass) == 0) {
@@ -738,18 +739,21 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
     }
     /* 2. Bind each OSR site of the newly published unit. */
     for (uint32_t i = 0; i < nsites; i++) {
+        if (sites[i].slot == NULL || sites[i].gate == NULL ||
+            sites[i].bypass == NULL || sites[i].bypass == sites[i].gate)
+        {
+            continue;
+        }
         if (!_PyTracePolicy_IsEnabled(mgr)) {
             /* Slots stay armed at their largest count; bypass the dead
              * backedge counter while preserving eval-breaker polling. */
             sites[i].slot->count = INT32_MAX;
-            if (sites[i].gate != NULL && sites[i].bypass != NULL) {
-                if (_PyJitTarget_BypassOsrGate(sites[i].gate,
-                                               sites[i].bypass) < 0)
-                {
-                    /* Pre-write failure leaves the gate intact; slot->count
-                     * stays at INT32_MAX so the OSR gate remains inert. */
-                    sites[i].slot->count = INT32_MAX;
-                }
+            if (_PyJitTarget_BypassOsrGate(sites[i].gate,
+                                           sites[i].bypass) < 0)
+            {
+                /* Pre-write failure leaves the gate intact; slot->count
+                 * stays at INT32_MAX so the OSR gate remains inert. */
+                sites[i].slot->count = INT32_MAX;
             }
             continue;
         }

@@ -39,7 +39,7 @@ from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, has_build_bodies, inline_rows, lower_arm,
                       macro_functions, pending_blockers, c_signature, span_params,
-                      span_wrapper, value_span)
+                      span_wrapper, value_span, verify_outlined_region_exits)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
@@ -223,6 +223,7 @@ def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion,
         body.append(f"{{ const rop_in_{c.name} *ir_in = IR_OUTLINE_IN(rop_in_{c.name});")
         body += [f"  {n} = ir_in->{n};" for _, n in c.live]
         body.append("}")
+    verify_outlined_region_exits(c.name, c.body)
     body += c.body
     out += ["    " + line if line else line for line in body]
     out.append("}")

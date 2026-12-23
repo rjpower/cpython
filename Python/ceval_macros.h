@@ -296,13 +296,14 @@
         PyValue rop_yielded = (V); \
         DTRACE_FUNCTION_RETURN(); \
         frame->return_slot = (uint16_t)(SLOT); \
-        ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD; \
         frame = _PyRop_SuspendFrame(tstate, frame, this_instr + 1, (STATE)); \
         frame = _PyRop_SuspendChain(tstate, frame); \
+        IR_STORE_RETURN(rop_yielded); \
+        ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD; \
         next_instr = frame->return_pc; \
         LLTRACE_RESUME_FRAME(); \
-        IR_STORE_RETURN(rop_yielded); \
         IR_SWITCH_TO_OBSERVING(); \
+        IR_JIT_SWITCH(); \
         IR_DISPATCH_SWITCHED(); \
     } while (0)
 #define ROP_YIELD(V, SLOT) ROP_SUSPEND((V), (SLOT), FRAME_SUSPENDED)
@@ -1012,13 +1013,14 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
     } while (0)
 
 /* After a frame switch, V goes to the slot of the frame that control came
- * back to (frame->return_slot), and the frame goes on in its code's unit if
- * it has live entries (IR_JIT_SWITCH()). */
+ * back to (frame->return_slot), and any finalizer queued by closing the
+ * displaced value drains synchronously before resuming that frame.  Callers
+ * run IR_SWITCH_TO_OBSERVING() before any IR_JIT_SWITCH(). */
 #define IR_STORE_RETURN(V) \
     do { \
         assert(_PyValue_IsHome(V)); \
         _PyFrame_SetReturnValue(frame, (V)); \
-        IR_JIT_SWITCH(); \
+        _PyFinalizerQueue_DrainPending(tstate); \
     } while (0)
 
 /* The method JIT's hand-offs from the evaluator (Python/jit.c): a tail
@@ -1143,15 +1145,36 @@ shape_read_offset(const _PyIRWord *words, _PyFbAttr *entry, PyObject *owner)
         DISPATCH_NO_REJOIN(); \
     } while (0)
 
-/* A backward jump's warm-up event (Jump.Warm): go on at TARGET in the
- * code's unit if it has one, otherwise in the evaluator.  The forms and
- * stubs do nothing for the event. */
+/* A backward jump's warm-up event (Jump.Warm / Resume.Warm): switch to the
+ * observing evaluator before any JIT handoff if a leaf drained (or in an
+ * outlined cold handler, where ir_leaf_drained is not tracked), then warm up
+ * and dispatch TARGET. */
+#if defined(IR_OBSERVING)
+#define ROP_JIT_WARM(TARGET) \
+    do { \
+        next_instr = (TARGET); \
+        if (Py_UNLIKELY(ir_leaf_drained)) { \
+            IR_SWITCH_TO_OBSERVING_AT(this_instr, true); \
+        } \
+        IR_JIT_WARM_AT(this_instr, next_instr); \
+        DISPATCH_NO_REJOIN(); \
+    } while (0)
+#define ROP_OUTLINE_JIT_WARM(TARGET) \
+    do { \
+        next_instr = (TARGET); \
+        IR_SWITCH_TO_OBSERVING_AT(this_instr, true); \
+        IR_JIT_WARM_AT(this_instr, next_instr); \
+        DISPATCH_NO_REJOIN(); \
+    } while (0)
+#else
 #define ROP_JIT_WARM(TARGET) \
     do { \
         _PyInstr *rop_target = (TARGET); \
         IR_JIT_WARM_AT(this_instr, rop_target); \
         IR_BRANCH(rop_target); \
     } while (0)
+#define ROP_OUTLINE_JIT_WARM(TARGET) ROP_JIT_WARM(TARGET)
+#endif
 
 /* frame.Departed %f (Python/register_ops/lib/thread.rop): F, the frame the
  * arm runs in, has left the thread's chain.  Its DTrace return probe, and the

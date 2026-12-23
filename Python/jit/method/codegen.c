@@ -163,20 +163,23 @@ block_close_ip_word(const MJBlock *b, uint32_t ins_idx,
     return -1;
 }
 
-/* Compute the bitmask of tpl_slots live strictly after instruction `k_at` in
- * block `b` (excluding the internal epoch cache slot, which never holds a
- * Python object or virtual state required by the interpreter). */
+/* Compute the bitmask of tpl_slots live at boundary `stop` in block `b`
+ * (scanning backward from `ir->nins` down to `stop`, excluding internal
+ * cache/epoch slots that never hold Python objects or virtual state required
+ * by the interpreter). */
 static uint64_t
-mj_tpl_live_mask_after(const MJMethod *m, const MJBlock *b, uint32_t k_at,
-                       const uint64_t *tpl_live_in,
-                       const uint64_t *tpl_live_out)
+mj_tpl_live_mask_from(const MJMethod *m, const MJBlock *b, uint32_t stop,
+                      const uint64_t *tpl_live_in,
+                      const uint64_t *tpl_live_out)
 {
     if (tpl_live_out == NULL || tpl_live_in == NULL) {
         return ~0ULL;
     }
     uint64_t live = tpl_live_out[b->id];
     const _PyJitIR *ir = b->ir;
-    uint32_t stop = (k_at < ir->nins) ? (k_at + 1u) : ir->nins;
+    if (stop > ir->nins) {
+        stop = ir->nins;
+    }
     for (uint32_t u = ir->nins; u-- > stop;) {
         const _PyJitIns *ins = &ir->ins[u];
         if (ins->op == _PyJIT_OP_tpl_Store &&
@@ -203,6 +206,27 @@ mj_tpl_live_mask_after(const MJMethod *m, const MJBlock *b, uint32_t k_at,
         live &= ~(1ULL << (m->epoch_tpl_slot_plus1 - 1u));
     }
     return live;
+}
+
+/* Return 1 when instruction `ins` writes observable Python/frame/heap state,
+ * publishes Frame.instr_ptr, or may invoke refcount/reentrant effects. */
+static int
+mj_ins_has_observable_side_effect(const _PyJitIns *ins)
+{
+    uint16_t op = ins->op;
+    if (_PyJitOp_IsTplSlot(op) || _PyJitOp_IsGuard(op)) {
+        return 0;
+    }
+    if (_PyJitOp_IsRc(op) || _PyJitOp_IsStore(op)) {
+        return 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    return (info->effects & (_PyJIT_EFFECT_writes |
+                             _PyJIT_EFFECT_allocates |
+                             _PyJIT_EFFECT_releases |
+                             _PyJIT_EFFECT_runs_python |
+                             _PyJIT_EFFECT_polls |
+                             _PyJIT_EFFECT_switches_frame)) != 0;
 }
 
 /* Return 1 when instruction `ins_idx` in block `b` is a skipped zeroing store
@@ -239,12 +263,12 @@ mj_is_carry_skip_clear(const MJCarry *carries, uint32_t bid, uint32_t ins_idx)
  * - No owned SSA value live across `k` that is not already published in a
  *   Frame.slots[] home or that is closed by a later own.Close in `b`. */
 static int
-mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
-                       const MJSnapPlan *snap_plan, const _PyJitIR *ir,
-                       const BlockAlloc *ba, const MJCarry *carries,
-                       const uint64_t *tpl_live_in,
-                       const uint64_t *tpl_live_out, uint32_t k,
-                       uint32_t resume_w)
+mj_fence_can_switch_at_point(const MJMethod *m, const MJBlock *b,
+                             const MJSnapPlan *snap_plan, const _PyJitIR *ir,
+                             const BlockAlloc *ba, const MJCarry *carries,
+                             const uint64_t *tpl_live_in,
+                             const uint64_t *tpl_live_out, uint32_t k,
+                             int before_ins, uint32_t resume_w)
 {
     if (b->is_cold || resume_w >= m->nwords) {
         return 0;
@@ -254,7 +278,9 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
     {
         return 0;
     }
-    if (mj_tpl_live_mask_after(m, b, k, tpl_live_in, tpl_live_out) != 0) {
+    uint32_t after_stop = before_ins
+        ? k : ((k < ir->nins) ? (k + 1u) : ir->nins);
+    if (mj_tpl_live_mask_from(m, b, after_stop, tpl_live_in, tpl_live_out) != 0) {
         return 0;
     }
     const MJSnapBlockPlan *bp = mj_snap_block_plan(snap_plan, b->id);
@@ -290,15 +316,16 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
             return 0;
         }
     }
+    uint32_t close_scan_start = before_ins ? k : (k + 1u);
     for (uint32_t j = 0; j < k; j++) {
-        if (ba->end[j] <= k) {
+        if (before_ins ? (ba->end[j] < k) : (ba->end[j] <= k)) {
             continue;
         }
         const _PyJitIns *jins = &ir->ins[j];
         if (_PyJitOp_IsBlockPrelude(jins->op)) {
             continue;
         }
-        for (uint32_t u = k + 1; u < ir->nins; u++) {
+        for (uint32_t u = close_scan_start; u < ir->nins; u++) {
             const _PyJitIns *uins = &ir->ins[u];
             if (uins->op == _PyJIT_OP_own_Close && uins->nargs >= 1 &&
                 _PyJitIR_Operands(ir, uins)[0] == (_PyJitRef)j)
@@ -341,6 +368,32 @@ mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
         }
     }
     return 1;
+}
+
+static int
+mj_fence_can_switch_at(const MJMethod *m, const MJBlock *b,
+                       const MJSnapPlan *snap_plan, const _PyJitIR *ir,
+                       const BlockAlloc *ba, const MJCarry *carries,
+                       const uint64_t *tpl_live_in,
+                       const uint64_t *tpl_live_out, uint32_t k,
+                       uint32_t resume_w)
+{
+    return mj_fence_can_switch_at_point(
+        m, b, snap_plan, ir, ba, carries, tpl_live_in, tpl_live_out,
+        k, 0, resume_w);
+}
+
+static int
+mj_fence_can_switch_before(const MJMethod *m, const MJBlock *b,
+                           const MJSnapPlan *snap_plan, const _PyJitIR *ir,
+                           const BlockAlloc *ba, const MJCarry *carries,
+                           const uint64_t *tpl_live_in,
+                           const uint64_t *tpl_live_out, uint32_t k,
+                           uint32_t resume_w)
+{
+    return mj_fence_can_switch_at_point(
+        m, b, snap_plan, ir, ba, carries, tpl_live_in, tpl_live_out,
+        k, 1, resume_w);
 }
 
 /* When `frame.DrainFinalizers` at `k` follows an `obj.StoreField(Frame.instr_ptr,
@@ -1408,9 +1461,21 @@ mj_plan_predicate_fuse(const _PyJitCodegen *c, const MJBlock *b,
                 deferred = 1;
             }
         }
+        else if (deferred && !leaf_mode &&
+                 mj_ins_has_observable_side_effect(jins))
+        {
+            /* A deferred-close observer fence may flush right before `j`,
+             * clobbering CPU flags across the live fused predicate. */
+            return 0;
+        }
         if (!mj_ins_preserves_flags(c, ir, ba, j, leaf_mode)) {
             return 0;
         }
+    }
+    if (branch_uses && !leaf_mode && deferred) {
+        /* A pre-branch deferred-close fence clobbers CPU flags before
+         * BranchCond; keep the branch condition materialized in a GPR. */
+        return 0;
     }
     if (out_last_use != NULL) {
         *out_last_use = last_use;
@@ -1597,6 +1662,30 @@ mj_emit_block_record_exits(_PyJitCodegen *c, MJMethod *m, const MJBlock *b,
     }
 }
 
+/* Per-block deferred-close tracking across emit_block().  When a deallocating
+ * own.Close cannot attach an immediate observer-switch fence (e.g. due to a
+ * live non-cache tpl_slot, deferred store, or intermediate close), track its
+ * resume word so we flush at the earliest sound boundary before Frame.instr_ptr
+ * is overwritten or the terminator runs. */
+typedef struct {
+    uint8_t active;
+    uint8_t has_resume;
+    uint8_t side_effect_after;
+    uint32_t close_k;
+    uint32_t resume_word;
+} MJDeferredCloseState;
+
+typedef enum {
+    MJ_DEFERRED_FENCE_NONE = 0,
+    MJ_DEFERRED_FENCE_PRE_TERM,
+    MJ_DEFERRED_FENCE_BRANCH_EDGE,
+} MJDeferredFenceKind;
+
+typedef struct {
+    MJDeferredFenceKind kind;
+    uint32_t resume_word;
+} MJDeferredFencePlan;
+
 /* Lower one MJBlock into codegen stream `c`:
  * 1. Prologue: bind block label and optional loop-entry counter, diversion body
  *    gate (`body_gate_off` / `divert_wb_flush`), fast-tuple2, and fast-return
@@ -1615,8 +1704,18 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                       const MJCarry *carries, MJTrampolines *tramps,
                       int32_t next_bid, int inline_hot_dispatch,
                       MJSiteEmit *site_emits, MJWbEmit *wb, uint8_t cur_dirty,
-                      int deferred_close_end)
+                      MJDeferredFencePlan deferred_fence)
 {
+    if (deferred_fence.kind == MJ_DEFERRED_FENCE_PRE_TERM) {
+        assert(c->fused_value == _PyJIT_NO_REF);
+        assert(deferred_fence.resume_word < m->nwords);
+        if (cur_dirty != 0) {
+            _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
+            cur_dirty = 0;
+        }
+        _PyMethodTarget_EmitFastDrainAndCheck(
+            c, me, deferred_fence.resume_word, tramps);
+    }
     /* Emit carry moves and edge writeback flushes; keep fallthrough contiguous. */
     int32_t term_next = (next_bid >= 0 && carries != NULL &&
                          carries[next_bid].active &&
@@ -1630,16 +1729,6 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     cur_dirty = 0;
                 }
                 _PyMethodTarget_EmitFastDrainAndCheck(c, me, b->fast_drain_word, tramps);
-            }
-            else if (deferred_close_end && b->succ[0] >= 0 &&
-                     m->blocks[b->succ[0]].py_word >= 0)
-            {
-                if (cur_dirty != 0) {
-                    _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
-                    cur_dirty = 0;
-                }
-                _PyMethodTarget_EmitFastDrainAndCheck(
-                    c, me, (uint32_t)m->blocks[b->succ[0]].py_word, tramps);
             }
             emit_carry_moves(c, m, ballocs, (int32_t)b->id, b->succ[0], carries);
             uint8_t fl = (uint8_t)(cur_dirty & ~m->blocks[b->succ[0]].wb_mask);
@@ -1666,10 +1755,12 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 m, carries, (int32_t)b->id, -1, f_bid, &f_is_carry);
             int32_t t_pw = m->blocks[t_bid].py_word;
             int32_t f_pw = m->blocks[f_bid].py_word;
+            int branch_edge_fence =
+                (deferred_fence.kind == MJ_DEFERRED_FENCE_BRANCH_EDGE);
             if (t_bid == f_bid) {
                 c->fused_value = _PyJIT_NO_REF;
                 c->fuse_want = _PyJIT_NO_REF;
-                if (deferred_close_end && t_pw >= 0) {
+                if (branch_edge_fence && t_pw >= 0) {
                     if (cur_dirty != 0) {
                         _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
                         cur_dirty = 0;
@@ -1685,7 +1776,7 @@ emit_block_terminator(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     _PyJitTarget_Jump(c, t_raw);
                 }
             }
-            else if (deferred_close_end && (t_pw >= 0 || f_pw >= 0)) {
+            else if (branch_edge_fence && (t_pw >= 0 || f_pw >= 0)) {
                 /* Emit per-edge observer fences AFTER _PyJitTarget_BranchCond
                  * consumes EFLAGS so predicate fusion stays valid and each
                  * edge switches at its exact target py_word. */
@@ -1794,7 +1885,7 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
                       MJWbEmit *wb, uint32_t k, int prev_ncolds,
                       int32_t close_ip, uint8_t close_has_resume,
                       uint32_t close_resume_w, uint8_t *cur_dirty,
-                      int *saw_deferred_close)
+                      MJDeferredCloseState *dc)
 {
     int close_may_dealloc = (ir->ins[k].op == _PyJIT_OP_own_Close)
         ? _PyJitClose_MayInvokeDealloc(&ir->ins[k]) : 1;
@@ -1839,9 +1930,13 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
     }
     if (ir->ins[k].op == _PyJIT_OP_own_Close) {
         if (close_may_dealloc && !close_can_switch) {
-            *saw_deferred_close = 1;
+            dc->active = 1;
+            dc->has_resume = close_has_resume;
+            dc->side_effect_after = 0;
+            dc->close_k = k;
+            dc->resume_word = close_resume_w;
         }
-        else if (*saw_deferred_close && close_has_resume &&
+        else if (dc->active && close_has_resume &&
                  close_resume_w < m->nwords &&
                  mj_fence_can_switch_at(
                      m, b, snap_plan, ir, ba, carries,
@@ -1854,34 +1949,140 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
             }
             _PyMethodTarget_EmitFastDrainAndCheck(
                 c, me, close_resume_w, tramps);
-            *saw_deferred_close = 0;
+            dc->active = 0;
         }
     }
 }
 
-static int
+/* Plan the end-of-block observer fence for a deferred own.Close using an
+ * exhaustive switch over MJTermKind so no terminator can silently discard
+ * pending observer activation. */
+static MJDeferredFencePlan
 mj_block_deferred_close_end(const MJMethod *m, const MJBlock *b,
                             const MJSnapPlan *snap_plan, const _PyJitIR *ir,
                             const BlockAlloc *ba, const MJCarry *carries,
                             const uint64_t *tpl_live_in,
                             const uint64_t *tpl_live_out,
-                            int saw_deferred_close)
+                            const MJDeferredCloseState *dc)
 {
-    if (!saw_deferred_close || b->is_cold ||
-        (b->term != MJ_TERM_JUMP && b->term != MJ_TERM_BRANCH))
-    {
-        return 0;
+    MJDeferredFencePlan none = { MJ_DEFERRED_FENCE_NONE, UINT32_MAX };
+    if (!dc->active || b->is_cold) {
+        return none;
     }
-    uint32_t probe_rw = (b->succ[0] >= 0 && m->blocks[b->succ[0]].py_word >= 0)
-        ? (uint32_t)m->blocks[b->succ[0]].py_word
-        : ((b->term == MJ_TERM_BRANCH && b->succ[1] >= 0 &&
-            m->blocks[b->succ[1]].py_word >= 0)
-               ? (uint32_t)m->blocks[b->succ[1]].py_word
-               : UINT32_MAX);
-    return (probe_rw < m->nwords &&
-            mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
-                                   tpl_live_in, tpl_live_out,
-                                   ir->nins, probe_rw));
+    int has_clean_pre_word = (dc->has_resume && !dc->side_effect_after &&
+                              dc->resume_word < m->nwords);
+
+    switch (b->term) {
+        case MJ_TERM_NONE:
+            return none;
+
+        case MJ_TERM_JUMP: {
+            if (b->fast_drain_after) {
+                return none;
+            }
+            uint32_t rw = has_clean_pre_word
+                ? dc->resume_word
+                : ((b->succ[0] >= 0 && m->blocks[b->succ[0]].py_word >= 0)
+                       ? (uint32_t)m->blocks[b->succ[0]].py_word
+                       : UINT32_MAX);
+            if (rw < m->nwords &&
+                mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
+                                       tpl_live_in, tpl_live_out,
+                                       ir->nins, rw))
+            {
+                return (MJDeferredFencePlan){ MJ_DEFERRED_FENCE_PRE_TERM, rw };
+            }
+            return none;
+        }
+
+        case MJ_TERM_BRANCH: {
+            int32_t t_pw = (b->succ[0] >= 0) ? m->blocks[b->succ[0]].py_word : -1;
+            int32_t f_pw = (b->succ[1] >= 0) ? m->blocks[b->succ[1]].py_word : -1;
+            /* When an EBB fused a deferred own.Close with a following pure
+             * branch word (`resume_word` precedes both branch targets), flush
+             * BEFORE BranchCond at `resume_word` so the observing interpreter
+             * executes the branch word and reports both LINE and BRANCH_* events. */
+            if (has_clean_pre_word &&
+                (int32_t)dc->resume_word != t_pw &&
+                (int32_t)dc->resume_word != f_pw &&
+                mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
+                                       tpl_live_in, tpl_live_out,
+                                       ir->nins, dc->resume_word))
+            {
+                return (MJDeferredFencePlan){
+                    MJ_DEFERRED_FENCE_PRE_TERM, dc->resume_word
+                };
+            }
+            uint32_t probe_rw = (t_pw >= 0) ? (uint32_t)t_pw
+                : ((f_pw >= 0) ? (uint32_t)f_pw : UINT32_MAX);
+            if (probe_rw < m->nwords &&
+                mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
+                                       tpl_live_in, tpl_live_out,
+                                       ir->nins, probe_rw))
+            {
+                return (MJDeferredFencePlan){
+                    MJ_DEFERRED_FENCE_BRANCH_EDGE, UINT32_MAX
+                };
+            }
+            return none;
+        }
+
+        case MJ_TERM_JUMP_WARM: {
+            uint32_t rw = has_clean_pre_word
+                ? dc->resume_word
+                : ((b->u.jump_warm.word < m->nwords)
+                       ? b->u.jump_warm.word
+                       : b->u.jump_warm.target);
+            if (rw < m->nwords &&
+                mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
+                                       tpl_live_in, tpl_live_out,
+                                       ir->nins, rw))
+            {
+                return (MJDeferredFencePlan){ MJ_DEFERRED_FENCE_PRE_TERM, rw };
+            }
+            return none;
+        }
+
+        case MJ_TERM_CASES:
+        case MJ_TERM_TAKE_ARGS:
+        case MJ_TERM_SPEND_ARGS:
+        case MJ_TERM_ALLOC_INIT:
+        case MJ_TERM_EXIT_DISPATCH: {
+            if (has_clean_pre_word &&
+                mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
+                                       tpl_live_in, tpl_live_out,
+                                       ir->nins, dc->resume_word))
+            {
+                return (MJDeferredFencePlan){
+                    MJ_DEFERRED_FENCE_PRE_TERM, dc->resume_word
+                };
+            }
+            return none;
+        }
+
+        case MJ_TERM_EXIT_INTERPRET:
+        case MJ_TERM_EXIT_MISS: {
+            if (has_clean_pre_word &&
+                dc->resume_word != b->u.exit.word &&
+                mj_fence_can_switch_at(m, b, snap_plan, ir, ba, carries,
+                                       tpl_live_in, tpl_live_out,
+                                       ir->nins, dc->resume_word))
+            {
+                return (MJDeferredFencePlan){
+                    MJ_DEFERRED_FENCE_PRE_TERM, dc->resume_word
+                };
+            }
+            return none;
+        }
+
+        case MJ_TERM_MATERIALIZE:
+        case MJ_TERM_GEN_SUSPEND:
+        case MJ_TERM_GEN_RETURN:
+        case MJ_TERM_EXIT_RAISE:
+        case MJ_TERM_EXIT_REDIRECT:
+            return none;
+    }
+    return none;
 }
 
 static void
@@ -1932,7 +2133,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
         return;
     }
     int first_exit = c->nexits;
-    int saw_deferred_close = 0;
+    MJDeferredCloseState dc = {0};
     if (ir->nins > 0) {
         int need_facts = 0;
         for (uint32_t k = 0; k < ir->nins; k++) {
@@ -1987,6 +2188,26 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                     mj_store_decision(snap_plan, b->id, k)));
                 continue;
             }
+            /* Flush a pending deferred-close observer fence right before the
+             * first observable side effect or Frame.instr_ptr publish when
+             * virtual/deferred state has become clean, preserving the prior
+             * line's frame->instr_ptr for LINE event detection. */
+            if (dc.active && dc.has_resume && !dc.side_effect_after &&
+                k > dc.close_k && dc.resume_word < m->nwords &&
+                c->fused_value == _PyJIT_NO_REF &&
+                mj_ins_has_observable_side_effect(&ir->ins[k]) &&
+                mj_fence_can_switch_before(m, b, snap_plan, ir, ba, carries,
+                                           tpl_live_in, tpl_live_out,
+                                           k, dc.resume_word))
+            {
+                if (cur_dirty != 0) {
+                    _PyMethodTarget_FlushPinnedLocals(c, me, cur_dirty);
+                    cur_dirty = 0;
+                }
+                _PyMethodTarget_EmitFastDrainAndCheck(
+                    c, me, dc.resume_word, tramps);
+                dc.active = 0;
+            }
             /* Sync dirty pinned locals read or observed by ins[k] before lowering. */
             if (cur_dirty != 0) {
                 uint8_t fl = mj_op_wb_flush_mask(ir, &ir->ins[k], cur_dirty,
@@ -2004,7 +2225,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             }
             uint32_t next_fused_last = 0;
             int can_fuse_k = mj_plan_predicate_fuse(
-                c, b, ir, ba, carries, k, 0, saw_deferred_close,
+                c, b, ir, ba, carries, k, 0, dc.active,
                 &next_fused_last);
             c->fuse_want = can_fuse_k ? (_PyJitRef)k : _PyJIT_NO_REF;
             int keep_fused_guard =
@@ -2027,7 +2248,7 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
                 {
                     _PyMethodTarget_EmitFastDrainAndCheck(c, me, drain_rw, tramps);
                     lowered_drain_fence = 1;
-                    saw_deferred_close = 0;
+                    dc.active = 0;
                 }
             }
             if (!lowered_drain_fence &&
@@ -2056,8 +2277,12 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
             mj_finish_close_fence(c, m, me, b, snap_plan, ir, ba, carries,
                                   tpl_live_in, tpl_live_out, tramps, wb, k,
                                   prev_ncolds, close_ip, close_has_resume,
-                                  close_resume_w, &cur_dirty,
-                                  &saw_deferred_close);
+                                  close_resume_w, &cur_dirty, &dc);
+            if (dc.active && k > dc.close_k &&
+                mj_ins_has_observable_side_effect(&ir->ins[k]))
+            {
+                dc.side_effect_after = 1;
+            }
             for (int ei = prev_nexits; ei < c->nexits; ei++) {
                 int rel = ei - first_exit;
                 if (rel >= 0 && rel < MJ_MAX_BLOCK_GUARDS) {
@@ -2081,12 +2306,11 @@ emit_block(_PyJitCodegen *c, MJMethod *m, const _PyJitMethodEmit *me,
     if (c->a.failed) {
         return;
     }
-    int deferred_close_end = mj_block_deferred_close_end(
-        m, b, snap_plan, ir, ba, carries, tpl_live_in, tpl_live_out,
-        saw_deferred_close);
+    MJDeferredFencePlan deferred_fence = mj_block_deferred_close_end(
+        m, b, snap_plan, ir, ba, carries, tpl_live_in, tpl_live_out, &dc);
     emit_block_terminator(c, m, me, b, ballocs, carries, tramps, next_bid,
                           inline_hot_dispatch, site_emits, wb, cur_dirty,
-                          deferred_close_end);
+                          deferred_fence);
 }
 
 static void
@@ -2109,16 +2333,45 @@ mj_fill_unit_tables(const MJMethod *m, uint32_t hot_len,
             entry_off[w], hot_len, hot_base, cold_base);
     }
 
-    for (uint32_t k = 0; k < m->nsites; k++) {
-        const MJSiteEmit *se = &site_emits[k];
-        unit->sites[k].jump = _PyJitAsm_ResolveOffset(
-            se->jump_off, hot_len, hot_base, cold_base);
-        unit->sites[k].gate = _PyJitAsm_ResolveOffset(
-            se->gate_off, hot_len, hot_base, cold_base);
-        unit->sites[k].trampoline = _PyJitAsm_ResolveOffset(
-            se->tramp_off, hot_len, hot_base, cold_base);
-        unit->sites[k].bypass = _PyJitAsm_ResolveOffset(
-            se->bypass_off, hot_len, hot_base, cold_base);
+    if (m->nsites > 0 && unit->sites != NULL) {
+        PyInterpreterState *interp = _PyInterpreterState_GET();
+        uint32_t out_sites = 0;
+        for (uint32_t k = 0; k < m->nsites; k++) {
+            const MJSiteEmit *se = &site_emits[k];
+            if (!se->emitted) {
+                /* Dead/folded OSR backedge: omit from live unit->sites[] so
+                 * trace/OSR patching can never touch offset 0 of hot_base. */
+                if (unit->sites[k].slot != NULL) {
+                    _PyTrace_SlotFree(interp, unit->sites[k].slot);
+                    unit->sites[k].slot = NULL;
+                }
+                continue;
+            }
+            assert(se->jump_off != UINT32_MAX);
+            assert(se->gate_off != UINT32_MAX && se->gate_off > 0);
+            assert(se->tramp_off != UINT32_MAX);
+            assert(se->bypass_off != UINT32_MAX && se->bypass_off > se->gate_off);
+            _PyTraceSite site = unit->sites[k];
+            site.jump = _PyJitAsm_ResolveOffset(
+                se->jump_off, hot_len, hot_base, cold_base);
+            site.gate = _PyJitAsm_ResolveOffset(
+                se->gate_off, hot_len, hot_base, cold_base);
+            site.trampoline = _PyJitAsm_ResolveOffset(
+                se->tramp_off, hot_len, hot_base, cold_base);
+            site.bypass = _PyJitAsm_ResolveOffset(
+                se->bypass_off, hot_len, hot_base, cold_base);
+            assert(site.gate != (void *)hot_base);
+            assert((se->gate_off < hot_len)
+                       ? ((uint8_t *)site.gate > hot_base)
+                       : ((uint8_t *)site.gate > cold_base));
+            assert(site.bypass != site.gate);
+            unit->sites[out_sites++] = site;
+        }
+        unit->nsites = out_sites;
+        if (out_sites == 0) {
+            PyMem_RawFree(unit->sites);
+            unit->sites = NULL;
+        }
     }
 }
 
@@ -6480,8 +6733,27 @@ mj_validate_carries_and_skips(MJEmitCtx *ec, int pin_tstate, int pin_frame)
 #endif
 }
 
+/* Remap a tpl_slot bitmask through `remap[0..orig_max)` atomically. */
+static uint64_t
+mj_remap_tpl_mask(uint64_t mask, const int16_t *remap, uint32_t orig_max)
+{
+    uint64_t out = 0;
+    for (uint32_t s = 0; s < orig_max && s < MJ_EBB_MAX_TPL; s++) {
+        if ((mask & (1ULL << s)) != 0 &&
+            remap[s] >= 0 && remap[s] < MJ_EBB_MAX_TPL)
+        {
+            out |= (1ULL << (uint32_t)remap[s]);
+        }
+    }
+    return out;
+}
+
 /* Compact template spill slot indices after dead-store and carry skipping so
- * unused slots do not inflate every call's C stack frame. */
+ * unused slots do not inflate every call's C stack frame.  Assigns physical
+ * stack slots [0..phys_slots) first, then distinct logical indices
+ * [phys_slots..virt_slots) for carry-only skipped tpl_slots, and remaps every
+ * instruction immediate, carry slot, cache/epoch metadata, and liveness mask
+ * atomically through the same mapping. */
 static void
 mj_compact_tpl_slots(MJEmitCtx *ec)
 {
@@ -6564,10 +6836,39 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
             }
         }
     }
-#undef MJ_MARK_TPL_SLOT
-    if ((uint32_t)next_slot >= orig_max) {
+    int16_t phys_slots = next_slot;
+    if ((uint32_t)phys_slots >= orig_max) {
         return;
     }
+    /* Assign distinct logical indices above phys_slots (never consuming stack
+     * frame space) to any remaining skipped/carry-only tpl_slots so neither
+     * skipped IR immediates nor tpl_live_in/out masks can collide with
+     * compacted physical indices. */
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        const _PyJitIR *ir = b->ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            uint16_t op = ir->ins[k].op;
+            if (op == _PyJIT_OP_tpl_Store || op == _PyJIT_OP_tpl_Load) {
+                MJ_MARK_TPL_SLOT((int16_t)ir->ins[k].imm);
+            }
+        }
+        const MJCarry *cy = &ec->carries[bi];
+        if (cy->active) {
+            for (uint8_t j = 0; j < cy->ncarry; j++) {
+                if (!cy->is_frame_slot[j]) {
+                    MJ_MARK_TPL_SLOT((int16_t)cy->tpl_slot[j]);
+                }
+            }
+        }
+    }
+#ifndef NDEBUG
+    int16_t virt_slots = next_slot;
+#endif
+#undef MJ_MARK_TPL_SLOT
 #define MJ_REMAP_TPL_SLOT(sl)                                           \
     do {                                                                \
         if ((sl) >= 0 && (uint32_t)(sl) < orig_max && remap[(sl)] >= 0) \
@@ -6578,12 +6879,8 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
             continue;
         }
         MJBlock *b = &m->blocks[bi];
-        const BlockAlloc *ba = &ec->ballocs[bi];
         _PyJitIR *ir = b->ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
-            if (!keep_skipped && ba->skip != NULL && ba->skip[k]) {
-                continue;
-            }
             uint16_t op = ir->ins[k].op;
             if (op == _PyJIT_OP_tpl_Store || op == _PyJIT_OP_tpl_Load) {
                 int16_t s = (int16_t)ir->ins[k].imm;
@@ -6617,29 +6914,12 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
                     if ((uint32_t)s < orig_max && remap[s] >= 0) {
                         cy->tpl_slot[j] = (uint16_t)remap[s];
                     }
-                    if (cy->split_entry && !keep_skipped &&
-                        ba->skip != NULL && ba->skip[cy->load_ins[j]])
-                    {
-                        uint16_t li = cy->load_ins[j];
-                        int16_t ls = (int16_t)ir->ins[li].imm;
-                        if (ls >= 0 && (uint32_t)ls < orig_max && remap[ls] >= 0) {
-                            ir->ins[li].imm = remap[ls];
-                        }
-                    }
                 }
             }
         }
     }
 #undef MJ_REMAP_TPL_SLOT
-    uint64_t new_cache_mask = 0;
-    for (uint32_t s = 0; s < orig_max && s < MJ_EBB_MAX_TPL; s++) {
-        if ((m->cache_tpl_mask & (1ULL << s)) != 0 &&
-            remap[s] >= 0 && remap[s] < MJ_EBB_MAX_TPL)
-        {
-            new_cache_mask |= (1ULL << (uint32_t)remap[s]);
-        }
-    }
-    m->cache_tpl_mask = new_cache_mask;
+    m->cache_tpl_mask = mj_remap_tpl_mask(m->cache_tpl_mask, remap, orig_max);
     if (m->epoch_tpl_slot_plus1 != 0) {
         uint32_t es = (uint32_t)(m->epoch_tpl_slot_plus1 - 1u);
         if (es < orig_max && remap[es] >= 0) {
@@ -6649,7 +6929,44 @@ mj_compact_tpl_slots(MJEmitCtx *ec)
             m->epoch_tpl_slot_plus1 = 0;
         }
     }
-    m->max_tpl_slots = (uint32_t)next_slot;
+    if (ec->tpl_live_in != NULL && ec->tpl_live_out != NULL) {
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            ec->tpl_live_in[bi] = mj_remap_tpl_mask(
+                ec->tpl_live_in[bi], remap, orig_max);
+            ec->tpl_live_out[bi] = mj_remap_tpl_mask(
+                ec->tpl_live_out[bi], remap, orig_max);
+        }
+    }
+    m->max_tpl_slots = (uint32_t)phys_slots;
+#ifndef NDEBUG
+    uint64_t valid_mask = ((uint32_t)virt_slots >= MJ_EBB_MAX_TPL)
+        ? ~0ULL
+        : ((1ULL << (uint32_t)virt_slots) - 1u);
+    assert((m->cache_tpl_mask & ~valid_mask) == 0);
+    if (ec->tpl_live_in != NULL && ec->tpl_live_out != NULL) {
+        for (uint32_t bi = 0; bi < nb; bi++) {
+            assert((ec->tpl_live_in[bi] & ~valid_mask) == 0);
+            assert((ec->tpl_live_out[bi] & ~valid_mask) == 0);
+        }
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!ec->reachable[bi]) {
+            continue;
+        }
+        const BlockAlloc *ba = &ec->ballocs[bi];
+        const _PyJitIR *ir = m->blocks[bi].ir;
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            if (!keep_skipped && ba->skip != NULL && ba->skip[k]) {
+                continue;
+            }
+            uint16_t op = ir->ins[k].op;
+            if (op == _PyJIT_OP_tpl_Store || op == _PyJIT_OP_tpl_Load) {
+                assert(ir->ins[k].imm >= 0 &&
+                       (uint32_t)ir->ins[k].imm < m->max_tpl_slots);
+            }
+        }
+    }
+#endif
 }
 
 static int
@@ -8591,6 +8908,17 @@ mj_emit_code_streams(MJEmitCtx *ec)
         ec->gate_word[w] = UINT32_MAX;
         ec->entry_off[w] = UINT32_MAX;
     }
+    for (uint32_t k = 0; k < m->nsites; k++) {
+        ec->site_emits[k] = (MJSiteEmit){
+            .poll_lbl = -1,
+            .hot_lbl = -1,
+            .gate_off = UINT32_MAX,
+            .bypass_off = UINT32_MAX,
+            .tramp_off = UINT32_MAX,
+            .jump_off = UINT32_MAX,
+            .target_bid = -1,
+        };
+    }
 
     if (mj_prepare_code_stream_targets(ec) < 0) {
         return -1;
@@ -8738,6 +9066,9 @@ mj_emit_code_streams(MJEmitCtx *ec)
 
     /* 6. Per-site Jump.Warm cold stubs */
     for (uint32_t k = 0; k < m->nsites && !c->a.failed; k++) {
+        if (!ec->site_emits[k].emitted) {
+            continue;
+        }
         _PyMethodTarget_EmitOsrSiteStubs(c, me, k, &ec->site_emits[k], &tramps);
     }
 

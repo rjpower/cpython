@@ -61439,7 +61439,7 @@ IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending) {
     _PyInstr * h;
     goto rop_Resume_Warm_events_pending1_Pending;
     rop_Resume_Warm_Warm:
-    ROP_JIT_WARM(next_instr);
+    ROP_OUTLINE_JIT_WARM(next_instr);
     rop_Resume_Warm_Moved:
     IR_REDIRECT();
     rop_Resume_Warm_events_pending1_Pending:
@@ -70331,7 +70331,7 @@ IR_OUTLINED_FN(Cold_Jump_Warm_events_pending1_Pending) {
     _PyInstr * h;
     goto rop_Jump_Warm_events_pending1_Pending;
     rop_Jump_Warm_Go:
-    ROP_JIT_WARM((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+    ROP_OUTLINE_JIT_WARM((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
     rop_Jump_Warm_events_pending1_Pending:
     ret1 = _PyRop_Extern(0, "frame.Poll", _PyRop_Poll(tstate, frame, this_instr));
     ROP_LEAF_DRAIN();

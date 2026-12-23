@@ -2251,6 +2251,8 @@ emit_term_jump_warm(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                     MJSiteEmit *site_emits, uint8_t cur_dirty)
 {
     MJSiteEmit *se = &site_emits[b->u.jump_warm.site_idx];
+    assert(!se->emitted);
+    se->emitted = 1;
     se->word = b->u.jump_warm.word;
     se->target = b->u.jump_warm.target;
     se->target_bid = b->succ[0];

@@ -12,7 +12,7 @@ generated C uses the value API and never `.bits`.
 """
 
 import re
-from collections.abc import Container, Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from rop_print import exit_label
@@ -565,7 +565,23 @@ def cold_heads(program: Program, flat: FlatGraph, cold: set[str]) -> set[str]:
     return heads
 
 
-REJOIN_DISPATCH = re.compile(r"(?<![A-Za-z0-9_])(DISPATCH\(\);|IR_BRANCH\()")
+REJOIN_DISPATCH = re.compile(
+    r"(?<![A-Za-z0-9_])(DISPATCH\(\);|IR_BRANCH\(|ROP_JIT_WARM\()"
+)
+
+# Outlined functions (IR_OUTLINED_FN) do not emit INSTRUCTION_STATS and therefore
+# have no local `bool ir_leaf_drained` variable.  Forbid any exit macro that
+# depends on `ir_leaf_drained` or bypasses IR_SWITCH_TO_OBSERVING_AT().
+FORBIDDEN_OUTLINE_EXITS = re.compile(
+    r"(?<![A-Za-z0-9_])("
+    r"DISPATCH\(\)"
+    r"|DISPATCH_NO_REJOIN\(\)"
+    r"|IR_BRANCH\("
+    r"|ROP_JIT_WARM\("
+    r"|IR_JIT_WARM_AT\("
+    r"|IR_JIT_EVENT(?:_AT)?\("
+    r")"
+)
 
 # Non-generic arms that may run in the interpreter while their code has a live
 # method-JIT unit (unlowered arms, or span-capped arms such as Build.* with
@@ -600,9 +616,28 @@ def rejoin(line: str) -> str:
     (IR_OUTLINE_DISPATCH, Python/ceval_macros.h): one copy of the region
     serves the evaluator's arm and every compiled copy, and a frame that a
     compiled copy sent here goes back to compiled code at once."""
-    return REJOIN_DISPATCH.sub(
-        lambda m: "IR_OUTLINE_DISPATCH();" if m.group(1) == "DISPATCH();"
-        else "IR_OUTLINE_BRANCH(", line)
+    def _replace(m: re.Match[str]) -> str:
+        tok = m.group(1)
+        if tok == "DISPATCH();":
+            return "IR_OUTLINE_DISPATCH();"
+        if tok == "ROP_JIT_WARM(":
+            return "ROP_OUTLINE_JIT_WARM("
+        return "IR_OUTLINE_BRANCH("
+    return REJOIN_DISPATCH.sub(_replace, line)
+
+
+def verify_outlined_region_exits(name: str, body: Sequence[str]) -> None:
+    """Fail code generation if an IR_OUTLINED_FN body emits an exit macro
+    that relies on per-handler `ir_leaf_drained` instead of an outline-safe
+    observer-switching exit."""
+    for line in body:
+        m = FORBIDDEN_OUTLINE_EXITS.search(line)
+        if m is not None:
+            raise AssertionError(
+                f"IR_OUTLINED_FN({name}) contains forbidden exit {m.group(1)!r} "
+                f"in line {line!r}; use IR_OUTLINE_DISPATCH / IR_OUTLINE_BRANCH "
+                f"/ ROP_OUTLINE_JIT_WARM so observer switches are never elided"
+            )
 
 
 def is_transfer(program: Program, callee: str) -> bool:
@@ -1882,6 +1917,7 @@ class ArmLowerer:
             functions[label] = c
             body = ([] if label == "entry" else [f"goto {self.label(label)};"]) + emit(label)
             c.body = [rejoin(line) for line in self.drop_unused_labels(body)]
+            verify_outlined_region_exits(c.name, c.body)
 
         arm_lines = prelude + emit(None)
         self.cold = [functions[label] for label in order if label in functions]

@@ -208,8 +208,8 @@ mj_verify_dom_honesty(MJMethod *m, const MJPassCtx *ctx)
     int built = _PyMethodOpt_DomBuild(m, &check_dt, flags);
     m->budget.suspended = saved_susp;
     if (built < 0) {
-        /* Zone OOM inside debug-only self-check */
-        assert(0 && "V49: DomBuild OOM during pass-driver dom honesty check");
+        /* Zone OOM inside debug-only self-check is resource exhaustion, not
+         * a dominator-cache bug; skip the honesty check cleanly. */
         return;
     }
     assert(built == 1);

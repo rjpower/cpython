@@ -20,6 +20,7 @@ GEN_STEP(GEN_REDIRECT_EFFECT);
 GEN_STEP(GEN_REDIRECT_EFFECT)
 {
     _PyFrame_PublishReturnSlot(frame, generator_payload(ir_word));
+    _PyFinalizerQueue_DrainPending(tstate);
     frame = tstate->current_frame;
     next_instr = frame->instr_ptr;
     LLTRACE_RESUME_FRAME();

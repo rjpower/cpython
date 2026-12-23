@@ -1002,6 +1002,10 @@ _PyJitTarget_UnlinkOsrSite(void *jump_slot, void *gate_slot,
 int
 _PyJitTarget_BypassOsrGate(void *gate_slot, const void *bypass)
 {
+    if (gate_slot == NULL || bypass == NULL || bypass == gate_slot) {
+        assert(0 && "invalid OSR gate bypass target");
+        return -1;
+    }
     uint32_t g_insn = 0;
     if (_PyJitA64_EncodeBranch26(&g_insn, A64_OP_B,
                                  (const uint8_t *)gate_slot, bypass) < 0) {

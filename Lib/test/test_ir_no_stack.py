@@ -44,6 +44,8 @@ EXCLUDED = {
     "Python/regcfg/rules.c": "the translator",
     "Python/regcfg/translate.c": "the translator",
     "Python/regcfg/verify.c": "the translator",
+    "Python/monitoring_bytecode.c": "pure immutable bytecode source metadata (_PyBcFacts) with zero IR dependencies",
+    "Include/internal/pycore_bytecode_source.h": "pure immutable bytecode source metadata API with zero IR dependencies",
     "Include/internal/pycore_regcfg.h": "the translator",
     "Include/internal/pycore_regcfg_metadata.h": "the translator's generated stack-op table",
     "Include/internal/pycore_opcode_metadata.h": "the opcode schema",
@@ -92,18 +94,6 @@ ALLOWED: tuple[Allowed, ...] = (
              "code_returns_only_none", "code_richcompare", "code_hash"),
             r".", "co_code validation and comparison read the stack bytecode that "
                   "the public API takes and returns"),
-    Allowed("Objects/frameobject.c",
-            ("frame_preferred_bytecode_target", "frame_lineno_set_impl"), r".",
-            "f_lineno jump target selection and yield-site validation mirror "
-            "upstream co_code stack-shape compatibility across elided loads, "
-            "YIELD_VALUE, and END_FOR/POP_ITER"),
-    Allowed("Python/instrumentation.c",
-            ("decode_bytecode_at", "async_for_branch_offsets",
-             "event_offset", "event_offset_branch", "is_monitored_jump",
-             "event_dest_offset", "branchesiter_next"), r".",
-            "sys.monitoring co_branches(), branch/jump offsets, and event "
-            "filtering follow upstream co_code layout across CACHE entries "
-            "and elided loads"),
     # The disassembler of the register IR names no stack instruction, except
     # to answer which one a word came from
     Allowed(DISASSEMBLER, ("origin_opcode",), r".",
@@ -219,6 +209,27 @@ class NoStackTests(unittest.TestCase):
             with self.subTest(files=allowance.files, pattern=allowance.pattern):
                 self.assertTrue(allowance.reason.strip())
                 self.assertIn(allowance, used, "a stale allowance")
+
+    def test_bytecode_source_has_no_ir_dependencies(self):
+        # Iron boundary: pure bytecode metadata module must never depend on
+        # lowered Register IR, _co_exec, or word/offset IR mapping tables.
+        forbidden = re.compile(
+            r"\b(_PyCode_IR\w*|_co_exec|_PyCode_OffsetWord|_PyCode_WordOffset"
+            r"|_PyIR_\w*|pycore_ir\w*|pycore_rop\w*)\b"
+        )
+        violations = []
+        for rel in ("Python/monitoring_bytecode.c",
+                    "Include/internal/pycore_bytecode_source.h"):
+            path = ROOT / rel
+            self.assertTrue(path.is_file(), rel)
+            text = strip_comments(path.read_text(errors="replace"), rel)
+            for lineno, line in enumerate(text.split("\n"), 1):
+                if forbidden.search(line):
+                    violations.append(f"{rel}:{lineno}: {line.strip()}")
+        self.assertEqual(
+            violations, [],
+            "pure bytecode source module must not reference Register IR or _co_exec"
+        )
 
 
 if __name__ == "__main__":

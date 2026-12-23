@@ -1,6 +1,7 @@
 /* Frame object implementation */
 
 #include "Python.h"
+#include "pycore_bytecode_source.h" // _PyBc_FirstLineAtOrAfter(), _PyBc_SelectJumpTarget()
 #include "pycore_cell.h"          // _PyCell_GetValue()
 #include "pycore_ceval.h"         // _PyEval_SetOpcodeTrace()
 #include "pycore_code.h"          // CO_FAST_LOCAL
@@ -20,8 +21,6 @@
 #include "pycore_long_value.h"    // _PyValue_AsLongAndOverflow()
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
-#include "pycore_opcode_utils.h"
-#include "pycore_opcode_metadata.h" // _PyOpcode_Caches
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_UINT64_RELAXED()
 #include "pycore_setobject.h"     // PySet_AddValue()
 #include "pycore_tstate.h"
@@ -32,7 +31,6 @@
 #include "pycore_weakref.h"       // FT_CLEAR_WEAKREFS()
 
 #include "frameobject.h"          // PyFrameLocalsProxyObject
-#include "opcode.h"               // EXTENDED_ARG
 
 #include "clinic/frameobject.c.h"
 
@@ -1426,62 +1424,30 @@ frame_trace_opcodes_set_impl(PyFrameObject *self, PyObject *value)
     return 0;
 }
 
-static int *
-marklines(PyCodeObject *code, int len)
+/* Return true if IR word `word` is the first live word of a line-start range
+ * for `lineno` in co_linetable (no heap allocation). */
+static bool
+word_starts_line(PyCodeObject *code, int word, int lineno)
 {
+    if (word < 0 || word >= (int)_PyCode_IRSize(code) ||
+        PyCode_Addr2Line(code, _PyCode_WordOffset(code, word)) != lineno)
+    {
+        return false;
+    }
     PyCodeAddressRange bounds;
     _PyCode_InitAddressRange(code, &bounds);
-    assert (bounds.ar_end == 0);
     int last_line = -1;
-
-    int *linestarts = PyMem_New(int, len);
-    if (linestarts == NULL) {
-        return NULL;
-    }
-    for (int i = 0; i < len; i++) {
-        linestarts[i] = -1;
-    }
-
-    // The line table counts the code units of co_code; a line starts at the
-    // first live IR word that actually belongs to that line (ignoring dead
-    // bytecode blocks dropped during register-IR lowering).
     while (_PyLineTable_NextAddressRange(&bounds)) {
         if (bounds.ar_line != last_line && bounds.ar_line != -1) {
-            int word = _PyCode_OffsetWord(code, bounds.ar_start);
-            if (word >= 0 && word < len &&
-                PyCode_Addr2Line(code, _PyCode_WordOffset(code, word)) == bounds.ar_line)
+            if (bounds.ar_line == lineno &&
+                _PyCode_OffsetWord(code, bounds.ar_start) == word)
             {
-                linestarts[word] = bounds.ar_line;
+                return true;
             }
             last_line = bounds.ar_line;
         }
     }
-    return linestarts;
-}
-
-/* Resolve the requested f_lineno against immutable bytecode (co_linetable),
- * matching upstream CPython's marklines() + first_line_not_before().  Dead
- * blocks dropped by register-IR lowering still have their bytecode lines so a
- * jump into a dead except/finally handler is never rounded up to a later line. */
-static int
-first_line_not_before_bytecode(PyCodeObject *code, int line)
-{
-    PyCodeAddressRange bounds;
-    _PyCode_InitAddressRange(code, &bounds);
-    int last_line = -1;
-    int result = INT_MAX;
-    while (_PyLineTable_NextAddressRange(&bounds)) {
-        if (bounds.ar_line != last_line && bounds.ar_line != -1) {
-            if (bounds.ar_line >= line && bounds.ar_line < result) {
-                result = bounds.ar_line;
-            }
-            last_line = bounds.ar_line;
-        }
-    }
-    if (result == INT_MAX) {
-        return -1;
-    }
-    return result;
+    return false;
 }
 
 static bool frame_is_suspended(PyFrameObject *frame)
@@ -1494,487 +1460,43 @@ static bool frame_is_suspended(PyFrameObject *frame)
     return false;
 }
 
-/* Model CPython's evaluation stack over co_code (matching upstream
- * frameobject.c) so multi-site lines (such as a `for` header vs its `END_FOR`
- * exit) prefer the exact target upstream selects, before _PyFrameJump_Plan
- * proves register-IR ownership. */
-typedef enum {
-    FRAME_BC_ITERATOR = 1,
-    FRAME_BC_EXCEPT = 2,
-    FRAME_BC_OBJECT = 3,
-    FRAME_BC_NULL = 4,
-    FRAME_BC_LASTI = 5,
-} FrameBcKind;
-
-#define FRAME_BC_BITS 3
-#define FRAME_BC_MASK ((1LL << FRAME_BC_BITS) - 1)
-#define FRAME_BC_UNINITIALIZED (-2LL)
-#define FRAME_BC_OVERFLOWED (-1LL)
-#define FRAME_BC_EMPTY 0LL
-#define FRAME_BC_MAX_ENTRIES (63 / FRAME_BC_BITS)
-#define FRAME_BC_WILL_OVERFLOW (1ULL << ((FRAME_BC_MAX_ENTRIES - 1) * FRAME_BC_BITS))
-
-static inline int64_t
-frame_bc_push(int64_t stack, FrameBcKind kind)
+static bool
+frame_same_ir_word(PyCodeObject *code, PyBcPC pc, void *ctx)
 {
-    if ((uint64_t)stack >= FRAME_BC_WILL_OVERFLOW) {
-        return FRAME_BC_OVERFLOWED;
-    }
-    return (stack << FRAME_BC_BITS) | kind;
+    int current = *(const int *)ctx;
+    return _PyCode_OffsetWord(code, _PyBc_ToBytes(pc)) == current;
 }
 
-static inline int64_t
-frame_bc_pop(int64_t stack)
-{
-    return Py_ARITHMETIC_RIGHT_SHIFT(int64_t, stack, FRAME_BC_BITS);
-}
-
-static inline FrameBcKind
-frame_bc_top(int64_t stack)
-{
-    return (FrameBcKind)(stack & FRAME_BC_MASK);
-}
-
-static inline FrameBcKind
-frame_bc_peek(int64_t stack, int n)
-{
-    assert(n >= 1);
-    return (FrameBcKind)((stack >> (FRAME_BC_BITS * (n - 1))) & FRAME_BC_MASK);
-}
-
-static int64_t
-frame_bc_swap(int64_t stack, int n)
-{
-    assert(n >= 1);
-    FrameBcKind to_swap = frame_bc_peek(stack, n);
-    FrameBcKind top = frame_bc_top(stack);
-    int shift = FRAME_BC_BITS * (n - 1);
-    int64_t replaced_low = (stack & ~(FRAME_BC_MASK << shift)) |
-                           ((int64_t)top << shift);
-    return (replaced_low & ~FRAME_BC_MASK) | to_swap;
-}
-
-static int64_t
-frame_bc_pop_to_level(int64_t stack, int level)
-{
-    if (level == 0) {
-        return FRAME_BC_EMPTY;
-    }
-    int64_t level_max = FRAME_BC_MASK << ((level - 1) * FRAME_BC_BITS);
-    while (stack > level_max) {
-        stack = frame_bc_pop(stack);
-    }
-    return stack;
-}
-
+/* Stage 2 of frame.f_lineno jump resolution: map a validated pure-bytecode
+ * target (_PyBcJumpTarget) onto a live register-IR word, or -1 if the line
+ * only existed in dead/pruned bytecode. */
 static int
-frame_bc_compatible_kind(FrameBcKind from, FrameBcKind to)
+frame_resolve_ir_landing(PyCodeObject *code, _PyBcJumpTarget bc_target,
+                         int new_lineno)
 {
-    if (to == 0) {
-        return 0;
-    }
-    if (to == FRAME_BC_OBJECT) {
-        return from != FRAME_BC_NULL;
-    }
-    if (to == FRAME_BC_NULL) {
-        return 1;
-    }
-    return from == to;
-}
-
-static int
-frame_bc_compatible_stack(int64_t from_stack, int64_t to_stack)
-{
-    if (from_stack < 0 || to_stack < 0) {
-        return 0;
-    }
-    while (from_stack > to_stack) {
-        from_stack = frame_bc_pop(from_stack);
-    }
-    while (from_stack) {
-        if (!frame_bc_compatible_kind(frame_bc_top(from_stack),
-                                      frame_bc_top(to_stack)))
-        {
-            return 0;
-        }
-        from_stack = frame_bc_pop(from_stack);
-        to_stack = frame_bc_pop(to_stack);
-    }
-    return to_stack == 0;
-}
-
-static int
-frame_preferred_bytecode_target(PyCodeObject *code, int current, int bc_cur,
-                                bool anchor_exact_bc, int new_lineno,
-                                bool *bc_analyzed, int *bc_landing_out,
-                                bool *upstream_accepted_out)
-{
-    *bc_analyzed = false;
-    *bc_landing_out = -1;
-    *upstream_accepted_out = false;
-    int bc_len = (int)Py_SIZE(code);
-    if (bc_len <= 0 || bc_cur < 0 || bc_cur >= bc_len) {
+    if (!bc_target.accepted || !_PyBc_IsValid(bc_target.landing)) {
         return -1;
     }
-    int *bc_lines = PyMem_New(int, bc_len);
-    int64_t *stacks = PyMem_New(int64_t, bc_len + 1);
-    int *prev_inst = PyMem_New(int, bc_len);
-    unsigned char *is_target = PyMem_Calloc((size_t)bc_len, 1);
-    if (bc_lines == NULL || stacks == NULL || prev_inst == NULL || is_target == NULL) {
-        PyMem_Free(bc_lines);
-        PyMem_Free(stacks);
-        PyMem_Free(prev_inst);
-        PyMem_Free(is_target);
+    int candidate = _PyCode_OffsetWord(code, _PyBc_ToBytes(bc_target.landing));
+    int ir_len = (int)_PyCode_IRSize(code);
+    if (candidate < 0 || candidate >= ir_len) {
         return -1;
     }
-    for (int i = 0; i < bc_len; i++) {
-        bc_lines[i] = -1;
-        prev_inst[i] = -1;
-    }
-    PyCodeAddressRange bounds;
-    _PyCode_InitAddressRange(code, &bounds);
-    int last_line = -1;
-    while (_PyLineTable_NextAddressRange(&bounds)) {
-        int start_u = bounds.ar_start / (int)sizeof(_Py_CODEUNIT);
-        if (start_u < bc_len && bounds.ar_line != last_line && bounds.ar_line != -1) {
-            bc_lines[start_u] = bounds.ar_line;
-            last_line = bounds.ar_line;
-        }
-    }
-    const _Py_CODEUNIT *units = _PyCode_CODE(code);
-    bool valid = true;
-    int last_inst = -1;
-    for (int i = 0; i < bc_len; ) {
-        int inst_start = i;
-        prev_inst[inst_start] = last_inst;
-        last_inst = inst_start;
-        _Py_CODEUNIT inst = units[i];
-        int opcode = _PyOpcode_Deopt[inst.op.code];
-        int oparg = 0;
-        while (opcode == EXTENDED_ARG && i + 1 < bc_len) {
-            oparg = (oparg << 8) | inst.op.arg;
-            i++;
-            inst = units[i];
-            opcode = _PyOpcode_Deopt[inst.op.code];
-        }
-        oparg = (oparg << 8) | inst.op.arg;
-        int next_i = i + _PyOpcode_Caches[opcode] + 1;
-        if (next_i > bc_len) {
-            valid = false;
-            break;
-        }
-        switch (opcode) {
-            case POP_JUMP_IF_FALSE:
-            case POP_JUMP_IF_TRUE:
-            case POP_JUMP_IF_NONE:
-            case POP_JUMP_IF_NOT_NONE:
-            case SEND:
-            case JUMP_FORWARD:
-            case FOR_ITER:
-            {
-                int j = next_i + oparg;
-                if (j >= 0 && j < bc_len) {
-                    is_target[j] = 1;
-                }
+    bool skipped_end_for = bc_target.landing.unit != bc_target.best.unit;
+    bool maps_to_line = skipped_end_for ||
+        PyCode_Addr2Line(code, _PyCode_WordOffset(code, candidate)) == new_lineno;
+    if (!maps_to_line) {
+        _PyIRObservationMap obs = _PyIRObservation_Stored(code);
+        for (uint32_t j = 0; j < obs.nrecords; j++) {
+            _PyIRObservationEvent ev;
+            _PyIRObservation_Event(&obs, j, &ev);
+            if (ev.to == candidate && ev.line == new_lineno) {
+                maps_to_line = true;
                 break;
             }
-            case JUMP_BACKWARD:
-            case JUMP_BACKWARD_NO_INTERRUPT:
-            {
-                int j = next_i - oparg;
-                if (j >= 0 && j < bc_len) {
-                    is_target[j] = 1;
-                }
-                break;
-            }
-            default:
-                break;
-        }
-        i = next_i;
-    }
-    for (int i = 1; i <= bc_len; i++) {
-        stacks[i] = FRAME_BC_UNINITIALIZED;
-    }
-    stacks[0] = FRAME_BC_EMPTY;
-    int todo = 1;
-    while (todo && valid) {
-        todo = 0;
-        for (int i = 0; i < bc_len && valid; ) {
-            int64_t next_stack = stacks[i];
-            _Py_CODEUNIT inst = units[i];
-            int opcode = _PyOpcode_Deopt[inst.op.code];
-            int oparg = 0;
-            while (opcode == EXTENDED_ARG && i + 1 < bc_len) {
-                oparg = (oparg << 8) | inst.op.arg;
-                i++;
-                inst = units[i];
-                opcode = _PyOpcode_Deopt[inst.op.code];
-                stacks[i] = next_stack;
-            }
-            oparg = (oparg << 8) | inst.op.arg;
-            int next_i = i + _PyOpcode_Caches[opcode] + 1;
-            if (next_i > bc_len) {
-                valid = false;
-                break;
-            }
-            if (next_stack == FRAME_BC_UNINITIALIZED) {
-                i = next_i;
-                continue;
-            }
-            switch (opcode) {
-                case POP_JUMP_IF_FALSE:
-                case POP_JUMP_IF_TRUE:
-                case POP_JUMP_IF_NONE:
-                case POP_JUMP_IF_NOT_NONE:
-                {
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
-                        valid = false;
-                        break;
-                    }
-                    next_stack = frame_bc_pop(next_stack);
-                    stacks[j] = next_stack;
-                    stacks[next_i] = next_stack;
-                    break;
-                }
-                case SEND:
-                {
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
-                        valid = false;
-                        break;
-                    }
-                    stacks[j] = next_stack;
-                    stacks[next_i] = next_stack;
-                    break;
-                }
-                case JUMP_FORWARD:
-                {
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
-                        valid = false;
-                        break;
-                    }
-                    stacks[j] = next_stack;
-                    break;
-                }
-                case JUMP_BACKWARD:
-                case JUMP_BACKWARD_NO_INTERRUPT:
-                {
-                    int j = next_i - oparg;
-                    if (j < 0 || j >= bc_len) {
-                        valid = false;
-                        break;
-                    }
-                    if (stacks[j] == FRAME_BC_UNINITIALIZED && j < i) {
-                        todo = 1;
-                    }
-                    stacks[j] = next_stack;
-                    break;
-                }
-                case GET_ITER:
-                    next_stack = frame_bc_push(frame_bc_pop(next_stack), FRAME_BC_ITERATOR);
-                    next_stack = frame_bc_push(next_stack, FRAME_BC_ITERATOR);
-                    stacks[next_i] = next_stack;
-                    break;
-                case GET_AITER:
-                    next_stack = frame_bc_push(frame_bc_pop(next_stack), FRAME_BC_ITERATOR);
-                    stacks[next_i] = next_stack;
-                    break;
-                case FOR_ITER:
-                {
-                    int64_t target_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
-                    int j = next_i + oparg;
-                    if (j < 0 || j >= bc_len) {
-                        valid = false;
-                        break;
-                    }
-                    stacks[next_i] = target_stack;
-                    stacks[j] = target_stack;
-                    break;
-                }
-                case END_ASYNC_FOR:
-                    next_stack = frame_bc_pop(frame_bc_pop(next_stack));
-                    stacks[next_i] = next_stack;
-                    break;
-                case PUSH_EXC_INFO:
-                    next_stack = frame_bc_push(next_stack, FRAME_BC_EXCEPT);
-                    stacks[next_i] = next_stack;
-                    break;
-                case POP_EXCEPT:
-                    next_stack = frame_bc_pop(next_stack);
-                    stacks[next_i] = next_stack;
-                    break;
-                case RETURN_VALUE:
-                case RAISE_VARARGS:
-                case RERAISE:
-                    break;
-                case PUSH_NULL:
-                    next_stack = frame_bc_push(next_stack, FRAME_BC_NULL);
-                    stacks[next_i] = next_stack;
-                    break;
-                case LOAD_GLOBAL:
-                    next_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
-                    if (oparg & 1) {
-                        next_stack = frame_bc_push(next_stack, FRAME_BC_NULL);
-                    }
-                    stacks[next_i] = next_stack;
-                    break;
-                case LOAD_ATTR:
-                    if (oparg & 1) {
-                        next_stack = frame_bc_pop(next_stack);
-                        next_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
-                        next_stack = frame_bc_push(next_stack, FRAME_BC_NULL);
-                    }
-                    stacks[next_i] = next_stack;
-                    break;
-                case SWAP:
-                    if (oparg < 1 || oparg > FRAME_BC_MAX_ENTRIES) {
-                        next_stack = FRAME_BC_OVERFLOWED;
-                    }
-                    else {
-                        next_stack = frame_bc_swap(next_stack, oparg);
-                    }
-                    stacks[next_i] = next_stack;
-                    break;
-                case COPY:
-                    if (oparg < 1 || oparg > FRAME_BC_MAX_ENTRIES) {
-                        next_stack = FRAME_BC_OVERFLOWED;
-                    }
-                    else {
-                        next_stack = frame_bc_push(next_stack, frame_bc_peek(next_stack, oparg));
-                    }
-                    stacks[next_i] = next_stack;
-                    break;
-                default:
-                {
-                    int delta = PyCompile_OpcodeStackEffect(opcode, oparg);
-                    if (delta == PY_INVALID_STACK_EFFECT) {
-                        valid = false;
-                        break;
-                    }
-                    while (delta < 0) {
-                        next_stack = frame_bc_pop(next_stack);
-                        delta++;
-                    }
-                    while (delta > 0) {
-                        next_stack = frame_bc_push(next_stack, FRAME_BC_OBJECT);
-                        delta--;
-                    }
-                    stacks[next_i] = next_stack;
-                    break;
-                }
-            }
-            i = next_i;
-        }
-        unsigned char *scan = (unsigned char *)PyBytes_AS_STRING(code->co_exceptiontable);
-        unsigned char *end = scan + PyBytes_GET_SIZE(code->co_exceptiontable);
-        while (valid && scan < end) {
-            int start_offset, size, handler, depth_and_lasti;
-            scan = parse_varint(scan, &start_offset);
-            scan = parse_varint(scan, &size);
-            scan = parse_varint(scan, &handler);
-            scan = parse_varint(scan, &depth_and_lasti);
-            if (start_offset < 0 || start_offset >= bc_len ||
-                handler < 0 || handler >= bc_len)
-            {
-                valid = false;
-                break;
-            }
-            is_target[handler] = 1;
-            int level = depth_and_lasti >> 1;
-            int lasti = depth_and_lasti & 1;
-            if (stacks[start_offset] != FRAME_BC_UNINITIALIZED &&
-                stacks[handler] == FRAME_BC_UNINITIALIZED)
-            {
-                todo = 1;
-                int64_t target_stack = frame_bc_pop_to_level(stacks[start_offset], level);
-                if (lasti) {
-                    target_stack = frame_bc_push(target_stack, FRAME_BC_LASTI);
-                }
-                target_stack = frame_bc_push(target_stack, FRAME_BC_EXCEPT);
-                stacks[handler] = target_stack;
-            }
         }
     }
-    int best_word = -1;
-    /* Register-IR lowering may elide leading loads on a line (e.g.
-     * LOAD_FAST_BORROW before LOAD_ATTR), leaving bc_cur inside the line at a
-     * deeper stack than the statement's line start.  Walk back ONLY across
-     * elided bytecode instructions that map to the same IR word `current` and
-     * do not cross a control-flow join (e.g. FOR_ITER backedge target).
-     * Skip the walk-back when `anchor_exact_bc` is set (source-only LINE
-     * callbacks and PY_YIELD, whose semantic bytecode offset is YIELD_VALUE
-     * with the yielded operand already on the evaluation stack). */
-    if (!anchor_exact_bc) {
-        while (bc_cur > 0 && bc_lines[bc_cur] < 0 && !is_target[bc_cur]) {
-            int prev = prev_inst[bc_cur];
-            if (prev < 0 ||
-                _PyCode_OffsetWord(code, prev * (int)sizeof(_Py_CODEUNIT)) != current)
-            {
-                break;
-            }
-            bc_cur = prev;
-        }
-    }
-    if (valid && stacks[bc_cur] >= 0) {
-        *bc_analyzed = true;
-        int64_t best_stack = FRAME_BC_OVERFLOWED;
-        int bc_best = -1;
-        int64_t start_stack = stacks[bc_cur];
-        for (int i = 0; i < bc_len; i++) {
-            if (bc_lines[i] == new_lineno &&
-                frame_bc_compatible_stack(start_stack, stacks[i]) &&
-                stacks[i] > best_stack)
-            {
-                best_stack = stacks[i];
-                bc_best = i;
-            }
-        }
-        if (bc_best >= 0) {
-            *upstream_accepted_out = true;
-            int bc_target = bc_best;
-            if (_PyOpcode_Deopt[units[bc_target].op.code] == END_FOR) {
-                bc_target++;
-                if (bc_target < bc_len &&
-                    _PyOpcode_Deopt[units[bc_target].op.code] == POP_ITER)
-                {
-                    bc_target++;
-                }
-            }
-            if (bc_target < bc_len) {
-                if (bc_target != bc_best) {
-                    *bc_landing_out = bc_target;
-                }
-                int candidate = _PyCode_OffsetWord(
-                    code, bc_target * (int)sizeof(_Py_CODEUNIT));
-                int ir_len = (int)_PyCode_IRSize(code);
-                if (candidate >= 0 && candidate < ir_len) {
-                    bool maps_to_line = (bc_target != bc_best) ||
-                        PyCode_Addr2Line(code, _PyCode_WordOffset(code, candidate)) == new_lineno;
-                    if (!maps_to_line) {
-                        _PyIRObservationMap obs = _PyIRObservation_Stored(code);
-                        for (uint32_t j = 0; j < obs.nrecords; j++) {
-                            _PyIRObservationEvent ev;
-                            _PyIRObservation_Event(&obs, j, &ev);
-                            if (ev.to == candidate && ev.line == new_lineno) {
-                                maps_to_line = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (maps_to_line) {
-                        best_word = candidate;
-                    }
-                }
-            }
-        }
-    }
-    PyMem_Free(bc_lines);
-    PyMem_Free(stacks);
-    PyMem_Free(prev_inst);
-    PyMem_Free(is_target);
-    return best_word;
+    return maps_to_line ? candidate : -1;
 }
 
 /* A debugger transfer is a cold transaction over an observed register phase.
@@ -2086,19 +1608,16 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     /* PyCode_NewWithPosOnlyArgs limits co_code to be under INT_MAX so this
      * should never overflow. */
     int len = (int)_PyCode_IRSize(code);
-    int *lines = marklines(code, len);
-    if (lines == NULL) {
-        return -1;
-    }
+    const _PyBcFacts *bc_facts =
+        code->_co_monitoring != NULL ? code->_co_monitoring->bc_facts : NULL;
 
     int requested_line = new_lineno;
-    new_lineno = first_line_not_before_bytecode(code, requested_line);
+    new_lineno = _PyBc_FirstLineAtOrAfter(code, bc_facts, requested_line);
     _PyIRObservationMap source = _PyIRObservation_Stored(code);
     if (new_lineno < 0) {
         PyErr_Format(PyExc_ValueError,
                     "line %d comes after the current code block",
                     (int)l_new_lineno);
-        PyMem_Free(lines);
         return -1;
     }
 
@@ -2124,11 +1643,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     if (!is_suspended && what_event == PY_MONITORING_EVENT_LINE &&
         self->f_source_event < 0 &&
         identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
-        lines[real_current] == new_lineno &&
+        word_starts_line(code, real_current, new_lineno) &&
         _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[real_current])] != IR_FAMILY_ForIter)
     {
         if (self->f_lineno_generation == UINT64_MAX) {
-            PyMem_Free(lines);
             PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
             return -1;
         }
@@ -2144,11 +1662,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             const char *e = "assigning None to %d unbound local%s";
             const char *s = (unbound == 1) ? "" : "s";
             if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
-                PyMem_Free(lines);
                 return -1;
             }
             if (self->f_frame != frame_at_line) {
-                PyMem_Free(lines);
                 return 0;
             }
             if (frame_at_line->instr_ptr != before_pc ||
@@ -2156,7 +1672,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                 self->f_source_event != before_event ||
                 self->f_lineno_generation != before_generation)
             {
-                PyMem_Free(lines);
                 PyErr_SetString(PyExc_ValueError,
                                 "PyJIT DIV-JUMP-001: frame redirected during warning");
                 return -1;
@@ -2167,7 +1682,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                 }
             }
         }
-        PyMem_Free(lines);
         frame_at_line->return_pc = frame_at_line->instr_ptr;
         self->f_line_next = -1;
         self->f_lineno = 0;
@@ -2177,10 +1691,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
 
     /* Suspended resumptions need explicit owner/exception recipes.
-     * Active PY_YIELD callbacks fire PRE_WORD before the generator suspends
-     * (is_suspended == false) and go through normal PRE_WORD jump planning. */
+     * Active PY_YIELD callbacks fire in YIELD_READY before suspension
+     * (is_suspended == false) with an explicit YIELD_VALUE anchor in phase.scope. */
     if (is_suspended) {
-        PyMem_Free(lines);
         PyErr_SetString(PyExc_ValueError,
                         "jump requires a suspended or protected owner recipe");
         return -1;
@@ -2198,13 +1711,11 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                                                        observed);
     if (_PyFrameJump_Analyze(self->f_frame,
                               phase.kind == _PY_FRAME_JUMP_PRE_WORD, &analysis) < 0) {
-        PyMem_Free(lines);
         return -1;
     }
     int bound = _PyFrameJump_BindStoppedState(self, &analysis, &phase);
     if (bound < 0) {
         _PyFrameJump_AnalysisClear(&analysis);
-        PyMem_Free(lines);
         return -1;
     }
     plan.stride = analysis.stride;
@@ -2218,7 +1729,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     if (plan.preserve == NULL || plan.restores == NULL) {
         _PyFrameJump_PlanClear(&plan);
         _PyFrameJump_AnalysisClear(&analysis);
-        PyMem_Free(lines);
         PyErr_NoMemory();
         return -1;
     }
@@ -2231,7 +1741,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         int *origins = PyMem_New(int, Py_MAX(analysis.nt, 1));
         if (origins == NULL) {
             _PyFrameJump_AnalysisClear(&analysis);
-            _PyFrameJump_PlanClear(&plan); PyMem_Free(lines);
+            _PyFrameJump_PlanClear(&plan);
             PyErr_NoMemory();
             return -1;
         }
@@ -2258,46 +1768,35 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     int recipe = 0;
     if (current >= 0 && current < len) {
-        int bc_cur = _PyCode_WordOffset(code, current) / (int)sizeof(_Py_CODEUNIT);
-        if (self->f_source_event >= 0) {
+        PyBcPC anchor = _PyBc_FromBytes(_PyCode_WordOffset(code, current));
+        bool anchor_exact = false;
+        if (phase.scope.frame == self->f_frame &&
+            _PyIRBcLoc_HasAnchor(&phase.scope.loc))
+        {
+            anchor = (PyBcPC){phase.scope.loc.anchor_bc};
+            anchor_exact = true;
+        }
+        else if (self->f_source_event >= 0) {
             _PyIRObservationEvent cur_event;
             _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &cur_event);
             if (cur_event.offset >= 0) {
-                bc_cur = cur_event.offset;
+                anchor = (PyBcPC){cur_event.offset};
             }
+            anchor_exact = true;
         }
-        else if (what_event == PY_MONITORING_EVENT_PY_YIELD) {
-            /* Anchor PY_YIELD on the YIELD_VALUE bytecode instruction inside
-             * the fused yield word so start_stack includes the yielded operand. */
-            int bc_len = (int)Py_SIZE(code);
-            int next_w = current + _PyIR_WordLength(_PyCode_IRWords(code)[current]);
-            int span_end = (next_w < len)
-                ? (_PyCode_WordOffset(code, next_w) / (int)sizeof(_Py_CODEUNIT))
-                : bc_len;
-            if (span_end > bc_len) {
-                span_end = bc_len;
-            }
-            const _Py_CODEUNIT *units = _PyCode_CODE(code);
-            for (int u = bc_cur; u < span_end; ) {
-                int op = _PyOpcode_Deopt[units[u].op.code];
-                if (op == YIELD_VALUE) {
-                    bc_cur = u;
-                    break;
-                }
-                u += 1 + _PyOpcode_Caches[op];
-            }
-        }
-        bool bc_analyzed = false;
-        bool bc_upstream_ok = false;
-        bool anchor_exact = (self->f_source_event >= 0) ||
-                            (what_event == PY_MONITORING_EVENT_PY_YIELD);
-        int preferred = frame_preferred_bytecode_target(
-            code, current, bc_cur, anchor_exact, new_lineno,
-            &bc_analyzed, &bc_landing, &bc_upstream_ok);
-        if (bc_upstream_ok) {
+        _PyBcJumpTarget bc_target = _PyBc_SelectJumpTarget(
+            code, anchor, anchor_exact, new_lineno,
+            frame_same_ir_word, &current);
+        if (bc_target.accepted) {
             upstream_accepted = true;
         }
-        if (bound > 0 && bc_analyzed && preferred >= 0 && preferred < len) {
+        int preferred = frame_resolve_ir_landing(code, bc_target, new_lineno);
+        if (bc_target.accepted && _PyBc_IsValid(bc_target.landing) &&
+            bc_target.landing.unit != bc_target.best.unit)
+        {
+            bc_landing = bc_target.landing.unit;
+        }
+        if (bound > 0 && bc_target.analyzed && preferred >= 0 && preferred < len) {
             recipe = _PyFrameJump_Plan(self->f_frame, current, preferred,
                                        &analysis, phase, &plan);
             if (recipe > 0) {
@@ -2324,7 +1823,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
     }
     _PyFrameJump_AnalysisClear(&analysis);
-    PyMem_Free(lines);
     if (best_addr < 0) {
         _PyFrameJump_PlanClear(&plan);
         if (recipe >= 0) {

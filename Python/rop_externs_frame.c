@@ -1383,11 +1383,6 @@ _PyRop_ForIterLateExit(PyThreadState *tstate, _PyInterpreterFrame *frame,
         frame->return_pc = br.next;
         return 1;
     }
-    _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
-    if (act != NULL) {
-        act->foriter_late_observed_frame = frame;
-        act->foriter_late_observed_site = site;
-    }
     return 0;
 }
 

@@ -5,7 +5,8 @@
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
-#include "pycore_ir_observer.h"   // _PyIRObserverResult
+#include "pycore_bytecode_source.h" // _PyBcFacts
+#include "pycore_ir_observer.h"   // _PyIRObserverSite, _PyIRObserverResult
 #include "pycore_structs.h"       // _PyInstr
 #include "pycore_typedefs.h"      // _PyInterpreterFrame
 
@@ -70,9 +71,9 @@ PyAPI_FUNC(int) _Py_COLD_FUNCTION
     _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow arg);
 
 PyAPI_FUNC(int) _Py_COLD_FUNCTION
-_Py_call_instrumentation_arg_at_offset(PyThreadState *tstate, int event,
+_Py_call_instrumentation_arg_site(PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow arg,
-    int reported_offset);
+    const _PyIRObserverSite *site);
 
 PyAPI_FUNC(_PyIRObserverResult) _Py_COLD_FUNCTION
 _PyIR_ObserveSwitchBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -197,6 +198,10 @@ typedef struct _PyCoMonitoringData {
     /* The words and source edge records at which a tool listens: the code
      * is observed (_PyCode_OBSERVED_MARK) while there is one */
     uint32_t observed_tools;
+    /* Immutable pure-bytecode facts packed in the trailing region of this
+     * _PyCoMonitoringData allocation and released automatically when
+     * free_monitoring_data() frees the struct. */
+    _PyBcFacts *bc_facts;
     /* Sticky flag matching upstream CPython's per-location tools allocation:
      * non-zero once more than one tool has monitored the same ungrouped event
      * on this code object. */

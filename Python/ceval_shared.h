@@ -393,11 +393,7 @@ _PyEval_ScopeEnter(_PyObserverActivation *scope, PyThreadState *tstate,
 
     _PyEvalActivation *act = &scope->activation;
     act->previous = tstate_impl->eval_activation;
-    act->source_error_frame = NULL;
-    act->source_error_handler = (_PyExceptionHandler){0};
-    act->source_error_offset = -1;
-    act->foriter_late_observed_frame = NULL;
-    act->foriter_late_observed_site = NULL;
+    act->observer_error = _PyIR_EMPTY_OBSERVER_ERROR;
     act->observer_context = NULL;
     act->jit_departing = tstate_impl->jit_departing;
     act->observing = 0;

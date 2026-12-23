@@ -75,14 +75,10 @@ typedef struct {
 typedef struct _PyEvalActivation {
     struct _PyEvalActivation *previous;   /* restored when this one exits */
     _PyEntryFrame entry;                   /* its entry frame */
-    /* A nested C entry must not consume its parent's pending source error.
+    /* A nested C entry must not consume its parent's pending observer error.
      * This storage also covers failure to allocate an observer frame object. */
-    _PyInterpreterFrame *source_error_frame;
-    _PyExceptionHandler source_error_handler;
-    int source_error_offset;
-    _PyInterpreterFrame *foriter_late_observed_frame;
-    _PyInstr *foriter_late_observed_site;
-    const _PyIRObserverSpec *observer_context;
+    _PyObserverErrorSite observer_error;
+    const _PyIRObserverSite *observer_context;
     /* Why a step returned no next word (_PyIRTransfer), and what its caller
      * needs to go on.  It is written on those exits only and read
      * at once. */
@@ -159,13 +155,6 @@ _PyEval_UnlinkActivation(_PyThreadStateImpl *tstate_impl,
  * currently linked on tstate->eval_activation (e.g. a C stack-switching
  * fiber/greenlet). */
 extern bool _PyEval_HasSuspendedActivations(PyInterpreterState *interp);
-
-/* Retain a failed source event's handler recipe (and optional destination
- * bytecode offset for RAISE/PY_UNWIND monitoring) across cleanup reentry. */
-extern void _PyEval_RecordSourceError(PyThreadState *tstate,
-                                    _PyInterpreterFrame *frame,
-                                    _PyExceptionHandler handler,
-                                    int event_offset);
 
 // Helper to look up a builtin object
 // Export for 'array' shared extension

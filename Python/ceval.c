@@ -1254,7 +1254,7 @@ _PyEval_MarkAsyncGenExhausted(PyThreadState *tstate, _PyInterpreterFrame *frame)
     _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
     _PyEvalActivation *activation = tstate_impl->eval_activation;
     if (Py_UNLIKELY(activation == NULL ||
-                    activation->source_error_frame == frame ||
+                    activation->observer_error.frame == frame ||
                     tstate_impl->trace_recording != 0 ||
                     tstate->tracing != 0))
     {
@@ -1340,7 +1340,7 @@ _PyEval_FastAsyncGenExhaust(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyThreadStateImpl *tstate_impl = (_PyThreadStateImpl *)tstate;
     _PyEvalActivation *activation = tstate_impl->eval_activation;
     if (Py_UNLIKELY(activation == NULL ||
-                    activation->source_error_frame == frame ||
+                    activation->observer_error.frame == frame ||
                     tstate_impl->trace_recording != 0 ||
                     tstate->tracing != 0))
     {
@@ -1484,17 +1484,30 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * that the error unwound into; the drain keeps the exception */
         _PyFinalizerQueue_DrainPending(tstate);
 
-        /* Retain a source callback's immutable recovery triple across bridge
-         * cleanup. Its visible source location survives until traceback and
-         * raise monitoring, just as on the original error path. */
+        /* Retain a failed observer callback's immutable 4-coordinate error
+         * site across bridge cleanup. Its visible source location survives
+         * until traceback and RAISE/PY_UNWIND monitoring. */
         _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
-        int has_source = activation != NULL && activation->source_error_frame == frame;
+        int has_source = activation != NULL && activation->observer_error.frame == frame;
         _PyExceptionHandler source = {0};
-        int source_event_offset = -1;
+        _PyIRBcLoc source_loc = _PyIR_NO_BC_LOC;
         if (has_source) {
-            source = activation->source_error_handler;
-            source_event_offset = activation->source_error_offset;
+            const _PyObserverErrorSite *err = &activation->observer_error;
+            source = (_PyExceptionHandler){
+                .exc_slot = err->exc_slot,
+                .handler = err->handler,
+                .recipe = err->recipe,
+                .handled = err->handled,
+                .lasti = err->lasti,
+            };
+            source_loc = err->loc;
         }
+        _PyIRObserverSite error_event_site = {
+            .phase = _PY_IR_OBSERVER_UNSUPPORTED,
+            .loc = source_loc,
+        };
+        const _PyIRObserverSite *exc_site =
+            _PyIRBcLoc_HasEvent(&source_loc) ? &error_event_site : NULL;
         if (ingress == _PyIR_ERROR_INGRESS_THROW) {
             monitor_throw(tstate, frame, origin + 1);
             ingress = _PyIR_ERROR_INGRESS_RAISE;
@@ -1544,11 +1557,10 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyTraceBack_Here(f);
                 }
             }
-            if (source_event_offset >= 0) {
+            if (exc_site != NULL) {
                 if (!no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_RAISE)) {
-                    do_monitor_exc_at_offset(tstate, frame, origin,
-                                             PY_MONITORING_EVENT_RAISE,
-                                             source_event_offset);
+                    do_monitor_exc_site(tstate, frame, origin,
+                                        PY_MONITORING_EVENT_RAISE, exc_site);
                 }
             }
             else {
@@ -1601,7 +1613,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
          * stack */
         _PyFinalizerQueue_DrainPending(tstate);
         if (!exiting) {
-            monitor_unwind_at(tstate, frame, origin, source_event_offset);
+            monitor_unwind_site(tstate, frame, origin, exc_site);
         }
         if (ingress != _PyIR_ERROR_INGRESS_EXIT_NOTRACE) {
             DTRACE_FUNCTION_RETURN();
@@ -1649,14 +1661,13 @@ ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 }
 
 void
-_PyEval_RecordSourceError(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                          _PyExceptionHandler handler, int event_offset)
+_PyEval_RecordObserverError(PyThreadState *tstate,
+                            const _PyObserverErrorSite *err)
 {
     _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
     assert(activation != NULL);
-    activation->source_error_handler = handler;
-    activation->source_error_offset = event_offset;
-    activation->source_error_frame = frame;
+    assert(err != NULL);
+    activation->observer_error = *err;
 }
 
 void
@@ -1664,17 +1675,15 @@ _PyEval_InvalidateSourceErrors(PyThreadState *tstate, _PyInterpreterFrame *frame
 {
     _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
     for (; activation != NULL; activation = activation->previous) {
-        if (activation->source_error_frame == frame) {
-            activation->source_error_frame = NULL;
-            activation->source_error_handler = (_PyExceptionHandler){0};
-            activation->source_error_offset = -1;
+        if (activation->observer_error.frame == frame) {
+            activation->observer_error = _PyIR_EMPTY_OBSERVER_ERROR;
         }
     }
 }
 
 void
 _PyEval_EnterObserverContext(PyThreadState *tstate,
-                              const _PyIRObserverSpec *context,
+                              const _PyIRObserverSite *context,
                               _PyIRObserverScope *scope)
 {
     scope->activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
@@ -1696,13 +1705,13 @@ _PyEval_LeaveObserverContext(PyThreadState *tstate, _PyIRObserverScope *scope)
 
 int
 _PyEval_GetObserverContext(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                            int event, _PyIRObserverSpec *result)
+                            int event, _PyIRObserverSite *result)
 {
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
     for (_PyEvalActivation *activation = impl->eval_activation;
          activation != NULL; activation = activation->previous)
     {
-        const _PyIRObserverSpec *context = activation->observer_context;
+        const _PyIRObserverSite *context = activation->observer_context;
         if (context == NULL) {
             continue;
         }

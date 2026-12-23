@@ -624,6 +624,7 @@ PYTHON_OBJS=	\
 		Python/lock.o \
 		Python/marshal.o \
 		Python/modsupport.o \
+		Python/monitoring_bytecode.o \
 		Python/mysnprintf.o \
 		Python/mystrtoul.o \
 		Python/object_stack.o \
@@ -1522,6 +1523,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_blocks_output_buffer.h \
 		$(srcdir)/Include/internal/pycore_borrow.h \
 		$(srcdir)/Include/internal/pycore_brc.h \
+		$(srcdir)/Include/internal/pycore_bytecode_source.h \
 		$(srcdir)/Include/internal/pycore_bytes_methods.h \
 		$(srcdir)/Include/internal/pycore_bytesobject.h \
 		$(srcdir)/Include/internal/pycore_call.h \

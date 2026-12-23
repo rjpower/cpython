@@ -161,11 +161,8 @@ _PyJitAnnot_ClassifyIns(const _PyJitIR *ir, uint32_t k, int16_t *out_slot)
     if (op < _PyJIT_OP_COUNT && _PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL) {
         return (uint8_t)JIT_SPAN_CALL;
     }
-    if (op == _PyJIT_OP_arith_Add || op == _PyJIT_OP_arith_Sub ||
-        op == _PyJIT_OP_arith_Mul || op == _PyJIT_OP_arith_AddChecked ||
-        op == _PyJIT_OP_arith_SubChecked || op == _PyJIT_OP_arith_MulChecked ||
-        op == _PyJIT_OP_arith_AddDoubles || op == _PyJIT_OP_arith_SubDoubles ||
-        op == _PyJIT_OP_arith_MulDoubles || op == _PyJIT_OP_arith_DivDoubles)
+    if (op < _PyJIT_OP_COUNT && _PyJitOp_Namespace(op) == _PyJIT_NS_ARITH &&
+        _PyJit_Ops[op].lowering == _PyJIT_LOWER_MACHINE)
     {
         return (uint8_t)JIT_SPAN_ARITH;
     }

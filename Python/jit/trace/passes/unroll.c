@@ -424,6 +424,29 @@ emit_deps_at(_PyJitIR *out, const _PyJitIR *ir, uint32_t orig_at,
     return 0;
 }
 
+static void
+unroll_update_fwd(const _PyJitIR *ir, uint32_t k, const _PyJitIns *src,
+                  const _PyJitRef *nargs, unroll_fwd_table *ft)
+{
+    if (_PyJitOp_IsFieldOp(src->op) && _PyJitOp_IsStore(src->op)) {
+        if (src->field < _PyJIT_FIELD_COUNT &&
+            !_PyJit_Fields[src->field].owned &&
+            src->nargs == 2)
+        {
+            fwd_record(ft, nargs[0], src->field, src->imm,
+                       _PyJit_Fields[src->field].rep, nargs[1]);
+        }
+        else {
+            fwd_clear(ft);
+        }
+    }
+    else if (_PyJitOp_IsHeapStore(src->op) &&
+             !is_raw_buffer_data_store(ir, (_PyJitRef)k))
+    {
+        fwd_clear(ft);
+    }
+}
+
 /* ---- Pass entry point ---- */
 
 int
@@ -638,24 +661,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
             }
 
             /* Update scalar forwarding table on stores. */
-            if (_PyJitOp_IsFieldOp(src->op) && _PyJitOp_IsStore(src->op))
-            {
-                if (src->field < _PyJIT_FIELD_COUNT &&
-                    !_PyJit_Fields[src->field].owned &&
-                    src->nargs == 2)
-                {
-                    fwd_record(&ft, nargs[0], src->field, src->imm,
-                               _PyJit_Fields[src->field].rep, nargs[1]);
-                }
-                else {
-                    fwd_clear(&ft);
-                }
-            }
-            else if (_PyJitOp_IsHeapStore(src->op) &&
-                     !is_raw_buffer_data_store(ir, (_PyJitRef)k))
-            {
-                fwd_clear(&ft);
-            }
+            unroll_update_fwd(ir, k, src, nargs, &ft);
         }
         if (emit_elided_at(out, ir, n, out->nins, cur_map, &cur_e) < 0) {
             return -1;

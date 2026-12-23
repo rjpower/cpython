@@ -2163,6 +2163,73 @@ inl_expand_nested_commit_tail(MJInlineCtx *outer_ic, MJInlineCtx *nic,
 }
 
 static int
+inl_guard_nested_mode0_temps(MJInlineCtx *outer_ic, MJInlineCtx *nic,
+                             MJBlockEmit *be, const _PyIRWord *head,
+                             MJInlineCallKind call_kind, int dst_slot,
+                             int fn_slot, int fn_local, int32_t nested_fb)
+{
+    if (!outer_ic->plan->use_owned ||
+        dst_slot >= _PyCode_IRFixed(outer_ic->plan->code))
+    {
+        return 0;
+    }
+    /* Mode-0 nested callee closes consumed caller temporaries with nodrain=1
+     * before writing dst_slot into outer_ic's virtual frame.  If a consumed
+     * temporary can deallocate here, its __del__ would run only after
+     * materialize_one_frame has already published the new dst_slot value.
+     * Guard consumed argument temporaries uncounted and any non-local
+     * callable refcount != 1 before any commit side effect so potentially
+     * finalizing temporaries bail cleanly to nested_fb. */
+    if (call_kind == MJ_INL_BINARY || call_kind == MJ_INL_GETITEM) {
+        if (!fn_local &&
+            _PyMethodInline_GuardUncounted(nic, be,
+                _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot)) < 0) {
+            return -1;
+        }
+        int y_slot = (int)IR_C(head[0]);
+        if ((head[0] & IR_F_LOCAL_C) == 0 &&
+            _PyMethodInline_GuardUncounted(nic, be,
+                _PyMethodInline_ReadVSlot(outer_ic, be, y_slot)) < 0) {
+            return -1;
+        }
+        return 0;
+    }
+    if (call_kind == MJ_INL_PROPERTY) {
+        if (!fn_local &&
+            _PyMethodInline_GuardUncounted(nic, be,
+                _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot)) < 0) {
+            return -1;
+        }
+        return 0;
+    }
+    int nops = _PyIR_CallSlotOperands(head[0]);
+    for (int oi = 0; oi < nops; oi++) {
+        if (!_PyIR_CallOperandIsLocal(head, oi)) {
+            int s = _PyIR_CallOperand(head, oi);
+            if (_PyMethodInline_GuardUncounted(nic, be,
+                    _PyMethodInline_ReadVSlot(outer_ic, be, s)) < 0) {
+                return -1;
+            }
+        }
+    }
+    if (!fn_local) {
+        _PyJitRef fn_v = _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot);
+        _PyJitRef fn_obj = _PyMethodJit_BeEmitUnary(
+            be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, fn_v);
+        _PyJitRef rc32 = _PyMethodJit_BeEmitOp(
+            be, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT,
+            (int64_t)offsetof(PyObject, ob_refcnt), &fn_obj, 1);
+        _PyJitRef alive = _PyMethodJit_BeEmitBinop(
+            be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
+            rc32, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
+        if (_PyMethodJit_BeEmitGuard(be, alive, nested_fb) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int
 inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
 {
     const _PyCodeExec *outer_exec = outer_ic->plan->exec;
@@ -2344,62 +2411,9 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
         return m->failed ? -1 : 0;
     }
 
-    if (outer_ic->plan->use_owned &&
-        dst_slot < _PyCode_IRFixed(outer_ic->plan->code))
-    {
-        /* Mode-0 nested callee closes consumed caller temporaries with nodrain=1
-         * before writing dst_slot into outer_ic's virtual frame.  If a consumed
-         * temporary can deallocate here, its __del__ would run only after
-         * materialize_one_frame has already published the new dst_slot value.
-         * Guard consumed argument temporaries uncounted and any non-local
-         * callable refcount > 1 before any commit side effect so potentially
-         * finalizing temporaries bail cleanly to nested_fb. */
-        if (nested.call_kind == MJ_INL_BINARY || nested.call_kind == MJ_INL_GETITEM) {
-            if (!fn_local &&
-                _PyMethodInline_GuardUncounted(&nic, be,
-                    _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot)) < 0) {
-                return -1;
-            }
-            int y_slot = (int)IR_C(head[0]);
-            if ((head[0] & IR_F_LOCAL_C) == 0 &&
-                _PyMethodInline_GuardUncounted(&nic, be,
-                    _PyMethodInline_ReadVSlot(outer_ic, be, y_slot)) < 0) {
-                return -1;
-            }
-        }
-        else if (nested.call_kind == MJ_INL_PROPERTY) {
-            if (!fn_local &&
-                _PyMethodInline_GuardUncounted(&nic, be,
-                    _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot)) < 0) {
-                return -1;
-            }
-        }
-        else {
-            int nops = _PyIR_CallSlotOperands(head[0]);
-            for (int oi = 0; oi < nops; oi++) {
-                if (!_PyIR_CallOperandIsLocal(head, oi)) {
-                    int s = _PyIR_CallOperand(head, oi);
-                    if (_PyMethodInline_GuardUncounted(&nic, be,
-                            _PyMethodInline_ReadVSlot(outer_ic, be, s)) < 0) {
-                        return -1;
-                    }
-                }
-            }
-            if (!fn_local) {
-                _PyJitRef fn_v = _PyMethodInline_ReadVSlot(outer_ic, be, fn_slot);
-                _PyJitRef fn_obj = _PyMethodJit_BeEmitUnary(
-                    be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, fn_v);
-                _PyJitRef rc32 = _PyMethodJit_BeEmitOp(
-                    be, _PyJIT_OP_mem_Load32, _PyJIT_REP_I64, _PyJIT_FIELD_COUNT,
-                    (int64_t)offsetof(PyObject, ob_refcnt), &fn_obj, 1);
-                _PyJitRef alive = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
-                    rc32, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
-                if (_PyMethodJit_BeEmitGuard(be, alive, nested_fb) < 0) {
-                    return -1;
-                }
-            }
-        }
+    if (inl_guard_nested_mode0_temps(outer_ic, &nic, be, head, nested.call_kind,
+                                     dst_slot, fn_slot, fn_local, nested_fb) < 0) {
+        return -1;
     }
 
     if (nested.commit_start_w >= 0) {

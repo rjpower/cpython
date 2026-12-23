@@ -149,7 +149,11 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
         if (term == MJ_TERM_JUMP) {
             int32_t target = m->blocks[bi].succ[0];
             int32_t tw = inl_find_word_for_bid(ic, target, nw);
-            if (tw < 0) {
+            /* Only attach post-word drain guards to fallthrough transitions:
+             * taken branches pre-guard non-deallocating closes before clearing
+             * vframe slots so materialization never misattributes f_lineno to
+             * the lexical predecessor of a jump target. */
+            if (tw < 0 || (uint32_t)tw != nw) {
                 continue;
             }
             if (m->blocks[bi].nguards < MJ_MAX_BLOCK_GUARDS - 2) {
@@ -178,7 +182,7 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
             int32_t succs[2] = {m->blocks[bi].succ[0], m->blocks[bi].succ[1]};
             for (int e = 0; e < 2; e++) {
                 int32_t tw = inl_find_word_for_bid(ic, succs[e], nw);
-                if (tw < 0) {
+                if (tw < 0 || (uint32_t)tw != nw) {
                     continue;
                 }
                 int32_t edge_bid = _PyMethodJit_NewBlock(m, -1, 0);
@@ -1538,6 +1542,11 @@ inl_emit_deque_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
         if (_PyMethodJit_BeEmitGuard(pbe, fn_ok, ic->fallback_bid) < 0) {
             return -1;
         }
+        _PyJitRef self_pres = _PyMethodJit_BeEmitUnary(
+            pbe, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, self_v);
+        if (_PyMethodJit_BeEmitGuard(pbe, self_pres, ic->fallback_bid) < 0) {
+            return -1;
+        }
         dq.reserve_right = NULL;
         MJIntrinsicSinkCtx sctx = {pbe, ic->fallback_bid};
         _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
@@ -1686,7 +1695,8 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
             wr_sbase[wi] = _PyMethodJit_BeEmitBinop(
                 pbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR,
                 sobj, _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64, (int64_t)wr->offset));
-            wr_old_pre[wi] = _PyJIT_NO_REF;
+            wr_old_pre[wi] = _PyMethodJit_BeLoadAtOff(
+                pbe, wr_sbase[wi], 0, _PyJIT_REP_WORD);
         }
         else {
             if (_PyMethodInline_EmitAttrShapeGuard(ic, pbe, ow, wr->type_version,
@@ -1694,10 +1704,15 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
                                                    &wr_sbase[wi], &wr_old_pre[wi]) < 0) {
                 return -1;
             }
-            if (plan->trailing_get_w >= 0 &&
-                _PyMethodInline_GuardUncounted(ic, pbe, wr_old_pre[wi]) < 0) {
-                return -1;
-            }
+        }
+        /* Mode-0 batches all stores and commits the return value before
+         * closing displaced owners in the caller.  Guard every displaced old
+         * value uncounted (both __dict__ and __slots__, single and multi-write)
+         * so a counted owner bails out to the real callee frame before any
+         * store mutates state, preserving exact __del__ timing and frame
+         * visibility. */
+        if (_PyMethodInline_GuardUncounted(ic, pbe, wr_old_pre[wi]) < 0) {
+            return -1;
         }
     }
     _PyJitRef tg_sbase = _PyJIT_NO_REF, tg_pre = _PyJIT_NO_REF;

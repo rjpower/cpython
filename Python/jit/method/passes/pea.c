@@ -297,6 +297,7 @@ typedef struct {
     uint64_t dead_spill_tpls;   /* List dead LOBJ spill mask */
     PyTypeObject *tp;           /* Inst concrete type */
     uint8_t is_slots_type;      /* Inst is fixed-slot __slots__ leaf class */
+    uint8_t inst_retire_order[MJ_PEA_MAX_ATTRS]; /* Canonical clear_slots/inline order */
     uint32_t expected_tv;       /* Inst guarded tp_version_tag */
     int32_t vslot_k;            /* Inst TplStore(vslot0, tw) */
     int16_t vslot_tpl;          /* Inst vslot0 tpl slot */
@@ -645,14 +646,19 @@ mj_pea_finish_rebuild(MJMethod *m, MJBlock *b, _PyJitIR *old_ir, _PyJitIR *nir,
 
 static _PyJitRef
 mj_pea_emit_retire_closes(_PyJitIR *nir, int nslots, uint8_t mask,
-                          const uint16_t *tpl_slots, int64_t cimm, int clear_tpl)
+                          const uint16_t *tpl_slots, const uint8_t *retire_order,
+                          int64_t cimm, int clear_tpl)
 {
     _PyJitRef zr = clear_tpl ? mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0)
                              : _PyJIT_NO_REF;
     _PyJitRef last = _PyJIT_NO_REF;
-    /* Retire elements in reverse index order to match list_dealloc and
-     * tuple_dealloc finalizer queueing order. */
-    for (int i = nslots - 1; i >= 0; i--) {
+    /* Instances supply canonical `retire_order` matching subtype_dealloc's
+     * clear_slots() / subtype_inline_leaf_dealloc() ascending member order;
+     * tuples and lists pass NULL to retire in reverse index order matching
+     * list_dealloc and tuple_dealloc. */
+    for (int step = 0; step < nslots; step++) {
+        int i = (retire_order != NULL) ? (int)retire_order[step]
+                                       : (nslots - 1 - step);
         if (!(mask & (1u << i))) {
             continue;
         }
@@ -4405,8 +4411,10 @@ mj_pea_emit_virtual_close(const MJPeaCtx *ctx, const MJPeaBlk *rb,
     int64_t elem_cimm = defer_drain ? (cimm | _PyJIT_CLOSE_NODRAIN) : cimm;
     _PyJitRef last_close = _PyJIT_NO_REF;
     if (cmask != 0) {
+        const uint8_t *rorder = (ctx->kind == MJ_PEA_KIND_INST)
+            ? ctx->inst_retire_order : NULL;
         last_close = mj_pea_emit_retire_closes(
-            nir, ctx->n, cmask, slot_tpl, elem_cimm, clear_tpl);
+            nir, ctx->n, cmask, slot_tpl, rorder, elem_cimm, clear_tpl);
     }
     if (ctx->kind == MJ_PEA_KIND_INST) {
         _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
@@ -4469,7 +4477,8 @@ mj_pea_emit_inst_loop_retire(const MJPeaCtx *ctx, const MJPeaBlk *rb,
 {
     if (rb->ret_filled_mask != 0) {
         mj_pea_emit_retire_closes(nir, ctx->n, rb->ret_filled_mask,
-                                  slot_tpl, _PyJIT_CLOSE_NODRAIN, 1);
+                                  slot_tpl, ctx->inst_retire_order,
+                                  _PyJIT_CLOSE_NODRAIN, 1);
     }
     _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
     _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
@@ -4718,8 +4727,11 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
                 ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
             int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
             if (cmask != 0) {
+                const uint8_t *rorder = (ctx->kind == MJ_PEA_KIND_INST)
+                    ? ctx->inst_retire_order : NULL;
                 mj_pea_emit_retire_closes(nir, ctx->n, cmask, slot_tpl,
-                                          _PyJIT_CLOSE_NODRAIN, clear_tpl);
+                                          rorder, _PyJIT_CLOSE_NODRAIN,
+                                          clear_tpl);
             }
             if (ctx->kind == MJ_PEA_KIND_INST) {
                 _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
@@ -6014,6 +6026,32 @@ mj_pea_inst_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
     ctx->err_bid = P->succ[1];
     ctx->tp = tp;
     ctx->is_slots_type = is_slots;
+    if (is_slots) {
+        /* Record the exact teardown order of subtype_dealloc(): walk from `tp`
+         * up the tp_base chain, visiting each class's tp_members in ascending
+         * order (matching clear_slots()). */
+        int norder = 0;
+        PyTypeObject *cur = tp;
+        while (cur != &PyBaseObject_Type) {
+            Py_ssize_t nmem = Py_SIZE(cur);
+            PyMemberDef *mp = cur->tp_members;
+            for (Py_ssize_t mi = 0; mi < nmem; mi++, mp++) {
+                Py_ssize_t si = (mp->offset - (Py_ssize_t)sizeof(PyObject)) /
+                                (Py_ssize_t)sizeof(PyValue);
+                assert(si >= 0 && si < k_slots && norder < k_slots);
+                ctx->inst_retire_order[norder++] = (uint8_t)si;
+            }
+            cur = cur->tp_base;
+        }
+        assert(norder == k_slots);
+    }
+    else {
+        /* subtype_inline_leaf_dealloc() closes inline values in ascending
+         * index order 0 .. k_slots - 1. */
+        for (int i = 0; i < k_slots; i++) {
+            ctx->inst_retire_order[i] = (uint8_t)i;
+        }
+    }
     ctx->expected_tv = expected_tv;
     ctx->n = k_slots;
     ctx->tw_k = tw_k;

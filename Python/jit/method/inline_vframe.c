@@ -1521,6 +1521,88 @@ inl_retire_close_all(const MJInlineRetireList *list, MJBlockEmit *be,
     }
 }
 
+static int
+inl_guard_self_absent(MJInlineCtx *ic, MJBlockEmit *be, const _PyIRWord *head,
+                      int32_t fail_bid)
+{
+    _PyJitRef self_m = _PyMethodInline_ReadVSlot(
+        ic, be, _PyIR_CallOperand(head, 0));
+    _PyJitRef sp = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, self_m);
+    _PyJitRef sa = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_SameBool, _PyJIT_REP_BOOL,
+        sp, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
+    return _PyMethodJit_BeEmitGuard(be, sa, fail_bid);
+}
+
+static int
+inl_guard_bound_callee(MJInlineCtx *ic, MJBlockEmit *be, int fn_slot,
+                       const void *def_ptr, uint16_t check_op, int32_t fail_bid)
+{
+    _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
+    _PyJitRef cb_args[2] = {
+        fn_v,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)def_ptr),
+    };
+    _PyJitRef cb_ok = _PyMethodJit_BeEmitOp(
+        be, check_op, _PyJIT_REP_BOOL, 0, 0, cb_args, 2);
+    return _PyMethodJit_BeEmitGuard(be, cb_ok, fail_bid);
+}
+
+static int
+inl_guard_callee_type(MJInlineCtx *ic, MJBlockEmit *be, int fn_slot,
+                      const PyTypeObject *expected_tp, int32_t fail_bid,
+                      _PyJitRef *fn_o_out)
+{
+    _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
+    _PyJitRef fn_o;
+    if (_PyMethodInline_GuardAsObject(be, fn_v, fail_bid, &fn_o) < 0) {
+        return -1;
+    }
+    _PyJitRef ftp = _PyMethodJit_BeLoadFieldCached(
+        be, fn_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
+    _PyJitRef is_tp = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ftp,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)expected_tp));
+    if (_PyMethodJit_BeEmitGuard(be, is_tp, fail_bid) < 0) {
+        return -1;
+    }
+    *fn_o_out = fn_o;
+    return 0;
+}
+
+static void
+inl_retire_builtin_result(MJInlineCtx *ic, MJBlockEmit *be,
+                          const _PyIRWord *head, int owned,
+                          int dst_slot, int fn_slot, int fn_local,
+                          _PyJitRef res)
+{
+    if (!owned) {
+        _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
+        return;
+    }
+    /* Mode-1 alias/close ordering: publish res into dst_slot FIRST, take
+     * non-local inputs via inl_retire_take_slot (skipping dst_slot and
+     * deduplicating), then close old_dst and retired operands in reverse. */
+    _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
+    _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
+
+    MJInlineRetireList retire = { .count = 0 };
+    _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+    if (!fn_local) {
+        inl_retire_take_slot(&retire, ic, be, fn_slot, dst_slot, zero_w);
+    }
+    int nops = _PyIR_CallSlotOperands(head[0]);
+    for (int oi = 0; oi < nops; oi++) {
+        if (!_PyIR_CallOperandIsLocal(head, oi)) {
+            inl_retire_take_slot(&retire, ic, be,
+                                 _PyIR_CallOperand(head, oi),
+                                 dst_slot, zero_w);
+        }
+    }
+    inl_retire_close_all(&retire, be, old_dst);
+}
+
 static int32_t
 inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
 {
@@ -1537,8 +1619,7 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     const _PyFbHeader *fh = _PyIR_FbEntry(plan->exec->words, (uint32_t)IR_D(head[0]));
     const _PyFbCall *cfb = (const _PyFbCall *)fh;
 
-    /* Ensure ample guard headroom in the current block before emitting the
-     * builtin's guards and intrinsic fast path; split clears the SSA cache. */
+    /* Ensure ample guard headroom before emitting builtin guards/intrinsics. */
     if (inl_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 32) {
         int32_t fresh_bid = _PyMethodJit_NewBlock(m, -1, 0);
         if (fresh_bid < 0) {
@@ -1551,9 +1632,6 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         inl_invalidate_ssa_cache(ic);
     }
 
-    /* In Mode 1 (owned), pre-effect guard misses resume at cw (mat_miss)
-     * while post-effect/unhandled exits materialize and interpret (mat_interp);
-     * Mode 0 has no owned state and aborts directly to ic->fallback_bid. */
     int owned = plan->use_owned;
     int32_t mat_miss = owned ? _PyMethodInline_GetMatResume(ic, cw, 1) : ic->fallback_bid;
     int32_t mat_interp = owned ? _PyMethodInline_GetMatResume(ic, cw, 0) : ic->fallback_bid;
@@ -1568,33 +1646,14 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     int nargs = 0;
     int32_t err_tgt = mat_miss;
 
-    /* Emit callee-identity and receiver presence guards before any call effect
-     * via an exhaustive switch over the shared MJInlBuiltinCallArm contract so
-     * no admitted call arm can ever fall into an unrelated guard path. */
     switch (barm) {
         case MJ_INL_BUILTIN_ARM_BOUND1:
         case MJ_INL_BUILTIN_ARM_BOUND2: {
-            if (has_self) {
-                _PyJitRef self_m = _PyMethodInline_ReadVSlot(
-                    ic, be, _PyIR_CallOperand(head, 0));
-                _PyJitRef sp = _PyMethodJit_BeEmitUnary(
-                    be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, self_m);
-                _PyJitRef sa = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_arith_SameBool, _PyJIT_REP_BOOL,
-                    sp, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
-                if (_PyMethodJit_BeEmitGuard(be, sa, mat_miss) < 0) {
-                    return -2;
-                }
+            if (has_self && inl_guard_self_absent(ic, be, head, mat_miss) < 0) {
+                return -2;
             }
-            _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
-            _PyJitRef cb_args[2] = {
-                fn_v,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)cfb->bound.def),
-            };
-            _PyJitRef cb_ok = _PyMethodJit_BeEmitOp(
-                be, _PyJIT_OP_call_CalleeBound, _PyJIT_REP_BOOL, 0, 0, cb_args, 2);
-            if (_PyMethodJit_BeEmitGuard(be, cb_ok, mat_miss) < 0) {
+            if (inl_guard_bound_callee(ic, be, fn_slot, cfb->bound.def,
+                                       _PyJIT_OP_call_CalleeBound, mat_miss) < 0) {
                 return -2;
             }
             args[0] = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
@@ -1630,16 +1689,8 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
             if (_PyMethodJit_BeEmitGuard(be, sp, mat_miss) < 0) {
                 return -2;
             }
-            _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
-            _PyJitRef cb_args[2] = {
-                fn_v,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)cfb->bound.def),
-            };
-            _PyJitRef cb_ok = _PyMethodJit_BeEmitOp(
-                be, _PyJIT_OP_call_CalleeBoundMethod, _PyJIT_REP_BOOL,
-                0, 0, cb_args, 2);
-            if (_PyMethodJit_BeEmitGuard(be, cb_ok, mat_miss) < 0) {
+            if (inl_guard_bound_callee(ic, be, fn_slot, cfb->bound.def,
+                                       _PyJIT_OP_call_CalleeBoundMethod, mat_miss) < 0) {
                 return -2;
             }
             call_op = _PyJIT_OP_call_BoundMethod2;
@@ -1651,12 +1702,11 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
             break;
         }
         case MJ_INL_BUILTIN_ARM_BUILTIN_CLASS: {
-            _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
             call_op = _PyJIT_OP_call_ClassValues;
             nargs = 4;
             args[0] = _PyMethodJit_BeThread(be);
             args[1] = _PyMethodJit_BeFrame(be);
-            args[2] = fn_v;
+            args[2] = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
             args[3] = _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head);
             err_tgt = mat_interp;
             break;
@@ -1667,18 +1717,9 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                 m->failed = 1;
                 return -2;
             }
-            _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
             _PyJitRef fn_o;
-            if (_PyMethodInline_GuardAsObject(be, fn_v, mat_miss, &fn_o) < 0) {
-                return -2;
-            }
-            _PyJitRef ftp = _PyMethodJit_BeLoadFieldCached(
-                be, fn_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-            _PyJitRef is_md = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ftp,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)&PyMethodDescr_Type));
-            if (_PyMethodJit_BeEmitGuard(be, is_md, mat_miss) < 0) {
+            if (inl_guard_callee_type(ic, be, fn_slot, &PyMethodDescr_Type,
+                                      mat_miss, &fn_o) < 0) {
                 return -2;
             }
             _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
@@ -1711,38 +1752,16 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
                 m->failed = 1;
                 return -2;
             }
-            if (has_self) {
-                _PyJitRef self_m = _PyMethodInline_ReadVSlot(
-                    ic, be, _PyIR_CallOperand(head, 0));
-                _PyJitRef sp = _PyMethodJit_BeEmitUnary(
-                    be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, self_m);
-                _PyJitRef sa = _PyMethodJit_BeEmitBinop(
-                    be, _PyJIT_OP_arith_SameBool, _PyJIT_REP_BOOL,
-                    sp, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
-                if (_PyMethodJit_BeEmitGuard(be, sa, mat_miss) < 0) {
-                    return -2;
-                }
+            if (has_self && inl_guard_self_absent(ic, be, head, mat_miss) < 0) {
+                return -2;
             }
-            _PyJitRef fn_v = _PyMethodInline_ReadVSlot(ic, be, fn_slot);
             _PyJitRef fn_o;
-            if (_PyMethodInline_GuardAsObject(be, fn_v, mat_miss, &fn_o) < 0) {
+            if (inl_guard_callee_type(ic, be, fn_slot, &PyCFunction_Type,
+                                      mat_miss, &fn_o) < 0) {
                 return -2;
             }
-            _PyJitRef ftp = _PyMethodJit_BeLoadFieldCached(
-                be, fn_o, _PyJIT_FIELD_Object_type, _PyJIT_REP_PTR, -1);
-            _PyJitRef is_cf = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, ftp,
-                _PyMethodJit_BeConst(be, _PyJIT_REP_PTR,
-                                     (int64_t)(uintptr_t)&PyCFunction_Type));
-            if (_PyMethodJit_BeEmitGuard(be, is_cf, mat_miss) < 0) {
-                return -2;
-            }
-            _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
-                be, fn_o, _PyJIT_FIELD_CFunction_ml, _PyJIT_REP_PTR, -1);
-            _PyJitRef meth = _PyMethodJit_BeLoadFieldCached(
-                be, ml, _PyJIT_FIELD_MethodDef_meth, _PyJIT_REP_PTR, -1);
-            _PyJitRef cfunc_self = _PyMethodJit_BeLoadFieldCached(
-                be, fn_o, _PyJIT_FIELD_CFunction_self, _PyJIT_REP_WORD, -1);
+            _PyJitRef meth, cfunc_self;
+            _PyMethodJit_BeLoadCFunctionTarget(be, fn_o, &meth, &cfunc_self);
             call_op = (uint16_t)(_PyJIT_OP_call_CValue0 + arg_n);
             nargs = 2 + arg_n;
             args[0] = meth;
@@ -1784,42 +1803,11 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         return -1;
     }
 
-    /* ok_bid begins a fresh EBB after the cases dispatch, so re-bind `be` and
-     * clear the block-local SSA cache before reading ok_pslot. */
     MJEbbState *ebb = be->ebb;
     _PyMethodJit_BeInit(be, m, ok_bid, ic->root_call_w, MJ_FRAME_LIVE, ebb);
     inl_invalidate_ssa_cache(ic);
     _PyJitRef res = _PyMethodJit_BeLoadTpl(be, (uint16_t)ok_pslot, _PyJIT_REP_WORD);
-    if (!owned) {
-        _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
-    }
-    else {
-        /* Mode-1 alias/close ordering:
-         * 1. Save old_dst and publish res into dst_slot FIRST so any destructor
-         *    invoked by subsequent closes observes the new call result.
-         * 2. Retire non-local fn/arg slots via inl_retire_take_slot, which
-         *    skips dst_slot (preserving res when an input aliases dst_slot),
-         *    deduplicates repeated operand slots, and zeroes each slot before
-         *    any close executes.
-         * 3. Close old_dst, then close retired operands in reverse order. */
-        _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
-        _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
-
-        MJInlineRetireList retire = { .count = 0 };
-        _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-        if (!fn_local) {
-            inl_retire_take_slot(&retire, ic, be, fn_slot, dst_slot, zero_w);
-        }
-        int nops = _PyIR_CallSlotOperands(head[0]);
-        for (int oi = 0; oi < nops; oi++) {
-            if (!_PyIR_CallOperandIsLocal(head, oi)) {
-                inl_retire_take_slot(&retire, ic, be,
-                                     _PyIR_CallOperand(head, oi),
-                                     dst_slot, zero_w);
-            }
-        }
-        inl_retire_close_all(&retire, be, old_dst);
-    }
+    inl_retire_builtin_result(ic, be, head, owned, dst_slot, fn_slot, fn_local, res);
     if (m->failed) {
         return -2;
     }

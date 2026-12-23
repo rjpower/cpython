@@ -395,6 +395,19 @@ _PyJit_InterpretReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
     if (w >= unit->nwords) {
         return;
     }
+    /* Word 0 (Start.Frame) exits to _PyEval_JitInterpret solely on its
+     * frame->depth <= tstate->depth_soft guard (eval-breaker soft interrupt
+     * or recursion-limit slow path).  When the compiled Start.Frame arm has
+     * not drifted, those transient bounces are never evidence of an unhealthy
+     * unit and must not accumulate toward unit-health demotion. */
+    if (w == 0 && unit->arms[0] == ROP_HANDLER_Start_Frame &&
+        IR_HANDLER(exec->words[0]) == ROP_HANDLER_Start_Frame)
+    {
+        if (unit->interpret_hits >= 32768u) {
+            unit->interpret_hits = 0;
+        }
+        return;
+    }
     PyInterpreterState *interp = _PyInterpreterState_GET();
     /* Distinguish repairable exits (cold-pruned unlowered gap words or words
      * whose IR handler drifted from the compiled arm) from unrepairable exits

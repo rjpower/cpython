@@ -1324,6 +1324,8 @@ extern _PyJitRef _PyMethodJit_BeLoadFieldCached(MJBlockEmit *be, _PyJitRef obj,
                                                   uint16_t field, uint8_t rep, int64_t imm);
 extern _PyJitRef _PyMethodJit_BeLoadFieldIndexed(MJBlockEmit *be, _PyJitRef obj,
                                                    _PyJitRef idx, uint16_t field, uint8_t rep);
+extern void _PyMethodJit_BeLoadCFunctionTarget(MJBlockEmit *be, _PyJitRef cf,
+                                               _PyJitRef *meth_out, _PyJitRef *self_out);
 extern void _PyMethodJit_BeInitField(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
                                      int64_t imm, _PyJitRef val);
 extern void _PyMethodJit_BeInitFieldIndexed(MJBlockEmit *be, _PyJitRef obj, _PyJitRef idx,

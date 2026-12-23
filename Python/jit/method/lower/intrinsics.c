@@ -1103,12 +1103,8 @@ emit_builtin_cvalue_fallback(const MJIntrinsicCtx *ctx)
     _PyMethodJit_BePublishIp(&fbe);
     _PyJitRef fn_v = site_load_slot(site, &fbe, ctx->fn_slot);
     _PyJitRef cf = mj_emit_node(&fbe, _PyJitB_val_AsObject(fn_v), _PyJIT_REP_PTR);
-    _PyJitRef ml = _PyMethodJit_BeLoadFieldCached(
-        &fbe, cf, _PyJIT_FIELD_CFunction_ml, _PyJIT_REP_PTR, -1);
-    _PyJitRef meth = _PyMethodJit_BeLoadFieldCached(
-        &fbe, ml, _PyJIT_FIELD_MethodDef_meth, _PyJIT_REP_PTR, -1);
-    _PyJitRef self_v = _PyMethodJit_BeLoadFieldCached(
-        &fbe, cf, _PyJIT_FIELD_CFunction_self, _PyJIT_REP_WORD, -1);
+    _PyJitRef meth, self_v;
+    _PyMethodJit_BeLoadCFunctionTarget(&fbe, cf, &meth, &self_v);
     const _PyIRWord *wp = &site->words[site->word_idx];
     MJBlock *fb_blk = be_block(&fbe);
     fb_blk->term = MJ_TERM_CASES;

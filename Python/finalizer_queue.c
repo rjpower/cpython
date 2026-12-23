@@ -518,6 +518,7 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
         _PyErr_SetRaisedException(tstate, exc);
     }
     _Py_unset_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
+    _Py_RestoreDepthSoft(tstate);
 }
 
 void

@@ -451,12 +451,16 @@ class TestIter50BInlinerAndFastAPI(unittest.TestCase):
             m0 = t.jit_stats()["exits"]["miss"]
             for _ in range(2000):
                 s += await asyncio.ensure_future(leaf())
+            u_end = t.jit_unit(asyncio.tasks.ensure_future.__code__)
             m1 = t.jit_stats()["exits"]["miss"]
             return (
                 s,
                 m1 - m0,
                 u_mid is not None,
                 u_mid["miss_recompiles"] if u_mid else -1,
+                u_end["published"] if u_end else False,
+                u_end["invalid"] if u_end else -1,
+                u_end["diverted"] if u_end else -1,
             )
 
         print(repr(asyncio.run(main())))
@@ -467,13 +471,22 @@ class TestIter50BInlinerAndFastAPI(unittest.TestCase):
 
         p_on2 = _run_py(src_coro, jit="on", trace="off")
         self.assertEqual(p_on2.returncode, 0, p_on2.stderr)
-        got_sum2, miss_delta2, compiled2, miss_recompiles2 = ast.literal_eval(
-            p_on2.stdout.strip()
-        )
+        (
+            got_sum2,
+            miss_delta2,
+            compiled2,
+            miss_recompiles2,
+            published2,
+            invalid2,
+            diverted2,
+        ) = ast.literal_eval(p_on2.stdout.strip())
         self.assertEqual(got_sum2, want_sum2)
         self.assertTrue(compiled2, "asyncio.tasks.ensure_future must compile on coroutines")
         self.assertEqual(miss_recompiles2, 0, f"ensure_future must have 0 miss recompiles (got {miss_recompiles2})")
         self.assertEqual(miss_delta2, 0, f"ensure_future must have 0 steady-state misses (got {miss_delta2})")
+        self.assertTrue(published2, "ensure_future must stay published across eager-task coroutine loops")
+        self.assertEqual(invalid2, 0, f"ensure_future must not be falsely demoted (invalid={invalid2})")
+        self.assertEqual(diverted2, 0, f"ensure_future must have 0 diverted words (diverted={diverted2})")
 
     def test_fastapi_and_dask_inlined_builtin_fast_patterns(self):
         # Regression tests for the two Call.BuiltinFast inliner miss loops

@@ -272,14 +272,18 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
 
     /* Publish (item, next_cursor) from obj.GenericStep -> next_bid with
      * post-call observer fence so monitoring armed inside tp_iternext
-     * switches even when old_dst is vacant/uncounted. */
+     * switches even when old_dst is vacant/uncounted.  Close old cur_slot
+     * as well because GenericStep may hold a materialized dict/set iterator
+     * in pair.cursor (matching ForIter.Generic's retire [old item, old pair.cursor]). */
     _PyMethodJit_BeInit(&be, m, generic_pub_step_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef giv = mj_load_tpl(&be, JIT_TPL_SLOT(item_tpl), _PyJIT_REP_WORD);
     _PyJitRef gnc = mj_load_tpl(&be, JIT_TPL_SLOT(cur_tpl), _PyJIT_REP_WORD);
     _PyJitRef gold = _PyMethodJit_BeLoadHome(&be, dst_slot);
+    _PyJitRef gold_cur = _PyMethodJit_BeLoadHome(&be, cur_slot);
     _PyMethodJit_BeStoreHome(&be, dst_slot, giv);
     _PyMethodJit_BeStoreHome(&be, cur_slot, gnc);
     _PyMethodJit_BeClose(&be, gold);
+    _PyMethodJit_BeClose(&be, gold_cur);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = next_bid;
     be_block(&be)->fast_drain_after = 1;
@@ -306,14 +310,17 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
 
     /* Exhausted (obj.GenericStep end(%ev)) with post-call observer fence so
      * monitoring (including BRANCH_RIGHT) armed inside tp_iternext switches
-     * immediately even when the iterator has refcount > 1. */
+     * immediately even when the iterator has refcount > 1.  Close cur_slot
+     * too in case GenericStep materialized a dict/set iterator into it. */
     _PyMethodJit_BeInit(&be, m, exhaust_ev_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef ezword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
     _PyJitRef ev = mj_load_tpl(&be, JIT_TPL_SLOT(item_tpl), _PyJIT_REP_WORD);
     _PyJitRef evr = _PyMethodJit_BeLoadHome(&be, recv_slot);
+    _PyJitRef evc = _PyMethodJit_BeLoadHome(&be, cur_slot);
     _PyMethodJit_BeStoreHome(&be, recv_slot, ezword);
     _PyMethodJit_BeStoreHome(&be, cur_slot, ezword);
     _PyMethodJit_BeClose(&be, evr);
+    _PyMethodJit_BeClose(&be, evc);
     _PyMethodJit_BeClose(&be, ev);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = done_bid;

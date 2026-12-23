@@ -1384,6 +1384,23 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             test_done(c, k, CC_E);
             return;
         }
+        case _PyJIT_OP_val_IsUncounted: {
+            /* Non-null B has no heap refcount iff (bits & Py_OWNED_MASK) != 0 */
+            _PyJitV_val_IsUncounted v = _PyJitV_val_IsUncounted_of(ir, k);
+            int r = use_gpr(c, v.v, R10);
+            int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)Py_OWNED_MASK);
+            if (creg >= 0) {
+                x64_test_rr(&c->a, r, creg);
+            }
+            else {
+                if (c->owned_mask_label < 0) {
+                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                }
+                x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+            }
+            test_done(c, k, CC_NE);
+            return;
+        }
         case _PyJIT_OP_val_IsTaggedIndex: {
             /* bits - Py_INDEX_BASE < 2**48 iff (bits >> 48) == 1 */
             static_assert(Py_INDEX_BASE == ((uintptr_t)1 << 48),

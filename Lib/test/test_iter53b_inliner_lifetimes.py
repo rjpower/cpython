@@ -537,6 +537,84 @@ class TestDictItemsIterDiResultLifetime(unittest.TestCase):
             ["before-loop", "del", ("body", "b", 2), "before-close", "after-close"],
         )
 
+    def test_dict_items_view_retains_counted_value_until_break_close(self):
+        events = []
+
+        class Value:
+            def __del__(self):
+                events.append("del")
+
+        def consume(d, flag):
+            acc = 0
+            for k, v in d.items():
+                if flag:
+                    del d[k]
+                    v = None
+                    events.append("body")
+                    break
+                acc += 1
+            events.append("after")
+
+        for _ in range(5000):
+            consume({"a": 1, "b": 2}, False)
+
+        events.clear()
+        consume({"a": Value(), "b": 2}, True)
+        self.assertEqual(events, ["body", "del", "after"])
+
+    def test_dict_items_view_retains_counted_key_and_mixed_entries(self):
+        events = []
+
+        class Key:
+            def __init__(self, tag):
+                self.tag = tag
+
+            def __del__(self):
+                events.append(("del", self.tag))
+
+        def consume_break_on_second(d):
+            for k, v in d.items():
+                if v == 2:
+                    del d[k]
+                    k = None
+                    events.append("body")
+                    break
+            events.append("after")
+
+        for _ in range(5000):
+            consume_break_on_second({"a": 1, "b": 3})
+
+        events.clear()
+        consume_break_on_second({"a": 1, Key("k2"): 2, "c": 3})
+        self.assertEqual(events, ["body", ("del", "k2"), "after"])
+
+    def test_dict_items_view_releases_counted_value_on_next_step(self):
+        events = []
+
+        class Value:
+            def __init__(self, tag):
+                self.tag = tag
+
+            def __del__(self):
+                events.append(("del", self.tag))
+
+        def consume_all(d):
+            for k, v in d.items():
+                d[k] = None
+                v = None
+                events.append(("body", k))
+            events.append("after")
+
+        for _ in range(5000):
+            consume_all({"a": 1, "b": 2})
+
+        events.clear()
+        consume_all({"a": Value("v1"), "b": Value("v2")})
+        self.assertEqual(
+            events,
+            [("body", "a"), ("del", "v1"), ("body", "b"), ("del", "v2"), "after"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

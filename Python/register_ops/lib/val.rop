@@ -117,6 +117,15 @@ pure extern val.IsObject(%v: B)
     contract: "A comparison of the word: no memory, no callee, no failure. A B is never NULL,"
               "which the C row requires.");
 
+// Whether a present borrowed value has no heap refcount (inline or immortal)
+pure extern val.IsUncounted(%v: B)
+  -> Bool
+  effects()
+  c _PyRop_IsUncounted as bool
+  evidence(
+    review: "pycore_value.h _PyValue_OwnsCountNotNull: (v.bits & Py_OWNED_MASK) != 0.",
+    contract: "A bit-test of the word: no memory, no callee, no failure. A B is never NULL.");
+
 pure extern val.AsObject(%v: B)
   -> Obj
   effects()

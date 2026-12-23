@@ -8059,6 +8059,29 @@ _PyJitB_val_IsObject(_PyJitRef v)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_IsObject, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {v}};
 }
 
+typedef struct { _PyJitRef v; } _PyJitV_val_IsUncounted;
+static inline _PyJitV_val_IsUncounted
+_PyJitV_val_IsUncounted_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_val_IsUncounted, 1, 1);
+    return (_PyJitV_val_IsUncounted){x[0]};
+}
+static inline _PyJitV_val_IsUncounted
+_PyJitV_val_IsUncounted_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_val_IsUncounted_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_val_IsUncounted
+_PyJitV_val_IsUncounted_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_val_IsUncounted_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_val_IsUncounted(_PyJitRef v)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_val_IsUncounted, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {v}};
+}
+
 typedef struct { _PyJitRef v; } _PyJitV_val_AsObject;
 static inline _PyJitV_val_AsObject
 _PyJitV_val_AsObject_from(const _PyJitIns *ins, const _PyJitRef *x)

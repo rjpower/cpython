@@ -366,6 +366,7 @@ typedef enum {
     _PyJIT_OP_val_ScaledIndex,
     _PyJIT_OP_val_AsDouble,
     _PyJIT_OP_val_IsObject,
+    _PyJIT_OP_val_IsUncounted,
     _PyJIT_OP_val_AsObject,
     _PyJIT_OP_val_FromObject,
     _PyJIT_OP_val_Present,

@@ -103,6 +103,7 @@ lower x64 val.BothInlineFloat family val;
 lower x64 val.FloatOperands family numeric;
 lower x64 val.IsTaggedIndex family val;
 lower x64 val.IsObject family val;
+lower x64 val.IsUncounted family val;
 lower x64 val.IntOutsideInline family val;
 lower x64 val.FromInlineInt family val;
 lower x64 val.Present family val;

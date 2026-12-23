@@ -105,6 +105,7 @@ lower aarch64 val.BothInlineFloat family val;
 lower aarch64 val.FloatOperands family numeric;
 lower aarch64 val.IsTaggedIndex family val;
 lower aarch64 val.IsObject family val;
+lower aarch64 val.IsUncounted family val;
 lower aarch64 val.IntOutsideInline family val;
 lower aarch64 val.FromInlineInt family val;
 lower aarch64 val.Present family val;

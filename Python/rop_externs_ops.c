@@ -338,8 +338,15 @@ rop_dict_packed_step_generic(PyDictObject *d, Py_ssize_t pos,
         if (PyValue_IsNull(ep->me_value)) {
             return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
         }
+        PyValueBorrow kb = _PyValue_PointerBorrow(ep->me_key);
+        if (kind == ROP_DICTITERKIND_ITEM &&
+            (PyValue_RefcountOnObject(kb) ||
+             PyValue_RefcountOnObject(ep->me_value)))
+        {
+            return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
+        }
         if (kind != ROP_DICTITERKIND_VALUE) {
-            key = PyValue_DUP(_PyValue_PointerBorrow(ep->me_key));
+            key = PyValue_DUP(kb);
         }
         if (kind != ROP_DICTITERKIND_KEY) {
             val = PyValue_DUP(ep->me_value);
@@ -348,6 +355,12 @@ rop_dict_packed_step_generic(PyDictObject *d, Py_ssize_t pos,
     else {
         PyDictKeyEntry *ep = &DK_ENTRIES(dk)[pos];
         if (PyValue_IsNull(ep->me_value) || PyValue_IsNull(ep->me_key)) {
+            return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
+        }
+        if (kind == ROP_DICTITERKIND_ITEM &&
+            (PyValue_RefcountOnObject(ep->me_key) ||
+             PyValue_RefcountOnObject(ep->me_value)))
+        {
             return _PyRop_DictMaterializeIter(d, pos, exp_used, kind, next);
         }
         if (kind != ROP_DICTITERKIND_VALUE) {

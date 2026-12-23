@@ -744,6 +744,19 @@ macro obj.DictDensePair(%d: Obj<Dict>, %c: B)
   %gkey_b = val.Unwrap %gkey_m : B
   cf.Goto ^Advance(%gkey_b, %gval_b)
 ^Advance(%kb: B, %vb: B):
+  // CPython's dict_itemiterator retains the last (k, v) pair in di_result
+  // until the next step or iterator deallocation.  Stay on the zero-alloc
+  // path only when both elements are uncounted (inline or immortal);
+  // otherwise miss to ForIter.Generic -> rop_dict_packed_step_generic, which
+  // materializes a real dict_itemiterator with di_result populated (keeping
+  // ^Dispatch's exit set disjoint from ^End so ForIter.DictItems stays
+  // traceable).
+  %ku = val.IsUncounted %kb : Bool
+  cf.Branch %ku -> ^CheckValUncounted, cold ^Raced
+^CheckValUncounted:
+  %vu = val.IsUncounted %vb : Bool
+  cf.Branch %vu -> ^Emit, cold ^Raced
+^Emit:
   %next_raw = arith.Add %raw, 1 : Size
   %nc = val.TagIndex %next_raw : O
   cf.Exit item(%kb, %vb, %nc)

@@ -114,6 +114,7 @@ machine val.BothInlineFloat (gpr, gpr) -> gpr reads any fuses;
 machine val.FloatOperands (gpr, gpr) -> gpr reads reg fuses;
 machine val.IsTaggedIndex (gpr) -> gpr reads any fuses;
 machine val.IsObject (gpr) -> gpr reads any fuses;
+machine val.IsUncounted (gpr) -> gpr reads any fuses;
 machine val.IntOutsideInline (gpr) -> gpr reads any fuses;
 machine val.FromInlineInt (gpr) -> gpr reads reg reuse;
 machine val.Present (gpr) -> gpr reads reg fuses;

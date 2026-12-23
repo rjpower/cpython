@@ -790,6 +790,13 @@ _PyRop_OwnerPresent(PyValue v)
     return !PyValue_IsNull(v);
 }
 
+/* Whether a present borrowed value has no heap refcount (inline or immortal) */
+static inline bool
+_PyRop_IsUncounted(PyValueBorrow v)
+{
+    return !_PyValue_OwnsCountNotNull(v);
+}
+
 /* Whether an owned value is None, which a completion tests before it moves
  * or closes the value */
 PYJIT_EXTERN(bool)

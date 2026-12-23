@@ -1355,6 +1355,14 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             test_done(c, k, A64_CC_EQ);
             return;
         }
+        case _PyJIT_OP_val_IsUncounted: {
+            /* Non-null B has no heap refcount iff (bits & Py_OWNED_MASK) != 0 */
+            _PyJitV_val_IsUncounted v = _PyJitV_val_IsUncounted_of(ir, k);
+            int r = use_gpr(c, v.v, A64_SCRATCH0);
+            a64_tst_imm(&c->a, r, (uint64_t)Py_OWNED_MASK);
+            test_done(c, k, A64_CC_NE);
+            return;
+        }
         case _PyJIT_OP_val_IsTaggedIndex: {
             static_assert(Py_INDEX_BASE == ((uintptr_t)1 << 48),
                           "val.IsTaggedIndex assumes Py_INDEX_BASE == 1 << 48");

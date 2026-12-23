@@ -105,6 +105,7 @@ const _PyJitTargetRow _PyJitTarget_Rows[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_val_ScaledIndex] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_AsDouble] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_IsObject] = {.clobbers = {}, .lower = lower_val},
+    [_PyJIT_OP_val_IsUncounted] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_AsObject] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_Present] = {.clobbers = {}, .lower = lower_val},
     [_PyJIT_OP_val_FloatWord] = {.clobbers = {}, .lower = lower_val},

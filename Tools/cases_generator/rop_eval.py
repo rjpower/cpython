@@ -290,6 +290,7 @@ def model(name: str):
 
 MODELS.update({
     "val.IsObject": is_pointer_space,
+    "val.IsUncounted": lambda cx, w: not owns_count(cx, w),
     "val.BothInlineInt": lambda cx, a, b: u64(a & b) >= u64(cx.k("Py_INT_BASE")),
     "val.IntScaled": int_scaled,
     "val.IntIndex": inline_int64,

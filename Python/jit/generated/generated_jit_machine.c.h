@@ -110,6 +110,7 @@ const _PyJitMachineRow _PyJit_Machine[_PyJIT_OP_COUNT] = {
     [_PyJIT_OP_val_ScaledIndex] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_val_AsDouble] = {_PyTRACE_IN_REG, 0, 0},
     [_PyJIT_OP_val_IsObject] = {_PyTRACE_IN_ANY, 0, _PyJIT_CON_FUSES},
+    [_PyJIT_OP_val_IsUncounted] = {_PyTRACE_IN_ANY, 0, _PyJIT_CON_FUSES},
     [_PyJIT_OP_val_AsObject] = {_PyTRACE_IN_REG, 1, 0},
     [_PyJIT_OP_val_Present] = {_PyTRACE_IN_REG, 0, _PyJIT_CON_FUSES},
     [_PyJIT_OP_val_FloatWord] = {_PyTRACE_IN_REG, 0, 0},

@@ -53635,6 +53635,8 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_dict_dense_pair2_SizeChanged) {
     PyValueBorrow dict_dense_pair2_uik_w;
     PyValueBorrow arg1;
     PyValueBorrow arg2;
+    bool dict_dense_pair2_ku;
+    bool dict_dense_pair2_vu;
     size_t dict_dense_pair2_next_raw;
     PyValue dict_dense_pair2_nc;
     PyValueBorrow arg3;
@@ -53733,6 +53735,8 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_dict_dense_pair2_Slow) {
     PyValueBorrow dict_dense_pair2_uik_w;
     PyValueBorrow arg1;
     PyValueBorrow arg2;
+    bool dict_dense_pair2_ku;
+    bool dict_dense_pair2_vu;
     size_t dict_dense_pair2_next_raw;
     PyValue dict_dense_pair2_nc;
     PyValueBorrow arg3;
@@ -53897,6 +53901,8 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
     PyValueBorrow dict_dense_pair2_uik_w;
     PyValueBorrow arg1;
     PyValueBorrow arg2;
+    bool dict_dense_pair2_ku;
+    bool dict_dense_pair2_vu;
     size_t dict_dense_pair2_next_raw;
     PyValue dict_dense_pair2_nc;
     PyValueBorrow arg3;
@@ -53999,6 +54005,8 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             PyValueBorrow dict_dense_pair2_uik_w;
             PyValueBorrow arg1;
             PyValueBorrow arg2;
+            bool dict_dense_pair2_ku;
+            bool dict_dense_pair2_vu;
             size_t dict_dense_pair2_next_raw;
             PyValue dict_dense_pair2_nc;
             PyValueBorrow arg3;
@@ -54126,6 +54134,14 @@ IR_OUTLINED_FN(Cold_ForIter_DictItems_AllocFailed1) {
             dict_dense_pair2_kb = arg1;
             dict_dense_pair2_vb = arg2;
             rop_ForIter_DictItems_dict_dense_pair2_Advance:
+            dict_dense_pair2_ku = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsUncounted", _PyRop_IsUncounted(dict_dense_pair2_kb));
+            if (Py_UNLIKELY(!(dict_dense_pair2_ku))) {
+                goto rop_ForIter_DictItems_dict_dense_pair2_Raced;
+            }
+            dict_dense_pair2_vu = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsUncounted", _PyRop_IsUncounted(dict_dense_pair2_vb));
+            if (Py_UNLIKELY(!(dict_dense_pair2_vu))) {
+                goto rop_ForIter_DictItems_dict_dense_pair2_Raced;
+            }
             dict_dense_pair2_next_raw = ((size_t)(dict_dense_pair2_raw) + (size_t)(1));
             dict_dense_pair2_nc = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.TagIndex", PyValue_TagIndex(dict_dense_pair2_next_raw));
             arg3 = dict_dense_pair2_kb;

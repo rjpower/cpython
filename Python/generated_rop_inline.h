@@ -1494,6 +1494,8 @@ static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_NumberAsDouble), 
               "extern val.AsDouble: PyValue_NumberAsDouble has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_IsPointerSpace), bool (*)(PyValueBorrow)),
               "extern val.IsObject: PyValue_IsPointerSpace has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_IsUncounted), bool (*)(PyValueBorrow)),
+              "extern val.IsUncounted: _PyRop_IsUncounted has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_AsKnownObjectBorrow), PyObject * (*)(PyValueBorrow)),
               "extern val.AsObject: PyValue_AsKnownObjectBorrow has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&PyValue_FromObjectBorrow), PyValueBorrow (*)(PyObject *)),

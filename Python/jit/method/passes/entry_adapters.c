@@ -88,7 +88,9 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
             count++;
             any_cand = 1;
         }
-        if (dt->is_must_ext[bi] && !b->is_cold && b->py_word > 0 &&
+        if (dt->is_must_ext[bi] && !b->is_cold &&
+            mj_cfg_entry_kind(m, (int32_t)bi) == MJ_ENTRY_EXTERNAL &&
+            mj_cfg_entry_word_of_block(m, bi) > 0 &&
             !dt->is_jw_hdr[bi] && !dt->is_cold_rejoin[bi]) {
             any_cand = 1;
         }
@@ -152,7 +154,8 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
             }
             int32_t rb = m->winfo[rw].entry_block;
             if (rb < 0 || (uint32_t)rb >= nb || m->blocks[rb].is_cold ||
-                m->blocks[rb].py_word != (int32_t)rw ||
+                mj_cfg_entry_kind(m, rb) != MJ_ENTRY_EXTERNAL ||
+                mj_cfg_entry_word_of_block(m, (uint32_t)rb) != (int32_t)rw ||
                 !dt->is_must_ext[rb] || dt->is_jw_hdr[rb] ||
                 dt->is_cold_rejoin[rb] || disallowed[rb]) {
                 continue;
@@ -164,10 +167,10 @@ mj_dom_collect_fc_edges(const MJMethod *m, const MJDomTree *dt,
         }
         /* Also catch call-return blocks whose hot predecessor was inlined
          * (so the hot path jumps directly to bi, while cold slow-path calls
-         * return via winfo[py_word].entry_block = ext_bi). */
-        if (dt->is_must_ext[bi] && !b->is_cold && b->py_word > 0 &&
-            (uint32_t)b->py_word < m->nwords &&
-            m->winfo[b->py_word].entry_block == (int32_t)bi &&
+         * return via winfo[entry_w].entry_block = ext_bi). */
+        if (dt->is_must_ext[bi] && !b->is_cold &&
+            mj_cfg_entry_kind(m, (int32_t)bi) == MJ_ENTRY_EXTERNAL &&
+            mj_cfg_entry_word_of_block(m, bi) > 0 &&
             !dt->is_jw_hdr[bi] && !dt->is_cold_rejoin[bi] && !disallowed[bi])
         {
             for (uint32_t pi = dt->pred_off[bi]; pi < dt->pred_off[bi + 1]; pi++) {
@@ -190,16 +193,14 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
 {
     int32_t ph = (licm_ph_of_hdr != NULL && u < licm_ph_len)
         ? licm_ph_of_hdr[u] : -1;
-    /* Resolve owning word via winfo[].entry_block as well as b->py_word so
-     * synthetic blocks installed as external entries (e.g. LICM preheaders
-     * with py_word == -1) are sealed or wrapped with an entry adapter.  When
-     * `u` is a loop header with an LICM preheader `ph`, prefer `u->py_word`
-     * so we inspect `winfo[u->py_word].entry_block == ph` rather than any
-     * aliased word. */
-    int32_t entry_w = (ph >= 0 && m->blocks[u].py_word >= 0)
-        ? m->blocks[u].py_word
-        : mj_cfg_entry_word_of_block(m, u);
-    if (entry_w < 0 && m->blocks[u].py_word >= 0) {
+    /* Resolve owning word via MJEntryKind / winfo[].entry_block rather than
+     * py_word != -1 so synthetic blocks installed as external entries (e.g.
+     * LICM preheaders with py_word == -1) are sealed or wrapped identically. */
+    int32_t entry_w = mj_cfg_entry_word_of_block(m, u);
+    if (ph >= 0 && m->blocks[u].py_word >= 0) {
+        entry_w = m->blocks[u].py_word;
+    }
+    else if (entry_w < 0 && m->blocks[u].py_word >= 0) {
         entry_w = m->blocks[u].py_word;
     }
     if (entry_w < 0) {
@@ -213,8 +214,8 @@ mj_dom_install_ext_adapter(MJMethod *m, uint32_t nb, uint32_t u,
     if (ph >= 0) {
         /* Never install an external adapter jumping directly to `u` when LICM
          * hoisted invariants into `ph`; only wrap `ph` itself if it is still
-         * the active entry block. */
-        if (cur_eb != ph) {
+         * an active external entry. */
+        if (cur_eb != ph || mj_cfg_entry_kind(m, ph) == MJ_ENTRY_INTERNAL) {
             return changed;
         }
     }

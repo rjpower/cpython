@@ -329,9 +329,7 @@ verify_owners(_PyRegCfg *cfg, const char *after)
         if (!blk->continued) {
             region = b + 1;
         }
-        if (!blk->reachable) {
-            continue;
-        }
+        assert(blk->reachable);
         for (int i = blk->start; err == SUCCESS && i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];
             if (op->opcode == _PyReg_DEAD
@@ -411,13 +409,17 @@ verify_owners(_PyRegCfg *cfg, const char *after)
     return err;
 }
 
-/* Whether the registers in live are in distinct slots of the frame */
+/* Verify that every live temporary lies inside the frame, occupies a distinct
+ * slot, and keeps held canonical temporaries strictly slot-ordered by stack
+ * position (slot(CANON(k)) == nl + k) so frame_setlineno's descending-slot
+ * LIFO teardown unwinds nested iterators and context managers innermost-first. */
 static int
 verify_slots(_PyRegCfg *cfg, _PyRegLiveness *lv, const uint64_t *live,
              const char *after, _PyRegOp *op)
 {
     int nl = cfg->nlocalsplus;
     uint64_t seen[IR_MAX_SLOTS / 64 + 1] = {0};
+    int prev_canon_slot = -1;
     for (int wi = 0; wi < lv->nwords; wi++) {
         uint64_t word = live[wi];
         while (word != 0) {
@@ -429,6 +431,15 @@ verify_slots(_PyRegCfg *cfg, _PyRegLiveness *lv, const uint64_t *live,
             if (s < 0 || s >= cfg->ntemps) {
                 return verify_error(cfg, after, op, "a live temporary outside the "
                                     "frame");
+            }
+            if (bit < cfg->ncanon) {
+                assert(s == bit && s > prev_canon_slot);
+                if (s != bit || s <= prev_canon_slot) {
+                    return verify_error(cfg, after, op,
+                                        "held temporary out of stack-position "
+                                        "slot order");
+                }
+                prev_canon_slot = s;
             }
             if ((seen[s >> 6] >> (s & 63)) & 1) {
                 return verify_error(cfg, after, op, "two live temporaries in one "
@@ -496,9 +507,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
     for (int b = 0; b < cfg->nblocks && err == SUCCESS; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
         uint64_t *lin = lv.live_in[b];
-        if (!blk->reachable) {
-            continue;
-        }
+        assert(blk->reachable);
         // Defined on every path: nothing is live at the entry, and a
         // handler finds only what lies below its depth
         int limit = b == 0 ? 0 : blk->is_handler ? blk->startdepth
@@ -649,8 +658,11 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
         // An exception edge finds or releases every live temporary, op by op
         for (int b = 0; b < cfg->nblocks && err == SUCCESS; b++) {
             _PyRegBlock *blk = &cfg->blocks[b];
-            if (!blk->reachable) {
-                continue;
+            assert(blk->reachable);
+            err = verify_slots(cfg, &lv, lv.live_in[b], after,
+                               blk->start < blk->end ? &cfg->ops[blk->start] : NULL);
+            if (err != SUCCESS) {
+                break;
             }
             memcpy(work, lv.live_out[b], lv.nwords * sizeof(uint64_t));
             for (int i = blk->end - 1; i >= blk->start && err == SUCCESS; i--) {

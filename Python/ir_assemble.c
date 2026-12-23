@@ -1042,7 +1042,7 @@ lower_completions(_PyRegCfg *cfg)
                     return completion_error(cfg, incoming, "uncompleted edge into completion");
                 }
             }
-            if (p + 1 == b && pred->falls_through && pred->reachable) {
+            if (p + 1 == b && pred->falls_through) {
                 int last = pred->end - 1;
                 while (last >= pred->start &&
                        (cfg->ops[last].opcode == NOP || cfg->ops[last].opcode == _PyReg_DEAD))
@@ -1475,11 +1475,9 @@ handler_family(int handler)
     return _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
 }
 
-/* The word of op.  Unreachable code never runs, and fields that do not fit
- * there become 0. */
+/* Encode a reachable register op into its head IR word. */
 static int
-encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
-       int reachable, _PyIRWord *word)
+encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt, _PyIRWord *word)
 {
     _PyRegSlots slots;
     _PyRegCfg_OpSlotsInline(cfg, op, &slots);
@@ -1525,12 +1523,7 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
                 value = slots.in[role - _PyIR_ROLE_SRC];
                 break;
         }
-        if ((unsigned)value > IR_FIELD_MAX) {
-            // Only unreachable code names slots past the frame, since the
-            // slot count is checked first.
-            assert(!reachable);
-            value = 0;
-        }
+        assert((unsigned)value <= IR_FIELD_MAX);
         fields[r] = (uint32_t)value;
     }
     if (fmt->target != _PyIR_LOC_NONE) {
@@ -1542,10 +1535,7 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
             ? 1 + fmt->fixed_words : jump_target(cfg, op) - (op->word + 1);
         int bits = fmt->target == _PyIR_LOC_AB ? 24 : 12;
         if (distance < -(1 << (bits - 1)) || distance >= (1 << (bits - 1))) {
-            if (reachable) {
-                return too_large("distance", distance);
-            }
-            distance = 0;
+            return too_large("distance", distance);
         }
         if (fmt->target == _PyIR_LOC_AB) {
             fields[0] = (uint32_t)distance & IR_FIELD_MAX;
@@ -1564,10 +1554,7 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
     else if (fmt->imm == _PyIR_LOC_CD || fmt->imm == _PyIR_LOC_BC ||
              fmt->imm == _PyIR_LOC_AB) {
         if (oparg < 0 || oparg > IR_CD_MAX) {
-            if (reachable) {
-                return too_large("oparg", oparg);
-            }
-            oparg = 0;
+            return too_large("oparg", oparg);
         }
         int low = fmt->imm == _PyIR_LOC_CD ? 2 : fmt->imm == _PyIR_LOC_BC ? 1 : 0;
         fields[low] = oparg & IR_FIELD_MAX;
@@ -1578,18 +1565,12 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, const _PyIRFormat *fmt,
         if (fmt->flags & _PyIR_FORWARD) {
             // A signed distance
             if (oparg < IR_MIN_DISTANCE || oparg > IR_MAX_FORWARD) {
-                if (reachable) {
-                    return too_large("distance", oparg);
-                }
-                oparg = 0;
+                return too_large("distance", oparg);
             }
             fields[r] = (uint32_t)oparg & IR_FIELD_MAX;
         }
         else if (oparg < 0 || oparg > IR_FIELD_MAX) {
-            if (reachable) {
-                return too_large("oparg", oparg);
-            }
-            fields[r] = 0;
+            return too_large("oparg", oparg);
         }
     }
     int flags = _PyIR_CALL_SHAPED(fmt->operands) ? call_role_flags(op) : 0;
@@ -1742,7 +1723,7 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
                 }
                 continue;
             }
-            RETURN_IF_ERROR(encode(cfg, op, fmt, blk->reachable, &words[w]));
+            RETURN_IF_ERROR(encode(cfg, op, fmt, &words[w]));
             if (handler_family(op->handler) == ROP_FAMILY_Return) {
                 words[w] = (words[w] & ~ret_mask) | ret_fields;
             }

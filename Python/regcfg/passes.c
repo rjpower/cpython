@@ -30,7 +30,7 @@ is_fresh(const _PyRegCfg *cfg, int v)
 static int reads_count(const _PyRegCfg *cfg, const _PyRegOp *op, int v);
 
 
-/* The regions of the reachable blocks, as ranges of ops: calls fn on each,
+/* The regions of the CFG, as ranges of ops: calls fn on each,
  * last first, so that a pass that looks forward from an op sees the ops
  * after it already rewritten. */
 static int
@@ -42,14 +42,8 @@ for_each_region_backward(_PyRegCfg *cfg, int (*fn)(_PyRegCfg *, int, int))
             continue;
         }
         // Blocks b .. end - 1 form a region
-        int last = end - 1;
-        while (last >= b && !cfg->blocks[last].reachable) {
-            last--;
-        }
-        if (cfg->blocks[b].reachable && last >= b) {
-            RETURN_IF_ERROR(fn(cfg, cfg->blocks[b].start,
-                               cfg->blocks[last].end));
-        }
+        RETURN_IF_ERROR(fn(cfg, cfg->blocks[b].start,
+                           cfg->blocks[end - 1].end));
         end = b;
     }
     return SUCCESS;
@@ -174,11 +168,8 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
     int npend = 0;
     for (int b = 0; b < cfg->nblocks; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->continued || !blk->reachable) {
+        if (!blk->continued) {
             npend = 0;
-        }
-        if (!blk->reachable) {
-            continue;
         }
         for (int i = blk->start; i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];
@@ -319,9 +310,6 @@ _PyRegPass_StoreElim(_PyRegCfg *cfg)
         _PyRegBlock *blk = &cfg->blocks[b];
         if (!blk->continued) {
             region_start = blk->start;
-        }
-        if (!blk->reachable) {
-            continue;
         }
         for (int i = blk->start; i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];
@@ -679,11 +667,8 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold *folds_buf,
     int npend = 0;
     for (int b = 0; b < cfg->nblocks; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->continued || !blk->reachable) {
+        if (!blk->continued) {
             npend = 0;
-        }
-        if (!blk->reachable) {
-            continue;
         }
         for (int i = blk->start; i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];

@@ -33,31 +33,8 @@
 
 #include "jit_template.h"
 #include "inline.h"
+#include "retire.h"
 #include "special.h"
-
-static int
-inl_emit_vframe_drain_guard(MJInlineCtx *ic, MJBlockEmit *be, uint32_t next_cw)
-{
-    if (next_cw >= ic->plan->exec->nwords) {
-        return 0;
-    }
-    int32_t drain_bid = _PyMethodInline_GetMatResume(ic, next_cw, 0);
-    if (drain_bid < 0) {
-        return -1;
-    }
-    _PyJitRef tstate = _PyMethodJit_BeThread(be);
-    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
-        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
-    _PyJitRef bits = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, brk,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                             (int64_t)(_PY_FINALIZERS_PENDING_BIT |
-                                       _PY_EVAL_LOOP_SWITCH_BIT)));
-    _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
-        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, bits,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-    return _PyMethodJit_BeEmitGuard(be, eq0, drain_bid);
-}
 
 /* Return 1 if `b->ir->ins[start_ins..nins)` emitted an own.Close that may
  * queue a finalizer and was not followed by a pending-finalizer/observer check. */
@@ -124,7 +101,7 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
     if (next_cw >= 0) {
         uint32_t scan_start = (pbe->bid == pre_bid) ? pre_nins : 0;
         if (inl_block_needs_vframe_drain_after(inl_block(pbe), scan_start)) {
-            if (inl_emit_vframe_drain_guard(ic, pbe, (uint32_t)next_cw) < 0) {
+            if (_PyMethodInline_EmitDrainGuard(ic, pbe, cw, (uint32_t)next_cw) < 0) {
                 return -1;
             }
         }
@@ -149,17 +126,13 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
         if (term == MJ_TERM_JUMP) {
             int32_t target = m->blocks[bi].succ[0];
             int32_t tw = inl_find_word_for_bid(ic, target, nw);
-            /* Only attach post-word drain guards to fallthrough transitions:
-             * taken branches pre-guard non-deallocating closes before clearing
-             * vframe slots so materialization never misattributes f_lineno to
-             * the lexical predecessor of a jump target. */
-            if (tw < 0 || (uint32_t)tw != nw) {
+            if (tw < 0) {
                 continue;
             }
             if (m->blocks[bi].nguards < MJ_MAX_BLOCK_GUARDS - 2) {
                 MJBlockEmit dbe;
                 _PyMethodJit_BeInit(&dbe, m, bi, ic->root_call_w, MJ_FRAME_LIVE, NULL);
-                if (inl_emit_vframe_drain_guard(ic, &dbe, (uint32_t)tw) < 0) {
+                if (_PyMethodInline_EmitDrainGuard(ic, &dbe, cw, (uint32_t)tw) < 0) {
                     return -1;
                 }
             }
@@ -170,7 +143,7 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
                 }
                 MJBlockEmit ebe;
                 _PyMethodJit_BeInit(&ebe, m, edge_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
-                if (inl_emit_vframe_drain_guard(ic, &ebe, (uint32_t)tw) < 0) {
+                if (_PyMethodInline_EmitDrainGuard(ic, &ebe, cw, (uint32_t)tw) < 0) {
                     return -1;
                 }
                 m->blocks[edge_bid].term = MJ_TERM_JUMP;
@@ -182,7 +155,7 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
             int32_t succs[2] = {m->blocks[bi].succ[0], m->blocks[bi].succ[1]};
             for (int e = 0; e < 2; e++) {
                 int32_t tw = inl_find_word_for_bid(ic, succs[e], nw);
-                if (tw < 0 || (uint32_t)tw != nw) {
+                if (tw < 0) {
                     continue;
                 }
                 int32_t edge_bid = _PyMethodJit_NewBlock(m, -1, 0);
@@ -191,7 +164,7 @@ inl_drain_after_word(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t cw,
                 }
                 MJBlockEmit ebe;
                 _PyMethodJit_BeInit(&ebe, m, edge_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
-                if (inl_emit_vframe_drain_guard(ic, &ebe, (uint32_t)tw) < 0) {
+                if (_PyMethodInline_EmitDrainGuard(ic, &ebe, cw, (uint32_t)tw) < 0) {
                     return -1;
                 }
                 m->blocks[edge_bid].term = MJ_TERM_JUMP;
@@ -272,7 +245,7 @@ inl_expand_attrwrite_slot(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         _PyMethodJit_BeCloseEx(be, taken_obj, 1);
     }
     uint32_t nw = cw + plan->wlen[cw];
-    if (inl_emit_vframe_drain_guard(ic, be, nw) < 0) {
+    if (_PyMethodInline_EmitDrainGuard(ic, be, cw, nw) < 0) {
         return -2;
     }
     if (ic->m->failed) {
@@ -660,7 +633,8 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
             if (_PyMethodJit_BeEmitGuard(be, is_none, bad_bid) < 0) return -1;
 
             int32_t mat_raise = _PyMethodInline_NewMatBlock(
-                ic->outer_ic, ic->outer_call_w, ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
+                ic->outer_ic, ic->outer_call_w, ic->outer_call_w,
+                ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
             if (mat_raise < 0) return -1;
             MJBlockEmit ebe;
             _PyMethodJit_BeInit(&ebe, m, bad_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
@@ -786,14 +760,18 @@ inl_guard_self_presence(MJBlockEmit *be, int has_self, _PyJitRef self_word,
 }
 
 static int
-inl_guard_func_version(MJBlockEmit *be, _PyJitRef fn_obj, uint32_t func_version,
-                       int32_t fallback_bid)
+inl_guard_func_version(MJBlockEmit *be, _PyJitRef fn_obj,
+                       JitFunctionVersion expected, int32_t fallback_bid)
 {
+    if (!_PyFunction_IsVersionValid(expected.value)) {
+        be->m->failed = 1;
+        return -1;
+    }
     _PyJitRef ver = _PyMethodJit_BeLoadFieldCached(
         be, fn_obj, _PyJIT_FIELD_Function_version, _PyJIT_REP_I64, -1);
     _PyJitRef ver_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-        ver, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)func_version));
+        ver, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)expected.value));
     return _PyMethodJit_BeEmitGuard(be, ver_ok, fallback_bid);
 }
 
@@ -873,6 +851,10 @@ inl_emit_exact_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
                             _PyJitRef fn_word, int has_self, _PyJitRef self_word,
                             int32_t fallback_bid, _PyJitRef *out_callee_func)
 {
+    JitFunctionVersion fv;
+    if (!jit_function_version(plan->func_version, &fv)) {
+        return -1;
+    }
     _PyJitRef fn_obj;
     if (_PyMethodInline_GuardAsObject(be, fn_word, fallback_bid, &fn_obj) < 0) return -1;
     _PyJitRef tp = _PyMethodJit_BeLoadFieldCached(
@@ -881,7 +863,7 @@ inl_emit_exact_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         tp, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyFunction_Type));
     if (_PyMethodJit_BeEmitGuard(be, tp_ok, fallback_bid) < 0 ||
-        inl_guard_func_version(be, fn_obj, plan->func_version, fallback_bid) < 0 ||
+        inl_guard_func_version(be, fn_obj, fv, fallback_bid) < 0 ||
         inl_guard_self_presence(be, has_self, self_word, plan->self_present, fallback_bid) < 0) {
         return -1;
     }
@@ -895,6 +877,10 @@ inl_emit_bound_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
                             int32_t fallback_bid, _PyJitRef *out_callee_func,
                             _PyJitRef *out_receiver)
 {
+    JitFunctionVersion fv;
+    if (!jit_function_version(plan->func_version, &fv)) {
+        return -1;
+    }
     if (inl_guard_self_presence(be, has_self, self_word, 0, fallback_bid) < 0) return -1;
     _PyJitRef m_obj;
     if (_PyMethodInline_GuardAsObject(be, fn_word, fallback_bid, &m_obj) < 0) return -1;
@@ -918,7 +904,7 @@ inl_emit_bound_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         ftp, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&PyFunction_Type));
     if (_PyMethodJit_BeEmitGuard(be, ftp_ok, fallback_bid) < 0 ||
-        inl_guard_func_version(be, fn_obj, plan->func_version, fallback_bid) < 0) {
+        inl_guard_func_version(be, fn_obj, fv, fallback_bid) < 0) {
         return -1;
     }
     *out_callee_func = fn_obj;
@@ -933,6 +919,10 @@ inl_emit_init_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
                            int32_t fallback_bid, _PyJitRef *out_callee_func,
                            _PyJitRef *out_cls)
 {
+    JitFunctionVersion fv;
+    if (!jit_function_version(plan->func_version, &fv)) {
+        return -1;
+    }
     if (inl_guard_self_presence(be, has_self, self_word, 0, fallback_bid) < 0) return -1;
     _PyJitRef cls_obj;
     if (_PyMethodInline_GuardAsObject(be, fn_word, fallback_bid, &cls_obj) < 0) return -1;
@@ -954,7 +944,7 @@ inl_emit_init_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
         fn_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
     if (_PyMethodJit_BeEmitGuard(be, fn_nn, fallback_bid) < 0 ||
-        inl_guard_func_version(be, fn_obj, plan->func_version, fallback_bid) < 0) {
+        inl_guard_func_version(be, fn_obj, fv, fallback_bid) < 0) {
         return -1;
     }
     *out_callee_func = fn_obj;
@@ -1040,11 +1030,15 @@ inl_emit_binary_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
         fb_lv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->type_version));
     if (_PyMethodJit_BeEmitGuard(be, fb_lv_ok, fallback_bid) < 0) return -1;
+    JitFunctionVersion fv;
+    if (!jit_function_version(plan->func_version, &fv)) {
+        return -1;
+    }
     _PyJitRef fb_fv = _PyMethodJit_BeLoadFieldCached(
         be, fbp, _PyJIT_FIELD_BinaryEntry_func_version, _PyJIT_REP_I64, -1);
     _PyJitRef fb_fv_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-        fb_fv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->func_version));
+        fb_fv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)fv.value));
     if (_PyMethodJit_BeEmitGuard(be, fb_fv_ok, fallback_bid) < 0) return -1;
     _PyJitRef fn_obj = _PyMethodJit_BeLoadFieldCached(
         be, fbp, _PyJIT_FIELD_BinaryEntry_method, _PyJIT_REP_PTR, -1);
@@ -1052,7 +1046,7 @@ inl_emit_binary_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
         fn_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
     if (_PyMethodJit_BeEmitGuard(be, fn_nn, fallback_bid) < 0 ||
-        inl_guard_func_version(be, fn_obj, plan->func_version, fallback_bid) < 0) {
+        inl_guard_func_version(be, fn_obj, fv, fallback_bid) < 0) {
         return -1;
     }
     *out_callee_func = fn_obj;
@@ -1064,6 +1058,10 @@ inl_emit_property_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
                                _PyJitRef obj_word, int32_t fallback_bid,
                                _PyJitRef *out_callee_func)
 {
+    JitFunctionVersion fv;
+    if (!jit_function_version(plan->func_version, &fv)) {
+        return -1;
+    }
     if (inl_emit_eval_frame_guard(be, fallback_bid) < 0) return -1;
     _PyJitRef obj;
     if (_PyMethodInline_GuardAsObject(be, obj_word, fallback_bid, &obj) < 0) return -1;
@@ -1088,13 +1086,13 @@ inl_emit_property_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, fbp, _PyJIT_FIELD_AttrEntry_keys_version, _PyJIT_REP_I64, -1);
     _PyJitRef fb_fv_ok = _PyMethodJit_BeEmitBinop(
         be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-        fb_fv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)plan->func_version));
+        fb_fv, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)fv.value));
     if (_PyMethodJit_BeEmitGuard(be, fb_fv_ok, fallback_bid) < 0) return -1;
     _PyJitRef fget_w = _PyMethodJit_BeLoadAtOff(
         be, fbp, (int64_t)offsetof(_PyFbAttr, class_value), _PyJIT_REP_WORD);
     _PyJitRef fn_obj;
     if (_PyMethodInline_GuardAsObject(be, fget_w, fallback_bid, &fn_obj) < 0 ||
-        inl_guard_func_version(be, fn_obj, plan->func_version, fallback_bid) < 0) {
+        inl_guard_func_version(be, fn_obj, fv, fallback_bid) < 0) {
         return -1;
     }
     *out_callee_func = fn_obj;
@@ -1106,6 +1104,10 @@ inl_emit_getitem_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
                               _PyJitRef obj_word, int32_t fallback_bid,
                               _PyJitRef *out_callee_func)
 {
+    JitFunctionVersion fv;
+    if (!jit_function_version(plan->func_version, &fv)) {
+        return -1;
+    }
     if (inl_emit_eval_frame_guard(be, fallback_bid) < 0) return -1;
     _PyJitRef obj;
     if (_PyMethodInline_GuardAsObject(be, obj_word, fallback_bid, &obj) < 0) return -1;
@@ -1123,7 +1125,7 @@ inl_emit_getitem_entry_guards(MJBlockEmit *be, const MJInlinePlan *plan,
         be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL,
         fn_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0));
     if (_PyMethodJit_BeEmitGuard(be, fn_nn, fallback_bid) < 0 ||
-        inl_guard_func_version(be, fn_obj, plan->func_version, fallback_bid) < 0) {
+        inl_guard_func_version(be, fn_obj, fv, fallback_bid) < 0) {
         return -1;
     }
     *out_callee_func = fn_obj;
@@ -1620,7 +1622,8 @@ inl_emit_deque_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
 
     int32_t ok_bid = _PyMethodJit_NewBlock(m, -1, 0);
     int32_t err_bid = ic->outer_ic != NULL
-        ? _PyMethodInline_NewMatBlock(ic->outer_ic, call_w, ROP_POINT_Call_Failed, MJ_MAT_F_RAISE)
+        ? _PyMethodInline_NewMatBlock(ic->outer_ic, call_w, call_w,
+                                      ROP_POINT_Call_Failed, MJ_MAT_F_RAISE)
         : _PyMethodJit_NewBlock(m, -1, 1);
     if (ok_bid < 0 || err_bid < 0) {
         return -1;
@@ -1667,16 +1670,16 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
     if (plan->commit_kind != 0) {
         return inl_emit_deque_commit_tail(ic, pbe, root_call_w, root_next_bid);
     }
-    _PyJitRef wr_sbase[MJ_INLINE_MAX_WRITES];
+    MJPreparedWrite prep[MJ_INLINE_MAX_WRITES];
     _PyJitRef wr_old_pre[MJ_INLINE_MAX_WRITES];
-    _PyJitRef wr_val[MJ_INLINE_MAX_WRITES];
     for (int wi = 0; wi < plan->nwrites; wi++) {
         const MJInlineWrite *wr = &plan->writes[wi];
         _PyJitRef ow = _PyMethodInline_ReadVSlot(ic, pbe, wr->obj_slot);
-        wr_val[wi] = _PyMethodInline_ReadVSlot(ic, pbe, wr->val_slot);
+        _PyJitRef nv = _PyMethodInline_ReadVSlot(ic, pbe, wr->val_slot);
         _PyJitRef vpres = _PyMethodJit_BeEmitUnary(pbe, _PyJIT_OP_val_Present,
-                                                   _PyJIT_REP_BOOL, wr_val[wi]);
+                                                   _PyJIT_REP_BOOL, nv);
         if (_PyMethodJit_BeEmitGuard(pbe, vpres, ic->fallback_bid) < 0) return -1;
+        _PyJitRef sbase;
         if (wr->shape == UINT32_MAX) {
             _PyJitRef sobj;
             if (_PyMethodInline_GuardAsObject(pbe, ow, ic->fallback_bid, &sobj) < 0) {
@@ -1692,16 +1695,16 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
             if (_PyMethodJit_BeEmitGuard(pbe, stv_ok, ic->fallback_bid) < 0) {
                 return -1;
             }
-            wr_sbase[wi] = _PyMethodJit_BeEmitBinop(
+            sbase = _PyMethodJit_BeEmitBinop(
                 pbe, _PyJIT_OP_obj_AddressAt, _PyJIT_REP_PTR,
                 sobj, _PyMethodJit_BeConst(pbe, _PyJIT_REP_I64, (int64_t)wr->offset));
             wr_old_pre[wi] = _PyMethodJit_BeLoadAtOff(
-                pbe, wr_sbase[wi], 0, _PyJIT_REP_WORD);
+                pbe, sbase, 0, _PyJIT_REP_WORD);
         }
         else {
             if (_PyMethodInline_EmitAttrShapeGuard(ic, pbe, ow, wr->type_version,
                                                    wr->shape, wr->offset,
-                                                   &wr_sbase[wi], &wr_old_pre[wi]) < 0) {
+                                                   &sbase, &wr_old_pre[wi]) < 0) {
                 return -1;
             }
         }
@@ -1714,6 +1717,21 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
         if (_PyMethodInline_GuardUncounted(ic, pbe, wr_old_pre[wi]) < 0) {
             return -1;
         }
+        prep[wi] = (MJPreparedWrite){
+            .slot_addr = sbase,
+            .new_val = nv,
+            .shape = wr->shape,
+            .offset = wr->offset,
+        };
+    }
+    /* When two writes can alias at runtime (e.g. a.x = Victim(); b.x = 1 with
+     * a is b), write #2 displaces write #1's newly installed value rather than
+     * wr_old_pre[1].  Guard distinct addresses or uncounted intermediate values
+     * before emitting the first store. */
+    if (mj_prepared_writes_guard_alias(pbe, prep, plan->nwrites,
+                                       ic->fallback_bid) < 0)
+    {
+        return -1;
     }
     _PyJitRef tg_sbase = _PyJIT_NO_REF, tg_pre = _PyJIT_NO_REF;
     if (plan->trailing_get_w >= 0) {
@@ -1726,11 +1744,7 @@ inl_emit_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe,
         if (rc < 0) return -1;
     }
     _PyJitRef old_to_close[MJ_INLINE_MAX_WRITES];
-    for (int wi = 0; wi < plan->nwrites; wi++) {
-        _PyJitRef nv = _PyMethodJit_BeDup(pbe, wr_val[wi]);
-        old_to_close[wi] = _PyMethodJit_BeLoadAtOff(pbe, wr_sbase[wi], 0, _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreOwnedAtOff(pbe, wr_sbase[wi], 0, nv);
-    }
+    mj_prepared_writes_commit(pbe, prep, plan->nwrites, old_to_close);
     if (plan->trailing_get_w >= 0) {
         _PyJitRef tv = _PyMethodJit_BeLoadAtOff(pbe, tg_sbase, 0, _PyJIT_REP_WORD);
         _PyMethodInline_WriteVSlot(ic, pbe, plan->trailing_dst, tv);
@@ -1747,6 +1761,9 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
     const MJInlinePlan *plan = ic->plan;
     MJMethod *m = ic->m;
 
+    ic->mat_drains = NULL;
+    ic->nmat_drains = 0;
+    ic->mat_drains_cap = 0;
     for (uint32_t cw = 0; cw < plan->exec->nwords; cw++) {
         ic->word_bid[cw] = -1;
         ic->mat_resume_bid[cw] = -1;
@@ -1858,7 +1875,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                     ? (uint32_t)plan->nested_next_w[cw]
                     : (cw + plan->wlen[cw]);
                 if (plan->use_owned &&
-                    inl_emit_vframe_drain_guard(ic, pbe, nw) < 0)
+                    _PyMethodInline_EmitDrainGuard(ic, pbe, cw, nw) < 0)
                 {
                     return -1;
                 }
@@ -2097,7 +2114,7 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
             ab->succ[1] = err_bid;
 
             int32_t mat_raise = _PyMethodInline_NewMatBlock(
-                outer_ic, cw, ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
+                outer_ic, cw, cw, ROP_POINT_Call_InitFailed, MJ_MAT_F_RAISE);
             if (mat_raise < 0) return -1;
             MJBlockEmit ebe;
             _PyMethodJit_BeInit(&ebe, m, err_bid, outer_ic->root_call_w, MJ_FRAME_LIVE, NULL);

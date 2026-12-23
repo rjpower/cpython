@@ -28,6 +28,7 @@
 
 #include "internal.h"
 #include "opt.h"
+#include "retire.h"
 #include "snap.h"
 
 /* Worst-case nested fast_entry (64 * 512 = 32 KiB) plus self-recursive
@@ -3097,31 +3098,9 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
     }
     MJBlockEmit obe;
     _PyMethodJit_BeInit(&obe, m, ok_bid, call_w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef zero = _PyMethodJit_BeConst(&obe, _PyJIT_REP_WORD, 0);
-    _PyJitRef old_cons[MJ_LEAF_MAX_ARGS + 3];
-    int dst_in_cons = 0;
-    for (int i = 0; i < ncons; i++) {
-        old_cons[i] = _PyMethodJit_BeLoadHome(&obe, consumed[i]);
-        _PyMethodJit_BeStoreHome(&obe, consumed[i], zero);
-        if (consumed[i] == (int)dst_slot) {
-            dst_in_cons = 1;
-        }
-    }
-    /* Release consumed caller temporaries in callee-frame teardown order
-     * before overwriting dst_slot and closing old_dst.  The return value stays
-     * owned in *fc_s0 across any destructor invocations. */
-    for (int i = 0; i < ncons; i++) {
-        _PyMethodJit_BeClose(&obe, old_cons[i]);
-    }
-    _PyJitRef rv = _PyMethodJit_BeLoadTpl(&obe, (uint16_t)(*fc_s0), _PyJIT_REP_WORD);
-    _PyJitRef old_dst = (!dst_is_temp && !dst_in_cons)
-        ? _PyMethodJit_BeLoadHome(&obe, dst_slot)
-        : _PyJIT_NO_REF;
-    _PyMethodJit_BeStoreHome(&obe, dst_slot, rv);
-    if (old_dst != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&obe, old_dst);
-    }
-    if (m->failed) {
+    if (mj_retire_leaf_result(&obe, consumed, ncons, (uint16_t)(*fc_s0),
+                              dst_slot, dst_is_temp) < 0)
+    {
         return -1;
     }
     m->blocks[ok_bid].term = MJ_TERM_JUMP;

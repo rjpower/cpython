@@ -2304,9 +2304,11 @@ emit_term_materialize(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         ((uint64_t)(md->ret_w & 0xFFFFFu) << 20) |
         ((uint64_t)md->return_slot << 40) |
         ((uint64_t)md->flags << 56);
+    uint32_t packed_hi = (md->flags & MJ_MAT_F_RAISE)
+        ? md->raise_entry : md->origin_cw;
     uint64_t packed_resume =
         ((uint64_t)md->resume_cw) |
-        ((uint64_t)md->raise_entry << 32);
+        ((uint64_t)packed_hi << 32);
     _PyTraceCallArg args[6] = {
         value_arg(gpr_loc(MJ_PIN_TSTATE)),
         value_arg(gpr_loc(MJ_PIN_FRAME)),

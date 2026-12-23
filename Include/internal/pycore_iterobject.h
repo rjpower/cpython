@@ -14,6 +14,12 @@ extern "C" {
 extern PyObject *_PyCallIter_NewEx(PyObject *callable, PyObject *sentinel,
                                    PyObject *stop_exc);
 
+// Populate a freshly-created 2-arg zip object's recycled result tuple so
+// materialized virtual zip iterators retain the current yielded pair until
+// the next zip_next() or zip_dealloc().
+extern void _PyZip_RestoreResult(PyObject *zip_obj,
+                                 PyValueBorrow v0, PyValueBorrow v1);
+
 #ifdef __cplusplus
 }
 #endif

@@ -196,6 +196,7 @@ void _PyRegCfg_RenameOps(_PyRegCfg *cfg, _PyRegOp *ops, int from_op, int to_op,
                          int from, int to);
 
 /* Python/regcfg/translate.c */
+int _PyRegPass_DropUnreachable(_PyRegCfg *cfg);
 int _PyRegCfg_Translate(_PyRegCfg *cfg);
 int _PyRegTr_Stack(_PyRegTr *t, const _PyRegOp *instr);
 void _PyRegTr_NoteOp(_PyRegTr *t, const _PyRegOp *op);

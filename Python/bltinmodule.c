@@ -3728,6 +3728,22 @@ zip_traverse(PyObject *self, visitproc visit, void *arg)
     return 0;
 }
 
+void
+_PyZip_RestoreResult(PyObject *zip_obj, PyValueBorrow v0, PyValueBorrow v1)
+{
+    assert(Py_IS_TYPE(zip_obj, &PyZip_Type));
+    zipobject *lz = _zipobject_CAST(zip_obj);
+    PyObject *res = lz->result;
+    if (res == NULL || !PyTuple_CheckExact(res) ||
+        PyTuple_GET_SIZE(res) != 2 || !_PyObject_IsUniquelyReferenced(res))
+    {
+        return;
+    }
+    _PyTuple_ReplaceTakeValue(res, 0, PyValue_DUP(v0));
+    _PyTuple_ReplaceTakeValue(res, 1, PyValue_DUP(v1));
+    _PyTuple_RecycleAfterFill(res);
+}
+
 #ifndef Py_GIL_DISABLED
 /* Inline next-element fetch for exact list_iterator or tuple_iterator inside
  * the 2-arg zip() fast path. Returns 1 on item produced (owned in *out),

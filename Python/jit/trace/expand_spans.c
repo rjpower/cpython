@@ -2189,9 +2189,14 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
 }
 #endif
 
-/* Expand a residual CallEx, GetAttr, GetItem, Binary, or Add word cleanly in a trace. */
+/* Expand a residual Call, CallKw, CallEx, GetAttr, GetItem, Binary, or Add
+ * word cleanly in a trace.  For Call/CallKw/CallEx, python_call != 0 guards
+ * call.PythonTarget == 1 and transfers temporary operand ownership into the
+ * child frame before entering the callee (matching Call*.Generic's Python
+ * path), whereas python_call == 0 guards call.PythonTarget == 0 and retires
+ * temporaries after publishing dst. */
 int
-_PyTraceExpand_ResidualOp(compiler *c)
+_PyTraceExpand_ResidualOp(compiler *c, int python_call)
 {
     int arm = c->w.entry->arm;
     int family = _PyRop_Arms[arm - ROP_FIRST_HANDLER].family;
@@ -2219,16 +2224,47 @@ _PyTraceExpand_ResidualOp(compiler *c)
         return -1;
     }
 
+    int is_call_family = (family == ROP_FAMILY_Call ||
+                          family == ROP_FAMILY_CallKw ||
+                          family == ROP_FAMILY_CallEx);
+    int takes_call_temps = 0;
     int row_op, cont_handler;
     _PyJitRef args[5];
     int nargs = 0;
-    if (family == ROP_FAMILY_CallEx) {
-        row_op = _PyJIT_OP_call_NativeExDirect;
-        cont_handler = ROP_HANDLER_Call_BuiltinO;
+    if (is_call_family) {
         _PyJitRef fn_v = _PyTraceState_ReadSlot(c, (int)IR_B(w0), 0);
         if (failed(c)) {
             return -1;
         }
+        _PyJitRef pt_args[4] = {
+            c->thread,
+            c->act.frame,
+            fn_v,
+            konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head),
+        };
+        if (failed(c) ||
+            _PyTraceState_BeforeCall(c, _PyJIT_OP_call_PythonTarget, pt_args, 4) < 0)
+        {
+            return -1;
+        }
+        pt_args[1] = c->act.frame;
+        _PyJitRef is_py = emit(c, _PyJIT_OP_call_PythonTarget, _PyJIT_REP_BOOL, 0,
+                               _PyJIT_NO_REF, _PyJIT_NO_SNAP, 0, 0, pt_args, 4);
+        if (failed(c) ||
+            _PyTraceExpand_GuardWith(c, is_py, python_call ? 1 : 0, 0) < 0)
+        {
+            return -1;
+        }
+        if (family == ROP_FAMILY_CallEx) {
+            row_op = python_call ? _PyJIT_OP_call_ResidualPythonEx
+                                 : _PyJIT_OP_call_NativeExDirect;
+            takes_call_temps = python_call != 0;
+        }
+        else {
+            row_op = _PyJIT_OP_call_ResidualPython;
+            takes_call_temps = 1;
+        }
+        cont_handler = ROP_HANDLER_Call_BuiltinO;
         args[0] = c->thread;
         args[1] = c->act.frame;
         args[2] = fn_v;
@@ -2288,7 +2324,7 @@ _PyTraceExpand_ResidualOp(compiler *c)
         return -1;
     }
     /* Refresh frame arg after BeforeCall materialized any virtual frames */
-    if (family == ROP_FAMILY_CallEx) {
+    if (is_call_family) {
         args[1] = c->act.frame;
     }
     else {
@@ -2302,6 +2338,11 @@ _PyTraceExpand_ResidualOp(compiler *c)
                          _PyJIT_NO_REF, err_snap, 0, 0, args, nargs);
     if (failed(c)) {
         return -1;
+    }
+    if (takes_call_temps) {
+        /* Residual Python calls moved/retired every temporary callable and
+         * argument slot into the child frame before running the callee. */
+        _PyTraceExpand_BinderTookOperands(c);
     }
     pending_add(c, z);
     c->w.effect = 1;
@@ -2317,7 +2358,7 @@ _PyTraceExpand_ResidualOp(compiler *c)
     if (publish_dst_home(c, dst, z, &old_dst) < 0) {
         return -1;
     }
-    if (family == ROP_FAMILY_CallEx) {
+    if (family == ROP_FAMILY_CallEx && !takes_call_temps) {
         int fn_slot = (int)IR_B(w0);
         if (!(w0 & IR_F_LOCAL_B) && fn_slot != dst &&
             take_temp_for_close(c, fn_slot, to_close, &nclose, max_close) < 0) {

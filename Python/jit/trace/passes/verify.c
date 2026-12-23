@@ -765,7 +765,10 @@ check_pass_ins(pass_check *pc, uint32_t k)
     if (ins->snap != _PyJIT_NO_SNAP && check_snapshot(pc, k) < 0) {
         return -1;
     }
-    if (_PyJit_Ops[ins->op].new_frame && _PyJit_Ops[ins->op].frame_args) {
+    if ((_PyJit_Ops[ins->op].new_frame && _PyJit_Ops[ins->op].frame_args) ||
+        ins->op == _PyJIT_OP_call_ResidualPython ||
+        ins->op == _PyJIT_OP_call_ResidualPythonEx)
+    {
         binder_owners(pc, k);
     }
     if (owner(ir, k)) {

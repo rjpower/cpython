@@ -905,6 +905,15 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
             return fail(msg, size, "%%%u: own.Close of a borrow", k);
         }
+        /* val.IsObject / val.AsObject require a non-NULL B value; PyValue_NULL
+         * (0x0) has top 16 bits zero and would falsely pass val.IsObject. */
+        if ((ins->op == _PyJIT_OP_val_IsObject || ins->op == _PyJIT_OP_val_AsObject) &&
+            ir->ins[args[0]].op == _PyJIT_OP_core_Const &&
+            ir->ins[args[0]].imm == 0)
+        {
+            return fail(msg, size, "%%%u: %s of constant PyValue_NULL",
+                        k, info->name);
+        }
         if (ins->keeper != _PyJIT_NO_REF && ins->keeper >= k) {
             return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
                         k, (unsigned)ins->keeper);

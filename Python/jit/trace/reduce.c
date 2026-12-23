@@ -447,6 +447,13 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
     }
     int native = 0;
     const _PyJitTpl *t = residual_template(e, &native);
+    int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
+    if (e->arm == ROP_HANDLER_Call_Observed ||
+        e->arm == ROP_HANDLER_CallKw_Observed ||
+        e->arm == ROP_HANDLER_CallEx_Observed)
+    {
+        t = NULL;
+    }
     /* The generic call arm runs its own native block: its candidates are
        admitted by the logged facts, which do not decide the word's own
        conditions (a self operand) */
@@ -457,9 +464,26 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
             return own;
         }
     }
+    /* A residual Call / CallKw that entered a Python function in place must
+     * transfer temporary operand ownership before entering the callee (just
+     * like Call.Generic's Python path), rather than borrowing caller slots
+     * across call.Native. */
+    if (t != NULL && r >= 0 && e->arm != ROP_HANDLER_Call_Init) {
+        c->w.tpl = t;
+        uint32_t next = e->word + _PyTraceExpand_WordLength(c);
+        if (log->entries[r].word != next) {
+            (void)refuse(c, "the caller goes on at w%u after the callee, not w%u",
+                         (unsigned)log->entries[r].word, (unsigned)next);
+            return NULL;
+        }
+        c->w.knext = r;
+        c->w.next = next;
+        target->kind = _PyTRACE_REDUCE_RESIDUAL_OP;
+        target->block = 1;
+        return t;
+    }
     target->block = native;
     if (t == NULL) {
-        int family = _PyRop_Arms[e->arm - ROP_FIRST_HANDLER].family;
         const _PyJitTpl *own = template_of(e->arm);
         int generic_fallback =
             own != NULL &&
@@ -484,6 +508,8 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
              e->arm == ROP_HANDLER_Add_Generic) &&
             (own == NULL || !generic_tried_adapting(c, own));
         int residual_fallback =
+            e->arm != ROP_HANDLER_Call_Observed &&
+            e->arm != ROP_HANDLER_CallKw_Observed &&
             e->arm != ROP_HANDLER_CallEx_Observed &&
             !unadapted_binary_generic &&
             ((r >= 0 && is_residual_op_family(family)) ||
@@ -505,6 +531,7 @@ _PyTraceReduce_EntryTemplate(compiler *c, _PyTraceReduceTarget *target)
                     c->w.next = next;
                 }
                 target->kind = _PyTRACE_REDUCE_RESIDUAL_OP;
+                target->block = (family == ROP_FAMILY_CallEx && r >= 0) ? 1 : 0;
                 return own;
             }
         }
@@ -544,7 +571,7 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
         case _PyTRACE_REDUCE_SPAN_BUILD:
             return _PyTraceExpand_SpanBuild(c);
         case _PyTRACE_REDUCE_RESIDUAL_OP:
-            return _PyTraceExpand_ResidualOp(c);
+            return _PyTraceExpand_ResidualOp(c, target.block);
         case _PyTRACE_REDUCE_POLY_ATTR:
             return _PyTraceExpand_PolyAttr(c);
         case _PyTRACE_REDUCE_RESIDUAL_FORITER:
@@ -556,6 +583,31 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
     _PyJitRef ok = emit_node(c, _PyJitB_core_CStackOk(), _PyJIT_REP_BOOL, 0,
                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
+        return -1;
+    }
+    /* Guard that the callable is not a direct Python target before entering
+     * Call.Generic / CallKw.Generic's ^Native block so a dynamic Python callee
+     * never borrows caller temporaries across call.Native. */
+    const _PyIRWord *head = &c->act.words[c->w.entry->word];
+    _PyJitRef fn_v = _PyTraceState_ReadSlot(c, (int)IR_B(head[0]), 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyJitRef pt_args[4] = {
+        c->thread,
+        c->act.frame,
+        fn_v,
+        konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head),
+    };
+    if (failed(c) ||
+        _PyTraceState_BeforeCall(c, _PyJIT_OP_call_PythonTarget, pt_args, 4) < 0)
+    {
+        return -1;
+    }
+    pt_args[1] = c->act.frame;
+    _PyJitRef is_py = emit(c, _PyJIT_OP_call_PythonTarget, _PyJIT_REP_BOOL, 0,
+                           _PyJIT_NO_REF, _PyJIT_NO_SNAP, 0, 0, pt_args, 4);
+    if (failed(c) || _PyTraceExpand_GuardWith(c, is_py, 0, 0) < 0) {
         return -1;
     }
     return _PyTraceExpand_From(c, target.block);

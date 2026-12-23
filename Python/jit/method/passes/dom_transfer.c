@@ -1090,6 +1090,22 @@ _PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f)
     f->slot_epoch_tentative &= live_obj;
 }
 
+/* Guard that a potentially-NULL frame slot holds a present heap object.
+ * val.IsObject tests (bits >> 48) == 0, which matches PyValue_NULL (0x0), so
+ * val.Present must precede val.IsObject before any val.AsObject / LoadField. */
+static int
+mj_dom_guard_present_object(MJBlockEmit *be, _PyJitRef v, int32_t bail_bid)
+{
+    _PyJitRef pres = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, v);
+    if (_PyMethodJit_BeEmitGuard(be, pres, bail_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef is_o = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
+    return _PyMethodJit_BeEmitGuard(be, is_o, bail_bid);
+}
+
 /* Emit guards for all facts in *f into *be, bailing to bail_bid on miss. */
 int
 _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bail_bid)
@@ -1189,9 +1205,7 @@ _PyMethodOpt_DomEmitFactGuards(MJBlockEmit *be, const MJDomFacts *f, int32_t bai
                        (so != NULL && (so->exact_tp != NULL ||
                                        so->type_ver != 0 || so->shape != 0));
         if (need_obj) {
-            _PyJitRef is_o = _PyMethodJit_BeEmitUnary(
-                be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
-            if (_PyMethodJit_BeEmitGuard(be, is_o, bail_bid) < 0) {
+            if (mj_dom_guard_present_object(be, v, bail_bid) < 0) {
                 return -1;
             }
             if (so != NULL && (so->exact_tp != NULL || so->type_ver != 0 || so->shape != 0)) {

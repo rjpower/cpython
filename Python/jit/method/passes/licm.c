@@ -2774,6 +2774,22 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
     }
 }
 
+/* Guard that a potentially-NULL frame slot holds a present heap object.
+ * val.IsObject tests (bits >> 48) == 0, which matches PyValue_NULL (0x0), so
+ * val.Present must precede val.IsObject before any val.AsObject / LoadField. */
+static int
+mj_licm_guard_present_object(MJBlockEmit *be, _PyJitRef v, int32_t bail_bid)
+{
+    _PyJitRef pres = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, v);
+    if (_PyMethodJit_BeEmitGuard(be, pres, bail_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef is_o = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
+    return _PyMethodJit_BeEmitGuard(be, is_o, bail_bid);
+}
+
 static int
 mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
                             const MJDomFacts *hf, const MJDomFacts *hoist_f,
@@ -2785,12 +2801,10 @@ mj_licm_emit_mv2d_preheader(MJMethod *m, MJBlockEmit *be,
         int known_mv =
             mj_licm_slot_proves_field_layout(hf, hoist_f, mv->mv_slot,
                                              _PyJIT_FIELD_MemoryView_buf);
-        if (!known_mv) {
-            _PyJitRef is_o = _PyMethodJit_BeEmitUnary(
-                be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, mv_val);
-            if (_PyMethodJit_BeEmitGuard(be, is_o, bail_bid) < 0) {
-                return -1;
-            }
+        if (!known_mv &&
+            mj_licm_guard_present_object(be, mv_val, bail_bid) < 0)
+        {
+            return -1;
         }
         _PyJitRef mv_obj = _PyMethodJit_BeEmitUnary(
             be, _PyJIT_OP_val_AsObject, _PyJIT_REP_PTR, mv_val);

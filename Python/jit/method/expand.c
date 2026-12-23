@@ -4999,6 +4999,22 @@ expand_tier2_start_frame(MJMethod *m, uint32_t w)
     return _PyMethodJit_ExpandSpecial(m, w, MJ_SPECIAL_START_FRAME);
 }
 
+/* Guard that a potentially-NULL frame slot holds a present heap object.
+ * val.IsObject tests (bits >> 48) == 0, which matches PyValue_NULL (0x0), so
+ * val.Present must precede val.IsObject before any val.AsObject / LoadField. */
+static int
+mj_be_guard_present_object(MJBlockEmit *be, _PyJitRef v, int32_t bail_bid)
+{
+    _PyJitRef pres = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, v);
+    if (_PyMethodJit_BeEmitGuard(be, pres, bail_bid) < 0) {
+        return -1;
+    }
+    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
+        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
+    return _PyMethodJit_BeEmitGuard(be, is_obj, bail_bid);
+}
+
 /* Speculative frameless leaf_entry call lowering for Call.Exact / Call.BoundExact
  * when the resolved callee already has jit_leaf_entry (or is a self-recursive
  * leaf candidate).  Guards callable/func_version/self into a cold fallback
@@ -5106,9 +5122,7 @@ try_expand_leaf_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_be)
 
     /* Emit entry guards on ebb_be (exiting to cold fallback_bid on miss). */
     _PyJitRef fn_word = _PyMethodJit_BeLoadHome(ebb_be, (int)IR_B(head));
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(ebb_be, _PyJIT_OP_val_IsObject,
-                                                _PyJIT_REP_BOOL, fn_word);
-    if (_PyMethodJit_BeEmitGuard(ebb_be, is_obj, fallback_bid) < 0) {
+    if (mj_be_guard_present_object(ebb_be, fn_word, fallback_bid) < 0) {
         return -1;
     }
     _PyJitRef obj = _PyMethodJit_BeEmitUnary(ebb_be, _PyJIT_OP_val_AsObject,
@@ -5471,9 +5485,7 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
 {
     _PyJitRef tstate = _PyMethodJit_BeThread(ebb_be);
     _PyJitRef fn_word = _PyMethodJit_BeLoadHome(ebb_be, pc->fn_slot);
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        ebb_be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, fn_word);
-    if (_PyMethodJit_BeEmitGuard(ebb_be, is_obj, fallback_bid) < 0) {
+    if (mj_be_guard_present_object(ebb_be, fn_word, fallback_bid) < 0) {
         return -1;
     }
     _PyJitRef fn_obj = _PyMethodJit_BeEmitUnary(
@@ -6006,9 +6018,7 @@ try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
     /* Entry block: guard ExactAsyncGenASend(recv) and vacant cursor, then call
      * _PyMethodJit_SendAsyncGenStep via call.CValue2. */
     _PyJitRef recv = _PyMethodJit_BeLoadHome(ebb_be, slot_rcv);
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        ebb_be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, recv);
-    if (_PyMethodJit_BeEmitGuard(ebb_be, is_obj, miss_bid) < 0) {
+    if (mj_be_guard_present_object(ebb_be, recv, miss_bid) < 0) {
         return -1;
     }
     _PyJitRef recv_o = _PyMethodJit_BeEmitUnary(
@@ -6646,9 +6656,7 @@ t2_emit_unpack_value(MJMethod *m, MJBlockEmit *be, uint32_t ret_w,
 
     int ret_slot = (int)IR_A(m->words[ret_w]);
     _PyJitRef v = _PyMethodJit_BeLoadHome(be, ret_slot);
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
-    if (_PyMethodJit_BeEmitGuard(be, is_obj, bail_bid) < 0) {
+    if (mj_be_guard_present_object(be, v, bail_bid) < 0) {
         return -1;
     }
     _PyJitRef obj = _PyMethodJit_BeEmitUnary(

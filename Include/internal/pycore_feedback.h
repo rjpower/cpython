@@ -529,6 +529,14 @@ _PySpec_FbTriedAdapting(const _PyFbHeader *h)
 /* Residual call/attr/item helpers and Span<O> builders
  * (defined in Python/ceval_call.c). */
 struct _PyInterpreterFrame;
+PyAPI_FUNC(PyValue) _PyRop_CallResidualPython(PyThreadState *tstate,
+                                              struct _PyInterpreterFrame *frame,
+                                              PyValueBorrow fn,
+                                              const uint64_t *head);
+PyAPI_FUNC(PyValue) _PyRop_CallResidualPythonEx(PyThreadState *tstate,
+                                                struct _PyInterpreterFrame *frame,
+                                                PyValueBorrow fn,
+                                                const uint64_t *head);
 PyAPI_FUNC(PyValue) _PyRop_CallNativeExDirect(PyThreadState *tstate,
                                               struct _PyInterpreterFrame *frame,
                                               PyValueBorrow fn,

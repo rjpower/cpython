@@ -3745,6 +3745,52 @@ _PyJitB_call_ClassifyEx(_PyJitRef at, _PyJitRef f, _PyJitRef fn, _PyJitRef a, in
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_ClassifyEx, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {at, f, fn, a}};
 }
 
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_ResidualPython;
+static inline _PyJitV_call_ResidualPython
+_PyJitV_call_ResidualPython_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_ResidualPython, 4, 4);
+    return (_PyJitV_call_ResidualPython){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_ResidualPython
+_PyJitV_call_ResidualPython_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_ResidualPython_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualPython
+_PyJitV_call_ResidualPython_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_ResidualPython_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_call_ResidualPython(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_ResidualPython, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
+}
+
+typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_ResidualPythonEx;
+static inline _PyJitV_call_ResidualPythonEx
+_PyJitV_call_ResidualPythonEx_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_call_ResidualPythonEx, 4, 4);
+    return (_PyJitV_call_ResidualPythonEx){x[0], x[1], x[2], x[3], ins->imm};
+}
+static inline _PyJitV_call_ResidualPythonEx
+_PyJitV_call_ResidualPythonEx_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_call_ResidualPythonEx_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_call_ResidualPythonEx
+_PyJitV_call_ResidualPythonEx_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_call_ResidualPythonEx_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_call_ResidualPythonEx(_PyJitRef t, _PyJitRef f, _PyJitRef fn, _PyJitRef a, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_call_ResidualPythonEx, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 4}, .args = {t, f, fn, a}};
+}
+
 typedef struct { _PyJitRef t; _PyJitRef f; _PyJitRef fn; _PyJitRef a; int64_t ncase; } _PyJitV_call_NativeExDirect;
 static inline _PyJitV_call_NativeExDirect
 _PyJitV_call_NativeExDirect_from(const _PyJitIns *ins, const _PyJitRef *x)

@@ -367,7 +367,7 @@ extern int _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap);
 
 /* Span builders, inline poly attr/method and residual-op expansion (expand_spans.c) */
 extern int _PyTraceExpand_SpanBuild(compiler *c);
-extern int _PyTraceExpand_ResidualOp(compiler *c);
+extern int _PyTraceExpand_ResidualOp(compiler *c, int python_call);
 extern int _PyTraceExpand_ResidualForIter(compiler *c);
 extern int _PyTraceExpand_EmitBuffer1DGet(compiler *c, PyTypeObject *ltp,
                                           int scalar_fmt, _PyJitRef obj_v,

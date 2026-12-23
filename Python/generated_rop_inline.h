@@ -1118,6 +1118,10 @@ static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_PlanGenerator), Py
               "extern call.PlanGenerator: _PyRop_PlanGenerator has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ClassifyCallEx), int (*)(_PyInstr *, _PyFbCall *, PyValueBorrow, const _PyIRWord *)),
               "extern call.ClassifyEx: _PyRop_ClassifyCallEx has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallResidualPython), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ResidualPython: _PyRop_CallResidualPython has another prototype");
+static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallResidualPythonEx), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
+              "extern call.ResidualPythonEx: _PyRop_CallResidualPythonEx has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_CallNativeExDirect), PyValue (*)(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *)),
               "extern call.NativeExDirect: _PyRop_CallNativeExDirect has another prototype");
 static_assert(__builtin_types_compatible_p(__typeof__(&_PyRop_ResidualGetAttr), PyValue (*)(_PyInterpreterFrame *, PyValueBorrow, PyObject *, const _PyIRWord *)),

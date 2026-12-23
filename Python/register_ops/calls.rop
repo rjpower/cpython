@@ -3579,6 +3579,27 @@ arm py.CallEx.Observed split observes
 // Trace-compiler helpers for residual CallEx, GetAttr, GetItem, and gathered
 // Span<O> builders (invoked from Python/jit/trace/expand_spans.c and reduce.c).
 
+extern call.ResidualPython(%t: Thread, %f: Frame, %fn: B, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_CallResidualPython as value_or_null
+  evidence(
+    review: "ceval_call.c: _PyRop_CallResidualPython, runs _PyRop_PushPython and evaluates the"
+            "pushed child frame synchronously for a residual Python call in a compiled trace.",
+    contract: "Steals temporary callable and argument operands into the child frame before"
+              "entering the callee, matching Call.Generic's Python path; retires temporaries"
+              "on failure.");
+
+extern call.ResidualPythonEx(%t: Thread, %f: Frame, %fn: B, a: Args)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, writes, allocates, raises, releases)
+  c _PyRop_CallResidualPythonEx as value_or_null
+  evidence(
+    review: "ceval_call.c: _PyRop_CallResidualPythonEx, runs StarTuple, _PyRop_PushPythonEx,"
+            "and evaluates the pushed child frame synchronously for a residual Python CallEx.",
+    contract: "Steals/retires temporary operands and closes the temporary callargs tuple before"
+              "entering the callee, matching CallEx.Generic's Python path.");
+
 extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)

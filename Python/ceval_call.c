@@ -3601,6 +3601,78 @@ _PyEval_Vector(PyThreadState *tstate, PyFunctionObject *func,
     return _PyValue_THUNK_EXIT(result, BOX_SITE_CALL);
 }
 
+/* Evaluate a freshly pushed Python child frame synchronously and return its
+ * value while restoring tstate->current_frame to the caller.  _PyRop_PushPython
+ * and _PyRop_PushPythonEx have already moved/retired caller temporary operands
+ * into child before returning it. */
+static Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyValue
+rop_run_pushed_child(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     _PyInterpreterFrame *child)
+{
+    assert(child != NULL);
+    assert(child->previous == frame);
+    assert(tstate->current_frame == child);
+    const _PyCodeExec *exec = _PyFrame_Exec(child);
+    if (child->instr_ptr == exec->words) {
+        _PyRop_frame_InitImage(child);
+        child->instr_ptr = exec->words + _PyIR_StartWords(exec->words);
+    }
+    tstate->current_frame = frame;
+    child->previous = NULL;
+    return eval_frame_value(tstate, child, 0);
+}
+
+/* Residual Python CALL / CALL_KW helper for compiled traces: steals temporary
+ * callable and argument operands into the child frame via _PyRop_PushPython
+ * before entering the callee, matching Call.Generic's Python path so argument
+ * refcounts are not inflated across the call. */
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyAPI_FUNC(PyValue)
+_PyRop_CallResidualPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          PyValueBorrow fn, const _PyIRWord *head)
+{
+    (void)fn;
+    PyValue *fn_slot = &_PyFrame_Slots(frame)[IR_B(head[0])];
+    _PyInterpreterFrame *child = _PyRop_PushPython(tstate, frame, fn_slot, head);
+    if (child == NULL) {
+        return PyValue_NULL;
+    }
+    return rop_run_pushed_child(tstate, frame, child);
+}
+
+/* Residual Python CALL_FUNCTION_EX helper for compiled traces: materializes
+ * *args and **kwargs, transfers ownership via _PyRop_PushPythonEx (retiring
+ * caller temporaries and closing the callargs tuple before entering the
+ * callee), and evaluates the child frame synchronously. */
+Py_NO_INLINE CALL_NO_STACK_PROTECTOR PyAPI_FUNC(PyValue)
+_PyRop_CallResidualPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            PyValueBorrow fn, const _PyIRWord *head)
+{
+    PyValue fo = PyValue_DUP(fn);
+    PyValue ko = _PyRop_HoldKwargs(frame, head);
+    PyValue tup = _PyRop_StarTuple(tstate, frame, PyValue_Borrow(fo), head);
+    if (PyValue_IsNull(tup)) {
+        PyValue_XCLOSE(ko);
+        PyValue_XCLOSE(fo);
+        _PyEval_rop_call_retire_operands(frame, head);
+        return PyValue_NULL;
+    }
+    /* Re-verify PythonTarget on the held callable in case StarTuple's
+     * __iter__/__getitem__ mutated the function's __code__ into a generator. */
+    if (!_PyRop_PythonTarget(tstate, frame, PyValue_Borrow(fo), head)) {
+        PyValue result = _PyRop_CallNativeEx(tstate, frame, fo, ko, tup, head);
+        _PyEval_rop_call_retire_operands(frame, head);
+        return result;
+    }
+    _PyFbCall shared_fb = {0};
+    PyValue *fn_slot = &_PyFrame_Slots(frame)[IR_B(head[0])];
+    _PyInterpreterFrame *child = _PyRop_PushPythonEx(
+        tstate, frame, fn_slot, fo, ko, tup, head, &shared_fb);
+    if (child == NULL) {
+        return PyValue_NULL;
+    }
+    return rop_run_pushed_child(tstate, frame, child);
+}
+
 /* Residual CALL_FUNCTION_EX helper for compiled traces: unpacks *args and **kwargs
  * and runs _PyValue_Call; on error retires temporary operands before returning
  * NULL so the trace can exit via _PyJIT_SNAP_RAISE. */

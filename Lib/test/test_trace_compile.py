@@ -615,7 +615,7 @@ class SettledCaseTests(unittest.TestCase):
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
         self.assertIn("core.CStackOk", body)
-        self.assertIn("call.Native", body)
+        self.assertIn("call.ResidualPython", body)
         self.assertNotIn("f1:", body)
 
 

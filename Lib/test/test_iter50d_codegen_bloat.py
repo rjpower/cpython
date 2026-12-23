@@ -164,8 +164,9 @@ stmt_call_retire_loop(2000)
         self.assertEqual(m["bench_b64_like"]["attr_loads"], 0)
         self.assertEqual(m["getattr_mod_loop"]["attr_loads"], 0)
 
-        # 4. Hot guard budget stays compact after dead-const and attr folding.
-        self.assertLessEqual(m["bench_b64_like"]["hot_guards"], 100)
+        # 4. Hot guard budget stays compact after dead-const and attr folding
+        #    (includes 4 val.Present guards paired with val.IsObject on call targets).
+        self.assertLessEqual(m["bench_b64_like"]["hot_guards"], 104)
 
 
 class TestIter50DCallDefaultsSoundness(unittest.TestCase):

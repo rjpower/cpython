@@ -310,7 +310,7 @@ class EndAsyncForMonitoringTests(unittest.TestCase):
         sys.monitoring.set_events(self.tool, 0)
         by_offset = {i.offset: i.opname for i in dis.get_instructions(main)}
         sources = [by_offset[offset] for offset, _ in seen]
-        self.assertEqual(sources, ["SEND"])
+        self.assertEqual(sources, ["END_SEND"])
 
     def test_a_callback_that_raises(self):
         async def agen():

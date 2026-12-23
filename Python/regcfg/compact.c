@@ -44,7 +44,6 @@ typedef struct {
     int ncanon_occ;         // canonical registers currently in occ[0 .. top - 1]
     int fresh0;             // cached _PyReg_FRESH0(cfg)
     int max_slots;          // cached interp->ceval.jit_config.regcfg_max_slots
-    int lenient;            // unreachable code, which never runs
     int has_canon_defs;     // whether current region defines any canonical param
     int take_built;         // 1 once take[] has been populated
     int occ_heap;           // 1 if occ is heap-allocated
@@ -155,7 +154,7 @@ occ_take(occupancy *o, int s, int v, const _PyRegOp *op)
     }
     RETURN_IF_ERROR(occ_reserve(o, s));
     int prev = o->occ[s];
-    if (prev >= 0 && prev != v && !o->lenient) {
+    if (prev >= 0 && prev != v) {
         PyErr_Format(PyExc_SystemError, "register allocation: two live "
                      "temporaries in slot %d (%d and %d) at line %d "
                      "(opcode %d)", s, prev, v,
@@ -297,7 +296,7 @@ static int
 assign(_PyRegCfg *cfg, occupancy *o, int v, int s, const _PyRegOp *op)
 {
     int *slot = &cfg->slot[_PyReg_INDEX(cfg, v)];
-    if (*slot >= 0 && *slot != s && !o->lenient) {
+    if (*slot >= 0 && *slot != s) {
         return slot_error(cfg, op, "a temporary in two slots");
     }
     *slot = s;
@@ -853,7 +852,7 @@ any_temp_output(const _PyRegCfg *cfg, const _PyRegOp *op,
 
 static inline void
 compact_update_ntemps_fallback(_PyRegCfg *cfg, const _PyRegOp *op,
-                               const _PyStackFormat *fmt, int nl, int lenient)
+                               const _PyStackFormat *fmt)
 {
     if (op->dst < 0 && !(op->flags & _PyReg_DISCARD) &&
         fmt->dst != _PyStack_NO_DST &&
@@ -865,17 +864,6 @@ compact_update_ntemps_fallback(_PyRegCfg *cfg, const _PyRegOp *op,
             if (fmt->roles[r] == _PyIR_ROLE_DST) {
                 cfg->ntemps = Py_MAX(cfg->ntemps, op->depth + fmt->dst + 1);
                 break;
-            }
-        }
-    }
-    if (lenient && op->nread > 0) {
-        const int *in = _PyReg_IN(cfg, op);
-        for (int k = 0; k < op->nread; k++) {
-            if (in[k] >= nl) {
-                int s = _PyRegCfg_Slot(cfg, in[k]);
-                if (s >= nl) {
-                    cfg->ntemps = Py_MAX(cfg->ntemps, s + 1 - nl);
-                }
             }
         }
     }
@@ -1013,7 +1001,7 @@ compact_op_slow(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op,
                 }
             }
         }
-        compact_update_ntemps_fallback(cfg, op, fmt, nl, o->lenient);
+        compact_update_ntemps_fallback(cfg, op, fmt);
     }
     if (op->nstage) {
         int lo = INT_MAX, hi = 0;
@@ -1145,8 +1133,8 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
          * TestBranch, StoreAttr, StoreSubscr, Resume, ...) and single-output
          * ops whose sole output is a local. */
         if (op->nout == 0 || (op->nout == 1 && out[0] < nl)) {
-            if (o->lenient || fmt->dst != _PyStack_NO_DST) {
-                compact_update_ntemps_fallback(cfg, op, fmt, nl, o->lenient);
+            if (fmt->dst != _PyStack_NO_DST) {
+                compact_update_ntemps_fallback(cfg, op, fmt);
             }
             return SUCCESS;
         }
@@ -1167,17 +1155,11 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op, int i)
             if (cur < 0) {
                 *slot_p = dst;
             }
-            else if (cur != dst && !o->lenient) {
+            else if (cur != dst) {
                 return slot_error(cfg, op, "a temporary in two slots");
-            }
-            else {
-                *slot_p = dst;
             }
             int rel = dst - nl;
             cfg->ntemps = Py_MAX(cfg->ntemps, rel + 1);
-            if (o->lenient) {
-                compact_update_ntemps_fallback(cfg, op, fmt, nl, 1);
-            }
             if (op->dst >= 0 || (op->flags & (_PyReg_JUMP_OUTPUT | _PyReg_DISCARD))) {
                 return SUCCESS;
             }
@@ -1485,7 +1467,6 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
     for (int b = 0; b < cfg->nblocks && err == SUCCESS; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
         cfg->ntemps = Py_MAX(cfg->ntemps, blk->startdepth);
-        o.lenient = !blk->reachable;
         if (!blk->continued) {
             // The parameters that the region defines, in op order
             int last = b;

@@ -518,6 +518,30 @@ mj_dom_alloc_branch_table(MJMethod *m, const MJDomTree *dt,
     *out_br_out = arr;
 }
 
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+/* Verify no block consuming cross-block facts (including synthetic
+ * py_word == -1 LICM preheaders) remains an unguarded external entry. */
+static void
+mj_dom_assert_no_unguarded_ext_entries(const MJMethod *m, const MJDomTree *dt,
+                                       const MJDomFacts *in_f,
+                                       const MJDomInitSet *init_in,
+                                       const uint8_t *used_cross,
+                                       const MJFcMap *fc)
+{
+    for (uint32_t bi = 0; bi < dt->nb; bi++) {
+        int is_fc_r = (fc->is_fc_ret != NULL && fc->is_fc_ret[bi]);
+        int rejoin_ok = !dt->is_cold_rejoin[bi] ||
+            (dt->cold_rejoin_safe != NULL && dt->cold_rejoin_safe[bi]);
+        if (used_cross[bi] && !dt->is_must_ext[bi] && !is_fc_r &&
+            rejoin_ok &&
+            (!_PyMethodOpt_DomFactsEmpty(&in_f[bi]) || init_in[bi].n != 0))
+        {
+            assert(mj_cfg_entry_kind(m, (int32_t)bi) == MJ_ENTRY_INTERNAL);
+        }
+    }
+}
+#endif
+
 int
 _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
 {
@@ -738,6 +762,10 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                                        &fc, fc_has_ext)) {
             cfg_changed = 1;
         }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+        mj_dom_assert_no_unguarded_ext_entries(m, &dt, in_f, init_in,
+                                              used_cross, &fc);
+#endif
     }
     if (newly_allocated_epoch) {
         if (mj_dom_seed_entry_epochs(m, &dt, fc_has_ext, (uint16_t)epoch_slot) < 0) {

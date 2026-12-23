@@ -153,6 +153,7 @@ typedef struct {
     const _PyCodeExec *callee_exec;
     uint32_t call_w;
     uint32_t ret_w;
+    uint32_t origin_cw;
     uint32_t resume_cw;
     uint32_t raise_entry;
     uint16_t return_slot;

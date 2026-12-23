@@ -133,6 +133,12 @@ typedef struct {
     uint16_t commit_ret_slot;
 } MJInlinePlan;
 
+typedef struct {
+    uint32_t origin_cw;
+    uint32_t resume_cw;
+    int32_t  bid;
+} MJMatDrainEntry;
+
 typedef struct MJInlineCtx {
     MJMethod *m;
     MJInlinePlan *plan;
@@ -156,6 +162,9 @@ typedef struct MJInlineCtx {
     int32_t word_bid[MJ_INLINE_MAX_WORDS];
     int32_t mat_resume_bid[MJ_INLINE_MAX_WORDS];
     int32_t mat_miss_bid[MJ_INLINE_MAX_WORDS];
+    MJMatDrainEntry *mat_drains;
+    uint16_t nmat_drains;
+    uint16_t mat_drains_cap;
 
     _PyJitRef vslot[MJ_INLINE_MAX_SLOTS];
     int16_t vslot_tpl[MJ_INLINE_MAX_SLOTS];
@@ -331,11 +340,17 @@ extern _PyJitRef _PyMethodInline_ReadVSlot(MJInlineCtx *ic, MJBlockEmit *be,
                                            int slot);
 extern void _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be,
                                        int slot, _PyJitRef val);
-extern int32_t _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t cw,
+extern int32_t _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
+                                           uint32_t resume_cw,
                                            uint32_t raise_entry,
                                            uint8_t extra_flags);
 extern int32_t _PyMethodInline_GetMatResume(MJInlineCtx *ic, uint32_t cw,
                                             int is_miss);
+extern int32_t _PyMethodInline_GetMatDrain(MJInlineCtx *ic, uint32_t origin_cw,
+                                           uint32_t resume_cw);
+extern int _PyMethodInline_EmitDrainGuard(MJInlineCtx *ic, MJBlockEmit *be,
+                                          uint32_t origin_cw,
+                                          uint32_t resume_cw);
 extern int32_t _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be,
                                           uint32_t cw);
 extern int _PyMethodInline_GuardUncounted(MJInlineCtx *ic, MJBlockEmit *be,

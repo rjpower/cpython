@@ -46,6 +46,23 @@ _PyFunction_IsVersionValid(uint32_t version)
     return version >= FUNC_VERSION_FIRST_VALID;
 }
 
+/* Validated PyFunctionObject.func_version (>= FUNC_VERSION_FIRST_VALID).
+ * Prevents sentinel versions (0 = UNSET, 1 = CLEARED) from reaching JIT
+ * specialization guards or inline plans. */
+typedef struct {
+    uint32_t value;
+} JitFunctionVersion;
+
+static inline int
+jit_function_version(uint32_t raw, JitFunctionVersion *out)
+{
+    if (!_PyFunction_IsVersionValid(raw)) {
+        return 0;
+    }
+    out->value = raw;
+    return 1;
+}
+
 // Exported for external JIT support
 PyAPI_FUNC(uint32_t) _PyFunction_GetVersionForCurrentState(PyFunctionObject *func);
 PyAPI_FUNC(void) _PyFunction_SetVersion(PyFunctionObject *func, uint32_t version);

@@ -26,6 +26,7 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "lower.h"
+#include "retire.h"
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
 
@@ -1207,47 +1208,20 @@ viter_emit_zip2_header(MJMethod *m, int vid, const MJVirtualIterLoop *vl,
                                pub_bid, exhaust2_bid, fail2_bid) < 0) {
         return -1;
     }
-    /* Match CPython's zip_next exhaustion teardown order:
-     * - step1 exhausted (len(xs) <= len(ys)): it0 drops xs before zip_dealloc
-     *   drops it1's ys.
-     * - step2 exhausted (len(xs) > len(ys)): it1 drops ys, then zip_next
-     *   closes the fetched xs element e0, then zip_dealloc drops it0's xs.
-     * Extract owned refs to both sequences before closing the capture tuple so
-     * tuple_dealloc's reverse-index teardown cannot invert xs/ys order. */
+    /* Match CPython's zip_next exhaustion teardown order via retire.h. */
     _PyMethodJit_BeInit(&be, m, exhaust1_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef zw1 = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
-    _PyJitRef pv1 = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
-    _PyJitRef po1 = mj_emit_node(&be, _PyJitB_val_AsObject(pv1), _PyJIT_REP_PTR);
-    _PyJitRef s0_1 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadFieldIndexed(
-        &be, po1, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 0),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
-    _PyJitRef s1_1 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadFieldIndexed(
-        &be, po1, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
-    _PyMethodJit_BeStoreHome(&be, vl->it_slot, zw1);
-    _PyMethodJit_BeStoreHome(&be, vl->cur_slot, zw1);
-    _PyMethodJit_BeClose(&be, pv1);
-    _PyMethodJit_BeClose(&be, s0_1);
-    _PyMethodJit_BeClose(&be, s1_1);
+    if (mj_retire_zip2_first(&be, vl->it_slot, vl->cur_slot) < 0) {
+        return -1;
+    }
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = vl->done_bid;
 
     _PyMethodJit_BeInit(&be, m, exhaust2_bid, hc->w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef zw2 = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
-    _PyJitRef pv2 = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
-    _PyJitRef po2 = mj_emit_node(&be, _PyJitB_val_AsObject(pv2), _PyJIT_REP_PTR);
-    _PyJitRef s0_2 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadFieldIndexed(
-        &be, po2, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 0),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
-    _PyJitRef s1_2 = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadFieldIndexed(
-        &be, po2, _PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, 1),
-        _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD));
-    _PyMethodJit_BeStoreHome(&be, vl->it_slot, zw2);
-    _PyMethodJit_BeStoreHome(&be, vl->cur_slot, zw2);
-    _PyMethodJit_BeClose(&be, pv2);
-    _PyMethodJit_BeClose(&be, s1_2);
-    _PyMethodJit_BeClose(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->e0_tpl), _PyJIT_REP_WORD));
-    _PyMethodJit_BeClose(&be, s0_2);
+    if (mj_retire_zip2_second(&be, vl->it_slot, vl->cur_slot,
+                              (uint16_t)hc->e0_tpl) < 0)
+    {
+        return -1;
+    }
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = vl->done_bid;
 

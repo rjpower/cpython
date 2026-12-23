@@ -300,6 +300,75 @@ resolve_next_locations(_PyRegCfg *cfg)
     }
 }
 
+/* Compact unreachable blocks and their pre-translation ops out of cfg right
+ * after depth computation so later translation, passes, compaction, and
+ * assembly never see dead blocks.  Preserves relative order of reachable
+ * blocks (keeping fallthrough and continued chains adjacent) and remaps
+ * target/except block indices on all surviving ops. */
+int
+_PyRegPass_DropUnreachable(_PyRegCfg *cfg)
+{
+    int n = cfg->nblocks;
+    int new_n = 0;
+    for (int b = 0; b < n; b++) {
+        if (cfg->blocks[b].reachable) {
+            new_n++;
+        }
+    }
+    if (new_n == n) {
+        return SUCCESS;
+    }
+    int map_buf[128];
+    int *map = n <= 128 ? map_buf : PyMem_Malloc((size_t)n * sizeof(int));
+    if (map == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    int next_b = 0;
+    for (int b = 0; b < n; b++) {
+        map[b] = cfg->blocks[b].reachable ? next_b++ : -1;
+    }
+    int new_nops = 0;
+    for (int b = 0; b < n; b++) {
+        if (!cfg->blocks[b].reachable) {
+            continue;
+        }
+        _PyRegBlock blk = cfg->blocks[b];
+        int dst_b = map[b];
+        int old_start = blk.start;
+        int count = blk.end - old_start;
+        if (count > 0 && new_nops != old_start) {
+            memmove(&cfg->ops[new_nops], &cfg->ops[old_start],
+                    (size_t)count * sizeof(_PyRegOp));
+            memmove(&cfg->op_cold[new_nops], &cfg->op_cold[old_start],
+                    (size_t)count * sizeof(_PyRegOpCold));
+        }
+        blk.start = new_nops;
+        blk.end = new_nops + count;
+        for (int i = blk.start; i < blk.end; i++) {
+            _PyRegOp *op = &cfg->ops[i];
+            if (op->target >= 0) {
+                assert(op->target < n && map[op->target] >= 0);
+                op->target = map[op->target];
+            }
+            if (op->except >= 0) {
+                assert(op->except < n && map[op->except] >= 0);
+                op->except = map[op->except];
+            }
+        }
+        assert(!blk.falls_through || (b + 1 < n && map[b + 1] == dst_b + 1));
+        assert(!blk.continued || (b > 0 && map[b - 1] == dst_b - 1));
+        cfg->blocks[dst_b] = blk;
+        new_nops += count;
+    }
+    cfg->nblocks = new_n;
+    cfg->nops = new_nops;
+    if (map != map_buf) {
+        PyMem_Free(map);
+    }
+    return SUCCESS;
+}
+
 /* The translator.
  *
  * Stack ops are transport: their meaning lives in the rules below, which
@@ -1629,6 +1698,7 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
 {
     RETURN_IF_ERROR(mark_blocks(cfg));
     resolve_next_locations(cfg);
+    RETURN_IF_ERROR(_PyRegPass_DropUnreachable(cfg));
     RegTrStackBuf sbuf;
     memset(sbuf.held, 0, sizeof(sbuf.held));
     memset(sbuf.free_since, -1, sizeof(sbuf.free_since));
@@ -1691,11 +1761,7 @@ _PyRegCfg_Translate(_PyRegCfg *cfg)
     int err = SUCCESS;
     for (int b = 0; b < n && err == SUCCESS; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->reachable) {
-            blk->start = t.nops;
-            blk->end = t.nops;
-            continue;
-        }
+        assert(blk->reachable);
         int start = range[2 * b], end = range[2 * b + 1];
         if (!blk->continued) {
             t.region_op = t.nops;
@@ -2108,9 +2174,6 @@ scope_run_worklist(const _PyRegCfg *cfg, const _PyIRWord *words,
         wl_head = (wl_head + 1) % wl_cap;
         in_wl[b] = 0;
         const _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->reachable) {
-            continue;
-        }
         ScopeState cur = block_in[b];
         int fell_through = 1;
         for (int i = blk->start; i < blk->end; i++) {
@@ -2200,7 +2263,7 @@ scope_emit_fragments(const _PyRegCfg *cfg, const _PyIRWord *words, int nwords,
     int overflow = 0;
     for (int b = 0; b < cfg->nblocks && !overflow; b++) {
         const _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->reachable || !block_in[b].reached) {
+        if (!block_in[b].reached) {
             continue;
         }
         uint8_t cflag = blk->is_handler ? _PyIR_SCOPE_F_CLEANUP : 0;
@@ -2329,9 +2392,6 @@ _PyRegCfg_BuildScopes(const _PyRegCfg *cfg, const _PyIRWord *words,
     int nsaves = 0;
     for (int b = 0; b < cfg->nblocks; b++) {
         const _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->reachable) {
-            continue;
-        }
         for (int i = blk->start; i < blk->end; i++) {
             const _PyRegOp *op = &cfg->ops[i];
             if (op->opcode == ROP_OP_SaveLocal_Take && op->nwords > 0) {
@@ -2375,9 +2435,6 @@ _PyRegCfg_BuildScopes(const _PyRegCfg *cfg, const _PyIRWord *words,
     int si = 0;
     for (int b = 0; b < cfg->nblocks; b++) {
         const _PyRegBlock *blk = &cfg->blocks[b];
-        if (!blk->reachable) {
-            continue;
-        }
         for (int i = blk->start; i < blk->end; i++) {
             const _PyRegOp *op = &cfg->ops[i];
             if (op->opcode == ROP_OP_SaveLocal_Take && op->nwords > 0) {

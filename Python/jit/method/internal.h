@@ -1832,7 +1832,8 @@ mj_cfg_transfer_viter_divert(MJMethod *m, uint32_t src_bid, uint32_t dst_bid)
     _PyMethodCfg_TransferViterDivert(m, src_bid, dst_bid);
 }
 
-/* Canonical CFG reachability views (passes/cfg.c).
+/* Canonical CFG reachability views and external-entry classification
+ * (passes/cfg.c).
  * MJ_REACH_ALL seeds from every external entry (mj_word_is_ext_entry) and
  * traverses all CFG edges (succ, guard, aux).
  * MJ_REACH_HOT seeds from non-cold external entries and traverses non-cold
@@ -1842,13 +1843,61 @@ typedef enum {
     MJ_REACH_HOT = 1,
 } MJReachView;
 
+typedef enum {
+    MJ_ENTRY_INTERNAL         = 0, /* unreachable directly from external word dispatch */
+    MJ_ENTRY_EXTERNAL         = 1, /* live external word entry (including synthetic preheaders) */
+    MJ_ENTRY_GUARDED_EXTERNAL = 2, /* cold guard adapter wrapping an internal optimized body */
+} MJEntryKind;
+
+/* Stack-local edge-transition builder enforcing ordered origin_cw publication,
+ * pending-finalizer guard emission, materialization, and active viter/lease
+ * exit sealing across inliner and PEA drain paths. */
+typedef struct {
+    uint32_t viters;
+    uint32_t leases;
+} MJActiveRegions;
+
+typedef enum {
+    MJ_EDGE_CONTINUE    = 0,
+    MJ_EDGE_INTERPRET   = 1,
+    MJ_EDGE_MATERIALIZE = 2,
+    MJ_EDGE_RAISE       = 3,
+    MJ_EDGE_OBSERVER    = 4,
+} MJTransitionKind;
+
+enum {
+    MJ_TR_OBL_NODRAIN_CLOSE = 1u << 0,
+    MJ_TR_OBL_CHECK_SWITCH  = 1u << 1,
+    MJ_TR_OBL_INLINE_DRAIN  = 1u << 2,
+};
+
+typedef struct {
+    int32_t          from_bid;
+    uint32_t         origin_cw;
+    uint32_t         resume_cw;
+    MJActiveRegions  active;
+    MJTransitionKind kind;
+    uint8_t          obligations;
+    int32_t          cold_bid;
+    int32_t          cont_bid;
+} MJTransition;
+
 extern int _PyMethodCfg_WordIsExtEntry(const MJMethod *m, uint32_t w);
 extern int32_t _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, uint32_t bid);
+extern MJEntryKind _PyMethodCfg_EntryKind(const MJMethod *m, int32_t bid);
 extern int _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid);
 extern void _PyMethodCfg_CollectExtEntries(const MJMethod *m, uint8_t *out_ext,
                                            uint32_t nb);
 extern void _PyMethodCfg_ComputeReachable(const MJMethod *m, MJReachView view,
                                           uint8_t *out_reach, uint32_t *bfs_q);
+extern int _PyMethodCfg_TransitionBegin(const MJMethod *m, int32_t from_bid,
+                                        uint32_t origin_cw, uint32_t resume_cw,
+                                        MJTransitionKind kind, MJTransition *out);
+extern int _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr);
+extern int _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap,
+                                         int check_switch);
+extern int _PyMethodCfg_EmitInlineDrainIR(const MJMethod *m, _PyJitIR *ir,
+                                          uint32_t origin_cw);
 
 static inline int
 mj_word_is_ext_entry(const MJMethod *m, uint32_t w)
@@ -1860,6 +1909,27 @@ static inline int32_t
 mj_cfg_entry_word_of_block(const MJMethod *m, uint32_t bid)
 {
     return _PyMethodCfg_EntryWordOfBlock(m, bid);
+}
+
+static inline MJEntryKind
+mj_cfg_entry_kind(const MJMethod *m, int32_t bid)
+{
+    return _PyMethodCfg_EntryKind(m, bid);
+}
+
+static inline int
+mj_transition_begin(const MJMethod *m, int32_t from_bid,
+                    uint32_t origin_cw, uint32_t resume_cw,
+                    MJTransitionKind kind, MJTransition *out)
+{
+    return _PyMethodCfg_TransitionBegin(m, from_bid, origin_cw, resume_cw,
+                                        kind, out);
+}
+
+static inline int
+mj_transition_finish(MJBlockEmit *be, MJTransition *tr)
+{
+    return _PyMethodCfg_TransitionFinish(be, tr);
 }
 
 static inline int

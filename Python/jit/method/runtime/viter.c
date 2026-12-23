@@ -12,6 +12,7 @@
 #include "pycore_jit_memory.h"
 #include "pycore_enumobject.h"
 #include "pycore_global_objects.h"
+#include "pycore_iterobject.h"
 #include "pycore_list.h"
 #include "pycore_object.h"
 #include "pycore_range.h"
@@ -67,47 +68,6 @@ _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
         dst[i] = src[i];
     }
     return PyValue_FromObjectSteal(tup);
-}
-
-typedef struct {
-    Py_ssize_t seen;
-    PyObject *result_tuple;
-} MJZipResultFind;
-
-static int
-mj_viter_find_zip_result_cb(PyObject *op, void *arg)
-{
-    MJZipResultFind *ctx = (MJZipResultFind *)arg;
-    ctx->seen++;
-    /* zip_traverse visits lz->ittuple first, then lz->result. */
-    if (ctx->seen == 2 && PyTuple_CheckExact(op) &&
-        PyTuple_GET_SIZE(op) == 2 && _PyObject_IsUniquelyReferenced(op))
-    {
-        ctx->result_tuple = op;
-    }
-    return 0;
-}
-
-/* Populate a freshly-created zip object's internal recycled result pair so
- * materialized virtual zip iterators retain the current iteration's yielded
- * pair until the next zip_next() or zip_dealloc(), matching CPython. */
-static void
-mj_viter_set_zip_result(PyObject *zip_obj, PyValueBorrow v0, PyValueBorrow v1)
-{
-    assert(Py_IS_TYPE(zip_obj, &PyZip_Type));
-    traverseproc trav = Py_TYPE(zip_obj)->tp_traverse;
-    if (trav == NULL) {
-        return;
-    }
-    MJZipResultFind ctx = { .seen = 0, .result_tuple = NULL };
-    (void)trav(zip_obj, mj_viter_find_zip_result_cb, &ctx);
-    PyObject *res = ctx.result_tuple;
-    if (res == NULL) {
-        return;
-    }
-    _PyTuple_ReplaceTakeValue(res, 0, PyValue_DUP(v0));
-    _PyTuple_ReplaceTakeValue(res, 1, PyValue_DUP(v1));
-    _PyTuple_RecycleAfterFill(res);
 }
 
 /* Populate a freshly-created enumerate object's internal recycled result pair
@@ -278,14 +238,14 @@ _PyMethodRuntime_ViterMaterializeZip2(PyValueBorrow pair_v, const PyValue *args,
         PyValueBorrow v0 = PyValue_Borrow(args[1]);
         PyValueBorrow v1 = PyValue_Borrow(args[2]);
         if (!PyValue_IsNull(v0) && !PyValue_IsNull(v1)) {
-            mj_viter_set_zip_result(PyValue_AsKnownObjectBorrow(res), v0, v1);
+            _PyZip_RestoreResult(PyValue_AsKnownObjectBorrow(res), v0, v1);
         }
         else if (!PyValue_IsNull(v0) && PyValue_IsNull(v1) &&
                  PyValue_IsObject(v0))
         {
             PyObject *tup = PyValue_AsKnownObjectBorrow(v0);
             if (PyTuple_CheckExact(tup) && PyTuple_GET_SIZE(tup) == 2) {
-                mj_viter_set_zip_result(
+                _PyZip_RestoreResult(
                     PyValue_AsKnownObjectBorrow(res),
                     PyTuple_GET_VALUE(tup, 0), PyTuple_GET_VALUE(tup, 1));
             }

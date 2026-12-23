@@ -15,6 +15,7 @@
  */
 
 #include "Python.h"
+#include "pycore_ceval.h"           // _PY_FINALIZERS_PENDING_BIT, _PY_EVAL_LOOP_SWITCH_BIT
 #include "pycore_ir_outcomes.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 
@@ -1795,11 +1796,219 @@ _PyMethodCfg_EntryWordOfBlock(const MJMethod *m, uint32_t bid)
     return -1;
 }
 
+MJEntryKind
+_PyMethodCfg_EntryKind(const MJMethod *m, int32_t bid)
+{
+    if (bid < 0 || (uint32_t)bid >= m->nblocks) {
+        return MJ_ENTRY_INTERNAL;
+    }
+    int32_t w = _PyMethodCfg_EntryWordOfBlock(m, (uint32_t)bid);
+    if (w < 0 || !_PyMethodCfg_WordIsExtEntry(m, (uint32_t)w)) {
+        return MJ_ENTRY_INTERNAL;
+    }
+    const MJBlock *b = &m->blocks[bid];
+    if (b->is_cold && b->py_word < 0 && b->term == MJ_TERM_JUMP &&
+        b->succ[0] >= 0 && (uint32_t)b->succ[0] < m->nblocks &&
+        m->blocks[b->succ[0]].no_ext_entry)
+    {
+        return MJ_ENTRY_GUARDED_EXTERNAL;
+    }
+    return MJ_ENTRY_EXTERNAL;
+}
+
 int
 _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid)
 {
-    int32_t w = _PyMethodCfg_EntryWordOfBlock(m, bid);
-    return (w >= 0) && _PyMethodCfg_WordIsExtEntry(m, (uint32_t)w);
+    return _PyMethodCfg_EntryKind(m, (int32_t)bid) != MJ_ENTRY_INTERNAL;
+}
+
+/* ---- Stack-local edge-transition builder (MJTransition) ---- */
+
+int
+_PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
+{
+    int64_t mask_val = (int64_t)_PY_FINALIZERS_PENDING_BIT;
+    if (check_switch) {
+        mask_val |= (int64_t)_PY_EVAL_LOOP_SWITCH_BIT;
+    }
+    _PyJitIns ti = {
+        .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    _PyJitRef ts = _PyJitIR_Emit(ir, &ti, NULL);
+    _PyJitIns ld = {
+        .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_I64, .nargs = 1,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_Thread_eval_breaker,
+        .imm = -1,
+    };
+    _PyJitRef brk = _PyJitIR_Emit(ir, &ld, &ts);
+    _PyJitIns mi = {
+        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+        .imm = mask_val,
+    };
+    _PyJitRef mask = _PyJitIR_Emit(ir, &mi, NULL);
+    _PyJitRef aa[2] = {brk, mask};
+    _PyJitIns ai = {
+        .op = _PyJIT_OP_arith_And, .rep = _PyJIT_REP_I64, .nargs = 2,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    _PyJitRef bits = _PyJitIR_Emit(ir, &ai, aa);
+    _PyJitIns zi = {
+        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+        .imm = 0,
+    };
+    _PyJitRef z = _PyJitIR_Emit(ir, &zi, NULL);
+    _PyJitRef ea[2] = {bits, z};
+    _PyJitIns ei = {
+        .op = _PyJIT_OP_arith_Eq, .rep = _PyJIT_REP_BOOL, .nargs = 2,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    _PyJitRef eq = _PyJitIR_Emit(ir, &ei, ea);
+    _PyJitIns gi = {
+        .op = _PyJIT_OP_core_Guard, .rep = _PyJIT_REP_NONE, .nargs = 1,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = snap, .field = _PyJIT_FIELD_COUNT,
+    };
+    _PyJitIR_Emit(ir, &gi, &eq);
+    return ir->error ? -1 : 0;
+}
+
+int
+_PyMethodCfg_EmitInlineDrainIR(const MJMethod *m, _PyJitIR *ir,
+                               uint32_t origin_cw)
+{
+    if (origin_cw < m->nwords) {
+        _PyJitIns fr_ins = {
+            .op = _PyJIT_OP_core_Frame, .rep = _PyJIT_REP_PTR,
+            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+        };
+        _PyJitRef fr = _PyJitIR_Emit(ir, &fr_ins, NULL);
+        _PyJitIns ip_ci = {
+            .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_PTR,
+            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+            .imm = (int64_t)(uintptr_t)&m->words[origin_cw],
+        };
+        _PyJitRef ip = _PyJitIR_Emit(ir, &ip_ci, NULL);
+        _PyJitRef sa[2] = {fr, ip};
+        _PyJitIns ip_st = {
+            .op = _PyJIT_OP_frame_WriteHdr, .rep = _PyJIT_REP_NONE,
+            .nargs = 2, .own = _PyJIT_OWN_NONE,
+            .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+            .field = _PyJIT_FIELD_Frame_instr_ptr, .imm = -1,
+        };
+        (void)_PyJitIR_Emit(ir, &ip_st, sa);
+    }
+    _PyJitIns ts_ins = {
+        .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    _PyJitRef ts = _PyJitIR_Emit(ir, &ts_ins, NULL);
+    _PyJitIns dr = {
+        .op = _PyJIT_OP_frame_DrainFinalizers,
+        .rep = _PyJIT_REP_NONE, .nargs = 1,
+        .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+        .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+    };
+    (void)_PyJitIR_Emit(ir, &dr, &ts);
+    return ir->error ? -1 : 0;
+}
+
+int
+_PyMethodCfg_TransitionBegin(const MJMethod *m, int32_t from_bid,
+                             uint32_t origin_cw, uint32_t resume_cw,
+                             MJTransitionKind kind, MJTransition *out)
+{
+    if (from_bid < 0 || (uint32_t)from_bid >= m->nblocks) {
+        return -1;
+    }
+    out->from_bid = from_bid;
+    out->origin_cw = origin_cw;
+    out->resume_cw = resume_cw;
+    out->active.viters = _PyMethodCfg_BlockViterMask(m, from_bid);
+    out->active.leases = _PyMethodCfg_BlockLeaseMask(m, from_bid);
+    out->kind = kind;
+    out->obligations = 0;
+    out->cold_bid = -1;
+    out->cont_bid = -1;
+    return 0;
+}
+
+int
+_PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr)
+{
+    MJMethod *m = be->m;
+    if (tr->kind == MJ_EDGE_MATERIALIZE) {
+        if ((tr->obligations & MJ_TR_OBL_NODRAIN_CLOSE) != 0) {
+            if (tr->cold_bid < 0) {
+                return -1;
+            }
+            int64_t mask_val = (int64_t)_PY_FINALIZERS_PENDING_BIT;
+            if ((tr->obligations & MJ_TR_OBL_CHECK_SWITCH) != 0) {
+                mask_val |= (int64_t)_PY_EVAL_LOOP_SWITCH_BIT;
+            }
+            _PyJitRef tstate = _PyMethodJit_BeThread(be);
+            _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+                be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+            _PyJitRef bits = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64, brk,
+                _PyMethodJit_BeConst(be, _PyJIT_REP_I64, mask_val));
+            _PyJitRef eq0 = _PyMethodJit_BeEmitBinop(
+                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, bits,
+                _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+            if (_PyMethodJit_BeEmitGuard(be, eq0, tr->cold_bid) < 0) {
+                return -1;
+            }
+        }
+        if (tr->cont_bid >= 0) {
+            _PyMethodCfg_SetJump(m, be->bid, tr->cont_bid);
+        }
+        return m->failed ? -1 : 0;
+    }
+
+    if (tr->kind == MJ_EDGE_INTERPRET) {
+        if (tr->origin_cw >= m->nwords || tr->resume_cw >= m->nwords) {
+            return -1;
+        }
+        if ((tr->obligations & MJ_TR_OBL_INLINE_DRAIN) != 0) {
+            return _PyMethodCfg_EmitInlineDrainIR(
+                m, m->blocks[be->bid].ir, tr->origin_cw);
+        }
+        int32_t interp_bid = _PyMethodCfg_GetInterpretBlock(m, tr->resume_cw);
+        int32_t drain_bid = _PyMethodCfg_AddBlockInRegion(
+            m, -1, 1, tr->active.viters, tr->active.leases);
+        if (interp_bid < 0 || drain_bid < 0) {
+            return -1;
+        }
+        int32_t exit_bid = _PyMethodCfg_SealExitForMasks(
+            m, interp_bid, tr->active.viters, tr->active.leases);
+        if (exit_bid < 0) {
+            return -1;
+        }
+        if (_PyMethodCfg_EmitInlineDrainIR(
+                m, m->blocks[drain_bid].ir, tr->origin_cw) < 0)
+        {
+            return -1;
+        }
+        _PyMethodCfg_SetJump(m, drain_bid, exit_bid);
+        tr->cold_bid = drain_bid;
+        return m->failed ? -1 : 0;
+    }
+
+    if (tr->cont_bid >= 0) {
+        _PyMethodCfg_SetJump(m, be->bid, tr->cont_bid);
+    }
+    return m->failed ? -1 : 0;
 }
 
 void

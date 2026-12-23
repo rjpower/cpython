@@ -2743,7 +2743,20 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                 MJ_VERIFY_CHECK(eb >= 0 && (uint32_t)eb < nb,
                                 "lowered EBB head w%u has invalid entry_block=%d (nblocks=%u)",
                                 w, eb, nb);
-                if (mj_word_is_ext_entry(m, w) && !reach[eb]) {
+                MJEntryKind ek = mj_cfg_entry_kind(m, eb);
+                int is_ext = mj_word_is_ext_entry(m, w);
+                MJ_VERIFY_CHECK((ek != MJ_ENTRY_INTERNAL) == (is_ext != 0),
+                                "w%u entry B%d entry_kind=%d disagrees with word_is_ext_entry=%d",
+                                w, eb, (int)ek, is_ext);
+                if (ek == MJ_ENTRY_GUARDED_EXTERNAL) {
+                    const MJBlock *gb = &m->blocks[eb];
+                    MJ_VERIFY_CHECK(gb->term == MJ_TERM_JUMP &&
+                                    gb->succ[0] >= 0 && (uint32_t)gb->succ[0] < nb &&
+                                    m->blocks[gb->succ[0]].no_ext_entry,
+                                    "guarded external entry B%d for w%u must jump to sealed target",
+                                    eb, w);
+                }
+                if (ek != MJ_ENTRY_INTERNAL && !reach[eb]) {
                     reach[eb] = 1;
                     q[qt++] = (uint32_t)eb;
                 }

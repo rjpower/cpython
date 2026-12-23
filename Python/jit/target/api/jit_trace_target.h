@@ -39,6 +39,7 @@ extern "C" {
 
 struct _PyTraceEntry;
 struct _PyTraceManager;
+struct JitUnitAnnot;
 
 /* The header of a compiled trace, which the backend embeds.  entry is a
  * Py_IR_TAIL_CC function at offset 0 (matched by _PyTrace_Entry() in
@@ -176,6 +177,7 @@ typedef struct _PyCompiledTrace {
     uint32_t window_exits;
     uint8_t stress;         // the _PyTraceMode it was compiled under
     _PyTraceStress *stress_state;
+    struct JitUnitAnnot *annot; // opt-in native annotations (NULL unless PYTHON_JIT_ANNOTATE=1)
     char name[];            // "py::trace:<qualname>:<filename>:<word>"
 } _PyCompiledTrace;
 
@@ -184,6 +186,7 @@ PyAPI_FUNC(_PyCompiledTrace *) _PyTrace_Compile(const _PyJitIR *ir,
                                                 PyCodeObject *root,
                                                 uint32_t anchor);
 PyAPI_FUNC(void) _PyCompiledTrace_Free(_PyCompiledTrace *trace);
+PyAPI_FUNC(PyObject *) _PyTrace_UnitAnnotations(const _PyCompiledTrace *trace);
 
 /* Requested stress mode & accounting hooks (Python/jit/trace/manager.c, policy.c) */
 PyAPI_FUNC(_PyTraceMode) _PyTrace_RequestedMode(void);

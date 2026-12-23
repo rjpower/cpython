@@ -6480,6 +6480,64 @@ trace_unit_bytes(PyObject *self, PyObject *args)
     return trace_bytes_dict(best->trace, best->word, 1);
 }
 
+/* trace_unit_annotations(code[, word]) -> dict of native code-to-source
+ * annotations for the linked Trace-JIT root (when PYTHON_JIT_ANNOTATE=1),
+ * or None if not annotated or no trace is linked. */
+static PyObject *
+trace_unit_annotations(PyObject *self, PyObject *args)
+{
+    PyObject *code;
+    unsigned int word = 0;
+    int has_word = (PyTuple_GET_SIZE(args) >= 2);
+    if (has_word) {
+        if (!PyArg_ParseTuple(args, "O!I", &PyCode_Type, &code, &word)) {
+            return NULL;
+        }
+    }
+    else {
+        if (!PyArg_ParseTuple(args, "O!", &PyCode_Type, &code)) {
+            return NULL;
+        }
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    _PyTraceEntry *best = NULL;
+    if (has_word) {
+        _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, word);
+        if (entry != NULL && entry->trace != NULL && entry->linked) {
+            best = entry;
+        }
+    }
+    else {
+        _PyTraceManager *mgr = interp->ceval.trace;
+        uint64_t best_iters = 0;
+        for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+            for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+                if (e->exec != exec || e->trace == NULL || !e->linked) {
+                    continue;
+                }
+                const _PyCompiledTrace *ct = (const _PyCompiledTrace *)e->trace;
+                uint64_t iters = (ct->iterations != NULL)
+                    ? (uint64_t)(uint32_t)ct->iterations->count : 0;
+                if (best == NULL ||
+                    iters > best_iters ||
+                    (iters == best_iters && e->word < best->word))
+                {
+                    best = e;
+                    best_iters = iters;
+                }
+            }
+        }
+    }
+    if (best == NULL || best->trace == NULL) {
+        Py_RETURN_NONE;
+    }
+    return _PyTrace_UnitAnnotations((const _PyCompiledTrace *)best->trace);
+}
+
 /* trace_side_info(code, word) -> the tree of the trace linked at the
  * backedge word of code, root first: per trace its depth, the word it
  * starts at, its exits, its root's header passes and its code bytes; or None */
@@ -6709,7 +6767,8 @@ trace_residual(PyObject *self, PyObject *args)
     {"trace_unlink", trace_unlink, METH_VARARGS}, \
     {"trace_reclaim", trace_reclaim, METH_NOARGS}, \
     {"trace_residual", trace_residual, METH_VARARGS}, \
-    {"trace_unit_bytes", trace_unit_bytes, METH_VARARGS},
+    {"trace_unit_bytes", trace_unit_bytes, METH_VARARGS}, \
+    {"trace_unit_annotations", trace_unit_annotations, METH_VARARGS},
 #else
 #define TRACE_TEST_METHODS
 #endif

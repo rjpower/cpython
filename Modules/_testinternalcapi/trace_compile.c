@@ -9,6 +9,9 @@
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "jit_trace.h"
 #include "jit_ir.h"
+#include "jit_loc.h"
+#include "jit_rewrite.h"
+#include "jit_annot.h"
 #include "jit_zone.h"
 
 #if _Py_TRACE_RECORDING
@@ -476,7 +479,7 @@ trace_compile_last_in(_PyJitZone *zone, PyObject *module, PyObject *args)
         Py_RETURN_NONE;
     }
     char why[256];
-    _PyJitIR *ir = _PyTrace_CompileLog(zone, log, why, sizeof(why));
+    _PyJitIR *ir = _PyTrace_CompileLogEx(zone, log, full, why, sizeof(why));
     if (ir == NULL) {
         return Py_BuildValue("{s:O,s:s,s:i}", "trace", Py_None, "why", why,
                              "instructions", 0);
@@ -486,7 +489,8 @@ trace_compile_last_in(_PyJitZone *zone, PyObject *module, PyObject *args)
     unsigned nins = ir->nins;
     _PyTraceCounts n;
     _PyJitIR_Count(ir, &n);
-    const _PyTraceOptStats *o = &ir->opt;
+    _PyTraceOptStats zero_opt = {0};
+    const _PyTraceOptStats *o = ir->opt != NULL ? ir->opt : &zero_opt;
     PyObject *counts = Py_BuildValue(
         "{s:I,s:I,s:I,s:I,s:I}", "instructions", n.instructions, "guards", n.guards,
         "loads", n.loads, "refcounts", n.refcounts, "snapshots", n.snapshots);
@@ -657,13 +661,400 @@ trace_installed_exits(PyObject *module, PyObject *args)
     return counts;
 }
 
+static int
+write_ir_dump(FILE *out, void *arg)
+{
+    return _PyJitIR_Write(out, (const _PyJitIR *)arg);
+}
+
+/* trace_compile_locs(full=False, log=None) -> dict inspecting the compiled
+ * trace IR's JitLocTable, _PyJitIR_Write() dump, and per-instruction locs. */
+static PyObject *
+trace_compile_locs_in(_PyJitZone *zone, PyObject *module, PyObject *args)
+{
+    int full = 0;
+    PyObject *saved = Py_None;
+    if (!PyArg_ParseTuple(args, "|pO", &full, &saved) || saved_argument(saved) < 0) {
+        return NULL;
+    }
+    PyThreadState *tstate = PyThreadState_Get();
+    const _PyTraceLog *log = log_argument(tstate, saved);
+    if (log == NULL) {
+        Py_RETURN_NONE;
+    }
+    char why[256];
+    _PyJitIR *ir = _PyTrace_CompileLogEx(zone, log, full, why, sizeof(why));
+    if (ir == NULL) {
+        return Py_BuildValue("{s:O,s:s}", "locs", Py_None, "why", why);
+    }
+    PyObject *ir_text = text_of(write_ir_dump, ir);
+    PyObject *ins_locs = PyList_New((Py_ssize_t)ir->nins);
+    if (ir_text == NULL || ins_locs == NULL) {
+        Py_XDECREF(ir_text);
+        Py_XDECREF(ins_locs);
+        return NULL;
+    }
+    const JitLocTable *lt = ir->loctab;
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        JitLocId id = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
+        const JitLocEntry *e = _PyJitLocTable_Get(lt, id);
+        const char *opname = ir->ins[k].op < _PyJIT_OP_COUNT
+            ? _PyJit_Ops[ir->ins[k].op].name : "";
+        const char *kind = e != NULL ? _PyJitLocKind_Name((JitLocKind)e->kind) : "none";
+        int cw = (e != NULL && e->cw != JIT_LOC_NO_CW) ? (int)e->cw : -1;
+        int aux = (e != NULL && e->aux != JIT_LOC_NO_AUX) ? (int)e->aux : -1;
+        unsigned int parent = e != NULL ? (unsigned int)e->parent : 0u;
+        unsigned int flags = e != NULL ? (unsigned int)e->flags : 0u;
+        const char *cname = "";
+        if (e != NULL && lt != NULL && e->code < lt->ncodes && lt->codes[e->code] != NULL) {
+            PyCodeObject *co = (PyCodeObject *)lt->codes[e->code];
+            PyObject *qn = co->co_qualname != NULL ? co->co_qualname : co->co_name;
+            if (qn != NULL && PyUnicode_Check(qn)) {
+                const char *u = PyUnicode_AsUTF8(qn);
+                if (u != NULL) {
+                    cname = u;
+                }
+                else {
+                    PyErr_Clear();
+                }
+            }
+        }
+        PyObject *row = Py_BuildValue("(sIsiisII)", opname, (unsigned int)id, kind,
+                                      cw, aux, cname, parent, flags);
+        if (row == NULL) {
+            Py_DECREF(ir_text);
+            Py_DECREF(ins_locs);
+            return NULL;
+        }
+        PyList_SET_ITEM(ins_locs, (Py_ssize_t)k, row);
+    }
+    unsigned int nlocs = lt != NULL ? (unsigned int)lt->n : 0u;
+    unsigned int ncodes = lt != NULL ? (unsigned int)lt->ncodes : 0u;
+    return Py_BuildValue("{s:I,s:I,s:N,s:N,s:s}",
+                         "nlocs", nlocs, "ncodes", ncodes,
+                         "ir_text", ir_text, "locs", ins_locs, "why", "");
+}
+
+static PyObject *
+trace_compile_locs(PyObject *module, PyObject *args)
+{
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
+    PyObject *result = trace_compile_locs_in(&zone, module, args);
+    _PyJitZone_Fini(&zone);
+    return result;
+}
+
+typedef struct {
+    int fail_prepare;
+    int prepared_count;
+    int committed_count;
+    uint32_t close_site;
+    _PyJitRef term_val;
+} test_boundary_owner;
+
+typedef struct {
+    uint32_t next_close_site;
+    _PyJitRef next_term_val;
+} test_boundary_prepared;
+
+static int
+test_boundary_prepare(const void *owner_v, const JitRemap *remap,
+                      void **out_prepared)
+{
+    const test_boundary_owner *owner = (const test_boundary_owner *)owner_v;
+    if (owner->fail_prepare) {
+        return -1;
+    }
+    test_boundary_prepared *prep = PyMem_RawMalloc(sizeof(*prep));
+    if (prep == NULL) {
+        return -1;
+    }
+    prep->next_close_site = _PyJitRemap_Position(remap, owner->close_site);
+    prep->next_term_val = _PyJitRemap_Value(remap, owner->term_val);
+    *out_prepared = prep;
+    return 0;
+}
+
+static void
+test_boundary_commit(void *owner_v, void *prepared_v)
+{
+    test_boundary_owner *owner = (test_boundary_owner *)owner_v;
+    test_boundary_prepared *prep = (test_boundary_prepared *)prepared_v;
+    owner->close_site = prep->next_close_site;
+    owner->term_val = prep->next_term_val;
+    owner->committed_count++;
+    PyMem_RawFree(prep);
+}
+
+/* jit_test_loc_table(code_a, code_b) -> dict exercising JitLocTable/Cursor
+ * beyond the old 2048-entry / 512-template bit-packing limits. */
+static PyObject *
+jit_test_loc_table(PyObject *module, PyObject *args)
+{
+    PyObject *code_a, *code_b;
+    if (!PyArg_ParseTuple(args, "O!O!", &PyCode_Type, &code_a, &PyCode_Type, &code_b)) {
+        return NULL;
+    }
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
+
+    /* 1. Exceed old 2,048-entry and 512-template ceilings + dedup + macros flag. */
+    JitLocTable *tab = _PyJitLocTable_New(&zone, code_a, 0);
+    if (tab == NULL) {
+        _PyJitZone_Fini(&zone);
+        return PyErr_NoMemory();
+    }
+    JitLocCursor cur;
+    _PyJitLocCursor_Init(&cur, tab, 0, 0);
+    for (uint32_t i = 0; i < 3000; i++) {
+        _PyJitLoc_SetEntry(&cur, i, i, (uint16_t)(i % 700));
+        JitLocId id1 = _PyJitLoc_Id(&cur);
+        JitLocId id2 = _PyJitLoc_Id(&cur);
+        if (id1 == JIT_LOC_NONE || id1 != id2) {
+            _PyJitZone_Fini(&zone);
+            PyErr_SetString(PyExc_AssertionError, "cursor dedup failed");
+            return NULL;
+        }
+        /* macros=0: SetMacro must be a no-op and not append a new entry. */
+        uint32_t n_before = tab->n;
+        _PyJitLoc_SetMacro(&cur, (uint16_t)(i % 700), 42);
+        if (_PyJitLoc_Id(&cur) != id1 || tab->n != n_before) {
+            _PyJitZone_Fini(&zone);
+            PyErr_SetString(PyExc_AssertionError, "macros=0 recorded sub-word macro");
+            return NULL;
+        }
+    }
+    uint32_t high_n = tab->n;
+    const JitLocEntry *last = _PyJitLocTable_Get(tab, (JitLocId)(high_n - 1));
+    if (last == NULL || last->aux != 2999 || last->tpl != (2999 % 700)) {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "high entry/template mismatch");
+        return NULL;
+    }
+
+    /* 2. Inline stack + macros=1 + Derive(HOISTED/CLONED) + EmitLike. */
+    JitLocTable *mtab = _PyJitLocTable_New(&zone, code_a, 1);
+    uint16_t code_b_idx = _PyJitLocTable_AddCode(mtab, code_b);
+    JitLocCursor mcur;
+    _PyJitLocCursor_Init(&mcur, mtab, 0, 10);
+    JitLocId caller_id = _PyJitLoc_Id(&mcur);
+    JitLocScope inl = _PyJitLoc_PushInline(&mcur, code_b_idx, 3);
+    _PyJitLoc_SetMacro(&mcur, 600, 7);
+    JitLocId callee_id = _PyJitLoc_Id(&mcur);
+    const JitLocEntry *ce = _PyJitLocTable_Get(mtab, callee_id);
+    if (ce == NULL || ce->parent != caller_id || ce->code != code_b_idx ||
+        ce->cw != 3 || ce->tpl != 600 || ce->macro != 7)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "PushInline/SetMacro mismatch");
+        return NULL;
+    }
+    JitLocId hoisted = _PyJitLoc_Derive(mtab, callee_id, JIT_LOC_F_HOISTED);
+    JitLocId hoisted2 = _PyJitLoc_Derive(mtab, hoisted, JIT_LOC_F_HOISTED);
+    const JitLocEntry *he = _PyJitLocTable_Get(mtab, hoisted);
+    if (he == NULL || hoisted2 != hoisted ||
+        he->parent != caller_id || (he->flags & JIT_LOC_F_HOISTED) == 0)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "Derive(HOISTED) failed");
+        return NULL;
+    }
+    _PyJitLoc_Leave(&mcur, inl);
+    if (_PyJitLoc_Id(&mcur) != caller_id) {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "Leave did not restore caller loc");
+        return NULL;
+    }
+
+    _PyJitZone_Fini(&zone);
+    return Py_BuildValue("{s:I,s:I,s:I,s:I}",
+                         "high_n", (unsigned int)high_n,
+                         "caller_id", (unsigned int)caller_id,
+                         "callee_id", (unsigned int)callee_id,
+                         "hoisted_id", (unsigned int)hoisted);
+}
+
+/* jit_test_ir_rewrite(code) -> dict exercising JitIRCopy, JitBoundaryOps,
+ * _PyJitIR_CompactInPlace, and _PyJitIR_Split invariants. */
+static PyObject *
+jit_test_ir_rewrite(PyObject *module, PyObject *args)
+{
+    PyObject *code;
+    if (!PyArg_ParseTuple(args, "O!", &PyCode_Type, &code)) {
+        return NULL;
+    }
+    _PyJitZone zone;
+    _PyJitZone_Init(&zone);
+
+    JitLocTable *lt = _PyJitLocTable_New(&zone, code, 0);
+    _PyJitIR *ir = _PyJitIR_New(&zone, 0);
+    if (lt == NULL || ir == NULL) {
+        _PyJitZone_Fini(&zone);
+        return PyErr_NoMemory();
+    }
+    ir->loctab = lt;
+    JitLocCursor cur;
+    _PyJitLocCursor_Init(&cur, lt, 0, 0);
+    JitLocId locs[5];
+    for (uint32_t i = 0; i < 5; i++) {
+        _PyJitLoc_SetWord(&cur, i + 1);
+        locs[i] = _PyJitLoc_Id(&cur);
+    }
+
+    _PyJitIns c_proto = {
+        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64, .own = _PyJIT_OWN_NONE,
+        .nargs = 0, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = 10,
+    };
+    _PyJitIns add_proto = {
+        .op = _PyJIT_OP_arith_Add, .rep = _PyJIT_REP_I64, .own = _PyJIT_OWN_NONE,
+        .nargs = 2, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF,
+    };
+    ir->loc = locs[0];
+    _PyJitRef r0 = _PyJitIR_Emit(ir, &c_proto, NULL);
+    ir->loc = locs[1];
+    _PyJitRef r1 = _PyJitIR_Emit(ir, &c_proto, NULL);
+    ir->loc = locs[2];
+    _PyJitRef a2[2] = {r0, r1};
+    _PyJitRef r2 = _PyJitIR_Emit(ir, &add_proto, a2);
+    ir->loc = locs[3];
+    c_proto.imm = 99;
+    _PyJitRef r3 = _PyJitIR_Emit(ir, &c_proto, NULL);
+    (void)r3;
+    ir->loc = locs[4];
+    _PyJitRef a4[2] = {r2, r0};
+    _PyJitRef r4 = _PyJitIR_Emit(ir, &add_proto, a4);
+    (void)r4;
+
+    /* 1. JitIRCopy: CSE alias r1 -> r0, verify values[] vs positions[] separation! */
+    JitIRCopy cp;
+    if (_PyJitIRCopy_Begin(&cp, &zone, ir) < 0) {
+        _PyJitZone_Fini(&zone);
+        return PyErr_NoMemory();
+    }
+    _PyJitRef n0 = _PyJitIRCopy_Ins(&cp, 0);
+    _PyJitIRCopy_Alias(&cp, 1, n0);
+    _PyJitRef n2 = _PyJitIRCopy_Ins(&cp, 2);
+    _PyJitRef n4 = _PyJitIRCopy_Ins(&cp, 4);
+    if (n0 != 0 || n2 != 1 || n4 != 2 ||
+        cp.map.values[1] != 0 || cp.map.positions[1] != JIT_POS_ERASED ||
+        cp.map.positions[3] != JIT_POS_ERASED ||
+        cp.map.positions[2] != 1 || cp.map.positions[4] != 2)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "JitIRCopy value vs position map mismatch");
+        return NULL;
+    }
+
+    /* 2. Two-phase JitBoundaryOps atomicity: failing prepare must not touch owner/out_ir. */
+    JitBoundaryOps bops = {
+        .visit_roots = NULL,
+        .prepare_remap = test_boundary_prepare,
+        .commit_remap = test_boundary_commit,
+        .abort_remap = NULL,
+    };
+    test_boundary_owner owner = {.fail_prepare = 1, .close_site = 1, .term_val = 4};
+    _PyJitIR *committed = ir;
+    if (_PyJitIRCopy_CommitWithBoundary(&cp, &bops, &owner, &committed) == 0 ||
+        committed != ir || owner.committed_count != 0 || owner.term_val != 4)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "failed prepare_remap mutated state");
+        return NULL;
+    }
+    owner.fail_prepare = 0;
+    if (_PyJitIRCopy_CommitWithBoundary(&cp, &bops, &owner, &committed) < 0 ||
+        committed == ir || owner.committed_count != 1 ||
+        owner.close_site != JIT_POS_ERASED || owner.term_val != 2)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "commit_remap did not apply atomically");
+        return NULL;
+    }
+    if (committed->nins != 3 ||
+        committed->locs[0] != locs[0] ||
+        committed->locs[1] != locs[2] ||
+        committed->locs[2] != locs[4] ||
+        _PyJitIR_Operands(committed, &committed->ins[1])[1] != 0)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "committed IR locs or remapped args mismatch");
+        return NULL;
+    }
+
+    /* 3. CompactInPlaceWithBoundary: atomic fail then lockstep ins[] + locs[] compact. */
+    uint8_t dead[5] = {0, 0, 0, 1, 0};
+    test_boundary_owner cowner = {.fail_prepare = 1, .close_site = 4, .term_val = 4};
+    JitRemap cremap = {0};
+    if (_PyJitIR_CompactInPlaceWithBoundary(ir, dead, &bops, &cowner, &cremap) == 0 ||
+        ir->nins != 5 || ir->locs[4] != locs[4] || cowner.committed_count != 0)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "CompactInPlace failed prepare mutated IR");
+        return NULL;
+    }
+    cowner.fail_prepare = 0;
+    if (_PyJitIR_CompactInPlaceWithBoundary(ir, dead, &bops, &cowner, &cremap) < 0 ||
+        ir->nins != 4 || ir->locs[0] != locs[0] || ir->locs[1] != locs[1] ||
+        ir->locs[2] != locs[2] || ir->locs[3] != locs[4] ||
+        cremap.positions[3] != JIT_POS_ERASED || cremap.positions[4] != 3 ||
+        cowner.close_site != 3 || cowner.term_val != 3)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "CompactInPlace locs/remap mismatch");
+        return NULL;
+    }
+
+    /* 4. _PyJitIR_Split: reject cross-split ref, succeed on clean split preserving locs[]. */
+    _PyJitIR *bad_head = NULL, *bad_tail = NULL;
+    if (_PyJitIR_Split(&zone, ir, 2, &bad_head, &bad_tail, NULL) == 0) {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "Split accepted cross-boundary ref");
+        return NULL;
+    }
+    _PyJitIR *sir = _PyJitIR_New(&zone, 0);
+    sir->loctab = lt;
+    sir->loc = locs[0];
+    (void)_PyJitIR_Emit(sir, &c_proto, NULL);
+    sir->loc = locs[1];
+    (void)_PyJitIR_Emit(sir, &c_proto, NULL);
+    sir->loc = locs[2];
+    _PyJitRef s2 = _PyJitIR_Emit(sir, &c_proto, NULL);
+    sir->loc = locs[3];
+    _PyJitRef sargs[2] = {s2, s2};
+    (void)_PyJitIR_Emit(sir, &add_proto, sargs);
+    _PyJitIR *head = NULL, *tail = NULL;
+    JitRemap sremap = {0};
+    if (_PyJitIR_Split(&zone, sir, 2, &head, &tail, &sremap) < 0 ||
+        head->nins != 2 || tail->nins != 2 ||
+        head->locs[0] != locs[0] || head->locs[1] != locs[1] ||
+        tail->locs[0] != locs[2] || tail->locs[1] != locs[3] ||
+        _PyJitIR_Operands(tail, &tail->ins[1])[0] != 0 ||
+        sremap.positions[0] != JIT_POS_ERASED || sremap.positions[2] != 0 ||
+        sremap.positions[3] != 1)
+    {
+        _PyJitZone_Fini(&zone);
+        PyErr_SetString(PyExc_AssertionError, "Split head/tail locs or remap mismatch");
+        return NULL;
+    }
+
+    _PyJitZone_Fini(&zone);
+    return Py_BuildValue("{s:O,s:I,s:I}",
+                         "ok", Py_True,
+                         "copy_nins", (unsigned int)committed->nins,
+                         "compact_nins", (unsigned int)ir->nins);
+}
+
 static PyMethodDef trace_compile_methods[] = {
     {"trace_installed_exits", trace_installed_exits, METH_VARARGS},
     {"trace_template_info", trace_template_info, METH_O},
     {"trace_log_save", trace_log_save, METH_NOARGS},
     {"trace_compile_last", trace_compile_last, METH_VARARGS},
+    {"trace_compile_locs", trace_compile_locs, METH_VARARGS},
     {"trace_compile_run", trace_compile_run, METH_VARARGS},
     {"trace_compile_repeat", trace_compile_repeat, METH_VARARGS},
+    {"jit_test_loc_table", jit_test_loc_table, METH_VARARGS},
+    {"jit_test_ir_rewrite", jit_test_ir_rewrite, METH_VARARGS},
     {NULL},
 };
 

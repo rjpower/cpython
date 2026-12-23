@@ -1855,7 +1855,8 @@ _PyTraceExpand_From(compiler *c, int block)
         int next = -1;
         for (int i = 0; i < b->nops && next < 0; i++) {
             const _PyJitTplOp *op = TPL_OP(t, b->ops + i);
-            c->ir->loc = LOC(c->w.k, c->w.tpl, op->loc);
+            _PyJitLoc_SetMacro(&c->loc, tpl_loc_index(c->w.tpl), (uint16_t)op->loc);
+            sync_loc(c);
             c->w.cur_block = block;
             c->w.cur_op = i;
             int exited = 0;

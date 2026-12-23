@@ -1040,6 +1040,8 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
     if (_PyJitIR_CopyFrames(out, ir) < 0) {
         return NULL;
     }
+    out->loctab = ir->loctab;
+    out->opt = ir->opt;
     for (uint32_t k = 0; k < n; k++) {
         to[k] = _PyJIT_NO_REF;
     }
@@ -1088,8 +1090,7 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
                     }
                 }
             }
-            out->loc = ir->locs != NULL && k < n ? ir->locs[k] : 0;
-            if (_PyJitIR_Emit(out, &proto, &carg) == _PyJIT_NO_REF) {
+            if (_PyJitIR_EmitLike(out, ir, k, &proto, &carg) == _PyJIT_NO_REF) {
                 return NULL;
             }
         }
@@ -1143,8 +1144,7 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
                 proto.snap = _PyJIT_NO_SNAP;
             }
         }
-        out->loc = ir->locs != NULL ? ir->locs[k] : 0;
-        to[k] = _PyJitIR_Emit(out, &proto, nargs);
+        to[k] = _PyJitIR_EmitLike(out, ir, k, &proto, nargs);
         if (to[k] == _PyJIT_NO_REF) {
             return NULL;
         }

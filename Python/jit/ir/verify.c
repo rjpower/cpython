@@ -1225,6 +1225,30 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
     if (ir->nins == 0) {
         return fail(msg, size, "an empty trace");
     }
+    if (ir->loctab != NULL && !ir->kernel && !ir->unchecked) {
+        const JitLocTable *lt = ir->loctab;
+        if (lt->error || lt->n == 0) {
+            return fail(msg, size, "invalid JitLocTable state");
+        }
+        for (uint32_t i = 1; i < lt->n; i++) {
+            const JitLocEntry *e = &lt->entries[i];
+            if (e->parent >= i) {
+                return fail(msg, size, "JitLocEntry %u has non-acyclic parent %u",
+                            (unsigned)i, (unsigned)e->parent);
+            }
+            if (lt->ncodes > 0 && e->code >= lt->ncodes) {
+                return fail(msg, size, "JitLocEntry %u has out-of-range code %u",
+                            (unsigned)i, (unsigned)e->code);
+            }
+        }
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
+            if (loc == JIT_LOC_NONE || loc >= lt->n) {
+                return fail(msg, size, "%%%u: missing or out-of-range JitLocId %u",
+                            (unsigned)k, (unsigned)loc);
+            }
+        }
+    }
     return _PyJitIR_VerifyPassesDebug(ir, msg, size);
 }
 

@@ -29,6 +29,7 @@ extern "C" {
 #include "pycore_feedback.h"        // _PyFbCall
 #include "generated_jit_ops.h"      // _PyJitOpId, _PyJitFieldId
 #include "jit_zone.h"               // _PyJitZone
+#include "jit_loc.h"                // JitLocTable, JitLocId
 
 /* The trace IR (Python/jit/ir/ir.c; pyjit/design/jit.md 4.3, 6.4, 6.5).
 
@@ -663,6 +664,7 @@ typedef struct {
      * Readers use the view, not this field. */
     int64_t imm;
 } _PyJitIns;
+static_assert(sizeof(_PyJitIns) == 24, "_PyJitIns layout");
 
 /* Single source of truth for whether an own.Close instruction may invoke a C
  * tp_dealloc that releases the GIL or mutates frame/heap state. */
@@ -874,13 +876,13 @@ typedef struct _PyJitIR {
      * holds that code (ir->codes) */
     _PyFbCall *callees;
     uint32_t ncallees;
-    /* Each instruction's location, ir->loc when it was emitted: what the
-     * builder makes of it is its own (the log compiler's entry and macro
-     * instance, for its dumps); 0 by default */
+    /* Each instruction's provenance ID (JitLocId in loctab), captured from
+     * ir->loc when emitted; 0 (JIT_LOC_NONE) when no location table is attached. */
+    JitLocTable *loctab;
     uint32_t *locs;
     uint32_t locs_cap, loc;
-    /* What the optimizer removed from the trace (Python/jit/trace/passes/pass.c) */
-    _PyTraceOptStats opt;
+    /* Optional optimizer statistics (allocated for Trace IR; NULL in Method blocks). */
+    _PyTraceOptStats *opt;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;
@@ -904,6 +906,12 @@ PyAPI_FUNC(_PyJitIR *) _PyJitIR_New(_PyJitZone *zone, int kernel);
  * any rep its first operand's (an integer for a constant).  Returns the new
  * value, or _PyJIT_NO_REF with ir->error set. */
 PyAPI_FUNC(_PyJitRef) _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto,
+                                        const _PyJitRef *args);
+
+/* Emit proto with args into out while inheriting instruction k's provenance
+ * from in->locs[] (falling back to in->locs[in->nins - 1] if k >= in->nins). */
+PyAPI_FUNC(_PyJitRef) _PyJitIR_EmitLike(_PyJitIR *out, const _PyJitIR *in,
+                                        uint32_t k, const _PyJitIns *proto,
                                         const _PyJitRef *args);
 
 /* The rep that instruction ins's op declares for its result (jit.md 4.6): the

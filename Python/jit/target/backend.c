@@ -22,6 +22,7 @@
 #include "jit_log.h"
 #include "jit_osr.h"
 #include "jit_target.h"
+#include "jit_annot.h"
 #include "jit_method_target.h"
 #include "jit_trace_target.h"
 
@@ -1275,8 +1276,20 @@ _PyCompiledTrace_Free(_PyCompiledTrace *trace)
     for (uint32_t i = 0; i < trace->ninlined; i++) {
         Py_DECREF(trace->inlined[i]);
     }
+    _PyJitAnnot_Free(trace->annot);
     _PyTraceOwned_Free(trace->callees);
     PyMem_RawFree(trace);
+}
+
+PyObject *
+_PyTrace_UnitAnnotations(const _PyCompiledTrace *trace)
+{
+    if (trace == NULL || trace->annot == NULL) {
+        Py_RETURN_NONE;
+    }
+    return _PyJitAnnot_ToPyDict(trace->annot,
+                                (uintptr_t)trace->code.start,
+                                (uintptr_t)trace->cold_code.start);
 }
 
 static void
@@ -2026,32 +2039,84 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
             compute_side_writes(ir, t);
         }
     }
+    JitAnnotBuilder annot_storage;
+    JitAnnotBuilder *annot = NULL;
+    if (!c.a.failed && !ir->kernel && _PyJitAnnot_Enabled()) {
+        _PyJitAnnot_Init(&annot_storage);
+        annot = &annot_storage;
+    }
     if (!c.a.failed) {
+        uint32_t pro_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c.a) : 0;
         _PyJitTarget_Prologue(&c);
+        if (annot != NULL) {
+            _PyJitAnnot_PushSpan(annot, -1, pro_off0, _PyJitAsm_SectionLen(&c.a),
+                                 JIT_LOC_NONE, UINT16_MAX, -1,
+                                 (uint8_t)JIT_SPAN_PROLOGUE);
+        }
         int after_prologue = _PyJitAsm_Label(&c.a);
         if (rplan.eligible) {
             _PyJitAsm_Bind(&c.a, after_prologue);
         }
         for (uint32_t k = 0; k < n && !c.a.failed; k++) {
+            uint32_t off0 = annot != NULL ? _PyJitAsm_SectionLen(&c.a) : 0;
             c.at = k;
             _PyJitAlloc_Enter(&c, k);
             _PyJitCodegen_Lower(&c, (_PyJitRef)k);
+            if (annot != NULL) {
+                uint32_t off1 = _PyJitAsm_SectionLen(&c.a);
+                if (off1 > off0) {
+                    int16_t slot = -1;
+                    uint8_t role = _PyJitAnnot_ClassifyIns(ir, k, &slot);
+                    JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
+                    _PyJitAnnot_PushSpan(annot, (int32_t)k, off0, off1,
+                                         loc, ir->ins[k].op, slot, role);
+                }
+            }
         }
         c.at = n;
         if (!c.a.failed && c.loop != UINT32_MAX) {
+            uint32_t edge_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c.a) : 0;
             _PyJitCodegen_MovesToPhis(&c, 1);
             _PyJitTarget_Jump(&c, c.loop_label);
+            if (annot != NULL) {
+                JitLocId edge_loc = (ir->locs != NULL && n > 0)
+                    ? ir->locs[n - 1] : JIT_LOC_NONE;
+                _PyJitAnnot_PushSpan(annot, -1, edge_off0, _PyJitAsm_SectionLen(&c.a),
+                                     edge_loc, UINT16_MAX, -1,
+                                     (uint8_t)JIT_SPAN_LOOP_EDGE);
+            }
             if (rplan.eligible) {
+                uint32_t re_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c.a) : 0;
                 emit_loop_reentry(&c, &rplan, after_prologue, &reentry_label);
+                if (annot != NULL) {
+                    _PyJitAnnot_PushSpan(annot, -1, re_off0, _PyJitAsm_SectionLen(&c.a),
+                                         JIT_LOC_NONE, UINT16_MAX, -1,
+                                         (uint8_t)JIT_SPAN_PROLOGUE);
+                }
             }
         }
         _PyJitAsm_BeginCold(&c.a);
+        if (annot != NULL) {
+            _PyJitAnnot_BeginCold(annot, c.a.hot_len);
+        }
         _PyJitTarget_BeginCold(&c);
         for (int i = 0; i < c.ncolds && !c.a.failed; i++) {
+            uint32_t cold_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c.a) : 0;
             _PyJitTarget_ColdClose(&c, &c.colds[i]);
+            if (annot != NULL) {
+                _PyJitAnnot_PushSpan(annot, -1, cold_off0, _PyJitAsm_SectionLen(&c.a),
+                                     JIT_LOC_NONE, _PyJIT_OP_own_Close, -1,
+                                     (uint8_t)JIT_SPAN_COLD_CLOSE);
+            }
         }
         if (!c.a.failed) {
+            uint32_t ex_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c.a) : 0;
             emit_exits(&c);
+            if (annot != NULL) {
+                _PyJitAnnot_PushSpan(annot, -1, ex_off0, _PyJitAsm_SectionLen(&c.a),
+                                     JIT_LOC_NONE, UINT16_MAX, -1,
+                                     (uint8_t)JIT_SPAN_EXIT_STUB);
+            }
             _PyJitTarget_Constants(&c);
         }
     }
@@ -2077,11 +2142,17 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
         }
     }
     if (c.a.failed) {
+        _PyJitAnnot_Abort(annot);
         _PyCompiledTrace_Free(t);
         /* The one refusal the recorder counts apart (_PyTrace_ABORT_FRAME) */
         PyErr_Format(c.frame_too_large ? PyExc_OverflowError : PyExc_ValueError,
                      "trace does not compile: %s", msg);
         return NULL;
+    }
+    if (annot != NULL) {
+        t->annot = _PyJitAnnot_Finish(annot, ir->loctab,
+                                      c.a.hot_len, c.a.len - c.a.hot_len,
+                                      (uint8_t)JIT_ANNOT_TIER_TRACE);
     }
     if (ir->callees != NULL) {
         _PyJitZone_Disown(ir->zone, ir->callees);

@@ -57,6 +57,8 @@ typedef struct {
      * frame/full flush (so retire_level emits a clean flush snapshot even if
      * all slots were later cleared back to MEM_ZERO). */
     uint8_t had_dirty_owner;
+    /* Caller provenance scope saved on PushInline; restored when level pops. */
+    JitLocScope loc_scope;
 } level;
 
 struct frame_state {
@@ -223,6 +225,9 @@ _PyTraceState_Begin(compiler *c)
 {
     c->act.depth = 0;
     sync_act(c);
+    if (c->ir->loctab != NULL) {
+        _PyJitLocCursor_Init(&c->loc, c->ir->loctab, 0, c->lp.start);
+    }
     (void)_PyJitIR_Code(c->ir, c->act.code);
     (void)_PyJitIR_LFrame(c->ir, &(_PyTraceLFrame){
         .code = 0, .caller = _PyTRACE_NO_LFRAME, .kind = _PyTRACE_LFRAME_ROOT,
@@ -978,7 +983,9 @@ _PyTraceState_MaterializeLevel(compiler *c, int d)
     if (failed(c)) {
         return -1;
     }
-    c->ir->opt.materialized++;
+    if (c->ir->opt != NULL) {
+        c->ir->opt->materialized++;
+    }
     _PyJitRef marker = l->frame;
     l->frame = f;
     l->virt = 0;
@@ -1039,6 +1046,18 @@ retire_virtual(compiler *c)
     }
     c->act.depth--;
     sync_act(c);
+    if (c->ir->loctab != NULL) {
+        const level *popped = &c->fs->lv[c->act.depth + 1];
+        uint16_t cur_tpl = c->loc.cur.tpl;
+        uint16_t cur_macro = c->loc.cur.macro;
+        _PyJitLoc_Leave(&c->loc, popped->loc_scope);
+        c->loc.cur.kind = (uint8_t)JIT_LOC_INLINE_RETURN;
+        c->loc.cur.aux = (uint32_t)c->w.k;
+        c->loc.cur.tpl = cur_tpl;
+        c->loc.cur.macro = cur_macro;
+        c->loc.id = JIT_LOC_NONE;
+        sync_loc(c);
+    }
     c->w.returned = 1;
     c->w.published = 1;
     c->w.effect = 1;
@@ -1082,6 +1101,18 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     }
     c->act.depth--;
     sync_act(c);
+    if (c->ir->loctab != NULL) {
+        const level *popped = &c->fs->lv[c->act.depth + 1];
+        uint16_t cur_tpl = c->loc.cur.tpl;
+        uint16_t cur_macro = c->loc.cur.macro;
+        _PyJitLoc_Leave(&c->loc, popped->loc_scope);
+        c->loc.cur.kind = (uint8_t)JIT_LOC_INLINE_RETURN;
+        c->loc.cur.aux = (uint32_t)c->w.k;
+        c->loc.cur.tpl = cur_tpl;
+        c->loc.cur.macro = cur_macro;
+        c->loc.id = JIT_LOC_NONE;
+        sync_loc(c);
+    }
     /* The caller is the frame now: an exit from here on resumes it at the
      * word after the call, with the result in its home */
     c->w.returned = 1;
@@ -1315,6 +1346,21 @@ push_level(compiler *c, _PyJitRef f, PyCodeObject *code, int bound,
         (void)refuse(c, "no memory");
         return NULL;
     }
+    if (c->ir->loctab != NULL) {
+        uint16_t loc_code = _PyJitLocTable_AddCode(c->ir->loctab, code);
+        if (loc_code == JIT_LOC_NO_CODE) {
+            c->act.depth--;
+            (void)refuse(c, "no memory");
+            return NULL;
+        }
+        if (c->loc.cur.cw != call_word ||
+            c->loc.cur.kind == (uint8_t)JIT_LOC_SYNTHETIC)
+        {
+            _PyJitLoc_SetWord(&c->loc, call_word);
+        }
+        nl->loc_scope = _PyJitLoc_PushInline(&c->loc, loc_code, 0);
+        sync_loc(c);
+    }
     sync_act(c);
     return nl;
 }
@@ -1331,6 +1377,11 @@ _PyTraceState_EnterSideFrames(compiler *c)
         return refuse(c, "side depth %d exceeds limit %d", d, _PyTrace_MAX_DEPTH);
     }
     _PyJitRef frames[MAX_LEVELS];
+    JitLocScope side_hdr = {0};
+    if (c->ir->loctab != NULL) {
+        side_hdr = _PyJitLoc_Enter(&c->loc, JIT_LOC_SYNTHETIC, JIT_LOC_NO_AUX);
+        sync_loc(c);
+    }
     frames[d] = emit_node(c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
                                                      _PyJIT_FIELD_Thread_current_frame, 0),
                           _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -1339,6 +1390,9 @@ _PyTraceState_EnterSideFrames(compiler *c)
                                                          _PyJIT_FIELD_Frame_previous, 0),
                               _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                               _PyJIT_NO_SNAP);
+    }
+    if (c->ir->loctab != NULL) {
+        _PyJitLoc_Leave(&c->loc, side_hdr);
     }
     if (failed(c)) {
         return -1;

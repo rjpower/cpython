@@ -527,6 +527,8 @@ PYTHON_OBJS=	\
 		Python/jit/core/unwind.o \
 		Python/jit/core/zone.o \
 		Python/jit/ir/ir.o \
+		Python/jit/ir/loc.o \
+		Python/jit/ir/rewrite.o \
 		Python/jit/ir/analysis.o \
 		Python/jit/ir/facts.o \
 		Python/jit/ir/simplify.o \
@@ -535,6 +537,7 @@ PYTHON_OBJS=	\
 		Python/jit/ir/verify.o \
 		Python/jit/target/abi.o \
 		Python/jit/target/alloc.o \
+		Python/jit/target/annot.o \
 		Python/jit/target/backend.o \
 		Python/jit/target/lower_plan.o \
 		Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.o \
@@ -3541,6 +3544,8 @@ JIT_CORE_API_HEADERS= \
 
 JIT_IR_API_HEADERS= \
 		$(srcdir)/Python/jit/ir/api/jit_ir.h \
+		$(srcdir)/Python/jit/ir/api/jit_loc.h \
+		$(srcdir)/Python/jit/ir/api/jit_rewrite.h \
 		$(srcdir)/Python/jit/ir/api/jit_facts.h \
 		$(srcdir)/Python/jit/ir/api/jit_simplify.h \
 		$(srcdir)/Python/jit/ir/api/jit_intrinsics.h \
@@ -3553,7 +3558,8 @@ JIT_TEMPLATE_HEADERS= \
 		$(srcdir)/Python/jit/generated/generated_jit_templates.h
 
 JIT_TARGET_API_HEADERS= \
-		$(srcdir)/Python/jit/target/api/jit_target.h
+		$(srcdir)/Python/jit/target/api/jit_target.h \
+		$(srcdir)/Python/jit/target/api/jit_annot.h
 
 JIT_METHOD_TARGET_HEADERS= \
 		$(srcdir)/Python/jit/target/api/jit_method_target.h
@@ -3630,6 +3636,14 @@ Python/jit/ir/ir.o: $(srcdir)/Python/jit/ir/ir.c \
 		$(srcdir)/Python/jit/generated/generated_jit_ops.c.h
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/loc.o: $(srcdir)/Python/jit/ir/loc.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
+Python/jit/ir/rewrite.o: $(srcdir)/Python/jit/ir/rewrite.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_IR_CFLAGS) -o $@ $<
 Python/jit/ir/analysis.o: $(srcdir)/Python/jit/ir/analysis.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3663,6 +3677,10 @@ Python/jit/target/abi.o: $(srcdir)/Python/jit/target/abi.c \
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
 Python/jit/target/alloc.o: $(srcdir)/Python/jit/target/alloc.c \
+		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
+	@$(MKDIR_P) $(@D)
+	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<
+Python/jit/target/annot.o: $(srcdir)/Python/jit/target/annot.c \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_TARGET_CFLAGS) -o $@ $<

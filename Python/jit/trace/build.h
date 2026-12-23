@@ -28,17 +28,12 @@
 
 #include <stdarg.h>
 
-/* An instruction's location (_PyJitIR.locs): its log entry, the template
- * expanded there (a generic arm's candidate) and the macro instance in it */
-#define LOC(k, tpl, l) \
-    (((uint32_t)(k) << 21) | ((uint32_t)((tpl) - _PyJit_Templates) << 12) | (uint32_t)(l))
-#define LOC_ENTRY(loc) ((int)((loc) >> 21))
-#define LOC_TEMPLATE(loc) (&_PyJit_Templates[((loc) >> 12) & 0x1FF])
-#define LOC_MACRO(loc) ((int)((loc) & 0xFFF))
-/* The loop's entry and header: no log entry */
-#define LOC_HEADER UINT32_MAX
-static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && _PyJIT_TPL_NTEMPLATES <= 1 << 9,
-              "a location holds an entry and a template");
+/* Template index for JitLocEntry.tpl, or JIT_LOC_NO_TPL if absent. */
+static inline uint16_t
+tpl_loc_index(const _PyJitTpl *tpl)
+{
+    return tpl != NULL ? (uint16_t)(tpl - _PyJit_Templates) : JIT_LOC_NO_TPL;
+}
 
 #define MAX_ROOTS 16
 /* A value of the template that is a recipe (fb.MakeRecipe): an index into
@@ -207,6 +202,7 @@ struct compiler {
     _PyJitZone *zone;     // the compilation's memory, the levels' homes too
     const _PyTraceLog *log;
     _PyJitIR *ir;
+    JitLocCursor loc;
     _PyTraceEmitter *em;    // the emitter (passes/fold.c) of the walk's trace
     _PyJitRef thread;
     int64_t consts[_PyJIT_TPL_NCONSTS];
@@ -468,6 +464,14 @@ refuse(compiler *c, const char *format, ...)
     PyOS_vsnprintf(c->why + n, c->whysize - n, format, va);
     va_end(va);
     return -1;
+}
+
+static inline void
+sync_loc(compiler *c)
+{
+    if (c->ir != NULL && c->ir->loctab != NULL) {
+        c->ir->loc = _PyJitLoc_Id(&c->loc);
+    }
 }
 
 static inline int

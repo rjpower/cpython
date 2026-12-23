@@ -188,7 +188,8 @@ _PyJitIR_DeclaredRep(const _PyJitIR *ir, const _PyJitIns *ins, const _PyJitRef *
 _PyJitRef
 _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
 {
-    if (ir->error || ir->nins >= _PyJIT_MAX_INS ||
+    if (ir->error || (ir->loctab != NULL && ir->loctab->error) ||
+        ir->nins >= _PyJIT_MAX_INS ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->ins, &ir->ins_cap, ir->nins, 1,
                              sizeof(_PyJitIns)) < 0 ||
         _PyJitZone_Reserve(ir->zone, (void **)&ir->locs, &ir->locs_cap, ir->nins, 1,
@@ -205,6 +206,9 @@ _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
         for (int i = 0; i < ins.nargs; i++) {
             assert(args[i] < ir->nins || (ins.op == _PyJIT_OP_core_Phi && i == 1));
         }
+        if (!ir->kernel && ir->loctab != NULL) {
+            assert(ir->loc != JIT_LOC_NONE && ir->loc < ir->loctab->n);
+        }
     }
     ins.args = ir->noperands;
     memcpy(&ir->operands[ir->noperands], args, proto->nargs * sizeof(_PyJitRef));
@@ -215,6 +219,20 @@ _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
     ir->ins[ir->nins] = ins;
     ir->locs[ir->nins] = ir->loc;
     return (_PyJitRef)ir->nins++;
+}
+
+_PyJitRef
+_PyJitIR_EmitLike(_PyJitIR *out, const _PyJitIR *in, uint32_t k,
+                  const _PyJitIns *proto, const _PyJitRef *args)
+{
+    uint32_t saved_loc = out->loc;
+    if (in != NULL && in->locs != NULL && in->nins > 0) {
+        uint32_t src_k = k < in->nins ? k : in->nins - 1;
+        out->loc = in->locs[src_k];
+    }
+    _PyJitRef r = _PyJitIR_Emit(out, proto, args);
+    out->loc = saved_loc;
+    return r;
 }
 
 uint16_t
@@ -641,8 +659,19 @@ _PyJitIR_WriteEx(FILE *out, const _PyJitIR *ir, int verbose)
     const _PyJitFacts *known = _PyJitFacts_Build(&facts, ir) < 0 ? NULL : &facts;
     int rc = 0;
     for (uint32_t k = 0; k < ir->nins && rc == 0; k++) {
-        if (fputs("  ", out) == EOF || _PyJitIR_WriteInsEx(out, ir, known, k, verbose) < 0 ||
-            fputc('\n', out) == EOF) {
+        if (fputs("  ", out) == EOF || _PyJitIR_WriteInsEx(out, ir, known, k, verbose) < 0) {
+            rc = -1;
+            break;
+        }
+        if (ir->loctab != NULL && ir->locs != NULL && ir->locs[k] != JIT_LOC_NONE) {
+            if (fputs("  ; ", out) == EOF ||
+                _PyJitLoc_Format(out, ir->loctab, ir->locs[k]) < 0)
+            {
+                rc = -1;
+                break;
+            }
+        }
+        if (fputc('\n', out) == EOF) {
             rc = -1;
         }
     }

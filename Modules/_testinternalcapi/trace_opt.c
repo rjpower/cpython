@@ -35,6 +35,8 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
     if (_PyJitIR_CopyFrames(out, ir) < 0) {
         goto fail;
     }
+    out->loctab = ir->loctab;
+    out->opt = ir->opt;
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyJitIns proto = ir->ins[k];
         const _PyJitRef *args = _PyJitIR_Operands(ir, &proto);
@@ -82,6 +84,7 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
             }
             proto.snap = snap_to[s];
         }
+        out->loc = ir->locs != NULL ? ir->locs[k] : 0;
         to[k] = _PyTraceEmit(em, &proto, nargs);
         if (to[k] == _PyJIT_NO_REF) {
             goto fail;

@@ -14,6 +14,7 @@
 #include "Python.h"
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
+#include "jit_annot.h"     // _PyJitAnnot_Enabled()
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 
 #include <stdio.h>
@@ -224,7 +225,9 @@ _PyTraceLoop_Walk(compiler *c)
               (c->w.entry->event == _PyTrace_EVENT_ENTER || started ||
                (c->lp.side && c->w.k == 0))))) {
             c->w.tpl = template_of(c->w.entry->arm);
-            c->ir->loc = LOC(c->w.k, c->w.tpl, 0);
+            _PyJitLoc_SetEntry(&c->loc, c->w.entry->word, (uint32_t)c->w.k,
+                               tpl_loc_index(c->w.tpl));
+            sync_loc(c);
             /* An inlined callee's Start word, or its entry RESUME, which
              * follows the Start word unless the start skipped it */
             if (c->rules->callee_start(c) < 0 || failed(c)) {
@@ -237,7 +240,9 @@ _PyTraceLoop_Walk(compiler *c)
         if (c->w.tpl == NULL) {
             return -1;
         }
-        c->ir->loc = LOC(c->w.k, c->w.tpl, 0);
+        _PyJitLoc_SetEntry(&c->loc, c->w.entry->word, (uint32_t)c->w.k,
+                           tpl_loc_index(c->w.tpl));
+        sync_loc(c);
         if (_PyTraceVFrame_BeforeWord(c) < 0 || _PyTraceReduce_PrepareWord(c) < 0) {
             return -1;
         }
@@ -265,7 +270,8 @@ _PyTraceLoop_Walk(compiler *c)
 static int
 emit_entry(compiler *c)
 {
-    c->ir->loc = LOC_HEADER;
+    JitLocScope hdr = _PyJitLoc_Enter(&c->loc, JIT_LOC_SYNTHETIC, JIT_LOC_NO_AUX);
+    sync_loc(c);
     c->thread = emit_node(c, _PyJitB_core_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
                           _PyJIT_NO_SNAP);
     _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_core_Frame(), _PyJIT_REP_NONE, 0,
@@ -296,10 +302,12 @@ emit_entry(compiler *c)
             }
             _PyTraceState_SetEntryHome(c, slot, v);
             if (failed(c)) {
+                _PyJitLoc_Leave(&c->loc, hdr);
                 return -1;
             }
         }
     }
+    _PyJitLoc_Leave(&c->loc, hdr);
     return 0;
 }
 
@@ -310,7 +318,8 @@ emit_entry(compiler *c)
 static int
 emit_header(compiler *c, int peeled)
 {
-    c->ir->loc = LOC_HEADER;
+    JitLocScope hdr = _PyJitLoc_Enter(&c->loc, JIT_LOC_SYNTHETIC, JIT_LOC_NO_AUX);
+    sync_loc(c);
     emit_node(c, _PyJitB_trace_Loop(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
               _PyJIT_NO_SNAP);
     const carry_result *carry = &c->lp.carry;
@@ -346,11 +355,13 @@ emit_header(compiler *c, int peeled)
         _PyJitRef phi = emit_node(c, _PyJitB_core_Phi(v, v, e->rep == _PyJIT_REP_F64),
                                     e->rep, own, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
+            _PyJitLoc_Leave(&c->loc, hdr);
             return -1;
         }
         c->lp.phi[slot] = phi;
         _PyTraceState_SetHome(c, slot, phi);
     }
+    _PyJitLoc_Leave(&c->loc, hdr);
     return 0;
 }
 
@@ -436,14 +447,18 @@ emit_peeled(compiler *c)
 static int
 emit_side(compiler *c)
 {
-    c->ir->loc = LOC_HEADER;
+    JitLocScope hdr = _PyJitLoc_Enter(&c->loc, JIT_LOC_SYNTHETIC, JIT_LOC_NO_AUX);
+    sync_loc(c);
     c->thread = emit_node(c, _PyJitB_core_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
                           _PyJIT_NO_SNAP);
     _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_core_Frame(), _PyJIT_REP_NONE, 0,
                                             _PyJIT_NO_REF, _PyJIT_NO_SNAP));
+    _PyJitLoc_Leave(&c->loc, hdr);
     if (_PyTraceState_EnterSideFrames(c) < 0) {
         return -1;
     }
+    JitLocScope ehdr = _PyJitLoc_Enter(&c->loc, JIT_LOC_SYNTHETIC, JIT_LOC_NO_AUX);
+    sync_loc(c);
     const carry_result *carry = &c->lp.carry;
     for (int lev = 0; lev < carry->nlevels; lev++) {
         const carry_level *cl = &carry->lv[lev];
@@ -457,11 +472,13 @@ emit_side(compiler *c)
                     _PyTraceState_LoadHomeOf(c, lev, slot, cl->tag[slot], cl->written[slot],
                                              c->lp.start));
                 if (failed(c)) {
+                    _PyJitLoc_Leave(&c->loc, ehdr);
                     return -1;
                 }
             }
         }
     }
+    _PyJitLoc_Leave(&c->loc, ehdr);
     dirty_written(c);
     if (_PyTraceLoop_Walk(c) < 0) {
         return -1;
@@ -539,18 +556,21 @@ optimize(_PyJitIR **ir, char *why, size_t size)
                          "=== trace passes: %C ===\n", root);
         }
     }
-    _PyTraceOptStats stats = (*ir)->opt;
+    _PyTraceOptStats stats = (*ir)->opt != NULL ? *(*ir)->opt : (_PyTraceOptStats){0};
     if (_PyTracePasses_Run(ir, _PyTraceOpt_Passes(), &stats, dump, why, size) < 0) {
         return -1;
     }
-    (*ir)->opt = stats;
+    if ((*ir)->opt != NULL) {
+        *(*ir)->opt = stats;
+    }
     return 0;
 }
 
 /* The log in two parts: the carry analysis (Python/jit/trace/carry.c), then the
  * emission of the loop, the peeled loop or the side trace */
 static _PyJitIR *
-compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
+compile_log(_PyJitZone *zone, const _PyTraceLog *log, int record_macros,
+            char *why, size_t size,
             const residual_plan *plan, int *refused_call)
 {
     compiler c;
@@ -624,7 +644,17 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
                                          c.lp.carry.length, c.lp.carry.flushes);
 
     _PyJitIR *ir = _PyJitIR_New(zone, 0);
-    c.em = ir == NULL ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
+    PyInterpreterState *interp = _PyInterpreterState_GET();
+    int want_macros = record_macros ||
+                      _PyJitLog_ChannelOn(interp, _PyJIT_LOG_TRACE_FULL) ||
+                      _PyJitLog_Enabled(interp, _PyJIT_LOG_TRACE_PASSES, code) ||
+                      _PyJitAnnot_Enabled();
+    if (ir != NULL) {
+        ir->loctab = _PyJitLocTable_New(zone, code, want_macros);
+        ir->opt = _PyJitZone_Alloc(zone, sizeof(_PyTraceOptStats));
+    }
+    c.em = (ir == NULL || ir->loctab == NULL || ir->opt == NULL)
+        ? NULL : _PyTraceEmit_New(ir, _PyTraceOpt_Passes());
     if (c.em == NULL) {
         c.ir = &scratch_check;
         (void)refuse(&c, "no memory");
@@ -644,15 +674,17 @@ compile_log(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size,
     int status = c.lp.side ? emit_side(&c) : peel ? emit_peeled(&c) : emit_loop(&c);
     if (status == 0) {
         c.em->stats.emit_work = (uint32_t)(_PyTraceWork_Total() - work);
-        ir->opt = c.em->stats;
+        *ir->opt = c.em->stats;
         /* The guards guard() found passed are the engine's too */
-        ir->opt.guards_elided = ir->nelided;
+        ir->opt->guards_elided = ir->nelided;
     }
     status = status < 0 ? -1 : optimize(&ir, why, size);
     if (status < 0) {
         goto fail;
     }
-    ir->opt.zone_bytes = (uint32_t)zone->used;
+    if (ir->opt != NULL) {
+        ir->opt->zone_bytes = (uint32_t)zone->used;
+    }
     return ir;
 fail:
     *refused_call = c.rd.refused_call;
@@ -660,17 +692,24 @@ fail:
 }
 
 _PyJitIR *
-_PyTrace_CompileLog(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size)
+_PyTrace_CompileLogEx(_PyJitZone *zone, const _PyTraceLog *log, int record_macros,
+                      char *why, size_t size)
 {
     residual_plan plan;
     _PyTraceReduce_PlanInit(&plan);
     for (;;) {
         int refused_call = -1;
-        _PyJitIR *ir = compile_log(zone, log, why, size, &plan, &refused_call);
+        _PyJitIR *ir = compile_log(zone, log, record_macros, why, size, &plan, &refused_call);
         if (ir != NULL || !_PyTraceReduce_Retry(&plan, refused_call)) {
             return ir;
         }
     }
+}
+
+_PyJitIR *
+_PyTrace_CompileLog(_PyJitZone *zone, const _PyTraceLog *log, char *why, size_t size)
+{
+    return _PyTrace_CompileLogEx(zone, log, 0, why, size);
 }
 
 /* ---- Dumps ---- */
@@ -690,7 +729,8 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
         return -1;
     }
     /* What the optimizer removed (_PyTraceOptStats) */
-    const _PyTraceOptStats *o = &ir->opt;
+    _PyTraceOptStats zero_opt = {0};
+    const _PyTraceOptStats *o = ir->opt != NULL ? ir->opt : &zero_opt;
     if (fprintf(out, "opt: folds %u cse %u loads %u forwarded %u guards %u dups %u closes %u "
                 "pairs %u dead %u shared %u sunk %u hoisted %u zone %u\n", (unsigned)o->folds,
                 (unsigned)o->pure_cse, (unsigned)o->loads_cse, (unsigned)o->loads_forwarded,
@@ -726,16 +766,22 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
         }
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
-        uint32_t loc = ir->locs != NULL ? ir->locs[k] : 0;
+        JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
+        const JitLocEntry *le_loc = _PyJitLocTable_Get(ir->loctab, loc);
         int e = -1, l = 0;
         const _PyJitTpl *t = NULL;
         /* The entry, trace.Loop and the phis; a peeled iteration prints by
          * its log entries */
-        if (loc != LOC_HEADER && (ir->peeled || k > loop) &&
-            ir->ins[k].op != _PyJIT_OP_core_Phi) {
-            e = LOC_ENTRY(loc);
-            l = LOC_MACRO(loc);
-            t = LOC_TEMPLATE(loc);
+        if (le_loc != NULL && le_loc->kind != (uint8_t)JIT_LOC_SYNTHETIC &&
+            le_loc->aux != JIT_LOC_NO_AUX &&
+            le_loc->aux < (uint32_t)log->nentries &&
+            le_loc->tpl != JIT_LOC_NO_TPL &&
+            (ir->peeled || k > loop) &&
+            ir->ins[k].op != _PyJIT_OP_core_Phi)
+        {
+            e = (int)le_loc->aux;
+            l = (int)le_loc->macro;
+            t = &_PyJit_Templates[le_loc->tpl];
         }
         if (e != entry || full) {
             if (k && fputc('\n', out) == EOF) {

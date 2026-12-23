@@ -507,6 +507,8 @@ _PyTracePass_Unroll(_PyTracePass *p)
     if (_PyJitIR_CopyFrames(out, ir) < 0) {
         return -1;
     }
+    out->loctab = ir->loctab;
+    out->opt = ir->opt;
     for (uint32_t v = 0; v < n; v++) {
         cur_map[v] = _PyJIT_NO_REF;
     }
@@ -536,8 +538,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
         if (ir->ins[k].snap != _PyJIT_NO_SNAP && proto.snap == _PyJIT_NO_SNAP) {
             return -1;
         }
-        out->loc = ir->locs != NULL ? ir->locs[k] : 0;
-        _PyJitRef nr = _PyJitIR_Emit(out, &proto, nargs);
+        _PyJitRef nr = _PyJitIR_EmitLike(out, ir, k, &proto, nargs);
         if (nr == _PyJIT_NO_REF) {
             return -1;
         }
@@ -621,7 +622,11 @@ _PyTracePass_Unroll(_PyTracePass *p)
             if (src->snap != _PyJIT_NO_SNAP && proto.snap == _PyJIT_NO_SNAP) {
                 return -1;
             }
-            out->loc = ir->locs != NULL ? ir->locs[k] : 0;
+            JitLocId loc = ir->locs != NULL ? ir->locs[k] : JIT_LOC_NONE;
+            if (u > 0 && ir->loctab != NULL && loc != JIT_LOC_NONE) {
+                loc = _PyJitLoc_Derive(ir->loctab, loc, JIT_LOC_F_CLONED);
+            }
+            out->loc = loc;
             _PyJitRef nr = _PyJitIR_Emit(out, &proto, nargs);
             if (nr == _PyJIT_NO_REF) {
                 return -1;

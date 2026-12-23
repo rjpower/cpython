@@ -352,6 +352,10 @@ PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
 PyAPI_FUNC(struct _PyJitIR *) _PyTrace_CompileLog(struct _PyJitZone *zone,
                                                   const _PyTraceLog *log,
                                                   char *why, size_t size);
+PyAPI_FUNC(struct _PyJitIR *) _PyTrace_CompileLogEx(struct _PyJitZone *zone,
+                                                    const _PyTraceLog *log,
+                                                    int record_macros,
+                                                    char *why, size_t size);
 PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
                                     const struct _PyJitIR *ir, int full);
 PyAPI_FUNC(int) _PyTrace_EvalTemplate(PyThreadState *tstate,

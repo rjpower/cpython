@@ -1522,6 +1522,17 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     _PyFrame_GetCode(frame),
                     (int)_PyFrame_InstrOffset(frame, origin));
         }
+        int preserved_line = 0;
+        if (!exiting && frame->frame_obj != NULL &&
+            frame->frame_obj->f_lineno > 0 &&
+            (frame->frame_obj->f_source_event_error >= 0 ||
+             frame->frame_obj->f_line_next >= 0))
+        {
+            preserved_line = frame->frame_obj->f_lineno;
+            if (frame->frame_obj->f_source_event_error < 0) {
+                frame->frame_obj->f_source_event_error = 0;
+            }
+        }
         if (ingress == _PyIR_ERROR_INGRESS_RAISE ||
             ingress == _PyIR_ERROR_INGRESS_CALLER ||
             ingress == _PyIR_ERROR_INGRESS_SOURCE)
@@ -1572,6 +1583,11 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #endif
         if (!exiting) {
             consume_frame_source_error(tstate, frame);
+            if (!found.handled && preserved_line > 0 && frame->frame_obj != NULL) {
+                /* Keep an elided source/redirect line visible to PY_UNWIND and
+                 * post-unwind tb.tb_frame.f_lineno when this frame unwinds. */
+                frame->frame_obj->f_lineno = preserved_line;
+            }
         }
         if (found.handled) {
             if (found.recipe) {

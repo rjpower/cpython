@@ -439,6 +439,12 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
     }
     PyValueBorrow receiver = PyValue_Borrow(frame->slots[home]);
     assert(!PyValue_IsNull(receiver));
+    assert(PyValue_IsNull(frame->slots[home + 1]) ||
+           (PyValue_IsObject(receiver) &&
+            (PyList_CheckExact(PyValue_AsKnownObjectBorrow(receiver)) ||
+             PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(receiver)) ||
+             PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(receiver)) ||
+             PyBytes_CheckExact(PyValue_AsKnownObjectBorrow(receiver)))));
     return PyValue_AsPyObjectNew(receiver);
 }
 

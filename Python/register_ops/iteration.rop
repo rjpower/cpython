@@ -1256,6 +1256,8 @@ arm py.IterOpen.Indexed inline
   exits(next, miss)
 {
 ^entry:
+  %is_ord = arith.Eq %mode, IterMode.ORDINARY_ITER : Bool
+  cf.Check %is_ord
   %v = frame.Use source : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object

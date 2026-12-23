@@ -15,11 +15,15 @@
 // may find the cursor vacant (a receiver with no index), and the sent value
 // too (an entered receiver took it into its frame).
 family py.CleanupThrow(completed: Dst, send: SendWindow, exc: Src, done: NearHead)
-  exits(jump, unwind) vacant(send.cursor, send.value);
+  exits(jump, unwind, raise, redirect) vacant(send.cursor, send.value);
 
 // The delegation ended with the StopIteration's value; the operands are
 // retired
 point py.CleanupThrow.Done(current, target, clear) keep() spent(send, exc) defs(completed);
+
+// A callback of the async-for completion branch raised after the operands were
+// retired
+point py.CleanupThrow.ExitEvent(current, site, pending) keep() spent(send, exc) defs(completed);
 
 // Another exception: the operands stay for the unwinder
 point py.CleanupThrow.Raised(current, site, pending) keep(send, exc) spent() defs();
@@ -45,7 +49,7 @@ extern obj.StopIterationValue(%e: B)
 arm py.CleanupThrow.Generic(exc: Exception) split
   effects(reads, writes, allocates, releases on (completed), runs_python, raises)
   feedback()
-  exits(jump, unwind)
+  exits(jump, unwind, raise, redirect)
 {
 ^entry:
   %exc_v = frame.Use exc : B
@@ -56,7 +60,16 @@ arm py.CleanupThrow.Generic(exc: Exception) split
   %v = obj.StopIterationValue %exc_v1 : O
   frame.Publish {completed = %v} retire [spent exc, spent send,
       old completed] at py.CleanupThrow.Done
+  frame.SendExitEvent %thread, %frame, %site ->
+      ok ^Done,
+      cold moved ^ExitMoved,
+      cold err ^ExitFailed
+^Done:
   cf.Exit jump(%done)
+^ExitMoved(%xr: Route):
+  cf.Exit redirect(%xr)
+^ExitFailed(%xe: Err):
+  cf.Raise py.CleanupThrow.ExitEvent, %xe
 ^Reraise:
   %exc_v2 = frame.Use exc : B
   frame.RestoreException %thread, %frame, %site, %exc_v2 -> err ^Failed

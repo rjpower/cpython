@@ -41,8 +41,7 @@ owned_slot_hash(_PyJitRef frame, int64_t slot)
 static inline int
 is_owned_frame_slot_load(const _PyJitIns *ins)
 {
-    return ins->op == _PyJIT_OP_obj_LoadField &&
-           ins->field == _PyJIT_FIELD_Frame_slots &&
+    return ins->op == _PyJIT_OP_frame_LoadSlot &&
            ins->own == _PyJIT_OWN_OWNED &&
            ins->nargs == 1;
 }
@@ -74,14 +73,14 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
         if (!is_owned_frame_slot_load(&ir->ins[k])) {
             continue;
         }
-        _PyJitV_obj_LoadField ld = _PyJitV_obj_LoadField_of(ir, k);
-        uint32_t h = owned_slot_hash(ld.obj, ld.at) & (cap - 1);
+        _PyJitV_frame_LoadSlot ld = _PyJitV_frame_LoadSlot_of(ir, k);
+        uint32_t h = owned_slot_hash(ld.frame, ld.slot) & (cap - 1);
         while (m->entries[h].used &&
-               (m->entries[h].frame != ld.obj || m->entries[h].slot != ld.at)) {
+               (m->entries[h].frame != ld.frame || m->entries[h].slot != ld.slot)) {
             h = (h + 1) & (cap - 1);
         }
         if (!m->entries[h].used) {
-            m->entries[h] = (owned_slot_entry){ld.obj, ld.at, k, 1};
+            m->entries[h] = (owned_slot_entry){ld.frame, ld.slot, k, 1};
         }
     }
     return 0;
@@ -147,10 +146,10 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
     for (int depth = 0; depth < 16; depth++) {
         const _PyJitIns *ins = &ir->ins[v];
         switch (ins->op) {
-            case _PyJIT_OP_trace_Frame:
+            case _PyJIT_OP_core_Frame:
             case _PyJIT_OP_trace_Arg:
                 return 1;
-            case _PyJIT_OP_trace_Const:
+            case _PyJIT_OP_core_Const:
                 if (ins->rep == _PyJIT_REP_WORD &&
                     (ins->own == _PyJIT_OWN_UNCOUNTED ||
                      _PyJitFacts_Uncounted(_PyTracePass_Facts(p), v, from))) {
@@ -196,13 +195,12 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             return 0;
         }
         if (ma.kind == _PyJIT_MEMKIND_RAW &&
-            ma.base < ir->nins && ir->ins[ma.base].op == _PyJIT_OP_trace_Slot) {
+            ma.base < ir->nins && ir->ins[ma.base].op == _PyJIT_OP_core_Slot) {
             return 1;
         }
-        if (ma.kind == _PyJIT_MEMKIND_FIELD) {
+        if (ins->op == _PyJIT_OP_frame_LoadSlot && ins->nargs == 1) {
             _PyTraceAccess a = _PyJitIR_Access(ir, v);
-            if (a.field == _PyJIT_FIELD_Frame_slots && a.index == _PyJIT_NO_REF &&
-                owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
+            if (owned_slot_taken(owned_slots, a.obj, a.at, v, to, p->loop)) {
                 return 0;
             }
         }
@@ -319,7 +317,7 @@ cancel_uncounted_dup(_PyTracePass *p, const _PyJitFacts *facts,
             u.role == _PyTRACE_USE_PAYLOAD || u.role == _PyTRACE_USE_CAPTURE ||
             u.role == _PyTRACE_USE_COMMITTED ||
             ir->ins[u.ins].op == _PyJIT_OP_trace_Flush ||
-            ir->ins[u.ins].op == _PyJIT_OP_trace_Phi) {
+            ir->ins[u.ins].op == _PyJIT_OP_core_Phi) {
             return 0;
         }
         if (u.ins > last_use) {
@@ -365,8 +363,8 @@ _PyTracePass_Refcount(_PyTracePass *p)
     assert(!(p->built & _PyTRACE_AN_WRITES));
     _PyTracePass_ForIns(p, k) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_Phi && ins->rep == _PyJIT_REP_WORD) {
-            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_in(ir, ins);
+        if (ins->op == _PyJIT_OP_core_Phi && ins->rep == _PyJIT_REP_WORD) {
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_in(ir, ins);
             if (phi.entry == phi.back && _PyJitFacts_Uncounted(facts, phi.entry, k)) {
                 _PyTraceRw_Erase(p, k);
                 _PyTraceRw_Replace(p, (_PyJitRef)k, phi.entry);

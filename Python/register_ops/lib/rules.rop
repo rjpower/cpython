@@ -577,11 +577,19 @@ rule no_pair_recycling in mandatory on obj.PairIdle operands_only false c _PyTra
 rule cse in cse on any operands_only c _PyTraceRule_Cse;
 
 // A guard on a Bool that the trace has proven is dropped
-rule guard in guards on trace.Guard c _PyTraceRule_Guard;
+rule guard in guards on core.Guard c _PyTraceRule_Guard;
 
 // A load of a field the trace initialized, or stored, or loaded before
 rule init_field in forward on obj.LoadField operands_only c _PyTraceRule_InitField;
 
 rule forward in forward on obj.LoadField c _PyTraceRule_Forward;
+rule forward_frame_slot in forward on frame.LoadSlot c _PyTraceRule_Forward;
+rule forward_frame_hdr in forward on frame.LoadHdr c _PyTraceRule_Forward;
+rule forward_thread in forward on thread.Load c _PyTraceRule_Forward;
+rule forward_cache in forward on cache.Load c _PyTraceRule_Forward;
 
 rule load_cse in load_cse on obj.LoadField c _PyTraceRule_LoadCse;
+rule load_cse_frame_slot in load_cse on frame.LoadSlot c _PyTraceRule_LoadCse;
+rule load_cse_frame_hdr in load_cse on frame.LoadHdr c _PyTraceRule_LoadCse;
+rule load_cse_thread in load_cse on thread.Load c _PyTraceRule_LoadCse;
+rule load_cse_cache in load_cse on cache.Load c _PyTraceRule_LoadCse;

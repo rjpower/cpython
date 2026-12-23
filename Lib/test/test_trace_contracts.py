@@ -713,10 +713,10 @@ class TraceOpMetadataTests(unittest.TestCase):
 
         machine = rop_jit_ops.machine_ops(program)
         self.assertIn("obj.ListEnsureRoom", machine)
-        self.assertIn("trace.ColdCallIfFalse", machine)
+        self.assertIn("core.ColdCallIfFalse", machine)
 
-        cold_op = next(o for o in rop_jit_ops.TRACE_OPS
-                       if o.name == "trace.ColdCallIfFalse")
+        cold_op = next(o for o in rop_jit_ops.CORE_OPS
+                       if o.name == "core.ColdCallIfFalse")
         self.assertIn(rop_jit_ops.Effect.writes, cold_op.effects)
         self.assertIn(rop_jit_ops.Effect.allocates, cold_op.effects)
         aspects = rop_jit_ops.op_aspects(

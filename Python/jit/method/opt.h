@@ -231,5 +231,23 @@ extern _PyJitRef _PyMethodOpt_DomUnwrapBoolCond(const _PyJitIR *ir,
                                                 _PyJitRef cond,
                                                 int *out_invert);
 
+/* True when ins produces a pointer into Frame.slots (potentially aliasing slot). */
+static inline int
+mj_is_frame_slot_addr(const _PyJitIns *ins)
+{
+    return ins->op == _PyJIT_OP_frame_SlotAddr ||
+           (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots);
+}
+
+static inline int
+mj_is_frame_slot_addr_for(const _PyJitIns *ins, int slot)
+{
+    return ins->op == _PyJIT_OP_frame_SlotAddr ||
+           (ins->op == _PyJIT_OP_obj_AddressAt &&
+            ins->field == _PyJIT_FIELD_Frame_slots &&
+            (ins->imm < 0 || ins->imm == slot));
+}
+
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_OPT_H */

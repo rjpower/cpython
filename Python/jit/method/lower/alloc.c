@@ -44,7 +44,7 @@ _PyMethodSpecial_TryInlineAllocTuple(const MJInlineSite *site, MJBlockEmit *be,
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
-    if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_trace_Const) {
+    if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     /* Inline only the empty-tuple singleton during expansion; 2- and 3-tuple
@@ -509,7 +509,7 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
-    if (args[1] >= ir->nins || ir->ins[args[1]].op != _PyJIT_OP_trace_Const) {
+    if (args[1] >= ir->nins || ir->ins[args[1]].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     int64_t n = ir->ins[args[1]].imm;
@@ -663,7 +663,7 @@ val_ref_is_static_non_gc(const MJBlockEmit *be, _PyJitRef vref)
         return 1;
     }
     const _PyJitIns *vi = &ir->ins[vref];
-    if (vi->op == _PyJIT_OP_trace_Const && vi->rep == _PyJIT_REP_WORD) {
+    if (vi->op == _PyJIT_OP_core_Const && vi->rep == _PyJIT_REP_WORD) {
         PyValueBorrow cv = { (uintptr_t)vi->imm };
         return !_PyGC_ValueMayBeTracked(cv);
     }
@@ -783,18 +783,17 @@ resolve_map_key_const_word(const MJInlineSite *site, const MJBlockEmit *be,
         }
     }
     const _PyJitIns *ki = &ir->ins[kref];
-    if (ki->op == _PyJIT_OP_trace_Const && ki->rep == _PyJIT_REP_WORD) {
+    if (ki->op == _PyJIT_OP_core_Const && ki->rep == _PyJIT_REP_WORD) {
         *out_word = ki->imm;
         return 1;
     }
-    if (ki->op != _PyJIT_OP_obj_LoadField ||
-        ki->field != _PyJIT_FIELD_Frame_slots ||
+    if (ki->op != _PyJIT_OP_frame_LoadSlot ||
         ki->nargs != 1)
     {
         return 0;
     }
     _PyJitRef fref = _PyJitIR_Operands(ir, ki)[0];
-    if (fref >= ir->nins || ir->ins[fref].op != _PyJIT_OP_trace_Frame) {
+    if (fref >= ir->nins || ir->ins[fref].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     int slot = (int)ki->imm;
@@ -853,7 +852,7 @@ extract_fixed_map_plan(const MJInlineSite *site, const MJBlockEmit *be,
                        _PyJitRef sref, int64_t npairs, MJFixedMapPlan *plan)
 {
     const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-    if (sref >= ir->nins || ir->ins[sref].op != _PyJIT_OP_trace_Slot) {
+    if (sref >= ir->nins || ir->ins[sref].op != _PyJIT_OP_core_Slot) {
         return 0;
     }
     int nitems = (int)(npairs * 2);
@@ -1301,7 +1300,7 @@ _PyMethodSpecial_TryInlineBuildMapEmpty(const MJInlineSite *site, MJBlockEmit *b
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
-    if (args[1] >= ir->nins || ir->ins[args[1]].op != _PyJIT_OP_trace_Const) {
+    if (args[1] >= ir->nins || ir->ins[args[1]].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     int64_t nitems = ir->ins[args[1]].imm;
@@ -1372,7 +1371,7 @@ _PyMethodSpecial_TryInlineAllocSetEmpty(const MJInlineSite *site, MJBlockEmit *b
     int has_self = 0;
     if (!is_ctor) {
         const _PyJitIR *ir = be_block(be)->ir;
-        if (args[1] >= ir->nins || ir->ins[args[1]].op != _PyJIT_OP_trace_Const ||
+        if (args[1] >= ir->nins || ir->ins[args[1]].op != _PyJIT_OP_core_Const ||
             ir->ins[args[1]].imm != 0) {
             return 0;
         }
@@ -1388,7 +1387,7 @@ _PyMethodSpecial_TryInlineAllocSetEmpty(const MJInlineSite *site, MJBlockEmit *b
         /* Match only when the call feedback or constant callee proves &PySet_Type. */
         int matched_set = 0;
         const _PyJitIR *ir = be_block(be)->ir;
-        if (args[2] < ir->nins && ir->ins[args[2]].op == _PyJIT_OP_trace_Const &&
+        if (args[2] < ir->nins && ir->ins[args[2]].op == _PyJIT_OP_core_Const &&
             ir->ins[args[2]].rep == _PyJIT_REP_WORD)
         {
             PyValueBorrow fv = { (uintptr_t)ir->ins[args[2]].imm };

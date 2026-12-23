@@ -67,16 +67,16 @@ class TestDeclarativeIRRules(unittest.TestCase):
         # ((x + 3) + 4) -> x + 7 (single arith.Add)
         ins = [
             I("trace.Arg", imm=0, rep="i64"),           # 0: x
-            I("trace.Const", imm=3, rep="i64"),         # 1
+            I("core.Const", imm=3, rep="i64"),         # 1
             I("arith.Add", 0, 1, rep="i64"),            # 2: x + 3
-            I("trace.Const", imm=4, rep="i64"),         # 3
+            I("core.Const", imm=4, rep="i64"),         # 3
             I("arith.Add", 2, 3, rep="i64"),            # 4: (x + 3) + 4
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
         ]
         out, opnames = _opt_ops(ins)
         self.assertEqual(opnames.count("arith.Add"), 1, opnames)
-        consts = [d["imm"] for d in out["instructions"] if d["op"] == "trace.Const"]
+        consts = [d["imm"] for d in out["instructions"] if d["op"] == "core.Const"]
         self.assertIn(7, consts)
         k = _compile_opt(out)
         for x in (-100, -7, -1, 0, 1, 42, (1 << 50) - 1, -(1 << 50)):
@@ -86,9 +86,9 @@ class TestDeclarativeIRRules(unittest.TestCase):
         # ((x + 5) - 5) -> x (zero arith ops!)
         ins = [
             I("trace.Arg", imm=0, rep="i64"),           # 0: x
-            I("trace.Const", imm=5, rep="i64"),         # 1
+            I("core.Const", imm=5, rep="i64"),         # 1
             I("arith.Add", 0, 1, rep="i64"),            # 2: x + 5
-            I("trace.Const", imm=5, rep="i64"),         # 3
+            I("core.Const", imm=5, rep="i64"),         # 3
             I("arith.Sub", 2, 3, rep="i64"),            # 4: (x + 5) - 5
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -104,9 +104,9 @@ class TestDeclarativeIRRules(unittest.TestCase):
         # ((x & 0xFF) & 0x0F) -> x & 0x0F
         ins = [
             I("trace.Arg", imm=0, rep="i64"),           # 0: x
-            I("trace.Const", imm=0xFF, rep="i64"),      # 1
+            I("core.Const", imm=0xFF, rep="i64"),      # 1
             I("arith.And", 0, 1, rep="i64"),            # 2
-            I("trace.Const", imm=0x0F, rep="i64"),      # 3
+            I("core.Const", imm=0x0F, rep="i64"),      # 3
             I("arith.And", 2, 3, rep="i64"),            # 4
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -120,7 +120,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
         # (x & -1) -> x
         ins_neg1 = [
             I("trace.Arg", imm=0, rep="i64"),
-            I("trace.Const", imm=-1, rep="i64"),
+            I("core.Const", imm=-1, rep="i64"),
             I("arith.And", 0, 1, rep="i64"),
             I("trace.Result", 2, imm=0),
             I("trace.Return"),
@@ -134,7 +134,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
         # (x | -1) -> -1
         ins_or = [
             I("trace.Arg", imm=0, rep="i64"),
-            I("trace.Const", imm=-1, rep="i64"),
+            I("core.Const", imm=-1, rep="i64"),
             I("arith.Or", 0, 1, rep="i64"),
             I("trace.Result", 2, imm=0),
             I("trace.Return"),
@@ -166,7 +166,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
             I("trace.Arg", imm=0, rep="i64"),
             I("trace.Arg", imm=1, rep="i64"),
             I("arith.Lt", 0, 1, rep="bool"),
-            I("trace.Const", imm=0, rep="i64"),
+            I("core.Const", imm=0, rep="i64"),
             I("arith.Eq", 2, 3, rep="bool"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -186,7 +186,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
             I("trace.Arg", imm=0, rep="i64"),
             I("trace.Arg", imm=1, rep="i64"),
             I("arith.Le", 0, 1, rep="bool"),
-            I("trace.Const", imm=0, rep="i64"),
+            I("core.Const", imm=0, rep="i64"),
             I("arith.Eq", 2, 3, rep="bool"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -204,7 +204,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
             I("trace.Arg", imm=0, rep="i64"),
             I("trace.Arg", imm=1, rep="i64"),
             I("arith.Eq", 0, 1, rep="bool"),
-            I("trace.Const", imm=0, rep="i64"),
+            I("core.Const", imm=0, rep="i64"),
             I("arith.Eq", 2, 3, rep="bool"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -221,7 +221,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
             I("trace.Arg", imm=0, rep="i64"),
             I("trace.Arg", imm=1, rep="i64"),
             I("arith.Ne", 0, 1, rep="bool"),
-            I("trace.Const", imm=0, rep="i64"),
+            I("core.Const", imm=0, rep="i64"),
             I("arith.Eq", 2, 3, rep="bool"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -240,7 +240,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
             I("trace.Arg", imm=0, rep="f64"),
             I("trace.Arg", imm=1, rep="f64"),
             I("arith.LtDoubles", 0, 1, rep="bool"),
-            I("trace.Const", imm=0, rep="i64"),
+            I("core.Const", imm=0, rep="i64"),
             I("arith.Eq", 2, 3, rep="bool"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -258,10 +258,10 @@ class TestDeclarativeIRRules(unittest.TestCase):
         ins = [
             I("trace.Arg", imm=0, rep="size"),          # 0: x
             I("trace.Arg", imm=1, rep="size"),          # 1: n
-            I("trace.Const", imm=0xFF, rep="size"),     # 2
+            I("core.Const", imm=0xFF, rep="size"),     # 2
             I("arith.And", 0, 2, rep="size"),           # 3: k = x & 0xFF (nonneg)
             I("arith.FoldFromEnd", 3, 1, rep="size"),   # 4 -> folds to 3
-            I("trace.Const", imm=0, rep="size"),        # 5
+            I("core.Const", imm=0, rep="size"),        # 5
             I("arith.Lt", 3, 5, rep="bool"),            # 6 -> folds to 0
             I("trace.Result", 4, imm=0),
             I("trace.Result", 6, imm=1),
@@ -278,7 +278,7 @@ class TestDeclarativeIRRules(unittest.TestCase):
         # SameBool(x, 0) -> Eq(x, 0)
         ins = [
             I("trace.Arg", imm=0, rep="bool"),
-            I("trace.Const", imm=0, rep="bool"),
+            I("core.Const", imm=0, rep="bool"),
             I("arith.SameBool", 0, 1, rep="bool"),
             I("trace.Result", 2, imm=0),
             I("trace.Return"),

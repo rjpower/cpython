@@ -54,8 +54,8 @@ _PyTracePass_Nan(_PyTracePass *p)
         if (p->erased[k]) {
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_Phi && _PyJitV_trace_Phi_in(ir, ins).not_nan) {
-            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_in(ir, ins);
+        if (ins->op == _PyJIT_OP_core_Phi && _PyJitV_core_Phi_in(ir, ins).not_nan) {
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_in(ir, ins);
             mark(p, word, phi.entry);
             mark(p, word, phi.back);
         }

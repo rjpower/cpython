@@ -584,7 +584,7 @@ assert run(3000) == 9000
         self.assertNotIn("call.IsDescriptorFastKeywords", out)
         self.assertNotIn("call.IsBuiltinFast", out)
         self.assertNotIn("frame.RecursionClear", out)
-        self.assertIn("trace.CStackOk", out)
+        self.assertIn("core.CStackOk", out)
         # Bound deque.append is inlined via shared intrinsic (0 call.CValue1),
         # while non-intrinsic str.replace keeps direct METH_VALUE C-call lowering
         self.assertNotIn("call.CValue1", out)
@@ -630,7 +630,7 @@ assert (1.5).is_integer() is False
         self.assertIn("call.CValue3", out)
         self.assertIn("CFunction.ml", out)
         self.assertIn("Type.vectorcall", out)
-        self.assertIn("trace.CStackOk", out)
+        self.assertIn("core.CStackOk", out)
         self.assertNotIn("call.IsDescriptor", out)
         self.assertNotIn("call.IsBuiltin", out)
         self.assertNotIn("call.CalleeIs", out)

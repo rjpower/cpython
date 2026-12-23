@@ -317,8 +317,8 @@ class TestMulAndMaskGuardSoundness(unittest.TestCase):
         # Fused 64-bit arith.Mul must be present (no arith.MulChecked left)
         self.assertIn("arith.Mul ", xor_blk)
         self.assertNotIn("arith.MulChecked", xor_blk)
-        # Constant 16777619 must be folded directly into trace.Const
-        self.assertIn("trace.Const #16777619", xor_blk)
+        # Constant 16777619 must be folded directly into core.Const
+        self.assertIn("core.Const #16777619", xor_blk)
         # Single arith.And (#4294967295) and no dead val.FromIntScaled re-tag
         self.assertEqual(xor_blk.count("arith.And "), 1, xor_blk)
         self.assertNotIn("val.FromIntScaled", xor_blk)

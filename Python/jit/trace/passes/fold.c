@@ -24,7 +24,7 @@
 static int
 is_const(const _PyJitIR *ir, _PyJitRef r)
 {
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const;
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const;
 }
 
 /* A pure op on constants: 1 with *index (the case) and *value, or 0 */
@@ -47,7 +47,7 @@ fold_const(const _PyJitIR *ir, int op, const _PyJitRef *args, int nargs,
         if (!is_const(ir, a)) {
             return 0;
         }
-        v[i] = (uint64_t)_PyJitV_trace_Const_of(ir, a).value;
+        v[i] = (uint64_t)_PyJitV_core_Const_of(ir, a).value;
     }
     *index = 0;
     if (nargs == 2 && _PyJitFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {
@@ -354,7 +354,7 @@ guard_proven(const _PyTraceEmitter *em, _PyJitRef t, _PyJitRef *cond, int *want)
     const _PyJitIns *ins = &ir->ins[t];
     if (ins->op == _PyJIT_OP_arith_Eq) {
         _PyJitV_arith_Eq eq = _PyJitV_arith_Eq_of(ir, t);
-        if (is_const(ir, eq.b) && _PyJitV_trace_Const_of(ir, eq.b).value == 0 &&
+        if (is_const(ir, eq.b) && _PyJitV_core_Const_of(ir, eq.b).value == 0 &&
             ir->ins[eq.a].rep == _PyJIT_REP_BOOL &&
             _PyJitFacts_Truth(&em->facts, eq.a, at) == 0) {
             *cond = eq.a;
@@ -430,7 +430,7 @@ _PyTraceRule_Guard(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
 {
     _PyJitRef cond;
     int want;
-    if (!guard_proven(em, _PyJitV_trace_Guard_from(proto, args).cond, &cond, &want)) {
+    if (!guard_proven(em, _PyJitV_core_Guard_from(proto, args).cond, &cond, &want)) {
         return _PyTRACE_RULE_NEXT;
     }
     if (_PyJitIR_Elide(em->ir, cond, want) < 0) {
@@ -733,7 +733,7 @@ _PyTraceEmit_Const(_PyTraceEmitter *em, uint8_t rep, int64_t v)
     /* Only a word that owns no count is a constant: NULL, or the result of
      * a pure row (an inline number or an immortal object), which its bits
      * prove (Python/jit/ir/facts.c) */
-    _PyJitNode n = _PyJitB_trace_Const(v);
+    _PyJitNode n = _PyJitB_core_Const(v);
     n.ins.rep = rep;
     n.ins.own = rep == _PyJIT_REP_WORD ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_NONE;
     return _PyTraceEmit(em, &n.ins, n.args);

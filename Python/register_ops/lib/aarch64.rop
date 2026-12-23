@@ -8,30 +8,40 @@
 //   lower aarch64 OP family NAME [clobbers(registers)];
 
 // The trace's own ops
-lower aarch64 trace.Const family trace;
-lower aarch64 trace.Thread family trace;
-lower aarch64 trace.Frame family trace;
-lower aarch64 trace.Slot family trace;
-lower aarch64 trace.TplLoad family trace;
-lower aarch64 trace.TplStore family trace;
+lower aarch64 core.Const family trace;
+lower aarch64 core.Thread family trace;
+lower aarch64 core.Frame family trace;
+lower aarch64 core.Slot family trace;
+lower aarch64 tpl.Load family trace;
+lower aarch64 tpl.Store family trace;
 lower aarch64 trace.Arg family trace;
 lower aarch64 trace.Result family trace;
 lower aarch64 trace.Return family trace;
 lower aarch64 trace.Loop family trace;
-lower aarch64 trace.Phi family trace;
-lower aarch64 trace.Guard family trace;
+lower aarch64 core.Phi family trace;
+lower aarch64 core.Guard family trace;
 lower aarch64 trace.PollGuard family trace;
 lower aarch64 trace.Exit family trace;
 lower aarch64 trace.Link family trace;
 lower aarch64 trace.Flush family trace;
 lower aarch64 frame.MarkDeparture family trace;
-lower aarch64 trace.CStackOk family trace;
-lower aarch64 trace.ColdCallIfFalse family memory;
+lower aarch64 core.CStackOk family trace;
+lower aarch64 core.ColdCallIfFalse family memory;
 
 // Memory and counts
 lower aarch64 obj.LoadField family memory;
 lower aarch64 obj.StoreField family memory;
 lower aarch64 obj.InitField family memory;
+lower aarch64 frame.LoadSlot family memory;
+lower aarch64 frame.WriteSlot family memory;
+lower aarch64 frame.SlotAddr family memory;
+lower aarch64 frame.LoadHdr family memory;
+lower aarch64 frame.WriteHdr family memory;
+lower aarch64 frame.InitHdr family memory;
+lower aarch64 thread.Load family memory;
+lower aarch64 thread.Write family memory;
+lower aarch64 cache.Load family memory;
+lower aarch64 cache.Store family memory;
 lower aarch64 mem.Load8 family memory;
 lower aarch64 mem.Load16 family memory;
 lower aarch64 mem.Load32 family memory;

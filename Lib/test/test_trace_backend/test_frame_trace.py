@@ -20,16 +20,16 @@ class FrameTraceTests(unittest.TestCase):
                 self.assertEqual(sum(capi.trace_code_info(t)["exits"]), 1)
 
     def test_inline_int_home(self):
-        result, _ = self.run_h([I("trace.Const", imm=-7 * S, rep="scaled")])
+        result, _ = self.run_h([I("core.Const", imm=-7 * S, rep="scaled")])
         self.assertEqual(result, (10, -7))
 
     def test_constant_homes(self):
         """An exit reads a constant from the trace's constants: a double, a
         pointer-size word and an immediate-size int"""
-        cases = [(I("trace.Const", imm=2.5, rep="f64"), 2.5),
-                 (I("trace.Const", imm=HARNESS.object_word(True), rep="word",
+        cases = [(I("core.Const", imm=2.5, rep="f64"), 2.5),
+                 (I("core.Const", imm=HARNESS.object_word(True), rep="word",
                     own="uncounted"), True),
-                 (I("trace.Const", imm=3 * S, rep="scaled"), 3)]
+                 (I("core.Const", imm=3 * S, rep="scaled"), 3)]
         for const, want in cases:
             with self.subTest(want=want):
                 result, _ = self.run_h([const])
@@ -42,27 +42,27 @@ class FrameTraceTests(unittest.TestCase):
         head, add, jump = words_of(h)
         x_slot = SLOT["x"]
         ins = [
-            I("trace.Frame"),                                                  # 0
-            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"],
+            I("core.Frame"),                                                  # 0
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=SLOT["i"],
               own="uncounted"),                                                # 1
-            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"],
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=SLOT["n"],
               own="uncounted"),                                                # 2
-            I("obj.LoadField", 0, field="Frame.slots", imm=x_slot,
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=x_slot,
               own="uncounted"),                                                # 3
             I("val.BothInlineFloat", 3, 3),                                    # 4
-            I("trace.Guard", 4, snap=0),                                       # 5
+            I("core.Guard", 4, snap=0),                                       # 5
             I("val.AsDouble", 3),                                              # 6 x
             I("val.BothInlineInt", 1, 2),                                      # 7
-            I("trace.Guard", 7, snap=0),                                       # 8
+            I("core.Guard", 7, snap=0),                                       # 8
             I("val.IntScaled", 1),                                             # 9
             I("val.IntScaled", 2),                                             # 10
-            I("trace.Const", imm=S, rep="scaled"),                             # 11
-            I("trace.Const", imm=0.5, rep="f64"),                              # 12
+            I("core.Const", imm=S, rep="scaled"),                             # 11
+            I("core.Const", imm=0.5, rep="f64"),                              # 12
             I("trace.Loop"),                                                   # 13
-            I("trace.Phi", 9, 18),                                             # 14 i
-            I("trace.Phi", 12, 20),                                            # 15 acc
+            I("core.Phi", 9, 18),                                             # 14 i
+            I("core.Phi", 12, 20),                                            # 15 acc
             I("arith.Lt", 14, 10),                                             # 16
-            I("trace.Guard", 16, snap=1),                                      # 17
+            I("core.Guard", 16, snap=1),                                      # 17
             I("arith.AddChecked", 14, 11, imm=0, snap=2),                      # 18
             I("arith.FloatPower", 15, 6, imm=0, snap=2),                       # 19
             I("arith.AddDoubles", 19, 15),                                     # 20
@@ -96,9 +96,9 @@ class FrameTraceTests(unittest.TestCase):
         the inline float word, allocating nothing"""
         x_slot = SLOT["x"]
         result, t = self.run_h([
-            I("obj.LoadField", 0, field="Frame.slots", imm=x_slot, own="uncounted"),
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=x_slot, own="uncounted"),
             I("val.BothInlineFloat", 3, 3),
-            I("trace.Guard", 4, snap=4),
+            I("core.Guard", 4, snap=4),
             I("val.AsDouble", 3),
         ], x=1.25)
         # A stress mode may take the guard's exit (exit 0), before the loop
@@ -108,8 +108,8 @@ class FrameTraceTests(unittest.TestCase):
     def computed(self, x, y):
         "x + y, made a word before any snapshot stores it"
         return [
-            I("trace.Const", imm=x, rep="f64"),
-            I("trace.Const", imm=y, rep="f64"),
+            I("core.Const", imm=x, rep="f64"),
+            I("core.Const", imm=y, rep="f64"),
             I("arith.AddDoubles", 3, 4),
             I("val.FloatWord", 5, imm=0, snap=4, own="uncounted"),
         ]
@@ -127,8 +127,8 @@ class FrameTraceTests(unittest.TestCase):
         self.assertEqual(capi.trace_code_info(t)["exits"][0], 1)
 
     NAN_SUM = [
-        I("trace.Const", imm=math.inf, rep="f64"),
-        I("trace.Const", imm=-math.inf, rep="f64"),
+        I("core.Const", imm=math.inf, rep="f64"),
+        I("core.Const", imm=-math.inf, rep="f64"),
         I("arith.AddDoubles", 3, 4),
     ]
 
@@ -155,7 +155,7 @@ class FrameTraceTests(unittest.TestCase):
         obj = object()
         before = sys.getrefcount(obj)
         result, _ = self.run_h([
-            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["obj"],
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=SLOT["obj"],
               own="borrowed", keeper=0),
         ], obj=obj)
         self.assertIs(result[1], obj)
@@ -164,7 +164,7 @@ class FrameTraceTests(unittest.TestCase):
 
     def test_owned_stored(self):
         result, t = self.run_h([
-            I("trace.Const", imm=2**62, rep="i64"),
+            I("core.Const", imm=2**62, rep="i64"),
             I("arith.BoxI64", 3, imm=0, snap=4, own="owned"),
         ])
         # A stress mode may take the call's exit (exit 0), before the int
@@ -178,8 +178,8 @@ class FrameTraceTests(unittest.TestCase):
         for left, right in ((5, 3), (3, 5)):
             with self.subTest(left=left, right=right):
                 ins, snaps, head, jump = loop_trace([
-                    I("trace.Const", imm=left, rep="i64"),
-                    I("trace.Const", imm=right, rep="i64"),
+                    I("core.Const", imm=left, rep="i64"),
+                    I("core.Const", imm=right, rep="i64"),
                     I("arith.Lt", 3, 4),
                 ])
                 lt = 5
@@ -191,7 +191,7 @@ class FrameTraceTests(unittest.TestCase):
                     d = dict(d)
                     d["args"] = tuple(a + 1 if a >= at else a for a in d.get("args", ()))
                     shifted.append(d)
-                ins[at:] = [I("trace.Guard", lt, snap=0)] + shifted
+                ins[at:] = [I("core.Guard", lt, snap=0)] + shifted
                 for snap in snaps:
                     snap["homes"] = [(slot, v + 1 if v >= at else v)
                                      for slot, v in snap.get("homes", ())]
@@ -203,7 +203,7 @@ class FrameTraceTests(unittest.TestCase):
     def test_release_closed(self):
         "An owner the interpreter state does not hold is closed at the exit"
         result, _ = self.run_h([
-            I("trace.Const", imm=2**62, rep="i64"),
+            I("core.Const", imm=2**62, rep="i64"),
             I("arith.BoxI64", 3, imm=0, snap=4, own="owned"),
         ], a_home="release")
         self.assertEqual(result, (10, None))
@@ -227,11 +227,11 @@ class FrameTraceTests(unittest.TestCase):
         add = next(k for k, w in enumerate(words) if w.startswith("Binary."))
         slot = {name: k for k, name in enumerate(g.__code__.co_varnames)}
         ins = [
-            I("trace.Thread"),                                             # 0
-            I("trace.Frame"),                                              # 1
-            I("obj.LoadField", 1, field="Frame.slots", imm=slot["bad"],
+            I("core.Thread"),                                             # 0
+            I("core.Frame"),                                              # 1
+            I("frame.LoadSlot", 1, field="Frame.slots", imm=slot["bad"],
               own="borrowed", keeper=1),                                   # 2
-            I("trace.Const", imm=S * 42, rep="scaled"),                    # 3
+            I("core.Const", imm=S * 42, rep="scaled"),                    # 3
             I("obj.CheckExceptType", 0, 2, imm=0, snap=0),              # 4
             I("trace.Return"),
         ]
@@ -272,13 +272,13 @@ class ExitMetadataTests(unittest.TestCase):
 
         def build_multi_exit(unique_homes):
             ins = [
-                I("trace.Frame"),                                       # 0
-                I("trace.Const", imm=1, rep="bool"),                    # 1
+                I("core.Frame"),                                       # 0
+                I("core.Const", imm=1, rep="bool"),                    # 1
             ]
             words = []
             for k in range(5):
                 ci = len(ins)
-                ins.append(I("trace.Const", imm=(10 + k) << SHIFT, rep="scaled"))
+                ins.append(I("core.Const", imm=(10 + k) << SHIFT, rep="scaled"))
                 wi = len(ins)
                 ins.append(I("val.FromIntScaled", ci, own="uncounted"))
                 words.append(wi)
@@ -297,12 +297,12 @@ class ExitMetadataTests(unittest.TestCase):
             for i in range(40):
                 if unique_homes:
                     ci = len(ins)
-                    ins.append(I("trace.Const", imm=(100 + i) << SHIFT, rep="scaled"))
+                    ins.append(I("core.Const", imm=(100 + i) << SHIFT, rep="scaled"))
                     homes = keep_part + [(slots["d"], ci), (slots["e"], words[4])]
                 else:
                     homes = keep_part + [(slots["d"], words[3]), (slots["e"], words[4])]
                 snaps.append(dict(word=ret, homes=homes))
-                ins.append(I("trace.Guard", 1, snap=len(snaps) - 1))
+                ins.append(I("core.Guard", 1, snap=len(snaps) - 1))
             ins.append(I("trace.Exit", snap=1))
             return ins, snaps
 
@@ -331,16 +331,16 @@ class ExitMetadataTests(unittest.TestCase):
         w20 = 20 << SHIFT
         w30 = 30 << SHIFT
         run_ins = [
-            I("trace.Frame"),                                           # 0
-            I("trace.Const", imm=w10, rep="scaled"),                    # 1
+            I("core.Frame"),                                           # 0
+            I("core.Const", imm=w10, rep="scaled"),                    # 1
             I("val.FromIntScaled", 1, own="uncounted"),                 # 2 a_word=10
-            I("trace.Const", imm=w20, rep="scaled"),                    # 3 b=20
-            I("trace.Const", imm=w30, rep="scaled"),                    # 4 c=30
-            I("obj.LoadField", 0, field="Frame.slots", imm=sl_slots["trigger"],
+            I("core.Const", imm=w20, rep="scaled"),                    # 3 b=20
+            I("core.Const", imm=w30, rep="scaled"),                    # 4 c=30
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=sl_slots["trigger"],
               own="borrowed", keeper=0),                                # 5 trigger
             I("trace.Flush", snap=0),                                   # 6 commits a=10
             I("val.NotNone", 5),                                        # 7
-            I("trace.Guard", 7, snap=1),                                # 8 exits if trigger is None
+            I("core.Guard", 7, snap=1),                                # 8 exits if trigger is None
             I("trace.Exit", snap=2),                                    # 9 exits if trigger is not None
         ]
         shared_homes = [

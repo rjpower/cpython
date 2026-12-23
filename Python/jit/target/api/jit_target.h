@@ -492,10 +492,10 @@ typedef enum {
 static inline int
 _PyJitCodegen_ConstImm32(const _PyJitCodegen *c, _PyJitRef v, int32_t *out)
 {
-    if (c->ir->ins[v].op != _PyJIT_OP_trace_Const) {
+    if (c->ir->ins[v].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    int64_t imm = _PyJitV_trace_Const_of(c->ir, v).value;
+    int64_t imm = _PyJitV_core_Const_of(c->ir, v).value;
     if (imm != (int32_t)imm) {
         return 0;
     }
@@ -509,7 +509,7 @@ static inline uint32_t
 _PyJitCodegen_NextNonConst(const _PyJitIR *ir, uint32_t p)
 {
     uint32_t j = p + 1;
-    while (j < ir->nins && ir->ins[j].op == _PyJIT_OP_trace_Const) {
+    while (j < ir->nins && ir->ins[j].op == _PyJIT_OP_core_Const) {
         j++;
     }
     return j;
@@ -559,8 +559,8 @@ _PyJitCodegen_CanFuseColdGuard(const _PyJitCodegen *c, _PyJitRef k)
     }
     const _PyJitIR *ir = c->ir;
     return (uint32_t)k + 1 < ir->nins &&
-           ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
-           _PyJitV_trace_Guard_of(ir, k + 1).cond == k;
+           ir->ins[k + 1].op == _PyJIT_OP_core_Guard &&
+           _PyJitV_core_Guard_of(ir, k + 1).cond == k;
 }
 
 extern _PyJitCmpOp _PyJitCodegen_ReverseCmp(_PyJitCmpOp op);
@@ -673,8 +673,8 @@ _PyJitCodegen_CanFuseCmp(const _PyJitCodegen *c, uint32_t k)
     }
     const _PyJitIR *ir = c->ir;
     return c->uses != NULL && c->uses[k] == 1 && k + 1 < ir->nins &&
-           ir->ins[k + 1].op == _PyJIT_OP_trace_Guard &&
-           _PyJitV_trace_Guard_of(ir, k + 1).cond == k;
+           ir->ins[k + 1].op == _PyJIT_OP_core_Guard &&
+           _PyJitV_core_Guard_of(ir, k + 1).cond == k;
 }
 
 /* Match arith.SameBool(bool_ref, 0/1) or arith.{Eq,Ne}(bool_ref, 0/1). */

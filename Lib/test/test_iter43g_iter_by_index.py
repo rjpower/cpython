@@ -398,7 +398,7 @@ class IterByIndexAsmLoweringTests(unittest.TestCase):
                         for l in lines:
                             if re.search({call_re!r}, l):
                                 iter_by_index_calls += 1
-                    if idx + 1 < len(spans) and spans[idx + 1].get("op") == "trace.Guard":
+                    if idx + 1 < len(spans) and spans[idx + 1].get("op") == "core.Guard":
                         g = spans[idx + 1]
                         glines = disasm(base + g["off_start"], g["off_end"] - g["off_start"])
                         # Fused guard emits only the conditional branch (no test/cmp).
@@ -436,7 +436,7 @@ class IterByIndexAsmLoweringTests(unittest.TestCase):
         )
         self.assertGreater(
             data["fused_guards"], 0,
-            msg=f"Expected fused obj.IterByIndex + trace.Guard; got {data}",
+            msg=f"Expected fused obj.IterByIndex + core.Guard; got {data}",
         )
 
         # Also verify Trace JIT lowers obj.IterByIndex inline (zero calls for

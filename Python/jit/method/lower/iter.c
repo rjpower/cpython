@@ -331,7 +331,7 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     _PyMethodJit_BeInit(&be, m, generic_bid, w, MJ_FRAME_LIVE, NULL);
     _PyMethodJit_BePublishIp(&be);
     _PyJitRef out_slot = mj_emit_node(
-        &be, _PyJitB_trace_Slot((int64_t)sizeof(uint64_t)), _PyJIT_REP_PTR);
+        &be, _PyJitB_core_Slot((int64_t)sizeof(uint64_t)), _PyJIT_REP_PTR);
     MJBlock *gb = be_block(&be);
     gb->term = MJ_TERM_CASES;
     gb->u.cases.call_op = _PyJIT_OP_obj_GenericStep;

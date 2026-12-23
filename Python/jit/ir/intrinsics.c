@@ -264,7 +264,7 @@ static inline int
 ref_is_const_ptr(const _PyJitIR *ir, _PyJitRef ref, uintptr_t want)
 {
     return ir != NULL && ref < ir->nins &&
-           ir->ins[ref].op == _PyJIT_OP_trace_Const &&
+           ir->ins[ref].op == _PyJIT_OP_core_Const &&
            (uintptr_t)ir->ins[ref].imm == want;
 }
 
@@ -272,7 +272,7 @@ static inline int
 ref_is_const_object(const _PyJitIR *ir, _PyJitRef ref, PyObject *want)
 {
     if (ir == NULL || ref >= ir->nins ||
-        ir->ins[ref].op != _PyJIT_OP_trace_Const) {
+        ir->ins[ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyValueBorrow cv = {(uint64_t)ir->ins[ref].imm};

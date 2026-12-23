@@ -252,7 +252,7 @@ _PyJitSimplify_ApplyRewriteInline(const _PyJitRewrite *rw,
     }
     if (rw->kind == _PyJIT_REWRITE_CONST) {
         if (sink->constant == NULL ||
-            !_pyjit_rewrite_op_allowed(_PyJIT_OP_trace_Const, sink)) {
+            !_pyjit_rewrite_op_allowed(_PyJIT_OP_core_Const, sink)) {
             return 0;
         }
         if (sink->can_apply != NULL) {

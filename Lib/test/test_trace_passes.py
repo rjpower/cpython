@@ -55,7 +55,7 @@ def disjoint_writes(n):
     """Stores into one object's constant indices, each followed by two
     loads of another index"""
     ins = [I("trace.Arg", imm=0, rep="ptr"),
-           I("trace.Const", imm=HARNESS.int_word(1), rep="word", own="uncounted")]
+           I("core.Const", imm=HARNESS.int_word(1), rep="word", own="uncounted")]
     for i in range(n):
         ins.append(I("obj.StoreField", 0, 1, field="Tuple.items", imm=i, own="owned"))
         ins.append(I("own.Close", len(ins) - 1, snap=0))
@@ -64,7 +64,7 @@ def disjoint_writes(n):
             ins.append(I("obj.LoadField", 0, field="Tuple.items", imm=j, own="borrowed",
                          keeper=0))
         ins.append(I("val.Same", len(ins) - 2, len(ins) - 1))
-        ins.append(I("trace.Guard", len(ins) - 1, snap=0))
+        ins.append(I("core.Guard", len(ins) - 1, snap=0))
     ins.append(I("trace.Return"))
     return ins, [dict(word=0)], True
 
@@ -72,8 +72,8 @@ def disjoint_writes(n):
 def pairs(n):
     """n pairs, each built, read and closed at once, with a word that the
     pair takes (the sink pass removes them)"""
-    ins = [I("trace.Const", imm=HARNESS.int_word(1), rep="word", own="uncounted"),
-           I("trace.Const", imm=2, rep="size")]
+    ins = [I("core.Const", imm=HARNESS.int_word(1), rep="word", own="uncounted"),
+           I("core.Const", imm=2, rep="size")]
     snaps = [dict(word=0)]
     for _ in range(n):
         ins.append(I("obj.AllocTuple", 1, imm=0, snap=0, own="owned"))
@@ -93,27 +93,27 @@ def pairs(n):
 def held_owners(n):
     """n // 3 owned home loads held across as many guards and their
     snapshots (the frame's spill area holds 512 values)"""
-    ins = [I("trace.Frame")]
+    ins = [I("core.Frame")]
     for i in range(n // 3):
-        ins.append(I("obj.LoadField", 0, field="Frame.slots", imm=i, rep="word",
+        ins.append(I("frame.LoadSlot", 0, field="Frame.slots", imm=i, rep="word",
                      own="owned"))
     for i in range(n // 3):
         ins.append(I("val.IsObject", i + 1))
-        ins.append(I("trace.Guard", len(ins) - 1, snap=0))
+        ins.append(I("core.Guard", len(ins) - 1, snap=0))
     ins.append(I("trace.Exit", snap=0))
     return ins, [dict(word=0)], False
 
 
 def shared_dag(n):
     """A chain of Adds, each of the one before twice, under a repeated guard"""
-    ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64")]
+    ins = [I("trace.Arg", imm=0, rep="i64"), I("core.Const", imm=1, rep="i64")]
     x = 0
     for _ in range(n):
         ins.append(I("arith.Add", x, x))
         x = len(ins) - 1
     ins.append(I("arith.Lt", x, 1))
     cond = len(ins) - 1
-    ins += [I("trace.Guard", cond, snap=0) for _ in range(n)]
+    ins += [I("core.Guard", cond, snap=0) for _ in range(n)]
     ins.append(I("trace.Return"))
     return ins, [dict(word=0)], True
 
@@ -124,7 +124,7 @@ def live_values(n):
     ins = [I("trace.Arg", imm=0, rep="i64")]
     values = []
     for i in range(n // 3):
-        ins.append(I("trace.Const", imm=i + 2, rep="i64"))
+        ins.append(I("core.Const", imm=i + 2, rep="i64"))
         ins.append(I("arith.Add", 0, len(ins) - 1))
         values.append(len(ins) - 1)
     total = values.pop()

@@ -134,7 +134,7 @@ eval_field(int op, int field, uint64_t obj, int64_t index, uint64_t value)
         return (uint64_t)(uintptr_t)base;
     }
     char *at = index < 0 ? base : base + index * f->size;
-    if (op == _PyJIT_OP_obj_LoadField) {
+    if (_PyJitOp_IsLoad(op)) {
         return load_bytes(at, f->size, f->is_signed);
     }
 #ifdef _Py_NO_GC_HEAD
@@ -206,10 +206,10 @@ int
 _PyTraceEval_CanRunRow(const _PyJitTplOp *op)
 {
     int64_t out;
+    if (_PyJitOp_IsFieldOp(op->op) || op->op == _PyJIT_OP_frame_SlotAddr) {
+        return 1;
+    }
     switch (op->op) {
-        case _PyJIT_OP_obj_LoadField:
-        case _PyJIT_OP_obj_StoreField:
-        case _PyJIT_OP_obj_InitField:
         case _PyJIT_OP_obj_AddressAt:
         case _PyJIT_OP_own_Dup:
         case _PyJIT_OP_own_Close:
@@ -243,12 +243,16 @@ eval_row(evaluator *e, const _PyJitTplOp *op, const uint64_t *args, int n, int64
          int64_t *index, uint64_t *out)
 {
     *index = 0;
+    if (_PyJitOp_IsFieldOp(op->op)) {
+        *out = eval_field(op->op, op->aux, args[0], field_index, n > 1 ? args[1] : 0);
+        return 0;
+    }
+    if (op->op == _PyJIT_OP_frame_SlotAddr) {
+        *out = eval_field(_PyJIT_OP_frame_LoadSlot, _PyJIT_FIELD_Frame_slots,
+                          args[0], -1, 0);
+        return 0;
+    }
     switch (op->op) {
-        case _PyJIT_OP_obj_LoadField:
-        case _PyJIT_OP_obj_StoreField:
-        case _PyJIT_OP_obj_InitField:
-            *out = eval_field(op->op, op->aux, args[0], field_index, n > 1 ? args[1] : 0);
-            return 0;
         case _PyJIT_OP_obj_AddressAt:
             *out = args[0] + args[1];
             return 0;
@@ -283,10 +287,10 @@ eval_row(evaluator *e, const _PyJitTplOp *op, const uint64_t *args, int n, int64
         case _PyJIT_OP_own_Close:
             eval_close(e, args[0]);
             return 0;
-        case _PyJIT_OP_trace_CStackOk:
+        case _PyJIT_OP_core_CStackOk:
             *out = !_Py_ReachedRecursionLimit(e->tstate);
             return 0;
-        case _PyJIT_OP_trace_ColdCallIfFalse:
+        case _PyJIT_OP_core_ColdCallIfFalse:
             if (args[0]) {
                 *out = 1;
             }
@@ -367,7 +371,7 @@ eval_take_range(evaluator *e, const _PyJitTplOp *op)
         else {
             w = _PyTrace_TakeHomeWord(e->frame, home);
         }
-        (void)eval_field(_PyJIT_OP_obj_InitField, op->aux, o, d + i, w);
+        (void)eval_field(_PyJitOp_FieldInitOp(op->aux), op->aux, o, d + i, w);
     }
     return 0;
 }

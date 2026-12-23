@@ -1402,7 +1402,7 @@ class TraceObservabilityTests(unittest.TestCase):
         self.assertTrue(st and all(s == BLACKLISTED for s in st))
 
     def test_growing_listcomp_append_and_deque_zero_growth_exits_and_zero_thrash(self):
-        # Rejoining cold growth (obj.ListEnsureRoom / trace.ColdCallIfFalse)
+        # Rejoining cold growth (obj.ListEnsureRoom / core.ColdCallIfFalse)
         # handles list capacity doublings and deque 64-item block allocations
         # out-of-line without side-exits, side traces, or thrash unlinks.
         got = run_eval("""

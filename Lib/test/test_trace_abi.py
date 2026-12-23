@@ -1,6 +1,6 @@
 """Tests of the trace backend's calling-convention layer: the SysV x86-64
 classifier (Python/trace_abi.c) over C signatures given as data, and
-kernels that call the test externs (trace.TestArgs7, TestArgs8, TestMixed,
+kernels that call the test externs (test.Args7, TestArgs8, TestMixed,
 TestStructs) through the call sequence (Python/trace_backend.c), with
 stack arguments, a double past the integer registers and structs by value.
 
@@ -289,7 +289,7 @@ class OpSignatureTests(unittest.TestCase):
                 self.assertEqual(part[5], 4)
 
     def test_struct_by_value(self):
-        layout = classify_op("trace.TestStructs")
+        layout = classify_op("test.Structs")
         if IS_AARCH64:
             self.assertEqual(layout["args"], ["x0", "x1", "x2",
                                               "x3", "x4", "x5", "x6", "x7",
@@ -363,7 +363,7 @@ class KernelTests(unittest.TestCase):
         return kernel(ins)
 
     def test_seven_and_eight_integers(self):
-        for op, n in (("trace.TestArgs7", 7), ("trace.TestArgs8", 8)):
+        for op, n in (("test.Args7", 7), ("test.Args8", 8)):
             t = self.straight(op, ["i64"] * n)
             for values in VALUES:
                 with self.subTest(op=op, values=values):
@@ -372,7 +372,7 @@ class KernelTests(unittest.TestCase):
                     self.assertEqual(s64(out[0]), wrap(args7(*values[:n])))
 
     def test_a_double_past_the_integer_registers(self):
-        t = self.straight("trace.TestMixed", ["i64", "f64"] + ["i64"] * 6)
+        t = self.straight("test.Mixed", ["i64", "f64"] + ["i64"] * 6)
         for values, x in zip(VALUES, (0.0, 1.5, -2.25, 1e10)):
             with self.subTest(values=values, x=x):
                 ints = values[:7]
@@ -382,7 +382,7 @@ class KernelTests(unittest.TestCase):
 
     def test_structs_by_value(self):
         "A pair in rdi and xmm0, a quad in the outgoing area, six integers"
-        t = self.straight("trace.TestStructs", ["ptr", "ptr"] + ["i64"] * 6)
+        t = self.straight("test.Structs", ["ptr", "ptr"] + ["i64"] * 6)
         for values, (i, x) in zip(VALUES, ((0, 0.0), (5, 2.25), (-7, -1.5), (1 << 40, 8.0))):
             with self.subTest(values=values):
                 pair = Pair(i, x)
@@ -400,15 +400,15 @@ class KernelTests(unittest.TestCase):
         arguments come from a phi, the loop's inputs and a constant, its
         stack arguments are stored on every iteration"""
         ins = [I("trace.Arg", imm=k, rep="i64") for k in range(8)]    # 0..7; 0 is n
-        ins += [I("trace.Const", imm=0, rep="i64"),                    # 8
-                I("trace.Const", imm=1, rep="i64"),                    # 9
+        ins += [I("core.Const", imm=0, rep="i64"),                    # 8
+                I("core.Const", imm=1, rep="i64"),                    # 9
                 I("trace.Loop")]                                       # 10
-        ins += [I("trace.Phi", 8, 18),                                 # 11 i
-                I("trace.Phi", 8, 17),                                 # 12 acc
+        ins += [I("core.Phi", 8, 18),                                 # 11 i
+                I("core.Phi", 8, 17),                                 # 12 acc
                 I("trace.Result", 12, imm=0),                          # 13
                 I("arith.Lt", 11, 0),                                  # 14
-                I("trace.Guard", 14, snap=0),                          # 15
-                I("trace.TestArgs8", 11, 1, 2, 3, 4, 5, 6, 9),         # 16
+                I("core.Guard", 14, snap=0),                          # 15
+                I("test.Args8", 11, 1, 2, 3, 4, 5, 6, 9),         # 16
                 I("arith.Add", 12, 16),                                # 17 acc'
                 I("arith.Add", 11, 9)]                                 # 18 i'
         t = kernel(ins, [dict(word=0)])
@@ -425,7 +425,7 @@ class KernelTests(unittest.TestCase):
         come from spill slots and callee-saved registers, in reverse order"""
         n = 8
         ins = [I("trace.Arg", imm=k, rep="i64") for k in range(n)]    # 0..7
-        ins.append(I("trace.Const", imm=100, rep="i64"))              # 8
+        ins.append(I("core.Const", imm=100, rep="i64"))              # 8
         vs = []
         for k in range(n):
             ins.append(I("arith.Add", k, 8))
@@ -434,7 +434,7 @@ class KernelTests(unittest.TestCase):
         for k in range(12):
             ins.append(I("arith.Add", vs[k % n], vs[(k + 3) % n]))
             extra.append(len(ins) - 1)
-        ins.append(I("trace.TestArgs8", *reversed(vs)))
+        ins.append(I("test.Args8", *reversed(vs)))
         acc = len(ins) - 1
         for e in extra:
             ins.append(I("arith.Add", acc, e))
@@ -451,8 +451,8 @@ class KernelTests(unittest.TestCase):
                 self.assertEqual(s64(out[0]), wrap(want))
 
     def test_kernel_ops_are_test_only(self):
-        for name in ("trace.TestArgs7", "trace.TestArgs8", "trace.TestMixed",
-                     "trace.TestStructs"):
+        for name in ("test.Args7", "test.Args8", "test.Mixed",
+                     "test.Structs"):
             with self.subTest(op=name):
                 self.assertEqual(capi.trace_op(name)[:2], ("call", 1))
 

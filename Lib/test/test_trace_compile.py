@@ -305,7 +305,7 @@ def phis(dump):
     loop's snapshots give the phi (s<slot>=%phi)"""
     out = {}
     for ins in preamble(dump):
-        m = re.match(r"%(\d+) = trace\.Phi ", ins)
+        m = re.match(r"%(\d+) = core\.Phi ", ins)
         if m:
             home = re.search(r"(?<![.\w])s(\d+)[=~]%" + m.group(1) + r"\b", dump)
             out[int(home.group(1))] = ins
@@ -531,7 +531,7 @@ class SettledCaseTests(unittest.TestCase):
                     if head.endswith("as GetItem.ListIndex_TLL") or
                     head.endswith("py.GetItem.ListIndex_TLL"))
         self.assertTrue(any("arith.FoldFromEnd" in i for i in line))
-        self.assertEqual(sum("trace.Guard" in i for i in line), 3, line)
+        self.assertEqual(sum("core.Guard" in i for i in line), 3, line)
 
     def test_branch_words_by_the_edge(self):
         # The branch word guards the direction the log took
@@ -614,7 +614,7 @@ class SettledCaseTests(unittest.TestCase):
         self.assertIsNotNone(out["trace"], out["why"])
         body = "\n".join(loop_body(out["trace"]))
         self.assertIn("py.Call.Exact as Call.Generic", out["trace"])
-        self.assertIn("trace.CStackOk", body)
+        self.assertIn("core.CStackOk", body)
         self.assertIn("call.Native", body)
         self.assertNotIn("f1:", body)
 
@@ -914,7 +914,7 @@ class CallTests(unittest.TestCase):
 
     def test_poly_method_recipe_in_a_slot(self):
         # fb.PolyMethod writes the recipe of the receiver's row to a
-        # trace.Slot; the arm's fb.Load of it loads from the slot
+        # core.Slot; the arm's fb.Load of it loads from the slot
         self.check("poly_calls, 100, A(), B()",
                    "(100, a := A(), B()), 1000, a, 3000", "GetMethod.PolyMethod")
 
@@ -1175,7 +1175,7 @@ class ReentryClassTests(unittest.TestCase):
         # Thread.eval_breaker and no finalizer-queue (#512) check is emitted.
         loop_text = "\n".join("; ".join(body) for _, body in loop_lines(out["trace"]))
         self.assertNotIn("Thread.eval_breaker", loop_text)
-        self.assertNotIn("trace.Const #512", out["trace"])
+        self.assertNotIn("core.Const #512", out["trace"])
         self.assertNotIn("frame.DrainFinalizers", out["trace"])
         polls = [head for head, body in lines_of(out["trace"])
                  if any("trace.PollGuard" in ins for ins in body)]
@@ -1195,9 +1195,9 @@ class ReentryClassTests(unittest.TestCase):
         # the frame's disturbed guard, both through the continuation
         self.assertNotIn("frame.DrainFinalizers", dump)
         after = text[call:]
-        self.assertRegex(after, r"obj\.LoadField Thread\.eval_breaker %0 #-1; "
-                                r"(%\d+ = trace\.Const #512; )?%\d+ = arith\.And")
-        self.assertRegex(after, r"Frame\.flags[^\[]*trace\.Guard %\d+ \[cont ")
+        self.assertRegex(after, r"thread\.Load Thread\.eval_breaker %0; "
+                                r"(%\d+ = core\.Const #512; )?%\d+ = arith\.And")
+        self.assertRegex(after, r"Frame\.flags[^\[]*core\.Guard %\d+ \[cont ")
         # The second read of h.x loads again: the call may have written it
         self.assertTrue([ins for ins in self.second_read(dump) if "obj.LoadField" in ins])
 
@@ -1210,8 +1210,8 @@ class ReentryClassTests(unittest.TestCase):
         self.assertEqual(flushes(out["trace"]), [], out["trace"])
         full = out["full"]
         self.assertNotIn("own.RetireFixed", full)
-        self.assertRegex(full, r"obj\.LoadField Thread\.eval_breaker %0 #-1\n"
-                               r"(.*trace\.Const #512\n)?.*arith\.And")
+        self.assertRegex(full, r"thread\.Load Thread\.eval_breaker %0\n"
+                               r"(.*core\.Const #512\n)?.*arith\.And")
 
     def test_an_inlined_return_stores_its_frame_and_tests_the_queue(self):
         # A materialized callee's retirement only queues (releases(nodrain)):
@@ -1226,9 +1226,9 @@ class ReentryClassTests(unittest.TestCase):
         flush = max(i for i in range(retire) if "trace.Flush" in full[i])
         self.assertIn("trace.Flush #2 [", full[flush])
         after = "\n".join(full[retire:retire + 8])
-        self.assertRegex(after, r"obj\.LoadField Thread\.eval_breaker %0 #-1\n"
-                                r"(.*trace\.Const #512\n)?.*arith\.And")
-        self.assertRegex(after, r"trace\.Guard %\d+ \[at w")
+        self.assertRegex(after, r"thread\.Load Thread\.eval_breaker %0\n"
+                                r"(.*core\.Const #512\n)?.*arith\.And")
+        self.assertRegex(after, r"core\.Guard %\d+ \[at w")
 
     def test_a_returning_frames_finalizer_runs_before_the_next_word(self):
         # What the retirement queued drains after the deliver (the

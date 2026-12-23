@@ -25,7 +25,7 @@ mj_late_op_can_cse(const _PyJitIns *ins)
     {
         return 0;
     }
-    if (op == _PyJIT_OP_trace_Const) {
+    if (op == _PyJIT_OP_core_Const) {
         return 1;
     }
     if (_PyJitOp_IsBlockPrelude(op) || _PyJitOp_IsFieldOp(op) ||
@@ -110,7 +110,7 @@ mj_late_invalidate_fields(MJLateField *fields, uint32_t *nfields,
         return;
     }
     if (_PyJitOp_IsFieldOp(op)) {
-        if (!_PyJitOp_IsStore(op) || ins->field == _PyJIT_FIELD_Frame_slots) {
+        if (!_PyJitOp_IsStore(op) || op == _PyJIT_OP_frame_WriteSlot) {
             return;
         }
         uint32_t out = 0;
@@ -193,7 +193,7 @@ mj_late_same_base(const _PyJitIR *ir, _PyJitRef a, _PyJitRef b)
     uint16_t oa = ir->ins[a].op;
     uint16_t ob = ir->ins[b].op;
     return (oa == ob) &&
-           (oa == _PyJIT_OP_trace_Frame || oa == _PyJIT_OP_trace_Thread);
+           (oa == _PyJIT_OP_core_Frame || oa == _PyJIT_OP_core_Thread);
 }
 
 /* Match `trace.Guard(arith.Eq(arith.And(LoadField Thread.eval_breaker, mask), 0))`
@@ -204,7 +204,7 @@ mj_late_match_eb_guard(const MJBlock *b, uint32_t k,
 {
     const _PyJitIR *ir = b->ir;
     const _PyJitIns *ins = &ir->ins[k];
-    if (ins->op != _PyJIT_OP_trace_Guard || ins->nargs != 1 ||
+    if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1 ||
         ins->snap == _PyJIT_NO_SNAP || ins->snap >= b->nguards)
     {
         return 0;
@@ -232,13 +232,13 @@ mj_late_match_eb_guard(const MJBlock *b, uint32_t k,
         mask = (uint64_t)mval;
     }
     const _PyJitIns *ebi = &ir->ins[eb_r];
-    if (ebi->op != _PyJIT_OP_obj_LoadField ||
+    if (ebi->op != _PyJIT_OP_thread_Load ||
         ebi->field != _PyJIT_FIELD_Thread_eval_breaker || ebi->nargs != 1)
     {
         return 0;
     }
     _PyJitRef th = _PyJitIR_Operands(ir, ebi)[0];
-    if (th >= eb_r || ir->ins[th].op != _PyJIT_OP_trace_Thread) {
+    if (th >= eb_r || ir->ins[th].op != _PyJIT_OP_core_Thread) {
         return 0;
     }
     *out_mask = mask;
@@ -524,11 +524,11 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
 
         for (uint32_t k = 0; k < nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_Guard && ins->nargs == 1) {
+            if (ins->op == _PyJIT_OP_core_Guard && ins->nargs == 1) {
                 _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
                 if (cond < k) {
                     const _PyJitIns *ci = &ir->ins[cond];
-                    if (ci->op == _PyJIT_OP_trace_Const && ci->imm != 0) {
+                    if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
                         mj_erase_ins(ir, k);
                         m->const_guards_folded++;
                         b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
@@ -562,7 +562,8 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                     }
                 }
             }
-            if (ins->op == _PyJIT_OP_obj_LoadField && ins->nargs == 1 &&
+            if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsLoad(ins->op) &&
+                ins->nargs == 1 &&
                 ins->snap == _PyJIT_NO_SNAP && ins->own == _PyJIT_OWN_NONE &&
                 ins->rep != _PyJIT_REP_NONE &&
                 mj_late_field_is_cseable(ins->field, ins->imm))

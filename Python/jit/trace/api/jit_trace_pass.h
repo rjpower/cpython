@@ -345,7 +345,7 @@ PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVi
 static inline int
 _PyJitIR_ElidedWalkStop(const _PyJitIns *ins)
 {
-    return ins->op == _PyJIT_OP_trace_Phi ||
+    return ins->op == _PyJIT_OP_core_Phi ||
            (!_PyJitOp_IsHeapLoad(ins->op) &&
             ins->op != _PyJIT_OP_own_Dup &&
             !_PyJit_Ops[ins->op].pure);

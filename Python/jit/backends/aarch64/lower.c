@@ -130,7 +130,7 @@ static void
 alu_imm_or_reg(_PyJitCodegen *c, A64AluOp op, int dst, int ra, _PyJitRef b)
 {
     if (is_const(c, b)) {
-        int64_t imm = _PyJitV_trace_Const_of(c->ir, b).value;
+        int64_t imm = _PyJitV_core_Const_of(c->ir, b).value;
         int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)imm);
         if (creg >= 0) {
             a64_alu_rr(&c->a, op, dst, ra, creg);
@@ -266,7 +266,7 @@ compare(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, _PyJitCmpOp op)
     }
     int ra = use_gpr(c, a, A64_SCRATCH0);
     if (is_const(c, b)) {
-        int64_t imm = _PyJitV_trace_Const_of(c->ir, b).value;
+        int64_t imm = _PyJitV_core_Const_of(c->ir, b).value;
         int creg = _PyJitCodegen_LoopConstReg(c, (uint64_t)imm);
         if (creg >= 0) {
             a64_cmp_rr(&c->a, ra, creg);
@@ -395,7 +395,7 @@ field_address(_PyJitCodegen *c, const _PyTraceAccess *access, int *member)
             .base = is_cb ? _PyJIT_NO_REF : access->obj,
             .index = idx_ref,
             .const_base = is_cb
-                ? (uint64_t)_PyJitV_trace_Const_of(c->ir, access->obj).value : 0,
+                ? (uint64_t)_PyJitV_core_Const_of(c->ir, access->obj).value : 0,
             .disp = disp,
             .scale = (uint8_t)scale,
             .const_base_valid = (uint8_t)is_cb,
@@ -932,7 +932,7 @@ emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref,
     }
 #endif
     if (is_const(c, item_ref)) {
-        PyValueBorrow v = {(uintptr_t)_PyJitV_trace_Const_of(c->ir, item_ref).value};
+        PyValueBorrow v = {(uintptr_t)_PyJitV_core_Const_of(c->ir, item_ref).value};
         if (!_PyList_ValueMayBeTracked(v)) {
             return;
         }
@@ -973,7 +973,7 @@ static inline int
 a64_is_const_uncounted(const _PyJitCodegen *c, _PyJitRef v)
 {
     int cst = is_const(c, v);
-    uint64_t bits = cst ? (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value : 0;
+    uint64_t bits = cst ? (uint64_t)_PyJitV_core_Const_of(c->ir, v).value : 0;
     return cst && (bits == 0 || (bits & (uint64_t)Py_OWNED_MASK) != 0);
 }
 #endif
@@ -1195,7 +1195,7 @@ lower_flush(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 static void
 lower_slot(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
-    int64_t size = _PyJitV_trace_Slot_in(c->ir, ins).size;
+    int64_t size = _PyJitV_core_Slot_in(c->ir, ins).size;
     int32_t at = (int32_t)(c->slots_off + c->slot_next);
     c->slot_next += (uint32_t)_Py_SIZE_ROUND_UP(size, 16);
     assert(c->slot_next <= c->slots_size);
@@ -1221,7 +1221,7 @@ lower_slot(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 static void
 lower_tpl_load(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
-    int64_t slot = _PyJitV_trace_TplLoad_in(c->ir, ins).slot;
+    int64_t slot = _PyJitV_tpl_Load_in(c->ir, ins).slot;
     int32_t disp = (int32_t)(c->spill_base_off + 8 * slot);
     if (ins->rep == _PyJIT_REP_F64) {
         int x = def_reg(c, k);
@@ -1237,7 +1237,7 @@ lower_tpl_load(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 static void
 lower_tpl_store(_PyJitCodegen *c, const _PyJitIns *ins)
 {
-    _PyJitV_trace_TplStore v = _PyJitV_trace_TplStore_in(c->ir, ins);
+    _PyJitV_tpl_Store v = _PyJitV_tpl_Store_in(c->ir, ins);
     int32_t disp = (int32_t)(c->spill_base_off + 8 * v.slot);
     _PyJitCodegen_ClearScratchCache(c);
     if (c->ir->ins[v.value].rep == _PyJIT_REP_F64) {
@@ -1270,7 +1270,7 @@ lower_val_as_double(_PyJitCodegen *c, _PyJitRef k)
     _PyJitRef v = _PyJitV_val_AsDouble_of(c->ir, k).v;
     int x = def_reg(c, k);
     if (is_const(c, v)) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        uint64_t bits = (uint64_t)_PyJitV_core_Const_of(c->ir, v).value;
         if (bits >= (uint64_t)Py_INT_BASE) {
             int64_t iv = ((int64_t)bits << Py_INT_SHIFT) >> Py_INT_SHIFT;
             a64_mov_imm(&c->a, A64_SCRATCH0, iv);
@@ -2077,7 +2077,7 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                         _PyJitCodegen_CanFuseCmp(c, k) &&
                         c->uses != NULL && c->uses[k] == 1 &&
                         c->end[k] < ir->nins &&
-                        ir->ins[c->end[k]].op == _PyJIT_OP_trace_Guard)
+                        ir->ins[c->end[k]].op == _PyJIT_OP_core_Guard)
                     {
                         c->fuse_want = _PyJIT_NO_REF;
                         c->fused_value = k;
@@ -2306,7 +2306,7 @@ lower_mark_departure(_PyJitCodegen *c)
 static void
 lower_trace_guard(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
-    _PyJitRef cond = _PyJitV_trace_Guard_of(c->ir, k).cond;
+    _PyJitRef cond = _PyJitV_core_Guard_of(c->ir, k).cond;
     if (c->fused_value == cond && c->fused_cc == -2) {
         c->fused_value = _PyJIT_NO_REF;
         return;
@@ -2373,18 +2373,18 @@ static void
 lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     uint16_t op = ins->op;
-    if (op == _PyJIT_OP_trace_Const || op == _PyJIT_OP_trace_Phi) {
+    if (op == _PyJIT_OP_core_Const || op == _PyJIT_OP_core_Phi) {
         return;
     }
-    if (op == _PyJIT_OP_trace_Slot) {
+    if (op == _PyJIT_OP_core_Slot) {
         lower_slot(c, k, ins);
         return;
     }
-    if (op == _PyJIT_OP_trace_Guard) {
+    if (op == _PyJIT_OP_core_Guard) {
         lower_trace_guard(c, k, ins);
         return;
     }
-    if (op == _PyJIT_OP_trace_TplLoad) {
+    if (op == _PyJIT_OP_tpl_Load) {
         lower_tpl_load(c, k, ins);
         return;
     }
@@ -2392,7 +2392,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         lower_trace_poll_guard(c, ins);
         return;
     }
-    if (op == _PyJIT_OP_trace_TplStore) {
+    if (op == _PyJIT_OP_tpl_Store) {
         lower_tpl_store(c, ins);
         return;
     }
@@ -2404,7 +2404,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         }
         return;
     }
-    if (op == _PyJIT_OP_trace_Thread) {
+    if (op == _PyJIT_OP_core_Thread) {
         lower_trace_pinned(c, k, 1);
         return;
     }
@@ -2412,11 +2412,11 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         lower_flush(c, k, ins);
         return;
     }
-    if (op == _PyJIT_OP_trace_Frame) {
+    if (op == _PyJIT_OP_core_Frame) {
         lower_trace_pinned(c, k, 0);
         return;
     }
-    if (op == _PyJIT_OP_trace_CStackOk) {
+    if (op == _PyJIT_OP_core_CStackOk) {
         lower_trace_cstack_ok(c, k);
         return;
     }
@@ -2497,6 +2497,18 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         return;
     }
     switch (ins->op) {
+        case _PyJIT_OP_frame_SlotAddr: {
+            if (_PyJitCodegen_IsFoldedInlineMember(c, k, &A64_ADDR_CAPS)) {
+                return;
+            }
+            _PyJitV_frame_SlotAddr v = _PyJitV_frame_SlotAddr_of(ir, k);
+            int base = use_gpr(c, v.frame, A64_SCRATCH0);
+            int dst = def_reg(c, k);
+            a64_add_imm(&c->a, dst, base,
+                        (uint32_t)_PyJit_Fields[_PyJIT_FIELD_Frame_slots].offset);
+            def_done(c, k, dst);
+            return;
+        }
         case _PyJIT_OP_mem_Prefetch: {
             _PyJitV_mem_Prefetch v = _PyJitV_mem_Prefetch_of(ir, k);
             int base = use_gpr(c, v.base, A64_SCRATCH0);
@@ -2540,13 +2552,13 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             return;
 #endif
         }
-        case _PyJIT_OP_trace_ColdCallIfFalse: {
-            _PyJitV_trace_ColdCallIfFalse v = _PyJitV_trace_ColdCallIfFalse_of(ir, k);
+        case _PyJIT_OP_core_ColdCallIfFalse: {
+            _PyJitV_core_ColdCallIfFalse v = _PyJitV_core_ColdCallIfFalse_of(ir, k);
             if (!is_const(c, v.fn)) {
                 _PyTRACE_FAIL(c, "%%%u: trace.ColdCallIfFalse requires constant fn", k);
                 return;
             }
-            const void *fn = (const void *)(uintptr_t)_PyJitV_trace_Const_of(ir, v.fn).value;
+            const void *fn = (const void *)(uintptr_t)_PyJitV_core_Const_of(ir, v.fn).value;
             int r = use_gpr(c, v.arg, A64_SCRATCH0);
             int rc = use_gpr(c, v.cond, A64_SCRATCH1);
             int cold = _PyJitAsm_Label(&c->a);
@@ -2623,7 +2635,7 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int has_imm = const_imm32(c, v.offset, &imm);
             int base;
             if (is_const(c, v.obj)) {
-                uint64_t addr = (uint64_t)_PyJitV_trace_Const_of(ir, v.obj).value;
+                uint64_t addr = (uint64_t)_PyJitV_core_Const_of(ir, v.obj).value;
                 base = load_const_base_x16(c, addr, &imm, 8);
             }
             else {
@@ -2937,7 +2949,7 @@ lower_call_unicode_ascii_char(_PyJitCodegen *c, _PyJitRef k,
     load_into(c, A64_SCRATCH0, str_ref);
     a64_and_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, ~(uint64_t)Py_TAG_REFCNT);
     if (is_const(c, idx_ref)) {
-        PyValueBorrow iv = {(uint64_t)_PyJitV_trace_Const_of(c->ir, idx_ref).value};
+        PyValueBorrow iv = {(uint64_t)_PyJitV_core_Const_of(c->ir, idx_ref).value};
         int64_t idx = PyValue_InlineInt64(iv);
         a64_mov_imm(&c->a, A64_SCRATCH1, idx);
         if (idx < 0) {
@@ -3027,7 +3039,7 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     if (!is_const(c, args[0])) {
         return 0;
     }
-    int64_t rel = _PyJitV_trace_Const_of(c->ir, args[0]).value;
+    int64_t rel = _PyJitV_core_Const_of(c->ir, args[0]).value;
     if (rel != ROP_RELATION_EQ && rel != ROP_RELATION_NE) {
         return 0;
     }

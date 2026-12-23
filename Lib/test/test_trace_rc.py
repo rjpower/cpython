@@ -51,18 +51,18 @@ class IdentityTests(unittest.TestCase):
         ins = [
             I("trace.Arg", imm=0, rep="word", own="borrowed"),             # 0 a list
             I("val.IsObject", 0),                                          # 1
-            I("trace.Guard", 1, snap=0),                                   # 2
+            I("core.Guard", 1, snap=0),                                   # 2
             I("val.AsObject", 0),                                          # 3
             I("obj.LoadField", 3, field="Object.type", imm=-1),            # 4
-            I("trace.Const", imm=id(list), rep="ptr"),                     # 5
+            I("core.Const", imm=id(list), rep="ptr"),                     # 5
             I("arith.Eq", 4, 5),                                           # 6
-            I("trace.Guard", 6, snap=0),                                   # 7
+            I("core.Guard", 6, snap=0),                                   # 7
             I("obj.LoadField", 3, field="List.size", imm=-1),              # 8
             I("own.Dup", 0, own="owned"),                                  # 9
             I("val.AsObject", 9),                                          # 10: is 3
             I("obj.LoadField", 10, field="Object.type", imm=-1),           # 11: is 4
             I("arith.Eq", 11, 5),                                          # 12: is 6
-            I("trace.Guard", 12, snap=1),                                  # 13: proven
+            I("core.Guard", 12, snap=1),                                  # 13: proven
             I("obj.LoadField", 10, field="List.size", imm=-1),             # 14: is 8
             I("trace.Result", 14, imm=0),
             I("trace.Result", 8, imm=1),
@@ -76,7 +76,7 @@ class IdentityTests(unittest.TestCase):
         names = ops(out)
         self.assertEqual(names.count("val.AsObject"), 1)
         self.assertEqual(names.count("obj.LoadField"), 2)
-        self.assertEqual(names.count("trace.Guard"), 2)
+        self.assertEqual(names.count("core.Guard"), 2)
         self.assertGreaterEqual(out["stats"]["pure_cse"], 2)
         self.assertEqual(out["stats"]["guards_elided"], 1)
         # The Dup and its Close cancel: the source is a kernel's borrow
@@ -130,7 +130,7 @@ class LoweringTests(unittest.TestCase):
         self.run_counts(t, [])
 
     def test_object_tests_the_immortal_tag_only(self):
-        is_object = [I("val.IsObject", None), I("trace.Guard", 1, snap=0)]
+        is_object = [I("val.IsObject", None), I("core.Guard", 1, snap=0)]
         t = self.compile(count_kernel([], guard=is_object))
         generic = self.compile(count_kernel([]))
         if not REF_DEBUG:
@@ -143,10 +143,10 @@ class LoweringTests(unittest.TestCase):
     def test_counted_constant_counts_bare(self):
         "A constant's bits prove its word counted: no test at all"
         keep = []
-        const = [I("trace.Const", imm=HARNESS.object_word(keep), rep="word",
+        const = [I("core.Const", imm=HARNESS.object_word(keep), rep="word",
                    own="borrowed")]
         bare = self.compile(count_kernel(const))
-        is_object = [I("val.IsObject", None), I("trace.Guard", 1, snap=0)]
+        is_object = [I("val.IsObject", None), I("core.Guard", 1, snap=0)]
         tagged = self.compile(count_kernel([], guard=is_object))
         if not REF_DEBUG:
             self.assertNotIn(OWNED_MASK, code_of(bare))
@@ -159,7 +159,7 @@ class LoweringTests(unittest.TestCase):
         self.assertEqual(sys.getrefcount(keep), before)
 
     def test_uncounted_word_counts_nothing(self):
-        is_int = [I("val.BothInlineInt", None, None), I("trace.Guard", 1, snap=0)]
+        is_int = [I("val.BothInlineInt", None, None), I("core.Guard", 1, snap=0)]
         t = self.compile(count_kernel([], guard=is_int))
         unknown = self.compile(count_kernel([]))
         self.assertNotIn(OWNED_MASK, code_of(t))
@@ -200,14 +200,14 @@ class CancellationTests(unittest.TestCase):
     def test_owned_pair_with_a_home_counts_it(self):
         """A home of the duplicate becomes a counted (DUP) home of its
         source; the source stays a release"""
-        ins = self.owned_pair(between=[I("val.IsObject", 0), I("trace.Guard", 2, snap=2)])
+        ins = self.owned_pair(between=[I("val.IsObject", 0), I("core.Guard", 2, snap=2)])
         snaps = [dict(word=0, releases=[0]), dict(word=0),
                  dict(word=0, homes=[(0, 1)], releases=[0])]
         self.assertIsNone(capi.trace_verify(ins, snaps, True))
         out = optimize(ins, snaps)
         self.assertIsNone(out["verify_after"], out)
         self.assertEqual(out["stats"]["pairs"], 1)
-        guard = next(d for d in out["instructions"] if d["op"] == "trace.Guard")
+        guard = next(d for d in out["instructions"] if d["op"] == "core.Guard")
         homes = out["snapshots"][guard["snap"]]["homes"]
         self.assertEqual(len(homes), 1)
         self.assertEqual(homes[0][1], 0)
@@ -217,12 +217,12 @@ class CancellationTests(unittest.TestCase):
         "A store that cannot reach the keeper's field leaves the pair"
         ins = [
             *opt.LIST_KERNEL[:6],
-            I("trace.Phi", 3, 18),                                # 6 i
-            I("trace.Phi", 3, 19),                                # 7 count
+            I("core.Phi", 3, 18),                                # 6 i
+            I("core.Phi", 3, 19),                                # 7 count
             *opt.LIST_KERNEL[8:13],
             I("obj.LoadField", 0, field="List.size"),             # 13
             I("obj.StoreField", 0, 13, field="List.size"),        # 14: not List.items
-            I("trace.Const", imm=0, rep="size"),                  # 15
+            I("core.Const", imm=0, rep="size"),                  # 15
             I("val.Same", 12, 1),                                 # 16
             I("own.Close", 12, snap=0),                           # 17
             I("arith.Add", 6, 4),                                 # 18
@@ -248,7 +248,7 @@ class CancellationTests(unittest.TestCase):
         ins = as_input(out["instructions"])
         # The Dup without its Close: an owner neither spent nor carried
         close = next(i for i, d in enumerate(ins) if d["op"] == "own.Close")
-        ins[close] = I("trace.Const", imm=0, rep="size")
+        ins[close] = I("core.Const", imm=0, rep="size")
         msg = capi.trace_verify(ins, out["snapshots"], True)
         self.assertIsNotNone(msg)
         self.assertIn("neither spent nor carried", msg)
@@ -258,7 +258,7 @@ class CancellationTests(unittest.TestCase):
             I("trace.Arg", imm=0, rep="word", own="owned"),        # 0
             I("own.Close", 0, snap=0),                             # 1
             I("val.IsObject", 0),                                  # 2
-            I("trace.Guard", 2, snap=1),                           # 3
+            I("core.Guard", 2, snap=1),                           # 3
             I("trace.Return"),
         ]
         snaps = [dict(word=0), dict(word=0, homes=[(0, 0, 0, "dup")])]
@@ -273,11 +273,11 @@ class OldItemTests(unittest.TestCase):
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                      # 0 list
             I("trace.Arg", imm=1, rep="word", own="uncounted"),    # 1 new item
-            I("trace.Const", imm=0, rep="size"),                   # 2
+            I("core.Const", imm=0, rep="size"),                   # 2
             I("obj.LoadField", 0, 2, field="List.items",
               own="borrowed", keeper=0),                            # 3 old item
             I("val.BothInlineFloat", 3, 3),                        # 4
-            I("trace.Guard", 4, snap=0),                           # 5
+            I("core.Guard", 4, snap=0),                           # 5
         ]
         if write_between:
             ins += [I("obj.StoreField", 0, 2, 1, field="List.items", own="owned"),
@@ -318,7 +318,7 @@ class OldItemTests(unittest.TestCase):
 
     def test_pass7_rejects_a_false_old_item(self):
         ins, s = self.store_kernel()
-        ins.insert(3, I("trace.Const", imm=1, rep="size"))          # 3: another index
+        ins.insert(3, I("core.Const", imm=1, rep="size"))          # 3: another index
         ins = [dict(d, args=tuple(a + (a >= 3) for a in d.get("args", ())))
                for d in ins]
         ins[4]["keeper"] = 0

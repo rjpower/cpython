@@ -87,10 +87,10 @@ def pair(item="owned"):
     """A pair of an uncounted word and a second word, built and read at once;
     the pair takes the owner of the second"""
     return [
-        I("trace.Const", imm=W, rep="word", own="uncounted"),                  # 0
+        I("core.Const", imm=W, rep="word", own="uncounted"),                  # 0
         (I("trace.Arg", imm=1, rep="word", own="owned") if item == "owned"
-         else I("trace.Const", imm=W, rep="word", own="uncounted")),           # 1
-        I("trace.Const", imm=2, rep="size"),                                   # 2
+         else I("core.Const", imm=W, rep="word", own="uncounted")),           # 1
+        I("core.Const", imm=2, rep="size"),                                   # 2
         I("obj.AllocTuple", 2, imm=0, snap=0, own="owned"),                    # 3
         I("val.AsObject", 3),                                                  # 4
         I("obj.InitField", 4, 0, field="Tuple.items", imm=0),                  # 5
@@ -117,7 +117,7 @@ def version_guard(obj, version_const):
     return [I("obj.LoadField", obj, field="Object.type", imm=-1),
             I("obj.LoadField", None, field="Type.version", imm=-1),
             I("arith.Eq", None, version_const),
-            I("trace.Guard", None, snap=0)]
+            I("core.Guard", None, snap=0)]
 
 
 def place(ins, block):
@@ -136,14 +136,14 @@ LIST_KERNEL = [
     I("trace.Arg", imm=1, rep="word",
       own="borrowed", keeper=0),                           # 1 marker
     I("obj.LoadField", 0, field="List.size"),             # 2 size
-    I("trace.Const", imm=0, rep="size"),                  # 3
-    I("trace.Const", imm=1, rep="size"),                  # 4
+    I("core.Const", imm=0, rep="size"),                  # 3
+    I("core.Const", imm=1, rep="size"),                  # 4
     I("trace.Loop"),                                      # 5
-    I("trace.Phi", 3, 15),                                # 6 i
-    I("trace.Phi", 3, 16),                                # 7 count
+    I("core.Phi", 3, 15),                                # 6 i
+    I("core.Phi", 3, 16),                                # 7 count
     I("trace.Result", 7, imm=0),                          # 8
     I("arith.Lt", 6, 2),                                  # 9
-    I("trace.Guard", 9, snap=0),                          # 10
+    I("core.Guard", 9, snap=0),                          # 10
     I("obj.LoadField", 0, 6, field="List.items",
       own="borrowed", keeper=0),                           # 11 item
     I("own.Dup", 11, own="owned"),                        # 12
@@ -156,10 +156,10 @@ LIST_KERNEL = [
 # The same with a store into the list's items between the Dup and the Close
 LIST_KERNEL_WRITTEN = [
     *LIST_KERNEL[:6],
-    I("trace.Phi", 3, 18),                                # 6 i
-    I("trace.Phi", 3, 19),                                # 7 count
+    I("core.Phi", 3, 18),                                # 6 i
+    I("core.Phi", 3, 19),                                # 7 count
     *LIST_KERNEL[8:13],
-    I("trace.Const", imm=0, rep="word", own="uncounted"), # 13
+    I("core.Const", imm=0, rep="word", own="uncounted"), # 13
     I("obj.StoreField", 0, 6, 13, field="List.items",
       own="owned"),                                        # 14 the old item
     I("own.Close", 14, snap=1),                           # 15

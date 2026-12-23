@@ -80,9 +80,9 @@ inl_block_needs_vframe_drain_after(const MJBlock *b, uint32_t start_ins)
             const _PyJitRef *ops = _PyJitIR_Operands(ir, ins);
             _PyJitRef lhs = ops[0], rhs = ops[1];
             if (lhs < k && rhs < k &&
-                ir->ins[lhs].op == _PyJIT_OP_obj_LoadField &&
+                ir->ins[lhs].op == _PyJIT_OP_thread_Load &&
                 ir->ins[lhs].field == _PyJIT_FIELD_Thread_eval_breaker &&
-                ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
+                ir->ins[rhs].op == _PyJIT_OP_core_Const &&
                 (ir->ins[rhs].imm & (int64_t)_PY_FINALIZERS_PENDING_BIT) != 0)
             {
                 pending = 0;

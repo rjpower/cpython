@@ -337,8 +337,8 @@ class TestOpLegalityBitsetVerifier(unittest.TestCase):
     def test_verify_c_defines_56_byte_static_bitset(self):
         text = IR_VERIFY_C.read_text()
         for sym in (
-            "JIT_OP_BITSET_WORDS 7u",
-            "static_assert(sizeof(JitOpBitset) == 56",
+            "JIT_OP_BITSET_WORDS ((unsigned)_PyJIT_OP_WORDS)",
+            "static_assert(sizeof(JitOpBitset) == JIT_OP_BITSET_WORDS * sizeof(uint64_t)",
             "static_assert(_PyJIT_OP_COUNT <= JIT_OP_BITSET_WORDS * 64u",
             "jit_legal_op_sets",
             "jit_op_bitset_test",
@@ -356,9 +356,9 @@ class TestOpLegalityBitsetVerifier(unittest.TestCase):
 
         # Method-only ops rejected in trace and kernel modes.
         for ins in (
-            [I("trace.TplLoad", rep="i64", imm=0), I("trace.Return")],
-            [I("trace.Const", rep="i64", imm=1),
-             I("trace.TplStore", 0, imm=0),
+            [I("tpl.Load", rep="i64", imm=0), I("trace.Return")],
+            [I("core.Const", rep="i64", imm=1),
+             I("tpl.Store", 0, imm=0),
              I("trace.Return")],
         ):
             self.assertIn("only allowed in a method-JIT block",
@@ -367,15 +367,15 @@ class TestOpLegalityBitsetVerifier(unittest.TestCase):
                           capi.trace_verify(ins, [], False) or "")
 
         # Kernel test-only ops rejected in frame trace mode.
-        for op in ("trace.Arg", "trace.TestDishonest"):
-            ins = [I("trace.Frame"), I(op, rep="i64", imm=0), I("trace.Exit", snap=0)] \
-                if op == "trace.Arg" else [I("trace.Frame"), I(op), I("trace.Exit", snap=0)]
+        for op in ("trace.Arg", "test.Dishonest"):
+            ins = [I("core.Frame"), I(op, rep="i64", imm=0), I("trace.Exit", snap=0)] \
+                if op == "trace.Arg" else [I("core.Frame"), I(op), I("trace.Exit", snap=0)]
             msg = capi.trace_verify(ins, [dict(word=0)], False)
             self.assertIsNotNone(msg)
             self.assertIn("test-only", msg)
 
         # Frame-requiring ops rejected in kernel mode.
-        for op in ("trace.Frame", "trace.Thread"):
+        for op in ("core.Frame", "core.Thread"):
             msg = capi.trace_verify([I(op), I("trace.Return")], [], True)
             self.assertIsNotNone(msg)
             self.assertIn("needs a frame", msg)
@@ -383,7 +383,7 @@ class TestOpLegalityBitsetVerifier(unittest.TestCase):
         # Valid kernel exercising low-index ops (word 0) and high-index ops
         # (word 6, e.g. obj.AllocTuple near op 447).
         valid_kernel = [
-            I("trace.Const", imm=0, rep="size"),
+            I("core.Const", imm=0, rep="size"),
             I("obj.AllocTuple", 0, imm=0, snap=0, own="owned"),
             I("own.Close", 1, snap=0),
             I("trace.Return"),
@@ -417,13 +417,13 @@ class TestTraceRcWorkAccountingAndSkipHomeKeepers(unittest.TestCase):
         from test.test_trace_backend import I
 
         def make_frame_loads(n, n_owned):
-            ins = [I("trace.Frame")]
+            ins = [I("core.Frame")]
             for i in range(n):
                 if i < n_owned:
-                    ins.append(I("obj.LoadField", 0, field="Frame.slots", imm=i,
+                    ins.append(I("frame.LoadSlot", 0, field="Frame.slots", imm=i,
                                  rep="word", own="owned"))
                 else:
-                    ins.append(I("obj.LoadField", 0, field="Frame.slots", imm=i,
+                    ins.append(I("frame.LoadSlot", 0, field="Frame.slots", imm=i,
                                  rep="word", own="borrowed", keeper=0))
             ins.append(I("trace.Exit", snap=0))
             return ins, [dict(word=0)], False

@@ -101,7 +101,7 @@ body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
         if (phi->rep == _PyJIT_REP_WORD && phi->own == _PyJIT_OWN_OWNED) {
             return 0;
         }
-        _PyJitRef back = _PyJitV_trace_Phi_in(ir, phi).back;
+        _PyJitRef back = _PyJitV_core_Phi_in(ir, phi).back;
         if (back >= n) {
             return 0;
         }
@@ -131,12 +131,12 @@ body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
             }
             switch (ins->op) {
                 case _PyJIT_OP_trace_Flush:
-                case _PyJIT_OP_trace_Slot:
+                case _PyJIT_OP_core_Slot:
                 case _PyJIT_OP_trace_Exit:
                 case _PyJIT_OP_trace_Link:
                 case _PyJIT_OP_trace_Return:
                 case _PyJIT_OP_trace_Loop:
-                case _PyJIT_OP_trace_Phi:
+                case _PyJIT_OP_core_Phi:
                 case _PyJIT_OP_own_Dup:
                 case _PyJIT_OP_own_Close:
                     return 0;
@@ -201,7 +201,7 @@ estimate_pressure(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
         }
     }
     for (uint32_t p = loop + 1; p < body_start; p++) {
-        _PyJitRef back = _PyJitV_trace_Phi_of(ir, p).back;
+        _PyJitRef back = _PyJitV_core_Phi_of(ir, p).back;
         if (back < n) {
             last_use[back] = n + 1;
         }
@@ -439,7 +439,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
 
     uint32_t loop = p->loop;
     uint32_t body_start = loop + 1;
-    while (body_start < n && ir->ins[body_start].op == _PyJIT_OP_trace_Phi) {
+    while (body_start < n && ir->ins[body_start].op == _PyJIT_OP_core_Phi) {
         body_start++;
     }
     uint32_t nphis = body_start - (loop + 1);
@@ -523,7 +523,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
         const _PyJitRef *src_args = _PyJitIR_Operands(ir, &ir->ins[k]);
         _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
         for (int i = 0; i < proto.nargs; i++) {
-            int is_phi_back = (proto.op == _PyJIT_OP_trace_Phi && i == 1);
+            int is_phi_back = (proto.op == _PyJIT_OP_core_Phi && i == 1);
             nargs[i] = is_phi_back ? 0 : cur_map[src_args[i]];
         }
         if (proto.keeper != _PyJIT_NO_REF) {
@@ -571,7 +571,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
             /* Two-step update handles cyclic phi swaps (e.g. a, b = b, a). */
             for (uint32_t i = 0; i < nphis; i++) {
                 uint32_t p_idx = loop + 1 + i;
-                _PyJitRef orig_back = _PyJitV_trace_Phi_of(ir, p_idx).back;
+                _PyJitRef orig_back = _PyJitV_core_Phi_of(ir, p_idx).back;
                 next_phis[i] = orig_back < loop ? orig_back : cur_map[orig_back];
             }
             for (uint32_t i = 0; i < nphis; i++) {
@@ -600,7 +600,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
 
             /* Forward non-owned scalar field loads (e.g. RangeIter.start/len)
              * directly from the previous unrolled iteration's store. */
-            if (u > 0 && src->op == _PyJIT_OP_obj_LoadField &&
+            if (u > 0 && _PyJitOp_IsFieldOp(src->op) && _PyJitOp_IsLoad(src->op) &&
                 src->nargs == 1 && src->own != _PyJIT_OWN_OWNED &&
                 src->field < _PyJIT_FIELD_COUNT &&
                 !_PyJit_Fields[src->field].owned)
@@ -633,8 +633,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
             }
 
             /* Update scalar forwarding table on stores. */
-            if (src->op == _PyJIT_OP_obj_StoreField ||
-                src->op == _PyJIT_OP_obj_InitField)
+            if (_PyJitOp_IsFieldOp(src->op) && _PyJitOp_IsStore(src->op))
             {
                 if (src->field < _PyJIT_FIELD_COUNT &&
                     !_PyJit_Fields[src->field].owned &&
@@ -661,7 +660,7 @@ _PyTracePass_Unroll(_PyTracePass *p)
     /* Wire phi backedges to the final unrolled iteration's outputs. */
     for (uint32_t i = 0; i < nphis; i++) {
         uint32_t p_idx = loop + 1 + i;
-        _PyJitRef orig_back = _PyJitV_trace_Phi_of(ir, p_idx).back;
+        _PyJitRef orig_back = _PyJitV_core_Phi_of(ir, p_idx).back;
         _PyJitRef final_back = cur_map[orig_back];
         _PyJitIR_SetPhiBack(out, out_phis[i], final_back);
     }

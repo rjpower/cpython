@@ -1563,7 +1563,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
 
     def test_rop_bound_list_append_and_deque_cold_growth_edges(self):
         # Verify Method-JIT .rop Call.BoundMethod2.append expansion and
-        # trace.ColdCallIfFalse deque block growth across capacity doublings,
+        # core.ColdCallIfFalse deque block growth across capacity doublings,
         # 64-item block crossings, subclasses, bounded deques, and refcounts.
         code = textwrap.dedent("""
             import collections, sys
@@ -1629,7 +1629,7 @@ class TestMethodJitCodeSizeAndLoweringsPart2(unittest.TestCase):
         for fn_name, expected_op in (
             ("listcomp_grow", "obj.ListEnsureRoom"),
             ("list_method_grow", "obj.ListEnsureRoom"),
-            ("deque_grow", "trace.ColdCallIfFalse"),
+            ("deque_grow", "core.ColdCallIfFalse"),
         ):
             marker = f"[method-jit] {fn_name} "
             idx = err.find(marker)

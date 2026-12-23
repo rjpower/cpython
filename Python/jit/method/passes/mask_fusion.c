@@ -30,13 +30,13 @@ mj_is_pure_fb_tick_block(const MJBlock *b)
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         switch (ins->op) {
-            case _PyJIT_OP_trace_Const:
+            case _PyJIT_OP_core_Const:
             case _PyJIT_OP_arith_Le:
             case _PyJIT_OP_arith_Sub:
-            case _PyJIT_OP_trace_Guard:
+            case _PyJIT_OP_core_Guard:
                 break;
-            case _PyJIT_OP_obj_LoadField:
-            case _PyJIT_OP_obj_StoreField:
+            case _PyJIT_OP_cache_Load:
+            case _PyJIT_OP_cache_Store:
                 if (ins->field != _PyJIT_FIELD_FbHeader_counter) {
                     return 0;
                 }
@@ -54,7 +54,7 @@ mj_is_pure_fb_tick_block(const MJBlock *b)
 static int
 mj_const_inline_int51_mask(const _PyJitIR *ir, _PyJitRef r, int64_t *out_mask)
 {
-    if (r >= ir->nins || ir->ins[r].op != _PyJIT_OP_trace_Const) {
+    if (r >= ir->nins || ir->ins[r].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyValueBorrow v = {(uint64_t)ir->ins[r].imm};
@@ -81,7 +81,7 @@ mj_scaled_const_mask(const _PyJitIR *ir, _PyJitRef r, int64_t *out_mask)
     if (ins->op == _PyJIT_OP_val_IntScaled && ins->nargs == 1) {
         return mj_const_inline_int51_mask(ir, _PyJitIR_Operands(ir, ins)[0], out_mask);
     }
-    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_SCALED) {
+    if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_SCALED) {
         int64_t s = ins->imm;
         if (s < 0 || (s & (((int64_t)1 << Py_INT_SHIFT) - 1)) != 0) {
             return 0;
@@ -145,7 +145,7 @@ mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot,
             if (info.and_k < 0) {
                 return 0;
             }
-            if ((a[1] < k && ir->ins[a[1]].op == _PyJIT_OP_trace_Const &&
+            if ((a[1] < k && ir->ins[a[1]].op == _PyJIT_OP_core_Const &&
                  ir->ins[a[1]].imm == 0) ||
                 (info.from_k >= 0 && a[1] == (_PyJitRef)info.from_k))
             {
@@ -184,7 +184,7 @@ mj_block_consumes_slot_and_mask(const MJBlock *b, int tmp_slot,
                 return 0;
             }
             if (info.both_k >= 0 && a[j] == (_PyJitRef)info.both_k &&
-                ins->op == _PyJIT_OP_trace_Guard && ins->nargs == 1 &&
+                ins->op == _PyJIT_OP_core_Guard && ins->nargs == 1 &&
                 info.guard_k < 0)
             {
                 info.guard_k = (int32_t)k;
@@ -249,7 +249,7 @@ mj_scaled_const_i64(const _PyJitIR *ir, _PyJitRef r, int64_t *out_val)
     const _PyJitIns *ins = &ir->ins[r];
     if (ins->op == _PyJIT_OP_val_IntScaled && ins->nargs == 1) {
         _PyJitRef src = _PyJitIR_Operands(ir, ins)[0];
-        if (src < ir->nins && ir->ins[src].op == _PyJIT_OP_trace_Const) {
+        if (src < ir->nins && ir->ins[src].op == _PyJIT_OP_core_Const) {
             PyValueBorrow v = {(uint64_t)ir->ins[src].imm};
             if (PyValue_IsInlineInt(v)) {
                 *out_val = PyValue_InlineInt64(v);
@@ -258,7 +258,7 @@ mj_scaled_const_i64(const _PyJitIR *ir, _PyJitRef r, int64_t *out_val)
         }
         return 0;
     }
-    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_SCALED) {
+    if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_SCALED) {
         *out_val = Py_ARITHMETIC_RIGHT_SHIFT(int64_t, ins->imm, Py_INT_SHIFT);
         return 1;
     }
@@ -304,7 +304,7 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
             _PyJitRef r_au;
             if (mj_scaled_const_i64(old_ir, oa[0], &cval)) {
                 _PyJitIns i_c0 = {
-                    .op = _PyJIT_OP_trace_Const, .rep = _PyJIT_REP_I64,
+                    .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
                     .nargs = 0, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                     .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
                     .imm = cval,
@@ -317,7 +317,7 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
             _PyJitRef r_bu;
             if (mj_scaled_const_i64(old_ir, oa[1], &cval)) {
                 _PyJitIns i_c1 = {
-                    .op = _PyJIT_OP_trace_Const, .rep = _PyJIT_REP_I64,
+                    .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
                     .nargs = 0, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                     .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
                     .imm = cval,
@@ -335,7 +335,7 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
             };
             _PyJitRef r_prod = _PyJitIR_Emit(nir, &i_mul, mul_args);
             _PyJitIns i_cm = {
-                .op = _PyJIT_OP_trace_Const, .rep = _PyJIT_REP_I64,
+                .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
                 .nargs = 0, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                 .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
                 .imm = mask,

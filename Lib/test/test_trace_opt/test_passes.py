@@ -41,7 +41,7 @@ class SinkTests(unittest.TestCase):
     def test_a_pair_that_a_snapshot_holds_stays(self):
         ins = pair()
         # A guard between the allocation and the close exits holding the owner
-        ins[8:8] = [I("val.IsObject", 7), I("trace.Guard", 8, snap=2)]
+        ins[8:8] = [I("val.IsObject", 7), I("core.Guard", 8, snap=2)]
         snaps = pair_snaps() + [dict(word=0, releases=[3])]
         out = optimize(ins, snaps)
         self.assertIsNone(out["verify_after"], out)
@@ -201,13 +201,13 @@ class ForwardRuleTests(unittest.TestCase):
         self.assertEqual(add["args"][0], add["args"][1])
 
     def test_guard_eliminated_as_compare_cse(self):
-        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
+        ins = args2() + [I("core.Const", imm=1234, rep="i64")]   # 2
         g1 = place(ins, version_guard(0, 2))
         g2 = place(ins, version_guard(0, 2))
         ins += [I("trace.Return")]
         out = optimize(ins, [dict(word=0)])
         self.assertIsNone(out["verify_after"], out)
-        self.assertEqual(ops(out).count("trace.Guard"), 1)
+        self.assertEqual(ops(out).count("core.Guard"), 1)
         self.assertEqual(out["stats"]["guards_elided"], 1)
         self.assertEqual(out["stats"]["loads_cse"], 2)
         self.assertEqual(len(out["elided"]), 1)
@@ -216,14 +216,14 @@ class ForwardRuleTests(unittest.TestCase):
         """A guard on a compare of a chain of depth Adds, guarded twice: the
         second guard is elided and its proof walks the chain.  In a shared
         chain each Add reads the one before twice."""
-        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Const", imm=1, rep="i64")]
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("core.Const", imm=1, rep="i64")]
         x = 0
         for _ in range(depth):
             ins.append(I("arith.Add", x, x if shared else 1))
             x = len(ins) - 1
         ins.append(I("arith.Lt", x, 1))
         cond = len(ins) - 1
-        ins += [I("trace.Guard", cond, snap=0), I("trace.Guard", cond, snap=0),
+        ins += [I("core.Guard", cond, snap=0), I("core.Guard", cond, snap=0),
                 I("trace.Return")]
         return ins
 
@@ -241,35 +241,35 @@ class ForwardRuleTests(unittest.TestCase):
         self.assertEqual(out["stats"]["guards_elided"], 1)
 
     def test_guard_after_a_store_to_its_field_stays(self):
-        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
+        ins = args2() + [I("core.Const", imm=1234, rep="i64")]   # 2
         place(ins, version_guard(0, 2))                            # 3..6
         # A different version: storing 1234 would forward it to the second
         # load and prove the guard by its constants
-        ins.append(I("trace.Const", imm=4321, rep="i64"))          # 7
+        ins.append(I("core.Const", imm=4321, rep="i64"))          # 7
         ins.append(I("obj.StoreField", 3, 7, field="Type.version", imm=-1))
         place(ins, version_guard(0, 2))
         ins += [I("trace.Return")]
         out = optimize(ins, [dict(word=0)])
         self.assertIsNone(out["verify_after"], out)
-        self.assertEqual(ops(out).count("trace.Guard"), 2)
+        self.assertEqual(ops(out).count("core.Guard"), 2)
         self.assertEqual(out["stats"]["guards_elided"], 0)
         # Object.type is not written, so its load is shared; Type.version is
         self.assertEqual(out["stats"]["loads_cse"], 1)
 
     def test_store_to_a_different_field_keeps_the_guard_away(self):
         "A store kills facts over its own field only (jit.md 6.9, self.x += 1)"
-        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]
+        ins = args2() + [I("core.Const", imm=1234, rep="i64")]
         place(ins, version_guard(0, 2))
         ins.append(I("obj.StoreField", 0, 2, field="List.size"))
         place(ins, version_guard(0, 2))
         ins += [I("trace.Return")]
         out = optimize(ins, [dict(word=0)])
         self.assertIsNone(out["verify_after"], out)
-        self.assertEqual(ops(out).count("trace.Guard"), 1)
+        self.assertEqual(ops(out).count("core.Guard"), 1)
 
     def test_load_after_store_takes_the_stored_value(self):
         ins = args2() + [
-            I("trace.Const", imm=7, rep="size"),               # 2
+            I("core.Const", imm=7, rep="size"),               # 2
             I("obj.StoreField", 0, 2, field="List.size"),      # 3
             I("obj.LoadField", 0, field="List.size"),          # 4: is 2
             I("trace.Result", 4, imm=0),
@@ -280,14 +280,14 @@ class ForwardRuleTests(unittest.TestCase):
         self.assertEqual(out["stats"]["loads_forwarded"], 1)
         self.assertNotIn("obj.LoadField", ops(out))
         result = out["instructions"][ops(out).index("trace.Result")]
-        self.assertEqual(out["instructions"][result["args"][0]]["op"], "trace.Const")
+        self.assertEqual(out["instructions"][result["args"][0]]["op"], "core.Const")
         # The store stays: other code can see the object
         self.assertIn("obj.StoreField", ops(out))
 
     def test_store_to_another_object_may_alias(self):
         ins = args2() + [
             I("obj.LoadField", 0, field="List.size"),          # 2
-            I("trace.Const", imm=7, rep="size"),               # 3
+            I("core.Const", imm=7, rep="size"),               # 3
             I("obj.StoreField", 1, 3, field="List.size"),      # 4: may be in[0]
             I("obj.LoadField", 0, field="List.size"),          # 5
             I("arith.Add", 2, 5),
@@ -300,7 +300,7 @@ class ForwardRuleTests(unittest.TestCase):
 
     def allocations(self):
         return [
-            I("trace.Const", imm=2, rep="size"),                            # 0
+            I("core.Const", imm=2, rep="size"),                            # 0
             I("obj.AllocTuple", 0, imm=0, snap=0, own="owned"),  # 1
             I("obj.AllocTuple", 0, imm=0, snap=0, own="owned"),  # 2
             I("val.AsObject", 1),                                           # 3
@@ -348,13 +348,13 @@ class ForwardRuleTests(unittest.TestCase):
         "A store later in the body changes the field for the next iteration"
         ins = args2() + [
             I("obj.LoadField", 0, field="List.size"),          # 2
-            I("trace.Const", imm=1, rep="size"),               # 3
+            I("core.Const", imm=1, rep="size"),               # 3
             I("trace.Loop"),                                   # 4
-            I("trace.Phi", 2, 8),                              # 5
+            I("core.Phi", 2, 8),                              # 5
             I("obj.LoadField", 0, field="List.size"),          # 6: not 2
             I("arith.Lt", 6, 5),                               # 7
             I("arith.Add", 5, 3),                              # 8
-            I("trace.Guard", 7, snap=0),
+            I("core.Guard", 7, snap=0),
         ]
         out = optimize(ins, [dict(word=0)])
         self.assertIsNone(out["verify_after"], out)
@@ -363,14 +363,14 @@ class ForwardRuleTests(unittest.TestCase):
     def test_pure_values_survive_the_header(self):
         ins = args2() + [
             I("obj.LoadField", 0, field="List.size"),          # 2
-            I("trace.Const", imm=1, rep="size"),               # 3
+            I("core.Const", imm=1, rep="size"),               # 3
             I("arith.Add", 2, 3),                              # 4
             I("trace.Loop"),                                   # 5
-            I("trace.Phi", 3, 8),                              # 6
+            I("core.Phi", 3, 8),                              # 6
             I("arith.Add", 2, 3),                              # 7: is 4
             I("arith.Add", 6, 7),                              # 8
             I("arith.Lt", 6, 7),                               # 9
-            I("trace.Guard", 9, snap=0),
+            I("core.Guard", 9, snap=0),
         ]
         out = optimize(ins, [dict(word=0)])
         self.assertIsNone(out["verify_after"], out)
@@ -380,13 +380,13 @@ class ForwardRuleTests(unittest.TestCase):
         for call, guards in ((I("trace.Flush"), 1),                 # Frame.slots only
                              (I("call.Native", 0, 1, 2, 0, snap=0), 2)):
             with self.subTest(op=call["op"]):
-                ins = args2() + [I("trace.Const", imm=1234, rep="i64")]
+                ins = args2() + [I("core.Const", imm=1234, rep="i64")]
                 place(ins, version_guard(0, 2))
                 ins.append(call)
                 place(ins, version_guard(0, 2))
                 ins += [I("trace.Return")]
                 out = optimize(ins, [dict(word=0)])
-                self.assertEqual(ops(out).count("trace.Guard"), guards)
+                self.assertEqual(ops(out).count("core.Guard"), guards)
 
 
 
@@ -423,9 +423,9 @@ class RefcountTests(unittest.TestCase):
             I("trace.Arg", imm=0, rep="word", own="owned"),        # 0
             I("own.Dup", 0, own="owned"),                          # 1
             I("val.BothInlineInt", 1, 1),                          # 2
-            I("trace.Guard", 2, snap=0),                           # 3: 1, and so 0, is an int
+            I("core.Guard", 2, snap=0),                           # 3: 1, and so 0, is an int
             I("own.Close", 0, snap=1),                             # 4: goes
-            I("trace.Const", imm=W, rep="word",
+            I("core.Const", imm=W, rep="word",
               own="uncounted"),                                    # 5
             I("own.Dup", 5, own="owned"),                          # 6: goes
             I("trace.Result", 6, imm=0),
@@ -450,18 +450,18 @@ class DeadCodeTests(unittest.TestCase):
 
     def test_dead_code(self):
         ins = args2() + [
-            I("trace.Const", imm=5, rep="size"),                    # 2: dead
+            I("core.Const", imm=5, rep="size"),                    # 2: dead
             I("obj.LoadField", 0, field="List.size"),               # 3: dead
             I("arith.Add", 3, 2),                                   # 4: dead
             I("obj.LoadField", 0, field="Tuple.size"),              # 5: a guard's
             I("arith.Lt", 5, 5),                                    # 6
-            I("trace.Guard", 6, snap=0),                            # 7
+            I("core.Guard", 6, snap=0),                            # 7
             I("obj.LoadField", 0, field="List.items", imm=1,
               own="borrowed", keeper=0),                             # 8: a snapshot's
-            I("trace.Const", imm=0, rep="size"),                    # 9
+            I("core.Const", imm=0, rep="size"),                    # 9
             I("obj.StoreField", 1, 9, field="List.size"),           # 10: an effect
             I("arith.LtU", 5, 5),                                   # 11
-            I("trace.Guard", 11, snap=1),                           # 12
+            I("core.Guard", 11, snap=1),                           # 12
             I("trace.Return"),
         ]
         snaps = [dict(word=0), dict(word=1, homes=[(0, 8)])]
@@ -473,7 +473,7 @@ class DeadCodeTests(unittest.TestCase):
         names = ops(out)
         self.assertEqual(names.count("obj.LoadField"), 2)
         self.assertIn("obj.StoreField", names)
-        self.assertEqual(names.count("trace.Guard"), 2)
+        self.assertEqual(names.count("core.Guard"), 2)
         home = out["snapshots"][out["instructions"][-2]["snap"]]["homes"][0]
         self.assertEqual(out["instructions"][home[1]]["field"], "List.items")
 
@@ -484,11 +484,11 @@ class SnapshotSharingTests(unittest.TestCase):
         ins = args2() + [
             I("obj.LoadField", 0, field="List.size"),          # 2
             I("arith.Lt", 2, 2),                               # 3
-            I("trace.Guard", 3, snap=0),                       # 4
+            I("core.Guard", 3, snap=0),                       # 4
             I("arith.Eq", 2, 2),                               # 5
-            I("trace.Guard", 5, snap=1),                       # 6: same state
+            I("core.Guard", 5, snap=1),                       # 6: same state
             I("arith.LtU", 2, 2),                              # 7
-            I("trace.Guard", 7, snap=2),                       # 8: another word
+            I("core.Guard", 7, snap=2),                       # 8: another word
             I("trace.Return"),
         ]
         snaps = [dict(word=3, homes=[(0, 2)]), dict(word=3, homes=[(0, 2)]),
@@ -496,7 +496,7 @@ class SnapshotSharingTests(unittest.TestCase):
         out = optimize(ins, snaps, passes=SHARE)
         self.assertEqual(out["stats"]["snaps_shared"], 1)
         self.assertEqual(len(out["snapshots"]), 2)
-        guards = [d for d in out["instructions"] if d["op"] == "trace.Guard"]
+        guards = [d for d in out["instructions"] if d["op"] == "core.Guard"]
         self.assertEqual(guards[0]["snap"], guards[1]["snap"])
         self.assertNotEqual(guards[1]["snap"], guards[2]["snap"])
 
@@ -508,9 +508,9 @@ class SnapshotSharingTests(unittest.TestCase):
         loop = next(k for k, d in enumerate(ins) if d["op"] == "trace.Loop")
         phi, guard = loop + 1, loop + 3
         ins[guard + 1:guard + 1] = [
-            I("trace.Const", imm=4 * S, rep="scaled"),
+            I("core.Const", imm=4 * S, rep="scaled"),
             I("arith.Ne", phi, guard + 1),
-            I("trace.Guard", guard + 2, snap=len(snaps)),
+            I("core.Guard", guard + 2, snap=len(snaps)),
         ]
         for d in ins[guard + 4:]:
             d["args"] = tuple(a + 3 if a > guard else a for a in d.get("args", ()))
@@ -524,7 +524,7 @@ class SnapshotSharingTests(unittest.TestCase):
         out = optimize(ins, snaps, kernel=False)
         self.assertIsNone(out["verify_after"], out)
         self.assertGreaterEqual(out["stats"]["snaps_shared"], 1)
-        guards = [d for d in out["instructions"] if d["op"] == "trace.Guard"]
+        guards = [d for d in out["instructions"] if d["op"] == "core.Guard"]
         self.assertEqual(guards[-2]["snap"], guards[-1]["snap"])
         t = capi.trace_compile(as_input(out["instructions"]), out["snapshots"], h.__code__,
                                head)
@@ -548,8 +548,8 @@ class VerifierTests(unittest.TestCase):
         ins = [
             I("trace.Arg", imm=0, rep="word", own="borrowed"),   # 0
             I("own.Dup", 0, own="owned"),                                       # 1
-            I("trace.Const", imm=1, rep="bool"),                                # 2
-            I("trace.Guard", 2, snap=0),                                        # 3
+            I("core.Const", imm=1, rep="bool"),                                # 2
+            I("core.Guard", 2, snap=0),                                        # 3
         ]
         if close:
             ins.append(I("own.Close", 1, snap=1))
@@ -573,11 +573,11 @@ class VerifierTests(unittest.TestCase):
         another value must release it"""
         def ins(snap):
             return [
-                I("trace.Frame"),                                               # 0
-                I("obj.LoadField", 0, field="Frame.slots", imm=1, rep="word", own="owned"),  # 1
-                I("trace.Const", imm=W, rep="word", own="uncounted"),  # 2
-                I("trace.Const", imm=1, rep="bool"),                            # 3
-                I("trace.Guard", 3, snap=snap),                                 # 4
+                I("core.Frame"),                                               # 0
+                I("frame.LoadSlot", 0, field="Frame.slots", imm=1, rep="word", own="owned"),  # 1
+                I("core.Const", imm=W, rep="word", own="uncounted"),  # 2
+                I("core.Const", imm=1, rep="bool"),                            # 3
+                I("core.Guard", 3, snap=snap),                                 # 4
                 I("trace.Exit", snap=snap),                                     # 5
             ]
         snaps = [dict(word=0), dict(word=0, homes=[(1, 2)]),
@@ -589,10 +589,10 @@ class VerifierTests(unittest.TestCase):
     def test_owner_leaking_round_the_loop(self):
         ins = [
             I("trace.Arg", imm=0, rep="word", own="borrowed"),   # 0
-            I("trace.Const", imm=1, rep="bool"),                                # 1
+            I("core.Const", imm=1, rep="bool"),                                # 1
             I("trace.Loop"),                                                    # 2
             I("own.Dup", 0, own="owned"),                                       # 3
-            I("trace.Guard", 1, snap=0),                                        # 4
+            I("core.Guard", 1, snap=0),                                        # 4
         ]
         self.assertIn("neither spent nor carried",
                       self.refuse(ins, [dict(word=0, releases=[3])]))
@@ -613,7 +613,7 @@ class VerifierTests(unittest.TestCase):
                     I("val.IsObject", 0),                                          # 1
                     dict(elide=1), I("trace.Return")]
         # A constant's facts are of its bits; an annotation proves nothing
-        none = I("trace.Const", imm=backend.HARNESS.object_word(None), rep="word",
+        none = I("core.Const", imm=backend.HARNESS.object_word(None), rep="word",
                  own="uncounted")
         self.assertIsNone(capi.trace_verify(is_object(none), [], True))
         arg = I("trace.Arg", imm=0, rep="word", own="borrowed")
@@ -621,15 +621,15 @@ class VerifierTests(unittest.TestCase):
         # A guard that b is false is a guard on arith.Eq(b, 0)
         def guarded_false(want):
             return [I("trace.Arg", imm=0, rep="bool"),                          # 0
-                    I("trace.Const", imm=0, rep="bool"),                        # 1
+                    I("core.Const", imm=0, rep="bool"),                        # 1
                     I("arith.Eq", 0, 1),                                        # 2
-                    I("trace.Guard", 2, snap=0),                                # 3
+                    I("core.Guard", 2, snap=0),                                # 3
                     dict(elide=0, want=want), I("trace.Return")]
         self.assertIsNone(capi.trace_verify(guarded_false(0), [dict(word=0)], True))
         self.assertIn("nothing proves", self.refuse(guarded_false(1), [dict(word=0)]))
 
     def test_removed_guard_whose_fact_is_killed(self):
-        ins = args2() + [I("trace.Const", imm=1234, rep="i64")]   # 2
+        ins = args2() + [I("core.Const", imm=1234, rep="i64")]   # 2
         place(ins, version_guard(0, 2))                            # 3..6
         cond = 5
         good = ins + [dict(elide=cond), I("trace.Return")]
@@ -649,8 +649,8 @@ class VerifierTests(unittest.TestCase):
             I("obj.LoadField", 0, field="RangeIter.start", imm=-1),             # 2
             I("obj.LoadField", 1, field="List.size", imm=-1),                   # 3
             I("arith.Lt", 2, 3),                                                # 4
-            I("trace.Guard", 4, snap=0),                                        # 5
-            I("trace.Const", imm=1, rep="i64"),                                 # 6
+            I("core.Guard", 4, snap=0),                                        # 5
+            I("core.Const", imm=1, rep="i64"),                                 # 6
             I("obj.StoreField", 0, 6, field="RangeIter.start", imm=-1),         # 7
             dict(elide=4),
         ]
@@ -663,10 +663,10 @@ class VerifierTests(unittest.TestCase):
     def test_borrow_used_after_a_write_to_its_field(self):
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                                   # 0
-            I("trace.Const", imm=0, rep="size"),                                # 1
+            I("core.Const", imm=0, rep="size"),                                # 1
             I("obj.LoadField", 0, 1, field="List.items", own="borrowed",
               keeper=0),                                                        # 2
-            I("trace.Const", imm=W, rep="word", own="uncounted"),   # 3
+            I("core.Const", imm=W, rep="word", own="uncounted"),   # 3
             I("obj.StoreField", 0, 1, 3, field="List.items", own="owned"),      # 4
             I("own.Close", 4, snap=0),                                          # 5
             I("val.Same", 2, 3),                                                # 6

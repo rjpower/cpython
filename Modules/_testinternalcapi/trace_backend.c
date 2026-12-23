@@ -375,6 +375,10 @@ add_instruction(_PyJitIR *ir, PyObject *d)
         Py_DECREF(v);
         ins.field = (uint16_t)field;
     }
+    else if (ins.op == _PyJIT_OP_frame_LoadSlot ||
+             ins.op == _PyJIT_OP_frame_WriteSlot) {
+        ins.field = _PyJIT_FIELD_Frame_slots;
+    }
     _PyJitRef args[16];
     Py_ssize_t nargs = 0;
     if (PyDict_GetItemStringRef(d, "args", &v) < 0) {
@@ -427,7 +431,7 @@ _PyTestCapi_TraceBuild(_PyJitZone *zone, PyObject *instructions, PyObject *snaps
      * root's pointer, and each home's action */
     _PyJitRef root = _PyJIT_NO_REF;
     for (uint32_t k = 0; k < ir->nins && root == _PyJIT_NO_REF; k++) {
-        if (ir->ins[k].op == _PyJIT_OP_trace_Frame) {
+        if (ir->ins[k].op == _PyJIT_OP_core_Frame) {
             root = (_PyJitRef)k;
         }
     }

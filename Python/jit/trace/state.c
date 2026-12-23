@@ -418,8 +418,7 @@ _PyTraceState_LoadHomeOf(compiler *c, int lev, int slot, int tag, int owned, uin
         return _PyJIT_NO_REF;
     }
     _PyJitRef frame = c->fs->lv[lev].frame;
-    _PyJitRef r = emit_node(c, _PyJitB_obj_LoadField(frame, _PyJIT_NO_REF,
-                                                         _PyJIT_FIELD_Frame_slots, slot),
+    _PyJitRef r = emit_node(c, _PyJitB_frame_LoadSlot(frame, _PyJIT_NO_REF, slot),
                               _PyJIT_REP_WORD,
                               owned ? _PyJIT_OWN_OWNED : _PyJIT_OWN_BORROWED,
                               owned ? _PyJIT_NO_REF : frame, _PyJIT_NO_SNAP);
@@ -486,7 +485,7 @@ _PyTraceState_ReadSlot(compiler *c, int slot, int tag)
         const _PyCodeExec *exec = l->code->_co_exec;
         if (slot >= exec->const_first && slot < exec->const_first + exec->nconst) {
             PyValueBorrow v = exec->const_image[slot - exec->const_first];
-            l->home[slot] = emit_node(c, _PyJitB_trace_Const((int64_t)v.bits),
+            l->home[slot] = emit_node(c, _PyJitB_core_Const((int64_t)v.bits),
                                       _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
                                       _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         }
@@ -506,7 +505,7 @@ _PyTraceState_ReadSlot(compiler *c, int slot, int tag)
             const _PyCodeExec *exec = l->code->_co_exec;
             if (slot >= exec->const_first && slot < exec->const_first + exec->nconst) {
                 PyValueBorrow v = exec->const_image[slot - exec->const_first];
-                l->home[slot] = emit_node(c, _PyJitB_trace_Const((int64_t)v.bits),
+                l->home[slot] = emit_node(c, _PyJitB_core_Const((int64_t)v.bits),
                                           _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
                                           _PyJIT_NO_REF, _PyJIT_NO_SNAP);
                 return word_of(c, l->home[slot]);
@@ -776,7 +775,7 @@ _PyTraceState_AfterPython(compiler *c, uint16_t snap)
             lv->mem_val[s] = _PyJIT_NO_REF;
             lv->flushed_nonzero[s] = 1;
         }
-        _PyJitRef d = emit_node(c, _PyJitB_obj_LoadField(c->fs->lv[lev].frame,
+        _PyJitRef d = emit_node(c, _PyJitB_frame_LoadHdr(c->fs->lv[lev].frame,
                                                              _PyJIT_NO_REF,
                                                              _PyJIT_FIELD_Frame_flags, 0),
                                   _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -964,15 +963,15 @@ _PyTraceState_MaterializeLevel(compiler *c, int d)
     const _PyInstr *call = &caller->words[lf->call_word];
     const _PyInstr *head = lf->complete ? IR_COMPLETE_HEAD
                                         : &caller->words[lf->ret_word];
-    emit_node(c, _PyJitB_obj_StoreField(caller->frame, _PyJIT_NO_REF,
+    emit_node(c, _PyJitB_frame_WriteHdr(caller->frame, _PyJIT_NO_REF,
                                           konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)call),
                                           _PyJIT_FIELD_Frame_instr_ptr, 0),
               _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    emit_node(c, _PyJitB_obj_StoreField(caller->frame, _PyJIT_NO_REF,
+    emit_node(c, _PyJitB_frame_WriteHdr(caller->frame, _PyJIT_NO_REF,
                                           konst(c, _PyJIT_REP_I64, lf->return_slot),
                                           _PyJIT_FIELD_Frame_return_slot, 0),
               _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    emit_node(c, _PyJitB_obj_StoreField(caller->frame, _PyJIT_NO_REF,
+    emit_node(c, _PyJitB_frame_WriteHdr(caller->frame, _PyJIT_NO_REF,
                                           konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)head),
                                           _PyJIT_FIELD_Frame_return_pc, 0),
               _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -1126,7 +1125,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
     }
     int field = op->aux;
     _PyJitRef obj = args[0];
-    if (op->op == _PyJIT_OP_obj_LoadField && n == 1 && is_const(c, obj)) {
+    if (_PyJitOp_IsLoad(op->op) && n == 1 && is_const(c, obj)) {
         uintptr_t ptr = (uintptr_t)const_value(c, obj);
         if (ptr != 0) {
             const _PyJitFieldInfo *f = &_PyJit_Fields[field];
@@ -1171,14 +1170,14 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
             }
         }
     }
-    if (op->op == _PyJIT_OP_obj_LoadField && field == _PyJIT_FIELD_Frame_previous &&
+    if (op->op == _PyJIT_OP_frame_LoadHdr && field == _PyJIT_FIELD_Frame_previous &&
         c->act.depth > 0 && obj == c->act.frame) {
         /* An inlined frame's caller is the level below's, which the
          * frame's push linked */
         *r = c->fs->lv[c->act.depth - 1].frame;
         return 1;
     }
-    if (c->w.returned && obj == c->act.frame && op->op == _PyJIT_OP_obj_LoadField) {
+    if (c->w.returned && obj == c->act.frame && op->op == _PyJIT_OP_frame_LoadHdr) {
         /* The callee's continuation: its level, above the caller's, is
          * the one the word retired */
         const _PyTraceLFrame *l = &c->ir->lframes[c->fs->lv[c->act.depth + 1].lframe];
@@ -1196,8 +1195,8 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
             return failed(c) ? -1 : 1;
         }
     }
-    if (c->w.returned && obj == c->act.frame && op->op == _PyJIT_OP_obj_StoreField &&
-        field == _PyJIT_FIELD_Frame_slots && n == 2) {
+    if (c->w.returned && obj == c->act.frame && op->op == _PyJIT_OP_frame_WriteSlot &&
+        n == 2) {
         /* The deliver: a write of the caller's home, whose old value the
          * macro closes */
         int slot = (int)imm;
@@ -1222,9 +1221,9 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
         c->fs->nretired = 0;
         return failed(c) ? -1 : 1;
     }
-    if ((op->op == _PyJIT_OP_obj_InitField || op->op == _PyJIT_OP_obj_StoreField) &&
+    if (_PyJitOp_IsStore(op->op) &&
         obj == c->fs->push_frame && obj != _PyJIT_NO_REF) {
-        if (field == _PyJIT_FIELD_Frame_slots && n == 2) {
+        if (op->op == _PyJIT_OP_frame_WriteSlot && n == 2) {
             /* An argument: a home write of the callee, which a flush or an
              * exit stores, as the deliver is one of the caller.  Its value
              * stays known */
@@ -1239,7 +1238,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
             }
             pending_remove(c, v);
         }
-        emit(c, op->op, op->op == _PyJIT_OP_obj_InitField ? _PyJIT_REP_NONE : op->rep,
+        emit(c, op->op, _PyJitOp_IsInit(op->op) ? _PyJIT_REP_NONE : op->rep,
              _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP, (uint16_t)field, imm, args,
              n);
         c->w.effect = 1;
@@ -1332,11 +1331,11 @@ _PyTraceState_EnterSideFrames(compiler *c)
         return refuse(c, "side depth %d exceeds limit %d", d, _PyTrace_MAX_DEPTH);
     }
     _PyJitRef frames[MAX_LEVELS];
-    frames[d] = emit_node(c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
+    frames[d] = emit_node(c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
                                                      _PyJIT_FIELD_Thread_current_frame, 0),
                           _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     for (int i = d - 1; i >= 1; i--) {
-        frames[i] = emit_node(c, _PyJitB_obj_LoadField(frames[i + 1], _PyJIT_NO_REF,
+        frames[i] = emit_node(c, _PyJitB_frame_LoadHdr(frames[i + 1], _PyJIT_NO_REF,
                                                          _PyJIT_FIELD_Frame_previous, 0),
                               _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                               _PyJIT_NO_SNAP);
@@ -1409,7 +1408,7 @@ _PyTraceState_EnterCallee(compiler *c, _PyJitRef f, int dst, int complete)
         /* The publish rule (HT-R1): the caller waits at the call word, as
          * the arm's publication before its enter stores it; a virtual
          * callee's materialization stores it (Frame.instr_ptr is a link) */
-        emit_node(c, _PyJitB_obj_StoreField(c->act.frame, _PyJIT_NO_REF,
+        emit_node(c, _PyJitB_frame_WriteHdr(c->act.frame, _PyJIT_NO_REF,
                                               konst(c, _PyJIT_REP_PTR,
                                                     (int64_t)(uintptr_t)&c->act.words[call]),
                                               _PyJIT_FIELD_Frame_instr_ptr, 0),
@@ -1472,7 +1471,7 @@ _PyTraceState_ReturnHeadGuard(compiler *c)
     const _PyTraceLFrame *lf = &c->ir->lframes[TOP(c)->lframe];
     uint32_t ret_word = lf->ret_word;
     _PyJitRef head = emit_node(
-        c, _PyJitB_obj_LoadField(l->frame, _PyJIT_NO_REF,
+        c, _PyJitB_frame_LoadHdr(l->frame, _PyJIT_NO_REF,
                                    _PyJIT_FIELD_Frame_return_pc, 0),
         _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     _PyJitRef want = konst(c, _PyJIT_REP_PTR, lf->complete

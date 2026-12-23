@@ -264,7 +264,7 @@ class StorePlannerAndSlotDSETests(unittest.TestCase):
             maybe_read_unbound(200, True)
 
     def test_slot_definite_init_dse_fstrings(self):
-        # Multi-part f-strings allocate a trace.Slot array and immediately
+        # Multi-part f-strings allocate a core.Slot array and immediately
         # populate every element, exercising definite-init zero-fill DSE.
         def build_lines(n):
             out = []

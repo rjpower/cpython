@@ -161,9 +161,9 @@ typedef enum {
 
 typedef enum {
     _PyJIT_MEMKIND_NONE = 0,
-    _PyJIT_MEMKIND_FIELD = 1, // obj.{Load,Store,Init}Field
+    _PyJIT_MEMKIND_FIELD = 1, // {obj,frame,thread,cache}.* field ops
     _PyJIT_MEMKIND_RAW = 2,   // mem.{Load,Store}{8,16,32,64}
-    _PyJIT_MEMKIND_TPL = 3,   // trace.Tpl{Load,Store}
+    _PyJIT_MEMKIND_TPL = 3,   // tpl.{Load,Store}
 } _PyJitMemKind;
 
 enum {
@@ -349,7 +349,7 @@ extern int64_t _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int6
                                     int64_t a5);
 
 typedef struct {
-    const char *name;       // "val.IntScaled", "leaf.box_i64", "trace.Guard"
+    const char *name;       // "val.IntScaled", "leaf.box_i64", "core.Guard"
     uint8_t lowering;       // _PyJitLowering
     uint8_t test_only;      // an op of the kernel form, which only tests use
     uint8_t nargs;
@@ -488,6 +488,7 @@ typedef struct {
     /* Compact table-driven op aspects (Tools/cases_generator/rop_jit_ops.py) */
     uint8_t mem_role;       // _PyJitMemRole
     uint8_t mem_kind;       // _PyJitMemKind
+    uint8_t mem_domain;     // _PyJitFieldDomain
     uint8_t mem_width;      // bytes (1/2/4/8), or 0 for field-dependent / non-mem
     uint16_t aspects;       // _PyJIT_ASPECT_* bitmask
     uint8_t writes_heap;    // bitwise OR of _PyJitHeapClass across writes[]
@@ -560,6 +561,7 @@ typedef struct {
     uint8_t is_signed;      // a narrow load sign-extends
     uint8_t owned;          // a word that owns: a store yields the old owner
     uint8_t is_init;        // immutable after publication (layout field `init`)
+    uint8_t domain;         // _PyJitFieldDomain: disjoint storage domain
     uint8_t heap_class;     // _PyJitHeapClass: stratified heap effect class
     uint8_t derive;         // _PyTraceDerive: how it derives for a virtual frame
     uint16_t derive_via;    // _PyJIT_DERIVE_VIA: the function's field
@@ -1015,11 +1017,15 @@ _PyJitOp_IsMem(uint16_t op)
     return _PyJit_Ops[op].mem_role != _PyJIT_MEM_NONE;
 }
 
-static inline int
-_PyJitOp_IsFieldOp(uint16_t op)
-{
-    return _PyJit_Ops[op].mem_kind == _PyJIT_MEMKIND_FIELD;
-}
+static inline int _PyJitOp_IsFieldOp(uint16_t op) { return _PyJit_Ops[op].mem_kind == _PyJIT_MEMKIND_FIELD; }
+static inline int _PyJitOp_IsFrameSlotLoad(uint16_t op) { return op == _PyJIT_OP_frame_LoadSlot; }
+static inline int _PyJitOp_IsFrameSlotWrite(uint16_t op) { return op == _PyJIT_OP_frame_WriteSlot; }
+static inline int _PyJitOp_IsFrameSlotOp(uint16_t op) { return op == _PyJIT_OP_frame_LoadSlot || op == _PyJIT_OP_frame_WriteSlot; }
+static inline int _PyJitOp_IsInit(uint16_t op) { return _PyJit_Ops[op].mem_role == _PyJIT_MEM_INIT; }
+
+PyAPI_FUNC(uint16_t) _PyJitOp_FieldLoadOp(uint16_t field);
+PyAPI_FUNC(uint16_t) _PyJitOp_FieldStoreOp(uint16_t field);
+PyAPI_FUNC(uint16_t) _PyJitOp_FieldInitOp(uint16_t field);
 
 static inline int
 _PyJitOp_IsRawMem(uint16_t op)
@@ -1073,8 +1079,8 @@ _PyJitOp_MayRelease(uint16_t op)
 static inline int
 _PyJitOp_IsBlockPrelude(uint16_t op)
 {
-    return op == _PyJIT_OP_trace_Const || op == _PyJIT_OP_trace_Frame ||
-           op == _PyJIT_OP_trace_Thread;
+    return op == _PyJIT_OP_core_Const || op == _PyJIT_OP_core_Frame ||
+           op == _PyJIT_OP_core_Thread;
 }
 
 static inline int
@@ -1128,7 +1134,7 @@ _PyJitOp_HasConcreteRep(uint16_t op)
 static inline int
 _PyJitOp_IsConst(uint16_t op)
 {
-    return op == _PyJIT_OP_trace_Const;
+    return op == _PyJIT_OP_core_Const;
 }
 
 static inline int
@@ -1423,7 +1429,7 @@ _PyTraceUses_Next(_PyTraceUses *it, _PyTraceUse *u)
                     uint32_t i = it->i++;
                     return _PyTraceUses_Yield(
                         u, &ir->operands[ins->args + i], _PyTRACE_USE_ARG, i,
-                        ins->op == _PyJIT_OP_trace_Phi || _PyJitIR_Spends(ir, it->k, (int)i));
+                        ins->op == _PyJIT_OP_core_Phi || _PyJitIR_Spends(ir, it->k, (int)i));
                 }
                 it->stage = _PyTRACE_USES_STAGE_KEEPER;
                 continue;
@@ -1533,56 +1539,8 @@ typedef struct {
     int64_t offset;         // byte offset from base (0 for indexed POINTED)
 } _PyJitMemAccess;
 
-static inline int
-_PyJitIR_MemAccess(const _PyJitIR *ir, _PyJitRef k, _PyJitMemAccess *out)
-{
-    const _PyJitIns *ins = &ir->ins[k];
-    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    uint8_t kind = info->mem_kind;
-    if (kind != _PyJIT_MEMKIND_FIELD && kind != _PyJIT_MEMKIND_RAW) {
-        return 0;
-    }
-    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
-    out->role = info->mem_role;
-    out->kind = kind;
-    out->keeper = ins->keeper;
-    out->base = args[0];
-    if (kind == _PyJIT_MEMKIND_RAW) {
-        out->width = info->mem_width;
-        out->is_signed = 0;
-        out->field = _PyJIT_FIELD_COUNT;
-        out->index = _PyJIT_NO_REF;
-        out->value = info->mem_role == _PyJIT_MEM_LOAD ? _PyJIT_NO_REF : args[1];
-        out->owned = info->mem_role == _PyJIT_MEM_LOAD
-            ? (ins->own == _PyJIT_OWN_OWNED)
-            : (ins->op == _PyJIT_OP_mem_Store64 && ins->own == _PyJIT_OWN_OWNED);
-        out->offset = ins->imm;
-        return 1;
-    }
-    const _PyJitFieldInfo *f = &_PyJit_Fields[ins->field];
-    int indexed = ins->nargs == info->nargs + 1;
-    out->field = ins->field;
-    out->index = indexed ? args[1] : _PyJIT_NO_REF;
-    out->value = info->mem_role == _PyJIT_MEM_LOAD
-        ? _PyJIT_NO_REF : args[ins->nargs - 1];
-    out->is_signed = f->is_signed;
-    out->owned = info->mem_role == _PyJIT_MEM_LOAD
-        ? (ins->own == _PyJIT_OWN_OWNED) : f->owned;
-    if (f->shape == _PyJIT_SHAPE_SCALAR) {
-        out->width = f->size;
-        out->offset = f->offset;
-    }
-    else if (!indexed && ins->imm < 0) {
-        out->width = f->shape == _PyJIT_SHAPE_INLINE ? 0 : 8;
-        out->offset = f->offset;
-    }
-    else {
-        int64_t base_off = f->shape == _PyJIT_SHAPE_INLINE ? f->offset : 0;
-        out->width = f->size;
-        out->offset = indexed ? base_off : base_off + ins->imm * (int64_t)f->size;
-    }
-    return 1;
-}
+PyAPI_FUNC(int) _PyJitIR_MemAccess(const _PyJitIR *ir, _PyJitRef k,
+                                   _PyJitMemAccess *out);
 
 /* The access of field op k (obj.LoadField, obj.StoreField, obj.InitField) */
 PyAPI_FUNC(_PyTraceAccess) _PyJitIR_Access(const _PyJitIR *ir, uint32_t k);
@@ -1647,6 +1605,9 @@ PyAPI_FUNC(int) _PyJitIR_InsMayWriteFrame(const _PyJitIR *ir,
 PyAPI_FUNC(int) _PyJitIR_InsWritesNonFrame(const _PyJitIns *ins);
 PyAPI_FUNC(int) _PyJitIR_InsWritesRaw(const _PyJitIR *ir,
                                       const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_IsFreshRoot(const _PyJitIR *ir, _PyJitRef p);
+PyAPI_FUNC(int) _PyJitIR_RawStoreMayTouchFrameSlots(const _PyJitIR *ir,
+                                                    const _PyJitIns *ins);
 
 /* True if SSA pointer `r` may alias the current frame's Frame.slots[] array. */
 PyAPI_FUNC(int) _PyJitIR_PtrMayAliasFrameSlots(const _PyJitIR *ir, _PyJitRef r);
@@ -1802,11 +1763,68 @@ extern const _PyJitNumericBinop *_PyJit_NumericBinopInfo(int nb_op);
 /* The views and builders of the ops (generated from the op table) */
 #include "generated_jit_views.h"
 
+/* Domain-routed field builders: dispatch to the canonical opcode for `field`. */
+static inline _PyJitNode
+_PyJitB_FieldLoad(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
+{
+    switch (_PyJit_Fields[field].domain) {
+        case _PyJIT_DOMAIN_FRAME_SLOT:
+            if (index == _PyJIT_NO_REF && at < 0) {
+                return _PyJitB_frame_SlotAddr(obj);
+            }
+            return _PyJitB_frame_LoadSlot(obj, index, at);
+        case _PyJIT_DOMAIN_FRAME_HDR:
+            return _PyJitB_frame_LoadHdr(obj, index, field, at);
+        case _PyJIT_DOMAIN_THREAD:
+            return _PyJitB_thread_Load(obj, index, field, at);
+        case _PyJIT_DOMAIN_CACHE:
+            return _PyJitB_cache_Load(obj, index, field, at);
+        default:
+            return _PyJitB_obj_LoadField(obj, index, field, at);
+    }
+}
+
+static inline _PyJitNode
+_PyJitB_FieldStore(_PyJitRef obj, _PyJitRef index, _PyJitRef value,
+                   uint16_t field, int64_t at)
+{
+    switch (_PyJit_Fields[field].domain) {
+        case _PyJIT_DOMAIN_FRAME_SLOT:
+            return _PyJitB_frame_WriteSlot(obj, index, value, at);
+        case _PyJIT_DOMAIN_FRAME_HDR:
+            return _PyJitB_frame_WriteHdr(obj, index, value, field, at);
+        case _PyJIT_DOMAIN_THREAD:
+            return _PyJitB_thread_Write(obj, index, value, field, at);
+        case _PyJIT_DOMAIN_CACHE:
+            return _PyJitB_cache_Store(obj, index, value, field, at);
+        default:
+            return _PyJitB_obj_StoreField(obj, index, value, field, at);
+    }
+}
+
+static inline _PyJitNode
+_PyJitB_FieldInit(_PyJitRef obj, _PyJitRef index, _PyJitRef value,
+                  uint16_t field, int64_t at)
+{
+    switch (_PyJit_Fields[field].domain) {
+        case _PyJIT_DOMAIN_FRAME_SLOT:
+            return _PyJitB_frame_WriteSlot(obj, index, value, at);
+        case _PyJIT_DOMAIN_FRAME_HDR:
+            return _PyJitB_frame_InitHdr(obj, index, value, field, at);
+        case _PyJIT_DOMAIN_THREAD:
+            return _PyJitB_thread_Write(obj, index, value, field, at);
+        case _PyJIT_DOMAIN_CACHE:
+            return _PyJitB_cache_Store(obj, index, value, field, at);
+        default:
+            return _PyJitB_obj_InitField(obj, index, value, field, at);
+    }
+}
+
 /* Set the backedge value of phi k, which is known when the loop is done */
 static inline void
 _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
 {
-    assert(ir->ins[k].op == _PyJIT_OP_trace_Phi);
+    assert(ir->ins[k].op == _PyJIT_OP_core_Phi);
     ir->operands[ir->ins[k].args + 1] = back;
 }
 

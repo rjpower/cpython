@@ -104,7 +104,7 @@ from typing import TextIO
 
 from generators_common import write_header as write_generated_header
 from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Effect, Handle,
-                         Mutability, RowKind, Scalar, SchemaCtor, Wrap)
+                         LayoutRole, Mutability, RowKind, Scalar, SchemaCtor, Wrap)
 from rop_cgen import (TOKENS, Unsupported, c_type, c_signature, honesty_forbid,
                       scoped_call, value_span)
 from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
@@ -149,9 +149,69 @@ class MemRole(enum.IntEnum):
 
 class MemKind(enum.IntEnum):
     NONE = 0
-    FIELD = 1       # obj.{Load,Store,Init}Field
+    FIELD = 1       # domain field ops (obj.*Field, frame.*Slot, frame.*Hdr, thread.*, cache.*)
     RAW = 2         # mem.{Load,Store}{8,16,32,64}
-    TPL = 3         # trace.Tpl{Load,Store}
+    TPL = 3         # tpl.{Load,Store}
+
+
+class FieldDomain(enum.IntEnum):
+    """Disjoint storage domains for named-field ops (_PyJitFieldDomain)."""
+    NONE = 0
+    OBJ = 1         # PyObject* & runtime/auxiliary heap structs
+    FRAME_SLOT = 2  # Frame.slots[] register file
+    FRAME_HDR = 3   # Frame.* activation-record header fields
+    THREAD = 4      # Thread.*, ThreadImpl.*, Interp.* execution state
+    CACHE = 5       # Inline caches (*Entry, Callee, FbHeader, FbPoly, *Recipe)
+
+
+CACHE_LAYOUTS = frozenset(("Callee", "FbHeader", "FbPoly"))
+THREAD_LAYOUTS = frozenset(("Thread", "ThreadImpl", "Interp"))
+
+
+def field_domain(lay: Layout, f: LayoutField) -> FieldDomain:
+    """Derive the canonical disjoint storage domain for layout field lay.f."""
+    if lay.name == "Frame":
+        return FieldDomain.FRAME_SLOT if f.name == "slots" else FieldDomain.FRAME_HDR
+    if lay.name in THREAD_LAYOUTS or lay.parent == "Thread":
+        return FieldDomain.THREAD
+    if lay.role in (LayoutRole.entry, LayoutRole.recipe) or lay.name in CACHE_LAYOUTS:
+        return FieldDomain.CACHE
+    return FieldDomain.OBJ
+
+
+def domain_field_op(domain: FieldDomain, kind: str, is_addr: bool = False) -> str:
+    """Map a (FieldDomain, 'load'|'store'|'init', is_addr) triple to its JIT IR op."""
+    if kind == "load":
+        if domain is FieldDomain.FRAME_SLOT:
+            return "frame.SlotAddr" if is_addr else "frame.LoadSlot"
+        if domain is FieldDomain.FRAME_HDR:
+            return "frame.LoadHdr"
+        if domain is FieldDomain.THREAD:
+            return "thread.Load"
+        if domain is FieldDomain.CACHE:
+            return "cache.Load"
+        return rop_layouts.LOAD_FIELD
+    if kind == "store":
+        if domain is FieldDomain.FRAME_SLOT:
+            return "frame.WriteSlot"
+        if domain is FieldDomain.FRAME_HDR:
+            return "frame.WriteHdr"
+        if domain is FieldDomain.THREAD:
+            return "thread.Write"
+        if domain is FieldDomain.CACHE:
+            return "cache.Store"
+        return rop_layouts.STORE_FIELD
+    if kind == "init":
+        if domain is FieldDomain.FRAME_SLOT:
+            return "frame.WriteSlot"
+        if domain is FieldDomain.FRAME_HDR:
+            return "frame.InitHdr"
+        if domain is FieldDomain.THREAD:
+            return "thread.Write"
+        if domain is FieldDomain.CACHE:
+            return "cache.Store"
+        return rop_layouts.INIT_FIELD
+    raise ValueError(f"unknown field op kind: {kind!r}")
 
 
 class ImmediateKind(enum.IntEnum):
@@ -162,45 +222,55 @@ class ImmediateKind(enum.IntEnum):
     flags, default 0) maps to a distinct non-NONE kind; all other ops use NONE.
     """
     NONE = 0
-    CONSTANT_BITS = 1    # trace.Const (`value`)
-    FIELD_AT = 2         # obj.{Load,Store,Init}Field (`at`: const index or -1)
+    CONSTANT_BITS = 1    # core.Const (`value`)
+    FIELD_AT = 2         # domain field ops (`at` / `slot`: const index or -1)
     BYTE_OFFSET = 3      # mem.{Load,Store}{8,16,32,64}, mem.Prefetch (`offset`)
-    TEMPLATE_SLOT = 4    # trace.Tpl{Load,Store} (`slot`)
+    TEMPLATE_SLOT = 4    # tpl.{Load,Store} (`slot`)
     CASE_INDEX = 5       # multi-case ops (`ncase`)
     CLOSE_FLAGS = 6      # own.Close (packed drain/type/safe-dealloc flags; 0 = default)
-    PHI_FLAGS = 7        # trace.Phi (`not_nan`; 0 = default)
+    PHI_FLAGS = 7        # core.Phi (`not_nan`; 0 = default)
     FLUSH_WINDOW = 8     # trace.Flush (_PyTraceFlushKind `window`; 0 = default ALL)
-    STACK_SLOT_SIZE = 9  # trace.Slot (`size` in bytes)
+    STACK_SLOT_SIZE = 9  # core.Slot (`size` in bytes)
     FRAME_SKIP = 10      # frame.Allocate (`skip` leading zero-init count)
     KERNEL_INDEX = 11    # trace.{Arg,Result} (`index`)
 
 
 class OpNamespace(enum.IntEnum):
-    """Canonical 11 JIT operation namespaces (_PyJitOpNamespace)."""
+    """Canonical JIT operation namespaces (_PyJitOpNamespace)."""
     ARITH = 0
     BUILTINS = 1
-    CALL = 2
-    FB = 3
-    FRAME = 4
-    MATH = 5
-    MEM = 6
-    OBJ = 7
-    OWN = 8
-    TRACE = 9
-    VAL = 10
-    UNKNOWN = 11
+    CACHE = 2
+    CALL = 3
+    CORE = 4
+    FB = 5
+    FRAME = 6
+    MATH = 7
+    MEM = 8
+    OBJ = 9
+    OWN = 10
+    TEST = 11
+    THREAD = 12
+    TPL = 13
+    TRACE = 14
+    VAL = 15
+    UNKNOWN = 16
 
 
 OP_NAMESPACE_BY_PREFIX: dict[str, OpNamespace] = {
     "arith": OpNamespace.ARITH,
     "builtins": OpNamespace.BUILTINS,
+    "cache": OpNamespace.CACHE,
     "call": OpNamespace.CALL,
+    "core": OpNamespace.CORE,
     "fb": OpNamespace.FB,
     "frame": OpNamespace.FRAME,
     "math": OpNamespace.MATH,
     "mem": OpNamespace.MEM,
     "obj": OpNamespace.OBJ,
     "own": OpNamespace.OWN,
+    "test": OpNamespace.TEST,
+    "thread": OpNamespace.THREAD,
+    "tpl": OpNamespace.TPL,
     "trace": OpNamespace.TRACE,
     "val": OpNamespace.VAL,
 }
@@ -229,13 +299,22 @@ OPTIONAL_ZERO_IMM_KINDS = frozenset((
     ImmediateKind.FLUSH_WINDOW,
 ))
 
-# Single source of truth for non-CASE_INDEX immediate ops (22 ops: 21 builder-imm
-# ops + own.Close packed flags). Multi-case ops derive ImmediateKind.CASE_INDEX.
+# Single source of truth for non-CASE_INDEX immediate ops.
+# Multi-case ops derive ImmediateKind.CASE_INDEX.
 OP_IMM_KINDS: dict[str, ImmediateKind] = {
-    "trace.Const": ImmediateKind.CONSTANT_BITS,
+    "core.Const": ImmediateKind.CONSTANT_BITS,
     rop_layouts.LOAD_FIELD: ImmediateKind.FIELD_AT,
     rop_layouts.STORE_FIELD: ImmediateKind.FIELD_AT,
     rop_layouts.INIT_FIELD: ImmediateKind.FIELD_AT,
+    "frame.LoadSlot": ImmediateKind.FIELD_AT,
+    "frame.WriteSlot": ImmediateKind.FIELD_AT,
+    "frame.LoadHdr": ImmediateKind.FIELD_AT,
+    "frame.WriteHdr": ImmediateKind.FIELD_AT,
+    "frame.InitHdr": ImmediateKind.FIELD_AT,
+    "thread.Load": ImmediateKind.FIELD_AT,
+    "thread.Write": ImmediateKind.FIELD_AT,
+    "cache.Load": ImmediateKind.FIELD_AT,
+    "cache.Store": ImmediateKind.FIELD_AT,
     "mem.Load8": ImmediateKind.BYTE_OFFSET,
     "mem.Load16": ImmediateKind.BYTE_OFFSET,
     "mem.Load32": ImmediateKind.BYTE_OFFSET,
@@ -245,12 +324,12 @@ OP_IMM_KINDS: dict[str, ImmediateKind] = {
     "mem.Store32": ImmediateKind.BYTE_OFFSET,
     "mem.Store64": ImmediateKind.BYTE_OFFSET,
     "mem.Prefetch": ImmediateKind.BYTE_OFFSET,
-    "trace.TplLoad": ImmediateKind.TEMPLATE_SLOT,
-    "trace.TplStore": ImmediateKind.TEMPLATE_SLOT,
+    "tpl.Load": ImmediateKind.TEMPLATE_SLOT,
+    "tpl.Store": ImmediateKind.TEMPLATE_SLOT,
     "own.Close": ImmediateKind.CLOSE_FLAGS,
-    "trace.Phi": ImmediateKind.PHI_FLAGS,
+    "core.Phi": ImmediateKind.PHI_FLAGS,
     "trace.Flush": ImmediateKind.FLUSH_WINDOW,
-    "trace.Slot": ImmediateKind.STACK_SLOT_SIZE,
+    "core.Slot": ImmediateKind.STACK_SLOT_SIZE,
     FRAME_ALLOCATE: ImmediateKind.FRAME_SKIP,
     "trace.Arg": ImmediateKind.KERNEL_INDEX,
     "trace.Result": ImmediateKind.KERNEL_INDEX,
@@ -323,10 +402,39 @@ class VerifierFlag(enum.IntFlag):
     CONCRETE_REP = 1 << 7
 
 
+FIELD_OP_DOMAIN: dict[str, FieldDomain] = {
+    rop_layouts.LOAD_FIELD: FieldDomain.OBJ,
+    rop_layouts.STORE_FIELD: FieldDomain.OBJ,
+    rop_layouts.INIT_FIELD: FieldDomain.OBJ,
+    "frame.LoadSlot": FieldDomain.FRAME_SLOT,
+    "frame.WriteSlot": FieldDomain.FRAME_SLOT,
+    "frame.LoadHdr": FieldDomain.FRAME_HDR,
+    "frame.WriteHdr": FieldDomain.FRAME_HDR,
+    "frame.InitHdr": FieldDomain.FRAME_HDR,
+    "thread.Load": FieldDomain.THREAD,
+    "thread.Write": FieldDomain.THREAD,
+    "cache.Load": FieldDomain.CACHE,
+    "cache.Store": FieldDomain.CACHE,
+}
+FIELD_LOAD_OPS = frozenset((
+    rop_layouts.LOAD_FIELD, "frame.LoadSlot", "frame.LoadHdr",
+    "thread.Load", "cache.Load",
+))
+FRAME_SLOT_FIELD_OPS = frozenset(("frame.LoadSlot", "frame.WriteSlot"))
+
 MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
     rop_layouts.LOAD_FIELD: (MemRole.LOAD, MemKind.FIELD, 0),
     rop_layouts.STORE_FIELD: (MemRole.STORE, MemKind.FIELD, 0),
     rop_layouts.INIT_FIELD: (MemRole.INIT, MemKind.FIELD, 0),
+    "frame.LoadSlot": (MemRole.LOAD, MemKind.FIELD, 0),
+    "frame.WriteSlot": (MemRole.STORE, MemKind.FIELD, 0),
+    "frame.LoadHdr": (MemRole.LOAD, MemKind.FIELD, 0),
+    "frame.WriteHdr": (MemRole.STORE, MemKind.FIELD, 0),
+    "frame.InitHdr": (MemRole.INIT, MemKind.FIELD, 0),
+    "thread.Load": (MemRole.LOAD, MemKind.FIELD, 0),
+    "thread.Write": (MemRole.STORE, MemKind.FIELD, 0),
+    "cache.Load": (MemRole.LOAD, MemKind.FIELD, 0),
+    "cache.Store": (MemRole.STORE, MemKind.FIELD, 0),
     "mem.Load8": (MemRole.LOAD, MemKind.RAW, 1),
     "mem.Load16": (MemRole.LOAD, MemKind.RAW, 2),
     "mem.Load32": (MemRole.LOAD, MemKind.RAW, 4),
@@ -335,27 +443,27 @@ MEM_OPS: dict[str, tuple[MemRole, MemKind, int]] = {
     "mem.Store16": (MemRole.STORE, MemKind.RAW, 2),
     "mem.Store32": (MemRole.STORE, MemKind.RAW, 4),
     "mem.Store64": (MemRole.STORE, MemKind.RAW, 8),
-    "trace.TplLoad": (MemRole.LOAD, MemKind.TPL, 8),
-    "trace.TplStore": (MemRole.STORE, MemKind.TPL, 8),
+    "tpl.Load": (MemRole.LOAD, MemKind.TPL, 8),
+    "tpl.Store": (MemRole.STORE, MemKind.TPL, 8),
 }
 
 RC_OPS = frozenset(("own.Dup", "own.Close"))
-SNAP_OPS = frozenset(("trace.Guard", "trace.PollGuard", "trace.Flush",
+SNAP_OPS = frozenset(("core.Guard", "trace.PollGuard", "trace.Flush",
                       "trace.Exit", "trace.Link"))
 ALWAYS_IMM_OPS = frozenset(
     name for name, kind in OP_IMM_KINDS.items()
     if kind not in OPTIONAL_ZERO_IMM_KINDS
 )
-CONCRETE_REP_OPS = frozenset(("trace.TplLoad", "mem.Load64"))
-DCE_ROOT_OPS = frozenset(("trace.Guard", "trace.Loop", "trace.Phi",
-                          "trace.Thread", "trace.Frame", "own.Dup",
+CONCRETE_REP_OPS = frozenset(("tpl.Load", "mem.Load64"))
+DCE_ROOT_OPS = frozenset(("core.Guard", "trace.Loop", "core.Phi",
+                          "core.Thread", "core.Frame", "own.Dup",
                           "trace.Exit", "trace.Link", "mem.Prefetch"))
-PINNED_OPS = frozenset(("trace.Thread", "trace.Frame"))
-METHOD_ONLY_OPS = frozenset(("trace.TplLoad", "trace.TplStore"))
-METHOD_FORBIDDEN_OPS = frozenset(("trace.Loop", "trace.Phi", "trace.Link",
+PINNED_OPS = frozenset(("core.Thread", "core.Frame"))
+METHOD_ONLY_OPS = frozenset(("tpl.Load", "tpl.Store"))
+METHOD_FORBIDDEN_OPS = frozenset(("trace.Loop", "core.Phi", "trace.Link",
                                   "trace.Flush", "trace.Exit", "trace.PollGuard",
                                   "trace.Arg", "trace.Result", "trace.Return"))
-KERNEL_FORBIDDEN_OPS = frozenset(("trace.Thread", "trace.Frame", "trace.PollGuard"))
+KERNEL_FORBIDDEN_OPS = frozenset(("core.Thread", "core.Frame", "trace.PollGuard"))
 LINK_WRITER_OPS = frozenset(("obj.TupleTrack",))
 INLINE_CASES_OPS = frozenset(("frame.Unobserved", "fb.PolyShape",
                               "fb.PolyInstance", "fb.PolyMethod"))
@@ -384,7 +492,7 @@ def op_aspects(name: str, cases: tuple[Rep, ...], effects: frozenset[Effect],
     has_cases = len(cases) > 1
     if imm_kind is None:
         imm_kind = op_imm_kind(name, cases)
-    if name == "trace.Guard" or has_cases:
+    if name == "core.Guard" or has_cases:
         bits |= Aspect.GUARD
     if name in RC_OPS:
         bits |= Aspect.RC
@@ -480,14 +588,33 @@ A = Rep.ANY
 # obj.AddressAt is the address n bytes into an object, which the fold of
 # obj.InlineValues leaves (jit.md 4.4).
 BUILTIN_OPS = (
-    # A field op's operands are the object, the value it stores, and an
-    # index after the object for an element of an array field that has no
-    # constant index; its immediate is the constant index, or -1 for the
-    # member itself (an inline field's address, an array's pointer)
+    # Domain-typed field ops: operands are base, optional dynamic index (for
+    # array fields), and value (for stores/inits); immediate is constant index
+    # or -1 for scalar/member-address access.
     TraceOp(rop_layouts.LOAD_FIELD, (Rep.PTR,), ("obj",), A, frozenset({Effect.reads}), imm="at"),
     TraceOp(rop_layouts.STORE_FIELD, (Rep.PTR, A), ("obj", "value"), A,
             frozenset({Effect.writes}), imm="at"),
     TraceOp(rop_layouts.INIT_FIELD, (Rep.PTR, A), ("obj", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="at"),
+    # Frame-slot domain (Frame.slots[] register file) & slot-base address
+    TraceOp("frame.LoadSlot", (Rep.PTR,), ("frame",), Rep.WORD,
+            frozenset({Effect.reads}), imm="slot"),
+    TraceOp("frame.WriteSlot", (Rep.PTR, A), ("frame", "value"), A,
+            frozenset({Effect.writes}), imm="slot"),
+    TraceOp("frame.SlotAddr", (Rep.PTR,), ("frame",), Rep.PTR),
+    # Frame-header domain (Frame.* non-slot header fields)
+    TraceOp("frame.LoadHdr", (Rep.PTR,), ("obj",), A, frozenset({Effect.reads}), imm="at"),
+    TraceOp("frame.WriteHdr", (Rep.PTR, A), ("obj", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="at"),
+    TraceOp("frame.InitHdr", (Rep.PTR, A), ("obj", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="at"),
+    # Thread / Interp execution-state domain
+    TraceOp("thread.Load", (Rep.PTR,), ("obj",), A, frozenset({Effect.reads}), imm="at"),
+    TraceOp("thread.Write", (Rep.PTR, A), ("obj", "value"), Rep.NONE,
+            frozenset({Effect.writes}), imm="at"),
+    # Inline-cache / feedback / recipe domain
+    TraceOp("cache.Load", (Rep.PTR,), ("obj",), A, frozenset({Effect.reads}), imm="at"),
+    TraceOp("cache.Store", (Rep.PTR, A), ("obj", "value"), Rep.NONE,
             frozenset({Effect.writes}), imm="at"),
     # Raw typed memory accesses: base pointer + signed byte offset
     TraceOp("mem.Load8", (Rep.PTR,), ("base",), Rep.I64, frozenset({Effect.reads}), imm="offset"),
@@ -515,57 +642,63 @@ BUILTIN_OPS = (
     *(TraceOp(name, (A, A), ("a", "b"), Rep.BOOL) for name in sorted(rop_layouts.COMPARES)),
 )
 
-# The ops of the field kind: their instruction names a field (`field`) and
-# may take an index operand
-FIELD_OPS = frozenset((rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD))
+# All domain field ops: their instruction names a field (`field`) matching
+# their declared FieldDomain, and may take an index operand.
+FIELD_OPS = frozenset(FIELD_OP_DOMAIN)
 
-# The trace dialect (jit.md 4.3): constants and the entry's values, loop
-# structure, guards and exits.  Arg, Result and Return make the frameless
-# kernel form that tests compile (a frame trace refuses them).
+# Tier-neutral core SSA ops shared by Method-JIT and Trace-JIT.
+CORE_OPS = (
+    TraceOp("core.Const", (), (), A, imm="value"),
+    TraceOp("core.Thread", (), (), Rep.PTR),
+    TraceOp("core.Frame", (), (), Rep.PTR),
+    TraceOp("core.Guard", (Rep.BOOL,), ("cond",), Rep.NONE),
+    TraceOp("core.Phi", (A, A), ("entry", "back"), A, imm="not_nan"),
+    TraceOp("core.CStackOk", (), (), Rep.BOOL),
+    # Rejoining cold helper: when cond is false, calls int (*fn)(void *arg) out-of-line
+    # preserving all live registers, returning true iff cond was true or fn(arg) == 0.
+    TraceOp("core.ColdCallIfFalse", (Rep.BOOL, Rep.PTR, Rep.PTR), ("cond", "arg", "fn"),
+            Rep.BOOL, frozenset({Effect.writes, Effect.allocates})),
+    # size bytes of the machine frame, zeroed here: a struct that a row's C
+    # function reads or writes (the module docstring)
+    TraceOp("core.Slot", (), (), Rep.PTR, imm="size"),
+)
+
+# Method-JIT cross-block stack spill slots at spill_base_off + 8 * slot.
+TPL_OPS = (
+    TraceOp("tpl.Load", (), (), A, frozenset({Effect.reads}), imm="slot"),
+    TraceOp("tpl.Store", (A,), ("value",), Rep.NONE, frozenset({Effect.writes}), imm="slot"),
+)
+
+# Trace-tier ops (loop structure, exits, flushes, links) and frameless kernel
+# harness ops (Arg, Result, Return).
 TRACE_OPS = (
-    TraceOp("trace.Const", (), (), A, imm="value"),
-    TraceOp("trace.Thread", (), (), Rep.PTR),
-    TraceOp("trace.Frame", (), (), Rep.PTR),
-    TraceOp("trace.Guard", (Rep.BOOL,), ("cond",), Rep.NONE),
     TraceOp("trace.Loop", (), (), Rep.NONE),
-    TraceOp("trace.Phi", (A, A), ("entry", "back"), A, imm="not_nan"),
     TraceOp("trace.PollGuard", (), (), Rep.NONE, frozenset({Effect.polls})),
     TraceOp("trace.Exit", (), (), Rep.NONE),
     # window (_PyTraceFlushKind): 0 stores every frame's dirty homes, 1 only
     # those of a FRAME row's call window, 2 only the innermost frame's,
     # before its retirement
     TraceOp("trace.Flush", (), (), Rep.NONE, frozenset({Effect.writes}), imm="window"),
-    TraceOp("trace.CStackOk", (), (), Rep.BOOL),
-    # Rejoining cold helper: when cond is false, calls int (*fn)(void *arg) out-of-line
-    # preserving all live registers, returning true iff cond was true or fn(arg) == 0.
-    TraceOp("trace.ColdCallIfFalse", (Rep.BOOL, Rep.PTR, Rep.PTR), ("cond", "arg", "fn"),
-            Rep.BOOL, frozenset({Effect.writes, Effect.allocates})),
     TraceOp("trace.Link", (), (), Rep.NONE),
-    # size bytes of the trace's machine frame, zeroed here: a struct that a
-    # row's C function reads or writes (the module docstring)
-    TraceOp("trace.Slot", (), (), Rep.PTR, imm="size"),
-    # Cross-block stack spill slots at spill_base_off + 8 * slot
-    TraceOp("trace.TplLoad", (), (), A, frozenset({Effect.reads}), imm="slot"),
-    TraceOp("trace.TplStore", (A,), ("value",), Rep.NONE, frozenset({Effect.writes}), imm="slot"),
     TraceOp("trace.Arg", (), (), A, test_only=True, imm="index"),
     TraceOp("trace.Result", (A,), ("value",), Rep.NONE, test_only=True, imm="index"),
     TraceOp("trace.Return", (), (), Rep.NONE, test_only=True),
-    # The test externs (Python/trace_abi.c): calls of more than six integer
-    # arguments, a double among them, and structs by value, which
-    # test_trace_abi compiles kernels against; a bool result whose register
-    # has its upper bits set, as a payload and as cases (test_trace_backend)
-    TraceOp("trace.TestArgs7", (Rep.I64,) * 7, tuple(f"a{k}" for k in range(7)), Rep.I64,
+)
+
+# Kernel-only test harness ops placed at the tail of _PyJitOpId.
+TEST_OPS = (
+    TraceOp("test.Args7", (Rep.I64,) * 7, tuple(f"a{k}" for k in range(7)), Rep.I64,
             test_only=True),
-    TraceOp("trace.TestArgs8", (Rep.I64,) * 8, tuple(f"a{k}" for k in range(8)), Rep.I64,
+    TraceOp("test.Args8", (Rep.I64,) * 8, tuple(f"a{k}" for k in range(8)), Rep.I64,
             test_only=True),
-    TraceOp("trace.TestMixed", (Rep.I64, Rep.F64, *(Rep.I64,) * 6),
+    TraceOp("test.Mixed", (Rep.I64, Rep.F64, *(Rep.I64,) * 6),
             ("a0", "x", *(f"a{k}" for k in range(1, 7))), Rep.F64, test_only=True),
-    TraceOp("trace.TestStructs", (Rep.PTR, Rep.PTR, *(Rep.I64,) * 6),
+    TraceOp("test.Structs", (Rep.PTR, Rep.PTR, *(Rep.I64,) * 6),
             ("pair", "quad", *(f"a{k}" for k in range(6))), Rep.I64, test_only=True),
-    TraceOp("trace.TestBoolDirty", (Rep.I64,), ("a",), Rep.BOOL, test_only=True),
-    TraceOp("trace.TestBoolCases", (Rep.I64,), ("a",), Rep.NONE, test_only=True,
+    TraceOp("test.BoolDirty", (Rep.I64,), ("a",), Rep.BOOL, test_only=True),
+    TraceOp("test.BoolCases", (Rep.I64,), ("a",), Rep.NONE, test_only=True,
             cases=(Rep.NONE, Rep.NONE)),
-    TraceOp("trace.TestDishonest", (Rep.I64,), ("a",), Rep.I64, test_only=True),
+    TraceOp("test.Dishonest", (Rep.I64,), ("a",), Rep.I64, test_only=True),
 )
 
 # What the trace ops' contracts say beyond their effects: trace.Flush
@@ -573,7 +706,8 @@ TRACE_OPS = (
 TRACE_WRITES = {"trace.Flush": ("Frame.slots",),
                 FRAME_ALLOCATE: ("Thread.datastack_top", "Thread.datastack_limit")}
 TRACE_SPENDS = {"own.Close": 1}
-PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES, "obj.AddressAt"))
+PURE_BUILTINS = frozenset((*rop_layouts.ARITH, *rop_layouts.COMPARES,
+                           "obj.AddressAt", "frame.SlotAddr"))
 
 
 def type_rep(t: Type, ctype: str | None) -> Rep:
@@ -632,19 +766,19 @@ I64 = "int64_t"
 BUILTIN_CALLS = {
     FRAME_ALLOCATE: BuiltinCall(FRAME_ALLOCATE, "_PyThreadState_PushFrameUnchecked",
                                 ("PyThreadState *", "int64_t"), "_PyInterpreterFrame *"),
-    "trace.TestArgs7": BuiltinCall("trace.TestArgs7", "_PyTraceTest_Args7", (I64,) * 7, I64),
-    "trace.TestArgs8": BuiltinCall("trace.TestArgs8", "_PyTraceTest_Args8", (I64,) * 8, I64),
-    "trace.TestMixed": BuiltinCall("trace.TestMixed", "_PyTraceTest_Mixed",
-                                   (I64, "double", *(I64,) * 6), "double"),
-    "trace.TestStructs": BuiltinCall("trace.TestStructs", "_PyTraceTest_Structs",
-                                     ("_PyTraceTestPair", "_PyTraceTestQuad", *(I64,) * 6), I64),
-    "trace.TestBoolDirty": BuiltinCall("trace.TestBoolDirty", "_PyTraceTest_BoolDirty",
-                                       (I64,), "bool"),
-    "trace.TestBoolCases": BuiltinCall("trace.TestBoolCases", "_PyTraceTest_BoolDirty",
-                                       (I64,), "bool", "bool_cases"),
+    "test.Args7": BuiltinCall("test.Args7", "_PyTraceTest_Args7", (I64,) * 7, I64),
+    "test.Args8": BuiltinCall("test.Args8", "_PyTraceTest_Args8", (I64,) * 8, I64),
+    "test.Mixed": BuiltinCall("test.Mixed", "_PyTraceTest_Mixed",
+                              (I64, "double", *(I64,) * 6), "double"),
+    "test.Structs": BuiltinCall("test.Structs", "_PyTraceTest_Structs",
+                                ("_PyTraceTestPair", "_PyTraceTestQuad", *(I64,) * 6), I64),
+    "test.BoolDirty": BuiltinCall("test.BoolDirty", "_PyTraceTest_BoolDirty",
+                                  (I64,), "bool"),
+    "test.BoolCases": BuiltinCall("test.BoolCases", "_PyTraceTest_BoolDirty",
+                                  (I64,), "bool", "bool_cases"),
     # Allocates when a is not 0, under a scope that forbids it
-    "trace.TestDishonest": BuiltinCall("trace.TestDishonest", "_PyTraceTest_Dishonest",
-                                       (I64,), I64, scope="_PyTRACE_SCOPED | _PyHonesty_ALLOC"),
+    "test.Dishonest": BuiltinCall("test.Dishonest", "_PyTraceTest_Dishonest",
+                                  (I64,), I64, scope="_PyTRACE_SCOPED | _PyHonesty_ALLOC"),
 }
 
 
@@ -1281,6 +1415,7 @@ class Entry:
     reentry: Reentry | None = None
     mem_role: MemRole = MemRole.NONE
     mem_kind: MemKind = MemKind.NONE
+    mem_domain: FieldDomain = FieldDomain.NONE
     mem_width: int = 0
     aspects: Aspect = Aspect(0)
     allowed_modes: ModeMask = ModeMask(0)
@@ -1297,6 +1432,7 @@ class Entry:
         role, kind, width = MEM_OPS.get(self.name, (MemRole.NONE, MemKind.NONE, 0))
         object.__setattr__(self, "mem_role", role)
         object.__setattr__(self, "mem_kind", kind)
+        object.__setattr__(self, "mem_domain", FIELD_OP_DOMAIN.get(self.name, FieldDomain.NONE))
         object.__setattr__(self, "mem_width", width)
         imm_kind = op_imm_kind(self.name, self.cases)
         object.__setattr__(self, "imm_kind", imm_kind)
@@ -1663,7 +1799,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
     index = field_index(program)
     allocators = {allocator_name(lay.name): lay for lay in program.layouts.by_name.values()
                   if lay.alloc is not None}
-    for op in (*BUILTIN_OPS, *TRACE_OPS):
+    def append_trace_op(op: TraceOp) -> None:
         lowering = Lowering.MACHINE if op.name in machine else Lowering.NONE
         callee = None
         csig = "{0}"
@@ -1678,7 +1814,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
             scope = BUILTIN_CALLS[op.name].scope
         if Effect.runs_python in op.effects:
             writes = ALL_FIELDS
-        elif op.name == "trace.ColdCallIfFalse":
+        elif op.name == "core.ColdCallIfFalse":
             writes = frozenset(i for name, i in index.items() if name != "Frame.slots")
         else:
             writes = frozenset(index[f] for f in TRACE_WRITES.get(op.name, ()))
@@ -1690,6 +1826,9 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                              pure=op.name in PURE_BUILTINS,
                              commutative=op.name in rop_layouts.COMMUTATIVE,
                              new_frame=op.name == FRAME_ALLOCATE))
+
+    for op in (*BUILTIN_OPS, *CORE_OPS, *TPL_OPS, *TRACE_OPS):
+        append_trace_op(op)
     for x in program.externs.values():
         # The free-threaded build compiles tracing out
         if x.kind is RowKind.constant or x.build is Build.free_threaded:
@@ -1754,6 +1893,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                              structs=call.structs, struct=struct, out=call.slot,
                              held=held_case(call), **contract))
         calls.append(call)
+    for op in TEST_OPS:
+        append_trace_op(op)
     check_names(entries)
     check_coverage(entries, require_machine=False)
     return entries, calls, refused
@@ -1840,7 +1981,12 @@ def check_names(entries: list[Entry]) -> None:
     for e in entries:
         if len(e.names) != len(e.args):
             raise OpNamesError(f"{e.name}: {len(e.args)} operands, {len(e.names)} names")
-        extra = ["index", "field"] if e.name in FIELD_OPS else []
+        if e.name in FRAME_SLOT_FIELD_OPS:
+            extra = ["index"]
+        elif e.name in FIELD_OPS:
+            extra = ["index", "field"]
+        else:
+            extra = []
         every = [*e.names, *extra, *([e.imm] if e.imm else [])]
         for name in every:
             if not name.isidentifier() or name in C_KEYWORDS:
@@ -1947,6 +2093,14 @@ def check_immediate_schema(entries: list[Entry]) -> None:
         if (e.imm_kind is ImmediateKind.FIELD_AT) != (e.name in FIELD_OPS):
             raise ContractError(
                 f"{e.name}: FIELD_AT immediate mismatch (field_op={e.name in FIELD_OPS})"
+            )
+        if (e.mem_kind is MemKind.FIELD) != (e.name in FIELD_OPS):
+            raise ContractError(
+                f"{e.name}: MemKind.FIELD mismatch (field_op={e.name in FIELD_OPS})"
+            )
+        if (e.mem_domain is not FieldDomain.NONE) != (e.name in FIELD_OPS):
+            raise ContractError(
+                f"{e.name}: FieldDomain mismatch (domain={e.mem_domain.name}, field_op={e.name in FIELD_OPS})"
             )
 
 
@@ -2269,12 +2423,17 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               + "".join(f"    _PyJIT_OP_IMM_{k.name} = {int(k)},\n" for k in ImmediateKind)
               + f"    _PyJIT_OP_IMM_COUNT = {len(ImmediateKind)},\n"
               + "} _PyJitOpImmKind;\n\n")
-    out.write("/* Canonical 11 op namespaces (Tools/cases_generator/rop_jit_ops.py) */\n"
+    out.write("/* Canonical op namespaces (Tools/cases_generator/rop_jit_ops.py) */\n"
               "typedef enum {\n"
               + "".join(f"    _PyJIT_NS_{ns.name} = {int(ns)},\n"
                         for ns in OpNamespace if ns is not OpNamespace.UNKNOWN)
               + f"    _PyJIT_NS_COUNT = {int(OpNamespace.UNKNOWN)},\n"
               + "} _PyJitOpNamespace;\n\n")
+    out.write("/* Disjoint storage domains for field ops (Tools/cases_generator/rop_jit_ops.py) */\n"
+              "typedef enum {\n"
+              + "".join(f"    _PyJIT_DOMAIN_{d.name} = {int(d)},\n" for d in FieldDomain)
+              + f"    _PyJIT_DOMAIN_COUNT = {len(FieldDomain)},\n"
+              + "} _PyJitFieldDomain;\n\n")
     out.write("/* The facts of a value that a trace states (rop_jit_ops.Fact), and\n"
               " * their bits in a fact set; the subject of a case's fact that is its\n"
               " * payload; the facts of a value that owns no count */\n"
@@ -2353,7 +2512,9 @@ def view_members(e: Entry) -> list[tuple[str, str]]:
     """The members of op e's view (C type, name): its operands, a field
     op's index and field, and its immediate"""
     out = [("_PyJitRef", n) for n in e.names]
-    if e.name in FIELD_OPS:
+    if e.name in FRAME_SLOT_FIELD_OPS:
+        out.insert(1, ("_PyJitRef", "index"))
+    elif e.name in FIELD_OPS:
         out.insert(1, ("_PyJitRef", "index"))
         out.append(("uint16_t", "field"))
     if e.imm:
@@ -2372,16 +2533,21 @@ def view_lines(e: Entry) -> list[str]:
         return []
     n = len(e.names)
     is_field = e.name in FIELD_OPS
+    is_frame_slot = e.name in FRAME_SLOT_FIELD_OPS
     lo, hi = (n, n + 1) if is_field else (n, n)
     out = [f"typedef struct {{ {' '.join(f'{t} {m};' for t, m in members)} }} {v};",
            f"static inline {v}", f"{v}_from(const _PyJitIns *ins, const _PyJitRef *x)", "{",
            f"    _PyJitView_Check(ins, {op}, {lo}, {hi});"]
     if is_field:
+        if is_frame_slot:
+            out.append("    assert(ins->field == _PyJIT_FIELD_Frame_slots);")
         out.append(f"    _PyJitRef index = ins->nargs == {n + 1} ? x[1] : _PyJIT_NO_REF;")
         init = ["x[0]", "index"]
-        if e.name != rop_layouts.LOAD_FIELD:
+        if e.name not in FIELD_LOAD_OPS:
             init.append("x[ins->nargs - 1]")
-        init += ["ins->field", "ins->imm"]
+        if not is_frame_slot:
+            init.append("ins->field")
+        init.append("ins->imm")
     else:
         init = [f"x[{i}]" for i in range(n)] + (["ins->imm"] if e.imm else [])
     out += [f"    return ({v}){{{', '.join(init)}}};", "}",
@@ -2397,8 +2563,11 @@ def builder_lines(e: Entry) -> list[str]:
     immediate in; an instruction, with its snapshot and keeper unset, out.
     The caller sets rep, own, snap and keeper in the result's `ins`."""
     b, op = builder_id(e.name), op_id(e.name)
+    is_frame_slot = e.name in FRAME_SLOT_FIELD_OPS
     params = [f"_PyJitRef {n}" for n in e.names]
-    if e.name in FIELD_OPS:
+    if is_frame_slot:
+        params.insert(1, "_PyJitRef index")
+    elif e.name in FIELD_OPS:
         params.insert(1, "_PyJitRef index")
         params.append("uint16_t field")
     if e.imm:
@@ -2408,11 +2577,12 @@ def builder_lines(e: Entry) -> list[str]:
     if e.imm:
         meta += f", .imm = {e.imm}"
     if e.name in FIELD_OPS:
-        stores = e.name != rop_layouts.LOAD_FIELD
-        meta += ", .field = field"
+        stores = e.name not in FIELD_LOAD_OPS
+        base_name = e.names[0]
+        meta += ", .field = _PyJIT_FIELD_Frame_slots" if is_frame_slot else ", .field = field"
         out += [f"    _PyJitNode n = {{.ins = {{{meta}}}}};",
                 "    int i = 0;",
-                "    n.args[i++] = obj;",
+                f"    n.args[i++] = {base_name};",
                 "    if (index != _PyJIT_NO_REF) {",
                 "        n.args[i++] = index;",
                 "    }"]
@@ -2624,7 +2794,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{len(e.sufficient)}, {sufficient_text(e.sufficient)}, '
                   f'{int(e.sufficient_decides)}, _PyJIT_REENTRY_{e.reentry.name}, '
                   f'{e.virtual_case}, _PyJIT_MEM_{e.mem_role.name}, '
-                  f'_PyJIT_MEMKIND_{e.mem_kind.name}, {e.mem_width}, '
+                  f'_PyJIT_MEMKIND_{e.mem_kind.name}, _PyJIT_DOMAIN_{e.mem_domain.name}, '
+                  f'{e.mem_width}, '
                   f'{aspects_text(e.aspects)}, {heap_class_text(writes_hc)}, '
                   f'_PyJIT_OP_IMM_{e.imm_kind.name}, _PyJIT_NS_{e.namespace.name}}},\n')
     out.write("};\n\nconst uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {\n")
@@ -2680,10 +2851,12 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         signed = int(isinstance(element, ScalarType) and element.scalar in SIGNED)
         derive = f.derive.name.upper() if f.derive is not None else "NONE"
         via = field_id(*f.derive_via.split(".")) if f.derive_via is not None else "0"
+        dom = field_domain(lay, f)
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyJIT_SHAPE_{shape.name}, '
                   f'_PyJIT_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
-                  f'{int(f.mutability is Mutability.init)}, {heap_class_text(hc)}, '
+                  f'{int(f.mutability is Mutability.init)}, _PyJIT_DOMAIN_{dom.name}, '
+                  f'{heap_class_text(hc)}, '
                   f'_PyJIT_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")
     if refused:

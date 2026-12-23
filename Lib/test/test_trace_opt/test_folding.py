@@ -14,11 +14,11 @@ class TestFoldTests(unittest.TestCase):
         ins = [I("trace.Arg", imm=0, rep="word", own="borrowed"),           # 0: x
                I("trace.Arg", imm=1, rep="word", own="borrowed"),           # 1: y
                I(guard, 0, 1),                                              # 2
-               I("trace.Guard", 2, snap=0)]                                 # 3
+               I("core.Guard", 2, snap=0)]                                 # 3
         for a in args:
             if isinstance(a, int):
                 continue
-            ins.append(I("trace.Const", imm=nb_op(a), rep="i64"))
+            ins.append(I("core.Const", imm=nb_op(a), rep="i64"))
         operands = [a if isinstance(a, int) else len(ins) - 1 for a in args]
         ins += [I(row, *operands), I("trace.Result", len(ins), imm=0), I("trace.Return")]
         out = optimize(ins, [dict(word=0)])
@@ -51,7 +51,7 @@ class TestFoldTests(unittest.TestCase):
         for a, folds in ((backend.HARNESS.int_word(1), False),
                          (backend.HARNESS.object_word(["a"]), True)):
             with self.subTest(a=a):
-                ins = [I("trace.Const", imm=a,
+                ins = [I("core.Const", imm=a,
                          rep="word", own="uncounted"),                       # 0
                        I("trace.Arg", imm=0, rep="word", own="borrowed"),    # 1
                        I("val.FloatOperands", 0, 1),                         # 2
@@ -68,7 +68,7 @@ class TestFoldTests(unittest.TestCase):
         ins = [
             I("trace.Arg", imm=0, rep="word", own="borrowed"),          # 0
             I("val.IsObject", 0),                                       # 1
-            I("trace.Guard", 1, snap=0),                                # 2
+            I("core.Guard", 1, snap=0),                                # 2
             I("val.AsObject", 0),                                       # 3 (OBJECT fact only)
             I("val.FromObject", 3, own="borrowed", keeper=0),           # 4
             I("val.IsObject", 4),                                       # 5: must NOT fold!
@@ -84,12 +84,12 @@ class TestFoldTests(unittest.TestCase):
         ins_list = [
             I("trace.Arg", imm=0, rep="word", own="borrowed"),          # 0
             I("val.IsObject", 0),                                       # 1
-            I("trace.Guard", 1, snap=0),                                # 2
+            I("core.Guard", 1, snap=0),                                # 2
             I("val.AsObject", 0),                                       # 3
             I("obj.LoadField", 3, field="Object.type", imm=-1),         # 4
-            I("trace.Const", imm=id(list), rep="ptr"),                  # 5
+            I("core.Const", imm=id(list), rep="ptr"),                  # 5
             I("arith.Eq", 4, 5),                                        # 6
-            I("trace.Guard", 6, snap=0),                                # 7: exact list
+            I("core.Guard", 6, snap=0),                                # 7: exact list
             I("val.FromObject", 3, own="borrowed", keeper=0),           # 8
             I("val.IsObject", 8),                                       # 9: folds to True
             I("trace.Result", 9, imm=0),                                # 10
@@ -193,14 +193,14 @@ class FoldRowTests(unittest.TestCase):
         for op, x, y, want in (("arith.MulDoubles", 1.5, 2.0, 3.0),
                                ("arith.SubDoubles", 1.25, 1.75, -0.5)):
             with self.subTest(op=op):
-                out = optimize([I("trace.Const", imm=x, rep="f64"),
-                                I("trace.Const", imm=y, rep="f64"),
+                out = optimize([I("core.Const", imm=x, rep="f64"),
+                                I("core.Const", imm=y, rep="f64"),
                                 I(op, 0, 1),
                                 I("trace.Result", 2, imm=0), I("trace.Return")])
                 self.assertIsNone(out["verify_after"], out)
                 self.assertEqual(out["stats"]["folds"], 1)
                 const = out["instructions"][0]
-                self.assertEqual(const["op"], "trace.Const")
+                self.assertEqual(const["op"], "core.Const")
                 self.assertEqual(backend.f64(const["imm"]), want)
 
 
@@ -278,15 +278,15 @@ class ViewTests(unittest.TestCase):
     and immediate (pycore_jit_views.h)"""
 
     TRACE = args2() + [
-        I("trace.Const", imm=5, rep="i64"),                 # 2
+        I("core.Const", imm=5, rep="i64"),                 # 2
         I("arith.AddChecked", 2, 2, imm=0, snap=0),         # 3
         I("obj.LoadField", 0, field="List.size"),           # 4
-        I("obj.LoadField", 0, 2, field="Frame.slots"),      # 5
+        I("obj.LoadField", 0, 2, field="Tuple.items"),      # 5
         I("obj.StoreField", 0, 4, field="List.size"),       # 6
     ]
 
     def test_views_name_operands_and_immediates(self):
-        self.assertEqual(capi.trace_view(self.TRACE, 2, "trace.Const"), {"value": 5})
+        self.assertEqual(capi.trace_view(self.TRACE, 2, "core.Const"), {"value": 5})
         self.assertEqual(capi.trace_view(self.TRACE, 3, "arith.AddChecked"),
                          {"a": 2, "b": 2, "ncase": 0})
         load = capi.trace_view(self.TRACE, 4, "obj.LoadField")
@@ -301,7 +301,7 @@ class ViewTests(unittest.TestCase):
         code = textwrap.dedent("""
             import _testinternalcapi as capi
             from test.test_trace_backend import I
-            ins = [I("trace.Arg", imm=0, rep="ptr"), I("trace.Const", imm=1, rep="i64")]
+            ins = [I("trace.Arg", imm=0, rep="ptr"), I("core.Const", imm=1, rep="i64")]
             capi.trace_view(ins, 1, "arith.AddChecked")
         """)
         rc, out, err = script_helper.assert_python_failure("-c", code)

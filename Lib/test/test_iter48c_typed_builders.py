@@ -341,7 +341,7 @@ class TestConsumerScopedRewriteLegality(unittest.TestCase):
 
     def test_mode_scoped_op_legality_rejection(self):
         op_add = self.ops["_PyJIT_OP_arith_Add"]
-        op_tpl_load = self.ops["_PyJIT_OP_trace_TplLoad"]
+        op_tpl_load = self.ops["_PyJIT_OP_tpl_Load"]
         op_loop = self.ops["_PyJIT_OP_trace_Loop"]
         op_poll = self.ops["_PyJIT_OP_trace_PollGuard"]
         op_arg = self.ops["_PyJIT_OP_trace_Arg"]
@@ -352,7 +352,7 @@ class TestConsumerScopedRewriteLegality(unittest.TestCase):
             rw = self._make_one_op(op_id, nargs=0)
             self.assertEqual(_VALIDATE_FN(ctypes.byref(rw), ctypes.byref(sink_any), None), 1)
 
-        # Method-only op (trace.TplLoad): allowed in METHOD, rejected in TRACE & KERNEL.
+        # Method-only op (tpl.Load): allowed in METHOD, rejected in TRACE & KERNEL.
         rw_tpl = self._make_one_op(op_tpl_load, nargs=0)
         for mode, expect in (
             (_PyJIT_MODE_METHOD, 1),
@@ -400,7 +400,7 @@ class TestConsumerScopedRewriteLegality(unittest.TestCase):
     def test_stage_scoped_legality_and_two_op_atomicity(self):
         op_add = self.ops["_PyJIT_OP_arith_Add"]
         op_complete = self.ops["_PyJIT_OP_frame_CompleteCall"]
-        op_tpl_load = self.ops["_PyJIT_OP_trace_TplLoad"]
+        op_tpl_load = self.ops["_PyJIT_OP_tpl_Load"]
 
         # frame.CompleteCall is _PyJIT_LOWER_NONE: legal in TRACE EXPANDED/OPTIMIZED,
         # rejected in CODEGEN stage and rejected in METHOD mode!
@@ -418,7 +418,7 @@ class TestConsumerScopedRewriteLegality(unittest.TestCase):
                 self.assertEqual(log, [])
 
         # 2-op atomicity: ops[0] is legal arith.Add with inline IMM, ops[1] is illegal
-        # trace.TplLoad in TRACE mode -> MUST decline atomically BEFORE emitting ops[0] or IMM!
+        # tpl.Load in TRACE mode -> MUST decline atomically BEFORE emitting ops[0] or IMM!
         rw2 = _PyJitRewrite(kind=_PyJIT_REWRITE_OPS, nops=2)
         rw2.ops[0].op = op_add
         rw2.ops[0].rep = _PyJIT_REP_I64

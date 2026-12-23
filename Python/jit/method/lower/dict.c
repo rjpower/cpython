@@ -442,7 +442,7 @@ _PyMethodSpecial_DictClassifyKey(const MJBlockEmit *be, _PyJitRef key_ref,
     if (kop == _PyJIT_OP_val_FromInlineInt || kop == _PyJIT_OP_val_FromIntScaled) {
         return MJ_DKEY_KNOWN_INT;
     }
-    if (kop != _PyJIT_OP_trace_Const || ir->ins[key_ref].rep != _PyJIT_REP_WORD) {
+    if (kop != _PyJIT_OP_core_Const || ir->ins[key_ref].rep != _PyJIT_REP_WORD) {
         return MJ_DKEY_DYNAMIC;
     }
     PyValueBorrow kv = { (uintptr_t)ir->ins[key_ref].imm };
@@ -1966,7 +1966,7 @@ static int
 dict_store_val_is_const_non_gc(const MJBlockEmit *be, _PyJitRef val_ref)
 {
     const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-    if (val_ref >= ir->nins || ir->ins[val_ref].op != _PyJIT_OP_trace_Const ||
+    if (val_ref >= ir->nins || ir->ins[val_ref].op != _PyJIT_OP_core_Const ||
         ir->ins[val_ref].rep != _PyJIT_REP_WORD) {
         return 0;
     }

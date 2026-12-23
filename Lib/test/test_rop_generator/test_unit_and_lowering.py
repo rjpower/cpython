@@ -109,15 +109,15 @@ class TraceOpNamesTests(unittest.TestCase):
         self.assertNotIn("value", self.view("obj.LoadField"))
 
     def test_trace_op_views(self):
-        self.assertIn("int64_t value;", self.view("trace.Const"))
-        self.assertIn("_PyJitRef entry; _PyJitRef back;", self.view("trace.Phi"))
-        self.assertIn("_PyJitRef cond;", self.view("trace.Guard"))
+        self.assertIn("int64_t value;", self.view("core.Const"))
+        self.assertIn("_PyJitRef entry; _PyJitRef back;", self.view("core.Phi"))
+        self.assertIn("_PyJitRef cond;", self.view("core.Guard"))
         self.assertIn("_PyJitRef value; int64_t index;", self.view("trace.Result"))
         self.assertEqual(self.view("trace.Loop"), "")
 
     def test_builders(self):
-        self.assertIn("_PyJitB_trace_Phi(_PyJitRef entry, _PyJitRef back, int64_t not_nan)",
-                      self.build("trace.Phi"))
+        self.assertIn("_PyJitB_core_Phi(_PyJitRef entry, _PyJitRef back, int64_t not_nan)",
+                      self.build("core.Phi"))
         self.assertIn("_PyJitB_obj_LoadField(_PyJitRef obj, _PyJitRef index, "
                       "uint16_t field, int64_t at)", self.build("obj.LoadField"))
         self.assertIn("_PyJitB_trace_Loop(void)", self.build("trace.Loop"))
@@ -1695,7 +1695,10 @@ macro frame.Relink(%t: Thread, %f: Frame, %h: Head)
             named = set(re.findall(r"_PyJIT_OP_\w+|_PyJitB_\w+", body))
             with self.subTest(function=head.strip()):
                 self.assertEqual({n for n in named if not n.endswith(
-                    ("_LoadField", "_StoreField", "_InitField", "_frame_Allocate"))}, set())
+                    ("_LoadField", "_StoreField", "_InitField",
+                     "_LoadSlot", "_WriteSlot", "_LoadHdr", "_WriteHdr", "_InitHdr",
+                     "_thread_Load", "_thread_Write", "_cache_Load", "_cache_Store",
+                     "_frame_Allocate"))}, set())
             for name in ("_PyJIT_FIELD_Thread_current_frame",
                          "_PyJIT_FIELD_Frame_depth"):
                 with self.subTest(function=head.strip(), name=name):

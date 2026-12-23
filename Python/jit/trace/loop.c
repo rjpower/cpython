@@ -178,7 +178,7 @@ expand_backedge(compiler *c, int last)
          * proven immortal (e.g. ASCII char singletons), mark the phi
          * uncounted so trace_rc can eliminate its own.Close inside the loop. */
         if (phi_own == _PyJIT_OWN_OWNED) {
-            _PyJitRef entry = _PyJitV_trace_Phi_of(c->ir, phi).entry;
+            _PyJitRef entry = _PyJitV_core_Phi_of(c->ir, phi).entry;
             const _PyJitFacts *facts = _PyTraceEmit_Facts(c->em);
             _PyJitFactSet imm = _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
             if (_PyJitFacts_Has(facts, entry, imm, phi) &&
@@ -266,9 +266,9 @@ static int
 emit_entry(compiler *c)
 {
     c->ir->loc = LOC_HEADER;
-    c->thread = emit_node(c, _PyJitB_trace_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
+    c->thread = emit_node(c, _PyJitB_core_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
                           _PyJIT_NO_SNAP);
-    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_trace_Frame(), _PyJIT_REP_NONE, 0,
+    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_core_Frame(), _PyJIT_REP_NONE, 0,
                                             _PyJIT_NO_REF, _PyJIT_NO_SNAP));
     const carry_result *carry = &c->lp.carry;
     const carry_level *root = &carry->lv[0];
@@ -343,7 +343,7 @@ emit_header(compiler *c, int peeled)
         }
         /* A double phi claims not NaN, which its entry's unbox and its
          * back value's FloatWord guard prove (the verifier checks both) */
-        _PyJitRef phi = emit_node(c, _PyJitB_trace_Phi(v, v, e->rep == _PyJIT_REP_F64),
+        _PyJitRef phi = emit_node(c, _PyJitB_core_Phi(v, v, e->rep == _PyJIT_REP_F64),
                                     e->rep, own, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (failed(c)) {
             return -1;
@@ -437,9 +437,9 @@ static int
 emit_side(compiler *c)
 {
     c->ir->loc = LOC_HEADER;
-    c->thread = emit_node(c, _PyJitB_trace_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
+    c->thread = emit_node(c, _PyJitB_core_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
                           _PyJIT_NO_SNAP);
-    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_trace_Frame(), _PyJIT_REP_NONE, 0,
+    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_core_Frame(), _PyJIT_REP_NONE, 0,
                                             _PyJIT_NO_REF, _PyJIT_NO_SNAP));
     if (_PyTraceState_EnterSideFrames(c) < 0) {
         return -1;
@@ -732,7 +732,7 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyJitIR *ir, int f
         /* The entry, trace.Loop and the phis; a peeled iteration prints by
          * its log entries */
         if (loc != LOC_HEADER && (ir->peeled || k > loop) &&
-            ir->ins[k].op != _PyJIT_OP_trace_Phi) {
+            ir->ins[k].op != _PyJIT_OP_core_Phi) {
             e = LOC_ENTRY(loc);
             l = LOC_MACRO(loc);
             t = LOC_TEMPLATE(loc);

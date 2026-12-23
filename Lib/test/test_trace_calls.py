@@ -481,7 +481,7 @@ class CallTests(unittest.TestCase):
     def test_residual_call_near_the_c_stack_limit(self):
         # Each level of nest is a C call into Python, so the C stack grows
         # until RecursionError; the loop runs at every level, and where the
-        # C stack has no room for a nested activation trace.CStackOk fails
+        # C stack has no room for a nested activation core.CStackOk fails
         # and the interpreter makes the call.  How deep the C stack goes is
         # the build's: only the results are compared.
         self.check("""

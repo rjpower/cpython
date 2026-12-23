@@ -13,7 +13,7 @@ class PerfMapTests(unittest.TestCase):
                 return dict(op=op, args=args, **kw)
             def f():
                 pass
-            ins = [I("trace.Frame"), I("trace.Exit", snap=0)]
+            ins = [I("core.Frame"), I("trace.Exit", snap=0)]
             t = c.trace_compile(ins, [dict(word=0)], f.__code__, 0)
             path = f"/tmp/perf-{os.getpid()}.map"
             with open(path) as fp:
@@ -62,7 +62,7 @@ class UnwindTests(unittest.TestCase):
                     def I(op, *args, **kw):
                         return dict(op=op, args=args, **kw)
                     ins = [I("trace.Arg", imm=0, rep="ptr")]
-                    ins += [I("trace.Slot", imm=1024, rep="ptr") for _ in range({nslots})]
+                    ins += [I("core.Slot", imm=1024, rep="ptr") for _ in range({nslots})]
                     ins += [I("obj.LoadField", 0, field="Object.type"),
                             I("trace.Result", len(ins), imm=0),
                             I("trace.Return")]

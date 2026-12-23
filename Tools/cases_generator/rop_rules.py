@@ -460,7 +460,7 @@ class Matcher(_PatternMatcherBase):
                 self.miss(f"!rule_is_const_other(ir, {r}, {cond.value})")
             else:
                 self.miss(f"!(is_const(ir, {r}) && "
-                          f"_PyJitV_trace_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
+                          f"_PyJitV_core_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
         elif isinstance(cond, RepCond):
             r = self.refs[cond.var]
             self.miss(f"!({REP_CHECKS[cond.rep].format(r=r)})")
@@ -551,7 +551,7 @@ HELPERS = {
 static int
 rule_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
-    return is_const(ir, r) && _PyJitV_trace_Const_of(ir, r).value == v;
+    return is_const(ir, r) && _PyJitV_core_Const_of(ir, r).value == v;
 }
 """,
     "rule_is_const_other": """\
@@ -559,7 +559,7 @@ rule_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 static int
 rule_is_const_other(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
-    return is_const(ir, r) && _PyJitV_trace_Const_of(ir, r).value != v;
+    return is_const(ir, r) && _PyJitV_core_Const_of(ir, r).value != v;
 }
 """,
 }
@@ -725,7 +725,7 @@ class PurePatternMatcher(_PatternMatcherBase):
             else:
                 self.uses_has_const = True
                 self.miss(f"!(_pyjit_pat_has_const(ir, {r}) && "
-                          f"_PyJitV_trace_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
+                          f"_PyJitV_core_Const_of(ir, {r}).value {cond.op} {cond.value}LL)")
         elif isinstance(cond, RepCond):
             r = self.refs[cond.var]
             self.miss(f"{r} >= ir->nins || !({REP_CHECKS[cond.rep].format(r=r)})")
@@ -824,7 +824,7 @@ class PurePatternMatcher(_PatternMatcherBase):
                     self.emit("    }")
                 self.emit("    out->kind = _PyJIT_REWRITE_CONST;")
                 self.emit("    out->rep = proto->rep;")
-                self.emit(f"    out->imm = _PyJitV_trace_Const_of(ir, {r}).value;")
+                self.emit(f"    out->imm = _PyJitV_core_Const_of(ir, {r}).value;")
                 self.emit("    return 1;")
                 self.emit("}")
             else:
@@ -892,17 +892,17 @@ def write_patterns(out: TextIO, program: Program, sources: list[str]) -> None:
     if uses_has_const:
         out.write("static inline int\n"
                   "_pyjit_pat_has_const(const _PyJitIR *ir, _PyJitRef r)\n{\n"
-                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const;\n}\n\n")
+                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const;\n}\n\n")
     if uses_const:
         out.write("static inline int\n"
                   "_pyjit_pat_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)\n{\n"
-                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&\n"
-                  "           _PyJitV_trace_Const_of(ir, r).value == v;\n}\n\n")
+                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const &&\n"
+                  "           _PyJitV_core_Const_of(ir, r).value == v;\n}\n\n")
     if uses_const_other:
         out.write("static inline int\n"
                   "_pyjit_pat_is_const_other(const _PyJitIR *ir, _PyJitRef r, int64_t v)\n{\n"
-                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&\n"
-                  "           _PyJitV_trace_Const_of(ir, r).value != v;\n}\n\n")
+                  "    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const &&\n"
+                  "           _PyJitV_core_Const_of(ir, r).value != v;\n}\n\n")
     for text in fn_texts:
         out.write(text + "\n")
     op_index = {e.name: i for i, e in enumerate(entries_list)}

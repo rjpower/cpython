@@ -373,7 +373,7 @@ be_store_field(MJBlockEmit *be, _PyJitRef obj, uint16_t field,
                int64_t imm, _PyJitRef val)
 {
     (void)mj_emit_node(
-        be, _PyJitB_obj_StoreField(obj, _PyJIT_NO_REF, val, field, imm),
+        be, _PyJitB_FieldStore(obj, _PyJIT_NO_REF, val, field, imm),
         _PyJIT_REP_NONE);
 }
 

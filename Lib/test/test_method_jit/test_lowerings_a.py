@@ -367,7 +367,7 @@ class TestMethodJitCodeSizeAndLowerings(unittest.TestCase):
         next_idx = dump.find("[method-jit]", idx + 1)
         section = dump[idx:next_idx] if next_idx > 0 else dump[idx:]
         self.assertNotIn("fb.PolyInstance", section)
-        self.assertNotIn("trace.Slot", section)
+        self.assertNotIn("core.Slot", section)
 
     def test_inline_callee_poly_instance(self):
         # Verify the method-JIT inliner handles fb.PolyInstance inside a small

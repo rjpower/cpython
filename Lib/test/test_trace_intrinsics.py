@@ -829,7 +829,7 @@ class IsInstanceIntrinsicTests(unittest.TestCase):
         lines = loop_lines(child(DEQUE_APPEND_GROW_LOOP))
         text = "\n".join(ins for _, body in lines for ins in body)
         self.assertEqual(calls_of(lines), [])
-        self.assertIn("trace.ColdCallIfFalse", text)
+        self.assertIn("core.ColdCallIfFalse", text)
 
     def test_deque_and_list_grow_edges_every_mode(self):
         same_in_every_mode(self, DEQUE_AND_LIST_GROW_EDGES)

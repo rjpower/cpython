@@ -99,11 +99,11 @@ class TestOpLegalityCoverage(unittest.TestCase):
             return dict(op=op, args=args, **kw)
 
         # Method-only spill ops are rejected in both kernel and trace modes.
-        for op in ("trace.TplLoad", "trace.TplStore"):
-            if op == "trace.TplLoad":
+        for op in ("tpl.Load", "tpl.Store"):
+            if op == "tpl.Load":
                 ins = [I(op, rep="i64", imm=0), I("trace.Return")]
             else:
-                ins = [I("trace.Const", rep="i64", imm=1), I(op, 0, imm=0), I("trace.Return")]
+                ins = [I("core.Const", rep="i64", imm=1), I(op, 0, imm=0), I("trace.Return")]
             msg_k = capi.trace_verify(ins, [], True)
             self.assertIsNotNone(msg_k, f"{op} must be rejected in kernel mode")
             self.assertIn("only allowed in a method-JIT block", msg_k)
@@ -117,7 +117,7 @@ class TestOpLegalityCoverage(unittest.TestCase):
         self.assertIn("test-only", msg)
 
         # Frame ops are rejected in kernel mode.
-        for op in ("trace.Frame", "trace.Thread"):
+        for op in ("core.Frame", "core.Thread"):
             msg = capi.trace_verify([I(op), I("trace.Return")], [], True)
             self.assertIsNotNone(msg)
             self.assertIn("needs a frame", msg)

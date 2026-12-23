@@ -96,7 +96,7 @@ mem_lookup(_PyTraceEmitter *em, const _PyTraceAccess *a, int *stored)
         return _PyJIT_NO_REF;
     }
     e->checked = nw;
-    *stored = em->ir->ins[e->at].op != _PyJIT_OP_obj_LoadField;
+    *stored = !_PyJitOp_IsLoad(em->ir->ins[e->at].op);
     return e->value;
 }
 
@@ -136,8 +136,11 @@ mem_add(_PyTraceEmitter *em, const _PyTraceAccess *a, _PyJitRef value, uint32_t 
 static _PyTraceAccess
 load_access(const _PyJitIns *proto, const _PyJitRef *args)
 {
-    _PyJitV_obj_LoadField v = _PyJitV_obj_LoadField_from(proto, args);
-    return (_PyTraceAccess){v.field, v.obj, v.index, v.index != _PyJIT_NO_REF ? 0 : v.at};
+    _PyJitRef index = proto->nargs == 2 ? args[1] : _PyJIT_NO_REF;
+    return (_PyTraceAccess){
+        proto->field, args[0], index,
+        index != _PyJIT_NO_REF ? 0 : proto->imm,
+    };
 }
 
 /* What the trace knows the field of load proto holds, and whether a store
@@ -180,19 +183,21 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     }
     /* An object with a proven exact static type never changes its ob_type,
      * even across calls or loop backedges that cleared the load cache. */
-    _PyJitV_obj_LoadField load = _PyJitV_obj_LoadField_from(proto, args);
-    if (load.field == _PyJIT_FIELD_Object_type &&
-        load.index == _PyJIT_NO_REF && load.at == -1) {
-        const _PyJitIR *ir = em->ir;
-        _PyJitRef k = load.obj;
-        if (ir->ins[k].op == _PyJIT_OP_val_AsObject) {
-            k = _PyJitV_val_AsObject_of(ir, k).v;
-        }
-        const PyTypeObject *tp = (const PyTypeObject *)_PyJitFacts_Type(
-            &em->facts, k, ir->nins);
-        if (tp != NULL && !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
-            em->stats.loads_cse++;
-            return _PyTraceEmit_Const(em, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
+    if (proto->op == _PyJIT_OP_obj_LoadField) {
+        _PyJitV_obj_LoadField load = _PyJitV_obj_LoadField_from(proto, args);
+        if (load.field == _PyJIT_FIELD_Object_type &&
+            load.index == _PyJIT_NO_REF && load.at == -1) {
+            const _PyJitIR *ir = em->ir;
+            _PyJitRef k = load.obj;
+            if (ir->ins[k].op == _PyJIT_OP_val_AsObject) {
+                k = _PyJitV_val_AsObject_of(ir, k).v;
+            }
+            const PyTypeObject *tp = (const PyTypeObject *)_PyJitFacts_Type(
+                &em->facts, k, ir->nins);
+            if (tp != NULL && !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+                em->stats.loads_cse++;
+                return _PyTraceEmit_Const(em, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
+            }
         }
     }
     return _PyTRACE_RULE_NEXT;
@@ -240,7 +245,8 @@ void
 _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k)
 {
     _PyJitIns *ins = &em->ir->ins[k];
-    if (!(em->passes & _PyTRACE_PASS_FORWARD) || ins->op != _PyJIT_OP_obj_StoreField ||
+    if (!(em->passes & _PyTRACE_PASS_FORWARD) ||
+        (ins->op != _PyJIT_OP_obj_StoreField && ins->op != _PyJIT_OP_frame_WriteSlot) ||
         ins->rep != _PyJIT_REP_WORD || ins->own != _PyJIT_OWN_OWNED ||
         ins->keeper != _PyJIT_NO_REF ||
         !_PyJit_Fields[ins->field].owned) {
@@ -249,7 +255,9 @@ _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k)
     _PyTraceAccess a = _PyJitIR_Access(em->ir, k);
     int stored = 0;
     _PyJitRef v = mem_lookup(em, &a, &stored);
-    if (v != _PyJIT_NO_REF && !stored && em->ir->ins[v].op == _PyJIT_OP_obj_LoadField) {
+    if (v != _PyJIT_NO_REF && !stored &&
+        _PyJitOp_IsFieldOp(em->ir->ins[v].op) &&
+        _PyJitOp_IsLoad(em->ir->ins[v].op)) {
         ins->keeper = v;
     }
 }
@@ -362,11 +370,12 @@ _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k)
             &em->roots, _PyJitIR_Operands(em->ir, ins)[0]);
         return raw_mem_add(em, ins->op, ins->rep, base, ins->imm, k, k);
     }
-    switch (ins->op) {
-        case _PyJIT_OP_trace_Loop:
-            em->loop = k;
-            return 0;
-        case _PyJIT_OP_obj_LoadField: {
+    if (ins->op == _PyJIT_OP_trace_Loop) {
+        em->loop = k;
+        return 0;
+    }
+    if (_PyJitOp_IsFieldOp(ins->op)) {
+        if (_PyJitOp_IsLoad(ins->op)) {
             _PyTraceAccess a = _PyJitIR_Access(em->ir, k);
             if (ins->own == _PyJIT_OWN_OWNED) {
                 /* Taking the slot's count invalidates any prior borrowed load */
@@ -380,15 +389,12 @@ _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k)
             }
             return mem_add(em, &a, k, k);
         }
-        case _PyJIT_OP_obj_StoreField:
-        case _PyJIT_OP_obj_InitField: {
-            _PyJitRef value = _PyJitIR_StoredValue(em->ir, k);
-            if (!forwardable(em, ins->field, value, k)) {
-                return 0;
-            }
-            _PyTraceAccess a = _PyJitIR_Access(em->ir, k);
-            return mem_add(em, &a, value, k);
+        _PyJitRef value = _PyJitIR_StoredValue(em->ir, k);
+        if (!forwardable(em, ins->field, value, k)) {
+            return 0;
         }
+        _PyTraceAccess a = _PyJitIR_Access(em->ir, k);
+        return mem_add(em, &a, value, k);
     }
     return 0;
 }

@@ -86,12 +86,12 @@ _PyJitCodegen_MovesToPhis(_PyJitCodegen *c, int backedge)
     _PyJitMove moves[64];
     int n = 0;
     for (uint32_t k = c->loop + 1;
-         k < ir->nins && ir->ins[k].op == _PyJIT_OP_trace_Phi; k++)
+         k < ir->nins && ir->ins[k].op == _PyJIT_OP_core_Phi; k++)
     {
         if (n == (int)Py_ARRAY_LENGTH(moves)) {
             _PyTRACE_FAIL(c, "more than 64 phis");
         }
-        _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+        _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(ir, k);
         _PyJitRef src = backedge ? phi.back : phi.entry;
         moves[n++] = (_PyJitMove){c->loc[k], c->loc[src],
                                     (uint8_t)_PyJitCodegen_Class(ir, (_PyJitRef)k)};
@@ -287,7 +287,7 @@ _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op, const _PyJitRef *operands,
         _PyTraceCallArg a = {_PyTRACE_SRC_VALUE, c->loc[operands[2 + i]], 0};
         place_arg(c, (_PyJitLoc){_PyJIT_LOC_ARG, 0, (uint16_t)i}, _PyJIT_GPR, &a);
     }
-    int meth_is_const = c->ir->ins[operands[0]].op == _PyJIT_OP_trace_Const;
+    int meth_is_const = c->ir->ins[operands[0]].op == _PyJIT_OP_core_Const;
     _PyJitMove moves[2];
     int nm = 0;
     moves[nm++] = (_PyJitMove){layout->args[0].at, c->loc[operands[1]], _PyJIT_GPR};
@@ -307,7 +307,7 @@ _PyJitCodegen_CallCValue(_PyJitCodegen *c, int op, const _PyJitRef *operands,
     place_arg(c, layout->args[3].at, _PyJIT_GPR, &arg_kw);
     if (meth_is_const) {
         const void *target =
-            (const void *)(uintptr_t)_PyJitV_trace_Const_of(c->ir, operands[0]).value;
+            (const void *)(uintptr_t)_PyJitV_core_Const_of(c->ir, operands[0]).value;
         _PyJitTarget_CallDirectOrIndirect(c, target);
     }
     else {
@@ -499,7 +499,7 @@ check_writes(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         allowed[_PyJitCodegen_Class(c->ir, k)] |= 1u << l.reg;
     }
     if (con->flags & _PyJIT_CON_PHIS) {
-        for (uint32_t p = k + 1; p < c->ir->nins && c->ir->ins[p].op == _PyJIT_OP_trace_Phi;
+        for (uint32_t p = k + 1; p < c->ir->nins && c->ir->ins[p].op == _PyJIT_OP_core_Phi;
              p++) {
             _PyJitLoc pl = c->loc[p];
             if (pl.where == _PyJIT_LOC_GPR || pl.where == _PyJIT_LOC_FPR) {
@@ -1337,6 +1337,55 @@ set_field_bit(uint64_t mask[_PyJIT_FIELD_WORDS], uint32_t field)
 }
 
 static void
+side_writes_record_mem(const _PyJitIR *ir, uint32_t k, const _PyJitMemAccess *ma,
+                       uint64_t *wmask, uint64_t *swrites)
+{
+    const _PyJitIns *ins = &ir->ins[k];
+    if (ma->kind == _PyJIT_MEMKIND_FIELD) {
+        /* Fresh-allocation initialization (obj.InitField / frame.InitHdr)
+         * on an unescaped allocation created in this side trace cannot
+         * alias any pre-existing peeled dependency from the root loop. */
+        if (ma->role == _PyJIT_MEM_INIT && _PyJitIR_IsFreshRoot(ir, ma->base)) {
+            return;
+        }
+        set_field_bit(wmask, ma->field);
+        if (!_PyJitOp_IsFrameSlotWrite(ins->op)) {
+            return;
+        }
+        if (ma->index == _PyJIT_NO_REF && ins->imm >= 0 && ins->imm < 64) {
+            *swrites |= (uint64_t)1 << (uint32_t)ins->imm;
+        }
+        else {
+            *swrites = ~(uint64_t)0;
+        }
+        return;
+    }
+    /* Raw mem.Store*: match _PyTraceWrites_Add / ir/analysis.c alias
+     * classification so side-trace reentry checks never miss raw stores. */
+    _PyJitRef root = _PyJitIR_ObjectRoot(ir, ma->base);
+    if (root < ir->nins && ir->ins[root].op == _PyJIT_OP_core_Slot) {
+        return;
+    }
+    if (_PyJitIR_ClassifyRawAccess(ir, ma, k) == _PyJIT_RAWMEM_DATA_BUF) {
+        set_field_bit(wmask, _PyJIT_FIELD_ByteArray_start);
+        set_field_bit(wmask, _PyJIT_FIELD_MemoryView_buf);
+        return;
+    }
+    int may_be_frame = _PyJitIR_RawStoreMayTouchFrameSlots(ir, ins);
+    for (uint16_t f = 0; f < _PyJIT_FIELD_COUNT; f++) {
+        if (_PyJitField_IsImmutable(f) ||
+            (f == _PyJIT_FIELD_Frame_slots && !may_be_frame))
+        {
+            continue;
+        }
+        set_field_bit(wmask, f);
+    }
+    if (may_be_frame) {
+        *swrites = ~(uint64_t)0;
+    }
+}
+
+static void
 compute_side_writes(const _PyJitIR *ir, _PyCompiledTrace *t)
 {
     uint64_t wmask[_PyJIT_FIELD_WORDS] = {0};
@@ -1345,17 +1394,9 @@ compute_side_writes(const _PyJitIR *ir, _PyCompiledTrace *t)
         const _PyJitIns *ins = &ir->ins[k];
         uint16_t op = ins->op;
         const _PyJitOpInfo *info = &_PyJit_Ops[op];
-        if (op == _PyJIT_OP_obj_StoreField) {
-            _PyJitV_obj_StoreField sf = _PyJitV_obj_StoreField_in(ir, ins);
-            set_field_bit(wmask, sf.field);
-            if (sf.field == _PyJIT_FIELD_Frame_slots) {
-                if (sf.index == _PyJIT_NO_REF && sf.at >= 0 && sf.at < 64) {
-                    swrites |= (uint64_t)1 << (uint32_t)sf.at;
-                }
-                else {
-                    swrites = ~(uint64_t)0;
-                }
-            }
+        _PyJitMemAccess ma;
+        if (_PyJitIR_MemAccess(ir, (_PyJitRef)k, &ma) && ma.role >= _PyJIT_MEM_STORE) {
+            side_writes_record_mem(ir, k, &ma, wmask, &swrites);
         }
         else {
             for (int w = 0; w < _PyJIT_FIELD_WORDS; w++) {
@@ -1443,17 +1484,17 @@ collect_reentry_peel_deps(const _PyJitIR *ir, uint32_t loop,
         uint16_t op = ins->op;
         const _PyJitOpInfo *info = &_PyJit_Ops[op];
         int is_var = 0;
-        if (op == _PyJIT_OP_obj_LoadField) {
-            _PyJitV_obj_LoadField lf = _PyJitV_obj_LoadField_in(ir, ins);
-            if (lf.field == _PyJIT_FIELD_Frame_slots) {
-                if (lf.index == _PyJIT_NO_REF && lf.at >= 0 && lf.at < 0xFFFF &&
-                    ir->ins[lf.obj].op == _PyJIT_OP_trace_Frame &&
-                    plan_has_phi_slot(plan, (uint16_t)lf.at)) {
-                    is_var = 1;
-                }
+        if (op == _PyJIT_OP_frame_LoadSlot) {
+            _PyJitV_frame_LoadSlot lf = _PyJitV_frame_LoadSlot_in(ir, ins);
+            if (lf.index == _PyJIT_NO_REF && lf.slot >= 0 && lf.slot < 0xFFFF &&
+                ir->ins[lf.frame].op == _PyJIT_OP_core_Frame &&
+                plan_has_phi_slot(plan, (uint16_t)lf.slot)) {
+                is_var = 1;
             }
-            else if (lf.field == _PyJIT_FIELD_RangeIter_start ||
-                     lf.field == _PyJIT_FIELD_RangeIter_len) {
+        }
+        else if (op == _PyJIT_OP_obj_LoadField) {
+            if (ins->field == _PyJIT_FIELD_RangeIter_start ||
+                ins->field == _PyJIT_FIELD_RangeIter_len) {
                 is_var = 1;
             }
         }
@@ -1478,18 +1519,16 @@ collect_reentry_peel_deps(const _PyJitIR *ir, uint32_t loop,
         if (ins->snap != _PyJIT_NO_SNAP || (info->aspects & _PyJIT_ASPECT_GUARD)) {
             peel_inv_end = k + 1;
         }
-        if (op == _PyJIT_OP_obj_LoadField) {
-            _PyJitV_obj_LoadField lf = _PyJitV_obj_LoadField_in(ir, ins);
-            if (lf.field == _PyJIT_FIELD_Frame_slots) {
-                if (lf.index != _PyJIT_NO_REF || lf.at < 0 || lf.at >= 64 ||
-                    ir->ins[lf.obj].op != _PyJIT_OP_trace_Frame) {
-                    return 0;
-                }
-                plan->peel_slot_reads |= (uint64_t)1 << (uint32_t)lf.at;
+        if (op == _PyJIT_OP_frame_LoadSlot) {
+            _PyJitV_frame_LoadSlot lf = _PyJitV_frame_LoadSlot_in(ir, ins);
+            if (lf.index != _PyJIT_NO_REF || lf.slot < 0 || lf.slot >= 64 ||
+                ir->ins[lf.frame].op != _PyJIT_OP_core_Frame) {
+                return 0;
             }
-            else {
-                set_field_bit(plan->peel_deps, lf.field);
-            }
+            plan->peel_slot_reads |= (uint64_t)1 << (uint32_t)lf.slot;
+        }
+        else if (_PyJitOp_IsFieldOp(op) && _PyJitOp_IsLoad(op)) {
+            set_field_bit(plan->peel_deps, ins->field);
         }
         else if (info->effects & _PyJIT_EFFECT_reads) {
             if (op == _PyJIT_OP_obj_ExactRangeIter || op == _PyJIT_OP_call_CalleeBound) {
@@ -1519,7 +1558,7 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
 
     /* Count consecutive trace.Phi instructions immediately following trace.Loop. */
     int nphis = 0;
-    for (uint32_t k = loop + 1; k < n && ir->ins[k].op == _PyJIT_OP_trace_Phi; k++) {
+    for (uint32_t k = loop + 1; k < n && ir->ins[k].op == _PyJIT_OP_core_Phi; k++) {
         if (nphis >= REENTRY_MAX_PHIS) {
             return;
         }
@@ -1593,8 +1632,8 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         /* A dead temp cleared to NULL (Const #0) is already NULL at the
          * header; any other non-phi dirty home must not be written by a side
          * trace that re-enters at the loop header. */
-        if (ir->ins[hm->value].op == _PyJIT_OP_trace_Const &&
-            _PyJitV_trace_Const_of(ir, hm->value).value == 0) {
+        if (ir->ins[hm->value].op == _PyJIT_OP_core_Const &&
+            _PyJitV_core_Const_of(ir, hm->value).value == 0) {
             continue;
         }
         if (hm->slot >= 64) {
@@ -1620,8 +1659,8 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         }
     }
     for (int i = 0; i < nphis; i++) {
-        _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, loop + 1 + (uint32_t)i);
-        if (phi.back < loop && ir->ins[phi.back].op != _PyJIT_OP_trace_Const) {
+        _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(ir, loop + 1 + (uint32_t)i);
+        if (phi.back < loop && ir->ins[phi.back].op != _PyJIT_OP_core_Const) {
             need[phi.back] = 1;
         }
     }
@@ -1631,7 +1670,7 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         _PyTraceUses_Ins(&it, ir, k, _PyTRACE_USES_ALL);
         while (_PyTraceUses_Next(&it, &u)) {
             _PyJitRef v = u.value;
-            if (v < loop && ir->ins[v].op != _PyJIT_OP_trace_Const) {
+            if (v < loop && ir->ins[v].op != _PyJIT_OP_core_Const) {
                 need[v] = 1;
             }
         }
@@ -1651,28 +1690,26 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
             (info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_allocates |
                              _PyJIT_EFFECT_raises | _PyJIT_EFFECT_releases)) != 0 ||
             op == _PyJIT_OP_own_Dup || op == _PyJIT_OP_own_Close ||
-            op == _PyJIT_OP_trace_Flush || op == _PyJIT_OP_trace_Slot ||
-            op == _PyJIT_OP_trace_Guard || op == _PyJIT_OP_trace_PollGuard ||
+            op == _PyJIT_OP_trace_Flush || op == _PyJIT_OP_core_Slot ||
+            op == _PyJIT_OP_core_Guard || op == _PyJIT_OP_trace_PollGuard ||
             op == _PyJIT_OP_trace_Exit || op == _PyJIT_OP_trace_Link) {
             return;
         }
         if (c->loc[k].where == _PyJIT_LOC_NONE) {
             return;
         }
-        if (op == _PyJIT_OP_obj_LoadField) {
-            _PyJitV_obj_LoadField lf = _PyJitV_obj_LoadField_in(ir, ins);
-            if (lf.field == _PyJIT_FIELD_Frame_slots) {
-                if (lf.index != _PyJIT_NO_REF ||
-                    lf.at < 0 || lf.at >= 64 ||
-                    ir->ins[lf.obj].op != _PyJIT_OP_trace_Frame ||
-                    plan_has_phi_slot(plan, (uint16_t)lf.at)) {
-                    return;
-                }
-                plan->peel_slot_reads |= (uint64_t)1 << (uint32_t)lf.at;
+        if (op == _PyJIT_OP_frame_LoadSlot) {
+            _PyJitV_frame_LoadSlot lf = _PyJitV_frame_LoadSlot_in(ir, ins);
+            if (lf.index != _PyJIT_NO_REF ||
+                lf.slot < 0 || lf.slot >= 64 ||
+                ir->ins[lf.frame].op != _PyJIT_OP_core_Frame ||
+                plan_has_phi_slot(plan, (uint16_t)lf.slot)) {
+                return;
             }
-            else {
-                set_field_bit(plan->peel_deps, lf.field);
-            }
+            plan->peel_slot_reads |= (uint64_t)1 << (uint32_t)lf.slot;
+        }
+        else if (_PyJitOp_IsFieldOp(op) && _PyJitOp_IsLoad(op)) {
+            set_field_bit(plan->peel_deps, ins->field);
         }
         else if (info->effects & _PyJIT_EFFECT_reads) {
             /* Only allow non-LoadField reads whose domain is known immutable. */
@@ -1686,7 +1723,7 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
         const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             _PyJitRef u = operands[i];
-            if (u < loop && ir->ins[u].op != _PyJIT_OP_trace_Const) {
+            if (u < loop && ir->ins[u].op != _PyJIT_OP_core_Const) {
                 need[u] = 1;
             }
         }
@@ -1869,9 +1906,9 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
         c.area_size = _Py_SIZE_ROUND_UP(c.area_size, 16);
         c.slots_off = c.area_off + c.area_size;
         for (uint32_t k = 0; k < n; k++) {
-            if (ir->ins[k].op == _PyJIT_OP_trace_Slot) {
+            if (ir->ins[k].op == _PyJIT_OP_core_Slot) {
                 c.slots_size += (uint32_t)_Py_SIZE_ROUND_UP(
-                    _PyJitV_trace_Slot_of(ir, k).size, 16);
+                    _PyJitV_core_Slot_of(ir, k).size, 16);
             }
         }
         c.state_off = c.slots_off + c.slots_size;
@@ -2167,12 +2204,12 @@ mj_frame_alloc_written_prefix(const _PyJitIR *ir, _PyJitRef alloc_ref, int nslot
         {
             break;
         }
-        int is_field_store = _PyJitOp_IsFieldOp(ji->op) && _PyJitOp_IsStore(ji->op);
-        if (is_field_store && ji->field == _PyJIT_FIELD_Thread_current_frame) {
+        if (ji->op == _PyJIT_OP_thread_Write &&
+            ji->field == _PyJIT_FIELD_Thread_current_frame) {
             break;
         }
         const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
-        if (is_field_store && ji->field == _PyJIT_FIELD_Frame_slots &&
+        if (ji->op == _PyJIT_OP_frame_WriteSlot &&
             ji->nargs == 2 && ja[0] == alloc_ref &&
             ji->imm >= 0 && ji->imm < 64)
         {
@@ -2212,7 +2249,7 @@ _PyMethodTarget_PlanFrameAllocZeros(const _PyJitIR *ir, _PyJitRef alloc_ref,
         return -1;
     }
     const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[1] >= ir->nins || ir->ins[a[1]].op != _PyJIT_OP_trace_Const) {
+    if (a[1] >= ir->nins || ir->ins[a[1]].op != _PyJIT_OP_core_Const) {
         return -1;
     }
     int64_t nslots64 = ir->ins[a[1]].imm;
@@ -2293,10 +2330,10 @@ static int
 const_in_range(const _PyJitCodegen *c, _PyJitRef v,
                int64_t min_imm, int64_t max_imm)
 {
-    if (c->ir->ins[v].op != _PyJIT_OP_trace_Const) {
+    if (c->ir->ins[v].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    int64_t imm = _PyJitV_trace_Const_of(c->ir, v).value;
+    int64_t imm = _PyJitV_core_Const_of(c->ir, v).value;
     return imm >= min_imm && imm <= max_imm;
 }
 
@@ -2338,10 +2375,10 @@ _PyJitCodegen_MatchAndZeroTest(const _PyJitCodegen *c,
         mask = (uint64_t)(int64_t)imm;
     }
     else {
-        if (ir->ins[va.b].op != _PyJIT_OP_trace_Const) {
+        if (ir->ins[va.b].op != _PyJIT_OP_core_Const) {
             return 0;
         }
-        mask = (uint64_t)_PyJitV_trace_Const_of(ir, va.b).value;
+        mask = (uint64_t)_PyJitV_core_Const_of(ir, va.b).value;
     }
     uint32_t k = _PyJitCodegen_NextNonConst(ir, p);
     if (k != c->end[p] || k >= ir->nins ||
@@ -2396,12 +2433,12 @@ _PyJitCodegen_ClassifyValSame(const _PyJitCodegen *c, _PyJitRef k,
             return _PyJIT_SAME_EXACT;
         }
     }
-    if (ir->ins[a].op == _PyJIT_OP_trace_Const) {
-        uint64_t ca = (uint64_t)_PyJitV_trace_Const_of(ir, a).value;
+    if (ir->ins[a].op == _PyJIT_OP_core_Const) {
+        uint64_t ca = (uint64_t)_PyJitV_core_Const_of(ir, a).value;
         return ca < ptr_limit ? _PyJIT_SAME_PTR_MASK : _PyJIT_SAME_EXACT;
     }
-    if (ir->ins[b].op == _PyJIT_OP_trace_Const) {
-        uint64_t cb = (uint64_t)_PyJitV_trace_Const_of(ir, b).value;
+    if (ir->ins[b].op == _PyJIT_OP_core_Const) {
+        uint64_t cb = (uint64_t)_PyJitV_core_Const_of(ir, b).value;
         return cb < ptr_limit ? _PyJIT_SAME_PTR_MASK : _PyJIT_SAME_EXACT;
     }
     return _PyJIT_SAME_GENERIC;
@@ -2430,10 +2467,10 @@ _PyJitCodegen_MatchScaledPow2(const _PyJitCodegen *c, _PyJitRef v,
                               int int_shift, int *shift_out)
 {
     const _PyJitIR *ir = c->ir;
-    if (ir->ins[v].op != _PyJIT_OP_trace_Const) {
+    if (ir->ins[v].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    int64_t bimm = _PyJitV_trace_Const_of(ir, v).value;
+    int64_t bimm = _PyJitV_core_Const_of(ir, v).value;
     int64_t low_mask = ((int64_t)1 << int_shift) - 1;
     int64_t b_un = bimm >> int_shift;
     if ((bimm & low_mask) != 0 || b_un <= 0 ||
@@ -2452,10 +2489,10 @@ _PyJitCodegen_MatchScaledShiftCount(const _PyJitCodegen *c, _PyJitRef v,
                                     int int_shift, int64_t *cnt_out)
 {
     const _PyJitIR *ir = c->ir;
-    if (ir->ins[v].op != _PyJIT_OP_trace_Const) {
+    if (ir->ins[v].op != _PyJIT_OP_core_Const) {
         return 0;
     }
-    int64_t bimm = _PyJitV_trace_Const_of(ir, v).value;
+    int64_t bimm = _PyJitV_core_Const_of(ir, v).value;
     int64_t low_mask = ((int64_t)1 << int_shift) - 1;
     int64_t cnt = bimm >> int_shift;
     if ((bimm & low_mask) != 0 || cnt < 0) {
@@ -2474,8 +2511,8 @@ is_known_inline_float(const _PyJitCodegen *c, _PyJitRef v,
     if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_FLOAT))) {
         return 1;
     }
-    if (c->ir->ins[v].op == _PyJIT_OP_trace_Const) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+    if (c->ir->ins[v].op == _PyJIT_OP_core_Const) {
+        uint64_t bits = (uint64_t)_PyJitV_core_Const_of(c->ir, v).value;
         return bits >= double_offset && bits < int_base;
     }
     return 0;
@@ -2487,8 +2524,8 @@ is_known_inline_int(const _PyJitCodegen *c, _PyJitRef v, uint64_t int_base)
     if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_INT))) {
         return 1;
     }
-    if (c->ir->ins[v].op == _PyJIT_OP_trace_Const) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+    if (c->ir->ins[v].op == _PyJIT_OP_core_Const) {
+        uint64_t bits = (uint64_t)_PyJitV_core_Const_of(c->ir, v).value;
         return bits >= int_base;
     }
     return 0;
@@ -2552,21 +2589,31 @@ _PyJitCodegen_IsFoldedInlineMember(const _PyJitCodegen *c, _PyJitRef p,
 {
     const _PyJitIR *ir = c->ir;
     if (c->uses == NULL || p >= ir->nins ||
-        ir->ins[p].op != _PyJIT_OP_obj_LoadField ||
         c->uses[p] != 1 || c->end[p] >= ir->nins)
     {
         return 0;
     }
-    _PyTraceAccess acc = _PyJitIR_Access(ir, p);
-    const _PyJitFieldInfo *f = &_PyJit_Fields[acc.field];
-    if (f->shape != _PyJIT_SHAPE_INLINE || acc.index != _PyJIT_NO_REF || acc.at >= 0) {
+    uint16_t op = ir->ins[p].op;
+    int64_t off;
+    if (op == _PyJIT_OP_frame_SlotAddr) {
+        off = (int64_t)_PyJit_Fields[_PyJIT_FIELD_Frame_slots].offset;
+    }
+    else if (_PyJitOp_IsFieldOp(op) && _PyJitOp_IsLoad(op)) {
+        _PyTraceAccess acc = _PyJitIR_Access(ir, p);
+        const _PyJitFieldInfo *f = &_PyJit_Fields[acc.field];
+        if (f->shape != _PyJIT_SHAPE_INLINE || acc.index != _PyJIT_NO_REF || acc.at >= 0) {
+            return 0;
+        }
+        off = (int64_t)f->offset;
+    }
+    else {
         return 0;
     }
     uint32_t k = _PyJitCodegen_NextNonConst(ir, p);
     if (k != c->end[p] || _PyJitCodegen_HasHoldBetween(c, p, k)) {
         return 0;
     }
-    return is_mem_consumer_of(c, p, k, (int64_t)f->offset, caps);
+    return is_mem_consumer_of(c, p, k, off, caps);
 }
 
 int
@@ -2675,11 +2722,11 @@ _PyJitCodegen_TryFoldConstIndex(const _PyJitCodegen *c,
                                 const _PyJitAddrCaps *caps)
 {
     if (idx_ref == _PyJIT_NO_REF ||
-        c->ir->ins[idx_ref].op != _PyJIT_OP_trace_Const)
+        c->ir->ins[idx_ref].op != _PyJIT_OP_core_Const)
     {
         return 0;
     }
-    int64_t idx = _PyJitV_trace_Const_of(c->ir, idx_ref).value;
+    int64_t idx = _PyJitV_core_Const_of(c->ir, idx_ref).value;
     int64_t scaled = 0;
     int64_t total = 0;
     if (__builtin_mul_overflow(idx, (int64_t)scale, &scaled) ||
@@ -2705,9 +2752,15 @@ _PyJitCodegen_FoldAddrBase(const _PyJitCodegen *c, _PyJitRef addr,
 
     if (idx_ref == _PyJIT_NO_REF) {
         if (_PyJitCodegen_IsFoldedInlineMember(c, base_ref, caps)) {
-            _PyTraceAccess inner = _PyJitIR_Access(ir, base_ref);
-            disp += _PyJit_Fields[inner.field].offset;
-            base_ref = inner.obj;
+            if (ir->ins[base_ref].op == _PyJIT_OP_frame_SlotAddr) {
+                disp += _PyJit_Fields[_PyJIT_FIELD_Frame_slots].offset;
+                base_ref = _PyJitV_frame_SlotAddr_of(ir, base_ref).frame;
+            }
+            else {
+                _PyTraceAccess inner = _PyJitIR_Access(ir, base_ref);
+                disp += _PyJit_Fields[inner.field].offset;
+                base_ref = inner.obj;
+            }
         }
         else if (_PyJitCodegen_IsFoldedAddressAt(c, base_ref, caps)) {
             _PyJitV_obj_AddressAt v = _PyJitV_obj_AddressAt_of(ir, base_ref);
@@ -2756,8 +2809,8 @@ _PyJitCodegen_FoldAddrBase(const _PyJitCodegen *c, _PyJitRef addr,
 
     uint64_t const_base = 0;
     uint8_t const_base_valid = 0;
-    if (caps->allow_const_base && ir->ins[base_ref].op == _PyJIT_OP_trace_Const) {
-        const_base = (uint64_t)_PyJitV_trace_Const_of(ir, base_ref).value;
+    if (caps->allow_const_base && ir->ins[base_ref].op == _PyJIT_OP_core_Const) {
+        const_base = (uint64_t)_PyJitV_core_Const_of(ir, base_ref).value;
         const_base_valid = 1;
     }
 

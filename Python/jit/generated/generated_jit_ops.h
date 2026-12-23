@@ -12,6 +12,16 @@ typedef enum {
     _PyJIT_OP_obj_LoadField,
     _PyJIT_OP_obj_StoreField,
     _PyJIT_OP_obj_InitField,
+    _PyJIT_OP_frame_LoadSlot,
+    _PyJIT_OP_frame_WriteSlot,
+    _PyJIT_OP_frame_SlotAddr,
+    _PyJIT_OP_frame_LoadHdr,
+    _PyJIT_OP_frame_WriteHdr,
+    _PyJIT_OP_frame_InitHdr,
+    _PyJIT_OP_thread_Load,
+    _PyJIT_OP_thread_Write,
+    _PyJIT_OP_cache_Load,
+    _PyJIT_OP_cache_Store,
     _PyJIT_OP_mem_Load8,
     _PyJIT_OP_mem_Load16,
     _PyJIT_OP_mem_Load32,
@@ -39,31 +49,24 @@ typedef enum {
     _PyJIT_OP_arith_Lt,
     _PyJIT_OP_arith_LtU,
     _PyJIT_OP_arith_Ne,
-    _PyJIT_OP_trace_Const,
-    _PyJIT_OP_trace_Thread,
-    _PyJIT_OP_trace_Frame,
-    _PyJIT_OP_trace_Guard,
+    _PyJIT_OP_core_Const,
+    _PyJIT_OP_core_Thread,
+    _PyJIT_OP_core_Frame,
+    _PyJIT_OP_core_Guard,
+    _PyJIT_OP_core_Phi,
+    _PyJIT_OP_core_CStackOk,
+    _PyJIT_OP_core_ColdCallIfFalse,
+    _PyJIT_OP_core_Slot,
+    _PyJIT_OP_tpl_Load,
+    _PyJIT_OP_tpl_Store,
     _PyJIT_OP_trace_Loop,
-    _PyJIT_OP_trace_Phi,
     _PyJIT_OP_trace_PollGuard,
     _PyJIT_OP_trace_Exit,
     _PyJIT_OP_trace_Flush,
-    _PyJIT_OP_trace_CStackOk,
-    _PyJIT_OP_trace_ColdCallIfFalse,
     _PyJIT_OP_trace_Link,
-    _PyJIT_OP_trace_Slot,
-    _PyJIT_OP_trace_TplLoad,
-    _PyJIT_OP_trace_TplStore,
     _PyJIT_OP_trace_Arg,
     _PyJIT_OP_trace_Result,
     _PyJIT_OP_trace_Return,
-    _PyJIT_OP_trace_TestArgs7,
-    _PyJIT_OP_trace_TestArgs8,
-    _PyJIT_OP_trace_TestMixed,
-    _PyJIT_OP_trace_TestStructs,
-    _PyJIT_OP_trace_TestBoolDirty,
-    _PyJIT_OP_trace_TestBoolCases,
-    _PyJIT_OP_trace_TestDishonest,
     _PyJIT_OP_math_SinDouble,
     _PyJIT_OP_math_CosDouble,
     _PyJIT_OP_math_TanDouble,
@@ -457,6 +460,13 @@ typedef enum {
     _PyJIT_OP_frame_UnboundLocal,
     _PyJIT_OP_frame_RotateHomes,
     _PyJIT_OP_obj_AllocTuple,
+    _PyJIT_OP_test_Args7,
+    _PyJIT_OP_test_Args8,
+    _PyJIT_OP_test_Mixed,
+    _PyJIT_OP_test_Structs,
+    _PyJIT_OP_test_BoolDirty,
+    _PyJIT_OP_test_BoolCases,
+    _PyJIT_OP_test_Dishonest,
     _PyJIT_OP_COUNT
 } _PyJitOpId;
 
@@ -719,21 +729,37 @@ typedef enum {
     _PyJIT_OP_IMM_COUNT = 12,
 } _PyJitOpImmKind;
 
-/* Canonical 11 op namespaces (Tools/cases_generator/rop_jit_ops.py) */
+/* Canonical op namespaces (Tools/cases_generator/rop_jit_ops.py) */
 typedef enum {
     _PyJIT_NS_ARITH = 0,
     _PyJIT_NS_BUILTINS = 1,
-    _PyJIT_NS_CALL = 2,
-    _PyJIT_NS_FB = 3,
-    _PyJIT_NS_FRAME = 4,
-    _PyJIT_NS_MATH = 5,
-    _PyJIT_NS_MEM = 6,
-    _PyJIT_NS_OBJ = 7,
-    _PyJIT_NS_OWN = 8,
-    _PyJIT_NS_TRACE = 9,
-    _PyJIT_NS_VAL = 10,
-    _PyJIT_NS_COUNT = 11,
+    _PyJIT_NS_CACHE = 2,
+    _PyJIT_NS_CALL = 3,
+    _PyJIT_NS_CORE = 4,
+    _PyJIT_NS_FB = 5,
+    _PyJIT_NS_FRAME = 6,
+    _PyJIT_NS_MATH = 7,
+    _PyJIT_NS_MEM = 8,
+    _PyJIT_NS_OBJ = 9,
+    _PyJIT_NS_OWN = 10,
+    _PyJIT_NS_TEST = 11,
+    _PyJIT_NS_THREAD = 12,
+    _PyJIT_NS_TPL = 13,
+    _PyJIT_NS_TRACE = 14,
+    _PyJIT_NS_VAL = 15,
+    _PyJIT_NS_COUNT = 16,
 } _PyJitOpNamespace;
+
+/* Disjoint storage domains for field ops (Tools/cases_generator/rop_jit_ops.py) */
+typedef enum {
+    _PyJIT_DOMAIN_NONE = 0,
+    _PyJIT_DOMAIN_OBJ = 1,
+    _PyJIT_DOMAIN_FRAME_SLOT = 2,
+    _PyJIT_DOMAIN_FRAME_HDR = 3,
+    _PyJIT_DOMAIN_THREAD = 4,
+    _PyJIT_DOMAIN_CACHE = 5,
+    _PyJIT_DOMAIN_COUNT = 6,
+} _PyJitFieldDomain;
 
 /* The facts of a value that a trace states (rop_jit_ops.Fact), and
  * their bits in a fact set; the subject of a case's fact that is its
@@ -806,7 +832,7 @@ typedef struct {
 PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];
 
 /* Compact IR-form legality bitsets (7 x uint64_t = 56 bytes each) */
-#define _PyJIT_OP_WORDS 7
+#define _PyJIT_OP_WORDS 8
 PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Method[_PyJIT_OP_WORDS];
 PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS];
 PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Kernel[_PyJIT_OP_WORDS];

@@ -57,7 +57,7 @@ mj_snap_close_noop_kind(const _PyJitIR *ir, const MJBlock *b,
         return 2;
     }
     const _PyJitIns *vi = &ir->ins[v];
-    if (vi->op == _PyJIT_OP_trace_Const) {
+    if (vi->op == _PyJIT_OP_core_Const) {
         if (vi->imm == 0) {
             return 2;
         }
@@ -113,14 +113,14 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
         }
         return mj_snap_close_noop_kind(ir, b, facts, k, zero_load) == 0;
     }
+    if (op == _PyJIT_OP_frame_SlotAddr) {
+        return 1;
+    }
     if (op == _PyJIT_OP_obj_AddressAt) {
         return ins->field == _PyJIT_FIELD_Frame_slots;
     }
     if (_PyJitOp_IsFieldOp(op)) {
-        if (ins->field == _PyJIT_FIELD_Frame_slots) {
-            return 1;
-        }
-        return 0;
+        return _PyJitOp_IsFrameSlotOp(op);
     }
     if (_PyJitOp_IsRawMem(op)) {
         if (_PyJitOp_IsStore(op)) {
@@ -540,10 +540,12 @@ _PyMethodJit_PlanSnapBlock(MJMethod *m, MJBlock *b, const uint64_t *kz_in,
         else {
             owner_of[k] = _PyJIT_NO_REF;
         }
-        if (ins->op == _PyJIT_OP_obj_AddressAt &&
-            ins->field == _PyJIT_FIELD_Frame_slots)
+        if (ins->op == _PyJIT_OP_frame_SlotAddr ||
+            (ins->op == _PyJIT_OP_obj_AddressAt &&
+             ins->field == _PyJIT_FIELD_Frame_slots))
         {
-            if (ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS) {
+            if (ins->op == _PyJIT_OP_obj_AddressAt &&
+                ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS) {
                 slot_owner[ins->imm] = _PyJIT_NO_REF;
             }
             else {
@@ -618,7 +620,7 @@ _PyMethodJit_PlanSnapBlock(MJMethod *m, MJBlock *b, const uint64_t *kz_in,
             continue;
         }
 
-        int val_is_zero = (ir->ins[val_k].op == _PyJIT_OP_trace_Const &&
+        int val_is_zero = (ir->ins[val_k].op == _PyJIT_OP_core_Const &&
                            ir->ins[val_k].imm == 0);
         int starts_zero = slot_in_chain[sl]
             ? (int)slot_chain_zero[sl]
@@ -945,7 +947,7 @@ mj_snap_verify_block_plan(const MJBlock *b, const MJSnapBlockPlan *bp,
                 assert(sl >= nfixed && sl < nslots);
                 _PyJitRef val_k = _PyJitIR_Operands(ir, ins)[1];
                 assert(val_k < k);
-                assert(ir->ins[val_k].op == _PyJIT_OP_trace_Const &&
+                assert(ir->ins[val_k].op == _PyJIT_OP_core_Const &&
                        ir->ins[val_k].imm == 0);
                 assert((sflags & (MJ_STORE_F_TRANSFERS_OWNED |
                                   MJ_STORE_F_RECLAIMS_OWNED)) == 0);
@@ -1134,7 +1136,7 @@ _PyMethodSnap_ExtendLiveness(const MJBlock *b, uint32_t *end,
             if (uses[v] == 0) {
                 uses[v] = 1;
             }
-            assert(ir->ins[v].op == _PyJIT_OP_trace_Const || end[v] > k);
+            assert(ir->ins[v].op == _PyJIT_OP_core_Const || end[v] > k);
         }
     }
     (void)nfixed;
@@ -1193,7 +1195,7 @@ _PyMethodSnap_CaptureExits(const _PyJitCodegen *c, const MJBlock *b,
             memset(&eh, 0, sizeof(eh));
             eh.slot = hm->slot;
             eh.restore = hm->restore;
-            if (ir->ins[v].op == _PyJIT_OP_trace_Const) {
+            if (ir->ins[v].op == _PyJIT_OP_core_Const) {
                 eh.is_const = 1;
                 eh.const_val = ir->ins[v].imm;
             }

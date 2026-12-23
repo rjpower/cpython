@@ -166,7 +166,7 @@ class TestLicmMetadataHoisting(unittest.TestCase):
             # into the same preheader block alongside TplStore.
             self.assertIn("MemoryView.flags", out)
             self.assertIn("MemoryView.buf", out)
-            self.assertIn("trace.TplStore", out)
+            self.assertIn("tpl.Store", out)
 
 
 class TestDictMutationGrowthAndLookup(unittest.TestCase):

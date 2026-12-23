@@ -197,10 +197,10 @@ class LoweringTests(unittest.TestCase):
         self.assertEqual(sys.getrefcount(items17[0]), count)
 
     def test_narrow_result_with_dirty_upper_bits(self):
-        """trace.TestBoolDirty's C function returns a bool in al with the
+        """test.BoolDirty's C function returns a bool in al with the
         rest of rax set: the payload is extended from its width and a case
         is tested at it"""
-        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.TestBoolDirty", 0),
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("test.BoolDirty", 0),
                I("trace.Result", 1, imm=0), I("trace.Return")]
         t = kernel(ins)
         for a, want in ((0, 0), (1, 1), (-1, 1), (1 << 40, 1)):
@@ -209,7 +209,7 @@ class LoweringTests(unittest.TestCase):
                 self.assertEqual((status, out[0]), (0, want))
         for case in (0, 1):
             ins = [I("trace.Arg", imm=0, rep="i64"),
-                   I("trace.TestBoolCases", 0, imm=case, snap=0), I("trace.Return")]
+                   I("test.BoolCases", 0, imm=case, snap=0), I("trace.Return")]
             t = kernel(ins, [dict(word=0)])
             for a in (0, 1, 1 << 40):
                 with self.subTest(case=case, a=a):
@@ -218,12 +218,12 @@ class LoweringTests(unittest.TestCase):
     @unittest.skipUnless(hasattr(capi, "honesty_run"), "honesty scopes need an assert build")
     def test_a_call_runs_under_its_honesty_scope(self):
         """A trace sets each extern call's honesty scope (pycore_honesty.h)
-        around it: trace.TestDishonest allocates when its operand is not 0,
+        around it: test.Dishonest allocates when its operand is not 0,
         which its scope forbids; the scope ends with the call"""
         code = textwrap.dedent("""
             import _testinternalcapi as capi
             ins = [dict(op="trace.Arg", args=(), imm=0, rep="i64"),
-                   dict(op="trace.TestDishonest", args=(0,)),
+                   dict(op="test.Dishonest", args=(0,)),
                    dict(op="trace.Result", args=(1,), imm=0), dict(op="trace.Return", args=())]
             t = capi.trace_compile(ins, [])
             status, out, _ = capi.trace_kernel_run(t, [0])
@@ -233,7 +233,7 @@ class LoweringTests(unittest.TestCase):
         """)
         rc, out, err = script_helper.assert_python_failure("-c", code, PYTHONHONESTY="")
         self.assertIn(b"honest", out)
-        self.assertIn(b"dishonest extern trace.TestDishonest", err)
+        self.assertIn(b"dishonest extern test.Dishonest", err)
 
     def test_unfollowed_owner_is_dropped(self):
         """A row that takes a case the trace does not follow leaves through
@@ -252,7 +252,7 @@ class LoweringTests(unittest.TestCase):
         true, false = HARNESS.object_word(True), HARNESS.object_word(False)
         for invert in (0, 1):
             ins = [I("trace.Arg", imm=0, rep="bool"),
-                   I("trace.Const", imm=invert, rep="bool"),
+                   I("core.Const", imm=invert, rep="bool"),
                    I("val.TruthObject", 0, 1), I("trace.Result", 2, imm=0),
                    I("trace.Return")]
             t = kernel(ins)
@@ -265,7 +265,7 @@ class LoweringTests(unittest.TestCase):
     def binary(self, op, a, b, const):
         ins = [I("trace.Arg", imm=0, rep="i64")]
         if const:
-            ins.append(I("trace.Const", imm=b, rep="i64"))
+            ins.append(I("core.Const", imm=b, rep="i64"))
         else:
             ins.append(I("trace.Arg", imm=1, rep="i64"))
         ins += [I(op, 0, 1), I("trace.Result", 2, imm=0), I("trace.Return")]

@@ -256,7 +256,7 @@ _PyMethodJit_BeConstOrigin(MJBlockEmit *be, uint8_t rep, int64_t val,
         rep = _PyJIT_REP_I64;
     }
     _PyJitIns ins = {
-        .op = _PyJIT_OP_trace_Const,
+        .op = _PyJIT_OP_core_Const,
         .rep = rep,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,
@@ -339,6 +339,10 @@ _PyMethodEffects_SummarizeIns(const _PyJitIR *ir, const _PyJitIns *ins,
     int sl = -1;
     if (ir != NULL && mj_is_cur_frame_slot_store(ir, ins, &sl)) {
         mj_slotset_add(&out->writes, sl);
+    }
+    else if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+        out->reads = mj_slotset_all();
+        out->writes = mj_slotset_all();
     }
     else if (ins->op == _PyJIT_OP_obj_AddressAt &&
              ins->field == _PyJIT_FIELD_Frame_slots)
@@ -541,14 +545,14 @@ static int
 mj_ins_is_immortal_field_load(const _PyJitIns *ins)
 {
     /* All entries in interp->common_consts[] are immortalized at init. */
-    return ins->op == _PyJIT_OP_obj_LoadField &&
+    return ins->op == _PyJIT_OP_thread_Load &&
            ins->field == _PyJIT_FIELD_Interp_common_consts;
 }
 
 int
 _PyMethodOpt_InsResultIsUncounted(const _PyJitIns *ins)
 {
-    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+    if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
         MJConstOrigin origin = mj_const_origin(ins);
         if (origin == MJ_CONST_PINNED) {
             return 0;

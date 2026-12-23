@@ -394,14 +394,13 @@ typedef struct _PyJitMethodEmit {
 static inline int
 mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
 {
-    if (!_PyJitOp_IsFieldOp(ins->op) || !_PyJitOp_IsStore(ins->op) ||
+    if (ins->op != _PyJIT_OP_frame_WriteSlot ||
         ins->rep != _PyJIT_REP_NONE ||
-        ins->field != _PyJIT_FIELD_Frame_slots ||
         ins->nargs != 2 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
         return 0;
     }
     const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     *out_slot = (int)ins->imm;
@@ -411,13 +410,12 @@ mj_is_cur_frame_slot_store(const _PyJitIR *ir, const _PyJitIns *ins, int *out_sl
 static inline int
 mj_is_cur_frame_slot_load(const _PyJitIR *ir, const _PyJitIns *ins, int *out_slot)
 {
-    if (ins->op != _PyJIT_OP_obj_LoadField ||
-        ins->field != _PyJIT_FIELD_Frame_slots ||
+    if (ins->op != _PyJIT_OP_frame_LoadSlot ||
         ins->nargs != 1 || ins->imm < 0 || ins->imm >= MJ_DEAD_STORE_SLOTS) {
         return 0;
     }
     const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame) {
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     *out_slot = (int)ins->imm;

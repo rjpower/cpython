@@ -2022,7 +2022,7 @@ _PyMethodJit_WcAnalyzeTemplate(WordCtx *wc)
 
 /* ---- Whole-method template-slot backward liveness ---- */
 
-static_assert(_PyJIT_OP_trace_TplStore == _PyJIT_OP_trace_TplLoad + 1,
+static_assert(_PyJIT_OP_tpl_Store == _PyJIT_OP_tpl_Load + 1,
               "TplLoad and TplStore must be adjacent opcodes");
 
 static inline uint64_t
@@ -2078,11 +2078,11 @@ mj_block_scan_use_kill(const _PyJitIR *ir, uint64_t *out_use, uint64_t *out_kill
     const _PyJitIns *ins_arr = ir->ins;
     for (int32_t k = (int32_t)ir->nins - 1; k >= 0; k--) {
         uint16_t op = ins_arr[k].op;
-        if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_trace_TplLoad) <= 1u)) {
+        if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_tpl_Load) <= 1u)) {
             uint64_t sl = (uint64_t)ins_arr[k].imm;
             if (sl < 64u) {
                 uint64_t bit = 1ULL << sl;
-                if (op == _PyJIT_OP_trace_TplStore) {
+                if (op == _PyJIT_OP_tpl_Store) {
                     use &= ~bit;
                     kill |= bit;
                 }
@@ -2112,10 +2112,10 @@ mj_block_scan_tpl_with_guards(const MJBlock *b, uint64_t live,
             }
         }
         uint16_t op = ins->op;
-        if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_trace_TplLoad) <= 1u)) {
+        if (Py_UNLIKELY((uint32_t)(op - _PyJIT_OP_tpl_Load) <= 1u)) {
             uint64_t sl = (uint64_t)ins->imm;
             if (sl < 64u) {
-                if (op == _PyJIT_OP_trace_TplStore) {
+                if (op == _PyJIT_OP_tpl_Store) {
                     live &= ~(1ULL << sl);
                 }
                 else {

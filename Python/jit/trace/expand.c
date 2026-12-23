@@ -383,7 +383,7 @@ _PyTraceExpand_ArgRef(compiler *c, const _PyJitTplArg *a, uint8_t rep)
                 return _PyJIT_NO_REF;
             }
             _PyJitRef base = emit_node(
-                c, _PyJitB_obj_LoadField(c->act.frame, _PyJIT_NO_REF, _PyJIT_FIELD_Frame_slots, -1),
+                c, _PyJitB_frame_SlotAddr(c->act.frame),
                 _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             return emit_node(
                 c, _PyJitB_obj_AddressAt(base, konst(c, _PyJIT_REP_I64,
@@ -431,7 +431,7 @@ _PyTraceExpand_OwnOf(compiler *c, int value, uint8_t rep, _PyJitRef *keeper)
 static _PyJitRef
 new_slot(compiler *c, uint16_t size)
 {
-    return emit_node(c, _PyJitB_trace_Slot(size), _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
+    return emit_node(c, _PyJitB_core_Slot(size), _PyJIT_REP_PTR, _PyJIT_OWN_NONE,
                      _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
@@ -460,7 +460,7 @@ struct_arg(compiler *c, const _PyJitTplArg *a, uint16_t size)
             v = konst(c, _PyJIT_REP_WORD,
                       *(const int64_t *)(uintptr_t)const_value(c, v));
         }
-        emit_node(c, _PyJitB_obj_StoreField(slot, _PyJIT_NO_REF, v, rec->field[i], -1),
+        emit_node(c, _PyJitB_FieldStore(slot, _PyJIT_NO_REF, v, rec->field[i], -1),
                   _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     }
     return failed(c) ? _PyJIT_NO_REF : slot;
@@ -1380,8 +1380,7 @@ expand_cases(compiler *c, const _PyJitTplOp *op, int *block)
                 }
                 int home = (int)IR_B(c->act.words[c->w.entry->word]);
                 _PyJitRef instance = emit_node(
-                    c, _PyJitB_obj_LoadField(c->act.frame, _PyJIT_NO_REF,
-                                               _PyJIT_FIELD_Frame_slots, home),
+                    c, _PyJitB_frame_LoadSlot(c->act.frame, _PyJIT_NO_REF, home),
                     _PyJIT_REP_WORD, _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
                 _PyTraceState_SetHome(c, home, instance);
             }
@@ -1436,14 +1435,12 @@ _PyTraceExpand_PromoteHomeOwner(compiler *c, int slot, _PyJitRef r)
     if (c->act.depth > 0 && !is_vframe(c->act.frame) &&
         !_PyTraceState_LevelWritten(c, c->act.depth, slot) &&
         c->ir->ins[r].own == _PyJIT_OWN_BORROWED &&
-        c->ir->ins[r].op == _PyJIT_OP_obj_LoadField &&
-        c->ir->ins[r].field == _PyJIT_FIELD_Frame_slots &&
+        c->ir->ins[r].op == _PyJIT_OP_frame_LoadSlot &&
         c->ir->ins[r].nargs == 1 &&
-        _PyJitV_obj_LoadField_of(c->ir, r).obj == c->act.frame &&
-        _PyJitV_obj_LoadField_of(c->ir, r).at == slot) {
+        _PyJitV_frame_LoadSlot_of(c->ir, r).frame == c->act.frame &&
+        _PyJitV_frame_LoadSlot_of(c->ir, r).slot == slot) {
         _PyJitRef owned = emit_node(
-            c, _PyJitB_obj_LoadField(c->act.frame, _PyJIT_NO_REF,
-                                       _PyJIT_FIELD_Frame_slots, slot),
+            c, _PyJitB_frame_LoadSlot(c->act.frame, _PyJIT_NO_REF, slot),
             _PyJIT_REP_WORD, _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         return failed(c) ? _PyJIT_NO_REF : owned;
     }

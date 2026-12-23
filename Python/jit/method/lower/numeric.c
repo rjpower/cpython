@@ -659,7 +659,7 @@ _PyMethodSpecial_ExtractConstCompactAscii(const MJBlockEmit *be, _PyJitRef ref,
                             uint8_t *out_ch0, Py_hash_t *out_hash)
 {
     const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-    if (ref >= ir->nins || ir->ins[ref].op != _PyJIT_OP_trace_Const ||
+    if (ref >= ir->nins || ir->ins[ref].op != _PyJIT_OP_core_Const ||
         ir->ins[ref].rep != _PyJIT_REP_WORD) {
         return 0;
     }
@@ -865,7 +865,7 @@ emit_inline_attr_frame_claimable(const MJInlineSite *site, MJBlockEmit *be,
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
-    if (args[2] >= ir->nins || ir->ins[args[2]].op != _PyJIT_OP_trace_Const) {
+    if (args[2] >= ir->nins || ir->ins[args[2]].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyObject *name = (PyObject *)(uintptr_t)ir->ins[args[2]].imm;
@@ -971,7 +971,7 @@ _PyMethodJit_CanInlineSplitStrOp(const MJInlineSite *site,
     }
     if (op == _PyJIT_OP_obj_AttrFrameClaimable && nargs == 3) {
         const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-        if (args[2] < ir->nins && ir->ins[args[2]].op == _PyJIT_OP_trace_Const &&
+        if (args[2] < ir->nins && ir->ins[args[2]].op == _PyJIT_OP_core_Const &&
             ir->ins[args[2]].imm != 0 && site_find_src_slot(site, 0) >= 0)
         {
             *out_res_rep = _PyJIT_REP_BOOL;
@@ -991,7 +991,7 @@ _PyMethodJit_CanInlineSplitStrOp(const MJInlineSite *site,
     }
     if (op == _PyJIT_OP_obj_EqualStrings && nargs == 3) {
         const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-        if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_trace_Const) {
+        if (args[0] >= ir->nins || ir->ins[args[0]].op != _PyJIT_OP_core_Const) {
             return 0;
         }
         int64_t rel = ir->ins[args[0]].imm;

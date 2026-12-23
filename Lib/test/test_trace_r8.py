@@ -351,14 +351,14 @@ class OptimizerPassTests(unittest.TestCase):
         ins = [
             I("trace.Arg", imm=0, rep="i64"),                   # 0
             I("trace.Arg", imm=1, rep="bool"),                  # 1
-            I("trace.Const", imm=0, rep="i64"),                 # 2
-            I("trace.Const", imm=1, rep="i64"),                 # 3
+            I("core.Const", imm=0, rep="i64"),                 # 2
+            I("core.Const", imm=1, rep="i64"),                 # 3
             I("arith.Add", 0, 2),                               # 4 -> 0
             I("arith.Sub", 4, 2),                               # 5 -> 0
             I("arith.Mul", 5, 3),                               # 6 -> 0
             I("arith.Mul", 6, 2),                               # 7 -> 0 (const)
-            I("trace.Const", imm=1, rep="bool"),                # 8
-            I("trace.Const", imm=0, rep="bool"),                # 9
+            I("core.Const", imm=1, rep="bool"),                # 8
+            I("core.Const", imm=0, rep="bool"),                # 9
             I("arith.SameBool", 8, 1),                          # 10 -> 1
             I("arith.SameBool", 9, 10),                         # 11 -> Eq(1, 0)
             I("arith.Eq", 11, 9),                               # 12 -> 1
@@ -409,13 +409,13 @@ class OptimizerPassTests(unittest.TestCase):
         # subsequent own.Dup and own.Close vanish.
         ins = [
             I("trace.Arg", imm=0, rep="word", own="owned"),     # 0
-            I("trace.Const", imm=NONE_WORD, rep="word",
+            I("core.Const", imm=NONE_WORD, rep="word",
               own="uncounted"),                                 # 1
             I("arith.Eq", 0, 1),                                # 2: IsNone(0)
-            I("trace.Const", imm=0, rep="bool"),                # 3
+            I("core.Const", imm=0, rep="bool"),                # 3
             I("arith.SameBool", 3, 2),                          # 4
             I("arith.Eq", 4, 3),                                # 5 -> 2
-            I("trace.Guard", 5, snap=0),                        # 6: 0 is None
+            I("core.Guard", 5, snap=0),                        # 6: 0 is None
             I("own.Dup", 0, own="owned"),                       # 7 -> erased
             I("own.Close", 0, snap=1),                          # 8 -> erased
             I("trace.Result", 7, imm=0),
@@ -436,20 +436,20 @@ class OptimizerPassTests(unittest.TestCase):
         # guard is eliminated.
         list_tp = id(list)
         ins = [
-            I("trace.Frame"),                                   # 0
-            I("obj.LoadField", 0, field="Frame.slots", imm=0,
+            I("core.Frame"),                                   # 0
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=0,
               own="borrowed", keeper=0),                        # 1
             I("val.IsObject", 1),                               # 2
-            I("trace.Guard", 2, snap=0),                        # 3
+            I("core.Guard", 2, snap=0),                        # 3
             I("val.AsObject", 1),                               # 4
             I("obj.LoadField", 4, field="Object.type", imm=-1), # 5
-            I("trace.Const", imm=list_tp, rep="ptr"),           # 6
+            I("core.Const", imm=list_tp, rep="ptr"),           # 6
             I("arith.Eq", 5, 6),                                # 7
-            I("trace.Guard", 7, snap=0),                        # 8: exact list
+            I("core.Guard", 7, snap=0),                        # 8: exact list
             I("trace.Loop"),                                    # 9
             I("obj.LoadField", 4, field="Object.type", imm=-1), # 10 -> Const(list)
             I("arith.Eq", 10, 6),                               # 11 -> Const(1)
-            I("trace.Guard", 11, snap=0),                       # 12 -> elided
+            I("core.Guard", 11, snap=0),                       # 12 -> elided
             I("trace.PollGuard", snap=0),                       # 13
         ]
         snaps = [dict(word=0)]
@@ -460,18 +460,18 @@ class OptimizerPassTests(unittest.TestCase):
         loop_idx = op_list.index("trace.Loop")
         body_ops = op_list[loop_idx + 1:]
         self.assertNotIn("obj.LoadField", body_ops)
-        self.assertNotIn("trace.Guard", body_ops)
+        self.assertNotIn("core.Guard", body_ops)
 
     def test_rc_cancel_uncounted_dup_and_preserve_taken_slot(self):
         # A dup of a borrowed Frame.slots load whose value is later proven
         # uncounted (BothInlineInt) is eliminated cleanly.
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                   # 0: frame
-            I("obj.LoadField", 0, field="Frame.slots", imm=0,
+            I("frame.LoadSlot", 0, field="Frame.slots", imm=0,
               own="borrowed", keeper=0),                        # 1
             I("own.Dup", 1, own="owned"),                       # 2 -> cancelled
             I("val.BothInlineInt", 2, 2),                       # 3
-            I("trace.Guard", 3, snap=0),                        # 4: uncounted from here
+            I("core.Guard", 3, snap=0),                        # 4: uncounted from here
             I("trace.Result", 2, imm=0),                        # 5
             I("trace.Return"),                                  # 6
         ]

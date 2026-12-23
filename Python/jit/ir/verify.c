@@ -68,36 +68,30 @@ grow_frame(_PyJitFrameKeys *fk, _PyJitRef v, uint32_t slots)
 }
 
 /* Whether instruction k loads or stores a constant slot of a frame
- * (Frame.slots[at] of obj). */
+ * (frame.LoadSlot / frame.WriteSlot of frame). */
 static int
 frame_slot_of(const _PyJitIR *ir, uint32_t k, _PyJitRef *obj, int64_t *at)
 {
     const _PyJitIns *ins = &ir->ins[k];
     _PyJitRef index;
     /* The verifier refuses a field op of the wrong arity, after this walk. */
-    if (ins->field != _PyJIT_FIELD_Frame_slots || ins->op >= _PyJIT_OP_COUNT ||
+    if (ins->op >= _PyJIT_OP_COUNT ||
         ins->nargs < _PyJit_Ops[ins->op].nargs ||
         ins->nargs > _PyJit_Ops[ins->op].nargs + 1) {
         return 0;
     }
-    switch (ins->op) {
-        case _PyJIT_OP_obj_LoadField: {
-            _PyJitV_obj_LoadField v = _PyJitV_obj_LoadField_of(ir, k);
-            *obj = v.obj, *at = v.at, index = v.index;
-            break;
-        }
-        case _PyJIT_OP_obj_StoreField: {
-            _PyJitV_obj_StoreField v = _PyJitV_obj_StoreField_of(ir, k);
-            *obj = v.obj, *at = v.at, index = v.index;
-            break;
-        }
-        case _PyJIT_OP_obj_InitField: {
-            _PyJitV_obj_InitField v = _PyJitV_obj_InitField_of(ir, k);
-            *obj = v.obj, *at = v.at, index = v.index;
-            break;
-        }
-        default:
-            return 0;
+    if (ins->op == _PyJIT_OP_frame_LoadSlot &&
+        ins->field == _PyJIT_FIELD_Frame_slots) {
+        _PyJitV_frame_LoadSlot v = _PyJitV_frame_LoadSlot_of(ir, k);
+        *obj = v.frame, *at = v.slot, index = v.index;
+    }
+    else if (ins->op == _PyJIT_OP_frame_WriteSlot &&
+             ins->field == _PyJIT_FIELD_Frame_slots) {
+        _PyJitV_frame_WriteSlot v = _PyJitV_frame_WriteSlot_of(ir, k);
+        *obj = v.frame, *at = v.slot, index = v.index;
+    }
+    else {
+        return 0;
     }
     return index == _PyJIT_NO_REF && *obj < ir->nins && *at >= 0;
 }
@@ -338,13 +332,11 @@ flush_step(flush_state *fs, const _PyJitIR *ir, uint32_t k)
         }
         return;
     }
-    if (ins->op == _PyJIT_OP_obj_StoreField || ins->op == _PyJIT_OP_obj_InitField) {
+    if (ins->op == _PyJIT_OP_frame_WriteSlot) {
         int64_t key = _PyJitFrameKeys_FieldKey(&fs->fk, ir, k);
         if (key >= 0) {
             fs->key_epoch[key] = fs->epoch;
-            fs->key_value[key] = ins->op == _PyJIT_OP_obj_StoreField
-                                 ? _PyJitV_obj_StoreField_of(ir, k).value
-                                 : _PyJitV_obj_InitField_of(ir, k).value;
+            fs->key_value[key] = _PyJitV_frame_WriteSlot_of(ir, k).value;
         }
     }
     if (!runs_python(ins) &&
@@ -388,21 +380,26 @@ static int
 is_entry_frame(const _PyJitIR *ir, _PyJitRef v)
 {
     for (int depth = 0; depth < _PyJIT_MAX_FRAME_DEPTH; depth++) {
-        if (v >= ir->nins || ir->ins[v].op != _PyJIT_OP_obj_LoadField ||
-            ir->ins[v].rep != _PyJIT_REP_PTR) {
+        if (v >= ir->nins || ir->ins[v].rep != _PyJIT_REP_PTR) {
             return 0;
         }
-        _PyJitV_obj_LoadField ld = _PyJitV_obj_LoadField_of(ir, v);
-        if (ld.index != _PyJIT_NO_REF || ld.at != 0) {
-            return 0;
+        uint16_t op = ir->ins[v].op;
+        if (op == _PyJIT_OP_thread_Load) {
+            _PyJitV_thread_Load ld = _PyJitV_thread_Load_of(ir, v);
+            return ld.index == _PyJIT_NO_REF && ld.at == 0 &&
+                   ld.field == _PyJIT_FIELD_Thread_current_frame &&
+                   ld.obj < ir->nins && ir->ins[ld.obj].op == _PyJIT_OP_core_Thread;
         }
-        if (ld.field == _PyJIT_FIELD_Thread_current_frame) {
-            return ld.obj < ir->nins && ir->ins[ld.obj].op == _PyJIT_OP_trace_Thread;
+        if (op == _PyJIT_OP_frame_LoadHdr) {
+            _PyJitV_frame_LoadHdr ld = _PyJitV_frame_LoadHdr_of(ir, v);
+            if (ld.index != _PyJIT_NO_REF || ld.at != 0 ||
+                ld.field != _PyJIT_FIELD_Frame_previous) {
+                return 0;
+            }
+            v = ld.obj;
+            continue;
         }
-        if (ld.field != _PyJIT_FIELD_Frame_previous) {
-            return 0;
-        }
-        v = ld.obj;
+        return 0;
     }
     return 0;
 }
@@ -462,7 +459,7 @@ verify_frames(flush_state *fs, const _PyJitIR *ir, const _PyJitSnap *s, uint32_t
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
                         "it", at, i, i == 0 ? "the trace's frame" : "a pushed frame");
         }
-        else if (i == 0 ? ir->ins[f->frame].op != _PyJIT_OP_trace_Frame
+        else if (i == 0 ? ir->ins[f->frame].op != _PyJIT_OP_core_Frame
                         : (push_of(ir, f->frame) == _PyJIT_NO_REF &&
                            (has_loop || !is_entry_frame(ir, f->frame)))) {
             return fail(msg, size, "%%%u: frame %u of its snapshot is not %s defined before "
@@ -474,7 +471,8 @@ verify_frames(flush_state *fs, const _PyJitIR *ir, const _PyJitSnap *s, uint32_t
             int bad_order = f->frame == f[-1].frame ||
                             (cur_entry
                              ? (!prev_entry ||
-                                _PyJitV_obj_LoadField_of(ir, f[-1].frame).obj != f->frame)
+                                ir->ins[f[-1].frame].op != _PyJIT_OP_frame_LoadHdr ||
+                                _PyJitV_frame_LoadHdr_of(ir, f[-1].frame).obj != f->frame)
                              : (prev_entry
                                 ? f->frame < f[-1].frame
                                 : push_of(ir, f->frame) < push_of(ir, f[-1].frame)));
@@ -626,10 +624,10 @@ retire(flush_state *fs, const _PyJitIR *ir, uint32_t k, uint32_t loop, int has_l
     return 0;
 }
 
-/* ---- Compact 56-byte (7 x uint64_t) debug op-legality bitsets ---- */
+/* ---- Compact (_PyJIT_OP_WORDS x uint64_t) debug op-legality bitsets ---- */
 
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-#define JIT_OP_BITSET_WORDS 7u
+#define JIT_OP_BITSET_WORDS ((unsigned)_PyJIT_OP_WORDS)
 #define JIT_OP_BITSET_MODES 3u
 #define JIT_OP_BITSET_STAGES 3u
 
@@ -637,10 +635,10 @@ typedef struct {
     uint64_t words[JIT_OP_BITSET_WORDS];
 } JitOpBitset;
 
-static_assert(sizeof(JitOpBitset) == 56,
-              "JitOpBitset must be 56 bytes (7 x uint64_t)");
+static_assert(sizeof(JitOpBitset) == JIT_OP_BITSET_WORDS * sizeof(uint64_t),
+              "JitOpBitset must be _PyJIT_OP_WORDS x uint64_t");
 static_assert(_PyJIT_OP_COUNT <= JIT_OP_BITSET_WORDS * 64u,
-              "JitOpBitset capacity (448 ops) exceeded");
+              "JitOpBitset capacity exceeded");
 
 static inline void
 jit_op_bitset_set(JitOpBitset *bs, uint16_t op)
@@ -853,12 +851,25 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             }
         }
         int field_op = (leg->verifier_flags & _PyJIT_VFLAG_FIELD_OP) != 0;
-        if (field_op && ins->field >= _PyJIT_FIELD_COUNT) {
-            return fail(msg, size, "%%%u: no field %u", k, ins->field);
+        if (field_op) {
+            if (ins->field >= _PyJIT_FIELD_COUNT) {
+                return fail(msg, size, "%%%u: no field %u", k, ins->field);
+            }
+            if (_PyJit_Fields[ins->field].domain != info->mem_domain) {
+                return fail(msg, size, "%%%u: %s cannot access %s (domain mismatch)",
+                            k, info->name, _PyJit_Fields[ins->field].name);
+            }
         }
         /* An element of an array field takes its index after the object,
          * unless the index is the constant `at`. */
         int indexed = field_op && ins->nargs == info->nargs + 1;
+        if (ins->op == _PyJIT_OP_frame_LoadSlot && !indexed && ins->imm < 0) {
+            return fail(msg, size, "%%%u: frame.LoadSlot requires non-negative slot "
+                        "(use frame.SlotAddr for slot-array address)", k);
+        }
+        if (ins->op == _PyJIT_OP_frame_WriteSlot && !indexed && ins->imm < 0) {
+            return fail(msg, size, "%%%u: frame.WriteSlot requires non-negative slot", k);
+        }
         if (indexed && _PyJit_Fields[ins->field].shape == _PyJIT_SHAPE_SCALAR) {
             return fail(msg, size, "%%%u: %s is not an array", k,
                         _PyJit_Fields[ins->field].name);
@@ -868,14 +879,14 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
         }
         for (int i = 0; i < ins->nargs; i++) {
             /* A phi's backedge value is defined later in the loop. */
-            int backedge = is_linear && ins->op == _PyJIT_OP_trace_Phi && i == 1;
+            int backedge = is_linear && ins->op == _PyJIT_OP_core_Phi && i == 1;
             if (backedge ? args[i] >= ir->nins : args[i] >= k) {
                 return fail(msg, size, "%%%u: operand %d is not defined before it", k, i);
             }
             uint8_t want = !indexed || i == 0 ? info->args[i]
                            : i == 1 ? _PyJIT_REP_SIZE : info->args[i - 1];
             uint8_t have = ir->ins[args[i]].rep;
-            if (ins->op == _PyJIT_OP_trace_Phi) {
+            if (ins->op == _PyJIT_OP_core_Phi) {
                 want = ins->rep;
             }
             if (!_PyJitRep_Accepts(want, have)) {
@@ -911,13 +922,28 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
                 return fail(msg, size, "%%%u: %s needs a concrete rep", k, info->name);
             }
         }
-        else if (ins->op != _PyJIT_OP_trace_Const && ins->op != _PyJIT_OP_trace_Arg &&
-                 ins->op != _PyJIT_OP_trace_Phi &&
-                 !_PyJitRep_Accepts(_PyJitIR_DeclaredRep(ir, ins, args), ins->rep)) {
-            return fail(msg, size, "%%%u: %s has rep %u, not its declared %u", k, info->name,
-                        ins->rep, _PyJitIR_DeclaredRep(ir, ins, args));
+        else if (ins->op != _PyJIT_OP_core_Const && ins->op != _PyJIT_OP_trace_Arg &&
+                 ins->op != _PyJIT_OP_core_Phi) {
+            uint8_t want_rep = _PyJitIR_DeclaredRep(ir, ins, args);
+            int rep_ok = _PyJitRep_Accepts(want_rep, ins->rep);
+            /* frame.WriteSlot is normally void (NONE), or WORD when returning
+             * a displaced owner; obj.StoreField on an owned field is normally
+             * f->rep, or NONE when a known-absent/uncounted old value is discarded. */
+            if (!rep_ok && ins->op == _PyJIT_OP_frame_WriteSlot &&
+                ins->rep == _PyJIT_REP_WORD) {
+                rep_ok = 1;
+            }
+            if (!rep_ok && ins->op == _PyJIT_OP_obj_StoreField &&
+                ins->rep == _PyJIT_REP_NONE &&
+                _PyJit_Fields[ins->field].owned) {
+                rep_ok = 1;
+            }
+            if (!rep_ok) {
+                return fail(msg, size, "%%%u: %s has rep %u, not its declared %u", k, info->name,
+                            ins->rep, want_rep);
+            }
         }
-        if (ins->op == _PyJIT_OP_trace_Phi && ins->rep != _PyJIT_REP_WORD &&
+        if (ins->op == _PyJIT_OP_core_Phi && ins->rep != _PyJIT_REP_WORD &&
             ins->own != _PyJIT_OWN_NONE) {
             return fail(msg, size, "%%%u: an unboxed phi claims an ownership", k);
         }
@@ -964,8 +990,8 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
                         "retired", k, info->name, ins->keeper,
                         fs->retired[ins->keeper] - 1);
         }
-        if (ins->op == _PyJIT_OP_obj_LoadField) {
-            int field = _PyJitV_obj_LoadField_of(ir, k).field;
+        if (ins->op == _PyJIT_OP_thread_Load) {
+            int field = _PyJitV_thread_Load_of(ir, k).field;
             fs->loaded_top |= field == _PyJIT_FIELD_Thread_datastack_top;
             fs->loaded_limit |= field == _PyJIT_FIELD_Thread_recursion_limit;
         }
@@ -988,12 +1014,12 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
             }
             loop = k;
         }
-        if (ins->op == _PyJIT_OP_trace_Phi) {
+        if (ins->op == _PyJIT_OP_core_Phi) {
             if (loop == UINT32_MAX || !(k == loop + 1 ||
-                                        ir->ins[k - 1].op == _PyJIT_OP_trace_Phi)) {
+                                        ir->ins[k - 1].op == _PyJIT_OP_core_Phi)) {
                 return fail(msg, size, "%%%u: a phi not right after trace.Loop", k);
             }
-            if (_PyJitV_trace_Phi_in(ir, ins).entry >= loop) {
+            if (_PyJitV_core_Phi_in(ir, ins).entry >= loop) {
                 return fail(msg, size, "%%%u: a phi's entry value is defined in the loop", k);
             }
         }

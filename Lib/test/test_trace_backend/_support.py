@@ -83,14 +83,14 @@ VERIFIES_IN_COMPILE = unittest.skipUnless(
 # A counted loop: out[0] = sum(range(in[0]))
 INT_LOOP = [
     I("trace.Arg", imm=0, rep="i64"),          # 0 n
-    I("trace.Const", imm=0, rep="i64"),        # 1
-    I("trace.Const", imm=1, rep="i64"),        # 2
+    I("core.Const", imm=0, rep="i64"),        # 1
+    I("core.Const", imm=1, rep="i64"),        # 2
     I("trace.Loop"),                           # 3
-    I("trace.Phi", 1, 9),                      # 4 i
-    I("trace.Phi", 1, 10),                     # 5 total
+    I("core.Phi", 1, 9),                      # 4 i
+    I("core.Phi", 1, 10),                     # 5 total
     I("trace.Result", 5, imm=0),               # 6
     I("arith.Lt", 4, 0),                       # 7
-    I("trace.Guard", 7, snap=0),               # 8
+    I("core.Guard", 7, snap=0),               # 8
     I("arith.Add", 4, 2),                      # 9
     I("arith.Add", 5, 4),                      # 10
 ]
@@ -162,10 +162,10 @@ def loop_trace(a_ins, a_home="home"):
     a_home "home" homes it at every exit, "release" closes it there"""
     head, add, jump = words_of(h)
     ins = [
-        I("trace.Frame"),                                                  # 0
-        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"],
+        I("core.Frame"),                                                  # 0
+        I("frame.LoadSlot", 0, field="Frame.slots", imm=SLOT["i"],
           own="uncounted"),                                                # 1
-        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"],
+        I("frame.LoadSlot", 0, field="Frame.slots", imm=SLOT["n"],
           own="uncounted"),                                                # 2
     ]
     ins += a_ins                    # numbered from 3; snapshot 4 has no homes
@@ -173,18 +173,18 @@ def loop_trace(a_ins, a_home="home"):
     b = len(ins)
     ins += [
         I("val.BothInlineInt", 1, 2),                                      # b
-        I("trace.Guard", b, snap=0),
+        I("core.Guard", b, snap=0),
         I("val.IntScaled", 1),                                             # b + 2
         I("val.IntScaled", 2),                                             # b + 3
-        I("trace.Const", imm=S, rep="scaled"),                             # b + 4
+        I("core.Const", imm=S, rep="scaled"),                             # b + 4
     ]
     loop = len(ins)
     phi, lt, guard, inc, poll = loop + 1, loop + 2, loop + 3, loop + 4, loop + 5
     ins += [
         I("trace.Loop"),
-        I("trace.Phi", b + 2, inc),
+        I("core.Phi", b + 2, inc),
         I("arith.Lt", phi, b + 3),
-        I("trace.Guard", lt, snap=1),
+        I("core.Guard", lt, snap=1),
         I("arith.AddChecked", phi, b + 4, imm=0, snap=2),
         I("trace.PollGuard", snap=3),
     ]
@@ -272,7 +272,7 @@ class FrameStack:
 
     def __init__(self, root):
         self.codes = [root]
-        self.ins = [I("trace.Thread"), I("trace.Frame")]
+        self.ins = [I("core.Thread"), I("core.Frame")]
         self.thread = 0
         # [frame instruction, code index, call word] of each level
         self.levels = [[1, 0, None]]
@@ -299,7 +299,7 @@ class FrameStack:
     def load(self, level, name, own="borrowed"):
         f = self.levels[level][0]
         keeper = dict(keeper=f) if own == "borrowed" else {}
-        return self.add("obj.LoadField", f, field="Frame.slots", imm=self.slot(level, name),
+        return self.add("frame.LoadSlot", f, field="Frame.slots", imm=self.slot(level, name),
                         own=own, **keeper)
 
     def push(self, container, sub, func, homes=()):
@@ -316,18 +316,18 @@ class FrameStack:
         self.add("trace.Flush", snap=self.snap("before", call, homes))
         owner = self.add("own.Dup", self.load(len(self.levels) - 1, container), own="owned")
         k = self.add("val.FromIntScaled",
-                     self.add("trace.Const", imm=sub << SHIFT, rep="scaled"),
+                     self.add("core.Const", imm=sub << SHIFT, rep="scaled"),
                      own="uncounted")
         new = self.add("frame.PushGetitem", self.thread, f, owner, k, rep="ptr")
-        self.add("obj.StoreField", f, self.add("trace.Const", imm=dst, rep="i64"),
+        self.add("frame.WriteHdr", f, self.add("core.Const", imm=dst, rep="i64"),
                  field="Frame.return_slot")
         # The word after the call word, where the flush left instr_ptr
-        here = self.add("obj.LoadField", f, field="Frame.instr_ptr")
-        self.add("obj.StoreField", f,
-                 self.add("arith.Add", here, self.add("trace.Const", imm=8, rep="i64"),
+        here = self.add("frame.LoadHdr", f, field="Frame.instr_ptr")
+        self.add("frame.WriteHdr", f,
+                 self.add("arith.Add", here, self.add("core.Const", imm=8, rep="i64"),
                           rep="ptr"),
                  field="Frame.return_pc")
-        self.add("obj.StoreField", self.thread, new, field="Thread.current_frame")
+        self.add("thread.Write", self.thread, new, field="Thread.current_frame")
         if func.__code__ not in self.codes:
             self.codes.append(func.__code__)
         self.levels.append([new, self.codes.index(func.__code__), None])
@@ -345,8 +345,8 @@ def retire_fixed(fs, frame, code):
     """own.RetireFixed of frame, a frame of code, with the layout its
     return word carries (nlocals, nconst)"""
     ret = capi.get_ir(code, True)[word_named(code, "Return.")]
-    nlocals = fs.add("trace.Const", imm=ret[2], rep="i64")
-    nconst = fs.add("trace.Const", imm=ret[3], rep="i64")
+    nlocals = fs.add("core.Const", imm=ret[2], rep="i64")
+    nconst = fs.add("core.Const", imm=ret[3], rep="i64")
     return fs.add("own.RetireFixed", fs.thread, frame, nlocals, nconst)
 
 
@@ -358,7 +358,7 @@ def retire_callee(fs, homes):
     code = fs.codes[fs.levels[-1][1]]
     ret = word_named(code, "Return.")
     fs.add("trace.Flush", snap=fs.snap("before", ret, homes))
-    fs.add("obj.StoreField", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
+    fs.add("thread.Write", fs.thread, fs.levels[-2][0], field="Thread.current_frame")
     retire = retire_fixed(fs, fs.frame, code)
     fs.levels.pop()
     return retire

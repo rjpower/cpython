@@ -467,7 +467,7 @@ compute_trace_profitability_budget(const _PyCompiledTrace *trace,
         {
             b->frame_pushes++;
         }
-        if (op == _PyJIT_OP_trace_Guard) {
+        if (op == _PyJIT_OP_core_Guard) {
             b->guards++;
         }
         if (is_unboxed_arith_op(op)) {

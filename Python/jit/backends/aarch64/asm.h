@@ -1776,14 +1776,14 @@ gpr_loc(int reg)
 static inline int
 is_const(const _PyJitCodegen *c, _PyJitRef v)
 {
-    return c->ir->ins[v].op == _PyJIT_OP_trace_Const;
+    return c->ir->ins[v].op == _PyJIT_OP_core_Const;
 }
 
 static inline int
 a64_is_const_zero(const _PyJitCodegen *c, _PyJitRef v)
 {
-    return c->ir->ins[v].op == _PyJIT_OP_trace_Const &&
-           _PyJitV_trace_Const_of(c->ir, v).value == 0;
+    return c->ir->ins[v].op == _PyJIT_OP_core_Const &&
+           _PyJitV_core_Const_of(c->ir, v).value == 0;
 }
 
 static inline int

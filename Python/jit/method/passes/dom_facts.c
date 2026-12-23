@@ -374,7 +374,7 @@ _PyMethodOpt_DomConstInsFacts(const MJMethod *m, const _PyJitIns *ins,
                               const void **out_tp)
 {
     *out_tp = NULL;
-    if (ins == NULL || ins->op != _PyJIT_OP_trace_Const ||
+    if (ins == NULL || ins->op != _PyJIT_OP_core_Const ||
         ins->rep != _PyJIT_REP_WORD)
     {
         return 0;
@@ -636,21 +636,21 @@ mj_dom_emit_one_epoch_check(MJMethod *m, MJBlock *b, _PyJitIR *nir,
     }
     _PyJitRef dummy = 0;
     _PyJitIns ins_fr = {
-        .op = _PyJIT_OP_trace_Frame, .rep = _PyJIT_REP_PTR,
+        .op = _PyJIT_OP_core_Frame, .rep = _PyJIT_REP_PTR,
         .nargs = 0, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitRef fr = _PyJitIR_Emit(nir, &ins_fr, &dummy);
     _PyJitIns ins_fl = {
-        .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_I64,
+        .op = _PyJIT_OP_frame_LoadHdr, .rep = _PyJIT_REP_I64,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_Frame_flags, .imm = -1,
     };
     _PyJitRef fl = _PyJitIR_Emit(nir, &ins_fl, &fr);
     _PyJitIns ins_mk = {
-        .op = _PyJIT_OP_trace_Const, .rep = _PyJIT_REP_I64,
+        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
         .nargs = 0, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT, .imm = (int64_t)_PyFRAME_F_DISTURBED,
@@ -665,7 +665,7 @@ mj_dom_emit_one_epoch_check(MJMethod *m, MJBlock *b, _PyJitIR *nir,
     };
     _PyJitRef dbit = _PyJitIR_Emit(nir, &ins_and, and_args);
     _PyJitIns ins_z = {
-        .op = _PyJIT_OP_trace_Const, .rep = _PyJIT_REP_I64,
+        .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
         .nargs = 0, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT, .imm = 0,
@@ -680,7 +680,7 @@ mj_dom_emit_one_epoch_check(MJMethod *m, MJBlock *b, _PyJitIR *nir,
     };
     _PyJitRef ok1 = _PyJitIR_Emit(nir, &ins_eq1, eq1_args);
     _PyJitIns ins_g1 = {
-        .op = _PyJIT_OP_trace_Guard, .rep = _PyJIT_REP_NONE,
+        .op = _PyJIT_OP_core_Guard, .rep = _PyJIT_REP_NONE,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = (uint16_t)snap1,
         .field = _PyJIT_FIELD_COUNT,
@@ -688,14 +688,14 @@ mj_dom_emit_one_epoch_check(MJMethod *m, MJBlock *b, _PyJitIR *nir,
     (void)_PyJitIR_Emit(nir, &ins_g1, &ok1);
 
     _PyJitIns ins_ts = {
-        .op = _PyJIT_OP_trace_Thread, .rep = _PyJIT_REP_PTR,
+        .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
         .nargs = 0, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitRef ts = _PyJitIR_Emit(nir, &ins_ts, &dummy);
     _PyJitIns ins_ip = {
-        .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_PTR,
+        .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_PTR,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_Thread_interp, .imm = -1,
@@ -710,7 +710,7 @@ mj_dom_emit_one_epoch_check(MJMethod *m, MJBlock *b, _PyJitIR *nir,
     };
     _PyJitRef cur_e = _PyJitIR_Emit(nir, &ins_ce, &interp);
     _PyJitIns ins_se = {
-        .op = _PyJIT_OP_trace_TplLoad, .rep = _PyJIT_REP_I64,
+        .op = _PyJIT_OP_tpl_Load, .rep = _PyJIT_REP_I64,
         .nargs = 0, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT, .imm = (int64_t)epoch_slot,
@@ -725,7 +725,7 @@ mj_dom_emit_one_epoch_check(MJMethod *m, MJBlock *b, _PyJitIR *nir,
     };
     _PyJitRef ok2 = _PyJitIR_Emit(nir, &ins_eq2, eq2_args);
     _PyJitIns ins_g2 = {
-        .op = _PyJIT_OP_trace_Guard, .rep = _PyJIT_REP_NONE,
+        .op = _PyJIT_OP_core_Guard, .rep = _PyJIT_REP_NONE,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = (uint16_t)snap2,
         .field = _PyJIT_FIELD_COUNT,
@@ -814,14 +814,14 @@ mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b, uint16_t epoch_slot)
     }
     _PyJitRef dummy = 0;
     _PyJitIns ins_ts = {
-        .op = _PyJIT_OP_trace_Thread, .rep = _PyJIT_REP_PTR,
+        .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
         .nargs = 0, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitRef ts = _PyJitIR_Emit(nir, &ins_ts, &dummy);
     _PyJitIns ins_ip = {
-        .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_PTR,
+        .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_PTR,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_Thread_interp, .imm = -1,
@@ -836,7 +836,7 @@ mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b, uint16_t epoch_slot)
     };
     _PyJitRef cur_e = _PyJitIR_Emit(nir, &ins_ce, &interp);
     _PyJitIns ins_st = {
-        .op = _PyJIT_OP_trace_TplStore, .rep = _PyJIT_REP_NONE,
+        .op = _PyJIT_OP_tpl_Store, .rep = _PyJIT_REP_NONE,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT, .imm = (int64_t)epoch_slot,

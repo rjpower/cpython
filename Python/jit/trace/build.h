@@ -538,7 +538,7 @@ emit_node(compiler *c, _PyJitNode n, uint8_t rep, uint8_t own, _PyJitRef keeper,
 static inline void
 emit_guard(compiler *c, _PyJitRef cond, uint16_t snap)
 {
-    emit_node(c, _PyJitB_trace_Guard(cond), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
+    emit_node(c, _PyJitB_core_Guard(cond), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
 }
 
 /* The kind of r at the trace's end (an own.Dup's result is its operand's
@@ -559,13 +559,13 @@ truth_of(compiler *c, _PyJitRef r)
 static inline int
 is_const(compiler *c, _PyJitRef r)
 {
-    return r < c->ir->nins && c->ir->ins[r].op == _PyJIT_OP_trace_Const;
+    return r < c->ir->nins && c->ir->ins[r].op == _PyJIT_OP_core_Const;
 }
 
 static inline int64_t
 const_value(compiler *c, _PyJitRef r)
 {
-    return _PyJitV_trace_Const_of(c->ir, r).value;
+    return _PyJitV_core_Const_of(c->ir, r).value;
 }
 
 /* A pure instruction: the earlier one that computes the same, or a new one

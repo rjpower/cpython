@@ -85,14 +85,13 @@ switch_ins_is_slot_load(const _PyJitIR *ir, _PyJitRef r, int16_t *out_slot)
         return 0;
     }
     const _PyJitIns *ins = &ir->ins[r];
-    if (ins->op != _PyJIT_OP_obj_LoadField || ins->nargs != 1 ||
-        ins->field != _PyJIT_FIELD_Frame_slots || ins->imm < 0 ||
-        ins->imm > INT16_MAX)
+    if (ins->op != _PyJIT_OP_frame_LoadSlot || ins->nargs != 1 ||
+        ins->imm < 0 || ins->imm > INT16_MAX)
     {
         return 0;
     }
     _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-    if (base >= r || ir->ins[base].op != _PyJIT_OP_trace_Frame) {
+    if (base >= r || ir->ins[base].op != _PyJIT_OP_core_Frame) {
         return 0;
     }
     *out_slot = (int16_t)ins->imm;
@@ -126,7 +125,7 @@ switch_classify_dict_guard(const MJMethod *m, const _PyJitIR *ir,
         _PyJitRef lhs = _PyJIT_NO_REF;
         int64_t imm = 0;
         if (_PyMethodOpt_DomExtractCmpConst(ir, &ir->ins[cond], &lhs, &imm) &&
-            lhs < cond && ir->ins[lhs].op == _PyJIT_OP_trace_TplLoad &&
+            lhs < cond && ir->ins[lhs].op == _PyJIT_OP_tpl_Load &&
             ir->ins[lhs].imm >= 0 && ir->ins[lhs].imm < MJ_EBB_MAX_TPL)
         {
             if (m->compile_globals != NULL &&
@@ -156,8 +155,8 @@ static int
 switch_is_allowed_pure_read(const _PyJitIns *ins)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    if (ins->op == _PyJIT_OP_trace_Guard ||
-        ins->op == _PyJIT_OP_trace_TplStore ||
+    if (ins->op == _PyJIT_OP_core_Guard ||
+        ins->op == _PyJIT_OP_tpl_Store ||
         info->lowering != _PyJIT_LOWER_MACHINE ||
         info->reentry != _PyJIT_REENTRY_NONE ||
         _PyJitOp_IsStore(ins->op) ||
@@ -165,8 +164,8 @@ switch_is_allowed_pure_read(const _PyJitIns *ins)
     {
         return 0;
     }
-    if (ins->op == _PyJIT_OP_obj_LoadField) {
-        return ins->field == _PyJIT_FIELD_Frame_slots ||
+    if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsLoad(ins->op)) {
+        return ins->op == _PyJIT_OP_frame_LoadSlot ||
                ins->field == _PyJIT_FIELD_Frame_funcobj ||
                _PyJitField_IsImmutable(ins->field);
     }
@@ -241,7 +240,7 @@ switch_match_direct_step(const MJMethod *m, uint32_t bid, int nfixed,
     int16_t builtins_tpl = -1;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_Guard) {
+        if (ins->op == _PyJIT_OP_core_Guard) {
             if (ins->nargs != 1) {
                 return 0;
             }
@@ -254,9 +253,9 @@ switch_match_direct_step(const MJMethod *m, uint32_t bid, int nfixed,
                 int ok0 = switch_ins_is_slot_load(ir, ga[0], &s0) && s0 == x_slot;
                 int ok1 = switch_ins_is_slot_load(ir, ga[1], &s1) && s1 == x_slot;
                 int64_t tmp_c = 0;
-                int c0 = (ga[0] < gc && ir->ins[ga[0]].op == _PyJIT_OP_trace_Const &&
+                int c0 = (ga[0] < gc && ir->ins[ga[0]].op == _PyJIT_OP_core_Const &&
                           switch_extract_inline_word(ir->ins[ga[0]].imm, &tmp_c));
-                int c1 = (ga[1] < gc && ir->ins[ga[1]].op == _PyJIT_OP_trace_Const &&
+                int c1 = (ga[1] < gc && ir->ins[ga[1]].op == _PyJIT_OP_core_Const &&
                           switch_extract_inline_word(ir->ins[ga[1]].imm, &tmp_c));
                 if ((ok0 && (ok1 || c1)) || (ok1 && c0)) {
                     continue;
@@ -314,12 +313,12 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
     int cleared1 = 0, cleared2 = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_Frame ||
-            ins->op == _PyJIT_OP_trace_Const)
+        if (ins->op == _PyJIT_OP_core_Frame ||
+            ins->op == _PyJIT_OP_core_Const)
         {
             continue;
         }
-        if (ins->op == _PyJIT_OP_obj_LoadField) {
+        if (ins->op == _PyJIT_OP_frame_LoadSlot) {
             int16_t sl = -1;
             if (!switch_ins_is_slot_load(ir, (_PyJitRef)k, &sl) ||
                 (sl != t1 && sl != t2))
@@ -338,12 +337,11 @@ switch_match_temp_clear(const MJMethod *m, uint32_t clr_bid,
             }
             continue;
         }
-        if (ins->op == _PyJIT_OP_obj_InitField && ins->nargs == 2 &&
-            ins->field == _PyJIT_FIELD_Frame_slots)
+        if (ins->op == _PyJIT_OP_frame_WriteSlot && ins->nargs == 2)
         {
             const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-            if (a[0] >= k || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame ||
-                a[1] >= k || ir->ins[a[1]].op != _PyJIT_OP_trace_Const ||
+            if (a[0] >= k || ir->ins[a[0]].op != _PyJIT_OP_core_Frame ||
+                a[1] >= k || ir->ins[a[1]].op != _PyJIT_OP_core_Const ||
                 ir->ins[a[1]].imm != 0)
             {
                 return 0;
@@ -400,7 +398,7 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
 
     for (uint32_t k = 0; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_Guard) {
+        if (ins->op == _PyJIT_OP_core_Guard) {
             if (ins->nargs != 1 || ins->snap >= bl->nguards) {
                 return 0;
             }
@@ -431,19 +429,18 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
             }
             continue;
         }
-        if (ins->op == _PyJIT_OP_obj_InitField && ins->nargs == 2 &&
-            ins->field == _PyJIT_FIELD_Frame_slots &&
+        if (ins->op == _PyJIT_OP_frame_WriteSlot && ins->nargs == 2 &&
             ins->imm >= nfixed && ins->imm <= INT16_MAX)
         {
             const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-            if (a[0] >= k || ir->ins[a[0]].op != _PyJIT_OP_trace_Frame ||
+            if (a[0] >= k || ir->ins[a[0]].op != _PyJIT_OP_core_Frame ||
                 a[1] >= k)
             {
                 return 0;
             }
             int16_t dst_t = (int16_t)ins->imm;
             _PyJitRef val_r = a[1];
-            if (ir->ins[val_r].op == _PyJIT_OP_trace_Const &&
+            if (ir->ins[val_r].op == _PyJIT_OP_core_Const &&
                 ir->ins[val_r].rep == _PyJIT_REP_WORD)
             {
                 int64_t cv = 0;
@@ -530,7 +527,7 @@ switch_match_temp_step(const MJMethod *m, uint32_t bid, int nfixed,
 
     for (uint32_t k = 0; k < cir->nins; k++) {
         const _PyJitIns *ins = &cir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_Guard) {
+        if (ins->op == _PyJIT_OP_core_Guard) {
             if (ins->nargs != 1) {
                 return 0;
             }
@@ -694,7 +691,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
         }
         else {
             funcobj = _PyMethodJit_BeEmitOp(
-                be, _PyJIT_OP_obj_LoadField, _PyJIT_REP_PTR,
+                be, _PyJIT_OP_frame_LoadHdr, _PyJIT_REP_PTR,
                 _PyJIT_FIELD_Frame_funcobj, -1, &frame, 1);
             gdict = _PyMethodJit_BeEmitOp(
                 be, _PyJIT_OP_obj_LoadField, _PyJIT_REP_PTR,
@@ -735,7 +732,7 @@ switch_emit_dict_guards(MJBlockEmit *be, int need_globals, int need_builtins,
         else {
             if (funcobj == _PyJIT_NO_REF) {
                 funcobj = _PyMethodJit_BeEmitOp(
-                    be, _PyJIT_OP_obj_LoadField, _PyJIT_REP_PTR,
+                    be, _PyJIT_OP_frame_LoadHdr, _PyJIT_REP_PTR,
                     _PyJIT_FIELD_Frame_funcobj, -1, &frame, 1);
             }
             bdict = _PyMethodJit_BeEmitOp(

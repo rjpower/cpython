@@ -992,7 +992,7 @@ lower_mj_dup(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
         return 1;
     }
     if (cst) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        uint64_t bits = (uint64_t)_PyJitV_core_Const_of(c->ir, v).value;
         if (!_PyMethodTarget_ConstBitsUncounted(bits)) {
             x64_inc_mem(&c->a, dst, (int32_t)offsetof(PyObject, ob_refcnt),
                         (int)sizeof(((PyObject *)0)->ob_refcnt));
@@ -1023,7 +1023,7 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
         return 1;
     }
     if (is_const(c, v)) {
-        uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(c->ir, v).value;
+        uint64_t bits = (uint64_t)_PyJitV_core_Const_of(c->ir, v).value;
         if (_PyMethodTarget_ConstBitsUncounted(bits)) {
             return 1;
         }
@@ -1116,9 +1116,9 @@ static void
 lower_mj_cold_call_fused(_PyJitCodegen *c, _PyJitRef k, int cc)
 {
     const _PyJitIR *ir = c->ir;
-    _PyJitV_trace_ColdCallIfFalse v = _PyJitV_trace_ColdCallIfFalse_of(ir, k);
+    _PyJitV_core_ColdCallIfFalse v = _PyJitV_core_ColdCallIfFalse_of(ir, k);
     const void *fn =
-        (const void *)(uintptr_t)_PyJitV_trace_Const_of(ir, v.fn).value;
+        (const void *)(uintptr_t)_PyJitV_core_Const_of(ir, v.fn).value;
     int r = use_gpr(c, v.arg, R10);
     int cold = _PyJitAsm_Label(&c->a);
     int done = _PyJitAsm_Label(&c->a);
@@ -1153,7 +1153,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
 {
     const _PyJitIns *ins = &ir->ins[j];
     uint16_t op = ins->op;
-    if (_PyJitOp_IsBlockPrelude(op) || op == _PyJIT_OP_trace_Phi) {
+    if (_PyJitOp_IsBlockPrelude(op) || op == _PyJIT_OP_core_Phi) {
         return 1;
     }
     if (_PyJitOp_IsRc(op)) {
@@ -1253,7 +1253,7 @@ lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
             _PyJitRef v = _PyJitV_val_AsDouble_of(ir, k).v;
             int x = def_reg(c, k);
             if (is_const(c, v)) {
-                uint64_t bits = (uint64_t)_PyJitV_trace_Const_of(ir, v).value;
+                uint64_t bits = (uint64_t)_PyJitV_core_Const_of(ir, v).value;
                 if (bits >= (uint64_t)Py_INT_BASE) {
                     int64_t iv = ((int64_t)bits << Py_INT_SHIFT) >> Py_INT_SHIFT;
                     x64_mov_imm(&c->a, R10, iv);
@@ -1322,7 +1322,7 @@ lower_mj_float_and_int_box(_PyJitCodegen *c, _PyJitRef k, MJTrampolines *tramps)
                     if (_PyJitCodegen_CanFuseCmp(c, k) &&
                         c->uses != NULL && c->uses[k] == 1 &&
                         c->end[k] < ir->nins &&
-                        ir->ins[c->end[k]].op == _PyJIT_OP_trace_Guard)
+                        ir->ins[c->end[k]].op == _PyJIT_OP_core_Guard)
                     {
                         c->fuse_want = _PyJIT_NO_REF;
                         c->fused_value = k;

@@ -872,9 +872,9 @@ static void
 lower_mj_cold_call_fused(_PyJitCodegen *c, _PyJitRef k, int cc)
 {
     const _PyJitIR *ir = c->ir;
-    _PyJitV_trace_ColdCallIfFalse v = _PyJitV_trace_ColdCallIfFalse_of(ir, k);
+    _PyJitV_core_ColdCallIfFalse v = _PyJitV_core_ColdCallIfFalse_of(ir, k);
     const void *fn =
-        (const void *)(uintptr_t)_PyJitV_trace_Const_of(ir, v.fn).value;
+        (const void *)(uintptr_t)_PyJitV_core_Const_of(ir, v.fn).value;
     int r = use_gpr(c, v.arg, A64_SCRATCH0);
     int cold = _PyJitAsm_Label(&c->a);
     int done = _PyJitAsm_Label(&c->a);
@@ -909,7 +909,7 @@ _PyMethodTarget_InsPreservesFlags(const _PyJitCodegen *c, const _PyJitIR *ir,
 {
     const _PyJitIns *ins = &ir->ins[j];
     uint16_t op = ins->op;
-    if (_PyJitOp_IsBlockPrelude(op) || op == _PyJIT_OP_trace_Phi) {
+    if (_PyJitOp_IsBlockPrelude(op) || op == _PyJIT_OP_core_Phi) {
         return 1;
     }
     if (_PyJitOp_IsTplSlot(op) || _PyJitOp_IsRawMem(op) ||

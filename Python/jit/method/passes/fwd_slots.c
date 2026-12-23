@@ -108,7 +108,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
         }
         if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
             _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
-            if (v < k && ir->ins[v].op == _PyJIT_OP_trace_Const &&
+            if (v < k && ir->ins[v].op == _PyJIT_OP_core_Const &&
                 ir->ins[v].rep == _PyJIT_REP_WORD) {
                 const void *ign = NULL;
                 if (_PyMethodOpt_DomConstInsFacts(m, &ir->ins[v], &ign) &
@@ -136,6 +136,11 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
             }
             continue;
         }
+        if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+            known[0] = 0;
+            known[1] = 0;
+            continue;
+        }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&
             ins->field == _PyJIT_FIELD_Frame_slots) {
             if (ins->imm >= 0 && ins->imm < MJ_DEAD_STORE_SLOTS) {
@@ -147,8 +152,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
             }
             continue;
         }
-        if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
-            ins->field == _PyJIT_FIELD_Frame_slots) {
+        if (ins->op == _PyJIT_OP_frame_WriteSlot) {
             known[0] = 0;
             known[1] = 0;
             continue;
@@ -178,7 +182,7 @@ mj_ir_rw_const(void *ctx, uint8_t rep, int64_t val)
         rep = _PyJIT_REP_I64;
     }
     _PyJitIns ci = {
-        .op = _PyJIT_OP_trace_Const,
+        .op = _PyJIT_OP_core_Const,
         .rep = rep,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,
@@ -297,10 +301,10 @@ mj_const_fact_query(const void *ctx, uint8_t fact, const void *type,
     const _PyJitIns *ins = &ir->ins[ref];
     _PyJitFactSet fs = 0;
     const void *tp = NULL;
-    if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+    if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
         fs = _PyMethodOpt_DomConstInsFacts(qctx->m, ins, &tp);
     }
-    else if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_F64) {
+    else if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_F64) {
         double d;
         memcpy(&d, &ins->imm, sizeof(d));
         if (fact == _PyJIT_FACT_NOT_NAN) {
@@ -380,7 +384,7 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
     for (uint32_t k = 0; k < ir->nins; k++) {
         _PyJitIns *ins = &ir->ins[k];
         uint16_t op = ins->op;
-        if (op == _PyJIT_OP_trace_Const || ins->own != _PyJIT_OWN_NONE ||
+        if (op == _PyJIT_OP_core_Const || ins->own != _PyJIT_OWN_NONE ||
             !_PyJit_Ops[op].pure || _PyJit_Ops[op].ncases != 1)
         {
             continue;
@@ -390,7 +394,7 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
             uint64_t cv[_PyJIT_MAX_ARGS] = {0};
             int all_c = 1;
             for (int j = 0; j < ins->nargs; j++) {
-                if (a[j] >= k || ir->ins[a[j]].op != _PyJIT_OP_trace_Const) {
+                if (a[j] >= k || ir->ins[a[j]].op != _PyJIT_OP_core_Const) {
                     all_c = 0;
                     break;
                 }
@@ -400,7 +404,7 @@ mj_simplify_block_patterns(MJMethod *m, MJBlock *b)
             if (all_c && _PyJitFold_EvalPureOp(op, cv, ins->nargs, &out)) {
                 uint8_t rep = ins->rep;
                 *ins = (_PyJitIns){
-                    .op = _PyJIT_OP_trace_Const,
+                    .op = _PyJIT_OP_core_Const,
                     .rep = rep,
                     .nargs = 0,
                     .own = _PyJIT_OWN_NONE,

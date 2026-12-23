@@ -81,7 +81,7 @@ class TestBoltLayoutToolSynthetic(unittest.TestCase):
         externs = [
             self.tool.JitExternSpec("_PyRop_CompareTruth", ("arith.ValueCompareTruth",), False),
             self.tool.JitExternSpec("_PyRop_SetItem", ("obj.SetItem",), False),
-            self.tool.JitExternSpec("_PyTraceTest_Args7", ("trace.TestArgs7",), True),
+            self.tool.JitExternSpec("_PyTraceTest_Args7", ("test.Args7",), True),
         ]
         res = self.tool.audit_binary(
             pathlib.Path("fake-bolt"), externs, sections=secs, symbols=syms

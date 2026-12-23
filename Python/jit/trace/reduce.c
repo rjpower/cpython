@@ -553,7 +553,7 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
             break;
     }
     c->w.effect = c->w.python = 0;
-    _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,
+    _PyJitRef ok = emit_node(c, _PyJitB_core_CStackOk(), _PyJIT_REP_BOOL, 0,
                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
@@ -586,8 +586,8 @@ _PyTraceReduce_PrepareWord(compiler *c)
          * peeling takes it out of the loop */
         _PyJitRef depth = _PyTraceVFrame_Depth(c, c->act.depth);
         _PyJitRef limit = emit_node(
-            c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
-                                       _PyJIT_FIELD_Thread_recursion_limit, 0),
+            c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
+                                   _PyJIT_FIELD_Thread_recursion_limit, 0),
             _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         _PyJitRef ok = emit_node(c, _PyJitB_arith_Lt(depth, limit),
                                    _PyJIT_REP_BOOL, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
@@ -703,8 +703,8 @@ _PyTraceReduce_PrepareWord(compiler *c)
             goto entry_checked;
         }
         _PyJitRef seen = emit_node(
-            c, _PyJitB_obj_LoadField(konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)entry),
-                                       _PyJIT_NO_REF, func_field, 0),
+            c, _PyJitB_cache_Load(konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)entry),
+                                  _PyJIT_NO_REF, func_field, 0),
             _PyJIT_REP_I64, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         _PyJitRef same = emit_node(
             c, _PyJitB_arith_Eq(seen, konst(c, _PyJIT_REP_I64, func_version)),

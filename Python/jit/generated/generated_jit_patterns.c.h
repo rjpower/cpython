@@ -11,21 +11,21 @@
 static inline int
 _pyjit_pat_has_const(const _PyJitIR *ir, _PyJitRef r)
 {
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const;
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const;
 }
 
 static inline int
 _pyjit_pat_is_const(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&
-           _PyJitV_trace_Const_of(ir, r).value == v;
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const &&
+           _PyJitV_core_Const_of(ir, r).value == v;
 }
 
 static inline int
 _pyjit_pat_is_const_other(const _PyJitIR *ir, _PyJitRef r, int64_t v)
 {
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&
-           _PyJitV_trace_Const_of(ir, r).value != v;
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const &&
+           _PyJitV_core_Const_of(ir, r).value != v;
 }
 
 static inline int
@@ -4879,13 +4879,14 @@ _PyJitPattern_le_doubles_self_not_nan(const _PyJitIR *ir, const _PyJitIns *proto
 
 /* 1-bit fast-reject table: bit `op` is set iff op has a pattern rule. */
 const uint64_t _PyJit_OpHasPatternRule[(_PyJIT_OP_COUNT + 63) / 64] = {
-    0x800000003fff0000ULL,
-    0x0000000000000001ULL,
+    0x000000fffc000000ULL,
+    0x000000000000000cULL,
     0x0000000000000000ULL,
     0x0000000000000000ULL,
-    0x0000003ef8403000ULL,
-    0x000010f4dbe00000ULL,
-    0x0003800010000000ULL,
+    0x000001f7c2018000ULL,
+    0x000087a6df000000ULL,
+    0x001c000080000000ULL,
+    0x0000000000000000ULL,
 };
 
 static int

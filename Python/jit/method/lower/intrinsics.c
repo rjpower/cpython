@@ -793,7 +793,7 @@ resolve_call_arg_const_word(const MJInlineSite *site, const MJBlockEmit *be,
                             _PyJitRef ref, int slot, int64_t *out_word)
 {
     const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-    if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_trace_Const &&
+    if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_core_Const &&
         ir->ins[ref].rep == _PyJIT_REP_WORD) {
         *out_word = ir->ins[ref].imm;
         return 1;
@@ -1325,7 +1325,7 @@ emit_intrinsic_getattr(const MJIntrinsicCtx *ctx)
     _PyJitRef name_ref = ctx->args[3];
     const _PyJitIR *ir = be_block(be)->ir;
     int name_is_const = (name_ref < ir->nins &&
-                         ir->ins[name_ref].op == _PyJIT_OP_trace_Const);
+                         ir->ins[name_ref].op == _PyJIT_OP_core_Const);
     int64_t name_word = 0;
     PyObject *name = NULL;
     int has_const_name = resolve_call_arg_cacheable_name(
@@ -1444,7 +1444,7 @@ emit_intrinsic_hasattr(const MJIntrinsicCtx *ctx)
     _PyJitRef name_ref = ctx->args[3];
     const _PyJitIR *ir = be_block(be)->ir;
     int name_is_const = (name_ref < ir->nins &&
-                         ir->ins[name_ref].op == _PyJIT_OP_trace_Const);
+                         ir->ins[name_ref].op == _PyJIT_OP_core_Const);
     int64_t name_word = 0;
     PyObject *name = NULL;
     int has_const_name = resolve_call_arg_cacheable_name(
@@ -1665,7 +1665,7 @@ emit_inline_float_or_int_to_int51(const MJInlineSite *site, MJBlockEmit *be,
     /* Fast path when x is already known to be an inline int51. */
     int known_int = (be->ebb != NULL &&
                      (_PyMethodJit_EbbFlags(be->ebb, x) & MJ_FACT_INT) != 0);
-    if (!known_int && x < ir->nins && ir->ins[x].op == _PyJIT_OP_trace_Const) {
+    if (!known_int && x < ir->nins && ir->ins[x].op == _PyJIT_OP_core_Const) {
         PyValueBorrow cv = {(uint64_t)ir->ins[x].imm};
         if (PyValue_IsInlineInt(cv)) {
             known_int = 1;

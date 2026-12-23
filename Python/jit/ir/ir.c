@@ -163,17 +163,21 @@ _PyJitIR_DeclaredRep(const _PyJitIR *ir, const _PyJitIns *ins, const _PyJitRef *
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     uint8_t rep = info->cases[_PyJitIR_Case(ins)];
-    if (ins->op == _PyJIT_OP_obj_LoadField && ins->field < _PyJIT_FIELD_COUNT) {
+    if (_PyJitOp_IsFieldOp(ins->op) && ins->field < _PyJIT_FIELD_COUNT) {
         const _PyJitFieldInfo *f = &_PyJit_Fields[ins->field];
-        int member = f->shape != _PyJIT_SHAPE_SCALAR && ins->nargs == 1 && ins->imm < 0;
-        rep = member ? _PyJIT_REP_PTR : f->rep;
-    }
-    else if (ins->op == _PyJIT_OP_obj_StoreField && ins->field < _PyJIT_FIELD_COUNT) {
-        rep = _PyJit_Fields[ins->field].owned ? _PyJit_Fields[ins->field].rep
-                                                : _PyJIT_REP_NONE;
+        if (_PyJitOp_IsLoad(ins->op)) {
+            int member = f->shape != _PyJIT_SHAPE_SCALAR && ins->nargs == 1 && ins->imm < 0;
+            rep = member ? _PyJIT_REP_PTR : f->rep;
+        }
+        else if (ins->op == _PyJIT_OP_obj_StoreField) {
+            rep = f->owned ? f->rep : _PyJIT_REP_NONE;
+        }
+        else {
+            rep = _PyJIT_REP_NONE;
+        }
     }
     if (rep == _PyJIT_REP_ANY) {
-        /* An op of any rep (arith.Add, trace.Phi) has its first operand's;
+        /* An op of any rep (arith.Add, core.Phi) has its first operand's;
          * a constant without one is an integer */
         rep = ins->nargs > 0 && args[0] < ir->nins ? ir->ins[args[0]].rep
                                                    : _PyJIT_REP_I64;
@@ -199,7 +203,7 @@ _PyJitIR_Emit(_PyJitIR *ir, const _PyJitIns *proto, const _PyJitRef *args)
     if (!ir->unchecked) {
         assert(ins.keeper == _PyJIT_NO_REF || ins.keeper < ir->nins);
         for (int i = 0; i < ins.nargs; i++) {
-            assert(args[i] < ir->nins || (ins.op == _PyJIT_OP_trace_Phi && i == 1));
+            assert(args[i] < ir->nins || (ins.op == _PyJIT_OP_core_Phi && i == 1));
         }
     }
     ins.args = ir->noperands;
@@ -478,10 +482,24 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
 {
     const _PyJitIns *ins = &ir->ins[k];
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-    if (fprintf(out, "%%%u = %s", (unsigned)k, info->name) < 0) {
-        return -1;
+    if (ins->rep == _PyJIT_REP_NONE) {
+        if (fputs(info->name, out) == EOF) {
+            return -1;
+        }
     }
-    if (_PyJitOp_IsFieldOp(ins->op)) {
+    else {
+        if (fprintf(out, "%%%u = %s", (unsigned)k, info->name) < 0) {
+            return -1;
+        }
+    }
+    int is_slot_op = _PyJitOp_IsFrameSlotOp(ins->op);
+    int slot_inline = is_slot_op && ins->nargs == info->nargs && ins->imm >= 0;
+    if (slot_inline) {
+        if (fprintf(out, "[%lld]", (long long)ins->imm) < 0) {
+            return -1;
+        }
+    }
+    else if (_PyJitOp_IsFieldOp(ins->op) && !is_slot_op) {
         if (fprintf(out, " %s", _PyJit_Fields[ins->field].name) < 0) {
             return -1;
         }
@@ -492,14 +510,19 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
             return -1;
         }
     }
-    if ((_PyJitOp_HasImm(ins->op) ||
-         (ins->imm != 0 && ins->op != _PyJIT_OP_trace_Guard)) &&
-        fprintf(out, " #%lld", (long long)ins->imm) < 0) {
+    int print_imm = !slot_inline &&
+        (_PyJitOp_HasImm(ins->op) ||
+         (ins->imm != 0 && ins->op != _PyJIT_OP_core_Guard));
+    if (print_imm && _PyJitOp_IsFieldOp(ins->op) &&
+        _PyJit_Fields[ins->field].shape == _PyJIT_SHAPE_SCALAR) {
+        print_imm = 0;
+    }
+    if (print_imm && fprintf(out, " #%lld", (long long)ins->imm) < 0) {
         return -1;
     }
     /* A loop-carried value's kind at the loop's head and its ownership,
      * which the backedge's guards and the optimizer's elisions rest on */
-    if (ins->op == _PyJIT_OP_trace_Phi && ins->rep == _PyJIT_REP_WORD) {
+    if (ins->op == _PyJIT_OP_core_Phi && ins->rep == _PyJIT_REP_WORD) {
         static const char *const kinds[] = {"any", "int", "float", "index", "object", "immortal"};
         static const char *const owns[] = {"", "owned", "borrowed", "uncounted"};
         int kind = facts == NULL ? _PyJIT_KIND_ANY : _PyJitFacts_Kind(facts, k, k + 1);
@@ -511,7 +534,7 @@ _PyJitIR_WriteInsEx(FILE *out, const _PyJitIR *ir, const _PyJitFacts *facts,
             return -1;
         }
     }
-    else if (ins->op == _PyJIT_OP_trace_Phi) {
+    else if (ins->op == _PyJIT_OP_core_Phi) {
         static const char *const reps[] = {
             [_PyJIT_REP_SCALED] = "scaled", [_PyJIT_REP_F64] = "f64",
             [_PyJIT_REP_SIZE] = "size", [_PyJIT_REP_BOOL] = "bool",
@@ -758,6 +781,93 @@ static const _PyJitNumericBinop NUMERIC_BINOPS[ROP_NUMERIC_NB_INPLACE_XOR + 1] =
         .binary_int_admits = 1,
     },
 };
+
+uint16_t
+_PyJitOp_FieldLoadOp(uint16_t field)
+{
+    switch (_PyJit_Fields[field].domain) {
+        case _PyJIT_DOMAIN_FRAME_SLOT: return _PyJIT_OP_frame_LoadSlot;
+        case _PyJIT_DOMAIN_FRAME_HDR:  return _PyJIT_OP_frame_LoadHdr;
+        case _PyJIT_DOMAIN_THREAD:     return _PyJIT_OP_thread_Load;
+        case _PyJIT_DOMAIN_CACHE:      return _PyJIT_OP_cache_Load;
+        default:                       return _PyJIT_OP_obj_LoadField;
+    }
+}
+
+uint16_t
+_PyJitOp_FieldStoreOp(uint16_t field)
+{
+    switch (_PyJit_Fields[field].domain) {
+        case _PyJIT_DOMAIN_FRAME_SLOT: return _PyJIT_OP_frame_WriteSlot;
+        case _PyJIT_DOMAIN_FRAME_HDR:  return _PyJIT_OP_frame_WriteHdr;
+        case _PyJIT_DOMAIN_THREAD:     return _PyJIT_OP_thread_Write;
+        case _PyJIT_DOMAIN_CACHE:      return _PyJIT_OP_cache_Store;
+        default:                       return _PyJIT_OP_obj_StoreField;
+    }
+}
+
+uint16_t
+_PyJitOp_FieldInitOp(uint16_t field)
+{
+    switch (_PyJit_Fields[field].domain) {
+        case _PyJIT_DOMAIN_FRAME_SLOT: return _PyJIT_OP_frame_WriteSlot;
+        case _PyJIT_DOMAIN_FRAME_HDR:  return _PyJIT_OP_frame_InitHdr;
+        case _PyJIT_DOMAIN_THREAD:     return _PyJIT_OP_thread_Write;
+        case _PyJIT_DOMAIN_CACHE:      return _PyJIT_OP_cache_Store;
+        default:                       return _PyJIT_OP_obj_InitField;
+    }
+}
+
+int
+_PyJitIR_MemAccess(const _PyJitIR *ir, _PyJitRef k, _PyJitMemAccess *out)
+{
+    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    uint8_t kind = info->mem_kind;
+    if (kind != _PyJIT_MEMKIND_FIELD && kind != _PyJIT_MEMKIND_RAW) {
+        return 0;
+    }
+    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+    out->role = info->mem_role;
+    out->kind = kind;
+    out->keeper = ins->keeper;
+    out->base = args[0];
+    if (kind == _PyJIT_MEMKIND_RAW) {
+        out->width = info->mem_width;
+        out->is_signed = 0;
+        out->field = _PyJIT_FIELD_COUNT;
+        out->index = _PyJIT_NO_REF;
+        out->value = info->mem_role == _PyJIT_MEM_LOAD ? _PyJIT_NO_REF : args[1];
+        out->owned = info->mem_role == _PyJIT_MEM_LOAD
+            ? (ins->own == _PyJIT_OWN_OWNED)
+            : (ins->op == _PyJIT_OP_mem_Store64 && ins->own == _PyJIT_OWN_OWNED);
+        out->offset = ins->imm;
+        return 1;
+    }
+    const _PyJitFieldInfo *f = &_PyJit_Fields[ins->field];
+    int indexed = ins->nargs == info->nargs + 1;
+    out->field = ins->field;
+    out->index = indexed ? args[1] : _PyJIT_NO_REF;
+    out->value = info->mem_role == _PyJIT_MEM_LOAD
+        ? _PyJIT_NO_REF : args[ins->nargs - 1];
+    out->is_signed = f->is_signed;
+    out->owned = info->mem_role == _PyJIT_MEM_LOAD
+        ? (ins->own == _PyJIT_OWN_OWNED) : f->owned;
+    if (f->shape == _PyJIT_SHAPE_SCALAR) {
+        out->width = f->size;
+        out->offset = f->offset;
+    }
+    else if (!indexed && ins->imm < 0) {
+        out->width = f->shape == _PyJIT_SHAPE_INLINE ? 0 : 8;
+        out->offset = f->offset;
+    }
+    else {
+        int64_t base_off = f->shape == _PyJIT_SHAPE_INLINE ? f->offset : 0;
+        out->width = f->size;
+        out->offset = indexed ? base_off : base_off + ins->imm * (int64_t)f->size;
+    }
+    return 1;
+}
 
 const _PyJitNumericBinop *
 _PyJit_NumericBinopInfo(int nb_op)

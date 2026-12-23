@@ -40,7 +40,7 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
         const _PyJitRef *args = _PyJitIR_Operands(ir, &proto);
         _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
         for (int i = 0; i < proto.nargs; i++) {
-            int back = proto.op == _PyJIT_OP_trace_Phi && i == 1;
+            int back = proto.op == _PyJIT_OP_core_Phi && i == 1;
             nargs[i] = back ? 0 : to[args[i]];
         }
         if (proto.keeper != _PyJIT_NO_REF) {
@@ -88,8 +88,8 @@ replay(const _PyJitIR *ir, unsigned passes, _PyTraceOptStats *stats)
         }
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op == _PyJIT_OP_trace_Phi) {
-            _PyJitIR_SetPhiBack(out, to[k], to[_PyJitV_trace_Phi_of(ir, k).back]);
+        if (ir->ins[k].op == _PyJIT_OP_core_Phi) {
+            _PyJitIR_SetPhiBack(out, to[k], to[_PyJitV_core_Phi_of(ir, k).back]);
         }
     }
     *stats = em->stats;
@@ -117,9 +117,7 @@ static PyObject *
 describe_ins(const _PyJitIR *ir, uint32_t k)
 {
     const _PyJitIns *ins = &ir->ins[k];
-    int field_op = ins->op == _PyJIT_OP_obj_LoadField ||
-                   ins->op == _PyJIT_OP_obj_StoreField ||
-                   ins->op == _PyJIT_OP_obj_InitField;
+    int field_op = _PyJitOp_IsFieldOp(ins->op);
     PyObject *args = refs_tuple(_PyJitIR_Operands(ir, ins), ins->nargs);
     if (args == NULL) {
         return NULL;
@@ -607,12 +605,12 @@ static PyObject *
 view_dict(const _PyJitIR *ir, uint32_t k, const char *name)
 {
 #define NO_REF_AS_MINUS(r) ((r) == _PyJIT_NO_REF ? -1 : (long long)(r))
-    if (strcmp(name, "trace.Const") == 0) {
-        _PyJitV_trace_Const v = _PyJitV_trace_Const_of(ir, k);
+    if (strcmp(name, "core.Const") == 0) {
+        _PyJitV_core_Const v = _PyJitV_core_Const_of(ir, k);
         return Py_BuildValue("{s:L}", "value", (long long)v.value);
     }
-    if (strcmp(name, "trace.Phi") == 0) {
-        _PyJitV_trace_Phi v = _PyJitV_trace_Phi_of(ir, k);
+    if (strcmp(name, "core.Phi") == 0) {
+        _PyJitV_core_Phi v = _PyJitV_core_Phi_of(ir, k);
         return Py_BuildValue("{s:L,s:L}", "entry", NO_REF_AS_MINUS(v.entry), "back",
                              NO_REF_AS_MINUS(v.back));
     }
@@ -632,6 +630,19 @@ view_dict(const _PyJitIR *ir, uint32_t k, const char *name)
         return Py_BuildValue("{s:L,s:L,s:L,s:s,s:L}", "obj", NO_REF_AS_MINUS(v.obj), "index",
                              NO_REF_AS_MINUS(v.index), "value", NO_REF_AS_MINUS(v.value),
                              "field", _PyJit_Fields[v.field].name, "at", (long long)v.at);
+    }
+    if (strcmp(name, "frame.LoadSlot") == 0) {
+        _PyJitV_frame_LoadSlot v = _PyJitV_frame_LoadSlot_of(ir, k);
+        return Py_BuildValue("{s:L,s:L,s:L}", "frame", NO_REF_AS_MINUS(v.frame),
+                             "index", NO_REF_AS_MINUS(v.index),
+                             "slot", (long long)v.slot);
+    }
+    if (strcmp(name, "frame.WriteSlot") == 0) {
+        _PyJitV_frame_WriteSlot v = _PyJitV_frame_WriteSlot_of(ir, k);
+        return Py_BuildValue("{s:L,s:L,s:L,s:L}", "frame", NO_REF_AS_MINUS(v.frame),
+                             "index", NO_REF_AS_MINUS(v.index),
+                             "value", NO_REF_AS_MINUS(v.value),
+                             "slot", (long long)v.slot);
     }
 #undef NO_REF_AS_MINUS
     PyErr_Format(PyExc_ValueError, "no view hook for %s", name);

@@ -159,7 +159,7 @@ owner(const _PyJitIR *ir, _PyJitRef v)
 static int64_t
 home_slot(const pass_check *pc, _PyJitRef v)
 {
-    if (pc->ir->ins[v].op != _PyJIT_OP_obj_LoadField) {
+    if (pc->ir->ins[v].op != _PyJIT_OP_frame_LoadSlot) {
         return -1;
     }
     return _PyJitFrameKeys_FieldKey(&pc->fk, pc->ir, v);
@@ -456,8 +456,8 @@ check_elided(pass_check *pc, const _PyTraceElided *e, uint32_t k)
                     k, cond);
     }
     const _PyJitIns *c = &ir->ins[cond];
-    if (c->op == _PyJIT_OP_trace_Const) {
-        if ((_PyJitV_trace_Const_in(ir, c).value != 0) != e->want) {
+    if (c->op == _PyJIT_OP_core_Const) {
+        if ((_PyJitV_core_Const_in(ir, c).value != 0) != e->want) {
             return fail(pc->msg, pc->size, "%%%u: an elided guard fails: %%%u is constant",
                         k, cond);
         }
@@ -527,10 +527,11 @@ check_home_requires(pass_check *pc, uint32_t k)
             _PyJitV_obj_AddressAt at = _PyJitV_obj_AddressAt_of(ir, a);
             const _PyJitIns *base = &ir->ins[at.obj];
             const _PyJitIns *off = &ir->ins[at.offset];
-            if (base->op == _PyJIT_OP_obj_LoadField && base->field == _PyJIT_FIELD_Frame_slots &&
-                off->op == _PyJIT_OP_trace_Const) {
-                int64_t key = _PyJitFrameKeys_Key(&pc->fk, ir, _PyJitV_obj_LoadField_of(ir, at.obj).obj,
-                                        _PyJitV_trace_Const_in(ir, off).value /
+            if (base->op == _PyJIT_OP_frame_SlotAddr &&
+                off->op == _PyJIT_OP_core_Const) {
+                int64_t key = _PyJitFrameKeys_Key(&pc->fk, ir,
+                                        _PyJitV_frame_SlotAddr_of(ir, at.obj).frame,
+                                        _PyJitV_core_Const_in(ir, off).value /
                                         (int64_t)sizeof(PyValue));
                 v = key < 0 ? _PyJIT_NO_REF : pc->slot_value[key];
             }
@@ -572,11 +573,8 @@ track_slots(pass_check *pc, uint32_t k)
     if (key < 0) {
         return;
     }
-    if (ins->op == _PyJIT_OP_obj_StoreField) {
-        pc->slot_value[key] = _PyJitV_obj_StoreField_of(ir, k).value;
-    }
-    else if (ins->op == _PyJIT_OP_obj_InitField) {
-        pc->slot_value[key] = _PyJitV_obj_InitField_of(ir, k).value;
+    if (ins->op == _PyJIT_OP_frame_WriteSlot) {
+        pc->slot_value[key] = _PyJitIR_StoredValue(ir, k);
     }
     else if (owner(ir, k)) {
         pc->slot_value[key] = (_PyJitRef)k;
@@ -659,11 +657,11 @@ release_callable_owner(pass_check *pc, uint32_t k)
         return;
     }
     _PyJitV_obj_AddressAt at = _PyJitV_obj_AddressAt_in(ir, home);
-    if (ir->ins[at.offset].op != _PyJIT_OP_trace_Const) {
+    if (ir->ins[at.offset].op != _PyJIT_OP_core_Const) {
         return;
     }
     int64_t key = _PyJitFrameKeys_Key(&pc->fk, ir, r.f,
-                            _PyJitV_trace_Const_of(ir, at.offset).value / (int64_t)sizeof(PyValue));
+                            _PyJitV_core_Const_of(ir, at.offset).value / (int64_t)sizeof(PyValue));
     _PyJitRef v = key < 0 ? _PyJIT_NO_REF : pc->slot_value[key];
     if (v != _PyJIT_NO_REF && owner(ir, v) && pc->live[v]) {
         pc->live[v] = 0;
@@ -681,13 +679,15 @@ check_old_value(pass_check *pc, uint32_t k)
 {
     const _PyJitIR *ir = pc->ir;
     const _PyJitIns *ins = &ir->ins[k];
-    if (ins->op != _PyJIT_OP_obj_StoreField || ins->keeper == _PyJIT_NO_REF ||
+    if ((ins->op != _PyJIT_OP_obj_StoreField && ins->op != _PyJIT_OP_frame_WriteSlot) ||
+        ins->keeper == _PyJIT_NO_REF ||
         ins->own != _PyJIT_OWN_OWNED) {
         return 0;
     }
     _PyJitRef v = ins->keeper;
     const _PyJitIns *load = &ir->ins[v];
-    if (v < k && load->op == _PyJIT_OP_obj_LoadField && load->rep == _PyJIT_REP_WORD &&
+    if (v < k && _PyJitOp_IsFieldOp(load->op) && _PyJitOp_IsLoad(load->op) &&
+        load->rep == _PyJIT_REP_WORD &&
         load->own != _PyJIT_OWN_OWNED && ins->rep == _PyJIT_REP_WORD) {
         _PyTraceAccess a = _PyJitIR_Access(ir, v), b = _PyJitIR_Access(ir, k);
         if (a.field == b.field && a.obj == b.obj && a.index == b.index && a.at == b.at &&
@@ -704,7 +704,7 @@ check_pass_ins(pass_check *pc, uint32_t k)
 {
     const _PyJitIR *ir = pc->ir;
     const _PyJitIns *ins = &ir->ins[k];
-    int phi = ins->op == _PyJIT_OP_trace_Phi;
+    int phi = ins->op == _PyJIT_OP_core_Phi;
     if (check_old_value(pc, k) < 0) {
         return -1;
     }
@@ -772,15 +772,15 @@ check_pass_ins(pass_check *pc, uint32_t k)
         hold(pc, k);
     }
     track_slots(pc, k);
-    if (ins->op == _PyJIT_OP_trace_Guard) {
-        _PyJitRef cond = _PyJitV_trace_Guard_in(ir, ins).cond;
+    if (ins->op == _PyJIT_OP_core_Guard) {
+        _PyJitRef cond = _PyJitV_core_Guard_in(ir, ins).cond;
         const _PyJitIns *c = &ir->ins[cond];
         pc->guarded[cond] |= 1;
         /* A guard that b is false tests arith.Eq(b, 0) */
         if (c->op == _PyJIT_OP_arith_Eq) {
             _PyJitV_arith_Eq eq = _PyJitV_arith_Eq_in(ir, c);
-            if (ir->ins[eq.b].op == _PyJIT_OP_trace_Const &&
-                _PyJitV_trace_Const_of(ir, eq.b).value == 0 &&
+            if (ir->ins[eq.b].op == _PyJIT_OP_core_Const &&
+                _PyJitV_core_Const_of(ir, eq.b).value == 0 &&
                 ir->ins[eq.a].rep == _PyJIT_REP_BOOL) {
                 pc->guarded[eq.a] |= 2;
             }
@@ -797,8 +797,8 @@ check_backedge(pass_check *pc)
 {
     const _PyJitIR *ir = pc->ir;
     uint32_t end = ir->nins;
-    for (uint32_t p = pc->loop + 1; p < end && ir->ins[p].op == _PyJIT_OP_trace_Phi; p++) {
-        _PyJitRef back = _PyJitV_trace_Phi_of(ir, p).back;
+    for (uint32_t p = pc->loop + 1; p < end && ir->ins[p].op == _PyJIT_OP_core_Phi; p++) {
+        _PyJitRef back = _PyJitV_core_Phi_of(ir, p).back;
         if (check_borrow(pc, back, end) < 0) {
             return -1;
         }

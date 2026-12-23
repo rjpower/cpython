@@ -65,15 +65,15 @@ class TestImmediateKindSchemaParity(unittest.TestCase):
             "obj.LoadField": IK.FIELD_AT,
             "obj.StoreField": IK.FIELD_AT,
             "obj.InitField": IK.FIELD_AT,
-            "trace.Phi": IK.PHI_FLAGS,
+            "core.Phi": IK.PHI_FLAGS,
             "trace.Flush": IK.FLUSH_WINDOW,
-            "trace.Slot": IK.STACK_SLOT_SIZE,
+            "core.Slot": IK.STACK_SLOT_SIZE,
             "trace.Arg": IK.KERNEL_INDEX,
             "trace.Result": IK.KERNEL_INDEX,
             "own.Close": IK.CLOSE_FLAGS,
-            "trace.Const": IK.CONSTANT_BITS,
-            "trace.TplLoad": IK.TEMPLATE_SLOT,
-            "trace.TplStore": IK.TEMPLATE_SLOT,
+            "core.Const": IK.CONSTANT_BITS,
+            "tpl.Load": IK.TEMPLATE_SLOT,
+            "tpl.Store": IK.TEMPLATE_SLOT,
             "frame.Allocate": IK.FRAME_SKIP,
             "mem.Load64": IK.BYTE_OFFSET,
             "mem.Store64": IK.BYTE_OFFSET,
@@ -117,8 +117,8 @@ class TestImmediateKindSchemaParity(unittest.TestCase):
 
         # Exact gap closure: every builder-imm op + own.Close == total HAS_IMM ops.
         self.assertEqual(has_imm_count, builder_imm_count + 1)
-        self.assertEqual(builder_imm_count, 243)
-        self.assertEqual(has_imm_count, 244)
+        self.assertEqual(builder_imm_count, 252)
+        self.assertEqual(has_imm_count, 253)
 
     def test_generated_legality_bitsets_and_opinfo_fields_match_schema(self):
         h_text = GEN_OPS_H.read_text()
@@ -217,27 +217,27 @@ class TestValidatedTraitSetsAndUnloweredOps(unittest.TestCase):
         base = dict(self.rjo.HANDWRITTEN_TRAIT_SETS)
 
         # METHOD_ONLY overlapping METHOD_FORBIDDEN.
-        bad1 = dict(base, METHOD_FORBIDDEN_OPS=base["METHOD_FORBIDDEN_OPS"] | {"trace.TplLoad"})
+        bad1 = dict(base, METHOD_FORBIDDEN_OPS=base["METHOD_FORBIDDEN_OPS"] | {"tpl.Load"})
         with self.assertRaisesRegex(self.rjo.ContractError, "contradictory METHOD_ONLY_OPS"):
             self.rjo.check_trait_sets(self.entries, trait_sets=bad1)
 
         # INLINE_CASES containing a single-case op.
-        bad2 = dict(base, INLINE_CASES_OPS=base["INLINE_CASES_OPS"] | {"trace.Const"})
+        bad2 = dict(base, INLINE_CASES_OPS=base["INLINE_CASES_OPS"] | {"core.Const"})
         with self.assertRaisesRegex(self.rjo.ContractError, "INLINE_CASES_OPS"):
             self.rjo.check_trait_sets(self.entries, trait_sets=bad2)
 
         # RC_OPS containing a non-own op.
-        bad3 = dict(base, RC_OPS=base["RC_OPS"] | {"trace.Const"})
+        bad3 = dict(base, RC_OPS=base["RC_OPS"] | {"core.Const"})
         with self.assertRaisesRegex(self.rjo.ContractError, "RC_OPS"):
             self.rjo.check_trait_sets(self.entries, trait_sets=bad3)
 
         # LINK_WRITER_OPS containing a non-writing op.
-        bad4 = dict(base, LINK_WRITER_OPS=base["LINK_WRITER_OPS"] | {"trace.Const"})
+        bad4 = dict(base, LINK_WRITER_OPS=base["LINK_WRITER_OPS"] | {"core.Const"})
         with self.assertRaisesRegex(self.rjo.ContractError, "LINK_WRITER_OPS"):
             self.rjo.check_trait_sets(self.entries, trait_sets=bad4)
 
         # PINNED_OPS missing from DCE_ROOT_OPS.
-        bad5 = dict(base, DCE_ROOT_OPS=base["DCE_ROOT_OPS"] - {"trace.Frame"})
+        bad5 = dict(base, DCE_ROOT_OPS=base["DCE_ROOT_OPS"] - {"core.Frame"})
         with self.assertRaisesRegex(self.rjo.ContractError, "PINNED_OPS"):
             self.rjo.check_trait_sets(self.entries, trait_sets=bad5)
 
@@ -264,7 +264,7 @@ class TestValidatedTraitSetsAndUnloweredOps(unittest.TestCase):
 
         # Stale classification for a lowered op must fail.
         stale = dict(self.rjo.UNLOWERED_OPS)
-        stale["trace.Const"] = UR.TRANSFER_ROW
+        stale["core.Const"] = UR.TRANSFER_ROW
         with self.assertRaisesRegex(self.rjo.ContractError, "stale UNLOWERED_OPS"):
             self.rjo.check_unlowered_ops(self.entries, self.refused, allowlist=stale)
 
@@ -421,7 +421,7 @@ class TestJitUseIterKeeperCoverage(unittest.TestCase):
         # %2: borrowed load of List.items[0] (NOT a DCE root; ZERO operand uses,
         #     referenced SOLELY as ins->keeper of %3!)
         # %3: borrowed load of List.items[1] with keeper=%2
-        # %4: trace.Const 42
+        # %4: core.Const 42
         # %5: dead arith.Add %4, %4 (must be removed by DCE)
         # %6: trace.Result %3 #0
         # %7: trace.Return
@@ -432,7 +432,7 @@ class TestJitUseIterKeeperCoverage(unittest.TestCase):
               own="borrowed", imm=0, keeper=0),                          # 2 (keeper-only!)
             I("obj.LoadField", 1, field="List.items", rep="word",
               own="borrowed", imm=1, keeper=2),                          # 3
-            I("trace.Const", rep="i64", imm=42),                         # 4
+            I("core.Const", rep="i64", imm=42),                         # 4
             I("arith.Add", 4, 4, rep="i64"),                             # 5 (dead)
             I("trace.Result", 3, imm=0),                                 # 6
             I("trace.Return"),                                           # 7

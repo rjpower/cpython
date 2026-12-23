@@ -65,7 +65,8 @@ _PyTraceRoots_Add(_PyTraceRoots *r, uint32_t k)
             r->object[k] = v < k ? r->object[v] : (_PyJitRef)k;
             break;
         }
-        case _PyJIT_OP_obj_StoreField: {
+        case _PyJIT_OP_obj_StoreField:
+        case _PyJIT_OP_frame_WriteSlot: {
             /* The old owner whose word is a known load. */
             _PyJitRef v = ir->ins[k].keeper;
             if (v < k && ir->ins[k].rep == _PyJIT_REP_WORD &&
@@ -157,7 +158,7 @@ _PyTraceDefUse_Build(_PyTraceDefUse *du, const _PyJitIR *ir)
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
         const _PyJitIns *ins = &ir->ins[k];
-        int is_phi = (ins->op == _PyJIT_OP_trace_Phi);
+        int is_phi = (ins->op == _PyJIT_OP_core_Phi);
         _PyJitUseIter_Init(&uit, ir, k);
         while (_PyJitUseIter_Next(&uit, &iu)) {
             _PyTrace_Work.visits++;
@@ -340,7 +341,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
             return key_append(w, a.field, KEY_IMM, a.obj, a.at, k);
         }
         _PyJitRef root = _PyJitIR_ObjectRoot(w->ir, ma.base);
-        if (root < w->ir->nins && w->ir->ins[root].op == _PyJIT_OP_trace_Slot) {
+        if (root < w->ir->nins && w->ir->ins[root].op == _PyJIT_OP_core_Slot) {
             return 0;
         }
         if (list_append(w->ir->zone, &w->raw_writes, k) < 0) {
@@ -352,12 +353,7 @@ _PyTraceWrites_Add(_PyTraceWrites *w, uint32_t k)
         if (_PyJitIR_ClassifyRawAccess(w->ir, &ma, k) == _PyJIT_RAWMEM_DATA_BUF) {
             return 0;
         }
-        int may_be_frame = (root >= w->ir->nins ||
-                            w->ir->ins[root].op == _PyJIT_OP_trace_Arg ||
-                            w->ir->ins[root].op == _PyJIT_OP_frame_Materialize ||
-                            (w->ir->ins[root].op == _PyJIT_OP_obj_LoadField &&
-                             (w->ir->ins[root].field == _PyJIT_FIELD_Frame_previous ||
-                              w->ir->ins[root].field == _PyJIT_FIELD_Thread_current_frame)));
+        int may_be_frame = _PyJitIR_RawStoreMayTouchFrameSlots(w->ir, ins);
         for (uint16_t f = 0; f < _PyJIT_FIELD_COUNT; f++) {
             if (_PyJitField_IsImmutable(f)) {
                 continue;
@@ -524,7 +520,7 @@ _PyTraceWrites_MemBetween(const _PyTraceWrites *w, const _PyJitMemAccess *ma, ui
         _PyTraceAccess a = _PyJitIR_Access(w->ir, ins);
         return _PyTraceWrites_Between(w, &a, from, to, loop, removed);
     }
-    if (ma->base < w->ir->nins && w->ir->ins[ma->base].op == _PyJIT_OP_trace_Slot) {
+    if (ma->base < w->ir->nins && w->ir->ins[ma->base].op == _PyJIT_OP_core_Slot) {
         return UINT32_MAX;
     }
     int rclass = _PyJitIR_ClassifyRawAccess(w->ir, ma, ins);

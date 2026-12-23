@@ -227,12 +227,12 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     /* arith.SameBool(const 1, x) or (x, const 1) guarded true proves x true */
     if (c->op == _PyJIT_OP_arith_SameBool) {
         _PyJitV_arith_SameBool sb = _PyJitV_arith_SameBool_in(ir, c);
-        if (ir->ins[sb.a].op == _PyJIT_OP_trace_Const &&
-            _PyJitV_trace_Const_of(ir, sb.a).value != 0) {
+        if (ir->ins[sb.a].op == _PyJIT_OP_core_Const &&
+            _PyJitV_core_Const_of(ir, sb.a).value != 0) {
             guarded(f, sb.b, k);
         }
-        else if (ir->ins[sb.b].op == _PyJIT_OP_trace_Const &&
-                 _PyJitV_trace_Const_of(ir, sb.b).value != 0) {
+        else if (ir->ins[sb.b].op == _PyJIT_OP_core_Const &&
+                 _PyJitV_core_Const_of(ir, sb.b).value != 0) {
             guarded(f, sb.a, k);
         }
         return;
@@ -241,12 +241,12 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     if (c->op == _PyJIT_OP_arith_Ne) {
         _PyJitV_arith_Ne ne = _PyJitV_arith_Ne_in(ir, c);
         const _PyJitIns *na = &ir->ins[ne.a], *nb = &ir->ins[ne.b];
-        if (na->rep == _PyJIT_REP_WORD && nb->op == _PyJIT_OP_trace_Const &&
-            _PyJitV_trace_Const_in(ir, nb).value == 0) {
+        if (na->rep == _PyJIT_REP_WORD && nb->op == _PyJIT_OP_core_Const &&
+            _PyJitV_core_Const_in(ir, nb).value == 0) {
             establish(f, ne.a, _PyJIT_FACT_PRESENT, NULL, k);
         }
-        else if (nb->rep == _PyJIT_REP_WORD && na->op == _PyJIT_OP_trace_Const &&
-                 _PyJitV_trace_Const_in(ir, na).value == 0) {
+        else if (nb->rep == _PyJIT_REP_WORD && na->op == _PyJIT_OP_core_Const &&
+                 _PyJitV_core_Const_in(ir, na).value == 0) {
             establish(f, ne.b, _PyJIT_FACT_PRESENT, NULL, k);
         }
         return;
@@ -257,39 +257,39 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     _PyJitV_arith_Eq eq = _PyJitV_arith_Eq_in(ir, c);
     const _PyJitIns *a = &ir->ins[eq.a], *b = &ir->ins[eq.b];
     /* arith.Eq(b, 0) of a Bool: b is false; if b is SameBool(0, x), x is true */
-    if (b->op == _PyJIT_OP_trace_Const && _PyJitV_trace_Const_in(ir, b).value == 0 &&
+    if (b->op == _PyJIT_OP_core_Const && _PyJitV_core_Const_in(ir, b).value == 0 &&
         a->rep == _PyJIT_REP_BOOL) {
         establish_truth(f, eq.a, 0, k);
         if (a->op == _PyJIT_OP_arith_SameBool) {
             _PyJitV_arith_SameBool sb = _PyJitV_arith_SameBool_in(ir, a);
-            if (ir->ins[sb.a].op == _PyJIT_OP_trace_Const &&
-                _PyJitV_trace_Const_of(ir, sb.a).value == 0) {
+            if (ir->ins[sb.a].op == _PyJIT_OP_core_Const &&
+                _PyJitV_core_Const_of(ir, sb.a).value == 0) {
                 guarded(f, sb.b, k);
             }
-            else if (ir->ins[sb.b].op == _PyJIT_OP_trace_Const &&
-                     _PyJitV_trace_Const_of(ir, sb.b).value == 0) {
+            else if (ir->ins[sb.b].op == _PyJIT_OP_core_Const &&
+                     _PyJitV_core_Const_of(ir, sb.b).value == 0) {
                 guarded(f, sb.a, k);
             }
         }
         return;
     }
     /* arith.Eq(word, const_word): the word has the constant's facts */
-    if (a->rep == _PyJIT_REP_WORD && b->op == _PyJIT_OP_trace_Const &&
+    if (a->rep == _PyJIT_REP_WORD && b->op == _PyJIT_OP_core_Const &&
         b->rep == _PyJIT_REP_WORD) {
-        word_facts_on(f, eq.a, (uint64_t)_PyJitV_trace_Const_in(ir, b).value, k);
+        word_facts_on(f, eq.a, (uint64_t)_PyJitV_core_Const_in(ir, b).value, k);
         return;
     }
-    if (b->rep == _PyJIT_REP_WORD && a->op == _PyJIT_OP_trace_Const &&
+    if (b->rep == _PyJIT_REP_WORD && a->op == _PyJIT_OP_core_Const &&
         a->rep == _PyJIT_REP_WORD) {
-        word_facts_on(f, eq.b, (uint64_t)_PyJitV_trace_Const_in(ir, a).value, k);
+        word_facts_on(f, eq.b, (uint64_t)_PyJitV_core_Const_in(ir, a).value, k);
         return;
     }
     /* obj.IsExact(v, T) of a static type T: v's Object.type is T, which
      * only __class__ assignment rewrites, and a static type refuses it */
     if (a->op == _PyJIT_OP_obj_LoadField && a->field == _PyJIT_FIELD_Object_type &&
-        a->nargs == 1 && b->op == _PyJIT_OP_trace_Const &&
-        _PyJitV_trace_Const_in(ir, b).value != 0) {
-        PyTypeObject *type = (PyTypeObject *)(uintptr_t)_PyJitV_trace_Const_in(ir, b).value;
+        a->nargs == 1 && b->op == _PyJIT_OP_core_Const &&
+        _PyJitV_core_Const_in(ir, b).value != 0) {
+        PyTypeObject *type = (PyTypeObject *)(uintptr_t)_PyJitV_core_Const_in(ir, b).value;
         if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
             _PyJitRef obj_ref = _PyJitV_obj_LoadField_of(ir, eq.a).obj;
             establish(f, obj_ref, _PyJIT_FACT_EXACT, type, k);
@@ -303,9 +303,9 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
      * PyTypeObject identity is pinned to tv, so immutable init fields like
      * Type.basicsize can be folded to compile-time immediates. */
     if (a->op == _PyJIT_OP_obj_LoadField && a->field == _PyJIT_FIELD_Type_version &&
-        a->nargs == 1 && b->op == _PyJIT_OP_trace_Const)
+        a->nargs == 1 && b->op == _PyJIT_OP_core_Const)
     {
-        int64_t tv = _PyJitV_trace_Const_in(ir, b).value;
+        int64_t tv = _PyJitV_core_Const_in(ir, b).value;
         if (tv > 0 && tv <= UINT32_MAX) {
             _PyJitRef tp_ref = _PyJitV_obj_LoadField_of(ir, eq.a).obj;
             _PyJitFactRoot *tr = &f->of[f->root[tp_ref]];
@@ -316,9 +316,9 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         }
     }
     else if (b->op == _PyJIT_OP_obj_LoadField && b->field == _PyJIT_FIELD_Type_version &&
-             b->nargs == 1 && a->op == _PyJIT_OP_trace_Const)
+             b->nargs == 1 && a->op == _PyJIT_OP_core_Const)
     {
-        int64_t tv = _PyJitV_trace_Const_in(ir, a).value;
+        int64_t tv = _PyJitV_core_Const_in(ir, a).value;
         if (tv > 0 && tv <= UINT32_MAX) {
             _PyJitRef tp_ref = _PyJitV_obj_LoadField_of(ir, eq.b).obj;
             _PyJitFactRoot *tr = &f->of[f->root[tp_ref]];
@@ -371,6 +371,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             f->root[k] = f->root[_PyJitV_own_Dup_of(ir, k).value];
             return 0;
         case _PyJIT_OP_obj_StoreField:
+        case _PyJIT_OP_frame_WriteSlot:
             /* The old owner of a store whose field held a known load is
              * that load's word (_PyJitIR_Verify() checks the claim) */
             if (ins->keeper < k && ins->rep == _PyJIT_REP_WORD &&
@@ -378,8 +379,8 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
                 f->root[k] = f->root[ins->keeper];
             }
             break;
-        case _PyJIT_OP_trace_Const: {
-            int64_t value = _PyJitV_trace_Const_of(ir, k).value;
+        case _PyJIT_OP_core_Const: {
+            int64_t value = _PyJitV_core_Const_of(ir, k).value;
             if (ins->rep == _PyJIT_REP_WORD) {
                 word_facts(f, k, (uint64_t)value);
             }
@@ -401,14 +402,14 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
         case _PyJIT_OP_trace_Loop:
             f->loop = k;
             return 0;
-        case _PyJIT_OP_trace_Phi: {
+        case _PyJIT_OP_core_Phi: {
             /* Its entry value's tag class, which all of its facts hold by
              * trace.Loop, and which the back value must have (the compiler
              * guards it): a class and what it implies, an inline number;
              * and not NaN where a double phi claims it (its `not_nan`, which
              * the compiler sets on the double phis it selects: the entry's
              * unbox and FloatWord's guard on the back value prove it) */
-            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(ir, k);
             _PyJitFactSet entry = f->of[f->root[phi.entry]].facts &
                                     (CLASSES | _PyJIT_FACT_BIT(_PyJIT_FACT_INLINE_NUMBER));
             if (phi.not_nan) {
@@ -425,8 +426,8 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             }
             return 0;
         }
-        case _PyJIT_OP_trace_Guard:
-            guarded(f, _PyJitV_trace_Guard_of(ir, k).cond, k);
+        case _PyJIT_OP_core_Guard:
+            guarded(f, _PyJitV_core_Guard_of(ir, k).cond, k);
             return 0;
         case _PyJIT_OP_val_FromObject: {
             /* The word of a new object (an allocator's case 0) has no tag:
@@ -750,7 +751,7 @@ verify_phi(const _PyJitFacts *f, uint32_t p, char *msg, size_t size)
             at_header |= _PyJIT_FACT_BIT(b);
         }
     }
-    _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(f->ir, p);
+    _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(f->ir, p);
     _PyJitRef back = phi.back;
     if (phi.not_nan &&
         !_PyJitFacts_Has(f, phi.entry, _PyJIT_FACT_BIT(_PyJIT_FACT_NOT_NAN), p)) {
@@ -810,11 +811,11 @@ verify_claims(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
                                                              : "where it is spent");
         }
     }
-    if (ins->op == _PyJIT_OP_trace_Phi && ins->own == _PyJIT_OWN_UNCOUNTED) {
+    if (ins->op == _PyJIT_OP_core_Phi && ins->own == _PyJIT_OWN_UNCOUNTED) {
         if (!claim_holds(f, k, k + 1)) {
             return claim_fails(msg, size, k, k, "at the loop's head");
         }
-        _PyJitRef back = _PyJitV_trace_Phi_in(ir, ins).back;
+        _PyJitRef back = _PyJitV_core_Phi_in(ir, ins).back;
         if (!proven_uncounted(f, back, f->n)) {
             return claim_fails(msg, size, k, back, "as the phi's back value");
         }
@@ -849,7 +850,7 @@ _PyJitFacts_Verify(const _PyJitFacts *f, char *msg, size_t size)
         if (!ir->kernel && verify_requires(f, k, msg, size) < 0) {
             return -1;
         }
-        if (ins->op == _PyJIT_OP_trace_Phi && verify_phi(f, k, msg, size) < 0) {
+        if (ins->op == _PyJIT_OP_core_Phi && verify_phi(f, k, msg, size) < 0) {
             return -1;
         }
         if (verify_claims(f, k, msg, size) < 0) {

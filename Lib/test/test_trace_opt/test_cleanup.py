@@ -248,15 +248,15 @@ class Stage3CleanupTests(unittest.TestCase):
             I("trace.Arg", imm=1, rep="word", own="uncounted"),         # 1: idx
             I("obj.UnicodeAsciiChar", 0, 1, own="borrowed"),            # 2
             I("val.Present", 2),                                        # 3
-            I("trace.Guard", 3, snap=0),                                # 4
+            I("core.Guard", 3, snap=0),                                # 4
             I("own.Dup", 2, own="owned"),                               # 5
             I("val.IsObject", 5),                                       # 6
-            I("trace.Guard", 6, snap=1),                                # 7
+            I("core.Guard", 6, snap=1),                                # 7
             I("val.AsObject", 5),                                       # 8
             I("obj.LoadField", 8, field="Object.type", imm=-1),         # 9
-            I("trace.Const", imm=str_type, rep="ptr"),                  # 10
+            I("core.Const", imm=str_type, rep="ptr"),                  # 10
             I("arith.Eq", 9, 10),                                       # 11
-            I("trace.Guard", 11, snap=1),                               # 12
+            I("core.Guard", 11, snap=1),                               # 12
             I("own.Close", 5, snap=2),                                  # 13
             I("trace.Return"),                                          # 14
         ]
@@ -269,7 +269,7 @@ class Stage3CleanupTests(unittest.TestCase):
         self.assertNotIn("own.Close", res_ops)
         self.assertNotIn("val.IsObject", res_ops)
         self.assertNotIn("obj.LoadField", res_ops)
-        self.assertEqual(res_ops.count("trace.Guard"), 1)
+        self.assertEqual(res_ops.count("core.Guard"), 1)
 
     def test_ascii_char_and_str1_extern_return_facts(self):
         str_type = id(str)
@@ -279,12 +279,12 @@ class Stage3CleanupTests(unittest.TestCase):
             I("obj.AsciiCharAt", 0, 1, own="borrowed"),                 # 2
             I("own.Dup", 2, own="owned"),                               # 3
             I("val.IsObject", 3),                                       # 4
-            I("trace.Guard", 4, snap=0),                                # 5
+            I("core.Guard", 4, snap=0),                                # 5
             I("val.AsObject", 3),                                       # 6
             I("obj.LoadField", 6, field="Object.type", imm=-1),         # 7
-            I("trace.Const", imm=str_type, rep="ptr"),                  # 8
+            I("core.Const", imm=str_type, rep="ptr"),                  # 8
             I("arith.Eq", 7, 8),                                        # 9
-            I("trace.Guard", 9, snap=0),                                # 10
+            I("core.Guard", 9, snap=0),                                # 10
             I("own.Close", 3, snap=1),                                  # 11
             I("trace.Return"),                                          # 12
         ]
@@ -296,21 +296,21 @@ class Stage3CleanupTests(unittest.TestCase):
         self.assertNotIn("own.Dup", res_ops)
         self.assertNotIn("own.Close", res_ops)
         self.assertNotIn("val.IsObject", res_ops)
-        self.assertNotIn("trace.Guard", res_ops)
+        self.assertNotIn("core.Guard", res_ops)
 
     def test_readonly_dup_close_on_const_keeper_cancels(self):
         # A read-only own.Dup + own.Close on a value borrowed through a
-        # trace.Const pointer cancels when nothing between them can release
+        # core.Const pointer cancels when nothing between them can release
         # objects, and stays intact when an unrelated release intervenes.
         clean = [
-            I("trace.Const", imm=0x1000, rep="ptr"),                    # 0
+            I("core.Const", imm=0x1000, rep="ptr"),                    # 0
             I("obj.LoadField", 0, field="Function.globals"),            # 1
             I("obj.LoadField", 1, field="Dict.keys"),                   # 2
             I("obj.LoadField", 2, field="UnicodeEntry.value",
               own="borrowed", keeper=2),                                # 3
             I("own.Dup", 3, own="owned"),                               # 4
             I("val.IsObject", 4),                                       # 5
-            I("trace.Guard", 5, snap=0),                                # 6
+            I("core.Guard", 5, snap=0),                                # 6
             I("own.Close", 4, snap=1),                                  # 7
             I("trace.Return"),                                          # 8
         ]
@@ -321,10 +321,10 @@ class Stage3CleanupTests(unittest.TestCase):
         self.assertNotIn("own.Close", ops(out))
 
         # With an intervening release (own.Close of an owned arg), a borrowed
-        # trace.Const keeper cannot be assumed alive across the release.
+        # core.Const keeper cannot be assumed alive across the release.
         intervening = [
             I("trace.Arg", imm=0, rep="word", own="owned"),             # 0
-            I("trace.Const", imm=0x1000, rep="ptr"),                    # 1
+            I("core.Const", imm=0x1000, rep="ptr"),                    # 1
             I("obj.LoadField", 1, field="Function.globals"),            # 2
             I("obj.LoadField", 2, field="Dict.keys"),                   # 3
             I("obj.LoadField", 3, field="UnicodeEntry.value",
@@ -332,7 +332,7 @@ class Stage3CleanupTests(unittest.TestCase):
             I("own.Dup", 4, own="owned"),                               # 5
             I("own.Close", 0, snap=0),                                  # 6
             I("val.IsObject", 5),                                       # 7
-            I("trace.Guard", 7, snap=1),                                # 8
+            I("core.Guard", 7, snap=1),                                # 8
             I("own.Close", 5, snap=2),                                  # 9
             I("trace.Return"),                                          # 10
         ]
@@ -347,7 +347,7 @@ class Stage3CleanupTests(unittest.TestCase):
         # survive wholesale runs_python calls for Load CSE.
         ins = [
             I("trace.Arg", imm=0, rep="ptr"),                           # 0: cfunc
-            I("trace.Const", imm=W, rep="word", own="uncounted"),       # 1: int arg
+            I("core.Const", imm=W, rep="word", own="uncounted"),       # 1: int arg
             I("obj.LoadField", 0, field="CFunction.ml"),                # 2
             I("obj.LoadField", 2, field="MethodDef.flags"),             # 3
             I("trace.Flush", imm=0, snap=0),                            # 4

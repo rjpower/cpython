@@ -318,8 +318,8 @@ _PyTraceExpand_GuardFinalizersEmpty(compiler *c, uint16_t snap)
 {
     /* _PyFinalizerQueue_Pending(): a push sets the bit, a drain clears it */
     _PyJitRef breaker = emit_node(
-        c, _PyJitB_obj_LoadField(c->thread, _PyJIT_NO_REF,
-                                   _PyJIT_FIELD_Thread_eval_breaker, -1),
+        c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
+                               _PyJIT_FIELD_Thread_eval_breaker, -1),
         _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c)) {
         return -1;
@@ -459,8 +459,7 @@ release_callable(compiler *c)
         _PyTraceState_BeforeCall(c, _PyJIT_OP_own_ReleaseCallable, &frame, 1) < 0) {
         return -1;
     }
-    _PyJitRef base = emit_node(c, _PyJitB_obj_LoadField(c->act.frame, _PyJIT_NO_REF,
-                                                            _PyJIT_FIELD_Frame_slots, -1),
+    _PyJitRef base = emit_node(c, _PyJitB_frame_SlotAddr(c->act.frame),
                                  _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                                  _PyJIT_NO_SNAP);
     _PyJitRef home = emit_node(
@@ -569,24 +568,24 @@ try_expand_call_op(compiler *c, const _PyJitTplOp *op,
             return failed(c) ? -1 : 1;
         }
     }
-    if (op->op != _PyJIT_OP_trace_CStackOk || c->w.effect ||
+    if (op->op != _PyJIT_OP_core_CStackOk || c->w.effect ||
         !next_is_check_of(c, op->dst))
     {
         return 0;
     }
     if (c->cstack_guard_ins > 0 && c->cstack_guard_ins <= c->ir->nins &&
-        c->ir->ins[c->cstack_guard_ins - 1].op == _PyJIT_OP_trace_CStackOk)
+        c->ir->ins[c->cstack_guard_ins - 1].op == _PyJIT_OP_core_CStackOk)
     {
         c->w.val[op->dst] = konst(c, _PyJIT_REP_BOOL, 1);
         return failed(c) ? -1 : 1;
     }
-    _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(),
+    _PyJitRef ok = emit_node(c, _PyJitB_core_CStackOk(),
                              _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF,
                              _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
     }
-    if (ok < c->ir->nins && c->ir->ins[ok].op == _PyJIT_OP_trace_CStackOk) {
+    if (ok < c->ir->nins && c->ir->ins[ok].op == _PyJIT_OP_core_CStackOk) {
         c->cstack_guard_ins = (uint32_t)ok + 1;
     }
     c->w.val[op->dst] = konst(c, _PyJIT_REP_BOOL, 1);
@@ -679,7 +678,8 @@ _PyTraceExpand_Op(compiler *c, const _PyJitTplOp *op)
             }
             _PyJitRef keeper;
             uint8_t own = _PyTraceExpand_OwnOf(c, op->dst, rep, &keeper);
-            if (own == _PyJIT_OWN_BORROWED && op->op == _PyJIT_OP_obj_LoadField &&
+            if (own == _PyJIT_OWN_BORROWED &&
+                _PyJitOp_IsFieldOp(op->op) && _PyJitOp_IsLoad(op->op) &&
                 rep == _PyJIT_REP_WORD) {
                 keeper = n ? args[0] : _PyTraceState_RealFrame(c);
             }
@@ -764,7 +764,7 @@ static _PyJitRef
 guarded_word(compiler *c, const char *at)
 {
     int64_t w = *(const int64_t *)at;
-    return emit_node(c, _PyJitB_trace_Const(w), _PyJIT_REP_WORD,
+    return emit_node(c, _PyJitB_core_Const(w), _PyJIT_REP_WORD,
                      w == 0 ? _PyJIT_OWN_UNCOUNTED : _PyJIT_OWN_BORROWED, _PyJIT_NO_REF,
                      _PyJIT_NO_SNAP);
 }
@@ -812,8 +812,8 @@ _PyTraceExpand_FbLoad(compiler *c, const _PyJitTplOp *op)
         const _PyJitFieldInfo *f = &_PyJit_Fields[op->aux];
         uint8_t rep = guarded ? _PyJIT_REP_WORD : op->rep;
         c->w.val[op->dst] = emit_node(
-            c, _PyJitB_obj_LoadField(slot, _PyJIT_NO_REF, op->aux,
-                                       f->shape == _PyJIT_SHAPE_SCALAR ? 0 : -1),
+            c, _PyJitB_FieldLoad(slot, _PyJIT_NO_REF, op->aux,
+                                 f->shape == _PyJIT_SHAPE_SCALAR ? 0 : -1),
             rep, rep == _PyJIT_REP_WORD ? _PyJIT_OWN_BORROWED : _PyJIT_OWN_NONE,
             rep == _PyJIT_REP_WORD ? slot : _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         return failed(c) ? -1 : 0;
@@ -885,7 +885,8 @@ trace_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
             op == _PyJIT_OP_val_FloatWord) {
             own = _PyJIT_OWN_UNCOUNTED;
         }
-        else if ((op == _PyJIT_OP_mem_Load64 || op == _PyJIT_OP_obj_LoadField) &&
+        else if ((op == _PyJIT_OP_mem_Load64 ||
+                  (_PyJitOp_IsFieldOp(op) && _PyJitOp_IsLoad(op))) &&
                  nargs >= 1) {
             own = _PyJIT_OWN_BORROWED;
             keeper = args[0];
@@ -1225,12 +1226,11 @@ trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
             ref = _PyJitIR_Operands(ir, ins)[0];
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+        if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
             *out_word = ins->imm;
             return 1;
         }
-        if (ins->op == _PyJIT_OP_obj_LoadField &&
-            ins->field == _PyJIT_FIELD_Frame_slots &&
+        if (ins->op == _PyJIT_OP_frame_LoadSlot &&
             ins->nargs == 1 && ins->imm >= 0 &&
             _PyJitIR_Operands(ir, ins)[0] == c->act.frame &&
             c->act.code != NULL && c->act.code->_co_exec != NULL)
@@ -1266,10 +1266,10 @@ trace_resolve_const_word(compiler *c, _PyJitRef ref, int64_t *out_word)
             }
             PyCodeObject *co = NULL;
             const _PyJitIns *cins = &ir->ins[code_ref];
-            if (cins->op == _PyJIT_OP_trace_Const) {
+            if (cins->op == _PyJIT_OP_core_Const) {
                 co = (PyCodeObject *)(uintptr_t)cins->imm;
             }
-            else if (cins->op == _PyJIT_OP_obj_LoadField &&
+            else if (cins->op == _PyJIT_OP_frame_LoadHdr &&
                      cins->field == _PyJIT_FIELD_Frame_executable &&
                      cins->nargs == 1 &&
                      _PyJitIR_Operands(ir, cins)[0] == c->act.frame) {

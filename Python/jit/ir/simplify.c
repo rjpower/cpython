@@ -209,7 +209,7 @@ _PyJitSimplify_MatchBoolConstCmp(const _PyJitIR *ir, const _PyJitIns *ins,
     const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
     _PyJitRef other = (a[0] == bool_ref) ? a[1]
                     : (a[1] == bool_ref ? a[0] : _PyJIT_NO_REF);
-    if (other >= ir->nins || ir->ins[other].op != _PyJIT_OP_trace_Const) {
+    if (other >= ir->nins || ir->ins[other].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     int64_t imm = ir->ins[other].imm;
@@ -232,33 +232,36 @@ is_nonneg_depth(const _PyJitIR *ir, _PyJitRef r, int depth)
     if (ins->rep == _PyJIT_REP_BOOL) {
         return 1;
     }
+    if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsLoad(ins->op) &&
+        !_PyJitOp_IsFrameSlotLoad(ins->op))
+    {
+        if (ins->field < _PyJIT_FIELD_COUNT) {
+            const _PyJitFieldInfo *fi = &_PyJit_Fields[ins->field];
+            if (fi->size < 8 && !fi->is_signed) {
+                return 1;
+            }
+            switch (ins->field) {
+                case _PyJIT_FIELD_List_size:
+                case _PyJIT_FIELD_Tuple_size:
+                case _PyJIT_FIELD_Unicode_length:
+                case _PyJIT_FIELD_Dict_used:
+                case _PyJIT_FIELD_Set_used:
+                case _PyJIT_FIELD_FrozenSet_used:
+                    return 1;
+                default:
+                    break;
+            }
+        }
+        return 0;
+    }
     switch (ins->op) {
-        case _PyJIT_OP_trace_Const:
+        case _PyJIT_OP_core_Const:
             return (_PyJitRep_IsInt(ins->rep) || ins->rep == _PyJIT_REP_SCALED) &&
                    ins->imm >= 0;
         case _PyJIT_OP_mem_Load8:
         case _PyJIT_OP_mem_Load16:
         case _PyJIT_OP_mem_Load32:
             return 1;
-        case _PyJIT_OP_obj_LoadField:
-            if (ins->field < _PyJIT_FIELD_COUNT) {
-                const _PyJitFieldInfo *fi = &_PyJit_Fields[ins->field];
-                if (fi->size < 8 && !fi->is_signed) {
-                    return 1;
-                }
-                switch (ins->field) {
-                    case _PyJIT_FIELD_List_size:
-                    case _PyJIT_FIELD_Tuple_size:
-                    case _PyJIT_FIELD_Unicode_length:
-                    case _PyJIT_FIELD_Dict_used:
-                    case _PyJIT_FIELD_Set_used:
-                    case _PyJIT_FIELD_FrozenSet_used:
-                        return 1;
-                    default:
-                        break;
-                }
-            }
-            return 0;
         case _PyJIT_OP_arith_AbsChecked:
             return ins->imm == 0;
         case _PyJIT_OP_arith_And:
@@ -285,7 +288,7 @@ is_nonneg_depth(const _PyJitIR *ir, _PyJitRef r, int depth)
         case _PyJIT_OP_arith_ShrU:
             if (ins->nargs == 2) {
                 const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-                if (a[1] < ir->nins && ir->ins[a[1]].op == _PyJIT_OP_trace_Const &&
+                if (a[1] < ir->nins && ir->ins[a[1]].op == _PyJIT_OP_core_Const &&
                     ir->ins[a[1]].imm >= 1 && ir->ins[a[1]].imm <= 63)
                 {
                     return 1;
@@ -307,7 +310,7 @@ is_nonneg_depth(const _PyJitIR *ir, _PyJitRef r, int depth)
                     if (wi->op == _PyJIT_OP_val_FromInlineInt && wi->nargs == 1) {
                         return is_nonneg_depth(ir, _PyJitIR_Operands(ir, wi)[0], depth + 1);
                     }
-                    if (wi->op == _PyJIT_OP_trace_Const && wi->rep == _PyJIT_REP_WORD) {
+                    if (wi->op == _PyJIT_OP_core_Const && wi->rep == _PyJIT_REP_WORD) {
                         PyValueBorrow cv = {.bits = (uint64_t)wi->imm};
                         return PyValue_IsInlineInt(cv) && PyValue_InlineInt64(cv) >= 0;
                     }
@@ -338,7 +341,7 @@ simplify_eval_rewrite_op(const _PyJitIR *ir, const _PyJitRewriteOp *op,
         if (r == _PyJIT_REWRITE_IMM) {
             cv[i] = (uint64_t)op->const_val[i];
         }
-        else if (r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const) {
+        else if (r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const) {
             cv[i] = (uint64_t)ir->ins[r].imm;
         }
         else {
@@ -472,7 +475,7 @@ _PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
             return 1;
         case _PyJIT_REWRITE_CONST:
             if (sink->constant == NULL ||
-                !_pyjit_rewrite_op_allowed(_PyJIT_OP_trace_Const, sink)) {
+                !_pyjit_rewrite_op_allowed(_PyJIT_OP_core_Const, sink)) {
                 return 0;
             }
             if (out_need_ins != NULL) {
@@ -509,7 +512,7 @@ _PyJitSimplify_ValidateRewrite(const _PyJitRewrite *rw,
                     else if (a == _PyJIT_REWRITE_IMM) {
                         if ((sink->flags & _PyJIT_REWRITE_F_NO_IMM) != 0 ||
                             sink->constant == NULL ||
-                            !_pyjit_rewrite_op_allowed(_PyJIT_OP_trace_Const, sink))
+                            !_pyjit_rewrite_op_allowed(_PyJIT_OP_core_Const, sink))
                         {
                             return 0;
                         }
@@ -678,7 +681,7 @@ inplace_rw_const(void *ctx, uint8_t rep, int64_t val)
 {
     const JitInPlaceRewriteCtx *rc = (const JitInPlaceRewriteCtx *)ctx;
     rc->ir->ins[rc->k] = (_PyJitIns){
-        .op = _PyJIT_OP_trace_Const,
+        .op = _PyJIT_OP_core_Const,
         .rep = rep,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,

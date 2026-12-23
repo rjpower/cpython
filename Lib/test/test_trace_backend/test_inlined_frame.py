@@ -26,8 +26,8 @@ class InlinedFrameTests(unittest.TestCase):
         warm(outer, g, 3)
         fs = FrameStack(outer.__code__)
         fs.push("g", 7, Leaf.__getitem__)
-        y = fs.add("trace.Const", imm=100 << SHIFT, rep="scaled")
-        t = fs.add("trace.Const", imm=1000 << SHIFT, rep="scaled")
+        y = fs.add("core.Const", imm=100 << SHIFT, rep="scaled")
+        t = fs.add("core.Const", imm=1000 << SHIFT, rep="scaled")
         ret = word_named(Leaf.__getitem__.__code__, "Return.")
         fs.add("trace.Exit", snap=fs.snap("before", ret, homes=[
             (fs.slot(1, "y"), y, 1), (fs.slot(0, "t"), t, 0)]))
@@ -57,7 +57,7 @@ class InlinedFrameTests(unittest.TestCase):
         fs.push("g", 7, Mid.__getitem__)
         inner = fs.add("own.Dup", fs.load(0, "aux"), own="owned")
         fs.push("inner", 9, Leaf.__getitem__, homes=[(fs.slot(1, "inner"), inner, 1)])
-        y = fs.add("trace.Const", imm=100 << SHIFT, rep="scaled")
+        y = fs.add("core.Const", imm=100 << SHIFT, rep="scaled")
         ret = word_named(Leaf.__getitem__.__code__, "Return.")
         fs.add("trace.Exit", snap=fs.snap("before", ret, homes=[
             (fs.slot(1, "inner"), inner, 1, "keep"), (fs.slot(2, "y"), y, 2)]))
@@ -88,12 +88,12 @@ class InlinedFrameTests(unittest.TestCase):
 
     def test_restore_actions(self):
         cases = {
-            "int": (lambda fs: fs.add("trace.Const", imm=-5 << SHIFT, rep="scaled"), -5),
-            "bool": (lambda fs: fs.add("arith.Lt", fs.add("trace.Const", imm=1, rep="i64"),
-                                       fs.add("trace.Const", imm=2, rep="i64")), True),
-            "double": (lambda fs: fs.add("trace.Const", imm=2.5, rep="f64"), 2.5),
+            "int": (lambda fs: fs.add("core.Const", imm=-5 << SHIFT, rep="scaled"), -5),
+            "bool": (lambda fs: fs.add("arith.Lt", fs.add("core.Const", imm=1, rep="i64"),
+                                       fs.add("core.Const", imm=2, rep="i64")), True),
+            "double": (lambda fs: fs.add("core.Const", imm=2.5, rep="f64"), 2.5),
             "store uncounted": (lambda fs: fs.add(
-                "val.FromIntScaled", fs.add("trace.Const", imm=9 << SHIFT, rep="scaled"),
+                "val.FromIntScaled", fs.add("core.Const", imm=9 << SHIFT, rep="scaled"),
                 own="uncounted"), 9),
         }
         for name, (value, want) in cases.items():
@@ -140,7 +140,7 @@ class InlinedFrameTests(unittest.TestCase):
         warm(caught, g, 3)
         fs = FrameStack(caught.__code__)
         fs.push("g", 7, Leaf.__getitem__)
-        t = fs.add("trace.Const", imm=1000 << SHIFT, rep="scaled")
+        t = fs.add("core.Const", imm=1000 << SHIFT, rep="scaled")
         y = fs.add("own.Dup", fs.load(0, "aux"), own="owned")
         add = word_named(Leaf.__getitem__.__code__, "Add.")
         homes = [(fs.slot(0, "t"), t, 0), (fs.slot(1, "y"), y, 1)]
@@ -174,7 +174,7 @@ class InlinedFrameTests(unittest.TestCase):
         fs = FrameStack(outer.__code__)
         fs.push("g", 7, Leaf.__getitem__)
         word = lambda v: fs.add("val.FromIntScaled",
-                                fs.add("trace.Const", imm=v << SHIFT, rep="scaled"),
+                                fs.add("core.Const", imm=v << SHIFT, rep="scaled"),
                                 own="uncounted")
         y, t = word(55), word(1000)
         add = word_named(Leaf.__getitem__.__code__, "Add.")
@@ -202,8 +202,8 @@ class InlinedFrameTests(unittest.TestCase):
         arm, _, a, b = capi.get_ir(code, True)[add][:4]
         fs = FrameStack(outer.__code__)
         fs.push("g", 7, Leaf.__getitem__)
-        homes = [(a, fs.add("trace.Const", imm=30 << SHIFT, rep="scaled"), 1),
-                 (b, fs.add("trace.Const", imm=100 << SHIFT, rep="scaled"), 1)]
+        homes = [(a, fs.add("core.Const", imm=30 << SHIFT, rep="scaled"), 1),
+                 (b, fs.add("core.Const", imm=100 << SHIFT, rep="scaled"), 1)]
         fs.add("trace.Exit", snap=fs.snap("before", add, homes, cont=(arm, 0, 0)))
         self.assertIsNone(fs.verify())
         result, trace = self.run_root(fs, outer, g, 4)

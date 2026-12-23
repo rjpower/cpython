@@ -245,7 +245,7 @@ mj_dom_cond_proven_true(const MJDomBlockState *st, _PyJitRef cond, int *out_from
         return 0;
     }
     const _PyJitIns *ci = &ir->ins[cond];
-    if (ci->op == _PyJIT_OP_trace_Const && ci->imm != 0) {
+    if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
         if (out_from_in != NULL) {
             *out_from_in = st->rfrom_in[cond];
         }
@@ -267,12 +267,12 @@ _PyMethodOpt_DomExtractCmpConst(const _PyJitIR *ir, const _PyJitIns *ci,
     if (ca[0] >= ir->nins || ca[1] >= ir->nins) {
         return 0;
     }
-    if (ir->ins[ca[1]].op == _PyJIT_OP_trace_Const) {
+    if (ir->ins[ca[1]].op == _PyJIT_OP_core_Const) {
         *out_lhs = ca[0];
         *out_imm = ir->ins[ca[1]].imm;
         return 1;
     }
-    if (ir->ins[ca[0]].op == _PyJIT_OP_trace_Const) {
+    if (ir->ins[ca[0]].op == _PyJIT_OP_core_Const) {
         *out_lhs = ca[1];
         *out_imm = ir->ins[ca[0]].imm;
         return 1;
@@ -288,7 +288,7 @@ mj_dom_cond_proven_false(const MJDomBlockState *st, _PyJitRef cond, int *out_fro
         return 0;
     }
     const _PyJitIns *ci = &ir->ins[cond];
-    if (ci->op == _PyJIT_OP_trace_Const && ci->imm == 0) {
+    if (ci->op == _PyJIT_OP_core_Const && ci->imm == 0) {
         if (out_from_in != NULL) {
             *out_from_in = st->rfrom_in[cond];
         }
@@ -461,8 +461,8 @@ mj_dom_arith_guard_check(MJDomBlockState *st, _PyJitRef cond, int record,
             }
             int16_t sl = -2;
             if (gf.val_ref < ir->nins &&
-                (ir->ins[gf.val_ref].op == _PyJIT_OP_trace_Frame ||
-                 ir->ins[gf.val_ref].op == _PyJIT_OP_trace_Thread))
+                (ir->ins[gf.val_ref].op == _PyJIT_OP_core_Frame ||
+                 ir->ins[gf.val_ref].op == _PyJIT_OP_core_Thread))
             {
                 sl = -1;
             }
@@ -510,7 +510,7 @@ mj_dom_block_has_later_type_guard(const MJDomBlockState *st, uint32_t start_k,
         if ((_PyMethodOpt_InsHeapEffects(ins) & MJ_HEAP_PYTHON) != 0) {
             break;
         }
-        if (ins->op != _PyJIT_OP_trace_Guard || ins->nargs != 1) {
+        if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1) {
             continue;
         }
         _PyJitRef cond = _PyJitIR_Operands(ir, ins)[0];
@@ -776,7 +776,7 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
         for (int side = 0; side < 2; side++) {
             _PyJitRef lhs = ca[side];
             _PyJitRef rhs = ca[1 - side];
-            if (ir->ins[rhs].op != _PyJIT_OP_trace_Const) {
+            if (ir->ins[rhs].op != _PyJIT_OP_core_Const) {
                 continue;
             }
             if (ci->op == _PyJIT_OP_arith_Eq &&

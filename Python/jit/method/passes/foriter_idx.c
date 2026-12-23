@@ -28,7 +28,7 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
     }
     uint16_t t_tagged = (uint16_t)m->max_tpl_slots++;
     _PyJitIns ts = {
-        .op = _PyJIT_OP_trace_TplStore,
+        .op = _PyJIT_OP_tpl_Store,
         .rep = _PyJIT_REP_NONE,
         .nargs = 1,
         .own = _PyJIT_OWN_NONE,
@@ -52,7 +52,7 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
         if (k == tag_k) {
             _PyJitRef dummy = 0;
             _PyJitIns ld = {
-                .op = _PyJIT_OP_trace_TplLoad,
+                .op = _PyJIT_OP_tpl_Load,
                 .rep = _PyJIT_REP_WORD,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -63,7 +63,7 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
             };
             _PyJitRef ld_r = _PyJitIR_Emit(nir, &ld, &dummy);
             _PyJitIns c1 = {
-                .op = _PyJIT_OP_trace_Const,
+                .op = _PyJIT_OP_core_Const,
                 .rep = _PyJIT_REP_I64,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -162,7 +162,7 @@ mj_foriter_match_hdr_untag(const _PyJitIR *hir, _PyJitRef cond,
             if (u < hir->nins && m < hir->nins &&
                 hir->ins[u].op == _PyJIT_OP_val_UntagIndex &&
                 hir->ins[u].nargs == 1 &&
-                hir->ins[m].op == _PyJIT_OP_trace_Const &&
+                hir->ins[m].op == _PyJIT_OP_core_Const &&
                 hir->ins[m].imm == 0xFFFFFF)
             {
                 untag_r = u;
@@ -257,7 +257,7 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         int32_t t_idx = -1;
         for (uint32_t k = (uint32_t)untag_r + 1; k < hir->nins; k++) {
             const _PyJitIns *ins = &hir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1) {
+            if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1) {
                 if (_PyJitIR_Operands(hir, ins)[0] == untag_r) {
                     t_idx = (int32_t)ins->imm;
                 }
@@ -274,10 +274,10 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
         for (uint32_t k = 0; k < sir->nins; k++) {
             const _PyJitIns *ins = &sir->ins[k];
             if (tld_k < 0) {
-                if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == t_idx) {
+                if (ins->op == _PyJIT_OP_tpl_Store && ins->imm == t_idx) {
                     break;
                 }
-                if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == t_idx) {
+                if (ins->op == _PyJIT_OP_tpl_Load && ins->imm == t_idx) {
                     tld_k = (int32_t)k;
                 }
                 continue;
@@ -285,10 +285,10 @@ _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx)
             if (add_k < 0 && ins->op == _PyJIT_OP_arith_Add && ins->nargs == 2) {
                 const _PyJitRef *aa = _PyJitIR_Operands(sir, ins);
                 if ((aa[0] == (_PyJitRef)tld_k && aa[1] < k &&
-                     sir->ins[aa[1]].op == _PyJIT_OP_trace_Const &&
+                     sir->ins[aa[1]].op == _PyJIT_OP_core_Const &&
                      sir->ins[aa[1]].imm == 1) ||
                     (aa[1] == (_PyJitRef)tld_k && aa[0] < k &&
-                     sir->ins[aa[0]].op == _PyJIT_OP_trace_Const &&
+                     sir->ins[aa[0]].op == _PyJIT_OP_core_Const &&
                      sir->ins[aa[0]].imm == 1)) {
                     add_k = (int32_t)k;
                 }

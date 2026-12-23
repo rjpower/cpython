@@ -236,7 +236,7 @@ commit_ins(committer *c, _PyJitIns proto, const _PyJitRef *args, uint16_t snap,
     _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
     for (int i = 0; i < proto.nargs; i++) {
         /* A phi's backedge value is set when the loop is done */
-        int back = proto.op == _PyJIT_OP_trace_Phi && i == 1;
+        int back = proto.op == _PyJIT_OP_core_Phi && i == 1;
         nargs[i] = back ? 0 : c->to[_PyTraceRw_Resolve(p, args[i])];
     }
     if (proto.keeper != _PyJIT_NO_REF) {
@@ -365,8 +365,8 @@ _PyTraceRw_Commit(_PyTracePass *p)
     _PyJitIR *out = c.out;
     for (uint32_t k = 0; k < n; k++) {
         _PyTrace_Work.steps++;
-        if (c.to[k] != _PyJIT_NO_REF && ir->ins[k].op == _PyJIT_OP_trace_Phi) {
-            _PyJitRef back = _PyTraceRw_Resolve(p, _PyJitV_trace_Phi_of(ir, k).back);
+        if (c.to[k] != _PyJIT_NO_REF && ir->ins[k].op == _PyJIT_OP_core_Phi) {
+            _PyJitRef back = _PyTraceRw_Resolve(p, _PyJitV_core_Phi_of(ir, k).back);
             _PyJitIR_SetPhiBack(out, c.to[k], c.to[back]);
         }
     }

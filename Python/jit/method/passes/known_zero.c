@@ -121,7 +121,7 @@ _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
         if (sl >= nfixed && sl < MJ_DEAD_STORE_SLOTS) {
             _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
             uint64_t bit = UINT64_C(1) << (sl & 63);
-            if (val < ir->nins && ir->ins[val].op == _PyJIT_OP_trace_Const &&
+            if (val < ir->nins && ir->ins[val].op == _PyJIT_OP_core_Const &&
                 ir->ins[val].imm == 0)
             {
                 kz[sl >> 6] |= bit;
@@ -130,6 +130,11 @@ _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
                 kz[sl >> 6] &= ~bit;
             }
         }
+        return;
+    }
+    if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+        kz[0] = 0;
+        kz[1] = 0;
         return;
     }
     if (ins->op == _PyJIT_OP_obj_AddressAt &&
@@ -147,8 +152,7 @@ _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
     if ((kz[0] | kz[1]) == 0) {
         return;
     }
-    if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
-        ins->field == _PyJIT_FIELD_Frame_slots)
+    if (ins->op == _PyJIT_OP_frame_WriteSlot)
     {
         kz[0] = 0;
         kz[1] = 0;

@@ -73,8 +73,8 @@ _PyTraceVFrame_Materialize(compiler *c)
             return -1;
         }
     }
-    emit_node(c, _PyJitB_obj_StoreField(c->thread, _PyJIT_NO_REF, c->act.frame,
-                                          _PyJIT_FIELD_Thread_current_frame, 0),
+    emit_node(c, _PyJitB_thread_Write(c->thread, _PyJIT_NO_REF, c->act.frame,
+                                      _PyJIT_FIELD_Thread_current_frame, 0),
               _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     return failed(c) ? -1 : 0;
 }
@@ -167,7 +167,7 @@ _PyTraceVFrame_Derived(int op, int arg)
 static _PyJitRef
 load(compiler *c, _PyJitRef obj, int field, uint8_t rep)
 {
-    return emit_node(c, _PyJitB_obj_LoadField(obj, _PyJIT_NO_REF, field, -1), rep,
+    return emit_node(c, _PyJitB_FieldLoad(obj, _PyJIT_NO_REF, field, -1), rep,
                      _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
 }
 
@@ -357,7 +357,7 @@ _PyTraceVFrame_Rule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n,
              * the result's home: the frame model's, virtual caller or not */
             return 0;
         }
-        if (op->op != _PyJIT_OP_obj_LoadField) {
+        if (!_PyJitOp_IsLoad(op->op)) {
             return store_rule(c, op, args, n);
         }
         if (is_vframe(args[0])) {
@@ -778,7 +778,7 @@ commit_push_plan(compiler *c, const VFramePushPlan *vp,
             PyValue empty = (PyValue)_PyValue_STATIC_IMMORTAL(
                 &_Py_SINGLETON(tuple_empty));
             _PyJitRef empty_ref = emit_node(
-                c, _PyJitB_trace_Const((int64_t)empty.bits),
+                c, _PyJitB_core_Const((int64_t)empty.bits),
                 _PyJIT_REP_WORD, _PyJIT_OWN_UNCOUNTED,
                 _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             _PyTraceState_PushArg(c, vframe, varargs_slot, empty_ref);

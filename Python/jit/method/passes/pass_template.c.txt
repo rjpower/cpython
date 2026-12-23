@@ -92,7 +92,7 @@ _PyMethodPass_NAME(MJMethod *m, MJPassCtx *ctx)
         _PyJitIR *ir = b->ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_Const &&
+            if (ins->op == _PyJIT_OP_core_Const &&
                 mj_const_origin(ins) == MJ_CONST_PINNED)
             {
                 /* Pinned heap constants are code-rooted, never uncounted. */

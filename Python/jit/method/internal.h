@@ -216,7 +216,7 @@ mj_term_nsucc(const MJBlock *b)
 static inline MJConstOrigin
 mj_const_origin(const _PyJitIns *ins)
 {
-    assert(ins != NULL && ins->op == _PyJIT_OP_trace_Const);
+    assert(ins != NULL && ins->op == _PyJIT_OP_core_Const);
     if (ins->field == (uint16_t)MJ_CONST_IMMORTAL) {
         return MJ_CONST_IMMORTAL;
     }
@@ -514,7 +514,7 @@ mj_erase_ins(_PyJitIR *ir, uint32_t k)
     }
 #endif
     ir->ins[k] = (_PyJitIns){
-        .op = _PyJIT_OP_trace_Const,
+        .op = _PyJIT_OP_core_Const,
         .rep = _PyJIT_REP_I64,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,

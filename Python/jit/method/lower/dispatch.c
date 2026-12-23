@@ -96,7 +96,7 @@ _PyMethodSpecial_ResolveConstOrHintWord(const MJInlineSite *site,
                                         int *out_hint_builtin)
 {
     const _PyJitIR *ir = be_block((MJBlockEmit *)be)->ir;
-    if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_trace_Const &&
+    if (ref < ir->nins && ir->ins[ref].op == _PyJIT_OP_core_Const &&
         ir->ins[ref].rep == _PyJIT_REP_WORD) {
         *out_word = ir->ins[ref].imm;
         *out_from_hint = 0;

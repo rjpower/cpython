@@ -1350,7 +1350,7 @@ gpr_loc(int reg)
 static inline int
 is_const(_PyJitCodegen *c, _PyJitRef v)
 {
-    return c->ir->ins[v].op == _PyJIT_OP_trace_Const;
+    return c->ir->ins[v].op == _PyJIT_OP_core_Const;
 }
 
 static inline void

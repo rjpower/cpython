@@ -161,7 +161,12 @@ _pyjit_sink_load_field(const _PyJitEmitSink *s, _PyJitRef obj,
                        uint16_t field, uint8_t rep, int64_t imm)
 {
     _PyJitRef args[1] = {obj};
-    return s->emit_op(s->ctx, _PyJIT_OP_obj_LoadField, rep, field, imm, args, 1);
+    uint16_t op = _PyJitOp_FieldLoadOp(field);
+    if (op == _PyJIT_OP_frame_LoadSlot && imm < 0) {
+        return s->emit_op(s->ctx, _PyJIT_OP_frame_SlotAddr, _PyJIT_REP_PTR,
+                          0, 0, args, 1);
+    }
+    return s->emit_op(s->ctx, op, rep, field, imm, args, 1);
 }
 
 static inline _PyJitRef
@@ -169,7 +174,7 @@ _pyjit_sink_load_field_idx(const _PyJitEmitSink *s, _PyJitRef obj,
                            uint16_t field, uint8_t rep, _PyJitRef idx)
 {
     _PyJitRef args[2] = {obj, idx};
-    return s->emit_op(s->ctx, _PyJIT_OP_obj_LoadField, rep, field, 0, args, 2);
+    return s->emit_op(s->ctx, _PyJitOp_FieldLoadOp(field), rep, field, 0, args, 2);
 }
 
 static inline void
@@ -177,7 +182,7 @@ _pyjit_sink_store_field(const _PyJitEmitSink *s, _PyJitRef obj,
                         uint16_t field, _PyJitRef val)
 {
     _PyJitRef args[2] = {obj, val};
-    (void)s->emit_op(s->ctx, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE,
+    (void)s->emit_op(s->ctx, _PyJitOp_FieldStoreOp(field), _PyJIT_REP_NONE,
                      field, -1, args, 2);
 }
 
@@ -420,7 +425,7 @@ _PyJitIntrinsic_EmitDequeAppend(const _PyJitEmitSink *s,
         _PyJitRef fn_ref = s->emit_const(s->ctx, _PyJIT_REP_PTR,
                                          (int64_t)(uintptr_t)info->reserve_right);
         _PyJitRef ok = _pyjit_sink_ternary(
-            s, _PyJIT_OP_trace_ColdCallIfFalse, _PyJIT_REP_BOOL,
+            s, _PyJIT_OP_core_ColdCallIfFalse, _PyJIT_REP_BOOL,
             has_room, dq, fn_ref);
         if (s->emit_guard(s->ctx, ok) < 0) {
             return -1;

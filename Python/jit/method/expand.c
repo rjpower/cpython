@@ -158,9 +158,8 @@ frame_home_addr(void *ctx, MJBlockEmit *be, int slot)
     _PyJitRef frame = _PyMethodJit_BeFrame(be);
     _PyJitRef a0[1] = {frame};
     _PyJitIns ins0 = {
-        .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_PTR, .nargs = 1,
+        .op = _PyJIT_OP_frame_SlotAddr, .rep = _PyJIT_REP_PTR, .nargs = 1,
         .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
-        .field = _PyJIT_FIELD_Frame_slots, .imm = -1,
     };
     _PyJitRef base = _PyMethodJit_BeEmit(be, &ins0, a0);
     _PyJitRef off = _PyMethodJit_BeConst(
@@ -344,7 +343,7 @@ static _PyJitRef
 be_new_slot(MJBlockEmit *be, uint16_t size)
 {
     _PyJitIns ins = {
-        .op = _PyJIT_OP_trace_Slot,
+        .op = _PyJIT_OP_core_Slot,
         .rep = _PyJIT_REP_PTR,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,
@@ -836,7 +835,7 @@ wc_try_borrow_push_func(WordCtx *wc, MJBlockEmit *be, _PyJitRef child)
     _PyJitRef dup_ref = _PyJIT_NO_REF;
     for (uint32_t k = ir->nins; k > 0; k--) {
         const _PyJitIns *ins = &ir->ins[k - 1];
-        if (ins->op == _PyJIT_OP_obj_InitField &&
+        if (ins->op == _PyJIT_OP_frame_InitHdr &&
             ins->field == _PyJIT_FIELD_Frame_funcobj && ins->nargs == 2) {
             const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
             if (a[0] == child) {
@@ -865,7 +864,7 @@ wc_try_borrow_push_func(WordCtx *wc, MJBlockEmit *be, _PyJitRef child)
     _PyJitRef dup_src = _PyJitIR_Operands(ir, &ir->ins[dup_ref])[0];
     ir->operands[ir->ins[init_k].args + 1] = dup_src;
     ir->ins[dup_ref] = (_PyJitIns){
-        .op = _PyJIT_OP_trace_Const,
+        .op = _PyJIT_OP_core_Const,
         .rep = _PyJIT_REP_I64,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,
@@ -935,7 +934,7 @@ wc_expand_push_head(WordCtx *wc, MJBlockEmit *be, _PyJitRef child, _PyJitRef ce)
     _PyJitIR *ir = be_block(be)->ir;
     for (uint32_t k = ir->nins; k > 0; k--) {
         _PyJitIns *ins = &ir->ins[k - 1];
-        if (ins->op == _PyJIT_OP_obj_InitField &&
+        if (ins->op == _PyJIT_OP_frame_InitHdr &&
             ins->field == _PyJIT_FIELD_Frame_depth && ins->nargs == 2) {
             _PyJitRef *a = &ir->operands[ins->args];
             if (a[0] == child && a[1] < ir->nins &&
@@ -985,8 +984,7 @@ wc_try_move_return_local(MJBlockEmit *be, int64_t c_nlocals,
         return -1;
     }
     _PyJitRef src = _PyJitIR_Operands(bir, &bir->ins[d_arg1])[0];
-    if (src >= d_arg1 || bir->ins[src].op != _PyJIT_OP_obj_LoadField ||
-        bir->ins[src].field != _PyJIT_FIELD_Frame_slots ||
+    if (src >= d_arg1 || bir->ins[src].op != _PyJIT_OP_frame_LoadSlot ||
         bir->ins[src].nargs != 1 ||
         _PyJitIR_Operands(bir, &bir->ins[src])[0] != be->frame ||
         bir->ins[src].imm < 0 || bir->ins[src].imm >= c_nlocals ||
@@ -1007,8 +1005,7 @@ wc_try_move_return_local(MJBlockEmit *be, int64_t c_nlocals,
                 }
             }
         }
-        if (_PyJitOp_IsFieldOp(ki->op) && _PyJitOp_IsStore(ki->op) &&
-            ki->field == _PyJIT_FIELD_Frame_slots &&
+        if (ki->op == _PyJIT_OP_frame_WriteSlot &&
             (ki->imm < 0 || ki->imm == rslot)) {
             return -1;
         }
@@ -1022,7 +1019,7 @@ wc_try_move_return_local(MJBlockEmit *be, int64_t c_nlocals,
     }
     skip_slot[rslot] = 1;
     bir->ins[d_arg1] = (_PyJitIns){
-        .op = _PyJIT_OP_trace_Const,
+        .op = _PyJIT_OP_core_Const,
         .rep = _PyJIT_REP_I64,
         .nargs = 0,
         .own = _PyJIT_OWN_NONE,
@@ -1110,8 +1107,8 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
         return 0;
     }
     const _PyJitIR *ir = be_block(be)->ir;
-    if (ir->ins[args[2]].op != _PyJIT_OP_trace_Const ||
-        ir->ins[args[3]].op != _PyJIT_OP_trace_Const) {
+    if (ir->ins[args[2]].op != _PyJIT_OP_core_Const ||
+        ir->ins[args[3]].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     int64_t c_nlocals = ir->ins[args[2]].imm;
@@ -1368,7 +1365,7 @@ wc_try_expand_exact_call_op(WordCtx *wc, MJBlockEmit *be,
     if (be_block(be)->is_cold || op->dst == _PyJIT_TPL_NO_VALUE) {
         return 0;
     }
-    if (op->op == _PyJIT_OP_obj_LoadField) {
+    if (op->op == _PyJIT_OP_cache_Load) {
         const _PyFbCall *baked = wc_baked_exact_call(wc);
         int64_t cval = 0;
         if (baked != NULL &&
@@ -1380,7 +1377,7 @@ wc_try_expand_exact_call_op(WordCtx *wc, MJBlockEmit *be,
     }
     if (op->op == _PyJIT_OP_frame_Allocate && n == 2) {
         const _PyJitIR *ir = be_block(be)->ir;
-        if (args[1] < ir->nins && ir->ins[args[1]].op == _PyJIT_OP_trace_Const) {
+        if (args[1] < ir->nins && ir->ins[args[1]].op == _PyJIT_OP_core_Const) {
             int64_t nslots = ir->ins[args[1]].imm;
             if (nslots >= 0) {
                 int skip = 0;
@@ -1529,13 +1526,8 @@ _PyMethodJit_TplEmitOpCore(MJTplWalk *tw, MJBlockEmit *be,
             rep = n > 0 ? be_block(be)->ir->ins[args[0]].rep : _PyJIT_REP_I64;
         }
     }
-    uint16_t emit_op = op->op;
-    if (!tw->home->is_vframe &&
-        emit_op == _PyJIT_OP_obj_StoreField && op->dst == _PyJIT_TPL_NO_VALUE) {
-        emit_op = _PyJIT_OP_obj_InitField;
-    }
     _PyJitRef r = _PyMethodJit_BeEmitOp(
-        be, emit_op, rep,
+        be, op->op, rep,
         _PyJitOp_IsFieldOp(op->op) ? op->aux : 0,
         _PyJitOp_IsFieldOp(op->op) ? imm : 0,
         args, n);
@@ -1690,7 +1682,7 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         if (op->op == _PyJIT_OP_frame_HasSelf && n == 1 &&
             op->dst != _PyJIT_TPL_NO_VALUE) {
             const _PyJitIR *ir = be_block(be)->ir;
-            if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
+            if (ir->ins[args[0]].op == _PyJIT_OP_core_Const &&
                 (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
                 wc_def_val(wc, be, op->dst,
                            _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL,
@@ -1701,7 +1693,7 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         if (op->op == _PyJIT_OP_frame_CallOperands && n == 1 &&
             op->dst != _PyJIT_TPL_NO_VALUE) {
             const _PyJitIR *ir = be_block(be)->ir;
-            if (ir->ins[args[0]].op == _PyJIT_OP_trace_Const &&
+            if (ir->ins[args[0]].op == _PyJIT_OP_core_Const &&
                 (uintptr_t)ir->ins[args[0]].imm == (uintptr_t)&wc->m->words[wc->w]) {
                 wc_def_val(wc, be, op->dst,
                            _PyMethodJit_BeConst(be, _PyJIT_REP_SIZE,
@@ -1712,7 +1704,7 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         if (op->op == _PyJIT_OP_frame_SelfOperand && n == 2 &&
             op->dst != _PyJIT_TPL_NO_VALUE && args[0] == be->frame) {
             const _PyJitIR *ir = be_block(be)->ir;
-            if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
+            if (ir->ins[args[1]].op == _PyJIT_OP_core_Const &&
                 (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
                 _PyIR_CallHasSelf(wc->m->words[wc->w])) {
                 int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], 0);
@@ -1723,9 +1715,9 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         if (op->op == _PyJIT_OP_frame_CallArg && n == 3 &&
             op->dst != _PyJIT_TPL_NO_VALUE && args[0] == be->frame) {
             const _PyJitIR *ir = be_block(be)->ir;
-            if (ir->ins[args[1]].op == _PyJIT_OP_trace_Const &&
+            if (ir->ins[args[1]].op == _PyJIT_OP_core_Const &&
                 (uintptr_t)ir->ins[args[1]].imm == (uintptr_t)&wc->m->words[wc->w] &&
-                ir->ins[args[2]].op == _PyJIT_OP_trace_Const) {
+                ir->ins[args[2]].op == _PyJIT_OP_core_Const) {
                 int64_t idx = ir->ins[args[2]].imm;
                 if (idx >= 0 && idx < (int64_t)IR_C(wc->m->words[wc->w])) {
                     int sslot = _PyIR_CallOperand(&wc->m->words[wc->w], (int)idx);
@@ -2041,7 +2033,7 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
                 return tw->m->failed ? -1 : 0;
             }
             _PyJitRef sref = _PyMethodJit_BeEmitOp(
-                be, _PyJIT_OP_trace_Slot, _PyJIT_REP_PTR, 0,
+                be, _PyJIT_OP_core_Slot, _PyJIT_REP_PTR, 0,
                 (int64_t)((size_t)n * sizeof(PyValue)), NULL, 0);
             int nfixed = _PyCode_IRFixed(tw->code);
             for (int k = 0; k < n; k++) {
@@ -2342,19 +2334,19 @@ wc_expand_take_range(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
         int64_t c_dst = 0, c_first = 0, c_count = 0;
         const _PyFbCall *cfb = NULL;
         if (!be_block(be)->is_cold &&
-            dst_off < ir->nins && ir->ins[dst_off].op == _PyJIT_OP_trace_Const) {
+            dst_off < ir->nins && ir->ins[dst_off].op == _PyJIT_OP_core_Const) {
             c_dst = ir->ins[dst_off].imm;
             if (first < ir->nins && count < ir->nins &&
-                ir->ins[first].op == _PyJIT_OP_trace_Const &&
-                ir->ins[count].op == _PyJIT_OP_trace_Const) {
+                ir->ins[first].op == _PyJIT_OP_core_Const &&
+                ir->ins[count].op == _PyJIT_OP_core_Const) {
                 c_first = ir->ins[first].imm;
                 c_count = ir->ins[count].imm;
                 can_unroll = 1;
             }
             else if (first < ir->nins && count < ir->nins &&
-                     ir->ins[first].op == _PyJIT_OP_obj_LoadField &&
+                     ir->ins[first].op == _PyJIT_OP_cache_Load &&
                      ir->ins[first].field == _PyJIT_FIELD_Callee_first &&
-                     ir->ins[count].op == _PyJIT_OP_obj_LoadField &&
+                     ir->ins[count].op == _PyJIT_OP_cache_Load &&
                      ir->ins[count].field == _PyJIT_FIELD_Callee_operands) {
                 const _PyFbHeader *fh = word_fb_entry(wc);
                 if (fh != NULL && fh->kind == FB_CALL) {
@@ -3163,7 +3155,7 @@ wc_expand_cases(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
             cur, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1 << BACKOFF_BITS));
         _PyJitRef sa[2] = {fb_ptr, next};
         (void)_PyMethodJit_BeEmitOp(
-            be, _PyJIT_OP_obj_StoreField, _PyJIT_REP_NONE,
+            be, _PyJIT_OP_cache_Store, _PyJIT_REP_NONE,
             _PyJIT_FIELD_FbHeader_counter, -1, sa, 2);
         wc_term_jump(wc, be, succ[0]);
 
@@ -3771,7 +3763,7 @@ wc_try_index_elide_target(WordCtx *wc, MJBlockEmit *be, _PyJitRef cond)
         return -1;
     }
     if (h == ROP_HANDLER_GetItem_ListIndex) {
-        int is_neg_check = (ir->ins[rhs].op == _PyJIT_OP_trace_Const &&
+        int is_neg_check = (ir->ins[rhs].op == _PyJIT_OP_core_Const &&
                             ir->ins[rhs].imm == 0);
         int is_len_check = (ir->ins[rhs].op == _PyJIT_OP_obj_LoadField &&
                             ir->ins[rhs].field == _PyJIT_FIELD_List_size);
@@ -3811,7 +3803,7 @@ wc_expand_branch(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
     _PyJitRef cond = _PyJIT_NO_REF;
     if (const_taken < 0) {
         cond = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
-        if (be_block(be)->ir->ins[cond].op == _PyJIT_OP_trace_Const) {
+        if (be_block(be)->ir->ins[cond].op == _PyJIT_OP_core_Const) {
             const_taken = be_block(be)->ir->ins[cond].imm != 0 ? 0 : 1;
         }
     }
@@ -4042,8 +4034,8 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                         _PyJit_Ops[ki->op].lowering == _PyJIT_LOWER_CALL) {
                         break;
                     }
-                    if ((ki->op == _PyJIT_OP_obj_InitField ||
-                         ki->op == _PyJIT_OP_obj_StoreField) &&
+                    if ((ki->op == _PyJIT_OP_frame_InitHdr ||
+                         ki->op == _PyJIT_OP_frame_WriteHdr) &&
                         ki->nargs == 2 &&
                         _PyJitIR_Operands(bir, ki)[0] == be->frame &&
                         ki->field == _PyJIT_FIELD_Frame_return_slot) {
@@ -4158,7 +4150,7 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
             return wc_expand_args_spend_cold(wc, be, op);
         case _PyJIT_TPL_CHECK: {
             _PyJitRef cond = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_BOOL);
-            if (be_block(be)->ir->ins[cond].op == _PyJIT_OP_trace_Const &&
+            if (be_block(be)->ir->ins[cond].op == _PyJIT_OP_core_Const &&
                 be_block(be)->ir->ins[cond].imm != 0) {
                 return 0;  /* statically true guard */
             }

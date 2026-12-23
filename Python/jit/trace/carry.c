@@ -88,9 +88,9 @@ _PyTraceCarry_Analyze(compiler *c)
     c->ir = ir;
     c->rules = &carry_rules;
     _PyTraceState_Begin(c);
-    c->thread = emit_node(c, _PyJitB_trace_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
+    c->thread = emit_node(c, _PyJitB_core_Thread(), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF,
                           _PyJIT_NO_SNAP);
-    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_trace_Frame(), _PyJIT_REP_NONE, 0,
+    _PyTraceState_SetRootFrame(c, emit_node(c, _PyJitB_core_Frame(), _PyJIT_REP_NONE, 0,
                                             _PyJIT_NO_REF, _PyJIT_NO_SNAP));
     if (_PyTraceState_EnterSideFrames(c) < 0 || _PyTraceLoop_Walk(c) < 0) {
         return -1;

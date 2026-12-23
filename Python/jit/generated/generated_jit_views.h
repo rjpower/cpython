@@ -127,6 +127,315 @@ _PyJitB_obj_InitField(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t 
     return n;
 }
 
+typedef struct { _PyJitRef frame; _PyJitRef index; int64_t slot; } _PyJitV_frame_LoadSlot;
+static inline _PyJitV_frame_LoadSlot
+_PyJitV_frame_LoadSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_LoadSlot, 1, 2);
+    assert(ins->field == _PyJIT_FIELD_Frame_slots);
+    _PyJitRef index = ins->nargs == 2 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_frame_LoadSlot){x[0], index, ins->imm};
+}
+static inline _PyJitV_frame_LoadSlot
+_PyJitV_frame_LoadSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_LoadSlot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadSlot
+_PyJitV_frame_LoadSlot_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_LoadSlot_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_LoadSlot(_PyJitRef frame, _PyJitRef index, int64_t slot)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_frame_LoadSlot, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = slot, .field = _PyJIT_FIELD_Frame_slots}};
+    int i = 0;
+    n.args[i++] = frame;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef frame; _PyJitRef index; _PyJitRef value; int64_t slot; } _PyJitV_frame_WriteSlot;
+static inline _PyJitV_frame_WriteSlot
+_PyJitV_frame_WriteSlot_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_WriteSlot, 2, 3);
+    assert(ins->field == _PyJIT_FIELD_Frame_slots);
+    _PyJitRef index = ins->nargs == 3 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_frame_WriteSlot){x[0], index, x[ins->nargs - 1], ins->imm};
+}
+static inline _PyJitV_frame_WriteSlot
+_PyJitV_frame_WriteSlot_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_WriteSlot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_WriteSlot
+_PyJitV_frame_WriteSlot_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_WriteSlot_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_WriteSlot(_PyJitRef frame, _PyJitRef index, _PyJitRef value, int64_t slot)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_frame_WriteSlot, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = slot, .field = _PyJIT_FIELD_Frame_slots}};
+    int i = 0;
+    n.args[i++] = frame;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.args[i++] = value;
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef frame; } _PyJitV_frame_SlotAddr;
+static inline _PyJitV_frame_SlotAddr
+_PyJitV_frame_SlotAddr_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_SlotAddr, 1, 1);
+    return (_PyJitV_frame_SlotAddr){x[0]};
+}
+static inline _PyJitV_frame_SlotAddr
+_PyJitV_frame_SlotAddr_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_SlotAddr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_SlotAddr
+_PyJitV_frame_SlotAddr_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_SlotAddr_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_SlotAddr(_PyJitRef frame)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_frame_SlotAddr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {frame}};
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; uint16_t field; int64_t at; } _PyJitV_frame_LoadHdr;
+static inline _PyJitV_frame_LoadHdr
+_PyJitV_frame_LoadHdr_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_LoadHdr, 1, 2);
+    _PyJitRef index = ins->nargs == 2 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_frame_LoadHdr){x[0], index, ins->field, ins->imm};
+}
+static inline _PyJitV_frame_LoadHdr
+_PyJitV_frame_LoadHdr_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_LoadHdr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_LoadHdr
+_PyJitV_frame_LoadHdr_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_LoadHdr_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_LoadHdr(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_frame_LoadHdr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; _PyJitRef value; uint16_t field; int64_t at; } _PyJitV_frame_WriteHdr;
+static inline _PyJitV_frame_WriteHdr
+_PyJitV_frame_WriteHdr_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_WriteHdr, 2, 3);
+    _PyJitRef index = ins->nargs == 3 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_frame_WriteHdr){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
+}
+static inline _PyJitV_frame_WriteHdr
+_PyJitV_frame_WriteHdr_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_WriteHdr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_WriteHdr
+_PyJitV_frame_WriteHdr_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_WriteHdr_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_WriteHdr(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_frame_WriteHdr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.args[i++] = value;
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; _PyJitRef value; uint16_t field; int64_t at; } _PyJitV_frame_InitHdr;
+static inline _PyJitV_frame_InitHdr
+_PyJitV_frame_InitHdr_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_frame_InitHdr, 2, 3);
+    _PyJitRef index = ins->nargs == 3 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_frame_InitHdr){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
+}
+static inline _PyJitV_frame_InitHdr
+_PyJitV_frame_InitHdr_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_frame_InitHdr_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_frame_InitHdr
+_PyJitV_frame_InitHdr_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_frame_InitHdr_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_frame_InitHdr(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_frame_InitHdr, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.args[i++] = value;
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; uint16_t field; int64_t at; } _PyJitV_thread_Load;
+static inline _PyJitV_thread_Load
+_PyJitV_thread_Load_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_thread_Load, 1, 2);
+    _PyJitRef index = ins->nargs == 2 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_thread_Load){x[0], index, ins->field, ins->imm};
+}
+static inline _PyJitV_thread_Load
+_PyJitV_thread_Load_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_thread_Load_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_thread_Load
+_PyJitV_thread_Load_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_thread_Load_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_thread_Load(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_thread_Load, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; _PyJitRef value; uint16_t field; int64_t at; } _PyJitV_thread_Write;
+static inline _PyJitV_thread_Write
+_PyJitV_thread_Write_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_thread_Write, 2, 3);
+    _PyJitRef index = ins->nargs == 3 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_thread_Write){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
+}
+static inline _PyJitV_thread_Write
+_PyJitV_thread_Write_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_thread_Write_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_thread_Write
+_PyJitV_thread_Write_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_thread_Write_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_thread_Write(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_thread_Write, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.args[i++] = value;
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; uint16_t field; int64_t at; } _PyJitV_cache_Load;
+static inline _PyJitV_cache_Load
+_PyJitV_cache_Load_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_cache_Load, 1, 2);
+    _PyJitRef index = ins->nargs == 2 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_cache_Load){x[0], index, ins->field, ins->imm};
+}
+static inline _PyJitV_cache_Load
+_PyJitV_cache_Load_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_cache_Load_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_cache_Load
+_PyJitV_cache_Load_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_cache_Load_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_cache_Load(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_cache_Load, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
+typedef struct { _PyJitRef obj; _PyJitRef index; _PyJitRef value; uint16_t field; int64_t at; } _PyJitV_cache_Store;
+static inline _PyJitV_cache_Store
+_PyJitV_cache_Store_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_cache_Store, 2, 3);
+    _PyJitRef index = ins->nargs == 3 ? x[1] : _PyJIT_NO_REF;
+    return (_PyJitV_cache_Store){x[0], index, x[ins->nargs - 1], ins->field, ins->imm};
+}
+static inline _PyJitV_cache_Store
+_PyJitV_cache_Store_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_cache_Store_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_cache_Store
+_PyJitV_cache_Store_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_cache_Store_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_cache_Store(_PyJitRef obj, _PyJitRef index, _PyJitRef value, uint16_t field, int64_t at)
+{
+    _PyJitNode n = {.ins = {.op = _PyJIT_OP_cache_Store, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = at, .field = field}};
+    int i = 0;
+    n.args[i++] = obj;
+    if (index != _PyJIT_NO_REF) {
+        n.args[i++] = index;
+    }
+    n.args[i++] = value;
+    n.ins.nargs = (uint8_t)i;
+    return n;
+}
+
 typedef struct { _PyJitRef base; int64_t offset; } _PyJitV_mem_Load8;
 static inline _PyJitV_mem_Load8
 _PyJitV_mem_Load8_from(const _PyJitIns *ins, const _PyJitRef *x)
@@ -748,91 +1057,189 @@ _PyJitB_arith_Ne(_PyJitRef a, _PyJitRef b)
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_arith_Ne, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 2}, .args = {a, b}};
 }
 
-typedef struct { int64_t value; } _PyJitV_trace_Const;
-static inline _PyJitV_trace_Const
-_PyJitV_trace_Const_from(const _PyJitIns *ins, const _PyJitRef *x)
+typedef struct { int64_t value; } _PyJitV_core_Const;
+static inline _PyJitV_core_Const
+_PyJitV_core_Const_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_trace_Const, 0, 0);
-    return (_PyJitV_trace_Const){ins->imm};
+    _PyJitView_Check(ins, _PyJIT_OP_core_Const, 0, 0);
+    return (_PyJitV_core_Const){ins->imm};
 }
-static inline _PyJitV_trace_Const
-_PyJitV_trace_Const_in(const _PyJitIR *ir, const _PyJitIns *ins)
+static inline _PyJitV_core_Const
+_PyJitV_core_Const_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_trace_Const_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_Const_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyJitV_trace_Const
-_PyJitV_trace_Const_of(const _PyJitIR *ir, uint32_t k)
+static inline _PyJitV_core_Const
+_PyJitV_core_Const_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_trace_Const_in(ir, &ir->ins[k]);
+    return _PyJitV_core_Const_in(ir, &ir->ins[k]);
 }
 static inline _PyJitNode
-_PyJitB_trace_Const(int64_t value)
+_PyJitB_core_Const(int64_t value)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Const, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = value, .nargs = 0}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_Const, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = value, .nargs = 0}};
 }
 
 static inline _PyJitNode
-_PyJitB_trace_Thread(void)
+_PyJitB_core_Thread(void)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Thread, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_Thread, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
 }
 
 static inline _PyJitNode
-_PyJitB_trace_Frame(void)
+_PyJitB_core_Frame(void)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Frame, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_Frame, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
 }
 
-typedef struct { _PyJitRef cond; } _PyJitV_trace_Guard;
-static inline _PyJitV_trace_Guard
-_PyJitV_trace_Guard_from(const _PyJitIns *ins, const _PyJitRef *x)
+typedef struct { _PyJitRef cond; } _PyJitV_core_Guard;
+static inline _PyJitV_core_Guard
+_PyJitV_core_Guard_from(const _PyJitIns *ins, const _PyJitRef *x)
 {
-    _PyJitView_Check(ins, _PyJIT_OP_trace_Guard, 1, 1);
-    return (_PyJitV_trace_Guard){x[0]};
+    _PyJitView_Check(ins, _PyJIT_OP_core_Guard, 1, 1);
+    return (_PyJitV_core_Guard){x[0]};
 }
-static inline _PyJitV_trace_Guard
-_PyJitV_trace_Guard_in(const _PyJitIR *ir, const _PyJitIns *ins)
+static inline _PyJitV_core_Guard
+_PyJitV_core_Guard_in(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyJitV_trace_Guard_from(ins, &ir->operands[ins->args]);
+    return _PyJitV_core_Guard_from(ins, &ir->operands[ins->args]);
 }
-static inline _PyJitV_trace_Guard
-_PyJitV_trace_Guard_of(const _PyJitIR *ir, uint32_t k)
+static inline _PyJitV_core_Guard
+_PyJitV_core_Guard_of(const _PyJitIR *ir, uint32_t k)
 {
-    return _PyJitV_trace_Guard_in(ir, &ir->ins[k]);
+    return _PyJitV_core_Guard_in(ir, &ir->ins[k]);
 }
 static inline _PyJitNode
-_PyJitB_trace_Guard(_PyJitRef cond)
+_PyJitB_core_Guard(_PyJitRef cond)
 {
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Guard, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {cond}};
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_Guard, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {cond}};
+}
+
+typedef struct { _PyJitRef entry; _PyJitRef back; int64_t not_nan; } _PyJitV_core_Phi;
+static inline _PyJitV_core_Phi
+_PyJitV_core_Phi_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_core_Phi, 2, 2);
+    return (_PyJitV_core_Phi){x[0], x[1], ins->imm};
+}
+static inline _PyJitV_core_Phi
+_PyJitV_core_Phi_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_core_Phi_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_core_Phi
+_PyJitV_core_Phi_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_core_Phi_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_core_Phi(_PyJitRef entry, _PyJitRef back, int64_t not_nan)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_Phi, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = not_nan, .nargs = 2}, .args = {entry, back}};
+}
+
+static inline _PyJitNode
+_PyJitB_core_CStackOk(void)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_CStackOk, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
+}
+
+typedef struct { _PyJitRef cond; _PyJitRef arg; _PyJitRef fn; } _PyJitV_core_ColdCallIfFalse;
+static inline _PyJitV_core_ColdCallIfFalse
+_PyJitV_core_ColdCallIfFalse_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_core_ColdCallIfFalse, 3, 3);
+    return (_PyJitV_core_ColdCallIfFalse){x[0], x[1], x[2]};
+}
+static inline _PyJitV_core_ColdCallIfFalse
+_PyJitV_core_ColdCallIfFalse_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_core_ColdCallIfFalse_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_core_ColdCallIfFalse
+_PyJitV_core_ColdCallIfFalse_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_core_ColdCallIfFalse_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_core_ColdCallIfFalse(_PyJitRef cond, _PyJitRef arg, _PyJitRef fn)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_ColdCallIfFalse, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {cond, arg, fn}};
+}
+
+typedef struct { int64_t size; } _PyJitV_core_Slot;
+static inline _PyJitV_core_Slot
+_PyJitV_core_Slot_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_core_Slot, 0, 0);
+    return (_PyJitV_core_Slot){ins->imm};
+}
+static inline _PyJitV_core_Slot
+_PyJitV_core_Slot_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_core_Slot_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_core_Slot
+_PyJitV_core_Slot_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_core_Slot_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_core_Slot(int64_t size)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_core_Slot, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = size, .nargs = 0}};
+}
+
+typedef struct { int64_t slot; } _PyJitV_tpl_Load;
+static inline _PyJitV_tpl_Load
+_PyJitV_tpl_Load_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_tpl_Load, 0, 0);
+    return (_PyJitV_tpl_Load){ins->imm};
+}
+static inline _PyJitV_tpl_Load
+_PyJitV_tpl_Load_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_tpl_Load_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_tpl_Load
+_PyJitV_tpl_Load_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_tpl_Load_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_tpl_Load(int64_t slot)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_tpl_Load, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = slot, .nargs = 0}};
+}
+
+typedef struct { _PyJitRef value; int64_t slot; } _PyJitV_tpl_Store;
+static inline _PyJitV_tpl_Store
+_PyJitV_tpl_Store_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_tpl_Store, 1, 1);
+    return (_PyJitV_tpl_Store){x[0], ins->imm};
+}
+static inline _PyJitV_tpl_Store
+_PyJitV_tpl_Store_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_tpl_Store_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_tpl_Store
+_PyJitV_tpl_Store_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_tpl_Store_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_tpl_Store(_PyJitRef value, int64_t slot)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_tpl_Store, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = slot, .nargs = 1}, .args = {value}};
 }
 
 static inline _PyJitNode
 _PyJitB_trace_Loop(void)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Loop, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
-}
-
-typedef struct { _PyJitRef entry; _PyJitRef back; int64_t not_nan; } _PyJitV_trace_Phi;
-static inline _PyJitV_trace_Phi
-_PyJitV_trace_Phi_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_Phi, 2, 2);
-    return (_PyJitV_trace_Phi){x[0], x[1], ins->imm};
-}
-static inline _PyJitV_trace_Phi
-_PyJitV_trace_Phi_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_Phi_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_Phi
-_PyJitV_trace_Phi_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_Phi_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_Phi(_PyJitRef entry, _PyJitRef back, int64_t not_nan)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Phi, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = not_nan, .nargs = 2}, .args = {entry, back}};
 }
 
 static inline _PyJitNode
@@ -871,107 +1278,9 @@ _PyJitB_trace_Flush(int64_t window)
 }
 
 static inline _PyJitNode
-_PyJitB_trace_CStackOk(void)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_CStackOk, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
-}
-
-typedef struct { _PyJitRef cond; _PyJitRef arg; _PyJitRef fn; } _PyJitV_trace_ColdCallIfFalse;
-static inline _PyJitV_trace_ColdCallIfFalse
-_PyJitV_trace_ColdCallIfFalse_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_ColdCallIfFalse, 3, 3);
-    return (_PyJitV_trace_ColdCallIfFalse){x[0], x[1], x[2]};
-}
-static inline _PyJitV_trace_ColdCallIfFalse
-_PyJitV_trace_ColdCallIfFalse_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_ColdCallIfFalse_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_ColdCallIfFalse
-_PyJitV_trace_ColdCallIfFalse_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_ColdCallIfFalse_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_ColdCallIfFalse(_PyJitRef cond, _PyJitRef arg, _PyJitRef fn)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_ColdCallIfFalse, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 3}, .args = {cond, arg, fn}};
-}
-
-static inline _PyJitNode
 _PyJitB_trace_Link(void)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Link, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
-}
-
-typedef struct { int64_t size; } _PyJitV_trace_Slot;
-static inline _PyJitV_trace_Slot
-_PyJitV_trace_Slot_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_Slot, 0, 0);
-    return (_PyJitV_trace_Slot){ins->imm};
-}
-static inline _PyJitV_trace_Slot
-_PyJitV_trace_Slot_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_Slot_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_Slot
-_PyJitV_trace_Slot_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_Slot_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_Slot(int64_t size)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Slot, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = size, .nargs = 0}};
-}
-
-typedef struct { int64_t slot; } _PyJitV_trace_TplLoad;
-static inline _PyJitV_trace_TplLoad
-_PyJitV_trace_TplLoad_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TplLoad, 0, 0);
-    return (_PyJitV_trace_TplLoad){ins->imm};
-}
-static inline _PyJitV_trace_TplLoad
-_PyJitV_trace_TplLoad_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TplLoad_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TplLoad
-_PyJitV_trace_TplLoad_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TplLoad_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TplLoad(int64_t slot)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TplLoad, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = slot, .nargs = 0}};
-}
-
-typedef struct { _PyJitRef value; int64_t slot; } _PyJitV_trace_TplStore;
-static inline _PyJitV_trace_TplStore
-_PyJitV_trace_TplStore_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TplStore, 1, 1);
-    return (_PyJitV_trace_TplStore){x[0], ins->imm};
-}
-static inline _PyJitV_trace_TplStore
-_PyJitV_trace_TplStore_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TplStore_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TplStore
-_PyJitV_trace_TplStore_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TplStore_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TplStore(_PyJitRef value, int64_t slot)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TplStore, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = slot, .nargs = 1}, .args = {value}};
 }
 
 typedef struct { int64_t index; } _PyJitV_trace_Arg;
@@ -1024,167 +1333,6 @@ static inline _PyJitNode
 _PyJitB_trace_Return(void)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_Return, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 0}};
-}
-
-typedef struct { _PyJitRef a0; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; _PyJitRef a6; } _PyJitV_trace_TestArgs7;
-static inline _PyJitV_trace_TestArgs7
-_PyJitV_trace_TestArgs7_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestArgs7, 7, 7);
-    return (_PyJitV_trace_TestArgs7){x[0], x[1], x[2], x[3], x[4], x[5], x[6]};
-}
-static inline _PyJitV_trace_TestArgs7
-_PyJitV_trace_TestArgs7_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestArgs7_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestArgs7
-_PyJitV_trace_TestArgs7_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestArgs7_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestArgs7(_PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestArgs7, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 7}, .args = {a0, a1, a2, a3, a4, a5, a6}};
-}
-
-typedef struct { _PyJitRef a0; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; _PyJitRef a6; _PyJitRef a7; } _PyJitV_trace_TestArgs8;
-static inline _PyJitV_trace_TestArgs8
-_PyJitV_trace_TestArgs8_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestArgs8, 8, 8);
-    return (_PyJitV_trace_TestArgs8){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
-}
-static inline _PyJitV_trace_TestArgs8
-_PyJitV_trace_TestArgs8_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestArgs8_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestArgs8
-_PyJitV_trace_TestArgs8_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestArgs8_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestArgs8(_PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6, _PyJitRef a7)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestArgs8, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 8}, .args = {a0, a1, a2, a3, a4, a5, a6, a7}};
-}
-
-typedef struct { _PyJitRef a0; _PyJitRef x; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; _PyJitRef a6; } _PyJitV_trace_TestMixed;
-static inline _PyJitV_trace_TestMixed
-_PyJitV_trace_TestMixed_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestMixed, 8, 8);
-    return (_PyJitV_trace_TestMixed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
-}
-static inline _PyJitV_trace_TestMixed
-_PyJitV_trace_TestMixed_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestMixed_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestMixed
-_PyJitV_trace_TestMixed_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestMixed_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestMixed(_PyJitRef a0, _PyJitRef x, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestMixed, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 8}, .args = {a0, x, a1, a2, a3, a4, a5, a6}};
-}
-
-typedef struct { _PyJitRef pair; _PyJitRef quad; _PyJitRef a0; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; } _PyJitV_trace_TestStructs;
-static inline _PyJitV_trace_TestStructs
-_PyJitV_trace_TestStructs_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestStructs, 8, 8);
-    return (_PyJitV_trace_TestStructs){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
-}
-static inline _PyJitV_trace_TestStructs
-_PyJitV_trace_TestStructs_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestStructs_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestStructs
-_PyJitV_trace_TestStructs_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestStructs_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestStructs(_PyJitRef pair, _PyJitRef quad, _PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestStructs, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 8}, .args = {pair, quad, a0, a1, a2, a3, a4, a5}};
-}
-
-typedef struct { _PyJitRef a; } _PyJitV_trace_TestBoolDirty;
-static inline _PyJitV_trace_TestBoolDirty
-_PyJitV_trace_TestBoolDirty_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestBoolDirty, 1, 1);
-    return (_PyJitV_trace_TestBoolDirty){x[0]};
-}
-static inline _PyJitV_trace_TestBoolDirty
-_PyJitV_trace_TestBoolDirty_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestBoolDirty_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestBoolDirty
-_PyJitV_trace_TestBoolDirty_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestBoolDirty_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestBoolDirty(_PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestBoolDirty, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {a}};
-}
-
-typedef struct { _PyJitRef a; int64_t ncase; } _PyJitV_trace_TestBoolCases;
-static inline _PyJitV_trace_TestBoolCases
-_PyJitV_trace_TestBoolCases_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestBoolCases, 1, 1);
-    return (_PyJitV_trace_TestBoolCases){x[0], ins->imm};
-}
-static inline _PyJitV_trace_TestBoolCases
-_PyJitV_trace_TestBoolCases_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestBoolCases_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestBoolCases
-_PyJitV_trace_TestBoolCases_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestBoolCases_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestBoolCases(_PyJitRef a, int64_t ncase)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestBoolCases, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {a}};
-}
-
-typedef struct { _PyJitRef a; } _PyJitV_trace_TestDishonest;
-static inline _PyJitV_trace_TestDishonest
-_PyJitV_trace_TestDishonest_from(const _PyJitIns *ins, const _PyJitRef *x)
-{
-    _PyJitView_Check(ins, _PyJIT_OP_trace_TestDishonest, 1, 1);
-    return (_PyJitV_trace_TestDishonest){x[0]};
-}
-static inline _PyJitV_trace_TestDishonest
-_PyJitV_trace_TestDishonest_in(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitV_trace_TestDishonest_from(ins, &ir->operands[ins->args]);
-}
-static inline _PyJitV_trace_TestDishonest
-_PyJitV_trace_TestDishonest_of(const _PyJitIR *ir, uint32_t k)
-{
-    return _PyJitV_trace_TestDishonest_in(ir, &ir->ins[k]);
-}
-static inline _PyJitNode
-_PyJitB_trace_TestDishonest(_PyJitRef a)
-{
-    return (_PyJitNode){.ins = {.op = _PyJIT_OP_trace_TestDishonest, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {a}};
 }
 
 typedef struct { _PyJitRef x; int64_t ncase; } _PyJitV_math_SinDouble;
@@ -10003,6 +10151,167 @@ static inline _PyJitNode
 _PyJitB_obj_AllocTuple(_PyJitRef n, int64_t ncase)
 {
     return (_PyJitNode){.ins = {.op = _PyJIT_OP_obj_AllocTuple, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {n}};
+}
+
+typedef struct { _PyJitRef a0; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; _PyJitRef a6; } _PyJitV_test_Args7;
+static inline _PyJitV_test_Args7
+_PyJitV_test_Args7_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_Args7, 7, 7);
+    return (_PyJitV_test_Args7){x[0], x[1], x[2], x[3], x[4], x[5], x[6]};
+}
+static inline _PyJitV_test_Args7
+_PyJitV_test_Args7_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_Args7_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_Args7
+_PyJitV_test_Args7_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_Args7_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_Args7(_PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_Args7, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 7}, .args = {a0, a1, a2, a3, a4, a5, a6}};
+}
+
+typedef struct { _PyJitRef a0; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; _PyJitRef a6; _PyJitRef a7; } _PyJitV_test_Args8;
+static inline _PyJitV_test_Args8
+_PyJitV_test_Args8_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_Args8, 8, 8);
+    return (_PyJitV_test_Args8){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+}
+static inline _PyJitV_test_Args8
+_PyJitV_test_Args8_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_Args8_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_Args8
+_PyJitV_test_Args8_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_Args8_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_Args8(_PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6, _PyJitRef a7)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_Args8, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 8}, .args = {a0, a1, a2, a3, a4, a5, a6, a7}};
+}
+
+typedef struct { _PyJitRef a0; _PyJitRef x; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; _PyJitRef a6; } _PyJitV_test_Mixed;
+static inline _PyJitV_test_Mixed
+_PyJitV_test_Mixed_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_Mixed, 8, 8);
+    return (_PyJitV_test_Mixed){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+}
+static inline _PyJitV_test_Mixed
+_PyJitV_test_Mixed_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_Mixed_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_Mixed
+_PyJitV_test_Mixed_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_Mixed_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_Mixed(_PyJitRef a0, _PyJitRef x, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5, _PyJitRef a6)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_Mixed, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 8}, .args = {a0, x, a1, a2, a3, a4, a5, a6}};
+}
+
+typedef struct { _PyJitRef pair; _PyJitRef quad; _PyJitRef a0; _PyJitRef a1; _PyJitRef a2; _PyJitRef a3; _PyJitRef a4; _PyJitRef a5; } _PyJitV_test_Structs;
+static inline _PyJitV_test_Structs
+_PyJitV_test_Structs_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_Structs, 8, 8);
+    return (_PyJitV_test_Structs){x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]};
+}
+static inline _PyJitV_test_Structs
+_PyJitV_test_Structs_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_Structs_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_Structs
+_PyJitV_test_Structs_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_Structs_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_Structs(_PyJitRef pair, _PyJitRef quad, _PyJitRef a0, _PyJitRef a1, _PyJitRef a2, _PyJitRef a3, _PyJitRef a4, _PyJitRef a5)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_Structs, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 8}, .args = {pair, quad, a0, a1, a2, a3, a4, a5}};
+}
+
+typedef struct { _PyJitRef a; } _PyJitV_test_BoolDirty;
+static inline _PyJitV_test_BoolDirty
+_PyJitV_test_BoolDirty_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_BoolDirty, 1, 1);
+    return (_PyJitV_test_BoolDirty){x[0]};
+}
+static inline _PyJitV_test_BoolDirty
+_PyJitV_test_BoolDirty_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_BoolDirty_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_BoolDirty
+_PyJitV_test_BoolDirty_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_BoolDirty_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_BoolDirty(_PyJitRef a)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_BoolDirty, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {a}};
+}
+
+typedef struct { _PyJitRef a; int64_t ncase; } _PyJitV_test_BoolCases;
+static inline _PyJitV_test_BoolCases
+_PyJitV_test_BoolCases_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_BoolCases, 1, 1);
+    return (_PyJitV_test_BoolCases){x[0], ins->imm};
+}
+static inline _PyJitV_test_BoolCases
+_PyJitV_test_BoolCases_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_BoolCases_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_BoolCases
+_PyJitV_test_BoolCases_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_BoolCases_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_BoolCases(_PyJitRef a, int64_t ncase)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_BoolCases, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .imm = ncase, .nargs = 1}, .args = {a}};
+}
+
+typedef struct { _PyJitRef a; } _PyJitV_test_Dishonest;
+static inline _PyJitV_test_Dishonest
+_PyJitV_test_Dishonest_from(const _PyJitIns *ins, const _PyJitRef *x)
+{
+    _PyJitView_Check(ins, _PyJIT_OP_test_Dishonest, 1, 1);
+    return (_PyJitV_test_Dishonest){x[0]};
+}
+static inline _PyJitV_test_Dishonest
+_PyJitV_test_Dishonest_in(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    return _PyJitV_test_Dishonest_from(ins, &ir->operands[ins->args]);
+}
+static inline _PyJitV_test_Dishonest
+_PyJitV_test_Dishonest_of(const _PyJitIR *ir, uint32_t k)
+{
+    return _PyJitV_test_Dishonest_in(ir, &ir->ins[k]);
+}
+static inline _PyJitNode
+_PyJitB_test_Dishonest(_PyJitRef a)
+{
+    return (_PyJitNode){.ins = {.op = _PyJIT_OP_test_Dishonest, .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF, .nargs = 1}, .args = {a}};
 }
 
 #endif  /* !Py_INTERNAL_JIT_VIEWS_H */

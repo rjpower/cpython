@@ -42,8 +42,8 @@ _PyTracePass_Dce(_PyTracePass *p)
             live[k] = 1;
         }
         /* A phi's backedge value is defined after it */
-        if (ins->op == _PyJIT_OP_trace_Phi) {
-            mark(p, live, _PyJitV_trace_Phi_in(ir, ins).back);
+        if (ins->op == _PyJIT_OP_core_Phi) {
+            mark(p, live, _PyJitV_core_Phi_in(ir, ins).back);
         }
     }
     _PyTracePass_ForInsBackward(p, k) {

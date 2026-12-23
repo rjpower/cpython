@@ -253,7 +253,7 @@ _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins)
             return MJ_HEAP_NONE;
         }
         return mj_field_heap_effects(
-            ins->field, ins->op == _PyJIT_OP_obj_InitField);
+            ins->field, _PyJitOp_IsInit(ins->op));
     }
     if ((info->effects & _PyJIT_EFFECT_writes) == 0) {
         return MJ_HEAP_NONE;
@@ -343,7 +343,7 @@ _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b)
             ins->rep == _PyJIT_REP_NONE ||
             ins->snap != _PyJIT_NO_SNAP ||
             _PyJitOp_IsBlockPrelude(ins->op) ||
-            ins->op == _PyJIT_OP_trace_Slot ||
+            ins->op == _PyJIT_OP_core_Slot ||
             _PyJitOp_IsDceRoot(ins->op) ||
             _PyJitOp_IsRc(ins->op) ||
             (info->effects & ~_PyJIT_EFFECT_reads) != 0) {
@@ -786,6 +786,10 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             /* MJSlotSet tracks slots 0..127 and saturates conservatively for >=128. */
             mj_slotset_add(&ws, sl);
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+            ws = mj_slotset_all();
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&
@@ -2032,13 +2036,56 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
     for (uint32_t bi = 0; bi < m->nblocks && ro != 0; bi++) {
         const MJBlock *b = &m->blocks[bi];
         const _PyJitIR *ir = b->ir;
-        int is_cold_retire = (b->is_cold && b->term == MJ_TERM_CASES &&
-                              b->u.cases.call_op == _PyJIT_OP_own_RetireFixed);
+        int is_cold_retire = (b->is_cold &&
+                              ((b->term == MJ_TERM_CASES &&
+                                b->u.cases.call_op == _PyJIT_OP_own_RetireFixed) ||
+                               b->term == MJ_TERM_EXIT_RAISE));
         int seen_depart = 0;
         for (uint32_t k = 0; k < ir->nins && ro != 0; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_frame_MarkDeparture) {
                 seen_depart = 1;
+                continue;
+            }
+            if (!seen_depart && !is_cold_retire &&
+                ins->op == _PyJIT_OP_frame_SlotAddr)
+            {
+                int precise = 1;
+                uint64_t kill = 0;
+                for (uint32_t u = k + 1; u < ir->nins && precise; u++) {
+                    const _PyJitIns *ui = &ir->ins[u];
+                    const _PyJitRef *ua = _PyJitIR_Operands(ir, ui);
+                    int uses_k = 0;
+                    for (uint8_t ai = 0; ai < ui->nargs; ai++) {
+                        if (ua[ai] == (_PyJitRef)k) {
+                            uses_k = 1;
+                            break;
+                        }
+                    }
+                    if (!uses_k) {
+                        continue;
+                    }
+                    if (ui->op == _PyJIT_OP_obj_AddressAt && ui->nargs == 2 &&
+                        ua[0] == (_PyJitRef)k && ua[1] < u &&
+                        ir->ins[ua[1]].op == _PyJIT_OP_core_Const &&
+                        ir->ins[ua[1]].imm >= 0 &&
+                        (ir->ins[ua[1]].imm % (int64_t)sizeof(PyValue)) == 0)
+                    {
+                        int64_t sl = ir->ins[ua[1]].imm / (int64_t)sizeof(PyValue);
+                        if (sl < nparams) {
+                            kill |= (1ULL << sl);
+                        }
+                    }
+                    else {
+                        precise = 0;
+                    }
+                }
+                if (precise) {
+                    ro &= ~kill;
+                }
+                else {
+                    ro = 0;
+                }
                 continue;
             }
             if (ins->op == _PyJIT_OP_obj_AddressAt &&
@@ -2056,14 +2103,13 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
                 ins->nargs >= 1)
             {
                 _PyJitRef base = _PyJitIR_Operands(ir, ins)[0];
-                if (base < ir->nins && ir->ins[base].op == _PyJIT_OP_trace_Frame) {
+                if (base < ir->nins && ir->ins[base].op == _PyJIT_OP_core_Frame) {
                     ro = 0;
                     continue;
                 }
             }
             if (!seen_depart && !is_cold_retire &&
-                _PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
-                ins->field == _PyJIT_FIELD_Frame_slots) {
+                ins->op == _PyJIT_OP_frame_WriteSlot) {
                 int wslot = -1;
                 if (mj_is_cur_frame_slot_store(ir, ins, &wslot)) {
                     if (wslot < nparams) {
@@ -2072,7 +2118,7 @@ _PyMethodOpt_ComputeRoSlots(const MJMethod *m)
                 }
                 else if (ins->nargs >= 1 &&
                          _PyJitIR_Operands(ir, ins)[0] < ir->nins &&
-                         ir->ins[_PyJitIR_Operands(ir, ins)[0]].op == _PyJIT_OP_trace_Frame) {
+                         ir->ins[_PyJitIR_Operands(ir, ins)[0]].op == _PyJIT_OP_core_Frame) {
                     ro = 0;
                 }
             }
@@ -2103,7 +2149,8 @@ mj_dom_parse_field_const_guard(const _PyJitIR *ir, uint16_t cmp_op,
         lhs = inner;
     }
     const _PyJitIns *li = &ir->ins[lhs];
-    if (li->op != _PyJIT_OP_obj_LoadField || li->nargs != 1 || li->imm >= 0 ||
+    if (!_PyJitOp_IsFieldOp(li->op) || !_PyJitOp_IsLoad(li->op) ||
+        li->nargs != 1 || li->imm >= 0 ||
         li->field >= _PyJIT_FIELD_COUNT)
     {
         return 0;
@@ -2114,7 +2161,7 @@ mj_dom_parse_field_const_guard(const _PyJitIR *ir, uint16_t cmp_op,
     }
     uint16_t base_field = _PyJIT_FIELD_COUNT;
     _PyJitRef obj_r = base;
-    if (ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+    if (_PyJitOp_IsFieldOp(ir->ins[base].op) && _PyJitOp_IsLoad(ir->ins[base].op) &&
         ir->ins[base].nargs == 1 && ir->ins[base].imm < 0 &&
         ir->ins[base].field < _PyJIT_FIELD_COUNT)
     {
@@ -2164,7 +2211,7 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
             ir->ins[lhs].imm == 0 && ir->ins[lhs].nargs == 1)
         {
             _PyJitRef ptr = _PyJitIR_Operands(ir, &ir->ins[lhs])[0];
-            if (ptr < lhs && ir->ins[ptr].op == _PyJIT_OP_trace_Const) {
+            if (ptr < lhs && ir->ins[ptr].op == _PyJIT_OP_core_Const) {
                 uintptr_t addr = (uintptr_t)ir->ins[ptr].imm;
                 if (m->globals_cell != NULL &&
                     addr == (uintptr_t)&m->globals_cell->valid)
@@ -2190,7 +2237,7 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
         }
         const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
         if (ca[0] >= ir->nins || ca[1] >= ir->nins ||
-            ir->ins[ca[1]].op != _PyJIT_OP_trace_Const)
+            ir->ins[ca[1]].op != _PyJIT_OP_core_Const)
         {
             return 0;
         }
@@ -2244,12 +2291,12 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                 case _PyJIT_FIELD_Function_globals:
                     if (m->compile_globals != NULL &&
                         (uintptr_t)imm == (uintptr_t)m->compile_globals &&
-                        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+                        ir->ins[base].op == _PyJIT_OP_frame_LoadHdr &&
                         ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
                         ir->ins[base].nargs == 1)
                     {
                         _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-                        if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
+                        if (fr < base && ir->ins[fr].op == _PyJIT_OP_core_Frame) {
                             out->kind = MJ_GFACT_GLOBALS_DICT;
                             return 1;
                         }
@@ -2258,12 +2305,12 @@ _PyMethodOpt_ParseGuardFact(const MJMethod *m, const _PyJitIR *ir,
                 case _PyJIT_FIELD_Function_builtins:
                     if (m->compile_builtins != NULL &&
                         (uintptr_t)imm == (uintptr_t)m->compile_builtins &&
-                        ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+                        ir->ins[base].op == _PyJIT_OP_frame_LoadHdr &&
                         ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
                         ir->ins[base].nargs == 1)
                     {
                         _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-                        if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
+                        if (fr < base && ir->ins[fr].op == _PyJIT_OP_core_Frame) {
                             out->kind = MJ_GFACT_BUILTINS_DICT;
                             return 1;
                         }

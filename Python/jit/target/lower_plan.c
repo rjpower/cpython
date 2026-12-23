@@ -249,8 +249,8 @@ _PyMethodTarget_PlanValAsObject(const _PyJitCodegen *c, _PyJitRef v,
     if (_PyJitCodegen_FactHas(c, v, _PyJIT_FACT_BIT(_PyJIT_FACT_COUNTED))) {
         return 1;
     }
-    if (c->ir->ins[v].op == _PyJIT_OP_trace_Const) {
-        PyValue w = {(uintptr_t)_PyJitV_trace_Const_of(c->ir, v).value};
+    if (c->ir->ins[v].op == _PyJIT_OP_core_Const) {
+        PyValue w = {(uintptr_t)_PyJitV_core_Const_of(c->ir, v).value};
         if (!PyValue_IsNull(w) && PyValue_IsPointerSpace(w)) {
             if (const_obj_out != NULL) {
                 *const_obj_out =
@@ -295,8 +295,8 @@ _PyMethodTarget_LowerCommonOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             }
         }
     }
-    if (ins->op == _PyJIT_OP_trace_Guard) {
-        _PyJitRef cond = _PyJitV_trace_Guard_of(c->ir, k).cond;
+    if (ins->op == _PyJIT_OP_core_Guard) {
+        _PyJitRef cond = _PyJitV_core_Guard_of(c->ir, k).cond;
         if (c->fused_value == cond && c->fused_cc == -2) {
             c->fused_value = _PyJIT_NO_REF;
             return _PyJIT_LOWER_COMMON_DONE;
@@ -306,13 +306,13 @@ _PyMethodTarget_LowerCommonOp(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         return _PyJIT_LOWER_COMMON_DEFER;
     }
-    if (ins->op == _PyJIT_OP_trace_ColdCallIfFalse &&
+    if (ins->op == _PyJIT_OP_core_ColdCallIfFalse &&
         c->fused_cc >= 0 && c->fused_value != _PyJIT_NO_REF)
     {
-        _PyJitV_trace_ColdCallIfFalse v =
-            _PyJitV_trace_ColdCallIfFalse_of(c->ir, k);
+        _PyJitV_core_ColdCallIfFalse v =
+            _PyJitV_core_ColdCallIfFalse_of(c->ir, k);
         if (v.cond == c->fused_value &&
-            c->ir->ins[v.fn].op == _PyJIT_OP_trace_Const)
+            c->ir->ins[v.fn].op == _PyJIT_OP_core_Const)
         {
             c->fused_value = _PyJIT_NO_REF;
             return _PyJIT_LOWER_COMMON_FUSED_COLD_CALL;

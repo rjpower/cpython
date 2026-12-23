@@ -12,31 +12,45 @@
 // `phis`: it writes the loop's phis.  `leaves`: it leaves the trace.
 // `calls(C)`: in a build with C it calls C code.
 
-// The trace's own ops
-machine trace.Const () -> any reads none;
-machine trace.Thread () -> gpr reads none;
-machine trace.Frame () -> gpr reads none;
-machine trace.Slot () -> gpr reads none;
-machine trace.TplLoad () -> any reads none;
-machine trace.TplStore (any) reads any;
+// Tier-neutral core SSA ops
+machine core.Const () -> any reads none;
+machine core.Thread () -> gpr reads none;
+machine core.Frame () -> gpr reads none;
+machine core.Slot () -> gpr reads none;
+machine core.Phi (any, any) -> any reads none;
+machine core.Guard (gpr) reads reg;
+machine core.CStackOk () -> gpr reads none fuses;
+machine core.ColdCallIfFalse (gpr, gpr, gpr) -> gpr reads reg fuses;
+
+// Method-JIT template spill slots
+machine tpl.Load () -> any reads none;
+machine tpl.Store (any) reads any;
+
+// Trace-tier and kernel ops
 machine trace.Arg () -> any reads none;
 machine trace.Result (any) reads any;
 machine trace.Return () reads none leaves;
 machine trace.Loop () reads none phis;
-machine trace.Phi (any, any) -> any reads none;
-machine trace.Guard (gpr) reads reg;
 machine trace.PollGuard () reads none;
 machine trace.Exit () reads none;
 machine trace.Link () reads none;
 machine trace.Flush () reads none;
 machine frame.MarkDeparture () reads none;
-machine trace.CStackOk () -> gpr reads none fuses;
-machine trace.ColdCallIfFalse (gpr, gpr, gpr) -> gpr reads reg fuses;
 
-// Memory and counts
+// Memory and counts (explicit storage domains)
 machine obj.LoadField (gpr) -> any reads reg reuse;
 machine obj.StoreField (gpr, any) -> any reads reg;
 machine obj.InitField (gpr, any) reads reg;
+machine frame.LoadSlot (gpr) -> gpr reads reg reuse;
+machine frame.WriteSlot (gpr, any) -> any reads reg;
+machine frame.SlotAddr (gpr) -> gpr reads reg reuse;
+machine frame.LoadHdr (gpr) -> any reads reg reuse;
+machine frame.WriteHdr (gpr, any) reads reg;
+machine frame.InitHdr (gpr, any) reads reg;
+machine thread.Load (gpr) -> any reads reg reuse;
+machine thread.Write (gpr, any) reads reg;
+machine cache.Load (gpr) -> any reads reg reuse;
+machine cache.Store (gpr, any) reads reg;
 machine mem.Load8 (gpr) -> gpr reads reg reuse;
 machine mem.Load16 (gpr) -> gpr reads reg reuse;
 machine mem.Load32 (gpr) -> gpr reads reg reuse;

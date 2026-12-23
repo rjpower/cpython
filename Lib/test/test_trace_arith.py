@@ -343,7 +343,7 @@ class FloatPathTests(unittest.TestCase):
         self.assertIsNotNone(entries)
         ops = ops_of(entries, "Add")
         self.assertEqual(ops.count("val.BothInlineFloat"), 2, entries)
-        self.assertEqual(ops.count("trace.Guard"), 2, entries)
+        self.assertEqual(ops.count("core.Guard"), 2, entries)
         self.assertNotIn("val.FloatOperands", ops)
 
     def test_known_float_operand_has_no_guard(self):
@@ -352,7 +352,7 @@ class FloatPathTests(unittest.TestCase):
         entries = self.entries("chain, (20, [1.5], [2.0], 0.25, [None])")
         self.assertIsNotNone(entries)
         add = ops_of(entries, "Add")
-        self.assertNotIn("trace.Guard", add, entries)
+        self.assertNotIn("core.Guard", add, entries)
         self.assertNotIn("val.FloatOperands", add)
         product = ops_of(entries, "Binary")
         self.assertEqual(product.count("val.BothInlineFloat"), 2, entries)

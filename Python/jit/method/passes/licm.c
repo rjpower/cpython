@@ -222,7 +222,7 @@ mj_licm_val_is_leaf_non_reentrant(const _PyJitIR *ir, _PyJitRef r,
     {
         return 1;
     }
-    if (def->op == _PyJIT_OP_trace_TplLoad && def->imm >= 0 && def->imm < 64 &&
+    if (def->op == _PyJIT_OP_tpl_Load && def->imm >= 0 && def->imm < 64 &&
         (box_i64_tpl_mask & (1ULL << def->imm)) != 0)
     {
         return 1;
@@ -363,13 +363,13 @@ mj_licm_ptr_is_buffer_data(const MJMethod *m, const MJDomTree *dt,
                                           _PyJitIR_Operands(ir, ins)[0],
                                           depth + 1);
     }
-    if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm >= 0 && dt != NULL) {
+    if (ins->op == _PyJIT_OP_tpl_Load && ins->imm >= 0 && dt != NULL) {
         int64_t tsl = ins->imm;
         int32_t cur = dt->idom[bi];
         for (int hops = 0; hops < 4 && cur >= 0 && (uint32_t)cur < dt->nb; hops++) {
             const _PyJitIR *cir = m->blocks[cur].ir;
             for (int32_t k = (int32_t)cir->nins - 1; k >= 0; k--) {
-                if (cir->ins[k].op == _PyJIT_OP_trace_TplStore &&
+                if (cir->ins[k].op == _PyJIT_OP_tpl_Store &&
                     cir->ins[k].imm == tsl && cir->ins[k].nargs >= 1)
                 {
                     return mj_licm_ptr_is_buffer_data(
@@ -415,7 +415,7 @@ mj_licm_block_leaf_tpl(const MJMethod *m, const MJDomTree *dt,
             const _PyJitIR *pir = pb->ir;
             for (uint32_t k = 0; k < pir->nins; k++) {
                 const _PyJitIns *ins = &pir->ins[k];
-                if (ins->op == _PyJIT_OP_trace_TplStore &&
+                if (ins->op == _PyJIT_OP_tpl_Store &&
                     ins->imm >= 0 && ins->imm < 64 && ins->nargs >= 1)
                 {
                     _PyJitRef v = _PyJitIR_Operands(pir, ins)[0];
@@ -490,6 +490,10 @@ mj_licm_scan_block_leaf_slots(const _PyJitIR *ir, const MJDomFacts *bf,
             continue;
         }
         if (iter > 0) {
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+            *non_leaf_written = ~0ULL;
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&
@@ -686,6 +690,10 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
                 mj_slotset_add(&ws, sl);
                 continue;
             }
+            if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+                ws = mj_slotset_all();
+                continue;
+            }
             if (ins->op == _PyJIT_OP_obj_AddressAt &&
                 ins->field == _PyJIT_FIELD_Frame_slots)
             {
@@ -812,7 +820,7 @@ static inline int
 mj_licm_ref_is_active_lease_ptr(const _PyJitIR *ir, _PyJitRef r)
 {
     return r < ir->nins &&
-           ir->ins[r].op == _PyJIT_OP_trace_Const &&
+           ir->ins[r].op == _PyJIT_OP_core_Const &&
            (uintptr_t)ir->ins[r].imm == (uintptr_t)&_PyRop_ActiveBufferLease;
 }
 #endif
@@ -1174,12 +1182,12 @@ mj_licm_scan_block_chains(const MJMethod *m, uint32_t bi, uint64_t lws,
 
         if ((ins->field == _PyJIT_FIELD_Function_globals ||
              ins->field == _PyJIT_FIELD_Function_builtins) &&
-            ir->ins[base].op == _PyJIT_OP_obj_LoadField &&
+            ir->ins[base].op == _PyJIT_OP_frame_LoadHdr &&
             ir->ins[base].field == _PyJIT_FIELD_Frame_funcobj &&
             ir->ins[base].nargs == 1)
         {
             _PyJitRef fr = _PyJitIR_Operands(ir, &ir->ins[base])[0];
-            if (fr < base && ir->ins[fr].op == _PyJIT_OP_trace_Frame) {
+            if (fr < base && ir->ins[fr].op == _PyJIT_OP_core_Frame) {
                 ckind = MJ_LICM_CHAIN_FUNC_GLOBALS;
                 match = 1;
             }
@@ -1330,7 +1338,7 @@ mj_licm_erase_hoisted_fguards(MJMethod *m, const uint32_t *loop_wk,
         _PyJitIR *ir = b->ir;
         int erased_any = 0;
         for (uint32_t k = 0; k < ir->nins; k++) {
-            if (ir->ins[k].op != _PyJIT_OP_trace_Guard || ir->ins[k].nargs != 1) {
+            if (ir->ins[k].op != _PyJIT_OP_core_Guard || ir->ins[k].nargs != 1) {
                 continue;
             }
             _PyJitRef cond = _PyJitIR_Operands(ir, &ir->ins[k])[0];
@@ -1940,7 +1948,7 @@ typedef struct {
 static int
 mj_licm_ins_is_const_i64(const _PyJitIR *ir, _PyJitRef r, int64_t want)
 {
-    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_trace_Const &&
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const &&
            ir->ins[r].imm == want;
 }
 
@@ -2181,7 +2189,7 @@ mj_licm_mv2d_resolve_row(const MJMethod *m, const MJLicmLoopInfo *li,
     *out_has_const_row = 0;
     *out_const_row = 0;
     if (rsl < 0 && k0_ref < ir->nins &&
-        ir->ins[k0_ref].op == _PyJIT_OP_trace_Const &&
+        ir->ins[k0_ref].op == _PyJIT_OP_core_Const &&
         ir->ins[k0_ref].rep == _PyJIT_REP_WORD)
     {
         int64_t iv = 0;
@@ -2388,7 +2396,7 @@ mj_licm_match_mv2d_block(const MJMethod *m, const MJLicmLoopInfo *li,
     uint8_t fmt_kind = 0, elem_size = 0;
 
     for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op != _PyJIT_OP_trace_Guard || ir->ins[k].nargs != 1) {
+        if (ir->ins[k].op != _PyJIT_OP_core_Guard || ir->ins[k].nargs != 1) {
             continue;
         }
         _PyJitRef cond = _PyJitIR_Operands(ir, &ir->ins[k])[0];
@@ -3047,7 +3055,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
 
         /* 2. Replace shape[1] load with TplLoad(sh1_tpl). */
         ir->ins[u->sh1_k] = (_PyJitIns){
-            .op = _PyJIT_OP_trace_TplLoad,
+            .op = _PyJIT_OP_tpl_Load,
             .rep = _PyJIT_REP_I64,
             .nargs = 0,
             .own = _PyJIT_OWN_NONE,
@@ -3065,7 +3073,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
             else {
                 int64_t shift = (mv->elem_size == 8) ? 3 : 2;
                 ir->ins[u->s1_k] = (_PyJitIns){
-                    .op = _PyJIT_OP_trace_Const,
+                    .op = _PyJIT_OP_core_Const,
                     .rep = _PyJIT_REP_I64,
                     .nargs = 0,
                     .own = _PyJIT_OWN_NONE,
@@ -3081,7 +3089,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
         }
         else {
             ir->ins[u->s1_k] = (_PyJitIns){
-                .op = _PyJIT_OP_trace_TplLoad,
+                .op = _PyJIT_OP_tpl_Load,
                 .rep = _PyJIT_REP_I64,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -3099,7 +3107,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
             b_ops[0] = u->k1_ref;
             b_ops[1] = u->k1_ref;
             ir->ins[u->off_k] = (_PyJitIns){
-                .op = _PyJIT_OP_trace_TplLoad,
+                .op = _PyJIT_OP_tpl_Load,
                 .rep = _PyJIT_REP_PTR,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -3113,7 +3121,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
         }
         else {
             ir->ins[u->buf_k] = (_PyJitIns){
-                .op = _PyJIT_OP_trace_TplLoad,
+                .op = _PyJIT_OP_tpl_Load,
                 .rep = _PyJIT_REP_PTR,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -3122,7 +3130,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
                 .imm = (int64_t)mv->buf_tpl,
             };
             ir->ins[u->sh0_k] = (_PyJitIns){
-                .op = _PyJIT_OP_trace_TplLoad,
+                .op = _PyJIT_OP_tpl_Load,
                 .rep = _PyJIT_REP_I64,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -3131,7 +3139,7 @@ mj_licm_rewrite_mv2d(MJMethod *m, const MJLicmMv2dPlan *plan)
                 .imm = (int64_t)mv->sh0_tpl,
             };
             ir->ins[u->s0_k] = (_PyJitIns){
-                .op = _PyJIT_OP_trace_TplLoad,
+                .op = _PyJIT_OP_tpl_Load,
                 .rep = _PyJIT_REP_I64,
                 .nargs = 0,
                 .own = _PyJIT_OWN_NONE,
@@ -3370,7 +3378,7 @@ mj_licm_rewrite_and_wire_loop(MJMethod *m, const MJLicmLoopInfo *li,
         _PyJitIns *uins = &ub->ir->ins[cuses[ui].ins_k];
         const MJLicmChain *ch = &chains[cuses[ui].chain_idx];
         *uins = (_PyJitIns){
-            .op = _PyJIT_OP_trace_TplLoad,
+            .op = _PyJIT_OP_tpl_Load,
             .rep = ch->rep,
             .nargs = 0,
             .own = _PyJIT_OWN_NONE,
@@ -3563,7 +3571,7 @@ mj_licm_hoist_loop(MJMethod *m, const MJDomTree *dt, const MJDomFacts *in_f,
         uint64_t li_mask = (li.dom_blks[di] == h) ? latch_int : 0;
         uint64_t lf_mask = (li.dom_blks[di] == h) ? latch_flt : 0;
         for (uint32_t k = 0; k < ir->nins; k++) {
-            if (ir->ins[k].op == _PyJIT_OP_trace_Guard && ir->ins[k].nargs == 1) {
+            if (ir->ins[k].op == _PyJIT_OP_core_Guard && ir->ins[k].nargs == 1) {
                 mj_licm_record_guard(m, db, k, lws, li_mask, lf_mask, lmh,
                                      li.loop_can_tpl, hoist_lease, hf, &hoist_f,
                                      fguards, &nfguards);

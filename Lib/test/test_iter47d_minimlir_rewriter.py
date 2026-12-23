@@ -420,9 +420,9 @@ class TestTraceFoldUnifiedRewriter(unittest.TestCase):
         # ((x + 11) + (-11)) -> x (0 arith ops)
         ins = [
             I("trace.Arg", imm=0, rep="i64"),
-            I("trace.Const", imm=11, rep="i64"),
+            I("core.Const", imm=11, rep="i64"),
             I("arith.Add", 0, 1, rep="i64"),
-            I("trace.Const", imm=-11, rep="i64"),
+            I("core.Const", imm=-11, rep="i64"),
             I("arith.Add", 2, 3, rep="i64"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -436,9 +436,9 @@ class TestTraceFoldUnifiedRewriter(unittest.TestCase):
         # ((x ^ 0x55) ^ 0xAA) -> x ^ 0xFF (single arith.Xor)
         ins_xor = [
             I("trace.Arg", imm=0, rep="i64"),
-            I("trace.Const", imm=0x55, rep="i64"),
+            I("core.Const", imm=0x55, rep="i64"),
             I("arith.Xor", 0, 1, rep="i64"),
-            I("trace.Const", imm=0xAA, rep="i64"),
+            I("core.Const", imm=0xAA, rep="i64"),
             I("arith.Xor", 2, 3, rep="i64"),
             I("trace.Result", 4, imm=0),
             I("trace.Return"),
@@ -450,10 +450,10 @@ class TestTraceFoldUnifiedRewriter(unittest.TestCase):
 
     def test_fold_const_vs_evaluate_pass_mask_boundary(self):
         # With FOLD disabled (passes = 0), lowered arith.Add(3, 4) stays unfolded,
-        # while with FOLD enabled it folds to trace.Const(7).
+        # while with FOLD enabled it folds to core.Const(7).
         ins = [
-            I("trace.Const", imm=3, rep="i64"),
-            I("trace.Const", imm=4, rep="i64"),
+            I("core.Const", imm=3, rep="i64"),
+            I("core.Const", imm=4, rep="i64"),
             I("arith.Add", 0, 1, rep="i64"),
             I("trace.Result", 2, imm=0),
             I("trace.Return"),

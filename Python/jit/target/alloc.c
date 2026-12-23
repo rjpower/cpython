@@ -57,7 +57,7 @@ init_alloc_op_flags(void)
             if (_PyJitOp_IsPinned((uint16_t)op)) {
                 fl |= AOF_PINNED;
             }
-            if (op == _PyJIT_OP_trace_Const) {
+            if (op == _PyJIT_OP_core_Const) {
                 fl |= AOF_CONST;
             }
             if (info->lowering == _PyJIT_LOWER_MACHINE) {
@@ -137,7 +137,7 @@ _PyJitAlloc_Intervals(_PyJitCodegen *c)
         if (ins->op == _PyJIT_OP_trace_Loop) {
             c->loop = k;
         }
-        if (ins->snap == _PyJIT_NO_SNAP && ins->op != _PyJIT_OP_trace_Phi) {
+        if (ins->snap == _PyJIT_NO_SNAP && ins->op != _PyJIT_OP_core_Phi) {
             const _PyJitRef *operands = _PyJitIR_Operands(ir, ins);
             int nargs = ins->nargs;
             visits += (uint64_t)nargs;
@@ -152,7 +152,7 @@ _PyJitAlloc_Intervals(_PyJitCodegen *c)
             }
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_Phi) {
+        if (ins->op == _PyJIT_OP_core_Phi) {
             use_at(c, (_PyJitRef)k, n);
         }
         /* A call's guard reads its snapshot after the call */
@@ -165,7 +165,7 @@ _PyJitAlloc_Intervals(_PyJitCodegen *c)
                 case _PyTRACE_USE_ARG:
                     /* A phi's entry value moves at the loop, its backedge
                      * value at the backedge */
-                    use_at(c, u.value, ins->op != _PyJIT_OP_trace_Phi ? k
+                    use_at(c, u.value, ins->op != _PyJIT_OP_core_Phi ? k
                                        : u.index == 0 ? c->loop : n);
                     break;
                 case _PyTRACE_USE_KEEPER:
@@ -207,7 +207,7 @@ pinned_gpr_fast(const _PyJitCodegen *c, uint16_t op, uint8_t fl)
     if (!(fl & AOF_PINNED)) {
         return -1;
     }
-    return op == _PyJIT_OP_trace_Thread
+    return op == _PyJIT_OP_core_Thread
         ? _PyJitCodegen_PinnedThread(c)
         : _PyJitCodegen_PinnedFrame(c);
 }
@@ -215,7 +215,7 @@ pinned_gpr_fast(const _PyJitCodegen *c, uint16_t op, uint8_t fl)
 static inline int
 is_const(const _PyJitIR *ir, _PyJitRef v)
 {
-    return ir->ins[v].op == _PyJIT_OP_trace_Const;
+    return ir->ins[v].op == _PyJIT_OP_core_Const;
 }
 
 /* The fixed registers the trace's ops clobber, each with a prefix count of
@@ -501,9 +501,9 @@ compute_weights(const _PyJitCodegen *c, const uint8_t *op_flags, uint32_t *weigh
     for (uint32_t k = 0; k < n; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         uint32_t w = (loop != UINT32_MAX && k > loop) ? loop_w : 1u;
-        if (ins->op == _PyJIT_OP_trace_Phi) {
+        if (ins->op == _PyJIT_OP_core_Phi) {
             weight[k] += loop_w;
-            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(ir, k);
             if (weight[phi.entry] < (UINT32_MAX >> 1)) {
                 weight[phi.entry] += 1u;
             }
@@ -581,7 +581,7 @@ pack_spills(Scan *s)
     if (loop != UINT32_MAX) {
         phi_start = loop + 1;
         while (phi_start + nphis < n &&
-               ir->ins[phi_start + nphis].op == _PyJIT_OP_trace_Phi)
+               ir->ins[phi_start + nphis].op == _PyJIT_OP_core_Phi)
         {
             nphis++;
         }
@@ -605,8 +605,8 @@ pack_spills(Scan *s)
 
         for (uint32_t k = phi_start; k < n; k++) {
             const _PyJitIns *ins = &ir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_Phi) {
-                _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, k);
+            if (ins->op == _PyJIT_OP_core_Phi) {
+                _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(ir, k);
                 if (phi.back >= phi_start && phi.back < phi_end) {
                     /* Read by another phi (or itself) at the backedge. */
                     phi_last_op[phi.back - phi_start] = n;
@@ -651,7 +651,7 @@ pack_spills(Scan *s)
             if (c->loc[p].where != _PyJIT_LOC_SPILL) {
                 continue;
             }
-            _PyJitV_trace_Phi phi = _PyJitV_trace_Phi_of(ir, p);
+            _PyJitV_core_Phi phi = _PyJitV_core_Phi_of(ir, p);
             if (phi.entry < loop &&
                 c->loc[phi.entry].where == _PyJIT_LOC_SPILL &&
                 c->end[phi.entry] == loop &&
@@ -803,11 +803,11 @@ promote_loop_consts(Scan *s)
     for (uint32_t k = loop + 1; k < n; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         uint16_t op = ins->op;
-        if (op == _PyJIT_OP_trace_Phi) {
-            _PyJitRef back = _PyJitV_trace_Phi_of(ir, k).back;
+        if (op == _PyJIT_OP_core_Phi) {
+            _PyJitRef back = _PyJitV_core_Phi_of(ir, k).back;
             if (is_const(ir, back) && ir->ins[back].rep != _PyJIT_REP_F64) {
                 add_loop_const_cand(cand_val, cand_cnt, &ncands,
-                                    (uint64_t)_PyJitV_trace_Const_of(ir, back).value);
+                                    (uint64_t)_PyJitV_core_Const_of(ir, back).value);
             }
             continue;
         }
@@ -820,7 +820,7 @@ promote_loop_consts(Scan *s)
             _PyJitRef v = operands[i];
             if (is_const(ir, v) && ir->ins[v].rep != _PyJIT_REP_F64) {
                 add_loop_const_cand(cand_val, cand_cnt, &ncands,
-                                    (uint64_t)_PyJitV_trace_Const_of(ir, v).value);
+                                    (uint64_t)_PyJitV_core_Const_of(ir, v).value);
             }
         }
         uint64_t implicit_imm = 0;
@@ -967,7 +967,7 @@ build_holds(Scan *s, size_t cap)
                 open[v] = nholds++;
             }
         }
-        if (_PyJitCodegen_HasResult(ins) && ins->op != _PyJIT_OP_trace_Phi &&
+        if (_PyJitCodegen_HasResult(ins) && ins->op != _PyJIT_OP_core_Phi &&
             !(fl & AOF_CONST) && pinned_gpr_fast(c, ins->op, fl) < 0 &&
             crosses(s, (_PyJitRef)k)) {
             seg[nholds] = segment(s, k, 1);
@@ -1236,7 +1236,7 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
             nconsts++;
         }
         else if (fl & AOF_PINNED) {
-            int pr = ins->op == _PyJIT_OP_trace_Thread
+            int pr = ins->op == _PyJIT_OP_core_Thread
                 ? _PyJitCodegen_PinnedThread(c)
                 : _PyJitCodegen_PinnedFrame(c);
             if (pr >= 0) {
@@ -1266,8 +1266,8 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         memset(c->const_label, 0xFF, clabel_bytes);
         uint32_t ci = 0;
         for (uint32_t k = first_const; k <= last_const; k++) {
-            if (ir->ins[k].op == _PyJIT_OP_trace_Const) {
-                c->consts[ci++] = (uint64_t)_PyJitV_trace_Const_of(ir, k).value;
+            if (ir->ins[k].op == _PyJIT_OP_core_Const) {
+                c->consts[ci++] = (uint64_t)_PyJitV_core_Const_of(ir, k).value;
             }
         }
     }
@@ -1396,8 +1396,8 @@ _PyJitAlloc_AllocateWithHints(_PyJitCodegen *c, const int8_t *ext_hint)
         int h = (has_calls && s->hint[k] >= 0)
             ? (int)s->hint[k]
             : (ext_hint != NULL ? (int)ext_hint[k] : -1);
-        if (h < 0 && ins->op == _PyJIT_OP_trace_Phi) {
-            _PyJitRef entry = _PyJitV_trace_Phi_of(ir, k).entry;
+        if (h < 0 && ins->op == _PyJIT_OP_core_Phi) {
+            _PyJitRef entry = _PyJitV_core_Phi_of(ir, k).entry;
             uint8_t want_where = (cls == _PyJIT_FPR) ? _PyJIT_LOC_FPR : _PyJIT_LOC_GPR;
             if (c->loc[entry].where == want_where && c->end[entry] == c->loop) {
                 h = (int)c->loc[entry].reg;

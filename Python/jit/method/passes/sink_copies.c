@@ -62,8 +62,7 @@ mj_sink_slot_unmodified_after(const _PyJitIR *pir, uint32_t after_k, int ssl)
             continue;
         }
         if (ji->op == _PyJIT_OP_own_Close ||
-            (ji->op == _PyJIT_OP_obj_AddressAt &&
-             ji->field == _PyJIT_FIELD_Frame_slots) ||
+            mj_is_frame_slot_addr(ji) ||
             _PyMethodEffects_InsMayWriteFrameSlots(pir, ji))
         {
             return 0;
@@ -97,9 +96,7 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
                 break;
             }
         }
-        if (pins->op == _PyJIT_OP_obj_AddressAt &&
-            pins->field == _PyJIT_FIELD_Frame_slots)
-        {
+        if (mj_is_frame_slot_addr(pins)) {
             break;
         }
         int wsl = -1;
@@ -166,10 +163,7 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
             }
             continue;
         }
-        if (bins->op == _PyJIT_OP_own_Close ||
-            (bins->op == _PyJIT_OP_obj_AddressAt &&
-             bins->field == _PyJIT_FIELD_Frame_slots))
-        {
+        if (bins->op == _PyJIT_OP_own_Close || mj_is_frame_slot_addr(bins)) {
             return 0;
         }
         if (_PyJitOp_IsRawMem(bins->op)) {
@@ -182,7 +176,7 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
                 {
                     _PyJitRef b0 = _PyJitIR_Operands(bir, &bir->ins[base])[0];
                     if (b0 < base &&
-                        bir->ins[b0].op == _PyJIT_OP_trace_TplLoad &&
+                        bir->ins[b0].op == _PyJIT_OP_tpl_Load &&
                         bir->ins[b0].imm >= 0 && bir->ins[b0].imm < 64 &&
                         (tpl_may_alias_frame & (UINT64_C(1) << bir->ins[b0].imm)) == 0)
                     {
@@ -221,8 +215,7 @@ mj_sink_find_r_zero(const _PyJitIR *rir, uint16_t T)
         const _PyJitIns *rins = &rir->ins[rk];
         if (rins->snap != _PyJIT_NO_SNAP ||
             rins->op == _PyJIT_OP_own_Close ||
-            (rins->op == _PyJIT_OP_obj_AddressAt &&
-             rins->field == _PyJIT_FIELD_Frame_slots))
+            mj_is_frame_slot_addr(rins))
         {
             break;
         }
@@ -236,7 +229,7 @@ mj_sink_find_r_zero(const _PyJitIR *rir, uint16_t T)
         if (mj_is_cur_frame_slot_store(rir, rins, &rsl)) {
             if (rsl == (int)T) {
                 _PyJitRef cv = _PyJitIR_Operands(rir, rins)[1];
-                if (cv < rk && rir->ins[cv].op == _PyJIT_OP_trace_Const &&
+                if (cv < rk && rir->ins[cv].op == _PyJIT_OP_core_Const &&
                     rir->ins[cv].imm == 0)
                 {
                     return rk;
@@ -458,7 +451,7 @@ mj_sink_compute_tpl_alias_mask(const MJMethod *m, const uint8_t *reach,
         const _PyJitIR *ir = m->blocks[bi].ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+            if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
                 ins->imm >= 0 && ins->imm < 64)
             {
                 _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];

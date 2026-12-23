@@ -293,7 +293,7 @@ inl_close_may_finalize(MJBlockEmit *be, _PyJitRef v)
         return 0;
     }
     const _PyJitIR *ir = inl_block(be)->ir;
-    if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_trace_Const &&
+    if (v < ir->nins && ir->ins[v].op == _PyJIT_OP_core_Const &&
         ir->ins[v].imm == 0) {
         return 0;
     }
@@ -711,7 +711,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         }
         return ic->m->failed ? -1 : 0;
     }
-    if (op->op == _PyJIT_OP_obj_LoadField && op->nargs >= 1 &&
+    if (_PyJitOp_IsFieldOp(op->op) && _PyJitOp_IsLoad(op->op) && op->nargs >= 1 &&
         TPL_ARG(t, op, 0)->kind == _PyJIT_TPLARG_FRAME) {
         const _PyJitFieldInfo *fi = &_PyJit_Fields[op->aux];
         _PyJitRef fn = _PyMethodInline_GetCalleeFunc(ic, be);
@@ -1180,7 +1180,7 @@ iwc_expand_branch(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     const _PyJitTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
 
     if (cond < inl_block(be)->ir->nins &&
-        inl_block(be)->ir->ins[cond].op == _PyJIT_OP_trace_Const) {
+        inl_block(be)->ir->ins[cond].op == _PyJIT_OP_core_Const) {
         int taken = inl_block(be)->ir->ins[cond].imm != 0 ? 0 : 1;
         const _PyJitTplEdge *te = TPL_EDGE(t, op->aux + taken);
         if (iwc_edge_is_cold(iwc, te)) {
@@ -2242,7 +2242,7 @@ _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         _PyJitRef tstate = _PyMethodJit_BeThread(be);
         _PyJitRef a_brk[1] = {tstate};
         _PyJitIns ins_brk = {
-            .op = _PyJIT_OP_obj_LoadField, .rep = _PyJIT_REP_I64, .nargs = 1,
+            .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_I64, .nargs = 1,
             .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
             .field = _PyJIT_FIELD_Thread_eval_breaker, .imm = -1,
         };

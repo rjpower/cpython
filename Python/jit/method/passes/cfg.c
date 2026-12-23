@@ -1470,7 +1470,7 @@ static int
 mj_ir_is_const_only(const _PyJitIR *ir)
 {
     for (uint32_t k = 0; k < ir->nins; k++) {
-        if (ir->ins[k].op != _PyJIT_OP_trace_Const) {
+        if (ir->ins[k].op != _PyJIT_OP_core_Const) {
             return 0;
         }
     }
@@ -1883,13 +1883,13 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
         int p_ok = 1;
         for (uint32_t k = 0; k < pir->nins; k++) {
             const _PyJitIns *ins = &pir->ins[k];
-            if (ins->op == _PyJIT_OP_trace_Const) {
+            if (ins->op == _PyJIT_OP_core_Const) {
                 continue;
             }
-            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+            if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
                 ins->imm >= 0 && ins->imm < 64) {
                 _PyJitRef v = _PyJitIR_Operands(pir, ins)[0];
-                if (v < pir->nins && pir->ins[v].op == _PyJIT_OP_trace_Const) {
+                if (v < pir->nins && pir->ins[v].op == _PyJIT_OP_core_Const) {
                     has_slot |= (1ULL << ins->imm);
                     slot_val[ins->imm] = pir->ins[v].imm;
                     continue;
@@ -1912,7 +1912,7 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
         for (uint32_t k = 0; k < tir->nins; k++) {
             const _PyJitIns *ins = &tir->ins[k];
             t_has[k] = 0;
-            if (ins->op == _PyJIT_OP_trace_Guard && ins->nargs == 1 &&
+            if (ins->op == _PyJIT_OP_core_Guard && ins->nargs == 1 &&
                 ins->snap != _PyJIT_NO_SNAP) {
                 _PyJitRef cond = _PyJitIR_Operands(tir, ins)[0];
                 if (cond < k && t_has[cond] && t_val[cond] == 0) {
@@ -1925,11 +1925,11 @@ _PyMethodPass_FoldTplJumps(MJMethod *m, MJPassCtx *ctx)
                 t_ok = 0;
                 break;
             }
-            if (ins->op == _PyJIT_OP_trace_Const) {
+            if (ins->op == _PyJIT_OP_core_Const) {
                 t_has[k] = 1;
                 t_val[k] = ins->imm;
             }
-            else if (ins->op == _PyJIT_OP_trace_TplLoad &&
+            else if (ins->op == _PyJIT_OP_tpl_Load &&
                      ins->imm >= 0 && ins->imm < 64 &&
                      (has_slot & (1ULL << ins->imm))) {
                 t_has[k] = 1;

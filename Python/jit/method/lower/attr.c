@@ -1769,7 +1769,7 @@ _PyMethodSpecial_TryInlineStoreHinted(const MJInlineSite *site,
     _PyJitRef x_ref = args[3];
     const _PyJitIR *ir = be_block(be)->ir;
     int x_is_inline_const =
-        (x_ref < ir->nins && ir->ins[x_ref].op == _PyJIT_OP_trace_Const &&
+        (x_ref < ir->nins && ir->ins[x_ref].op == _PyJIT_OP_core_Const &&
          !PyValue_IsObject((PyValue){(uintptr_t)ir->ins[x_ref].imm}));
 #ifdef _Py_NO_GC_HEAD
     JitTplSlot tpl_base_h = JIT_TPL_SLOT_NONE;
@@ -3024,7 +3024,7 @@ _PyMethodSpecial_TryInlineGetattrL1(const MJInlineSite *site, uint16_t *next_slo
     const _PyJitIR *ir = be_block(be)->ir;
     _PyJitRef v = args[0];
     _PyJitRef name_ref = args[1];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_trace_Const) {
+    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
@@ -3223,7 +3223,7 @@ _PyMethodSpecial_TryInlineGetmethodL1(const MJInlineSite *site, uint16_t *next_s
     const _PyJitIR *ir = be_block(be)->ir;
     _PyJitRef v = args[0];
     _PyJitRef name_ref = args[1];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_trace_Const) {
+    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
@@ -3242,7 +3242,7 @@ _PyMethodSpecial_TryInlineGetmethodL1(const MJInlineSite *site, uint16_t *next_s
     MJBlockEmit fbe;
     _PyMethodJit_BeInit(&fbe, m, fallback_bid, site->py_word, be->frame_phase, NULL);
     _PyJitRef fb_out = mj_emit_node(
-        &fbe, _PyJitB_trace_Slot(_PyJit_Ops[_PyJIT_OP_obj_ValueGetmethod].out_size),
+        &fbe, _PyJitB_core_Slot(_PyJit_Ops[_PyJIT_OP_obj_ValueGetmethod].out_size),
         _PyJIT_REP_PTR);
     MJBlock *fb_blk = be_block(&fbe);
     fb_blk->term = MJ_TERM_CASES;
@@ -3505,7 +3505,7 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
     _PyJitRef v = args[0];
     _PyJitRef name_ref = args[1];
     _PyJitRef val_ref = args[2];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_trace_Const) {
+    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
@@ -3518,7 +3518,7 @@ _PyMethodSpecial_TryInlineSetattrL1(const MJInlineSite *site, uint16_t *next_slo
         return 0;
     }
     int val_is_const = (val_ref < ir->nins &&
-                        ir->ins[val_ref].op == _PyJIT_OP_trace_Const);
+                        ir->ins[val_ref].op == _PyJIT_OP_core_Const);
     int64_t val_const_word = val_is_const ? ir->ins[val_ref].imm : 0;
 
     int32_t fallback_bid = _PyMethodJit_NewBlock(m, -1, 1);
@@ -3848,7 +3848,7 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
     }
     const _PyJitIR *ir = be_block(be)->ir;
     _PyJitRef name_ref = args[3];
-    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_trace_Const) {
+    if (name_ref >= ir->nins || ir->ins[name_ref].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     PyObject *name = (PyObject *)(uintptr_t)ir->ins[name_ref].imm;
@@ -3890,7 +3890,7 @@ _PyMethodSpecial_TryInlineSuperLookup(const MJInlineSite *site,
     fb_blk->u.cases.call_args[3] = fb_n;
     if (is_method) {
         _PyJitRef fb_slot = mj_emit_node(
-            &fbe, _PyJitB_trace_Slot(_PyJit_Ops[call_op].out_size),
+            &fbe, _PyJitB_core_Slot(_PyJit_Ops[call_op].out_size),
             _PyJIT_REP_PTR);
         fb_blk->u.cases.call_nargs = 5;
         fb_blk->u.cases.call_args[4] = fb_slot;

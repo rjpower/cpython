@@ -12,7 +12,7 @@ class GeneratorTests(unittest.TestCase):
         for name in ("trace.Arg", "trace.Result", "trace.Return"):
             with self.subTest(op=name):
                 self.assertEqual(capi.trace_op(name)[1], 1)
-        self.assertEqual(capi.trace_op("trace.Guard")[1], 0)
+        self.assertEqual(capi.trace_op("core.Guard")[1], 0)
 
     def test_table_matches_the_generator(self):
         entries, _, _ = rop_jit_ops.table(get_program())
@@ -42,7 +42,7 @@ class VerifierTests(unittest.TestCase):
             if info is None or info[0] != "call" or not info[4] & (32 | 64):
                 continue
             nargs = len(info[2])
-            args = [I("trace.Const", imm=0, rep=r if r != "any" else "i64")
+            args = [I("core.Const", imm=0, rep=r if r != "any" else "i64")
                     for r in info[2]]
             ins = args + [I(name,
                             *range(nargs), snap=0),
@@ -64,7 +64,7 @@ class VerifierTests(unittest.TestCase):
             capi.trace_compile(ins, [], f.__code__, 0)
 
     def test_refuses_frame_ops_in_a_kernel(self):
-        for op in ("trace.Frame", "trace.Thread"):
+        for op in ("core.Frame", "core.Thread"):
             with self.subTest(op=op):
                 self.assertIn("needs a frame", self.refuse([I(op), I("trace.Return")]))
 
@@ -72,7 +72,7 @@ class VerifierTests(unittest.TestCase):
     def test_refuses_a_home_of_a_frame_the_snapshot_lacks(self):
         def f():
             a = 1
-        ins = [I("trace.Frame"), I("trace.Const", imm=S, rep="scaled"),
+        ins = [I("core.Frame"), I("core.Const", imm=S, rep="scaled"),
                I("trace.Exit", snap=0)]
         snaps = [dict(word=0, homes=[(0, 1, 1)])]
         with self.assertRaisesRegex(ValueError, "names no frame of its snapshot"):
@@ -96,12 +96,12 @@ class VerifierTests(unittest.TestCase):
         self.assertIn("borrow", self.refuse(ins, [dict(word=0)]))
 
     def test_refuses_a_guard_without_a_snapshot(self):
-        ins = [I("trace.Const", imm=1, rep="bool"), I("trace.Guard", 0),
+        ins = [I("core.Const", imm=1, rep="bool"), I("core.Guard", 0),
                I("trace.Return")]
         self.refuse(ins)
 
     def test_refuses_an_operand_defined_later(self):
-        ins = [I("arith.Add", 1, 1), I("trace.Const", imm=1), I("trace.Return")]
+        ins = [I("arith.Add", 1, 1), I("core.Const", imm=1), I("trace.Return")]
         self.refuse(ins)
 
     def test_refuses_an_out_of_bounds_keeper(self):
@@ -116,7 +116,7 @@ class VerifierTests(unittest.TestCase):
 
     def test_too_many_instructions(self):
         "A value is 16 bits: a trace of more than 65,535 instructions fails"
-        ins = [I("trace.Const", imm=0)] * 65_536 + [I("trace.Return")]
+        ins = [I("core.Const", imm=0)] * 65_536 + [I("trace.Return")]
         with self.assertRaises(ValueError):
             capi.trace_compile(ins, [])
 
@@ -132,7 +132,7 @@ class InlinedVerifierTests(unittest.TestCase):
         warm(outer, g, 3)
         fs = FrameStack(outer.__code__)
         fs.push("g", 7, Leaf.__getitem__)
-        self.y = fs.add("trace.Const", imm=100 << SHIFT, rep="scaled")
+        self.y = fs.add("core.Const", imm=100 << SHIFT, rep="scaled")
         self.ret = word_named(Leaf.__getitem__.__code__, "Return.")
         return fs
 
@@ -204,13 +204,13 @@ class InlinedVerifierTests(unittest.TestCase):
         store of that frame slot put there"""
         fs = self.stack()
         slot = fs.slot(1, "y")
-        fs.add("obj.StoreField", fs.frame, self.y, field="Frame.slots", imm=slot)
+        fs.add("frame.WriteSlot", fs.frame, self.y, field="Frame.slots", imm=slot)
         self.assertIsNone(self.exit(fs, [(slot, self.y, 1, "keep")]))
         fs = self.stack()
         self.assertIn("committed home", self.exit(fs, [(slot, self.y, 1, "keep")]))
         # A store into another frame's slot of the same index commits nothing
         fs = self.stack()
-        fs.add("obj.StoreField", 1, self.y, field="Frame.slots", imm=slot)
+        fs.add("frame.WriteSlot", 1, self.y, field="Frame.slots", imm=slot)
         self.assertIn("committed home", self.exit(fs, [(slot, self.y, 1, "keep")]))
 
     def test_refuses_an_uncovered_owner_at_depth_1(self):
@@ -263,10 +263,10 @@ class InlinedVerifierTests(unittest.TestCase):
         callee = fs.frame
         y = fs.slot(1, "y")
         ret = word_named(Leaf.__getitem__.__code__, "Return.")
-        fs.add("trace.Guard", fs.add("trace.Const", imm=1, rep="bool"),
+        fs.add("core.Guard", fs.add("core.Const", imm=1, rep="bool"),
                snap=fs.snap("before", ret, [(y, owned, 1)]))
         fs.levels[-1][2] = ret
-        fs.add("obj.StoreField", fs.thread, 1, field="Thread.current_frame")
+        fs.add("thread.Write", fs.thread, 1, field="Thread.current_frame")
         retire = retire_fixed(fs, callee, Leaf.__getitem__.__code__)
         fs.levels.pop()
         self.assertIn(f"%{retire}: own.RetireFixed retires %{callee} with the dirty "
@@ -279,7 +279,7 @@ class InlinedVerifierTests(unittest.TestCase):
         self.assertIn(f"frame 1 of its snapshot is %{self.callee}, which %{self.retire} "
                       "retired", self.exit(fs) or "")
         fs = self.retired()
-        fs.add("obj.LoadField", self.callee, field="Frame.instr_ptr")
+        fs.add("frame.LoadHdr", self.callee, field="Frame.instr_ptr")
         self.assertIn(f"is the frame %{self.callee}, which %{self.retire} retired",
                       self.caller_exit(fs) or "")
 

@@ -681,13 +681,24 @@ class Builder:
         if callee in (rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD):
             ref = args[1]
             assert isinstance(ref, FieldRef)
+            lay = self.program.layouts.by_name[ref.layout]
+            f = self.program.layouts.field(ref.layout, ref.field)
+            dom = rop_jit_ops.field_domain(lay, f)
+            kind = ("load" if callee == rop_layouts.LOAD_FIELD
+                    else "store" if callee == rop_layouts.STORE_FIELD
+                    else "init")
+            is_addr = (kind == "load" and ref.index is None
+                       and dom is rop_jit_ops.FieldDomain.FRAME_SLOT)
+            jit_op = rop_jit_ops.domain_field_op(dom, kind, is_addr=is_addr)
+            if is_addr:
+                return [Op(Code.OP, rop_jit_ops.op_id(jit_op), dst,
+                           [self.arg(args[0])], rep="PTR")]
             index = self.arg(ref.index) if ref.index is not None else (Arg.NOINDEX, 0)
             ops = [self.arg(args[0]), index] + [self.arg(a) for a in args[2:]]
             # A store to an owned field takes the stored value's owner
-            f = self.program.layouts.field(ref.layout, ref.field)
             consume = (1 << 2 if callee != rop_layouts.LOAD_FIELD
                        and rop_jit_ops.owns_elements(f.kind) else 0)
-            return [Op(Code.OP, rop_jit_ops.op_id(callee), dst, ops,
+            return [Op(Code.OP, rop_jit_ops.op_id(jit_op), dst, ops,
                        rop_jit_ops.field_id(ref.layout, ref.field), rep=rep,
                        consume=consume)]
         if callee in rop_layouts.ARITH or callee in rop_layouts.COMPARES:
@@ -744,7 +755,7 @@ class Builder:
         if callee == "own.RetireFailedOperand" and len(args) >= 2 and self.is_home(args[1]):
             return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
         if callee == "frame.RecursionClear":
-            return [Op(Code.OP, rop_jit_ops.op_id("trace.CStackOk"), dst, [], rep="BOOL")]
+            return [Op(Code.OP, rop_jit_ops.op_id("core.CStackOk"), dst, [], rep="BOOL")]
         x = self.program.externs.get(callee)
         if x is None:
             return [self.unsupported(f"{callee} has no trace lowering")]
@@ -2140,9 +2151,40 @@ def write_enum(out: TextIO, prefix: str, members) -> None:
     out.write("};\n\n")
 
 
+def check_template_field_domains(program: Program, tpls: list[Template]) -> None:
+    """Build-time guardrail: every template field op must match its field's
+    canonical FieldDomain, and frame.LoadSlot must never carry NOINDEX."""
+    op_domain = {rop_jit_ops.op_id(name): dom
+                 for name, dom in rop_jit_ops.FIELD_OP_DOMAIN.items()}
+    field_dom = {rop_jit_ops.field_id(lay.name, f.name): rop_jit_ops.field_domain(lay, f)
+                 for lay, f in rop_jit_ops.fields(program)}
+    load_slot_id = rop_jit_ops.op_id("frame.LoadSlot")
+    for t in tpls:
+        if not walked_template(t):
+            continue
+        for b in t.blocks:
+            for op in b.ops:
+                if op.code is not Code.OP:
+                    continue
+                want_dom = op_domain.get(op.op)
+                if want_dom is None:
+                    continue
+                have_dom = field_dom.get(op.aux)
+                if have_dom is not want_dom:
+                    raise ValueError(
+                        f"template {t.arm}: {op.op} (domain {want_dom.name}) "
+                        f"cannot access field {op.aux} (domain {have_dom})"
+                    )
+                if op.op == load_slot_id and len(op.args) >= 2 and op.args[1][0] is Arg.NOINDEX:
+                    raise ValueError(
+                        f"template {t.arm}: frame.LoadSlot with NOINDEX must use frame.SlotAddr"
+                    )
+
+
 def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     tpls, pool, info = build_all(products)
+    check_template_field_domains(products.program, tpls)
     ops, args, edges, blocks, params, values, operands, locs, cands, admits, witnesses = (
         [] for _ in range(11))
     heads = []

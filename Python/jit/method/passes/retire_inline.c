@@ -186,7 +186,7 @@ static int
 mj_retire_const_arg(const _PyJitIR *ir, _PyJitRef r, uint32_t limit,
                     int64_t *out)
 {
-    if (r >= limit || ir->ins[r].op != _PyJIT_OP_trace_Const) {
+    if (r >= limit || ir->ins[r].op != _PyJIT_OP_core_Const) {
         return 0;
     }
     *out = ir->ins[r].imm;
@@ -220,8 +220,8 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
     }
     const _PyJitRef *a = _PyJitIR_Operands(ir, &ir->ins[rf_k]);
     int64_t hwm = 0, nconst_adj = 0;
-    if (a[0] >= (uint32_t)rf_k || ir->ins[a[0]].op != _PyJIT_OP_trace_Thread ||
-        a[1] >= (uint32_t)rf_k || ir->ins[a[1]].op != _PyJIT_OP_trace_Frame ||
+    if (a[0] >= (uint32_t)rf_k || ir->ins[a[0]].op != _PyJIT_OP_core_Thread ||
+        a[1] >= (uint32_t)rf_k || ir->ins[a[1]].op != _PyJIT_OP_core_Frame ||
         !mj_retire_const_arg(ir, a[2], (uint32_t)rf_k, &hwm) ||
         !mj_retire_const_arg(ir, a[3], (uint32_t)rf_k, &nconst_adj))
     {
@@ -233,7 +233,7 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         return 0;
     }
     for (uint32_t j = (uint32_t)rf_k + 1; j < ir->nins; j++) {
-        if (ir->ins[j].op != _PyJIT_OP_trace_TplStore || ir->ins[j].nargs != 1) {
+        if (ir->ins[j].op != _PyJIT_OP_tpl_Store || ir->ins[j].nargs != 1) {
             return 0;
         }
         _PyJitRef v = _PyJitIR_Operands(ir, &ir->ins[j])[0];

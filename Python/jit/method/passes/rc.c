@@ -69,10 +69,7 @@ mj_slot_unwritten(const _PyJitIR *ir, int slot, uint32_t after_k, uint32_t end_k
             }
             continue;
         }
-        if (ins->op == _PyJIT_OP_obj_AddressAt &&
-            ins->field == _PyJIT_FIELD_Frame_slots &&
-            (ins->imm < 0 || ins->imm == slot))
-        {
+        if (mj_is_frame_slot_addr_for(ins, slot)) {
             return 0;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
@@ -107,7 +104,7 @@ mj_slot_zero_before(const _PyJitIR *ir, int temp_slot, uint32_t st_k)
         if (mj_is_cur_frame_slot_store(ir, &ir->ins[k], &sl) && sl == temp_slot) {
             _PyJitRef val = _PyJitIR_Operands(ir, &ir->ins[k])[1];
             is_zero = (val < ir->nins &&
-                       ir->ins[val].op == _PyJIT_OP_trace_Const &&
+                       ir->ins[val].op == _PyJIT_OP_core_Const &&
                        ir->ins[val].imm == 0);
         }
     }
@@ -119,7 +116,7 @@ mj_tpl_unwritten(const _PyJitIR *ir, int tpl_slot, uint32_t after_k, uint32_t en
 {
     for (uint32_t j = after_k + 1; j < end_k; j++) {
         const _PyJitIns *ins = &ir->ins[j];
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == tpl_slot) {
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->imm == tpl_slot) {
             return 0;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
@@ -145,7 +142,7 @@ mj_ref_pinned_in_tpl(const _PyJitIR *ir, _PyJitRef r, uint32_t dup_k,
 {
     for (uint32_t j = (uint32_t)r + 1; j < dup_k; j++) {
         const _PyJitIns *ins = &ir->ins[j];
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
             _PyJitIR_Operands(ir, ins)[0] == r &&
             ins->imm >= 0 && ins->imm < 64 && (int)ins->imm != temp_tpl)
         {
@@ -175,7 +172,7 @@ mj_source_holds_ex(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end
         return 0;
     }
     const _PyJitIns *si = &ir->ins[s];
-    if (si->op == _PyJIT_OP_trace_Const && si->rep == _PyJIT_REP_WORD) {
+    if (si->op == _PyJIT_OP_core_Const && si->rep == _PyJIT_REP_WORD) {
         for (uint32_t j = dup_k + 1; j < end_k; j++) {
             const _PyJitIns *ji = &ir->ins[j];
             if (ji->op == _PyJIT_OP_own_Close) {
@@ -204,7 +201,7 @@ mj_source_holds_ex(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end
         *out_const = 0;
         return 1;
     }
-    if (si->op == _PyJIT_OP_trace_TplLoad && si->rep == _PyJIT_REP_WORD &&
+    if (si->op == _PyJIT_OP_tpl_Load && si->rep == _PyJIT_REP_WORD &&
         si->imm >= 0 && si->imm < 64)
     {
         int tl = (int)si->imm;
@@ -222,7 +219,6 @@ mj_source_holds_ex(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end
      * through end_k. */
     if ((si->op == _PyJIT_OP_obj_LoadField &&
          si->field < _PyJIT_FIELD_COUNT &&
-         si->field != _PyJIT_FIELD_Frame_slots &&
          _PyJit_Fields[si->field].owned) ||
         si->op == _PyJIT_OP_mem_Load64) {
         uint32_t min_base = (uint32_t)s;
@@ -239,7 +235,6 @@ mj_source_holds_ex(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end
                 }
                 else if (bi->op == _PyJIT_OP_obj_LoadField && bi->nargs >= 1 &&
                          bi->field < _PyJIT_FIELD_COUNT &&
-                         bi->field != _PyJIT_FIELD_Frame_slots &&
                          _PyJit_Fields[bi->field].owned)
                 {
                     if ((uint32_t)base < min_base) {
@@ -265,7 +260,7 @@ mj_source_holds_ex(const _PyJitIR *ir, _PyJitRef s, uint32_t dup_k, uint32_t end
                     return 0;
                 }
             }
-            else if (ri->op == _PyJIT_OP_trace_TplLoad &&
+            else if (ri->op == _PyJIT_OP_tpl_Load &&
                      ri->rep == _PyJIT_REP_WORD &&
                      ri->imm >= 0 && ri->imm < 64)
             {
@@ -668,7 +663,7 @@ mj_try_cancel_intra_dup(MJBlock *b, uint32_t dup_k, int nfixed,
                     (ld_k < 0 || val != (_PyJitRef)ld_k))
                 {
                     clr_k = (int32_t)k;
-                    is_zero_clear = (ir->ins[val].op == _PyJIT_OP_trace_Const &&
+                    is_zero_clear = (ir->ins[val].op == _PyJIT_OP_core_Const &&
                                      ir->ins[val].imm == 0);
                 }
                 else {
@@ -772,7 +767,7 @@ mj_try_cancel_tpl_transfer(MJBlock *b, uint32_t dup_k, MJGuardFixupList *fl)
     _PyJitIR *ir = b->ir;
     _PyJitRef ld_k = _PyJitIR_Operands(ir, &ir->ins[dup_k])[0];
     if (ld_k >= dup_k ||
-        ir->ins[ld_k].op != _PyJIT_OP_trace_TplLoad ||
+        ir->ins[ld_k].op != _PyJIT_OP_tpl_Load ||
         ir->ins[ld_k].rep != _PyJIT_REP_WORD ||
         ir->ins[ld_k].own != _PyJIT_OWN_NONE ||
         ir->ins[ld_k].imm < 0 || ir->ins[ld_k].imm >= 64)
@@ -787,7 +782,7 @@ mj_try_cancel_tpl_transfer(MJBlock *b, uint32_t dup_k, MJGuardFixupList *fl)
         if (ins->snap != _PyJIT_NO_SNAP) {
             return 0;
         }
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == src_tpl) {
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->imm == src_tpl) {
             return 0;
         }
         if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1 &&
@@ -803,7 +798,7 @@ mj_try_cancel_tpl_transfer(MJBlock *b, uint32_t dup_k, MJGuardFixupList *fl)
     int dst_tpl = -1;
     for (uint32_t k = dup_k + 1; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
             _PyJitIR_Operands(ir, ins)[0] == (_PyJitRef)dup_k)
         {
             if (ins->imm < 0 || ins->imm >= 64 || (int)ins->imm == src_tpl) {
@@ -815,7 +810,7 @@ mj_try_cancel_tpl_transfer(MJBlock *b, uint32_t dup_k, MJGuardFixupList *fl)
         }
         if (ins->snap != _PyJIT_NO_SNAP || ins->op == _PyJIT_OP_own_Close ||
             _PyJitOp_MayRelease(ins->op) ||
-            (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == src_tpl))
+            (ins->op == _PyJIT_OP_tpl_Store && ins->imm == src_tpl))
         {
             return 0;
         }
@@ -830,7 +825,7 @@ mj_try_cancel_tpl_transfer(MJBlock *b, uint32_t dup_k, MJGuardFixupList *fl)
     int32_t close_k = -1;
     for (uint32_t k = (uint32_t)dst_st_k + 1; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1) {
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1) {
             if (ins->imm == dst_tpl) {
                 return 0;
             }
@@ -845,7 +840,7 @@ mj_try_cancel_tpl_transfer(MJBlock *b, uint32_t dup_k, MJGuardFixupList *fl)
                 continue;
             }
         }
-        if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == src_tpl) {
+        if (ins->op == _PyJIT_OP_tpl_Load && ins->imm == src_tpl) {
             if (ovw_k >= 0 || old_k >= 0) {
                 return 0;
             }
@@ -961,7 +956,7 @@ mj_try_cancel_tpl_temp_dup(MJBlock *b, uint32_t dup_k,
     int tl = -1;
     for (uint32_t k = dup_k + 1; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
             _PyJitIR_Operands(ir, ins)[0] == (_PyJitRef)dup_k &&
             ins->imm >= 0 && ins->imm < 64)
         {
@@ -985,14 +980,14 @@ mj_try_cancel_tpl_temp_dup(MJBlock *b, uint32_t dup_k,
     for (uint32_t k = (uint32_t)st_k + 1; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         if (clr_k < 0) {
-            if (ins->op == _PyJIT_OP_trace_TplLoad && ins->imm == tl) {
+            if (ins->op == _PyJIT_OP_tpl_Load && ins->imm == tl) {
                 if (ld_k >= 0) {
                     return 0;
                 }
                 ld_k = (int32_t)k;
                 continue;
             }
-            if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+            if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
                 ins->imm == tl)
             {
                 if (_PyJitIR_Operands(ir, ins)[0] == (_PyJitRef)dup_k) {
@@ -1016,7 +1011,7 @@ mj_try_cancel_tpl_temp_dup(MJBlock *b, uint32_t dup_k,
                 }
             }
             if (ins->snap != _PyJIT_NO_SNAP ||
-                (ins->op == _PyJIT_OP_trace_TplStore && ins->imm == tl))
+                (ins->op == _PyJIT_OP_tpl_Store && ins->imm == tl))
             {
                 break;
             }
@@ -1122,7 +1117,7 @@ mj_find_succ_prefix_retire(const MJBlock *sb, int temp_slot, MJSuccRetire *out)
         }
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
-            int is_zero = (val < ir->nins && ir->ins[val].op == _PyJIT_OP_trace_Const &&
+            int is_zero = (val < ir->nins && ir->ins[val].op == _PyJIT_OP_core_Const &&
                            ir->ins[val].imm == 0);
             if (!is_zero) {
                 return 0;
@@ -1263,7 +1258,7 @@ mj_elide_cross_block_retires(MJMethod *m, uint32_t bi, int nfixed,
                 /* Across a releasing/Python-running CASES call, only constants
                  * pinned alive by m->code->co_consts remain valid without an
                  * extra refcount held in the temp slot. */
-                if (pir->ins[s].op != _PyJIT_OP_trace_Const ||
+                if (pir->ins[s].op != _PyJIT_OP_core_Const ||
                     !mj_const_pinned_by_code(m->code, pir->ins[s].imm)) {
                     continue;
                 }
@@ -1874,7 +1869,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
             if (sl == rc->temp_slot) {
                 _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
                 int is_zero = (val < ir->nins &&
-                               ir->ins[val].op == _PyJIT_OP_trace_Const &&
+                               ir->ins[val].op == _PyJIT_OP_core_Const &&
                                ir->ins[val].imm == 0);
                 rb->clr_k = (int32_t)k;
                 rb->clr_is_zero = (uint8_t)is_zero;
@@ -1884,6 +1879,9 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
                 return 0;
             }
             continue;
+        }
+        if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+            return 0;
         }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&
             ins->field == _PyJIT_FIELD_Frame_slots) {
@@ -2233,7 +2231,7 @@ mj_reg_commit(MJDomRegCtx *rc, uint32_t dup_k, uint32_t st_k, _PyJitRef src_ref,
                 }
                 else if (rc->rkind == MJ_FIXUP_REMAT_CONST) {
                     ir->ins[lk] = (_PyJitIns){
-                        .op = _PyJIT_OP_trace_Const,
+                        .op = _PyJIT_OP_core_Const,
                         .rep = _PyJIT_REP_WORD,
                         .nargs = 0,
                         .own = _PyJIT_OWN_NONE,
@@ -2451,12 +2449,12 @@ mj_rc_prune_dead_tpl_stores(MJMethod *m, const uint8_t *reach, uint32_t reach_nb
                     live |= live_in[gt];
                 }
             }
-            if (ins->op == _PyJIT_OP_trace_TplLoad &&
+            if (ins->op == _PyJIT_OP_tpl_Load &&
                 ins->imm >= 0 && ins->imm < 64)
             {
                 live |= (1ULL << ins->imm);
             }
-            else if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+            else if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
                      ins->imm >= 0 && ins->imm < 64)
             {
                 uint64_t tbit = 1ULL << ins->imm;
@@ -2656,6 +2654,11 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 }
                 continue;
             }
+            if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+                gen = ~0ULL;
+                kill = 0;
+                continue;
+            }
             if (ins->op == _PyJIT_OP_obj_AddressAt &&
                 ins->field == _PyJIT_FIELD_Frame_slots) {
                 if (ins->imm >= 0 && ins->imm < MJ_DOM_MAX_SLOTS) {
@@ -2786,6 +2789,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 int sl = -1;
                 if (ins->snap != _PyJIT_NO_SNAP || _PyJitOp_MayRelease(ins->op) ||
                     (mj_is_cur_frame_slot_store(ir, ins, &sl) && sl == loc) ||
+                    (ins->op == _PyJIT_OP_frame_SlotAddr) ||
                     (ins->op == _PyJIT_OP_obj_AddressAt &&
                      ins->field == _PyJIT_FIELD_Frame_slots &&
                      (ins->imm < 0 || ins->imm == loc)) ||
@@ -2846,9 +2850,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     ovw_k >= 0) {
                     break;
                 }
-                if (ins->op == _PyJIT_OP_obj_AddressAt &&
-                    ins->field == _PyJIT_FIELD_Frame_slots &&
-                    (ins->imm < 0 || ins->imm == loc)) {
+                if (mj_is_frame_slot_addr_for(ins, loc)) {
                     tail_clean = 0;
                     break;
                 }
@@ -2911,7 +2913,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 }
                 _PyJitRef frame_ref = _PyJitIR_Operands(ir, &ir->ins[ld_k])[0];
                 _PyJitIns zins = {
-                    .op = _PyJIT_OP_trace_Const,
+                    .op = _PyJIT_OP_core_Const,
                     .rep = _PyJIT_REP_WORD,
                     .nargs = 0,
                     .own = _PyJIT_OWN_NONE,
@@ -2926,7 +2928,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 }
                 _PyJitRef sargs[2] = {frame_ref, zref};
                 _PyJitIns sins = {
-                    .op = _PyJIT_OP_obj_InitField,
+                    .op = _PyJIT_OP_frame_WriteSlot,
                     .rep = _PyJIT_REP_NONE,
                     .nargs = 2,
                     .own = _PyJIT_OWN_NONE,
@@ -3329,7 +3331,7 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
             w.frame_departed = 1;
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_TplLoad && ins->rep == _PyJIT_REP_WORD &&
+        if (ins->op == _PyJIT_OP_tpl_Load && ins->rep == _PyJIT_REP_WORD &&
             ins->imm >= 0 && ins->imm < 64)
         {
             int t = (int)ins->imm;
@@ -3341,7 +3343,7 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
             }
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_TplStore && ins->nargs == 1 &&
+        if (ins->op == _PyJIT_OP_tpl_Store && ins->nargs == 1 &&
             ins->imm >= 0 && ins->imm < 64)
         {
             int t = (int)ins->imm;
@@ -3449,7 +3451,7 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
             }
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_Guard && ins->nargs == 1) {
+        if (ins->op == _PyJIT_OP_core_Guard && ins->nargs == 1) {
             mj_rc_unc_step_guard(&w, ir, ins, k);
             continue;
         }
@@ -3458,6 +3460,10 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
             if (a < k) {
                 mj_rc_unc_mark_ref(&w, a, 0);
             }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+            mj_rc_unc_kill_slots(&w, ~0ULL);
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&

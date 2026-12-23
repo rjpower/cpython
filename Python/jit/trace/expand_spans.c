@@ -170,7 +170,7 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyJitTplOp *op)
             }
             else {
                 pending_remove(c, r);
-                emit_node(c, _PyJitB_obj_InitField(o, _PyJIT_NO_REF, r, op->aux, d + i),
+                emit_node(c, _PyJitB_FieldInit(o, _PyJIT_NO_REF, r, op->aux, d + i),
                           _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
             }
             if (failed(c)) {
@@ -188,7 +188,7 @@ _PyTraceExpand_TakeRange(compiler *c, const _PyJitTplOp *op)
         if (r == _PyJIT_NO_REF) {
             return -1;
         }
-        emit_node(c, _PyJitB_obj_InitField(o, _PyJIT_NO_REF, r, op->aux, d + i),
+        emit_node(c, _PyJitB_FieldInit(o, _PyJIT_NO_REF, r, op->aux, d + i),
                   _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
         if (_PyJit_Fields[op->aux].owned) {
             pending_remove(c, r);
@@ -217,7 +217,7 @@ _PyTraceExpand_TakeSpan(compiler *c, const _PyJitTplOp *op)
         return failed(c) ? -1 : 0;
     }
     _PyJitRef buf = emit_node(
-        c, _PyJitB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
+        c, _PyJitB_core_Slot((uint16_t)(n * sizeof(PyValue))),
         _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c)) {
         return -1;
@@ -340,7 +340,7 @@ list_unmodified_between(compiler *c, uint32_t from, uint32_t to)
     for (uint32_t k = from + 1; k < to; k++) {
         uint16_t op = c->ir->ins[k].op;
         if (op == _PyJIT_OP_own_Dup ||
-            op == _PyJIT_OP_trace_Guard || op == _PyJIT_OP_trace_PollGuard) {
+            op == _PyJIT_OP_core_Guard || op == _PyJIT_OP_trace_PollGuard) {
             continue;
         }
         if (op == _PyJIT_OP_own_Close) {
@@ -844,7 +844,7 @@ _PyTraceExpand_SpanBuild(compiler *c)
         vals_ptr = konst(c, _PyJIT_REP_PTR, 0);
     }
     else {
-        vals_ptr = emit_node(c, _PyJitB_trace_Slot((uint16_t)(n * sizeof(PyValue))),
+        vals_ptr = emit_node(c, _PyJitB_core_Slot((uint16_t)(n * sizeof(PyValue))),
                              _PyJIT_REP_PTR, _PyJIT_OWN_NONE, _PyJIT_NO_REF,
                              _PyJIT_NO_SNAP);
         if (failed(c)) {
@@ -972,7 +972,7 @@ span_const_mv_fmt(compiler *c, _PyJitRef ref)
             ref = _PyJitIR_Operands(ir, ins)[0];
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+        if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
             PyValueBorrow v = { (uintptr_t)ins->imm };
             if (!PyValue_IsObject(v)) {
                 return _PyJIT_BUF_FMT_ANY;
@@ -1216,7 +1216,7 @@ trace_classify_const_array_fmt(compiler *c, _PyJitRef ref, PyTypeObject *ltp,
             ref = _PyJitIR_Operands(ir, ins)[0];
             continue;
         }
-        if (ins->op == _PyJIT_OP_trace_Const && ins->rep == _PyJIT_REP_WORD) {
+        if (ins->op == _PyJIT_OP_core_Const && ins->rep == _PyJIT_REP_WORD) {
             PyValueBorrow v = { (uintptr_t)ins->imm };
             if (!PyValue_IsObject(v)) {
                 return _PyJIT_BUF_FMT_ANY;
@@ -2213,7 +2213,7 @@ _PyTraceExpand_ResidualOp(compiler *c)
 #endif
 
     /* Guard C stack room before entering a residual call */
-    _PyJitRef ok = emit_node(c, _PyJitB_trace_CStackOk(), _PyJIT_REP_BOOL, 0,
+    _PyJitRef ok = emit_node(c, _PyJitB_core_CStackOk(), _PyJIT_REP_BOOL, 0,
                                _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, ok, 1, 0) < 0) {
         return -1;
@@ -2808,7 +2808,7 @@ _PyTraceExpand_ResidualForIter(compiler *c)
     if (failed(c) || _PyTraceExpand_GuardWith(c, is_gen, 0, 0) < 0) {
         return -1;
     }
-    _PyJitRef cstack_ok = emit_node(c, _PyJitB_trace_CStackOk(),
+    _PyJitRef cstack_ok = emit_node(c, _PyJitB_core_CStackOk(),
                                     _PyJIT_REP_BOOL, 0,
                                     _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c) || _PyTraceExpand_GuardWith(c, cstack_ok, 1, 0) < 0) {

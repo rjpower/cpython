@@ -2087,6 +2087,65 @@ mj_verify_ref_only_closed(const MJBlock *b, uint32_t def_k)
     return saw_close;
 }
 
+/* Check whether `def_k` in a viter materialization block is used solely as a
+ * retained-result loop-target argument (dst0_slot / dst1_slot / item_slot) to
+ * the materialization helper when a loop target aliases seq1/seq2/start. */
+static int
+mj_verify_mat_retained_item_load(const MJBlock *b, int vid,
+                                 const MJVirtualIterLoop *vl,
+                                 uint32_t def_k, int64_t slot)
+{
+    if (b->viter_mat_id != vid || b->term != MJ_TERM_CASES ||
+        b->u.cases.call_op != _PyJIT_OP_call_CValue3 ||
+        b->u.cases.call_nargs != 5)
+    {
+        return 0;
+    }
+    int allow_arg3 = 0;
+    int allow_arg4 = 0;
+    if (vl->kind == MJ_VITER_ZIP2) {
+        if (vl->has_unpack2) {
+            allow_arg3 = (vl->dst0_slot >= 0 && slot == vl->dst0_slot);
+            allow_arg4 = (vl->dst1_slot >= 0 && slot == vl->dst1_slot);
+        }
+        else {
+            allow_arg3 = (vl->item_slot >= 0 && slot == vl->item_slot);
+        }
+    }
+    else if (vl->kind == MJ_VITER_ENUM) {
+        allow_arg4 = (vl->has_unpack2 && vl->dst1_slot >= 0 && slot == vl->dst1_slot);
+    }
+    if (!allow_arg3 && !allow_arg4) {
+        return 0;
+    }
+    const _PyJitIR *ir = b->ir;
+    for (uint32_t j = def_k + 1; j < ir->nins; j++) {
+        const _PyJitIns *u = &ir->ins[j];
+        if (u->keeper == (_PyJitRef)def_k) {
+            return 0;
+        }
+        const _PyJitRef *ua = _PyJitIR_Operands(ir, u);
+        for (int ai = 0; ai < u->nargs; ai++) {
+            if (ua[ai] == (_PyJitRef)def_k) {
+                return 0;
+            }
+        }
+    }
+    int used_retained = 0;
+    for (int ai = 0; ai < b->u.cases.call_nargs; ai++) {
+        if (b->u.cases.call_args[ai] != (_PyJitRef)def_k) {
+            continue;
+        }
+        if ((ai == 3 && allow_arg3) || (ai == 4 && allow_arg4)) {
+            used_retained = 1;
+        }
+        else {
+            return 0;
+        }
+    }
+    return used_retained;
+}
+
 /* Check whether block `b` contains actual def-use guard chains verifying
  * `it_slot` holds an exact PyTuple_Type (out_type) and Tuple_size == 2 (out_size). */
 static void
@@ -2240,7 +2299,8 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
             }
             if (vl->kind == MJ_VITER_ZIP2 && ins->imm == vl->seq2_slot &&
                 vl->seq2_slot != vl->it_slot &&
-                !mj_verify_ref_only_closed(b, k))
+                !mj_verify_ref_only_closed(b, k) &&
+                !mj_verify_mat_retained_item_load(b, vid, vl, k, ins->imm))
             {
                 mj_verify_fail(m->code, stage, detail,
                                "viter[%d] (V56): ZIP2 block B%u reloads mutable "
@@ -2250,7 +2310,8 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
             }
             if (vl->kind == MJ_VITER_ENUM && !vl->has_const_start &&
                 ins->imm == vl->start_slot && vl->start_slot != vl->it_slot &&
-                !mj_verify_ref_only_closed(b, k))
+                !mj_verify_ref_only_closed(b, k) &&
+                !mj_verify_mat_retained_item_load(b, vid, vl, k, ins->imm))
             {
                 mj_verify_fail(m->code, stage, detail,
                                "viter[%d] (V56): ENUM block B%u reloads mutable "
@@ -2260,7 +2321,8 @@ mj_verify_viter_region_v55(const MJMethod *m, int vid,
             }
             if (vl->seq1_slot >= 0 && ins->imm == vl->seq1_slot &&
                 vl->seq1_slot != vl->it_slot &&
-                !mj_verify_ref_only_closed(b, k))
+                !mj_verify_ref_only_closed(b, k) &&
+                !mj_verify_mat_retained_item_load(b, vid, vl, k, ins->imm))
             {
                 mj_verify_fail(m->code, stage, detail,
                                "viter[%d] (V56): block B%u reloads mutable "

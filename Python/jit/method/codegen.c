@@ -3311,6 +3311,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     int can_discard_ret = 0;
     if (direct_ret1 && !has_u2 && !m->blocks[bi].u.dispatch.tail_tuple2 &&
         ret_w < m->nwords &&
+        ret_bid == m->winfo[ret_w].entry_block &&
         m->winfo[ret_w].handler == ROP_HANDLER_Retire_Close &&
         !m->winfo[ret_w].needs_gate &&
         mj_match_retire_close_prefix(&m->blocks[ret_bid], dst_slot,
@@ -3481,6 +3482,7 @@ mj_build_fast_call_returns(MJMethod *m, uint32_t bi,
     MJBlock *b = &m->blocks[bi];
     b->u.dispatch.has_unpack2 = has_u2;
     b->u.dispatch.direct_ret1 = direct_ret1;
+    b->u.dispatch.discard_ret1 = (uint8_t)can_discard_ret;
     b->u.dispatch.direct_ret2 = direct_ret2;
     b->u.dispatch.ret1_bid = ret1_bid;
     b->u.dispatch.ret2_bid = ret2_bid;

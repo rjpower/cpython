@@ -3403,13 +3403,17 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         x64_jmp(&c->a, tramps->tramp_fast_bail);
 
         _PyJitAsm_Bind(&c->a, drain1_lbl);
-        if (st->direct_ret1) {
+        if (st->direct_ret1 || st->discard_ret1) {
             int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
                                      sizeof(PyValue) * (size_t)st->dst_slot);
             x64_store(&c->a, R8, MJ_PIN_FRAME, NO_INDEX, 1, off0, 8);
             mov_word_idx(&c->a, R10, st->ret_w);
             x64_call_rel32_label(&c->a, tramps->tramp_fast_drain);
-            x64_jmp(&c->a, m->blocks[st->ret1_bid].label);
+            int32_t tgt_bid = st->discard_ret1
+                ? m->word_entries[st->ret_w].entry_block
+                : st->ret1_bid;
+            assert(tgt_bid >= 0);
+            x64_jmp(&c->a, m->blocks[tgt_bid].label);
         }
         else {
             int deliver_lbl = mj_get_shared_drain_stub(c, tramps,

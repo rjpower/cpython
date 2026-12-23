@@ -451,6 +451,39 @@ class TestIter50DRetireCloseAndObserverFence(unittest.TestCase):
         self.assertEqual(res, (2000 * 1999 // 2, "a", "b", "c", "d"))
         self.assertEqual(sorted(closed), ["a", "b", "c", "d"])
 
+    def test_discarded_fast_call_with_pending_finalizer_on_return(self):
+        # Regression test: when a fast_call whose result is discarded
+        # (can_discard_ret) returns with _PY_FINALIZERS_PENDING_BIT set, the
+        # drain1_lbl path must resume at ret_w (Retire.Close) rather than
+        # cont_bid so dst_slot is closed and zeroed before frame pop.
+        events = []
+
+        class Finalized:
+            def __init__(self, tag):
+                self.tag = tag
+
+            def __del__(self):
+                events.append(self.tag)
+
+        def callee_with_dying_local(i):
+            # Dying local queues a pending finalizer right as callee returns
+            # on its fast_entry return path.
+            dead = Finalized(("local", i))
+            return Finalized(("ret", i))
+
+        def driver(n):
+            for i in range(n):
+                callee_with_dying_local(i)
+            return n
+
+        self.assertEqual(driver(1500), 1500)
+        gc.collect()
+        self.assertEqual(len(events), 3000)
+        self.assertEqual(
+            sum(1 for kind, _ in events if kind == "ret"),
+            1500,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -326,6 +326,7 @@ typedef struct {
             uint8_t leaf_direct_ret; // 1 => store RAX directly to temp dst_slot
             uint8_t has_unpack2;   // 1 => followed by 2-element Unpack of dst_slot
             uint8_t direct_ret1;   // 1 => store RAX directly to temp dst_slot
+            uint8_t discard_ret1;  // 1 => ret1_bid discards RAX; drain1_lbl resumes at ret_w
             uint8_t direct_ret2;   // 1 => store RAX/RDX directly to temp unpack slots
             uint8_t tail_tuple2;   // 1 => followed by Return.Empty of dst_slot (fast_mode==2 fwd)
             uint32_t call_w;
@@ -478,6 +479,7 @@ typedef struct {
     uint32_t ret_w;
     uint16_t dst_slot;
     uint8_t direct_ret1;
+    uint8_t discard_ret1;
     int32_t ret1_bid;
     int16_t ret_tpl0;
 } MJFastCallStub;
@@ -648,6 +650,7 @@ _PyMethodTarget_PlanFastCall(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         .ret_w = b->u.dispatch.ret_w,
         .dst_slot = b->u.dispatch.dst_slot,
         .direct_ret1 = b->u.dispatch.direct_ret1,
+        .discard_ret1 = b->u.dispatch.discard_ret1,
         .ret1_bid = b->u.dispatch.ret1_bid,
         .ret_tpl0 = b->u.dispatch.ret_tpl0,
     };

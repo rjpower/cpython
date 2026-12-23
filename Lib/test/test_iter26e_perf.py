@@ -75,6 +75,7 @@ class TestIter26ECoroRepairF2(unittest.TestCase):
             asyncio.run(main())
             """,
             extra_env={
+                "PYTHON_JIT_WARMUP": "200",
                 "PYTHON_METHOD_DUMP": "ir",
                 "PYTHON_METHOD_FILTER": "Queue.",
             },

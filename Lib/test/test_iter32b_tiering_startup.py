@@ -90,7 +90,7 @@ class MethodVsTraceHandoffTests(unittest.TestCase):
             return out
 
         def escape_cell(s):
-            return s.replace("&", "&amp;").replace("<", "&lt;")
+            return s[0] if s else ""
 
         def render_rows(rows):
             buf = []

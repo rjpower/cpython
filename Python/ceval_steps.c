@@ -72,6 +72,10 @@ _PyEval_ir_switch_branch(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #undef ROP_TAIL_BRANCH
 #undef ROP_LEAF_DRAIN
 #define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
+#undef ROP_MARK_DRAINED
+#define ROP_MARK_DRAINED() ((void)0)
+#undef ROP_CLEAR_DRAINED
+#define ROP_CLEAR_DRAINED() ((void)0)
 #define DISPATCH() return 0
 #define PROCESS_ERROR_AT(ingress, checkpoint, origin) \
     do { \

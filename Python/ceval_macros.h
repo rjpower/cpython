@@ -403,6 +403,12 @@
                   bool *: &(ir_leaf_drained), \
                   const int *: &(bool){0}) = true; \
     } while (0)
+#define ROP_CLEAR_DRAINED() \
+    do { \
+        *_Generic(&(ir_leaf_drained), \
+                  bool *: &(ir_leaf_drained), \
+                  const int *: &(bool){0}) = false; \
+    } while (0)
 #define ROP_LEAF_DRAIN() \
     do { \
         _PyFinalizerQueue_DrainPending(tstate); \
@@ -410,6 +416,7 @@
     } while (0)
 #else
 #define ROP_MARK_DRAINED() ((void)0)
+#define ROP_CLEAR_DRAINED() ((void)0)
 #define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
 #endif
 #define ROP_TAIL_DISPATCH() JUMP_TO_LABEL(close_dispatch)

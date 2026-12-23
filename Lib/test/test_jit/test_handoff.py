@@ -164,12 +164,13 @@ class TestHandOff(JitTestCase):
                 return len(objs)
             # The globals that the measurement writes exist before f
             # compiles, so that its global reads do not miss
-            s0 = s1 = handoffs = u = None
+            s0 = s1 = handoffs = u = objs = None
             for i in range(3):
                 f([S() for _ in range(12)])
             settle()
+            objs = [S() for _ in range(48)]
             s0 = t.jit_stats()
-            print(f([S() for _ in range(48)]))
+            print(f(objs))
             s1 = t.jit_stats()
             handoffs = s1["handoffs"] - s0["handoffs"]
             u = t.jit_unit(f.__code__)

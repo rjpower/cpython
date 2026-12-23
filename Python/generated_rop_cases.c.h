@@ -22339,6 +22339,7 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
             dying = depart1_d;
             _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+            ROP_MARK_DRAINED();
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
             deliver2_old = ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot];
             ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot] = r;
@@ -22463,6 +22464,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
     goto rop_Return_Empty_finalizers_pending2_Pending;
     rop_Return_Empty_finalizers_pending2_Pending:
     _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+    ROP_MARK_DRAINED();
     dh = ((_PyInterpreterFrame *)(dc))->return_pc;
     ROP_RETURN(dc, dh);
 }
@@ -22651,6 +22653,7 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             dying = depart1_d;
             _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+            ROP_MARK_DRAINED();
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
             deliver2_old = ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot];
             ((_PyInterpreterFrame *)(caller))->slots[deliver2_slot] = v;
@@ -23274,6 +23277,7 @@ IR_OUTLINED_FN(Cold_Call_Type1_LT_switch_pending3_Pending) {
     goto rop_Call_Type1_LT_switch_pending3_Pending;
     rop_Call_Type1_LT_switch_pending3_Pending:
     _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+    ROP_MARK_DRAINED();
     IR_OUTLINE_DISPATCH();
 }
 
@@ -31178,6 +31182,7 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
     goto rop_Call_Bound1_switch_pending1_Pending;
     rop_Call_Bound1_switch_pending1_Pending:
     _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+    ROP_MARK_DRAINED();
     IR_OUTLINE_DISPATCH();
 }
 
@@ -55771,7 +55776,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             iv = arg3;
             nc = arg4;
             ret5 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, false));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret5 > 0)) {
                 goto rop_ForIter_Observed_Moved;
             }
@@ -55813,7 +55819,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             _PyValue_XCloseDraining(own_pair_receiver);
             _PyValue_XCloseDraining(own_pair_cursor);
             ret7 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret7 > 0)) {
                 goto rop_ForIter_Observed_ExitMoved;
             }
@@ -55895,7 +55902,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             _PyValue_XCloseDraining(own_pair_receiver);
             _PyValue_XCloseDraining(own_pair_cursor);
             ret1 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_IterClose_Observed_Moved;
             }
@@ -66644,7 +66652,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret1 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_TestBranch_Observed_IdentityMoved;
             }
@@ -66696,7 +66705,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret3 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret3 > 0)) {
                 goto rop_TestBranch_Observed_Moved;
             }
@@ -66773,7 +66783,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret6 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, false));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret6 > 0)) {
                 goto rop_TestBranch_Observed_Moved;
             }
@@ -66796,7 +66807,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             ret7 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, false));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret7 > 0)) {
                 goto rop_TestBranch_Observed_IdentityMoved;
             }
@@ -70101,7 +70113,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             goto rop_BranchTruth_Observed_Dropped;
             rop_BranchTruth_Observed_Kept:
             ret2 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_BranchTruth_Observed_KeptMoved;
             }
@@ -70127,7 +70140,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             }
             _PyValue_XCloseDraining(own_value);
             ret4 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, false));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret4 > 0)) {
                 goto rop_BranchTruth_Observed_Moved;
             }
@@ -70141,7 +70155,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             }
             _PyValue_XCloseDraining(own_value);
             ret5 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret5 > 0)) {
                 goto rop_BranchTruth_Observed_Moved;
             }
@@ -70191,7 +70206,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(own_value);
             ret1 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret1 > 0)) {
                 goto rop_BranchNone_Observed_Moved;
             }
@@ -70206,7 +70222,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin2_Failed) {
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(own_value);
             ret2 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, false));
-            ROP_LEAF_DRAIN();
+            _PyFinalizerQueue_DrainPending(tstate);
+            ROP_CLEAR_DRAINED();
             if (Py_UNLIKELY(ret2 > 0)) {
                 goto rop_BranchNone_Observed_Moved;
             }

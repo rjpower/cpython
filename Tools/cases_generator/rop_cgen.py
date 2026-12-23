@@ -77,6 +77,11 @@ TOKENS = frozenset({Handle.Err, Handle.Route})
 
 # The row that is a drain of the finalizer queue (Python/register_ops/calls.rop)
 DRAIN_ROW = "frame.DrainFinalizers"
+# Explicit branch-observation event emitted only by *.Observed handlers: once
+# it has run, this_instr's branch observation is already complete so a
+# monitoring reconfiguration inside its callback must not re-fire
+# _PyIR_ObserveSwitchBranch() on the handler's trailing IR_BRANCH/DISPATCH.
+BRANCH_EVENT_ROW = "frame.BranchEvent"
 
 # The largest operand count that has a close of its own (emit_spend_args):
 # the operands of a call word begin in its first operand word, which holds
@@ -2045,14 +2050,21 @@ class ArmLowerer:
         if t is None:
             # A Unit or a token: the row runs for its effect
             self.emit(f"{text};")
-            if x is not None and drains(x):
-                self.emit("ROP_LEAF_DRAIN();")
+            if x is not None:
+                self.emit_post_call_drain(x)
             return
         self.declare(self.local(s.name), t)
         self.emit(f"{s.name} = {text};")
-        if x is not None and drains(x):
+        if x is not None:
+            self.emit_post_call_drain(x)
+
+    def emit_post_call_drain(self, x: Extern) -> None:
+        if x.name == BRANCH_EVENT_ROW:
+            self.emit("_PyFinalizerQueue_DrainPending(tstate);")
+            self.emit("ROP_CLEAR_DRAINED();")
+        elif drains(x):
             self.emit("ROP_LEAF_DRAIN();")
-        elif x is not None and x.name == DRAIN_ROW:
+        elif x.name == DRAIN_ROW:
             self.emit("ROP_MARK_DRAINED();")
 
     def miss(self) -> str:
@@ -2327,8 +2339,7 @@ class ArmLowerer:
             call = ret
             ret = self.new_temp(RETURN_C[conv.returns], "ret")
             self.emit(f"{ret} = {call};")
-        if drains(x):
-            self.emit("ROP_LEAF_DRAIN();")
+        self.emit_post_call_drain(x)
         ways = []
         for i, outcome in enumerate(conv.outcomes):
             edge = edges[outcome.case or cases[i].name]
@@ -2388,8 +2399,7 @@ class ArmLowerer:
             self.escape(row_sets_pc(x))
         call = scoped_call(x, f"{self.row_symbol(x)}({', '.join(args)})")
         self.emit(f"{ret} = {call};")
-        if drains(x):
-            self.emit("ROP_LEAF_DRAIN();")
+        self.emit_post_call_drain(x)
         edges = {e.case: e for e in t.edges}
         ways = [(i, edges[c.name], (out,) if c.params else ()) for i, c in enumerate(cases)]
         ways.sort(key=lambda w: (self.falls_through(w[1]), not is_cold_edge(w[1])))

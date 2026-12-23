@@ -5404,6 +5404,48 @@ mj_rc_op_needs_owned_mask(const MJBlock *b, const _PyJitIR *ir,
     return 1;
 }
 
+static int
+mj_slot_addr_may_bypass_pinned(const _PyJitIR *ir, const MJBlock *b,
+                               uint32_t k)
+{
+    const _PyJitIns *ins = &ir->ins[k];
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (ins->nargs < 1 || a[0] >= ir->nins ||
+        ir->ins[a[0]].op != _PyJIT_OP_core_Frame)
+    {
+        return 0;
+    }
+    /* Terminal cold exit blocks (no CFG successors or guard targets) never
+     * return to hot compiled code, and mj_ins_pinned_flush_mask() already
+     * flushes dirty pinned locals to frame->slots before frame.SlotAddr. */
+    if (b->is_cold && mj_term_nsucc(b) == 0 && b->nguards == 0) {
+        return 0;
+    }
+    /* In non-terminal blocks, a raw mem.Store* or tpl.Store derived from
+     * frame.SlotAddr could mutate frame->slots without reloading pinned
+     * registers; C helper calls already flush before frame.SlotAddr and
+     * reload after mj_call_may_write_slots(). */
+    for (uint32_t u = k + 1; u < ir->nins; u++) {
+        const _PyJitIns *uins = &ir->ins[u];
+        if (_PyJitOp_IsRawMem(uins->op) && _PyJitOp_IsStore(uins->op) &&
+            _PyJitIR_RawStoreMayTouchFrameSlots(ir, uins))
+        {
+            return 1;
+        }
+        if (uins->op == _PyJIT_OP_tpl_Store && uins->nargs >= 1) {
+            _PyJitRef v = _PyJitIR_Operands(ir, uins)[0];
+            if (v == (_PyJitRef)k ||
+                (v < ir->nins && ir->ins[v].op == _PyJIT_OP_obj_AddressAt &&
+                 ir->ins[v].nargs >= 1 &&
+                 _PyJitIR_Operands(ir, &ir->ins[v])[0] == (_PyJitRef)k))
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void
 mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
 {
@@ -5421,7 +5463,9 @@ mj_scan_pinned_block(MJPinScan *ps, const MJBlock *b)
             continue;
         }
         if (ins->op == _PyJIT_OP_frame_SlotAddr) {
-            ps->candidate = 0;
+            if (mj_slot_addr_may_bypass_pinned(ir, b, k)) {
+                ps->candidate = 0;
+            }
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_AddressAt &&

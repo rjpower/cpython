@@ -459,8 +459,10 @@ class IterByIndexAsmLoweringTests(unittest.TestCase):
                         total += x
                 return total
 
-            s1 = SubList(range(8))
-            s2 = SubTuple(range(8))
+            import _testinternalcapi
+            _testinternalcapi.trace_configure(10, 10)
+            s1 = SubList(range(24))
+            s2 = SubTuple(range(24))
             seqs = [s1, s2] * 32
             for _ in range(300):
                 trace_poly_iter(seqs)

@@ -43,6 +43,7 @@ RETIREMENT_RE = re.compile(
     r"\(method=(?P<method>\d+)\s+terminal=(?P<terminal>\d+)\s+"
     r"expensive=(?P<expensive>\d+)\)\s+"
     r"window_linked=(?P<window_linked>\d+)\s+"
+    r"(?:switch_exits=(?P<switch_exits>\d+)\s+)?"
     r"mat_frames=(?P<mat_frames>\d+)\s+"
     r"min_iters=(?P<min_iters>\d+)\s+"
     r"dom_word=(?P<dom_word>\d+)\((?P<dom_count>\d+)\)\s+"

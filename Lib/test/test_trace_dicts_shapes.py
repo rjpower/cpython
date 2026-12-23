@@ -246,6 +246,8 @@ class ShapesAndAttrWriteTraceTests(unittest.TestCase):
 
     def test_attrwrite_instance_replace_and_add_in_trace(self):
         out, err = run_trace_dump("""\
+            import _testinternalcapi
+            _testinternalcapi.trace_configure(10, 10)
             class Node:
                 def __init__(self, x, extra=False):
                     self.x = x
@@ -287,6 +289,8 @@ class ShapesAndAttrWriteTraceTests(unittest.TestCase):
 
     def test_attrwrite_hint_split_and_combined_in_trace(self):
         out, err = run_trace_dump("""\
+            import _testinternalcapi
+            _testinternalcapi.trace_configure(10, 10)
             class Rec:
                 def __init__(self, v):
                     self.v = v

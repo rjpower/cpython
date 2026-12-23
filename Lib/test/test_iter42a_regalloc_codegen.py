@@ -545,7 +545,7 @@ for _ in range(25):
     const_index_loop(pairs, 40)
 for _ in range(25):
     scale_int_loop(400)
-xs = [G_PTR if (i & 1) else 0 for i in range(400)]
+xs = [G_PTR] * 400
 for _ in range(25):
     promo_const_loop(xs)
 

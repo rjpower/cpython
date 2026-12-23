@@ -444,7 +444,8 @@ class X86_64AsmInspectionTests(unittest.TestCase):
         # - object field comparisons (mem-operand cmp folding)
         # - C calls and loop reentry (pinned r12/r13 -> zero [rsp]/[rsp+8] reloads)
         inner = """
-import ctypes, os, re, subprocess, tempfile
+import ctypes, os, re, subprocess, tempfile, _testinternalcapi
+_testinternalcapi.trace_configure(10, 10)
 
 class Item:
     __slots__ = ("v",)

@@ -215,7 +215,8 @@ _PyRop_Complete_ForIter_CompleteObserved(
     _PyValue_XCloseDraining(own_pair_receiver);
     _PyValue_XCloseDraining(own_pair_cursor);
     ret2 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
-    ROP_LEAF_DRAIN();
+    _PyFinalizerQueue_DrainPending(tstate);
+    ROP_CLEAR_DRAINED();
     if (Py_UNLIKELY(ret2 > 0)) {
         goto rop_ForIter_CompleteObserved_ExitMoved;
     }

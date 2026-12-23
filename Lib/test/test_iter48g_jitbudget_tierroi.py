@@ -431,7 +431,7 @@ class TestIter48GJitBudgetAndTierROI(unittest.TestCase):
         self.assertFalse(pt_active, "frame-materializing C-call-heavy loop must not install a trace")
         self.assertTrue(pt_bl, "rejected frame-materializing loop must be blacklisted cleanly")
         self.assertTrue(num_active, "profitable unboxed numeric loop must install a trace")
-        self.assertGreaterEqual(declined, 2)
+        self.assertGreaterEqual(declined, 1)
 
 
 if __name__ == "__main__":

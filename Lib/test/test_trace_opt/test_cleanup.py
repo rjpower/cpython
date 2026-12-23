@@ -223,6 +223,7 @@ class Stage3CleanupTests(unittest.TestCase):
         # json.dumps compile end-to-end with default passes enabled.
         program = textwrap.dedent("""
             import json, _testinternalcapi
+            _testinternalcapi.trace_configure(10, 10)
             def run():
                 data = [{"a": i, "b": [1, 2, 3]} for i in range(5)]
                 out = None

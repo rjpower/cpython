@@ -1885,8 +1885,12 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
                             h == ROP_HANDLER_AttrWrite_ShapeAdd_LL);
         int is_mod_attr = (arm == ROP_HANDLER_GetAttr_Module ||
                            arm == ROP_HANDLER_GetMethod_Module);
-        int is_glob_read = (arm == ROP_HANDLER_GlobalRead_Module ||
-                            arm == ROP_HANDLER_GlobalRead_Builtin);
+        /* Note: do NOT fold FB_GLOBAL fields here.  Stable watched globals
+         * already take try_expand_baked_global(); reaching wc_expand_fb_load
+         * for GlobalRead.Module/Builtin means the global was unwatched or its
+         * fb->globals_version was already stale relative to dk_version, so
+         * reading the live FB_GLOBAL slot lets the interpreter refresh it in
+         * place instead of permanently failing a stale baked constant. */
         if (is_shape_get || is_shape_set || is_shape_add || is_mod_attr) {
             const _PyFbHeader *fb = word_fb_entry(wc);
             if (fb != NULL && fb->kind == FB_ATTR) {
@@ -1904,24 +1908,6 @@ wc_expand_fb_load(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op)
                              (!is_shape_get || afb->read_kind == _Py_FB_READ_SHAPE) &&
                              (!is_shape_add || afb->shape_to != 0));
                 }
-                int64_t cval = 0;
-                if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, h, &cval)) {
-                    wc_def_val(wc, be, op->dst,
-                               _PyMethodJit_BeConst(be, op->rep, cval));
-                    return wc->m->failed ? -1 : 0;
-                }
-            }
-        }
-        else if (is_glob_read) {
-            const _PyFbHeader *fb = word_fb_entry(wc);
-            if (fb != NULL && fb->kind == FB_GLOBAL) {
-                const _PyFbGlobal *gfb = (const _PyFbGlobal *)fb;
-                /* Soundness: hot path still guards DictKeys.version against
-                 * globals_version (and builtins_version for Builtin arm),
-                 * index < dk_nentries, and val.Present. */
-                int valid = (gfb->globals_version != 0 &&
-                             (arm != ROP_HANDLER_GlobalRead_Builtin ||
-                              gfb->builtins_version != 0));
                 int64_t cval = 0;
                 if (valid && _PyMethodInline_SnapshotFbField(fb, op->aux, h, &cval)) {
                     wc_def_val(wc, be, op->dst,

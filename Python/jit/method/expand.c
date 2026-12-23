@@ -5239,9 +5239,6 @@ typedef struct {
     Py_ssize_t baked_ndefaults;
     int first_default;
     uint16_t def_mask;
-    uint16_t def_const_mask;
-    uint16_t def_immortal_mask;
-    int64_t def_const_val[16];
     int nkw_defs;
     int64_t kw_val_off[16];
     int kw_dst_slot[16];
@@ -5369,8 +5366,6 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
     Py_ssize_t baked_ndefaults = 0;
     int first_default = 0;
     uint16_t def_mask = plan->default_mask;
-    uint16_t def_const_mask = 0;
-    uint16_t def_immortal_mask = 0;
     if (def_mask != 0) {
         if (plan->need == 0 || plan->need > cco->co_argcount ||
             live_func == NULL || live_func->func_defaults == NULL ||
@@ -5388,22 +5383,6 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
             if (s < first_default || s >= cco->co_argcount ||
                 (filled_mask & (1u << s))) {
                 return 0;
-            }
-            /* Under the Function.version guard, func_defaults is an immutable
-             * tuple with fixed size and elements (Objects/funcobject.c clears
-             * func_version under StopTheWorld in every setter). Bake uncounted
-             * / immortal defaults directly as constants so we skip both the
-             * Tuple.items load and own.Dup. */
-            PyValueBorrow dv = PyTuple_GET_VALUE(live_func->func_defaults,
-                                                 s - first_default);
-            if (PyValue_IsNull(dv) || !PyValue_IsObject(dv)) {
-                def_const_mask |= (uint16_t)(1u << s);
-                out->def_const_val[s] = (int64_t)_PyValue_Word(dv);
-            }
-            else if (_Py_IsImmortal(PyValue_AsKnownObjectBorrow(dv))) {
-                def_const_mask |= (uint16_t)(1u << s);
-                def_immortal_mask |= (uint16_t)(1u << s);
-                out->def_const_val[s] = (int64_t)_PyValue_Word(dv);
             }
             filled_mask |= (uint16_t)(1u << s);
         }
@@ -5480,8 +5459,6 @@ plan_inline_planned_call(MJMethod *m, uint32_t w, int handler,
     out->baked_ndefaults = baked_ndefaults;
     out->first_default = first_default;
     out->def_mask = def_mask;
-    out->def_const_mask = def_const_mask;
-    out->def_immortal_mask = def_immortal_mask;
     out->nkw_defs = nkw_defs;
     return 1;
 }
@@ -5533,30 +5510,42 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
         }
     }
 
+    /* Soundness: MAKE_FUNCTION copies code->co_version into func_version, so
+     * distinct PyFunctionObjects created from the same PyCodeObject (e.g.
+     * closures or lambdas with per-instance default arguments) share the same
+     * Function.version.  Therefore func_defaults / func_kwdefaults must be
+     * loaded dynamically from fn_obj and guarded for non-NULL / Tuple.size /
+     * DictKeys.version / val.Present rather than baked under Function.version. */
+    _PyJitRef zptr = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_PTR, 0);
     _PyJitRef defs_ptr = _PyJIT_NO_REF;
-    /* Soundness: Objects/funcobject.c (func_set_defaults, PyFunction_SetDefaults,
-     * func_set_kwdefaults, PyFunction_SetKwDefaults) all call func_clear_version
-     * under StopTheWorld before replacing func_defaults / func_kwdefaults.
-     * Thus Function.version == pc->fver already guarantees func_defaults is
-     * non-NULL with exact Tuple.size == baked_ndefaults, and func_kwdefaults is
-     * non-NULL. Only load func_defaults when a mortal default needs runtime Dup. */
-    if ((pc->def_mask & (uint16_t)~pc->def_const_mask) != 0) {
+    if (pc->def_mask != 0) {
         defs_ptr = _PyMethodJit_BeLoadAtOff(
             ebb_be, fn_obj, (int64_t)offsetof(PyFunctionObject, func_defaults),
             _PyJIT_REP_PTR);
+        _PyJitRef defs_nn = _PyMethodJit_BeEmitBinop(
+            ebb_be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, defs_ptr, zptr);
+        if (_PyMethodJit_BeEmitGuard(ebb_be, defs_nn, fallback_bid) < 0) {
+            return -1;
+        }
+        _PyJitRef defs_sz = _PyMethodJit_BeLoadFieldCached(
+            ebb_be, defs_ptr, _PyJIT_FIELD_Tuple_size, _PyJIT_REP_I64, -1);
+        _PyJitRef defs_sz_ok = _PyMethodJit_BeEmitBinop(
+            ebb_be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, defs_sz,
+            _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_I64, (int64_t)pc->baked_ndefaults));
+        if (_PyMethodJit_BeEmitGuard(ebb_be, defs_sz_ok, fallback_bid) < 0) {
+            return -1;
+        }
     }
 
     if (pc->nkw_defs > 0) {
-        _PyJitRef zptr = _PyMethodJit_BeConst(ebb_be, _PyJIT_REP_PTR, 0);
         _PyJitRef kwd_ptr = _PyMethodJit_BeLoadAtOff(
             ebb_be, fn_obj, (int64_t)offsetof(PyFunctionObject, func_kwdefaults),
             _PyJIT_REP_PTR);
-        /* Dict contents remain mutable in place, so keep Dict.values == NULL and
-         * DictKeys.version == baked_kwver. Because every delete/pop/clear/insert
-         * on a combined unicode dict clears dk_version = 0 (or swaps ma_keys to
-         * Py_EMPTY_KEYS whose dk_version == 1 != baked_kwver), matching
-         * baked_kwver guarantees every compiled-present entry stays non-NULL
-         * while dynamic loads pick up in-place value updates. */
+        _PyJitRef kwd_nn = _PyMethodJit_BeEmitBinop(
+            ebb_be, _PyJIT_OP_arith_Ne, _PyJIT_REP_BOOL, kwd_ptr, zptr);
+        if (_PyMethodJit_BeEmitGuard(ebb_be, kwd_nn, fallback_bid) < 0) {
+            return -1;
+        }
         _PyJitRef kwd_vals = _PyMethodJit_BeLoadFieldCached(
             ebb_be, kwd_ptr, _PyJIT_FIELD_Dict_values, _PyJIT_REP_PTR, -1);
         _PyJitRef kwd_comb = _PyMethodJit_BeEmitBinop(
@@ -5577,6 +5566,11 @@ emit_inline_planned_call_guards(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be,
         for (int ki = 0; ki < pc->nkw_defs; ki++) {
             out_kw_vals[ki] = _PyMethodJit_BeLoadAtOff(
                 ebb_be, kkeys_ptr, pc->kw_val_off[ki], _PyJIT_REP_WORD);
+            _PyJitRef present = _PyMethodJit_BeEmitUnary(
+                ebb_be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, out_kw_vals[ki]);
+            if (_PyMethodJit_BeEmitGuard(ebb_be, present, fallback_bid) < 0) {
+                return -1;
+            }
         }
     }
 
@@ -5671,19 +5665,10 @@ try_expand_planned_call(MJMethod *m, uint32_t w, int handler, MJBlockEmit *ebb_b
     if (pc.def_mask != 0) {
         for (unsigned int bm = pc.def_mask; bm; bm &= bm - 1) {
             int s = __builtin_ctz(bm);
-            _PyJitRef dv;
-            if ((pc.def_const_mask & (1u << s)) != 0) {
-                MJConstOrigin origin = (pc.def_immortal_mask & (1u << s))
-                    ? MJ_CONST_IMMORTAL : MJ_CONST_IMMEDIATE;
-                dv = _PyMethodJit_BeConstOrigin(
-                    ebb_be, _PyJIT_REP_WORD, pc.def_const_val[s], origin);
-            }
-            else {
-                int idx = s - pc.first_default;
-                dv = _PyMethodJit_BeLoadFieldCached(
-                    ebb_be, defs_ptr, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD, (int64_t)idx);
-                dv = _PyMethodJit_BeDup(ebb_be, dv);
-            }
+            int idx = s - pc.first_default;
+            _PyJitRef dv = _PyMethodJit_BeLoadFieldCached(
+                ebb_be, defs_ptr, _PyJIT_FIELD_Tuple_items, _PyJIT_REP_WORD, (int64_t)idx);
+            dv = _PyMethodJit_BeDup(ebb_be, dv);
             _PyMethodJit_BeInitField(
                 ebb_be, child, _PyJIT_FIELD_Frame_slots, (int64_t)s, dv);
         }

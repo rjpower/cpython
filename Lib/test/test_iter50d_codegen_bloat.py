@@ -164,10 +164,8 @@ stmt_call_retire_loop(2000)
         self.assertEqual(m["bench_b64_like"]["attr_loads"], 0)
         self.assertEqual(m["getattr_mod_loop"]["attr_loads"], 0)
 
-        # 4. Call.PyGeneral drops redundant Tuple.size guards on func_defaults.
-        self.assertEqual(m["bench_b64_like"]["tuple_size_loads"], 0)
-        self.assertEqual(m["stmt_call_retire_loop"]["tuple_size_loads"], 0)
-        self.assertLessEqual(m["bench_b64_like"]["hot_guards"], 85)
+        # 4. Hot guard budget stays compact after dead-const and attr folding.
+        self.assertLessEqual(m["bench_b64_like"]["hot_guards"], 100)
 
 
 class TestIter50DCallDefaultsSoundness(unittest.TestCase):
@@ -258,6 +256,23 @@ class TestIter50DCallDefaultsSoundness(unittest.TestCase):
         target.__kwdefaults__ = None
         with self.assertRaises(TypeError):
             caller(1)
+
+    def test_shared_code_distinct_function_defaults_not_baked(self):
+        # Regression test: MAKE_FUNCTION assigns code->co_version to every
+        # function created from the same code object, so distinct closures or
+        # lambdas with different __defaults__ share Function.version and must
+        # load defaults dynamically from fn_obj.
+        fns = [lambda x, k=i: x + k for i in range(8)]
+
+        def run(funcs, n):
+            total = 0
+            for _ in range(n):
+                for fn in funcs:
+                    total += fn(10)
+            return total
+
+        self.assertEqual(run([fns[0]], 2000), 2000 * 10)
+        self.assertEqual(run(fns, 200), 200 * sum(10 + i for i in range(8)))
 
 
 class TestIter50DGlobalsAndModuleAttrSoundness(unittest.TestCase):

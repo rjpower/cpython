@@ -367,8 +367,8 @@ static_assert(sizeof(_PyIRErrorResult) == 16, "error return has no owning payloa
 #endif
 
 static _Py_COLD_FUNCTION int
-do_monitor_exc_at_offset(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                         _PyInstr *instr, int event, int reported_offset)
+do_monitor_exc_site(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *instr, int event, const _PyIRObserverSite *site)
 {
     assert(event < _PY_MONITORING_UNGROUPED_EVENTS);
     if (_PyFrame_GetCode(frame)->co_flags & CO_NO_MONITORING_EVENTS) {
@@ -376,10 +376,9 @@ do_monitor_exc_at_offset(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     PyObject *exc = PyErr_GetRaisedException();
     assert(exc != NULL);
-    int err = reported_offset >= 0
-        ? _Py_call_instrumentation_arg_at_offset(
-              tstate, event, frame, instr, PyValue_FromObjectBorrow(exc),
-              reported_offset)
+    int err = site != NULL
+        ? _Py_call_instrumentation_arg_site(
+              tstate, event, frame, instr, PyValue_FromObjectBorrow(exc), site)
         : _Py_call_instrumentation_arg(
               tstate, event, frame, instr, PyValue_FromObjectBorrow(exc));
     if (err == 0) {
@@ -396,7 +395,7 @@ static _Py_COLD_FUNCTION int
 do_monitor_exc(PyThreadState *tstate, _PyInterpreterFrame *frame,
                _PyInstr *instr, int event)
 {
-    return do_monitor_exc_at_offset(tstate, frame, instr, event, -1);
+    return do_monitor_exc_site(tstate, frame, instr, event, NULL);
 }
 
 static inline bool
@@ -477,16 +476,16 @@ monitor_stop_iteration(PyThreadState *tstate, _PyInterpreterFrame *frame,
     (monitor_stop_iteration)(T, F, I, PyValue_Borrow(V))
 
 static void
-monitor_unwind_at(PyThreadState *tstate,
-                  _PyInterpreterFrame *frame,
-                  _PyInstr *instr,
-                  int reported_offset)
+monitor_unwind_site(PyThreadState *tstate,
+                    _PyInterpreterFrame *frame,
+                    _PyInstr *instr,
+                    const _PyIRObserverSite *site)
 {
     if (no_tools_for_local_event(tstate, frame, PY_MONITORING_EVENT_PY_UNWIND)) {
         return;
     }
-    do_monitor_exc_at_offset(tstate, frame, instr, PY_MONITORING_EVENT_PY_UNWIND,
-                             reported_offset);
+    do_monitor_exc_site(tstate, frame, instr, PY_MONITORING_EVENT_PY_UNWIND,
+                        site);
 }
 
 static void
@@ -494,7 +493,7 @@ monitor_unwind(PyThreadState *tstate,
                _PyInterpreterFrame *frame,
                _PyInstr *instr)
 {
-    monitor_unwind_at(tstate, frame, instr, -1);
+    monitor_unwind_site(tstate, frame, instr, NULL);
 }
 
 static inline unsigned char *
@@ -577,10 +576,8 @@ consume_frame_source_error(PyThreadState *tstate_base, _PyInterpreterFrame *fram
     if (object != NULL) {
         object->f_line_next = -1;
     }
-    if (activation != NULL && activation->source_error_frame == frame) {
-        activation->source_error_frame = NULL;
-        activation->source_error_handler = (_PyExceptionHandler){0};
-        activation->source_error_offset = -1;
+    if (activation != NULL && activation->observer_error.frame == frame) {
+        activation->observer_error = _PyIR_EMPTY_OBSERVER_ERROR;
         if (object != NULL) {
             object->f_source_event_error = -1;
             object->f_source_event = -1;

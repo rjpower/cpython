@@ -238,10 +238,14 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     int32_t pub_adv_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t exhaust_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t exhaust_ev_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t exhaust_retire_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
+    int32_t exhaust_moved_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t exhaust_err_bid = _PyMethodJit_NewBlock(m, -1, 1);
     int32_t generic_bid = _PyMethodJit_NewBlock(m, -1, is_cold);
     int32_t err_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (pub_step_bid < 0 || generic_pub_step_bid < 0 || pub_adv_bid < 0 ||
-        exhaust_bid < 0 || exhaust_ev_bid < 0 || generic_bid < 0 ||
+        exhaust_bid < 0 || exhaust_ev_bid < 0 || exhaust_retire_bid < 0 ||
+        exhaust_moved_bid < 0 || exhaust_err_bid < 0 || generic_bid < 0 ||
         err_bid < 0)
     {
         return -1;
@@ -308,24 +312,61 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = done_bid;
 
-    /* Exhausted (obj.GenericStep end(%ev)) with post-call observer fence so
-     * monitoring (including BRANCH_RIGHT) armed inside tp_iternext switches
-     * immediately even when the iterator has refcount > 1.  Close cur_slot
-     * too in case GenericStep materialized a dict/set iterator into it. */
+    /* Exhausted (obj.GenericStep end(%ev)): run the shared pre-retirement
+     * frame.ForIterLateExit helper (matching iteration.rop ForIter.Generic)
+     * BEFORE clearing/closing recv_slot & cur_slot so monitoring armed inside
+     * tp_iternext observes STOP_ITERATION and BRANCH_RIGHT before iterator
+     * __del__.  ForIterLateExit consumes and closes ev on every path. */
     _PyMethodJit_BeInit(&be, m, exhaust_ev_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
-    _PyJitRef ezword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
     _PyJitRef ev = mj_load_tpl(&be, JIT_TPL_SLOT(item_tpl), _PyJIT_REP_WORD);
+    _PyJitRef late_recv = _PyMethodJit_BeLoadHome(&be, recv_slot);
+    MJBlock *leb = be_block(&be);
+    leb->term = MJ_TERM_CASES;
+    leb->u.cases.call_op = _PyJIT_OP_frame_ForIterLateExit;
+    leb->u.cases.call_nargs = 5;
+    leb->u.cases.ncases = 3;
+    leb->u.cases.drain_after = 1;
+    leb->u.cases.call_out_slot = _PyJIT_NO_REF;
+    leb->u.cases.call_args[0] = _PyMethodJit_BeThread(&be);
+    leb->u.cases.call_args[1] = _PyMethodJit_BeFrame(&be);
+    leb->u.cases.call_args[2] = _PyMethodJit_BeConst(
+        &be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)&m->words[w]);
+    leb->u.cases.call_args[3] = late_recv;
+    leb->u.cases.call_args[4] = ev;
+    leb->succ[0] = exhaust_retire_bid;
+    leb->succ[1] = exhaust_moved_bid;
+    leb->succ[2] = exhaust_err_bid;
+    leb->u.cases.payload_slot[0] = -1;
+    leb->u.cases.second_slot[0] = -1;
+    leb->u.cases.payload_slot[1] = -1;
+    leb->u.cases.second_slot[1] = -1;
+    leb->u.cases.payload_slot[2] = -1;
+    leb->u.cases.second_slot[2] = -1;
+
+    /* Retire the iterator pair after ForIterLateExit returns ok, then fence
+     * before entering done_bid so any newly armed observer takes over. */
+    _PyMethodJit_BeInit(&be, m, exhaust_retire_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+    _PyJitRef ezword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
     _PyJitRef evr = _PyMethodJit_BeLoadHome(&be, recv_slot);
     _PyJitRef evc = _PyMethodJit_BeLoadHome(&be, cur_slot);
     _PyMethodJit_BeStoreHome(&be, recv_slot, ezword);
     _PyMethodJit_BeStoreHome(&be, cur_slot, ezword);
     _PyMethodJit_BeClose(&be, evr);
     _PyMethodJit_BeClose(&be, evc);
-    _PyMethodJit_BeClose(&be, ev);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = done_bid;
     be_block(&be)->fast_drain_after = 1;
     be_block(&be)->fast_drain_word = (uint32_t)done_w;
+
+    /* ForIterLateExit redirected frame.f_lineno (pair stays intact in frame). */
+    m->blocks[exhaust_moved_bid].term = MJ_TERM_EXIT_REDIRECT;
+
+    /* ForIterLateExit callback raised: attribute using frame->instr_ptr. */
+    MJBlock *eeb = &m->blocks[exhaust_err_bid];
+    eeb->term = MJ_TERM_EXIT_RAISE;
+    eeb->u.exit_raise.word = w;
+    eeb->u.exit_raise.entry = ROP_POINT_ForIter_ExitEvent;
+    eeb->u.exit_raise.use_frame_ip = 1;
 
     /* Error path */
     MJBlock *eb = &m->blocks[err_bid];
@@ -661,22 +702,7 @@ be_dict_entries_base(MJBlockEmit *be, _PyJitRef dk)
 static _PyJitRef
 be_dict_entry_is_uncounted(MJBlockEmit *be, _PyJitRef v)
 {
-    static_assert(_Py_IMMORTAL_FLAGS == 1,
-                  "dict_items uncounted check expects _Py_IMMORTAL_FLAGS == 1");
-    _PyJitRef is_obj = mj_emit_node(be, _PyJitB_val_IsObject(v), _PyJIT_REP_BOOL);
-    _PyJitRef is_inline = mj_emit_node(
-        be, _PyJitB_arith_SameBool(is_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0)),
-        _PyJIT_REP_BOOL);
-    /* Put the _PyJIT_REP_I64 mask first so DeclaredRep is _PyJIT_REP_I64
-     * (and facts.c never treats the integer mask as a PyValue pointer). */
-    _PyJitRef imm_mask = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_I64, (int64_t)_Py_IMMORTAL_FLAGS);
-    _PyJitRef imm_bit = mj_emit_node(
-        be, _PyJitB_arith_And(imm_mask, v), _PyJIT_REP_I64);
-    _PyJitRef is_imm = mj_emit_node(
-        be, _PyJitB_arith_Ne(imm_bit, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)),
-        _PyJIT_REP_BOOL);
-    return mj_emit_node(be, _PyJitB_arith_Or(is_inline, is_imm), _PyJIT_REP_BOOL);
+    return mj_emit_node(be, _PyJitB_val_IsUncounted(v), _PyJIT_REP_BOOL);
 }
 
 /* Guard that `it_obj->di_result == NULL` and both `key_val` and `val_val` are

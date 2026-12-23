@@ -165,37 +165,44 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
     bool original_pre = context.phase == _PY_IR_OBSERVER_PRE_WORD &&
                         context.site == frame->instr_ptr &&
                         context.generation == self->f_lineno_generation;
+    bool original_yield = context.phase == _PY_IR_OBSERVER_YIELD_READY &&
+                          context.site == frame->instr_ptr &&
+                          context.generation == self->f_lineno_generation;
     /* A completed setter publishes a fresh PRE landing before its closes.
-     * The enclosing LINE/source adapter already honors generation changes;
-     * its old input/output facts are no longer authority for this landing. */
+     * The enclosing LINE/YIELD/source adapter already honors generation
+     * changes; its old input/output facts are no longer authority for this
+     * landing. */
     bool committed_pre = context.generation != self->f_lineno_generation &&
                          (context.phase == _PY_IR_OBSERVER_PRE_WORD ||
+                          context.phase == _PY_IR_OBSERVER_YIELD_READY ||
                           context.phase == _PY_IR_OBSERVER_SOURCE_POST ||
                           committed) &&
                          frame->instr_ptr == frame->return_pc;
-    bool pre_word_event = what_event == PY_MONITORING_EVENT_LINE ||
-                          what_event == PY_MONITORING_EVENT_PY_YIELD;
-    bool line_phase = pre_word_event &&
-                      (original_pre || committed_pre);
-    bool fresh_committed_landing = committed && committed_pre;
+    bool pre_phase = original_pre || original_yield || committed_pre;
     bool source_pre = self->f_source_event >= 0 &&
                       self->f_source_event_error < 0 &&
-                      what_event == PY_MONITORING_EVENT_LINE &&
                       observed == frame &&
                       context.phase == _PY_IR_OBSERVER_SOURCE_POST &&
                       context.generation == self->f_lineno_generation &&
                       current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame));
     if (source_pre ||
-        ((line_phase || fresh_committed_landing) && observed == frame &&
+        (pre_phase && observed == frame &&
          self->f_source_event < 0 && self->f_source_event_error < 0 &&
          current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
          frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
          (committed_pre ||
-          (what_event == PY_MONITORING_EVENT_PY_YIELD &&
+          (original_yield &&
            (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_EVENTS)) ||
-          (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE))))
+          (original_pre &&
+           (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE)))))
     {
         phase.kind = _PY_FRAME_JUMP_PRE_WORD;
+        phase.scope = context;
+        if (committed_pre) {
+            /* After an earlier redirect in the same callback, the original
+             * anchor_bc (e.g. YIELD_VALUE or source record) no longer applies. */
+            phase.scope.loc = _PyIR_NO_BC_LOC;
+        }
     }
     else if (neutral_jump && what_event == PY_MONITORING_EVENT_JUMP &&
              observed == frame &&
@@ -206,6 +213,7 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
              context.site == _PyFrame_InstrAt(frame, current))
     {
         phase.kind = _PY_FRAME_JUMP_COMMITTED_NEUTRAL;
+        phase.scope = context;
     }
     else if (committed && observed == frame  &&
              self->f_source_event < 0 &&
@@ -1054,6 +1062,7 @@ _PyFrameJump_BindStoppedState(PyFrameObject *self, _PyFrameJumpAnalysis *analysi
     int next_pc = _PyFrame_InstrOffset(frame, phase->scope.next);
     if (next_pc < 0 || (uint32_t)next_pc >= ir->nwords ||
         !_PyFrameJump_ScopeEdgeMatches(ir, pc, next_pc) ||
+        _PyIRScope_HasActiveSaveLocal(ir, (uint32_t)pc) ||
         _PyIRScope_HasActiveSaveLocal(ir, (uint32_t)next_pc))
     {
         return 0;
@@ -1079,9 +1088,12 @@ _PyFrameJump_BindStoppedState(PyFrameObject *self, _PyFrameJumpAnalysis *analysi
     {
         return 0;
     }
+    /* Any temporary home read, defined, or vacated by the committed word can
+     * no longer be trusted as an untouched saved-exception carrier. */
     for (int k = 0; k < homes.count; k++) {
-        if (homes.old_cut[k]) {
-            origins[homes.home[k] - analysis->nl] = 0;
+        int rel = homes.home[k] - analysis->nl;
+        if (rel >= 0 && rel < analysis->nt) {
+            origins[rel] = 0;
         }
     }
     /* Post-edge context must be unambiguous (context >= 0); active except
@@ -2301,6 +2313,38 @@ register_context_depth_chain(_PyFrameJumpAnalysis *analysis, int ctx,
     return depth;
 }
 
+/* Return true iff every temporary register required at `target` is one of its
+ * active exception-context carriers in `tgt_chain[0..tgt_depth)` (the exact
+ * generalization of analysis->safe[target] inside an active except: block). */
+static bool
+register_target_only_needs_context(const _PyFrameJumpAnalysis *analysis,
+                                   int target, const int *tgt_chain,
+                                   int tgt_depth)
+{
+    const int *after = analysis->origins + (size_t)target * analysis->nt;
+    for (int j = 0; j < analysis->nt; j++) {
+        uint64_t bit = (uint64_t)1 << (j % 64);
+        if (!(analysis->required[(size_t)target * analysis->stride + j / 64] & bit)) {
+            continue;
+        }
+        int origin = after[j];
+        if (origin <= 0) {
+            return false;
+        }
+        bool in_chain = false;
+        for (int d = 0; d < tgt_depth; d++) {
+            if (tgt_chain[d] == origin) {
+                in_chain = true;
+                break;
+            }
+        }
+        if (!in_chain) {
+            return false;
+        }
+    }
+    return true;
+}
+
 int
 _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
                      _PyFrameJumpAnalysis *analysis,
@@ -2312,17 +2356,6 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
     plan->nrestores = 0;
     int context = phase.context;
     int target_ctx = analysis->context[target];
-    if (phase.kind == _PY_FRAME_JUMP_COMMITTED &&
-        target_ctx == 0 && !analysis->safe[target])
-    {
-        /* A pre-site survivor slice cannot prove an already consumed input. */
-        return 0;
-    }
-    bool can_cancel = phase.pc == current &&
-        (phase.kind == _PY_FRAME_JUMP_PRE_WORD ||
-         (committed && (target_ctx > 0 || analysis->safe[target])));
-    /* Other targets retain the existing strict recipes; the new committed
-     * permission does not reconstruct their required protocol roots. */
     if (context < 0 || target_ctx < 0 ||
         !register_context_chain(analysis, context, -1) ||
         !register_context_chain(analysis, target_ctx, -1))
@@ -2336,6 +2369,19 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
     if (cur_depth < 0 || tgt_depth < 0 || tgt_depth > cur_depth) {
         return 0;
     }
+    bool target_ctx_safe = (target_ctx == 0)
+        ? (analysis->safe[target] != 0)
+        : register_target_only_needs_context(analysis, target, tgt_chain, tgt_depth);
+    if (phase.kind == _PY_FRAME_JUMP_COMMITTED && !target_ctx_safe) {
+        /* A pre-site survivor slice cannot prove an already consumed input or
+         * an arbitrary non-context temporary register required at target. */
+        return 0;
+    }
+    bool can_cancel = phase.pc == current &&
+        (phase.kind == _PY_FRAME_JUMP_PRE_WORD ||
+         (committed && target_ctx_safe));
+    /* Other targets retain the existing strict recipes; the committed
+     * permission only carries proved exception-context slots. */
     int outermost_exited = 0;
     if (context != target_ctx) {
         if (!can_cancel) {
@@ -2524,7 +2570,7 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
         bool cur_need = !can_cancel &&
             (analysis->required[(size_t)current * analysis->stride + j / 64] & bit) != 0;
         if ((tgt_need || cur_need) && !plan_fills_temp(plan, analysis->nl, j)) {
-            if (can_cancel && tgt_need && !cur_need &&
+            if (!committed && can_cancel && tgt_need && !cur_need &&
                 analysis->null_states != NULL && analysis->null_required != NULL &&
                 analysis->value_required != NULL &&
                 !(analysis->value_required[(size_t)target * analysis->stride + j / 64] & bit) &&

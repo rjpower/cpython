@@ -367,6 +367,12 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
         return -1;
     }
     _PyJitRef recv = _PyMethodJit_BeLoadHome(&be, recv_slot);
+    if (_PyMethodJit_BeEmitGuard(
+            &be, mj_emit_node(&be, _PyJitB_val_Present(recv), _PyJIT_REP_BOOL),
+            generic_bid) < 0)
+    {
+        return -1;
+    }
     _PyJitRef is_obj = mj_emit_node(&be, _PyJitB_val_IsObject(recv), _PyJIT_REP_BOOL);
     if (_PyMethodJit_BeEmitGuard(&be, is_obj, generic_bid) < 0) {
         return -1;
@@ -453,6 +459,13 @@ _PyMethodSpecial_ExpandForIterRange(MJMethod *m, uint32_t w, int32_t entry_bid)
     MJBlockEmit be;
     _PyMethodJit_BeInit(&be, m, entry_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef recv = _PyMethodJit_BeLoadHome(&be, recv_slot);
+    if (_PyMethodJit_BeEmitGuard(
+            &be,
+            mj_emit_node(&be, _PyJitB_val_Present(recv), _PyJIT_REP_BOOL),
+            miss_bid) < 0)
+    {
+        return -1;
+    }
     if (_PyMethodJit_BeEmitGuard(
             &be,
             mj_emit_node(&be, _PyJitB_val_IsObject(recv), _PyJIT_REP_BOOL),
@@ -636,11 +649,74 @@ be_dict_entries_base(MJBlockEmit *be, _PyJitRef dk)
     return mj_emit_node(be, _PyJitB_obj_AddressAt(dk, ent_off), _PyJIT_REP_PTR);
 }
 
-static void
+/* Emit a BOOL SSA ref that is true iff non-null dict entry value `v` is
+ * uncounted (inline int/float or immortal object, i.e., no refcount on heap). */
+static _PyJitRef
+be_dict_entry_is_uncounted(MJBlockEmit *be, _PyJitRef v)
+{
+    static_assert(_Py_IMMORTAL_FLAGS == 1,
+                  "dict_items uncounted check expects _Py_IMMORTAL_FLAGS == 1");
+    _PyJitRef is_obj = mj_emit_node(be, _PyJitB_val_IsObject(v), _PyJIT_REP_BOOL);
+    _PyJitRef is_inline = mj_emit_node(
+        be, _PyJitB_arith_SameBool(is_obj, _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0)),
+        _PyJIT_REP_BOOL);
+    /* Put the _PyJIT_REP_I64 mask first so DeclaredRep is _PyJIT_REP_I64
+     * (and facts.c never treats the integer mask as a PyValue pointer). */
+    _PyJitRef imm_mask = _PyMethodJit_BeConst(
+        be, _PyJIT_REP_I64, (int64_t)_Py_IMMORTAL_FLAGS);
+    _PyJitRef imm_bit = mj_emit_node(
+        be, _PyJitB_arith_And(imm_mask, v), _PyJIT_REP_I64);
+    _PyJitRef is_imm = mj_emit_node(
+        be, _PyJitB_arith_Ne(imm_bit, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0)),
+        _PyJIT_REP_BOOL);
+    return mj_emit_node(be, _PyJitB_arith_Or(is_inline, is_imm), _PyJIT_REP_BOOL);
+}
+
+/* Guard that `it_obj->di_result == NULL` and both `key_val` and `val_val` are
+ * uncounted (inline or immortal).  If `di_result != NULL` (e.g., an earlier
+ * `next(it)` cached a pair whose old elements must be released on this step)
+ * or either element is refcounted (whose lifetime must be extended by
+ * `di_result` across the loop body), branch to `sp->slow_bid`
+ * (`_PyRop_DictItemsStep`) before advancing `di_pos` or `di_len`. */
+static int
+be_guard_dict_items_no_di_result_effect(MJBlockEmit *be,
+                                        const MJDictItemsUnpackSpec *sp,
+                                        _PyJitRef it_obj,
+                                        _PyJitRef key_val,
+                                        _PyJitRef val_val)
+{
+    _PyJitRef di_res = _PyMethodJit_BeLoadAtOff(
+        be, it_obj, (int64_t)offsetof(_PyDictIterObject, di_result),
+        _PyJIT_REP_PTR);
+    if (be_guard_cmp(be, _PyJIT_OP_arith_Eq, di_res,
+                     _PyMethodJit_BeConst(be, _PyJIT_REP_PTR, 0),
+                     sp->slow_bid) < 0)
+    {
+        return -1;
+    }
+    if (_PyMethodJit_BeEmitGuard(
+            be, be_dict_entry_is_uncounted(be, key_val), sp->slow_bid) < 0)
+    {
+        return -1;
+    }
+    if (_PyMethodJit_BeEmitGuard(
+            be, be_dict_entry_is_uncounted(be, val_val), sp->slow_bid) < 0)
+    {
+        return -1;
+    }
+    return 0;
+}
+
+static int
 emit_dict_items_commit_kv(MJBlockEmit *be, const MJDictItemsUnpackSpec *sp,
                           _PyJitRef it_obj, _PyJitRef i_ref, _PyJitRef len_ref,
                           _PyJitRef key_val, _PyJitRef val_val)
 {
+    if (be_guard_dict_items_no_di_result_effect(
+            be, sp, it_obj, key_val, val_val) < 0)
+    {
+        return -1;
+    }
     _PyJitRef next_i = be_arith_i64(
         be, _PyJIT_OP_arith_Add, i_ref,
         _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 1));
@@ -666,6 +742,7 @@ emit_dict_items_commit_kv(MJBlockEmit *be, const MJDictItemsUnpackSpec *sp,
     _PyMethodJit_BeClose(be, old1);
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = sp->after_bid;
+    return 0;
 }
 
 static int
@@ -780,7 +857,9 @@ emit_dict_items_general_block(MJMethod *m, const MJDictItemsUnpackSpec *sp,
     }
     _PyJitRef key_val = _PyMethodJit_BeLoadFieldCached(
         &gbe, ep, _PyJIT_FIELD_DictKeyEntry_key, _PyJIT_REP_WORD, -1);
-    emit_dict_items_commit_kv(&gbe, sp, it_obj, i, len, key_val, val);
+    if (emit_dict_items_commit_kv(&gbe, sp, it_obj, i, len, key_val, val) < 0) {
+        return -1;
+    }
     return m->failed ? -1 : 0;
 }
 
@@ -942,7 +1021,7 @@ _PyMethodLower_TryInlineDictItemsStep(const MJInlineSite *site, MJBlockEmit *be,
     MJMethod *m = site->m;
     if (site->ic != NULL || m->tier == MJ_TIER_BASELINE ||
         be_block(be)->is_cold || item_pslot < 0 || end_pslot < 0 ||
-        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 10)
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 14)
     {
         return 0;
     }
@@ -1001,8 +1080,11 @@ _PyMethodLower_TryInlineDictItemsStep(const MJInlineSite *site, MJBlockEmit *be,
         }
         _PyJitRef key_val = _PyMethodJit_BeLoadFieldCached(
             be, probe.entry, _PyJIT_FIELD_DictKeyEntry_key, _PyJIT_REP_WORD, -1);
-        emit_dict_items_commit_kv(be, &sp, it_obj, probe.pos, probe.len,
-                                  key_val, probe.val);
+        if (emit_dict_items_commit_kv(be, &sp, it_obj, probe.pos, probe.len,
+                                      key_val, probe.val) < 0)
+        {
+            return -1;
+        }
         return m->failed ? -1 : 1;
     }
 
@@ -1016,8 +1098,11 @@ _PyMethodLower_TryInlineDictItemsStep(const MJInlineSite *site, MJBlockEmit *be,
         be, probe.entry, _PyJit_Fields[_PyJIT_FIELD_UnicodeEntry_key].offset,
         _PyJIT_REP_WORD);
     _PyJitRef key_val = be_tag_nonnum_obj_value(be, key_word);
-    emit_dict_items_commit_kv(be, &sp, it_obj, probe.pos, probe.len,
-                              key_val, probe.val);
+    if (emit_dict_items_commit_kv(be, &sp, it_obj, probe.pos, probe.len,
+                                  key_val, probe.val) < 0)
+    {
+        return -1;
+    }
     return m->failed ? -1 : 1;
 }
 

@@ -197,6 +197,7 @@ extern int _PyMethodOpt_SlotConsumedBeforeGuard(const MJBlock *b, int slot,
                                                 int32_t allow_guard_k,
                                                 int32_t *out_load_k,
                                                 int32_t *out_clear_k);
+extern int _PyMethodEffects_RefCarriesOwned(const _PyJitIR *ir, _PyJitRef r);
 
 extern MJSlotObjFact *_PyMethodOpt_DomFindObj(MJDomFacts *f, int slot,
                                               int create);

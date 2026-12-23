@@ -22,32 +22,6 @@
 
 #include "opt.h"
 
-/* Return 1 if SSA ref `r` (or a val.AsObject / val.FromObject alias of it)
- * is an owned SSA temporary whose ownership is consumed by its transfer. */
-static int
-mj_ref_carries_owned(const _PyJitIR *ir, _PyJitRef r)
-{
-    while (r < ir->nins) {
-        const _PyJitIns *ins = &ir->ins[r];
-        if (ins->own == _PyJIT_OWN_OWNED) {
-            return 1;
-        }
-        if ((ins->op == _PyJIT_OP_val_AsObject ||
-             ins->op == _PyJIT_OP_val_FromObject) &&
-            ins->nargs == 1)
-        {
-            _PyJitRef next = _PyJitIR_Operands(ir, ins)[0];
-            if (next >= r) {
-                return 1;
-            }
-            r = next;
-            continue;
-        }
-        return 0;
-    }
-    return 0;
-}
-
 /* Forward intra-block Frame.slots loads past own.Close:
  *   - Temp slots (>= nfixed) survive ALL own.Close ops (Python __del__ / f_locals
  *     cannot read or mutate temp slots).
@@ -79,7 +53,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
             *has_frame_store = 1;
             _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
             if (val < k && ir->ins[val].rep == _PyJIT_REP_WORD &&
-                !mj_ref_carries_owned(ir, val))
+                !_PyMethodEffects_RefCarriesOwned(ir, val))
             {
                 sval[sl] = val;
                 known[sl >> 6] |= (UINT64_C(1) << (sl & 63));
@@ -94,7 +68,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
             if ((known[sl >> 6] & bit) != 0) {
                 _PyJitRef prev = sval[sl];
                 if (prev < k && ir->ins[prev].rep == _PyJIT_REP_WORD &&
-                    !mj_ref_carries_owned(ir, prev))
+                    !_PyMethodEffects_RefCarriesOwned(ir, prev))
                 {
                     mj_replace_ref(b, (_PyJitRef)k, prev);
                     mj_erase_ins(ir, k);

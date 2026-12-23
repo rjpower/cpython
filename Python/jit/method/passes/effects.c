@@ -377,6 +377,77 @@ _PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins) /
 
 /* Eliminate intra-block dead (immediately overwritten) and redundant
  * (same-value, e.g. duplicate zero) stores to Frame.slots[slot] via *skip_ptr. */
+/* Return 1 if SSA ref `r` (or a val.AsObject / val.FromObject alias of it)
+ * is an owned SSA temporary whose ownership is consumed by its transfer. */
+int
+_PyMethodEffects_RefCarriesOwned(const _PyJitIR *ir, _PyJitRef r)
+{
+    while (r < ir->nins) {
+        const _PyJitIns *ins = &ir->ins[r];
+        if (ins->own == _PyJIT_OWN_OWNED) {
+            return 1;
+        }
+        if ((ins->op == _PyJIT_OP_val_AsObject ||
+             ins->op == _PyJIT_OP_val_FromObject) &&
+            ins->nargs == 1)
+        {
+            _PyJitRef next = _PyJitIR_Operands(ir, ins)[0];
+            if (next >= r) {
+                return 1;
+            }
+            r = next;
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* Return 1 if non-Frame.slots instruction `k` may consume an owned SSA temp
+ * (mirroring V66/B3 ownership consumers in verify.c).  Such instructions act as
+ * ownership barriers for Frame.slots clearing stores: eliding a preceding
+ * Frame.slots[s] = 0 across them would leave slot s still owning the temp
+ * when `k` consumes it. */
+static int
+mj_ins_is_owned_ssa_barrier(const _PyJitIR *ir, uint32_t k)
+{
+    const _PyJitIns *ins = &ir->ins[k];
+    if (ins->op == _PyJIT_OP_own_Close) {
+        return 1;
+    }
+    if (_PyJitOp_IsFieldOp(ins->op) && _PyJitOp_IsStore(ins->op) &&
+        ins->field < _PyJIT_FIELD_COUNT &&
+        (_PyJit_Fields[ins->field].owned ||
+         ins->field == _PyJIT_FIELD_Object_type) &&
+        ins->nargs >= 2)
+    {
+        _PyJitRef val = _PyJitIR_Operands(ir, ins)[ins->nargs - 1];
+        if (val < k && _PyMethodEffects_RefCarriesOwned(ir, val)) {
+            return 1;
+        }
+    }
+    if (ins->op == _PyJIT_OP_mem_Store64 && ins->nargs >= 2 &&
+        _PyJitIR_Spends(ir, k, 1))
+    {
+        _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+        if (val < k && _PyMethodEffects_RefCarriesOwned(ir, val)) {
+            return 1;
+        }
+    }
+    uint8_t sp = _PyJit_Ops[ins->op].spends;
+    if (sp != 0) {
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if ((sp & (1u << i)) != 0 && args[i] < k &&
+                _PyMethodEffects_RefCarriesOwned(ir, args[i]))
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 void
 _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
                                  uint8_t **skip_ptr)
@@ -386,7 +457,9 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
         return;
     }
     /* 1. Backward dead-store elimination: skip a Frame.slots[s] store if a
-     * later store overwrites slot s before any guard, read, or observable op. */
+     * later store overwrites slot s before any guard, read, ownership-transfer
+     * barrier, or observable op, and the elided store does not consume an
+     * owned SSA temp. */
     uint64_t overwritten[2] = {0, 0};
     int nstores = 0;
     int nloads = 0;
@@ -402,14 +475,24 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
                 overwritten[0] = 0;
                 overwritten[1] = 0;
             }
+            _PyJitRef val = _PyJitIR_Operands(ir, ins)[1];
+            int val_owned = (val < (uint32_t)k &&
+                             _PyMethodEffects_RefCarriesOwned(ir, val));
             uint64_t bit = UINT64_C(1) << (slot & 63);
-            if (overwritten[slot >> 6] & bit) {
+            if ((overwritten[slot >> 6] & bit) && !val_owned) {
                 uint8_t *sk = mj_ensure_skip_buf(zone, skip_ptr, nins);
                 if (sk != NULL) {
                     sk[k] = 1;
                 }
             }
             else {
+                if (val_owned) {
+                    /* Moving an owned SSA temp into `slot` requires any
+                     * preceding release store (Frame.slots[s'] = 0) on another
+                     * slot to stay intact so single-owner SSA balance holds. */
+                    overwritten[0] = 0;
+                    overwritten[1] = 0;
+                }
                 overwritten[slot >> 6] |= bit;
             }
             continue;
@@ -428,11 +511,12 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
             continue;
         }
         if (overwritten[0] | overwritten[1]) {
-            /* own.Close is always an ownership barrier for Frame.slots even
-             * when SAFE_DEALLOC/NODRAIN prevents observing frame contents:
-             * eliding a preceding slot-clearing store (Frame.slots[s] = 0)
-             * across own.Close leaves slot s still owning the closed ref. */
-            if (ins->op == _PyJIT_OP_own_Close ||
+            /* own.Close and owned SSA consumers are always ownership barriers
+             * for Frame.slots even when SAFE_DEALLOC/NODRAIN prevents observing
+             * frame contents: eliding a preceding slot-clearing store
+             * (Frame.slots[s] = 0) across them leaves slot s still owning the
+             * transferred/closed ref. */
+            if (mj_ins_is_owned_ssa_barrier(ir, (uint32_t)k) ||
                 mj_ins_may_observe_frame(ir, ins))
             {
                 overwritten[0] = 0;

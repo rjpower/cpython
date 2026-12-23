@@ -545,6 +545,34 @@ class Iter51AR10P0FixesTests(unittest.TestCase):
         self.assertEqual(r2, sum(x + y + 20 for x, y in zip(xs, ys)))
         self.assertEqual(ev[:3], [("ARM", 2), ("L", 6), ("L", 3)])
 
+    def test_dead_frame_store_preserves_owned_temp_release_barrier(self):
+        # Freshly compiled code (without .pyc constant immortalization) emits
+        # own.Dup for mortal string literals in chained assignments like
+        # `self.word = word = 'simsalabim'`, then transfers the owned temp from
+        # a temp slot into `word` right before overwriting the temp slot.
+        # _PyMethodJit_MarkDeadFrameStores must treat owned-SSA consumers as
+        # barriers so it never elides the temp-slot release store across the
+        # downstream consumer (V66/B3 double-consume).
+        src = (
+            "class Box:\n"
+            "    thetype = frozenset\n"
+            "    def setup(self):\n"
+            "        self.word = word = 'simsalabim_mortal_const_51'\n"
+            "        self.other = 'madagascar_mortal_const_51'\n"
+            "        self.letters = 'abcdefghijklmnopqrstuvwxyz_51'\n"
+            "        self.s = self.thetype(word)\n"
+            "        self.d = dict.fromkeys(word)\n"
+        )
+        ns = {}
+        exec(compile(src, "<iter51_mortal_const>", "exec"), ns)
+        Box = ns["Box"]
+        for _ in range(100):
+            b = Box()
+            b.setup()
+            self.assertEqual(b.word, "simsalabim_mortal_const_51")
+            self.assertEqual(b.other, "madagascar_mortal_const_51")
+            self.assertEqual(len(b.s), len(b.d))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,9 @@
 #include "pycore_ir.h"
 #include "pycore_jit.h"
 #include "jit_ir.h"
+#include "jit_loc.h"
+#include "jit_rewrite.h"
+#include "jit_annot.h"
 #include "jit_method.h"
 #include "jit_method_target.h"
 #include "jit_target.h"
@@ -562,6 +565,45 @@ mj_replace_ref(MJBlock *b, _PyJitRef old_r, _PyJitRef new_r)
     }
 }
 
+/* Remap every terminator SSA operand on block b using JitRemap.values[]
+ * after JitIRCopy, _PyJitIR_CompactInPlace, or _PyJitIR_Split. */
+static inline void
+mj_block_remap(MJBlock *b, const JitRemap *remap)
+{
+    _PyJitRef *refs[MJ_MAX_TERM_REFS];
+    int n = mj_block_term_refs(b, refs);
+    for (int i = 0; i < n; i++) {
+        if (*refs[i] < remap->old_n) {
+            _PyJitRef mapped = _PyJitRemap_Value(remap, *refs[i]);
+            assert(mapped != _PyJIT_NO_REF);
+            *refs[i] = mapped;
+        }
+    }
+}
+
+/* Commit a JitIRCopy onto block b, preserving snapshot headers/frames and
+ * remapping terminator operands in one step. */
+static inline int
+mj_block_commit_copy(MJBlock *b, JitIRCopy *cp)
+{
+    _PyJitIR *old_ir = b->ir;
+    _PyJitIR *nir = _PyJitIRCopy_Commit(cp);
+    if (nir == NULL) {
+        return -1;
+    }
+    nir->snaps = old_ir->snaps;
+    nir->nsnaps = old_ir->nsnaps;
+    nir->snaps_cap = old_ir->snaps_cap;
+    nir->frames = old_ir->frames;
+    nir->nframes = old_ir->nframes;
+    nir->frames_cap = old_ir->frames_cap;
+    b->ir = nir;
+    mj_block_remap(b, &cp->map);
+    return 0;
+}
+
+extern int _PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b);
+
 #define MJ_DICT_CELL_INLINE_HASHES 4
 
 struct MJWatchedDict;
@@ -592,16 +634,6 @@ typedef enum {
     MJ_BLK_ROLE_EPILOGUE,
 } MJBlockRole;
 
-typedef enum {
-    MJ_SPAN_ALU = 0,
-    MJ_SPAN_FRAME_SYNC,
-    MJ_SPAN_TEMPLATE_SLOT,
-    MJ_SPAN_ALLOC_SPILL,
-    MJ_SPAN_DATA_ACCESS,
-    MJ_SPAN_ABI_CALL,
-    MJ_SPAN_CONTROL,
-} MJSpanRole;
-
 typedef struct {
     uint32_t bid;
     uint8_t  is_cold;
@@ -613,26 +645,13 @@ typedef struct {
     uint16_t nguards;
     uint32_t off_start;     /* offset inside hot (if !is_cold) or cold (if is_cold) stream */
     uint32_t off_end;
-    int32_t  rop_pc_start;
-    int32_t  rop_pc_end;
     uint32_t annot_flags;   /* MJ_ANNOT_F_* */
 } MJBlockAnnot;
-
-typedef struct {
-    uint32_t bid;
-    uint32_t off_start;
-    uint32_t off_end;
-    uint16_t op;            /* _PyJitOp or UINT16_MAX for synthetic/spill/control */
-    int16_t  slot;          /* Frame or template slot index if applicable, else -1 */
-    uint8_t  is_cold;
-    uint8_t  role;          /* MJSpanRole */
-} MJSpanAnnot;
 
 typedef struct MJUnitAnnot {
     uint32_t nblocks;
     uint32_t nhot_blocks;
     uint32_t ncold_blocks;
-    uint32_t nspans;
     uint8_t  npinned;
     uint8_t  tier;
     uint16_t pinned_slots[MJ_MAX_PINNED_LOCALS];
@@ -642,7 +661,7 @@ typedef struct MJUnitAnnot {
     uint32_t rc_ops_elided;
     uint32_t pea_tuples_sunk;
     MJBlockAnnot *blocks;   /* PyMem_RawMalloc */
-    MJSpanAnnot  *spans;    /* PyMem_RawMalloc */
+    JitUnitAnnot *shared;   /* shared target/annot.c spans, locs, and code names */
 } MJUnitAnnot;
 
 /* Compact runtime descriptor of an expanded virtual iterator loop stored on
@@ -1023,6 +1042,8 @@ struct MJMethod {
     uint32_t sunk_temp_copies;
     uint32_t rc_ops_elided;
     uint8_t record_annotations;
+    /* Compilation-scoped provenance table shared by every block's _PyJitIR. */
+    JitLocTable *loctab;
 
     /* Fast native call/ret ABI (fast_entry & fast_entry_tuple2) */
     uint8_t can_fast_entry;
@@ -1186,7 +1207,187 @@ typedef struct {
     MJFramePhase frame_phase;
     uint32_t py_word;
     MJEbbState *ebb;
+    JitLocCursor loc;
 } MJBlockEmit;
+
+static inline void
+_PyMethodJit_BeSetWord(MJBlockEmit *be, uint32_t py_word)
+{
+    be->py_word = py_word;
+    if (py_word < be->m->nwords) {
+        _PyJitLoc_SetWord(&be->loc, py_word);
+    }
+    else {
+        be->loc.cur.cw = JIT_LOC_NO_CW;
+        be->loc.cur.aux = JIT_LOC_NO_AUX;
+        be->loc.cur.tpl = JIT_LOC_NO_TPL;
+        be->loc.cur.macro = 0;
+        be->loc.cur.kind = (uint8_t)JIT_LOC_SYNTHETIC;
+        be->loc.id = JIT_LOC_NONE;
+    }
+}
+
+/* Walk an inline provenance chain to its root (code == 0) word index. */
+static inline uint32_t
+mj_loc_root_cw(const JitLocTable *tab, JitLocId id)
+{
+    JitLocId cur = id;
+    for (int depth = 0; depth < 64 && cur != JIT_LOC_NONE; depth++) {
+        const JitLocEntry *e = _PyJitLocTable_Get(tab, cur);
+        if (e == NULL) {
+            return JIT_LOC_NO_CW;
+        }
+        if (e->code == 0) {
+            return e->cw;
+        }
+        if (e->parent >= cur) {
+            return JIT_LOC_NO_CW;
+        }
+        cur = e->parent;
+    }
+    return JIT_LOC_NO_CW;
+}
+
+/* O(1) lookup of an own.Close instruction's lazy IP-publish and optional
+ * post-close resume word via its JitLocId. */
+static inline int32_t
+mj_close_ip_word(const MJMethod *m, const _PyJitIR *ir, uint32_t ins_idx,
+                 uint8_t *out_has_resume, uint32_t *out_resume_word)
+{
+    if (out_has_resume != NULL) {
+        *out_has_resume = 0;
+    }
+    if (out_resume_word != NULL) {
+        *out_resume_word = 0;
+    }
+    if (m == NULL || m->loctab == NULL || ir == NULL ||
+        ir->locs == NULL || ins_idx >= ir->nins)
+    {
+        return -1;
+    }
+    JitLocId lid = ir->locs[ins_idx];
+    const JitLocEntry *e = _PyJitLocTable_Get(m->loctab, lid);
+    if (e == NULL || e->kind != (uint8_t)JIT_LOC_CLOSE_TAIL) {
+        return -1;
+    }
+    uint32_t root_cw = mj_loc_root_cw(m->loctab, lid);
+    if (root_cw >= m->nwords) {
+        return -1;
+    }
+    if (e->aux != JIT_LOC_NO_AUX && e->aux < m->nwords) {
+        if (out_has_resume != NULL) {
+            *out_has_resume = 1;
+        }
+        if (out_resume_word != NULL) {
+            *out_resume_word = e->aux;
+        }
+    }
+    return (int32_t)root_cw;
+}
+
+/* Attach an explicit resume word to an already-emitted JIT_LOC_CLOSE_TAIL
+ * instruction by appending a new immutable JitLocEntry (never mutating in place). */
+static inline void
+mj_tag_close_tail_resume(MJMethod *m, MJBlock *b, uint32_t ins_idx,
+                         uint32_t py_word, uint32_t resume_word)
+{
+    if (m->loctab == NULL || b->ir == NULL || b->ir->locs == NULL ||
+        ins_idx >= b->ir->nins)
+    {
+        return;
+    }
+    JitLocId old_id = b->ir->locs[ins_idx];
+    const JitLocEntry *old_e = _PyJitLocTable_Get(m->loctab, old_id);
+    JitLocEntry e;
+    if (old_e != NULL) {
+        e = *old_e;
+        if (e.code == 0 && py_word < m->nwords) {
+            e.cw = py_word;
+        }
+    }
+    else {
+        e = (JitLocEntry){
+            .parent = JIT_LOC_NONE,
+            .cw = py_word < m->nwords ? py_word : JIT_LOC_NO_CW,
+            .aux = JIT_LOC_NO_AUX,
+            .code = 0,
+            .tpl = JIT_LOC_NO_TPL,
+            .macro = 0,
+            .kind = (uint8_t)JIT_LOC_CLOSE_TAIL,
+            .flags = 0,
+        };
+    }
+    e.kind = (uint8_t)JIT_LOC_CLOSE_TAIL;
+    e.aux = resume_word < m->nwords ? resume_word : JIT_LOC_NO_AUX;
+    JitLocId nid = _PyJitLocTable_Append(m->loctab, &e);
+    if (nid == JIT_LOC_NONE) {
+        m->failed = 1;
+        return;
+    }
+    b->ir->locs[ins_idx] = nid;
+}
+
+static inline JitLocId
+mj_make_drain_loc(MJMethod *m, uint32_t origin_cw, uint32_t resume_cw)
+{
+    JitLocEntry e = {
+        .parent = JIT_LOC_NONE,
+        .cw = origin_cw < m->nwords ? origin_cw : JIT_LOC_NO_CW,
+        .aux = resume_cw < m->nwords ? resume_cw : JIT_LOC_NO_AUX,
+        .code = 0,
+        .tpl = JIT_LOC_NO_TPL,
+        .macro = 0,
+        .kind = (uint8_t)JIT_LOC_DRAIN,
+        .flags = 0,
+    };
+    JitLocId id = _PyJitLocTable_Append(m->loctab, &e);
+    if (id == JIT_LOC_NONE) {
+        m->failed = 1;
+    }
+    return id;
+}
+
+static inline uint32_t
+mj_block_drain_word(const MJMethod *m, const MJBlock *b)
+{
+    const JitLocEntry *e = _PyJitLocTable_Get(m->loctab, b->term_loc);
+    if (e != NULL && e->kind == (uint8_t)JIT_LOC_DRAIN && e->aux < m->nwords) {
+        return e->aux;
+    }
+    return UINT32_MAX;
+}
+
+/* Return a valid non-JIT_LOC_NONE location for synthetic instructions emitted
+ * into block b outside MJBlockEmit (e.g. pass prepends or cold drain stubs). */
+static inline JitLocId
+mj_block_default_loc(MJMethod *m, const MJBlock *b)
+{
+    if (b != NULL && b->ir != NULL && b->ir->nins > 0 &&
+        b->ir->locs != NULL && b->ir->locs[0] != JIT_LOC_NONE)
+    {
+        return b->ir->locs[0];
+    }
+    if (b != NULL && b->term_loc != JIT_LOC_NONE) {
+        return b->term_loc;
+    }
+    uint32_t cw = (b != NULL && b->py_word >= 0 && (uint32_t)b->py_word < m->nwords)
+        ? (uint32_t)b->py_word : JIT_LOC_NO_CW;
+    JitLocEntry e = {
+        .parent = JIT_LOC_NONE,
+        .cw = cw,
+        .aux = JIT_LOC_NO_AUX,
+        .code = 0,
+        .tpl = JIT_LOC_NO_TPL,
+        .macro = 0,
+        .kind = (uint8_t)(cw != JIT_LOC_NO_CW ? JIT_LOC_BODY : JIT_LOC_SYNTHETIC),
+        .flags = 0,
+    };
+    JitLocId id = _PyJitLocTable_Append(m->loctab, &e);
+    if (id == JIT_LOC_NONE) {
+        m->failed = 1;
+    }
+    return id;
+}
 
 /* Shared helpers in method/jit.c */
 extern const void *_PyMethodJit_CallSiteTarget(const _PyCodeExec *exec,
@@ -1896,8 +2097,9 @@ extern int _PyMethodCfg_TransitionBegin(const MJMethod *m, int32_t from_bid,
 extern int _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr);
 extern int _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap,
                                          int check_switch);
-extern int _PyMethodCfg_EmitInlineDrainIR(const MJMethod *m, _PyJitIR *ir,
-                                          uint32_t origin_cw);
+extern int _PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
+                                          uint32_t origin_cw,
+                                          uint32_t resume_cw);
 
 static inline int
 mj_word_is_ext_entry(const MJMethod *m, uint32_t w)

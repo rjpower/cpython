@@ -282,9 +282,8 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
     if (mul_snap == _PyJIT_NO_SNAP || mul_snap >= b->nguards) {
         return 0;
     }
-    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
-    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
-    if (nir == NULL || map == NULL) {
+    JitIRCopy cp;
+    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
         return -1;
     }
     _PyJitRef masked_word_ref = _PyJIT_NO_REF;
@@ -292,8 +291,10 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
         const _PyJitIns *ins = &old_ir->ins[k];
         const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
         if (k == mul_k) {
-            _PyJitRef a0 = map[oa[0]];
-            _PyJitRef a1 = map[oa[1]];
+            JitLocId loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
+                ? old_ir->locs[k] : mj_block_default_loc(m, b);
+            _PyJitRef a0 = _PyJitIRCopy_MapRef(&cp, oa[0]);
+            _PyJitRef a1 = _PyJitIRCopy_MapRef(&cp, oa[1]);
             _PyJitRef dummy = 0;
             _PyJitIns i_au = {
                 .op = _PyJIT_OP_val_ScaledIndex, .rep = _PyJIT_REP_SIZE,
@@ -309,10 +310,10 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
                     .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
                     .imm = cval,
                 };
-                r_au = _PyJitIR_Emit(nir, &i_c0, &dummy);
+                r_au = _PyJitIRCopy_Emit(&cp, loc, &i_c0, &dummy);
             }
             else {
-                r_au = _PyJitIR_Emit(nir, &i_au, &a0);
+                r_au = _PyJitIRCopy_Emit(&cp, loc, &i_au, &a0);
             }
             _PyJitRef r_bu;
             if (mj_scaled_const_i64(old_ir, oa[1], &cval)) {
@@ -322,10 +323,10 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
                     .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
                     .imm = cval,
                 };
-                r_bu = _PyJitIR_Emit(nir, &i_c1, &dummy);
+                r_bu = _PyJitIRCopy_Emit(&cp, loc, &i_c1, &dummy);
             }
             else {
-                r_bu = _PyJitIR_Emit(nir, &i_au, &a1);
+                r_bu = _PyJitIRCopy_Emit(&cp, loc, &i_au, &a1);
             }
             _PyJitRef mul_args[2] = {r_au, r_bu};
             _PyJitIns i_mul = {
@@ -333,81 +334,60 @@ mj_rewrite_mul_checked_masked(MJMethod *m, MJBlock *b, uint32_t mul_k,
                 .nargs = 2, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                 .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
             };
-            _PyJitRef r_prod = _PyJitIR_Emit(nir, &i_mul, mul_args);
+            _PyJitRef r_prod = _PyJitIRCopy_Emit(&cp, loc, &i_mul, mul_args);
             _PyJitIns i_cm = {
                 .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_I64,
                 .nargs = 0, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                 .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
                 .imm = mask,
             };
-            _PyJitRef r_cm = _PyJitIR_Emit(nir, &i_cm, &dummy);
+            _PyJitRef r_cm = _PyJitIRCopy_Emit(&cp, loc, &i_cm, &dummy);
             _PyJitRef and_args[2] = {r_prod, r_cm};
             _PyJitIns i_and = {
                 .op = _PyJIT_OP_arith_And, .rep = _PyJIT_REP_I64,
                 .nargs = 2, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                 .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
             };
-            _PyJitRef r_masked = _PyJitIR_Emit(nir, &i_and, and_args);
+            _PyJitRef r_masked = _PyJitIRCopy_Emit(&cp, loc, &i_and, and_args);
             _PyJitIns i_fi = {
                 .op = _PyJIT_OP_val_FromInlineInt, .rep = _PyJIT_REP_WORD,
                 .nargs = 1, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                 .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
             };
-            masked_word_ref = _PyJitIR_Emit(nir, &i_fi, &r_masked);
+            masked_word_ref = _PyJitIRCopy_Emit(&cp, loc, &i_fi, &r_masked);
             _PyJitIns i_sc = {
                 .op = _PyJIT_OP_val_IntScaled, .rep = _PyJIT_REP_SCALED,
                 .nargs = 1, .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
                 .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
             };
-            map[k] = _PyJitIR_Emit(nir, &i_sc, &masked_word_ref);
-            if (map[k] == _PyJIT_NO_REF || nir->error) {
+            _PyJitRef sc_ref = _PyJitIRCopy_Emit(&cp, loc, &i_sc, &masked_word_ref);
+            if (sc_ref == _PyJIT_NO_REF) {
                 return -1;
             }
+            _PyJitIRCopy_Alias(&cp, k, sc_ref);
             continue;
         }
         if (from_k >= 0 && k == (uint32_t)from_k && masked_word_ref != _PyJIT_NO_REF) {
-            map[k] = masked_word_ref;
+            _PyJitIRCopy_Alias(&cp, k, masked_word_ref);
             continue;
         }
         if (and_k >= 0 && k == (uint32_t)and_k) {
-            map[k] = map[mul_k];
+            _PyJitIRCopy_Alias(&cp, k, _PyJitIRCopy_MapRef(&cp, (_PyJitRef)mul_k));
             continue;
         }
-        assert(ins->nargs <= _PyJIT_MAX_ARGS);
-        _PyJitRef na[_PyJIT_MAX_ARGS];
-        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
-            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
+        uint16_t snap = ins->snap;
+        if (snap != _PyJIT_NO_SNAP && snap > mul_snap) {
+            snap--;
         }
-        _PyJitIns copy = *ins;
-        if (copy.keeper < old_n) {
-            copy.keeper = map[copy.keeper];
-        }
-        if (copy.snap != _PyJIT_NO_SNAP && copy.snap > mul_snap) {
-            copy.snap--;
-        }
-        map[k] = _PyJitIR_Emit(nir, &copy, na);
-        if (map[k] == _PyJIT_NO_REF || nir->error) {
+        if (_PyJitIRCopy_InsWithSnap(&cp, k, snap) == _PyJIT_NO_REF) {
             return -1;
-        }
-    }
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs(b, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] < old_n) {
-            *trefs[i] = map[*trefs[i]];
-        }
-    }
-    for (uint16_t ci = 0; ci < b->nclose_ips; ci++) {
-        if (b->close_ips[ci].ins_idx < old_n) {
-            b->close_ips[ci].ins_idx = (uint16_t)map[b->close_ips[ci].ins_idx];
         }
     }
     /* Compact snaps and guard_targets by removing mul_snap. */
     mj_cfg_remove_guard(m, (int32_t)b->id, mul_snap);
-    nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps;
-    nir->snaps_cap = old_ir->snaps_cap;
-    b->ir = nir;
+    if (mj_block_commit_copy(b, &cp) < 0) {
+        return -1;
+    }
     _PyMethodOpt_DceBlock(&m->zone, b);
     return 1;
 }
@@ -503,33 +483,9 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
             if (copy.keeper < an && amap[copy.keeper] != _PyJIT_NO_REF) {
                 copy.keeper = amap[copy.keeper];
             }
-            amap[k] = _PyJitIR_Emit(b->ir, &copy, na);
+            amap[k] = _PyJitIR_EmitLike(b->ir, air, k, &copy, na);
             if (amap[k] == _PyJIT_NO_REF || b->ir->error) {
                 return -1;
-            }
-        }
-        if (and_b->nclose_ips > 0) {
-            uint16_t need = (uint16_t)(b->nclose_ips + and_b->nclose_ips);
-            if (need > b->close_ips_cap) {
-                MJCloseIp *nc = _PyJitZone_Alloc(
-                    &m->zone, (size_t)need * sizeof(MJCloseIp));
-                if (nc == NULL) {
-                    return -1;
-                }
-                if (b->nclose_ips > 0) {
-                    memcpy(nc, b->close_ips,
-                           (size_t)b->nclose_ips * sizeof(MJCloseIp));
-                }
-                b->close_ips = nc;
-                b->close_ips_cap = need;
-            }
-            for (uint16_t ci = 0; ci < and_b->nclose_ips; ci++) {
-                uint16_t oi = and_b->close_ips[ci].ins_idx;
-                if (oi < an && amap[oi] != _PyJIT_NO_REF) {
-                    MJCloseIp copied = and_b->close_ips[ci];
-                    copied.ins_idx = (uint16_t)amap[oi];
-                    b->close_ips[b->nclose_ips++] = copied;
-                }
             }
         }
         mj_cfg_set_succ(m, b_id, 0, and_b->succ[0]);

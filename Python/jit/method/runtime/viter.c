@@ -113,7 +113,10 @@ mj_viter_advance_seq_iter(PyValueBorrow seq_v, Py_ssize_t idx)
     if (Py_IS_TYPE(it, &PyTupleIter_Type)) {
         _PyTupleIterObject *ti = (_PyTupleIterObject *)it;
         if (ti->it_seq != NULL) {
-            if (idx >= PyTuple_GET_SIZE(ti->it_seq)) {
+            /* Match tupleiter_next_value(): yielding the final element leaves
+             * it_index == len(seq) with it_seq still alive throughout the last
+             * loop body; it_seq is only cleared on the next exhausting step. */
+            if (idx > PyTuple_GET_SIZE(ti->it_seq)) {
                 Py_CLEAR(ti->it_seq);
             }
             else {

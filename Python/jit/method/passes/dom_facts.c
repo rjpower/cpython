@@ -745,52 +745,27 @@ mj_dom_insert_epoch_checks(MJMethod *m, MJBlock *b, uint16_t epoch_slot,
 {
     _PyJitIR *old_ir = b->ir;
     uint32_t old_n = old_ir->nins;
-    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
-    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
-    if (nir == NULL || map == NULL) {
+    JitIRCopy cp;
+    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
         return -1;
     }
     uint8_t ci = 0;
     for (uint32_t k = 0; k < old_n; k++) {
         if (ci < nchecks && checks[ci].k == k) {
-            if (mj_dom_emit_one_epoch_check(m, b, nir, epoch_slot,
+            JitLocId loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
+                ? old_ir->locs[k] : mj_block_default_loc(m, b);
+            cp.out->loc = loc;
+            if (mj_dom_emit_one_epoch_check(m, b, cp.out, epoch_slot,
                                             checks[ci].guard_target) < 0) {
                 return -1;
             }
             ci++;
         }
-        const _PyJitIns *ins = &old_ir->ins[k];
-        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
-        _PyJitRef na[_PyJIT_MAX_ARGS];
-        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
-            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
-        }
-        _PyJitIns copy = *ins;
-        if (copy.keeper < old_n) {
-            copy.keeper = map[copy.keeper];
-        }
-        map[k] = _PyJitIR_Emit(nir, &copy, na);
-        if (map[k] == _PyJIT_NO_REF || nir->error) {
+        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
             return -1;
         }
     }
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs(b, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] < old_n) {
-            *trefs[i] = map[*trefs[i]];
-        }
-    }
-    for (uint16_t idx = 0; idx < b->nclose_ips; idx++) {
-        if (b->close_ips[idx].ins_idx < old_n) {
-            b->close_ips[idx].ins_idx = (uint16_t)map[b->close_ips[idx].ins_idx];
-        }
-    }
-    nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps;
-    nir->snaps_cap = old_ir->snaps_cap;
-    b->ir = nir;
-    return 0;
+    return mj_block_commit_copy(b, &cp);
 }
 
 void
@@ -813,10 +788,11 @@ mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b, uint16_t epoch_slot)
     if (old_n + 4u >= _PyJIT_MAX_INS) {
         return -1;
     }
-    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
-    if (nir == NULL) {
+    JitIRCopy cp;
+    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
         return -1;
     }
+    JitLocId loc = mj_block_default_loc(m, b);
     _PyJitRef dummy = 0;
     _PyJitIns ins_ts = {
         .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
@@ -824,14 +800,14 @@ mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b, uint16_t epoch_slot)
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT,
     };
-    _PyJitRef ts = _PyJitIR_Emit(nir, &ins_ts, &dummy);
+    _PyJitRef ts = _PyJitIRCopy_Emit(&cp, loc, &ins_ts, &dummy);
     _PyJitIns ins_ip = {
         .op = _PyJIT_OP_thread_Load, .rep = _PyJIT_REP_PTR,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_Thread_interp, .imm = -1,
     };
-    _PyJitRef interp = _PyJitIR_Emit(nir, &ins_ip, &ts);
+    _PyJitRef interp = _PyJitIRCopy_Emit(&cp, loc, &ins_ip, &ts);
     _PyJitIns ins_ce = {
         .op = _PyJIT_OP_mem_Load64, .rep = _PyJIT_REP_I64,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
@@ -839,50 +815,20 @@ mj_dom_prepend_save_epoch(MJMethod *m, MJBlock *b, uint16_t epoch_slot)
         .field = _PyJIT_FIELD_COUNT,
         .imm = (int64_t)offsetof(PyInterpreterState, types.type_epoch),
     };
-    _PyJitRef cur_e = _PyJitIR_Emit(nir, &ins_ce, &interp);
+    _PyJitRef cur_e = _PyJitIRCopy_Emit(&cp, loc, &ins_ce, &interp);
     _PyJitIns ins_st = {
         .op = _PyJIT_OP_tpl_Store, .rep = _PyJIT_REP_NONE,
         .nargs = 1, .own = _PyJIT_OWN_NONE,
         .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
         .field = _PyJIT_FIELD_COUNT, .imm = (int64_t)epoch_slot,
     };
-    (void)_PyJitIR_Emit(nir, &ins_st, &cur_e);
-    if (nir->error) {
-        return -1;
-    }
-    const uint32_t shift = nir->nins;
+    (void)_PyJitIRCopy_Emit(&cp, loc, &ins_st, &cur_e);
     for (uint32_t k = 0; k < old_n; k++) {
-        const _PyJitIns *ins = &old_ir->ins[k];
-        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
-        _PyJitRef na[_PyJIT_MAX_ARGS];
-        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
-            na[i] = (oa[i] < old_n) ? (_PyJitRef)(oa[i] + shift) : oa[i];
-        }
-        _PyJitIns copy = *ins;
-        if (copy.keeper < old_n) {
-            copy.keeper = (_PyJitRef)(copy.keeper + shift);
-        }
-        if (_PyJitIR_Emit(nir, &copy, na) == _PyJIT_NO_REF || nir->error) {
+        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
             return -1;
         }
     }
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs(b, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] < old_n) {
-            *trefs[i] = (_PyJitRef)(*trefs[i] + shift);
-        }
-    }
-    for (uint16_t idx = 0; idx < b->nclose_ips; idx++) {
-        if (b->close_ips[idx].ins_idx < old_n) {
-            b->close_ips[idx].ins_idx = (uint16_t)(b->close_ips[idx].ins_idx + shift);
-        }
-    }
-    nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps;
-    nir->snaps_cap = old_ir->snaps_cap;
-    b->ir = nir;
-    return 0;
+    return mj_block_commit_copy(b, &cp);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -131,13 +131,6 @@ typedef enum {
     MJ_TERM_EXIT_DISPATCH,   // tail-call _PyEval_JitDispatch(target_frame, target_pc)
 } MJTermKind;
 
-typedef struct {
-    uint16_t ins_idx;
-    uint8_t has_resume;
-    uint32_t py_word;
-    uint32_t resume_word;
-} MJCloseIp;
-
 enum {
     MJ_MAT_F_IS_INIT     = 1u << 0,
     MJ_MAT_F_FN_OWNED    = 1u << 1,
@@ -205,7 +198,7 @@ typedef struct {
     int16_t fast_ret_slot0;      /* tpl_slot for fast return value 0, or -1 */
     int16_t fast_ret_slot1;      /* tpl_slot for fast return value 1, or -1 */
     int32_t fast_t2_bid;         /* >= 0 => branch here on fast_mode == 2 */
-    uint32_t fast_drain_word;    /* resume word index after fast_drain_after */
+    JitLocId term_loc;           /* terminator provenance (e.g. JIT_LOC_DRAIN resume) */
     uint64_t always_uncounted_slots;
     uint64_t always_int_slots;
     uint64_t always_float_slots;
@@ -222,12 +215,6 @@ typedef struct {
     int32_t *guard_targets;
     uint16_t nguards;
     uint16_t guards_cap;
-
-    /* Lazy frame->instr_ptr word indices for own.Close ops emitted while
-     * frame_phase == MJ_FRAME_LIVE (published only in the cold close stub). */
-    MJCloseIp *close_ips;
-    uint16_t nclose_ips;
-    uint16_t close_ips_cap;
 
     /* Terminator */
     MJTermKind term;

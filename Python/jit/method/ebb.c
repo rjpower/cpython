@@ -325,6 +325,13 @@ _PyMethodJit_BeInit(MJBlockEmit *be, MJMethod *m, int32_t bid, uint32_t py_word,
     be->frame_phase = initial_phase;
     be->py_word = py_word;
     be->ebb = ebb;
+    if (py_word < m->nwords) {
+        _PyJitLocCursor_Init(&be->loc, m->loctab, 0, py_word);
+    }
+    else {
+        _PyJitLocCursor_Init(&be->loc, m->loctab, 0, JIT_LOC_NO_CW);
+        be->loc.cur.kind = (uint8_t)JIT_LOC_SYNTHETIC;
+    }
     if (ebb != NULL) {
         ebb_reset(ebb);
     }
@@ -338,6 +345,13 @@ _PyMethodJit_BeEmit(MJBlockEmit *be, const _PyJitIns *proto, const _PyJitRef *ar
     }
     _PyJitRef dummy = 0;
     _PyJitIR *ir = be_block(be)->ir;
+    if (ir->loctab != NULL) {
+        ir->loc = _PyJitLoc_Id(&be->loc);
+        if (ir->loc == JIT_LOC_NONE) {
+            be->m->failed = 1;
+            return _PyJIT_NO_REF;
+        }
+    }
     _PyJitRef r = _PyJitIR_Emit(ir, proto, args != NULL ? args : &dummy);
     if (r == _PyJIT_NO_REF || ir->error) {
         be->m->failed = 1;
@@ -550,28 +564,6 @@ _PyMethodJit_BeDup(MJBlockEmit *be, _PyJitRef v)
     return r;
 }
 
-static void
-mj_block_record_close_ip(MJBlockEmit *be, _PyJitRef ins_ref, uint32_t py_word)
-{
-    MJBlock *b = be_block(be);
-    if (b->nclose_ips == b->close_ips_cap) {
-        uint16_t want = b->close_ips_cap ? (uint16_t)(b->close_ips_cap * 2) : 4;
-        MJCloseIp *more = _PyJitZone_Grow(&be->m->zone, b->close_ips,
-                                          (size_t)b->close_ips_cap * sizeof(MJCloseIp),
-                                          (size_t)want * sizeof(MJCloseIp));
-        if (more == NULL) {
-            be->m->failed = 1;
-            return;
-        }
-        b->close_ips = more;
-        b->close_ips_cap = want;
-    }
-    b->close_ips[b->nclose_ips++] = (MJCloseIp){
-        .ins_idx = (uint16_t)ins_ref,
-        .py_word = py_word,
-    };
-}
-
 void
 _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
 {
@@ -595,9 +587,14 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
     int need_ip = (be->frame_phase == MJ_FRAME_LIVE);
     _PyJitNode node = _PyJitB_own_Close(v);
     node.ins.imm = nodrain ? _PyJIT_CLOSE_NODRAIN : 0;
-    _PyJitRef r = ebb_emit_raw(be, node, _PyJIT_REP_NONE);
-    if (need_ip && r != _PyJIT_NO_REF) {
-        mj_block_record_close_ip(be, r, be->py_word);
+    if (need_ip) {
+        JitLocScope sc = _PyJitLoc_Enter(&be->loc, JIT_LOC_CLOSE_TAIL,
+                                         JIT_LOC_NO_AUX);
+        (void)ebb_emit_raw(be, node, _PyJIT_REP_NONE);
+        _PyJitLoc_Leave(&be->loc, sc);
+    }
+    else {
+        (void)ebb_emit_raw(be, node, _PyJIT_REP_NONE);
     }
     if (be->ebb != NULL) {
         ebb_invalidate_on_close(be);

@@ -396,11 +396,11 @@ mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
     }
 }
 
-/* Compact dead core.Const tombstones (from mj_erase_ins / DCE / expansion) and
- * dead pure machine ops in place so downstream passes and regalloc do not scan
- * dead instructions. Preserves CFG, guard snapshots, and close_ips mapping. */
-static int
-mj_compact_block_ir_inplace(_PyJitZone *zone, MJBlock *b)
+/* Compact dead pure instructions out of block b in place via the shared
+ * _PyJitIR_CompactInPlace helper (keeping ir->locs[] in lockstep) and remap
+ * terminator refs through mj_block_remap(). */
+int
+_PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b)
 {
     _PyJitIR *ir = b->ir;
     if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
@@ -409,14 +409,11 @@ mj_compact_block_ir_inplace(_PyJitZone *zone, MJBlock *b)
     uint32_t nins = ir->nins;
     uint32_t uses_s[256];
     uint8_t dead_s[256];
-    _PyJitRef map_s[256];
     uint32_t *uses = (nins <= 256u)
         ? uses_s : _PyJitZone_Alloc(zone, (size_t)nins * sizeof(uint32_t));
     uint8_t *dead = (nins <= 256u)
         ? dead_s : _PyJitZone_Alloc(zone, (size_t)nins);
-    _PyJitRef *map = (nins <= 256u)
-        ? map_s : _PyJitZone_Alloc(zone, (size_t)nins * sizeof(_PyJitRef));
-    if (uses == NULL || dead == NULL || map == NULL) {
+    if (uses == NULL || dead == NULL) {
         return 0;
     }
     memset(uses, 0, (size_t)nins * sizeof(uint32_t));
@@ -477,46 +474,11 @@ mj_compact_block_ir_inplace(_PyJitZone *zone, MJBlock *b)
         return 0;
     }
 
-    uint32_t w_ins = 0;
-    uint32_t w_op = 0;
-    for (uint32_t k = 0; k < nins; k++) {
-        if (dead[k]) {
-            map[k] = _PyJIT_NO_REF;
-            continue;
-        }
-        _PyJitIns ins = ir->ins[k];
-        uint32_t old_args = ins.args;
-        ins.args = w_op;
-        for (int a = 0; a < ins.nargs; a++) {
-            _PyJitRef ref = ir->operands[old_args + (uint32_t)a];
-            ir->operands[w_op++] = (ref < nins) ? map[ref] : ref;
-        }
-        if (ins.keeper < nins) {
-            ins.keeper = map[ins.keeper];
-        }
-        map[k] = (_PyJitRef)w_ins;
-        ir->ins[w_ins++] = ins;
+    JitRemap remap;
+    if (_PyJitIR_CompactInPlace(ir, dead, &remap) < 0) {
+        return 0;
     }
-    ir->nins = w_ins;
-    ir->noperands = w_op;
-
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs(b, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] < nins) {
-            *trefs[i] = map[*trefs[i]];
-        }
-    }
-    uint16_t w_ci = 0;
-    for (uint16_t i = 0; i < b->nclose_ips; i++) {
-        uint16_t old_idx = b->close_ips[i].ins_idx;
-        if (old_idx < nins && map[old_idx] != _PyJIT_NO_REF) {
-            b->close_ips[w_ci] = b->close_ips[i];
-            b->close_ips[w_ci].ins_idx = (uint16_t)map[old_idx];
-            w_ci++;
-        }
-    }
-    b->nclose_ips = w_ci;
+    mj_block_remap(b, &remap);
     return 1;
 }
 
@@ -524,7 +486,7 @@ static void
 mj_compact_method_dead_ir(MJMethod *m)
 {
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        (void)mj_compact_block_ir_inplace(&m->zone, &m->blocks[bi]);
+        (void)_PyMethodOpt_CompactBlockIR(&m->zone, &m->blocks[bi]);
     }
 }
 

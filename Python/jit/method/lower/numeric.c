@@ -332,7 +332,7 @@ _PyMethodSpecial_ExpandUnaryNegFast(MJMethod *m, uint32_t w,
     MJBlockEmit be;
     if (ebb_be != NULL) {
         be = *ebb_be;
-        be.py_word = w;
+        _PyMethodJit_BeSetWord(&be, w);
         be.frame_phase = MJ_FRAME_LIVE;
         if (be.ebb != NULL) {
             _PyMethodJit_EbbClearTpl(be.ebb);

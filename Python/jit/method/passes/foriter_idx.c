@@ -37,19 +37,26 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
         .field = _PyJIT_FIELD_COUNT,
         .imm = (int64_t)t_tagged,
     };
+    uint32_t saved_loc = hdr->ir->loc;
+    hdr->ir->loc = (hdr->ir->locs != NULL && tword_ref < hdr->ir->nins &&
+                    hdr->ir->locs[tword_ref] != JIT_LOC_NONE)
+        ? hdr->ir->locs[tword_ref] : mj_block_default_loc(m, hdr);
     if (_PyJitIR_Emit(hdr->ir, &ts, &tword_ref) == _PyJIT_NO_REF || hdr->ir->error) {
+        hdr->ir->loc = saved_loc;
         return -1;
     }
+    hdr->ir->loc = saved_loc;
 
     _PyJitIR *old_ir = step->ir;
     uint32_t old_n = old_ir->nins;
-    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
-    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
-    if (nir == NULL || map == NULL) {
+    JitIRCopy cp;
+    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
         return -1;
     }
     for (uint32_t k = 0; k < old_n; k++) {
         if (k == tag_k) {
+            JitLocId loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
+                ? old_ir->locs[k] : mj_block_default_loc(m, step);
             _PyJitRef dummy = 0;
             _PyJitIns ld = {
                 .op = _PyJIT_OP_tpl_Load,
@@ -61,7 +68,7 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
                 .field = _PyJIT_FIELD_COUNT,
                 .imm = (int64_t)t_tagged,
             };
-            _PyJitRef ld_r = _PyJitIR_Emit(nir, &ld, &dummy);
+            _PyJitRef ld_r = _PyJitIRCopy_Emit(&cp, loc, &ld, &dummy);
             _PyJitIns c1 = {
                 .op = _PyJIT_OP_core_Const,
                 .rep = _PyJIT_REP_I64,
@@ -72,7 +79,7 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
                 .field = _PyJIT_FIELD_COUNT,
                 .imm = 1,
             };
-            _PyJitRef c1_r = _PyJitIR_Emit(nir, &c1, &dummy);
+            _PyJitRef c1_r = _PyJitIRCopy_Emit(&cp, loc, &c1, &dummy);
             _PyJitRef add_args[2] = {ld_r, c1_r};
             _PyJitIns add_ins = {
                 .op = _PyJIT_OP_arith_Add,
@@ -83,41 +90,20 @@ mj_foriter_rewrite_step(MJMethod *m, MJBlock *hdr, MJBlock *step,
                 .snap = _PyJIT_NO_SNAP,
                 .field = _PyJIT_FIELD_COUNT,
             };
-            map[k] = _PyJitIR_Emit(nir, &add_ins, add_args);
-            if (map[k] == _PyJIT_NO_REF || nir->error) {
+            _PyJitRef nr = _PyJitIRCopy_Emit(&cp, loc, &add_ins, add_args);
+            if (nr == _PyJIT_NO_REF) {
                 return -1;
             }
+            _PyJitIRCopy_Alias(&cp, k, nr);
             continue;
         }
-        const _PyJitIns *ins = &old_ir->ins[k];
-        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
-        assert(ins->nargs <= _PyJIT_MAX_ARGS);
-        _PyJitRef na[_PyJIT_MAX_ARGS];
-        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
-            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
-        }
-        _PyJitIns copy = *ins;
-        if (copy.keeper < old_n) {
-            copy.keeper = map[copy.keeper];
-        }
-        map[k] = _PyJitIR_Emit(nir, &copy, na);
-        if (map[k] == _PyJIT_NO_REF || nir->error) {
+        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
             return -1;
         }
     }
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs(step, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] < old_n) {
-            *trefs[i] = map[*trefs[i]];
-        }
+    if (mj_block_commit_copy(step, &cp) < 0) {
+        return -1;
     }
-    for (uint16_t ci = 0; ci < step->nclose_ips; ci++) {
-        if (step->close_ips[ci].ins_idx < old_n) {
-            step->close_ips[ci].ins_idx = (uint16_t)map[step->close_ips[ci].ins_idx];
-        }
-    }
-    step->ir = nir;
     _PyMethodOpt_DceBlock(&m->zone, step);
     return 1;
 }

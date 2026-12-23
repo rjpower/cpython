@@ -1880,7 +1880,7 @@ _PyMethodSpecial_TryExpandConstCFunction(WordCtx *wc, int handler,
     MJEbbState local_ebb;
     if (ebb_be != NULL) {
         be = *ebb_be;
-        be.py_word = wc->w;
+        _PyMethodJit_BeSetWord(&be, wc->w);
         be.frame_phase = MJ_FRAME_LIVE;
         if (be.ebb != NULL) {
             _PyMethodJit_EbbClearTpl(be.ebb);

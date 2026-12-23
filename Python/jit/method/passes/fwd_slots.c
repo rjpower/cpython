@@ -198,62 +198,39 @@ mj_rebuild_block_with_rewrite(MJMethod *m, MJBlock *b, uint32_t target_k,
     {
         return 0;
     }
-    _PyJitIR *nir = _PyJitIR_New(&m->zone, 0);
-    _PyJitRef *map = _PyJitZone_Alloc(&m->zone, (size_t)old_n * sizeof(_PyJitRef));
-    if (nir == NULL || map == NULL) {
+    JitIRCopy cp;
+    if (_PyJitIRCopy_Begin(&cp, &m->zone, old_ir) < 0) {
         return 0;
     }
     const JitRewriteSink rebuild_sink = {
-        .ctx = nir,
+        .ctx = cp.out,
         .constant = mj_ir_rw_const,
         .emit = mj_ir_rw_emit,
-        .ref_map = map,
+        .ref_map = cp.map.values,
         .ref_limit = target_k,
         .flags = _PyJIT_REWRITE_F_REF_LIMIT,
     };
     for (uint32_t k = 0; k < old_n; k++) {
         if (k == target_k) {
+            cp.out->loc = (old_ir->locs != NULL && old_ir->locs[k] != JIT_LOC_NONE)
+                ? old_ir->locs[k] : mj_block_default_loc(m, b);
             _PyJitRef out_ref = _PyJIT_NO_REF;
             if (_PyJitSimplify_ApplyRewrite(rw, &rebuild_sink, &out_ref) != 1 ||
-                nir->error)
+                cp.out->error)
             {
                 return 0;
             }
-            map[k] = out_ref;
+            _PyJitIRCopy_Alias(&cp, k, out_ref);
             continue;
         }
-        const _PyJitIns *ins = &old_ir->ins[k];
-        const _PyJitRef *oa = _PyJitIR_Operands(old_ir, ins);
-        _PyJitRef na[_PyJIT_MAX_ARGS];
-        for (int i = 0; i < ins->nargs && i < _PyJIT_MAX_ARGS; i++) {
-            na[i] = (oa[i] < old_n) ? map[oa[i]] : oa[i];
-        }
-        _PyJitIns copy = *ins;
-        if (copy.keeper < old_n) {
-            copy.keeper = map[copy.keeper];
-        }
-        map[k] = _PyJitIR_Emit(nir, &copy, na);
-        if (map[k] == _PyJIT_NO_REF || nir->error) {
+        if (_PyJitIRCopy_Ins(&cp, k) == _PyJIT_NO_REF) {
             return 0;
         }
     }
-    _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-    int nt = mj_block_term_refs(b, trefs);
-    for (int i = 0; i < nt; i++) {
-        if (*trefs[i] < old_n) {
-            *trefs[i] = map[*trefs[i]];
-        }
+    if (mj_block_commit_copy(b, &cp) < 0) {
+        return 0;
     }
-    for (uint16_t idx = 0; idx < b->nclose_ips; idx++) {
-        if (b->close_ips[idx].ins_idx < old_n) {
-            b->close_ips[idx].ins_idx = (uint16_t)map[b->close_ips[idx].ins_idx];
-        }
-    }
-    nir->snaps = old_ir->snaps;
-    nir->nsnaps = old_ir->nsnaps;
-    nir->snaps_cap = old_ir->snaps_cap;
-    b->ir = nir;
-    *out_new_k = map[target_k];
+    *out_new_k = _PyJitRemap_Value(&cp.map, (_PyJitRef)target_k);
     return 1;
 }
 

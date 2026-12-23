@@ -859,6 +859,7 @@ switch_transform_chain(MJMethod *m, const MJSwitchStep *steps, int nsteps,
         m->failed = 1;
         return -1;
     }
+    fresh_ir->loctab = m->loctab;
     MJBlock *b0_blk = &m->blocks[b0];
     MJBlock *fb_blk = &m->blocks[fallback_head_bid];
     fb_blk->ir = b0_blk->ir;

@@ -291,7 +291,7 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = next_bid;
     be_block(&be)->fast_drain_after = 1;
-    be_block(&be)->fast_drain_word = w + 1;
+    be_block(&be)->term_loc = mj_make_drain_loc(m, w, w + 1);
 
     /* Publish (item only, cursor stays vacant) -> next_bid */
     _PyMethodJit_BeInit(&be, m, pub_adv_bid, w, MJ_FRAME_LIVE, NULL);
@@ -356,7 +356,7 @@ _PyMethodSpecial_ExpandForIterGeneric(MJMethod *m, uint32_t w,
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = done_bid;
     be_block(&be)->fast_drain_after = 1;
-    be_block(&be)->fast_drain_word = (uint32_t)done_w;
+    be_block(&be)->term_loc = mj_make_drain_loc(m, w, (uint32_t)done_w);
 
     /* ForIterLateExit redirected frame.f_lineno (pair stays intact in frame). */
     m->blocks[exhaust_moved_bid].term = MJ_TERM_EXIT_REDIRECT;
@@ -765,7 +765,7 @@ emit_dict_items_commit_kv(MJBlockEmit *be, const MJDictItemsUnpackSpec *sp,
     _PyJitRef old_item = _PyMethodJit_BeLoadHome(be, sp->dst_slot);
     _PyMethodJit_BeStoreHome(be, sp->dst_slot,
                              _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-    be->py_word = sp->w1;
+    _PyMethodJit_BeSetWord(be, sp->w1);
     _PyMethodJit_BeClose(be, old_item);
     _PyJitRef old0 = _PyMethodJit_BeLoadHome(be, sp->dst0);
     _PyMethodJit_BeStoreHome(be, sp->dst0, k_dup);

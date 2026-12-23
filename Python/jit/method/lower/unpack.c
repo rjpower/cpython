@@ -458,7 +458,7 @@ try_fuse_foriter_seq_unpack2(MJMethod *m, uint32_t w, int src_slot,
     _PyJitRef old_src = _PyMethodJit_BeLoadHome(&fbe, src_slot);
     _PyMethodJit_BeStoreHome(&fbe, src_slot,
                              _PyMethodJit_BeConst(&fbe, _PyJIT_REP_WORD, 0));
-    fbe.py_word = w;
+    _PyMethodJit_BeSetWord(&fbe, w);
     _PyMethodJit_BeClose(&fbe, old_src);
     _PyJitRef old0 = _PyMethodJit_BeLoadHome(&fbe, dst0);
     _PyMethodJit_BeStoreHome(&fbe, dst0, d0);

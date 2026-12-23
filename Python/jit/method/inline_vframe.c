@@ -27,6 +27,7 @@
 
 #include "jit_template.h"
 #include "inline.h"
+#include "lower/sink.h"
 
 /* ---- Virtual-frame slot accessors and materialization blocks ---- */
 
@@ -164,7 +165,7 @@ _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
     uint32_t bmask = borrow_ic->borrowed_param_mask;
     if (bmask != 0) {
         MJBlockEmit mbe;
-        _PyMethodJit_BeInit(&mbe, m, bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+        inl_be_init_cw(ic, &mbe, bid, origin_cw, MJ_FRAME_LIVE, NULL);
         for (uint32_t rest = bmask; rest; rest &= rest - 1) {
             int s = __builtin_ctz(rest);
             int16_t tsl = borrow_ic->vslot_tpl[s];
@@ -694,26 +695,16 @@ _PyMethodInline_EmitDrainGuard(MJInlineCtx *ic, MJBlockEmit *be,
     return mj_transition_finish(be, &tr);
 }
 
-static inline _PyJitRef
-inl_emit_node(MJBlockEmit *be, _PyJitNode node, uint8_t rep)
-{
-    return _PyMethodJit_BeEmitOp(
-        be, node.ins.op, rep, node.ins.field, node.ins.imm,
-        node.ins.nargs ? node.args : NULL, (int)node.ins.nargs);
-}
-
 /* Emit a BOOL SSA ref that is true iff `v` needs no refcount decrement
- * (PyValue_NULL, inline int/float/index, or immortal object). */
+ * (PyValue_NULL, inline int/float/index, or immortal object). Normalizes
+ * nullable loads via _PyJitEmit_IsNullOrUncounted() to satisfy val.IsUncounted's
+ * requires(val.Present) contract. */
 static _PyJitRef
 inl_emit_is_uncounted(MJBlockEmit *be, _PyJitRef v)
 {
-    _PyJitRef zero_b = _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0);
-    _PyJitRef pres = inl_emit_node(be, _PyJitB_val_Present(v), _PyJIT_REP_BOOL);
-    _PyJitRef is_null = inl_emit_node(
-        be, _PyJitB_arith_SameBool(pres, zero_b), _PyJIT_REP_BOOL);
-    _PyJitRef is_unc = inl_emit_node(
-        be, _PyJitB_val_IsUncounted(v), _PyJIT_REP_BOOL);
-    return inl_emit_node(be, _PyJitB_arith_Or(is_null, is_unc), _PyJIT_REP_BOOL);
+    MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = -1 };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    return _PyJitEmit_IsNullOrUncounted(&sink, v);
 }
 
 /* Complete an inlined word transition from executing callee word `close_cw` to
@@ -879,8 +870,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
             }
             if (src > 0) {
                 MJEbbState *ebb = be->ebb;
-                _PyMethodJit_BeInit(be, ic->m, cont_bid, ic->root_call_w,
-                                    MJ_FRAME_LIVE, ebb);
+                inl_be_init(ic, be, cont_bid, MJ_FRAME_LIVE, ebb);
                 iwc_reset_block_refs(iwc);
                 if (op->dst != _PyJIT_TPL_NO_VALUE) {
                     iwc->cur_val[op->dst] = _PyMethodJit_BeLoadTpl(
@@ -928,7 +918,7 @@ iwc_emit_raise_block(InlWordCtx *iwc, int raise_bi)
         return -1;
     }
     MJBlockEmit cbe;
-    _PyMethodJit_BeInit(&cbe, ic->m, cbid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_be_init(ic, &cbe, cbid, MJ_FRAME_LIVE, NULL);
     InlWordCtx tmp = *iwc;
     for (int v = 0; v < t->nvalues; v++) tmp.cur_val[v] = _PyJIT_NO_REF;
     _PyJitRef saved_vslot[MJ_INLINE_MAX_SLOTS];
@@ -1059,7 +1049,7 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
     }
 
     MJEbbState *ebb = be->ebb;
-    _PyMethodJit_BeInit(be, ic->m, cont_bid, ic->root_call_w, MJ_FRAME_LIVE, ebb);
+    inl_be_init(ic, be, cont_bid, MJ_FRAME_LIVE, ebb);
     iwc_reset_block_refs(iwc);
     *out_next_bi = TPL_EDGE(t, op->aux + 0)->block;
     return ic->m->failed ? -1 : 0;
@@ -1201,7 +1191,7 @@ iwc_emit_owned_branch_arms(InlWordCtx *iwc, MJBlockEmit *be, _PyJitRef cond,
             return -1;
         }
         MJBlockEmit abe;
-        _PyMethodJit_BeInit(&abe, ic->m, arm_bid[ai], ic->root_call_w, MJ_FRAME_LIVE, NULL);
+        inl_be_init(ic, &abe, arm_bid[ai], MJ_FRAME_LIVE, NULL);
         InlWordCtx tmp = *iwc;
         for (int v = 0; v < t->nvalues; v++) {
             tmp.cur_val[v] = _PyJIT_NO_REF;
@@ -1510,7 +1500,7 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
 
     if (owned) {
         MJBlockEmit bbe;
-        _PyMethodJit_BeInit(&bbe, m, bound_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+        inl_be_init(ic, &bbe, bound_bid, MJ_FRAME_LIVE, NULL);
         _PyJitRef ba0 = _PyMethodInline_LoadVSlotFresh(ic, &bbe, a0_slot);
         MJBlock *b_blk = inl_block(&bbe);
         b_blk->term = MJ_TERM_CASES;
@@ -1531,7 +1521,7 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
     }
 
     MJBlockEmit fbe;
-    _PyMethodJit_BeInit(&fbe, m, fb_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_be_init(ic, &fbe, fb_bid, MJ_FRAME_LIVE, NULL);
     _PyJitRef a0 = _PyMethodInline_LoadVSlotFresh(ic, &fbe, a0_slot);
     _PyJitRef a0_o;
     if (_PyMethodInline_GuardAsObject(&fbe, a0, bound_bid, &a0_o) < 0) {
@@ -1720,7 +1710,7 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
         inl_block(be)->term = MJ_TERM_JUMP;
         inl_block(be)->succ[0] = fresh_bid;
         MJEbbState *ebb = be->ebb;
-        _PyMethodJit_BeInit(be, m, fresh_bid, ic->root_call_w, MJ_FRAME_LIVE, ebb);
+        inl_be_init(ic, be, fresh_bid, MJ_FRAME_LIVE, ebb);
         inl_invalidate_ssa_cache(ic);
     }
 
@@ -1896,7 +1886,7 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     }
 
     MJEbbState *ebb = be->ebb;
-    _PyMethodJit_BeInit(be, m, ok_bid, ic->root_call_w, MJ_FRAME_LIVE, ebb);
+    inl_be_init(ic, be, ok_bid, MJ_FRAME_LIVE, ebb);
     inl_invalidate_ssa_cache(ic);
     _PyJitRef res = _PyMethodJit_BeLoadTpl(be, (uint16_t)ok_pslot, _PyJIT_REP_WORD);
     int did_close = inl_retire_builtin_result(
@@ -1913,7 +1903,7 @@ inl_emit_set_contains_epilogue(MJInlineCtx *ic, int32_t bid,
                                uint32_t dest_w)
 {
     MJBlockEmit ebe;
-    _PyMethodJit_BeInit(&ebe, ic->m, bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_be_init(ic, &ebe, bid, MJ_FRAME_LIVE, NULL);
     _PyJitRef own_x = _PyJIT_NO_REF;
     _PyJitRef own_y = _PyJIT_NO_REF;
     _PyJitRef zero_w = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
@@ -2047,8 +2037,7 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
                                         probe0_bid) < 0) {
             return -2;
         }
-        _PyMethodJit_BeInit(&pbe_storage, m, probe0_bid, ic->root_call_w,
-                            MJ_FRAME_LIVE, NULL);
+        inl_be_init(ic, &pbe_storage, probe0_bid, MJ_FRAME_LIVE, NULL);
         pbe = &pbe_storage;
         p_xv = _PyMethodInline_LoadVSlotFresh(ic, pbe, slot_x);
         _PyJitRef pyv = _PyMethodInline_LoadVSlotFresh(ic, pbe, slot_y);
@@ -2093,7 +2082,7 @@ inl_expand_testbranch_set_contains(MJInlineCtx *ic, MJBlockEmit *be,
     inl_block(pbe)->succ[1] = miss0_bid;
 
     MJBlockEmit mbe;
-    _PyMethodJit_BeInit(&mbe, m, miss0_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_be_init(ic, &mbe, miss0_bid, MJ_FRAME_LIVE, NULL);
     _PyJitRef mk = _PyMethodJit_BeLoadTpl(&mbe, ekey_slot, _PyJIT_REP_WORD);
     _PyJitRef is_empty = _PyMethodJit_BeEmitBinop(
         &mbe, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
@@ -2164,7 +2153,7 @@ inl_expand_truth_slot_deque(MJInlineCtx *ic, MJBlockEmit *be,
                 return -2;
             }
             MJBlockEmit tbe, fbe;
-            _PyMethodJit_BeInit(&tbe, m, t_arm, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+            inl_be_init(ic, &tbe, t_arm, MJ_FRAME_LIVE, NULL);
             inl_invalidate_ssa_cache(ic);
             _PyJitRef tv = _PyMethodInline_ReadVSlot(ic, &tbe, val_slot);
             _PyMethodInline_WriteVSlot(ic, &tbe, val_slot,
@@ -2174,7 +2163,7 @@ inl_expand_truth_slot_deque(MJInlineCtx *ic, MJBlockEmit *be,
             if (inl_finish_word_edge(ic, &tbe, cw, tgt_w, t_did_close, 1) < -1) {
                 return -2;
             }
-            _PyMethodJit_BeInit(&fbe, m, f_arm, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+            inl_be_init(ic, &fbe, f_arm, MJ_FRAME_LIVE, NULL);
             inl_invalidate_ssa_cache(ic);
             _PyJitRef fv = _PyMethodInline_ReadVSlot(ic, &fbe, val_slot);
             _PyMethodInline_WriteVSlot(ic, &fbe, val_slot,
@@ -2268,7 +2257,7 @@ inl_expand_truth_plain(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw, int eff_h)
 
     /* Arm 0: value is None */
     MJBlockEmit nbe;
-    _PyMethodJit_BeInit(&nbe, m, none_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_be_init(ic, &nbe, none_bid, MJ_FRAME_LIVE, NULL);
     inl_invalidate_ssa_cache(ic);
     int none_did_close = 0;
     if (!val_local) {
@@ -2292,7 +2281,7 @@ inl_expand_truth_plain(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw, int eff_h)
 
     /* Arm 1: value must be heap-type instance matching ufb->type_version */
     MJBlockEmit obe;
-    _PyMethodJit_BeInit(&obe, m, obj_bid, ic->root_call_w, MJ_FRAME_LIVE, NULL);
+    inl_be_init(ic, &obe, obj_bid, MJ_FRAME_LIVE, NULL);
     inl_invalidate_ssa_cache(ic);
     _PyJitRef ov = _PyMethodInline_ReadVSlot(ic, &obe, val_slot);
     _PyJitRef obj;

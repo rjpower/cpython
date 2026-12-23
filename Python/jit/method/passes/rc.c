@@ -2046,7 +2046,7 @@ mj_reg_clone_cold_block(MJMethod *m, uint32_t src_bid)
         const _PyJitIns *ins = &sir->ins[k];
         const _PyJitRef *a = _PyJitIR_Operands(sir, ins);
         _PyJitIns copy = *ins;
-        if (_PyJitIR_Emit(cir, &copy, ins->nargs ? a : NULL) == _PyJIT_NO_REF ||
+        if (_PyJitIR_EmitLike(cir, sir, k, &copy, ins->nargs ? a : NULL) == _PyJIT_NO_REF ||
             cir->error)
         {
             return -1;
@@ -2090,18 +2090,6 @@ mj_reg_clone_cold_block(MJMethod *m, uint32_t src_bid)
         cir->releases = nr;
         cir->nreleases = sir->nreleases;
         cir->releases_cap = sir->nreleases;
-    }
-    if (sb->nclose_ips > 0) {
-        MJCloseIp *cc = _PyJitZone_Alloc(
-            &m->zone, (size_t)sb->nclose_ips * sizeof(MJCloseIp));
-        if (cc == NULL) {
-            m->failed = 1;
-            return -1;
-        }
-        memcpy(cc, sb->close_ips, (size_t)sb->nclose_ips * sizeof(MJCloseIp));
-        cb->close_ips = cc;
-        cb->close_ips_cap = sb->nclose_ips;
-        cb->nclose_ips = sb->nclose_ips;
     }
     if (sb->term == MJ_TERM_JUMP) {
         mj_cfg_set_jump(m, cold_bid, sb->succ[0]);
@@ -2917,9 +2905,14 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     .snap = _PyJIT_NO_SNAP,
                     .imm = 0,
                 };
+                uint32_t saved_loc = ir->loc;
+                ir->loc = (ir->locs != NULL && dup_k < ir->nins &&
+                           ir->locs[dup_k] != JIT_LOC_NONE)
+                    ? ir->locs[dup_k] : mj_block_default_loc(m, b);
                 _PyJitRef dummy = 0;
                 _PyJitRef zref = _PyJitIR_Emit(ir, &zins, &dummy);
                 if (zref == _PyJIT_NO_REF || ir->error) {
+                    ir->loc = saved_loc;
                     return -1;
                 }
                 _PyJitRef sargs[2] = {frame_ref, zref};
@@ -2934,8 +2927,10 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     .imm = (int64_t)loc,
                 };
                 if (_PyJitIR_Emit(ir, &sins, sargs) == _PyJIT_NO_REF || ir->error) {
+                    ir->loc = saved_loc;
                     return -1;
                 }
+                ir->loc = saved_loc;
                 for (int gi = 0; gi < ntail_guards; gi++) {
                     mj_fixup_add(&fl, tail_guards[gi], (int16_t)loc,
                                  MJ_FIXUP_INPLACE_DUP, -1, 0);

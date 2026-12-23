@@ -177,7 +177,36 @@ typedef struct MJInlineCtx {
 
     uint16_t *next_tpl_slot;
     const _PyCodeExec *const *ancestors;
+    uint16_t loc_code_idx;        /* JitLocTable code index for plan->code */
+    JitLocId loc_parent;          /* caller call-site JitLocId */
+    uint32_t loc_cur_cw;          /* current callee word index for sub-block BeInit */
 } MJInlineCtx;
+
+static inline void
+inl_be_init_cw(const MJInlineCtx *ic, MJBlockEmit *be, int32_t bid,
+               uint32_t callee_cw, MJFramePhase phase, MJEbbState *ebb)
+{
+    _PyMethodJit_BeInit(be, ic->m, bid, ic->root_call_w, phase, ebb);
+    if (ic->loc_code_idx != JIT_LOC_NO_CODE) {
+        be->loc.cur.parent = ic->loc_parent;
+        be->loc.cur.code = ic->loc_code_idx;
+        be->loc.cur.cw = callee_cw;
+        be->loc.cur.aux = JIT_LOC_NO_AUX;
+        be->loc.cur.tpl = JIT_LOC_NO_TPL;
+        be->loc.cur.macro = 0;
+        be->loc.cur.kind = (uint8_t)(callee_cw != JIT_LOC_NO_CW
+                                     ? JIT_LOC_BODY : JIT_LOC_SYNTHETIC);
+        be->loc.cur.flags = 0;
+        be->loc.id = JIT_LOC_NONE;
+    }
+}
+
+static inline void
+inl_be_init(const MJInlineCtx *ic, MJBlockEmit *be, int32_t bid,
+            MJFramePhase phase, MJEbbState *ebb)
+{
+    inl_be_init_cw(ic, be, bid, ic->loc_cur_cw, phase, ebb);
+}
 
 static inline MJInlineCallKind
 inl_plan_bind_kind(const MJInlinePlan *plan)

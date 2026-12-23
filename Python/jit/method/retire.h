@@ -86,8 +86,8 @@ mj_retire_zip2_first(MJBlockEmit *be, int it_slot, int cur_slot)
 }
 
 /* Exhaustion on sequence 1 after sequence 0 already yielded e0_tpl
- * (len(xs) > len(ys)): drop the capture tuple, close ys, close the fetched
- * element e0, then close xs. */
+ * (len(xs) > len(ys)): match CPython's zip_dealloc() order where lz->ittuple
+ * tears down it1 then it0 before lz->result releases the retained e0. */
 static inline int
 mj_retire_zip2_second(MJBlockEmit *be, int it_slot, int cur_slot,
                       uint16_t e0_tpl)
@@ -106,9 +106,9 @@ mj_retire_zip2_second(MJBlockEmit *be, int it_slot, int cur_slot,
     _PyMethodJit_BeStoreHome(be, cur_slot, zero);
     _PyMethodJit_BeClose(be, pv);
     _PyMethodJit_BeClose(be, s1);
+    _PyMethodJit_BeClose(be, s0);
     _PyMethodJit_BeClose(
         be, _PyMethodJit_BeLoadTpl(be, e0_tpl, _PyJIT_REP_WORD));
-    _PyMethodJit_BeClose(be, s0);
     return be->m->failed ? -1 : 0;
 }
 

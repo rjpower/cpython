@@ -1791,7 +1791,27 @@ wc_expand_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
         return 0;
     }
 
+    JitLocScope drain_sc;
+    int pushed_drain = 0;
+    if (op->op == _PyJIT_OP_frame_DrainFinalizers &&
+        !be_block(be)->is_cold &&
+        be->frame_phase == MJ_FRAME_IP_PUBLISHED)
+    {
+        int wh = IR_HANDLER(wc->m->words[wc->w]);
+        if ((_PyIR_FormatOf(wh)->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) == 0 &&
+            _PyIR_HandlerFamily[wh] != IR_FAMILY_Return)
+        {
+            uint32_t rw = wc->w + wc->wlen;
+            if (rw < wc->m->nwords) {
+                drain_sc = _PyJitLoc_Enter(&be->loc, JIT_LOC_DRAIN, rw);
+                pushed_drain = 1;
+            }
+        }
+    }
     int rc = _PyMethodJit_TplEmitOpCore(&tw, be, op, next_op, args, n, imm, -1, 0);
+    if (pushed_drain) {
+        _PyJitLoc_Leave(&be->loc, drain_sc);
+    }
     if (rc < 0) {
         return -1;
     }
@@ -3524,7 +3544,7 @@ try_expand_baked_global(MJMethod *m, uint32_t w, int handler,
     }
 
     MJBlockEmit be = *ebb_be;
-    be.py_word = w;
+    _PyMethodJit_BeSetWord(&be, w);
     be.frame_phase = MJ_FRAME_LIVE;
     MJEbbState *ebb = be.ebb;
     if (ebb != NULL) {
@@ -3921,15 +3941,13 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 !be_block(be)->is_cold && !wc->has_drain_cases)
             {
                 MJBlock *cur_b = be_block(be);
-                if (cur_b->nclose_ips > 0 && cur_b->ir->nins > 0) {
-                    MJCloseIp *last_ci = &cur_b->close_ips[cur_b->nclose_ips - 1];
-                    if (last_ci->py_word == w &&
-                        last_ci->ins_idx == cur_b->ir->nins - 1 &&
-                        cur_b->ir->ins[last_ci->ins_idx].op == _PyJIT_OP_own_Close &&
-                        _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[last_ci->ins_idx]))
+                if (cur_b->ir->nins > 0) {
+                    uint32_t last_k = cur_b->ir->nins - 1;
+                    if (cur_b->ir->ins[last_k].op == _PyJIT_OP_own_Close &&
+                        _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[last_k]) &&
+                        mj_close_ip_word(m, cur_b->ir, last_k, NULL, NULL) == (int32_t)w)
                     {
-                        last_ci->has_resume = 1;
-                        last_ci->resume_word = next_w;
+                        mj_tag_close_tail_resume(m, cur_b, last_k, w, next_w);
                     }
                 }
             }
@@ -3952,8 +3970,17 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                          _PyJIT_OP_frame_DrainFinalizers)
             {
                 /* Cold observer-switch drain tail (e.g. Call.Bound* ^DrainSwitch):
-                 * exit directly to the interpreter at next_w instead of merging
-                 * a runs_python edge back into the hot successor block. */
+                 * tag its DrainFinalizers loc with resume word next_w and exit
+                 * directly to the interpreter at next_w instead of merging a
+                 * runs_python edge back into the hot successor block. */
+                if (be->frame_phase == MJ_FRAME_IP_PUBLISHED &&
+                    next_w < m->nwords && next_w != w && cur_b->ir->locs != NULL)
+                {
+                    JitLocId dl = mj_make_drain_loc(m, w, next_w);
+                    if (dl != JIT_LOC_NONE) {
+                        cur_b->ir->locs[cur_b->ir->nins - 1] = dl;
+                    }
+                }
                 next_bid = _PyMethodJit_GetInterpretBlock(m, next_w);
             }
             else {
@@ -3977,15 +4004,13 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                 !be_block(be)->is_cold && !wc->has_drain_cases)
             {
                 MJBlock *cur_b = be_block(be);
-                if (cur_b->nclose_ips > 0 && cur_b->ir->nins > 0) {
-                    MJCloseIp *last_ci = &cur_b->close_ips[cur_b->nclose_ips - 1];
-                    if (last_ci->py_word == w &&
-                        last_ci->ins_idx == cur_b->ir->nins - 1 &&
-                        cur_b->ir->ins[last_ci->ins_idx].op == _PyJIT_OP_own_Close &&
-                        _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[last_ci->ins_idx]))
+                if (cur_b->ir->nins > 0) {
+                    uint32_t last_k = cur_b->ir->nins - 1;
+                    if (cur_b->ir->ins[last_k].op == _PyJIT_OP_own_Close &&
+                        _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[last_k]) &&
+                        mj_close_ip_word(m, cur_b->ir, last_k, NULL, NULL) == (int32_t)w)
                     {
-                        last_ci->has_resume = 1;
-                        last_ci->resume_word = tw;
+                        mj_tag_close_tail_resume(m, cur_b, last_k, w, tw);
                     }
                 }
             }
@@ -4512,7 +4537,7 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
         MJBlockEmit be;
         if (bi == 0 && ebb_be != NULL) {
             be = *ebb_be;
-            be.py_word = w;
+            _PyMethodJit_BeSetWord(&be, w);
             be.frame_phase = wc.tb_retired[0] ? MJ_FRAME_RETIRED : MJ_FRAME_LIVE;
             if (be.ebb != NULL) {
                 _PyMethodJit_EbbClearTpl(be.ebb);
@@ -4558,7 +4583,7 @@ expand_template_word_ex(MJMethod *m, uint32_t w, int handler, int32_t entry_bid,
             MJBlock *eb = &m->blocks[wc.exit_bids[ei]];
             if (eb->term == MJ_TERM_JUMP && eb->has_fast_ret == 0) {
                 eb->fast_drain_after = 1;
-                eb->fast_drain_word = wc.exit_words[ei];
+                eb->term_loc = mj_make_drain_loc(m, w, wc.exit_words[ei]);
             }
         }
     }
@@ -6231,119 +6256,7 @@ static void
 mj_expand_compact_dead_consts(MJMethod *m)
 {
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        MJBlock *b = &m->blocks[bi];
-        _PyJitIR *ir = b->ir;
-        if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
-            continue;
-        }
-        uint32_t nins = ir->nins;
-        uint32_t uses_s[256];
-        uint8_t dead_s[256];
-        _PyJitRef map_s[256];
-        uint32_t *uses = (nins <= 256u)
-            ? uses_s : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint32_t));
-        uint8_t *dead = (nins <= 256u)
-            ? dead_s : _PyJitZone_Alloc(&m->zone, (size_t)nins);
-        _PyJitRef *map = (nins <= 256u)
-            ? map_s : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(_PyJitRef));
-        if (uses == NULL || dead == NULL || map == NULL) {
-            continue;
-        }
-        memset(uses, 0, (size_t)nins * sizeof(uint32_t));
-        memset(dead, 0, (size_t)nins);
-        MJTermUseIter tit = mj_term_uses(b);
-        _PyJitRef tr;
-        while (mj_term_use_next(&tit, &tr)) {
-            if (tr < nins) {
-                uses[tr]++;
-            }
-        }
-        for (uint32_t k = 0; k < nins; k++) {
-            JitUseIter uit;
-            JitUse u;
-            _PyJitUseIter_Init(&uit, ir, k);
-            while (_PyJitUseIter_Next(&uit, &u)) {
-                if (u.value < nins) {
-                    uses[u.value]++;
-                }
-            }
-        }
-        uint32_t ndead = 0;
-        for (uint32_t k = nins; k-- > 0; ) {
-            if (uses[k] != 0) {
-                continue;
-            }
-            const _PyJitIns *ins = &ir->ins[k];
-            if (ins->snap != _PyJIT_NO_SNAP || ins->own != _PyJIT_OWN_NONE) {
-                continue;
-            }
-            int removable = (ins->op == _PyJIT_OP_core_Const);
-            if (!removable) {
-                const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-                removable = (info->lowering == _PyJIT_LOWER_MACHINE &&
-                             ins->rep != _PyJIT_REP_NONE &&
-                             !_PyJitOp_IsBlockPrelude(ins->op) &&
-                             ins->op != _PyJIT_OP_core_Slot &&
-                             !_PyJitOp_IsDceRoot(ins->op) &&
-                             !_PyJitOp_IsRc(ins->op) &&
-                             (info->effects & ~_PyJIT_EFFECT_reads) == 0);
-            }
-            if (!removable) {
-                continue;
-            }
-            dead[k] = 1;
-            ndead++;
-            JitUseIter uit;
-            JitUse u;
-            _PyJitUseIter_Init(&uit, ir, k);
-            while (_PyJitUseIter_Next(&uit, &u)) {
-                if (u.value < nins && uses[u.value] > 0) {
-                    uses[u.value]--;
-                }
-            }
-        }
-        if (ndead == 0) {
-            continue;
-        }
-        uint32_t w_ins = 0;
-        uint32_t w_op = 0;
-        for (uint32_t k = 0; k < nins; k++) {
-            if (dead[k]) {
-                map[k] = _PyJIT_NO_REF;
-                continue;
-            }
-            _PyJitIns ins = ir->ins[k];
-            uint32_t old_args = ins.args;
-            ins.args = w_op;
-            for (int a = 0; a < ins.nargs; a++) {
-                _PyJitRef ref = ir->operands[old_args + (uint32_t)a];
-                ir->operands[w_op++] = (ref < nins) ? map[ref] : ref;
-            }
-            if (ins.keeper < nins) {
-                ins.keeper = map[ins.keeper];
-            }
-            map[k] = (_PyJitRef)w_ins;
-            ir->ins[w_ins++] = ins;
-        }
-        ir->nins = w_ins;
-        ir->noperands = w_op;
-        _PyJitRef *trefs[MJ_MAX_TERM_REFS];
-        int nt = mj_block_term_refs(b, trefs);
-        for (int i = 0; i < nt; i++) {
-            if (*trefs[i] < nins) {
-                *trefs[i] = map[*trefs[i]];
-            }
-        }
-        uint16_t w_ci = 0;
-        for (uint16_t i = 0; i < b->nclose_ips; i++) {
-            uint16_t old_idx = b->close_ips[i].ins_idx;
-            if (old_idx < nins && map[old_idx] != _PyJIT_NO_REF) {
-                b->close_ips[w_ci] = b->close_ips[i];
-                b->close_ips[w_ci].ins_idx = (uint16_t)map[old_idx];
-                w_ci++;
-            }
-        }
-        b->nclose_ips = w_ci;
+        (void)_PyMethodOpt_CompactBlockIR(&m->zone, &m->blocks[bi]);
     }
 }
 
@@ -6808,7 +6721,7 @@ _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
                                  _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0));
         _PyMethodJit_BeClose(&be, old_dst);
     }
-    be.py_word = ret_w;
+    _PyMethodJit_BeSetWord(&be, ret_w);
     if (mode == MJ_T2_UNPACK) {
         if (t2_emit_unpack_value(m, &be, ret_w, s0, s1) < 0) {
             return -1;

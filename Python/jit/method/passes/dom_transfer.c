@@ -167,17 +167,22 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
     if (st->ro_slots != 0 && ins->snap != _PyJIT_NO_SNAP &&
         mj_dom_guard_matches_tentative(st, k, cond))
     {
+        /* Apply the exact same per-block epoch-check budget during both
+         * analysis (rewrite == 0) and rewrite (rewrite == 1) so cyclic
+         * fixed-point facts never over-promote past MJ_DOM_MAX_EPOCH_CHECKS. */
+        MJMethod *mm = (MJMethod *)st->m;
         int can_emit = 1;
-        if (rewrite) {
-            if (st->epoch_slot_io == NULL ||
-                st->nepoch_checks >= MJ_DOM_MAX_EPOCH_CHECKS ||
-                b->nguards + (uint16_t)(st->nepoch_checks + 1u) * 2u > MJ_MAX_BLOCK_GUARDS ||
-                ir->nins + (uint32_t)(st->nepoch_checks + 1u) * 14u >= _PyJIT_MAX_INS)
-            {
+        if (st->nepoch_checks >= MJ_DOM_MAX_EPOCH_CHECKS ||
+            b->nguards + (uint16_t)(st->nepoch_checks + 1u) * 2u > MJ_MAX_BLOCK_GUARDS ||
+            ir->nins + (uint32_t)(st->nepoch_checks + 1u) * 14u >= _PyJIT_MAX_INS)
+        {
+            can_emit = 0;
+        }
+        else if (rewrite) {
+            if (st->epoch_slot_io == NULL) {
                 can_emit = 0;
             }
             else if (*st->epoch_slot_io < 0) {
-                MJMethod *mm = (MJMethod *)st->m;
                 if (mm->max_tpl_slots >= MJ_EBB_MAX_TPL) {
                     can_emit = 0;
                 }
@@ -186,16 +191,22 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
                 }
             }
         }
+        else if (mm->epoch_tpl_slot_plus1 == 0 &&
+                 mm->max_tpl_slots >= MJ_EBB_MAX_TPL)
+        {
+            can_emit = 0;
+        }
         if (can_emit) {
             mj_dom_promote_tentative(st, k, used_in);
             if (rewrite) {
-                st->epoch_checks[st->nepoch_checks++] = (MJEpochCheck){
+                st->epoch_checks[st->nepoch_checks] = (MJEpochCheck){
                     .k = k,
                     .guard_target = b->guard_targets[ins->snap],
                 };
                 mj_erase_ins(ir, k);
                 *changed = 1;
             }
+            st->nepoch_checks++;
             return;
         }
     }

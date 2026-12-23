@@ -1308,17 +1308,31 @@ mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
                         bi, (int)b->fast_ret_slot1, m->max_tpl_slots);
     }
 
-    /* Lazy close-IP side table bounds */
-    MJ_VERIFY_CHECK(b->nclose_ips <= b->close_ips_cap,
-                    "B%u nclose_ips=%u > close_ips_cap=%u",
-                    bi, (unsigned)b->nclose_ips, (unsigned)b->close_ips_cap);
-    for (uint16_t ci = 0; ci < b->nclose_ips; ci++) {
-        MJ_VERIFY_CHECK(b->close_ips[ci].py_word < m->nwords,
-                        "B%u close_ips[%u].py_word=%u >= nwords=%u",
-                        bi, (unsigned)ci, b->close_ips[ci].py_word, m->nwords);
-        MJ_VERIFY_CHECK(b->close_ips[ci].ins_idx < ir->nins,
-                        "B%u close_ips[%u].ins_idx=%u >= nins=%u",
-                        bi, (unsigned)ci, (unsigned)b->close_ips[ci].ins_idx, ir->nins);
+    /* Shared JitLocTable and per-instruction provenance invariants */
+    if (m->loctab != NULL) {
+        MJ_VERIFY_CHECK(ir->loctab == m->loctab,
+                        "B%u ir->loctab mismatch with method loctab", bi);
+        for (uint32_t k = 0; k < ir->nins; k++) {
+            JitLocId lid = (ir->locs != NULL) ? ir->locs[k] : JIT_LOC_NONE;
+            MJ_VERIFY_CHECK(lid != JIT_LOC_NONE && lid < m->loctab->n,
+                            "B%u %%%u has invalid JitLocId=%u (n=%u)",
+                            bi, k, (unsigned)lid, (unsigned)m->loctab->n);
+            const JitLocEntry *le = _PyJitLocTable_Get(m->loctab, lid);
+            if (le != NULL && le->kind == (uint8_t)JIT_LOC_CLOSE_TAIL) {
+                uint32_t rcw = mj_loc_root_cw(m->loctab, lid);
+                MJ_VERIFY_CHECK(rcw < m->nwords,
+                                "B%u %%%u CLOSE_TAIL root_cw=%u >= nwords=%u",
+                                bi, k, rcw, m->nwords);
+                MJ_VERIFY_CHECK(le->aux == JIT_LOC_NO_AUX || le->aux < m->nwords,
+                                "B%u %%%u CLOSE_TAIL aux=%u >= nwords=%u",
+                                bi, k, le->aux, m->nwords);
+            }
+        }
+        if (b->fast_drain_after) {
+            MJ_VERIFY_CHECK(mj_block_drain_word(m, b) < m->nwords,
+                            "B%u fast_drain_after missing valid term_loc drain word",
+                            bi);
+        }
     }
 }
 

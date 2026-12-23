@@ -699,10 +699,18 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     if (be_guard_cmp(&be, _PyJIT_OP_arith_Eq, ten, tslen, bail_bid) < 0) {
         return -1;
     }
-    mj_store_tpl(&be, JIT_TPL_SLOT(start_tpl),
-                 _PyMethodJit_BeConst(&be, _PyJIT_REP_I64, 0));
+    /* Mark LEN2_BIT so materialization advances an iterator over the original
+     * full tuple rather than building a truncated suffix slice that would
+     * prematurely release consumed prefix elements mid-loop. */
+    _PyJitRef tup_v = _PyMethodJit_BeDup(&be, _PyMethodJit_BeLoadHome(&be, vl->seq1_slot));
+    _PyJitRef tup_cur = mj_emit_node(
+                            &be,
+                            _PyJitB_val_TagIndex(_PyMethodJit_BeConst(&be, _PyJIT_REP_SIZE, MJ_VITER_TAG_BIT | MJ_VITER_LEN2_BIT)),
+                            _PyJIT_REP_WORD);
+    _PyMethodJit_BeStoreHome(&be, vl->it_slot, tup_v);
+    _PyMethodJit_BeStoreHome(&be, vl->cur_slot, tup_cur);
     be_block(&be)->term = MJ_TERM_JUMP;
-    be_block(&be)->succ[0] = init_bid;
+    be_block(&be)->succ[0] = header_bid;
 
     _PyMethodJit_BeInit(&be, m, str_bid, w, MJ_FRAME_LIVE, NULL);
     _PyJitRef so = mj_emit_node(

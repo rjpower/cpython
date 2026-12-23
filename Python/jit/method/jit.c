@@ -1077,7 +1077,7 @@ _PyMethodJit_FreeUnit(_PyJitUnit *unit)
         PyMem_RawFree(meta->viters);
         if (meta->annot != NULL) {
             PyMem_RawFree(meta->annot->blocks);
-            PyMem_RawFree(meta->annot->spans);
+            _PyJitAnnot_Free(meta->annot->shared);
             PyMem_RawFree(meta->annot);
         }
         PyMem_RawFree(meta);
@@ -1103,15 +1103,64 @@ mj_block_role_name(uint8_t role)
 static const char *
 mj_span_role_name(uint8_t role)
 {
-    switch (role) {
-        case MJ_SPAN_FRAME_SYNC:    return "frame_sync";
-        case MJ_SPAN_TEMPLATE_SLOT: return "template_slot";
-        case MJ_SPAN_ALLOC_SPILL:   return "alloc_spill";
-        case MJ_SPAN_DATA_ACCESS:   return "data_access";
-        case MJ_SPAN_ABI_CALL:      return "abi_call";
-        case MJ_SPAN_CONTROL:       return "control";
-        default:                    return "alu";
+    switch ((JitSpanRole)role) {
+        case JIT_SPAN_FRAME_SYNC:    return "frame_sync";
+        case JIT_SPAN_TEMPLATE_SLOT: return "template_slot";
+        case JIT_SPAN_SPILL:
+        case JIT_SPAN_RELOAD:        return "alloc_spill";
+        case JIT_SPAN_FIELD:         return "data_access";
+        case JIT_SPAN_CALL:
+        case JIT_SPAN_COLD_CLOSE:
+        case JIT_SPAN_RC:            return "abi_call";
+        case JIT_SPAN_GUARD:
+        case JIT_SPAN_PROLOGUE:
+        case JIT_SPAN_EPILOGUE:
+        case JIT_SPAN_LOOP_EDGE:
+        case JIT_SPAN_EXIT_STUB:
+        case JIT_SPAN_EDGE_COPY:
+        case JIT_SPAN_MATERIALIZE:
+        case JIT_SPAN_TRAMPOLINE:    return "control";
+        default:                     return "alu";
     }
+}
+
+static void
+mj_annot_block_pc_range(const JitUnitAnnot *sua, uint32_t bid, uint8_t is_cold,
+                        int32_t *out_start, int32_t *out_end)
+{
+    int32_t lo = -1;
+    int32_t hi = -1;
+    if (sua != NULL && sua->locs != NULL) {
+        for (uint32_t i = 0; i < sua->nspans; i++) {
+            const JitAsmSpan *sa = &sua->spans[i];
+            if (sa->bid != (int32_t)bid || sa->is_cold != is_cold) {
+                continue;
+            }
+            JitLocId cur = sa->loc;
+            for (int depth = 0;
+                 depth < 64 && cur != JIT_LOC_NONE && cur < sua->nlocs;
+                 depth++)
+            {
+                const JitAnnotLoc *al = &sua->locs[cur];
+                if (al->code == 0 && al->cw != JIT_LOC_NO_CW) {
+                    int32_t cw = (int32_t)al->cw;
+                    if (lo < 0 || cw < lo) {
+                        lo = cw;
+                    }
+                    if (hi < 0 || cw + 1 > hi) {
+                        hi = cw + 1;
+                    }
+                    break;
+                }
+                if (al->parent >= cur) {
+                    break;
+                }
+                cur = al->parent;
+            }
+        }
+    }
+    *out_start = lo;
+    *out_end = hi;
 }
 
 static int
@@ -1138,12 +1187,76 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
         Py_RETURN_NONE;
     }
 
-    PyObject *blocks = PyList_New((Py_ssize_t)ua->nblocks);
-    PyObject *spans = PyList_New((Py_ssize_t)ua->nspans);
-    PyObject *pinned = PyList_New((Py_ssize_t)ua->npinned);
-    if (blocks == NULL || spans == NULL || pinned == NULL) {
-        Py_XDECREF(blocks);
+    const JitUnitAnnot *sua = ua->shared;
+    if (sua == NULL) {
+        Py_RETURN_NONE;
+    }
+
+    PyObject *shared_dict = _PyJitAnnot_ToPyDict(
+        sua, (uintptr_t)unit->code.start, (uintptr_t)unit->cold_code.start);
+    if (shared_dict == NULL) {
+        return NULL;
+    }
+    PyValue spans_val = PyValue_NULL;
+    int got_spans = PyDict_GetValueString(shared_dict, "spans", &spans_val);
+    Py_DECREF(shared_dict);
+    if (got_spans < 0) {
+        return NULL;
+    }
+    PyObject *spans = NULL;
+    if (got_spans > 0) {
+        spans = PyValue_AsObject(spans_val);
+        PyValue_CLOSE(spans_val);
+    }
+    if (spans == NULL || !PyList_Check(spans) ||
+        (uint32_t)PyList_GET_SIZE(spans) != sua->nspans)
+    {
         Py_XDECREF(spans);
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_RuntimeError, "invalid shared annotation payload");
+        }
+        return NULL;
+    }
+
+    for (uint32_t i = 0; i < sua->nspans; i++) {
+        PyValue sv = PyList_GetValue(spans, (Py_ssize_t)i);
+        PyObject *sdict = NULL;
+        if (!PyValue_IsNull(sv)) {
+            sdict = PyValue_AsObject(sv);
+            PyValue_CLOSE(sv);
+        }
+        if (sdict == NULL) {
+            Py_DECREF(spans);
+            return NULL;
+        }
+        const JitAsmSpan *sa = &sua->spans[i];
+        PyObject *shared_role = PyUnicode_FromString(_PyJitAnnot_RoleName(sa->role));
+        PyObject *compat_role = PyUnicode_FromString(mj_span_role_name(sa->role));
+        int rc = -1;
+        if (shared_role != NULL && compat_role != NULL) {
+            PyValue sr_v = PyValue_PrepareOwned(shared_role);
+            PyValue cr_v = PyValue_PrepareOwned(compat_role);
+            rc = (PyDict_SetValueString(sdict, "shared_role", sr_v) == 0 &&
+                  PyDict_SetValueString(sdict, "role", cr_v) == 0) ? 0 : -1;
+            PyValue_CLOSE(sr_v);
+            PyValue_CLOSE(cr_v);
+        }
+        else {
+            Py_XDECREF(shared_role);
+            Py_XDECREF(compat_role);
+        }
+        Py_DECREF(sdict);
+        if (rc < 0) {
+            Py_DECREF(spans);
+            return NULL;
+        }
+    }
+
+    PyObject *blocks = PyList_New((Py_ssize_t)ua->nblocks);
+    PyObject *pinned = PyList_New((Py_ssize_t)ua->npinned);
+    if (blocks == NULL || pinned == NULL) {
+        Py_XDECREF(blocks);
+        Py_DECREF(spans);
         Py_XDECREF(pinned);
         return NULL;
     }
@@ -1195,6 +1308,8 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
             Py_DECREF(notes);
             goto fail;
         }
+        int32_t pc0 = -1, pc1 = -1;
+        mj_annot_block_pc_range(sua, ba->bid, ba->is_cold, &pc0, &pc1);
         PyObject *bdict = Py_BuildValue(
             "{"
             "sI" "sO" "ss" "si"
@@ -1210,8 +1325,8 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
             "hot_off_end", ho1,
             "off_start", ba->off_start,
             "off_end", ba->off_end,
-            "rop_pc_start", (int)ba->rop_pc_start,
-            "rop_pc_end", (int)ba->rop_pc_end,
+            "rop_pc_start", (int)pc0,
+            "rop_pc_end", (int)pc1,
             "wb_mask", (int)ba->wb_mask,
             "ncarry_in", (int)ba->ncarry_in,
             "nsunk_copies", (int)ba->nsunk_copies,
@@ -1221,25 +1336,6 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
             goto fail;
         }
         PyList_SET_VALUE(blocks, i, PyValue_PrepareOwned(bdict));
-    }
-
-    for (uint32_t i = 0; i < ua->nspans; i++) {
-        const MJSpanAnnot *sa = &ua->spans[i];
-        const char *opname = (sa->op < _PyJIT_OP_COUNT)
-            ? _PyJit_Ops[sa->op].name : NULL;
-        PyObject *sdict = Py_BuildValue(
-            "{sIsOsIsIsssssi}",
-            "bid", sa->bid,
-            "is_cold", sa->is_cold ? Py_True : Py_False,
-            "off_start", sa->off_start,
-            "off_end", sa->off_end,
-            "role", mj_span_role_name(sa->role),
-            "op", opname != NULL ? opname : "",
-            "slot", (int)sa->slot);
-        if (sdict == NULL) {
-            goto fail;
-        }
-        PyList_SET_VALUE(spans, i, PyValue_PrepareOwned(sdict));
     }
 
     PyObject *stats = Py_BuildValue(
@@ -1257,7 +1353,7 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
     }
 
     return Py_BuildValue(
-        "{sisKsIsKsIsisssIsNsNsNsN}",
+        "{sisKsIsKsIsisssIsIsNsNsNsN}",
         "schema_version", 1,
         "hot_addr", (unsigned long long)(uintptr_t)unit->code.start,
         "hot_bytes", unit->hot_bytes,
@@ -1266,6 +1362,7 @@ _PyMethodJit_UnitAnnotations(const _PyJitUnit *unit)
         "tier", (int)ua->tier,
         "effort", _PyJit_EffortName(unit->effort),
         "compile_us", unit->compile_us,
+        "nlocs", sua->nlocs,
         "stats", stats,
         "pinned_locals", pinned,
         "blocks", blocks,
@@ -1367,6 +1464,7 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
         m->failed = 1;
         return -1;
     }
+    b->ir->loctab = m->loctab;
     mj_cfg_bump_epoch(m);
     return (int32_t)id;
 }
@@ -1727,15 +1825,11 @@ mj_dump_method(const PyInterpreterState *interp, const MJMethod *m,
         mj_dump_term(interp, b);
         JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_CFG, "\n");
         if (dump_ir && b->ir != NULL) {
-            for (uint32_t k = 0; k < b->ir->nins; k++) {
-                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR, "    ");
-                (void)_PyJitIR_WriteIns(sink, b->ir, NULL, k);
-                const _PyJitIns *ins = &b->ir->ins[k];
-                if (ins->snap != _PyJIT_NO_SNAP && ins->snap < b->nguards) {
-                    JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR, " -> %B",
-                                 (int)b->guard_targets[ins->snap]);
-                }
-                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR, "\n");
+            (void)_PyJitIR_WriteEx(sink, b->ir, 0);
+            for (uint16_t gi = 0; gi < b->nguards; gi++) {
+                JIT_LOG_CONT(interp, _PyJIT_LOG_METHOD_IR,
+                             "    guard[%u] -> %B\n",
+                             (unsigned)gi, (int)b->guard_targets[gi]);
             }
         }
     }
@@ -1780,10 +1874,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             unit->tier = _PyJIT_TIER_OPT;
             m.tier = MJ_TIER_OPT;
         }
-        const char *annot_env = getenv("PYTHON_JIT_ANNOTATE");
-        if (annot_env != NULL && annot_env[0] != '\0' &&
-            strcmp(annot_env, "0") != 0)
-        {
+        if (_PyJitAnnot_Enabled()) {
             m.record_annotations = 1;
         }
         if (evaluating != NULL && _PyFrame_GetGlobals(evaluating) != NULL &&
@@ -1842,6 +1933,12 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         }
         else {
             _PyJitZone_Init(&m.zone);
+        }
+        int want_macros = m.record_annotations ||
+            _PyJitLog_ChannelOn(interp, _PyJIT_LOG_METHOD_IR);
+        m.loctab = _PyJitLocTable_New(&m.zone, code, want_macros);
+        if (m.loctab == NULL) {
+            goto attempt_done;
         }
 
         rc = -1;

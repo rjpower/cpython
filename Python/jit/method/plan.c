@@ -1873,8 +1873,10 @@ viter_match_slice_op(const MJMethod *m, const uint32_t *prev_head,
                 return 0;
             }
             uint16_t ph = m->winfo[pw].handler;
+            int nfixed = _PyCode_IRFixed(m->code);
             if ((ph != ROP_HANDLER_Const_Pool && ph != ROP_HANDLER_Const_Pool_T) ||
-                (int)IR_A(words[pw]) != key_slot)
+                (int)IR_A(words[pw]) != key_slot ||
+                key_slot < nfixed || (words[slice_w] & IR_F_LOCAL_C) != 0)
             {
                 return 0;
             }
@@ -1941,6 +1943,12 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
                      int it_slot, int cur_slot, MJVirtualIterLoop *cand)
 {
     const _PyIRWord *words = m->words;
+    int nfixed = _PyCode_IRFixed(m->code);
+    /* open_src must be a loop-private temporary consumed by IterOpen; never
+     * drop a constructor word that writes a named local or non-consumed slot. */
+    if (open_src < nfixed || (words[open_w] & IR_F_LOCAL_B) != 0) {
+        return 0;
+    }
     uint32_t p1 = prev_head[open_w];
     if (p1 == UINT32_MAX || !m->winfo[p1].is_head || !m->winfo[p1].lowered ||
         m->winfo[p1].viter_role != MJ_VITER_ROLE_NONE)
@@ -1955,7 +1963,9 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
         int enum_fn_slot = (int)IR_B(words[p1]);
         int zip_res_slot = _PyIR_CallOperand(&words[p1], 0);
         uint32_t w_zcall = prev_head[p1];
-        if (w_zcall != UINT32_MAX && m->winfo[w_zcall].is_head &&
+        if (enum_fn_slot >= nfixed && (words[p1] & IR_F_LOCAL_B) == 0 &&
+            zip_res_slot >= nfixed && !_PyIR_CallOperandIsLocal(&words[p1], 0) &&
+            w_zcall != UINT32_MAX && m->winfo[w_zcall].is_head &&
             m->winfo[w_zcall].lowered &&
             viter_is_call_noself(m->winfo[w_zcall].handler, words[w_zcall],
                                  zip_res_slot, 2, 2))
@@ -1968,7 +1978,10 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
             int seq_b = -1, seq_a = -1;
             int sn2 = 0, en2 = 0, sn1 = 0, en1 = 0;
             int64_t sv2 = 0, ev2 = 0, sv1 = 0, ev1 = 0;
-            if (w_s2 != UINT32_MAX && m->winfo[w_s2].is_head &&
+            if (zip_fn_slot >= nfixed && (words[w_zcall] & IR_F_LOCAL_B) == 0 &&
+                s1_slot >= nfixed && !_PyIR_CallOperandIsLocal(&words[w_zcall], 0) &&
+                s2_slot >= nfixed && !_PyIR_CallOperandIsLocal(&words[w_zcall], 1) &&
+                w_s2 != UINT32_MAX && m->winfo[w_s2].is_head &&
                 viter_match_slice_op(m, prev_head, w_s2, s2_slot,
                                      &w_s2_first, &seq_b, &sn2, &sv2, &en2, &ev2) &&
                 !sn2 && sv2 == 1 && en2)
@@ -2017,7 +2030,10 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
         int seq_b = -1, seq_a = -1;
         int sn2 = 0, en2 = 0, sn1 = 0, en1 = 0;
         int64_t sv2 = 0, ev2 = 0, sv1 = 0, ev1 = 0;
-        if (w_s2 != UINT32_MAX && m->winfo[w_s2].is_head &&
+        if (zip_fn_slot >= nfixed && (words[p1] & IR_F_LOCAL_B) == 0 &&
+            s1_slot >= nfixed && !_PyIR_CallOperandIsLocal(&words[p1], 0) &&
+            s2_slot >= nfixed && !_PyIR_CallOperandIsLocal(&words[p1], 1) &&
+            w_s2 != UINT32_MAX && m->winfo[w_s2].is_head &&
             viter_match_slice_op(m, prev_head, w_s2, s2_slot,
                                  &w_s2_first, &seq_b, &sn2, &sv2, &en2, &ev2) &&
             !sn2 && sv2 == 1 && en2)
@@ -2063,7 +2079,8 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
                 cstart = PyValue_InlineInt64(sv);
                 has_cstart = 1;
             }
-            else if (w_before != UINT32_MAX && m->winfo[w_before].is_head &&
+            else if (sslot >= nfixed && !_PyIR_CallOperandIsLocal(&words[p1], 1) &&
+                     w_before != UINT32_MAX && m->winfo[w_before].is_head &&
                      m->winfo[w_before].handler == ROP_HANDLER_Const_Small &&
                      (int)IR_A(words[w_before]) == sslot)
             {
@@ -2077,7 +2094,8 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
             }
         }
         uint8_t is_b = 0;
-        if (w_before != UINT32_MAX && m->winfo[w_before].is_head &&
+        if (fn_slot >= nfixed && (words[p1] & IR_F_LOCAL_B) == 0 &&
+            w_before != UINT32_MAX && m->winfo[w_before].is_head &&
             _PyIR_HandlerFamily[m->winfo[w_before].handler] == IR_FAMILY_GlobalRead &&
             (int)IR_A(words[w_before]) == fn_slot &&
             viter_resolve_builtin(m, w_before, &PyEnum_Type, &is_b))
@@ -2104,7 +2122,8 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
         int seq2_slot = _PyIR_CallOperand(&words[p1], 1);
         uint32_t w_g = prev_head[p1];
         uint8_t is_b = 0;
-        if (w_g != UINT32_MAX && m->winfo[w_g].is_head &&
+        if (fn_slot >= nfixed && (words[p1] & IR_F_LOCAL_B) == 0 &&
+            w_g != UINT32_MAX && m->winfo[w_g].is_head &&
             _PyIR_HandlerFamily[m->winfo[w_g].handler] == IR_FAMILY_GlobalRead &&
             (int)IR_A(words[w_g]) == fn_slot &&
             seq2_slot != it_slot && seq2_slot != cur_slot &&
@@ -2158,6 +2177,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
     int it_slot = cand->it_slot;
     int cur_slot = cand->cur_slot;
 
+    int nfixed = _PyCode_IRFixed(m->code);
     for (uint32_t u = cand->prologue_w; u < cand->body_start_w; ) {
         uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
         if (ulen == 0) ulen = 1;
@@ -2168,6 +2188,13 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
             m->winfo[u].buf_set2d_consumed ||
             m->winfo[u].buf_in_lease_win ||
             m->winfo[u].is_exc_handler)
+        {
+            return 0;
+        }
+        /* Every dropped prologue word before open_w must write only a
+         * loop-private temporary slot (never a named user local < nfixed). */
+        if (u < cand->open_w &&
+            ((int)IR_A(words[u]) < nfixed || (words[u] & IR_F_LOCAL_A) != 0))
         {
             return 0;
         }
@@ -2215,7 +2242,6 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         return 0;
     }
 
-    int nfixed = _PyCode_IRFixed(m->code);
     if (cand->kind == MJ_VITER_ZIP2 && cand->seq2_slot >= nfixed) {
         return 0;
     }

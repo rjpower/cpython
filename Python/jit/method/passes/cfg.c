@@ -1827,6 +1827,25 @@ _PyMethodCfg_BlockIsExtEntry(const MJMethod *m, uint32_t bid)
 int
 _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
 {
+    uint32_t saved_loc = ir->loc;
+    if (ir->loctab != NULL && ir->loc == JIT_LOC_NONE) {
+        if (ir->nins > 0 && ir->locs != NULL && ir->locs[ir->nins - 1] != JIT_LOC_NONE) {
+            ir->loc = ir->locs[ir->nins - 1];
+        }
+        else {
+            JitLocEntry syn = {
+                .parent = JIT_LOC_NONE,
+                .cw = JIT_LOC_NO_CW,
+                .aux = JIT_LOC_NO_AUX,
+                .code = 0,
+                .tpl = JIT_LOC_NO_TPL,
+                .macro = 0,
+                .kind = (uint8_t)JIT_LOC_SYNTHETIC,
+                .flags = 0,
+            };
+            ir->loc = _PyJitLocTable_Append(ir->loctab, &syn);
+        }
+    }
     int64_t mask_val = (int64_t)_PY_FINALIZERS_PENDING_BIT;
     if (check_switch) {
         mask_val |= (int64_t)_PY_EVAL_LOOP_SWITCH_BIT;
@@ -1878,13 +1897,33 @@ _PyMethodCfg_EmitDrainGuardIR(_PyJitIR *ir, uint16_t snap, int check_switch)
         .snap = snap, .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitIR_Emit(ir, &gi, &eq);
+    ir->loc = saved_loc;
     return ir->error ? -1 : 0;
 }
 
 int
-_PyMethodCfg_EmitInlineDrainIR(const MJMethod *m, _PyJitIR *ir,
-                               uint32_t origin_cw)
+_PyMethodCfg_EmitInlineDrainIR(MJMethod *m, _PyJitIR *ir,
+                               uint32_t origin_cw, uint32_t resume_cw)
 {
+    uint32_t saved_loc = ir->loc;
+    if (ir->loctab != NULL) {
+        JitLocEntry be_e = {
+            .parent = JIT_LOC_NONE,
+            .cw = origin_cw < m->nwords ? origin_cw : JIT_LOC_NO_CW,
+            .aux = JIT_LOC_NO_AUX,
+            .code = 0,
+            .tpl = JIT_LOC_NO_TPL,
+            .macro = 0,
+            .kind = (uint8_t)(origin_cw < m->nwords ? JIT_LOC_BODY : JIT_LOC_SYNTHETIC),
+            .flags = 0,
+        };
+        JitLocId body_loc = _PyJitLocTable_Append(ir->loctab, &be_e);
+        if (body_loc == JIT_LOC_NONE) {
+            m->failed = 1;
+            return -1;
+        }
+        ir->loc = body_loc;
+    }
     if (origin_cw < m->nwords) {
         _PyJitIns fr_ins = {
             .op = _PyJIT_OP_core_Frame, .rep = _PyJIT_REP_PTR,
@@ -1914,6 +1953,16 @@ _PyMethodCfg_EmitInlineDrainIR(const MJMethod *m, _PyJitIR *ir,
         .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
     };
     _PyJitRef ts = _PyJitIR_Emit(ir, &ts_ins, NULL);
+    if (ir->loctab != NULL && origin_cw < m->nwords &&
+        resume_cw < m->nwords && origin_cw != resume_cw)
+    {
+        JitLocId drain_loc = mj_make_drain_loc(m, origin_cw, resume_cw);
+        if (drain_loc == JIT_LOC_NONE) {
+            ir->loc = saved_loc;
+            return -1;
+        }
+        ir->loc = drain_loc;
+    }
     _PyJitIns dr = {
         .op = _PyJIT_OP_frame_DrainFinalizers,
         .rep = _PyJIT_REP_NONE, .nargs = 1,
@@ -1921,6 +1970,7 @@ _PyMethodCfg_EmitInlineDrainIR(const MJMethod *m, _PyJitIR *ir,
         .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
     };
     (void)_PyJitIR_Emit(ir, &dr, &ts);
+    ir->loc = saved_loc;
     return ir->error ? -1 : 0;
 }
 
@@ -1982,7 +2032,7 @@ _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr)
         }
         if ((tr->obligations & MJ_TR_OBL_INLINE_DRAIN) != 0) {
             return _PyMethodCfg_EmitInlineDrainIR(
-                m, m->blocks[be->bid].ir, tr->origin_cw);
+                m, m->blocks[be->bid].ir, tr->origin_cw, tr->resume_cw);
         }
         int32_t interp_bid = _PyMethodCfg_GetInterpretBlock(m, tr->resume_cw);
         int32_t drain_bid = _PyMethodCfg_AddBlockInRegion(
@@ -1996,7 +2046,7 @@ _PyMethodCfg_TransitionFinish(MJBlockEmit *be, MJTransition *tr)
             return -1;
         }
         if (_PyMethodCfg_EmitInlineDrainIR(
-                m, m->blocks[drain_bid].ir, tr->origin_cw) < 0)
+                m, m->blocks[drain_bid].ir, tr->origin_cw, tr->resume_cw) < 0)
         {
             return -1;
         }

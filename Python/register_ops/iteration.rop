@@ -51,12 +51,12 @@ point py.ForIter.StepEvent(current, left, pending) keep(pair) spent() defs();
 // STOP_ITERATION callback; the pair stays
 point py.ForIter.Closed(current, site, pending) keep(pair) spent() defs();
 
-// A callback of the exhausted loop raised after the pair was retired
-point py.ForIter.ExitEvent(current, left, pending) keep() spent(pair) defs();
+// A callback of the exhausted loop raised before the pair was retired
+point py.ForIter.ExitEvent(current, left, pending) keep(pair) spent() defs();
 
 point py.IterClose.Done(current, next_head, clear) keep() spent(pair) defs();
 
-point py.IterClose.Event(current, left, pending) keep() spent(pair) defs();
+point py.IterClose.Event(current, left, pending) keep(pair) spent() defs();
 
 // GET_ITER's open: the iterator of the source, and whether it is indexed
 // (a tagged cursor) or not (no cursor).  The source is borrowed from its
@@ -1788,8 +1788,8 @@ arm py.ForIter.Slot split
 }
 
 // The observed wrapper of every ForIter arm: the step as Generic makes it,
-// BRANCH_LEFT after an item is delivered, and at the end STOP_ITERATION
-// before the pair is retired and BRANCH_RIGHT after.
+// BRANCH_LEFT after an item is delivered, and at the end STOP_ITERATION and
+// BRANCH_RIGHT before the pair is retired (matching upstream INSTRUMENTED_POP_ITER).
 arm py.ForIter.Observed split observes
   effects(reads, writes, allocates, runs_python, raises, releases on (item))
   feedback()
@@ -1818,18 +1818,19 @@ arm py.ForIter.Observed split observes
   cf.Raise py.ForIter.Failed, %e
 ^Exhausted(%ev: O):
   frame.StopIterationEvent %thread, %frame, %site, %a0, %ev ->
-      ok ^Retire,
+      ok ^Branch,
       cold moved ^StopMoved,
       cold err ^StopFailed
-^Retire:
-  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
+^Branch:
   frame.BranchEvent %thread, %frame, %site, true ->
       ok ^Exit,
       cold moved ^ExitMoved,
       cold err ^ExitEventFailed
 ^Exit:
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   cf.Exit branch(%done)
 ^ExitMoved(%xr: Route):
+  frame.Publish {} retire [] at py.ForIter.ExitEvent
   cf.Exit redirect(%xr)
 ^ExitEventFailed(%xe: Err):
   cf.Raise py.ForIter.ExitEvent, %xe
@@ -1851,29 +1852,30 @@ arm py.IterClose.Retire split
   cf.Exit next
 }
 
-// The BRANCH_RIGHT event of the early exit, after the iterator is retired
+// The BRANCH_RIGHT event of the early exit, before the iterator is retired
 arm py.IterClose.Observed split observes
   effects(writes, releases, runs_python, raises)
   feedback()
   exits(next, raise, redirect)
 {
 ^entry:
-  frame.Publish {} retire [spent pair] at py.IterClose.Done
   frame.BranchEvent %thread, %frame, %site, true ->
       ok ^Next,
       cold moved ^Moved,
       cold err ^Failed
 ^Next:
+  frame.Publish {} retire [spent pair] at py.IterClose.Done
   cf.Exit next
 ^Moved(%r: Route):
+  frame.Publish {} retire [] at py.IterClose.Event
   cf.Exit redirect(%r)
 ^Failed(%e: Err):
   cf.Raise py.IterClose.Event, %e
 }
 
 // The observed twin of ForIter.Complete, for a word that was observed while
-// the generator ran: the STOP_ITERATION event before the pair is retired,
-// BRANCH_RIGHT after, as ForIter.Observed makes them
+// the generator ran: STOP_ITERATION and BRANCH_RIGHT before the pair is
+// retired, as ForIter.Observed makes them.
 arm py.ForIter.CompleteObserved completion(py.ForIter.Entered) split observes
   effects(reads, writes, releases, runs_python, raises)
   feedback()
@@ -1882,18 +1884,19 @@ arm py.ForIter.CompleteObserved completion(py.ForIter.Entered) split observes
 ^entry(%v: O):
   %a0 = frame.Use pair.receiver : B
   frame.StopIterationEvent %thread, %frame, %site, %a0, %v ->
-      ok ^Retire,
+      ok ^Branch,
       cold moved ^StopMoved,
       cold err ^StopFailed
-^Retire:
-  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
+^Branch:
   frame.BranchEvent %thread, %frame, %site, true ->
       ok ^Exit,
       cold moved ^ExitMoved,
       cold err ^ExitEventFailed
 ^Exit:
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   cf.Exit branch(%done)
 ^ExitMoved(%xr: Route):
+  frame.Publish {} retire [] at py.ForIter.ExitEvent
   cf.Exit redirect(%xr)
 ^ExitEventFailed(%xe: Err):
   cf.Raise py.ForIter.ExitEvent, %xe

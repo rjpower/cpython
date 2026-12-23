@@ -514,18 +514,21 @@ class DelegatedYieldTest(unittest.TestCase):
         self.assertIsNone(gen.gi_yieldfrom)
         support.gc_collect()
 
-    def test_yield_observer_cannot_redirect(self):
+    def test_yield_observer_can_redirect(self):
         observations = []
-        receiver = iter((1,))
+        receiver = iter((1, 2))
+        redirected = False
 
         def outer(receiver):
             yield from receiver
 
         def observe(code, offset, value):
+            nonlocal redirected
             self.assertIs(code, outer.__code__)
             frame = sys._getframe(1)
-            observations.append(gen.gi_yieldfrom)
-            with self.assertRaisesRegex(ValueError, 'suspended or protected owner recipe'):
+            observations.append((value, gen.gi_yieldfrom))
+            if not redirected:
+                redirected = True
                 frame.f_lineno = frame.f_lineno
 
         mon, tool = sys.monitoring, 4
@@ -534,8 +537,8 @@ class DelegatedYieldTest(unittest.TestCase):
         try:
             mon.register_callback(tool, mon.events.PY_YIELD, observe)
             mon.set_local_events(tool, outer.__code__, mon.events.PY_YIELD)
-            self.assertEqual(next(gen), 1)
-            self.assertEqual(observations, [None])
+            self.assertEqual(next(gen), 2)
+            self.assertEqual(observations, [(1, None), (2, None)])
             self.assertIs(gen.gi_yieldfrom, receiver)
         finally:
             mon.set_local_events(tool, outer.__code__, 0)

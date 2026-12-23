@@ -55796,6 +55796,8 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopFailed);
 
 IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved);
 
+IR_OUTLINED_FN(Cold_ForIter_Observed_ExitMoved);
+
 typedef struct __attribute__((__may_alias__)) {
     PyValue iv;
     PyValue nc;
@@ -55830,9 +55832,9 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopFailed) {
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     int ret6;
+    int ret7;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
-    int ret7;
     PyValue iv;
     PyValue nc;
     PyValue ev;
@@ -55861,14 +55863,45 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     int ret6;
+    int ret7;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
-    int ret7;
     PyValue iv;
     PyValue nc;
     PyValue ev;
     goto rop_ForIter_Observed_StopMoved;
     rop_ForIter_Observed_StopMoved:
+    IR_REDIRECT();
+}
+
+IR_OUTLINED_FN(Cold_ForIter_Observed_ExitMoved) {
+    // ForIter.Observed: the cold region from rop_ForIter_Observed_ExitMoved
+    int opcode = ROP_HANDLER_ForIter_Observed;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
+    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    PyValueBorrow a1;
+    PyValue out1;
+    _PyStatusValue ret2;
+    PyValue arg3;
+    PyValue arg4;
+    int ret5;
+    PyValue old_item;
+    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+    PyValue old_pair_cursor;
+    int ret6;
+    int ret7;
+    PyValue own_pair_receiver = PyValue_NULL;
+    PyValue own_pair_cursor = PyValue_NULL;
+    PyValue iv;
+    PyValue nc;
+    PyValue ev;
+    goto rop_ForIter_Observed_ExitMoved;
+    rop_ForIter_Observed_ExitMoved:
     IR_REDIRECT();
 }
 
@@ -55892,9 +55925,9 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StepEventFailed) {
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     int ret6;
+    int ret7;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
-    int ret7;
     PyValue iv;
     PyValue nc;
     PyValue ev;
@@ -55929,9 +55962,9 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     int ret6;
+    int ret7;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
-    int ret7;
     PyValue iv;
     PyValue nc;
     PyValue ev;
@@ -55968,9 +56001,9 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
             int ret6;
+            int ret7;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
-            int ret7;
             PyValue iv;
             PyValue nc;
             PyValue ev;
@@ -56029,10 +56062,6 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             if (Py_UNLIKELY(ret6 < 0)) {
                 goto rop_ForIter_Observed_StopFailed;
             }
-            own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
-            own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-            _PyValue_XCloseDraining(own_pair_receiver);
-            _PyValue_XCloseDraining(own_pair_cursor);
             ret7 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
             _PyFinalizerQueue_DrainPending(tstate);
             ROP_CLEAR_DRAINED();
@@ -56042,7 +56071,21 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             if (Py_UNLIKELY(ret7 < 0)) {
                 goto rop_ForIter_Observed_ExitEventFailed;
             }
+            own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
+            own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Observed_Tail1_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Observed_Tail1_1);
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_ForIter_Observed_Tail1_0:
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
+            goto rop_ForIter_Observed_Tail1_Rest1;
+            rop_ForIter_Observed_Tail1_1:
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
+            goto rop_ForIter_Observed_Tail1_Rest2;
+            rop_ForIter_Observed_Tail1_Rest1:
+            ROP_TAIL_PARK(own_pair_cursor);
+            rop_ForIter_Observed_Tail1_Rest2:
+            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Observed_StopFailed:
             IR_OUTLINE_GOTO(Cold_ForIter_Observed_StopFailed);
             rop_ForIter_Observed_StopMoved:
@@ -56050,7 +56093,7 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             rop_ForIter_Observed_ExitEventFailed:
             PROCESS_ERROR_AT(RAISE, 94, frame->instr_ptr);
             rop_ForIter_Observed_ExitMoved:
-            IR_REDIRECT();
+            IR_OUTLINE_GOTO(Cold_ForIter_Observed_ExitMoved);
             rop_ForIter_Observed_StepEventFailed:
             { rop_in_Cold_ForIter_Observed_StepEventFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_StepEventFailed);
               ir_in->iv = iv;
@@ -56097,6 +56140,25 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             ROP_TAIL_DISPATCH();
         }
 
+IR_OUTLINED_FN(Cold_IterClose_Observed_Moved);
+
+IR_OUTLINED_FN(Cold_IterClose_Observed_Moved) {
+    // IterClose.Observed: the cold region from rop_IterClose_Observed_Moved
+    int opcode = ROP_HANDLER_IterClose_Observed;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    int ret1;
+    PyValue own_pair_receiver = PyValue_NULL;
+    PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
+    PyValue own_pair_cursor = PyValue_NULL;
+    PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
+    goto rop_IterClose_Observed_Moved;
+    rop_IterClose_Observed_Moved:
+    IR_REDIRECT();
+}
+
         TARGET(IterClose_Observed) {
             // IterClose.Observed (split)
             int opcode = ROP_HANDLER_IterClose_Observed;
@@ -56106,16 +56168,12 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_IterClose_Observed);
+            int ret1;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
-            int ret1;
-            own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, A, 0);
-            own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, A, 1);
             IR_PUBLISH_IP();
-            _PyValue_XCloseDraining(own_pair_receiver);
-            _PyValue_XCloseDraining(own_pair_cursor);
             ret1 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
             _PyFinalizerQueue_DrainPending(tstate);
             ROP_CLEAR_DRAINED();
@@ -56125,11 +56183,25 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_Moved) {
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_IterClose_Observed_Failed;
             }
+            own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, A, 0);
+            own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, A, 1);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_IterClose_Observed_Tail0_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_IterClose_Observed_Tail0_1);
             DISPATCH();
+            rop_IterClose_Observed_Tail0_0:
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
+            goto rop_IterClose_Observed_Tail0_Rest1;
+            rop_IterClose_Observed_Tail0_1:
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
+            goto rop_IterClose_Observed_Tail0_Rest2;
+            rop_IterClose_Observed_Tail0_Rest1:
+            ROP_TAIL_PARK(own_pair_cursor);
+            rop_IterClose_Observed_Tail0_Rest2:
+            ROP_TAIL_DISPATCH();
             rop_IterClose_Observed_Failed:
             PROCESS_ERROR_AT(RAISE, 126, frame->instr_ptr);
             rop_IterClose_Observed_Moved:
-            IR_REDIRECT();
+            IR_OUTLINE_GOTO(Cold_IterClose_Observed_Moved);
         }
 
         TARGET(GlobalRead_Module_T) {

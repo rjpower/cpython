@@ -151,7 +151,7 @@ _PyRop_EndAsyncForEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyIRObserverResult result = _Py_call_instrumentation_jump(
         site, tstate, PY_MONITORING_EVENT_BRANCH_RIGHT, frame, send, dest);
     if (result.status < 0) {
-        frame->instr_ptr = result.next != NULL ? result.next : dest;
+        frame->instr_ptr = result.next != NULL ? result.next : site;
         return -1;
     }
     if (result.status > 0) {
@@ -1305,6 +1305,7 @@ Py_NO_INLINE int
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *site, PyValueBorrow value)
 {
+    uint64_t before_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
     PyValue val = PyValue_DUP(value);
     int err = _Py_call_instrumentation_arg(
         tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site,
@@ -1313,7 +1314,8 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (err) {
         return -1;
     }
-    if (frame->instr_ptr != site) {
+    uint64_t after_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
+    if (frame->instr_ptr != site || after_gen != before_gen) {
         frame->return_pc = frame->instr_ptr;
         return 1;
     }

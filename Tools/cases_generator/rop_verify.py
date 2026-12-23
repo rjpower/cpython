@@ -54,7 +54,7 @@ from rop_model import (GuardedKind, InlineKind, RESULT_CASE, Arm, Binding, Block
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, NOWHERE, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WordKind, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
-                       Resume, Stmt, flat_stmts, is_linear, term_edges, with_edges, ALLOC_FAILED, Debt)
+                       Resume, Stmt, flat_stmts, is_linear, successors, term_edges, with_edges, ALLOC_FAILED, Debt)
 import rop_alloc
 from rop_bind import BOUND_OPS
 from rop_alloc import ALLOC_PENDING
@@ -219,12 +219,15 @@ class State:
     # %r`), as they stood when the test ran: cf.Check %t and cf.Branch %t
     # grant them, and they die by the same kills as `facts`
     tests: dict[str, frozenset[FactT]] = field(default_factory=dict)
+    # The facts that each Bool value's falsity proves (`ensures(false.F(...))`)
+    false_tests: dict[str, frozenset[FactT]] = field(default_factory=dict)
 
     def copy(self) -> "State":
         return State(dict(self.live), dict(self.gone), dict(self.homes), set(self.facts),
                      dict(self.refs), dict(self.dead), dict(self.alias), self.action,
                      self.commit, self.points, self.published, self.marked, self.pending,
-                     dict(self.fresh), self.exit_facts, dict(self.tests))
+                     dict(self.fresh), self.exit_facts, dict(self.tests),
+                     dict(self.false_tests))
 
     def canonical(self, name: str) -> str:
         while name in self.alias:
@@ -321,6 +324,12 @@ def where(e: Event) -> str:
 
 
 # Types
+
+def is_nonnull_word_type(t: Type | None) -> bool:
+    """Whether static type `t` is a non-optional borrowed or owned word (`B` or `O`),
+    which is statically non-NULL and therefore satisfies `val.Present`."""
+    return isinstance(t, HandleType) and t.handle in (Handle.B, Handle.O)
+
 
 def handle_of(t: Type) -> Handle | None:
     if isinstance(t, WrapType) and t.wrap == Wrap.Maybe:
@@ -844,6 +853,9 @@ def run_block(w: Walk, b: Block, st: State,
             tok = no.live.get(f.subjects[0]) if f.fact == rop_facts.PRESENT else None
             if tok is not None:
                 no.live[f.subjects[0]] = replace(tok, absent=True)
+        if isinstance(t.cond, Name):
+            for f in sorted(st.false_tests.get(t.cond.name, ()), key=FactT.text):
+                add_fact(w, no, f)
         for i, (e, out) in enumerate(((t.if_true, yes), (t.if_false, no))):
             label_edge(w, out, (b.label, i), e, "cf.Branch")
             if e.target is not None:
@@ -969,6 +981,8 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]]) -> State:
         out.facts &= s.facts
         out.exit_facts &= s.exit_facts
         out.tests = {k: v & s.tests[k] for k, v in out.tests.items() if k in s.tests}
+        out.false_tests = {k: v & s.false_tests[k] for k, v in out.false_tests.items()
+                           if k in s.false_tests}
         out.fresh = {k: v for k, v in out.fresh.items() if s.fresh.get(k) == v}
         out.live = {k: v for k, v in out.live.items() if k in s.live}
         out.gone.update(s.gone)
@@ -1560,6 +1574,11 @@ def copy_facts(w: Walk, st: State, src: str | None, dst: str, heap: bool = True)
 
 def add_fact(w: Walk, st: State, f: FactT) -> None:
     st.facts |= implied(w.program.layouts.facts, f)
+    if (f.fact == rop_facts.IS_EXACT
+            and f.type_arg in (BuiltinType.builtin_function, BuiltinType.method_descriptor)
+            and len(f.subjects) == 1
+            and "call.NativeTarget" in w.program.layouts.facts):
+        st.facts.add(FactT("call.NativeTarget", None, f.subjects))
     cursor = indexed_cursor(w, f)
     if cursor is not None:
         for fact in (rop_facts.PRESENT, rop_facts.IS_TAGGED_INDEX):
@@ -1633,6 +1652,8 @@ def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: st
         return survives(w, f, written) and not (reentry and any(s in homes for s in f.subjects))
     st.facts = {f for f in st.facts if alive(f)}
     st.tests = {t: frozenset(f for f in fs if alive(f)) for t, fs in st.tests.items()}
+    st.false_tests = {t: frozenset(f for f in fs if alive(f))
+                      for t, fs in st.false_tests.items()}
     for n, ref in st.refs.items():
         if n in st.dead:
             continue
@@ -1657,6 +1678,10 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
         subjects = tuple(st.canonical(params[s][1] or "?") if s in params else s
                          for s in f.subjects)
         if not st.has(FactT(f.fact, f.type_arg, subjects)):
+            if (f.fact == rop_facts.PRESENT and len(f.subjects) == 1
+                    and f.subjects[0] in params
+                    and is_nonnull_word_type(params[f.subjects[0]][0].type)):
+                continue
             shown = fact_text(f.fact, f.type_arg, (
                 expr_text(exprs[list(params).index(s)]) if s in params else s
                 for s in f.subjects))
@@ -1790,14 +1815,35 @@ def do_guard(w: Walk, st: State, s: Guard) -> None:
         add_fact(w, st, f)
 
 
+def bool_edge_facts(w: Walk, st: State, e: Call, edge: str) -> frozenset[FactT]:
+    """The facts a `-> Bool` row or macro ensures on `edge` ('true' or 'false')."""
+    row = w.program.externs.get(e.callee) or w.program.macros.get(e.callee)
+    if row is None or not row.contract.ensures:
+        return frozenset()
+    names = {p.name: arg for p, arg in zip(row.params, e.args)}
+    facts = []
+    for ef in row.contract.ensures:
+        if ef.edge != edge:
+            continue
+        args = [names.get(s) for s in ef.fact.subjects]
+        if all(isinstance(a, Name) for a in args):
+            facts.append(FactT(ef.fact.fact, ef.fact.type_arg,
+                               tuple(st.canonical(a.name) for a in args)))
+    return frozenset(facts)
+
+
 def do_let(w: Walk, st: State, s: Let) -> None:
     if s.name == DISCARD:
         value(w, st, s.value, s.type)
         return
     value(w, st, s.value, s.type, s.name)
     facts = test_facts(w, st, s.value)
-    if facts is not None:
-        st.tests[s.name] = facts
+    true_ens = bool_edge_facts(w, st, s.value, "true")
+    if facts is not None or true_ens:
+        st.tests[s.name] = (facts or frozenset()) | true_ens
+    false_ens = bool_edge_facts(w, st, s.value, "false")
+    if false_ens:
+        st.false_tests[s.name] = false_ens
 
 
 def restart_blocker(st: State) -> str | None:
@@ -2090,17 +2136,70 @@ def check_entry(w: Walk, st: State, e: Call, recipes: list[str | None]) -> None:
                     "case's payload"))
 
 
+def _macro_case_is_read_only(program: Program, macro: Macro, case: str) -> bool:
+    """Whether every path in `macro` reaching `cf.Exit <case>` executes no
+    mutating/reentrant operations (so caller facts and borrows survive on that
+    case, e.g. `call.InvokeCValue`'s `fallback` exit when `arg_n > 4`)."""
+    if macro.graph is None:
+        return False
+    blocks = {b.label: b for b in macro.graph.blocks}
+    preds: dict[str, list[str]] = {}
+    exit_blocks: list[str] = []
+    for b in macro.graph.blocks:
+        if isinstance(b.term, Exit) and b.term.kind == case:
+            exit_blocks.append(b.label)
+        for succ in successors(b.term):
+            preds.setdefault(succ, []).append(b.label)
+    if not exit_blocks:
+        return False
+    # Walk backwards from every block exiting via `case` to find all blocks
+    # that can execute along a path to `case`.
+    ancestors: set[str] = set()
+    todo = list(exit_blocks)
+    while todo:
+        lab = todo.pop()
+        if lab in ancestors or lab not in blocks:
+            continue
+        ancestors.add(lab)
+        todo.extend(preds.get(lab, ()))
+    mutating = {Effect.writes, Effect.runs_python, Effect.releases,
+                Effect.polls, Effect.switches_frame}
+    for lab in ancestors:
+        b = blocks[lab]
+        for s in flat_stmts(b.stmts):
+            if isinstance(s, Publish):
+                return False
+            if isinstance(s, Let):
+                callee = program.externs.get(s.value.callee) or program.macros.get(s.value.callee)
+                if callee is not None and (callee.contract.effect_set & mutating):
+                    return False
+                if s.value.callee in (rop_check.TAKE, rop_check.EVICT, "own.Close",
+                                      rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD):
+                    return False
+        if isinstance(b.term, CallTerm):
+            callee = program.externs.get(b.term.callee) or program.macros.get(b.term.callee)
+            if callee is not None and (callee.contract.effect_set & mutating):
+                return False
+    return True
+
+
 def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
                    incoming: dict[str, list[tuple[str, State]]]) -> None:
     callee = w.program.externs.get(t.callee) or w.program.macros.get(t.callee)
     assert callee is not None and isinstance(callee.result, Cases)
     args = [value(w, st, a) for a in t.args]
     homes = dict(st.homes)
+    pre_facts = set(st.facts)
+    pre_alias = dict(st.alias)
     apply_call(w, st, callee, t.args, args, t.span)
     cases = {c.name: c for c in callee.result.cases}
     for index, edge in enumerate(t.edges):
         case = cases[edge.case]
         out = st.copy()
+        if isinstance(callee, Macro) and _macro_case_is_read_only(w.program, callee, edge.case):
+            out.facts |= pre_facts
+            for k, v in pre_alias.items():
+                out.alias.setdefault(k, v)
         if edge.case == ALLOC_FAILED and isinstance(callee, Macro):
             # A spending macro's allocation fails before its first take
             # (macro_exit): its sources are still in their homes

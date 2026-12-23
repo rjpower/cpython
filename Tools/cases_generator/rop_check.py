@@ -640,6 +640,7 @@ def check(files: Iterable[SourceFile]) -> Program:
     check_chain_roles(c)
     for a in c.completions.values():
         check_completion_arm(c, a)
+    check_observer_invariants(c)
     for fam in c.families.values():
         check_selection(c, fam)
     check_macro_recursion(c)
@@ -1486,6 +1487,60 @@ def check_restartable(c: Checker, x: Extern) -> None:
         c.report(x.span, x.name, f"restartable extern cannot declare {names}")
 
 
+_CALL_HOMES_MODES = frozenset((
+    "borrow", "transfer", "push_init", "transfer_init", "borrow_retire_error",
+))
+
+
+def check_call_homes(c: Checker, x: Extern) -> None:
+    """Validate `call_homes(...)` declarations and enforce that every
+    Args-taking `runs_python` call extern without `spends(..., a)` declares
+    its caller-home protocol (and a precondition when borrowing across a
+    callable dispatch)."""
+    args_params = [p for p in x.params if is_args(p.type)]
+    has_args = bool(args_params)
+    has_frame = any(p.type == HandleType(Handle.Frame) for p in x.params)
+    has_thread = any(p.type == HandleType(Handle.Thread) for p in x.params)
+    spends_args = any(p.name in x.contract.spends for p in args_params)
+    mode = x.call_homes
+    if mode is not None:
+        if mode not in _CALL_HOMES_MODES:
+            c.report(x.span, x.name, f"call_homes({mode}): unknown protocol "
+                     f"(expected one of {', '.join(sorted(_CALL_HOMES_MODES))})")
+            return
+        if not has_args:
+            c.report(x.span, x.name, f"call_homes({mode}) requires an Args parameter")
+        if mode in ("transfer", "push_init", "transfer_init"):
+            if not has_frame:
+                c.report(x.span, x.name, f"call_homes({mode}) requires a Frame parameter")
+            if x.pure:
+                c.report(x.span, x.name, f"call_homes({mode}) cannot be pure")
+        if mode == "push_init":
+            has_new_frame = (
+                (isinstance(x.result, Returns) and x.result.type == HandleType(Handle.NewFrame))
+                or (isinstance(x.result, Cases) and any(
+                    p.type == HandleType(Handle.NewFrame)
+                    for case in x.result.cases for p in case.params))
+            )
+            if not has_new_frame:
+                c.report(x.span, x.name, "call_homes(push_init) must return NewFrame")
+    if (x.name.startswith("call.") and has_args
+            and Effect.runs_python in x.contract.effect_set and not spends_args):
+        if mode is None:
+            c.report(x.span, x.name, "Args-taking runs_python call extern without "
+                     "spends(..., a) must declare call_homes(...)")
+            return
+        if mode in ("borrow", "borrow_retire_error"):
+            # Callable-dispatch borrowing externs (taking Thread + Frame, excluding
+            # call.StarTuple which only materializes *args without invoking fn) must
+            # declare a verified precondition proving the target cannot run Python
+            # with borrowed caller temporaries (e.g., requires(call.NativeTarget(fn))).
+            if has_thread and has_frame and x.name != "call.StarTuple":
+                if not x.contract.requires:
+                    c.report(x.span, x.name, f"call_homes({mode}) callable-dispatch extern "
+                             "must declare a witnessed/verified requires(...) precondition")
+
+
 def check_extern(c: Checker, x: Extern) -> None:
     if x.kind is RowKind.constant:
         check_constant(c, x)
@@ -1493,10 +1548,14 @@ def check_extern(c: Checker, x: Extern) -> None:
     check_adapts(c, x.name, x.result, x.contract, True)
     check_params(c, x.params, x.name)
     check_result(c, x.result, x.name, x.params)
-    check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False,
+    edges = result_cases(x.result)
+    if isinstance(x.result, Returns) and x.result.type == BOOL:
+        edges = {**edges, "true": (), "false": ()}
+    check_contract(c, x.contract, x.name, x.params, edges, False,
                    opaque=True)
     check_no_dst(c, x.params, x.name)
     check_extern_homes(c, x)
+    check_call_homes(c, x)
     check_declared_cases(c, x.name, x.result)
     if x.pure:
         check_pure_extern(c, x)
@@ -1754,7 +1813,10 @@ def check_macro(c: Checker, m: Macro) -> None:
     check_params(c, m.params, m.name)
     check_no_dst(c, m.params, m.name)
     check_result(c, m.result, m.name, m.params)
-    check_contract(c, m.contract, m.name, m.params, result_cases(m.result), False)
+    edges = result_cases(m.result)
+    if isinstance(m.result, Returns) and m.result.type == BOOL:
+        edges = {**edges, "true": (), "false": ()}
+    check_contract(c, m.contract, m.name, m.params, edges, False)
     check_adapts(c, m.name, m.result, m.contract, False)
     if m.test:
         if not (isinstance(m.result, Returns) and m.result.type == BOOL):
@@ -3707,6 +3769,141 @@ def type_of_candidate(c: Checker, scope: Scope, e: Call, block: str, i: int
     elif len(e.args) == 2:
         expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, schema), block, i)
     return SchemaType(SchemaCtor.Candidate, schema)
+
+
+def _dominates(idom: Mapping[str, str | None], dom: str, node: str) -> bool:
+    cur: str | None = node
+    while cur is not None:
+        if cur == dom:
+            return True
+        cur = idom.get(cur)
+    return False
+
+
+def _is_pair_retire(stmt: Publish) -> bool:
+    return any(
+        d.kind is DebtKind.spent and (d.subject == "pair" or d.subject.startswith("pair."))
+        for d in stmt.debts
+    )
+
+
+def _is_exhaustion_event_term(term: Term) -> bool:
+    if not isinstance(term, CallTerm):
+        return False
+    if term.callee in ("frame.StopIterationEvent", "frame.ForIterLateExit"):
+        return True
+    if term.callee == "frame.BranchEvent":
+        return len(term.args) >= 4 and isinstance(term.args[3], BoolLit) and term.args[3].value
+    return False
+
+
+def _reachable_blocks(blocks: Mapping[str, Block], start: str) -> set[str]:
+    seen: set[str] = set()
+    todo = [start]
+    while todo:
+        lab = todo.pop()
+        if lab in seen or lab not in blocks:
+            continue
+        seen.add(lab)
+        for succ in successors(blocks[lab].term):
+            if succ not in seen:
+                todo.append(succ)
+    return seen
+
+
+def check_observer_invariants(c: Checker) -> None:
+    """Static build-time observer ordering & snapshot invariants:
+    1. In ForIter/IterClose arms invoking an exhaustion/branch event, the event
+       extern must dominate every `retire [spent pair]` (never event-after-retire).
+    2. In Yield/YieldFrom arms invoking `frame.YieldEvent`, no `own.Take`,
+       `own.Evict`, or `frame.Use` of `value` may occur after `frame.YieldEvent`.
+    3. Every non-observed ForIter arm whose Python-reentrant step takes Frame
+       and has `effects(runs_python)` must invoke `frame.ForIterLateExit`
+       dominating any `retire [spent pair]` reachable from that step."""
+    all_arms = list(c.arms.values()) + list(c.completions.values())
+    for a in all_arms:
+        ginfo = c.graphs.get(a.name)
+        if ginfo is None:
+            continue
+        blocks = {b.label: b for b in a.graph.blocks}
+        idom = ginfo.idom
+
+        # Rule 1 & Rule 3: ForIter / IterClose observer ordering & late-exit coverage.
+        if a.family in ("ForIter", "IterClose"):
+            event_blocks = [b.label for b in a.graph.blocks
+                            if _is_exhaustion_event_term(b.term)]
+            late_exit_blocks = [b.label for b in a.graph.blocks
+                                if isinstance(b.term, CallTerm)
+                                and b.term.callee == "frame.ForIterLateExit"]
+            retire_sites: list[tuple[str, Publish]] = []
+            for b in a.graph.blocks:
+                for s in flat_stmts(b.stmts):
+                    if isinstance(s, Publish) and _is_pair_retire(s):
+                        retire_sites.append((b.label, s))
+
+            if event_blocks:
+                for rlab, pub in retire_sites:
+                    # Event must strictly precede retirement: since observer events are
+                    # CallTerm terminators, a dominating event block must be a strict
+                    # dominator of rlab (rlab != elab and elab dominates rlab).
+                    if not any(elab != rlab and _dominates(idom, elab, rlab)
+                               for elab in event_blocks):
+                        c.report(pub.span, a.name,
+                                 "observer invariant: retire [spent pair] is not dominated by "
+                                 "an exhaustion/branch event extern")
+                    # Also forbid any exhaustion/branch event reachable AFTER retirement
+                    # (same block terminator or any successor block).
+                    after_blocks = _reachable_blocks(blocks, rlab)
+                    for elab in event_blocks:
+                        if elab in after_blocks:
+                            c.report(blocks[elab].term.span, a.name,
+                                     f"observer invariant: {blocks[elab].term.callee} occurs "
+                                     "after retire [spent pair]")
+
+            if a.family == "ForIter" and not a.observes and a.completion is None:
+                py_step_blocks: list[Block] = []
+                for b in a.graph.blocks:
+                    if isinstance(b.term, CallTerm):
+                        ext = c.externs.get(b.term.callee)
+                        if (ext is not None
+                                and Effect.runs_python in ext.contract.effect_set
+                                and any(p.type == HandleType(Handle.Frame) for p in ext.params)
+                                and b.term.callee != "frame.ForIterLateExit"):
+                            py_step_blocks.append(b)
+                for sb in py_step_blocks:
+                    reach_from_step = set()
+                    for succ in successors(sb.term):
+                        reach_from_step |= _reachable_blocks(blocks, succ)
+                    for rlab, pub in retire_sites:
+                        if rlab not in reach_from_step:
+                            continue
+                        if not any(elab != rlab and _dominates(idom, elab, rlab)
+                                   for elab in late_exit_blocks):
+                            c.report(pub.span, a.name,
+                                     f"observer invariant: non-observed ForIter arm with "
+                                     f"runs_python step {sb.term.callee} retires pair without "
+                                     "dominating frame.ForIterLateExit")
+
+        # Rule 2: Yield / YieldFrom arms must not re-read/take `value` after frame.YieldEvent.
+        if a.family in ("Yield", "YieldFrom"):
+            yield_event_blocks = [b for b in a.graph.blocks
+                                  if isinstance(b.term, CallTerm)
+                                  and b.term.callee == "frame.YieldEvent"]
+            for yb in yield_event_blocks:
+                post_blocks: set[str] = set()
+                for succ in successors(yb.term):
+                    post_blocks |= _reachable_blocks(blocks, succ)
+                for plab in sorted(post_blocks):
+                    pb = blocks[plab]
+                    for s in flat_stmts(pb.stmts):
+                        if (isinstance(s, Let)
+                                and s.value.callee in ("own.Take", "own.Evict", "frame.Use")
+                                and s.value.args
+                                and isinstance(s.value.args[0], Name)
+                                and s.value.args[0].name == "value"):
+                            c.report(s.span, a.name,
+                                     f"observer invariant: {s.value.callee} value occurs after "
+                                     "frame.YieldEvent (must consume captured ok(%w: O))")
 
 
 def check_macro_recursion(c: Checker) -> None:

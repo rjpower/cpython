@@ -174,12 +174,12 @@ be_guard_no_ref_tracer(MJBlockEmit *be, int32_t slow_bid)
 static _PyJitRef
 be_emit_val_is_mortal_obj(MJBlockEmit *be, _PyJitRef dv)
 {
-    _PyJitRef tag_bits = be_arith_i64(
-        be, _PyJIT_OP_arith_And, dv,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, (int64_t)Py_OWNED_MASK));
+    MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = -1 };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef is_unc = _PyJitEmit_IsUncounted(&sink, dv);
     return be_cmp_bool(
-        be, _PyJIT_OP_arith_Eq, tag_bits,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+        be, _PyJIT_OP_arith_Eq, is_unc,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
 }
 
 static _PyJitRef
@@ -607,7 +607,7 @@ _PyMethodSpecial_TryInlineBuildList(const MJInlineSite *site, uint16_t *next_slo
                 &cur_be,
                 (k == 0) ? src_items
                          : mj_load_tpl(&cur_be, items_slot, _PyJIT_REP_PTR),
-                src_off, _PyJIT_REP_I64);
+                src_off, _PyJIT_REP_WORD);
             _PyJitRef is_mortal = be_emit_val_is_mortal_obj(&cur_be, dv);
             be_block(&cur_be)->term = MJ_TERM_BRANCH;
             be_block(&cur_be)->u.branch.cond = is_mortal;
@@ -1037,7 +1037,7 @@ emit_fixed_map_init_block(const MJInlineSite *site, MJFramePhase phase,
                 (di == 0) ? src_items
                           : mj_load_tpl(&cur_be, JIT_TPL_SLOT(items_slot), _PyJIT_REP_PTR),
                 (int64_t)(2 * plan->dyn_indices[di] + 1) * (int64_t)sizeof(PyValue),
-                _PyJIT_REP_I64);
+                _PyJIT_REP_WORD);
             _PyJitRef is_mortal = be_emit_val_is_mortal_obj(&cur_be, dv);
             be_block(&cur_be)->term = MJ_TERM_BRANCH;
             be_block(&cur_be)->u.branch.cond = is_mortal;

@@ -74,6 +74,25 @@ enum {
     _PyJIT_ISINSTANCE_X_KNOWN_OBJ = 2,  /* caller already proved val.IsObject(x) */
 };
 
+/* Canonical present-object guard: emits val.Present(word) guard followed by
+ * val.IsObject(word) guard (so PyValue_NULL can never slip past val.IsObject).
+ * If `object != NULL`, writes val.AsObject(word) (PTR) to `*object`.
+ * Returns 0 on success, -1 on guard/emitter failure. */
+extern int _PyJitEmit_GuardObject(
+    const _PyJitEmitSink *s, _PyJitRef word, _PyJitRef *object);
+
+/* Canonical uncounted-value predicate over a statically present WORD (non-NULL):
+ * emits val.IsUncounted(present_word) -> BOOL (1 iff inline or immortal). */
+extern _PyJitRef _PyJitEmit_IsUncounted(
+    const _PyJitEmitSink *s, _PyJitRef present_word);
+
+/* Canonical null-or-uncounted predicate over a potentially-NULL WORD:
+ * returns BOOL 1 iff maybe_word == PyValue_NULL or uncounted (0 iff counted
+ * mortal heap object), via branchless non-null normalization into val.IsUncounted
+ * so val.IsUncounted always receives a non-NULL word (satisfies P1). */
+extern _PyJitRef _PyJitEmit_IsNullOrUncounted(
+    const _PyJitEmitSink *s, _PyJitRef maybe_word);
+
 /* Shared inline collections.deque.append fast path (unbounded deque with room
  * in rightblock). */
 extern int _PyJitIntrinsic_EmitDequeAppend(

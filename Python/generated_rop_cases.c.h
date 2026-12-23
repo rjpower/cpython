@@ -23315,6 +23315,8 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow fn_python_target;
+            bool python_target;
             PyValueBorrow fn_call_native;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
@@ -23399,6 +23401,11 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             function_version = false;
             goto rop_Call_PlanGenerator_function_version1_rest;
             rop_Call_PlanGenerator_Vector:
+            fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            python_target = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTarget", _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr));
+            if (Py_UNLIKELY(python_target)) {
+                JUMP_TO_PREDICTED(Call_Generic);
+            }
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
             ROP_LEAF_DRAIN();
@@ -41165,6 +41172,8 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow fn_python_target;
+            bool python_target;
             PyValueBorrow fn_call_native;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
@@ -41249,6 +41258,11 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             function_version = false;
             goto rop_CallKw_Generator_function_version1_rest;
             rop_CallKw_Generator_Vector:
+            fn_python_target = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            python_target = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "call.PythonTarget", _PyRop_PythonTarget(tstate, frame, fn_python_target, this_instr));
+            if (Py_UNLIKELY(python_target)) {
+                JUMP_TO_PREDICTED(CallKw_Generic);
+            }
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
             ROP_LEAF_DRAIN();

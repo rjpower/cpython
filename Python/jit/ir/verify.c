@@ -16,6 +16,7 @@
 #include "pycore_code.h"            // _PyCode_GetExec()
 #include "pycore_ir.h"              // _PyCode_IR(), IR_HANDLER()
 #include "pycore_lock.h"            // PyMutex
+#include "jit_facts.h"              // _PyJitFacts_Build(), _PyJitFacts_CheckOperands()
 #include "jit_ir.h"
 #include "jit_template.h"           // template_of()
 
@@ -756,6 +757,54 @@ jit_op_legality_bitset(uint8_t mode, uint8_t stage)
 }
 #endif
 
+/* Verifier rule P1 helper: whether op requires val.Present on operand 0. */
+static inline int
+op_requires_present_arg0(const _PyJitOpInfo *info)
+{
+    for (int i = 0; i < info->nrequires; i++) {
+        if (!info->requires[i].home && info->requires[i].arg == 0 &&
+            (info->requires[i].fact == _PyJIT_FACT_PRESENT ||
+             info->requires[i].fact == _PyJIT_FACT_OBJECT)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Verifier rule P1 helper: if guard `k` proves val.Present(v) or arith.Ne(v, 0)
+ * on a WORD value `v`, return `v`; otherwise _PyJIT_NO_REF. */
+static _PyJitRef
+guard_proves_present_word(const _PyJitIR *ir, const _PyJitIns *ins, uint32_t k)
+{
+    if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitRef cond = _PyJitV_core_Guard_in(ir, ins).cond;
+    if (cond >= k) {
+        return _PyJIT_NO_REF;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    if (ci->op == _PyJIT_OP_val_Present && ci->nargs == 1) {
+        return _PyJitV_val_Present_in(ir, ci).m;
+    }
+    if (ci->op == _PyJIT_OP_arith_Ne && ci->nargs == 2) {
+        _PyJitV_arith_Ne ne = _PyJitV_arith_Ne_in(ir, ci);
+        if (ne.a < cond && ne.b < cond) {
+            if (ir->ins[ne.a].rep == _PyJIT_REP_WORD &&
+                ir->ins[ne.b].op == _PyJIT_OP_core_Const &&
+                _PyJitV_core_Const_of(ir, ne.b).value == 0) {
+                return ne.a;
+            }
+            if (ir->ins[ne.b].rep == _PyJIT_REP_WORD &&
+                ir->ins[ne.a].op == _PyJIT_OP_core_Const &&
+                _PyJitV_core_Const_of(ir, ne.a).value == 0) {
+                return ne.b;
+            }
+        }
+    }
+    return _PyJIT_NO_REF;
+}
+
 /* ---- Structural verification entry points ---- */
 
 int
@@ -893,6 +942,22 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
                 return fail(msg, size, "%%%u: operand %d of %s has rep %u, not %u",
                             k, i, info->name, have, want);
             }
+            /* Rule P1 (non-null domain via generated maybe_args): any WORD
+             * operand whose static .rop type is non-optional B/O (bit i clear
+             * in info->maybe_args) must never receive PyValue_NULL (Const #0
+             * or val.NullBorrow). */
+            if (want == _PyJIT_REP_WORD && i < 8 &&
+                (info->maybe_args & (1u << i)) == 0)
+            {
+                const _PyJitIns *src = &ir->ins[args[i]];
+                if ((src->op == _PyJIT_OP_core_Const && src->imm == 0) ||
+                    src->op == _PyJIT_OP_val_NullBorrow)
+                {
+                    return fail(msg, size,
+                                "%%%u: P1: %s operand %d requires non-NULL word (got %s)",
+                                k, info->name, i, _PyJit_Ops[src->op].name);
+                }
+            }
         }
         if (ins->op == _PyJIT_OP_mem_Store64 && ins->own == _PyJIT_OWN_OWNED &&
             ir->ins[args[1]].rep != _PyJIT_REP_WORD &&
@@ -905,14 +970,32 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
             return fail(msg, size, "%%%u: own.Close of a borrow", k);
         }
-        /* val.IsObject / val.AsObject require a non-NULL B value; PyValue_NULL
-         * (0x0) has top 16 bits zero and would falsely pass val.IsObject. */
-        if ((ins->op == _PyJIT_OP_val_IsObject || ins->op == _PyJIT_OP_val_AsObject) &&
-            ir->ins[args[0]].op == _PyJIT_OP_core_Const &&
-            ir->ins[args[0]].imm == 0)
-        {
-            return fail(msg, size, "%%%u: %s of constant PyValue_NULL",
-                        k, info->name);
+        /* Rule P1 (linear-IR Present-before-use ordering): a val.Present guard
+         * at k cannot retroactively validate an earlier unguarded val.IsObject
+         * / val.AsObject / val.IsUncounted on the same SSA ref.  Scoped to
+         * linear IR (traces/kernels) because a single Method-JIT block may
+         * legitimately reuse a slot proven Present in a dominating block before
+         * fwd_slots merges a redundant defensive val.Present from a later word. */
+        if (is_linear) {
+            _PyJitRef pword = guard_proves_present_word(ir, ins, k);
+            if (pword != _PyJIT_NO_REF) {
+                int earlier_guard = 0;
+                for (uint32_t j = pword + 1; j < k; j++) {
+                    const _PyJitIns *ji = &ir->ins[j];
+                    if (guard_proves_present_word(ir, ji, j) == pword) {
+                        earlier_guard = 1;
+                        break;
+                    }
+                    const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
+                    if (ji->nargs >= 1 && op_requires_present_arg0(jinfo) &&
+                        _PyJitIR_Operands(ir, ji)[0] == pword && !earlier_guard)
+                    {
+                        return fail(msg, size,
+                                    "%%%u: P1: %s uses %%%u before dominating val.Present "
+                                    "guard at %%%u", j, jinfo->name, (unsigned)pword, k);
+                    }
+                }
+            }
         }
         if (ins->keeper != _PyJIT_NO_REF && ins->keeper >= k) {
             return fail(msg, size, "%%%u: keeper %%%u is not defined before it",
@@ -976,6 +1059,33 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
     if (_PyJitIR_VerifyBlockStruct(ir, vflags, msg, size) < 0) {
         return -1;
     }
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+    /* Rule P1 (linear IR Present dominance): every val.IsObject / val.AsObject /
+     * val.IsUncounted in non-kernel linear IR must be dominated by a proven
+     * _PyJIT_FACT_PRESENT fact (via non-Maybe producer or val.Present guard). */
+    if (!ir->kernel) {
+        _PyJitFacts facts;
+        if (_PyJitFacts_Build(&facts, ir) == 0) {
+            for (uint32_t k = 0; k < ir->nins; k++) {
+                const _PyJitIns *ins = &ir->ins[k];
+                if (ins->op == _PyJIT_OP_val_IsObject ||
+                    ins->op == _PyJIT_OP_val_IsUncounted ||
+                    ins->op == _PyJIT_OP_val_AsObject)
+                {
+                    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+                    const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+                    if (!_PyJitFacts_Has(&facts, args[0],
+                                         _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT), k))
+                    {
+                        return fail(msg, size,
+                                    "%%%u: P1: %s needs val.Present(%%%u), which nothing "
+                                    "before it proves", k, info->name, (unsigned)args[0]);
+                    }
+                }
+            }
+        }
+    }
+#endif
     int has_loop = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
         if (ir->ins[k].op == _PyJIT_OP_trace_Loop) {

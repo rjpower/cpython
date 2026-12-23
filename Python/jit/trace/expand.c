@@ -1369,7 +1369,7 @@ expand_cases(compiler *c, const _PyJitTplOp *op, int *block)
              * the frame's slots, which the callee's reads load */
             _PyTraceState_Bound(c, payload);
             _PyTraceExpand_BinderTookOperands(c);
-            if (op->op == _PyJIT_OP_call_PushInit) {
+            if (_PyJitOp_ReplacesCallableHome(op->op)) {
                 /* The binder put the new instance in the callable's home
                  * (a count of its own) and in __init__'s first slot.  The
                  * trace owns the home's count: it loads from the home, not
@@ -1384,6 +1384,12 @@ expand_cases(compiler *c, const _PyJitTplOp *op, int *block)
                     _PyJIT_REP_WORD, _PyJIT_OWN_OWNED, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
                 _PyTraceState_SetHome(c, home, instance);
             }
+        }
+        else if (chosen == 0 && _PyJitOp_TransfersCallHomes(op->op) &&
+                 !info->new_frame) {
+            /* Non-frame-pushing call_homes(transfer) ops (such as generator
+             * creation) move temporary operands directly out of caller slots. */
+            _PyTraceExpand_BinderTookOperands(c);
         }
         if (pvalue == _PyJIT_TPL_NO_VALUE) {
             payload = _PyJIT_NO_REF;
@@ -1801,8 +1807,25 @@ int
 _PyTraceExpand_From(compiler *c, int block)
 {
     const _PyJitTpl *t = c->w.tpl;
+    _PyJitRef res_witness = c->w.residual_native_witness_plus1
+        ? (_PyJitRef)(c->w.residual_native_witness_plus1 - 1u)
+        : _PyJIT_NO_REF;
+    c->w.residual_native_witness_plus1 = 0;
     for (int i = 0; i < t->nvalues; i++) {
         c->w.val[i] = _PyJIT_NO_REF;
+    }
+    if (block > 0 && !c->w.completing && res_witness != _PyJIT_NO_REF) {
+        /* Residual entry into ^Native skipped ^Run's call.PythonTarget;
+         * bind the pre-guarded witness to the template's witness value. */
+        for (int i = 0; i < t->nwitnesses; i++) {
+            const _PyJitTplWitness *w = TPL_WITNESS(t, i);
+            if (w->by.kind == _PyJIT_TPLARG_VALUE &&
+                w->by.index < t->nvalues &&
+                TPL_OP(t, w->op)->op == _PyJIT_OP_call_Native)
+            {
+                c->w.val[w->by.index] = res_witness;
+            }
+        }
     }
     c->w.nrecipes = c->w.nroots = c->w.npending = c->w.nwrote = c->w.nitems_old =
         c->w.nretired_span = 0;

@@ -348,6 +348,17 @@ extern int64_t _PyTraceTest_Structs(_PyTraceTestPair p, _PyTraceTestQuad q, int6
                                     int64_t a1, int64_t a2, int64_t a3, int64_t a4,
                                     int64_t a5);
 
+/* Caller-home transfer protocol for Args-taking call externs
+ * (`call_homes(...)` in Python/register_ops/calls.rop). */
+typedef enum {
+    JIT_HOMES_NONE = 0,
+    JIT_HOMES_BORROW = 1,
+    JIT_HOMES_TRANSFER = 2,
+    JIT_HOMES_PUSH_INIT = 3,
+    JIT_HOMES_TRANSFER_INIT = 4,
+    JIT_HOMES_BORROW_RETIRE_ERROR = 5,
+} JitCallHomes;
+
 typedef struct {
     const char *name;       // "val.IntScaled", "leaf.box_i64", "core.Guard"
     uint8_t lowering;       // _PyJitLowering
@@ -422,6 +433,9 @@ typedef struct {
     uint8_t frame_args;
     uint8_t new_frame;
     uint8_t binds_args;
+    uint8_t maybe_args;         // bit i: operand i accepts Maybe<B>/Maybe<O>
+    uint8_t nonnull_results;    // bit i: case i yields non-optional B or O
+    uint8_t call_homes;         // JitCallHomes protocol
     uint8_t dead_frame;
     uint8_t nodrain;
     uint8_t writes_through;
@@ -561,6 +575,7 @@ typedef struct {
     uint8_t is_signed;      // a narrow load sign-extends
     uint8_t owned;          // a word that owns: a store yields the old owner
     uint8_t is_init;        // immutable after publication (layout field `init`)
+    uint8_t is_maybe;       // load may yield PyValue_NULL (Maybe<V> or Frame.slots)
     uint8_t domain;         // _PyJitFieldDomain: disjoint storage domain
     uint8_t heap_class;     // _PyJitHeapClass: stratified heap effect class
     uint8_t derive;         // _PyTraceDerive: how it derives for a virtual frame
@@ -1075,6 +1090,21 @@ _PyJitOp_MayRelease(uint16_t op)
                              _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame)) != 0;
 }
+
+static inline uint8_t
+_PyJitOp_CallHomesProtocol(uint16_t op) { return _PyJit_Ops[op].call_homes; }
+
+/* True when op transfers caller argument ownership into a callee frame. */
+static inline int
+_PyJitOp_TransfersCallHomes(uint16_t op) { return ((1u << _PyJit_Ops[op].call_homes) & ((1u << JIT_HOMES_TRANSFER) | (1u << JIT_HOMES_PUSH_INIT) | (1u << JIT_HOMES_TRANSFER_INIT))) != 0; }
+
+/* True when op borrows caller homes on success and retires temps on error. */
+static inline int
+_PyJitOp_RetiresCallHomesOnError(uint16_t op) { return _PyJit_Ops[op].call_homes == JIT_HOMES_BORROW_RETIRE_ERROR; }
+
+/* True when op replaces the callable home with the allocated instance. */
+static inline int
+_PyJitOp_ReplacesCallableHome(uint16_t op) { return _PyJit_Ops[op].call_homes == JIT_HOMES_PUSH_INIT || _PyJit_Ops[op].call_homes == JIT_HOMES_TRANSFER_INIT; }
 
 static inline int
 _PyJitOp_IsBlockPrelude(uint16_t op)

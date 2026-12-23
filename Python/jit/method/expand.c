@@ -26,6 +26,7 @@
 #include "pycore_rop_metadata.h"
 #include "pycore_tstate.h"
 #include "pycore_tuple.h"
+#include "jit_intrinsic_emit.h"
 #include "jit_ir.h"
 #include "pycore_value.h"
 
@@ -4999,20 +5000,45 @@ expand_tier2_start_frame(MJMethod *m, uint32_t w)
     return _PyMethodJit_ExpandSpecial(m, w, MJ_SPECIAL_START_FRAME);
 }
 
-/* Guard that a potentially-NULL frame slot holds a present heap object.
- * val.IsObject tests (bits >> 48) == 0, which matches PyValue_NULL (0x0), so
- * val.Present must precede val.IsObject before any val.AsObject / LoadField. */
+typedef struct {
+    MJBlockEmit *be;
+    int32_t bail_bid;
+} MJGuardSinkCtx;
+
+static _PyJitRef
+mj_expand_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                       int64_t imm, const _PyJitRef *args, int nargs)
+{
+    MJGuardSinkCtx *sc = (MJGuardSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitOp(sc->be, op, rep, field, imm, args, nargs);
+}
+
+static _PyJitRef
+mj_expand_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    MJGuardSinkCtx *sc = (MJGuardSinkCtx *)ctx;
+    return _PyMethodJit_BeConst(sc->be, rep, val);
+}
+
+static int
+mj_expand_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    MJGuardSinkCtx *sc = (MJGuardSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitGuard(sc->be, cond, sc->bail_bid);
+}
+
+/* Guard that a potentially-NULL frame slot holds a present heap object. */
 static int
 mj_be_guard_present_object(MJBlockEmit *be, _PyJitRef v, int32_t bail_bid)
 {
-    _PyJitRef pres = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, v);
-    if (_PyMethodJit_BeEmitGuard(be, pres, bail_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef is_obj = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
-    return _PyMethodJit_BeEmitGuard(be, is_obj, bail_bid);
+    MJGuardSinkCtx sc = { .be = be, .bail_bid = bail_bid };
+    _PyJitEmitSink sink = {
+        .ctx = &sc,
+        .emit_op = mj_expand_sink_emit_op,
+        .emit_const = mj_expand_sink_emit_const,
+        .emit_guard = mj_expand_sink_emit_guard,
+    };
+    return _PyJitEmit_GuardObject(&sink, v, NULL);
 }
 
 /* Speculative frameless leaf_entry call lowering for Call.Exact / Call.BoundExact

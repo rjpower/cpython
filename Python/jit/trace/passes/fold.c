@@ -50,16 +50,7 @@ fold_const(const _PyJitIR *ir, int op, const _PyJitRef *args, int nargs,
         v[i] = (uint64_t)_PyJitV_core_Const_of(ir, a).value;
     }
     *index = 0;
-    if (nargs == 2 && _PyJitFold_Builtin(op, (int64_t)v[0], (int64_t)v[1], value)) {
-        return 1;
-    }
-    _PyTraceRet ret;
-    if (_PyJitFold_CallRow(op, v, &ret) < 0) {
-        return 0;
-    }
-    *index = ret.index;
-    *value = (int64_t)ret.payload;
-    return 1;
+    return _PyJitFold_EvalPureCases((uint16_t)op, v, nargs, index, value);
 }
 
 int
@@ -180,6 +171,35 @@ _PyTraceRule_Evaluate(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
     return _PyTraceRule_FoldConst(em, proto, args);
 }
 
+/* Normalize a potentially-NULL loaded word into a Present word where NULL (0)
+ * maps to 1 (Py_TAG_REFCNT, uncounted) and every non-null word is unchanged. */
+static _PyJitRef
+trace_emit_is_null_or_uncounted(_PyTraceEmitter *em, _PyJitRef w)
+{
+    _PyJitNode pres_n = _PyJitB_val_Present(w);
+    pres_n.ins.rep = _PyJIT_REP_BOOL;
+    _PyJitRef pres = _PyTraceEmit(em, &pres_n.ins, pres_n.args);
+    _PyJitRef zero_b = _PyTraceEmit_Const(em, _PyJIT_REP_BOOL, 0);
+    if (pres == _PyJIT_NO_REF || zero_b == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode eq_n = _PyJitB_arith_Eq(pres, zero_b);
+    eq_n.ins.rep = _PyJIT_REP_BOOL;
+    _PyJitRef is_null = _PyTraceEmit(em, &eq_n.ins, eq_n.args);
+    if (is_null == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode or_n = _PyJitB_arith_Or(w, is_null);
+    or_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef nonnull = _PyTraceEmit(em, &or_n.ins, or_n.args);
+    if (nonnull == _PyJIT_NO_REF) {
+        return _PyJIT_NO_REF;
+    }
+    _PyJitNode u_n = _PyJitB_val_IsUncounted(nonnull);
+    u_n.ins.rep = _PyJIT_REP_BOOL;
+    return _PyTraceEmit(em, &u_n.ins, u_n.args);
+}
+
 /* mandatory: in a trace, obj.EnumerateListStep may bypass recycling
  * en->en_result (and let allocation sinking dissolve the fresh pair) only
  * when neither cached tuple slot holds a counted object; the new element was
@@ -205,12 +225,8 @@ _PyTraceRule_NoPairRecycling(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *a
     if (h1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
-    _PyJitNode u0 = _PyJitB_val_IsUncounted(h0);
-    u0.ins.rep = _PyJIT_REP_BOOL;
-    _PyJitRef un0 = _PyTraceEmit(em, &u0.ins, u0.args);
-    _PyJitNode u1 = _PyJitB_val_IsUncounted(h1);
-    u1.ins.rep = _PyJIT_REP_BOOL;
-    _PyJitRef un1 = _PyTraceEmit(em, &u1.ins, u1.args);
+    _PyJitRef un0 = trace_emit_is_null_or_uncounted(em, h0);
+    _PyJitRef un1 = trace_emit_is_null_or_uncounted(em, h1);
     if (un0 == _PyJIT_NO_REF || un1 == _PyJIT_NO_REF) {
         return _PyJIT_NO_REF;
     }
@@ -635,7 +651,22 @@ run_rules(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args, int operands_o
                 continue;
             }
             em->depth++;
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+            uint32_t before_nins = em->ir->nins;
+#endif
             r = rule->fn(em, proto, args);
+#if !defined(NDEBUG) || defined(Py_DEBUG)
+            if (rule->operands_only) {
+                for (uint32_t k = before_nins; k < em->ir->nins; k++) {
+                    uint16_t eop = em->ir->ins[k].op;
+                    const _PyJitOpInfo *einfo = &_PyJit_Ops[eop];
+                    assert(!_PyJitOp_IsMem(eop));
+                    assert((einfo->effects &
+                            (_PyJIT_EFFECT_reads | _PyJIT_EFFECT_writes |
+                             _PyJIT_EFFECT_runs_python)) == 0);
+                }
+            }
+#endif
             em->depth--;
             /* A peeled loop takes only invariant values from before it */
             if (em->inv != NULL && r < em->loop) {

@@ -90,9 +90,16 @@ PyAPI_FUNC(int) _PyJitFold_CallRow(int op, const uint64_t *args,
                                    _PyTraceRet *ret);
 
 /* Evaluate a pure single-case op on constant operands (verifying preconditions
- * for checked tag/untag ops): returns 1 and writes *out, or 0 if not foldable. */
+ * for checked tag/untag/domain ops): returns 1 and writes *out, or 0 if not foldable. */
 PyAPI_FUNC(int) _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args,
                                       int nargs, int64_t *out);
+
+/* Evaluate any pure op (single-case or multi-case) on constant operands,
+ * enforcing operand domain preconditions before invoking _PyJitFold_CallRow:
+ * returns 1 with *out_case and *out_val, or 0 if not foldable. */
+PyAPI_FUNC(int) _PyJitFold_EvalPureCases(uint16_t op, const uint64_t *args,
+                                         int nargs, int64_t *out_case,
+                                         int64_t *out_val);
 
 /* Whether `ref` is provably a non-negative signed 64-bit integer in `ir`. */
 PyAPI_FUNC(int) _PyJitSimplify_IsNonNeg(const _PyJitIR *ir, _PyJitRef ref);

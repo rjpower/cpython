@@ -125,6 +125,9 @@ typedef struct {
     int completing;
     _PyJitRef complete_value;
     int complete_slot;
+    /* Pre-guard witness for residual entry into ^Native (1 + call.PythonTarget
+     * Bool guarded false before entering target.block, or 0 if unset). */
+    uint32_t residual_native_witness_plus1;
     int started;            // the word before was an inlined callee's Start word
     int cur_block, cur_op;  // the template op being expanded
     /* The out slot of the op being expanded (_PyJitOpInfo.out_size),

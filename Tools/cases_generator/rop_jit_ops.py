@@ -111,7 +111,7 @@ from rop_check import FRAME_ALLOCATE, Program, allocator_name, is_args
 from rop_eval_table import INTEGERS
 from rop_model import (RESULT_CASE, Build, ArrayKind, Cases, Extern, FactUse, GuardedKind, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, MachineRow, PtrKind,
-                       ScalarType, SchemaType, Type, WordKind, WrapType)
+                       Returns, ScalarType, SchemaType, Type, WordKind, WrapType)
 import rop_layouts
 from rop_facts import (COMPACT_ASCII, EXACT_ANY_DICT, EXACT_ANY_SET, HAS_ITERNEXT_VALUE,
                        IMMORTAL, ITER_BY_INDEX, ITER_SELF, INT_OUTSIDE_INLINE, IS_EXACT,
@@ -212,6 +212,38 @@ def domain_field_op(domain: FieldDomain, kind: str, is_addr: bool = False) -> st
             return "cache.Store"
         return rop_layouts.INIT_FIELD
     raise ValueError(f"unknown field op kind: {kind!r}")
+
+
+class CallHomes(enum.Enum):
+    """How an Args-taking call extern handles caller operand homes
+    (`call_homes(...)` in Python/register_ops/calls.rop; JitCallHomes in jit_ir.h)."""
+    NONE = "none"
+    BORROW = "borrow"
+    TRANSFER = "transfer"
+    PUSH_INIT = "push_init"
+    TRANSFER_INIT = "transfer_init"
+    BORROW_RETIRE_ERROR = "borrow_retire_error"
+
+
+# Builtin / core ops whose WORD operands accept Maybe<B>/Maybe<O> (PyValue_NULL).
+BUILTIN_MAYBE_ARGS: dict[str, int] = {
+    "own.Dup": 0x1,
+    "own.Close": 0x1,
+    "core.Phi": 0x3,
+    "frame.WriteSlot": 0x2,
+    "obj.StoreField": 0x2,
+    "obj.InitField": 0x2,
+    "mem.Store64": 0x2,
+    "tpl.Store": 0x1,
+    "trace.Result": 0x1,
+    "arith.Eq": 0x3,
+    "arith.Ne": 0x3,
+    "arith.And": 0x3,
+    "arith.Or": 0x3,
+    "arith.Xor": 0x3,
+    "arith.Add": 0x3,
+    "arith.Sub": 0x3,
+}
 
 
 class ImmediateKind(enum.IntEnum):
@@ -1385,6 +1417,12 @@ class Entry:
     # A NewFrame-returning extern that also binds the callee's arguments into
     # the new frame's slots (unlike frame.Allocate or a resumed generator)
     binds_args: bool = False
+    # Bit i: operand i accepts Maybe<B>/Maybe<O> (may be PyValue_NULL)
+    maybe_args: int = 0
+    # Bit i: case i's result payload is statically non-optional B or O (never NULL)
+    nonnull_results: int = 0
+    # Caller-home transfer protocol for Args-taking call externs (`call_homes(...)`)
+    call_homes: CallHomes = CallHomes.NONE
     # The wired operand, counting from 1, of declared type DeadFrame that it
     # does not borrow: the frame it retires, closing every owner in its
     # slots; 0 if none
@@ -1500,6 +1538,48 @@ def row_new_frame(x: Extern) -> bool:
         return (len(params) == 1 and params[0].type == HandleType(Handle.NewFrame)
                 and any(is_args(p.type) for p in wired_params(x)))
     return x.result.type == HandleType(Handle.NewFrame)
+
+
+def row_maybe_args(x: Extern) -> int:
+    """Bit i: wired operand i accepts Maybe<B>/Maybe<O> (may be PyValue_NULL)."""
+    mask = 0
+    idx = 0
+    for p in wired_params(x):
+        if value_span(p.type) is not None:
+            idx += 2
+            continue
+        if isinstance(p.type, WrapType) and p.type.wrap is Wrap.Maybe:
+            mask |= 1 << idx
+        idx += 1
+    return mask
+
+
+def row_nonnull_results(x: Extern) -> int:
+    """Bit i: case i's result payload has static non-optional type B or O."""
+    if isinstance(x.result, Returns):
+        return 1 if isinstance(x.result.type, HandleType) and x.result.type.handle in (
+            Handle.B, Handle.O) else 0
+    mask = 0
+    for i, case in enumerate(x.result.cases):
+        if case.params and isinstance(case.params[0].type, HandleType) and (
+                case.params[0].type.handle in (Handle.B, Handle.O)):
+            mask |= 1 << i
+    return mask
+
+
+def row_call_homes(x: Extern) -> CallHomes:
+    if x.call_homes is None:
+        return CallHomes.NONE
+    return CallHomes[x.call_homes.upper()]
+
+
+def is_field_maybe(lay: Layout, f: LayoutField) -> bool:
+    """Whether loading field `lay.f` can yield PyValue_NULL (Maybe<V>/Maybe<B>,
+    or Frame.slots which holds potentially-vacant locals/temporaries)."""
+    if lay.name == "Frame" and f.name == "slots":
+        return True
+    el = element_of(f.kind)
+    return isinstance(el, WordKind) and el.optional
 
 
 def row_binds_args(x: Extern) -> bool:
@@ -1674,6 +1754,9 @@ def row_ensures(x: Extern) -> tuple[tuple, tuple[str, ...]]:
     out, unchecked = [], []
     for ef in x.contract.ensures:
         f = ef.fact
+        if ef.edge in ("true", "false") and isinstance(x.result, Returns):
+            unchecked.append(f"{ef.edge}.{fact_text(f)}")
+            continue
         subject = None
         if len(f.subjects) == 1 and ef.edge in names:
             if payload.get(ef.edge) == f.subjects[0]:
@@ -1825,7 +1908,8 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                              spends=TRACE_SPENDS.get(op.name, 0),
                              pure=op.name in PURE_BUILTINS,
                              commutative=op.name in rop_layouts.COMMUTATIVE,
-                             new_frame=op.name == FRAME_ALLOCATE))
+                             new_frame=op.name == FRAME_ALLOCATE,
+                             maybe_args=BUILTIN_MAYBE_ARGS.get(op.name, 0)))
 
     for op in (*BUILTIN_OPS, *CORE_OPS, *TPL_OPS, *TRACE_OPS):
         append_trace_op(op)
@@ -1859,6 +1943,9 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
                         new_frame=row_new_frame(x),
                         binds_args=row_binds_args(x),
+                        maybe_args=row_maybe_args(x),
+                        nonnull_results=row_nonnull_results(x),
+                        call_homes=row_call_homes(x),
                         dead_frame=row_dead_frame(x),
                         virtual_case=row_virtual_case(x),
                         writes_through=row_writes_through(x, contract["writes"], index),
@@ -2037,6 +2124,13 @@ def check_coverage(entries: list[Entry], require_machine: bool = True) -> None:
         want_reentry = reentry_class(e.effects, e.frame_args, e.nodrain)
         if e.reentry is not want_reentry:
             raise ContractError(f"{e.name}: reentry {e.reentry} != {want_reentry}")
+        if e.call_homes is not CallHomes.NONE and not e.frame_args:
+            raise ContractError(f"{e.name}: call_homes({e.call_homes.value}) requires frame_args")
+        if e.call_homes in (CallHomes.TRANSFER, CallHomes.PUSH_INIT, CallHomes.TRANSFER_INIT):
+            if e.pure:
+                raise ContractError(f"{e.name}: call_homes({e.call_homes.value}) cannot be pure")
+        if e.call_homes is CallHomes.PUSH_INIT and not e.new_frame:
+            raise ContractError(f"{e.name}: call_homes(push_init) must have new_frame")
         if e.pure and (
             e.effects or e.reentry in (Reentry.DRAINS, Reentry.PYTHON) or e.spends
         ):
@@ -2480,7 +2574,8 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "    uint8_t verifier_flags;\n"
               "} _PyJitOpLegality;\n\n"
               "PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];\n\n"
-              "/* Compact IR-form legality bitsets (7 x uint64_t = 56 bytes each) */\n"
+              f"/* Compact IR-form legality bitsets ({op_words(entries)} x uint64_t = "
+              f"{op_words(entries) * 8} bytes each) */\n"
               f"#define _PyJIT_OP_WORDS {op_words(entries)}\n"
               "PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Method[_PyJIT_OP_WORDS];\n"
               "PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS];\n"
@@ -2783,7 +2878,9 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'{e.area}, {e.scope}, '
                   f'{len(e.tests)}, {tests_text(e.tests)}, {int(e.tests_decide)}, '
                   f'{writes_text(e.writes, nwords)}, {e.spends:#x}, {int(e.fresh)}, '
-                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {int(e.binds_args)}, {e.dead_frame}, {int(e.nodrain)}, '
+                  f'{int(e.pure)}, {int(e.frame_args)}, {int(e.new_frame)}, {int(e.binds_args)}, '
+                  f'{e.maybe_args:#x}, {e.nonnull_results:#x}, JIT_HOMES_{e.call_homes.name}, '
+                  f'{e.dead_frame}, {int(e.nodrain)}, '
                   f'{e.writes_through}, '
                   f'{sets_text(e.sets)}, '
                   f'{len(e.requires) + len(e.home_requires)}, '
@@ -2855,7 +2952,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         out.write(f'    [{field_id(lay.name, f.name)}] = {{"{lay.name}.{f.name}", '
                   f'offsetof({lay.ctype}, {f.member}), {size}, _PyJIT_SHAPE_{shape.name}, '
                   f'_PyJIT_REP_{rep.name}, {signed}, {int(owns_elements(f.kind))}, '
-                  f'{int(f.mutability is Mutability.init)}, _PyJIT_DOMAIN_{dom.name}, '
+                  f'{int(f.mutability is Mutability.init)}, {int(is_field_maybe(lay, f))}, '
+                  f'_PyJIT_DOMAIN_{dom.name}, '
                   f'{heap_class_text(hc)}, '
                   f'_PyJIT_DERIVE_{derive}, {via}}},\n')
     out.write("};\n")

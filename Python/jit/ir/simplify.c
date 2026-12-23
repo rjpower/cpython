@@ -24,6 +24,9 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#include <math.h>
+#include <string.h>
+
 #include "generated_jit_patterns.c.h"
 
 int
@@ -79,15 +82,87 @@ _PyJitFold_CallRow(int op, const uint64_t *args, _PyTraceRet *ret)
     return _PyTrace_CallOutcome(op, parts, ret);
 }
 
+/* Verify constant-operand domain preconditions for a pure op before invoking
+ * its C row adapter (prevents UB/assert failures on PyValue_NULL, NaN, or
+ * unaligned/out-of-range constants).  Returns 1 if safe to call, 0 otherwise. */
+static int
+fold_check_domain(const _PyJitOpInfo *info, const uint64_t *args, int nargs)
+{
+    for (int i = 0; i < nargs && i < info->nargs; i++) {
+        if (info->args[i] == _PyJIT_REP_WORD && i < 8 &&
+            (info->maybe_args & (1u << i)) == 0 && args[i] == 0)
+        {
+            return 0;
+        }
+    }
+    for (int i = 0; i < info->nrequires; i++) {
+        if (info->requires[i].home) {
+            return 0;
+        }
+        uint8_t idx = info->requires[i].arg;
+        if (idx >= (uint8_t)nargs) {
+            return 0;
+        }
+        uint64_t raw = args[idx];
+        PyValueBorrow cv = {.bits = raw};
+        switch (info->requires[i].fact) {
+            case _PyJIT_FACT_PRESENT:
+                if (PyValue_IsNull(cv)) {
+                    return 0;
+                }
+                break;
+            case _PyJIT_FACT_OBJECT:
+                if (PyValue_IsNull(cv) || !PyValue_IsObject(cv)) {
+                    return 0;
+                }
+                break;
+            case _PyJIT_FACT_INLINE_INT:
+                if (!PyValue_IsInlineInt(cv)) {
+                    return 0;
+                }
+                break;
+            case _PyJIT_FACT_INLINE_FLOAT:
+                if (!PyValue_IsInlineFloat(cv)) {
+                    return 0;
+                }
+                break;
+            case _PyJIT_FACT_INLINE_NUMBER:
+                if (!PyValue_IsInlineInt(cv) && !PyValue_IsInlineFloat(cv)) {
+                    return 0;
+                }
+                break;
+            case _PyJIT_FACT_TAGGED_INDEX:
+                if (!PyValue_IsTaggedIndex(cv)) {
+                    return 0;
+                }
+                break;
+            case _PyJIT_FACT_NOT_NAN: {
+                double d;
+                memcpy(&d, &raw, sizeof(d));
+                if (isnan(d)) {
+                    return 0;
+                }
+                break;
+            }
+            default:
+                return 0;
+        }
+    }
+    return 1;
+}
+
 int
 _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (!info->pure || info->ncases != 1 || nargs <= 0 || nargs > _PyJIT_MAX_ARGS) {
+    if (!info->pure || info->ncases != 1 || nargs < 0 || nargs > _PyJIT_MAX_ARGS) {
+        return 0;
+    }
+    if (!fold_check_domain(info, args, nargs)) {
         return 0;
     }
     if (nargs == 1) {
-        /* Precondition-checked constant tag/untag conversions so callers
+        /* Precondition-checked constant tag/untag/conversion ops so callers
          * never duplicate these checks or trip debug assertions on out-of-range
          * or wrong-tag constants. */
         switch (op) {
@@ -98,6 +173,21 @@ _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out
                 }
                 *out = (int64_t)PyValue_FromInlineInt(v).bits;
                 return 1;
+            }
+            case _PyJIT_OP_val_ScaleInt: {
+                int64_t v = (int64_t)args[0];
+                if (!_PyValue_IntFitsInline(v)) {
+                    return 0;
+                }
+                *out = (int64_t)((uint64_t)v << Py_INT_SHIFT);
+                return 1;
+            }
+            case _PyJIT_OP_val_FromIntScaled:
+            case _PyJIT_OP_val_ScaledIndex: {
+                if ((args[0] & (((uint64_t)1 << Py_INT_SHIFT) - 1)) != 0) {
+                    return 0;
+                }
+                break;
             }
             case _PyJIT_OP_val_TagIndex: {
                 int64_t i = (int64_t)args[0];
@@ -143,9 +233,6 @@ _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out
                 break;
         }
     }
-    if (info->nrequires != 0) {
-        return 0;
-    }
     if (nargs == 2 && _PyJitFold_Builtin(op, (int64_t)args[0], (int64_t)args[1], out)) {
         return 1;
     }
@@ -157,6 +244,33 @@ _PyJitFold_EvalPureOp(uint16_t op, const uint64_t *args, int nargs, int64_t *out
         }
     }
     return 0;
+}
+
+int
+_PyJitFold_EvalPureCases(uint16_t op, const uint64_t *args, int nargs,
+                         int64_t *out_case, int64_t *out_val)
+{
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (!info->pure || nargs < 0 || nargs > _PyJIT_MAX_ARGS) {
+        return 0;
+    }
+    if (info->ncases == 1) {
+        if (_PyJitFold_EvalPureOp(op, args, nargs, out_val)) {
+            *out_case = 0;
+            return 1;
+        }
+        return 0;
+    }
+    if (!fold_check_domain(info, args, nargs)) {
+        return 0;
+    }
+    _PyTraceRet ret;
+    if (_PyJitFold_CallRow(op, args, &ret) < 0) {
+        return 0;
+    }
+    *out_case = ret.index;
+    *out_val = (int64_t)ret.payload;
+    return 1;
 }
 
 int

@@ -44,9 +44,11 @@ from typing import TextIO
 
 import rop_jit_ops
 from generators_common import write_header
+from rop_catalog import Effect
 from rop_check import Program
-from rop_model import (ConstCond, Diagnostic, EngineRule, FactCond, NonNegCond, PatternApp,
-                       PatternNum, PatternTerm, PatternVar, RepCond, RewriteRule, SameCond, SrcSpan)
+from rop_model import (Branch, CallTerm, ConstCond, Diagnostic, EngineRule, FactCond, Let,
+                       Name, NonNegCond, PatternApp, PatternNum, PatternTerm, PatternVar,
+                       Publish, RepCond, RewriteRule, SameCond, SrcSpan, flat_stmts, successors)
 from rop_print import Signatures, decl_lines
 from rop_jit_ops import FACTS, Entry, Rep, fact_implies, op_id
 
@@ -269,6 +271,105 @@ def check_witness(c: Checker, rule: RewriteRule, app: PatternApp, arg: PatternTe
              "condition or the operand's op must state it")
 
 
+# Recognized engine-rule soundness witnesses mapped to whether the witness
+# emits memory reads (memory-reading witnesses may not declare operands_only).
+ENGINE_WITNESSES: dict[str, bool] = {
+    "enumerate_uncounted_pair": True,
+}
+
+# Effects that make a branch successor observable when an engine rule rewrites
+# the branch predicate (a rule that can kill such a branch must carry a witness).
+OBSERVABLE_BRANCH_EFFECTS = frozenset((
+    Effect.releases,
+    Effect.writes,
+    Effect.runs_python,
+    Effect.raises,
+    Effect.switches_frame,
+))
+
+
+def _block_observable_effects(program: Program, block) -> set[str]:
+    found: set[str] = set()
+    for stmt in flat_stmts(block.stmts):
+        if isinstance(stmt, Publish):
+            if stmt.debts:
+                found.add("Publish retire")
+        elif isinstance(stmt, Let):
+            callee_name = stmt.value.callee
+            if callee_name == "own.Close":
+                found.add("own.Close")
+                continue
+            callee = program.externs.get(callee_name) or program.macros.get(callee_name)
+            if callee is not None:
+                effs = callee.contract.effect_set & OBSERVABLE_BRANCH_EFFECTS
+                found.update(e.value for e in effs)
+                if callee.contract.spends:
+                    found.add("spends")
+    if isinstance(block.term, CallTerm):
+        callee = program.externs.get(block.term.callee) or program.macros.get(block.term.callee)
+        if callee is not None:
+            effs = callee.contract.effect_set & OBSERVABLE_BRANCH_EFFECTS
+            found.update(e.value for e in effs)
+            if callee.contract.spends:
+                found.add("spends")
+    return found
+
+
+def _reachable_from(blocks: dict[str, object], start: str) -> set[str]:
+    seen: set[str] = set()
+    todo = [start]
+    while todo:
+        lab = todo.pop()
+        if lab in seen or lab not in blocks:
+            continue
+        seen.add(lab)
+        for succ in successors(blocks[lab].term):
+            if succ not in seen:
+                todo.append(succ)
+    return seen
+
+
+def _branch_exclusive_effects(program: Program, op_name: str) -> list[tuple[str, str, tuple[str, ...]]]:
+    """For every cf.Branch controlled by `op_name` in any arm or macro, return
+    `(definition, target_label, sorted_effects)` for any exclusive branch side
+    that carries observable release/write effects."""
+    hits: list[tuple[str, str, tuple[str, ...]]] = []
+    graphs = [(name, arm.graph) for name, arm in program.arms.items()]
+    graphs.extend((name, arm.graph) for name, arm in program.completions.items())
+    graphs.extend((name, mac.graph) for name, mac in program.macros.items()
+                  if mac.graph is not None)
+    for defn, graph in graphs:
+        blocks = {b.label: b for b in graph.blocks}
+        defined_by_op: set[str] = set()
+        for b in graph.blocks:
+            for stmt in flat_stmts(b.stmts):
+                if isinstance(stmt, Let) and stmt.value.callee == op_name:
+                    defined_by_op.add(stmt.name)
+        if not defined_by_op:
+            continue
+        for b in graph.blocks:
+            t = b.term
+            if not (isinstance(t, Branch) and isinstance(t.cond, Name)
+                    and t.cond.name in defined_by_op):
+                continue
+            true_lab = t.if_true.target.label if t.if_true.target is not None else None
+            false_lab = t.if_false.target.label if t.if_false.target is not None else None
+            if true_lab == false_lab:
+                continue
+            reach_t = _reachable_from(blocks, true_lab) if true_lab is not None else set()
+            reach_f = _reachable_from(blocks, false_lab) if false_lab is not None else set()
+            for side_lab, exclusive in ((true_lab, reach_t - reach_f),
+                                        (false_lab, reach_f - reach_t)):
+                if side_lab is None:
+                    continue
+                effs: set[str] = set()
+                for lab in exclusive:
+                    effs |= _block_observable_effects(program, blocks[lab])
+                if effs:
+                    hits.append((defn, side_lab, tuple(sorted(effs))))
+    return hits
+
+
 def check_engine(c: Checker, rule: EngineRule) -> None:
     if rule.selector in SELECTORS:
         pass
@@ -277,14 +378,36 @@ def check_engine(c: Checker, rule: EngineRule) -> None:
                  f"{', '.join(SELECTORS)})")
     if not C_SYMBOL.fullmatch(rule.symbol):
         c.report(rule.span, rule.name, f"{rule.symbol} is not a C symbol")
-    if rule.constant is None:
-        return
+    if rule.witness is not None:
+        if rule.witness not in ENGINE_WITNESSES:
+            known = ", ".join(sorted(ENGINE_WITNESSES))
+            c.report(rule.span, rule.name, f"unknown engine-rule witness {rule.witness!r} "
+                     f"(known: {known})")
+        elif rule.operands_only and ENGINE_WITNESSES[rule.witness]:
+            c.report(rule.span, rule.name, f"rule with memory-reading witness({rule.witness}) "
+                     "cannot declare operands_only")
     entry = c.entries.get(rule.selector)
-    if entry is None or entry.cases != (Rep.BOOL,):
-        c.report(rule.span, rule.name, "a constant rule names one op with a Bool result")
-    if rule.pass_name != "mandatory":
-        c.report(rule.span, rule.name, "a constant rule is mandatory: a pass mask must not "
-                 "unsettle the branches that rely on it")
+    if rule.constant is not None:
+        if entry is None or entry.cases != (Rep.BOOL,):
+            c.report(rule.span, rule.name, "a constant rule names one op with a Bool result")
+        elif not entry.pure or entry.effects:
+            c.report(rule.span, rule.name, f"a constant rule cannot fold non-pure or "
+                     f"effectful op {rule.selector}")
+        if rule.pass_name != "mandatory":
+            c.report(rule.span, rule.name, "a constant rule is mandatory: a pass mask must not "
+                     "unsettle the branches that rely on it")
+    elif (rule.pass_name == "fold" and rule.selector not in SELECTORS and
+          entry is not None and (not entry.pure or entry.effects)):
+        c.report(rule.span, rule.name, f"a fold rule cannot target non-pure or "
+                 f"effectful op {rule.selector}")
+    if rule.pass_name == "mandatory" and rule.selector not in SELECTORS and entry is not None:
+        hits = _branch_exclusive_effects(c.program, rule.selector)
+        if hits and rule.witness is None:
+            defn, side_lab, effs = hits[0]
+            c.report(rule.span, rule.name,
+                     f"mandatory engine rule on {rule.selector} controls cf.Branch in {defn} "
+                     f"whose successor ^{side_lab} has observable effects ({', '.join(effs)}): "
+                     "declare witness(...)")
 
 
 def check(program: Program) -> tuple[Diagnostic, ...]:

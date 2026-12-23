@@ -19,8 +19,7 @@
 #include "pycore_interpframe.h"     // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_jit.h"             // _PyJIT_OFF
 #include "pycore_lock.h"            // PyMutex
-#include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJIT_REENTRY_PYTHON
-#include "jit_trace_pass.h"  // _PyTracePass_IsResidualPythonCall()
+#include "jit_ir.h"          // _PyJitIR, _PyJit_Ops, _PyJitOp_TransfersCallHomes()
 #include "jit_policy.h"      // _PyJitPolicy_AllowTraceRoot()
 #include "jit_trace_target.h" // _PyTraceTarget_LinkMethodExit()
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
@@ -314,7 +313,8 @@ _PyTracePolicy_ForbidInnerLoopUnroll(PyInterpreterState *interp)
 static int
 is_residual_py_call_op(uint16_t op)
 {
-    if (_PyTracePass_IsResidualPythonCall(op)) {
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (!info->new_frame && _PyJitOp_TransfersCallHomes(op)) {
         return 1;
     }
     switch (op) {
@@ -617,11 +617,7 @@ compute_trace_tier_roi(const _PyTraceLog *log, const _PyJitIR *ir,
         if (info->dead_frame != 0) {
             b->real_frames++;
         }
-        if (op == _PyJIT_OP_call_PushInit ||
-            op == _PyJIT_OP_call_PushPlan ||
-            op == _PyJIT_OP_call_PushPython ||
-            op == _PyJIT_OP_call_PushPythonHeld ||
-            op == _PyJIT_OP_call_PushPythonEx ||
+        if (info->new_frame ||
             op == _PyJIT_OP_frame_Materialize ||
             op == _PyJIT_OP_frame_InitImage)
         {

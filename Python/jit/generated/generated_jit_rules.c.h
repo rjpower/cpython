@@ -3696,7 +3696,7 @@ static const _PyTraceRule _PyTrace_Rules[_PyTRACE_NRULES] = {
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_lt_doubles_self, "lt_doubles_self"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_eq_doubles_self_not_nan, "eq_doubles_self_not_nan"},
     {_PyTRACE_PASS_FOLD, 1, _PyTraceRule_le_doubles_self_not_nan, "le_doubles_self_not_nan"},
-    {0, 1, _PyTraceRule_NoPairRecycling, "no_pair_recycling"},
+    {0, 0, _PyTraceRule_NoPairRecycling, "no_pair_recycling"},
     {_PyTRACE_PASS_CSE, 1, _PyTraceRule_Cse, "cse"},
     {_PyTRACE_PASS_GUARDS, 0, _PyTraceRule_Guard, "guard"},
     {_PyTRACE_PASS_FORWARD, 1, _PyTraceRule_InitField, "init_field"},

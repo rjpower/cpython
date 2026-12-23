@@ -765,7 +765,7 @@ check_pass_ins(pass_check *pc, uint32_t k)
     if (ins->snap != _PyJIT_NO_SNAP && check_snapshot(pc, k) < 0) {
         return -1;
     }
-    if (_PyTracePass_TransfersCallArgs(ins->op)) {
+    if (_PyJitOp_TransfersCallHomes(ins->op)) {
         binder_owners(pc, k);
     }
     if (owner(ir, k)) {

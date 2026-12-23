@@ -399,29 +399,29 @@ old_pinned_by_live_seq(compiler *c, _PyJitRef old, _PyJitRef cur_seq,
 static _PyJitRef
 unpack_old_safe_cond(compiler *c, _PyJitRef old, int n)
 {
-    /* A counted heap PyObject* is non-NULL, in pointer space, and 4-byte
-     * aligned, which rejects PyValue_NULL (0), inline sentinels/nums,
-     * and immortal-tagged pointers (ptr | 1). */
+    /* Normalize PyValue_NULL (0) to 1 (Py_TAG_REFCNT, uncounted) while
+     * leaving every non-null word unchanged, then test val.IsUncounted. */
     _PyJitRef present = emit_node(c, _PyJitB_val_Present(old),
                                   _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef is_obj = emit_node(c, _PyJitB_val_IsObject(old),
+    _PyJitRef is_null = emit_node(
+        c, _PyJitB_arith_Eq(present, konst(c, _PyJIT_REP_BOOL, 0)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef nonnull = emit_node(c, _PyJitB_arith_Or(old, is_null),
+                                  _PyJIT_REP_WORD, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef is_unc = emit_node(c, _PyJitB_val_IsUncounted(nonnull),
                                  _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef in_ptr = emit_node(c, _PyJitB_arith_And(present, is_obj),
-                                 _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef low2 = emit_node(c, _PyJitB_arith_And(konst(c, _PyJIT_REP_I64, 3), old),
-                               _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef aligned = emit_node(c, _PyJitB_arith_Eq(low2, konst(c, _PyJIT_REP_I64, 0)),
-                                  _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
-    _PyJitRef is_counted = emit_node(c, _PyJitB_arith_And(in_ptr, aligned),
-                                     _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
     if (failed(c)) {
         return _PyJIT_NO_REF;
     }
 #ifdef Py_GIL_DISABLED
-    return emit_node(
-        c, _PyJitB_arith_Eq(is_counted, konst(c, _PyJIT_REP_BOOL, 0)),
-        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    return is_unc;
 #else
+    _PyJitRef is_counted = emit_node(
+        c, _PyJitB_arith_Eq(is_unc, konst(c, _PyJIT_REP_BOOL, 0)),
+        _PyJIT_REP_BOOL, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return _PyJIT_NO_REF;
+    }
     _PyJitRef mask = emit_node(
         c, _PyJitB_arith_Sub(konst(c, _PyJIT_REP_I64, 0), is_counted),
         _PyJIT_REP_I64, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
@@ -2370,9 +2370,9 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
     int is_call_family = (family == ROP_FAMILY_Call ||
                           family == ROP_FAMILY_CallKw ||
                           family == ROP_FAMILY_CallEx);
-    int takes_call_temps = 0;
     uint16_t init_nslots = 0;
     int row_op, cont_handler;
+    _PyJitRef native_witness = _PyJIT_NO_REF;
     _PyJitRef args[5];
     int nargs = 0;
     if (is_call_family) {
@@ -2385,7 +2385,6 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
                 return -1;
             }
             row_op = _PyJIT_OP_call_ResidualInit;
-            takes_call_temps = 1;
         }
         else {
             _PyJitRef pt_args[4] = {
@@ -2408,15 +2407,14 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
             {
                 return -1;
             }
+            native_witness = is_py;
             if (family == ROP_FAMILY_CallEx) {
                 row_op = call_mode == _PyTRACE_RESIDUAL_PYTHON
                     ? _PyJIT_OP_call_ResidualPythonEx
                     : _PyJIT_OP_call_NativeExDirect;
-                takes_call_temps = call_mode == _PyTRACE_RESIDUAL_PYTHON;
             }
             else {
                 row_op = _PyJIT_OP_call_ResidualPython;
-                takes_call_temps = 1;
             }
         }
         cont_handler = ROP_HANDLER_Call_BuiltinO;
@@ -2499,6 +2497,12 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
     if (failed(c)) {
         return -1;
     }
+    if (_PyJit_Ops[row_op].nwitness > 0 && native_witness != _PyJIT_NO_REF &&
+        _PyJitIR_Depend(c->ir, z, native_witness, 0) < 0)
+    {
+        return -1;
+    }
+    int takes_call_temps = _PyJitOp_TransfersCallHomes((uint16_t)row_op);
     if (takes_call_temps) {
         /* Residual Python calls moved/retired every temporary callable and
          * argument slot into the child frame before running the callee. */

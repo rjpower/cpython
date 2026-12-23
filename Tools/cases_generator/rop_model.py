@@ -1033,6 +1033,9 @@ class Extern:
     # `virtual(case)`: the case it takes when its frame operand is a trace's
     # virtual frame, which no observer has seen (Python/trace_vframe.c)
     virtual_case: str | None = None
+    # `call_homes(MODE)`: how an Args-taking extern treats caller operand homes
+    # (borrow, transfer, push_init, transfer_init, borrow_retire_error)
+    call_homes: str | None = None
 
 
 def makes_call(x: Extern) -> bool:
@@ -1317,11 +1320,13 @@ class RewriteRule:
 
 @dataclass(frozen=True, slots=True)
 class EngineRule:
-    """`rule NAME in PASS on SELECTOR [operands_only] [true|false] c SYMBOL;`:
-    a rule that is a C function (rop_rules) on the ops the selector names.
-    `true` or `false` declares that, on the one Bool op the selector names,
-    the rule always answers that constant, so a template's branch on the op
-    is settled (rop_templates.settle_source)"""
+    """`rule NAME in PASS on SELECTOR [operands_only] [witness(NAME)]
+    [true|false] c SYMBOL;`: a rule that is a C function (rop_rules) on the
+    ops the selector names.  `true` or `false` declares that, on the one Bool
+    op the selector names, the rule always answers that constant, so a
+    template's branch on the op is settled (rop_templates.settle_source).
+    `witness(NAME)` names the checked soundness witness justifying a mandatory
+    rule that rewrites a predicate guarding an effectful branch."""
     name: str
     pass_name: str
     selector: str
@@ -1329,6 +1334,7 @@ class EngineRule:
     symbol: str
     span: SrcSpan = _span()
     constant: bool | None = None
+    witness: str | None = None
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 

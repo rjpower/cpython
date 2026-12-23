@@ -401,7 +401,7 @@ _PyTracePass_Refcount(_PyTracePass *p)
         const _PyJitIns *ins = &ir->ins[k];
         const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
         moves[k] = nmoves;
-        nmoves += info->dead_frame || _PyTracePass_TransfersCallArgs(ins->op);
+        nmoves += info->dead_frame || _PyJitOp_TransfersCallHomes(ins->op);
         if (info->dead_frame) {
             _PyJitRef f = _PyJitIR_Operands(ir, ins)[info->dead_frame - 1];
             if (f < ir->nins && retired_at[f] == UINT32_MAX) {

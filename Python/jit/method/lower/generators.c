@@ -301,18 +301,16 @@ gen_emit_dec_refcnt_if_gt1(MJBlockEmit *be, _PyJitRef obj_ptr, int32_t fail_bid)
     return gen_emit_dec_refcnt_if_gt1_imm(be, obj_ptr, -1, fail_bid);
 }
 
-/* Return BOOL: PyValue_RefcountOnObject(v) == (v != 0 && (v & Py_OWNED_MASK) == 0). */
+/* Return BOOL: PyValue_RefcountOnObject(v) == !IsNullOrUncounted(v). */
 static _PyJitRef
 gen_emit_is_counted_word(MJBlockEmit *be, _PyJitRef v)
 {
-    _PyJitRef nz = mj_emit_node(be, _PyJitB_val_Present(v), _PyJIT_REP_BOOL);
-    _PyJitRef mask_w = _PyMethodJit_BeConst(
-        be, _PyJIT_REP_WORD, (int64_t)(uint64_t)Py_OWNED_MASK);
-    _PyJitRef tagged = mj_emit_node(be, _PyJitB_arith_And(v, mask_w), _PyJIT_REP_WORD);
-    _PyJitRef untagged = be_cmp_bool(
-        be, _PyJIT_OP_arith_Eq, tagged,
-        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
-    return be_cmp_bool(be, _PyJIT_OP_arith_And, nz, untagged);
+    MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = -1 };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef is_unc = _PyJitEmit_IsNullOrUncounted(&sink, v);
+    return be_cmp_bool(
+        be, _PyJIT_OP_arith_Eq, is_unc,
+        _PyMethodJit_BeConst(be, _PyJIT_REP_BOOL, 0));
 }
 
 static _PyJitRef
@@ -1282,13 +1280,10 @@ gen_emit_return_phase1(MJMethod *m, uint32_t w, MJBlockEmit *be,
         return -1;
     }
     _PyJitRef f_val = mj_load_tpl(be, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
-    _PyJitRef f_unc = mj_emit_node(
-                          be,
-                          _PyJitB_arith_And(f_val, _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, (int64_t)(uint64_t)Py_OWNED_MASK)),
-                          _PyJIT_REP_WORD);
-    if (be_guard_cmp(be, _PyJIT_OP_arith_Ne, f_unc,
-                     _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0),
-                     cold_bid) < 0) {
+    MJIntrinsicSinkCtx sctx = { .be = be, .fallback_bid = cold_bid };
+    _PyJitEmitSink sink = mj_make_intrinsic_sink(&sctx);
+    _PyJitRef f_unc = _PyJitEmit_IsUncounted(&sink, f_val);
+    if (_PyMethodJit_BeEmitGuard(be, f_unc, cold_bid) < 0) {
         return -1;
     }
     mj_store_tpl(be, JIT_TPL_SLOT(1), _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 2));

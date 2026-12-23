@@ -303,6 +303,7 @@ extern call.PushPolyExact(%t: Thread, %f: Frame, %func: O, a: Args, %ce: Obj<Cal
           writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
                  Frame.depth, Frame.previous, Frame.funcobj, Frame.frame_obj))
   spends(a)
+  call_homes(transfer)
   c _PyRop_PushPolyExact as handle
   evidence(
     review: "P8A. pycore_rop_leaves.h: _PyRop_PushPolyExact, same frame initialization as frame.PushExact"
@@ -319,6 +320,7 @@ extern call.PushPolyBoundExact(%t: Thread, %f: Frame, %fn: O, a: Args, %ce: Obj<
                  Frame.depth, Frame.previous, Frame.funcobj, Frame.frame_obj),
           releases(nodrain))
   spends(a)
+  call_homes(transfer)
   c _PyRop_PushPolyBoundExact as handle
   evidence(
     review: "P8A. pycore_rop_leaves.h: _PyRop_PushPolyBoundExact, same frame initialization as"
@@ -413,6 +415,7 @@ extern call.PushInit(%t: Thread, %f: Frame, %cls: B, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes(Frame.*, Thread.*), allocates, raises)
   spends(a)
+  call_homes(push_init)
   c _PyRop_PushInit as pointer_or_raised
   evidence(
     review: "P4. ceval_call.c: _PyRop_PushInit, from _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then"
@@ -432,6 +435,7 @@ extern call.NewGenerator(%t: Thread, %f: Frame, fn: Src, a: Args)
   effects(runs_python, writes, allocates, releases, raises)
   spends(fn, a)
   requires(obj.IsExact(fn, function))
+  call_homes(transfer)
   c _PyRop_NewGenerator as value_or_null
   evidence(
     review: "P4. ceval_call.h: call_new_generator, the old CALL_PY_GENERATOR's _CALL_PY_GENERATOR; the"
@@ -448,6 +452,7 @@ extern call.NewGenerator(%t: Thread, %f: Frame, fn: Src, a: Args)
 extern call.PythonTarget(%t: Thread, %f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
+  ensures(false.call.NativeTarget(fn))
   c _PyRop_PythonTarget as bool
   evidence(
     review: "P4. ceval_call.h: call_expand_method and call_is_python_function, as call_run decides, and"
@@ -460,6 +465,7 @@ extern call.PushPython(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(runs_python, reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   spends(fn, a)
+  call_homes(transfer)
   c _PyRop_PushPython as pointer_or_raised
   evidence(
     review: "P4. ceval_call.h: call_run's Python path: _PyEval_call_bind_positional with a plan of the"
@@ -477,6 +483,8 @@ extern call.PushPython(%t: Thread, %f: Frame, fn: Src, a: Args)
 extern call.Native(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
+  requires(call.NativeTarget(fn))
+  call_homes(borrow)
   c _PyRop_CallNative as value_or_null
   evidence(
     review: "P4. ceval_call.h: call_vector_impl after call_expand_method, as call_run's native path.",
@@ -527,6 +535,7 @@ extern call.Event(%t: Thread, %f: Frame, %at: Site, %fn: B, a: Args)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
+  call_homes(borrow)
   c _PyRop_CallEvent as int_zero_ok
   evidence(
     review: "P4. ceval_call.c: _PyEval_call_monitor with call_first_argument, as call_run does for"
@@ -747,6 +756,7 @@ macro call.IsBuiltinClass(%fn: B)
   -> Bool
   effects(reads(Object.type, Type.flags, Type.vectorcall))
   feedback()
+  test(call.BuiltinClass(fn)) decides
 {
 ^entry:
   %is_object = val.IsObject %fn : Bool
@@ -856,6 +866,7 @@ macro call.IsBuiltinO(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   feedback()
+  test(obj.IsExact(fn, builtin_function))
 {
 ^entry:
   %exact_cf = obj.ExactCFunction %fn : Bool
@@ -1029,6 +1040,8 @@ extern call.Tuple1(%x: B)
 extern call.BuiltinO(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
+  requires(obj.IsExact(fn, builtin_function))
+  call_homes(borrow)
   c _PyRop_CallBuiltinO as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_BUILTIN_O, native_call_builtin_o: the one argument is read in"
@@ -1038,6 +1051,8 @@ extern call.BuiltinO(%t: Thread, %f: Frame, %fn: B, a: Args)
 extern call.BuiltinValues(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
+  requires(obj.IsExact(fn, builtin_function))
+  call_homes(borrow)
   c _PyRop_CallBuiltinValues as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_BUILTIN_FAST and _CALL_BUILTIN_FAST_WITH_KEYWORDS,"
@@ -1047,6 +1062,8 @@ extern call.BuiltinValues(%t: Thread, %f: Frame, %fn: B, a: Args)
 extern call.ClassValues(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
+  requires(call.BuiltinClass(fn))
+  call_homes(borrow)
   c _PyRop_CallClassValues as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_BUILTIN_CLASS, call_class_values.",
@@ -1055,6 +1072,8 @@ extern call.ClassValues(%t: Thread, %f: Frame, %fn: B, a: Args)
 extern call.DescriptorValues(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
+  requires(obj.IsExact(fn, method_descriptor))
+  call_homes(borrow)
   c _PyRop_CallDescriptorValues as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_METHOD_DESCRIPTOR_FAST and _FAST_WITH_KEYWORDS,"
@@ -1806,6 +1825,7 @@ extern call.PythonTargetHeld(%t: Thread, %f: Frame, %fo: O, a: Args)
   cases(python(), native())
   effects(reads)
   borrows(fo)
+  ensures(native.call.NativeTarget(fo))
   c _PyRop_PythonTargetHeld as bool_cases
   evidence(
     review: "2A. ceval_call.h: _PyRop_PythonTarget on the held callable.",
@@ -1815,6 +1835,7 @@ extern call.PushPythonHeld(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   spends(fn, a)
+  call_homes(transfer)
   c _PyRop_PushPythonHeld as pointer_or_raised
   evidence(
     review: "2A. ceval_call.c: _PyRop_PushPython on the held callable.",
@@ -1824,6 +1845,8 @@ extern call.PushPythonHeld(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
 extern call.NativeObservedHeld(%t: Thread, %f: Frame, %at: Site, %fo: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
+  requires(call.NativeTarget(fo), instrumented(at))
+  call_homes(borrow)
   c _PyRop_CallNativeObservedHeld as value_or_null
   evidence(
     review: "2A. ceval_call.c: _PyRop_CallNativeObserved on the held callable.",
@@ -1866,6 +1889,7 @@ extern own.RetireFailedHeldEx(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: E
 extern call.StarTuple(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
+  call_homes(borrow)
   c _PyRop_StarTuple as value_or_null
   evidence(
     review: "2A. ceval_call.c: call_args_tuple (_MAKE_CALLARGS_A_TUPLE), once per call.",
@@ -1878,6 +1902,7 @@ extern call.PushPythonEx(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %tup: O
   effects(runs_python, reads, writes(Frame.*, Thread.*, BindPlan.*, Code.*), allocates, raises)
   feedback(read(entry.func_version), read(entry.plan))
   spends(fn, a)
+  call_homes(transfer)
   c _PyRop_PushPythonEx as pointer_or_raised
   evidence(
     review: "2A. ceval.c: call_run_ex's Python paths (call_bind_tuple, else"
@@ -1890,6 +1915,8 @@ extern call.PushPythonEx(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %tup: O
 extern call.NativeEx(%t: Thread, %f: Frame, %fo: O, %ko: O, %tup: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
+  requires(call.NativeTarget(fo))
+  call_homes(borrow)
   c _PyRop_CallNativeEx as value_or_null
   evidence(
     review: "2A. ceval.c: call_run_ex's _PyValue_Call.",
@@ -1903,6 +1930,7 @@ extern call.EventEx(%t: Thread, %f: Frame, %at: Site, %fo: O, %tup: O, a: Args)
   effects(runs_python, raises, releases)
   borrows(fo)
   requires(instrumented(at))
+  call_homes(borrow)
   c _PyRop_CallEventEx as value_or_null
   evidence(
     review: "2A. ceval.c: call_run_ex's _PyEval_call_monitor.",
@@ -1911,7 +1939,8 @@ extern call.EventEx(%t: Thread, %f: Frame, %at: Site, %fo: O, %tup: O, a: Args)
 extern call.NativeObservedEx(%t: Thread, %f: Frame, %at: Site, %fo: O, %ko: O, %tup: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
-  requires(instrumented(at))
+  requires(call.NativeTarget(fo), instrumented(at))
+  call_homes(borrow)
   c _PyRop_CallNativeObservedEx as value_or_null
   evidence(
     review: "2A. ceval.c: call_run_ex's _PyValue_Call and call_monitor_result; a function or"
@@ -1996,6 +2025,7 @@ extern call.PushPlan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   feedback(read(entry.plan))
   spends(fn, a)
   requires(obj.IsExact(fn, function))
+  call_homes(transfer)
   c _PyRop_PushPlan as pointer_or_raised
   evidence(
     review: "2A. ceval_call.c: _PyEval_call_bind_positional with the site's plan; on its decline, which"
@@ -2009,6 +2039,7 @@ extern call.PushPlan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
 extern call.NotPythonCallable(%fn: B)
   -> Bool
   effects(reads)
+  ensures(true.call.NativeTarget(fn))
   c _PyRop_NotPythonCallable as bool inline
   evidence(
     review: "2A. bytecodes.c: _CHECK_IS_NOT_PY_CALLABLE_KW.",
@@ -2022,6 +2053,7 @@ extern call.PlanGenerator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>
   feedback(read(entry.plan))
   spends(fn, a)
   requires(obj.IsExact(fn, function))
+  call_homes(transfer)
   c _PyRop_PlanGenerator as value_or_null
   evidence(
     review: "2A. ceval_call.h: call_bind_core's generator branch (_PyGen_NewCall, the binding,"
@@ -2128,6 +2160,10 @@ arm py.Call.PlanGenerator split in_place
 ^Failed(%e: Err):
   cf.Raise py.Call.Failed, %e
 ^Vector:
+  %fn_python_target = frame.Use fn : B
+  %python_target = call.PythonTarget %thread, %frame, %fn_python_target, args : Bool
+  cf.Branch %python_target -> miss, ^VectorNative
+^VectorNative:
   %fn_call_native = frame.Use fn : B
   call.Native %thread, %frame, %fn_call_native, args -> ok ^Result, cold err ^NativeFailed
 ^Result(%r: O):
@@ -3142,6 +3178,10 @@ arm py.CallKw.Generator split in_place
 ^Failed(%e: Err):
   cf.Raise py.CallKw.Failed, %e
 ^Vector:
+  %fn_python_target = frame.Use fn : B
+  %python_target = call.PythonTarget %thread, %frame, %fn_python_target, args : Bool
+  cf.Branch %python_target -> miss, ^VectorNative
+^VectorNative:
   %fn_call_native = frame.Use fn : B
   call.Native %thread, %frame, %fn_call_native, args -> ok ^Result, cold err ^NativeFailed
 ^Result(%r: O):
@@ -3582,6 +3622,7 @@ arm py.CallEx.Observed split observes
 extern call.ResidualPython(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  call_homes(transfer)
   c _PyRop_CallResidualPython as value_or_null
   evidence(
     review: "ceval_call.c: _PyRop_CallResidualPython, runs _PyRop_PushPython and evaluates the"
@@ -3593,6 +3634,7 @@ extern call.ResidualPython(%t: Thread, %f: Frame, %fn: B, a: Args)
 extern call.ResidualPythonEx(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  call_homes(transfer)
   c _PyRop_CallResidualPythonEx as value_or_null
   evidence(
     review: "ceval_call.c: _PyRop_CallResidualPythonEx, runs StarTuple, _PyRop_PushPythonEx,"
@@ -3603,6 +3645,7 @@ extern call.ResidualPythonEx(%t: Thread, %f: Frame, %fn: B, a: Args)
 extern call.ResidualInit(%t: Thread, %f: Frame, %cls: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  call_homes(transfer_init)
   c _PyRop_CallResidualInit as value_or_null
   evidence(
     review: "ceval_call.c: _PyRop_CallResidualInit, runs _PyRop_PushInit, evaluates the pushed"
@@ -3614,6 +3657,8 @@ extern call.ResidualInit(%t: Thread, %f: Frame, %cls: B, a: Args)
 extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  requires(call.NativeTarget(fn))
+  call_homes(borrow_retire_error)
   c _PyRop_CallNativeExDirect as value_or_null
   evidence(
     review: "P8A. ceval_call.c: _PyRop_CallNativeExDirect, runs StarTuple and CallNativeEx for a"
@@ -3624,6 +3669,7 @@ extern call.NativeExDirect(%t: Thread, %f: Frame, %fn: B, a: Args)
 extern call.ResidualGetAttr(%f: Frame, %o: B, %n: Name, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  call_homes(borrow_retire_error)
   c _PyRop_ResidualGetAttr as value_or_null
   evidence(
     review: "P8A. ceval_call.c: _PyRop_ResidualGetAttr, runs _PyValue_GetAttr for a residual"
@@ -3634,6 +3680,7 @@ extern call.ResidualGetAttr(%f: Frame, %o: B, %n: Name, a: Args)
 extern call.ResidualGetItem(%f: Frame, %o: B, %k: B, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  call_homes(borrow_retire_error)
   c _PyRop_ResidualGetItem as value_or_null
   evidence(
     review: "P8A. ceval_call.c: _PyRop_ResidualGetItem, runs _PyRop_Subscript for a residual"
@@ -3644,6 +3691,7 @@ extern call.ResidualGetItem(%f: Frame, %o: B, %k: B, a: Args)
 extern call.ResidualBinary(%f: Frame, %x: B, %y: B, %op: I64, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, raises, releases)
+  call_homes(borrow_retire_error)
   c _PyRop_ResidualBinary as value_or_null
   evidence(
     review: "R8. ceval_call.c: _PyRop_ResidualBinary, runs _PyEval_value_binary_op for a residual"

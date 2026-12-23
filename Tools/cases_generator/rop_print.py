@@ -503,6 +503,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         return [f"lower {d.target} {d.op} family {d.family}{tail};"]
     if isinstance(d, EngineRule):
         on = f"on {d.selector}" + (" operands_only" if d.operands_only else "")
+        if d.witness is not None:
+            on += f" witness({d.witness})"
         if d.constant is not None:
             on += " true" if d.constant else " false"
         return [f"rule {d.name} in {d.pass_name} {on} c {d.symbol};"]
@@ -604,6 +606,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines.append("  restartable")
     if d.virtual_case is not None:
         lines.append(f"  virtual({d.virtual_case})")
+    if d.call_homes is not None:
+        lines.append(f"  call_homes({d.call_homes})")
     if d.c is None:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))

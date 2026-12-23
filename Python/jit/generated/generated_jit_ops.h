@@ -836,7 +836,7 @@ typedef struct {
 
 PyAPI_DATA(const _PyJitOpLegality) _PyJit_OpLegality[_PyJIT_OP_COUNT];
 
-/* Compact IR-form legality bitsets (7 x uint64_t = 56 bytes each) */
+/* Compact IR-form legality bitsets (8 x uint64_t = 64 bytes each) */
 #define _PyJIT_OP_WORDS 8
 PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Method[_PyJIT_OP_WORDS];
 PyAPI_DATA(const uint64_t) _PyJit_LegalOps_Trace[_PyJIT_OP_WORDS];

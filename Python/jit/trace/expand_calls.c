@@ -656,6 +656,20 @@ _PyTraceExpand_Op(compiler *c, const _PyJitTplOp *op)
             .snap = _PyJIT_NO_SNAP, .keeper = _PyJIT_NO_REF,
             .field = _PyJitOp_IsFieldOp(op->op) ? op->aux : 0, .imm = imm};
         if (_PyJit_Ops[op->op].pure && !_PyJitOp_IsFieldOp(op->op)) {
+            if ((op->op == _PyJIT_OP_val_IsObject ||
+                 op->op == _PyJIT_OP_val_IsUncounted) &&
+                n >= 1 && !c->w.effect &&
+                !_PyJitFacts_Has(_PyTraceEmit_Facts(c->em), args[0],
+                                 _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT),
+                                 c->ir->nins))
+            {
+                _PyJitRef pres = emit_pure(
+                    c, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL,
+                    _PyJIT_OWN_NONE, 0, 0, &args[0], 1);
+                if (failed(c) || _PyTraceExpand_GuardWith(c, pres, 1, 0) < 0) {
+                    return -1;
+                }
+            }
             _PyJitRef keeper;
             uint8_t own = _PyTraceExpand_OwnOf(c, op->dst, rep, &keeper);
             if (own == _PyJIT_OWN_BORROWED && n && c->ir->ins[args[0]].rep == _PyJIT_REP_PTR) {
@@ -1463,6 +1477,13 @@ trace_dict_val_gc_state(compiler *c, _PyJitRef val_val)
             if (f->operand == root_pos && f->type != 0 &&
                 f->tag != _PyTrace_TAG_INT && f->tag != _PyTrace_TAG_FLOAT)
             {
+                _PyJitRef pres = emit_pure(
+                    c, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL,
+                    _PyJIT_OWN_NONE, 0, 0, &val_val, 1);
+                if (failed(c) ||
+                    _PyTraceExpand_GuardWith(c, pres, 1, 0) < 0) {
+                    break;
+                }
                 _PyJitRef is_obj = emit_pure(
                     c, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL,
                     _PyJIT_OWN_NONE, 0, 0, &val_val, 1);

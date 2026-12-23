@@ -85,6 +85,8 @@ typedef struct _PyJitFacts {
     _PyJitRef *root;          // each value's root
     _PyJitFactRoot *of;       // by root
     uint32_t loop;              // trace.Loop, or UINT32_MAX
+    uint8_t or_guard_n;         // leaves of most recent guarded Bool arith.Or (<= 8)
+    _PyJitRef or_guard[8];
 } _PyJitFacts;
 
 /* An empty analysis of ir, whose instructions Add() takes in order (the
@@ -125,6 +127,13 @@ PyAPI_FUNC(int) _PyJitFacts_Decide(const _PyJitFacts *f, int fact, const void *t
  * its operands' facts: 1, 0, or -1 if unknown (the log compiler's fold, an
  * elided guard's proof) */
 PyAPI_FUNC(int) _PyJitFacts_Test(const _PyJitFacts *f, _PyJitRef cond, uint32_t at);
+
+/* Verify that all non-home `requires(...)` facts of `info` hold on `args`
+ * before position `at`.  Returns 0 on success, -1 with diagnostic in msg. */
+PyAPI_FUNC(int) _PyJitFacts_CheckOperands(const _PyJitFacts *f,
+                                          const _PyJitOpInfo *info,
+                                          const _PyJitRef *args, uint32_t at,
+                                          char *msg, size_t size);
 
 /* The verifier's proofs (Python/jit/ir/api/jit_ir.h, _PyJitIR_VerifyPasses):
  * every row's required facts hold of its operands (in a frame trace: a

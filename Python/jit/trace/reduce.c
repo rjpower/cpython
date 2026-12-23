@@ -626,6 +626,7 @@ _PyTraceReduce_Residual(compiler *c, _PyTraceReduceTarget target)
     if (failed(c) || _PyTraceExpand_GuardWith(c, is_py, 0, 0) < 0) {
         return -1;
     }
+    c->w.residual_native_witness_plus1 = (uint32_t)is_py + 1u;
     return _PyTraceExpand_From(c, target.block);
 }
 

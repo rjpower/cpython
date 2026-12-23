@@ -421,3 +421,27 @@ fact obj.IsType(%o: Obj) {
   %is_type = arith.Ne %subclass, 0 : Bool
   cf.Exit %is_type
 }
+
+// fn is not a direct Python function/bound-method target (call.PythonTarget is
+// false or call.PythonTargetHeld took native), so borrowing caller Args homes
+// across a native vectorcall cannot enter a Python frame with live caller temps.
+fact call.NativeTarget(%fn: B);
+
+// fn is a PyTypeObject with a non-NULL tp_vectorcall (a builtin class)
+fact call.BuiltinClass(%fn: B)
+  implies(val.IsObject(fn)) {
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %fn : Obj
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %vc = obj.LoadField %t, Type.vectorcall : Obj<Raw>
+  %has_vc = arith.Ne %vc, 0 : Bool
+  cf.Exit %has_vc
+^No:
+  cf.Exit false
+}

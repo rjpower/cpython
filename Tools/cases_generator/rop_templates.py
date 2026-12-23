@@ -1369,10 +1369,15 @@ class Builder:
 
     def witness_of(self, f, subjects: list[str], label: str, at: int,
                    preds: Mapping[str, list[str]]) -> tuple[tuple[Arg, int], int] | None:
+        pf_at = self.fg.facts_at((label, (at,)))
+        canon_at = tuple(pf_at.canonical(s) for s in subjects)
+
         def holds(lab: str, j: int) -> bool:
             pf = self.fg.facts_at((lab, (j,)))
-            return FactT(f.fact, f.type_arg,
-                         tuple(pf.canonical(s) for s in subjects)) in pf.facts
+            return (FactT(f.fact, f.type_arg,
+                          tuple(pf.canonical(s) for s in subjects)) in pf.facts
+                    or FactT(f.fact, f.type_arg,
+                             tuple(pf.canonical(s) for s in canon_at)) in pf.facts)
 
         if not holds(label, at):
             return None

@@ -531,26 +531,6 @@ extern int _PyTraceMem_Note(_PyTraceEmitter *em, _PyJitRef k);
  * same access that the field still holds, if the trace knows one */
 extern void _PyTraceMem_OldValue(_PyTraceEmitter *em, _PyJitRef k);
 
-/* True when op is one of the residual Python-call ops that transfer caller
- * argument ownership directly into a child frame. */
-static inline int
-_PyTracePass_IsResidualPythonCall(uint16_t op)
-{
-    return op == _PyJIT_OP_call_ResidualPython ||
-           op == _PyJIT_OP_call_ResidualPythonEx ||
-           op == _PyJIT_OP_call_ResidualInit;
-}
-
-/* True when op transfers caller argument ownership into a child frame (either
- * an inlined frame-allocating call binder or a residual Python call). */
-static inline int
-_PyTracePass_TransfersCallArgs(uint16_t op)
-{
-    const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    return (info->new_frame && info->frame_args) ||
-           _PyTracePass_IsResidualPythonCall(op);
-}
-
 #ifdef __cplusplus
 }
 #endif

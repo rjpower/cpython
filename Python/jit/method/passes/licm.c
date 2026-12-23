@@ -21,6 +21,7 @@
 #include "jit_facts.h"              // _PyJIT_FACT_*
 #include "jit_method.h"
 #include "pycore_object.h"          // _Py_IsImmortal(), _PyRop_ActiveBufferLease
+#include "jit_intrinsic_emit.h"
 #include "jit_ir.h"
 #include "pycore_value.h"
 
@@ -2774,20 +2775,45 @@ mj_licm_scan_mv2d(const MJMethod *m, const MJLicmLoopInfo *li,
     }
 }
 
-/* Guard that a potentially-NULL frame slot holds a present heap object.
- * val.IsObject tests (bits >> 48) == 0, which matches PyValue_NULL (0x0), so
- * val.Present must precede val.IsObject before any val.AsObject / LoadField. */
+typedef struct {
+    MJBlockEmit *be;
+    int32_t bail_bid;
+} MJLicmGuardSinkCtx;
+
+static _PyJitRef
+mj_licm_sink_emit_op(void *ctx, uint16_t op, uint8_t rep, uint16_t field,
+                     int64_t imm, const _PyJitRef *args, int nargs)
+{
+    MJLicmGuardSinkCtx *sc = (MJLicmGuardSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitOp(sc->be, op, rep, field, imm, args, nargs);
+}
+
+static _PyJitRef
+mj_licm_sink_emit_const(void *ctx, uint8_t rep, int64_t val)
+{
+    MJLicmGuardSinkCtx *sc = (MJLicmGuardSinkCtx *)ctx;
+    return _PyMethodJit_BeConst(sc->be, rep, val);
+}
+
+static int
+mj_licm_sink_emit_guard(void *ctx, _PyJitRef cond)
+{
+    MJLicmGuardSinkCtx *sc = (MJLicmGuardSinkCtx *)ctx;
+    return _PyMethodJit_BeEmitGuard(sc->be, cond, sc->bail_bid);
+}
+
+/* Guard that a potentially-NULL frame slot holds a present heap object. */
 static int
 mj_licm_guard_present_object(MJBlockEmit *be, _PyJitRef v, int32_t bail_bid)
 {
-    _PyJitRef pres = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_Present, _PyJIT_REP_BOOL, v);
-    if (_PyMethodJit_BeEmitGuard(be, pres, bail_bid) < 0) {
-        return -1;
-    }
-    _PyJitRef is_o = _PyMethodJit_BeEmitUnary(
-        be, _PyJIT_OP_val_IsObject, _PyJIT_REP_BOOL, v);
-    return _PyMethodJit_BeEmitGuard(be, is_o, bail_bid);
+    MJLicmGuardSinkCtx sc = { .be = be, .bail_bid = bail_bid };
+    _PyJitEmitSink sink = {
+        .ctx = &sc,
+        .emit_op = mj_licm_sink_emit_op,
+        .emit_const = mj_licm_sink_emit_const,
+        .emit_guard = mj_licm_sink_emit_guard,
+    };
+    return _PyJitEmit_GuardObject(&sink, v, NULL);
 }
 
 static int

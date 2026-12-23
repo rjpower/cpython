@@ -199,6 +199,87 @@ word_facts(_PyJitFacts *f, uint32_t k, uint64_t bits)
     word_facts_on(f, (_PyJitRef)k, bits, k);
 }
 
+/* Collect leaves of a Bool arith.Or tree into out[0..cap-1]; returns count or -1
+ * if more than cap leaves exist. */
+static int
+collect_bool_or_leaves(const _PyJitIR *ir, _PyJitRef r, _PyJitRef *out, int n, int cap)
+{
+    if (r < ir->nins && ir->ins[r].op == _PyJIT_OP_arith_Or &&
+        ir->ins[r].rep == _PyJIT_REP_BOOL && ir->ins[r].nargs == 2)
+    {
+        const _PyJitRef *a = _PyJitIR_Operands(ir, &ir->ins[r]);
+        n = collect_bool_or_leaves(ir, a[0], out, n, cap);
+        if (n < 0) {
+            return -1;
+        }
+        return collect_bool_or_leaves(ir, a[1], out, n, cap);
+    }
+    if (n >= cap) {
+        return -1;
+    }
+    out[n++] = r;
+    return n;
+}
+
+/* Extract cond from a masked nonzero constant term:
+ *   arith.And(arith.Sub(Const 0, cond), Const nonzero) (in either And order). */
+static int
+match_poly_mask_term(const _PyJitIR *ir, _PyJitRef r, _PyJitRef *out_cond)
+{
+    if (r >= ir->nins || ir->ins[r].op != _PyJIT_OP_arith_And ||
+        ir->ins[r].nargs != 2)
+    {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, &ir->ins[r]);
+    for (int side = 0; side < 2; side++) {
+        _PyJitRef mref = a[side];
+        _PyJitRef cref = a[1 - side];
+        if (cref >= ir->nins || ir->ins[cref].op != _PyJIT_OP_core_Const ||
+            _PyJitV_core_Const_of(ir, cref).value == 0)
+        {
+            continue;
+        }
+        if (mref < ir->nins && ir->ins[mref].op == _PyJIT_OP_arith_Sub &&
+            ir->ins[mref].nargs == 2)
+        {
+            const _PyJitRef *sa = _PyJitIR_Operands(ir, &ir->ins[mref]);
+            if (sa[0] < ir->nins && ir->ins[sa[0]].op == _PyJIT_OP_core_Const &&
+                _PyJitV_core_Const_of(ir, sa[0]).value == 0)
+            {
+                *out_cond = sa[1];
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Collect conds from a WORD arith.Or tree of masked nonzero constant terms. */
+static int
+collect_poly_select_conds(const _PyJitIR *ir, _PyJitRef r, _PyJitRef *out, int n, int cap)
+{
+    if (r < ir->nins && ir->ins[r].op == _PyJIT_OP_arith_Or &&
+        ir->ins[r].rep == _PyJIT_REP_WORD && ir->ins[r].nargs == 2)
+    {
+        const _PyJitRef *a = _PyJitIR_Operands(ir, &ir->ins[r]);
+        n = collect_poly_select_conds(ir, a[0], out, n, cap);
+        if (n < 0) {
+            return -1;
+        }
+        return collect_poly_select_conds(ir, a[1], out, n, cap);
+    }
+    if (n >= cap) {
+        return -1;
+    }
+    _PyJitRef cond = _PyJIT_NO_REF;
+    if (!match_poly_mask_term(ir, r, &cond)) {
+        return -1;
+    }
+    out[n++] = cond;
+    return n;
+}
+
 /* A guard that cond is true: its truth, its row's test facts, and the
  * facts of the compares that lib/facts.rop defines them by */
 static void
@@ -207,6 +288,10 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
     const _PyJitIR *ir = f->ir;
     establish_truth(f, cond, 1, k);
     const _PyJitIns *c = &ir->ins[cond];
+    if (c->op == _PyJIT_OP_arith_Or && c->rep == _PyJIT_REP_BOOL) {
+        int n = collect_bool_or_leaves(ir, cond, f->or_guard, 0, 8);
+        f->or_guard_n = n > 0 ? (uint8_t)n : 0;
+    }
     const _PyJitOpInfo *info = &_PyJit_Ops[c->op];
     /* A test fact names its operand by position, whatever the row */
     const _PyJitRef *args = _PyJitIR_Operands(ir, c);
@@ -350,6 +435,108 @@ establish_conditional_return_facts(_PyJitFacts *f, const _PyJitIns *ins,
     }
 }
 
+/* Return 1 when a mem.Load64 word reads from a non-maybe pointer field or a
+ * PyTupleObject/PyListObject element buffer whose entries are always Present. */
+static int
+mem_load64_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k)
+{
+    if (ins->rep != _PyJIT_REP_WORD || ins->nargs < 1) {
+        return 0;
+    }
+    const _PyJitIR *ir = f->ir;
+    _PyJitRef base = _PyJitV_mem_Load64_in(ir, ins).base;
+    if (base >= k) {
+        return 0;
+    }
+    const _PyJitIns *bi = &ir->ins[base];
+    if (bi->op == _PyJIT_OP_obj_LoadField &&
+        bi->field < _PyJIT_FIELD_COUNT &&
+        !_PyJit_Fields[bi->field].is_maybe)
+    {
+        return 1;
+    }
+    if (bi->op != _PyJIT_OP_obj_AddressAt) {
+        return 0;
+    }
+    _PyJitV_obj_AddressAt aa = _PyJitV_obj_AddressAt_in(ir, bi);
+    if (aa.obj >= k) {
+        return 0;
+    }
+    const _PyJitIns *ao = &ir->ins[aa.obj];
+    if (ao->op == _PyJIT_OP_obj_LoadField &&
+        ao->field == _PyJIT_FIELD_List_items)
+    {
+        return 1;
+    }
+    return f->of[f->root[aa.obj]].type == (const void *)&PyTuple_Type &&
+           aa.offset < k &&
+           ir->ins[aa.offset].op == _PyJIT_OP_core_Const &&
+           _PyJitV_core_Const_of(ir, aa.offset).value ==
+               _PyJit_Fields[_PyJIT_FIELD_Tuple_items].offset;
+}
+
+/* Return 1 when a word arith.Or is provably non-NULL: either the canonical
+ * non-null normalization arith.Or(x, arith.Eq(val.Present(x), 0)), or a
+ * branchless poly-select whose mask conditions cover the active Bool Or guard. */
+static int
+arith_or_proves_present(const _PyJitFacts *f, const _PyJitIns *ins, uint32_t k)
+{
+    if (ins->rep != _PyJIT_REP_WORD || ins->nargs != 2) {
+        return 0;
+    }
+    const _PyJitIR *ir = f->ir;
+    const _PyJitRef *oa = _PyJitIR_Operands(ir, ins);
+    for (int side = 0; side < 2; side++) {
+        _PyJitRef wref = oa[side];
+        _PyJitRef mref = oa[1 - side];
+        if (mref >= k || ir->ins[mref].op != _PyJIT_OP_arith_Eq ||
+            ir->ins[mref].nargs != 2)
+        {
+            continue;
+        }
+        const _PyJitRef *ea = _PyJitIR_Operands(ir, &ir->ins[mref]);
+        _PyJitRef pref = _PyJIT_NO_REF;
+        if (ea[0] < k && ir->ins[ea[0]].op == _PyJIT_OP_val_Present &&
+            ea[1] < k && ir->ins[ea[1]].op == _PyJIT_OP_core_Const &&
+            _PyJitV_core_Const_of(ir, ea[1]).value == 0)
+        {
+            pref = ea[0];
+        }
+        else if (ea[1] < k && ir->ins[ea[1]].op == _PyJIT_OP_val_Present &&
+                 ea[0] < k && ir->ins[ea[0]].op == _PyJIT_OP_core_Const &&
+                 _PyJitV_core_Const_of(ir, ea[0]).value == 0)
+        {
+            pref = ea[1];
+        }
+        if (pref != _PyJIT_NO_REF &&
+            f->root[_PyJitV_val_Present_of(ir, pref).m] == f->root[wref])
+        {
+            return 1;
+        }
+    }
+    if (f->or_guard_n == 0) {
+        return 0;
+    }
+    _PyJitRef conds[8];
+    int nc = collect_poly_select_conds(ir, (_PyJitRef)k, conds, 0, 8);
+    if (nc < (int)f->or_guard_n) {
+        return 0;
+    }
+    for (uint8_t j = 0; j < f->or_guard_n; j++) {
+        int found = 0;
+        for (int i = 0; i < nc; i++) {
+            if (conds[i] == f->or_guard[j]) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 int
 _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
 {
@@ -435,6 +622,7 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
              * other than int/float keeps that exact type when wrapped as a
              * word; an unknown PyObject* may unbox to an inline int/float. */
             _PyJitRef obj = _PyJitV_val_FromObject_of(ir, k).o;
+            establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
             const _PyJitIns *o = &ir->ins[obj];
             if (_PyJit_Ops[o->op].fresh && _PyJitIR_Case(o) == 0) {
                 establish(f, (_PyJitRef)k, _PyJIT_FACT_COUNTED, NULL, k);
@@ -448,9 +636,53 @@ _PyJitFacts_Add(_PyJitFacts *f, uint32_t k)
             }
             break;
         }
+        case _PyJIT_OP_obj_LoadField:
+            if (ins->rep == _PyJIT_REP_WORD && ins->field < _PyJIT_FIELD_COUNT &&
+                !_PyJit_Fields[ins->field].is_maybe)
+            {
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+            }
+            break;
+        case _PyJIT_OP_mem_Load64:
+            if (mem_load64_proves_present(f, ins, k)) {
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+            }
+            break;
+        case _PyJIT_OP_frame_LoadSlot:
+            /* A frame-slot reload immediately after call.PushInit reads the
+             * newly allocated instance placed in the callable home. */
+            if (ins->rep == _PyJIT_REP_WORD && ins->own == _PyJIT_OWN_OWNED &&
+                k > 0 && _PyJitOp_ReplacesCallableHome(ir->ins[k - 1].op))
+            {
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+            }
+            break;
+        case _PyJIT_OP_arith_And:
+            if (ins->rep == _PyJIT_REP_WORD && ins->nargs == 2) {
+                _PyJitRef cond = _PyJIT_NO_REF;
+                if (match_poly_mask_term(ir, (_PyJitRef)k, &cond) &&
+                    cond < k && _PyJitFacts_Truth(f, cond, k) == 1)
+                {
+                    establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+                }
+            }
+            break;
+        case _PyJIT_OP_arith_Or:
+            if (arith_or_proves_present(f, ins, k)) {
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+            }
+            break;
+        case _PyJIT_OP_trace_Arg:
+            if (ins->rep == _PyJIT_REP_WORD) {
+                establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+            }
+            break;
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     int ncase = (int)_PyJitIR_Case(ins);
+    if (ncase >= 0 && ncase < 8 && (info->nonnull_results & (1u << ncase)) != 0) {
+        establish(f, (_PyJitRef)k, _PyJIT_FACT_PRESENT, NULL, k);
+    }
     /* An ensured fact names its operand by position, whatever the row */
     const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
     for (int i = 0; i < info->nensures; i++) {
@@ -711,6 +943,32 @@ fact_name(_PyJitFactSet set)
     return "?";
 }
 
+int
+_PyJitFacts_CheckOperands(const _PyJitFacts *f, const _PyJitOpInfo *info,
+                          const _PyJitRef *args, uint32_t at,
+                          char *msg, size_t size)
+{
+    for (int i = 0; i < info->nrequires; i++) {
+        if (info->requires[i].home) {
+            /* A fact of a home's value: trace/passes/verify.c tracks what the slot holds */
+            continue;
+        }
+        int fact = info->requires[i].fact;
+        _PyJitRef v = args[info->requires[i].arg];
+        int proved = fact == _PyJIT_FACT_EXACT
+                     ? _PyJitFacts_Type(f, v, at) == info->requires[i].type
+                     : _PyJitFacts_Has(f, v, _PyJIT_FACT_BIT(fact), at);
+        if (!proved) {
+            return fail(msg, size, "%%%u: %s needs %s(%%%u)%s%s, which nothing before it "
+                        "proves", at, info->name, _PyJit_Facts[fact].name, v,
+                        fact == _PyJIT_FACT_EXACT ? " of " : "",
+                        fact == _PyJIT_FACT_EXACT
+                        ? ((PyTypeObject *)info->requires[i].type)->tp_name : "");
+        }
+    }
+    return 0;
+}
+
 static int
 verify_requires(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
 {
@@ -718,25 +976,7 @@ verify_requires(const _PyJitFacts *f, uint32_t k, char *msg, size_t size)
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     /* A required fact names its operand by position, whatever the row */
     const _PyJitRef *args = _PyJitIR_Operands(f->ir, ins);
-    for (int i = 0; i < info->nrequires; i++) {
-        if (info->requires[i].home) {
-            /* A fact of a home's value: _PyJitIR_Verify() tracks what the slot holds */
-            continue;
-        }
-        int fact = info->requires[i].fact;
-        _PyJitRef v = args[info->requires[i].arg];
-        int proved = fact == _PyJIT_FACT_EXACT
-                     ? _PyJitFacts_Type(f, v, k) == info->requires[i].type
-                     : _PyJitFacts_Has(f, v, _PyJIT_FACT_BIT(fact), k);
-        if (!proved) {
-            return fail(msg, size, "%%%u: %s needs %s(%%%u)%s%s, which nothing before it "
-                        "proves", k, info->name, _PyJit_Facts[fact].name, v,
-                        fact == _PyJIT_FACT_EXACT ? " of " : "",
-                        fact == _PyJIT_FACT_EXACT
-                        ? ((PyTypeObject *)info->requires[i].type)->tp_name : "");
-        }
-    }
-    return 0;
+    return _PyJitFacts_CheckOperands(f, info, args, k, msg, size);
 }
 
 /* A phi's facts, which its entry value gave it at the header, hold of its

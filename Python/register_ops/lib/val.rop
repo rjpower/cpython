@@ -108,6 +108,7 @@ pure extern val.AsDouble(%v: B)
 pure extern val.IsObject(%v: B)
   -> Bool
   effects()
+  requires(val.Present(v))
   test(val.IsObject(v)) decides
   c PyValue_IsPointerSpace as bool
   evidence(
@@ -121,6 +122,7 @@ pure extern val.IsObject(%v: B)
 pure extern val.IsUncounted(%v: B)
   -> Bool
   effects()
+  requires(val.Present(v))
   c _PyRop_IsUncounted as bool
   evidence(
     review: "pycore_value.h _PyValue_OwnsCountNotNull: (v.bits & Py_OWNED_MASK) != 0.",

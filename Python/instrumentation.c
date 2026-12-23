@@ -355,6 +355,9 @@ event_dest_offset(PyCodeObject *code, int src_word, int dest_word, int event)
             if (IS_CONDITIONAL_JUMP_OPCODE(opcode) && next_u + oparg <= nunits) {
                 return (next_u + oparg) * (int)sizeof(_Py_CODEUNIT);
             }
+            if (opcode == POP_ITER && next_u <= nunits) {
+                return next_u * (int)sizeof(_Py_CODEUNIT);
+            }
             if (opcode == FOR_ITER) {
                 int dst_u = next_u + oparg;
                 if (dst_u < nunits && _PyOpcode_Deopt[units[dst_u].op.code] == END_FOR) {

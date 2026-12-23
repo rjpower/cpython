@@ -63,8 +63,9 @@ macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
 ^Function:
   %func = obj.As %fn, Function : Obj<Function>
   %want = fb.Load %f, func_version : U32
-  %same = obj.FuncVersionMatches %func, %want : Bool
-  cf.Exit %same
+  obj.FuncVersionMatches %func, %want -> match ^Yes, no ^No
+^Yes:
+  cf.Exit true
 ^No:
   cf.Exit false
 }
@@ -215,8 +216,9 @@ macro obj.MethodVersion(%fn: B, %f: Fb<Call>)
 ^Function:
   %func = obj.As %callee, Function : Obj<Function>
   %want = fb.Load %f, func_version : U32
-  %same = obj.FuncVersionMatches %func, %want : Bool
-  cf.Exit %same
+  obj.FuncVersionMatches %func, %want -> match ^Yes, no ^No
+^Yes:
+  cf.Exit true
 ^No:
   cf.Exit false
 }
@@ -394,8 +396,9 @@ macro obj.InitVersion(%fn: B, %f: Fb<Call>)
   cf.Branch %cached -> ^Cached, ^No
 ^Cached:
   %want = fb.Load %f, func_version : U32
-  %same = obj.FuncVersionMatches %init, %want : Bool
-  cf.Exit %same
+  obj.FuncVersionMatches %init, %want -> match ^Yes, no ^No
+^Yes:
+  cf.Exit true
 ^No:
   cf.Exit false
 }

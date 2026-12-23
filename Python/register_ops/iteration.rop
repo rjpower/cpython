@@ -915,8 +915,9 @@ macro obj.IterGenMethod(%v: B)
   cf.Branch %cached -> ^Cached, ^No
 ^Cached:
   %want = obj.LoadField %heap, HeapType.iter_version : U32
-  %current = obj.FuncVersionMatches %iter, %want : Bool
-  cf.Exit %current
+  obj.FuncVersionMatches %iter, %want -> match ^Yes, no ^No
+^Yes:
+  cf.Exit true
 ^No:
   cf.Exit false
 }

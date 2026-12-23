@@ -122,7 +122,6 @@ IR_OUTLINED_FN(Out_Add_Generic_Framed) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     bool adapt_before_use_add7_both_exact_str;
@@ -247,7 +246,6 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     bool adapt_before_use_add7_both_exact_str;
@@ -333,13 +331,11 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
     rop_Add_Generic_func_version_matches4_Versioned:
     func_version_matches4_version = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
     func_version_matches4_same = (func_version_matches4_version == binary_method_applies3_fw);
-    binary_method_applies3_f_same = func_version_matches4_same;
-    rop_Add_Generic_func_version_matches4_rest:
-    if (binary_method_applies3_f_same) {
-        goto rop_Add_Generic_binary_method_applies3_Space;
+    if (func_version_matches4_same) {
+        goto rop_Add_Generic_func_version_matches4_Yes;
     }
-    goto rop_Add_Generic_binary_method_applies3_No;
-    rop_Add_Generic_binary_method_applies3_Space:
+    goto rop_Add_Generic_func_version_matches4_No;
+    rop_Add_Generic_func_version_matches4_Yes:
     binary_method_applies3_code = ((PyCodeObject *)(((PyFunctionObject *)(binary_method_applies3_method))->func_code));
     binary_method_applies3_framesize = ((PyCodeObject *)(binary_method_applies3_code))->co_framesize;
     binary_method_applies3_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -514,8 +510,7 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
     }
     goto rop_Add_Generic_binary_method_applies3_No;
     rop_Add_Generic_func_version_matches4_No:
-    binary_method_applies3_f_same = false;
-    goto rop_Add_Generic_func_version_matches4_rest;
+    goto rop_Add_Generic_binary_method_applies3_No;
     rop_Add_Generic_Lookup:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -661,7 +656,6 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     bool adapt_before_use_add7_both_exact_str;
@@ -778,7 +772,6 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             PyValue binary_at_origin1_value;
             uint16_t _;
             bool applies;
-            bool binary_method_applies3_f_same;
             bool binary_method_applies3_recursion_budget;
             bool binary_method_applies3_default_eval_frame;
             bool adapt_before_use_add7_both_exact_str;
@@ -864,13 +857,11 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             rop_Add_Generic_func_version_matches4_Versioned:
             func_version_matches4_version = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
             func_version_matches4_same = (func_version_matches4_version == binary_method_applies3_fw);
-            binary_method_applies3_f_same = func_version_matches4_same;
-            rop_Add_Generic_func_version_matches4_rest:
-            if (binary_method_applies3_f_same) {
-                goto rop_Add_Generic_binary_method_applies3_Space;
+            if (func_version_matches4_same) {
+                goto rop_Add_Generic_func_version_matches4_Yes;
             }
-            goto rop_Add_Generic_binary_method_applies3_No;
-            rop_Add_Generic_binary_method_applies3_Space:
+            goto rop_Add_Generic_func_version_matches4_No;
+            rop_Add_Generic_func_version_matches4_Yes:
             binary_method_applies3_code = ((PyCodeObject *)(((PyFunctionObject *)(binary_method_applies3_method))->func_code));
             binary_method_applies3_framesize = ((PyCodeObject *)(binary_method_applies3_code))->co_framesize;
             binary_method_applies3_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -916,8 +907,7 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
             }
             goto rop_Add_Generic_binary_method_applies3_No;
             rop_Add_Generic_func_version_matches4_No:
-            binary_method_applies3_f_same = false;
-            goto rop_Add_Generic_func_version_matches4_rest;
+            goto rop_Add_Generic_binary_method_applies3_No;
             rop_Add_Generic_Lookup:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -7012,7 +7002,6 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
-    bool get_item_frame_ready4_current;
     bool get_item_frame_ready4_is_heap_type;
     bool get_item_frame_claimable3_recursion_budget;
     bool get_item_frame_claimable3_default_eval_frame;
@@ -7104,7 +7093,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample) {
     uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
-    bool get_item_frame_ready4_current;
     bool get_item_frame_ready4_is_heap_type;
     bool get_item_frame_claimable3_recursion_budget;
     bool get_item_frame_claimable3_default_eval_frame;
@@ -7166,13 +7154,11 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample) {
     rop_GetItem_Generic_func_version_matches5_Versioned:
     func_version_matches5_version = ((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_version;
     func_version_matches5_same = (func_version_matches5_version == get_item_frame_ready4_want);
-    get_item_frame_ready4_current = func_version_matches5_same;
-    rop_GetItem_Generic_func_version_matches5_rest:
-    if (get_item_frame_ready4_current) {
-        goto rop_GetItem_Generic_get_item_frame_ready4_Current;
+    if (func_version_matches5_same) {
+        goto rop_GetItem_Generic_func_version_matches5_Yes;
     }
-    goto rop_GetItem_Generic_get_item_frame_ready4_No;
-    rop_GetItem_Generic_get_item_frame_ready4_Current:
+    goto rop_GetItem_Generic_func_version_matches5_No;
+    rop_GetItem_Generic_func_version_matches5_Yes:
     get_item_frame_ready4_code = ((PyCodeObject *)(((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_code));
     get_item_frame_ready4_framesize = ((PyCodeObject *)(get_item_frame_ready4_code))->co_framesize;
     get_item_frame_ready4_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -7293,8 +7279,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample) {
     getitem_frame_claimable = false;
     goto rop_GetItem_Generic_get_item_frame_claimable3_rest;
     rop_GetItem_Generic_func_version_matches5_No:
-    get_item_frame_ready4_current = false;
-    goto rop_GetItem_Generic_func_version_matches5_rest;
     rop_GetItem_Generic_get_item_frame_ready4_No:
     get_item_frame_claimable3_ready = false;
     goto rop_GetItem_Generic_get_item_frame_ready4_rest;
@@ -7413,7 +7397,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     uint16_t _;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable3_ready;
-    bool get_item_frame_ready4_current;
     bool get_item_frame_ready4_is_heap_type;
     bool get_item_frame_claimable3_recursion_budget;
     bool get_item_frame_claimable3_default_eval_frame;
@@ -7498,7 +7481,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             uint16_t _;
             bool getitem_frame_claimable;
             bool get_item_frame_claimable3_ready;
-            bool get_item_frame_ready4_current;
             bool get_item_frame_ready4_is_heap_type;
             bool get_item_frame_claimable3_recursion_budget;
             bool get_item_frame_claimable3_default_eval_frame;
@@ -7560,13 +7542,11 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             rop_GetItem_Generic_func_version_matches5_Versioned:
             func_version_matches5_version = ((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_version;
             func_version_matches5_same = (func_version_matches5_version == get_item_frame_ready4_want);
-            get_item_frame_ready4_current = func_version_matches5_same;
-            rop_GetItem_Generic_func_version_matches5_rest:
-            if (get_item_frame_ready4_current) {
-                goto rop_GetItem_Generic_get_item_frame_ready4_Current;
+            if (func_version_matches5_same) {
+                goto rop_GetItem_Generic_func_version_matches5_Yes;
             }
-            goto rop_GetItem_Generic_get_item_frame_ready4_No;
-            rop_GetItem_Generic_get_item_frame_ready4_Current:
+            goto rop_GetItem_Generic_func_version_matches5_No;
+            rop_GetItem_Generic_func_version_matches5_Yes:
             get_item_frame_ready4_code = ((PyCodeObject *)(((PyFunctionObject *)(get_item_frame_ready4_getitem))->func_code));
             get_item_frame_ready4_framesize = ((PyCodeObject *)(get_item_frame_ready4_code))->co_framesize;
             get_item_frame_ready4_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -7590,8 +7570,6 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
             getitem_frame_claimable = false;
             goto rop_GetItem_Generic_get_item_frame_claimable3_rest;
             rop_GetItem_Generic_func_version_matches5_No:
-            get_item_frame_ready4_current = false;
-            goto rop_GetItem_Generic_func_version_matches5_rest;
             rop_GetItem_Generic_get_item_frame_ready4_No:
             get_item_frame_claimable3_ready = false;
             goto rop_GetItem_Generic_get_item_frame_ready4_rest;
@@ -11289,7 +11267,6 @@ IR_OUTLINED_FN(Out_Binary_Generic_Run) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -11754,7 +11731,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary11_Sample) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -12200,7 +12176,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -12296,13 +12271,11 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     rop_Binary_Generic_func_version_matches4_Versioned:
     func_version_matches4_version = ((PyFunctionObject *)(binary_method_applies3_method))->func_version;
     func_version_matches4_same = (func_version_matches4_version == binary_method_applies3_fw);
-    binary_method_applies3_f_same = func_version_matches4_same;
-    rop_Binary_Generic_func_version_matches4_rest:
-    if (binary_method_applies3_f_same) {
-        goto rop_Binary_Generic_binary_method_applies3_Space;
+    if (func_version_matches4_same) {
+        goto rop_Binary_Generic_func_version_matches4_Yes;
     }
-    goto rop_Binary_Generic_binary_method_applies3_No;
-    rop_Binary_Generic_binary_method_applies3_Space:
+    goto rop_Binary_Generic_func_version_matches4_No;
+    rop_Binary_Generic_func_version_matches4_Yes:
     binary_method_applies3_code = ((PyCodeObject *)(((PyFunctionObject *)(binary_method_applies3_method))->func_code));
     binary_method_applies3_framesize = ((PyCodeObject *)(binary_method_applies3_code))->co_framesize;
     binary_method_applies3_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -12356,8 +12329,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     }
     goto rop_Binary_Generic_binary_method_applies3_No;
     rop_Binary_Generic_func_version_matches4_No:
-    binary_method_applies3_f_same = false;
-    goto rop_Binary_Generic_func_version_matches4_rest;
+    goto rop_Binary_Generic_binary_method_applies3_No;
     rop_Binary_Generic_Lookup:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
@@ -12561,7 +12533,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result7_NaN) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -12767,7 +12738,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Shifted) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -12976,7 +12946,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Overflow) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -13185,7 +13154,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Product) {
     PyValue binary_at_origin1_value;
     uint16_t _;
     bool applies;
-    bool binary_method_applies3_f_same;
     bool binary_method_applies3_recursion_budget;
     bool binary_method_applies3_default_eval_frame;
     PyValue float_result7_z;
@@ -13396,7 +13364,6 @@ IR_OUTLINED_FN(Cold_Binary_Generic_int_binary9_Product) {
             PyValue binary_at_origin1_value;
             uint16_t _;
             bool applies;
-            bool binary_method_applies3_f_same;
             bool binary_method_applies3_recursion_budget;
             bool binary_method_applies3_default_eval_frame;
             PyValue float_result7_z;
@@ -18259,7 +18226,6 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             bool binary_method_applies1_inline_float;
             bool applies;
             uint16_t _;
-            bool binary_method_applies1_f_same;
             bool binary_method_applies1_recursion_budget;
             bool binary_method_applies1_default_eval_frame;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -18339,13 +18305,11 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             rop_Add_PyMethod_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(binary_method_applies1_method))->func_version;
             func_version_matches3_same = (func_version_matches3_version == binary_method_applies1_fw);
-            binary_method_applies1_f_same = func_version_matches3_same;
-            rop_Add_PyMethod_func_version_matches3_rest:
-            if (binary_method_applies1_f_same) {
-                goto rop_Add_PyMethod_binary_method_applies1_Space;
+            if (func_version_matches3_same) {
+                goto rop_Add_PyMethod_func_version_matches3_Yes;
             }
-            goto rop_Add_PyMethod_binary_method_applies1_No;
-            rop_Add_PyMethod_binary_method_applies1_Space:
+            goto rop_Add_PyMethod_func_version_matches3_No;
+            rop_Add_PyMethod_func_version_matches3_Yes:
             binary_method_applies1_code = ((PyCodeObject *)(((PyFunctionObject *)(binary_method_applies1_method))->func_code));
             binary_method_applies1_framesize = ((PyCodeObject *)(binary_method_applies1_code))->co_framesize;
             binary_method_applies1_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -18397,8 +18361,7 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
             }
             goto rop_Add_PyMethod_binary_method_applies1_No;
             rop_Add_PyMethod_func_version_matches3_No:
-            binary_method_applies1_f_same = false;
-            goto rop_Add_PyMethod_func_version_matches3_rest;
+            goto rop_Add_PyMethod_binary_method_applies1_No;
         }
 
 typedef struct __attribute__((__may_alias__)) {
@@ -21461,7 +21424,6 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             bool space;
             _PyInterpreterFrame * c;
             uint16_t _;
-            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_function7_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -21491,9 +21453,12 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Exact_func_version_matches6_Versioned:
             func_version_matches6_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             func_version_matches6_same = (func_version_matches6_version == function_version1_want);
-            function_version1_same = func_version_matches6_same;
-            rop_Call_Exact_func_version_matches6_rest:
-            function_version = function_version1_same;
+            if (func_version_matches6_same) {
+                goto rop_Call_Exact_func_version_matches6_Yes;
+            }
+            goto rop_Call_Exact_func_version_matches6_No;
+            rop_Call_Exact_func_version_matches6_Yes:
+            function_version = true;
             rop_Call_Exact_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -21553,12 +21518,10 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Exact_exact_function7_No:
             function_version1_exact_function = false;
             goto rop_Call_Exact_exact_function7_rest;
+            rop_Call_Exact_func_version_matches6_No:
             rop_Call_Exact_function_version1_No:
             function_version = false;
             goto rop_Call_Exact_function_version1_rest;
-            rop_Call_Exact_func_version_matches6_No:
-            function_version1_same = false;
-            goto rop_Call_Exact_func_version_matches6_rest;
             rop_Call_Exact_exact_positional2_Fixed:
             exact_positional = true;
             goto rop_Call_Exact_exact_positional2_rest;
@@ -21628,7 +21591,6 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             bool space;
             _PyInterpreterFrame * c;
             uint16_t _;
-            bool method_version2_same;
             bool method_version2_exact_function_object;
             bool method_version2_exact_method;
             bool self_absent1_self_present;
@@ -21691,9 +21653,12 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_BoundExact_func_version_matches7_Versioned:
             func_version_matches7_version = ((PyFunctionObject *)(method_version2_func))->func_version;
             func_version_matches7_same = (func_version_matches7_version == method_version2_want);
-            method_version2_same = func_version_matches7_same;
-            rop_Call_BoundExact_func_version_matches7_rest:
-            method_version = method_version2_same;
+            if (func_version_matches7_same) {
+                goto rop_Call_BoundExact_func_version_matches7_Yes;
+            }
+            goto rop_Call_BoundExact_func_version_matches7_No;
+            rop_Call_BoundExact_func_version_matches7_Yes:
+            method_version = true;
             rop_Call_BoundExact_method_version2_rest:
             if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -21759,12 +21724,10 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_BoundExact_exact_method9_No:
             method_version2_exact_method = false;
             goto rop_Call_BoundExact_exact_method9_rest;
+            rop_Call_BoundExact_func_version_matches7_No:
             rop_Call_BoundExact_method_version2_No:
             method_version = false;
             goto rop_Call_BoundExact_method_version2_rest;
-            rop_Call_BoundExact_func_version_matches7_No:
-            method_version2_same = false;
-            goto rop_Call_BoundExact_func_version_matches7_rest;
         }
 
         TARGET(Call_PolyExact) {
@@ -21883,7 +21846,6 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             bool class_version;
             bool init_version;
             bool space;
-            bool init_version4_same;
             bool init_version4_is_heap;
             bool init_version4_is_type;
             bool class_version3_is_type;
@@ -21989,9 +21951,12 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Init_func_version_matches6_Versioned:
             func_version_matches6_version = ((PyFunctionObject *)(init_version4_init))->func_version;
             func_version_matches6_same = (func_version_matches6_version == init_version4_want);
-            init_version4_same = func_version_matches6_same;
-            rop_Call_Init_func_version_matches6_rest:
-            init_version = init_version4_same;
+            if (func_version_matches6_same) {
+                goto rop_Call_Init_func_version_matches6_Yes;
+            }
+            goto rop_Call_Init_func_version_matches6_No;
+            rop_Call_Init_func_version_matches6_Yes:
+            init_version = true;
             rop_Call_Init_init_version4_rest:
             if (Py_UNLIKELY(!(init_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -22031,12 +21996,10 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Init_class_version3_No:
             class_version = false;
             goto rop_Call_Init_class_version3_rest;
+            rop_Call_Init_func_version_matches6_No:
             rop_Call_Init_init_version4_No:
             init_version = false;
             goto rop_Call_Init_init_version4_rest;
-            rop_Call_Init_func_version_matches6_No:
-            init_version4_same = false;
-            goto rop_Call_Init_func_version_matches6_rest;
             rop_Call_Init_Failed:
             PROCESS_ERROR_AT(RAISE, 48, this_instr);
         }
@@ -22075,7 +22038,6 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             PyValue z;
             bool function_version;
             bool exact_positional;
-            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -22105,9 +22067,12 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Generator_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             func_version_matches3_same = (func_version_matches3_version == function_version1_want);
-            function_version1_same = func_version_matches3_same;
-            rop_Call_Generator_func_version_matches3_rest:
-            function_version = function_version1_same;
+            if (func_version_matches3_same) {
+                goto rop_Call_Generator_func_version_matches3_Yes;
+            }
+            goto rop_Call_Generator_func_version_matches3_No;
+            rop_Call_Generator_func_version_matches3_Yes:
+            function_version = true;
             rop_Call_Generator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -22146,12 +22111,10 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
             rop_Call_Generator_exact_function4_No:
             function_version1_exact_function = false;
             goto rop_Call_Generator_exact_function4_rest;
+            rop_Call_Generator_func_version_matches3_No:
             rop_Call_Generator_function_version1_No:
             function_version = false;
             goto rop_Call_Generator_function_version1_rest;
-            rop_Call_Generator_func_version_matches3_No:
-            function_version1_same = false;
-            goto rop_Call_Generator_func_version_matches3_rest;
             rop_Call_Generator_exact_positional2_Fixed:
             exact_positional = true;
             goto rop_Call_Generator_exact_positional2_rest;
@@ -22910,7 +22873,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             _PyInterpreterFrame * c;
             uint16_t _;
             bool function_version;
-            bool function_version2_same;
             bool function_version2_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -22940,9 +22902,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_CallKw_Plan_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             func_version_matches3_same = (func_version_matches3_version == function_version2_want);
-            function_version2_same = func_version_matches3_same;
-            rop_CallKw_Plan_func_version_matches3_rest:
-            function_version = function_version2_same;
+            if (func_version_matches3_same) {
+                goto rop_CallKw_Plan_func_version_matches3_Yes;
+            }
+            goto rop_CallKw_Plan_func_version_matches3_No;
+            rop_CallKw_Plan_func_version_matches3_Yes:
+            function_version = true;
             rop_CallKw_Plan_function_version2_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
@@ -22962,12 +22927,10 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_CallKw_Plan_exact_function4_No:
             function_version2_exact_function = false;
             goto rop_CallKw_Plan_exact_function4_rest;
+            rop_CallKw_Plan_func_version_matches3_No:
             rop_CallKw_Plan_function_version2_No:
             function_version = false;
             goto rop_CallKw_Plan_function_version2_rest;
-            rop_CallKw_Plan_func_version_matches3_No:
-            function_version2_same = false;
-            goto rop_CallKw_Plan_func_version_matches3_rest;
             rop_CallKw_Plan_Failed:
             PROCESS_ERROR_AT(RAISE, 56, this_instr);
         }
@@ -22998,7 +22961,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             _PyInterpreterFrame * c;
             uint16_t _;
             bool function_version;
-            bool function_version2_same;
             bool function_version2_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -23028,9 +22990,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PyGeneral_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             func_version_matches3_same = (func_version_matches3_version == function_version2_want);
-            function_version2_same = func_version_matches3_same;
-            rop_Call_PyGeneral_func_version_matches3_rest:
-            function_version = function_version2_same;
+            if (func_version_matches3_same) {
+                goto rop_Call_PyGeneral_func_version_matches3_Yes;
+            }
+            goto rop_Call_PyGeneral_func_version_matches3_No;
+            rop_Call_PyGeneral_func_version_matches3_Yes:
+            function_version = true;
             rop_Call_PyGeneral_function_version2_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -23050,12 +23015,10 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PyGeneral_exact_function4_No:
             function_version2_exact_function = false;
             goto rop_Call_PyGeneral_exact_function4_rest;
+            rop_Call_PyGeneral_func_version_matches3_No:
             rop_Call_PyGeneral_function_version2_No:
             function_version = false;
             goto rop_Call_PyGeneral_function_version2_rest;
-            rop_Call_PyGeneral_func_version_matches3_No:
-            function_version2_same = false;
-            goto rop_Call_PyGeneral_func_version_matches3_rest;
             rop_Call_PyGeneral_Failed:
             PROCESS_ERROR_AT(RAISE, 46, this_instr);
         }
@@ -23097,7 +23060,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             PyValue r;
             bool function_version;
             bool recursion_budget;
-            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -23127,9 +23089,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PlanGenerator_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             func_version_matches3_same = (func_version_matches3_version == function_version1_want);
-            function_version1_same = func_version_matches3_same;
-            rop_Call_PlanGenerator_func_version_matches3_rest:
-            function_version = function_version1_same;
+            if (func_version_matches3_same) {
+                goto rop_Call_PlanGenerator_func_version_matches3_Yes;
+            }
+            goto rop_Call_PlanGenerator_func_version_matches3_No;
+            rop_Call_PlanGenerator_func_version_matches3_Yes:
+            function_version = true;
             rop_Call_PlanGenerator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -23167,12 +23132,10 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_PlanGenerator_exact_function4_No:
             function_version1_exact_function = false;
             goto rop_Call_PlanGenerator_exact_function4_rest;
+            rop_Call_PlanGenerator_func_version_matches3_No:
             rop_Call_PlanGenerator_function_version1_No:
             function_version = false;
             goto rop_Call_PlanGenerator_function_version1_rest;
-            rop_Call_PlanGenerator_func_version_matches3_No:
-            function_version1_same = false;
-            goto rop_Call_PlanGenerator_func_version_matches3_rest;
             rop_Call_PlanGenerator_Vector:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
@@ -23280,7 +23243,6 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             uint16_t _;
             bool self_absent;
             bool method_version;
-            bool method_version3_same;
             bool method_version3_exact_function_object;
             bool method_version3_exact_method;
             bool self_absent2_self_present;
@@ -23343,9 +23305,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_BoundGeneral_func_version_matches4_Versioned:
             func_version_matches4_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             func_version_matches4_same = (func_version_matches4_version == method_version3_want);
-            method_version3_same = func_version_matches4_same;
-            rop_Call_BoundGeneral_func_version_matches4_rest:
-            method_version = method_version3_same;
+            if (func_version_matches4_same) {
+                goto rop_Call_BoundGeneral_func_version_matches4_Yes;
+            }
+            goto rop_Call_BoundGeneral_func_version_matches4_No;
+            rop_Call_BoundGeneral_func_version_matches4_Yes:
+            method_version = true;
             rop_Call_BoundGeneral_method_version3_rest:
             if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
@@ -23378,12 +23343,10 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             rop_Call_BoundGeneral_exact_method6_No:
             method_version3_exact_method = false;
             goto rop_Call_BoundGeneral_exact_method6_rest;
+            rop_Call_BoundGeneral_func_version_matches4_No:
             rop_Call_BoundGeneral_method_version3_No:
             method_version = false;
             goto rop_Call_BoundGeneral_method_version3_rest;
-            rop_Call_BoundGeneral_func_version_matches4_No:
-            method_version3_same = false;
-            goto rop_Call_BoundGeneral_func_version_matches4_rest;
             rop_Call_BoundGeneral_Created:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
@@ -40947,7 +40910,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             PyValue r;
             bool function_version;
             bool recursion_budget;
-            bool function_version1_same;
             bool function_version1_exact_function;
             fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             exact_function4_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(fn_v));
@@ -40977,9 +40939,12 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_Generator_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(function_version1_func))->func_version;
             func_version_matches3_same = (func_version_matches3_version == function_version1_want);
-            function_version1_same = func_version_matches3_same;
-            rop_CallKw_Generator_func_version_matches3_rest:
-            function_version = function_version1_same;
+            if (func_version_matches3_same) {
+                goto rop_CallKw_Generator_func_version_matches3_Yes;
+            }
+            goto rop_CallKw_Generator_func_version_matches3_No;
+            rop_CallKw_Generator_func_version_matches3_Yes:
+            function_version = true;
             rop_CallKw_Generator_function_version1_rest:
             if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
@@ -41017,12 +40982,10 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_Generator_exact_function4_No:
             function_version1_exact_function = false;
             goto rop_CallKw_Generator_exact_function4_rest;
+            rop_CallKw_Generator_func_version_matches3_No:
             rop_CallKw_Generator_function_version1_No:
             function_version = false;
             goto rop_CallKw_Generator_function_version1_rest;
-            rop_CallKw_Generator_func_version_matches3_No:
-            function_version1_same = false;
-            goto rop_CallKw_Generator_func_version_matches3_rest;
             rop_CallKw_Generator_Vector:
             fn_call_native = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             ret2 = _PyRop_Extern(0, "call.Native", _PyRop_CallNative(tstate, frame, fn_call_native, this_instr));
@@ -41122,7 +41085,6 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             uint16_t _;
             bool self_absent;
             bool method_version;
-            bool method_version3_same;
             bool method_version3_exact_function_object;
             bool method_version3_exact_method;
             bool self_absent2_self_present;
@@ -41185,9 +41147,12 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_BoundMethod_func_version_matches4_Versioned:
             func_version_matches4_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             func_version_matches4_same = (func_version_matches4_version == method_version3_want);
-            method_version3_same = func_version_matches4_same;
-            rop_CallKw_BoundMethod_func_version_matches4_rest:
-            method_version = method_version3_same;
+            if (func_version_matches4_same) {
+                goto rop_CallKw_BoundMethod_func_version_matches4_Yes;
+            }
+            goto rop_CallKw_BoundMethod_func_version_matches4_No;
+            rop_CallKw_BoundMethod_func_version_matches4_Yes:
+            method_version = true;
             rop_CallKw_BoundMethod_method_version3_rest:
             if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
@@ -41213,12 +41178,10 @@ IR_OUTLINED_FN(Cold_Call_DescriptorVarargs_invoke_c_varargs7_Fallback) {
             rop_CallKw_BoundMethod_exact_method6_No:
             method_version3_exact_method = false;
             goto rop_CallKw_BoundMethod_exact_method6_rest;
+            rop_CallKw_BoundMethod_func_version_matches4_No:
             rop_CallKw_BoundMethod_method_version3_No:
             method_version = false;
             goto rop_CallKw_BoundMethod_method_version3_rest;
-            rop_CallKw_BoundMethod_func_version_matches4_No:
-            method_version3_same = false;
-            goto rop_CallKw_BoundMethod_func_version_matches4_rest;
             rop_CallKw_BoundMethod_Failed:
             PROCESS_ERROR_AT(RAISE, 56, this_instr);
         }
@@ -47893,7 +47856,6 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             uint16_t enter_slot;
             bool get_item_frame_ready;
             uint16_t _;
-            bool get_item_frame_ready1_current;
             bool get_item_frame_ready1_is_heap_type;
             obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             get_item_frame_ready1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(obj_v));
@@ -47931,13 +47893,11 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             rop_GetItem_Getitem_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(get_item_frame_ready1_getitem))->func_version;
             func_version_matches3_same = (func_version_matches3_version == get_item_frame_ready1_want);
-            get_item_frame_ready1_current = func_version_matches3_same;
-            rop_GetItem_Getitem_func_version_matches3_rest:
-            if (get_item_frame_ready1_current) {
-                goto rop_GetItem_Getitem_get_item_frame_ready1_Current;
+            if (func_version_matches3_same) {
+                goto rop_GetItem_Getitem_func_version_matches3_Yes;
             }
-            goto rop_GetItem_Getitem_get_item_frame_ready1_No;
-            rop_GetItem_Getitem_get_item_frame_ready1_Current:
+            goto rop_GetItem_Getitem_func_version_matches3_No;
+            rop_GetItem_Getitem_func_version_matches3_Yes:
             get_item_frame_ready1_code = ((PyCodeObject *)(((PyFunctionObject *)(get_item_frame_ready1_getitem))->func_code));
             get_item_frame_ready1_framesize = ((PyCodeObject *)(get_item_frame_ready1_code))->co_framesize;
             get_item_frame_ready1_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -47961,8 +47921,6 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
             _ = enter_slot;
             ROP_ENTER(c);
             rop_GetItem_Getitem_func_version_matches3_No:
-            get_item_frame_ready1_current = false;
-            goto rop_GetItem_Getitem_func_version_matches3_rest;
             rop_GetItem_Getitem_get_item_frame_ready1_No:
             get_item_frame_ready = false;
             goto rop_GetItem_Getitem_get_item_frame_ready1_rest;
@@ -52163,7 +52121,6 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     _PyRopSrcs srcs2;
     PyValue g;
     bool iter_gen_method;
-    bool iter_gen_method1_current;
     bool iter_gen_method1_is_heap_type;
     goto rop_IterOpen_GenMethod_Failed;
     rop_IterOpen_GenMethod_Failed:
@@ -52206,7 +52163,6 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             _PyRopSrcs srcs2;
             PyValue g;
             bool iter_gen_method;
-            bool iter_gen_method1_current;
             bool iter_gen_method1_is_heap_type;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             iter_gen_method1_is_object = _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "val.IsObject", PyValue_IsPointerSpace(v));
@@ -52244,9 +52200,12 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             rop_IterOpen_GenMethod_func_version_matches2_Versioned:
             func_version_matches2_version = ((PyFunctionObject *)(iter_gen_method1_iter))->func_version;
             func_version_matches2_same = (func_version_matches2_version == iter_gen_method1_want);
-            iter_gen_method1_current = func_version_matches2_same;
-            rop_IterOpen_GenMethod_func_version_matches2_rest:
-            iter_gen_method = iter_gen_method1_current;
+            if (func_version_matches2_same) {
+                goto rop_IterOpen_GenMethod_func_version_matches2_Yes;
+            }
+            goto rop_IterOpen_GenMethod_func_version_matches2_No;
+            rop_IterOpen_GenMethod_func_version_matches2_Yes:
+            iter_gen_method = true;
             rop_IterOpen_GenMethod_iter_gen_method1_rest:
             if (Py_UNLIKELY(!(iter_gen_method))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
@@ -52285,12 +52244,10 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
             ROP_TAIL_PARK(old_pair_cursor);
             rop_IterOpen_GenMethod_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
+            rop_IterOpen_GenMethod_func_version_matches2_No:
             rop_IterOpen_GenMethod_iter_gen_method1_No:
             iter_gen_method = false;
             goto rop_IterOpen_GenMethod_iter_gen_method1_rest;
-            rop_IterOpen_GenMethod_func_version_matches2_No:
-            iter_gen_method1_current = false;
-            goto rop_IterOpen_GenMethod_func_version_matches2_rest;
             rop_IterOpen_GenMethod_Failed:
             IR_OUTLINE_GOTO(Cold_IterOpen_GenMethod_Failed);
         }
@@ -60883,7 +60840,6 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             bool binary_method_applies1_inline_float;
             bool applies;
             uint16_t _;
-            bool binary_method_applies1_f_same;
             bool binary_method_applies1_recursion_budget;
             bool binary_method_applies1_default_eval_frame;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -60963,13 +60919,11 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             rop_Binary_PyMethod_func_version_matches3_Versioned:
             func_version_matches3_version = ((PyFunctionObject *)(binary_method_applies1_method))->func_version;
             func_version_matches3_same = (func_version_matches3_version == binary_method_applies1_fw);
-            binary_method_applies1_f_same = func_version_matches3_same;
-            rop_Binary_PyMethod_func_version_matches3_rest:
-            if (binary_method_applies1_f_same) {
-                goto rop_Binary_PyMethod_binary_method_applies1_Space;
+            if (func_version_matches3_same) {
+                goto rop_Binary_PyMethod_func_version_matches3_Yes;
             }
-            goto rop_Binary_PyMethod_binary_method_applies1_No;
-            rop_Binary_PyMethod_binary_method_applies1_Space:
+            goto rop_Binary_PyMethod_func_version_matches3_No;
+            rop_Binary_PyMethod_func_version_matches3_Yes:
             binary_method_applies1_code = ((PyCodeObject *)(((PyFunctionObject *)(binary_method_applies1_method))->func_code));
             binary_method_applies1_framesize = ((PyCodeObject *)(binary_method_applies1_code))->co_framesize;
             binary_method_applies1_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -61021,8 +60975,7 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
             }
             goto rop_Binary_PyMethod_binary_method_applies1_No;
             rop_Binary_PyMethod_func_version_matches3_No:
-            binary_method_applies1_f_same = false;
-            goto rop_Binary_PyMethod_func_version_matches3_rest;
+            goto rop_Binary_PyMethod_binary_method_applies1_No;
         }
 
 typedef struct __attribute__((__may_alias__)) {

@@ -200,8 +200,7 @@ macro obj.GetItemFrameReady(%t: Thread, %o: B)
   cf.Branch %cached -> ^Cached, ^No
 ^Cached:
   %want = obj.LoadField %heap, HeapType.getitem_version : U32
-  %current = obj.FuncVersionMatches %getitem, %want : Bool
-  cf.Branch %current -> ^Current, ^No
+  obj.FuncVersionMatches %getitem, %want -> match ^Current, no ^No
 ^Current:
   %code = obj.LoadField %getitem, Function.code : Obj<Code>
   %framesize = obj.LoadField %code, Code.framesize : I32

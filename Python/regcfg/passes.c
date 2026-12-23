@@ -195,7 +195,8 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
                 for (int p = 0; p < npend; p++) {
                     _PyRegOp *load = pend[p].load;
                     int v = pend[p].reg;
-                    if (_PyRegCfg_OpCold(cfg, load)->loc.lineno != cfg->op_cold[i].loc.lineno) {
+                    if (_PyRegCfg_OpCold(cfg, load)->loc.lineno != cfg->op_cold[i].loc.lineno ||
+                        load->except != op->except) {
                         continue;
                     }
                     int uses = reads_count(cfg, op, v);
@@ -695,7 +696,8 @@ find_const_folds(_PyRegCfg *cfg, PyObject *consts, const_fold *folds_buf,
                 for (int p = 0; p < npend; p++) {
                     _PyRegOp *load = pend[p].load;
                     int v = pend[p].reg;
-                    if (_PyRegCfg_OpCold(cfg, load)->loc.lineno != cfg->op_cold[i].loc.lineno) {
+                    if (_PyRegCfg_OpCold(cfg, load)->loc.lineno != cfg->op_cold[i].loc.lineno ||
+                        load->except != op->except) {
                         continue;
                     }
                     int uses = reads_count(cfg, op, v);

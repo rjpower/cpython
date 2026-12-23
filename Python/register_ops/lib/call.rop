@@ -93,9 +93,11 @@ extern frame.PushBinary(%t: Thread, %f: Frame, %fb: Fb<Binary>, %a: B, %b: B)
 
 // A function's version matches a cached version, and the cached version is
 // valid (>= FUNC_VERSION_FIRST_VALID == 2, rejecting both FUNC_VERSION_UNSET
-// == 0 and FUNC_VERSION_CLEARED == 1).
+// == 0 and FUNC_VERSION_CLEARED == 1).  Uses cases() so callers inside
+// multi-exit macros branch directly to their own miss block without an
+// intermediate Bool join that would obscure trace-template settlement.
 macro obj.FuncVersionMatches(%func: Obj<Function>, %want: U32)
-  -> Bool
+  cases(match(), no())
   effects(reads(Function.version))
   feedback()
 {
@@ -105,9 +107,11 @@ macro obj.FuncVersionMatches(%func: Obj<Function>, %want: U32)
 ^Versioned:
   %version = obj.LoadField %func, Function.version : U32
   %same = arith.Eq %version, %want : Bool
-  cf.Exit %same
+  cf.Branch %same -> ^Yes, ^No
+^Yes:
+  cf.Exit match
 ^No:
-  cf.Exit false
+  cf.Exit no
 }
 
 // The guards of the PyMethod arms: no PEP 523 hook, a unit of the recursion
@@ -172,8 +176,7 @@ macro obj.BinaryMethodApplies(%t: Thread, %fr: Frame, %f: Fb<Binary>, %a: B, %b:
 ^Method:
   %method = fb.Load %f, method : Obj<Function>
   %fw = fb.Load %f, func_version : U32
-  %f_same = obj.FuncVersionMatches %method, %fw : Bool
-  cf.Branch %f_same -> ^Space, ^No
+  obj.FuncVersionMatches %method, %fw -> match ^Space, no ^No
 ^Space:
   %code = obj.LoadField %method, Function.code : Obj<Code>
   %framesize = obj.LoadField %code, Code.framesize : I32

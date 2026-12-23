@@ -36,8 +36,10 @@ class SemanticReaderTests(unittest.TestCase):
         def target(flag):
             try:
                 if flag:
-                    return "taken"
-                return "not-taken"
+                    value = "taken"
+                else:
+                    value = "not-taken"
+                return value
             except Marker:
                 return "handled"
 

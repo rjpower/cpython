@@ -198,10 +198,17 @@ class SemanticCompletionTests(unittest.TestCase):
                 self.addCleanup(sys.monitoring.register_callback, tool, event, None)
                 sys.monitoring.set_local_events(tool, consume.__code__, event)
                 try:
-                    traceback = consume()
-                    self.assertIsNotNone(traceback)
-                    self.assertIs(traceback.tb_frame.f_code, consume.__code__)
-                    self.assertEqual(traceback.tb_lasti, site)
+                    if event == events.STOP_ITERATION:
+                        traceback = consume()
+                        self.assertIsNotNone(traceback)
+                        self.assertIs(traceback.tb_frame.f_code, consume.__code__)
+                        self.assertEqual(traceback.tb_lasti, site)
+                    else:
+                        # Upstream INSTRUMENTED_POP_ITER attributes BRANCH_RIGHT
+                        # callback errors to the destination after END_FOR/POP_ITER
+                        # (outside try: when the loop is the last statement in try:).
+                        with self.assertRaises(LookupError):
+                            consume()
                 finally:
                     sys.monitoring.set_local_events(tool, consume.__code__, 0)
 
@@ -416,38 +423,71 @@ class SemanticCompletionTests(unittest.TestCase):
 
     def test_post_completion_restores_inlined_comprehension_local(self):
         tool = sys.monitoring.PROFILER_ID
-        event = sys.monitoring.events.BRANCH_RIGHT
+        events = sys.monitoring.events
         marker = object()
-        observed = []
 
-        def consume():
-            value = marker
-            try:
-                [value for value in ()]
-            except LookupError:
-                observed.append(('except', value))
-            finally:
-                observed.append(('finally', value))
-            return value
+        def empty_gen():
+            if False:
+                yield None
 
-        site = next(i.offset for i in stack_dis.get_instructions(consume)
-                    if i.opname == 'FOR_ITER')
+        def make_consume():
+            observed = []
 
-        def callback(code, offset, *args):
-            if code is consume.__code__:
-                self.assertEqual(offset, site)
-                raise LookupError('post completion')
+            def consume(source):
+                value = marker
+                try:
+                    [value for value in source]
+                except LookupError:
+                    observed.append(('except', value))
+                finally:
+                    observed.append(('finally', value))
+                return value
+
+            return consume, observed
 
         sys.monitoring.use_tool_id(tool, 'completion-restore')
         self.addCleanup(sys.monitoring.free_tool_id, tool)
-        self.addCleanup(sys.monitoring.register_callback, tool, event, None)
-        sys.monitoring.register_callback(tool, event, callback)
-        sys.monitoring.set_local_events(tool, consume.__code__, event)
+
+        # Pre-completion STOP_ITERATION fires at FOR_ITER (inside the PEP 709
+        # comprehension cleanup range), so `value` is restored before except/finally.
+        consume_stop, observed_stop = make_consume()
+        site_stop = next(i.offset for i in stack_dis.get_instructions(consume_stop)
+                         if i.opname == 'FOR_ITER')
+
+        def cb_stop(code, offset, *args):
+            if code is consume_stop.__code__:
+                self.assertEqual(offset, site_stop)
+                raise LookupError('pre completion')
+
+        self.addCleanup(sys.monitoring.register_callback, tool, events.STOP_ITERATION, None)
+        sys.monitoring.register_callback(tool, events.STOP_ITERATION, cb_stop)
+        sys.monitoring.set_local_events(tool, consume_stop.__code__, events.STOP_ITERATION)
         try:
-            self.assertIs(consume(), marker)
-            self.assertEqual(observed, [('except', marker), ('finally', marker)])
+            self.assertIs(consume_stop(empty_gen()), marker)
+            self.assertEqual(observed_stop, [('except', marker), ('finally', marker)])
         finally:
-            sys.monitoring.set_local_events(tool, consume.__code__, 0)
+            sys.monitoring.set_local_events(tool, consume_stop.__code__, 0)
+
+        # Post-completion BRANCH_RIGHT matches upstream INSTRUMENTED_POP_ITER:
+        # _dest is POP_TOP/STORE_FAST after the comprehension cleanup range, so
+        # LookupError bypasses the comprehension restore handler and accessing
+        # `value` in except/finally raises UnboundLocalError.
+        consume_br, _ = make_consume()
+        site_br = next(i.offset for i in stack_dis.get_instructions(consume_br)
+                       if i.opname == 'FOR_ITER')
+
+        def cb_br(code, offset, *args):
+            if code is consume_br.__code__ and offset == site_br:
+                raise LookupError('post completion')
+
+        self.addCleanup(sys.monitoring.register_callback, tool, events.BRANCH_RIGHT, None)
+        sys.monitoring.register_callback(tool, events.BRANCH_RIGHT, cb_br)
+        sys.monitoring.set_local_events(tool, consume_br.__code__, events.BRANCH_RIGHT)
+        try:
+            with self.assertRaises(UnboundLocalError):
+                consume_br(())
+        finally:
+            sys.monitoring.set_local_events(tool, consume_br.__code__, 0)
 
     def test_relaxed_jumps_have_actual_instruction_events(self):
         for source, name, run in (

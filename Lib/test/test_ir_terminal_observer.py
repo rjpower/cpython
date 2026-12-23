@@ -129,7 +129,15 @@ class TerminalObserverTests(unittest.TestCase):
                     mon.register_callback(tool, event, branch)
                     mon.set_local_events(tool, consume.__code__, event)
                     for _ in range(3):
-                        self.assertEqual(consume(), "caught")
+                        if truth:
+                            # Upstream INSTRUMENTED_JUMP attributes a taken
+                            # POP_JUMP_IF_TRUE callback error to its destination
+                            # (RETURN_VALUE, outside try:).  Resource must still
+                            # be released on unwind.
+                            with self.assertRaises(HookError):
+                                consume()
+                        else:
+                            self.assertEqual(consume(), "caught")
                 finally:
                     mon.set_local_events(tool, consume.__code__, 0)
                     mon.register_callback(tool, event, None)

@@ -1337,14 +1337,68 @@ _PyRop_ResumeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return 0;
 }
 
+/* ---- Python/register_ops/iteration.rop ---- */
+
+/* Late monitoring check on Python-reentrant ForIter exhaustion: if the step
+ * dynamically armed STOP_ITERATION / BRANCH_RIGHT on this site before
+ * exhausting, fire those events before the arm retires the iterator pair.
+ * Consumes and closes `value` on every path. */
+Py_NO_INLINE int
+_PyRop_ForIterLateExit(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *site, PyValueBorrow receiver, PyValue value)
+{
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    if (!Py_UNLIKELY(exec->observe != NULL &&
+                     (_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_EVENTS) != 0))
+    {
+        PyValue_XCLOSE(value);
+        return 0;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(*site));
+    _PyInstr *next = site + 1 + _PyIR_FormatDistance(fmt, *site);
+    frame->instr_ptr = site;
+    frame->return_pc = next;
+    int stop_res = _PyIR_ObserveStopIteration(
+        tstate, frame, site, next, receiver, PyValue_Borrow(value));
+    PyObject *error = stop_res < 0 ? PyErr_GetRaisedException() : NULL;
+    PyValue_XCLOSE(value);
+    if (stop_res < 0) {
+        PyErr_SetRaisedException(error);
+        return -1;
+    }
+    if (stop_res > 0) {
+        frame->return_pc = frame->instr_ptr;
+        return 1;
+    }
+    _PyIRObserverResult br = _PyIR_ObserveCommittedBranch(
+        tstate, frame, site, site, next,
+        PY_MONITORING_EVENT_BRANCH_RIGHT, _PyIR_EDGE_TAKEN);
+    if (br.status < 0) {
+        PyObject *exc = PyErr_GetRaisedException();
+        frame->instr_ptr = br.next;
+        PyErr_SetRaisedException(exc);
+        return -1;
+    }
+    if (br.status > 0) {
+        frame->return_pc = br.next;
+        return 1;
+    }
+    _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
+    if (act != NULL) {
+        act->foriter_late_observed_frame = frame;
+        act->foriter_late_observed_site = site;
+    }
+    return 0;
+}
+
 /* ---- Python/register_ops/suspend.rop ---- */
 
 /* The row of Yield.Observed and YieldFrom.Observed: the PY_YIELD event, which
- * fires before the generator suspends.  The value stays in its home, which
- * the callback may not reach: a count of it is held across the call.  A
- * callback that moves the frame leaves the word to run in frame->return_pc,
- * where the redirect exit goes on. */
-Py_NO_INLINE int
+ * fires before the generator suspends.  The yielded value is snapshotted before
+ * the callback runs and returned on ok (status 0) so mutating frame.f_locals
+ * inside PY_YIELD cannot corrupt what gets yielded.  On redirect (status 1) or
+ * error (status -1), the snapshot is closed and the home stays intact. */
+Py_NO_INLINE _PyStatusValue
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *site, PyValueBorrow value)
 {
@@ -1353,16 +1407,19 @@ _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     int err = _Py_call_instrumentation_arg(
         tstate, PY_MONITORING_EVENT_PY_YIELD, frame, site,
         PyValue_Borrow(val));
-    PyValue_CLOSE(val);
     if (err) {
-        return -1;
+        PyObject *exc = PyErr_GetRaisedException();
+        PyValue_CLOSE(val);
+        PyErr_SetRaisedException(exc);
+        return (_PyStatusValue){-1, PyValue_NULL};
     }
     uint64_t after_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
     if (frame->instr_ptr != site || after_gen != before_gen) {
+        PyValue_CLOSE(val);
         frame->return_pc = frame->instr_ptr;
-        return 1;
+        return (_PyStatusValue){1, PyValue_NULL};
     }
-    return 0;
+    return (_PyStatusValue){0, val};
 }
 
 /* Send.Virtual: the next item of an index-protocol receiver, the step of

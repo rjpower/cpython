@@ -79,6 +79,9 @@ typedef struct _PyEvalActivation {
      * This storage also covers failure to allocate an observer frame object. */
     _PyInterpreterFrame *source_error_frame;
     _PyExceptionHandler source_error_handler;
+    int source_error_offset;
+    _PyInterpreterFrame *foriter_late_observed_frame;
+    _PyInstr *foriter_late_observed_site;
     const _PyIRObserverSpec *observer_context;
     /* Why a step returned no next word (_PyIRTransfer), and what its caller
      * needs to go on.  It is written on those exits only and read
@@ -157,10 +160,12 @@ _PyEval_UnlinkActivation(_PyThreadStateImpl *tstate_impl,
  * fiber/greenlet). */
 extern bool _PyEval_HasSuspendedActivations(PyInterpreterState *interp);
 
-/* Retain a failed source event's handler recipe across cleanup reentry. */
+/* Retain a failed source event's handler recipe (and optional destination
+ * bytecode offset for RAISE/PY_UNWIND monitoring) across cleanup reentry. */
 extern void _PyEval_RecordSourceError(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame,
-                                    _PyExceptionHandler handler);
+                                    _PyExceptionHandler handler,
+                                    int event_offset);
 
 // Helper to look up a builtin object
 // Export for 'array' shared extension

@@ -1084,9 +1084,11 @@ _PyFrameJump_BindStoppedState(PyFrameObject *self, _PyFrameJumpAnalysis *analysi
             origins[homes.home[k] - analysis->nl] = 0;
         }
     }
-    /* This permission cancels expression inputs, not active binding or
-     * exception protocols. Existing PRE/neutral adapters keep their proofs. */
-    if (context != 0) {
+    /* Post-edge context must be unambiguous (context >= 0); active except
+     * chains (context > 0) remain eligible because origins[] already cleared
+     * any consumed old_cut[] homes and _PyFrameJump_Plan verifies every
+     * preserved/restored exception slot against origins[]. */
+    if (context < 0) {
         return 0;
     }
     phase->context = context;
@@ -2309,18 +2311,18 @@ _PyFrameJump_Plan(_PyInterpreterFrame *frame, int current, int target,
     memset(plan->preserve, 0, plan->stride * sizeof(uint64_t));
     plan->nrestores = 0;
     int context = phase.context;
+    int target_ctx = analysis->context[target];
     if (phase.kind == _PY_FRAME_JUMP_COMMITTED &&
-        (context != 0 || !analysis->safe[target]))
+        target_ctx == 0 && !analysis->safe[target])
     {
         /* A pre-site survivor slice cannot prove an already consumed input. */
         return 0;
     }
     bool can_cancel = phase.pc == current &&
         (phase.kind == _PY_FRAME_JUMP_PRE_WORD ||
-         (committed && context == 0 && analysis->safe[target]));
+         (committed && (target_ctx > 0 || analysis->safe[target])));
     /* Other targets retain the existing strict recipes; the new committed
      * permission does not reconstruct their required protocol roots. */
-    int target_ctx = analysis->context[target];
     if (context < 0 || target_ctx < 0 ||
         !register_context_chain(analysis, context, -1) ||
         !register_context_chain(analysis, target_ctx, -1))

@@ -719,6 +719,10 @@ PYJIT_EXTERN(void)
 _PyRop_CloseCompletedReceiver(PyValue receiver);
 
 Py_NO_INLINE PyAPI_FUNC(int)
+_PyRop_ForIterLateExit(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *site, PyValueBorrow receiver, PyValue value);
+
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_YieldEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *site, PyValueBorrow value);
 PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);

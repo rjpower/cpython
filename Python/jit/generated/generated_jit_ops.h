@@ -282,6 +282,7 @@ typedef enum {
     _PyJIT_OP_obj_RefillPair,
     _PyJIT_OP_obj_ValidateGenMethod,
     _PyJIT_OP_obj_NewIterGenerator,
+    _PyJIT_OP_frame_ForIterLateExit,
     _PyJIT_OP_own_CloseCompletedReceiver,
     _PyJIT_OP_arith_SameBool,
     _PyJIT_OP_arith_FoldFromEnd,

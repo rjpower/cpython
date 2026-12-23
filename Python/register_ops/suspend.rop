@@ -155,6 +155,11 @@ point py.Yield.Resumed(current, next_head, clear) keep() spent(value) defs(resum
 
 point py.YieldFrom.Resumed(current, next_head, clear) keep() spent(value) defs(resume);
 
+// Snapshot taken before PY_YIELD: retire a non-local value home before suspending
+point py.Yield.Retire(current, site, clear) keep() spent(value) defs();
+
+point py.YieldFrom.Retire(current, site, clear) keep() spent(value) defs();
+
 // The PY_YIELD callback raised: the generator has not suspended, the value
 // stays in its home
 point py.Yield.EventFailed(current, site, pending) keep(value) spent() defs();
@@ -162,18 +167,20 @@ point py.Yield.EventFailed(current, site, pending) keep(value) spent() defs();
 point py.YieldFrom.EventFailed(current, site, pending) keep(value) spent() defs();
 
 // The PY_YIELD event of an observed yield, which fires before the generator
-// suspends.  A callback may raise, or move the frame, whose return_pc then
-// names the word to run.  The value stays in its home.
+// suspends.  The yielded value is snapshotted before the callback runs so
+// mutating frame.f_locals inside PY_YIELD cannot corrupt what gets yielded.
+// A callback may raise, or move the frame, whose return_pc then names the
+// word to run; on those paths the snapshot is closed and the home stays intact.
 extern frame.YieldEvent(%t: Thread, %f: Frame, %at: Site, %v: B)
-  cases(ok(), moved(%r: Route), err(%e: Err))
-  effects(runs_python, raises)
+  cases(ok(%w: O), moved(%r: Route), err(%e: Err))
+  effects(runs_python, raises, releases)
   requires(instrumented(at))
-  c _PyRop_YieldEvent as int_redirect
+  c _PyRop_YieldEvent as value_redirect
   evidence(
-    review: "ceval_leaves.c _PyRop_YieldEvent: bytecodes.c _YIELD_VALUE_EVENT, the"
+    review: "rop_externs_frame.c _PyRop_YieldEvent: bytecodes.c _YIELD_VALUE_EVENT, the"
             "_Py_call_instrumentation_arg call and the instr_ptr redirect test.",
-    contract: "Reads the home and holds a count of its value across the call, which runs Python. A"
-              "callback may raise or move the frame. Nothing is spent.");
+    contract: "Snapshots value via PyValue_DUP before calling PY_YIELD. On ok, returns the"
+              "pre-callback owner; on moved or err, closes it. Nothing in the frame is spent.");
 
 arm py.Yield.Ordinary split
   effects(runs_python, reads, writes, releases, switches_frame)
@@ -219,9 +226,9 @@ arm py.Yield.Observed split observes
   cf.Raise py.Yield.EventFailed, %e
 ^Moved(%r: Route):
   cf.Exit redirect(%r)
-^Go:
+^Go(%v: O):
   frame.MarkDeparture : Unit
-  %v = own.Take value : O
+  frame.Publish {} retire [spent value] at py.Yield.Retire
   cf.Exit yield(%v) resume py.Yield.Resumed
 }
 
@@ -240,9 +247,9 @@ arm py.YieldFrom.Observed split observes
   cf.Raise py.YieldFrom.EventFailed, %e
 ^Moved(%r: Route):
   cf.Exit redirect(%r)
-^Go:
+^Go(%v: O):
   frame.MarkDeparture : Unit
-  %v = own.Take value : O
+  frame.Publish {} retire [spent value] at py.YieldFrom.Retire
   cf.Exit yield(%v) resume py.YieldFrom.Resumed
 }
 

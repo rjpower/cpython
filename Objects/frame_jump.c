@@ -102,7 +102,11 @@ register_committed_scope(_PyInterpreterFrame *frame,
     _PyIRWord word = _PyCode_IRWords(code)[pc];
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
     _PyIRObservedHomes homes;
-    if ((fmt->effects & (_PyIR_PUSHES_FRAME | _PyIR_SUSPENDS)) ||
+    bool foriter_exhausted =
+        _PyIR_HandlerFamily[IR_HANDLER(word)] == IR_FAMILY_ForIter &&
+        scope->edge == _PyIR_EDGE_TAKEN;
+    if (((fmt->effects & _PyIR_SUSPENDS) ||
+         ((fmt->effects & _PyIR_PUSHES_FRAME) && !foriter_exhausted)) ||
         !_PyIR_ObservedHomes(word, scope->edge, _PyCode_IRFixed(code),
                             code->co_framesize - FRAME_SPECIALS_SIZE, &homes))
     {
@@ -169,7 +173,9 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
                           context.phase == _PY_IR_OBSERVER_SOURCE_POST ||
                           committed) &&
                          frame->instr_ptr == frame->return_pc;
-    bool line_phase = what_event == PY_MONITORING_EVENT_LINE &&
+    bool pre_word_event = what_event == PY_MONITORING_EVENT_LINE ||
+                          what_event == PY_MONITORING_EVENT_PY_YIELD;
+    bool line_phase = pre_word_event &&
                       (original_pre || committed_pre);
     bool fresh_committed_landing = committed && committed_pre;
     bool source_pre = self->f_source_event >= 0 &&
@@ -185,6 +191,8 @@ _PyFrameJump_StoppedState(PyFrameObject *self, int current, int what_event,
          current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
          frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
          (committed_pre ||
+          (what_event == PY_MONITORING_EVENT_PY_YIELD &&
+           (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_EVENTS)) ||
           (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE))))
     {
         phase.kind = _PY_FRAME_JUMP_PRE_WORD;

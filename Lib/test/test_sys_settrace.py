@@ -2966,7 +2966,7 @@ output.append(4)
         output.append(1)
         1 / 0
 
-    @jump_test(3, 2, [2, 5], event='return', refusal=protected_owner_error)
+    @jump_test(3, 2, [2, 2, 5], event='return')
     def test_jump_from_yield(output):
         def gen():
             output.append(2)
@@ -3077,6 +3077,8 @@ output.append(4)
             try:
                 received = yield payload
                 output.append(received)
+            except ValueError:
+                output.append('except')
             finally:
                 output.append('finally')
 
@@ -3084,8 +3086,8 @@ output.append(4)
             self.assertIs(iterator.gi_frame, frame)
             self.assertIs(arg, payload)
             self.check_refused_jump(frame, target, event, arg,
-                                    self.protected_owner_error)
-        tracer = JumpTracer(gen, 2, 1, event='return', refusal=checker)
+                                    self.incoming_owner_error)
+        tracer = JumpTracer(gen, 2, 5, event='return', refusal=checker)
         iterator = gen(output)
         previous = sys.gettrace()
         sys.settrace(tracer.trace)
@@ -3465,7 +3467,7 @@ class JumpFrameModelTestCase(unittest.TestCase):
                     sys.settrace(old_trace)
                 self.assertTrue(redirected)
                 self.assertIs(result, mutate)
-                self.assertEqual(observations, [('trigger', True), ('payload',)])
+                self.assertEqual(observations, [('payload',), ('trigger', False)])
 
     def run_with_line_jumps(self, source):
         namespace = {}

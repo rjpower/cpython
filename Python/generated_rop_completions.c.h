@@ -195,10 +195,10 @@ _PyRop_Complete_ForIter_CompleteObserved(
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a0;
     int ret1;
+    int ret2;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    int ret2;
     PyValue v;
     v = ir_value;
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
@@ -210,10 +210,6 @@ _PyRop_Complete_ForIter_CompleteObserved(
     if (Py_UNLIKELY(ret1 < 0)) {
         goto rop_ForIter_CompleteObserved_StopFailed;
     }
-    own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
-    own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-    _PyValue_XCloseDraining(own_pair_receiver);
-    _PyValue_XCloseDraining(own_pair_cursor);
     ret2 = _PyRop_Extern(0, "frame.BranchEvent", _PyRop_BranchEvent(tstate, frame, this_instr, true));
     _PyFinalizerQueue_DrainPending(tstate);
     ROP_CLEAR_DRAINED();
@@ -223,7 +219,21 @@ _PyRop_Complete_ForIter_CompleteObserved(
     if (Py_UNLIKELY(ret2 < 0)) {
         goto rop_ForIter_CompleteObserved_ExitEventFailed;
     }
+    own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
+    own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
+    ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_CompleteObserved_Tail0_0);
+    ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_CompleteObserved_Tail0_1);
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+    rop_ForIter_CompleteObserved_Tail0_0:
+    ROP_TAIL_PARK_FIRST(own_pair_receiver);
+    goto rop_ForIter_CompleteObserved_Tail0_Rest1;
+    rop_ForIter_CompleteObserved_Tail0_1:
+    ROP_TAIL_PARK_FIRST(own_pair_cursor);
+    goto rop_ForIter_CompleteObserved_Tail0_Rest2;
+    rop_ForIter_CompleteObserved_Tail0_Rest1:
+    ROP_TAIL_PARK(own_pair_cursor);
+    rop_ForIter_CompleteObserved_Tail0_Rest2:
+    ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_CompleteObserved_StopFailed:
     PROCESS_ERROR_AT(RAISE, 91, this_instr);
     rop_ForIter_CompleteObserved_StopMoved:

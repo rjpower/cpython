@@ -2091,7 +2091,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int real_current = _PyFrame_InstrOffset(frame_at_line, frame_at_line->instr_ptr);
     _PyFrameJumpStoppedState identity_phase = _PyFrameJump_StoppedState(
         self, real_current, what_event, observed);
-    if (!is_suspended && self->f_source_event < 0 &&
+    if (!is_suspended && what_event == PY_MONITORING_EVENT_LINE &&
+        self->f_source_event < 0 &&
         identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
         lines[real_current] == new_lineno &&
         _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[real_current])] != IR_FAMILY_ForIter)
@@ -2145,9 +2146,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         return 0;
     }
 
-    /* Protected and suspended resumptions need explicit owner/exception
-     * recipes. Do not let a frontend stack projection authorize them. */
-    if (is_suspended || what_event == PY_MONITORING_EVENT_PY_YIELD) {
+    /* Suspended resumptions need explicit owner/exception recipes.
+     * Active PY_YIELD callbacks fire PRE_WORD before the generator suspends
+     * (is_suspended == false) and go through normal PRE_WORD jump planning. */
+    if (is_suspended) {
         PyMem_Free(lines);
         PyErr_SetString(PyExc_ValueError,
                         "jump requires a suspended or protected owner recipe");
@@ -2353,7 +2355,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             frame->slots[action.local] = PyValue_NULL;
         }
     }
-    for (int slot = fixed; slot < nslots; slot++) {
+    /* Retire discarded temporary owners strictly LIFO (descending slot index,
+     * innermost to outermost) to match CPython evaluation-stack unwinding. */
+    for (int slot = nslots - 1; slot >= fixed; slot--) {
         if (!_PyFrameJump_PlanHas(&plan, slot - fixed)) {
             retired[nretired++] = frame->slots[slot];
             frame->slots[slot] = PyValue_NULL;

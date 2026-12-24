@@ -807,11 +807,11 @@ filter_next_value(PyObject *self)
                 return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
             }
             ok = _PyValue_IsTrue(good);
-            PyValue_CLOSE(good);
+            _PyValue_XCloseDraining(good);
         }
         if (ok > 0)
             return item;
-        PyValue_CLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
         if (ok < 0)
             return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
@@ -1885,6 +1885,10 @@ check:
         // Strict mode drops the return value of argument i
         PyValue_XCLOSE(val.value);
     }
+    /* Drain queued finalizers from the exhausted iterator (e.g. sequence or
+     * element __del__ from list/tuple_iterator exhaustion) before checking
+     * subsequent iterators or raising ValueError. */
+    _PyFinalizerQueue_DrainPending(tstate);
     if (i) {
         // ValueError: map() argument 2 is shorter than argument 1
         // ValueError: map() argument 3 is shorter than arguments 1-2
@@ -1915,6 +1919,9 @@ check:
         }
         else {
             PyValue_XCLOSE(val.value);
+        }
+        if (i + 1 < niters) {
+            _PyFinalizerQueue_DrainPending(tstate);
         }
         // Argument i is exhausted. So far so good...
     }

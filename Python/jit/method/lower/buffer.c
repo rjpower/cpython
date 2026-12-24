@@ -531,49 +531,22 @@ _PyMethodSpecial_ExpandFusedBufferGet2D(MJMethod *m, uint32_t build_w)
     MJBlockEmit rbe;
     _PyMethodJit_BeInit(&rbe, m, retire_bid, gw, MJ_FRAME_LIVE, NULL);
     _PyJitRef res = mj_load_tpl(&rbe, res_slot, _PyJIT_REP_WORD);
-    _PyJitRef zword = _PyMethodJit_BeConst(&rbe, _PyJIT_REP_WORD, 0);
 
-    /* Load old get_dst and any spent temps before publishing res and clearing.
-     * src0/src1 are guarded BothInlineInt on entry to retire_bid so they never
-     * need own.Close, only clearing to 0 when they are temps. */
-    int get_dst_is_guarded_int = (get_dst == src0 || get_dst == src1);
-    _PyJitRef old_get_dst = get_dst_is_guarded_int
-        ? _PyJIT_NO_REF : _PyMethodJit_BeLoadHome(&rbe, get_dst);
-
-    int need_close_build = (build_dst != get_dst &&
-                            build_dst != src0 && build_dst != src1);
-    _PyJitRef old_build = need_close_build
-        ? _PyMethodJit_BeLoadHome(&rbe, build_dst) : _PyJIT_NO_REF;
-
-    int need_close_obj = (!obj_is_local && obj_slot != get_dst &&
-                          obj_slot != build_dst &&
-                          obj_slot != src0 && obj_slot != src1);
-    _PyJitRef old_obj = need_close_obj
-        ? _PyMethodJit_BeLoadHome(&rbe, obj_slot) : _PyJIT_NO_REF;
-
-    _PyMethodJit_BeStoreHome(&rbe, get_dst, res);
-    if (build_dst != get_dst) {
-        _PyMethodJit_BeStoreHome(&rbe, build_dst, zword);
-    }
-    if (src0 >= nfixed && src0 != get_dst && src0 != build_dst) {
-        _PyMethodJit_BeStoreHome(&rbe, src0, zword);
-    }
-    if (src1 >= nfixed && src1 != get_dst && src1 != build_dst && src1 != src0) {
-        _PyMethodJit_BeStoreHome(&rbe, src1, zword);
-    }
-    if (!obj_is_local && obj_slot != get_dst && obj_slot != build_dst &&
-        obj_slot != src0 && obj_slot != src1) {
-        _PyMethodJit_BeStoreHome(&rbe, obj_slot, zword);
-    }
-    if (old_build != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&rbe, old_build);
-    }
-    if (old_obj != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&rbe, old_obj);
-    }
-    if (old_get_dst != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&rbe, old_get_dst);
-    }
+    /* Retire spent temp operands (old_build, old_obj) and drain BEFORE
+     * publishing `res` into `get_dst` and closing `old_get_dst` so operand
+     * destructors observe the caller's pre-op `get_dst` value.  src0/src1 are
+     * guarded BothInlineInt on entry to retire_bid so they only need clearing
+     * to 0 when they are temps. */
+    int close_slots[2] = {
+        (build_dst != src0 && build_dst != src1) ? build_dst : -1,
+        (!obj_is_local && obj_slot != src0 && obj_slot != src1) ? obj_slot : -1,
+    };
+    int clear_only_slots[2] = {
+        (src0 >= nfixed) ? src0 : -1,
+        (src1 >= nfixed) ? src1 : -1,
+    };
+    mj_lower_retire_then_publish(&rbe, close_slots, 2, clear_only_slots, 2,
+                                 get_dst, res);
     be_block(&rbe)->term = MJ_TERM_JUMP;
     be_block(&rbe)->succ[0] = next_bid;
     return m->failed ? -1 : 0;

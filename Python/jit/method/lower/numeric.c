@@ -40,23 +40,12 @@ be_emit_binary_inline_publish(MJBlockEmit *be, int dst_slot,
                               int y_slot, int y_local,
                               _PyJitRef res, int32_t next_bid)
 {
-    int dst_cleared = (!x_local && dst_slot == x_slot) ||
-                      (!y_local && dst_slot == y_slot);
-    _PyJitRef zword = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-    if (!x_local && x_slot != dst_slot) {
-        _PyMethodJit_BeStoreHome(be, x_slot, zword);
-    }
-    if (!y_local && y_slot != dst_slot) {
-        _PyMethodJit_BeStoreHome(be, y_slot, zword);
-    }
-    if (dst_cleared) {
-        _PyMethodJit_BeStoreHome(be, dst_slot, res);
-    }
-    else {
-        _PyJitRef old_dst = _PyMethodJit_BeLoadHome(be, dst_slot);
-        _PyMethodJit_BeStoreHome(be, dst_slot, res);
-        _PyMethodJit_BeClose(be, old_dst);
-    }
+    int clear_only_slots[2] = {
+        x_local ? -1 : x_slot,
+        y_local ? -1 : y_slot,
+    };
+    mj_lower_retire_then_publish(be, NULL, 0, clear_only_slots, 2,
+                                 dst_slot, res);
     be_block(be)->term = MJ_TERM_JUMP;
     be_block(be)->succ[0] = next_bid;
 }
@@ -236,36 +225,11 @@ _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w, int is_add, int32_
     _PyJitRef res = mj_load_tpl(&be, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
     _PyJitRef zword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
     mj_store_tpl(&be, JIT_TPL_SLOT(0), zword);
-    _PyJitRef taken_y = _PyJIT_NO_REF;
-    _PyJitRef taken_x = _PyJIT_NO_REF;
-    int dst_in_closes = 0;
-    if (!y_local) {
-        taken_y = _PyMethodJit_BeLoadHome(&be, y_slot);
-        _PyMethodJit_BeStoreHome(&be, y_slot, zword);
-        if (y_slot == dst_slot) {
-            dst_in_closes = 1;
-        }
-    }
-    if (!x_local && (y_local || x_slot != y_slot)) {
-        taken_x = _PyMethodJit_BeLoadHome(&be, x_slot);
-        _PyMethodJit_BeStoreHome(&be, x_slot, zword);
-        if (x_slot == dst_slot) {
-            dst_in_closes = 1;
-        }
-    }
-    if (taken_y != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, taken_y);
-    }
-    if (taken_x != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, taken_x);
-    }
-    _PyJitRef old_dst = dst_in_closes
-        ? _PyJIT_NO_REF
-        : _PyMethodJit_BeLoadHome(&be, dst_slot);
-    _PyMethodJit_BeStoreHome(&be, dst_slot, res);
-    if (old_dst != _PyJIT_NO_REF) {
-        _PyMethodJit_BeClose(&be, old_dst);
-    }
+    int close_slots[2] = {
+        y_local ? -1 : y_slot,
+        x_local ? -1 : x_slot,
+    };
+    mj_lower_retire_then_publish(&be, close_slots, 2, NULL, 0, dst_slot, res);
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = next_bid;
 

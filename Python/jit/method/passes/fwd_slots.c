@@ -71,7 +71,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
                     !_PyMethodEffects_RefCarriesOwned(ir, prev))
                 {
                     mj_replace_ref(b, (_PyJitRef)k, prev);
-                    mj_erase_ins(ir, k);
+                    mj_blk_erase_ins(b, k);
                     changed = 1;
                     continue;
                 }
@@ -87,7 +87,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
                 const void *ign = NULL;
                 if (_PyMethodOpt_DomConstInsFacts(m, &ir->ins[v], &ign) &
                     _PyJIT_FACTS_UNCOUNTED) {
-                    mj_erase_ins(ir, k);
+                    mj_blk_erase_ins(b, k);
                     changed = 1;
                     continue;
                 }
@@ -321,7 +321,7 @@ mj_fwd_rw_replace_ref(void *ctx, _PyJitRef ref, _PyJitRef *out_ref)
 {
     const MJFwdReplaceCtx *rc = (const MJFwdReplaceCtx *)ctx;
     mj_replace_ref(rc->b, (_PyJitRef)rc->k, ref);
-    mj_erase_ins(rc->b->ir, rc->k);
+    mj_blk_erase_ins(rc->b, rc->k);
     *out_ref = ref;
     return 1;
 }
@@ -515,9 +515,9 @@ mj_elide_writeslot_retire_close(MJMethod *m, MJBlock *b, int nfixed,
                 mj_find_writeslot_retire_close(b, k, sl, &k_ld, &k_clr, &k_close))
             {
                 ir->operands[ir->ins[k_close].args] = res;
-                mj_erase_ins(ir, k);
-                mj_erase_ins(ir, k_ld);
-                mj_erase_ins(ir, k_clr);
+                mj_blk_erase_ins(b, k);
+                mj_blk_erase_ins(b, k_ld);
+                mj_blk_erase_ins(b, k_clr);
                 m->dead_stores_elided += 2;
                 b->annot_flags |= MJ_ANNOT_F_DEAD_STORE_ELIDED;
                 changed = 1;
@@ -611,7 +611,7 @@ _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx)
             if (skip != NULL) {
                 for (uint32_t k = 0; k < b->ir->nins; k++) {
                     if (skip[k]) {
-                        mj_erase_ins(b->ir, k);
+                        mj_blk_erase_ins(b, k);
                         bchg = 1;
                     }
                 }

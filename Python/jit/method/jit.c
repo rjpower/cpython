@@ -1907,6 +1907,7 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
 
     PyTime_t compile_t0 = 0;
     (void)PyTime_MonotonicRaw(&compile_t0);
+    uint64_t seal_ns0 = _PyJitMemory_SealNs();
     int rc = -1;
     int force_no_leaf = 0;
     int spend_recorded = 0;
@@ -2038,6 +2039,8 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
             uint64_t compile_ns = 0;
             if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
                 compile_ns = (uint64_t)(compile_t1 - compile_t0);
+                uint64_t seal_ns = _PyJitMemory_SealNs() - seal_ns0;
+                compile_ns = compile_ns > seal_ns ? (compile_ns - seal_ns) : 0;
             }
             uint64_t compile_us = compile_ns / 1000ULL;
             unit->compile_us = compile_us > UINT32_MAX
@@ -2090,6 +2093,8 @@ _PyMethodJit_Compile(PyCodeObject *code, _PyCodeExec *exec, _PyJitUnit *unit,
         uint64_t compile_ns = 0;
         if (PyTime_MonotonicRaw(&compile_t1) == 0 && compile_t1 > compile_t0) {
             compile_ns = (uint64_t)(compile_t1 - compile_t0);
+            uint64_t seal_ns = _PyJitMemory_SealNs() - seal_ns0;
+            compile_ns = compile_ns > seal_ns ? (compile_ns - seal_ns) : 0;
         }
         _PyJitPolicy_RecordMethodCompile(
             top_interp, exec, compile_ns, last_expanded_blocks, last_effort, 0);

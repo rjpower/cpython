@@ -1104,7 +1104,12 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
     if (v >= c->ir->nins || c->ir->ins[v].op != _PyJIT_OP_own_Dup) {
         return 0;
     }
-    _PyJitRef src = unwrap_dup(c->ir, _PyJitV_own_Dup_of(c->ir, v).value);
+    _PyJitRef root_dup = v;
+    _PyJitRef src = _PyJitV_own_Dup_of(c->ir, v).value;
+    while (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_own_Dup) {
+        root_dup = src;
+        src = _PyJitV_own_Dup_of(c->ir, src).value;
+    }
     if (home_held_by_outer_level(c, src)) {
         return 1;
     }
@@ -1130,10 +1135,12 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
     {
         /* A constant object word (e.g. a folded class method or module global
          * function) stays pinned by its owning table/code object as long as no
-         * intervening instruction since `src` was established can run Python,
-         * close owners, or mutate heap state. */
+         * intervening instruction since its root own.Dup was established can
+         * run Python, close owners, or mutate heap state.  Start at root_dup+1
+         * rather than src+1 so CSE-hoisted core.Const defs from a peeled
+         * iteration do not falsely alias earlier iteration closes/polls. */
         int safe = 1;
-        for (uint32_t j = src + 1; j < c->ir->nins; j++) {
+        for (uint32_t j = root_dup + 1; j < c->ir->nins; j++) {
             const _PyJitIns *ji = &c->ir->ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;

@@ -1023,6 +1023,61 @@ class Builder:
         # Preserve declared `retire [...]` order so Trace side-exit snapshots
         # close remaining pending owners in exact CPython/ROP order.
         spent = [d for d in s_debts if d.kind is DebtKind.spent]
+        if any(low.is_vector(d.subject) for d in spent):
+            # Call-shaped publish: mirror rop_cgen.lower_publish by retiring
+            # spent call args (kept = NO_VALUE) and spent callable BEFORE
+            # HOME_OLD / HOME_WRITE so operand finalizers see the pre-call dst.
+            # Statically finalizer-free callables (e.g. call.CalleeBound) are
+            # taken before HOME_OLD and closed after POINT so PEA sees no
+            # pre-publish own.Close.
+            if moves or stored:
+                return [self.unsupported("a vector-retiring publish with span bindings")]
+            safe_ops = rop_check.proven_finalizer_free_at_publish(self.arm, label)
+            post_spent: list[int] = []
+            ops: list[Op] = []
+            for d in s_debts:
+                if d.kind is not DebtKind.spent:
+                    continue
+                if low.is_vector(d.subject):
+                    ops.append(Op(Code.ARGS_SPEND, aux=NO_VALUE))
+                elif low.is_span_operand(d.subject):
+                    return [self.unsupported("a vector-retiring publish that also spends a span")]
+                elif d.subject in low.acquired or low.is_local(d.subject) is True:
+                    continue
+                else:
+                    h = self.operand(d.subject)
+                    if facts.uncounted(d.subject):
+                        ops.append(Op(Code.HOME_CLEAR, aux=h))
+                    else:
+                        k = self.temp("WORD")
+                        self.tpl.owned[k] = 1
+                        ops.append(Op(Code.HOME_TAKE, dst=k, aux=h, rep="WORD"))
+                        if d.subject in safe_ops:
+                            post_spent.append(k)
+                        else:
+                            ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, k)]))
+            olds: dict[str, int] = {}
+            for d in s_debts:
+                if d.kind is not DebtKind.old or low.is_vacant(d.subject):
+                    continue
+                k = self.temp("WORD")
+                self.tpl.owned[k] = 1
+                olds[d.subject] = k
+                ops.append(Op(Code.HOME_OLD, dst=k, aux=self.operand(d.subject), rep="WORD"))
+            for b in s.bindings:
+                if b.owners or b.vector:
+                    continue
+                v = (Arg.NULL, 0) if isinstance(b.value, Null) else self.arg(b.value)
+                ops.append(Op(Code.HOME_WRITE, args=[v], aux=self.operand(b.target)))
+            ops.append(Op(Code.POINT, aux=self.pool.string(s.point)))
+            for k in post_spent:
+                ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, k)]))
+            for d in s_debts:
+                if d.kind is DebtKind.owned:
+                    ops.append(Op(Code.CLOSE, args=[self.arg(Name(d.subject))]))
+                elif d.kind is DebtKind.old and d.subject in olds:
+                    ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, olds[d.subject])]))
+            return ops
         ops: list[Op] = []
         for b in moves:
             ops.append(Op(Code.COPY_HOMES if b.dup else Code.MOVE_HOMES,

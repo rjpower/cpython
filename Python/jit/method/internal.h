@@ -543,6 +543,13 @@ mj_erase_ins(_PyJitIR *ir, uint32_t k)
     };
 }
 
+static inline void
+mj_blk_erase_ins(MJBlock *b, uint32_t k)
+{
+    mj_erase_ins(b->ir, k);
+    b->ir_dirty = 1;
+}
+
 static inline int
 mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
 {

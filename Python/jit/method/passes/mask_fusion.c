@@ -532,7 +532,7 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
     (void)mj_cfg_mark_no_ext_entry(m, and_bid);
     mj_replace_ref(and_b, (_PyJitRef)mi->from_k, (_PyJitRef)mi->ld_k);
     if (mi->guard_k >= 0) {
-        mj_erase_ins(and_b->ir, (uint32_t)mi->guard_k);
+        mj_blk_erase_ins(and_b, (uint32_t)mi->guard_k);
         _PyMethodOpt_CompactBlockGuards(and_b);
     }
     _PyMethodOpt_DceBlock(&m->zone, and_b);

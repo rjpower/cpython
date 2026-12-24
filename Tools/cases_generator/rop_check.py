@@ -4202,7 +4202,7 @@ def _block_runs_python_reachable(c: Checker, a: Arm, target_label: str) -> bool:
     return False
 
 
-PUBLISH_RETIRE_PARITY_FAMILIES = ("Add", "Binary", "GetItem", "GetAttr")
+PUBLISH_RETIRE_PARITY_FAMILIES = ("Add", "Binary", "GetItem", "GetAttr", "Call", "CallKw")
 
 # Non-parity arms that RegCFG store_elim may fold directly into a local dst
 # because none of their value-publishing `frame.Publish` statements retire any
@@ -4219,8 +4219,9 @@ STORE_ELIM_RETIRE_SAFE_OPCODES = frozenset({
 })
 
 # Predicates whose truth proves every borrowed Src operand they test is a
-# finalizer-free exact builtin (inline int, exact float, exact str), so
-# retiring it after `frame.Publish` cannot run Python `__del__`.
+# finalizer-free exact builtin (inline int, exact float, exact str, or an
+# immortal / module-pinned builtin callable), so retiring it after
+# `frame.Publish` cannot run Python `__del__`.
 FINALIZER_FREE_VALUE_TESTS = frozenset({
     "val.BothInlineInt",
     "val.FloatOperands",
@@ -4229,6 +4230,11 @@ FINALIZER_FREE_VALUE_TESTS = frozenset({
     "obj.TextBinaryApplies",
     "obj.CompactAsciiStr",
     "obj.ExactStr",
+    "call.CalleeIsType",
+    "call.CalleeIsStr",
+    "call.CalleeIsTuple",
+    "call.CalleeBound",
+    "call.CalleeBoundMethod",
 })
 
 
@@ -4293,6 +4299,36 @@ def _proven_finalizer_free_operands(a: Arm) -> dict[str, set[str]]:
     return {lab: (s if s is not None else set()) for lab, s in in_sets.items()}
 
 
+def proven_finalizer_free_at_publish(a: Arm, label: str) -> set[str]:
+    """Source operand names proven finalizer-free at the first `frame.Publish`
+    in block `label` of arm `a` (including `cf.Check` guards in `label` itself)."""
+    proven = _proven_finalizer_free_operands(a)
+    safe = set(proven.get(label, ()))
+    block = next((b for b in a.graph.blocks if b.label == label), None)
+    if block is None:
+        return safe
+    val_operand: dict[str, str] = {}
+    bool_proves: dict[str, set[str]] = {}
+    for st in flat_stmts(block.stmts):
+        if isinstance(st, Publish):
+            break
+        if isinstance(st, Let) and isinstance(st.value, Call):
+            if (st.value.callee == "frame.Use" and st.value.args
+                    and isinstance(st.value.args[0], Name)):
+                val_operand[st.name] = st.value.args[0].name
+            elif st.value.callee in FINALIZER_FREE_VALUE_TESTS:
+                ops = {
+                    val_operand[arg.name]
+                    for arg in st.value.args
+                    if isinstance(arg, Name) and arg.name in val_operand
+                }
+                if ops:
+                    bool_proves[st.name] = ops
+        elif isinstance(st, Guard) and isinstance(st.cond, Name):
+            safe |= bool_proves.get(st.cond.name, set())
+    return safe
+
+
 def check_publish_retire_parity(c: Checker) -> None:
     """Enforce universal publish-after-close parity for every family in
     PUBLISH_RETIRE_PARITY_FAMILIES (Add, Binary, GetItem, GetAttr) and verify
@@ -4309,8 +4345,84 @@ def check_publish_retire_parity(c: Checker) -> None:
       all paths to that block."""
     for fam_name in PUBLISH_RETIRE_PARITY_FAMILIES:
         generic = c.arms.get(f"{fam_name}.Generic")
-        if generic is None:
+        fam = c.families.get(fam_name)
+        if generic is None or fam is None:
             continue
+        operands = {p.name: p.type for p in fam.params}
+        uses_vector_publish = any(
+            is_args(operands.get(d.subject))
+            for b in generic.graph.blocks
+            for st in flat_stmts(b.stmts)
+            if isinstance(st, Publish) and st.bindings
+            for d in st.debts
+            if d.kind is DebtKind.spent
+        )
+        if uses_vector_publish:
+            generic_spent_orders: list[tuple[str, ...]] = []
+            for b in generic.graph.blocks:
+                for st in flat_stmts(b.stmts):
+                    if isinstance(st, Publish) and st.bindings:
+                        sorder = tuple(
+                            d.subject for d in st.debts
+                            if d.kind is DebtKind.spent
+                        )
+                        if sorder:
+                            generic_spent_orders.append(sorder)
+            if not generic_spent_orders:
+                c.report(generic.span, generic.name,
+                         f"publish-retire parity: {generic.name} has no spent "
+                         "call operands at frame.Publish")
+                continue
+            expected = generic_spent_orders[0]
+            if (any(o != expected for o in generic_spent_orders[1:])
+                    or not is_args(operands.get(expected[0]))):
+                c.report(generic.span, generic.name,
+                         f"publish-retire parity: inconsistent or non-vector-first "
+                         f"spent order in {generic.name}: {generic_spent_orders}")
+                continue
+            expected_set = set(expected)
+            family_arms = [
+                a for tbl in (c.arms, c.completions)
+                for a in tbl.values()
+                if a.family == fam_name and a.locals is None
+            ]
+            for a in family_arms:
+                # Rule A (call-shaped): every frame.Enter must either name a
+                # completion arm (e.g. Call.Init -> Call.InitReturned) or
+                # resume at a point whose spent set covers expected_set (proving
+                # fn/args were transferred into the child frame before entry).
+                for b in a.graph.blocks:
+                    if isinstance(b.term, Exit) and b.term.kind == "enter":
+                        if b.term.complete is not None:
+                            continue
+                        pt = c.points.get(b.term.resume) if b.term.resume else None
+                        if pt is None or not expected_set.issubset(set(pt.spent)):
+                            c.report(b.term.span, a.name,
+                                     f"publish-retire parity: {a.name} enters without "
+                                     f"spending {list(expected)} before frame.Enter "
+                                     "or naming a completion arm")
+                # Rule B (call-shaped): every value-publishing frame.Publish
+                # must either have no spent debts (already stolen into a
+                # generator/init frame) or declare the exact vector-first spent
+                # order matching Generic (which rop_cgen/rop_templates retire
+                # before loading old(dst) and writing dst).
+                for b in a.graph.blocks:
+                    for st in flat_stmts(b.stmts):
+                        if not isinstance(st, Publish) or not st.bindings:
+                            continue
+                        sorder = tuple(
+                            d.subject for d in st.debts
+                            if d.kind is DebtKind.spent
+                        )
+                        if not sorder or sorder == expected:
+                            continue
+                        c.report(st.span, a.name,
+                                 f"publish-retire parity: {a.name} ^{b.label} retires "
+                                 f"spent {list(sorder)} at frame.Publish, but "
+                                 f"{generic.name} retires {list(expected)} before "
+                                 "frame.Publish")
+            continue
+
         generic_orders: list[tuple[str, ...]] = []
         for b in generic.graph.blocks:
             for st in flat_stmts(b.stmts):

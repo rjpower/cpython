@@ -544,8 +544,13 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
         if (old_specialized) {
             unit->stale_nongated = 1;
         }
-        exec->jit_heat = 0;
-        mark_stale(unit);
+        /* Do not wipe accumulated recompile heat if the unit is already
+         * stale (e.g. a second word changes while waiting to recompile). */
+        if ((unit->invalid & _PyJIT_STALE) == 0) {
+            exec->jit_heat = 0;
+            unit->stale_reason = _PyJIT_STALE_REASON_DIVERT;
+            mark_stale(unit);
+        }
         return;
     }
     if (unit->invalid & _PyJIT_STALE) {

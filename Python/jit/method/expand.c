@@ -4109,7 +4109,7 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
                     }
                 }
                 if (rs_k >= 0) {
-                    mj_erase_ins(bir, (uint32_t)rs_k);
+                    mj_blk_erase_ins(b, (uint32_t)rs_k);
                 }
                 uint32_t ret_w = w + wc->wlen;
                 uint16_t dst_slot = (uint16_t)IR_A(m->words[w]);
@@ -6292,13 +6292,70 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         return 0;
     }
 
-    int need_g = 0;
-    int need_b = 0;
+    /* Classify hot blocks as unconditional entry-path (straight-line from
+     * w2_bid before any branch) or loop-covered (part of a backward Jump.Warm
+     * loop span) so a single cold/rare branch global load (e.g. a 10% hit path
+     * calling math.sqrt) does not pay an unconditional entry guard on 100% of
+     * calls. */
+    uint8_t *blk_flags = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks);
+    uint32_t *work = _PyJitZone_Alloc(&m->zone, (size_t)m->nblocks * sizeof(uint32_t));
+    if (blk_flags == NULL || work == NULL) {
+        m->failed = 1;
+        return -1;
+    }
+    memset(blk_flags, 0, (size_t)m->nblocks);
+    /* Bit 1: unconditional straight-line entry path from w2_bid. */
+    int32_t cur = w2_bid;
+    while (cur >= 0 && (uint32_t)cur < m->nblocks &&
+           !m->blocks[cur].is_cold && (blk_flags[cur] & 1u) == 0)
+    {
+        blk_flags[cur] |= 1u;
+        if (m->blocks[cur].term == MJ_TERM_JUMP) {
+            cur = m->blocks[cur].succ[0];
+        }
+        else {
+            break;
+        }
+    }
+    /* Bit 2: inside a loop (seed from in_loop word entry blocks and propagate
+     * to internal py_word < 0 continuation blocks of those words). */
+    uint32_t qh = 0, qt = 0;
+    for (uint32_t w = 0; w < m->nwords; w++) {
+        if (m->winfo[w].is_head && m->winfo[w].lowered &&
+            m->winfo[w].in_loop && m->winfo[w].entry_block >= 0)
+        {
+            uint32_t ebid = (uint32_t)m->winfo[w].entry_block;
+            if (ebid < m->nblocks && !m->blocks[ebid].is_cold &&
+                (blk_flags[ebid] & 2u) == 0)
+            {
+                blk_flags[ebid] |= 2u;
+                work[qt++] = ebid;
+            }
+        }
+    }
+    while (qh < qt) {
+        const MJBlock *ub = &m->blocks[work[qh++]];
+        int ns = mj_term_nsucc(ub);
+        for (int si = 0; si < ns; si++) {
+            int32_t sb = ub->succ[si];
+            if (sb >= 0 && (uint32_t)sb < m->nblocks &&
+                !m->blocks[sb].is_cold && m->blocks[sb].py_word < 0 &&
+                (blk_flags[sb] & 2u) == 0)
+            {
+                blk_flags[sb] |= 2u;
+                work[qt++] = (uint32_t)sb;
+            }
+        }
+    }
+
+    uint32_t g_blocks = 0, b_blocks = 0;
+    int g_hot_worthy = 0, b_hot_worthy = 0;
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         const MJBlock *b = &m->blocks[bi];
         if (b->is_cold || b->ir == NULL) {
             continue;
         }
+        int blk_g = 0, blk_b = 0;
         const _PyJitIR *ir = b->ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
@@ -6323,13 +6380,27 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
                 continue;
             }
             if (ins->field == _PyJIT_FIELD_Function_globals) {
-                need_g = 1;
+                blk_g = 1;
             }
             else if (m->compile_builtins != NULL) {
-                need_b = 1;
+                blk_b = 1;
+            }
+        }
+        if (blk_g) {
+            g_blocks++;
+            if (blk_flags[bi] != 0) {
+                g_hot_worthy = 1;
+            }
+        }
+        if (blk_b) {
+            b_blocks++;
+            if (blk_flags[bi] != 0) {
+                b_hot_worthy = 1;
             }
         }
     }
+    int need_g = g_hot_worthy || g_blocks >= 2;
+    int need_b = b_hot_worthy || b_blocks >= 2;
     if (!need_g && !need_b) {
         return 0;
     }

@@ -115,6 +115,11 @@ PyAPI_FUNC(void) _PyJitMemory_FreeData(_PyJitCode *data);
 
 PyAPI_FUNC(void) _PyJitMemory_GetStats(_PyJitMemoryStats *stats);
 
+/* Cumulative OS time (ns) spent in _PyJitMemory_Seal() (mprotect/madvise/icache),
+   excluded from Method-JIT compile-cost accounting so kernel latency cannot
+   poison spend-band or recompile thresholds. */
+PyAPI_FUNC(uint64_t) _PyJitMemory_SealNs(void);
+
 /* True when every byte of the JIT reservation is within rel32 call reach
    of `target` (e.g. a C symbol inside libpython or a nearby extension). */
 PyAPI_FUNC(int) _PyJitMemory_InRel32Range(const void *target);

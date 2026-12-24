@@ -346,7 +346,7 @@ _PyMethodEffects_SummarizeIns(const _PyJitIR *ir, const _PyJitIns *ins,
 
     int sl = -1;
     if (ir != NULL && mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-        mj_slotset_add(&out->writes, sl);
+        mj_slotset_add(&out->writes, jit_slot_from_int(sl));
     }
     else if (ins->op == _PyJIT_OP_frame_SlotAddr) {
         out->reads = mj_slotset_all();
@@ -360,7 +360,7 @@ _PyMethodEffects_SummarizeIns(const _PyJitIR *ir, const _PyJitIns *ins,
     }
     else {
         if (ir != NULL && mj_is_cur_frame_slot_load(ir, ins, &sl)) {
-            mj_slotset_add(&out->reads, sl);
+            mj_slotset_add(&out->reads, jit_slot_from_int(sl));
         }
         else if (out->observes_frame) {
             out->reads = mj_slotset_all();

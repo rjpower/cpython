@@ -16,6 +16,28 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#ifndef JIT_MUST_USE
+#  if defined(__GNUC__) || defined(__clang__)
+#    define JIT_MUST_USE __attribute__((warn_unused_result))
+#  else
+#    define JIT_MUST_USE
+#  endif
+#endif
+
+/* Strong convergence result for fixed-point analyses (dominator idom, frame
+ * and template liveness, cyclic dataflow). Solvers return JIT_MUST_USE
+ * JitConvergence so callers must inspect `.converged` and fail closed. */
+typedef struct {
+    bool converged;
+} JitConvergence;
+
+static inline JitConvergence
+jit_convergence(bool converged)
+{
+    JitConvergence c = {converged};
+    return c;
+}
+
 /* Analyses tracked automatically by MJPassCtx.
  * Split structural CFG/dominator state from instruction-sensitive write/heap
  * summaries so IR-only passes can preserve structural dominance without
@@ -155,9 +177,11 @@ extern uint8_t _PyMethodOpt_CallHeapEffects(uint16_t op);
 extern int _PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr);
 extern void _PyMethodOpt_CompactBlockGuards(MJBlock *b);
 extern void _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b);
-/* Compute Cooper-Harvey-Kennedy immediate dominators; returns 1 on convergence,
- * 0 if the iteration budget was exhausted (callers must fail closed). */
-extern int _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be);
+/* Compute Cooper-Harvey-Kennedy immediate dominators; returns converged=true
+ * on convergence, converged=false if the iteration budget was exhausted
+ * (callers must check `.converged` and fail closed). */
+extern JIT_MUST_USE JitConvergence _PyMethodOpt_DomComputeIdom(MJDomTree *dt,
+                                                               int has_be);
 extern int _PyMethodOpt_DomBuild(MJMethod *m, MJDomTree *dt, int flags);
 extern uint64_t _PyMethodOpt_ComputeRoSlots(const MJMethod *m);
 

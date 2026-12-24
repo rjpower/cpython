@@ -2570,14 +2570,12 @@ mj_alloc_reach(MJMethod *m)
 
 /* Precompute per-block (gen, kill) bitvectors once, then iterate only over
  * 64-bit masks so whole-method liveness is O(N_ins + iters * N_blocks). */
-/* Compute backward frame-local value liveness.  Returns 1 if the fixed point
- * converged, 0 if unconverged or OOM (callers must fail closed on 0 and
- * never treat unconverged zero bits as dead). */
-static int
-mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
-                          int nfixed,
-                          uint64_t *live_val_in, uint64_t *live_val_out,
-                          uint32_t live_nb)
+/* Compute backward frame-local value liveness.  Returns converged=true if the
+ * fixed point converged, converged=false if unconverged or OOM (callers must
+ * check `.converged` and fail closed rather than treating zero bits as dead). */
+static JIT_MUST_USE JitConvergence mj_compute_frame_liveness(
+    MJMethod *m, const uint8_t *reach, uint32_t reach_nb, int nfixed,
+    uint64_t *live_val_in, uint64_t *live_val_out, uint32_t live_nb)
 {
     uint32_t nb = m->nblocks;
     assert(reach_nb >= nb);
@@ -2588,7 +2586,7 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
             live_val_in[bi] = ~0ULL;
             live_val_out[bi] = ~0ULL;
         }
-        return 0;
+        return jit_convergence(false);
     }
     uint64_t local_mask = (nfixed >= MJ_DOM_MAX_SLOTS) ? ~0ULL
                         : (nfixed <= 0 ? 0ULL : ((1ULL << nfixed) - 1ULL));
@@ -2599,7 +2597,7 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
             live_val_in[bi] = ~0ULL;
             live_val_out[bi] = ~0ULL;
         }
-        return 0;
+        return jit_convergence(false);
     }
 
     for (uint32_t bi = 0; bi < nb; bi++) {
@@ -2684,7 +2682,7 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
     }
 
     int max_iters = (nb + 2u > 64u) ? (int)(nb + 2u) : 64;
-    int converged = 0;
+    bool converged = false;
     for (int iter = 0; iter < max_iters; iter++) {
         int changed = 0;
         for (int32_t bi = (int32_t)nb - 1; bi >= 0; bi--) {
@@ -2730,11 +2728,11 @@ mj_compute_frame_liveness(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
             }
         }
         if (!changed) {
-            converged = 1;
+            converged = true;
             break;
         }
     }
-    return converged;
+    return jit_convergence(converged);
 }
 
 /* Convert own.Dup(Load(loc)) on a dead local into an ownership move:
@@ -2887,7 +2885,8 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     live_out = _PyJitZone_Alloc(&m->zone, (size_t)cur_nb * sizeof(uint64_t));
                     if (live_reach != NULL && live_in != NULL && live_out != NULL) {
                         if (!mj_compute_frame_liveness(m, live_reach, live_reach_nb,
-                                                       nfixed, live_in, live_out, cur_nb))
+                                                       nfixed, live_in, live_out,
+                                                       cur_nb).converged)
                         {
                             /* Fail closed when backward liveness does not converge. */
                             live_in = NULL;

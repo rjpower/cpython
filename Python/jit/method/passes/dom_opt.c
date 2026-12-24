@@ -375,13 +375,13 @@ mj_dom_meet_preds(const MJMethod *m, const MJDomTree *dt, uint32_t bi,
     }
 }
 
-static int
-mj_dom_run_cyclic_df(MJMethod *m, const MJDomTree *dt,
-                     MJDomFacts *in_f, MJDomFacts *out_f,
-                     const int32_t *br_idx, MJDomBranchOut *br_out,
-                     MJDomInitSet *init_in, MJDomInitSet *init_out,
-                     uint8_t *computed, uint64_t ro_slots,
-                     uint64_t slot_rc_mask, const MJFcMap *fc)
+static JIT_MUST_USE JitConvergence mj_dom_run_cyclic_df(
+    MJMethod *m, const MJDomTree *dt,
+    MJDomFacts *in_f, MJDomFacts *out_f,
+    const int32_t *br_idx, MJDomBranchOut *br_out,
+    MJDomInitSet *init_in, MJDomInitSet *init_out,
+    uint8_t *computed, uint64_t ro_slots,
+    uint64_t slot_rc_mask, const MJFcMap *fc)
 {
     uint32_t nb = dt->nb;
     memset(computed, 0, (size_t)nb);
@@ -439,10 +439,10 @@ mj_dom_run_cyclic_df(MJMethod *m, const MJDomTree *dt,
             }
         }
         if (!df_changed && !any_skipped) {
-            return 1;
+            return jit_convergence(true);
         }
     }
-    return 0;
+    return jit_convergence(false);
 }
 
 static int
@@ -649,7 +649,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         /* Cyclic or fast_call CFG: fixed-point facts -> LICM -> re-converge & rewrite */
         converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, br_idx, br_out,
                                          init_in, init_out, computed,
-                                         ro_slots, slot_rc_mask, &fc);
+                                         ro_slots, slot_rc_mask, &fc).converged;
         if (converged && dt.nloops > 0) {
             licm_ph_len = nb;
             licm_ph_of_hdr = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(int32_t));
@@ -692,7 +692,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
                 }
                 converged = mj_dom_run_cyclic_df(m, &dt, in_f, out_f, br_idx, br_out,
                                                  init_in, init_out, computed,
-                                                 ro_slots, slot_rc_mask, &fc);
+                                                 ro_slots, slot_rc_mask, &fc).converged;
             }
         }
         if (converged) {

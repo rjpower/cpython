@@ -989,12 +989,12 @@ can_join_ebb(const MJMethod *m, uint32_t cur_w, uint32_t next_w)
         m->winfo[next_w].buf_get2d_w != UINT32_MAX ||
         m->winfo[next_w].buf_set2d_consumed ||
         m->winfo[next_w].buf_in_lease_win ||
-        m->winfo[next_w].viter_role != MJ_VITER_ROLE_NONE ||
+        !mj_viter_role_is_none(m->winfo[next_w].viter_role) ||
         m->winfo[cur_w].buf_set2d_w != UINT32_MAX ||
         m->winfo[cur_w].buf_get2d_w != UINT32_MAX ||
         m->winfo[cur_w].buf_set2d_consumed ||
         m->winfo[cur_w].buf_in_lease_win ||
-        m->winfo[cur_w].viter_role != MJ_VITER_ROLE_NONE) {
+        !mj_viter_role_is_none(m->winfo[cur_w].viter_role)) {
         return 0;
     }
     if (m->can_fast_tuple2 &&
@@ -1040,7 +1040,7 @@ plan_ebb_groups(MJMethod *m)
             m->winfo[w].buf_get2d_w != UINT32_MAX ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win ||
-            m->winfo[w].viter_role != MJ_VITER_ROLE_NONE) {
+            !mj_viter_role_is_none(m->winfo[w].viter_role)) {
             continue;
         }
         if (m->can_fast_tuple2 &&
@@ -1952,7 +1952,7 @@ viter_match_prologue(MJMethod *m, const uint32_t *prev_head,
     }
     uint32_t p1 = prev_head[open_w];
     if (p1 == UINT32_MAX || !m->winfo[p1].is_head || !m->winfo[p1].lowered ||
-        m->winfo[p1].viter_role != MJ_VITER_ROLE_NONE)
+        !mj_viter_role_is_none(m->winfo[p1].viter_role))
     {
         return 0;
     }
@@ -2183,7 +2183,7 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         uint32_t ulen = (uint32_t)_PyIR_WordLength(words[u]);
         if (ulen == 0) ulen = 1;
         if (!m->winfo[u].is_head || !m->winfo[u].lowered ||
-            m->winfo[u].viter_role != MJ_VITER_ROLE_NONE ||
+            !mj_viter_role_is_none(m->winfo[u].viter_role) ||
             m->winfo[u].buf_set2d_w != UINT32_MAX ||
             m->winfo[u].buf_get2d_w != UINT32_MAX ||
             m->winfo[u].buf_set2d_consumed ||
@@ -2438,7 +2438,7 @@ plan_virtual_iters(MJMethod *m)
         }
         uint16_t fh = m->winfo[for_w].handler;
         if (!m->winfo[for_w].is_head || !m->winfo[for_w].lowered ||
-            m->winfo[for_w].viter_role != MJ_VITER_ROLE_NONE ||
+            !mj_viter_role_is_none(m->winfo[for_w].viter_role) ||
             _PyIR_HandlerFamily[fh] != IR_FAMILY_ForIter ||
             fh == ROP_HANDLER_ForIter_Observed ||
             fh == ROP_HANDLER_ForIter_Gen ||
@@ -2463,7 +2463,8 @@ plan_virtual_iters(MJMethod *m)
 
         uint32_t open_w = prev_head[for_w];
         if (open_w == UINT32_MAX || !m->winfo[open_w].is_head ||
-            !m->winfo[open_w].lowered || m->winfo[open_w].viter_role != MJ_VITER_ROLE_NONE ||
+            !m->winfo[open_w].lowered ||
+            !mj_viter_role_is_none(m->winfo[open_w].viter_role) ||
             _PyIR_HandlerFamily[m->winfo[open_w].handler] != IR_FAMILY_IterOpen ||
             (int)IR_A(words[open_w]) != it_slot)
         {
@@ -2477,7 +2478,8 @@ plan_virtual_iters(MJMethod *m)
         uint32_t body_start_w = for_w + flen;
         int dst0_slot = -1, dst1_slot = -1;
         if (body_start_w < done_w && m->winfo[body_start_w].is_head &&
-            m->winfo[body_start_w].lowered && m->winfo[body_start_w].viter_role == MJ_VITER_ROLE_NONE)
+            m->winfo[body_start_w].lowered &&
+            mj_viter_role_is_none(m->winfo[body_start_w].viter_role))
         {
             uint16_t uh = m->winfo[body_start_w].handler;
             if ((uh == ROP_HANDLER_Unpack_Generic ||
@@ -2746,8 +2748,8 @@ _PyMethodPlan_Build(MJMethod *m)
             m->winfo[w].ebb_head != w ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win ||
-            m->winfo[w].viter_role == MJ_VITER_ROLE_PROLOGUE_CONSUMED ||
-            m->winfo[w].viter_role == MJ_VITER_ROLE_UNPACK_CONSUMED) {
+            mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_PROLOGUE_CONSUMED) ||
+            mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_UNPACK_CONSUMED)) {
             continue;
         }
         int32_t bid = _PyMethodJit_NewBlock(m, (int32_t)w, 0);

@@ -6,7 +6,7 @@
  * conservatively instead of silently dropping high slots.
  *
  * Concrete per-instruction provenance and effect queries are implemented in
- * passes/opt.c and declared here.
+ * passes/effects.c and declared here.
  */
 
 #ifndef Py_JIT_METHOD_EFFECTS_H
@@ -17,6 +17,39 @@
 #include "policy.h"
 
 #ifdef _PY_JIT_SUPPORTED
+
+/* Strong frame-slot handle so raw integers cannot be shifted into 64-bit
+ * masks or mixed with block or template-slot indices. */
+typedef struct {
+    uint16_t v;
+} JitSlot;
+
+static_assert(sizeof(JitSlot) == sizeof(uint16_t),
+              "JitSlot must remain a zero-cost 16-bit register handle");
+
+#define JIT_SLOT_INVALID ((JitSlot){UINT16_MAX})
+
+static inline JitSlot
+jit_slot(uint16_t v)
+{
+    JitSlot s = {v};
+    return s;
+}
+
+static inline int
+jit_slot_is_valid(JitSlot s)
+{
+    return s.v != UINT16_MAX;
+}
+
+static inline JitSlot
+jit_slot_from_int(int slot)
+{
+    if (slot < 0 || slot >= (int)UINT16_MAX) {
+        return JIT_SLOT_INVALID;
+    }
+    return jit_slot((uint16_t)slot);
+}
 
 /* Saturating frame-slot set.
  * Tracks exact membership for slots 0..127 (lo: 0..63, hi: 64..127).
@@ -68,21 +101,21 @@ mj_slotset_from_nfixed(int nfixed)
 }
 
 static inline void
-mj_slotset_add(MJSlotSet *s, int slot)
+mj_slotset_add(MJSlotSet *s, JitSlot slot)
 {
     if (s->saturated) {
         return;
     }
-    if (slot < 0 || slot >= 128) {
+    if (slot.v >= 128u) {
         s->lo = ~UINT64_C(0);
         s->hi = ~UINT64_C(0);
         s->saturated = 1;
     }
-    else if (slot < 64) {
-        s->lo |= UINT64_C(1) << slot;
+    else if (slot.v < 64u) {
+        s->lo |= UINT64_C(1) << slot.v;
     }
     else {
-        s->hi |= UINT64_C(1) << (slot - 64);
+        s->hi |= UINT64_C(1) << (slot.v - 64u);
     }
 }
 
@@ -95,34 +128,34 @@ mj_slotset_add_i64(MJSlotSet *s, int64_t slot)
         s->saturated = 1;
         return;
     }
-    mj_slotset_add(s, (int)slot);
+    mj_slotset_add(s, jit_slot((uint16_t)slot));
 }
 
 static inline void
-mj_slotset_clear(MJSlotSet *s, int slot)
+mj_slotset_clear(MJSlotSet *s, JitSlot slot)
 {
-    if (s->saturated || slot < 0 || slot >= 128) {
+    if (s->saturated || slot.v >= 128u) {
         return;
     }
-    if (slot < 64) {
-        s->lo &= ~(UINT64_C(1) << slot);
+    if (slot.v < 64u) {
+        s->lo &= ~(UINT64_C(1) << slot.v);
     }
     else {
-        s->hi &= ~(UINT64_C(1) << (slot - 64));
+        s->hi &= ~(UINT64_C(1) << (slot.v - 64u));
     }
 }
 
 static inline int
-mj_slotset_contains(const MJSlotSet *s, int slot)
+mj_slotset_contains(const MJSlotSet *s, JitSlot slot)
 {
-    if (s->saturated || slot < 0) {
+    if (s->saturated || !jit_slot_is_valid(slot)) {
         return 1;
     }
-    if (slot < 64) {
-        return (s->lo & (UINT64_C(1) << slot)) != 0;
+    if (slot.v < 64u) {
+        return (s->lo & (UINT64_C(1) << slot.v)) != 0;
     }
-    if (slot < 128) {
-        return (s->hi & (UINT64_C(1) << (slot - 64))) != 0;
+    if (slot.v < 128u) {
+        return (s->hi & (UINT64_C(1) << (slot.v - 64u))) != 0;
     }
     return 0;
 }
@@ -165,6 +198,12 @@ mj_slotset_intersect(MJSlotSet *dst, const MJSlotSet *src)
     }
 }
 
+static inline int
+mj_slotset_eq(const MJSlotSet *a, const MJSlotSet *b)
+{
+    return a->lo == b->lo && a->hi == b->hi && a->saturated == b->saturated;
+}
+
 static inline uint64_t
 mj_slotset_lo_mask(const MJSlotSet *s)
 {
@@ -183,7 +222,7 @@ typedef struct {
     uint8_t   drains_finalizers;
 } MJEffects;
 
-/* Single-source frame-slot provenance and effect queries (defined in passes/opt.c). */
+/* Single-source frame-slot provenance and effect queries (defined in passes/effects.c). */
 extern int _PyMethodEffects_PtrMayAliasCurFrameSlots(const _PyJitIR *ir,
                                                      _PyJitRef r);
 extern int _PyMethodEffects_RawMemCanWriteFrameSlots(const _PyJitIR *ir,

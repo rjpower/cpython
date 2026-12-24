@@ -6608,7 +6608,7 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         m->winfo[0].handler != ROP_HANDLER_Start_Frame ||
         _PyIR_StaticTarget(m->words, 0) != 2 ||
         !m->winfo[2].is_head || !m->winfo[2].lowered ||
-        m->winfo[2].viter_role != MJ_VITER_ROLE_NONE)
+        !mj_viter_role_is_none(m->winfo[2].viter_role))
     {
         return 0;
     }
@@ -6872,8 +6872,8 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             m->winfo[w].ebb_head != w ||
             m->winfo[w].buf_set2d_consumed ||
             m->winfo[w].buf_in_lease_win ||
-            m->winfo[w].viter_role == MJ_VITER_ROLE_PROLOGUE_CONSUMED ||
-            m->winfo[w].viter_role == MJ_VITER_ROLE_UNPACK_CONSUMED) {
+            mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_PROLOGUE_CONSUMED) ||
+            mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_UNPACK_CONSUMED)) {
             continue;
         }
 #if !defined(Py_GIL_DISABLED) && !defined(Py_TRACE_REFS) && !defined(WITH_DTRACE)
@@ -6915,10 +6915,12 @@ _PyMethodJit_ExpandMethod(MJMethod *m)
             rc = _PyMethodSpecial_ExpandFusedBufferGet2D(m, w);
         }
 #endif
-        else if (!is_baseline && m->winfo[w].viter_role == MJ_VITER_ROLE_PROLOGUE_HEAD) {
+        else if (!is_baseline &&
+                 mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_PROLOGUE_HEAD)) {
             rc = _PyMethodSpecial_ExpandVirtualIterPrologue(m, w);
         }
-        else if (!is_baseline && m->winfo[w].viter_role == MJ_VITER_ROLE_HEADER) {
+        else if (!is_baseline &&
+                 mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_HEADER)) {
             rc = _PyMethodSpecial_ExpandVirtualIterHeader(m, w);
         }
         else if (h == ROP_HANDLER_ForIter_Generic) {

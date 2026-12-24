@@ -126,7 +126,7 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
                 m->winfo[u].ebb_head != u ||
                 m->winfo[u].is_leader || m->winfo[u].is_exc_handler ||
                 m->winfo[u].buf_set2d_consumed || m->winfo[u].buf_in_lease_win ||
-                m->winfo[u].viter_role != MJ_VITER_ROLE_NONE ||
+                !mj_viter_role_is_none(m->winfo[u].viter_role) ||
                 m->winfo[u].entry_block < 0)
             {
                 break;

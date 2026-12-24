@@ -477,7 +477,7 @@ mj_dom_mark_must_ext(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                 }
             }
             else if (w == 0 || m->winfo[w].is_exc_handler || is_cold[eb] ||
-                     m->winfo[w].viter_role == MJ_VITER_ROLE_HEADER ||
+                     mj_viter_role_eq(m->winfo[w].viter_role, MJ_VITER_ROLE_HEADER) ||
                      ((ext_resume || after_resume) && !jw_h))
             {
                 is_must_ext[eb] = 1;
@@ -781,7 +781,7 @@ mj_dom_summarize_block_slow(const MJMethod *m, MJDomTree *dt, uint32_t bi,
         int sl = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
             /* MJSlotSet tracks slots 0..127 and saturates conservatively for >=128. */
-            mj_slotset_add(&ws, sl);
+            mj_slotset_add(&ws, jit_slot_from_int(sl));
             continue;
         }
         if (ins->op == _PyJIT_OP_frame_SlotAddr) {
@@ -1091,8 +1091,7 @@ mj_dom_compute_euler(MJDomTree *dt)
 #endif
 }
 
-int
-_PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
+JIT_MUST_USE JitConvergence _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
 {
     uint32_t nb = dt->nb;
     memset(dt->idom, 0xFF, (size_t)(nb + 1) * sizeof(int32_t));
@@ -1100,7 +1099,7 @@ _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
     int max_iters = has_be
         ? ((dt->nrpo + 2u > 64u) ? (int)(dt->nrpo + 2u) : 64)
         : 1;
-    int converged = 0;
+    bool converged = false;
     for (int iter = 0; iter < max_iters; iter++) {
         int changed = 0;
         for (uint32_t ri = 1; ri < dt->nrpo; ri++) {
@@ -1130,12 +1129,12 @@ _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
             }
         }
         if (!changed) {
-            converged = 1;
+            converged = true;
             break;
         }
     }
     if (!has_be) {
-        converged = 1;
+        converged = true;
     }
     if (converged) {
         mj_dom_compute_euler(dt);
@@ -1144,7 +1143,7 @@ _PyMethodOpt_DomComputeIdom(MJDomTree *dt, int has_be)
         memset(dt->dom_pre, 0, (size_t)(nb + 1) * sizeof(uint32_t));
         memset(dt->dom_post, 0, (size_t)(nb + 1) * sizeof(uint32_t));
     }
-    return converged;
+    return jit_convergence(converged);
 }
 
 /* Build reverse-edge lists ONLY for blocks that cold-rejoin / loop-cold
@@ -1765,7 +1764,7 @@ mj_dom_build_impl(MJMethod *m, MJDomTree *dt, int flags, int structural_loops)
         }
     }
     if ((flags & MJ_DOM_F_IDOM) || has_be || has_cold_rejoin) {
-        if (!_PyMethodOpt_DomComputeIdom(dt, cfg_has_be)) {
+        if (!_PyMethodOpt_DomComputeIdom(dt, cfg_has_be).converged) {
             /* Fail closed when dominator fixed point does not converge. */
             dt->idom[dt->root] = -1;
             return 0;
@@ -2044,8 +2043,8 @@ _PyMethodOpt_DomGetCached(MJMethod *m, int flags, const MJDomTree **out_dt)
         (ac->dom_flags & need_non_idom) == need_non_idom)
     {
         if ((flags & MJ_DOM_F_IDOM) && !ac->dom_has_idom) {
-            if (_PyMethodOpt_DomComputeIdom(&ac->dt,
-                                            ac->dt.idom[ac->dt.root] == -2))
+            if (_PyMethodOpt_DomComputeIdom(
+                    &ac->dt, ac->dt.idom[ac->dt.root] == -2).converged)
             {
                 ac->dom_has_idom = 1;
                 ac->dom_flags |= MJ_DOM_F_IDOM;

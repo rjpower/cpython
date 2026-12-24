@@ -2456,16 +2456,18 @@ mj_cg_scan_tpl_with_guards(const MJBlock *b, uint64_t live,
 }
 
 /* Exact backward template-slot liveness with precise MJ_TERM_MATERIALIZE
- * read masks (skipping unwritten callee constant slots). */
-static void
-mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
-                        uint64_t *tpl_live_in, uint64_t *tpl_live_out)
+ * read masks (skipping unwritten callee constant slots). Returns
+ * converged=false on OOM or fixpoint exhaustion (populating conservative
+ * all-live masks when unconverged so callers fail closed). */
+static JIT_MUST_USE JitConvergence mj_compute_tpl_liveness(
+    MJMethod *m, const uint8_t *reachable,
+    uint64_t *tpl_live_in, uint64_t *tpl_live_out)
 {
     uint32_t nb = m->nblocks;
     memset(tpl_live_in, 0, (size_t)nb * sizeof(uint64_t));
     memset(tpl_live_out, 0, (size_t)nb * sizeof(uint64_t));
     if (m->max_tpl_slots == 0 || nb == 0) {
-        return;
+        return jit_convergence(true);
     }
 
     uint64_t *blk_use = _PyJitZone_Alloc(&m->zone, (size_t)nb * sizeof(uint64_t));
@@ -2477,7 +2479,7 @@ mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
         blk_guard == NULL || back_target == NULL)
     {
         m->failed = 1;
-        return;
+        return jit_convergence(false);
     }
     memset(back_target, 0, (size_t)nb);
 
@@ -2545,8 +2547,11 @@ mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
             active[nactive++] = (uint32_t)bi;
         }
     }
+    bool converged = true;
     if (need_fixpoint) {
-        for (int iter = 1; iter < 32; iter++) {
+        converged = false;
+        int max_iters = (nactive + 2u > 64u) ? (int)(nactive + 2u) : 64;
+        for (int iter = 1; iter < max_iters; iter++) {
             int changed = 0;
             for (uint32_t ai = 0; ai < nactive; ai++) {
                 uint32_t bi = active[ai];
@@ -2578,7 +2583,19 @@ mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
                 }
             }
             if (!changed) {
+                converged = true;
                 break;
+            }
+        }
+        if (!converged) {
+            uint64_t all_tpl = (m->max_tpl_slots >= 64u)
+                ? ~UINT64_C(0)
+                : ((UINT64_C(1) << m->max_tpl_slots) - UINT64_C(1));
+            for (uint32_t bi = 0; bi < nb; bi++) {
+                if (reachable[bi]) {
+                    tpl_live_in[bi] = all_tpl;
+                    tpl_live_out[bi] = all_tpl;
+                }
             }
         }
     }
@@ -2594,6 +2611,7 @@ mj_compute_tpl_liveness(MJMethod *m, const uint8_t *reachable,
             }
         }
     }
+    return jit_convergence(converged);
 }
 
 /* Strip dead TplStore-only jump blocks (e.g. after mj_fold_const_tpl_jumps) so
@@ -4168,15 +4186,20 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
 
     mj_compute_reachability_full(m, reachable, bfs_q);
     if (!is_baseline) {
-        mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
+        JitConvergence tpl_conv = mj_compute_tpl_liveness(
+            m, reachable, tpl_live_in, tpl_live_out);
         if (m->failed) {
             return -1;
         }
-        if (mj_prune_dead_tpl_jump_blocks(m, reachable, tpl_live_in) || folded) {
+        if ((tpl_conv.converged &&
+             mj_prune_dead_tpl_jump_blocks(m, reachable, tpl_live_in)) ||
+            folded)
+        {
             _PyMethodJit_ThreadAndDedupCFG(m);
             mj_compute_reachability_full(m, reachable, bfs_q);
-            mj_compute_tpl_liveness(m, reachable, tpl_live_in, tpl_live_out);
-            if (m->failed) {
+            JitConvergence tpl_conv2 = mj_compute_tpl_liveness(
+                m, reachable, tpl_live_in, tpl_live_out);
+            if (m->failed || !tpl_conv2.converged) {
                 return -1;
             }
         }

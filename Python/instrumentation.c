@@ -508,9 +508,7 @@ compute_line(PyCodeObject *code, int line_delta)
     return code->co_firstlineno + line_delta;
 }
 
-#define _PyCo_RESUME_QUICKENED 2
-
-/* The flags (_PyCo_LINE_STARTS, _PyCo_RESUME_QUICKENED) of word `index` */
+/* The flags (_PyCo_LINE_STARTS) of word `index` */
 static inline uint8_t *
 get_line_flags_ptr(_PyCoLineInstrumentationData *line_data, int index)
 {
@@ -531,19 +529,16 @@ set_line_starts(_PyCoLineInstrumentationData *line_data, int index, bool starts)
 }
 
 static inline bool
-resume_was_quickened(_PyCoLineInstrumentationData *line_data, int index)
+resume_was_quickened(PyCodeObject *code, int index)
 {
-    return (FT_ATOMIC_LOAD_UINT8_RELAXED(*get_line_flags_ptr(line_data, index)) &
-            _PyCo_RESUME_QUICKENED) != 0;
+    return index >= 0 && _PyCode_ResumeWasQuickened(code->_co_exec, (uint32_t)index);
 }
 
 static inline void
-mark_resume_quickened(_PyCoLineInstrumentationData *line_data, int index)
+mark_resume_quickened(PyCodeObject *code, int index)
 {
-    uint8_t *flags = get_line_flags_ptr(line_data, index);
-    uint8_t cur = FT_ATOMIC_LOAD_UINT8_RELAXED(*flags);
-    if (!(cur & _PyCo_RESUME_QUICKENED)) {
-        FT_ATOMIC_STORE_UINT8_RELAXED(*flags, (uint8_t)(cur | _PyCo_RESUME_QUICKENED));
+    if (index >= 0) {
+        _PyCode_MarkResumeQuickenedWord(code->_co_exec, (uint32_t)index);
     }
 }
 
@@ -1547,13 +1542,18 @@ call_instrumentation_vector(
 typedef struct {
     _PyInstr *instruction;
     uint64_t generation;
+    uint64_t unwind_generation;
 } ObserverRedirectState;
 
 static ObserverRedirectState
 observer_redirect_state(_PyInterpreterFrame *frame)
 {
-    return (ObserverRedirectState){frame->instr_ptr,
-        frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0};
+    PyFrameObject *obj = frame->frame_obj;
+    return (ObserverRedirectState){
+        frame->instr_ptr,
+        obj ? obj->f_lineno_generation : 0,
+        obj ? obj->f_lineno_unwind_generation : 0,
+    };
 }
 
 static bool
@@ -1565,27 +1565,97 @@ observer_redirected(_PyInterpreterFrame *frame, ObserverRedirectState before)
 }
 
 static _PyExceptionHandler find_exception_handler_at(PyCodeObject *code, int index);
+static _PyIRObservationMap observation_map(PyCodeObject *code);
 
-/* When an observer callback redirects frame.f_lineno onto an elided source
- * line (f_lineno > 0 && f_line_next >= 0) and then raises, record the active
- * exception handler for `site` as an observer_error so ceval's
- * consume_frame_source_error clears f_lineno / f_source_event_error before
- * entering a caught `finally:` / `except:` handler while still preserving the
- * elided line on direct frame unwind. */
-static void
-record_elided_redirect_error(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                             _PyInstr *site)
+/* Exception handler valid for the post-redirect continuation published by
+ * frame_lineno_set_impl().  Used whenever a redirect unwound enclosing
+ * except/saved-local/temp state that invalidates the pre-redirect handler. */
+static _PyExceptionHandler
+post_redirect_handler(PyCodeObject *code, _PyInterpreterFrame *frame)
 {
     PyFrameObject *obj = frame->frame_obj;
-    if (obj == NULL || obj->f_lineno <= 0 || obj->f_line_next < 0) {
+    if (obj != NULL && obj->f_line_next >= 0 && obj->f_line_previous <= -2) {
+        uint32_t start_idx = (uint32_t)(-(obj->f_line_previous + 2));
+        _PyIRObservationMap map = observation_map(code);
+        if (start_idx < map.nrecords) {
+            _PyIRObservationEvent ev;
+            _PyIRObservation_Event(&map, start_idx, &ev);
+            return (_PyExceptionHandler){
+                .exc_slot = ev.exc_slot,
+                .handler = ev.handler,
+                .recipe = ev.recipe,
+                .handled = ev.handler >= 0,
+                .lasti = ev.lasti,
+            };
+        }
+    }
+    return find_exception_handler_at(code, instr_offset(frame, frame->instr_ptr));
+}
+
+/* Decide whether `preferred` (the upstream-faithful pre-redirect exception
+ * handler: source site for LINE/PY_YIELD/PY_RESUME/STOP_ITERATION/INSTRUCTION,
+ * or branch destination for BRANCH/JUMP) remains structurally compatible with
+ * the frame's live slots after a callback's f_lineno redirect.
+ *
+ * When frame_lineno_set_impl() did not unwind any enclosing except/saved-local
+ * or temp slot below `preferred.exc_slot - preferred.lasti`, `preferred` is
+ * completely memory-safe and matches upstream CPython.  When it did unwind
+ * such state (e.g. exiting an outer `except:` block or `for` loop), entering
+ * `preferred` would read a cleared PyValue_NULL home (SIGABRT/SIGSEGV; also
+ * stack-underflow UB in upstream CPython), so we select the post-redirect
+ * handler valid for the unwound frame state instead. */
+static _PyExceptionHandler
+resolve_redirect_error_handler(PyCodeObject *code, _PyInterpreterFrame *frame,
+                               ObserverRedirectState before,
+                               _PyExceptionHandler preferred)
+{
+    if (!preferred.handled || !observer_redirected(frame, before)) {
+        return preferred;
+    }
+    ObserverRedirectState after = observer_redirect_state(frame);
+    if (after.unwind_generation == before.unwind_generation) {
+        return preferred;
+    }
+    int first = preferred.exc_slot - preferred.lasti;
+    PyFrameObject *obj = frame->frame_obj;
+    int min_slot = (after.unwind_generation == before.unwind_generation + 1 && obj != NULL)
+        ? obj->f_lineno_min_unwound_slot
+        : -1;
+    if (min_slot < 0 || min_slot < first || preferred.recipe != 0) {
+        return post_redirect_handler(code, frame);
+    }
+    return preferred;
+}
+
+/* Unified redirect+raise attribution for non-branch observer callbacks
+ * (LINE, PY_YIELD, PY_RESUME, PY_START, STOP_ITERATION, INSTRUCTION).
+ *
+ * Whenever a callback redirected frame.f_lineno before raising (whether to a
+ * real word or an elided source line), record an explicit _PyObserverErrorSite:
+ *   - Uses `site`'s pre-redirect handler when safe (unifying real and elided
+ *     LINE/PY_YIELD/PY_RESUME redirects with upstream CPython), or falls back
+ *     to the post-redirect handler if f_lineno unwound enclosing dynamic state.
+ *   - Preserves an elided target line via f_source_event_error = 0 so
+ *     PyTraceBack_Here and direct unwind report the redirected line, while
+ *     consume_frame_source_error clears it before entering a caught handler. */
+static void
+record_observer_redirect_error(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                               _PyInstr *site, ObserverRedirectState before)
+{
+    if (!observer_redirected(frame, before)) {
         return;
+    }
+    PyFrameObject *obj = frame->frame_obj;
+    if (obj != NULL && obj->f_lineno > 0 && obj->f_line_next >= 0 &&
+        obj->f_source_event_error < 0)
+    {
+        obj->f_source_event_error = 0;
     }
     PyCodeObject *code = _PyFrame_GetCode(frame);
     int site_word = instr_offset(frame, site);
-    _PyExceptionHandler found = find_exception_handler_at(code, site_word);
-    if (obj->f_source_event_error < 0) {
-        obj->f_source_event_error = 0;
-    }
+    _PyExceptionHandler preferred = find_exception_handler_at(code, site_word);
+    _PyExceptionHandler found = resolve_redirect_error_handler(
+        code, frame, before, preferred);
     _PyObserverErrorSite err_site = {
         .frame = frame,
         .loc = _PyIR_NO_BC_LOC,
@@ -1603,10 +1673,11 @@ _Py_call_instrumentation(
     PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *instr)
 {
+    ObserverRedirectState before = observer_redirect_state(frame);
     PyValue args[3] = { PyValue_NULL, PyValue_NULL, PyValue_NULL };
     int err = call_instrumentation_vector(instr, tstate, event, frame, instr, 2, args);
     if (err) {
-        record_elided_redirect_error(tstate, frame, instr);
+        record_observer_redirect_error(tstate, frame, instr, before);
     }
     return err;
 }
@@ -1616,6 +1687,7 @@ Py_NO_INLINE int
     PyThreadState *tstate, int event,
     _PyInterpreterFrame *frame, _PyInstr *instr, PyValueBorrow arg)
 {
+    ObserverRedirectState before = observer_redirect_state(frame);
     PyValue args[4] = { PyValue_NULL, PyValue_NULL, PyValue_NULL,
                         PyValue_XDUP(arg) };
     int err;
@@ -1642,7 +1714,6 @@ Py_NO_INLINE int
                      ((_PyBc_IsValid(yield_pc) || _PyBc_IsValid(span_start))
                           ? _PY_IR_LOC_ANCHOR : 0),
         };
-        ObserverRedirectState before = observer_redirect_state(frame);
         _PyIRObserverSite context = {
             .frame = frame,
             .site = instr,
@@ -1663,7 +1734,7 @@ Py_NO_INLINE int
     }
     PyValue_XCLOSE(args[3]);
     if (err) {
-        record_elided_redirect_error(tstate, frame, instr);
+        record_observer_redirect_error(tstate, frame, instr, before);
     }
     return err;
 }
@@ -1830,39 +1901,51 @@ source_line_event(PyThreadState *tstate, _PyInterpreterFrame *frame,
     object->f_lineno = old_line;
     return 0;
 error:
-    if (!observer_redirected(frame, before)) {
-        _PyObserverErrorSite err_site = {
-            .frame = frame,
-            .loc = _PyIR_NO_BC_LOC,
-            .exc_slot = event.exc_slot,
-            .handler = event.handler,
-            .recipe = event.recipe,
-            .handled = event.handler >= 0,
-            .lasti = event.lasti,
-        };
-        _PyEval_RecordObserverError(tstate, &err_site);
-        if (frame->frame_obj) {
-            frame->frame_obj->f_source_event_error = (int)index;
-            frame->frame_obj->f_lineno = event.line;
-        }
-    }
-    else if (frame->frame_obj != NULL &&
-             frame->frame_obj->f_lineno > 0 &&
-             frame->frame_obj->f_line_next >= 0)
     {
-        if (frame->frame_obj->f_source_event_error < 0) {
-            frame->frame_obj->f_source_event_error = 0;
-        }
-        _PyObserverErrorSite err_site = {
-            .frame = frame,
-            .loc = _PyIR_NO_BC_LOC,
+        _PyExceptionHandler preferred = {
             .exc_slot = event.exc_slot,
             .handler = event.handler,
             .recipe = event.recipe,
             .handled = event.handler >= 0,
             .lasti = event.lasti,
         };
-        _PyEval_RecordObserverError(tstate, &err_site);
+        if (!observer_redirected(frame, before)) {
+            _PyObserverErrorSite err_site = {
+                .frame = frame,
+                .loc = _PyIR_NO_BC_LOC,
+                .exc_slot = preferred.exc_slot,
+                .handler = preferred.handler,
+                .recipe = preferred.recipe,
+                .handled = preferred.handled,
+                .lasti = preferred.lasti,
+            };
+            _PyEval_RecordObserverError(tstate, &err_site);
+            if (frame->frame_obj) {
+                frame->frame_obj->f_source_event_error = (int)index;
+                frame->frame_obj->f_lineno = event.line;
+            }
+        }
+        else {
+            if (frame->frame_obj != NULL &&
+                frame->frame_obj->f_lineno > 0 &&
+                frame->frame_obj->f_line_next >= 0 &&
+                frame->frame_obj->f_source_event_error < 0)
+            {
+                frame->frame_obj->f_source_event_error = 0;
+            }
+            _PyExceptionHandler found = resolve_redirect_error_handler(
+                code, frame, before, preferred);
+            _PyObserverErrorSite err_site = {
+                .frame = frame,
+                .loc = _PyIR_NO_BC_LOC,
+                .exc_slot = found.exc_slot,
+                .handler = found.handler,
+                .recipe = found.recipe,
+                .handled = found.handled,
+                .lasti = found.lasti,
+            };
+            _PyEval_RecordObserverError(tstate, &err_site);
+        }
     }
     return -1;
 }
@@ -2006,7 +2089,7 @@ _PyIR_ObserveStopIteration(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue_XCLOSE(args[3]);
     Py_DECREF(exc);
     if (err < 0) {
-        record_elided_redirect_error(tstate, frame, site);
+        record_observer_redirect_error(tstate, frame, site, before);
         return -1;
     }
     return observer_redirected(frame, before) ? 1 : 0;
@@ -2057,7 +2140,8 @@ find_exception_handler_at(PyCodeObject *code, int index)
 static void
 record_branch_dest_error_handler(PyThreadState *tstate, _PyInterpreterFrame *frame,
                                  _PyInstr *site, _PyInstr *next, int edge,
-                                 int event, int src_bc_off, int dest_bc_off)
+                                 int event, int src_bc_off, int dest_bc_off,
+                                 ObserverRedirectState before)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
     int from = instr_offset(frame, site);
@@ -2120,6 +2204,7 @@ record_branch_dest_error_handler(PyThreadState *tstate, _PyInterpreterFrame *fra
             found = find_exception_handler_at(code, to);
         }
     }
+    found = resolve_redirect_error_handler(code, frame, before, found);
     _PyObserverErrorSite err_site = {
         .frame = frame,
         .loc = loc,
@@ -2218,7 +2303,7 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     report_site, tstate, event, frame, report_site, 3, args, &context)) {
                 record_branch_dest_error_handler(tstate, frame, site, next,
                                                  _PyIR_EDGE_TAKEN, event,
-                                                 src_bc, dest_bc);
+                                                 src_bc, dest_bc, before);
                 goto error;
             }
         }
@@ -2305,7 +2390,7 @@ _PyIR_ObserveCommittedBranch(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (call_instrumentation_vector_context(site, tstate, event, frame,
                                             reported_source, 3, args, &context)) {
         record_branch_dest_error_handler(tstate, frame, site, next, edge,
-                                         event, src_bc, dest_bc);
+                                         event, src_bc, dest_bc, before);
         return (_PyIRObserverResult){-1, frame->instr_ptr};
     }
     if (observer_redirected(frame, before)) {
@@ -2478,7 +2563,7 @@ _Py_call_instrumentation_jump(
             instr, tstate, event, frame, src, 3, args, &site_ctx);
         if (err) {
             record_branch_dest_error_handler(tstate, frame, instr, dest, edge,
-                                             event, src_bc, to);
+                                             event, src_bc, to, before);
             return (_PyIRObserverResult){-1, frame->instr_ptr};
         }
         if (observer_redirected(frame, before)) {
@@ -2712,13 +2797,13 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
         instr_length(code, prev_index - 1) == 1 &&
         !is_observed_as(code, prev_index - 1, _PyIR_OBSERVE_EVENTS))
     {
-        mark_resume_quickened(line_data, prev_index - 1);
+        mark_resume_quickened(code, prev_index - 1);
     }
     if (_PyIR_HandlerFamily[base_handler(code, prev_index)] == IR_FAMILY_Resume &&
         !is_observed_as(code, prev_index, _PyIR_OBSERVE_EVENTS) &&
         (i == prev_index + instr_length(code, prev_index) || prev_line != line))
     {
-        mark_resume_quickened(line_data, prev_index);
+        mark_resume_quickened(code, prev_index);
     }
     if (prev_line == line) {
         /* Upstream quickens every uninstrumented RESUME (entry and post-yield)
@@ -2730,7 +2815,7 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
         if (_PyIR_HandlerFamily[base_handler(code, prev_index)] != IR_FAMILY_Resume ||
             (!is_observed_as(code, prev_index, _PyIR_OBSERVE_EVENTS) &&
              (_PyCode_InstrOparg(code, prev_index) == 0 ||
-              resume_was_quickened(line_data, prev_index))))
+              resume_was_quickened(code, prev_index))))
         {
             goto done;
         }
@@ -2793,7 +2878,7 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
                 tstate->what_event = old_what;
                 Py_DECREF(frame_obj);
                 if (err) {
-                    record_elided_redirect_error(tstate, frame, instr);
+                    record_observer_redirect_error(tstate, frame, instr, line_before);
                     return -1;
                 }
             }
@@ -2818,7 +2903,7 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
         }
         else if (res < 0) {
             /* error */
-            record_elided_redirect_error(tstate, frame, instr);
+            record_observer_redirect_error(tstate, frame, instr, line_before);
             return -1;
         }
         else {
@@ -2858,6 +2943,7 @@ _Py_call_instrumentation_instruction(PyThreadState *tstate, _PyInterpreterFrame*
     }
     assert(debug_check_sanity(tstate->interp, code));
     PyInterpreterState *interp = tstate->interp;
+    ObserverRedirectState before = observer_redirect_state(frame);
     uint8_t tools = instrumentation_data->per_instruction_tools[offset];
     PyValue args[3] = { PyValue_NULL, _borrowed_word(code),
                         PyValue_FromInt64(_PyCode_WordOffset(code, offset)) };
@@ -2874,7 +2960,7 @@ _Py_call_instrumentation_instruction(PyThreadState *tstate, _PyInterpreterFrame*
         }
         else if (res < 0) {
             /* error */
-            record_elided_redirect_error(tstate, frame, instr);
+            record_observer_redirect_error(tstate, frame, instr, before);
             return -1;
         }
         else {
@@ -3733,6 +3819,12 @@ _PyMonitoring_SetEvents(int tool_id, _PyMonitoringEventSet events)
     }
     set_events(&interp->monitors, tool_id, events);
     set_global_version(tstate, new_version);
+    if (events != 0) {
+        /* Mark unpinned FAST-lowered code objects for OPT upgrade before
+         * their next entry pushes a frame and pins the FAST image for
+         * monitoring, keeping INSTRUCTION offsets tier-consistent. */
+        _PyCode_RequestOptUpgradeAll(interp);
+    }
     return instrument_all_executing_code_objects(interp);
 }
 

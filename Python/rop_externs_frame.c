@@ -554,6 +554,7 @@ gen_drain_resume(RopGenEvalScope *scope, PyGenObject *gen,
         tstate->exc_info = &leaf_gen->gi_exc_state;
         target = *pinned_leaf;
         *pinned_leaf = NULL;
+        _PyCode_MaybeMarkResumeQuickenedAt(tstate, target->ir_words, target->instr_ptr);
     }
     else {
         if (!*root_claimed) {
@@ -1282,6 +1283,13 @@ instrument_if_stale(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
     }
     if (!_PyEval_SwitchesLoop(frame, observing)) {
+        if (!observing && tstate->tracing == 0) {
+            _PyCodeExec *exec = _PyFrame_Exec(frame);
+            if (site > frame->ir_words + exec->first_traceable) {
+                uint32_t idx = (uint32_t)(site - frame->ir_words);
+                _PyCode_MarkResumeQuickenedSlow(tstate, exec, idx);
+            }
+        }
         return 0;
     }
     _PyInterpreterFrame *caller = frame->previous;
@@ -1321,8 +1329,13 @@ _PyRop_ResumeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *site, uint32_t kind)
 {
     if (!(_PyFrame_Observed(frame, site) & _PyIR_OBSERVE_EVENTS)) {
+        if (tstate->tracing == 0 && kind != RESUME_AT_FUNC_START) {
+            _PyCode_MarkResumeQuickenedWord(
+                _PyFrame_Exec(frame), (uint32_t)(site - frame->ir_words));
+        }
         return 0;
     }
+    uint64_t before_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
     int err = _Py_call_instrumentation(
         tstate, kind == RESUME_AT_FUNC_START ? PY_MONITORING_EVENT_PY_START
                                              : PY_MONITORING_EVENT_PY_RESUME,
@@ -1330,7 +1343,8 @@ _PyRop_ResumeEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (err) {
         return -1;
     }
-    if (frame->instr_ptr != site) {
+    uint64_t after_gen = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
+    if (frame->instr_ptr != site || after_gen != before_gen) {
         frame->return_pc = frame->instr_ptr;
         return 1;
     }

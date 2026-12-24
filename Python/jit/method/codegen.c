@@ -2360,14 +2360,26 @@ mj_materialize_tpl_read_mask(const MJBlock *b)
             return mj_materialize_one_tpl_read_mask(NULL, md->tpl_base,
                                                     md->tpl_count, md->flags);
         }
-        uint16_t off = ch->inner_vframe_off;
-        uint16_t outer_n = (off < md->tpl_count) ? off : md->tpl_count;
-        uint16_t inner_n = (off < md->tpl_count) ? (uint16_t)(md->tpl_count - off) : 0;
-        return mj_materialize_one_tpl_read_mask(
-                   ch->outer_exec, md->tpl_base, outer_n, ch->outer_flags) |
-               mj_materialize_one_tpl_read_mask(
-                   ch->inner_exec, (uint16_t)(md->tpl_base + off),
-                   inner_n, ch->inner_flags);
+        uint64_t mask = 0;
+        if (ch->outer_exec != NULL) {
+            uint16_t off = ch->inner_vframe_off;
+            uint16_t outer_n = (off < md->tpl_count) ? off : md->tpl_count;
+            uint16_t inner_n = (off < md->tpl_count) ? (uint16_t)(md->tpl_count - off) : 0;
+            mask = mj_materialize_one_tpl_read_mask(
+                       ch->outer_exec, md->tpl_base, outer_n, ch->outer_flags) |
+                   mj_materialize_one_tpl_read_mask(
+                       ch->inner_exec, (uint16_t)(md->tpl_base + off),
+                       inner_n, ch->inner_flags);
+        }
+        else {
+            mask = mj_materialize_one_tpl_read_mask(
+                ch->inner_exec, md->tpl_base, md->tpl_count, ch->inner_flags);
+        }
+        int pub_sl = mj_mat_desc_pub_tpl_slot(md);
+        if (pub_sl >= 0 && pub_sl < 64) {
+            mask |= (1ULL << pub_sl);
+        }
+        return mask;
     }
     return mj_materialize_one_tpl_read_mask(
         md->callee_exec, md->tpl_base, md->tpl_count, md->flags);
@@ -2862,6 +2874,10 @@ mj_collect_used_tpl_mask(const MJMethod *m)
             uint16_t cnt = b->u.materialize.desc->tpl_count;
             for (uint32_t j = 0; j < cnt && (uint32_t)base + j < MJ_EBB_MAX_TPL; j++) {
                 used |= (uint64_t)1 << (base + j);
+            }
+            int pub_sl = mj_mat_desc_pub_tpl_slot(b->u.materialize.desc);
+            if (pub_sl >= 0 && pub_sl < MJ_EBB_MAX_TPL) {
+                used |= (uint64_t)1 << pub_sl;
             }
         }
         else if (b->term == MJ_TERM_EXIT_DISPATCH &&

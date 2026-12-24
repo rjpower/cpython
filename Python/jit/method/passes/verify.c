@@ -1517,6 +1517,12 @@ mj_verify_term(const MJMethod *m, const MJBlock *b,
                             (unsigned)b->u.materialize.desc->tpl_base +
                             b->u.materialize.desc->tpl_count,
                             m->max_tpl_slots);
+            {
+                int pub_sl = mj_mat_desc_pub_tpl_slot(b->u.materialize.desc);
+                MJ_VERIFY_CHECK(pub_sl < 0 || (uint32_t)pub_sl < m->max_tpl_slots,
+                                "B%u MATERIALIZE pub_tpl=%d exceeds max_tpl_slots=%u",
+                                bi, pub_sl, m->max_tpl_slots);
+            }
             return 0;
         case MJ_TERM_GEN_SUSPEND:
             MJ_VERIFY_CHECK(b->u.gen_suspend.word < m->nwords,

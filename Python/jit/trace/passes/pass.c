@@ -743,6 +743,103 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
  *    after any loop break or trace exit without clobbering a shared pair
  *    (skipped only when en_obj is proven an unescaped temporary iterator). */
 static int
+emit_enumerate_result_sync(_PyTracePass *p, uint32_t at, _PyJitRef en_obj,
+                           _PyJitRef step_n, _PyJitRef step_item,
+                           _PyJitRef step_seq, _PyJitRef step_idx)
+{
+    if (step_item == _PyJIT_NO_REF) {
+        _PyJitNode rel_n = _PyJitB_obj_LoadField(
+            step_seq, step_idx, _PyJIT_FIELD_List_items, -1);
+        rel_n.ins.rep = _PyJIT_REP_WORD;
+        rel_n.ins.own = _PyJIT_OWN_UNCOUNTED;
+        step_item = _PyTraceRw_InsertBefore(p, at, &rel_n.ins, rel_n.args);
+        if (step_item == _PyJIT_NO_REF) {
+            return -1;
+        }
+    }
+    _PyJitNode ld_n = _PyJitB_obj_LoadField(
+        en_obj, _PyJIT_NO_REF, _PyJIT_FIELD_Enumerate_result, -1);
+    ld_n.ins.rep = _PyJIT_REP_PTR;
+    _PyJitRef held = _PyTraceRw_InsertBefore(p, at, &ld_n.ins, ld_n.args);
+    _PyJitNode o0_n = _PyJitB_mem_Load64(held, (int64_t)offsetof(PyTupleObject, ob_item));
+    o0_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef old0 = _PyTraceRw_InsertBefore(p, at, &o0_n.ins, o0_n.args);
+    _PyJitNode o1_n = _PyJitB_mem_Load64(
+        held, (int64_t)(offsetof(PyTupleObject, ob_item) + sizeof(PyValue)));
+    o1_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef old1 = _PyTraceRw_InsertBefore(p, at, &o1_n.ins, o1_n.args);
+    _PyJitNode idle_n = _PyJitB_obj_PairIdle(held);
+    idle_n.ins.rep = _PyJIT_REP_BOOL;
+    _PyJitRef idle = _PyTraceRw_InsertBefore(p, at, &idle_n.ins, idle_n.args);
+    _PyJitNode z_n = _PyJitB_core_Const(0);
+    z_n.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef zero = _PyTraceRw_InsertBefore(p, at, &z_n.ins, z_n.args);
+    _PyJitNode mask_n = _PyJitB_arith_Sub(zero, idle);
+    mask_n.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef sel = _PyTraceRw_InsertBefore(p, at, &mask_n.ins, mask_n.args);
+    _PyJitNode idx_n = _PyJitB_val_FromInlineInt(step_n);
+    idx_n.ins.rep = _PyJIT_REP_WORD;
+    idx_n.ins.own = _PyJIT_OWN_UNCOUNTED;
+    _PyJitRef new0 = _PyTraceRw_InsertBefore(p, at, &idx_n.ins, idx_n.args);
+    _PyJitNode d0_n = _PyJitB_arith_Xor(old0, new0);
+    d0_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef d0 = _PyTraceRw_InsertBefore(p, at, &d0_n.ins, d0_n.args);
+    _PyJitNode m0_n = _PyJitB_arith_And(d0, sel);
+    m0_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef m0 = _PyTraceRw_InsertBefore(p, at, &m0_n.ins, m0_n.args);
+    _PyJitNode w0_n = _PyJitB_arith_Xor(old0, m0);
+    w0_n.ins.rep = _PyJIT_REP_WORD;
+    w0_n.ins.own = _PyJIT_OWN_UNCOUNTED;
+    _PyJitRef w0 = _PyTraceRw_InsertBefore(p, at, &w0_n.ins, w0_n.args);
+    _PyJitNode d1_n = _PyJitB_arith_Xor(old1, step_item);
+    d1_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef d1 = _PyTraceRw_InsertBefore(p, at, &d1_n.ins, d1_n.args);
+    _PyJitNode m1_n = _PyJitB_arith_And(d1, sel);
+    m1_n.ins.rep = _PyJIT_REP_WORD;
+    _PyJitRef m1 = _PyTraceRw_InsertBefore(p, at, &m1_n.ins, m1_n.args);
+    _PyJitNode w1_n = _PyJitB_arith_Xor(old1, m1);
+    w1_n.ins.rep = _PyJIT_REP_WORD;
+    w1_n.ins.own = _PyJIT_OWN_UNCOUNTED;
+    _PyJitRef w1 = _PyTraceRw_InsertBefore(p, at, &w1_n.ins, w1_n.args);
+    _PyJitNode s0_n = _PyJitB_obj_StoreField(
+        held, _PyJIT_NO_REF, w0, _PyJIT_FIELD_Tuple_items, 0);
+    s0_n.ins.rep = _PyJIT_REP_NONE;
+    s0_n.ins.own = _PyJIT_OWN_NONE;
+    _PyJitRef s0 = _PyTraceRw_InsertBefore(p, at, &s0_n.ins, s0_n.args);
+    _PyJitNode s1_n = _PyJitB_obj_StoreField(
+        held, _PyJIT_NO_REF, w1, _PyJIT_FIELD_Tuple_items, 1);
+    s1_n.ins.rep = _PyJIT_REP_NONE;
+    s1_n.ins.own = _PyJIT_OWN_NONE;
+    _PyJitRef s1 = _PyTraceRw_InsertBefore(p, at, &s1_n.ins, s1_n.args);
+    /* Reset cached ob_hash = -1 whenever idle == 1 (sel == -1), preserving
+     * ob_hash unchanged when idle == 0 (sel == 0). */
+    static_assert(sizeof(Py_hash_t) == sizeof(int64_t),
+                  "PyTupleObject.ob_hash must be 64-bit for mem.Store64");
+    _PyJitNode oh_n = _PyJitB_mem_Load64(
+        held, (int64_t)offsetof(PyTupleObject, ob_hash));
+    oh_n.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef old_h = _PyTraceRw_InsertBefore(p, at, &oh_n.ins, oh_n.args);
+    _PyJitNode wh_n = _PyJitB_arith_Or(old_h, sel);
+    wh_n.ins.rep = _PyJIT_REP_I64;
+    _PyJitRef new_h = _PyTraceRw_InsertBefore(p, at, &wh_n.ins, wh_n.args);
+    _PyJitNode sh_n = _PyJitB_mem_Store64(
+        held, new_h, (int64_t)offsetof(PyTupleObject, ob_hash));
+    sh_n.ins.rep = _PyJIT_REP_NONE;
+    sh_n.ins.own = _PyJIT_OWN_NONE;
+    _PyJitRef sh = _PyTraceRw_InsertBefore(p, at, &sh_n.ins, sh_n.args);
+    if (held == _PyJIT_NO_REF || old0 == _PyJIT_NO_REF || old1 == _PyJIT_NO_REF ||
+        idle == _PyJIT_NO_REF || zero == _PyJIT_NO_REF || sel == _PyJIT_NO_REF ||
+        new0 == _PyJIT_NO_REF || d0 == _PyJIT_NO_REF || m0 == _PyJIT_NO_REF ||
+        w0 == _PyJIT_NO_REF || d1 == _PyJIT_NO_REF || m1 == _PyJIT_NO_REF ||
+        w1 == _PyJIT_NO_REF || s0 == _PyJIT_NO_REF || s1 == _PyJIT_NO_REF ||
+        old_h == _PyJIT_NO_REF || new_h == _PyJIT_NO_REF || sh == _PyJIT_NO_REF)
+    {
+        return -1;
+    }
+    return 0;
+}
+
+static int
 guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
                               _PyTraceOptStats *stats, char *why, size_t size)
 {
@@ -903,94 +1000,8 @@ guard_escaped_enumerate_pairs(_PyJitIR **ir, unsigned mask,
             }
             started = 1;
         }
-        uint32_t at = k + 1;
-        if (step_item == _PyJIT_NO_REF) {
-            _PyJitNode rel_n = _PyJitB_obj_LoadField(
-                step_seq, step_idx, _PyJIT_FIELD_List_items, -1);
-            rel_n.ins.rep = _PyJIT_REP_WORD;
-            rel_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-            step_item = _PyTraceRw_InsertBefore(&p, at, &rel_n.ins, rel_n.args);
-            if (step_item == _PyJIT_NO_REF) {
-                PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
-                return -1;
-            }
-        }
-        _PyJitNode ld_n = _PyJitB_obj_LoadField(
-            en_obj, _PyJIT_NO_REF, _PyJIT_FIELD_Enumerate_result, -1);
-        ld_n.ins.rep = _PyJIT_REP_PTR;
-        _PyJitRef held = _PyTraceRw_InsertBefore(&p, at, &ld_n.ins, ld_n.args);
-        _PyJitNode o0_n = _PyJitB_mem_Load64(held, (int64_t)offsetof(PyTupleObject, ob_item));
-        o0_n.ins.rep = _PyJIT_REP_WORD;
-        _PyJitRef old0 = _PyTraceRw_InsertBefore(&p, at, &o0_n.ins, o0_n.args);
-        _PyJitNode o1_n = _PyJitB_mem_Load64(
-            held, (int64_t)(offsetof(PyTupleObject, ob_item) + sizeof(PyValue)));
-        o1_n.ins.rep = _PyJIT_REP_WORD;
-        _PyJitRef old1 = _PyTraceRw_InsertBefore(&p, at, &o1_n.ins, o1_n.args);
-        _PyJitNode idle_n = _PyJitB_obj_PairIdle(held);
-        idle_n.ins.rep = _PyJIT_REP_BOOL;
-        _PyJitRef idle = _PyTraceRw_InsertBefore(&p, at, &idle_n.ins, idle_n.args);
-        _PyJitNode z_n = _PyJitB_core_Const(0);
-        z_n.ins.rep = _PyJIT_REP_I64;
-        _PyJitRef zero = _PyTraceRw_InsertBefore(&p, at, &z_n.ins, z_n.args);
-        _PyJitNode mask_n = _PyJitB_arith_Sub(zero, idle);
-        mask_n.ins.rep = _PyJIT_REP_I64;
-        _PyJitRef sel = _PyTraceRw_InsertBefore(&p, at, &mask_n.ins, mask_n.args);
-        _PyJitNode idx_n = _PyJitB_val_FromInlineInt(step_n);
-        idx_n.ins.rep = _PyJIT_REP_WORD;
-        idx_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-        _PyJitRef new0 = _PyTraceRw_InsertBefore(&p, at, &idx_n.ins, idx_n.args);
-        _PyJitNode d0_n = _PyJitB_arith_Xor(old0, new0);
-        d0_n.ins.rep = _PyJIT_REP_WORD;
-        _PyJitRef d0 = _PyTraceRw_InsertBefore(&p, at, &d0_n.ins, d0_n.args);
-        _PyJitNode m0_n = _PyJitB_arith_And(d0, sel);
-        m0_n.ins.rep = _PyJIT_REP_WORD;
-        _PyJitRef m0 = _PyTraceRw_InsertBefore(&p, at, &m0_n.ins, m0_n.args);
-        _PyJitNode w0_n = _PyJitB_arith_Xor(old0, m0);
-        w0_n.ins.rep = _PyJIT_REP_WORD;
-        w0_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-        _PyJitRef w0 = _PyTraceRw_InsertBefore(&p, at, &w0_n.ins, w0_n.args);
-        _PyJitNode d1_n = _PyJitB_arith_Xor(old1, step_item);
-        d1_n.ins.rep = _PyJIT_REP_WORD;
-        _PyJitRef d1 = _PyTraceRw_InsertBefore(&p, at, &d1_n.ins, d1_n.args);
-        _PyJitNode m1_n = _PyJitB_arith_And(d1, sel);
-        m1_n.ins.rep = _PyJIT_REP_WORD;
-        _PyJitRef m1 = _PyTraceRw_InsertBefore(&p, at, &m1_n.ins, m1_n.args);
-        _PyJitNode w1_n = _PyJitB_arith_Xor(old1, m1);
-        w1_n.ins.rep = _PyJIT_REP_WORD;
-        w1_n.ins.own = _PyJIT_OWN_UNCOUNTED;
-        _PyJitRef w1 = _PyTraceRw_InsertBefore(&p, at, &w1_n.ins, w1_n.args);
-        _PyJitNode s0_n = _PyJitB_obj_StoreField(
-            held, _PyJIT_NO_REF, w0, _PyJIT_FIELD_Tuple_items, 0);
-        s0_n.ins.rep = _PyJIT_REP_NONE;
-        s0_n.ins.own = _PyJIT_OWN_NONE;
-        _PyJitRef s0 = _PyTraceRw_InsertBefore(&p, at, &s0_n.ins, s0_n.args);
-        _PyJitNode s1_n = _PyJitB_obj_StoreField(
-            held, _PyJIT_NO_REF, w1, _PyJIT_FIELD_Tuple_items, 1);
-        s1_n.ins.rep = _PyJIT_REP_NONE;
-        s1_n.ins.own = _PyJIT_OWN_NONE;
-        _PyJitRef s1 = _PyTraceRw_InsertBefore(&p, at, &s1_n.ins, s1_n.args);
-        /* Reset cached ob_hash = -1 whenever idle == 1 (sel == -1), preserving
-         * ob_hash unchanged when idle == 0 (sel == 0). */
-        static_assert(sizeof(Py_hash_t) == sizeof(int64_t),
-                      "PyTupleObject.ob_hash must be 64-bit for mem.Store64");
-        _PyJitNode oh_n = _PyJitB_mem_Load64(
-            held, (int64_t)offsetof(PyTupleObject, ob_hash));
-        oh_n.ins.rep = _PyJIT_REP_I64;
-        _PyJitRef old_h = _PyTraceRw_InsertBefore(&p, at, &oh_n.ins, oh_n.args);
-        _PyJitNode wh_n = _PyJitB_arith_Or(old_h, sel);
-        wh_n.ins.rep = _PyJIT_REP_I64;
-        _PyJitRef new_h = _PyTraceRw_InsertBefore(&p, at, &wh_n.ins, wh_n.args);
-        _PyJitNode sh_n = _PyJitB_mem_Store64(
-            held, new_h, (int64_t)offsetof(PyTupleObject, ob_hash));
-        sh_n.ins.rep = _PyJIT_REP_NONE;
-        sh_n.ins.own = _PyJIT_OWN_NONE;
-        _PyJitRef sh = _PyTraceRw_InsertBefore(&p, at, &sh_n.ins, sh_n.args);
-        if (held == _PyJIT_NO_REF || old0 == _PyJIT_NO_REF || old1 == _PyJIT_NO_REF ||
-            idle == _PyJIT_NO_REF || zero == _PyJIT_NO_REF || sel == _PyJIT_NO_REF ||
-            new0 == _PyJIT_NO_REF || d0 == _PyJIT_NO_REF || m0 == _PyJIT_NO_REF ||
-            w0 == _PyJIT_NO_REF || d1 == _PyJIT_NO_REF || m1 == _PyJIT_NO_REF ||
-            w1 == _PyJIT_NO_REF || s0 == _PyJIT_NO_REF || s1 == _PyJIT_NO_REF ||
-            old_h == _PyJIT_NO_REF || new_h == _PyJIT_NO_REF || sh == _PyJIT_NO_REF)
+        if (emit_enumerate_result_sync(&p, k + 1, en_obj, step_n, step_item,
+                                       step_seq, step_idx) < 0)
         {
             PyOS_snprintf(why, size, "enumerate_pair_guard: out of memory");
             return -1;

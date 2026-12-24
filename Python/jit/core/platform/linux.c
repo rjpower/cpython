@@ -158,6 +158,12 @@ _PyJitOs_SupportsThp(void)
     return 1;
 }
 
+#if defined(__linux__) && !defined(MADV_COLLAPSE) && \
+    !defined(__alpha__) && !defined(__mips__) && \
+    !defined(__hppa__) && !defined(__sparc__)
+#  define MADV_COLLAPSE 25
+#endif
+
 int
 _PyJitOs_PromoteThp(void *addr, size_t len)
 {

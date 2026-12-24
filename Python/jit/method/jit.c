@@ -338,16 +338,42 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
 
     if (flags & MJ_MAT_F_CHAIN) {
         const MJMatChain *ch = (const MJMatChain *)(const void *)callee_exec;
-        _PyInterpreterFrame *middle = materialize_one_frame(
-            tstate, caller, ch->outer_exec, ch->outer_call_w, ch->outer_ret_w,
-            ch->outer_return_slot, ch->outer_flags, ch->inner_call_w,
-            ch->inner_call_w, 0, vframe);
+        _PyInterpreterFrame *parent = caller;
+        if (ch->outer_exec != NULL) {
+            parent = materialize_one_frame(
+                tstate, caller, ch->outer_exec, ch->outer_call_w, ch->outer_ret_w,
+                ch->outer_return_slot, ch->outer_flags, ch->inner_call_w,
+                ch->inner_call_w, 0, vframe);
+        }
         uint8_t inner_fl = (uint8_t)(ch->inner_flags |
-            (flags & (MJ_MAT_F_RAISE | MJ_MAT_F_DRAIN)));
-        return materialize_one_frame(
-            tstate, middle, ch->inner_exec, ch->inner_call_w, ch->inner_ret_w,
+            (flags & (MJ_MAT_F_RAISE | MJ_MAT_F_DRAIN | MJ_MAT_F_MISS)));
+        _PyInterpreterFrame *child = materialize_one_frame(
+            tstate, parent, ch->inner_exec, ch->inner_call_w, ch->inner_ret_w,
             ch->inner_return_slot, inner_fl, origin_cw, resume_cw, raise_entry,
             vframe + ch->inner_vframe_off);
+        if (ch->has_pub) {
+            /* Pre-publish operand finalizers have drained while child->slots
+             * still held the pre-op dst value. Publish the computed owned
+             * result, close old dst, and drain any resulting finalizers. */
+            PyValue res = _PyValue_FromTransferWord(vframe[ch->pub_val_off]);
+            PyValue *cslots = _PyFrame_Slots(child);
+            PyValue old_dst = cslots[ch->pub_dst_slot];
+            cslots[ch->pub_dst_slot] = res;
+            if (!PyValue_IsNull(old_dst)) {
+                _PyInstr *resume_pc = child->ir_words + resume_cw;
+                child->instr_ptr = child->ir_words + origin_cw;
+                child->return_pc = resume_pc;
+                _PyValue_XCloseDraining(old_dst);
+                if (child->return_pc == &_PyEval_SwitchWord) {
+                    _PyEval_SwitchDrop(tstate, child);
+                }
+                child->return_pc = resume_pc;
+                if (!_PyObserver_FenceRequired(tstate, child)) {
+                    child->instr_ptr = resume_pc;
+                }
+            }
+        }
+        return child;
     }
     return materialize_one_frame(
         tstate, caller, callee_exec, call_w, ret_w, return_slot, flags,

@@ -403,7 +403,23 @@ typedef struct MJMatChain {
     uint32_t inner_ret_w;
     uint16_t inner_return_slot;
     uint16_t inner_vframe_off;
+    uint8_t has_pub;
+    uint16_t pub_dst_slot;
+    uint16_t pub_val_off;
 } MJMatChain;
+
+static inline int
+mj_mat_desc_pub_tpl_slot(const MJMatDesc *md)
+{
+    if (md == NULL || (md->flags & MJ_MAT_F_CHAIN) == 0) {
+        return -1;
+    }
+    const MJMatChain *ch = (const MJMatChain *)(const void *)md->callee_exec;
+    if (ch == NULL || !ch->has_pub) {
+        return -1;
+    }
+    return (int)md->tpl_base + (int)ch->pub_val_off;
+}
 
 /* Map every MJTermKind to its MJTermRefLayout via an exhaustive switch
  * expanded from MJ_TERM_LIST_EX (no default:, so -Wswitch catches any

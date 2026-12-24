@@ -2414,6 +2414,82 @@ guard_residual_init_datastack(compiler *c, uint16_t init_nslots)
     return 0;
 }
 
+static int
+close_residual_spent_temps(compiler *c, int family, int takes_call_temps,
+                           const _PyIRWord *head, _PyIRWord w0,
+                           int cont_handler, _PyJitRef z)
+{
+    _PyJitRef to_close[_PyJIT_MAX_ARGS * 4 + 3];
+    int nclose = 0;
+    int max_close = (int)Py_ARRAY_LENGTH(to_close) - 1;
+    if (family == ROP_FAMILY_CallEx && !takes_call_temps) {
+        int operands = _PyIR_CallSlotOperands(w0);
+        int arg_slots[_PyJIT_MAX_ARGS * 4];
+        int nargs_tmp = 0;
+        for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
+            _PyIRWord ops = head[w];
+            uint64_t homes = ops >> 16;
+            int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
+            for (int k = 0; k < count; k++, homes >>= 12) {
+                int slot = (int)(homes & IR_FIELD_MAX);
+                if (ops & (IR_F_LOCAL_A << k)) {
+                    continue;
+                }
+                if (nargs_tmp >= (int)Py_ARRAY_LENGTH(arg_slots)) {
+                    return refuse(c, "too many temporaries in residual op");
+                }
+                arg_slots[nargs_tmp++] = slot;
+            }
+        }
+        for (int i = nargs_tmp; i-- > 0; ) {
+            if (take_temp_for_close(c, arg_slots[i], to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
+        }
+        int fn_slot = (int)IR_B(w0);
+        if (!(w0 & IR_F_LOCAL_B)) {
+            if (take_temp_for_close(c, fn_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
+        }
+    }
+    else if (family == ROP_FAMILY_GetAttr) {
+        int obj_slot = (int)IR_B(w0);
+        if (!(w0 & IR_F_LOCAL_B)) {
+            if (take_temp_for_close(c, obj_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
+        }
+    }
+    else if (family == ROP_FAMILY_GetItem || family == ROP_FAMILY_Binary ||
+             family == ROP_FAMILY_Add)
+    {
+        int b_slot = (int)IR_B(w0);
+        int c_slot = (int)IR_C(w0);
+        if (!(w0 & IR_F_LOCAL_C)) {
+            if (take_temp_for_close(c, c_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
+        }
+        if (!(w0 & IR_F_LOCAL_B) && b_slot != c_slot) {
+            if (take_temp_for_close(c, b_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* Expand a residual Call, CallKw, CallEx, GetAttr, GetItem, Binary, or Add
  * word cleanly in a trace.  For Call/CallKw/CallEx:
  *  - _PyTRACE_RESIDUAL_PYTHON guards call.PythonTarget == 1 and steals
@@ -2599,72 +2675,10 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
      * BEFORE publishing {dst = z} so operand finalizers see the old value of
      * dst (matching CPython and .rop publish-after-close order), then publish
      * dst and close old_dst. */
-    _PyJitRef to_close[_PyJIT_MAX_ARGS * 4 + 3];
-    int nclose = 0;
-    int max_close = (int)Py_ARRAY_LENGTH(to_close) - 1;
-    if (family == ROP_FAMILY_CallEx && !takes_call_temps) {
-        int operands = _PyIR_CallSlotOperands(w0);
-        int arg_slots[_PyJIT_MAX_ARGS * 4];
-        int nargs_tmp = 0;
-        for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
-            _PyIRWord ops = head[w];
-            uint64_t homes = ops >> 16;
-            int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
-            for (int k = 0; k < count; k++, homes >>= 12) {
-                int slot = (int)(homes & IR_FIELD_MAX);
-                if (ops & (IR_F_LOCAL_A << k)) {
-                    continue;
-                }
-                if (nargs_tmp >= (int)Py_ARRAY_LENGTH(arg_slots)) {
-                    return refuse(c, "too many temporaries in residual op");
-                }
-                arg_slots[nargs_tmp++] = slot;
-            }
-        }
-        for (int i = nargs_tmp; i-- > 0; ) {
-            if (take_temp_for_close(c, arg_slots[i], to_close, &nclose, max_close) < 0 ||
-                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
-            {
-                return -1;
-            }
-        }
-        int fn_slot = (int)IR_B(w0);
-        if (!(w0 & IR_F_LOCAL_B)) {
-            if (take_temp_for_close(c, fn_slot, to_close, &nclose, max_close) < 0 ||
-                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
-            {
-                return -1;
-            }
-        }
-    }
-    else if (family == ROP_FAMILY_GetAttr) {
-        int obj_slot = (int)IR_B(w0);
-        if (!(w0 & IR_F_LOCAL_B)) {
-            if (take_temp_for_close(c, obj_slot, to_close, &nclose, max_close) < 0 ||
-                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
-            {
-                return -1;
-            }
-        }
-    }
-    else if (family == ROP_FAMILY_GetItem || family == ROP_FAMILY_Binary ||
-             family == ROP_FAMILY_Add) {
-        int b_slot = (int)IR_B(w0);
-        int c_slot = (int)IR_C(w0);
-        if (!(w0 & IR_F_LOCAL_C)) {
-            if (take_temp_for_close(c, c_slot, to_close, &nclose, max_close) < 0 ||
-                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
-            {
-                return -1;
-            }
-        }
-        if (!(w0 & IR_F_LOCAL_B) && b_slot != c_slot) {
-            if (take_temp_for_close(c, b_slot, to_close, &nclose, max_close) < 0 ||
-                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
-            {
-                return -1;
-            }
-        }
+    if (close_residual_spent_temps(c, family, takes_call_temps, head, w0,
+                                   cont_handler, z) < 0)
+    {
+        return -1;
     }
     _PyJitRef old_dst;
     if (publish_dst_home(c, dst, z, &old_dst) < 0) {

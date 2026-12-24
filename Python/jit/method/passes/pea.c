@@ -2351,6 +2351,10 @@ mj_pea_verify_dead_spills(const MJPeaCtx *ctx)
                     return 0;
                 }
             }
+            int pub_sl = mj_mat_desc_pub_tpl_slot(md);
+            if (pub_sl >= 0 && pub_sl < 64 && (cur & (1ULL << pub_sl))) {
+                return 0;
+            }
         }
         int32_t cbs = -1;
         for (int i = 0; i < ctx->nblks; i++) {
@@ -2631,8 +2635,9 @@ mj_pea_verify_region(MJPeaCtx *ctx)
                 if (bb->term == MJ_TERM_MATERIALIZE &&
                     bb->u.materialize.desc != NULL) {
                     const MJMatDesc *md = bb->u.materialize.desc;
-                    if (vt >= md->tpl_base &&
-                        vt < md->tpl_base + (int16_t)md->tpl_count) {
+                    if ((vt >= md->tpl_base &&
+                         vt < md->tpl_base + (int16_t)md->tpl_count) ||
+                        vt == mj_mat_desc_pub_tpl_slot(md)) {
                         return 0;
                     }
                 }
@@ -2899,8 +2904,9 @@ mj_pea_step_tpl_store(MJPeaStep *st, uint32_t k, int64_t imm, _PyJitRef vr)
             if (bb->term == MJ_TERM_MATERIALIZE &&
                 bb->u.materialize.desc != NULL) {
                 const MJMatDesc *md = bb->u.materialize.desc;
-                if (imm >= md->tpl_base &&
-                    imm < md->tpl_base + (int64_t)md->tpl_count) {
+                if ((imm >= md->tpl_base &&
+                     imm < md->tpl_base + (int64_t)md->tpl_count) ||
+                    imm == mj_mat_desc_pub_tpl_slot(md)) {
                     dead_spill = 0;
                 }
             }
@@ -6571,7 +6577,7 @@ mj_pea_mat_desc_compatible_for_nonraise(const MJMatDesc *cand,
     if ((ref->flags & MJ_MAT_F_CHAIN) != 0) {
         const MJMatChain *c1 = (const MJMatChain *)(const void *)cand->callee_exec;
         const MJMatChain *c2 = (const MJMatChain *)(const void *)ref->callee_exec;
-        if (c1 == NULL || c2 == NULL) {
+        if (c1 == NULL || c2 == NULL || c1->has_pub || c2->has_pub) {
             return 0;
         }
         if (c1 != c2 &&

@@ -134,6 +134,7 @@ As a consequence of this, split keys have a maximum size of 16.
 #include "pycore_pyhash.h"        // _PyHash_MixIndex()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_setobject.h"     // _PySet_NextEntry()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyObject_XDecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_value_ops.h"
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
 #include "pycore_unicodeobject.h" // _PyUnicode_InternImmortal()
@@ -7051,8 +7052,12 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
             }
 
             int status = 0;
+            PyThreadState *tstate = _PyThreadState_GET();
             Py_BEGIN_CRITICAL_SECTION(d);
             status = setitem_take2_lock_held(mp, first.value, PyValue_DUP(val));
+            if (status == 0) {
+                _PyFinalizerQueue_DrainPending(tstate);
+            }
             while (status == 0) {
                 _PyStatusValue step = _PyValue_IterNext(it);
                 if (step.status != PYGEN_NEXT) {
@@ -7060,6 +7065,9 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                     break;
                 }
                 status = setitem_take2_lock_held(mp, step.value, PyValue_DUP(val));
+                if (status == 0) {
+                    _PyFinalizerQueue_DrainPending(tstate);
+                }
             }
             Py_END_CRITICAL_SECTION();
 
@@ -7102,9 +7110,11 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 }
                 set_keys(mp, new_keys);
             }
+            PyThreadState *tstate = _PyThreadState_GET();
             if (_PyDict_SetValue_Take2(mp, first.value, PyValue_DUP(val)) < 0) {
                 goto Fail;
             }
+            _PyFinalizerQueue_DrainPending(tstate);
             while (1) {
                 _PyStatusValue step = _PyValue_IterNext(it);
                 if (step.status == PYGEN_ERROR) {
@@ -7117,6 +7127,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 if (status < 0) {
                     goto Fail;
                 }
+                _PyFinalizerQueue_DrainPending(tstate);
             }
         }
     }
@@ -7130,7 +7141,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 break;
             }
             int status = _PyValue_SetItem(PyValue_FromObjectBorrow(d), step.value, val);
-            PyValue_CLOSE(step.value);
+            _PyValue_XCloseDraining(step.value);
             if (status < 0) {
                 goto Fail;
             }
@@ -7138,13 +7149,13 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
     }
 
     assert(!PyErr_Occurred());
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     goto Done;
 
 Fail:
     assert(PyErr_Occurred());
-    Py_XDECREF(it);
-    Py_DECREF(d);
+    _PyObject_XDecRefDraining(it);
+    _PyObject_DecRefDraining(d);
     return NULL;
 
 Done:
@@ -7662,7 +7673,7 @@ merge_from_seq2_lock_held(PyObject *d, PyObject *seq2, int override)
             if (PyErr_ExceptionMatches(PyExc_TypeError)) {
                 _PyErr_FormatNote("Cannot convert dictionary update sequence element #%zd to a sequence", index);
             }
-            PyValue_CLOSE(step.value);
+            _PyValue_XCloseDraining(step.value);
             status = -1;
             break;
         }
@@ -7671,8 +7682,8 @@ merge_from_seq2_lock_held(PyObject *d, PyObject *seq2, int override)
             PyErr_Format(PyExc_ValueError,
                          "dictionary update sequence element #%zd has length %zd; 2 is required",
                          index, size);
-            Py_XDECREF(pair);
-            PyValue_CLOSE(step.value);
+            _PyObject_XDecRefDraining(pair);
+            _PyValue_XCloseDraining(step.value);
             status = -1;
             break;
         }
@@ -7691,16 +7702,17 @@ merge_from_seq2_lock_held(PyObject *d, PyObject *seq2, int override)
                 status = 0;
             }
         }
-        PyValue_XCLOSE(value);
-        PyValue_XCLOSE(key);
-        Py_XDECREF(pair);
-        PyValue_CLOSE(step.value);
+        _PyValue_XCloseDraining(value);
+        _PyValue_XCloseDraining(key);
+        _PyObject_XDecRefDraining(pair);
+        _PyValue_XCloseDraining(step.value);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         if (status < 0) {
             break;
         }
         index++;
     }
-    Py_XDECREF(iterator);
+    _PyObject_XDecRefDraining(iterator);
     return status;
 }
 
@@ -7824,8 +7836,9 @@ dict_dict_merge(PyDictObject *mp, PyDictObject *other, int override, PyObject **
                 key = value = PyValue_NULL;
             }
         }
-        PyValue_XCLOSE(value);
-        PyValue_XCLOSE(key);
+        _PyValue_XCloseDraining(value);
+        _PyValue_XCloseDraining(key);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         if (status != 0) {
             return status;
         }
@@ -7927,13 +7940,14 @@ dict_merge(PyObject *a, PyObject *b, int override, PyObject **dupkey)
                 }
             }
         }
-        PyValue_XCLOSE(value);
-        Py_XDECREF(key);
+        _PyValue_XCloseDraining(value);
+        _PyObject_XDecRefDraining(key);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         if (status != 0) {
             break;
         }
     }
-    Py_XDECREF(iterator);
+    _PyObject_XDecRefDraining(iterator);
     return status;
 }
 
@@ -9520,7 +9534,7 @@ dictiter_exhausted_cold(dictiterobject *di, PyDictObject *d, int status)
                         "dictionary keys changed during iteration");
     }
     di->di_dict = NULL;
-    Py_XDECREF((PyObject *)d);
+    _PyObject_XDecRefDraining((PyObject *)d);
     return status;
 }
 
@@ -9654,8 +9668,8 @@ dictiter_pair(dictiterobject *di, PyValue key, PyValue value)
                 _PyObject_SetNoCountedRefs(result);
             }
         }
-        PyValue_XCLOSE(old_key);
-        PyValue_XCLOSE(old_value);
+        _PyValue_XCloseDraining(old_key);
+        _PyValue_XCloseDraining(old_value);
     }
     else {
         PyObject *fresh = _PyTuple_FromPairTakeValue(key, value);
@@ -10058,11 +10072,11 @@ all_contained_in(PyObject *self, PyObject *other)
             break;
         }
         ok = _PyValue_Contains(PyValue_FromObjectBorrow(other), PyValue_FromObjectBorrow(next));
-        Py_DECREF(next);
+        _PyObject_DecRefDraining(next);
         if (ok <= 0)
             break;
     }
-    Py_DECREF(iter);
+    _PyObject_DecRefDraining(iter);
     return ok;
 }
 
@@ -10290,19 +10304,19 @@ _PyDictView_Intersect(PyObject* self, PyObject *other)
                 goto error;
             }
         }
-        Py_DECREF(key);
+        _PyObject_DecRefDraining(key);
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     if (PyErr_Occurred()) {
-        Py_DECREF(result);
+        _PyObject_DecRefDraining(result);
         return NULL;
     }
     return result;
 
 error:
-    Py_DECREF(it);
-    Py_DECREF(result);
-    Py_DECREF(key);
+    _PyObject_DecRefDraining(it);
+    _PyObject_DecRefDraining(result);
+    _PyObject_DecRefDraining(key);
     return NULL;
 }
 
@@ -10489,18 +10503,18 @@ dictviews_isdisjoint(PyObject *self, PyObject *other)
 
     while ((item = PyIter_Next(it)) != NULL) {
         int contains = _PyValue_Contains(PyValue_FromObjectBorrow(self), PyValue_FromObjectBorrow(item));
-        Py_DECREF(item);
+        _PyObject_DecRefDraining(item);
         if (contains == -1) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return NULL;
         }
 
         if (contains) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             Py_RETURN_FALSE;
         }
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     if (PyErr_Occurred())
         return NULL; /* PyIter_Next raised an exception. */
     Py_RETURN_TRUE;

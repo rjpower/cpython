@@ -18,6 +18,7 @@
 #include "pycore_pymem.h"         // PYMEM_CLEANBYTE
 #include "pycore_strhex.h"        // _Py_strhex_with_sep()
 #include "pycore_unicodeobject.h" // _PyUnicode_FormatLong()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_value_call.h"     // _PyValue_VectorcallThunk()
 #include "pycore_value.h"
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
@@ -3249,7 +3250,7 @@ _PyBytes_FromIterator(PyObject *it, PyObject *x)
         _PyStatusValue next = _PyValue_IterNext(it);
         item = next.value;
         if (next.status != PYGEN_NEXT) {
-            PyValue_XCLOSE(item);
+            _PyValue_XCloseDraining(item);
             if (next.status < 0)
                 goto error;
             break;
@@ -3257,7 +3258,7 @@ _PyBytes_FromIterator(PyObject *it, PyObject *x)
 
         /* Interpret it as an int (__index__) */
         value = _PyValue_AsSsize_t(item, NULL);
-        PyValue_CLOSE(item);
+        _PyValue_XCloseDraining(item);
         if (value == -1 && PyErr_Occurred())
             goto error;
 
@@ -3747,7 +3748,7 @@ striter_next_value(PyObject *op)
     }
 
     it->it_seq = NULL;
-    Py_DECREF(seq);
+    _PyObject_DecRefDraining((PyObject *)seq);
     return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
 }
 

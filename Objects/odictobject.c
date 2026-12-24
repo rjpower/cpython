@@ -471,6 +471,7 @@ later:
 #include "pycore_pyerrors.h"         // _PyErr_ChainExceptions1()
 #include "pycore_tuple.h"            // _PyTuple_Recycle()
 #include <stddef.h>                  // offsetof()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyObject_XDecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_value_api.h"     // _PyValue_FromObjectKnown()
 #include "pycore_value_ops.h"     // _PyValue_GetItem()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITERNEXT()
@@ -1868,7 +1869,9 @@ odictiter_nextkey_lock_held(odictiterobject *di)
         if (!PyErr_Occurred())
             PyErr_SetObject(PyExc_KeyError, di->di_current);
         /* Must have been deleted. */
-        Py_CLEAR(di->di_current);
+        PyObject *old_cur = di->di_current;
+        di->di_current = NULL;
+        _PyObject_XDecRefDraining(old_cur);
         return NULL;
     }
     key = di->di_current;
@@ -1886,7 +1889,11 @@ odictiter_nextkey_lock_held(odictiterobject *di)
     return key;
 
 done:
-    Py_CLEAR(di->di_odict);
+    {
+        PyObject *old_od = (PyObject *)di->di_odict;
+        di->di_odict = NULL;
+        _PyObject_XDecRefDraining(old_od);
+    }
     return key;
 }
 
@@ -1926,17 +1933,17 @@ odictiter_iternext_lock_held(odictiterobject *di)
      * lookup borrows its dictionary, so pin it here. */
     PyObject *od = Py_NewRef((PyObject *)di->di_odict);
     int value_rc = _PyDict_GetValue((PyDictObject *)od, PyValue_FromObjectBorrow(key), &value_v);
-    Py_DECREF(od);
+    _PyObject_DecRefDraining(od);
     if (value_rc != 1) {
         if (!PyErr_Occurred())
             PyErr_SetObject(PyExc_KeyError, key);
-        Py_DECREF(key);
+        _PyObject_DecRefDraining(key);
         goto error;
     }
 
     /* Handle the values case. */
     if (!(di->kind & _odict_ITER_KEYS)) {
-        Py_DECREF(key);
+        _PyObject_DecRefDraining(key);
         return (_PyStatusValue){PYGEN_NEXT, value_v};
     }
 
@@ -1952,6 +1959,7 @@ odictiter_iternext_lock_held(odictiterobject *di)
         // bpo-42536: The GC may have untracked this result tuple. Since we're
         // recycling it, make sure it's tracked again:
         _PyTuple_Recycle(tuple);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     }
     else {
         tuple = _PyTuple_FromPairTakeValue(PyValue_PrepareOwned(key), value_v);
@@ -1964,8 +1972,14 @@ odictiter_iternext_lock_held(odictiterobject *di)
     return (_PyStatusValue){PYGEN_NEXT, result};
 
 error:
-    Py_CLEAR(di->di_current);
-    Py_CLEAR(di->di_odict);
+    {
+        PyObject *old_cur = di->di_current;
+        PyObject *old_od = (PyObject *)di->di_odict;
+        di->di_current = NULL;
+        di->di_odict = NULL;
+        _PyObject_XDecRefDraining(old_cur);
+        _PyObject_XDecRefDraining(old_od);
+    }
     return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
 }
 
@@ -2369,7 +2383,7 @@ mutablemapping_add_pairs(PyObject *self, PyObject *pairs)
 
         unexpected = PyIter_Next(pair_iterator);
         if (unexpected != NULL) {
-            Py_DECREF(unexpected);
+            _PyObject_DecRefDraining(unexpected);
             PyErr_SetString(PyExc_ValueError,
                             "too many values to unpack (expected 2)");
             goto Done;
@@ -2380,14 +2394,15 @@ mutablemapping_add_pairs(PyObject *self, PyObject *pairs)
         res = _PyValue_SetItem(PyValue_FromObjectBorrow(self), PyValue_FromObjectBorrow(key), PyValue_FromObjectBorrow(value));
 
 Done:
-        Py_DECREF(pair);
-        Py_XDECREF(pair_iterator);
-        Py_XDECREF(key);
-        Py_XDECREF(value);
+        _PyObject_DecRefDraining(pair);
+        _PyObject_XDecRefDraining(pair_iterator);
+        _PyObject_XDecRefDraining(key);
+        _PyObject_XDecRefDraining(value);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         if (PyErr_Occurred())
             break;
     }
-    Py_DECREF(iterator);
+    _PyObject_DecRefDraining(iterator);
 
     if (res < 0 || PyErr_Occurred() != NULL)
         return -1;
@@ -2429,14 +2444,15 @@ mutablemapping_update_arg(PyObject *self, PyObject *arg)
                                              PyValue_FromObjectBorrow(key));
             if (!PyValue_IsNull(value)) {
                 res = _PyValue_SetItem(PyValue_FromObjectBorrow(self), PyValue_FromObjectBorrow(key), value);
-                PyValue_CLOSE(value);
+                _PyValue_XCloseDraining(value);
             }
             else {
                 res = -1;
             }
-            Py_DECREF(key);
+            _PyObject_DecRefDraining(key);
+            _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         }
-        Py_DECREF(iterator);
+        _PyObject_DecRefDraining(iterator);
         if (res != 0 || PyErr_Occurred()) {
             return -1;
         }

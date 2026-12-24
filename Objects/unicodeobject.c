@@ -47,6 +47,7 @@ OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 #include "pycore_list.h"          // _PyList_ITEMS()
 #include "pycore_long_value.h"    // _PyValue_AsLong()
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining()
 #include "pycore_value_call.h"    // _PyValue_VectorcallThunk()
 #include "pycore_value.h"
 #include "pycore_codecs.h"        // _PyCodec_Lookup()
@@ -11204,7 +11205,7 @@ PyUnicode_Join(PyObject *separator, PyObject *seq)
 
     Py_END_CRITICAL_SECTION_SEQUENCE_FAST();
 
-    Py_DECREF(fseq);
+    _PyObject_DecRefDraining(fseq);
     return res;
 }
 
@@ -16568,7 +16569,7 @@ unicodeiter_next(PyObject *op)
     }
 
     it->it_seq = NULL;
-    Py_DECREF(seq);
+    _PyObject_DecRefDraining(seq);
     return NULL;
 }
 
@@ -16591,7 +16592,7 @@ unicode_ascii_iter_next(PyObject *op)
         return (PyObject*)&_Py_SINGLETON(strings).ascii[chr];
     }
     it->it_seq = NULL;
-    Py_DECREF(seq);
+    _PyObject_DecRefDraining(seq);
     return NULL;
 }
 

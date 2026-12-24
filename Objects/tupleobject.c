@@ -11,6 +11,7 @@
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_object.h"        // _PyObject_GC_TRACK()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining()
 #include "pycore_value_call.h"     // _PyValue_VectorcallThunk()
 #include "pycore_value.h"         // PyValue ownership
 #include "pycore_value_ops.h"
@@ -1673,7 +1674,7 @@ tupleiter_next_value(PyObject *self)
         return (_PyStatusValue){PYGEN_NEXT, value};
     }
     it->it_seq = NULL;
-    Py_DECREF(seq);
+    _PyObject_DecRefDraining((PyObject *)seq);
     return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
 }
 

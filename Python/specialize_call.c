@@ -338,8 +338,18 @@ call_classify_bound(_PyFbCall *fb, PyObject *callable, int nargs, int self_prese
     if (self_present || (nargs != 1 && nargs != 2)) {
         return -1;
     }
-    const _PyRopBinding *b = _PyRop_FindBinding(((PyCFunctionObject *)callable)->m_ml,
-                                                nargs);
+    PyCFunctionObject *cf = (PyCFunctionObject *)callable;
+    /* Bound builtin methods (e.g. [].append) carry a non-module receiver in
+     * m_self and pass m_self as the first C argument; only module-level
+     * builtin functions (m_self == PyValue_NULL or a module) match Call.Bound*. */
+    PyValueBorrow m_self = PyValue_Borrow(cf->m_self);
+    if (!PyValue_IsNull(m_self) &&
+        (!PyValue_IsObject(m_self) ||
+         !PyModule_Check(PyValue_AsKnownObjectBorrow(m_self))))
+    {
+        return -1;
+    }
+    const _PyRopBinding *b = _PyRop_FindBinding(cf->m_ml, nargs);
     if (b == NULL ||
         !_PyRop_ArmAdmits(nargs == 1 ? ROP_HANDLER_Call_Bound1 : ROP_HANDLER_Call_Bound2,
                           word)) {

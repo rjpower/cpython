@@ -2216,6 +2216,10 @@ tpl_expand_span_home_op(MJTplWalk *tw, MJBlockEmit *be,
             }
             int operands = _PyIR_CallSlotOperands(wp[0]);
             uint32_t real_wlen = (uint32_t)_PyIR_WordLength(wp[0]);
+            if (h->is_vframe && (operands < 0 || operands > 8)) {
+                tw->m->failed = 1;
+                return -1;
+            }
             if (!h->is_vframe &&
                 (be_block(be)->is_cold || operands < 0 || operands > 8 ||
                  tw->w + real_wlen > tw->m->nwords ||
@@ -4163,6 +4167,214 @@ wc_expand_exit(WordCtx *wc, MJBlockEmit *be, const _PyJitTplOp *op,
     }
 }
 
+/* Return 1 if template block `bi` only checks observer/switch state or drains
+ * finalizers and exits normally via _PyJIT_TPL_EXIT(0) (next word). */
+static int
+tpl_block_exits_next_only(const _PyJitTpl *t, int bi, int depth)
+{
+    if (bi < 0 || bi >= t->nblocks || depth > 4) {
+        return 0;
+    }
+    const _PyJitTplBlock *tb = TPL_BLOCK(t, bi);
+    if (tb->nops == 0) {
+        return 0;
+    }
+    for (int k = 0; k < tb->nops; k++) {
+        const _PyJitTplOp *op = TPL_OP(t, tb->ops + k);
+        switch (op->code) {
+            case _PyJIT_TPL_OP:
+                if (op->op == _PyJIT_OP_thread_Load ||
+                    op->op == _PyJIT_OP_arith_And ||
+                    op->op == _PyJIT_OP_arith_Ne ||
+                    op->op == _PyJIT_OP_arith_Eq ||
+                    op->op == _PyJIT_OP_frame_DrainFinalizers)
+                {
+                    break;
+                }
+                return 0;
+            case _PyJIT_TPL_CONST:
+                break;
+            case _PyJIT_TPL_EXIT:
+                return op->aux == 0;
+            case _PyJIT_TPL_GOTO: {
+                const _PyJitTplEdge *ge = TPL_EDGE(t, op->aux);
+                return tpl_block_exits_next_only(t, ge->block, depth + 1);
+            }
+            case _PyJIT_TPL_BRANCH: {
+                const _PyJitTplEdge *e0 = TPL_EDGE(t, op->aux);
+                const _PyJitTplEdge *e1 = TPL_EDGE(t, op->aux + 1);
+                return tpl_block_exits_next_only(t, e0->block, depth + 1) &&
+                       tpl_block_exits_next_only(t, e1->block, depth + 1);
+            }
+            default:
+                return 0;
+        }
+    }
+    return 0;
+}
+
+/* Hot-path pre-publish _PyJIT_TPL_CLOSE splitting: when a pre-publish close
+ * (e.g. Call.Bound* spent callable `fn`) is followed by a simple scalar
+ * publish tail (optional HOME_OLD, single HOME_WRITE from a spilled/const
+ * value, POINT, optional old-dst CLOSE, and exit-next/SwitchPending), emit
+ * the close with _PyJIT_CLOSE_NODRAIN and guard _PY_FINALIZERS_PENDING_BIT
+ * into a cold block that drains finalizers while dst still holds its pre-op
+ * value, then completes the publish and exits to the interpreter.  Keeping
+ * draining closes off the hot path preserves PEA virtual allocations across
+ * bound calls (e.g. len(t), len(lst)) while keeping exact finalizer order. */
+static int
+wc_try_emit_prepub_close_nodrain(WordCtx *wc, MJBlockEmit *be,
+                                 const _PyJitTplBlock *tb, int op_idx,
+                                 const _PyJitTplOp *op,
+                                 int32_t next_override_bid)
+{
+    MJMethod *m = wc->m;
+    const _PyJitTpl *t = wc->tpl;
+    uint32_t next_w = wc->w + wc->wlen;
+    if (be_block(be)->is_cold || next_override_bid >= 0 ||
+        next_w >= m->nwords ||
+        be_block(be)->nguards >= MJ_MAX_BLOCK_GUARDS - 16 ||
+        tpl_block_is_exit_raise(t, tb))
+    {
+        return 0;
+    }
+    int has_old = 0, has_write = 0, has_point = 0, has_old_close = 0;
+    uint16_t old_v = _PyJIT_TPL_NO_VALUE;
+    int old_slot = -1, write_slot = -1;
+    _PyJitTplArg write_arg = {0};
+    for (int k = op_idx + 1; k < tb->nops; k++) {
+        const _PyJitTplOp *ok = TPL_OP(t, tb->ops + k);
+        if (ok->code == _PyJIT_TPL_HOME_OLD && !has_old && !has_write && !has_point) {
+            has_old = 1;
+            old_v = ok->dst;
+            old_slot = (int)wc->opd[ok->aux];
+        }
+        else if (ok->code == _PyJIT_TPL_HOME_WRITE && !has_write && !has_point) {
+            has_write = 1;
+            write_slot = (int)wc->opd[ok->aux];
+            write_arg = *TPL_ARG(t, ok, 0);
+        }
+        else if (ok->code == _PyJIT_TPL_POINT && has_write && !has_point) {
+            has_point = 1;
+        }
+        else if (ok->code == _PyJIT_TPL_CLOSE && has_point && has_old &&
+                 !has_old_close)
+        {
+            const _PyJitTplArg *ca = TPL_ARG(t, ok, 0);
+            if (ca->kind != _PyJIT_TPLARG_VALUE || ca->index != old_v) {
+                return 0;
+            }
+            has_old_close = 1;
+        }
+        else if (k == tb->nops - 1 && has_point &&
+                 ok->code == _PyJIT_TPL_EXIT && ok->aux == 0)
+        {
+            /* Normal next-word exit */
+        }
+        else if (k == tb->nops - 1 && has_point &&
+                 ok->code == _PyJIT_TPL_GOTO &&
+                 tpl_block_exits_next_only(t, TPL_EDGE(t, ok->aux)->block, 0))
+        {
+            /* Normal SwitchPending -> exit-next tail */
+        }
+        else {
+            return 0;
+        }
+    }
+    if (!has_write || !has_point || has_old != has_old_close ||
+        (has_old && old_slot != write_slot))
+    {
+        return 0;
+    }
+    if (write_arg.kind == _PyJIT_TPLARG_VALUE) {
+        uint16_t vi = write_arg.index;
+        if (wc->val_slot[vi] < 0 && wc->val_cstate[vi] != 1) {
+            return 0;
+        }
+    }
+    else if (write_arg.kind != _PyJIT_TPLARG_NULL) {
+        return 0;
+    }
+
+    _PyJitRef v = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+    if (v == _PyJIT_NO_REF) {
+        return 1;
+    }
+    MJBlock *cur_b = be_block(be);
+    uint32_t k0 = cur_b->ir->nins;
+    _PyMethodJit_BeCloseEx(be, v, 1);
+    int may_dealloc = 0;
+    for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
+        if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
+            _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
+        {
+            may_dealloc = 1;
+            break;
+        }
+    }
+    if (!may_dealloc) {
+        return m->failed ? -1 : 1;
+    }
+
+    int32_t pre_drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, next_w);
+    if (pre_drain_bid < 0 || interp_next < 0) {
+        return -1;
+    }
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef pend = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                  (int64_t)_PY_FINALIZERS_PENDING_BIT));
+    _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, quiet, pre_drain_bid) < 0) {
+        return -1;
+    }
+
+    MJBlockEmit pdbe;
+    _PyMethodJit_BeInit(&pdbe, m, pre_drain_bid, wc->w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BePublishIp(&pdbe);
+    _PyJitRef da[1] = {_PyMethodJit_BeThread(&pdbe)};
+    (void)_PyMethodJit_BeEmitOp(&pdbe, _PyJIT_OP_frame_DrainFinalizers,
+                                _PyJIT_REP_NONE, 0, 0, da, 1);
+    _PyJitRef cold_old = has_old
+        ? _PyMethodJit_BeLoadHome(&pdbe, write_slot) : _PyJIT_NO_REF;
+    _PyJitRef cold_val;
+    if (write_arg.kind == _PyJIT_TPLARG_NULL) {
+        cold_val = _PyMethodJit_BeConst(&pdbe, _PyJIT_REP_WORD, 0);
+    }
+    else if (wc->val_cstate[write_arg.index] == 1) {
+        cold_val = _PyMethodJit_BeConst(
+            &pdbe, wc->val_rep[write_arg.index], wc->val_cval[write_arg.index]);
+    }
+    else {
+        cold_val = _PyMethodJit_BeLoadTpl(
+            &pdbe, (uint16_t)wc->val_slot[write_arg.index],
+            wc->val_rep[write_arg.index]);
+    }
+    _PyMethodJit_BeStoreHome(&pdbe, write_slot, cold_val);
+    if (has_old && has_old_close) {
+        _PyMethodJit_BeCloseEx(&pdbe, cold_old, 1);
+        JitLocScope dsc = {0};
+        int pushed_drain = (wc->w != next_w && next_w < m->nwords);
+        if (pushed_drain) {
+            dsc = _PyJitLoc_Enter(&pdbe.loc, JIT_LOC_DRAIN, next_w);
+        }
+        (void)_PyMethodJit_BeEmitOp(&pdbe, _PyJIT_OP_frame_DrainFinalizers,
+                                    _PyJIT_REP_NONE, 0, 0, da, 1);
+        if (pushed_drain) {
+            _PyJitLoc_Leave(&pdbe.loc, dsc);
+        }
+    }
+    m->blocks[pre_drain_bid].term = MJ_TERM_JUMP;
+    m->blocks[pre_drain_bid].succ[0] = interp_next;
+    return m->failed ? -1 : 1;
+}
+
 static int
 wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
                    int *op_idx, int bi, int cur_bi, int inline_steps,
@@ -4174,12 +4386,19 @@ wc_expand_block_op(WordCtx *wc, MJBlockEmit *be, const _PyJitTplBlock *tb,
     const _PyJitTpl *t = wc->tpl;
     int i = *op_idx;
     const _PyJitTplOp *op = TPL_OP(t, tb->ops + i);
-    if (op->code == _PyJIT_TPL_CLOSE && tpl_block_is_exit_raise(t, tb)) {
-        _PyJitRef v = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
-        if (v != _PyJIT_NO_REF) {
-            _PyMethodJit_BeEmitNodrainClosesPreservingExc(be, &v, 1, 1);
+    if (op->code == _PyJIT_TPL_CLOSE) {
+        if (tpl_block_is_exit_raise(t, tb)) {
+            _PyJitRef v = wc_arg_ref(wc, be, TPL_ARG(t, op, 0), _PyJIT_REP_WORD);
+            if (v != _PyJIT_NO_REF) {
+                _PyMethodJit_BeEmitNodrainClosesPreservingExc(be, &v, 1, 1);
+            }
+            return m->failed ? -1 : 0;
         }
-        return m->failed ? -1 : 0;
+        int prc = wc_try_emit_prepub_close_nodrain(
+            wc, be, tb, i, op, next_override_bid);
+        if (prc != 0) {
+            return prc < 0 ? -1 : 0;
+        }
     }
     int handled = 0;
     MJTplWalk tw = wc_walk(wc);

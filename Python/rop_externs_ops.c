@@ -1787,8 +1787,17 @@ _PyRop_CalleeBound(PyValueBorrow fn, const void *def)
         return false;
     }
     PyObject *o = PyValue_AsKnownObjectBorrow(fn);
-    return Py_IS_TYPE(o, &PyCFunction_Type) &&
-           (const void *)((PyCFunctionObject *)o)->m_ml == def;
+    if (!Py_IS_TYPE(o, &PyCFunction_Type)) {
+        return false;
+    }
+    const PyCFunctionObject *cf = (const PyCFunctionObject *)o;
+    if ((const void *)cf->m_ml != def) {
+        return false;
+    }
+    PyValueBorrow m_self = PyValue_Borrow(cf->m_self);
+    return PyValue_IsNull(m_self) ||
+           (PyValue_IsObject(m_self) &&
+            PyModule_Check(PyValue_AsKnownObjectBorrow(m_self)));
 }
 
 PYJIT_EXTERN(bool)

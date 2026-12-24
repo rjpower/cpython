@@ -4219,9 +4219,12 @@ STORE_ELIM_RETIRE_SAFE_OPCODES = frozenset({
 })
 
 # Predicates whose truth proves every borrowed Src operand they test is a
-# finalizer-free exact builtin (inline int, exact float, exact str, or an
-# immortal / module-pinned builtin callable), so retiring it after
-# `frame.Publish` cannot run Python `__del__`.
+# finalizer-free exact builtin (inline int, exact float, exact str, an exact
+# immortal builtin type, or a static builtin type's method descriptor), so
+# retiring it after `frame.Publish` cannot run Python `__del__`.
+# Note: `call.CalleeBound` is intentionally excluded because a PyCFunctionObject
+# holds a strong reference to `m_self`, which may be a ModuleType subclass with
+# `__del__`.
 FINALIZER_FREE_VALUE_TESTS = frozenset({
     "val.BothInlineInt",
     "val.FloatOperands",
@@ -4233,7 +4236,6 @@ FINALIZER_FREE_VALUE_TESTS = frozenset({
     "call.CalleeIsType",
     "call.CalleeIsStr",
     "call.CalleeIsTuple",
-    "call.CalleeBound",
     "call.CalleeBoundMethod",
 })
 

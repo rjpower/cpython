@@ -1704,11 +1704,12 @@ inl_try_emit_len_fallback(MJInlineCtx *ic, const _PyFbCall *cfb,
     return fb_bid;
 }
 
-/* Ordered deduplicated set of nonlocal virtual-frame slots retired after an
- * inlined builtin publishes its result. Excludes dst_slot so an aliasing
- * argument cannot clobber the published result, clears every retired virtual
- * slot before any close runs (so finalizers observe the post-call vframe),
- * and emits closes in reverse order after closing old_dst. */
+/* Ordered deduplicated set of nonlocal virtual-frame slots retired before an
+ * inlined builtin publishes its result.  Includes dst_slot when a spent
+ * temporary aliases dst_slot (setting *out_dst_in_retire = 1 so old_dst is
+ * not closed twice), clears every retired virtual slot before any close runs,
+ * and closes retired operands in exact retirement order (args reversed, then
+ * callable) before guarding/draining finalizers and publishing dst_slot. */
 typedef struct {
     int slots[MJ_INLINE_MAX_ARGS + 2];
     _PyJitRef values[MJ_INLINE_MAX_ARGS + 2];
@@ -1718,11 +1719,8 @@ typedef struct {
 static void
 inl_retire_take_slot(MJInlineRetireList *list, MJInlineCtx *ic,
                      MJBlockEmit *be, int slot, int dst_slot,
-                     _PyJitRef zero_w)
+                     _PyJitRef zero_w, int *out_dst_in_retire)
 {
-    if (slot == dst_slot) {
-        return;
-    }
     for (int i = 0; i < list->count; i++) {
         if (list->slots[i] == slot) {
             return;
@@ -1732,18 +1730,9 @@ inl_retire_take_slot(MJInlineRetireList *list, MJInlineCtx *ic,
     list->values[list->count] = _PyMethodInline_ReadVSlot(ic, be, slot);
     list->slots[list->count++] = slot;
     _PyMethodInline_WriteVSlot(ic, be, slot, zero_w);
-}
-
-static int
-inl_retire_close_all(const MJInlineRetireList *list, MJBlockEmit *be,
-                     _PyJitRef old_dst)
-{
-    int did_close = 0;
-    inl_close_nodrain(be, old_dst, &did_close);
-    for (int i = list->count - 1; i >= 0; i--) {
-        inl_close_nodrain(be, list->values[i], &did_close);
+    if (slot == dst_slot) {
+        *out_dst_in_retire = 1;
     }
-    return did_close;
 }
 
 static int
@@ -1798,34 +1787,55 @@ inl_guard_callee_type(MJInlineCtx *ic, MJBlockEmit *be, int fn_slot,
 
 static int
 inl_retire_builtin_result(MJInlineCtx *ic, MJBlockEmit *be,
+                          uint32_t cw, uint32_t nw,
                           const _PyIRWord *head, int owned,
                           int dst_slot, int fn_slot, int fn_local,
-                          _PyJitRef res)
+                          _PyJitRef res, int *out_did_close)
 {
+    *out_did_close = 0;
     if (!owned) {
         _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
         return 0;
     }
-    /* Mode-1 alias/close ordering: publish res into dst_slot FIRST, take
-     * non-local inputs via inl_retire_take_slot (skipping dst_slot and
-     * deduplicating), then close old_dst and retired operands in reverse. */
-    _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
-    _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
-
+    /* Mode-1 publish-after-close parity: take & clear non-local spent
+     * arguments (reverse order) and callable, close them with NODRAIN, and
+     * guard with inl_emit_prepub_drain_guard BEFORE publishing res into
+     * dst_slot so operand/callable finalizers observe the pre-call dst_slot
+     * and cannot clobber the return value via frame.f_locals. */
     MJInlineRetireList retire = { .count = 0 };
+    int dst_in_retire = 0;
     _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
-    if (!fn_local) {
-        inl_retire_take_slot(&retire, ic, be, fn_slot, dst_slot, zero_w);
-    }
     int nops = _PyIR_CallSlotOperands(head[0]);
-    for (int oi = 0; oi < nops; oi++) {
+    for (int oi = nops; oi-- > 0; ) {
         if (!_PyIR_CallOperandIsLocal(head, oi)) {
             inl_retire_take_slot(&retire, ic, be,
                                  _PyIR_CallOperand(head, oi),
-                                 dst_slot, zero_w);
+                                 dst_slot, zero_w, &dst_in_retire);
         }
     }
-    return inl_retire_close_all(&retire, be, old_dst);
+    if (!fn_local) {
+        inl_retire_take_slot(&retire, ic, be, fn_slot,
+                             dst_slot, zero_w, &dst_in_retire);
+    }
+    int pre_did_close = 0;
+    for (int i = 0; i < retire.count; i++) {
+        inl_close_nodrain(be, retire.values[i], &pre_did_close);
+    }
+    if (pre_did_close) {
+        if (inl_emit_prepub_drain_guard(ic, be, cw, nw, dst_slot, res) < 0) {
+            return -1;
+        }
+    }
+    int post_did_close = 0;
+    _PyJitRef old_dst = dst_in_retire
+        ? _PyJIT_NO_REF
+        : _PyMethodInline_ReadVSlot(ic, be, dst_slot);
+    _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
+    if (old_dst != _PyJIT_NO_REF) {
+        inl_close_nodrain(be, old_dst, &post_did_close);
+    }
+    *out_did_close = post_did_close;
+    return ic->m->failed ? -1 : 0;
 }
 
 static int32_t
@@ -2032,9 +2042,14 @@ inl_expand_builtin_word(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw)
     inl_be_init(ic, be, ok_bid, MJ_FRAME_LIVE, ebb);
     inl_invalidate_ssa_cache(ic);
     _PyJitRef res = _PyMethodJit_BeLoadTpl(be, (uint16_t)ok_pslot, _PyJIT_REP_WORD);
-    int did_close = inl_retire_builtin_result(
-        ic, be, head, owned, dst_slot, fn_slot, fn_local, res);
     uint32_t nw = cw + plan->wlen[cw];
+    int did_close = 0;
+    if (inl_retire_builtin_result(
+            ic, be, cw, nw, head, owned, dst_slot, fn_slot, fn_local,
+            res, &did_close) < 0)
+    {
+        return -2;
+    }
     return inl_finish_word_edge(ic, be, cw, nw, did_close, 0);
 }
 
@@ -2334,24 +2349,38 @@ inl_expand_truth_slot_deque(MJInlineCtx *ic, MJBlockEmit *be,
     _PyJitRef res = _PyMethodJit_BeEmitOp(
         be, _PyJIT_OP_val_TruthObject, _PyJIT_REP_WORD, 0, 0, targs, 2);
     int did_close = 0;
+    uint32_t nw = cw + plan->wlen[cw];
     if (owned) {
         _PyJitRef taken_v = _PyJIT_NO_REF;
+        int dst_in_taken = 0;
         if (!val_local) {
             taken_v = v;
             _PyMethodInline_WriteVSlot(ic, be, val_slot,
                                        _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+            if (val_slot == dst_slot) {
+                dst_in_taken = 1;
+            }
         }
-        _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, be, dst_slot);
-        _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
+        int pre_did_close = 0;
         if (taken_v != _PyJIT_NO_REF) {
-            inl_close_nodrain(be, taken_v, &did_close);
+            inl_close_nodrain(be, taken_v, &pre_did_close);
+            if (pre_did_close &&
+                inl_emit_prepub_drain_guard(ic, be, cw, nw, dst_slot, res) < 0)
+            {
+                return -2;
+            }
         }
-        inl_close_nodrain(be, old_dst, &did_close);
+        _PyJitRef old_dst = dst_in_taken
+            ? _PyJIT_NO_REF
+            : _PyMethodInline_ReadVSlot(ic, be, dst_slot);
+        _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
+        if (old_dst != _PyJIT_NO_REF) {
+            inl_close_nodrain(be, old_dst, &did_close);
+        }
     }
     else {
         _PyMethodInline_WriteVSlot(ic, be, dst_slot, res);
     }
-    uint32_t nw = cw + plan->wlen[cw];
     return inl_finish_word_edge(ic, be, cw, nw, did_close, 0);
 }
 
@@ -2463,12 +2492,23 @@ inl_expand_truth_plain(MJInlineCtx *ic, MJBlockEmit *be, uint32_t cw, int eff_h)
         _PyJitRef res = _PyMethodJit_BeConst(
             &obe, _PyJIT_REP_WORD,
             (int64_t)_PyValue_Word(invert ? PyValue_False : PyValue_True));
-        _PyJitRef old_dst = _PyMethodInline_ReadVSlot(ic, &obe, dst_slot);
-        _PyMethodInline_WriteVSlot(ic, &obe, dst_slot, res);
+        int dst_in_taken = (!val_local && val_slot == dst_slot);
+        int pre_did_close = 0;
         if (taken_ov != _PyJIT_NO_REF) {
-            inl_close_nodrain(&obe, taken_ov, &obj_did_close);
+            inl_close_nodrain(&obe, taken_ov, &pre_did_close);
+            if (pre_did_close &&
+                inl_emit_prepub_drain_guard(ic, &obe, cw, obj_w, dst_slot, res) < 0)
+            {
+                return -2;
+            }
         }
-        inl_close_nodrain(&obe, old_dst, &obj_did_close);
+        _PyJitRef old_dst = dst_in_taken
+            ? _PyJIT_NO_REF
+            : _PyMethodInline_ReadVSlot(ic, &obe, dst_slot);
+        _PyMethodInline_WriteVSlot(ic, &obe, dst_slot, res);
+        if (old_dst != _PyJIT_NO_REF) {
+            inl_close_nodrain(&obe, old_dst, &obj_did_close);
+        }
     }
     else if (taken_ov != _PyJIT_NO_REF) {
         inl_close_nodrain(&obe, taken_ov, &obj_did_close);

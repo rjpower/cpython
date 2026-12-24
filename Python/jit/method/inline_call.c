@@ -451,12 +451,89 @@ inl_emit_binary_reflect_bid(MJMethod *m, uint32_t call_w, uint8_t bin_op,
  * Works for both caller home slots (outer_ic == NULL) and Mode-1 outer vframe
  * slots (outer_ic != NULL).
  *
- * When `call_w != UINT32_MAX` (root-caller hot Mode-0 commit targeting a
- * visible local `dst_slot < nfixed` with `ret_w < m->nwords`), pre-store
- * closes are deferred with `_PyJIT_CLOSE_NODRAIN` and guarded by a pre-store
- * finalizer/observer check branching to a cold drain-then-deliver block,
- * keeping `dst_slot` intact during operand/callable `__del__` while keeping
- * draining closes off the hot path so PEA preserves virtual allocations. */
+ * When `call_w != UINT32_MAX` (root-caller hot Mode-0 commit with
+ * `ret_w < m->nwords`), each pre-store close is emitted with
+ * `_PyJIT_CLOSE_NODRAIN` and immediately guarded by a cold finalizer/observer
+ * check before closing the next operand or publishing `dst_slot`.  On the cold
+ * path, finalizers drain while remaining operands are still alive and
+ * `dst_slot` still holds its pre-call value, then remaining operands are
+ * closed with draining before delivering `ret_owned` into `dst_slot`.  This
+ * preserves exact CPython close/finalizer ordering while keeping draining
+ * closes off the hot path so PEA preserves virtual allocations. */
+static int
+inl_emit_pre_store_drain_guard(MJMethod *m, MJBlockEmit *be,
+                               uint32_t call_w, uint32_t ret_w,
+                               int dst_slot, int dst_in_closes,
+                               uint16_t rv_slot,
+                               const int16_t *extra_tpl, int nextra_start,
+                               int nextra_closes,
+                               const int *closed_slots, int nclose_start,
+                               int ncloses)
+{
+    int32_t pre_drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
+    int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, ret_w);
+    if (pre_drain_bid < 0 || interp_next < 0) {
+        return -1;
+    }
+    _PyJitRef tstate = _PyMethodJit_BeThread(be);
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef pend = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                  (int64_t)(_PY_FINALIZERS_PENDING_BIT |
+                                            _PY_EVAL_LOOP_SWITCH_BIT)));
+    _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, quiet, pre_drain_bid) < 0) {
+        return -1;
+    }
+
+    MJBlockEmit pdbe;
+    _PyMethodJit_BeInit(&pdbe, m, pre_drain_bid, call_w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BePublishIp(&pdbe);
+    _PyJitRef da[1] = {_PyMethodJit_BeThread(&pdbe)};
+    (void)_PyMethodJit_BeEmitOp(&pdbe, _PyJIT_OP_frame_DrainFinalizers,
+                                _PyJIT_REP_NONE, 0, 0, da, 1);
+    _PyJitRef pd_zero = _PyMethodJit_BeConst(&pdbe, _PyJIT_REP_WORD, 0);
+    for (int j = nextra_start; j < nextra_closes; j++) {
+        assert(extra_tpl[j] >= 0);
+        _PyJitRef ev = _PyMethodJit_BeLoadTpl(
+            &pdbe, (uint16_t)extra_tpl[j], _PyJIT_REP_WORD);
+        _PyMethodJit_BeStoreTpl(&pdbe, (uint16_t)extra_tpl[j], pd_zero);
+        _PyMethodJit_BeClose(&pdbe, ev);
+    }
+    for (int j = nclose_start; j < ncloses; j++) {
+        int s = closed_slots[j];
+        _PyJitRef cv = _PyMethodJit_BeLoadHome(&pdbe, s);
+        _PyMethodJit_BeStoreHome(&pdbe, s, pd_zero);
+        _PyMethodJit_BeClose(&pdbe, cv);
+    }
+    _PyJitRef cold_rv = _PyMethodJit_BeLoadTpl(&pdbe, rv_slot, _PyJIT_REP_WORD);
+    _PyMethodJit_BeStoreTpl(&pdbe, rv_slot, pd_zero);
+    _PyJitRef cold_old_dst = dst_in_closes
+        ? _PyJIT_NO_REF
+        : _PyMethodJit_BeLoadHome(&pdbe, dst_slot);
+    _PyMethodJit_BeStoreHome(&pdbe, dst_slot, cold_rv);
+    if (cold_old_dst != _PyJIT_NO_REF) {
+        _PyMethodJit_BeCloseEx(&pdbe, cold_old_dst, 1);
+        JitLocScope dsc = {0};
+        int pushed_drain = (call_w != ret_w && ret_w < m->nwords);
+        if (pushed_drain) {
+            dsc = _PyJitLoc_Enter(&pdbe.loc, JIT_LOC_DRAIN, ret_w);
+        }
+        (void)_PyMethodJit_BeEmitOp(&pdbe, _PyJIT_OP_frame_DrainFinalizers,
+                                    _PyJIT_REP_NONE, 0, 0, da, 1);
+        if (pushed_drain) {
+            _PyJitLoc_Leave(&pdbe.loc, dsc);
+        }
+    }
+    m->blocks[pre_drain_bid].term = MJ_TERM_JUMP;
+    m->blocks[pre_drain_bid].succ[0] = interp_next;
+    return m->failed ? -1 : 0;
+}
+
 static int
 inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
                        const _PyIRWord *head, MJInlineCallKind call_kind,
@@ -480,13 +557,12 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
 
     _PyJitRef ret_owned = ret_is_owned ? ret_val : _PyMethodJit_BeDup(be, ret_val);
 
-    _PyJitRef closes[MJ_INLINE_MAX_ARGS + 2];
     int closed_slots[MJ_INLINE_MAX_ARGS + 2];
     int ncloses = 0;
     int dst_in_closes = 0;
     _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
 
-    /* Collect consumed operand temporaries in retirement order: non-call
+    /* Collect consumed operand temporary slots in retirement order: non-call
      * dispatches use inl_kept_temp_slots (C then B for Binary/GetItem; B for
      * Property) to match CPython and ROP completion arms; Python calls retire
      * arguments in reverse slot order before the callable to match CPython's
@@ -496,9 +572,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
         int nkept = inl_kept_temp_slots(call_kind, head[0], kept);
         for (int ki = 0; ki < nkept; ki++) {
             int s = kept[ki];
-            closes[ncloses] = inl_commit_read(outer_ic, be, s);
             closed_slots[ncloses++] = s;
-            inl_commit_write(outer_ic, be, s, zero_w);
             if (s == dst_slot) {
                 dst_in_closes = 1;
             }
@@ -521,9 +595,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
             if (dup) {
                 continue;
             }
-            closes[ncloses] = inl_commit_read(outer_ic, be, slot);
             closed_slots[ncloses++] = slot;
-            inl_commit_write(outer_ic, be, slot, zero_w);
             if (slot == dst_slot) {
                 dst_in_closes = 1;
             }
@@ -537,9 +609,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
                 }
             }
             if (!dup) {
-                closes[ncloses] = inl_commit_read(outer_ic, be, fn_slot);
                 closed_slots[ncloses++] = fn_slot;
-                inl_commit_write(outer_ic, be, fn_slot, zero_w);
                 if (fn_slot == dst_slot) {
                     dst_in_closes = 1;
                 }
@@ -550,98 +620,106 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
     uint32_t ret_w = (call_w != UINT32_MAX)
         ? (call_w + (uint32_t)_PyIR_WordLength(m->words[call_w]))
         : UINT32_MAX;
+    int total_pre = nextra_closes + ncloses;
     int defer_pre_store = (outer_ic == NULL &&
                            !inl_block(be)->is_cold &&
                            call_kind != MJ_INL_INIT &&
                            call_w != UINT32_MAX &&
                            ret_w < m->nwords &&
-                           (uint32_t)dst_slot < m->exec->nfixed &&
-                           (nextra_closes + ncloses) > 0 &&
-                           m->max_tpl_slots < MJ_EBB_MAX_TPL);
-    uint32_t pre_closes_start = inl_block(be)->ir->nins;
-
-    /* Close consumed callee operand temporaries BEFORE writing dst_slot and
-     * closing old_dst, matching Return.Empty's drain-before-deliver order so
-     * an arg destructor sees the caller's pre-call dst_slot value. */
-    for (int i = 0; i < nextra_closes; i++) {
-        if (defer_pre_store) {
-            _PyMethodJit_BeCloseEx(be, extra_closes[i], 1);
-        }
-        else {
-            inl_commit_close(outer_ic, be, extra_closes[i]);
-        }
-    }
-    for (int i = 0; i < ncloses; i++) {
-        if (defer_pre_store) {
-            _PyMethodJit_BeCloseEx(be, closes[i], 1);
-        }
-        else {
-            inl_commit_close(outer_ic, be, closes[i]);
-        }
-    }
+                           total_pre > 0 &&
+                           nextra_closes <= 4 &&
+                           m->max_tpl_slots + 1u + (uint32_t)nextra_closes <= MJ_EBB_MAX_TPL &&
+                           inl_block(be)->nguards + (uint32_t)total_pre < MJ_MAX_BLOCK_GUARDS - 8);
 
     if (defer_pre_store) {
-        MJBlock *cur_b = inl_block(be);
-        int pre_may_dealloc = 0;
-        for (uint32_t k = pre_closes_start; k < cur_b->ir->nins; k++) {
-            const _PyJitIns *ins = &cur_b->ir->ins[k];
-            if (ins->op == _PyJIT_OP_own_Close &&
-                _PyJitClose_MayInvokeDealloc(ins))
-            {
-                pre_may_dealloc = 1;
-                break;
+        int rv_slot = -1;
+        int16_t extra_tpl[4] = {-1, -1, -1, -1};
+        for (int i = 0; i < nextra_closes; i++) {
+            if (extra_tpl[i] >= 0) {
+                _PyMethodJit_BeStoreTpl(be, (uint16_t)extra_tpl[i], zero_w);
+            }
+            MJBlock *cur_b = inl_block(be);
+            uint32_t k0 = cur_b->ir->nins;
+            _PyMethodJit_BeCloseEx(be, extra_closes[i], 1);
+            int may_dealloc = 0;
+            for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
+                if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
+                    _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
+                {
+                    may_dealloc = 1;
+                    break;
+                }
+            }
+            if (may_dealloc) {
+                if (rv_slot < 0) {
+                    rv_slot = (int)m->max_tpl_slots++;
+                    _PyMethodJit_BeStoreTpl(be, (uint16_t)rv_slot, ret_owned);
+                }
+                for (int j = i + 1; j < nextra_closes; j++) {
+                    if (extra_tpl[j] < 0) {
+                        extra_tpl[j] = (int16_t)m->max_tpl_slots++;
+                        _PyMethodJit_BeStoreTpl(
+                            be, (uint16_t)extra_tpl[j], extra_closes[j]);
+                    }
+                }
+                if (inl_emit_pre_store_drain_guard(
+                        m, be, call_w, ret_w, dst_slot, dst_in_closes,
+                        (uint16_t)rv_slot, extra_tpl, i + 1, nextra_closes,
+                        closed_slots, 0, ncloses) < 0)
+                {
+                    return -1;
+                }
             }
         }
-        if (pre_may_dealloc) {
-            uint16_t rv_slot = (uint16_t)m->max_tpl_slots++;
-            int32_t pre_drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
-            int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, ret_w);
-            if (pre_drain_bid < 0 || interp_next < 0) {
-                return -1;
+        for (int i = 0; i < ncloses; i++) {
+            int s = closed_slots[i];
+            _PyJitRef v = _PyMethodJit_BeLoadHome(be, s);
+            _PyMethodJit_BeStoreHome(be, s, zero_w);
+            MJBlock *cur_b = inl_block(be);
+            uint32_t k0 = cur_b->ir->nins;
+            _PyMethodJit_BeCloseEx(be, v, 1);
+            int may_dealloc = 0;
+            for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
+                if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
+                    _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
+                {
+                    may_dealloc = 1;
+                    break;
+                }
             }
-            _PyMethodJit_BeStoreTpl(be, rv_slot, ret_owned);
-            _PyJitRef tstate = _PyMethodJit_BeThread(be);
-            _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
-                be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
-            _PyJitRef pend = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
-                brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
-                                          (int64_t)(_PY_FINALIZERS_PENDING_BIT |
-                                                    _PY_EVAL_LOOP_SWITCH_BIT)));
-            _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
-                be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
-                pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
-            if (_PyMethodJit_BeEmitGuard(be, quiet, pre_drain_bid) < 0) {
-                return -1;
+            if (may_dealloc) {
+                if (rv_slot < 0) {
+                    rv_slot = (int)m->max_tpl_slots++;
+                    _PyMethodJit_BeStoreTpl(be, (uint16_t)rv_slot, ret_owned);
+                }
+                if (inl_emit_pre_store_drain_guard(
+                        m, be, call_w, ret_w, dst_slot, dst_in_closes,
+                        (uint16_t)rv_slot, extra_tpl, nextra_closes, nextra_closes,
+                        closed_slots, i + 1, ncloses) < 0)
+                {
+                    return -1;
+                }
             }
-            _PyMethodJit_BeStoreTpl(be, rv_slot, zero_w);
-
-            MJBlockEmit pdbe;
-            _PyMethodJit_BeInit(&pdbe, m, pre_drain_bid, call_w,
-                                MJ_FRAME_LIVE, NULL);
-            _PyMethodJit_BePublishIp(&pdbe);
-            _PyJitRef da[1] = {_PyMethodJit_BeThread(&pdbe)};
-            (void)_PyMethodJit_BeEmitOp(&pdbe, _PyJIT_OP_frame_DrainFinalizers,
-                                        _PyJIT_REP_NONE, 0, 0, da, 1);
-            _PyJitRef cold_rv = _PyMethodJit_BeLoadTpl(
-                &pdbe, rv_slot, _PyJIT_REP_WORD);
-            _PyMethodJit_BeStoreTpl(&pdbe, rv_slot,
-                                    _PyMethodJit_BeConst(&pdbe, _PyJIT_REP_WORD, 0));
-            _PyJitRef cold_old_dst = _PyMethodJit_BeLoadHome(&pdbe, dst_slot);
-            _PyMethodJit_BeStoreHome(&pdbe, dst_slot, cold_rv);
-            _PyMethodJit_BeCloseEx(&pdbe, cold_old_dst, 1);
-            JitLocScope dsc = {0};
-            int pushed_drain = (call_w != ret_w && ret_w < m->nwords);
-            if (pushed_drain) {
-                dsc = _PyJitLoc_Enter(&pdbe.loc, JIT_LOC_DRAIN, ret_w);
-            }
-            (void)_PyMethodJit_BeEmitOp(&pdbe, _PyJIT_OP_frame_DrainFinalizers,
-                                        _PyJIT_REP_NONE, 0, 0, da, 1);
-            if (pushed_drain) {
-                _PyJitLoc_Leave(&pdbe.loc, dsc);
-            }
-            m->blocks[pre_drain_bid].term = MJ_TERM_JUMP;
-            m->blocks[pre_drain_bid].succ[0] = interp_next;
+        }
+        if (rv_slot >= 0) {
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)rv_slot, zero_w);
+        }
+    }
+    else {
+        _PyJitRef closes[MJ_INLINE_MAX_ARGS + 2];
+        for (int i = 0; i < ncloses; i++) {
+            int s = closed_slots[i];
+            closes[i] = inl_commit_read(outer_ic, be, s);
+            inl_commit_write(outer_ic, be, s, zero_w);
+        }
+        /* Close consumed callee operand temporaries BEFORE writing dst_slot and
+         * closing old_dst, matching Return.Empty's drain-before-deliver order so
+         * an arg destructor sees the caller's pre-call dst_slot value. */
+        for (int i = 0; i < nextra_closes; i++) {
+            inl_commit_close(outer_ic, be, extra_closes[i]);
+        }
+        for (int i = 0; i < ncloses; i++) {
+            inl_commit_close(outer_ic, be, closes[i]);
         }
     }
 
@@ -721,7 +799,6 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
             return -1;
         }
     }
-    uint32_t pre_commit_k = inl_block(be)->ir->nins;
     uint32_t post_store_k = 0;
     if (inl_commit_call_result(m, NULL, be, &m->words[call_w], plan->call_kind,
                                notimpl_bid, ret_val,
@@ -749,18 +826,12 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
             }
         }
         else if (may_dealloc >= 1) {
-            /* Defer post-store closes (old_dst) into the trailing finalizer
-             * fence.  When the destination slot is a temporary (>= nfixed),
-             * Python code cannot observe it via f_locals, so pre-store closes
-             * (consumed callee args/callable) can also defer into the trailing
-             * fence right after publishing dst (keeping the result rooted in
-             * dst across finalizer drain and preserving PEA across Mode-0
-             * inlined calls).  When dst_slot is a visible local (< nfixed),
-             * pre-store closes keep draining inline before dst is overwritten. */
-            int dst_is_temp = (plan->call_kind != MJ_INL_INIT &&
-                               (uint32_t)IR_A(m->words[call_w]) >= m->exec->nfixed);
-            uint32_t nodrain_start = dst_is_temp ? pre_commit_k : post_store_k;
-            for (uint32_t k = nodrain_start; k < cur_b->ir->nins; k++) {
+            /* Defer post-store close (old_dst) into the trailing finalizer
+             * fence.  Pre-store closes are already guarded per-close in
+             * inl_commit_call_result (preserving operand/callable finalizer
+             * ordering and pre-call dst visibility) or remain draining when
+             * defer_pre_store was declined. */
+            for (uint32_t k = post_store_k; k < cur_b->ir->nins; k++) {
                 _PyJitIns *ins = &cur_b->ir->ins[k];
                 if (ins->op == _PyJIT_OP_own_Close &&
                     _PyJitClose_MayInvokeDealloc(ins))

@@ -31687,11 +31687,12 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
+                _PyValue_XCloseDraining(own_fn);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));
@@ -31810,10 +31811,11 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
                     ROP_MARK_DRAINED();
             }
             own_fn = IR_HOME_TAKE(home_fn, B, 0);
+            _PyValue_XCloseDraining(own_fn);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));
@@ -31932,11 +31934,12 @@ IR_OUTLINED_FN(Cold_Call_Bound1_switch_pending1_Pending) {
             }
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_fn = IR_HOME_TAKE(home_fn, B, 0);
+                _PyValue_XCloseDraining(own_fn);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
             switch_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
             switch_pending1_sw = ((uint64_t)(switch_pending1_breaker) & (uint64_t)(256));

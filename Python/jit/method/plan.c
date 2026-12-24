@@ -30,6 +30,7 @@
 #include "pycore_tuple.h"
 #include "pycore_value.h"
 #include "jit_ir.h"
+#include "jit_policy.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
@@ -2604,12 +2605,15 @@ _PyMethodPlan_Build(MJMethod *m)
     /* Determine whether this function was profiled before compilation under an
      * active warmed-up JIT.  Only then can untouched FB_COLD generic words and
      * unvisited cold basic blocks be safely pruned in favor of interpreter
-     * execution + rejoin_bits. */
+     * execution + rejoin_bits.  Disable pruning once an interpret-repair
+     * compile is requested so multi-arm dispatch and multi-phase functions
+     * lower all reachable arms in one compile. */
     m->has_profile = 0;
     if (m->exec != NULL) {
         PyInterpreterState *interp = _PyInterpreterState_GET();
         if (interp->ceval.jit_config.jit == _PyJIT_ON &&
-            interp->opt_config.specialization_enabled) {
+            interp->opt_config.specialization_enabled &&
+            !_PyJitPolicy_DisableColdPruning(interp, m->exec)) {
             uint16_t warmup = adaptive_counter_warmup().value_and_backoff;
             for (uint32_t w = 0; w < nwords; ) {
                 uint32_t len = (uint32_t)_PyIR_WordLength(words[w]);

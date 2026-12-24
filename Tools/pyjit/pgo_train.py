@@ -819,30 +819,42 @@ def train_bytes_and_binascii() -> int:
     uu_line = binascii.b2a_uu(raw_small[:45])
 
     # 1. ascii85 / base85 (bulk + y/z prescan + small)
-    for _ in range(320):
+    for _ in range(1280):
         acc += len(binascii.b2a_ascii85(raw_64k))
         acc += len(binascii.b2a_base85(raw_64k))
-    for _ in range(120):
+    for _ in range(480):
         acc += len(binascii.a2b_ascii85(a85_64k))
         acc += len(binascii.a2b_ascii85(a85_yz, foldspaces=True))
         acc += len(binascii.a2b_base85(b85_64k))
 
     # 2. base64 / base32 / hex / qp / uu / crc32
-    #    Keep per-codec loop counts well above LLVM PGSO's 95% cutoff (~4-10M):
-    #    b2a/a2b_base64 process 3->4 bytes/iter (~21.8K iters per 64 KiB call),
-    #    b2a/a2b_base32 process 5->8 bytes/iter (~13.1K iters per 64 KiB call).
-    for _ in range(360):
+    #    Keep per-codec loop counts well above LLVM PGSO's 95% cutoff even on
+    #    dual-mode profiles: scale bulk 64 KiB loops 4x and drive 60k small
+    #    padded calls so outer decode entry/trailing-pad blocks (e.g.
+    #    binascii_a2b_base64_impl around static base64_decode_fast) stay hot.
+    for _ in range(1440):
         acc += len(binascii.b2a_base64(raw_64k, newline=False))
         acc += len(binascii.a2b_base64(b64_64k))
-    for _ in range(480):
+    for _ in range(1920):
         acc += len(binascii.b2a_base32(raw_64k))
         acc += len(binascii.a2b_base32(b32_64k))
-    for _ in range(240):
+    for _ in range(960):
         acc += len(binascii.b2a_hex(raw_64k))
         acc += len(binascii.a2b_hex(hex_64k))
         acc += len(binascii.hexlify(raw_64k))
         acc += len(binascii.unhexlify(hex_64k))
         acc += binascii.crc32(raw_64k) & 0xFFFF
+    pad_b64 = b"YWJjZA=="
+    pad_b32 = binascii.b2a_base32(b"abcd")
+    pad_a85 = binascii.b2a_ascii85(b"abcde")
+    pad_b85 = binascii.b2a_base85(b"abcde")
+    pad_hex = binascii.b2a_hex(b"abcd")
+    for _ in range(60_000):
+        acc += len(binascii.a2b_base64(pad_b64))
+        acc += len(binascii.a2b_base32(pad_b32))
+        acc += len(binascii.a2b_ascii85(pad_a85))
+        acc += len(binascii.a2b_base85(pad_b85))
+        acc += len(binascii.a2b_hex(pad_hex))
     for _ in range(120):
         acc += len(binascii.b2a_qp(raw_64k[:16384]))
         acc += len(binascii.a2b_qp(qp_64k))

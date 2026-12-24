@@ -156,6 +156,16 @@ extern int _PyJitPolicy_IsBurstDowngraded(const PyInterpreterState *interp,
                                           uint32_t loop_sites,
                                           _PyJitCompileEffort effort);
 
+/* Return 1 if cold-branch/word pruning should be disabled when compiling
+ * `exec` so an interpret-repair compile lowers all reachable arms at once. */
+extern int _PyJitPolicy_DisableColdPruning(const PyInterpreterState *interp,
+                                           const _PyCodeExec *exec);
+
+/* Return 1 if callee inlining should be disabled when compiling `exec`
+ * after repeated inlined-callee guard misses on that caller. */
+extern int _PyJitPolicy_DisableInlining(const PyInterpreterState *interp,
+                                        const _PyCodeExec *exec);
+
 /* Single authoritative recompile arbiter routing SPEC_UPGRADE, MISS_REPAIR,
  * INTERPRET_REPAIR, DIVERT_REPAIR, and BURST_PROMOTE through one per-code
  * CompileInvestment budget and JitBudget storm-window guard. */

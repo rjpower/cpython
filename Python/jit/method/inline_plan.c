@@ -28,6 +28,7 @@
 #include "jit_ir.h"
 #include "jit_method.h"
 #include "jit_osr.h"
+#include "jit_policy.h"
 #include "jit_simplify.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -3173,6 +3174,11 @@ _PyMethodInline_AnalyzeCalleeFromParts(const _PyIRWord *caller_words,
                                        MJInlinePlan *plan)
 {
     if (depth >= MJ_INLINE_MAX_DEPTH + 1) {
+        return 0;
+    }
+    if (ancestors != NULL && ancestors[0] != NULL &&
+        _PyJitPolicy_DisableInlining(_PyInterpreterState_GET(), ancestors[0]))
+    {
         return 0;
     }
     if (!extract_call_target(caller_words, call_w, call_handler, fver, type_ver,

@@ -1015,13 +1015,19 @@ profile-run-stamp:
 	# to record its completion and avoid re-running it.
 	touch $@
 
+# Disable Clang PGSO (-Os size downgrading) on shared C-extension modules
+# during PGO-use builds so small stdlib extensions (e.g. binascii.so) retain
+# SIMD vectorization and loop unrolling even when the merged interpreter+JIT
+# dual-mode profile has a high total block count.
+PGO_EXT_PGSO_FLAG=$(if $(findstring -fprofile-instr-use,$(PGO_PROF_USE_FLAG)),-mllvm -pgso=false,)
+
 # Compile Python binary with profile guided optimization.
 # To force re-running of the profile task, remove the profile-run-stamp file.
 .PHONY: profile-opt
 profile-opt: profile-run-stamp
 	@echo "Rebuilding with profile guided optimizations:"
 	-rm -f profile-clean-stamp
-	$(MAKE) @DEF_MAKE_RULE@ CFLAGS_NODIST="$(CFLAGS_NODIST) $(PGO_PROF_USE_FLAG)" LDFLAGS_NODIST="$(LDFLAGS_NODIST)"
+	$(MAKE) @DEF_MAKE_RULE@ CFLAGS_NODIST="$(CFLAGS_NODIST) $(PGO_PROF_USE_FLAG)" CCSHARED="$(CCSHARED) $(PGO_EXT_PGSO_FLAG)" LDFLAGS_NODIST="$(LDFLAGS_NODIST)"
 
 # List of binaries that BOLT runs on.
 BOLT_BINARIES := @BOLT_BINARIES@

@@ -28,10 +28,31 @@
 
 #if !defined(Py_GIL_DISABLED) && SIZEOF_VOID_P > 4
 
+/* Return 1 when releasing v cannot invoke Python __del__, weakref callbacks,
+ * or child-object teardown.  Uncounted values and exact immutable atomic
+ * builtins have no finalizers, no weakref lists, and no GC children, so
+ * single-snapshot teardown is observationally indistinguishable from a
+ * two-slice zip. */
+static inline int
+mj_value_teardown_unobservable(PyValueBorrow v)
+{
+    if (!_PyValue_OwnsCountNotNull(v)) {
+        return 1;
+    }
+    PyObject *o = PyValue_AsKnownObjectBorrow(v);
+    PyTypeObject *tp = Py_TYPE(o);
+    return tp == &PyBytes_Type ||
+           tp == &PyUnicode_Type ||
+           tp == &PyFloat_Type ||
+           tp == &PyLong_Type ||
+           tp == &PyComplex_Type;
+}
+
 /* Prepare an exact list or tuple for adjacent-zip virtualization.
- * Returns PyValue_None (sentinel to bail to two-slice zip) if any element is
- * refcounted, so single-snapshot teardown can never reorder element __del__.
- * Otherwise returns a zero-copy tuple ref or a 1-alloc tuple snapshot. */
+ * Returns PyValue_None (sentinel to bail to two-slice zip) if any element
+ * could have observable teardown, so single-snapshot teardown can never
+ * reorder element __del__ or weakref callbacks.  Otherwise returns a
+ * zero-copy tuple ref or a 1-alloc tuple snapshot. */
 PyValue
 _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
                                     Py_ssize_t nargs, PyObject *kwnames)
@@ -44,7 +65,7 @@ _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
         Py_ssize_t n = PyTuple_GET_SIZE(seq);
         const PyValue *src = ((PyTupleObject *)seq)->ob_item;
         for (Py_ssize_t i = 0; i < n; i++) {
-            if (_PyValue_OwnsCountNotNull(src[i])) {
+            if (!mj_value_teardown_unobservable(PyValue_Borrow(src[i]))) {
                 return PyValue_None;
             }
         }
@@ -54,7 +75,7 @@ _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
     Py_ssize_t n = PyList_GET_SIZE(seq);
     const PyValue *src = ((PyListObject *)seq)->ob_item;
     for (Py_ssize_t i = 0; i < n; i++) {
-        if (_PyValue_OwnsCountNotNull(src[i])) {
+        if (!mj_value_teardown_unobservable(PyValue_Borrow(src[i]))) {
             return PyValue_None;
         }
     }
@@ -64,8 +85,7 @@ _PyMethodRuntime_ViterPrepareAdjZip(PyValueBorrow seq_v, const PyValue *args,
     }
     PyValue *dst = ((PyTupleObject *)tup)->ob_item;
     for (Py_ssize_t i = 0; i < n; i++) {
-        /* Every element was just proven uncounted above, so no INCREF needed. */
-        dst[i] = src[i];
+        dst[i] = PyValue_DUP(PyValue_Borrow(src[i]));
     }
     return PyValue_FromObjectSteal(tup);
 }

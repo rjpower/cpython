@@ -750,6 +750,9 @@ typedef struct _PyCodeExec {
      * Word indices >= 64 spill into resume_quickened_ext (allocated lazily). */
     uint64_t resume_quickened_mask;
     uint8_t *resume_quickened_ext;
+    /* Lazily computed canonical OPT INSTRUCTION emission counts per FAST word
+     * (NULL until PY_MONITORING_EVENT_INSTRUCTION instruments a FAST image). */
+    uint8_t *opt_instr_mask;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;
@@ -834,10 +837,12 @@ extern _PyCodeExec *_PyCode_TryUpgradeToOpt(PyInterpreterState *interp,
                                             PyCodeObject *co);
 extern void _PyCode_RequestOptUpgradeAll(PyInterpreterState *interp);
 extern void _PyCode_MarkResumeQuickenedWord(_PyCodeExec *exec, uint32_t idx);
+extern void _PyCode_ClearResumeQuickenedWord(_PyCodeExec *exec, uint32_t idx);
 extern void _PyCode_MarkResumeQuickenedSlow(PyThreadState *tstate,
                                             _PyCodeExec *exec,
                                             uint32_t idx);
 extern bool _PyCode_ResumeWasQuickened(const _PyCodeExec *exec, uint32_t idx);
+extern const uint8_t *_PyCode_GetOptInstrMask(PyCodeObject *co, _PyCodeExec *exec);
 
 static inline void
 _PyCode_MaybeMarkResumeQuickenedAt(PyThreadState *tstate,

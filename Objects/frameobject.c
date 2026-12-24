@@ -1841,6 +1841,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     int best_addr = -1;
     int bc_landing = -1;
+    int redirect_bc = -1;
     bool upstream_accepted = false;
     _PyFrameJumpStoppedState source_phase = {.kind = _PY_FRAME_JUMP_OTHER, .pc = current};
     /* Source-only target selection retains its prior conservative site row,
@@ -1879,6 +1880,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             bc_target.landing.unit != bc_target.best.unit)
         {
             bc_landing = bc_target.landing.unit;
+        }
+        if (bc_landing >= 0) {
+            redirect_bc = bc_landing;
+        }
+        else if (bc_target.accepted && _PyBc_IsValid(bc_target.best)) {
+            redirect_bc = bc_target.best.unit;
         }
         const _PyFrameJumpStoppedState *plan_phase = &phase;
         if (bound > 0 && bc_target.analyzed && preferred >= 0 && preferred < len) {
@@ -2201,7 +2208,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_lineno_generation++;
     if (did_unwind) {
         self->f_lineno_unwind_generation++;
-        self->f_lineno_min_unwound_slot = min_unwound_slot;
+        if (min_unwound_slot < 0 || self->f_lineno_min_unwound_slot < 0) {
+            self->f_lineno_min_unwound_slot = -1;
+        }
+        else if (min_unwound_slot < self->f_lineno_min_unwound_slot) {
+            self->f_lineno_min_unwound_slot = min_unwound_slot;
+        }
     }
     bool landing_differs =
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, best_addr)) != new_lineno;
@@ -2229,11 +2241,13 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         self->f_line_previous = pending_source_idx >= 0
             ? -(pending_source_idx + 2)
             : new_lineno;
+        self->f_lineno_redirect_bc = redirect_bc;
         self->f_line_epoch = code->_co_monitoring ? code->_co_monitoring->line_epoch : 0;
     }
     else {
         self->f_lineno = 0;
         self->f_line_next = -1;
+        self->f_lineno_redirect_bc = -1;
     }
     self->f_frame->return_pc = _PyFrame_InstrAt(self->f_frame, best_addr);
     self->f_source_event = -1;
@@ -2243,6 +2257,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     return 0;
 
 unwind_aborted:
+    if (did_unwind) {
+        self->f_lineno_unwind_generation++;
+        self->f_lineno_min_unwound_slot = -1;
+    }
     active_frame_jump_unwind = unwind.prev;
     PyMem_Free(detached);
     PyMem_Free(temp_reloc_vals);
@@ -2572,7 +2590,8 @@ _PyFrame_New_NoTrack(PyCodeObject *code)
     f->f_line_epoch = 0;
     f->f_lineno_generation = 0;
     f->f_lineno_unwind_generation = 0;
-    f->f_lineno_min_unwound_slot = -1;
+    f->f_lineno_min_unwound_slot = INT_MAX;
+    f->f_lineno_redirect_bc = -1;
     f->f_locals = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;

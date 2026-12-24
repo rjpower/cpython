@@ -554,6 +554,10 @@ gen_drain_resume(RopGenEvalScope *scope, PyGenObject *gen,
         tstate->exc_info = &leaf_gen->gi_exc_state;
         target = *pinned_leaf;
         *pinned_leaf = NULL;
+        if (root_frame->return_pc != NULL) {
+            _PyCode_MaybeMarkResumeQuickenedAt(tstate, root_frame->ir_words,
+                                               root_frame->return_pc + 1);
+        }
         _PyCode_MaybeMarkResumeQuickenedAt(tstate, target->ir_words, target->instr_ptr);
     }
     else {

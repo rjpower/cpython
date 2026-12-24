@@ -849,6 +849,41 @@ _PyCode_MarkResumeQuickenedWord(_PyCodeExec *exec, uint32_t idx)
 }
 
 void
+_PyCode_ClearResumeQuickenedWord(_PyCodeExec *exec, uint32_t idx)
+{
+    if (exec == NULL || idx >= exec->nwords) {
+        return;
+    }
+    if (idx < 64) {
+        uint64_t bit = 1ULL << idx;
+        uint64_t cur = FT_ATOMIC_LOAD_UINT64_RELAXED(exec->resume_quickened_mask);
+        if (cur & bit) {
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_and_uint64(&exec->resume_quickened_mask, ~bit);
+#else
+            exec->resume_quickened_mask = cur & ~bit;
+#endif
+        }
+        return;
+    }
+    uint8_t *ext = (uint8_t *)FT_ATOMIC_LOAD_PTR_ACQUIRE(exec->resume_quickened_ext);
+    if (ext == NULL) {
+        return;
+    }
+    uint32_t ext_bit = idx - 64;
+    uint32_t byte_idx = ext_bit >> 3;
+    uint8_t mask = (uint8_t)(1u << (ext_bit & 7));
+    uint8_t cur = FT_ATOMIC_LOAD_UINT8_RELAXED(ext[byte_idx]);
+    if (cur & mask) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_and_uint8(&ext[byte_idx], (uint8_t)~mask);
+#else
+        ext[byte_idx] = (uint8_t)(cur & ~mask);
+#endif
+    }
+}
+
+void
 _PyCode_MarkResumeQuickenedSlow(PyThreadState *tstate,
                                 _PyCodeExec *exec,
                                 uint32_t idx)
@@ -902,6 +937,123 @@ _PyCode_ResumeWasQuickened(const _PyCodeExec *exec, uint32_t idx)
     uint32_t ext_bit = idx - 64;
     return (FT_ATOMIC_LOAD_UINT8_RELAXED(ext[ext_bit >> 3]) &
             (1u << (ext_bit & 7))) != 0;
+}
+
+const uint8_t *
+_PyCode_GetOptInstrMask(PyCodeObject *co, _PyCodeExec *exec)
+{
+    if (co == NULL || exec == NULL ||
+        (exec->jit_lower_flags & _PyEXEC_F_FAST_LOWERED) == 0)
+    {
+        return NULL;
+    }
+    const _PyCodeIR *fast_ir = co->_co_ir;
+    if (fast_ir == NULL || (fast_ir->flags & _PyIR_CODE_FAST_LOWERED) == 0) {
+        return NULL;
+    }
+    uint8_t *cached = (uint8_t *)FT_ATOMIC_LOAD_PTR_ACQUIRE(exec->opt_instr_mask);
+    if (cached != NULL) {
+        return cached;
+    }
+    _PyCodeIR *opt_ir = lower_code_with_mode(co, 0);
+    if (opt_ir == NULL) {
+        return NULL;
+    }
+    uint32_t max_unit = (uint32_t)Py_SIZE(co);
+    for (uint32_t w = opt_ir->first_traceable; w < opt_ir->nwords; ) {
+        uint32_t len = (uint32_t)_PyIR_WordLength(opt_ir->words[w]);
+        if (opt_ir->pcmap[w] > max_unit) {
+            max_unit = opt_ir->pcmap[w];
+        }
+        w += len;
+    }
+    uint16_t stack_counts[256];
+    uint16_t *opt_counts = stack_counts;
+    if (max_unit < Py_ARRAY_LENGTH(stack_counts)) {
+        memset(stack_counts, 0, ((size_t)max_unit + 1) * sizeof(uint16_t));
+    }
+    else {
+        opt_counts = PyMem_Calloc((size_t)max_unit + 1, sizeof(uint16_t));
+        if (opt_counts == NULL) {
+            _PyIR_Free(opt_ir);
+            PyErr_NoMemory();
+            return NULL;
+        }
+    }
+    for (uint32_t w = opt_ir->first_traceable; w < opt_ir->nwords; ) {
+        _PyIRWord word = opt_ir->words[w];
+        uint32_t len = (uint32_t)_PyIR_WordLength(word);
+        if (_PyIR_HandlerFamily[IR_HANDLER(word)] != IR_FAMILY_Resume) {
+            uint32_t u = opt_ir->pcmap[w];
+            if (opt_counts[u] < UINT16_MAX) {
+                opt_counts[u]++;
+            }
+        }
+        w += len;
+    }
+    uint8_t *mask = PyMem_Calloc(exec->nwords, 1);
+    if (mask == NULL) {
+        if (opt_counts != stack_counts) {
+            PyMem_Free(opt_counts);
+        }
+        _PyIR_Free(opt_ir);
+        PyErr_NoMemory();
+        return NULL;
+    }
+    /* Map OPT per-bytecode-unit counts onto FAST's traceable non-Resume words
+     * so FAST emits the exact canonical OPT INSTRUCTION (code, offset) stream. */
+    for (uint32_t i = fast_ir->first_traceable; i < fast_ir->nwords; ) {
+        _PyIRWord word = fast_ir->words[i];
+        uint32_t len = (uint32_t)_PyIR_WordLength(word);
+        if (_PyIR_HandlerFamily[IR_HANDLER(word)] == IR_FAMILY_Resume) {
+            i += len;
+            continue;
+        }
+        uint32_t u = fast_ir->pcmap[i];
+        uint32_t run_end = i + len;
+        uint32_t fast_n = 1;
+        while (run_end < fast_ir->nwords) {
+            _PyIRWord nw = fast_ir->words[run_end];
+            uint32_t nlen = (uint32_t)_PyIR_WordLength(nw);
+            if (_PyIR_HandlerFamily[IR_HANDLER(nw)] == IR_FAMILY_Resume ||
+                fast_ir->pcmap[run_end] != u)
+            {
+                break;
+            }
+            fast_n++;
+            run_end += nlen;
+        }
+        uint16_t opt_n = (u <= max_unit) ? opt_counts[u] : 0;
+        if (u <= max_unit) {
+            opt_counts[u] = 0;
+        }
+        if (opt_n > 0) {
+            uint32_t emit = (opt_n < fast_n) ? (uint32_t)opt_n : fast_n;
+            uint32_t extra = (opt_n > fast_n) ? (uint32_t)(opt_n - fast_n) : 0;
+            uint32_t j = i;
+            for (uint32_t k = 0; k < emit; k++) {
+                uint32_t cnt = (k == 0) ? (1u + extra) : 1u;
+                mask[j] = (uint8_t)(cnt > 255u ? 255u : cnt);
+                j += (uint32_t)_PyIR_WordLength(fast_ir->words[j]);
+            }
+        }
+        i = run_end;
+    }
+    if (opt_counts != stack_counts) {
+        PyMem_Free(opt_counts);
+    }
+    _PyIR_Free(opt_ir);
+#ifdef Py_GIL_DISABLED
+    uint8_t *expected = NULL;
+    if (!_Py_atomic_compare_exchange_ptr(&exec->opt_instr_mask, &expected, mask)) {
+        PyMem_Free(mask);
+        return expected;
+    }
+    return mask;
+#else
+    FT_ATOMIC_STORE_PTR_RELEASE(exec->opt_instr_mask, mask);
+    return mask;
+#endif
 }
 
 _PyCodeExec *
@@ -995,6 +1147,7 @@ free_exec_and_ir(_PyCodeExec *exec, _PyCodeIR *ir)
         _PyJit_FreeUnits(exec);
         PyMem_Free(exec->observe);
         PyMem_Free(exec->resume_quickened_ext);
+        PyMem_Free(exec->opt_instr_mask);
         char *base = (char *)exec;
         if (ir != NULL && ir->nfeedback) {
             _PyFbBlock *block = _PyIR_FbBlock(exec->words);

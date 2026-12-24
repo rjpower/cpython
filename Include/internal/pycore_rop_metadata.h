@@ -1153,8 +1153,8 @@ _PyRop_ArmAdmits(int handler, _PyIRWord word)
 #define ROP_POINT_GetAttr_Failed 106
 #define ROP_POINT_GetAttr_Returned 107
 #define ROP_POINT_GetItem_Done 108
-#define ROP_POINT_GetItem_Failed 109
-#define ROP_POINT_GetItem_Returned 110
+#define ROP_POINT_GetItem_Entered 109
+#define ROP_POINT_GetItem_Failed 110
 #define ROP_POINT_GetMethod_Done 111
 #define ROP_POINT_GetMethod_Failed 112
 #define ROP_POINT_GlobalRead_Done 113
@@ -3284,8 +3284,8 @@ static const _PyRopPoint _PyRop_Points[219] = {
     {"GetAttr.Failed", ROP_FAMILY_GetAttr, 106, 0, 0, 1, 0, (1 << 1), 0},
     {"GetAttr.Returned", ROP_FAMILY_GetAttr, 107, 1, 1, 0, 0, (1 << 1), (1 << 0)},
     {"GetItem.Done", ROP_FAMILY_GetItem, 108, 0, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
-    {"GetItem.Failed", ROP_FAMILY_GetItem, 109, 0, 0, 1, 0, (1 << 2) | (1 << 1), 0},
-    {"GetItem.Returned", ROP_FAMILY_GetItem, 110, 1, 1, 0, 0, (1 << 2) | (1 << 1), (1 << 0)},
+    {"GetItem.Entered", ROP_FAMILY_GetItem, 109, 1, 1, 0, (1 << 2) | (1 << 1), 0, 0},
+    {"GetItem.Failed", ROP_FAMILY_GetItem, 110, 0, 0, 1, 0, (1 << 2) | (1 << 1), 0},
     {"GetMethod.Done", ROP_FAMILY_GetMethod, 111, 0, 1, 0, 0, (1 << 2), (1 << 0) | (1 << 1)},
     {"GetMethod.Failed", ROP_FAMILY_GetMethod, 112, 0, 0, 1, 0, (1 << 2), 0},
     {"GlobalRead.Done", ROP_FAMILY_GlobalRead, 113, 0, 1, 0, 0, 0, (1 << 0)},

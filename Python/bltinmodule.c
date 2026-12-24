@@ -3921,6 +3921,10 @@ check:
         // Strict mode drops the return value of argument i
         PyValue_XCLOSE(item.value);
     }
+    /* Drain queued finalizers from the exhausted iterator (e.g. sequence or
+     * element __del__ from list/tuple_iterator exhaustion) before checking
+     * subsequent iterators or raising ValueError. */
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     if (i) {
         // ValueError: zip() argument 2 is shorter than argument 1
         // ValueError: zip() argument 3 is shorter than arguments 1-2
@@ -3950,6 +3954,9 @@ check:
         }
         else {
             PyValue_XCLOSE(item.value);
+        }
+        if (i + 1 < tuplesize) {
+            _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         }
         // Argument i is exhausted. So far so good...
     }

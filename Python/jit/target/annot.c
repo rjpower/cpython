@@ -51,11 +51,13 @@ dup_utf8_or_empty(PyObject *obj)
 static int32_t
 resolve_code_line(PyCodeObject *code, uint32_t cw)
 {
-    if (code == NULL || cw == JIT_LOC_NO_CW || code->_co_ir == NULL) {
+    if (code == NULL || cw == JIT_LOC_NO_CW || code->_co_ir == NULL ||
+        cw >= code->_co_ir->nwords)
+    {
         return -1;
     }
     int off = _PyCode_WordOffset(code, (int)cw);
-    if (off < 0) {
+    if (off < 0 || off >= _PyCode_NBYTES(code)) {
         return -1;
     }
     return (int32_t)PyCode_Addr2Line(code, off);

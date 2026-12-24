@@ -226,7 +226,10 @@ _PyTraceState_Begin(compiler *c)
     c->act.depth = 0;
     sync_act(c);
     if (c->ir->loctab != NULL) {
-        _PyJitLocCursor_Init(&c->loc, c->ir->loctab, 0, c->lp.start);
+        uint32_t root_cw = (c->lp.side && c->log != NULL && c->log->side_depth > 0)
+            ? c->log->side_frames[0].call_word
+            : c->lp.start;
+        _PyJitLocCursor_Init(&c->loc, c->ir->loctab, 0, root_cw);
     }
     (void)_PyJitIR_Code(c->ir, c->act.code);
     (void)_PyJitIR_LFrame(c->ir, &(_PyTraceLFrame){
@@ -1122,6 +1125,26 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
             }
         }
     }
+    _PyJitRef load_ref = src;
+    if (load_ref < c->ir->nins && c->ir->ins[load_ref].op == _PyJIT_OP_val_FromObject) {
+        load_ref = _PyJitIR_Operands(c->ir, &c->ir->ins[load_ref])[0];
+    }
+    if (load_ref < c->ir->nins && c->ir->ins[load_ref].op == _PyJIT_OP_obj_LoadField) {
+        uint16_t field = c->ir->ins[load_ref].field;
+        if (field == _PyJIT_FIELD_UnicodeEntry_value ||
+            field == _PyJIT_FIELD_DictKeyEntry_value ||
+            field == _PyJIT_FIELD_HeapType_getitem ||
+            field == _PyJIT_FIELD_HeapType_init)
+        {
+            _PyJitMemAccess ma;
+            if (_PyJitIR_MemAccess(c->ir, load_ref, &ma) &&
+                _PyTraceWrites_MemBetween(&c->em->writes, &ma, load_ref, load_ref,
+                                          c->ir->nins, UINT32_MAX, NULL) == UINT32_MAX)
+            {
+                return 1;
+            }
+        }
+    }
     return 0;
 }
 
@@ -1151,8 +1174,8 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
         int observable = lf->complete || lf->return_slot < caller_lf->nlocals;
         int has_dying_local = 0;
         if (observable) {
-            for (int i = 0; i < l->ndirty; i++) {
-                _PyJitRef v = l->home[l->dirty_list[i]];
+            for (int i = 0; i <= l->ndirty; i++) {
+                _PyJitRef v = i < l->ndirty ? l->home[l->dirty_list[i]] : l->func;
                 if (v != _PyJIT_NO_REF && c->ir->ins[v].rep == _PyJIT_REP_WORD &&
                     c->ir->ins[v].own == _PyJIT_OWN_OWNED && !uncounted(c, v) &&
                     !owner_kept_alive_by_caller(c, v))
@@ -1507,6 +1530,10 @@ _PyTraceState_EnterSideFrames(compiler *c)
         }
         nl->preexisting = 1;
         nl->call_entry = -1;
+    }
+    if (c->ir->loctab != NULL) {
+        _PyJitLoc_SetWord(&c->loc, c->lp.start);
+        sync_loc(c);
     }
     return 0;
 }

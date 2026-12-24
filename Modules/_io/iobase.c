@@ -15,6 +15,7 @@
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallMethod()
 #include "pycore_fileutils.h"           // _PyFile_Flush
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining()
 #include "pycore_gc.h"            // _PyGC_FINALIZED()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_GetOne()
@@ -875,12 +876,12 @@ _io__IOBase_writelines_impl(PyObject *self, PyValueBorrow lines)
         do {
             res = PyObject_CallMethodObjArgs(self, &_Py_ID(write), line, NULL);
         } while (res == NULL && _PyIO_trap_eintr());
-        Py_DECREF(line);
+        _PyObject_DecRefDraining(line);
         if (res == NULL) {
             Py_DECREF(iter);
             return PyValue_NULL;
         }
-        Py_DECREF(res);
+        _PyObject_DecRefDraining(res);
     }
     Py_DECREF(iter);
     return PyValue_None;

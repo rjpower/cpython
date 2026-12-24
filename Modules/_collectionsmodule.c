@@ -6,6 +6,7 @@
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_collections.h"   // _PyCollections_GetDequeAppendInfo()
 #include "pycore_dict.h"          // _PyDict_GetItem_KnownHash()
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_interp.h"        // PyInterpreterState.imports.modules
 #include "pycore_list.h"          // PyList_GET_VALUE()
 #include "pycore_long.h"          // _PyLong_GetZero()
@@ -390,7 +391,7 @@ deque_append_newblock_lock_held(dequeobject *deque, PyValue item,
     b->data[0] = item;
     if (NEEDS_TRIM(deque, maxlen)) {
         PyValue olditem = deque_popleft_value(deque);
-        PyValue_CLOSE(olditem);
+        _PyValue_XCloseDraining(olditem);
     } else {
         deque->state++;
     }
@@ -401,7 +402,7 @@ static Py_NO_INLINE _Py_COLD_FUNCTION void
 deque_append_trim_lock_held(dequeobject *deque)
 {
     PyValue olditem = deque_popleft_value(deque);
-    PyValue_CLOSE(olditem);
+    _PyValue_XCloseDraining(olditem);
 }
 
 static Py_NO_INLINE PyValue
@@ -497,7 +498,7 @@ deque_appendleft_lock_held(dequeobject *deque, PyValue item,
     deque->leftblock->data[deque->leftindex] = item;
     if (NEEDS_TRIM(deque, maxlen)) {
         PyValue olditem = deque_pop_value(deque);
-        PyValue_CLOSE(olditem);
+        _PyValue_XCloseDraining(olditem);
     } else {
         deque->state++;
     }
@@ -1869,12 +1870,12 @@ deque_richcompare_value(PyValueBorrow v, PyValueBorrow w, int op)
         int b = _PyValue_RichCompareBool(x.value, y.value, Py_EQ);
         if (b == 0) {
             cmp = _PyValue_RichCompareBool(x.value, y.value, op);
-            PyValue_CLOSE(x.value);
-            PyValue_CLOSE(y.value);
+            _PyValue_XCloseDraining(x.value);
+            _PyValue_XCloseDraining(y.value);
             goto done;
         }
-        PyValue_CLOSE(x.value);
-        PyValue_CLOSE(y.value);
+        _PyValue_XCloseDraining(x.value);
+        _PyValue_XCloseDraining(y.value);
         if (b < 0)
             goto done;
     }
@@ -2909,7 +2910,7 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
                     return PyValue_NULL;
                 }
                 int rc = count_elements_update_dict(mp, PyValue_Borrow(key), hash);
-                PyValue_CLOSE(key);
+                _PyValue_XCloseDraining(key);
                 if (rc < 0) {
                     return PyValue_NULL;
                 }
@@ -2951,10 +2952,10 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
             }
 
             if (count_elements_update_dict(mp, PyValue_Borrow(key), hash) < 0) {
-                PyValue_CLOSE(key);
+                _PyValue_XCloseDraining(key);
                 goto error;
             }
-            PyValue_CLOSE(key);
+            _PyValue_XCloseDraining(key);
         }
     }
     else {
@@ -2988,16 +2989,16 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
             bool is_default = PyValue_Is(oldval, zero);
             PyValue newval = is_default
                 ? PyValue_DUP(one) : _PyValue_Add(oldval, one);
-            PyValue_CLOSE(oldval);
+            _PyValue_XCloseDraining(oldval);
             if (PyValue_IsNull(newval)) {
-                PyValue_CLOSE(key);
+                _PyValue_XCloseDraining(key);
                 PyValue_CLOSE(zero);
                 PyValue_CLOSE(one);
                 goto error;
             }
             int set_result = _PyValue_SetItem(mapping, key, newval);
-            PyValue_CLOSE(newval);
-            PyValue_CLOSE(key);
+            _PyValue_XCloseDraining(newval);
+            _PyValue_XCloseDraining(key);
             if (set_result < 0) {
                 PyValue_CLOSE(zero);
                 PyValue_CLOSE(one);

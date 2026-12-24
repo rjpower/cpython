@@ -5,6 +5,7 @@
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_dict.h"          // _PyDict_Pop_KnownHash()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining(), _PyObject_XDecRefDraining()
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_moduleobject.h"  // _PyModule_GetState()
 #include "pycore_object.h"        // _PyObject_GC_TRACK
@@ -1284,21 +1285,21 @@ _functools_reduce_impl(PyObject *module, PyValueBorrow func,
         }
     }
 
-    Py_DECREF(args);
+    _PyObject_DecRefDraining(args);
 
     if (res == NULL)
         PyErr_SetString(PyExc_TypeError,
                         "reduce() of empty iterable with no initial value");
 
-    Py_DECREF(it);
-    Py_DECREF(func_o);
+    _PyObject_DecRefDraining(it);
+    _PyObject_DecRefDraining(func_o);
     return _PyValue_FromObjectResult(res);
 
 Fail:
-    Py_XDECREF(args);
-    Py_XDECREF(res);
-    Py_DECREF(it);
-    Py_DECREF(func_o);
+    _PyObject_XDecRefDraining(args);
+    _PyObject_XDecRefDraining(res);
+    _PyObject_DecRefDraining(it);
+    _PyObject_DecRefDraining(func_o);
     return PyValue_NULL;
 }
 

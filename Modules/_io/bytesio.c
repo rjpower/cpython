@@ -5,6 +5,7 @@
 #include "Python.h"
 #include "pycore_bytesobject.h"       // _PyBytes_ResizeKeepOnError()
 #include "pycore_critical_section.h"  // Py_BEGIN_CRITICAL_SECTION()
+#include "pycore_finalizer_queue.h"   // _PyObject_DecRefDraining()
 #include "pycore_list.h"              // _PyList_AppendTakeRef()
 #include "pycore_long_value.h"        // _PyValue_AsLong()
 #include "pycore_object.h"
@@ -935,7 +936,7 @@ _io_BytesIO_writelines_impl(bytesio *self, PyValueBorrow lines)
 
     while ((item = PyIter_Next(it)) != NULL) {
         Py_ssize_t ret = write_bytes_lock_held(self, item);
-        Py_DECREF(item);
+        _PyObject_DecRefDraining(item);
         if (ret < 0) {
             Py_DECREF(it);
             return PyValue_NULL;

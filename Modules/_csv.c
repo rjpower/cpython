@@ -16,6 +16,7 @@ module instead.
 #define Py_VALUE_CORE 1
 #include "Python.h"
 #include "pycore_dict.h"          // PyDict_PopValue()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
@@ -1502,23 +1503,23 @@ csv_writerow_lock_held(PyObject *op, PyObject *seq)
         null_field = (field == Py_None);
         if (PyUnicode_Check(field)) {
             append_ok = join_append(self, field, quoted);
-            Py_DECREF(field);
+            _PyObject_DecRefDraining(field);
         }
         else if (null_field) {
             append_ok = join_append(self, NULL, quoted);
-            Py_DECREF(field);
+            _PyObject_DecRefDraining(field);
         }
         else {
             PyObject *str;
 
             str = _PyValue_Str(PyValue_FromObjectBorrow(field));
-            Py_DECREF(field);
+            _PyObject_DecRefDraining(field);
             if (str == NULL) {
                 Py_DECREF(iter);
                 return NULL;
             }
             append_ok = join_append(self, str, quoted);
-            Py_DECREF(str);
+            _PyObject_DecRefDraining(str);
         }
         if (!append_ok) {
             Py_DECREF(iter);
@@ -1595,13 +1596,13 @@ csv_writerows(PyObject *self, PyObject *seqseq)
     }
     while ((row_obj = PyIter_Next(row_iter))) {
         result = csv_writerow(self, row_obj);
-        Py_DECREF(row_obj);
+        _PyObject_DecRefDraining(row_obj);
         if (!result) {
             Py_DECREF(row_iter);
             return NULL;
         }
         else
-             Py_DECREF(result);
+             _PyObject_DecRefDraining(result);
     }
     Py_DECREF(row_iter);
     if (PyErr_Occurred())

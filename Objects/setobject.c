@@ -510,7 +510,8 @@ set_add_entry_compare_slow(PySetObject *so, setentry *entry,
 }
 
 static int
-set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
+set_add_entry_takeref_ex(PySetObject *so, PyValue key, Py_hash_t hash,
+                         bool close_on_error)
 {
     setentry *freeslot;
     setentry *entry;
@@ -593,8 +594,16 @@ set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
     return 0;
 
   comparison_error:
-    PyValue_XCLOSE(key);
+    if (close_on_error) {
+        PyValue_XCLOSE(key);
+    }
     return -1;
+}
+
+static int
+set_add_entry_takeref(PySetObject *so, PyValue key, Py_hash_t hash)
+{
+    return set_add_entry_takeref_ex(so, key, hash, true);
 }
 
 static int
@@ -624,8 +633,8 @@ static void
 }
 #define set_unhashable_type(K) (set_unhashable_type)(PyValue_Borrow(K))
 
-int
-_PySet_AddValueTakeRef(PySetObject *so, PyValue key)
+static int
+set_add_value_takeref_on_success(PySetObject *so, PyValue key)
 {
     Py_hash_t hash;
     if (PyValue_IsInlineInt(key)) {
@@ -644,13 +653,20 @@ _PySet_AddValueTakeRef(PySetObject *so, PyValue key)
         hash = _PyValue_Hash(key);
         if (hash == -1) {
             set_unhashable_type(key);
-            PyValue_XCLOSE(key);
             return -1;
         }
     }
-    // We don't pre-increment here, the caller holds a strong
-    // reference to the object which we are stealing.
-    return set_add_entry_takeref(so, key, hash);
+    return set_add_entry_takeref_ex(so, key, hash, false);
+}
+
+int
+_PySet_AddValueTakeRef(PySetObject *so, PyValue key)
+{
+    if (set_add_value_takeref_on_success(so, key) < 0) {
+        PyValue_XCLOSE(key);
+        return -1;
+    }
+    return 0;
 }
 
 int
@@ -906,7 +922,7 @@ static int
     FT_ATOMIC_STORE_SSIZE_RELAXED(so->used, so->used - 1);
     FT_ATOMIC_STORE_PTR_RELEASE(entry->key, dummy);
     set_ascii_invalidate(so);
-    PyValue_XCLOSE(old_key);
+    _PyValue_XCloseDraining(old_key);
     return DISCARD_FOUND;
 }
 #define set_discard_entry(S, K, H) \
@@ -988,7 +1004,7 @@ set_empty_to_minsize(PySetObject *so)
 }
 
 static int
-set_clear_internal(PyObject *self)
+set_clear_internal_ex(PyObject *self, bool drain)
 {
     PySetObject *so = _PySet_CAST(self);
     setentry *entry;
@@ -1029,13 +1045,24 @@ set_clear_internal(PyObject *self)
     for (entry = table; used > 0; entry++) {
         if (set_key_active(entry->key)) {
             used--;
-            PyValue_CLOSE(entry->key);
+            if (drain) {
+                _PyValue_XCloseDraining(entry->key);
+            }
+            else {
+                PyValue_CLOSE(entry->key);
+            }
         }
     }
 
     if (table_is_malloced)
         free_entries(table, oldsize, SET_IS_SHARED(so));
     return 0;
+}
+
+static int
+set_clear_internal(PyObject *self)
+{
+    return set_clear_internal_ex(self, false);
 }
 
 /*
@@ -1679,8 +1706,9 @@ set_update_iterable_lock_held(PySetObject *so, PyObject *other)
         if (step.status == PYGEN_RETURN) {
             break;
         }
-        if (_PySet_AddValueTakeRef(so, step.value)) {
+        if (set_add_value_takeref_on_success(so, step.value) < 0) {
             _PyObject_DecRefDraining(it);
+            _PyValue_XCloseDraining(step.value);
             return -1;
         }
         _PyFinalizerQueue_DrainPending(tstate);
@@ -2158,7 +2186,7 @@ static PyValue
 set_clear_impl(PySetObject *so)
 /*[clinic end generated code: output=d2aa6d4373c9556c input=c6f831b366111950]*/
 {
-    if (set_clear_internal((PyObject*)so) < 0) {
+    if (set_clear_internal_ex((PyObject*)so, true) < 0) {
         return PyValue_NULL;
     }
     return PyValue_None;
@@ -2644,8 +2672,9 @@ set_difference_update_internal(PySetObject *so, PyObject *other)
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(other);
 
     if ((PyObject *)so == other)
-        return set_clear_internal((PyObject*)so);
+        return set_clear_internal_ex((PyObject*)so, true);
 
+    PyThreadState *tstate = _PyThreadState_GET();
     if (PyAnySet_Check(other)) {
         if (PySet_GET_SIZE(other) == 0) {
             return 0;
@@ -2670,9 +2699,11 @@ set_difference_update_internal(PySetObject *so, PyObject *other)
             if (set_discard_entry(so, key, entry->hash) < 0) {
                 _PyObject_XDecRefDraining(other);
                 _PyValue_XCloseDraining(key);
+                _PyFinalizerQueue_DrainPending(tstate);
                 return -1;
             }
             _PyValue_XCloseDraining(key);
+            _PyFinalizerQueue_DrainPending(tstate);
         }
 
         _PyObject_XDecRefDraining(other);
@@ -2692,11 +2723,13 @@ set_difference_update_internal(PySetObject *so, PyObject *other)
                 break;
             }
             int rv = set_discard_value(so, step.value);
-            _PyValue_XCloseDraining(step.value);
             if (rv < 0) {
                 _PyObject_DecRefDraining(it);
+                _PyValue_XCloseDraining(step.value);
                 return -1;
             }
+            _PyValue_XCloseDraining(step.value);
+            _PyFinalizerQueue_DrainPending(tstate);
         }
         _PyObject_DecRefDraining(it);
     }
@@ -2958,6 +2991,7 @@ set_symmetric_difference_update_dict(PySetObject *so, PyObject *other)
     }
 #endif
 
+    PyThreadState *tstate = _PyThreadState_GET();
     Py_ssize_t pos = 0;
     PyValue key;
     Py_hash_t hash;
@@ -2965,16 +2999,19 @@ set_symmetric_difference_update_dict(PySetObject *so, PyObject *other)
     while ((status = _PyDict_NextValue((PyDictObject *)other, &pos, &key, NULL, &hash)) == 1) {
         int rv = set_discard_entry(so, key, hash);
         if (rv < 0) {
-            PyValue_XCLOSE(key);
+            _PyValue_XCloseDraining(key);
+            _PyFinalizerQueue_DrainPending(tstate);
             return -1;
         }
         if (rv == DISCARD_NOTFOUND) {
             if (set_add_entry(so, key, hash)) {
-                PyValue_XCLOSE(key);
+                _PyValue_XCloseDraining(key);
+                _PyFinalizerQueue_DrainPending(tstate);
                 return -1;
             }
         }
-        PyValue_XCLOSE(key);
+        _PyValue_XCloseDraining(key);
+        _PyFinalizerQueue_DrainPending(tstate);
     }
     return status;
 }
@@ -2985,6 +3022,7 @@ set_symmetric_difference_update_set(PySetObject *so, PySetObject *other)
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(so);
     _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED(other);
 
+    PyThreadState *tstate = _PyThreadState_GET();
     Py_ssize_t pos = 0;
     setentry *entry;
     while (set_next(other, &pos, &entry)) {
@@ -2992,16 +3030,19 @@ set_symmetric_difference_update_set(PySetObject *so, PySetObject *other)
         Py_hash_t hash = entry->hash;
         int rv = set_discard_entry(so, key, hash);
         if (rv < 0) {
-            PyValue_XCLOSE(key);
+            _PyValue_XCloseDraining(key);
+            _PyFinalizerQueue_DrainPending(tstate);
             return -1;
         }
         if (rv == DISCARD_NOTFOUND) {
             if (set_add_entry(so, key, hash)) {
-                PyValue_XCLOSE(key);
+                _PyValue_XCloseDraining(key);
+                _PyFinalizerQueue_DrainPending(tstate);
                 return -1;
             }
         }
-        PyValue_XCLOSE(key);
+        _PyValue_XCloseDraining(key);
+        _PyFinalizerQueue_DrainPending(tstate);
     }
     return 0;
 }
@@ -3732,7 +3773,7 @@ set_init(PyObject *so, PyObject *args, PyObject *kwds)
     }
     Py_BEGIN_CRITICAL_SECTION(self);
     if (self->fill)
-        set_clear_internal((PyObject*)self);
+        set_clear_internal_ex((PyObject*)self, true);
     self->hash = -1;
     Py_END_CRITICAL_SECTION();
 

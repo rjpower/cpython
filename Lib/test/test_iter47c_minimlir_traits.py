@@ -162,10 +162,13 @@ class TestCommutativityParity(unittest.TestCase):
         expected_ids = sorted(rop_jit_ops.op_id(name) for name in comm)
         self.assertEqual(emitted, expected_ids)
 
-        # Confirm handwritten whitelist in late_cleanup.c is retired.
+        # Confirm handwritten whitelist in late_cleanup.c is retired and shared
+        # CSE core in simplify.c uses the generated _PyJitOp_IsCommutative trait.
         lc_text = LATE_CLEANUP_C.read_text()
         self.assertNotIn("mj_late_op_is_commutative", lc_text)
-        self.assertIn("_PyJitOp_IsCommutative", lc_text)
+        self.assertIn("_PyJIT_CSE_F_COMMUTATIVE", lc_text)
+        simplify_text = (ROOT / "Python" / "jit" / "ir" / "simplify.c").read_text()
+        self.assertIn("_PyJitOp_IsCommutative", simplify_text)
 
     def test_commutative_int_bitwise_and_compare_cse_runtime(self):
         def hot_int(a, b, n):

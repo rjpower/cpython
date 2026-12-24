@@ -383,7 +383,7 @@ macro obj.TestSwapFirst(%v: B, %x: B)
   %l = obj.As %v, List : Obj<List>
   %size = obj.LoadField %l, List.size : Size
   %empty = arith.Eq %size, 0 : Bool
-  cf.Branch %empty -> ^Out, ^Store
+  cf.Branch %empty -> cold ^Out, ^Store
 ^Store:
   %new = own.Dup %x : O
   %old = obj.StoreField %l, List.items[0], %new : O

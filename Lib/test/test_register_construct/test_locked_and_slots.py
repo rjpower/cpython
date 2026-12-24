@@ -70,14 +70,14 @@ macro obj.TestValue(%v: B)
                            "take the lock")
 
     def test_no_check(self):
-        src = LOCKED.replace("  cf.Branch %empty -> ^Out, ^Store",
+        src = LOCKED.replace("  cf.Branch %empty -> cold ^Out, ^Store",
                              "  %full = arith.Ne %size, 0 : Bool\n  cf.Check %full\n"
-                             "  cf.Branch %empty -> ^Out, ^Store")
+                             "  cf.Branch %empty -> cold ^Out, ^Store")
         self.check_refused(src, "cf.Check in a locked macro: a miss would leave with the "
                            "lock held; branch to a case")
 
     def test_no_miss(self):
-        src = LOCKED.replace("cf.Branch %empty -> ^Out, ^Store",
+        src = LOCKED.replace("cf.Branch %empty -> cold ^Out, ^Store",
                              "cf.Branch %empty -> miss, ^Store")
         self.check_refused(src, "a miss in a locked macro would leave with the lock held; "
                            "branch to a case")
@@ -96,9 +96,9 @@ macro obj.TestValue(%v: B)
                            "Python; close after the use")
 
     def test_one_lock_at_a_time(self):
-        src = INNER + LOCKED.replace("  cf.Branch %empty -> ^Out, ^Store",
+        src = INNER + LOCKED.replace("  cf.Branch %empty -> cold ^Out, ^Store",
                                      "  obj.TestInner %v -> done ^Inner, busy ^Out\n"
-                                     "^Inner:\n  cf.Branch %empty -> ^Out, ^Store")
+                                     "^Inner:\n  cf.Branch %empty -> cold ^Out, ^Store")
         self.check_refused(src, "obj.TestInner in a locked macro: one lock at a time")
 
 

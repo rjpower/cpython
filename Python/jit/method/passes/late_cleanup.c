@@ -13,6 +13,7 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
+#include "jit_simplify.h"
 #include "opt.h"
 #include "cfg_iter.h"
 
@@ -38,28 +39,6 @@ mj_late_op_can_cse(const _PyJitIns *ins)
     return info->lowering == _PyJIT_LOWER_MACHINE &&
            info->pure && info->ncases == 1 && info->effects == 0 &&
            ins->nargs <= 2;
-}
-
-static int
-mj_late_ins_equal(const _PyJitIR *ir, const _PyJitIns *a, const _PyJitIns *b)
-{
-    if (a->op != b->op || a->rep != b->rep || a->nargs != b->nargs ||
-        a->imm != b->imm || a->field != b->field)
-    {
-        return 0;
-    }
-    if (a->nargs == 0) {
-        return 1;
-    }
-    const _PyJitRef *oa = _PyJitIR_Operands(ir, a);
-    const _PyJitRef *ob = _PyJitIR_Operands(ir, b);
-    if (a->nargs == 1) {
-        return oa[0] == ob[0];
-    }
-    if (oa[0] == ob[0] && oa[1] == ob[1]) {
-        return 1;
-    }
-    return _PyJitOp_IsCommutative(a->op) && oa[0] == ob[1] && oa[1] == ob[0];
 }
 
 #define MJ_LATE_MAX_FIELDS 64
@@ -498,7 +477,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
     int any_ir = 0;
     int any_cfg = 0;
     uint8_t proven_stk[256];
-    uint32_t cse_stk[256];
+    _PyJitRef cse_stk[256];
 
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
         if ((reach != NULL && !reach[bi]) || m->blocks[bi].is_cold) {
@@ -511,12 +490,12 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
             continue;
         }
         uint8_t *proven = nins <= 256 ? proven_stk : _PyJitZone_Alloc(&m->zone, nins);
-        uint32_t *cse_list = nins <= 256 ? cse_stk : _PyJitZone_Alloc(&m->zone, (size_t)nins * sizeof(uint32_t));
-        if (proven == NULL || cse_list == NULL) {
+        if (proven == NULL) {
             return -1;
         }
         memset(proven, 0, nins);
-        uint32_t ncse = 0;
+        memset(cse_stk, 0xFF, sizeof(cse_stk));
+        JitCseTable cse = {cse_stk, 256, 0};
         MJLateField fields[MJ_LATE_MAX_FIELDS];
         uint32_t nfields = 0;
         int bchg = 0;
@@ -598,25 +577,20 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 continue;
             }
             if (mj_late_op_can_cse(ins)) {
-                /* Skip erased tombstones (Const #0 with 0 uses will be DCE'd;
-                 * don't pollute cse_list with redundant zero constants, though
-                 * unifying Const #0 is harmless and fast). */
-                uint32_t match = UINT32_MAX;
-                uint32_t scan_start = (ncse > 64) ? (ncse - 64) : 0;
-                for (uint32_t ci = scan_start; ci < ncse; ci++) {
-                    uint32_t pk = cse_list[ci];
-                    if (mj_late_ins_equal(ir, &ir->ins[pk], ins)) {
-                        match = pk;
-                        break;
-                    }
+                _PyJitRef *slot = _PyJitCse_Slot(&cse, &m->zone, ir, ins,
+                                                 _PyJitIR_Operands(ir, ins),
+                                                 NULL, 0, _PyJIT_CSE_F_COMMUTATIVE);
+                if (slot == NULL) {
+                    return -1;
                 }
-                if (match != UINT32_MAX) {
-                    mj_replace_ref(b, (_PyJitRef)k, (_PyJitRef)match);
+                if (*slot != _PyJIT_NO_REF) {
+                    mj_replace_ref(b, (_PyJitRef)k, *slot);
                     mj_erase_ins(ir, k);
                     bchg = 1;
                     continue;
                 }
-                cse_list[ncse++] = k;
+                *slot = (_PyJitRef)k;
+                cse.used++;
                 continue;
             }
             mj_late_invalidate_fields(fields, &nfields, ins);

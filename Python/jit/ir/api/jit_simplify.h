@@ -1,8 +1,8 @@
 /*
  * Target-agnostic constant folding, pure-op evaluation, comparison
- * inversion, declarative pattern matching (_PyJitSimplify_Pattern), and
- * atomic rewrite application (_PyJitSimplify_ApplyRewrite) shared by
- * Method JIT and Trace JIT.
+ * inversion, declarative pattern matching (_PyJitSimplify_Pattern),
+ * atomic rewrite application (_PyJitSimplify_ApplyRewrite), and shared
+ * open-addressed pure-op CSE hashing (JitCseTable) for Method and Trace JIT.
  *
  * Evaluates constant arithmetic and pure single-case ops matching backend
  * semantics, evaluates test ops against an optional _PyJitFactQueryFn
@@ -309,6 +309,24 @@ PyAPI_FUNC(int) _PyJitFold_TestByFacts(const _PyJitOpInfo *info,
                                        const void *ctx,
                                        int *out_from_in,
                                        int *out_known_arg);
+
+/* ---- Shared open-addressed pure-op CSE hash table ---- */
+
+#define _PyJIT_CSE_F_COMMUTATIVE (1u << 0) /* canonicalize 2-arg commutative ops */
+
+typedef struct {
+    _PyJitRef *slots;
+    uint32_t cap, used;
+} JitCseTable;
+
+PyAPI_FUNC(_PyJitRef) _PyJitCse_Find(const JitCseTable *t, const _PyJitIR *ir,
+                                     const _PyJitIns *proto, const _PyJitRef *args,
+                                     const _PyJitRef *canon, uint32_t canon_n,
+                                     uint8_t flags);
+PyAPI_FUNC(_PyJitRef *) _PyJitCse_Slot(JitCseTable *t, _PyJitZone *zone,
+                                       const _PyJitIR *ir, const _PyJitIns *proto,
+                                       const _PyJitRef *args, const _PyJitRef *canon,
+                                       uint32_t canon_n, uint8_t flags);
 
 #ifdef __cplusplus
 }

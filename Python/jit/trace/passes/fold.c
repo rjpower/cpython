@@ -302,82 +302,13 @@ cseable(const _PyJitIns *ins)
            info->cases[k] != _PyJIT_REP_NONE;
 }
 
-/* A pure instruction is keyed by its operands' word roots: an own.Dup is
- * its operand's word with another count, so a pure op of a Dup computes
- * what the same op of its source does (jit.md 6.8, identity).  Part of
- * the table's one query, as the probe is. */
 static inline _PyJitRef
-word_root(const _PyTraceRoots *roots, _PyJitRef v)
+trace_cse_find(const _PyTraceEmitter *em, const _PyJitIns *proto,
+               const _PyJitRef *args)
 {
-    return v < roots->n ? roots->word[v] : v;
-}
-
-static uint32_t
-hash_ins(const _PyTraceRoots *roots, const _PyJitIns *ins, const _PyJitRef *args)
-{
-    uint64_t h = (uint64_t)ins->op * 0x9E3779B97F4A7C15ULL;
-    h ^= (uint64_t)ins->imm * 0xC2B2AE3D27D4EB4FULL;
-    h ^= ((uint64_t)ins->field << 32) | ins->nargs;
-    for (int i = 0; i < ins->nargs; i++) {
-        h = (h ^ word_root(roots, args[i])) * 0x100000001B3ULL;
-    }
-    return (uint32_t)(h ^ (h >> 29));
-}
-
-static int
-same_ins(const _PyTraceRoots *roots, _PyJitRef r, const _PyJitIns *ins,
-         const _PyJitRef *args)
-{
-    const _PyJitIR *ir = roots->ir;
-    const _PyJitIns *o = &ir->ins[r];
-    if (o->op != ins->op || o->imm != ins->imm || o->field != ins->field ||
-        o->nargs != ins->nargs || (ins->rep != _PyJIT_REP_NONE && o->rep != ins->rep)) {
-        return 0;
-    }
-    const _PyJitRef *oargs = _PyJitIR_Operands(ir, o);
-    for (int i = 0; i < ins->nargs; i++) {
-        if (word_root(roots, oargs[i]) != word_root(roots, args[i])) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-static int
-cse_grow(_PyTraceEmitter *em)
-{
-    uint32_t cap = em->cse_cap ? em->cse_cap * 2 : 1024;
-    _PyJitRef *table = _PyJitZone_Alloc(em->ir->zone, cap * sizeof(_PyJitRef));
-    if (table == NULL) {
-        return -1;
-    }
-    memset(table, 0xFF, cap * sizeof(_PyJitRef));
-    for (uint32_t i = 0; i < em->cse_cap; i++) {
-        _PyJitRef r = em->cse[i];
-        if (r == _PyJIT_NO_REF) {
-            continue;
-        }
-        const _PyJitIns *ins = &em->ir->ins[r];
-        uint32_t h = hash_ins(&em->roots, ins, _PyJitIR_Operands(em->ir, ins)) & (cap - 1);
-        while (table[h] != _PyJIT_NO_REF) {
-            h = (h + 1) & (cap - 1);
-        }
-        table[h] = r;
-    }
-    em->cse = table;
-    em->cse_cap = cap;
-    return 0;
-}
-
-/* The CSE table's slot for proto: its earlier instruction, or the free slot */
-static _PyJitRef *
-cse_slot(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
-{
-    uint32_t h = hash_ins(&em->roots, proto, args) & (em->cse_cap - 1);
-    while (em->cse[h] != _PyJIT_NO_REF && !same_ins(&em->roots, em->cse[h], proto, args)) {
-        h = (h + 1) & (em->cse_cap - 1);
-    }
-    return &em->cse[h];
+    const JitCseTable tbl = {em->cse, em->cse_cap, em->cse_used};
+    return _PyJitCse_Find(&tbl, em->ir, proto, args,
+                          em->roots.word, em->roots.n, 0);
 }
 
 /* cse: a pure op is the earlier instruction that computes the same */
@@ -388,7 +319,7 @@ _PyTraceRule_Cse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         return _PyTRACE_RULE_NEXT;
     }
     _PyTrace_Work.queries++;
-    _PyJitRef r = *cse_slot(em, proto, args);
+    _PyJitRef r = trace_cse_find(em, proto, args);
     if (r == _PyJIT_NO_REF && proto->op == _PyJIT_OP_val_DoubleWord &&
         proto->nargs == 1) {
         /* val.FloatWord.hit(%d) already computed the exact inline float word */
@@ -398,7 +329,7 @@ _PyTraceRule_Cse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
             .nargs = 1,
             .imm = 0,
         };
-        r = *cse_slot(em, &fw, args);
+        r = trace_cse_find(em, &fw, args);
     }
     if (r == _PyJIT_NO_REF) {
         return _PyTRACE_RULE_NEXT;
@@ -434,19 +365,6 @@ guard_proven(const _PyTraceEmitter *em, _PyJitRef t, _PyJitRef *cond, int *want)
     return _PyJit_Ops[ins->op].ntests && _PyJitFacts_Test(&em->facts, t, at) == 1;
 }
 
-static _PyJitRef
-cse_find(const _PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
-{
-    if (em->cse_cap == 0) {
-        return _PyJIT_NO_REF;
-    }
-    uint32_t h = hash_ins(&em->roots, proto, args) & (em->cse_cap - 1);
-    while (em->cse[h] != _PyJIT_NO_REF && !same_ins(&em->roots, em->cse[h], proto, args)) {
-        h = (h + 1) & (em->cse_cap - 1);
-    }
-    return em->cse[h];
-}
-
 int
 _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
 {
@@ -477,10 +395,10 @@ _PyTraceEmit_GuardKnown(const _PyTraceEmitter *em, _PyJitRef cond)
                 .field = _PyJIT_FIELD_COUNT,
             };
             _PyJitRef inv_args[2] = {swap ? a[1] : a[0], swap ? a[0] : a[1]};
-            _PyJitRef inv = cse_find(em, &proto, inv_args);
+            _PyJitRef inv = trace_cse_find(em, &proto, inv_args);
             if (inv == _PyJIT_NO_REF && comm) {
                 _PyJitRef rev_args[2] = {inv_args[1], inv_args[0]};
-                inv = cse_find(em, &proto, rev_args);
+                inv = trace_cse_find(em, &proto, rev_args);
             }
             if (inv != _PyJIT_NO_REF) {
                 int inv_truth = _PyJitFacts_Truth(&em->facts, inv, ir->nins);
@@ -729,20 +647,25 @@ append(_PyTraceEmitter *em, const _PyJitIns *proto, const _PyJitRef *args)
         goto nomem;
     }
     if ((em->passes & _PyTRACE_PASS_CSE) && cseable(proto)) {
-        if (em->cse_used * 2 >= em->cse_cap && cse_grow(em) < 0) {
+        JitCseTable tbl = {em->cse, em->cse_cap, em->cse_used};
+        /* By the proto, as rule_cse looks it up (its rep may be NONE) */
+        _PyJitRef *slot = _PyJitCse_Slot(&tbl, ir->zone, ir, proto, args,
+                                         em->roots.word, em->roots.n, 0);
+        if (slot == NULL) {
             goto nomem;
         }
-        /* By the proto, as rule_cse looks it up (its rep may be NONE) */
-        _PyJitRef *slot = cse_slot(em, proto, args);
         if (*slot == _PyJIT_NO_REF) {
             *slot = r;
-            em->cse_used++;
+            tbl.used++;
         }
         else if (em->inv != NULL && *slot < em->loop) {
             /* The loop did not take the peeled value: its own serves the
              * rest of the loop */
             *slot = r;
         }
+        em->cse = tbl.slots;
+        em->cse_cap = tbl.cap;
+        em->cse_used = tbl.used;
     }
     return r;
 nomem:

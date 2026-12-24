@@ -1,6 +1,7 @@
 /*
- * Implementation of the shared IR copy-rewriter (JitIRCopy), lockstep in-place
- * compaction (_PyJitIR_CompactInPlace), and IR splitting (_PyJitIR_Split).
+ * Implementation of the shared IR copy-rewriter (JitIRCopy), DCE liveness
+ * marking (_PyJitIR_MarkDead), lockstep in-place compaction
+ * (_PyJitIR_CompactInPlace), and IR splitting (_PyJitIR_Split).
  *
  * All helpers preserve _PyJitIR.locs[] and _PyJitIR.loctab automatically and
  * keep value substitution (JitRemap.values) strictly separate from instruction
@@ -193,6 +194,104 @@ _PyJitIRCopy_CommitWithBoundary(JitIRCopy *cp, const JitBoundaryOps *ops,
     *out_ir = cp->out;
     if (ops != NULL && ops->commit_remap != NULL) {
         ops->commit_remap(owner, prepared);
+    }
+    return 0;
+}
+
+/* ---- Shared DCE liveness marking ---- */
+
+typedef struct {
+    uint8_t *dead;
+    uint32_t n;
+} JitDceRootCtx;
+
+static int
+dce_visit_root(void *ctx, _PyJitRef ref, JitRootKind kind)
+{
+    (void)kind;
+    JitDceRootCtx *rc = (JitDceRootCtx *)ctx;
+    if (ref < rc->n) {
+        rc->dead[ref] = 0;
+    }
+    return 0;
+}
+
+int
+_PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
+                  const void *owner, JitDceRemovableFn is_removable,
+                  void *ctx, const uint8_t *erased,
+                  uint8_t *out_dead, uint32_t *out_ndead)
+{
+    if (ir == NULL || out_dead == NULL) {
+        return -1;
+    }
+    uint32_t n = ir->nins;
+    if (out_ndead != NULL) {
+        *out_ndead = 0;
+    }
+    if (n == 0) {
+        return 0;
+    }
+    memset(out_dead, 1, n);
+    if (ops != NULL && ops->visit_roots != NULL) {
+        JitDceRootCtx rc = {out_dead, n};
+        if (ops->visit_roots(owner, dce_visit_root, &rc) < 0) {
+            return -1;
+        }
+    }
+    for (uint32_t k = 0; k < n; k++) {
+        if ((erased == NULL || !erased[k]) && ir->ins[k].op == _PyJIT_OP_core_Phi) {
+            _PyJitRef back = _PyJitV_core_Phi_in(ir, &ir->ins[k]).back;
+            if (back < n) {
+                out_dead[back] = 0;
+            }
+        }
+    }
+    uint32_t ndead = 0;
+    for (uint32_t k = n; k-- > 0; ) {
+        if (erased != NULL && erased[k]) {
+            out_dead[k] = 0;
+            continue;
+        }
+        const _PyJitIns *ins = &ir->ins[k];
+        if (out_dead[k]) {
+            int rem = (is_removable != NULL)
+                ? is_removable(ir, k, ctx)
+                : (!_PyJitOp_IsDceRoot(ins->op) && ins->snap == _PyJIT_NO_SNAP);
+            if (rem) {
+                ndead++;
+                continue;
+            }
+            out_dead[k] = 0;
+        }
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        for (int i = 0; i < ins->nargs; i++) {
+            if (args[i] < n) {
+                out_dead[args[i]] = 0;
+            }
+        }
+        if (ins->keeper < n) {
+            out_dead[ins->keeper] = 0;
+        }
+        if (ins->snap < ir->nsnaps) {
+            _PyTraceUses it;
+            _PyTraceUse u;
+            _PyTraceUses_Snap(&it, ir, ins->snap);
+            while (_PyTraceUses_Next(&it, &u)) {
+                if (u.value < n) {
+                    out_dead[u.value] = 0;
+                    if ((u.role == _PyTRACE_USE_HOME ||
+                         u.role == _PyTRACE_USE_COMMITTED) &&
+                        ir->ins[u.value].keeper < n)
+                    {
+                        out_dead[ir->ins[u.value].keeper] = 0;
+                    }
+                }
+            }
+        }
+    }
+    if (out_ndead != NULL) {
+        *out_ndead = ndead;
     }
     return 0;
 }

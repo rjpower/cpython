@@ -396,9 +396,43 @@ mj_select_optimization_passes(const MJMethod *m, MJCompileEffort effort)
     }
 }
 
+static int
+mj_compact_visit_roots(const void *owner, JitVisitRefFn visit, void *ctx)
+{
+    MJTermUseIter tit = mj_term_uses((const MJBlock *)owner);
+    _PyJitRef tr;
+    while (mj_term_use_next(&tit, &tr)) {
+        if (visit(ctx, tr, JIT_ROOT_TERM) < 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_compact_is_removable(const _PyJitIR *ir, uint32_t k, void *ctx)
+{
+    (void)ctx;
+    const _PyJitIns *ins = &ir->ins[k];
+    if (ins->snap != _PyJIT_NO_SNAP || ins->own != _PyJIT_OWN_NONE) {
+        return 0;
+    }
+    if (ins->op == _PyJIT_OP_core_Const) {
+        return 1;
+    }
+    const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+    return info->lowering == _PyJIT_LOWER_MACHINE &&
+           ins->rep != _PyJIT_REP_NONE &&
+           !_PyJitOp_IsBlockPrelude(ins->op) &&
+           ins->op != _PyJIT_OP_core_Slot &&
+           !_PyJitOp_IsDceRoot(ins->op) &&
+           !_PyJitOp_IsRc(ins->op) &&
+           (info->effects & ~_PyJIT_EFFECT_reads) == 0;
+}
+
 /* Compact dead pure instructions out of block b in place via the shared
- * _PyJitIR_CompactInPlace helper (keeping ir->locs[] in lockstep) and remap
- * terminator refs through mj_block_remap(). */
+ * _PyJitIR_MarkDead + _PyJitIR_CompactInPlace helpers (keeping ir->locs[] in
+ * lockstep) and remap terminator refs through mj_block_remap(). */
 int
 _PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b)
 {
@@ -406,74 +440,19 @@ _PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b)
     if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
         return 0;
     }
-    uint32_t nins = ir->nins;
-    uint32_t uses_s[256];
     uint8_t dead_s[256];
-    uint32_t *uses = (nins <= 256u)
-        ? uses_s : _PyJitZone_Alloc(zone, (size_t)nins * sizeof(uint32_t));
-    uint8_t *dead = (nins <= 256u)
-        ? dead_s : _PyJitZone_Alloc(zone, (size_t)nins);
-    if (uses == NULL || dead == NULL) {
+    uint8_t *dead = (ir->nins <= 256u)
+        ? dead_s : _PyJitZone_Alloc(zone, (size_t)ir->nins);
+    if (dead == NULL) {
         return 0;
     }
-    memset(uses, 0, (size_t)nins * sizeof(uint32_t));
-    memset(dead, 0, (size_t)nins);
-
-    MJTermUseIter tit = mj_term_uses(b);
-    _PyJitRef tr;
-    while (mj_term_use_next(&tit, &tr)) {
-        if (tr < nins) {
-            uses[tr]++;
-        }
-    }
-    for (uint32_t k = 0; k < nins; k++) {
-        JitUseIter uit;
-        JitUse u;
-        _PyJitUseIter_Init(&uit, ir, k);
-        while (_PyJitUseIter_Next(&uit, &u)) {
-            if (u.value < nins) {
-                uses[u.value]++;
-            }
-        }
-    }
+    static const JitBoundaryOps ops = {.visit_roots = mj_compact_visit_roots};
     uint32_t ndead = 0;
-    for (uint32_t k = nins; k-- > 0; ) {
-        if (uses[k] != 0) {
-            continue;
-        }
-        const _PyJitIns *ins = &ir->ins[k];
-        if (ins->snap != _PyJIT_NO_SNAP || ins->own != _PyJIT_OWN_NONE) {
-            continue;
-        }
-        int removable = (ins->op == _PyJIT_OP_core_Const);
-        if (!removable) {
-            const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
-            removable = (info->lowering == _PyJIT_LOWER_MACHINE &&
-                         ins->rep != _PyJIT_REP_NONE &&
-                         !_PyJitOp_IsBlockPrelude(ins->op) &&
-                         ins->op != _PyJIT_OP_core_Slot &&
-                         !_PyJitOp_IsDceRoot(ins->op) &&
-                         !_PyJitOp_IsRc(ins->op) &&
-                         (info->effects & ~_PyJIT_EFFECT_reads) == 0);
-        }
-        if (!removable) {
-            continue;
-        }
-        dead[k] = 1;
-        ndead++;
-        JitUseIter uit;
-        JitUse u;
-        _PyJitUseIter_Init(&uit, ir, k);
-        while (_PyJitUseIter_Next(&uit, &u)) {
-            if (u.value < nins && uses[u.value] > 0) {
-                uses[u.value]--;
-            }
-        }
-    }
-    if (ndead == 0) {
+    if (_PyJitIR_MarkDead(ir, &ops, b, mj_compact_is_removable, NULL, NULL,
+                          dead, &ndead) < 0 || ndead == 0)
+    {
         return 0;
     }
-
     JitRemap remap;
     if (_PyJitIR_CompactInPlace(ir, dead, &remap) < 0) {
         return 0;

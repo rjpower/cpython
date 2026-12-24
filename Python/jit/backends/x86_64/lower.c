@@ -3321,23 +3321,29 @@ lower_call_exact_range_iter(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     static_assert(Py_TAG_REFCNT == 1,
                   "inline ExactRangeIter assumes Py_TAG_REFCNT == 1");
-    static_assert(Py_INDEX_BASE == ((uintptr_t)1 << 48),
-                  "inline ExactRangeIter assumes Py_INDEX_BASE == 1 << 48");
+    static_assert(Py_PTR_LIMIT == ((uintptr_t)1 << 48),
+                  "inline ExactRangeIter assumes Py_PTR_LIMIT == 1 << 48");
     static_assert(sizeof(((PyObject *)0)->ob_type) == 8,
                   "inline ExactRangeIter assumes 8-byte ob_type");
 
-    /* v != 0 && v < Py_INDEX_BASE iff ((v - 1) >> 48) == 0.
-     * On failure, jump leaves ZF == 0 so CC_E is false on both paths. */
+    /* Exact PyValue_IsObject(v): v > 2 && v < Py_PTR_LIMIT && (v & 2) == 0.
+     * Every short-circuit jump leaves ZF == 0 so CC_E is false on failure. */
     const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
     load_into(c, R10, args[0]);
     x64_mov_rr(&c->a, R11, R10);
-    x64_sub_imm(&c->a, R11, 1);
     x64_shr_imm(&c->a, R11, 48);
-    uint32_t not_obj = x64_jcc_short_fwd(&c->a, CC_NE);
+    uint32_t not_obj_hi = x64_jcc_short_fwd(&c->a, CC_NE);
+    x64_mov_rr(&c->a, R11, R10);
+    x64_and_imm(&c->a, R11, 2);
+    uint32_t not_obj_bit1 = x64_jcc_short_fwd(&c->a, CC_NE);
     x64_and_imm(&c->a, R10, ~(int32_t)Py_TAG_REFCNT);
+    x64_cmp_imm(&c->a, R10, 1);
+    uint32_t not_obj_null = x64_jcc_short_fwd(&c->a, CC_B);
     x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)&PyRangeIter_Type);
     x64_cmp_r_mem(&c->a, R11, R10, (int32_t)offsetof(PyObject, ob_type));
-    x64_patch_short_fwd(&c->a, not_obj);
+    x64_patch_short_fwd(&c->a, not_obj_hi);
+    x64_patch_short_fwd(&c->a, not_obj_bit1);
+    x64_patch_short_fwd(&c->a, not_obj_null);
     _PyJitAsm_InvalidateCache(&c->a);
 
     if (_PyJitCodegen_CanFuseCmp(c, k) || _PyJitCodegen_CanFuseSameBool(c, k)) {

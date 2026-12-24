@@ -439,16 +439,19 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
     }
     MJBlock *b = &m->blocks[b_id];
     MJBlock *and_b = &m->blocks[and_bid];
-    if (and_b->has_body_gate ||
-        mj_ref_used_by_term(and_b, (_PyJitRef)mi->and_k))
-    {
+    if (mj_ref_used_by_term(and_b, (_PyJitRef)mi->and_k)) {
         return 0;
     }
+    int gate_safe_inline = !and_b->has_body_gate ||
+        (and_b->py_word >= 0 &&
+         (m->winfo[and_b->py_word].handler == ROP_HANDLER_Binary_Generic ||
+          m->winfo[and_b->py_word].handler == ROP_HANDLER_Binary_Int_NB_AND));
     /* Fast path 1: inline guardless JUMP `and_b` directly into `b` so
      * ForwardSlots can also forward `ld_k` and eliminate the temp-slot store
      * without disturbing `and_b` for any external rejoin path. */
     uint16_t expected_guards = (mi->guard_k >= 0) ? 1u : 0u;
-    if (and_b->term == MJ_TERM_JUMP && and_b->succ[0] >= 0 &&
+    if (gate_safe_inline &&
+        and_b->term == MJ_TERM_JUMP && and_b->succ[0] >= 0 &&
         and_b->nguards == expected_guards &&
         and_b->has_fast_ret == 0 && !_PyMethodOpt_BlockHasAuxEdges(and_b) &&
         b->ir->nins + and_b->ir->nins + 4u < _PyJIT_MAX_INS)
@@ -491,6 +494,10 @@ mj_elide_redundant_and_block(MJMethod *m, const MJDomTree *dt,
         mj_cfg_set_succ(m, b_id, 0, and_b->succ[0]);
         _PyMethodOpt_DceBlock(&m->zone, &m->blocks[b_id]);
         return 1;
+    }
+
+    if (and_b->has_body_gate) {
+        return 0;
     }
 
     /* Fast path 2: in-place elision when `b` is the sole remaining live

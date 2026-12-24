@@ -170,7 +170,11 @@ count_bypassed_gates(const _PyTraceManager *mgr)
     }
     for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
         for (const _PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
-            if (e->gate_bypassed) {
+            if (e->gate_bypassed ||
+                (e->site.gate == NULL && e->exec != NULL &&
+                 e->exec->jit_unit != NULL &&
+                 _PyTrace_EntryIsPermanentlyBlacklisted(e)))
+            {
                 n++;
             }
         }

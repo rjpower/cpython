@@ -1615,15 +1615,13 @@ _PyJitPolicy_DisableColdPruning(const PyInterpreterState *interp,
         return 0;
     }
     if (exec->jit_unit != NULL &&
-        exec->jit_unit->stale_reason != _PyJIT_STALE_REASON_NONE)
+        exec->jit_unit->stale_reason == _PyJIT_STALE_REASON_INTERPRET)
     {
         return 1;
     }
     JitBudget *s = policy_spend_find(interp, 0);
     const JitCompileInvestment *ec = policy_exec_cost_lookup(s, exec, 0);
-    return ec != NULL &&
-           (ec->unpruned_compile != 0 || ec->interpret_repairs > 0 ||
-            ec->miss_repairs > 0 || ec->divert_repairs > 0);
+    return ec != NULL && (ec->unpruned_compile != 0 || ec->interpret_repairs > 0);
 }
 
 int
@@ -1689,10 +1687,7 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
             JitBudget *s = default_on ? policy_spend_find(interp, 1) : NULL;
             JitCompileInvestment *ec = default_on
                 ? policy_exec_cost_lookup(s, exec, 1) : NULL;
-            uint32_t max_miss = default_on
-                ? ((ec != NULL && ec->unpruned_compile && ec->effort_promoted)
-                   ? 1u : _PyJIT_MAX_MISS_RECOMPILES)
-                : 1u;
+            uint32_t max_miss = default_on ? _PyJIT_MAX_MISS_RECOMPILES : 1u;
             int inlined_capped =
                 (inlined_miss && ec != NULL &&
                  ec->inlined_miss_repairs >= _PyJIT_MAX_INLINED_MISS_REPAIRS);
@@ -1770,7 +1765,6 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                     ec->inlined_miss_repairs++;
                 }
                 if (default_on) {
-                    ec->unpruned_compile = 1u;
                     ec->effort_promoted = 1u;
                 }
             }
@@ -1862,7 +1856,9 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
             if (ec->interpret_repairs < UINT8_MAX) {
                 ec->interpret_repairs++;
             }
-            ec->unpruned_compile = 1u;
+            if (cold_gap) {
+                ec->unpruned_compile = 1u;
+            }
             ec->effort_promoted = 1u;
             if (exec->jit_compiles >= hard_cap) {
                 policy_grant_bonus_compile(ec, exec);
@@ -1930,7 +1926,6 @@ _PyJitPolicy_RequestRecompile(PyInterpreterState *interp,
                 if (ec->divert_repairs < UINT8_MAX) {
                     ec->divert_repairs++;
                 }
-                ec->unpruned_compile = 1u;
                 ec->effort_promoted = 1u;
                 if (first_divert_repair && exec->jit_compiles >= hard_cap) {
                     policy_grant_bonus_compile(ec, exec);

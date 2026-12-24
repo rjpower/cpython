@@ -1935,6 +1935,7 @@ static inline int
 family_can_have_positive_work(int family)
 {
     return family == ROP_FAMILY_Add ||
+           family == ROP_FAMILY_AppendText ||
            family == ROP_FAMILY_Binary ||
            family == ROP_FAMILY_Compare ||
            family == ROP_FAMILY_GetItem ||

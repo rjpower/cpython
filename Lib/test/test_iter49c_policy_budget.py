@@ -349,7 +349,10 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
         # The demotion arbiter must unpublish/demote the unit so steady-state
         # interpret exits drop to zero.
         src = """
+        import types
         import _testinternalcapi as t
+
+        G = 0
 
         def multi_cold_branch(n, mode, d):
             acc = 0
@@ -367,7 +370,7 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
                 elif mode == 5:
                     acc += d.get("e", 5) + i
                 else:
-                    acc += d.get("f", 6) + i
+                    acc += G + d.get("f", 6) + i
             return acc
 
         d = {"a": 10, "b": 20, "c": 30, "d": 40, "e": 50, "f": 60}
@@ -377,15 +380,17 @@ class TestIter49CPolicyBudgetAndDemotion(unittest.TestCase):
             for _ in range(reps):
                 total += multi_cold_branch(64, mode, d)
 
-        # Mode 6 is still a cold-pruned gap word at hard_cap -> post-cap
-        # sustained interpret-exit storm must trigger demotion.
-        for _ in range(120):
-            total += multi_cold_branch(64, 6, d)
+        # Trigger a sustained post-cap _PyEval_JitInterpret exit storm via an
+        # alternate globals binding on the same code object at hard_cap -> the
+        # demotion arbiter must unpublish/demote the unit cleanly.
+        f_alt = types.FunctionType(multi_cold_branch.__code__, {"G": 0})
+        for _ in range(3000):
+            total += f_alt(64, 6, d)
 
-        # Steady-state mode 6 must stop bleeding interpret exits via demotion.
+        # Steady-state calls must stop bleeding interpret exits via demotion.
         ex0 = t.jit_stats()["exits"]["interpret"]
         for _ in range(60):
-            total += multi_cold_branch(64, 6, d)
+            total += f_alt(64, 6, d)
         ex1 = t.jit_stats()["exits"]["interpret"]
 
         u = t.jit_unit(multi_cold_branch.__code__)

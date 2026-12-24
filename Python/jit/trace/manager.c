@@ -98,6 +98,12 @@ entry_is_permanently_blacklisted(const _PyTraceEntry *e)
 }
 
 int
+_PyTrace_EntryIsPermanentlyBlacklisted(const _PyTraceEntry *e)
+{
+    return entry_is_permanently_blacklisted(e);
+}
+
+int
 _PyJitOsr_BackedgeIsPermanentlyBlacklisted(const _PyCodeExec *exec,
                                            uint32_t word)
 {

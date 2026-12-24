@@ -343,16 +343,22 @@ _PyJitFactSet
 _PyMethodOpt_DomImmediateWordFacts(int64_t bits, const void **out_tp)
 {
     PyValueBorrow w = {(uintptr_t)bits};
-    *out_tp = NULL;
+    if (out_tp != NULL) {
+        *out_tp = NULL;
+    }
     if (PyValue_IsNull(w)) {
         return _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
     }
     if (PyValue_IsInlineInt(w)) {
-        *out_tp = &PyLong_Type;
+        if (out_tp != NULL) {
+            *out_tp = &PyLong_Type;
+        }
         return _PyJit_Facts[_PyJIT_FACT_INLINE_INT].implies;
     }
     if (PyValue_IsInlineFloat(w)) {
-        *out_tp = &PyFloat_Type;
+        if (out_tp != NULL) {
+            *out_tp = &PyFloat_Type;
+        }
         return _PyJit_Facts[_PyJIT_FACT_INLINE_FLOAT].implies;
     }
     if (PyValue_IsTaggedIndex(w)) {
@@ -365,7 +371,9 @@ _PyMethodOpt_DomImmediateWordFacts(int64_t bits, const void **out_tp)
             _PyJitFactSet fs = _PyJit_Facts[_PyJIT_FACT_OBJECT].implies |
                                _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
             if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
-                *out_tp = tp;
+                if (out_tp != NULL) {
+                    *out_tp = tp;
+                }
                 fs |= _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
             }
             return fs;

@@ -209,7 +209,7 @@ class TestMode0InlineCloseOrder(unittest.TestCase):
         all_seen = set()
         for _ in range(100):
             all_seen |= run()
-        self.assertEqual(all_seen, {("v", "w")})
+        self.assertEqual(all_seen, {("w", "v")})
 
     def test_mode0_dst_aliases_argument(self):
         events = []

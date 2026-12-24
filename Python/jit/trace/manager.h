@@ -35,6 +35,7 @@ _PyTrace_ManagerOf(PyInterpreterState *interp)
 }
 
 extern void _PyTrace_SyncOsrGate(_PyTraceEntry *entry);
+extern int _PyTrace_EntryIsPermanentlyBlacklisted(const _PyTraceEntry *e);
 
 static inline void
 _PyTrace_Arm(_PyTraceEntry *entry, int32_t count)

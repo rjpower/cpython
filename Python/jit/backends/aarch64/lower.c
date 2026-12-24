@@ -3289,23 +3289,31 @@ lower_call_exact_range_iter(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 {
     static_assert(Py_TAG_REFCNT == 1,
                   "inline ExactRangeIter assumes Py_TAG_REFCNT == 1");
-    static_assert(Py_INDEX_BASE == ((uintptr_t)1 << 48),
-                  "inline ExactRangeIter assumes Py_INDEX_BASE == 1 << 48");
+    static_assert(Py_PTR_LIMIT == ((uintptr_t)1 << 48),
+                  "inline ExactRangeIter assumes Py_PTR_LIMIT == 1 << 48");
     static_assert(sizeof(((PyObject *)0)->ob_type) == 8,
                   "inline ExactRangeIter assumes 8-byte ob_type");
 
+    /* Exact PyValue_IsObject(v): v > 2 && v < Py_PTR_LIMIT && (v & 2) == 0.
+     * Every short-circuit branch leaves Z == 0 so A64_CC_EQ is false. */
     const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
     load_into(c, A64_SCRATCH0, args[0]);
-    a64_sub_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, 1);
-    a64_lsr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH1, 48);
+    a64_lsr_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, 48);
     a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
-    uint32_t not_obj = a64_b_cond_fwd(&c->a, A64_CC_NE);
+    uint32_t not_obj_hi = a64_b_cond_fwd(&c->a, A64_CC_NE);
+    a64_and_imm(&c->a, A64_SCRATCH1, A64_SCRATCH0, 2);
+    a64_cmp_imm(&c->a, A64_SCRATCH1, 0);
+    uint32_t not_obj_bit1 = a64_b_cond_fwd(&c->a, A64_CC_NE);
     a64_and_imm(&c->a, A64_SCRATCH0, A64_SCRATCH0, ~(uint64_t)Py_TAG_REFCNT);
+    a64_cmp_imm(&c->a, A64_SCRATCH0, 1);
+    uint32_t not_obj_null = a64_b_cond_fwd(&c->a, A64_CC_CC);
     a64_load(&c->a, A64_SCRATCH0, A64_SCRATCH0,
              (int32_t)offsetof(PyObject, ob_type), 8, 0);
     a64_mov_imm(&c->a, A64_SCRATCH1, (int64_t)(uintptr_t)&PyRangeIter_Type);
     a64_cmp_rr(&c->a, A64_SCRATCH0, A64_SCRATCH1);
-    a64_patch_fwd(&c->a, not_obj);
+    a64_patch_fwd(&c->a, not_obj_hi);
+    a64_patch_fwd(&c->a, not_obj_bit1);
+    a64_patch_fwd(&c->a, not_obj_null);
     _PyJitAsm_InvalidateCache(&c->a);
 
     if (_PyJitCodegen_CanFuseCmp(c, k) || _PyJitCodegen_CanFuseSameBool(c, k)) {

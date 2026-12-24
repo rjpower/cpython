@@ -96,16 +96,22 @@ _PyJitPolicy_LowerMode(const PyInterpreterState *interp, const PyCodeObject *co)
     }
     if (interp != NULL) {
         const _PyJitConfig *cfg = &interp->ceval.jit_config;
-        /* Keep full lowering when dumping RegCFG or under -X jit=always. */
-        if (cfg->regcfg_dump || cfg->jit == _PyJIT_ALWAYS) {
+        /* Keep full lowering when dumping RegCFG or while global monitoring
+         * is active so INSTRUCTION offsets match canonical OPT IR across all
+         * tiers. */
+        if (cfg->regcfg_dump || has_global_monitors(interp)) {
             return _PyJIT_LOWER_OPT;
         }
     }
     /* Non-CO_OPTIMIZED code objects (<module> and <class> bodies) execute once
      * ~99.6% of the time and account for >60% of lowered bytecode on import.
-     * Use fast 1-pass lowering (skipping optimization passes & 2nd compact). */
+     * Use fast 1-pass lowering identically across JIT=off/on/always so
+     * re-executed module code never diverges across tiers. */
     if ((co->co_flags & CO_OPTIMIZED) == 0) {
         return _PyJIT_LOWER_FAST;
+    }
+    if (interp != NULL && interp->ceval.jit_config.jit == _PyJIT_ALWAYS) {
+        return _PyJIT_LOWER_OPT;
     }
 #ifndef Py_GIL_DISABLED
     if (interp != NULL &&
@@ -2026,7 +2032,8 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
         if (exec->jit_unit == NULL && exec->jit_has_loop && is_entry) {
             _PyJit_RecordWarmupEntry(exec);
         }
-        if ((exec->jit_lower_flags &
+        if (co != NULL && (co->co_flags & CO_OPTIMIZED) != 0 &&
+            (exec->jit_lower_flags &
              (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
             _PyEXEC_F_FAST_LOWERED &&
             exec->jit_heat >= _PyJIT_OPT_UPGRADE_WARMUP)
@@ -2068,7 +2075,8 @@ _PyJitPolicy_OnMethodEvent(PyInterpreterState *interp,
     if (unit == NULL && exec->jit_has_loop && is_entry) {
         _PyJit_RecordWarmupEntry(exec);
     }
-    if ((exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+    if (co != NULL && (co->co_flags & CO_OPTIMIZED) != 0 &&
+        (exec->jit_lower_flags & (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
         _PyEXEC_F_FAST_LOWERED)
     {
         if (exec->jit_heat >= _PyJIT_OPT_UPGRADE_WARMUP) {

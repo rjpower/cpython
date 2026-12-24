@@ -2084,76 +2084,93 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         .nt = nt,
     };
     active_frame_jump_unwind = &unwind;
-    int next_exc = 0;
-    for (int slot = nslots - 1; slot >= fixed; slot--) {
-        int rel = slot - fixed;
-        if (_PyFrameJump_PlanHas(&plan, rel)) {
-            continue;
+    bool did_unwind = false;
+    int min_unwound_slot = nslots;
+    /* Precompute suffix maxima of exc_slots[0..n_exc-1] (which are ordered
+     * innermost-to-outermost semantically) so exited except-handler homes
+     * always unwind in exact semantic nesting order and no slot <= exc_ceil[k]
+     * is closed while inner except block k is still active, even if register
+     * reuse assigned an inner except home a lower physical slot index (H4). */
+    int exc_ceil[CO_MAXBLOCKS];
+    if (n_exc > 0) {
+        exc_ceil[n_exc - 1] = exc_slots[n_exc - 1];
+        for (int k = n_exc - 2; k >= 0; k--) {
+            exc_ceil[k] = Py_MAX(exc_slots[k], exc_ceil[k + 1]);
         }
-        int restore_idx = -1;
-        for (int i = 0; i < plan.nrestores; i++) {
-            if (plan.restores[i].home == slot && plan.restores[i].local >= 0) {
-                restore_idx = i;
-                break;
-            }
-        }
-        if (restore_idx >= 0) {
-            int local = plan.restores[restore_idx].local;
-            if (local >= fixed) {
-                /* Temp-to-temp relocation source stays live until commit. */
+    }
+    int cursor = nslots - 1;
+    for (int k = 0; k <= n_exc; k++) {
+        int stop_above = (k < n_exc) ? exc_ceil[k] : (fixed - 1);
+        for (; cursor > stop_above; cursor--) {
+            int slot = cursor;
+            int rel = slot - fixed;
+            if (_PyFrameJump_PlanHas(&plan, rel)) {
                 continue;
             }
-            PyValue saved = frame->slots[slot];
+            bool is_exc_slot = false;
+            for (int e = 0; e < n_exc; e++) {
+                if (exc_slots[e] == slot) {
+                    is_exc_slot = true;
+                    break;
+                }
+            }
+            if (is_exc_slot) {
+                continue;
+            }
+            int restore_idx = -1;
+            for (int i = 0; i < plan.nrestores; i++) {
+                if (plan.restores[i].home == slot && plan.restores[i].local >= 0) {
+                    restore_idx = i;
+                    break;
+                }
+            }
+            if (restore_idx >= 0) {
+                int local = plan.restores[restore_idx].local;
+                if (local >= fixed) {
+                    /* Temp-to-temp relocation source stays live until commit. */
+                    continue;
+                }
+                did_unwind = true;
+                min_unwound_slot = -1;
+                PyValue saved = frame->slots[slot];
+                frame->slots[slot] = PyValue_NULL;
+                detached[rel] = 1;
+                PyValue old_local = frame->slots[local];
+                frame->slots[local] = saved;
+                _PyValue_XCloseDraining(old_local);
+                if (self->f_frame != frame ||
+                    self->f_lineno_generation != before_generation)
+                {
+                    goto unwind_aborted;
+                }
+                continue;
+            }
+            PyValue value = frame->slots[slot];
+            if (!PyValue_IsNull(value)) {
+                did_unwind = true;
+                if (min_unwound_slot >= 0 && slot < min_unwound_slot) {
+                    min_unwound_slot = slot;
+                }
+            }
             frame->slots[slot] = PyValue_NULL;
             detached[rel] = 1;
-            PyValue old_local = frame->slots[local];
-            frame->slots[local] = saved;
-            _PyValue_XCloseDraining(old_local);
+            _PyValue_XCloseDraining(value);
             if (self->f_frame != frame ||
                 self->f_lineno_generation != before_generation)
             {
                 goto unwind_aborted;
             }
-            continue;
         }
-        int exc_idx = -1;
-        for (int k = next_exc; k < n_exc; k++) {
-            if (exc_slots[k] == slot) {
-                exc_idx = k;
-                break;
+        if (k < n_exc) {
+            did_unwind = true;
+            min_unwound_slot = -1;
+            int eslot = exc_slots[k];
+            frame_pop_except_slot(frame, eslot, fixed, detached);
+            if (self->f_frame != frame ||
+                self->f_lineno_generation != before_generation)
+            {
+                goto unwind_aborted;
             }
-        }
-        if (exc_idx >= 0) {
-            if (exc_idx == next_exc) {
-                while (next_exc < n_exc && exc_slots[next_exc] >= slot) {
-                    int eslot = exc_slots[next_exc++];
-                    frame_pop_except_slot(frame, eslot, fixed, detached);
-                    if (self->f_frame != frame ||
-                        self->f_lineno_generation != before_generation)
-                    {
-                        goto unwind_aborted;
-                    }
-                }
-            }
-            continue;
-        }
-        PyValue value = frame->slots[slot];
-        frame->slots[slot] = PyValue_NULL;
-        detached[rel] = 1;
-        _PyValue_XCloseDraining(value);
-        if (self->f_frame != frame ||
-            self->f_lineno_generation != before_generation)
-        {
-            goto unwind_aborted;
-        }
-    }
-    while (next_exc < n_exc) {
-        int eslot = exc_slots[next_exc++];
-        frame_pop_except_slot(frame, eslot, fixed, detached);
-        if (self->f_frame != frame ||
-            self->f_lineno_generation != before_generation)
-        {
-            goto unwind_aborted;
         }
     }
     active_frame_jump_unwind = unwind.prev;
@@ -2161,6 +2178,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     for (int i = 0; i < plan.nrestores; i++) {
         if (plan.restores[i].local >= fixed) {
             int home = plan.restores[i].home;
+            int dst_slot = plan.restores[i].local;
+            did_unwind = true;
+            int low = Py_MIN(home, dst_slot);
+            if (min_unwound_slot >= 0 && low < min_unwound_slot) {
+                min_unwound_slot = low;
+            }
             temp_reloc_vals[i] = frame->slots[home];
             frame->slots[home] = PyValue_NULL;
         }
@@ -2176,6 +2199,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyFrameJump_PlanClear(&plan);
     /* Publish the new continuation. */
     self->f_lineno_generation++;
+    if (did_unwind) {
+        self->f_lineno_unwind_generation++;
+        self->f_lineno_min_unwound_slot = min_unwound_slot;
+    }
     bool landing_differs =
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, best_addr)) != new_lineno;
     int pending_source_idx = -1;
@@ -2544,6 +2571,8 @@ _PyFrame_New_NoTrack(PyCodeObject *code)
     f->f_line_previous = -1;
     f->f_line_epoch = 0;
     f->f_lineno_generation = 0;
+    f->f_lineno_unwind_generation = 0;
+    f->f_lineno_min_unwound_slot = -1;
     f->f_locals = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;

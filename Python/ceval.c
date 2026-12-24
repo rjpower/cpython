@@ -1778,6 +1778,9 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
         /* Because this avoids the RESUME, we need to update instrumentation */
         _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
     }
+    else if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        _PyCode_MaybeMarkResumeQuickenedAt(tstate, frame->ir_words, frame->instr_ptr);
+    }
     result = ir_evaluate(tstate, frame, throwflag);
     /* The handler that returned, Return.External or exit_unwind_notrace,
      * left the entry frame */

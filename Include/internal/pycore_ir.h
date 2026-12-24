@@ -745,6 +745,11 @@ typedef struct _PyCodeExec {
      * (_PyCode_ClearExec) so no frame pointer into ir_words can dangle. */
     struct _PyCodeExec *retired_exec;
     _PyCodeIR *retired_ir;
+    /* Bitmask of post-yield Resume word indices (w < 64) that have executed
+     * uninstrumented, mirroring upstream's RESUME -> RESUME_CHECK quickening.
+     * Word indices >= 64 spill into resume_quickened_ext (allocated lazily). */
+    uint64_t resume_quickened_mask;
+    uint8_t *resume_quickened_ext;
     uint32_t first_traceable;   // word index of the entry RESUME
     uint32_t nfixed;        // slots below the temporaries, which IR_IS_LOCAL() reads
 } _PyCodeExec;
@@ -827,6 +832,34 @@ PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
  * RegCFG lowering when safe (no live frames, no cached callers, not pinned). */
 extern _PyCodeExec *_PyCode_TryUpgradeToOpt(PyInterpreterState *interp,
                                             PyCodeObject *co);
+extern void _PyCode_RequestOptUpgradeAll(PyInterpreterState *interp);
+extern void _PyCode_MarkResumeQuickenedWord(_PyCodeExec *exec, uint32_t idx);
+extern void _PyCode_MarkResumeQuickenedSlow(PyThreadState *tstate,
+                                            _PyCodeExec *exec,
+                                            uint32_t idx);
+extern bool _PyCode_ResumeWasQuickened(const _PyCodeExec *exec, uint32_t idx);
+
+static inline void
+_PyCode_MaybeMarkResumeQuickenedAt(PyThreadState *tstate,
+                                   _PyIRWord *ir_words,
+                                   _PyIRWord *ip)
+{
+    _PyCodeExec *exec = (_PyCodeExec *)ir_words - 1;
+    if (ip <= ir_words + exec->first_traceable) {
+        return;
+    }
+    uint32_t idx = (uint32_t)(ip - ir_words);
+    if (idx >= exec->nwords) {
+        return;
+    }
+    if (idx < 64) {
+        uint64_t bit = 1ULL << idx;
+        if (!Py_UNLIKELY((FT_ATOMIC_LOAD_UINT64_RELAXED(exec->resume_quickened_mask) & bit) == 0)) {
+            return;
+        }
+    }
+    _PyCode_MarkResumeQuickenedSlow(tstate, exec, idx);
+}
 
 /* The exec registry (PyInterpreterState.code_execs) */
 extern void _PyIR_InitExecRegistry(PyInterpreterState *interp);

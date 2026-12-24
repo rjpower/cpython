@@ -764,6 +764,138 @@ _PyCode_TryUpgradeToOpt(PyInterpreterState *interp, PyCodeObject *co)
 #endif
 }
 
+void
+_PyCode_RequestOptUpgradeAll(PyInterpreterState *interp)
+{
+#ifndef Py_GIL_DISABLED
+    if (interp == NULL) {
+        return;
+    }
+    _PyCodeExecLink *head = &interp->code_execs;
+    HEAD_LOCK(interp->runtime);
+    for (_PyCodeExecLink *link = head->next; link != head; link = link->next) {
+        _PyCodeExec *exec = (_PyCodeExec *)((char *)link - offsetof(_PyCodeExec, registry));
+        if ((exec->jit_lower_flags &
+             (_PyEXEC_F_FAST_LOWERED | _PyEXEC_F_FAST_PINNED)) ==
+            _PyEXEC_F_FAST_LOWERED)
+        {
+            exec->jit_lower_flags |= _PyEXEC_F_OPT_UPGRADE;
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
+#else
+    (void)interp;
+#endif
+}
+
+void
+_PyCode_MarkResumeQuickenedWord(_PyCodeExec *exec, uint32_t idx)
+{
+    if (exec == NULL || idx >= exec->nwords) {
+        return;
+    }
+    if (idx < 64) {
+        uint64_t bit = 1ULL << idx;
+        uint64_t cur = FT_ATOMIC_LOAD_UINT64_RELAXED(exec->resume_quickened_mask);
+        if (!(cur & bit)) {
+#ifdef Py_GIL_DISABLED
+            _Py_atomic_or_uint64(&exec->resume_quickened_mask, bit);
+#else
+            exec->resume_quickened_mask = cur | bit;
+#endif
+        }
+        return;
+    }
+    uint32_t ext_bit = idx - 64;
+    uint32_t byte_idx = ext_bit >> 3;
+    uint8_t mask = (uint8_t)(1u << (ext_bit & 7));
+    uint8_t *ext = (uint8_t *)FT_ATOMIC_LOAD_PTR_ACQUIRE(exec->resume_quickened_ext);
+    if (ext == NULL) {
+        size_t nbytes = ((size_t)(exec->nwords - 64) + 7) >> 3;
+        uint8_t *buf = PyMem_Calloc(nbytes, 1);
+        if (buf == NULL) {
+            return;
+        }
+#ifdef Py_GIL_DISABLED
+        uint8_t *expected = NULL;
+        if (!_Py_atomic_compare_exchange_ptr(&exec->resume_quickened_ext, &expected, buf)) {
+            PyMem_Free(buf);
+            ext = expected;
+        }
+        else {
+            ext = buf;
+        }
+#else
+        exec->resume_quickened_ext = buf;
+        ext = buf;
+#endif
+    }
+    uint8_t cur = FT_ATOMIC_LOAD_UINT8_RELAXED(ext[byte_idx]);
+    if (!(cur & mask)) {
+#ifdef Py_GIL_DISABLED
+        _Py_atomic_or_uint8(&ext[byte_idx], mask);
+#else
+        ext[byte_idx] = (uint8_t)(cur | mask);
+#endif
+    }
+}
+
+void
+_PyCode_MarkResumeQuickenedSlow(PyThreadState *tstate,
+                                _PyCodeExec *exec,
+                                uint32_t idx)
+{
+    if (tstate->tracing != 0 || exec == NULL || idx >= exec->nwords) {
+        return;
+    }
+    PyCodeObject *code = exec->code;
+    /* Only quicken when instrumentation version is current and this Resume
+     * word is not observing PY_RESUME (mirroring upstream _MAYBE_INSTRUMENT
+     * running before _QUICKEN_RESUME -> RESUME_CHECK). */
+    uintptr_t global_ver = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) &
+                           ~_PY_EVAL_EVENTS_MASK;
+    uintptr_t code_ver = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(
+                             code->_co_instrumentation_version) &
+                         ~_PyCode_OBSERVED_MARK;
+    if (code_ver != global_ver) {
+        return;
+    }
+    uint8_t *observe = (uint8_t *)FT_ATOMIC_LOAD_PTR_ACQUIRE(exec->observe);
+    if (observe != NULL &&
+        (FT_ATOMIC_LOAD_UINT8_RELAXED(observe[idx]) & _PyIR_OBSERVE_EVENTS) != 0)
+    {
+        return;
+    }
+    const _PyCodeIR *ir = _PyCode_IR(code);
+    if (ir == NULL || idx >= ir->nwords) {
+        return;
+    }
+    if (_PyIR_HandlerFamily[IR_HANDLER(ir->words[idx])] != IR_FAMILY_Resume) {
+        return;
+    }
+    _PyCode_MarkResumeQuickenedWord(exec, idx);
+}
+
+bool
+_PyCode_ResumeWasQuickened(const _PyCodeExec *exec, uint32_t idx)
+{
+    if (exec == NULL || idx >= exec->nwords) {
+        return false;
+    }
+    if (idx < 64) {
+        return (FT_ATOMIC_LOAD_UINT64_RELAXED(exec->resume_quickened_mask) &
+                (1ULL << idx)) != 0;
+    }
+    const uint8_t *ext = (const uint8_t *)FT_ATOMIC_LOAD_PTR_ACQUIRE(
+        exec->resume_quickened_ext);
+    if (ext == NULL) {
+        return false;
+    }
+    uint32_t ext_bit = idx - 64;
+    return (FT_ATOMIC_LOAD_UINT8_RELAXED(ext[ext_bit >> 3]) &
+            (1u << (ext_bit & 7))) != 0;
+}
+
 _PyCodeExec *
 _PyCode_GetExec(PyCodeObject *co)
 {
@@ -854,6 +986,7 @@ free_exec_and_ir(_PyCodeExec *exec, _PyCodeIR *ir)
         unregister_exec(exec);
         _PyJit_FreeUnits(exec);
         PyMem_Free(exec->observe);
+        PyMem_Free(exec->resume_quickened_ext);
         char *base = (char *)exec;
         if (ir != NULL && ir->nfeedback) {
             _PyFbBlock *block = _PyIR_FbBlock(exec->words);

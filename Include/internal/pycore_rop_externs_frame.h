@@ -594,6 +594,7 @@ _PyRop_LinkFrame(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  PyGenObject *gen)
 {
     _PyInterpreterFrame *resumed = &gen->gi_iframe;
+    _PyCode_MaybeMarkResumeQuickenedAt(tstate, resumed->ir_words, resumed->instr_ptr);
     resumed->previous = frame;
     resumed->depth = frame->depth + 1;
     gen->gi_exc_state.previous_item = tstate->exc_info;
@@ -655,6 +656,7 @@ static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
                   PyValueBorrow sent)
 {
+    _PyCode_MaybeMarkResumeQuickenedAt(tstate, child->ir_words, child->instr_ptr);
     if (!_PyRop_ChainThreadPlain()) {
         return child;
     }

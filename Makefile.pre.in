@@ -158,7 +158,7 @@ JIT_IR_CFLAGS=		-I$(srcdir)/Python/jit/ir $(JIT_CORE_API_INC) $(JIT_IR_API_INC)
 JIT_TARGET_CFLAGS=	-I$(srcdir)/Python/jit/target $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
 JIT_METHOD_CFLAGS=	-I$(srcdir)/Python/jit/method $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_METHOD_API_INC)
 JIT_TRACE_CFLAGS=	-I$(srcdir)/Python/jit/trace $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_TRACE_API_INC)
-JIT_BACKEND_CFLAGS=	-I$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH) $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
+JIT_BACKEND_CFLAGS=	-I$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH) -I$(srcdir)/Python/jit/core $(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC)
 MODULE__TESTINTERNALCAPI_CFLAGS=$(JIT_CORE_API_INC) $(JIT_IR_API_INC) $(JIT_TARGET_API_INC) $(JIT_TRACE_API_INC)
 
 
@@ -3617,7 +3617,8 @@ Python/jit/core/jit.o: $(srcdir)/Python/jit/core/jit.c \
 		$(JIT_METHOD_API_HEADERS) $(JIT_TRACE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_DISPATCH_CFLAGS) -o $@ $<
-Python/jit/core/asm.o: $(srcdir)/Python/jit/core/asm.c $(JIT_CORE_API_HEADERS)
+Python/jit/core/asm.o: $(srcdir)/Python/jit/core/asm.c \
+		$(srcdir)/Python/jit/core/asm_impl.h $(JIT_CORE_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_CORE_INFRA_CFLAGS) -o $@ $<
 Python/jit/core/config.o: $(srcdir)/Python/jit/core/config.c $(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TRACE_API_HEADERS)
@@ -3720,6 +3721,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
+		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) $(JIT_TARGET_API_HEADERS)
 	@$(MKDIR_P) $(@D)
 	$(CC) -c $(PY_CORE_CFLAGS) $(JIT_BACKEND_CFLAGS) -o $@ $<
@@ -3731,6 +3733,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/method.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/method.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
+		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_METHOD_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3739,6 +3742,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/trace.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
+		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS)
 	@$(MKDIR_P) $(@D)
@@ -3747,6 +3751,7 @@ Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.o: \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/lower.c \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/asm.h \
 		$(srcdir)/Python/jit/backends/$(JIT_BACKEND_ARCH)/masm.h \
+		$(srcdir)/Python/jit/core/asm_impl.h \
 		$(JIT_CORE_API_HEADERS) $(JIT_IR_API_HEADERS) \
 		$(JIT_TARGET_API_HEADERS) $(JIT_TRACE_TARGET_HEADERS) \
 		$(srcdir)/Python/jit/generated/generated_jit_x64.c.h \

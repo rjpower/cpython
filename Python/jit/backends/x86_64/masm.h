@@ -91,7 +91,8 @@ extern void _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg,
  * miss_label on miss (ref_tracer, non-short, interned, or full freelist),
  * falls through on push success. */
 extern void _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg,
-                                               int tstate_reg, int miss_label);
+                                               int tstate_reg,
+                                               JitLabel miss_label);
 
 /* Emit leaf-safe tuple freelist push for exact PyTuple_Type in R10 using
  * tstate_reg->freelists (handles NO_COUNTED_REFS, 1-tuple, and 2-tuple).
@@ -99,7 +100,7 @@ extern void _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg,
  * on miss, unchanged on hit).  Jumps to miss_label on miss, falls through on
  * push success. */
 extern void _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg,
-                                             int miss_label);
+                                             JitLabel miss_label);
 
 /* Emit full leaf stubs with ABI: R10 = PyObject *op (ob_refcnt == 0),
  * R12 = PyThreadState *tstate; returns R10 == 0 on freelist push success or

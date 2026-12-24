@@ -15,6 +15,9 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "jit_asm.h"
+#define PYJIT_ALLOW_ASM_IMPL
+#include "asm_impl.h"
+#undef PYJIT_ALLOW_ASM_IMPL
 #include "jit_target.h"
 
 #include <assert.h>
@@ -1344,7 +1347,7 @@ a64_mrs_tpidr_el0(_PyJitAsm *a, int rd)
 
 /* Unconditional branch to label (+-128 MiB). */
 static inline void
-a64_b(_PyJitAsm *a, int label)
+a64_b(_PyJitAsm *a, JitLabel label)
 {
     _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_BRANCH26);
     a64_emit32(a, A64_OP_B);
@@ -1352,7 +1355,7 @@ a64_b(_PyJitAsm *a, int label)
 
 /* Direct call to label (+-128 MiB). */
 static inline void
-a64_bl(_PyJitAsm *a, int label)
+a64_bl(_PyJitAsm *a, JitLabel label)
 {
     _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_BRANCH26);
     a64_emit32(a, A64_OP_BL);
@@ -1391,7 +1394,8 @@ static inline void
 a64_b_abs(_PyJitAsm *a, const void *target)
 {
     if (a64_in_branch26_range(target)) {
-        _PyJitAsm_FixupKind(a, -1, (uintptr_t)target, _PyJIT_FIXUP_A64_BRANCH26);
+        _PyJitAsm_FixupKind(a, JIT_LABEL_NONE, (uintptr_t)target,
+                            _PyJIT_FIXUP_A64_BRANCH26);
         a64_emit32(a, A64_OP_B);
     }
     else {
@@ -1407,7 +1411,8 @@ a64_b_abs_site(_PyJitAsm *a, const void *target)
 {
     uint32_t off = a->len;
     if (a64_in_branch26_range(target)) {
-        _PyJitAsm_FixupKind(a, -1, (uintptr_t)target, _PyJIT_FIXUP_A64_BRANCH26);
+        _PyJitAsm_FixupKind(a, JIT_LABEL_NONE, (uintptr_t)target,
+                            _PyJIT_FIXUP_A64_BRANCH26);
         a64_emit32(a, A64_OP_B);
     }
     else {
@@ -1425,7 +1430,8 @@ static inline void
 a64_call_abs(_PyJitAsm *a, const void *target)
 {
     if (a64_in_branch26_range(target)) {
-        _PyJitAsm_FixupKind(a, -1, (uintptr_t)target, _PyJIT_FIXUP_A64_BRANCH26);
+        _PyJitAsm_FixupKind(a, JIT_LABEL_NONE, (uintptr_t)target,
+                            _PyJIT_FIXUP_A64_BRANCH26);
         a64_emit32(a, A64_OP_BL);
     }
     else {
@@ -1560,17 +1566,15 @@ a64_patch_fwd(_PyJitAsm *a, uint32_t off)
  * safe for cross-section hot->cold exits; single CBZ/CBNZ when branching to
  * an already-bound same-section backward label within +-1 MiB). */
 static inline void
-a64_cbz_label(_PyJitAsm *a, int rt, int label)
+a64_cbz_label(_PyJitAsm *a, int rt, JitLabel label)
 {
-    if (!a->failed && label >= 0 && label < a->nlabels) {
-        const _PyJitLabel *lbl = &a->labels[label];
-        if (lbl->off != UINT32_MAX && lbl->is_cold == a->in_cold) {
-            int64_t rel = (int64_t)lbl->off - (int64_t)_PyJitAsm_SectionLen(a);
-            if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
-                _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
-                a64_emit32(a, A64_OP_CBZ64 | a64_rd(rt));
-                return;
-            }
+    _PyJitLabel lbl;
+    if (_PyJitAsm_TryBoundLabel(a, label, &lbl) && lbl.is_cold == a->in_cold) {
+        int64_t rel = (int64_t)lbl.off - (int64_t)_PyJitAsm_SectionLen(a);
+        if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
+            _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
+            a64_emit32(a, A64_OP_CBZ64 | a64_rd(rt));
+            return;
         }
     }
     a64_emit32(a, A64_OP_CBNZ64 | (2u << 5) | a64_rd(rt));
@@ -1578,17 +1582,15 @@ a64_cbz_label(_PyJitAsm *a, int rt, int label)
 }
 
 static inline void
-a64_cbnz_label(_PyJitAsm *a, int rt, int label)
+a64_cbnz_label(_PyJitAsm *a, int rt, JitLabel label)
 {
-    if (!a->failed && label >= 0 && label < a->nlabels) {
-        const _PyJitLabel *lbl = &a->labels[label];
-        if (lbl->off != UINT32_MAX && lbl->is_cold == a->in_cold) {
-            int64_t rel = (int64_t)lbl->off - (int64_t)_PyJitAsm_SectionLen(a);
-            if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
-                _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
-                a64_emit32(a, A64_OP_CBNZ64 | a64_rd(rt));
-                return;
-            }
+    _PyJitLabel lbl;
+    if (_PyJitAsm_TryBoundLabel(a, label, &lbl) && lbl.is_cold == a->in_cold) {
+        int64_t rel = (int64_t)lbl.off - (int64_t)_PyJitAsm_SectionLen(a);
+        if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
+            _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
+            a64_emit32(a, A64_OP_CBNZ64 | a64_rd(rt));
+            return;
         }
     }
     a64_emit32(a, A64_OP_CBZ64 | (2u << 5) | a64_rd(rt));
@@ -1596,14 +1598,14 @@ a64_cbnz_label(_PyJitAsm *a, int rt, int label)
 }
 
 static inline void
-a64_cbz32_label(_PyJitAsm *a, int rt, int label)
+a64_cbz32_label(_PyJitAsm *a, int rt, JitLabel label)
 {
     a64_emit32(a, A64_OP_CBNZ32 | (2u << 5) | a64_rd(rt));
     a64_b(a, label);
 }
 
 static inline void
-a64_cbnz32_label(_PyJitAsm *a, int rt, int label)
+a64_cbnz32_label(_PyJitAsm *a, int rt, JitLabel label)
 {
     a64_emit32(a, A64_OP_CBZ32 | (2u << 5) | a64_rd(rt));
     a64_b(a, label);
@@ -1611,7 +1613,7 @@ a64_cbnz32_label(_PyJitAsm *a, int rt, int label)
 
 /* Single-bit test branch to arbitrary label (+-128 MiB safe via TBZ/TBNZ +2; B). */
 static inline void
-a64_tbz_label(_PyJitAsm *a, int rt, int bit, int label)
+a64_tbz_label(_PyJitAsm *a, int rt, int bit, JitLabel label)
 {
     assert(bit >= 0 && bit < 64);
     uint32_t b5 = ((uint32_t)bit >> 5) & 1u;
@@ -1621,7 +1623,7 @@ a64_tbz_label(_PyJitAsm *a, int rt, int bit, int label)
 }
 
 static inline void
-a64_tbnz_label(_PyJitAsm *a, int rt, int bit, int label)
+a64_tbnz_label(_PyJitAsm *a, int rt, int bit, JitLabel label)
 {
     assert(bit >= 0 && bit < 64);
     uint32_t b5 = ((uint32_t)bit >> 5) & 1u;
@@ -1633,7 +1635,7 @@ a64_tbnz_label(_PyJitAsm *a, int rt, int bit, int label)
 /* Conditional branch to arbitrary label (hot or cold, +-128 MiB safe).
  * Emits: B.(!cc) +8; B label. */
 static inline void
-a64_b_cond(_PyJitAsm *a, int cc, int label)
+a64_b_cond(_PyJitAsm *a, int cc, JitLabel label)
 {
     a64_emit32(a, A64_OP_B_COND | (2u << 5) | (uint32_t)((cc ^ 1) & 15));
     a64_b(a, label);
@@ -1651,18 +1653,19 @@ a64_b_cond_abs(_PyJitAsm *a, int cc, const void *target)
 /* Same-section conditional branch to an already-bound backward label (imm19
  * fast path when in range, else B.(!cc)+8; B label). */
 static inline void
-a64_b_cond_short(_PyJitAsm *a, int cc, int label)
+a64_b_cond_short(_PyJitAsm *a, int cc, JitLabel label)
 {
-    if (a->failed || label < 0 || label >= a->nlabels) {
+    if (a->failed || !jit_label_is_valid(label) || label.id >= a->nlabels) {
         assert(a->failed && "invalid label passed to a64_b_cond_short");
         if (!a->failed) {
-            _PyJitAsm_Error(a, "invalid label %d in a64_b_cond_short", label);
+            _PyJitAsm_Error(a, "invalid label %d in a64_b_cond_short",
+                            (int)label.id);
         }
         return;
     }
-    const _PyJitLabel *lbl = &a->labels[label];
-    if (lbl->off != UINT32_MAX && lbl->is_cold == a->in_cold) {
-        int64_t rel = (int64_t)lbl->off - (int64_t)_PyJitAsm_SectionLen(a);
+    _PyJitLabel lbl;
+    if (_PyJitAsm_TryBoundLabel(a, label, &lbl) && lbl.is_cold == a->in_cold) {
+        int64_t rel = (int64_t)lbl.off - (int64_t)_PyJitAsm_SectionLen(a);
         if ((rel & 3) == 0 && rel >= -(1LL << 20) && rel < (1LL << 20)) {
             _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_COND19);
             a64_emit32(a, A64_OP_B_COND | (uint32_t)(cc & 15));
@@ -1674,7 +1677,7 @@ a64_b_cond_short(_PyJitAsm *a, int cc, int label)
 
 /* Load PC-relative address of label into rd using ADRP + ADD (+-4 GiB). */
 static inline void
-a64_adrp_add_label(_PyJitAsm *a, int rd, int label)
+a64_adrp_add_label(_PyJitAsm *a, int rd, JitLabel label)
 {
     a64_mark_gpr(a, rd);
     _PyJitAsm_FixupKind(a, label, 0, _PyJIT_FIXUP_A64_ADRP_ADD);
@@ -1746,8 +1749,8 @@ a64_emit_zero_slot_range(_PyJitAsm *a, int base_reg, int32_t slots_off,
     }
     a64_add_imm(a, A64_SCRATCH0, base_reg, (int64_t)(slots_off + cur * 8));
     a64_add_imm(a, A64_SCRATCH1, base_reg, (int64_t)(slots_off + end_slot * 8));
-    int loop_lbl = _PyJitAsm_Label(a);
-    _PyJitAsm_Bind(a, loop_lbl);
+    JitLabel loop_lbl = _PyJitAsm_NewLabel(a);
+    _PyJitAsm_BindLabel(a, loop_lbl);
     a64_stp64(a, A64_ZR, A64_ZR, A64_SCRATCH0, 0);
     a64_stp64(a, A64_ZR, A64_ZR, A64_SCRATCH0, 16);
     a64_add_imm12(a, A64_SCRATCH0, A64_SCRATCH0, 32, 0);
@@ -1864,6 +1867,10 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
 }
 
 #endif  /* Py_JIT_TARGET_API_TARGET_H */
+
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC poison _PyJitAsm_Byte _PyJitAsm_EmitByte
+#endif
 
 #endif  /* _PY_JIT_SUPPORTED */
 

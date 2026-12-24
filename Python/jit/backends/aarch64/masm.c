@@ -215,8 +215,8 @@ _PyJitA64_EmitStackAlloc(_PyJitAsm *a, uint32_t total_bytes, uint32_t cfa_base,
         a64_mov_rr(a, A64_SCRATCH0, A64_SP);
         a64_cfi(a, _PyJIT_CFI_DEF_CFA, A64_SCRATCH0, cfa_base);
         a64_mov_imm(a, A64_SCRATCH1, (int64_t)full);
-        int loop = _PyJitAsm_Label(a);
-        _PyJitAsm_Bind(a, loop);
+        JitLabel loop = _PyJitAsm_NewLabel(a);
+        _PyJitAsm_BindLabel(a, loop);
         a64_sub_imm(a, A64_SP, A64_SP, (int64_t)A64_STACK_PROBE_PAGE);
         probe_stack(a);
         a64_subs_imm12(a, A64_SCRATCH1, A64_SCRATCH1, 1, 1);
@@ -454,9 +454,9 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
                   "direct tp_dealloc drain check assumes bit 9");
     static_assert(sizeof(((_PyThreadStateImpl *)0)->finalizers.count) == 8,
                   "direct tp_dealloc pending check assumes 64-bit finalizers.count");
-    int c_fallback_lbl = _PyJitAsm_Label(a);
-    int do_direct = _PyJitAsm_Label(a);
-    int done_call = _PyJitAsm_Label(a);
+    JitLabel c_fallback_lbl = _PyJitAsm_NewLabel(a);
+    JitLabel do_direct = _PyJitAsm_NewLabel(a);
+    JitLabel done_call = _PyJitAsm_NewLabel(a);
 
     a64_mov_imm(a, A64_X2, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     a64_load(a, A64_X2, A64_X2, 0, 8, 0);
@@ -479,7 +479,7 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
     a64_cmp_rr(a, A64_X1, A64_X2);
     a64_b_cond(a, A64_CC_LT, c_fallback_lbl);
 
-    _PyJitAsm_Bind(a, do_direct);
+    _PyJitAsm_BindLabel(a, do_direct);
     a64_load(a, A64_X2, obj_reg, (int32_t)offsetof(PyObject, ob_type), 8, 0);
     a64_load(a, A64_X2, A64_X2, (int32_t)offsetof(PyTypeObject, tp_dealloc), 8, 0);
     a64_mov_rr(a, A64_X0, obj_reg);
@@ -499,7 +499,7 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
     }
     a64_b(a, done_call);
 
-    _PyJitAsm_Bind(a, c_fallback_lbl);
+    _PyJitAsm_BindLabel(a, c_fallback_lbl);
     if (fallback_takes_tstate) {
         a64_mov_rr(a, A64_X0, tstate_reg);
         a64_mov_rr(a, A64_X1, obj_reg);
@@ -512,7 +512,7 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
         a64_mov_rr32(a, pending_reg, A64_X0);
     }
 
-    _PyJitAsm_Bind(a, done_call);
+    _PyJitAsm_BindLabel(a, done_call);
 #else
     if (fallback_takes_tstate) {
         a64_mov_rr(a, A64_X0, tstate_reg);
@@ -530,7 +530,7 @@ _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
 
 void
 _PyJitA64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
-                                   int miss_label)
+                                   JitLabel miss_label)
 {
     assert(obj_reg != tstate_reg && obj_reg != A64_X0 && obj_reg != A64_X1 &&
            obj_reg != A64_SCRATCH1 && tstate_reg != A64_X0 &&
@@ -555,8 +555,8 @@ _PyJitA64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
                   (_Py_UNICODE_FL_64 & _Py_UNICODE_FL_MASK) == _Py_UNICODE_FL_64 &&
                   (_Py_UNICODE_FL_48 & _Py_UNICODE_FL_64) == 0,
                   "unicode freelist 48B/64B tags must lie inside mask");
-    int u_try64 = _PyJitAsm_Label(a);
-    int u_push = _PyJitAsm_Label(a);
+    JitLabel u_try64 = _PyJitAsm_NewLabel(a);
+    JitLabel u_push = _PyJitAsm_NewLabel(a);
 
     a64_mov_imm(a, A64_X0, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     a64_load(a, A64_X0, A64_X0, 0, 8, 0);
@@ -575,10 +575,10 @@ _PyJitA64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
     a64_add_imm(a, A64_X0, A64_X0, (int64_t)offsetof(struct _Py_freelists, ascii_48));
     a64_b(a, u_push);
 
-    _PyJitAsm_Bind(a, u_try64);
+    _PyJitAsm_BindLabel(a, u_try64);
     a64_add_imm(a, A64_X0, A64_X0, (int64_t)offsetof(struct _Py_freelists, ascii_64));
 
-    _PyJitAsm_Bind(a, u_push);
+    _PyJitAsm_BindLabel(a, u_push);
     a64_load(a, A64_X1, A64_X0, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
     a64_cmp_imm(a, A64_X1, (int64_t)Py_ascii_short_MAXFREELIST);
     a64_b_cond(a, A64_CC_CS, miss_label);
@@ -593,7 +593,8 @@ _PyJitA64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
 }
 
 void
-_PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
+_PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg,
+                                 JitLabel miss_label)
 {
     assert(tstate_reg != A64_SCRATCH0 && tstate_reg != A64_SCRATCH1 &&
            tstate_reg != A64_X0 && tstate_reg != A64_X1 && tstate_reg != A64_X2);
@@ -612,16 +613,16 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
                   "tuple freelist close assumes 8-byte _Py_freelist.size");
     static_assert(sizeof(PyValue) == 8,
                   "tuple freelist close assumes 8-byte PyValue");
-    int t_try_counted = _PyJitAsm_Label(a);
-    int t_try2 = _PyJitAsm_Label(a);
-    int t_miss_x01 = _PyJitAsm_Label(a);
-    int t_miss_x012 = _PyJitAsm_Label(a);
-    int t1_push = _PyJitAsm_Label(a);
-    int t2_e0_done = _PyJitAsm_Label(a);
-    int t2_e1_done = _PyJitAsm_Label(a);
-    int t2_dec0_done = _PyJitAsm_Label(a);
-    int t2_dec1_done = _PyJitAsm_Label(a);
-    int t_hit = _PyJitAsm_Label(a);
+    JitLabel t_try_counted = _PyJitAsm_NewLabel(a);
+    JitLabel t_try2 = _PyJitAsm_NewLabel(a);
+    JitLabel t_miss_x01 = _PyJitAsm_NewLabel(a);
+    JitLabel t_miss_x012 = _PyJitAsm_NewLabel(a);
+    JitLabel t1_push = _PyJitAsm_NewLabel(a);
+    JitLabel t2_e0_done = _PyJitAsm_NewLabel(a);
+    JitLabel t2_e1_done = _PyJitAsm_NewLabel(a);
+    JitLabel t2_dec0_done = _PyJitAsm_NewLabel(a);
+    JitLabel t2_dec1_done = _PyJitAsm_NewLabel(a);
+    JitLabel t_hit = _PyJitAsm_NewLabel(a);
 
     a64_mov_imm(a, A64_SCRATCH1, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     a64_load(a, A64_SCRATCH1, A64_SCRATCH1, 0, 8, 0);
@@ -653,7 +654,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_b(a, t_hit);
 
     /* Counted 1- and 2-tuples whose elements won't drop to 0 (uncounted GC only). */
-    _PyJitAsm_Bind(a, t_try_counted);
+    _PyJitAsm_BindLabel(a, t_try_counted);
     a64_load(a, A64_SCRATCH1, A64_SCRATCH0, (int32_t)offsetof(PyObject, ob_gc_bits), 1, 0);
     a64_tst_imm(a, A64_SCRATCH1, (uint64_t)_PyGC_BITS_UNCOUNTED);
     a64_b_cond(a, A64_CC_EQ, miss_label);
@@ -679,7 +680,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_b_cond(a, A64_CC_LT, t_miss_x01);
     a64_sub_imm32(a, A64_X1, A64_X1, 1);
     a64_store(a, A64_X1, A64_X0, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t1_push);
+    _PyJitAsm_BindLabel(a, t1_push);
     a64_load(a, A64_X0, A64_SCRATCH1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
     a64_store(a, A64_X0, A64_SCRATCH0, 0, 8);
     a64_store(a, A64_SCRATCH0, A64_SCRATCH1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
@@ -690,7 +691,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_b(a, t_hit);
 
     /* Fast path B: 2-tuple whose elements are uncounted or refcnt >= 2 (>= 3 if same). */
-    _PyJitAsm_Bind(a, t_try2);
+    _PyJitAsm_BindLabel(a, t_try2);
     a64_load(a, A64_SCRATCH1, tstate_reg, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
     a64_add_imm(a, A64_SCRATCH1, A64_SCRATCH1, (int64_t)offsetof(struct _Py_freelists, tuples[1]));
     a64_stp64_pre(a, A64_X0, A64_X1, A64_SP, -16);
@@ -718,7 +719,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_load(a, A64_X2, A64_X0, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
     a64_cmp_imm(a, A64_X2, 2);
     a64_b_cond(a, A64_CC_LT, t_miss_x012);
-    _PyJitAsm_Bind(a, t2_e0_done);
+    _PyJitAsm_BindLabel(a, t2_e0_done);
 
     a64_cbz_label(a, A64_X1, t2_e1_done);
     a64_tst_imm(a, A64_X1, (uint64_t)Py_OWNED_MASK);
@@ -726,7 +727,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_load(a, A64_X2, A64_X1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
     a64_cmp_imm(a, A64_X2, 2);
     a64_b_cond(a, A64_CC_LT, t_miss_x012);
-    _PyJitAsm_Bind(a, t2_e1_done);
+    _PyJitAsm_BindLabel(a, t2_e1_done);
 
     a64_cbz_label(a, A64_X0, t2_dec0_done);
     a64_tst_imm(a, A64_X0, (uint64_t)Py_OWNED_MASK);
@@ -734,7 +735,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_load(a, A64_X2, A64_X0, (int32_t)offsetof(PyObject, ob_refcnt), 4, 0);
     a64_sub_imm32(a, A64_X2, A64_X2, 1);
     a64_store(a, A64_X2, A64_X0, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t2_dec0_done);
+    _PyJitAsm_BindLabel(a, t2_dec0_done);
 
     a64_cbz_label(a, A64_X1, t2_dec1_done);
     a64_tst_imm(a, A64_X1, (uint64_t)Py_OWNED_MASK);
@@ -742,7 +743,7 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_load(a, A64_X2, A64_X1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 0);
     a64_sub_imm32(a, A64_X2, A64_X2, 1);
     a64_store(a, A64_X2, A64_X1, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t2_dec1_done);
+    _PyJitAsm_BindLabel(a, t2_dec1_done);
 
     a64_load(a, A64_X0, A64_SCRATCH1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
     a64_store(a, A64_X0, A64_SCRATCH0, 0, 8);
@@ -754,13 +755,13 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     a64_ldp64_post(a, A64_X0, A64_X1, A64_SP, 16);
     a64_b(a, t_hit);
 
-    _PyJitAsm_Bind(a, t_miss_x012);
+    _PyJitAsm_BindLabel(a, t_miss_x012);
     a64_ldp64_post(a, A64_X2, A64_ZR, A64_SP, 16);
-    _PyJitAsm_Bind(a, t_miss_x01);
+    _PyJitAsm_BindLabel(a, t_miss_x01);
     a64_ldp64_post(a, A64_X0, A64_X1, A64_SP, 16);
     a64_b(a, miss_label);
 
-    _PyJitAsm_Bind(a, t_hit);
+    _PyJitAsm_BindLabel(a, t_hit);
 #else
     a64_b(a, miss_label);
 #endif
@@ -769,24 +770,24 @@ _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
 void
 _PyJitA64_EmitTupleFreelistCloseStub(_PyJitAsm *a)
 {
-    int miss = _PyJitAsm_Label(a);
+    JitLabel miss = _PyJitAsm_NewLabel(a);
     _PyJitA64_EmitTupleFreelistClose(a, A64_PIN_TSTATE, miss);
     a64_mov_imm(a, A64_SCRATCH0, 0);
     a64_ret(a);
-    _PyJitAsm_Bind(a, miss);
+    _PyJitAsm_BindLabel(a, miss);
     a64_ret(a);
 }
 
 void
 _PyJitA64_EmitUnicodeFreelistCloseStub(_PyJitAsm *a)
 {
-    int miss = _PyJitAsm_Label(a);
+    JitLabel miss = _PyJitAsm_NewLabel(a);
     a64_stp64_pre(a, A64_X0, A64_X1, A64_SP, -16);
     _PyJitA64_EmitUnicodeFreelistClose(a, A64_SCRATCH0, A64_PIN_TSTATE, miss);
     a64_ldp64_post(a, A64_X0, A64_X1, A64_SP, 16);
     a64_mov_imm(a, A64_SCRATCH0, 0);
     a64_ret(a);
-    _PyJitAsm_Bind(a, miss);
+    _PyJitAsm_BindLabel(a, miss);
     a64_ldp64_post(a, A64_X0, A64_X1, A64_SP, 16);
     a64_ret(a);
 }

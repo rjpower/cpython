@@ -88,14 +88,15 @@ extern void _PyJitA64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg,
  * in obj_reg using tstate_reg->freelists.  Clobbers X0, X1, NZCV; jumps to
  * miss_label on miss, falls through on push success. */
 extern void _PyJitA64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg,
-                                               int tstate_reg, int miss_label);
+                                               int tstate_reg,
+                                               JitLabel miss_label);
 
 /* Emit leaf-safe tuple freelist push for exact PyTuple_Type in A64_SCRATCH0
  * using tstate_reg->freelists (handles NO_COUNTED_REFS, 1-tuple, and 2-tuple).
  * Preserves all allocatable GPRs (clobbers only A64_SCRATCH1 and NZCV;
  * A64_SCRATCH0 preserved on miss, unchanged on hit). */
 extern void _PyJitA64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg,
-                                             int miss_label);
+                                             JitLabel miss_label);
 
 /* Emit full leaf stubs with ABI: A64_SCRATCH0 = PyObject *op (ob_refcnt == 0),
  * A64_PIN_TSTATE = PyThreadState *tstate; returns A64_SCRATCH0 == 0 on push

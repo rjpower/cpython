@@ -308,7 +308,7 @@ typedef struct _PyJitCodegen {
     uint16_t *uses;
     uint32_t nspills;
     uint32_t loop;
-    int loop_label;
+    JitLabel loop_label;
     _PyTraceExitSite *exits;
     int nexits, exits_cap;
     /* The frame: the registers the prologue saves, the reservation, and
@@ -1028,7 +1028,7 @@ extern void _PyJitTarget_Prologue(_PyJitCodegen *c);
 extern void _PyJitTarget_BeginCold(_PyJitCodegen *c);
 extern void _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc);
 /* An exit's stub: record its number and go to the handler */
-extern void _PyJitTarget_ExitStub(_PyJitCodegen *c, int exit, int handler);
+extern void _PyJitTarget_ExitStub(_PyJitCodegen *c, int exit, JitLabel handler);
 extern void _PyJitTarget_ExitHandler(_PyJitCodegen *c);
 /* The constants the code reads from memory, after the exits */
 extern void _PyJitTarget_Constants(_PyJitCodegen *c);
@@ -1049,28 +1049,34 @@ extern int _PyJitTarget_HasSse41(void);
 /* External entry and internal gate diversion.  Returns 0 on success, -1 if
  * dest_code is out of reach or memory cannot be patched.  The *Unsealed
  * variants write directly into a code block already unsealed by the caller. */
-extern int _PyJitTarget_DivertEntry(void *entry_code, const void *dest_code);
-extern int _PyJitTarget_DivertEntryUnsealed(void *entry_code, const void *dest_code);
-extern int _PyJitTarget_DivertGate(void *gate_code, const void *dest_code);
-extern int _PyJitTarget_DivertGateUnsealed(void *gate_code, const void *dest_code);
+extern int _PyJitTarget_DivertEntry(void *entry_code,
+                                    const void *dest_code) JIT_MUST_USE;
+extern int _PyJitTarget_DivertEntryUnsealed(void *entry_code,
+                                            const void *dest_code) JIT_MUST_USE;
+extern int _PyJitTarget_DivertGate(void *gate_code,
+                                   const void *dest_code) JIT_MUST_USE;
+extern int _PyJitTarget_DivertGateUnsealed(void *gate_code,
+                                           const void *dest_code) JIT_MUST_USE;
 extern int _PyJitTarget_IsEntryDiverted(const void *entry_code, const void *dest_code);
 
 /* Backedge OSR site save, link, and unlink. */
 extern int _PyJitTarget_SaveOsrSite(void *jump_slot, void *gate_slot,
                                     _PyJitPatchSaved *saved);
 extern int _PyJitTarget_LinkOsrSite(void *jump_slot, void *gate_slot,
-                                    void *trampoline, const void *target);
+                                    void *trampoline,
+                                    const void *target) JIT_MUST_USE;
 extern void _PyJitTarget_UnlinkOsrSite(void *jump_slot, void *gate_slot,
                                        const _PyJitPatchSaved *saved);
 extern int _PyJitTarget_TryUnlinkOsrSite(void *jump_slot, void *gate_slot,
                                          const _PyJitPatchSaved *saved);
-extern int _PyJitTarget_BypassOsrGate(void *gate_slot, const void *bypass);
+extern int _PyJitTarget_BypassOsrGate(void *gate_slot,
+                                      const void *bypass) JIT_MUST_USE;
 extern void _PyJitTarget_RestoreOsrGate(void *gate_slot,
                                         const _PyJitPatchSaved *saved);
 
 /* One-shot test entry arming and restoration. */
 extern int _PyJitTarget_ArmTestEntry(void *entry_code, const void *target,
-                                     _PyJitPatchSaved *saved);
+                                     _PyJitPatchSaved *saved) JIT_MUST_USE;
 extern void _PyJitTarget_RestorePatch(void *entry_code,
                                       const _PyJitPatchSaved *saved);
 extern int _PyJitTarget_TryRestorePatch(void *entry_code,

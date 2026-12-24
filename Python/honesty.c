@@ -41,7 +41,7 @@ _PyHonesty_Leave(const _PyHonestyScope *previous)
     current_scope = *previous;
 }
 
-intptr_t
+JitTlsOffset
 _PyHonesty_ThreadOffset(void)
 {
 #if defined(__x86_64__) && defined(__linux__)
@@ -50,11 +50,10 @@ _PyHonesty_ThreadOffset(void)
     char *tp;
     __asm__("movq %%fs:0, %0" : "=r"(tp));
     intptr_t off = (char *)&current_scope - tp;
-    if (off == _PyHonesty_NO_TLS_OFFSET || off == 0 ||
-        off < INT32_MIN || off > INT32_MAX) {
-        return _PyHonesty_NO_TLS_OFFSET;
+    if (off == 0 || off < INT32_MIN || off > INT32_MAX) {
+        return JIT_TLS_OFFSET_NONE;
     }
-    return off;
+    return (JitTlsOffset){(int32_t)off, true};
 #elif defined(__aarch64__) && defined(__linux__)
     /* The thread pointer is tpidr_el0 on Linux AArch64 (ELF Variant I:
      * static TLS lies at positive 8-byte-aligned offsets above TP). */
@@ -62,11 +61,11 @@ _PyHonesty_ThreadOffset(void)
     __asm__("mrs %0, tpidr_el0" : "=r"(tp));
     intptr_t off = (char *)&current_scope - tp;
     if (off <= 0 || off > INT32_MAX) {
-        return _PyHonesty_NO_TLS_OFFSET;
+        return JIT_TLS_OFFSET_NONE;
     }
-    return off;
+    return (JitTlsOffset){(int32_t)off, true};
 #else
-    return _PyHonesty_NO_TLS_OFFSET;
+    return JIT_TLS_OFFSET_NONE;
 #endif
 }
 

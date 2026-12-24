@@ -270,7 +270,7 @@ extern void _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c);
 extern void _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c,
                                           uint16_t slot, _PyJitLoc dst,
                                           uint8_t rep, uint8_t own,
-                                          uint64_t facts, int fail_label);
+                                          uint64_t facts, JitLabel fail_label);
 extern void _PyTraceTarget_EmitExitLink(struct _PyTraceManager *mgr,
                                         _PyCompiledTrace *trace, uint32_t exit,
                                         _PyCodeExec *exec, const void *target);

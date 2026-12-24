@@ -151,8 +151,8 @@ _PyJitX64_EmitStackAlloc(_PyJitAsm *a, uint32_t frame_size, uint32_t above,
         x64_mov_rr(a, R10, RSP);
         x64_cfi(a, _PyJIT_CFI_DEF_CFA, R10, above);
         x64_lea(a, R11, RSP, NO_INDEX, 1, -(int32_t)full);
-        int loop = _PyJitAsm_Label(a);
-        _PyJitAsm_Bind(a, loop);
+        JitLabel loop = _PyJitAsm_NewLabel(a);
+        _PyJitAsm_BindLabel(a, loop);
         x64_sub_imm(a, RSP, (int32_t)X64_STACK_PROBE_PAGE);
         probe_stack(a);
         x64_cmp_rr(a, RSP, R11);
@@ -306,9 +306,9 @@ _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
                   "direct tp_dealloc drain check assumes bit 9");
     static_assert(sizeof(((_PyThreadStateImpl *)0)->finalizers.count) == 8,
                   "direct tp_dealloc pending check assumes 64-bit finalizers.count");
-    int c_fallback_lbl = _PyJitAsm_Label(a);
-    int do_direct = _PyJitAsm_Label(a);
-    int done_call = _PyJitAsm_Label(a);
+    JitLabel c_fallback_lbl = _PyJitAsm_NewLabel(a);
+    JitLabel do_direct = _PyJitAsm_NewLabel(a);
+    JitLabel done_call = _PyJitAsm_NewLabel(a);
 
     x64_mov_imm(a, RAX, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     x64_cmp_mem64_imm8(a, RAX, 0, 0);
@@ -330,7 +330,7 @@ _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
     x64_cmp_rr(a, RAX, RDX);
     x64_jcc(a, CC_L, c_fallback_lbl);
 
-    _PyJitAsm_Bind(a, do_direct);
+    _PyJitAsm_BindLabel(a, do_direct);
     x64_load(a, RAX, obj_reg, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_type), 8, 0);
     x64_load(a, RAX, RAX, NO_INDEX, 1, (int32_t)offsetof(PyTypeObject, tp_dealloc), 8, 0);
     x64_mov_rr(a, RDI, obj_reg);
@@ -353,7 +353,7 @@ _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
     }
     x64_jmp(a, done_call);
 
-    _PyJitAsm_Bind(a, c_fallback_lbl);
+    _PyJitAsm_BindLabel(a, c_fallback_lbl);
     if (fallback_takes_tstate) {
         x64_mov_rr(a, RDI, tstate_reg);
         x64_mov_rr(a, RSI, obj_reg);
@@ -366,7 +366,7 @@ _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
         x64_mov_rr32(a, pending_reg, RAX);
     }
 
-    _PyJitAsm_Bind(a, done_call);
+    _PyJitAsm_BindLabel(a, done_call);
 #else
     if (fallback_takes_tstate) {
         x64_mov_rr(a, RDI, tstate_reg);
@@ -384,7 +384,7 @@ _PyJitX64_EmitDirectDealloc(_PyJitAsm *a, int obj_reg, int tstate_reg,
 
 void
 _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
-                                   int miss_label)
+                                   JitLabel miss_label)
 {
     assert(obj_reg != tstate_reg && obj_reg != RAX && obj_reg != RDX &&
            tstate_reg != RAX && tstate_reg != RDX);
@@ -408,8 +408,8 @@ _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
                   (_Py_UNICODE_FL_64 & _Py_UNICODE_FL_MASK) == _Py_UNICODE_FL_64 &&
                   (_Py_UNICODE_FL_48 & _Py_UNICODE_FL_64) == 0,
                   "unicode freelist 48B/64B tags must lie inside mask");
-    int u_try64 = _PyJitAsm_Label(a);
-    int u_push = _PyJitAsm_Label(a);
+    JitLabel u_try64 = _PyJitAsm_NewLabel(a);
+    JitLabel u_push = _PyJitAsm_NewLabel(a);
 
     x64_mov_imm(a, RAX, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     x64_cmp_mem64_imm8(a, RAX, 0, 0);
@@ -428,10 +428,10 @@ _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
     x64_add_imm(a, RAX, (int32_t)offsetof(struct _Py_freelists, ascii_48));
     x64_jmp(a, u_push);
 
-    _PyJitAsm_Bind(a, u_try64);
+    _PyJitAsm_BindLabel(a, u_try64);
     x64_add_imm(a, RAX, (int32_t)offsetof(struct _Py_freelists, ascii_64));
 
-    _PyJitAsm_Bind(a, u_push);
+    _PyJitAsm_BindLabel(a, u_push);
     x64_load(a, RDX, RAX, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, size), 8, 0);
     x64_cmp_imm(a, RDX, (int32_t)Py_ascii_short_MAXFREELIST);
     x64_jcc(a, CC_AE, miss_label);
@@ -446,7 +446,8 @@ _PyJitX64_EmitUnicodeFreelistClose(_PyJitAsm *a, int obj_reg, int tstate_reg,
 }
 
 void
-_PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
+_PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg,
+                                 JitLabel miss_label)
 {
     assert(tstate_reg != R10 && tstate_reg != R11 && tstate_reg != RAX &&
            tstate_reg != RCX && tstate_reg != RDX);
@@ -465,17 +466,17 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
                   "tuple freelist close assumes 8-byte _Py_freelist.size");
     static_assert(sizeof(PyValue) == 8,
                   "tuple freelist close assumes 8-byte PyValue");
-    int t_try_counted = _PyJitAsm_Label(a);
-    int t_try2 = _PyJitAsm_Label(a);
-    int t_miss_rdx = _PyJitAsm_Label(a);
-    int t_miss_2 = _PyJitAsm_Label(a);
-    int t_miss_3 = _PyJitAsm_Label(a);
-    int t1_push = _PyJitAsm_Label(a);
-    int t2_e0_done = _PyJitAsm_Label(a);
-    int t2_e1_done = _PyJitAsm_Label(a);
-    int t2_dec0_done = _PyJitAsm_Label(a);
-    int t2_dec1_done = _PyJitAsm_Label(a);
-    int t_hit = _PyJitAsm_Label(a);
+    JitLabel t_try_counted = _PyJitAsm_NewLabel(a);
+    JitLabel t_try2 = _PyJitAsm_NewLabel(a);
+    JitLabel t_miss_rdx = _PyJitAsm_NewLabel(a);
+    JitLabel t_miss_2 = _PyJitAsm_NewLabel(a);
+    JitLabel t_miss_3 = _PyJitAsm_NewLabel(a);
+    JitLabel t1_push = _PyJitAsm_NewLabel(a);
+    JitLabel t2_e0_done = _PyJitAsm_NewLabel(a);
+    JitLabel t2_e1_done = _PyJitAsm_NewLabel(a);
+    JitLabel t2_dec0_done = _PyJitAsm_NewLabel(a);
+    JitLabel t2_dec1_done = _PyJitAsm_NewLabel(a);
+    JitLabel t_hit = _PyJitAsm_NewLabel(a);
 
     x64_mov_imm(a, R11, (int64_t)(uintptr_t)&_PyRuntime.ref_tracer.tracer_func);
     x64_cmp_mem64_imm8(a, R11, 0, 0);
@@ -509,7 +510,7 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     /* Dispatch counted 1- and 2-tuples whose elements won't drop to 0.
      * Only recycle uncounted tuples inline; tracked/counted tuples need
      * generations[0].count-- in tuple_dealloc before entering the freelist. */
-    _PyJitAsm_Bind(a, t_try_counted);
+    _PyJitAsm_BindLabel(a, t_try_counted);
     x64_load(a, R11, R10, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_gc_bits), 1, 0);
     x64_test_imm32(a, R11, (int32_t)_PyGC_BITS_UNCOUNTED);
     x64_jcc(a, CC_E, miss_label);
@@ -537,7 +538,7 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     x64_cmp_imm(a, RDX, 2);
     x64_jcc(a, CC_L, t_miss_2);
     x64_dec_mem(a, RAX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t1_push);
+    _PyJitAsm_BindLabel(a, t1_push);
     x64_load(a, RAX, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8, 0);
     x64_store(a, RAX, R10, NO_INDEX, 1, 0, 8);
     x64_store(a, R10, R11, NO_INDEX, 1, (int32_t)offsetof(struct _Py_freelist, freelist), 8);
@@ -548,7 +549,7 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
 
     /* Fast path B: 2-tuple whose elements are uncounted or refcnt >= 2
      * (or >= 3 if elem0 == elem1). */
-    _PyJitAsm_Bind(a, t_try2);
+    _PyJitAsm_BindLabel(a, t_try2);
     x64_load(a, R11, tstate_reg, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
     x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, tuples[1]));
     x64_push(a, RDX);
@@ -579,7 +580,7 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     x64_load(a, R11, RAX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
     x64_cmp_imm(a, R11, 2);
     x64_jcc(a, CC_L, t_miss_3);
-    _PyJitAsm_Bind(a, t2_e0_done);
+    _PyJitAsm_BindLabel(a, t2_e0_done);
 
     x64_test_rr(a, RDX, RDX);
     x64_jcc(a, CC_E, t2_e1_done);
@@ -588,21 +589,21 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     x64_load(a, R11, RDX, NO_INDEX, 1, (int32_t)offsetof(PyObject, ob_refcnt), 4, 1);
     x64_cmp_imm(a, R11, 2);
     x64_jcc(a, CC_L, t_miss_3);
-    _PyJitAsm_Bind(a, t2_e1_done);
+    _PyJitAsm_BindLabel(a, t2_e1_done);
 
     x64_test_rr(a, RAX, RAX);
     x64_jcc(a, CC_E, t2_dec0_done);
     x64_test_rr(a, RAX, RCX);
     x64_jcc(a, CC_NE, t2_dec0_done);
     x64_dec_mem(a, RAX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t2_dec0_done);
+    _PyJitAsm_BindLabel(a, t2_dec0_done);
 
     x64_test_rr(a, RDX, RDX);
     x64_jcc(a, CC_E, t2_dec1_done);
     x64_test_rr(a, RDX, RCX);
     x64_jcc(a, CC_NE, t2_dec1_done);
     x64_dec_mem(a, RDX, (int32_t)offsetof(PyObject, ob_refcnt), 4);
-    _PyJitAsm_Bind(a, t2_dec1_done);
+    _PyJitAsm_BindLabel(a, t2_dec1_done);
 
     x64_load(a, R11, tstate_reg, NO_INDEX, 1, (int32_t)offsetof(PyThreadState, freelists), 8, 0);
     x64_add_imm(a, R11, (int32_t)offsetof(struct _Py_freelists, tuples[1]));
@@ -615,15 +616,15 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
     x64_pop(a, RDX);
     x64_jmp(a, t_hit);
 
-    _PyJitAsm_Bind(a, t_miss_3);
+    _PyJitAsm_BindLabel(a, t_miss_3);
     x64_pop(a, RCX);
-    _PyJitAsm_Bind(a, t_miss_2);
+    _PyJitAsm_BindLabel(a, t_miss_2);
     x64_pop(a, RAX);
-    _PyJitAsm_Bind(a, t_miss_rdx);
+    _PyJitAsm_BindLabel(a, t_miss_rdx);
     x64_pop(a, RDX);
     x64_jmp(a, miss_label);
 
-    _PyJitAsm_Bind(a, t_hit);
+    _PyJitAsm_BindLabel(a, t_hit);
 #else
     x64_jmp(a, miss_label);
 #endif
@@ -632,18 +633,18 @@ _PyJitX64_EmitTupleFreelistClose(_PyJitAsm *a, int tstate_reg, int miss_label)
 void
 _PyJitX64_EmitTupleFreelistCloseStub(_PyJitAsm *a)
 {
-    int miss = _PyJitAsm_Label(a);
+    JitLabel miss = _PyJitAsm_NewLabel(a);
     _PyJitX64_EmitTupleFreelistClose(a, X64_PIN_TSTATE, miss);
     x64_xor_rr32(a, R10, R10);
     x64_ret(a);
-    _PyJitAsm_Bind(a, miss);
+    _PyJitAsm_BindLabel(a, miss);
     x64_ret(a);
 }
 
 void
 _PyJitX64_EmitUnicodeFreelistCloseStub(_PyJitAsm *a)
 {
-    int miss = _PyJitAsm_Label(a);
+    JitLabel miss = _PyJitAsm_NewLabel(a);
     x64_push(a, RAX);
     x64_push(a, RDX);
     _PyJitX64_EmitUnicodeFreelistClose(a, R10, X64_PIN_TSTATE, miss);
@@ -651,7 +652,7 @@ _PyJitX64_EmitUnicodeFreelistCloseStub(_PyJitAsm *a)
     x64_pop(a, RAX);
     x64_xor_rr32(a, R10, R10);
     x64_ret(a);
-    _PyJitAsm_Bind(a, miss);
+    _PyJitAsm_BindLabel(a, miss);
     x64_pop(a, RDX);
     x64_pop(a, RAX);
     x64_ret(a);

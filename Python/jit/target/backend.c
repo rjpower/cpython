@@ -433,14 +433,14 @@ lower_call(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         else {
             /* The tests but the last go to the drop when they fail, the
              * last over it when it holds */
-            int hit = _PyJitAsm_Label(&c->a);
-            int miss = _PyJitAsm_Label(&c->a);
+            JitLabel hit = _PyJitAsm_NewLabel(&c->a);
+            JitLabel miss = _PyJitAsm_NewLabel(&c->a);
             for (int t = 0; t < o->ntests; t++) {
                 int last = t == o->ntests - 1;
                 _PyJitTarget_Test(c, &o->tests[t], parts[o->tests[t].part], (int)ncase,
-                                    last, last ? hit : miss);
+                                    last, (last ? hit : miss).id);
             }
-            _PyJitAsm_Bind(&c->a, miss);
+            _PyJitAsm_BindLabel(&c->a, miss);
             _PyJitLoc r0 = parts[_PyTRACE_PART_R0], r1 = parts[_PyTRACE_PART_R1];
             _PyTraceCallArg drop[5] = {
                 {_PyTRACE_SRC_IMM, {0}, 0},
@@ -461,7 +461,7 @@ lower_call(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 return;
             }
             _PyJitTarget_Jump(c, exit);
-            _PyJitAsm_Bind(&c->a, hit);
+            _PyJitAsm_BindLabel(&c->a, hit);
         }
     }
     if (!_PyJitCodegen_HasResult(ins)) {
@@ -670,12 +670,12 @@ outgoing_area(_PyJitCodegen *c)
 static void
 emit_exits(_PyJitCodegen *c)
 {
-    int handler = _PyJitAsm_Label(&c->a);
+    JitLabel handler = _PyJitAsm_NewLabel(&c->a);
     for (int e = 0; e < c->nexits; e++) {
-        _PyJitAsm_Bind(&c->a, c->exits[e].label);
+        _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(c->exits[e].label));
         _PyJitTarget_ExitStub(c, e, handler);
     }
-    _PyJitAsm_Bind(&c->a, handler);
+    _PyJitAsm_BindLabel(&c->a, handler);
     _PyJitTarget_ExitHandler(c);
 }
 
@@ -1738,11 +1738,11 @@ build_reentry_plan(_PyJitCodegen *c, uint32_t anchor, reentry_plan *plan)
 
 static void
 emit_loop_reentry(_PyJitCodegen *c, const reentry_plan *plan,
-                  int after_prologue_label, int *reentry_label_out)
+                  JitLabel after_prologue_label, JitLabel *reentry_label_out)
 {
     assert(plan->eligible);
-    int label = _PyJitAsm_Label(&c->a);
-    _PyJitAsm_Bind(&c->a, label);
+    JitLabel label = _PyJitAsm_NewLabel(&c->a);
+    _PyJitAsm_BindLabel(&c->a, label);
     _PyTraceTarget_ReentryPrologue(c);
     _PyJitAsm_InvalidateCache(&c->a);
     _PyJitCodegen_ClearScratchCache(c);
@@ -1772,7 +1772,7 @@ emit_loop_reentry(_PyJitCodegen *c, const reentry_plan *plan,
     }
     if (!c->a.failed) {
         _PyJitCodegen_EmitLoopConsts(c);
-        _PyJitTarget_Jump(c, c->loop_label);
+        _PyJitTarget_Jump(c, c->loop_label.id);
         *reentry_label_out = label;
     }
 }
@@ -1780,7 +1780,7 @@ emit_loop_reentry(_PyJitCodegen *c, const reentry_plan *plan,
 /* Place the hot and cold code into separate pools, resolve jumps, and
  * register heap .eh_frame unwind metadata */
 static int
-place(_PyJitCodegen *c, int reentry_label)
+place(_PyJitCodegen *c, JitLabel reentry_label)
 {
     _PyCompiledTrace *t = c->trace;
     _PyJitPlaceOpts opts = {
@@ -1795,12 +1795,13 @@ place(_PyJitCodegen *c, int reentry_label)
     if (!c->kernel) {
         for (int e = 0; e < c->nexits; e++) {
             t->exits[e].stub = _PyJitAsm_LabelAddr(
-                &c->a, c->exits[e].label, t->code.start, t->cold_code.start);
+                &c->a, jit_label_from_raw(c->exits[e].label),
+                t->code.start, t->cold_code.start);
         }
     }
     t->code_len = c->a.len;
     t->base.entry = base;
-    if (reentry_label >= 0) {
+    if (jit_label_is_valid(reentry_label)) {
         t->base.loop_reentry = _PyJitAsm_LabelAddr(
             &c->a, reentry_label, t->code.start, t->cold_code.start);
     }
@@ -1840,7 +1841,7 @@ init_trace_pinned_regs(_PyJitCodegen *c)
 static void
 emit_trace_body_and_cold(_PyJitCodegen *c, const _PyJitIR *ir,
                          const reentry_plan *rplan, JitAnnotBuilder *annot,
-                         int *out_reentry_label)
+                         JitLabel *out_reentry_label)
 {
     uint32_t n = ir->nins;
     uint32_t pro_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c->a) : 0;
@@ -1850,9 +1851,9 @@ emit_trace_body_and_cold(_PyJitCodegen *c, const _PyJitIR *ir,
                              JIT_LOC_NONE, UINT16_MAX, -1,
                              (uint8_t)JIT_SPAN_PROLOGUE);
     }
-    int after_prologue = _PyJitAsm_Label(&c->a);
+    JitLabel after_prologue = _PyJitAsm_NewLabel(&c->a);
     if (rplan->eligible) {
-        _PyJitAsm_Bind(&c->a, after_prologue);
+        _PyJitAsm_BindLabel(&c->a, after_prologue);
     }
     for (uint32_t k = 0; k < n && !c->a.failed; k++) {
         uint32_t off0 = annot != NULL ? _PyJitAsm_SectionLen(&c->a) : 0;
@@ -1874,7 +1875,7 @@ emit_trace_body_and_cold(_PyJitCodegen *c, const _PyJitIR *ir,
     if (!c->a.failed && c->loop != UINT32_MAX) {
         uint32_t edge_off0 = annot != NULL ? _PyJitAsm_SectionLen(&c->a) : 0;
         _PyJitCodegen_MovesToPhis(c, 1);
-        _PyJitTarget_Jump(c, c->loop_label);
+        _PyJitTarget_Jump(c, c->loop_label.id);
         if (annot != NULL) {
             JitLocId edge_loc = (ir->locs != NULL && n > 0)
                 ? ir->locs[n - 1] : JIT_LOC_NONE;
@@ -1946,6 +1947,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
         .ir = ir, .kernel = ir->kernel, .stress = stress,
         .owned_mask_label = -1,
         .loop = UINT32_MAX,
+        .loop_label = JIT_LABEL_NONE,
         .fused_value = _PyJIT_NO_REF, .fuse_want = _PyJIT_NO_REF,
         .linear_fuse = 1,
     };
@@ -2007,7 +2009,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
             _PyJitAsm_Error(&c.a, "the frame is %u bytes, over %d", above + fsize,
                             MAX_FRAME);
         }
-        c.loop_label = _PyJitAsm_Label(&c.a);
+        c.loop_label = _PyJitAsm_NewLabel(&c.a);
     }
     int max_exits = 0;
     size_t exits_bytes = 0;
@@ -2092,7 +2094,7 @@ _PyTrace_Compile(const _PyJitIR *ir, PyCodeObject *root, uint32_t anchor)
         }
     }
     reentry_plan rplan = {0};
-    int reentry_label = -1;
+    JitLabel reentry_label = JIT_LABEL_NONE;
     if (!c.a.failed) {
         if (c.loop != UINT32_MAX) {
             build_reentry_plan(&c, anchor, &rplan);

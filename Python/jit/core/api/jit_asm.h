@@ -26,12 +26,41 @@ extern "C" {
 #include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
 #include "jit_zone.h"               // _PyJitZone
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #ifdef _PY_JIT_SUPPORTED
 
 #define _PyJIT_ASM_NCLASSES 2
+
+/* Strong handle for an assembler label; id < 0 indicates an invalid/OOM label. */
+typedef struct {
+    int32_t id;
+} JitLabel;
+static_assert(sizeof(JitLabel) == sizeof(int32_t),
+              "JitLabel must have zero ABI overhead over int32_t");
+
+#define JIT_LABEL_NONE ((JitLabel){-1})
+
+static inline bool
+jit_label_is_valid(JitLabel label)
+{
+    return label.id >= 0;
+}
+
+static inline bool
+jit_label_eq(JitLabel a, JitLabel b)
+{
+    return a.id == b.id;
+}
+
+/* Wrap a legacy raw int label index at transitional Method-JIT boundaries. */
+static inline JitLabel
+jit_label_from_raw(int id)
+{
+    return (JitLabel){(int32_t)id};
+}
 
 /* A bound label offset within either the hot or cold code section. */
 typedef struct {
@@ -54,7 +83,7 @@ enum {
  * target, resolved at placement (_PyJitTarget_PatchFixup). */
 typedef struct {
     uint32_t at;            // section-relative offset of the field/instruction
-    int32_t label;          // >= 0: a label index; < 0: absolute target
+    JitLabel label;         // valid label handle, or JIT_LABEL_NONE for absolute target
     uintptr_t target;
     uint8_t is_cold;        // 0 = hot section, 1 = cold section
     uint8_t kind;           // _PyJIT_FIXUP_*
@@ -130,11 +159,14 @@ typedef struct {
 extern void _PyJitAsm_Error(_PyJitAsm *a, const char *format, ...);
 extern int _PyJitAsm_Grow(_PyJitAsm *a, void **items, int *cap, int len,
                           size_t size);
-extern void _PyJitAsm_GrowCode(_PyJitAsm *a);
 extern void _PyJitAsm_BeginCold(_PyJitAsm *a);
-extern int _PyJitAsm_Label(_PyJitAsm *a);
-extern void _PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target);
-extern void _PyJitAsm_FixupKind(_PyJitAsm *a, int label, uintptr_t target,
+extern JitLabel _PyJitAsm_NewLabel(_PyJitAsm *a);
+extern void _PyJitAsm_BindLabel(_PyJitAsm *a, JitLabel label);
+extern void _PyJitAsm_AliasLabel(_PyJitAsm *a, JitLabel dst, JitLabel src);
+extern uint8_t *_PyJitAsm_LabelAddr(const _PyJitAsm *a, JitLabel label,
+                                    uint8_t *hot_base, uint8_t *cold_base);
+extern void _PyJitAsm_Fixup(_PyJitAsm *a, JitLabel label, uintptr_t target);
+extern void _PyJitAsm_FixupKind(_PyJitAsm *a, JitLabel label, uintptr_t target,
                                 uint8_t kind);
 extern void _PyJitAsm_Cfi(_PyJitAsm *a, uint8_t op, uint8_t cls, uint8_t reg,
                           uint32_t value);
@@ -167,70 +199,21 @@ _PyJitAsm_ResolveOffset(uint32_t off, uint32_t hot_len,
     return off < hot_len ? (hot_base + off) : (cold_base + (off - hot_len));
 }
 
-/* Invalid label sentinel returned by _PyJitAsm_Label() on OOM. */
+/* Invalid raw-int label sentinel for legacy callers; prefer JIT_LABEL_NONE. */
 #define _PyJIT_NO_LABEL (-1)
 
-static inline uint8_t *
-_PyJitAsm_LabelAddr(const _PyJitAsm *a, int label,
-                    uint8_t *hot_base, uint8_t *cold_base)
+/* Transitional int-label shims for Method codegen; prefer _PyJitAsm_NewLabel()
+ * and _PyJitAsm_BindLabel() with strong JitLabel handles in all new code. */
+static inline int
+_PyJitAsm_Label(_PyJitAsm *a)
 {
-    if (a->failed || label < 0 || label >= a->nlabels) {
-        assert(a->failed && "invalid label passed to _PyJitAsm_LabelAddr");
-        return NULL;
-    }
-    const _PyJitLabel *lbl = &a->labels[label];
-    return (lbl->is_cold ? cold_base : hot_base) + lbl->off;
-}
-
-static inline void
-_PyJitAsm_Byte(_PyJitAsm *a, uint8_t b)
-{
-    if (a->len == a->cap) {
-        _PyJitAsm_GrowCode(a);
-        if (a->len == a->cap) {
-            return;
-        }
-    }
-    a->code[a->len++] = b;
-}
-
-static inline void
-_PyJitAsm_Bytes(_PyJitAsm *a, const uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n; i++) {
-        _PyJitAsm_Byte(a, p[i]);
-    }
-}
-
-static inline void
-_PyJitAsm_Emit32(_PyJitAsm *a, uint32_t v)
-{
-    for (int i = 0; i < 4; i++) {
-        _PyJitAsm_Byte(a, (uint8_t)(v >> (8 * i)));
-    }
-}
-
-static inline void
-_PyJitAsm_Emit64(_PyJitAsm *a, uint64_t v)
-{
-    for (int i = 0; i < 8; i++) {
-        _PyJitAsm_Byte(a, (uint8_t)(v >> (8 * i)));
-    }
+    return (int)_PyJitAsm_NewLabel(a).id;
 }
 
 static inline void
 _PyJitAsm_Bind(_PyJitAsm *a, int label)
 {
-    if (a->failed || label < 0 || label >= a->nlabels) {
-        /* V52: out-of-range label when !a->failed is an assembler bug. */
-        assert(a->failed && "invalid label passed to _PyJitAsm_Bind");
-        if (!a->failed) {
-            _PyJitAsm_Error(a, "invalid label %d in bind", label);
-        }
-        return;
-    }
-    a->labels[label] = (_PyJitLabel){_PyJitAsm_SectionLen(a), a->in_cold};
-    a->target_cache.has_const_base = 0;
+    _PyJitAsm_BindLabel(a, jit_label_from_raw(label));
 }
 
 static inline void

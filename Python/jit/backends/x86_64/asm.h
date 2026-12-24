@@ -14,6 +14,9 @@
 #ifdef _PY_JIT_SUPPORTED
 
 #include "jit_asm.h"
+#define PYJIT_ALLOW_ASM_IMPL
+#include "asm_impl.h"
+#undef PYJIT_ALLOW_ASM_IMPL
 
 /* ---- Registers, condition codes, and typed opcode enums ---- */
 
@@ -93,8 +96,16 @@ x64_wrote(_PyJitAsm *a, int cls, int r)
 #define X64_WROTE(a, r)   x64_wrote((a), 0, (r))
 #define X64_WROTE_X(a, x) x64_wrote((a), 1, (x))
 
+/* Private byte emitter confined strictly to this encoding header (poisoned
+ * at end of file so backend .c TUs cannot emit raw bytes). */
 static inline void
-x64_rel32_to(_PyJitAsm *a, int label, uintptr_t target)
+_PyJitAsm_Byte(_PyJitAsm *a, uint8_t b)
+{
+    _PyJitAsm_EmitByte(a, b);
+}
+
+static inline void
+x64_rel32_to(_PyJitAsm *a, JitLabel label, uintptr_t target)
 {
     _PyJitAsm_Fixup(a, label, target);
     _PyJitAsm_Emit32(a, 0);
@@ -250,7 +261,7 @@ x64_enc_sse_mem(_PyJitAsm *a, uint8_t prefix, uint8_t opcode, int reg, int base,
 }
 
 static inline void
-x64_enc_sd_rip_label(_PyJitAsm *a, uint8_t opcode, int x, int label)
+x64_enc_sd_rip_label(_PyJitAsm *a, uint8_t opcode, int x, JitLabel label)
 {
     X64_WROTE_X(a, x);
     _PyJitAsm_Byte(a, 0xF2);
@@ -442,7 +453,7 @@ x64_lea(_PyJitAsm *a, int dst, int base, int index, int scale, int32_t disp)
 
 /* lea dst, [rip + label] */
 static inline void
-x64_lea_rip_label(_PyJitAsm *a, int dst, int label)
+x64_lea_rip_label(_PyJitAsm *a, int dst, JitLabel label)
 {
     X64_WROTE(a, dst);
     x64_enc_rex(a, 1, dst, 0, 0, 0);
@@ -815,7 +826,7 @@ x64_test_mem64_imm32(_PyJitAsm *a, int base, int32_t disp, int32_t imm)
 
 /* test qword [rip + label], reg (7 bytes, 0 scratch regs clobbered) */
 static inline void
-x64_test_r64_rip_label(_PyJitAsm *a, int reg, int label)
+x64_test_r64_rip_label(_PyJitAsm *a, int reg, JitLabel label)
 {
     x64_enc_rex(a, 1, reg, 0, 0, 0);
     _PyJitAsm_Byte(a, 0x85);
@@ -826,7 +837,7 @@ x64_test_r64_rip_label(_PyJitAsm *a, int reg, int label)
 /* ALU reg, qword [rip + label] (7 bytes, 0 scratch regs clobbered):
  * add=0x03, or=0x0B, sub=0x2B, cmp=0x3B */
 static inline void
-x64_alu_r64_rip_label(_PyJitAsm *a, uint8_t opcode, int reg, int label)
+x64_alu_r64_rip_label(_PyJitAsm *a, uint8_t opcode, int reg, JitLabel label)
 {
     if (opcode != 0x3B) {
         X64_WROTE(a, reg);
@@ -837,10 +848,10 @@ x64_alu_r64_rip_label(_PyJitAsm *a, uint8_t opcode, int reg, int label)
     x64_rel32_to(a, label, 0);
 }
 
-static inline void x64_add_r64_rip_label(_PyJitAsm *a, int reg, int label) { x64_alu_r64_rip_label(a, 0x03, reg, label); }
-static inline void x64_or_r64_rip_label(_PyJitAsm *a, int reg, int label)  { x64_alu_r64_rip_label(a, 0x0B, reg, label); }
-static inline void x64_sub_r64_rip_label(_PyJitAsm *a, int reg, int label) { x64_alu_r64_rip_label(a, 0x2B, reg, label); }
-static inline void x64_cmp_r64_rip_label(_PyJitAsm *a, int reg, int label) { x64_alu_r64_rip_label(a, 0x3B, reg, label); }
+static inline void x64_add_r64_rip_label(_PyJitAsm *a, int reg, JitLabel label) { x64_alu_r64_rip_label(a, 0x03, reg, label); }
+static inline void x64_or_r64_rip_label(_PyJitAsm *a, int reg, JitLabel label)  { x64_alu_r64_rip_label(a, 0x0B, reg, label); }
+static inline void x64_sub_r64_rip_label(_PyJitAsm *a, int reg, JitLabel label) { x64_alu_r64_rip_label(a, 0x2B, reg, label); }
+static inline void x64_cmp_r64_rip_label(_PyJitAsm *a, int reg, JitLabel label) { x64_alu_r64_rip_label(a, 0x3B, reg, label); }
 
 /* or qword [base + disp], imm8 (used for stack guard-page probing) */
 static inline void
@@ -937,7 +948,7 @@ x64_inc_rip_mem32(_PyJitAsm *a, const void *target)
 {
     _PyJitAsm_Byte(a, 0xFF);
     _PyJitAsm_Byte(a, 0x05);
-    x64_rel32_to(a, -1, (uintptr_t)target);
+    x64_rel32_to(a, JIT_LABEL_NONE, (uintptr_t)target);
 }
 
 /* ---- Typed x86-64 Conditionals, Branches & Control ---- */
@@ -979,7 +990,7 @@ x64_setcc_byte(_PyJitAsm *a, int cc, int dst)
 }
 
 static inline void
-x64_jcc(_PyJitAsm *a, int cc, int label)
+x64_jcc(_PyJitAsm *a, int cc, JitLabel label)
 {
     _PyJitAsm_Byte(a, 0x0F);
     _PyJitAsm_Byte(a, (uint8_t)(0x80 | cc));
@@ -987,7 +998,7 @@ x64_jcc(_PyJitAsm *a, int cc, int label)
 }
 
 static inline void
-x64_jmp(_PyJitAsm *a, int label)
+x64_jmp(_PyJitAsm *a, JitLabel label)
 {
     _PyJitAsm_Byte(a, 0xE9);
     x64_rel32_to(a, label, 0);
@@ -1030,7 +1041,7 @@ x64_patch_short_fwd(_PyJitAsm *a, uint32_t at)
 
 /* Intra-unit 5-byte relative call to an assembler label. */
 static inline void
-x64_call_rel32_label(_PyJitAsm *a, int label)
+x64_call_rel32_label(_PyJitAsm *a, JitLabel label)
 {
     a->target_cache.has_const_base = 0;
     _PyJitAsm_Byte(a, 0xE8);
@@ -1042,7 +1053,7 @@ x64_call_abs(_PyJitAsm *a, const void *target)
 {
     a->target_cache.has_const_base = 0;
     _PyJitAsm_Byte(a, 0xE8);
-    x64_rel32_to(a, -1, (uintptr_t)target);
+    x64_rel32_to(a, JIT_LABEL_NONE, (uintptr_t)target);
 }
 
 /* Indirect call through a 64-bit GPR: call r64 (FF /2). */
@@ -1059,7 +1070,7 @@ static inline void
 x64_jmp_abs(_PyJitAsm *a, const void *target)
 {
     _PyJitAsm_Byte(a, 0xE9);
-    x64_rel32_to(a, -1, (uintptr_t)target);
+    x64_rel32_to(a, JIT_LABEL_NONE, (uintptr_t)target);
 }
 
 /* Emit jmp rel32 to target and return the byte offset of the rel32 field. */
@@ -1068,7 +1079,7 @@ x64_jmp_abs_site(_PyJitAsm *a, const void *target)
 {
     _PyJitAsm_Byte(a, 0xE9);
     uint32_t off = a->len;
-    x64_rel32_to(a, -1, (uintptr_t)target);
+    x64_rel32_to(a, JIT_LABEL_NONE, (uintptr_t)target);
     return off;
 }
 
@@ -1077,7 +1088,7 @@ x64_jcc_abs(_PyJitAsm *a, int cc, const void *target)
 {
     _PyJitAsm_Byte(a, 0x0F);
     _PyJitAsm_Byte(a, (uint8_t)(0x80 | cc));
-    x64_rel32_to(a, -1, (uintptr_t)target);
+    x64_rel32_to(a, JIT_LABEL_NONE, (uintptr_t)target);
 }
 
 static inline void
@@ -1157,7 +1168,7 @@ x64_movsd_rr(_PyJitAsm *a, int dst_xmm, int src_xmm)
 }
 
 static inline void
-x64_movsd_rip_label(_PyJitAsm *a, int dst_xmm, int label)
+x64_movsd_rip_label(_PyJitAsm *a, int dst_xmm, JitLabel label)
 {
     x64_enc_sd_rip_label(a, 0x10, dst_xmm, label);
 }
@@ -1262,7 +1273,7 @@ x64_sd_mem(_PyJitAsm *a, X64SdOp op, int dst_xmm, int base, int32_t disp)
 }
 
 static inline void
-x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, int label)
+x64_sd_rip_label(_PyJitAsm *a, X64SdOp op, int dst_xmm, JitLabel label)
 {
     x64_enc_sd_rip_label(a, x64_enc_sd_opcode(op), dst_xmm, label);
 }
@@ -1322,8 +1333,8 @@ x64_emit_zero_slot_range(_PyJitAsm *a, int base_reg, int32_t slots_off,
     else {
         x64_lea(a, R10, base_reg, NO_INDEX, 1, slots_off + end_slot * 8);
     }
-    int loop_lbl = _PyJitAsm_Label(a);
-    _PyJitAsm_Bind(a, loop_lbl);
+    JitLabel loop_lbl = _PyJitAsm_NewLabel(a);
+    _PyJitAsm_BindLabel(a, loop_lbl);
     x64_movupd_store(a, XMM_SCRATCH_A, R11, 0);
     x64_movupd_store(a, XMM_SCRATCH_A, R11, 16);
     x64_add_imm(a, R11, 32);
@@ -1360,13 +1371,13 @@ test_part(_PyJitCodegen *c, const _PyTraceCPart *p)
     x64_test_r_width(&c->a, p->at.reg, p->width);
 }
 
-static inline int
+static inline JitLabel
 const_pool_label(_PyJitCodegen *c, uint16_t index)
 {
     if (c->const_label[index] < 0) {
-        c->const_label[index] = _PyJitAsm_Label(&c->a);
+        c->const_label[index] = _PyJitAsm_NewLabel(&c->a).id;
     }
-    return c->const_label[index];
+    return jit_label_from_raw(c->const_label[index]);
 }
 
 static inline void
@@ -1465,6 +1476,10 @@ def_done(_PyJitCodegen *c, _PyJitRef k, int reg)
 }
 
 #endif  /* Py_JIT_TARGET_API_TARGET_H */
+
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC poison _PyJitAsm_Byte _PyJitAsm_EmitByte
+#endif
 
 #endif  /* _PY_JIT_SUPPORTED */
 

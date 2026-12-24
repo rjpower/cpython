@@ -25,6 +25,16 @@ extern "C" {
 
 #include "Python.h"
 
+/* Enforce return-value checking at compile time (GCC rejects even (void)
+ * casts under -Werror=unused-result). */
+#ifndef JIT_MUST_USE
+#  if defined(__GNUC__) || defined(__clang__)
+#    define JIT_MUST_USE __attribute__((warn_unused_result))
+#  else
+#    define JIT_MUST_USE
+#  endif
+#endif
+
 /* A compilation's memory has one lifetime, from the closed log to the
    installed trace: the log compiler's two walks, the emitter, the passes and
    their analyses, the verifier and the backend's scratch allocate from its

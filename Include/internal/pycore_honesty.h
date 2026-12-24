@@ -21,6 +21,7 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The events a scope forbids */
@@ -49,15 +50,20 @@ PyAPI_FUNC(_PyHonestyScope) _PyHonesty_Narrow(uint8_t forbid, const char *name);
 PyAPI_FUNC(void) _PyHonesty_Leave(const _PyHonestyScope *previous);
 /* Abort when the current scope forbids event; site names where it happened */
 PyAPI_FUNC(void) _PyHonesty_Check(uint8_t event, const char *site);
-/* Sentinel returned by _PyHonesty_ThreadOffset() when direct TLS addressing
- * is unsupported on the current platform (e.g. Darwin). */
-#define _PyHonesty_NO_TLS_OFFSET ((intptr_t)-1)
+/* Direct static-TLS offset of _PyHonestyScope from the thread pointer.
+ * Always check .valid rather than comparing .offset against 0 or -1. */
+typedef struct {
+    int32_t offset;
+    bool valid;
+} JitTlsOffset;
+
+#define JIT_TLS_OFFSET_NONE ((JitTlsOffset){0, false})
 
 /* The current scope's offset from the thread pointer, the same in every
  * thread (static TLS): a trace sets the scope of its calls by TP-relative
  * moves, as a call to _PyHonesty_Enter would clobber the call's arguments.
- * Returns _PyHonesty_NO_TLS_OFFSET (-1) when unsupported. */
-PyAPI_FUNC(intptr_t) _PyHonesty_ThreadOffset(void);
+ * Returns JIT_TLS_OFFSET_NONE (.valid == false) when unsupported. */
+PyAPI_FUNC(JitTlsOffset) _PyHonesty_ThreadOffset(void);
 
 /* Call an extern under its scope.  EXPR is the call expression, which may
  * be void; scopes nest, as an extern that runs Python enters arms that

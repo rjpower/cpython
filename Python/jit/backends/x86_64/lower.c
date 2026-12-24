@@ -101,25 +101,25 @@ test_done(_PyJitCodegen *c, _PyJitRef k, int cc)
 }
 
 static void
-cold_call1_finish(_PyJitCodegen *c, _PyJitRef k, int cold, int done,
+cold_call1_finish(_PyJitCodegen *c, _PyJitRef k, JitLabel cold, JitLabel done,
                   int arg_reg, const void *fn)
 {
     if (_PyJitCodegen_CanFuseColdGuard(c, k)) {
-        _PyJitCodegen_PushColdCall1(c, cold, done, arg_reg, fn, -1);
+        _PyJitCodegen_PushColdCall1(c, cold.id, done.id, arg_reg, fn, -1);
         c->fuse_want = _PyJIT_NO_REF;
         c->fused_value = k;
         c->fused_cc = -1;
         return;
     }
-    int fail = _PyJitAsm_Label(&c->a);
-    int after = _PyJitAsm_Label(&c->a);
-    _PyJitCodegen_PushColdCall1(c, cold, done, arg_reg, fn, fail);
+    JitLabel fail = _PyJitAsm_NewLabel(&c->a);
+    JitLabel after = _PyJitAsm_NewLabel(&c->a);
+    _PyJitCodegen_PushColdCall1(c, cold.id, done.id, arg_reg, fn, fail.id);
     int dst = def_reg(c, k);
     x64_mov_imm(&c->a, dst, 1);
     x64_jmp(&c->a, after);
-    _PyJitAsm_Bind(&c->a, fail);
+    _PyJitAsm_BindLabel(&c->a, fail);
     x64_xor_rr(&c->a, dst, dst);
-    _PyJitAsm_Bind(&c->a, after);
+    _PyJitAsm_BindLabel(&c->a, after);
     def_done(c, k, dst);
 }
 
@@ -766,7 +766,7 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain)
         return;
     }
     test_part(c, &layout.result[0]);
-    x64_jcc(&c->a, CC_NE, c->exits[exit].label);
+    x64_jcc(&c->a, CC_NE, jit_label_from_raw(c->exits[exit].label));
 }
 #else
 /* Emit short forward skip jumps unless word r owns a count, returning the
@@ -798,9 +798,10 @@ skip_uncounted_short(_PyJitCodegen *c, _PyJitCountTest t, int r, uint32_t sk[2])
             }
             else {
                 if (c->owned_mask_label < 0) {
-                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                    c->owned_mask_label = _PyJitAsm_NewLabel(&c->a).id;
                 }
-                x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+                x64_test_r64_rip_label(&c->a, r,
+                                       jit_label_from_raw(c->owned_mask_label));
             }
             sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
             return nsk;
@@ -851,8 +852,8 @@ emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item
     }
     int rl = use_gpr(c, list_ref, R10);
     int rv = use_gpr(c, item_ref, R11);
-    int done = _PyJitAsm_Label(&c->a);
-    int cold = _PyJitAsm_Label(&c->a);
+    JitLabel done = _PyJitAsm_NewLabel(&c->a);
+    JitLabel cold = _PyJitAsm_NewLabel(&c->a);
     x64_test_mem8_imm(&c->a, rl, (int32_t)offsetof(PyObject, ob_gc_bits),
                       (uint8_t)_PyGC_BITS_TRACKED);
     uint32_t sk_tracked = x64_jcc_short_fwd(&c->a, CC_NE);
@@ -864,9 +865,9 @@ emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item
     x64_test_rr(&c->a, rv, rv);
     sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_E);
     if (c->owned_mask_label < 0) {
-        c->owned_mask_label = _PyJitAsm_Label(&c->a);
+        c->owned_mask_label = _PyJitAsm_NewLabel(&c->a).id;
     }
-    x64_test_r64_rip_label(&c->a, rv, c->owned_mask_label);
+    x64_test_r64_rip_label(&c->a, rv, jit_label_from_raw(c->owned_mask_label));
     sk[nsk++] = x64_jcc_short_fwd(&c->a, CC_NE);
 #endif
     x64_test_mem8_imm(&c->a, rv, (int32_t)offsetof(PyObject, ob_flags),
@@ -876,8 +877,9 @@ emit_list_maintain_tracking(_PyJitCodegen *c, _PyJitRef list_ref, _PyJitRef item
     for (int i = 0; i < nsk; i++) {
         x64_patch_short_fwd(&c->a, sk[i]);
     }
-    _PyJitAsm_Bind(&c->a, done);
-    _PyJitCodegen_PushColdCall1(c, cold, done, rl, (const void *)_PyList_TrackFromJit, -1);
+    _PyJitAsm_BindLabel(&c->a, done);
+    _PyJitCodegen_PushColdCall1(c, cold.id, done.id, rl,
+                                (const void *)_PyList_TrackFromJit, -1);
 }
 #endif
 
@@ -906,17 +908,17 @@ _PyJitTarget_EmitCloseStubs(_PyJitAsm *a, _PyJitCloseStubOffsets *out)
     /* 1. Trace-JIT direct r12 tp_dealloc trampoline (generic entry). */
     uint32_t save_bytes = _PyJitCodegen_CallerSavedBytes();
     uint32_t cold_frame = (uint32_t)_Py_SIZE_ROUND_UP(save_bytes, 16);
-    int generic_lbl = _PyJitAsm_Label(a);
-    int generic_r12_lbl = _PyJitAsm_Label(a);
+    JitLabel generic_lbl = _PyJitAsm_NewLabel(a);
+    JitLabel generic_r12_lbl = _PyJitAsm_NewLabel(a);
 
     uint32_t off_trace_generic = a->len;
-    _PyJitAsm_Bind(a, generic_lbl);
+    _PyJitAsm_BindLabel(a, generic_lbl);
     x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
     x64_push(a, R12);
     x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
     x64_cfi(a, _PyJIT_CFI_SAVED, R12, 2);
     x64_mov_rr(a, R12, R11);
-    _PyJitAsm_Bind(a, generic_r12_lbl);
+    _PyJitAsm_BindLabel(a, generic_r12_lbl);
     x64_sub_imm(a, RSP, (int32_t)cold_frame);
     x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16u + cold_frame);
     _PyJitX64_SaveCallerSavedAt(a, 0, 0);
@@ -961,7 +963,7 @@ _PyJitTarget_EmitCloseStubs(_PyJitAsm *a, _PyJitCloseStubOffsets *out)
     }
     out->off_trace_unicode = a->len;
     {
-        int u_miss = _PyJitAsm_Label(a);
+        JitLabel u_miss = _PyJitAsm_NewLabel(a);
         x64_cfi(a, _PyJIT_CFI_REMEMBER, 0, 0);
         x64_push(a, RAX);
         x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
@@ -974,7 +976,7 @@ _PyJitTarget_EmitCloseStubs(_PyJitAsm *a, _PyJitCloseStubOffsets *out)
         x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 8);
         x64_xor_rr32(a, R11, R11);
         x64_ret(a);
-        _PyJitAsm_Bind(a, u_miss);
+        _PyJitAsm_BindLabel(a, u_miss);
         x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 24);
         x64_pop(a, RDX);
         x64_cfi(a, _PyJIT_CFI_OFFSET_CFA, 0, 16);
@@ -1004,8 +1006,8 @@ static void
 lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t typed)
 {
     int r = use_gpr(c, v, R10);
-    int done = _PyJitAsm_Label(&c->a);
-    int cold = _PyJitAsm_Label(&c->a);
+    JitLabel done = _PyJitAsm_NewLabel(&c->a);
+    JitLabel cold = _PyJitAsm_NewLabel(&c->a);
     uint32_t sk[2];
     int nsk = skip_uncounted_short(c, _PyJitCodegen_CountTestOf(c, v), r, sk);
     const void *fast_fn = (exit < 0 && typed == _PyJIT_CLOSE_TYPE_TUPLE &&
@@ -1027,10 +1029,10 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t 
         x64_jcc(&c->a, CC_E, cold);
     }
     patch_skips(c, sk, nsk);
-    _PyJitAsm_Bind(&c->a, done);
+    _PyJitAsm_BindLabel(&c->a, done);
     _PyJitColdClose entry = {
-        .label = cold,
-        .back = done,
+        .label = cold.id,
+        .back = done.id,
         .reg = (uint8_t)r,
         .kind = _PyJIT_COLD_CLOSE,
         .exit = exit,
@@ -1076,7 +1078,7 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     if (cc->kind == _PyJIT_COLD_CALL1) {
         assert(cc->fn != NULL);
         assert(_PyJitCodegen_CallerSavedBytes() <= sizeof(_PyTraceExitState));
-        _PyJitAsm_Bind(&c->a, cc->label);
+        _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(cc->label));
         _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 0);
         _PyTraceCallArg arg = value_arg(gpr_loc(cc->reg));
         _PyTraceCallLayout layout;
@@ -1090,14 +1092,14 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
         _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 1);
         if (cc->exit >= 0) {
             x64_test_r_width(&c->a, R11, 4);
-            x64_jcc(&c->a, CC_NE, cc->exit);
+            x64_jcc(&c->a, CC_NE, jit_label_from_raw(cc->exit));
         }
-        x64_jmp(&c->a, cc->back);
+        x64_jmp(&c->a, jit_label_from_raw(cc->back));
         return;
     }
     assert(cc->exit >= 0);
     assert(_PyJitCodegen_CallerSavedBytes() <= sizeof(_PyTraceExitState));
-    _PyJitAsm_Bind(&c->a, cc->label);
+    _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(cc->label));
 #if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS)
     if (!c->kernel) {
         const void *tramp = _PyJitTarget_GetDeallocTrampoline(cc->typed_hint);
@@ -1115,8 +1117,8 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
             }
             x64_call_abs(&c->a, tramp);
             x64_test_rr(&c->a, R11, R11);
-            x64_jcc(&c->a, CC_NE, c->exits[cc->exit].label);
-            x64_jmp(&c->a, cc->back);
+            x64_jcc(&c->a, CC_NE, jit_label_from_raw(c->exits[cc->exit].label));
+            x64_jmp(&c->a, jit_label_from_raw(cc->back));
             return;
         }
     }
@@ -1136,8 +1138,8 @@ _PyJitTarget_ColdClose(_PyJitCodegen *c, const _PyJitColdClose *cc)
     pending.at = gpr_loc(R11);
     _PyJitX64_SaveCallerSavedAt(&c->a, (int32_t)c->state_off, 1);
     test_part(c, &pending);
-    x64_jcc(&c->a, CC_NE, c->exits[cc->exit].label);
-    x64_jmp(&c->a, cc->back);
+    x64_jcc(&c->a, CC_NE, jit_label_from_raw(c->exits[cc->exit].label));
+    x64_jmp(&c->a, jit_label_from_raw(cc->back));
 }
 
 /* ---- Flush, slots and value encoding ---- */
@@ -1399,9 +1401,10 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             }
             else {
                 if (c->owned_mask_label < 0) {
-                    c->owned_mask_label = _PyJitAsm_Label(&c->a);
+                    c->owned_mask_label = _PyJitAsm_NewLabel(&c->a).id;
                 }
-                x64_test_r64_rip_label(&c->a, r, c->owned_mask_label);
+                x64_test_r64_rip_label(&c->a, r,
+                                       jit_label_from_raw(c->owned_mask_label));
             }
             test_done(c, k, CC_NE);
             return;
@@ -1640,7 +1643,7 @@ lower_val(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             _PyJitTarget_StressCheck(c, e);
             int x = use_xmm(c, v.z, XMM_SCRATCH_A);
             x64_ucomisd_rr(&c->a, x, x);
-            x64_jcc(&c->a, CC_P, c->exits[e].label);
+            x64_jcc(&c->a, CC_P, jit_label_from_raw(c->exits[e].label));
             if (c->uses != NULL && c->uses[k] == 0) {
                 /* Only the NaN check: a home holds the double, and an
                  * exit or a flush boxes it (val.DoubleWord) */
@@ -1711,10 +1714,10 @@ binary_doubles(_PyJitCodegen *c, _PyJitRef k, _PyJitRef va, _PyJitRef vb, X64SdO
     def_done(c, k, x);
 }
 
-static inline int
+static inline JitLabel
 case_exit(_PyJitCodegen *c, _PyJitRef k, int64_t ncase)
 {
-    return _PyJitCodegen_CaseExit(c, k, ncase);
+    return jit_label_from_raw(_PyJitCodegen_CaseExit(c, k, ncase));
 }
 
 /* dst = a OP b, leaving through the exit on signed overflow (the fits case
@@ -1723,8 +1726,8 @@ static void
 checked_alu(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, _PyJitRef b, int64_t ncase,
             X64AluOp op)
 {
-    int exit = case_exit(c, k, ncase);
-    if (exit < 0) {
+    JitLabel exit = case_exit(c, k, ncase);
+    if (!jit_label_is_valid(exit)) {
         return;
     }
     int dst = def_reg(c, k);
@@ -1800,7 +1803,7 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 _PyJitCodegen_MatchScaledPow2(c, v.b, Py_INT_SHIFT, &shift))
             {
                 if (_PyTrace_IsStress(c->stress)) {
-                    if (case_exit(c, k, v.ncase) < 0) {
+                    if (!jit_label_is_valid(case_exit(c, k, v.ncase))) {
                         return;
                     }
                 }
@@ -1817,8 +1820,8 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 def_done(c, k, dst);
                 return;
             }
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             scratch_pair(c, v.a, v.b);
@@ -1848,7 +1851,7 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 _PyJitCodegen_MatchScaledPow2(c, v.b, Py_INT_SHIFT, &shift))
             {
                 if (_PyTrace_IsStress(c->stress)) {
-                    if (case_exit(c, k, v.ncase) < 0) {
+                    if (!jit_label_is_valid(case_exit(c, k, v.ncase))) {
                         return;
                     }
                 }
@@ -1870,8 +1873,8 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 def_done(c, k, dst);
                 return;
             }
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             scratch_pair(c, v.a, v.b);
@@ -1900,7 +1903,7 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             {
                 if (cnt == 0) {
                     if (_PyTrace_IsStress(c->stress)) {
-                        if (case_exit(c, k, v.ncase) < 0) {
+                        if (!jit_label_is_valid(case_exit(c, k, v.ncase))) {
                             return;
                         }
                     }
@@ -1909,8 +1912,8 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                     def_done(c, k, dst);
                     return;
                 }
-                int exit = case_exit(c, k, v.ncase);
-                if (exit < 0) {
+                JitLabel exit = case_exit(c, k, v.ncase);
+                if (!jit_label_is_valid(exit)) {
                     return;
                 }
                 load_into(c, R11, v.a);
@@ -1934,8 +1937,8 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 def_done(c, k, dst);
                 return;
             }
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             scratch_pair(c, v.a, v.b);
@@ -1973,7 +1976,7 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 _PyJitCodegen_MatchScaledShiftCount(c, v.b, Py_INT_SHIFT, &cnt))
             {
                 if (_PyTrace_IsStress(c->stress)) {
-                    if (case_exit(c, k, v.ncase) < 0) {
+                    if (!jit_label_is_valid(case_exit(c, k, v.ncase))) {
                         return;
                     }
                 }
@@ -1987,8 +1990,8 @@ lower_scaled(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                 def_done(c, k, dst);
                 return;
             }
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             scratch_pair(c, v.a, v.b);
@@ -2027,8 +2030,8 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         case _PyJIT_OP_arith_MulChecked: {
             /* The scaled a times the unscaled b, in r11 */
             _PyJitV_arith_MulChecked v = _PyJitV_arith_MulChecked_of(ir, k);
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             x64_mov_rr(&c->a, R11, use_gpr(c, v.b, R11));
@@ -2043,8 +2046,8 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         }
         case _PyJIT_OP_arith_NegChecked: {
             _PyJitV_arith_NegChecked v = _PyJitV_arith_NegChecked_of(ir, k);
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             int dst = def_reg(c, k);
@@ -2066,8 +2069,8 @@ lower_numeric(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         case _PyJIT_OP_arith_DivDoubles: {
             /* A divisor of +-0.0 (its bits but the sign zero) exits */
             _PyJitV_arith_DivDoubles v = _PyJitV_arith_DivDoubles_of(ir, k);
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             x64_movq_from_xmm(&c->a, R10, use_xmm(c, v.b, XMM_SCRATCH_B));
@@ -2344,7 +2347,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         case _PyJIT_OP_trace_Loop:
             _PyJitCodegen_MovesToPhis(c, 0);
             _PyJitCodegen_EmitLoopConsts(c);
-            _PyJitAsm_Bind(&c->a, c->loop_label);
+            _PyJitAsm_BindLabel(&c->a, c->loop_label);
             _PyJitCodegen_ClearScratchCache(c);
             if (ins->imm > 1 && ins->imm <= 127 && c->trace->iterations != NULL) {
                 /* Unrolled loop body executes ins->imm logical iterations per
@@ -2392,13 +2395,14 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
                     }
                     return;
                 }
-                x64_jcc(&c->a, x64_negate_cc(c->fused_cc), c->exits[e].label);
+                x64_jcc(&c->a, x64_negate_cc(c->fused_cc),
+                        jit_label_from_raw(c->exits[e].label));
                 return;
             }
             _PyJitTarget_StressCheck(c, e);
             int r = use_gpr(c, cond, R10);
             x64_test_rr(&c->a, r, r);
-            x64_jcc(&c->a, CC_E, c->exits[e].label);
+            x64_jcc(&c->a, CC_E, jit_label_from_raw(c->exits[e].label));
             return;
         }
         case _PyJIT_OP_trace_PollGuard: {
@@ -2416,7 +2420,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             /* test qword [ts + eval_breaker], events mask */
             x64_test_mem64_imm32(&c->a, ts, (int32_t)offsetof(PyThreadState, eval_breaker),
                                  (int32_t)_PY_EVAL_EVENTS_MASK);
-            x64_jcc(&c->a, CC_NE, c->exits[e].label);
+            x64_jcc(&c->a, CC_NE, jit_label_from_raw(c->exits[e].label));
             return;
         }
         case _PyJIT_OP_trace_Exit:
@@ -2426,7 +2430,7 @@ lower_trace(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             int e = _PyJitCodegen_NewExit(c, ins->snap);
             if (!c->a.failed) {
                 c->exits[e].end = ins->op == _PyJIT_OP_trace_Link;
-                x64_jmp(&c->a, c->exits[e].label);
+                x64_jmp(&c->a, jit_label_from_raw(c->exits[e].label));
             }
             return;
         }
@@ -2508,14 +2512,14 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 #else
             _PyJitV_obj_ListEnsureRoom v = _PyJitV_obj_ListEnsureRoom_of(ir, k);
             int r = use_gpr(c, v.l, R10);
-            int cold = _PyJitAsm_Label(&c->a);
-            int done = _PyJitAsm_Label(&c->a);
+            JitLabel cold = _PyJitAsm_NewLabel(&c->a);
+            JitLabel done = _PyJitAsm_NewLabel(&c->a);
             x64_load(&c->a, R11, r, NO_INDEX, 1,
                      (int32_t)offsetof(PyVarObject, ob_size), 8, 0);
             x64_cmp_r_mem(&c->a, R11, r,
                           (int32_t)offsetof(PyListObject, allocated));
             x64_jcc(&c->a, CC_GE, cold);
-            _PyJitAsm_Bind(&c->a, done);
+            _PyJitAsm_BindLabel(&c->a, done);
             cold_call1_finish(c, k, cold, done, r, (const void *)_PyList_ReserveOne);
             return;
 #endif
@@ -2529,11 +2533,11 @@ lower_memory(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             const void *fn = (const void *)(uintptr_t)_PyJitV_core_Const_of(ir, v.fn).value;
             int r = use_gpr(c, v.arg, R10);
             int rc = use_gpr(c, v.cond, R11);
-            int cold = _PyJitAsm_Label(&c->a);
-            int done = _PyJitAsm_Label(&c->a);
+            JitLabel cold = _PyJitAsm_NewLabel(&c->a);
+            JitLabel done = _PyJitAsm_NewLabel(&c->a);
             x64_test_rr(&c->a, rc, rc);
             x64_jcc(&c->a, CC_E, cold);
-            _PyJitAsm_Bind(&c->a, done);
+            _PyJitAsm_BindLabel(&c->a, done);
             cold_call1_finish(c, k, cold, done, r, fn);
             return;
         }
@@ -2786,8 +2790,8 @@ static void
 double_to_scaled51(_PyJitCodegen *c, _PyJitRef k, _PyJitRef a, int64_t ncase,
                    int round_imm)
 {
-    int exit = case_exit(c, k, ncase);
-    if (exit < 0) {
+    JitLabel exit = case_exit(c, k, ncase);
+    if (!jit_label_is_valid(exit)) {
         return;
     }
     int src = use_xmm(c, a, XMM_SCRATCH_A);
@@ -2861,8 +2865,8 @@ lower_doubles(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
             /* A number below zero exits; a NaN is not below it and keeps its sign
              * and payload through sqrtsd */
             _PyJitV_arith_SqrtDouble v = _PyJitV_arith_SqrtDouble_of(ir, k);
-            int exit = case_exit(c, k, v.ncase);
-            if (exit < 0) {
+            JitLabel exit = case_exit(c, k, v.ncase);
+            if (!jit_label_is_valid(exit)) {
                 return;
             }
             int a = use_xmm(c, v.a, XMM_SCRATCH_A);
@@ -3007,9 +3011,9 @@ lower_call_unicode_ascii_char(_PyJitCodegen *c, _PyJitRef k,
 
     int dst = c->cur[k].where == _PyJIT_LOC_GPR ? c->cur[k].reg : RAX;
     {
-        int cold = _PyJitAsm_Label(&c->a);
-        int make_singleton = _PyJitAsm_Label(&c->a);
-        int done = _PyJitAsm_Label(&c->a);
+        JitLabel cold = _PyJitAsm_NewLabel(&c->a);
+        JitLabel make_singleton = _PyJitAsm_NewLabel(&c->a);
+        JitLabel done = _PyJitAsm_NewLabel(&c->a);
 
         /* Hot fallthrough: compact ASCII. */
         x64_load(&c->a, dst, R10, NO_INDEX, 1,
@@ -3018,45 +3022,45 @@ lower_call_unicode_ascii_char(_PyJitCodegen *c, _PyJitRef k,
         x64_cmp_imm(&c->a, dst, (int32_t)_PyUnicode_STATE_COMPACT_ASCII_MASK);
         x64_jcc(&c->a, CC_NE, cold);
         x64_load(&c->a, dst, R10, R11, 1, (int32_t)sizeof(PyASCIIObject), 1, 0);
-        _PyJitAsm_Bind(&c->a, make_singleton);
+        _PyJitAsm_BindLabel(&c->a, make_singleton);
         emit_ascii_singleton_from_code(c, dst);
         x64_jmp(&c->a, done);
 
         /* Local cold path: compact Latin1/UCS2/UCS4 and non-compact strings. */
-        _PyJitAsm_Bind(&c->a, cold);
-        int non_compact = _PyJitAsm_Label(&c->a);
-        int got_data = _PyJitAsm_Label(&c->a);
-        int not_1byte = _PyJitAsm_Label(&c->a);
-        int is_4byte = _PyJitAsm_Label(&c->a);
-        int check_ascii = _PyJitAsm_Label(&c->a);
+        _PyJitAsm_BindLabel(&c->a, cold);
+        JitLabel non_compact = _PyJitAsm_NewLabel(&c->a);
+        JitLabel got_data = _PyJitAsm_NewLabel(&c->a);
+        JitLabel not_1byte = _PyJitAsm_NewLabel(&c->a);
+        JitLabel is_4byte = _PyJitAsm_NewLabel(&c->a);
+        JitLabel check_ascii = _PyJitAsm_NewLabel(&c->a);
         x64_load(&c->a, dst, R10, NO_INDEX, 1,
                  (int32_t)offsetof(PyObject, ob_flags), 2, 0);
         x64_test_imm32(&c->a, dst, (int32_t)_PyUnicode_STATE_COMPACT_BIT);
         x64_jcc(&c->a, CC_E, non_compact);
         x64_add_imm(&c->a, R10, (int32_t)sizeof(PyCompactUnicodeObject));
         x64_jmp(&c->a, got_data);
-        _PyJitAsm_Bind(&c->a, non_compact);
+        _PyJitAsm_BindLabel(&c->a, non_compact);
         x64_load(&c->a, R10, R10, NO_INDEX, 1,
                  (int32_t)offsetof(PyUnicodeObject, data.any), 8, 0);
-        _PyJitAsm_Bind(&c->a, got_data);
+        _PyJitAsm_BindLabel(&c->a, got_data);
         x64_shr_imm(&c->a, dst, _PyUnicode_STATE_KIND_SHIFT);
         x64_and_imm32(&c->a, dst, 7);
         x64_cmp_imm(&c->a, dst, PyUnicode_1BYTE_KIND);
         x64_jcc(&c->a, CC_NE, not_1byte);
         x64_load(&c->a, dst, R10, R11, 1, 0, 1, 0);
         x64_jmp(&c->a, check_ascii);
-        _PyJitAsm_Bind(&c->a, not_1byte);
+        _PyJitAsm_BindLabel(&c->a, not_1byte);
         x64_cmp_imm(&c->a, dst, PyUnicode_2BYTE_KIND);
         x64_jcc(&c->a, CC_NE, is_4byte);
         x64_load(&c->a, dst, R10, R11, 2, 0, 2, 0);
         x64_jmp(&c->a, check_ascii);
-        _PyJitAsm_Bind(&c->a, is_4byte);
+        _PyJitAsm_BindLabel(&c->a, is_4byte);
         x64_load(&c->a, dst, R10, R11, 4, 0, 4, 0);
-        _PyJitAsm_Bind(&c->a, check_ascii);
+        _PyJitAsm_BindLabel(&c->a, check_ascii);
         x64_cmp_imm(&c->a, dst, 128);
         x64_jcc(&c->a, CC_B, make_singleton);
         x64_xor_rr32(&c->a, dst, dst);
-        _PyJitAsm_Bind(&c->a, done);
+        _PyJitAsm_BindLabel(&c->a, done);
     }
 
     if (c->cur[k].where != _PyJIT_LOC_GPR) {
@@ -3090,14 +3094,14 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     x64_and_imm(&c->a, R11, ~(int32_t)Py_TAG_REFCNT);
 
     int dst = c->cur[k].where == _PyJIT_LOC_GPR ? c->cur[k].reg : RAX;
-    int ret_eq = _PyJitAsm_Label(&c->a);
-    int ret_ne = _PyJitAsm_Label(&c->a);
-    int slow_call = _PyJitAsm_Label(&c->a);
-    int cmp_bytes = _PyJitAsm_Label(&c->a);
-    int loop8 = _PyJitAsm_Label(&c->a);
-    int tail_bytes = _PyJitAsm_Label(&c->a);
-    int loop1 = _PyJitAsm_Label(&c->a);
-    int done = _PyJitAsm_Label(&c->a);
+    JitLabel ret_eq = _PyJitAsm_NewLabel(&c->a);
+    JitLabel ret_ne = _PyJitAsm_NewLabel(&c->a);
+    JitLabel slow_call = _PyJitAsm_NewLabel(&c->a);
+    JitLabel cmp_bytes = _PyJitAsm_NewLabel(&c->a);
+    JitLabel loop8 = _PyJitAsm_NewLabel(&c->a);
+    JitLabel tail_bytes = _PyJitAsm_NewLabel(&c->a);
+    JitLabel loop1 = _PyJitAsm_NewLabel(&c->a);
+    JitLabel done = _PyJitAsm_NewLabel(&c->a);
 
     /* Pointer identity: immediate hit for 1-char singletons and interned strs. */
     x64_cmp_rr(&c->a, R10, R11);
@@ -3142,12 +3146,12 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     x64_jcc(&c->a, CC_NE, ret_ne);
 
     /* Inline compact-ASCII 8-byte word + 1-byte tail compare. */
-    _PyJitAsm_Bind(&c->a, cmp_bytes);
+    _PyJitAsm_BindLabel(&c->a, cmp_bytes);
     x64_lea(&c->a, RSI, R10, NO_INDEX, 1, (int32_t)sizeof(PyASCIIObject));
     x64_lea(&c->a, RDI, R11, NO_INDEX, 1, (int32_t)sizeof(PyASCIIObject));
     x64_cmp_imm(&c->a, RCX, 8);
     x64_jcc(&c->a, CC_B, tail_bytes);
-    _PyJitAsm_Bind(&c->a, loop8);
+    _PyJitAsm_BindLabel(&c->a, loop8);
     x64_load(&c->a, RAX, RSI, NO_INDEX, 1, 0, 8, 0);
     x64_cmp_r_mem(&c->a, RAX, RDI, 0);
     x64_jcc(&c->a, CC_NE, ret_ne);
@@ -3156,10 +3160,10 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     x64_sub_imm(&c->a, RCX, 8);
     x64_cmp_imm(&c->a, RCX, 8);
     x64_jcc(&c->a, CC_AE, loop8);
-    _PyJitAsm_Bind(&c->a, tail_bytes);
+    _PyJitAsm_BindLabel(&c->a, tail_bytes);
     x64_test_rr(&c->a, RCX, RCX);
     x64_jcc(&c->a, CC_E, ret_eq);
-    _PyJitAsm_Bind(&c->a, loop1);
+    _PyJitAsm_BindLabel(&c->a, loop1);
     x64_load(&c->a, RAX, RSI, NO_INDEX, 1, 0, 1, 0);
     x64_load(&c->a, RDX, RDI, NO_INDEX, 1, 0, 1, 0);
     x64_cmp_rr(&c->a, RAX, RDX);
@@ -3171,14 +3175,14 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     x64_jmp(&c->a, ret_eq);
 
     /* Cold fallback for non-ASCII / non-compact strings. */
-    _PyJitAsm_Bind(&c->a, slow_call);
+    _PyJitAsm_BindLabel(&c->a, slow_call);
     x64_mov_rr(&c->a, RDI, R10);
     x64_mov_rr(&c->a, RSI, R11);
     _PyJitTarget_CallDirectOrIndirect(c, (const void *)_PyUnicode_Equal);
     x64_test_r_width(&c->a, RAX, 4);
     x64_jcc(&c->a, CC_NE, ret_eq);
 
-    _PyJitAsm_Bind(&c->a, ret_ne);
+    _PyJitAsm_BindLabel(&c->a, ret_ne);
     if (ne_val == 0) {
         x64_xor_rr32(&c->a, dst, dst);
     }
@@ -3186,14 +3190,14 @@ lower_call_equal_strings(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
         x64_mov_imm(&c->a, dst, 1);
     }
     x64_jmp(&c->a, done);
-    _PyJitAsm_Bind(&c->a, ret_eq);
+    _PyJitAsm_BindLabel(&c->a, ret_eq);
     if (eq_val == 0) {
         x64_xor_rr32(&c->a, dst, dst);
     }
     else {
         x64_mov_imm(&c->a, dst, 1);
     }
-    _PyJitAsm_Bind(&c->a, done);
+    _PyJitAsm_BindLabel(&c->a, done);
 
     if (c->cur[k].where != _PyJIT_LOC_GPR) {
         _PyJitTarget_Move(c, c->cur[k], _PyJitLoc_Reg(_PyJIT_GPR, dst),
@@ -3372,9 +3376,9 @@ lower_call_val_from_object(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
 
     const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
     int dst = (c->cur[k].where == _PyJIT_LOC_GPR) ? c->cur[k].reg : RAX;
-    int ret_r10 = _PyJitAsm_Label(&c->a);
-    int slow_call = _PyJitAsm_Label(&c->a);
-    int done = _PyJitAsm_Label(&c->a);
+    JitLabel ret_r10 = _PyJitAsm_NewLabel(&c->a);
+    JitLabel slow_call = _PyJitAsm_NewLabel(&c->a);
+    JitLabel done = _PyJitAsm_NewLabel(&c->a);
 
     load_into(c, R10, args[0]);
     x64_test_rr(&c->a, R10, R10);
@@ -3394,18 +3398,18 @@ lower_call_val_from_object(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     x64_shr_imm(&c->a, R11, 31);
     x64_or_rr(&c->a, R10, R11);
 
-    _PyJitAsm_Bind(&c->a, ret_r10);
+    _PyJitAsm_BindLabel(&c->a, ret_r10);
     x64_mov_rr(&c->a, dst, R10);
     x64_jmp(&c->a, done);
 
-    _PyJitAsm_Bind(&c->a, slow_call);
+    _PyJitAsm_BindLabel(&c->a, slow_call);
     x64_mov_rr(&c->a, RDI, R10);
     _PyJitTarget_CallDirectOrIndirect(c, _PyJit_Ops[ins->op].call);
     if (dst != RAX) {
         x64_mov_rr(&c->a, dst, RAX);
     }
 
-    _PyJitAsm_Bind(&c->a, done);
+    _PyJitAsm_BindLabel(&c->a, done);
     if (c->cur[k].where != _PyJIT_LOC_GPR) {
         _PyJitTarget_Move(c, c->cur[k], _PyJitLoc_Reg(_PyJIT_GPR, dst),
                             _PyJIT_GPR);

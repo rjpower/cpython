@@ -161,7 +161,7 @@ _PyJitTarget_Constants(_PyJitCodegen *c)
             }
             aligned = 1;
         }
-        _PyJitAsm_Bind(&c->a, c->const_label[i]);
+        _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(c->const_label[i]));
         _PyJitAsm_Emit64(&c->a, c->consts[i]);
     }
     if (c->owned_mask_label >= 0) {
@@ -170,7 +170,7 @@ _PyJitTarget_Constants(_PyJitCodegen *c)
                 a64_brk(&c->a);
             }
         }
-        _PyJitAsm_Bind(&c->a, c->owned_mask_label);
+        _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(c->owned_mask_label));
         _PyJitAsm_Emit64(&c->a, (uint64_t)Py_OWNED_MASK);
     }
 }
@@ -338,14 +338,14 @@ _PyJitTarget_StressCheck(_PyJitCodegen *c, int e)
         a64_sub_imm32(&c->a, A64_SCRATCH0, A64_SCRATCH0, 1);
         a64_store(&c->a, A64_SCRATCH0, A64_SCRATCH1, 0, 4);
         a64_cmp_imm32(&c->a, A64_SCRATCH0, 0);
-        a64_b_cond(&c->a, A64_CC_EQ, c->exits[e].label);
+        a64_b_cond(&c->a, A64_CC_EQ, jit_label_from_raw(c->exits[e].label));
     }
     else {
         a64_mov_imm(&c->a, A64_SCRATCH1,
                     (int64_t)(uintptr_t)&c->trace->stress_state->taken[e]);
         a64_load(&c->a, A64_SCRATCH0, A64_SCRATCH1, 0, 1, 0);
         a64_cmp_imm32(&c->a, A64_SCRATCH0, 0);
-        a64_b_cond(&c->a, A64_CC_EQ, c->exits[e].label);
+        a64_b_cond(&c->a, A64_CC_EQ, jit_label_from_raw(c->exits[e].label));
     }
 }
 
@@ -354,30 +354,31 @@ _PyJitTarget_StressCheck(_PyJitCodegen *c, int e)
 void
 _PyJitTarget_Jump(_PyJitCodegen *c, int label)
 {
-    a64_b(&c->a, label);
+    a64_b(&c->a, jit_label_from_raw(label));
 }
 
 void
 _PyJitTarget_BranchCond(_PyJitCodegen *c, _PyJitRef cond, int label, int on_true)
 {
+    JitLabel lbl = jit_label_from_raw(label);
     c->fuse_want = _PyJIT_NO_REF;
     if (c->fused_value == cond) {
         c->fused_value = _PyJIT_NO_REF;
         if (c->fused_cc == -2) {
             if (on_true) {
-                a64_b(&c->a, label);
+                a64_b(&c->a, lbl);
             }
             return;
         }
-        a64_b_cond(&c->a, on_true ? c->fused_cc : a64_negate_cc(c->fused_cc), label);
+        a64_b_cond(&c->a, on_true ? c->fused_cc : a64_negate_cc(c->fused_cc), lbl);
         return;
     }
     int r = use_gpr(c, cond, A64_SCRATCH0);
     if (on_true) {
-        a64_cbnz_label(&c->a, r, label);
+        a64_cbnz_label(&c->a, r, lbl);
     }
     else {
-        a64_cbz_label(&c->a, r, label);
+        a64_cbz_label(&c->a, r, lbl);
     }
 }
 
@@ -404,11 +405,11 @@ _PyJitTarget_CountPass(_PyJitCodegen *c)
 void
 _PyJitTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, int32_t save)
 {
-    intptr_t tls_off = _PyHonesty_ThreadOffset();
-    if (tls_off < 0) {
+    JitTlsOffset tls_off = _PyHonesty_ThreadOffset();
+    if (!tls_off.valid) {
         return;
     }
-    int32_t at = (int32_t)tls_off;
+    int32_t at = tls_off.offset;
     int32_t forbid_at = at + (int32_t)offsetof(_PyHonestyScope, forbid);
     int32_t name_at = at + (int32_t)offsetof(_PyHonestyScope, extern_name);
     a64_mrs_tpidr_el0(&c->a, A64_SCRATCH1);
@@ -425,11 +426,11 @@ _PyJitTarget_ScopeEnter(_PyJitCodegen *c, uint8_t forbid, const char *name, int3
 void
 _PyJitTarget_ScopeLeave(_PyJitCodegen *c, int32_t save)
 {
-    intptr_t tls_off = _PyHonesty_ThreadOffset();
-    if (tls_off < 0) {
+    JitTlsOffset tls_off = _PyHonesty_ThreadOffset();
+    if (!tls_off.valid) {
         return;
     }
-    int32_t at = (int32_t)tls_off;
+    int32_t at = tls_off.offset;
     a64_mrs_tpidr_el0(&c->a, A64_SCRATCH1);
     a64_load(&c->a, A64_SCRATCH0, A64_SP, save, 8, 0);
     a64_store(&c->a, A64_SCRATCH0, A64_SCRATCH1,
@@ -526,7 +527,7 @@ _PyJitTarget_Test(_PyJitCodegen *c, const _PyTraceCTest *t, _PyJitLoc at, int nc
         a64_cmp_imm(&c->a, r, 0);
     }
     int cc = test_cc(t->test);
-    a64_b_cond(&c->a, holds ? cc : a64_negate_cc(cc), label);
+    a64_b_cond(&c->a, holds ? cc : a64_negate_cc(cc), jit_label_from_raw(label));
 }
 
 void
@@ -595,7 +596,7 @@ _PyTraceTarget_ReentryPrologue(_PyJitCodegen *c)
 void
 _PyTraceTarget_LoadReentryPhi(_PyJitCodegen *c, uint16_t slot, _PyJitLoc dst,
                               uint8_t rep, uint8_t own, uint64_t facts,
-                              int fail_label)
+                              JitLabel fail_label)
 {
     /* Load canonical PyValue word from frame->slots[slot] into x17. */
     int pf = _PyJitCodegen_PinnedFrame(c);
@@ -714,7 +715,7 @@ _PyJitTarget_BeginCold(_PyJitCodegen *c)
 }
 
 void
-_PyJitTarget_ExitStub(_PyJitCodegen *c, int exit, int handler)
+_PyJitTarget_ExitStub(_PyJitCodegen *c, int exit, JitLabel handler)
 {
     if (!c->kernel) {
         /* 4-byte patchable head: NOP while unlinked, B imm26 to a direct
@@ -801,7 +802,7 @@ fast_spill_disp(uint32_t out_bytes, uint32_t slot)
 static inline void
 fast_link_emit_dup(_PyJitAsm *a, uint32_t out_bytes)
 {
-    int done = _PyJitAsm_Label(a);
+    JitLabel done = _PyJitAsm_NewLabel(a);
     uint32_t sk_null = a64_cbz_fwd(a, A64_SCRATCH0);
     a64_tst_imm(a, A64_SCRATCH0, (uint64_t)Py_OWNED_MASK);
     a64_b_cond(a, A64_CC_NE, done);
@@ -844,7 +845,7 @@ fast_link_emit_dup(_PyJitAsm *a, uint32_t out_bytes)
     (void)out_bytes;
 #endif
     a64_patch_fwd(a, sk_null);
-    _PyJitAsm_Bind(a, done);
+    _PyJitAsm_BindLabel(a, done);
 }
 
 static void

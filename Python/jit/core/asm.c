@@ -14,7 +14,9 @@
  */
 
 #include "Python.h"
-#include "jit_asm.h"
+#define PYJIT_ALLOW_ASM_IMPL
+#include "asm_impl.h"
+#undef PYJIT_ALLOW_ASM_IMPL
 #include "pycore_jit_memory.h"
 #include "pycore_jit_unwind.h"
 
@@ -107,28 +109,77 @@ _PyJitAsm_BeginCold(_PyJitAsm *a)
     a->target_cache.has_const_base = 0;
 }
 
-int
-_PyJitAsm_Label(_PyJitAsm *a)
+JitLabel
+_PyJitAsm_NewLabel(_PyJitAsm *a)
 {
     if (a->failed ||
         _PyJitAsm_Grow(a, (void **)&a->labels, &a->labels_cap, a->nlabels,
                        sizeof(_PyJitLabel)) < 0)
     {
-        return _PyJIT_NO_LABEL;
+        return JIT_LABEL_NONE;
     }
     a->labels[a->nlabels] = (_PyJitLabel){UINT32_MAX, 0};
-    return a->nlabels++;
+    return (JitLabel){(int32_t)a->nlabels++};
 }
 
 void
-_PyJitAsm_FixupKind(_PyJitAsm *a, int label, uintptr_t target, uint8_t kind)
+_PyJitAsm_BindLabel(_PyJitAsm *a, JitLabel label)
+{
+    if (a->failed || !jit_label_is_valid(label) || label.id >= a->nlabels) {
+        /* V52: out-of-range label when !a->failed is an assembler bug. */
+        assert(a->failed && "invalid label passed to _PyJitAsm_BindLabel");
+        if (!a->failed) {
+            _PyJitAsm_Error(a, "invalid label %d in bind", (int)label.id);
+        }
+        return;
+    }
+    a->labels[label.id] = (_PyJitLabel){_PyJitAsm_SectionLen(a), a->in_cold};
+    a->target_cache.has_const_base = 0;
+}
+
+void
+_PyJitAsm_AliasLabel(_PyJitAsm *a, JitLabel dst, JitLabel src)
+{
+    if (a->failed ||
+        !jit_label_is_valid(dst) || dst.id >= a->nlabels ||
+        !jit_label_is_valid(src) || src.id >= a->nlabels)
+    {
+        assert(a->failed && "invalid label passed to _PyJitAsm_AliasLabel");
+        if (!a->failed) {
+            _PyJitAsm_Error(a, "invalid label alias %d -> %d",
+                            (int)dst.id, (int)src.id);
+        }
+        return;
+    }
+    a->labels[dst.id] = a->labels[src.id];
+}
+
+uint8_t *
+_PyJitAsm_LabelAddr(const _PyJitAsm *a, JitLabel label,
+                    uint8_t *hot_base, uint8_t *cold_base)
+{
+    if (a->failed || !jit_label_is_valid(label) || label.id >= a->nlabels) {
+        assert(a->failed && "invalid label passed to _PyJitAsm_LabelAddr");
+        return NULL;
+    }
+    const _PyJitLabel *lbl = &a->labels[label.id];
+    return (lbl->is_cold ? cold_base : hot_base) + lbl->off;
+}
+
+void
+_PyJitAsm_FixupKind(_PyJitAsm *a, JitLabel label, uintptr_t target, uint8_t kind)
 {
     if (a->failed) {
         return;
     }
-    if (label != _PyJIT_NO_LABEL && (label < 0 || label >= a->nlabels)) {
+    if (jit_label_is_valid(label) && label.id >= a->nlabels) {
         assert(0 && "invalid label passed to _PyJitAsm_FixupKind");
-        _PyJitAsm_Error(a, "invalid label %d in fixup", label);
+        _PyJitAsm_Error(a, "invalid label %d in fixup", (int)label.id);
+        return;
+    }
+    if (!jit_label_is_valid(label) && label.id != JIT_LABEL_NONE.id) {
+        assert(0 && "invalid negative label passed to _PyJitAsm_FixupKind");
+        _PyJitAsm_Error(a, "invalid label %d in fixup", (int)label.id);
         return;
     }
     if (_PyJitAsm_Grow(a, (void **)&a->fixups, &a->fixups_cap, a->nfixups,
@@ -140,7 +191,7 @@ _PyJitAsm_FixupKind(_PyJitAsm *a, int label, uintptr_t target, uint8_t kind)
 }
 
 void
-_PyJitAsm_Fixup(_PyJitAsm *a, int label, uintptr_t target)
+_PyJitAsm_Fixup(_PyJitAsm *a, JitLabel label, uintptr_t target)
 {
     _PyJitAsm_FixupKind(a, label, target, _PyJIT_FIXUP_REL32);
 }
@@ -200,8 +251,8 @@ place_impl(_PyJitAsm *a, _PyJitMemPool hot_pool, int with_unwind,
 
     for (int i = 0; i < a->nfixups; i++) {
         const _PyJitFixup *f = &a->fixups[i];
-        if (f->label >= 0 &&
-            (f->label >= a->nlabels || a->labels[f->label].off == UINT32_MAX)) {
+        if (jit_label_is_valid(f->label) &&
+            (f->label.id >= a->nlabels || a->labels[f->label.id].off == UINT32_MAX)) {
             assert(0 && "unbound label in JIT fixup");
             _PyJitAsm_Error(a, "unbound label in JIT fixup");
             goto fail;
@@ -209,8 +260,8 @@ place_impl(_PyJitAsm *a, _PyJitMemPool hot_pool, int with_unwind,
         uint8_t *src_base = f->is_cold ? cold.start : hot.start;
         assert(src_base != NULL);
         uintptr_t target;
-        if (f->label >= 0) {
-            const _PyJitLabel *lbl = &a->labels[f->label];
+        if (jit_label_is_valid(f->label)) {
+            const _PyJitLabel *lbl = &a->labels[f->label.id];
             uint8_t *dst_base = lbl->is_cold ? cold.start : hot.start;
             assert(dst_base != NULL);
             target = (uintptr_t)(dst_base + lbl->off);

@@ -1091,11 +1091,12 @@ mj_emit_retire_funcobj_and_pop(MJMethod *m, MJBlockEmit *be, uint32_t py_word,
 }
 
 static int
-wc_emit_retire_drain_guard(WordCtx *wc, MJBlockEmit *be, _PyJitRef tstate_ref,
-                           int discard, int moved_ret_slot, int rem_hwm,
+mj_emit_retire_drain_guard(MJMethod *m, MJBlockEmit *be, uint32_t py_w,
+                           _PyJitRef tstate_ref, int discard,
+                           int moved0, int moved1, int rem_hwm,
                            int64_t rem_nconst_adj, int32_t deliver_bid)
 {
-    int32_t cold_bid = _PyMethodJit_NewBlock(wc->m, -1, 1);
+    int32_t cold_bid = _PyMethodJit_NewBlock(m, -1, 1);
     if (cold_bid < 0) {
         return -1;
     }
@@ -1112,14 +1113,17 @@ wc_emit_retire_drain_guard(WordCtx *wc, MJBlockEmit *be, _PyJitRef tstate_ref,
         return -1;
     }
     MJBlockEmit cbe;
-    _PyMethodJit_BeInit(&cbe, wc->m, cold_bid, wc->w, MJ_FRAME_RETIRED, NULL);
+    _PyMethodJit_BeInit(&cbe, m, cold_bid, py_w, MJ_FRAME_RETIRED, NULL);
     _PyJitRef c_ts = _PyMethodJit_BeThread(&cbe);
     (void)_PyMethodJit_BeEmitOp(&cbe, _PyJIT_OP_frame_DrainFinalizers,
                                 _PyJIT_REP_NONE, 0, 0, &c_ts, 1);
     _PyJitRef cz = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0);
     _PyMethodJit_BeStoreHome(&cbe, discard, cz);
-    if (moved_ret_slot >= 0 && moved_ret_slot < rem_hwm) {
-        _PyMethodJit_BeStoreHome(&cbe, moved_ret_slot, cz);
+    if (moved0 >= 0 && moved0 < rem_hwm) {
+        _PyMethodJit_BeStoreHome(&cbe, moved0, cz);
+    }
+    if (moved1 >= 0 && moved1 < rem_hwm) {
+        _PyMethodJit_BeStoreHome(&cbe, moved1, cz);
     }
     _PyJitRef c_args[4] = {
         c_ts,
@@ -1135,7 +1139,20 @@ wc_emit_retire_drain_guard(WordCtx *wc, MJBlockEmit *be, _PyJitRef tstate_ref,
     (void)_PyMethodJit_BeEmit(&cbe, &c_ins, c_args);
     be_block(&cbe)->term = MJ_TERM_JUMP;
     be_block(&cbe)->succ[0] = deliver_bid;
-    return wc->m->failed ? -1 : 0;
+    return m->failed ? -1 : 0;
+}
+
+static int
+mj_block_emitted_close_may_dealloc(const MJBlock *b, uint32_t k0)
+{
+    for (uint32_t k = k0; k < b->ir->nins; k++) {
+        if (b->ir->ins[k].op == _PyJIT_OP_own_Close &&
+            _PyJitClose_MayInvokeDealloc(&b->ir->ins[k]))
+        {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* Inline own.RetireFixed when live locals <= 16 (const_first <= 64,
@@ -1236,7 +1253,9 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
          * > 1 local is live instead of inlining a burst of own.Close diamonds. */
         int max_inline_live =
             (wc->m->nsites > 0 && !wc->m->winfo[wc->w].in_loop) ? 1 : 16;
-        if (nlive > max_inline_live) {
+        if (nlive > max_inline_live ||
+            be_block(be)->nguards + (uint32_t)nlive + 6 >= MJ_MAX_BLOCK_GUARDS)
+        {
             can_inline = 0;
         }
     }
@@ -1340,23 +1359,25 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
 
     mj_frame_mark_retired(be);
 
-    int lowest_live = -1;
-    for (int s = 0; s < (int)c_nlocals; s++) {
-        if (!skip_slot[s]) {
-            lowest_live = s;
-            break;
-        }
+    /* Unconditionally clear moved_ret_slot before any close/drain guard so
+     * neither release (-DNDEBUG) builds nor PEA close-only stubs can ever
+     * observe and double-free the moved return value in frame->slots[]. */
+    if (moved_ret_slot >= 0) {
+        _PyMethodJit_BeStoreHome(
+            be, moved_ret_slot,
+            _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
     }
 
     if (!skip_discard) {
         _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
         if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED)) {
             be_debug_clear_retiring_slot(be, discard);
+            uint32_t k0 = be_block(be)->ir->nins;
             _PyMethodJit_BeCloseEx(be, dv, 1);
-            if (lowest_live >= 0 && be_block(be)->nguards < MJ_MAX_BLOCK_GUARDS - 8 &&
-                wc_emit_retire_drain_guard(
-                    wc, be, tstate_ref, discard, moved_ret_slot, hwm,
-                    (int64_t)(c_nlocals + c_nconst - hwm), deliver_bid) < 0)
+            if (mj_block_emitted_close_may_dealloc(be_block(be), k0) &&
+                mj_emit_retire_drain_guard(
+                    wc->m, be, wc->w, tstate_ref, discard, moved_ret_slot, -1,
+                    hwm, (int64_t)(c_nlocals + c_nconst - hwm), deliver_bid) < 0)
             {
                 return -1;
             }
@@ -1364,9 +1385,6 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
     }
     be_debug_clear_retired_consts(be, (int)c_nlocals, (int)c_nconst,
                                   discard, skip_discard);
-    if (moved_ret_slot >= 0) {
-        be_debug_clear_retiring_slot(be, moved_ret_slot);
-    }
     for (int s = (int)c_nlocals; s-- > 0; ) {
         if (skip_slot[s]) {
             continue;
@@ -1374,11 +1392,12 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
         _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
         if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED)) {
             be_debug_clear_retiring_slot(be, s);
+            uint32_t k0 = be_block(be)->ir->nins;
             _PyMethodJit_BeCloseEx(be, lv, 1);
-            if (s > lowest_live && be_block(be)->nguards < MJ_MAX_BLOCK_GUARDS - 8 &&
-                wc_emit_retire_drain_guard(
-                    wc, be, tstate_ref, discard, moved_ret_slot, s,
-                    (int64_t)(c_nlocals + c_nconst - s), deliver_bid) < 0)
+            if (mj_block_emitted_close_may_dealloc(be_block(be), k0) &&
+                mj_emit_retire_drain_guard(
+                    wc->m, be, wc->w, tstate_ref, discard, moved_ret_slot, -1,
+                    s, (int64_t)(c_nlocals + c_nconst - s), deliver_bid) < 0)
             {
                 return -1;
             }
@@ -7087,25 +7106,44 @@ t2_emit_inline_retire(MJMethod *m, MJBlockEmit *be, uint32_t ret_w,
 
     int discard = nlocals + nconst;
     mj_frame_mark_retired(be);
+    _PyJitRef zero_w = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+    if (moved0 >= 0) {
+        _PyMethodJit_BeStoreHome(be, moved0, zero_w);
+    }
+    if (moved1 >= 0) {
+        _PyMethodJit_BeStoreHome(be, moved1, zero_w);
+    }
     if (!skip_discard) {
         _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
         be_debug_clear_retiring_slot(be, discard);
+        MJBlock *cur_b = be_block(be);
+        uint32_t k0 = cur_b->ir->nins;
         _PyMethodJit_BeCloseEx(be, dv, 1);
+        if (mj_block_emitted_close_may_dealloc(cur_b, k0) &&
+            mj_emit_retire_drain_guard(
+                m, be, ret_w, tstate_ref, discard, moved0, moved1,
+                nlocals, (int64_t)nconst, exit_bid) < 0)
+        {
+            return -1;
+        }
     }
     be_debug_clear_retired_consts(be, nlocals, nconst, discard, skip_discard);
-    if (moved0 >= 0) {
-        be_debug_clear_retiring_slot(be, moved0);
-    }
-    if (moved1 >= 0) {
-        be_debug_clear_retiring_slot(be, moved1);
-    }
-    for (int s = 0; s < nlocals; s++) {
+    for (int s = nlocals; s-- > 0; ) {
         if (skip_slot[s]) {
             continue;
         }
         _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
         be_debug_clear_retiring_slot(be, s);
+        MJBlock *cur_b = be_block(be);
+        uint32_t k0 = cur_b->ir->nins;
         _PyMethodJit_BeCloseEx(be, lv, 1);
+        if (mj_block_emitted_close_may_dealloc(cur_b, k0) &&
+            mj_emit_retire_drain_guard(
+                m, be, ret_w, tstate_ref, discard, moved0, moved1,
+                s, (int64_t)(nlocals + nconst - s), exit_bid) < 0)
+        {
+            return -1;
+        }
     }
     return mj_emit_retire_funcobj_and_pop(m, be, ret_w, dying, exit_bid);
 }
@@ -7287,7 +7325,9 @@ _PyMethodJit_EmitTuple2FastReturn(MJMethod *m, uint32_t build_w,
             }
         }
         skip_discard = !disc_mw;
-        inline_retire = (nlive <= 16);
+        inline_retire = (nlive <= 16 &&
+                         be_block(&be)->nguards + (uint32_t)nlive + 6 <
+                             MJ_MAX_BLOCK_GUARDS);
     }
 
     int moved0 = -1, moved1 = -1;

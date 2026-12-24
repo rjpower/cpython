@@ -1088,12 +1088,15 @@ mj_pea_is_retire_only_block(const MJMethod *m, int32_t gt,
 
 static void
 mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
-                             int *out_has_drain, int64_t *out_hwm)
+                             int *out_has_drain, int64_t *out_hwm,
+                             uint64_t *out_cleared_mask)
 {
     *out_has_drain = 0;
     *out_hwm = -1;
+    *out_cleared_mask = 0;
     int32_t cur = orig_tgt;
     int saw_drain = 0;
+    uint64_t cleared = 0;
     for (int hop = 0; hop < 8; hop++) {
         if (cur < 0 || (uint32_t)cur >= m->nblocks) {
             return;
@@ -1115,8 +1118,22 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
                 {
                     *out_has_drain = 1;
                     *out_hwm = oir->ins[a[2]].imm;
+                    *out_cleared_mask = cleared;
                 }
                 return;
+            }
+            else {
+                int sl = -1;
+                if (mj_is_cur_frame_slot_store(oir, ins, &sl) &&
+                    sl >= 0 && sl < 64 && ins->nargs >= 2)
+                {
+                    _PyJitRef sv = _PyJitIR_Operands(oir, ins)[1];
+                    if (sv < k && oir->ins[sv].op == _PyJIT_OP_core_Const &&
+                        oir->ins[sv].imm == 0)
+                    {
+                        cleared |= (1ULL << sl);
+                    }
+                }
             }
         }
         if (ob->term != MJ_TERM_JUMP) {
@@ -1136,7 +1153,9 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
     if (bid < 0) return -1;
     int has_drain = 0;
     int64_t retire_hwm = -1;
-    mj_pea_retire_tgt_drain_info(m, orig_tgt, &has_drain, &retire_hwm);
+    uint64_t cleared_mask = 0;
+    mj_pea_retire_tgt_drain_info(m, orig_tgt, &has_drain, &retire_hwm,
+                                 &cleared_mask);
     MJBlockEmit cbe;
     _PyMethodJit_BeInit(&cbe, m, bid, 0,
                         has_drain ? MJ_FRAME_RETIRED : MJ_FRAME_LIVE, NULL);
@@ -1149,6 +1168,9 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
             retire_hwm > (int64_t)loc_idx + 1)
         {
             for (int s = (int)retire_hwm - 1; s > (int)loc_idx; s--) {
+                if (s < 64 && (cleared_mask & (1ULL << s)) != 0) {
+                    continue;
+                }
                 _PyJitRef sv = _PyMethodJit_BeLoadHome(&cbe, s);
                 _PyMethodJit_BeStoreHome(&cbe, s, zero_w);
                 _PyMethodJit_BeClose(&cbe, sv);
@@ -1312,6 +1334,39 @@ mj_pea_emit_drain_guard(_PyJitIR *nir, uint16_t snap)
 
 static int32_t mj_pea_clone_block(MJMethod *m, uint32_t src_bid);
 
+static MJMatDesc *
+mj_pea_make_oom_mat_desc(MJMethod *m, const MJMatDesc *orig_md)
+{
+    MJMatDesc *oom_md = _PyJitZone_Alloc(&m->zone, sizeof(*oom_md));
+    if (oom_md == NULL) {
+        m->failed = 1;
+        return NULL;
+    }
+    *oom_md = *orig_md;
+    oom_md->flags = (uint8_t)((orig_md->flags & ~(MJ_MAT_F_MISS | MJ_MAT_F_DRAIN)) |
+                              MJ_MAT_F_RAISE);
+    oom_md->raise_entry = 0;
+    if ((orig_md->flags & MJ_MAT_F_CHAIN) != 0) {
+        const MJMatChain *orig_ch = (const MJMatChain *)(const void *)orig_md->callee_exec;
+        if (orig_ch != NULL && (orig_ch->has_pub || orig_ch->npost_closes > 0)) {
+            MJMatChain *oom_ch = PyMem_RawMalloc(sizeof(*oom_ch));
+            if (oom_ch == NULL) {
+                m->failed = 1;
+                return NULL;
+            }
+            *oom_ch = *orig_ch;
+            oom_ch->has_pub = 0;
+            oom_ch->npost_closes = 0;
+            oom_ch->pub_dst_slot = 0;
+            oom_ch->pub_val_off = 0;
+            oom_ch->next = m->mat_chains;
+            m->mat_chains = oom_ch;
+            oom_md->callee_exec = (const _PyCodeExec *)(const void *)oom_ch;
+        }
+    }
+    return oom_md;
+}
+
 static int
 mj_pea_make_raise_tgt(MJMethod *m, int32_t err_bid, uint32_t raise_word,
                       int32_t *out_tgt)
@@ -1327,26 +1382,8 @@ mj_pea_make_raise_tgt(MJMethod *m, int32_t err_bid, uint32_t raise_word,
         if (cloned < 0) return -1;
         MJBlock *cb = &m->blocks[cloned];
         cb->is_cold = 1;
-        MJMatDesc *oom_md = _PyJitZone_Alloc(&m->zone, sizeof(*oom_md));
-        if (oom_md == NULL) { m->failed = 1; return -1; }
-        *oom_md = *orig_md;
-        oom_md->flags = (uint8_t)((orig_md->flags & ~(MJ_MAT_F_MISS | MJ_MAT_F_DRAIN)) | MJ_MAT_F_RAISE);
-        oom_md->raise_entry = 0;
-        if ((orig_md->flags & MJ_MAT_F_CHAIN) != 0) {
-            const MJMatChain *orig_ch = (const MJMatChain *)(const void *)orig_md->callee_exec;
-            if (orig_ch != NULL && (orig_ch->has_pub || orig_ch->npost_closes > 0)) {
-                MJMatChain *oom_ch = PyMem_RawMalloc(sizeof(*oom_ch));
-                if (oom_ch == NULL) { m->failed = 1; return -1; }
-                *oom_ch = *orig_ch;
-                oom_ch->has_pub = 0;
-                oom_ch->npost_closes = 0;
-                oom_ch->pub_dst_slot = 0;
-                oom_ch->pub_val_off = 0;
-                oom_ch->next = m->mat_chains;
-                m->mat_chains = oom_ch;
-                oom_md->callee_exec = (const _PyCodeExec *)(const void *)oom_ch;
-            }
-        }
+        MJMatDesc *oom_md = mj_pea_make_oom_mat_desc(m, orig_md);
+        if (oom_md == NULL) return -1;
         cb->u.materialize.desc = oom_md;
         *out_tgt = cloned;
         return 0;
@@ -6513,11 +6550,8 @@ mj_pea_inst_make_mat_oom_tgt(MJMethod *m, int32_t mat_bid, int k_slots,
     MJBlock *cb = &m->blocks[cloned];
     cb->is_cold = 1;
     const MJMatDesc *orig_md = cb->u.materialize.desc;
-    MJMatDesc *oom_md = _PyJitZone_Alloc(&m->zone, sizeof(*oom_md));
-    if (oom_md == NULL) { m->failed = 1; return -1; }
-    *oom_md = *orig_md;
-    oom_md->flags = (uint8_t)((orig_md->flags & ~MJ_MAT_F_MISS) | MJ_MAT_F_RAISE);
-    oom_md->raise_entry = 0;
+    MJMatDesc *oom_md = mj_pea_make_oom_mat_desc(m, orig_md);
+    if (oom_md == NULL) return -1;
     cb->u.materialize.desc = oom_md;
     return mj_pea_emit_close_only_stub(
         m, k_slots, (uint8_t)((1u << k_slots) - 1u), attr_tpl,

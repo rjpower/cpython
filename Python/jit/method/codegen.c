@@ -2944,17 +2944,12 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
 
     int consumed[MJ_LEAF_MAX_ARGS + 3];
     int ncons = 0;
-    int is_bound = m->blocks[bi].u.dispatch.leaf_is_bound;
     int fn_consumed = ((head & IR_F_LOCAL_B) == 0);
-    /* Match PyJIT callee-frame teardown order (slots 0..n-1 forward, then
-     * f_funcobj): for Call.BoundExact, slot 0 is Method.self (owned by fn)
-     * followed by positional args; for Call.Exact, slots are [self,] args
-     * followed by f_funcobj (fn). */
-    if (is_bound && fn_consumed) {
-        consumed[ncons++] = (int)IR_B(head);
-    }
+    /* Match CPython callee-frame teardown order (reverse operand slots n-1..0,
+     * then f_funcobj / bound method): positional args close last-to-first
+     * before the callable (or bound method owning self and func). */
     int nops = _PyIR_CallSlotOperands(head);
-    for (int oi = 0; oi < nops; oi++) {
+    for (int oi = nops; oi-- > 0; ) {
         if (_PyIR_CallOperandIsLocal(&m->words[call_w], oi)) {
             continue;
         }
@@ -2970,7 +2965,7 @@ mj_build_leaf_call_ok(MJMethod *m, uint32_t bi, int16_t *fc_s0,
             consumed[ncons++] = sl;
         }
     }
-    if (!is_bound && fn_consumed) {
+    if (fn_consumed) {
         int sl = (int)IR_B(head);
         int dup = 0;
         for (int ci = 0; ci < ncons; ci++) {

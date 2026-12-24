@@ -599,7 +599,7 @@ _PyMethodJit_NeedsIpBeforeCall(int op)
     if (op == _PyJIT_OP_own_RetireFrame) {
         return 1;
     }
-    if (info->reentry >= _PyJIT_REENTRY_FRAME) {
+    if (_PyJitOp_MayTouchFrame(info)) {
         return 1;
     }
     if ((info->effects & (_PyJIT_EFFECT_runs_python |

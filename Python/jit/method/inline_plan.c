@@ -645,7 +645,7 @@ iwcheck_tpl_op(InlWordCheck *ck, const _PyJitTplOp *op, int is_call_q)
         return 1;
     }
     if (ck->owned_mode && info->lowering == _PyJIT_LOWER_CALL &&
-        info->reentry == _PyJIT_REENTRY_NONE && info->out == _PyTRACE_OUT_NONE) {
+        _PyJitOp_IsPureNoReentry(info) && info->out == _PyTRACE_OUT_NONE) {
         if (info->effects & (_PyJIT_EFFECT_writes | _PyJIT_EFFECT_releases |
                              _PyJIT_EFFECT_allocates)) {
             ck->saw_mutation = 1;
@@ -694,7 +694,7 @@ iwcheck_tpl_cases(InlWordCheck *ck, const _PyJitTplOp *op)
         return 1;
     }
     if (ck->owned_mode && info->lowering == _PyJIT_LOWER_CALL &&
-        info->reentry == _PyJIT_REENTRY_NONE &&
+        _PyJitOp_IsPureNoReentry(info) &&
         info->out != _PyTRACE_OUT_SLOT &&
         info->outcomes != NULL && op->flags <= info->ncases) {
         /* Case 0 stays inlined; non-0 edges must be pre-mutation materialize-resume

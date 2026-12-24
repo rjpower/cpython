@@ -158,7 +158,7 @@ switch_is_allowed_pure_read(const _PyJitIns *ins)
     if (ins->op == _PyJIT_OP_core_Guard ||
         ins->op == _PyJIT_OP_tpl_Store ||
         info->lowering != _PyJIT_LOWER_MACHINE ||
-        info->reentry != _PyJIT_REENTRY_NONE ||
+        !_PyJitOp_IsPureNoReentry(info) ||
         _PyJitOp_IsStore(ins->op) ||
         (info->effects & ~_PyJIT_EFFECT_reads) != 0)
     {

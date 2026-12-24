@@ -794,7 +794,7 @@ mj_op_wb_flush_mask(const _PyJitIR *ir, const _PyJitIns *ins,
     if (info->pure || info->effects == 0) {
         return 0;
     }
-    if (info->reentry >= _PyJIT_REENTRY_FRAME ||
+    if (_PyJitOp_MayTouchFrame(info) ||
         info->frame_args || info->binds_args || info->dead_frame ||
         (info->effects & (_PyJIT_EFFECT_runs_python |
                           _PyJIT_EFFECT_polls |
@@ -825,7 +825,7 @@ mj_cases_wb_flush_mask(const MJBlock *b, uint8_t cur_dirty, uint8_t unc_mask)
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[b->u.cases.call_op];
     if (b->u.cases.drain_after ||
-        info->reentry >= _PyJIT_REENTRY_FRAME ||
+        _PyJitOp_MayTouchFrame(info) ||
         info->frame_args || info->binds_args || info->dead_frame ||
         (info->effects & (_PyJIT_EFFECT_runs_python |
                           _PyJIT_EFFECT_polls |

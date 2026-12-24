@@ -1094,7 +1094,7 @@ mj_pea_is_retire_only_block(const MJMethod *m, int32_t gt,
                     if (ins->op == _PyJIT_OP_frame_SlotAddr ||
                         (ins->op == _PyJIT_OP_obj_AddressAt &&
                          ins->field == _PyJIT_FIELD_Frame_slots) ||
-                        info->reentry >= _PyJIT_REENTRY_FRAME ||
+                        _PyJitOp_MayTouchFrame(info) ||
                         info->frame_args ||
                         (info->effects & _PyJIT_EFFECT_runs_python)) {
                         return 0;
@@ -4307,7 +4307,7 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
                      ins->op == _PyJIT_OP_fb_RecordCallTarget ||
                      ins->op == _PyJIT_OP_fb_ExtensionApplies ||
                      ins->op == _PyJIT_OP_obj_AppendShapeSlot;
-        if (info->reentry >= _PyJIT_REENTRY_FRAME ||
+        if (_PyJitOp_MayTouchFrame(info) ||
             (info->effects & (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_polls |
                               _PyJIT_EFFECT_switches_frame |
                               _PyJIT_EFFECT_allocates |

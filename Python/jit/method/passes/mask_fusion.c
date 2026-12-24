@@ -573,7 +573,7 @@ mj_scan_mul_uses(const _PyJitIR *ir, uint32_t mul_k, MJMulUseScan *out)
                                    _PyJIT_EFFECT_runs_python |
                                    _PyJIT_EFFECT_polls |
                                    _PyJIT_EFFECT_switches_frame)) != 0 ||
-                uinfo->reentry >= _PyJIT_REENTRY_DRAINS ||
+                _PyJitOp_MayRunPython(uinfo) ||
                 (u->op == _PyJIT_OP_own_Close &&
                  _PyJitClose_MayInvokeDealloc(u)))
             {

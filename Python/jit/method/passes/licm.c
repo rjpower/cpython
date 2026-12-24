@@ -1928,7 +1928,7 @@ mj_licm_detect_loop_lease(const MJMethod *m, const MJDomTree *dt,
                                   _PyJIT_EFFECT_polls |
                                   _PyJIT_EFFECT_switches_frame |
                                   _PyJIT_EFFECT_releases)) != 0 ||
-                info->reentry >= _PyJIT_REENTRY_DRAINS)
+                _PyJitOp_MayRunPython(info))
             {
                 return 0;
             }

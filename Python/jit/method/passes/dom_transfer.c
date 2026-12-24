@@ -383,7 +383,7 @@ mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
         st->always_int &= ~cmask;
         st->always_flt &= ~cmask;
     }
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+    if (_PyJitOp_MayRunPython(info) ||
         (info->effects & (_PyJIT_EFFECT_releases |
                           _PyJIT_EFFECT_runs_python |
                           _PyJIT_EFFECT_polls |

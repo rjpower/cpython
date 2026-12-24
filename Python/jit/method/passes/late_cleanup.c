@@ -133,7 +133,7 @@ mj_late_invalidate_fields(MJLateField *fields, uint32_t *nfields,
     if (info->pure) {
         return;
     }
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+    if (_PyJitOp_MayRunPython(info) ||
         (info->effects & (_PyJIT_EFFECT_runs_python |
                           _PyJIT_EFFECT_polls |
                           _PyJIT_EFFECT_switches_frame |
@@ -244,7 +244,7 @@ mj_late_ins_kills_eb(const _PyJitIns *ins)
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     return _PyJitOp_MayRelease(op) ||
-           info->reentry >= _PyJIT_REENTRY_DRAINS ||
+           _PyJitOp_MayRunPython(info) ||
            (info->effects & (_PyJIT_EFFECT_runs_python |
                              _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame |

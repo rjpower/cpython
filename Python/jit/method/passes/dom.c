@@ -240,7 +240,7 @@ _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins)
                           _PyJIT_EFFECT_polls |
                           _PyJIT_EFFECT_switches_frame |
                           _PyJIT_EFFECT_releases)) != 0 ||
-        info->reentry >= _PyJIT_REENTRY_DRAINS) {
+        _PyJitOp_MayRunPython(info)) {
         return MJ_HEAP_ALL;
     }
     if (_PyJitOp_IsFieldOp(ins->op)) {
@@ -264,7 +264,7 @@ _PyMethodOpt_CallHeapEffects(uint16_t op)
                           _PyJIT_EFFECT_polls |
                           _PyJIT_EFFECT_switches_frame |
                           _PyJIT_EFFECT_releases)) != 0 ||
-        info->reentry >= _PyJIT_REENTRY_DRAINS) {
+        _PyJitOp_MayRunPython(info)) {
         return MJ_HEAP_ALL;
     }
     if ((info->effects & _PyJIT_EFFECT_writes) == 0) {
@@ -288,7 +288,7 @@ _PyMethodOpt_CallMayMutateHeap(uint16_t op)
                              _PyJIT_EFFECT_runs_python |
                              _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame)) != 0 ||
-           info->reentry >= _PyJIT_REENTRY_DRAINS;
+           _PyJitOp_MayRunPython(info);
 }
 
 static void

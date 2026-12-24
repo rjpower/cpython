@@ -1782,7 +1782,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                                           _PyJIT_EFFECT_polls |
                                           _PyJIT_EFFECT_switches_frame |
                                           _PyJIT_EFFECT_releases)) == 0 &&
-                        info->reentry < _PyJIT_REENTRY_DRAINS,
+                        !_PyJitOp_MayRunPython(info),
                         "B%u %%%u: %s forbidden while buffer lease active",
                         bi, k, info->name);
                 }
@@ -1806,7 +1806,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
                 const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
                 MJ_VERIFY_CHECK(
                     !b->u.cases.drain_after &&
-                    cinfo->reentry < _PyJIT_REENTRY_DRAINS &&
+                    !_PyJitOp_MayRunPython(cinfo) &&
                     (cinfo->effects & (_PyJIT_EFFECT_runs_python |
                                        _PyJIT_EFFECT_polls |
                                        _PyJIT_EFFECT_switches_frame |
@@ -2992,7 +2992,7 @@ mj_verify_close_guarded_not_dying(const _PyJitIR *ir, uint32_t k,
         }
         else if ((_PyJit_Ops[ji->op].effects &
                   (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 ||
-                 _PyJit_Ops[ji->op].reentry >= _PyJIT_REENTRY_DRAINS)
+                 _PyJitOp_MayRunPython(&_PyJit_Ops[ji->op]))
         {
             guarded = 0;
         }
@@ -3230,13 +3230,13 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
         if (live_pa_cls >= 0 &&
             ((info->effects & (_PyJIT_EFFECT_runs_python |
                                _PyJIT_EFFECT_releases)) != 0 ||
-             info->reentry >= _PyJIT_REENTRY_DRAINS))
+             _PyJitOp_MayRunPython(info)))
         {
             live_pa_cls = -1;
         }
         if (st == 1 && ctx->check_mode == 1) {
             MJ_VERIFY_CHECK(
-                info->reentry < _PyJIT_REENTRY_DRAINS &&
+                !_PyJitOp_MayRunPython(info) &&
                 (info->effects & (_PyJIT_EFFECT_runs_python |
                                   _PyJIT_EFFECT_polls)) == 0,
                 "B%u %%%u (V67): reentrant op %s (reentry=%u) while drain_pending=1 (from B%u %%%u)",
@@ -3275,7 +3275,7 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
             {
                 const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
                 MJ_VERIFY_CHECK(
-                    cinfo->reentry < _PyJIT_REENTRY_DRAINS &&
+                    !_PyJitOp_MayRunPython(cinfo) &&
                     (cinfo->effects & (_PyJIT_EFFECT_runs_python |
                                        _PyJIT_EFFECT_polls)) == 0,
                     "B%u (V67): CASES %s (reentry=%u) while drain_pending=1 (from B%u %%%u)",

@@ -1213,7 +1213,7 @@ _PyMethodJit_BeRecordOpResult(MJBlockEmit *be, uint16_t op, uint8_t rep, uint16_
             if (!info->pure &&
                 op != _PyJIT_OP_fb_RecordCallTarget &&
                 op != _PyJIT_OP_frame_MarkDeparture) {
-                if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+                if (_PyJitOp_MayRunPython(info) ||
                     (info->effects & (_PyJIT_EFFECT_runs_python |
                                       _PyJIT_EFFECT_polls |
                                       _PyJIT_EFFECT_switches_frame |

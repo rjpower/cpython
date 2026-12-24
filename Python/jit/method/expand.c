@@ -1304,7 +1304,7 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
     if (moved_ret_slot >= 0) {
         be_debug_clear_retiring_slot(be, moved_ret_slot);
     }
-    for (int s = 0; s < (int)c_nlocals; s++) {
+    for (int s = (int)c_nlocals; s-- > 0; ) {
         if (skip_slot[s]) {
             continue;
         }

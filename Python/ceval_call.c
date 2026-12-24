@@ -5,6 +5,7 @@
 #include "ceval_tail.h"
 #include "pycore_borrow.h"
 #include "pycore_descrobject.h"
+#include "pycore_finalizer_queue.h"
 #include "pycore_freelist.h"
 #include "pycore_gc.h"
 #include "pycore_global_objects.h"
@@ -4209,19 +4210,21 @@ unary_cb_minmax_update(PyValue item, PyValue val, int op,
     int cmp = unary_cb_minmax_compare(
         PyValue_Borrow(val), PyValue_Borrow(*maxval), op);
     if (Py_UNLIKELY(cmp < 0)) {
-        PyValue_CLOSE(val);
-        PyValue_CLOSE(item);
+        _PyValue_XCloseDraining(val);
+        _PyValue_XCloseDraining(item);
         return -1;
     }
     if (cmp > 0) {
-        PyValue_CLOSE(*maxval);
-        PyValue_CLOSE(*maxitem);
+        PyValue old_val = *maxval;
+        PyValue old_item = *maxitem;
         *maxval = val;
         *maxitem = item;
+        _PyValue_XCloseDraining(old_val);
+        _PyValue_XCloseDraining(old_item);
     }
     else {
-        PyValue_CLOSE(item);
-        PyValue_CLOSE(val);
+        _PyValue_XCloseDraining(item);
+        _PyValue_XCloseDraining(val);
     }
     return 0;
 }
@@ -4353,16 +4356,21 @@ Py_NO_INLINE CALL_NO_STACK_PROTECTOR int
 
 done:
     unary_cb_finish(tstate, &cb);
-    PyValue_XCLOSE(maxval);
+    _PyValue_XCloseDraining(maxval);
     *out_item = maxitem;
     return 1;
 
 fail_item:
-    PyValue_CLOSE(item);
+    unary_cb_finish(tstate, &cb);
+    _PyValue_XCloseDraining(item);
+    _PyValue_XCloseDraining(maxval);
+    _PyValue_XCloseDraining(maxitem);
+    *out_item = PyValue_NULL;
+    return 0;
 fail:
     unary_cb_finish(tstate, &cb);
-    PyValue_XCLOSE(maxval);
-    PyValue_XCLOSE(maxitem);
+    _PyValue_XCloseDraining(maxval);
+    _PyValue_XCloseDraining(maxitem);
     *out_item = PyValue_NULL;
     return 0;
 }

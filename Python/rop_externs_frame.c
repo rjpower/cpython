@@ -12,6 +12,7 @@
 
 #include "ceval_shared.h"
 #include "ceval_tail.h"           // _PyEval_StartFrame(), _PyIRTailFn
+#include "pycore_finalizer_queue.h"
 #include "pycore_genobject.h"     // _PyGen_EvalSendDirect(), _PyGen_DrainToList()
 #include "pycore_tuple.h"         // _PyTuple_FromValueStealOnSuccess()
 
@@ -1018,7 +1019,7 @@ consume_gen_bool_fallback(PyGenObject *gen, int stop_on_true)
             return stop_on_true ? PyValue_False : PyValue_True;
         }
         int cmp = _PyValue_IsTrue(item.value);
-        PyValue_CLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
         if (cmp < 0) {
             return PyValue_NULL;
         }
@@ -1067,6 +1068,7 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
 
     _PyInterpreterFrame *root_frame = &gen->gi_iframe;
     PyValue out = stop_on_true ? PyValue_False : PyValue_True;
+    PyValue return_val = PyValue_NULL;
     int need_fallback = 0;
     _PyInterpreterFrame *pinned_leaf = NULL;
     bool root_claimed = true;
@@ -1144,7 +1146,7 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
                                    &pinned_leaf, &root_claimed);
             gen->gi_drain_pinned = 0;
             cmp = _PyValue_IsTrue(result);
-            PyValue_CLOSE(result);
+            _PyValue_XCloseDraining(result);
             if (cmp < 0) {
                 out = PyValue_NULL;
                 break;
@@ -1172,13 +1174,14 @@ _PyGen_ConsumeBool(PyGenObject *gen, int stop_on_true)
         assert(scope.impl->generator_return_kind == GENERATOR_RETURN);
         assert(tstate->current_frame == scope.activation.entry.frame.previous);
         assert(gen->gi_frame_state == FRAME_CLEARED);
-        PyValue_CLOSE(result);
+        return_val = result;
         out = stop_on_true ? PyValue_False : PyValue_True;
         break;
     }
 
     gen->gi_drain_pinned = 0;
     gen_eval_scope_leave(&scope);
+    _PyValue_XCloseDraining(return_val);
 
     if (Py_UNLIKELY(need_fallback)) {
         return consume_gen_bool_fallback(gen, stop_on_true);

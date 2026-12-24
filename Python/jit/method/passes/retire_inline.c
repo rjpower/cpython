@@ -20,14 +20,16 @@
 static int
 mj_emit_inline_retire_close(MJBlockEmit *be, _PyJitRef val, const void *exact_tp)
 {
-    int64_t imm = _PyJIT_CLOSE_NODRAIN;
+    uint8_t thint = 0;
+    int safe = 0;
     if (exact_tp == (const void *)&PyUnicode_Type) {
-        imm |= _PyJIT_CLOSE_SAFE_DEALLOC |
-               ((int64_t)_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT);
+        safe = 1;
+        thint = _PyJIT_CLOSE_TYPE_UNICODE;
     }
     else if (exact_tp == (const void *)&PyTuple_Type) {
-        imm |= ((int64_t)_PyJIT_CLOSE_TYPE_TUPLE << _PyJIT_CLOSE_TYPE_SHIFT);
+        thint = _PyJIT_CLOSE_TYPE_TUPLE;
     }
+    int64_t imm = mj_close_imm_build(MJ_CLOSE_NODRAIN, safe, thint);
     _PyJitIns ins = {
         .op = _PyJIT_OP_own_Close,
         .rep = _PyJIT_REP_NONE,

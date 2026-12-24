@@ -72,19 +72,6 @@ mj_verify_fail(const PyCodeObject *code, MJVerifyStage stage,
         }                                                                    \
     } while (0)
 
-static int
-mj_verify_is_safe_leaf_type(const void *tp)
-{
-    return tp == (const void *)&PyUnicode_Type ||
-           tp == (const void *)&PyBytes_Type ||
-           tp == (const void *)&PyLong_Type ||
-           tp == (const void *)&PyFloat_Type ||
-           tp == (const void *)&PyBool_Type ||
-           tp == (const void *)&_PyNone_Type ||
-           tp == (const void *)&PyRange_Type ||
-           tp == (const void *)&PyRangeIter_Type;
-}
-
 static _PyJitRef
 mj_verify_strip_dup(const _PyJitIR *ir, _PyJitRef r)
 {
@@ -140,7 +127,7 @@ mj_verify_cond_proves_leaf(const _PyJitIR *ir, _PyJitRef cond,
             ? cinfo->tests[ti].type
             : _PyJit_Facts[tf].type;
         if ((_PyJit_Facts[tf].implies & _PyJIT_FACTS_UNCOUNTED) != 0 ||
-            mj_verify_is_safe_leaf_type(ttp))
+            mj_type_is_safe_leaf(ttp))
         {
             return 1;
         }
@@ -186,7 +173,7 @@ mj_verify_cond_proves_leaf(const _PyJitIR *ir, _PyJitRef cond,
         {
             _PyJitRef ob = _PyJitIR_Operands(ir, &ir->ins[lr])[0];
             if (mj_verify_ref_matches_val(ir, ob, lr, vref) &&
-                mj_verify_is_safe_leaf_type((const void *)(uintptr_t)cimm))
+                mj_type_is_safe_leaf((const void *)(uintptr_t)cimm))
             {
                 return 1;
             }
@@ -235,7 +222,7 @@ mj_verify_ref_is_uncounted_or_leaf(const _PyJitIR *ir, uint32_t k,
             ? sinfo->ensures[ei].type
             : _PyJit_Facts[ef].type;
         if ((_PyJit_Facts[ef].implies & _PyJIT_FACTS_UNCOUNTED) != 0 ||
-            mj_verify_is_safe_leaf_type(etp))
+            mj_type_is_safe_leaf(etp))
         {
             return 1;
         }
@@ -251,7 +238,7 @@ mj_verify_ref_is_uncounted_or_leaf(const _PyJitIR *ir, uint32_t k,
                 const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
                 if (ja[0] == pobj && ja[1] < j &&
                     ir->ins[ja[1]].op == _PyJIT_OP_core_Const &&
-                    mj_verify_is_safe_leaf_type(
+                    mj_type_is_safe_leaf(
                         (const void *)(uintptr_t)ir->ins[ja[1]].imm))
                 {
                     return 1;
@@ -386,7 +373,7 @@ mj_verify_slot_unchanged_between(const MJMethod *m, MJVerifyLeafCache *lc,
             return 0;
         }
         if (_PyJitOp_IsRawMem(ji->op) && _PyJitOp_IsStore(ji->op) &&
-            _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ji) &&
+            mj_ins_may_write_frame_slots(ir, ji) &&
             lc != NULL && lc->built == 0)
         {
             (void)mj_verify_leaf_cache_ensure(m, lc);
@@ -414,7 +401,7 @@ mj_verify_op_result_is_leaf(uint16_t op)
             ? sinfo->ensures[ei].type
             : _PyJit_Facts[ef].type;
         if ((_PyJit_Facts[ef].implies & _PyJIT_FACTS_UNCOUNTED) != 0 ||
-            mj_verify_is_safe_leaf_type(etp))
+            mj_type_is_safe_leaf(etp))
         {
             return 1;
         }
@@ -556,7 +543,7 @@ mj_verify_collect_tpl_frame_aliases(const MJMethod *m, uint64_t alias_mask[2])
                     }
                     else if (v >= mir->nins ||
                              mir->ins[v].op == _PyJIT_OP_core_Frame ||
-                             _PyMethodEffects_PtrMayAliasCurFrameSlots(mir, v))
+                             _PyJitIR_PtrMayAliasFrameSlots(mir, v))
                     {
                         aliases = 1;
                     }
@@ -570,7 +557,7 @@ mj_verify_collect_tpl_frame_aliases(const MJMethod *m, uint64_t alias_mask[2])
     }
 }
 
-/* Refine _PyMethodEffects_RawMemCanWriteFrameSlots() by following a raw store's
+/* Refine mj_ins_may_write_frame_slots() by following a raw store's
  * base address through pointer arithmetic to a trace.TplLoad whose producers
  * are provably disjoint from Frame.slots (e.g. hoisted MemoryView.buf,
  * BufferLeaseView.buf, or freshly allocated tuple pointers). */
@@ -579,7 +566,7 @@ mj_verify_raw_mem_may_write_frame_slots(const MJVerifyLeafCache *lc,
                                         const _PyJitIR *ir,
                                         const _PyJitIns *ins)
 {
-    if (!_PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins)) {
+    if (!mj_ins_may_write_frame_slots(ir, ins)) {
         return 0;
     }
     if (lc == NULL || lc->built != 1 || ir == NULL || ins->nargs < 1) {
@@ -602,7 +589,7 @@ mj_verify_ins_kills_slot_leaf(const MJVerifyLeafCache *lc, const _PyJitIR *ir,
                mj_verify_raw_mem_may_write_frame_slots(lc, ir, ins);
     }
     if (!is_temp) {
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if (mj_ins_may_write_frame_slots(ir, ins)) {
             return 1;
         }
         return (_PyJit_Ops[op].effects &
@@ -658,7 +645,7 @@ mj_verify_ins_is_direct_leaf(const _PyJitIR *ir, uint32_t j)
             const _PyJitRef *ia = _PyJitIR_Operands(ir, ii);
             if (ia[0] == pobj && ia[1] < i &&
                 ir->ins[ia[1]].op == _PyJIT_OP_core_Const &&
-                mj_verify_is_safe_leaf_type(
+                mj_type_is_safe_leaf(
                     (const void *)(uintptr_t)ir->ins[ia[1]].imm))
             {
                 return 1;
@@ -1129,7 +1116,7 @@ mj_verify_slot_attr_borrowed(const _PyJitIR *ir, uint32_t vref,
             continue;
         }
         if (mj_is_frame_slot_addr_for(ji, src_sl) ||
-            _PyMethodEffects_InsMayWriteFrameSlots(ir, ji))
+            mj_ins_may_write_frame_slots(ir, ji))
         {
             return 0;
         }
@@ -1369,7 +1356,7 @@ mj_verify_block_ir(const MJMethod *m, MJVerifyLeafCache *lc,
                  * active exception and must never contain a draining own.Close
                  * (missing _PyJIT_CLOSE_NODRAIN). */
                 if (b->term == MJ_TERM_EXIT_RAISE) {
-                    MJ_VERIFY_CHECK((cimm & _PyJIT_CLOSE_NODRAIN) != 0,
+                    MJ_VERIFY_CHECK(mj_ins_close_is_nodrain(ins),
                                     "B%u %%%u: draining own.Close (imm=%lld) in EXIT_RAISE block",
                                     bi, k, (long long)cimm);
                 }
@@ -1771,7 +1758,7 @@ mj_verify_buffer_lease(const MJMethod *m, const uint8_t *is_ext_entry,
             }
             if (st == 1) {
                 if (ins->op == _PyJIT_OP_own_Close) {
-                    MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
+                    MJ_VERIFY_CHECK(mj_ins_close_is_nodrain(ins),
                                     "B%u %%%u: draining own.Close while buffer lease active",
                                     bi, k);
                 }
@@ -2803,7 +2790,7 @@ mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
         for (uint32_t k = 0; k < ir->nins; k++) {
             const _PyJitIns *ins = &ir->ins[k];
             if (ins->op == _PyJIT_OP_own_Close) {
-                MJ_VERIFY_CHECK((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0,
+                MJ_VERIFY_CHECK(mj_ins_close_is_nodrain(ins),
                                 "B%u %%%u: draining own.Close (imm=%lld) in must_raise block",
                                 bi, k, (long long)ins->imm);
             }
@@ -3185,7 +3172,7 @@ mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
             continue;
         }
         if (ins->op == _PyJIT_OP_own_Close) {
-            if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+            if (mj_ins_close_is_nodrain(ins)) {
                 if (live_pa_cls >= 0 && ins->nargs == 1 &&
                     args[0] < k && args[0] < pa_cls_store_k &&
                     ir->ins[args[0]].op == _PyJIT_OP_tpl_Load &&
@@ -3698,7 +3685,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
                 has_tpl_load = 1;
             }
             else if (op == _PyJIT_OP_own_Close) {
-                if ((b->ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN) != 0 &&
+                if (mj_ins_close_is_nodrain(&b->ir->ins[k]) &&
                     _PyJitClose_MayInvokeDealloc(&b->ir->ins[k]))
                 {
                     has_nodrain_close = 1;
@@ -4327,7 +4314,7 @@ mj_v66_step_consume(const MJMethod *m, const MJBlock *b, uint32_t k,
             }
         }
     }
-    if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+    if (mj_ins_may_write_frame_slots(ir, ins)) {
         for (int s = 0; s < MJ_DEAD_STORE_SLOTS; s++) {
             slot_owner[s] = _PyJIT_NO_REF;
         }

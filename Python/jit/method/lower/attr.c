@@ -530,7 +530,8 @@ mj_detect_base_slot(const MJInlineSite *site, const _PyFbHeader *fh,
         PyTypeObject *base_tp = member_ok ? PyDescr_TYPE(descr) : NULL;
         if (!member_ok || base_tp == NULL ||
             !PyType_HasFeature(base_tp, Py_TPFLAGS_HEAPTYPE) ||
-            (base_tp->tp_flags & (_Py_TPFLAGS_STATIC_BUILTIN | Py_TPFLAGS_IMMUTABLETYPE)))
+            (base_tp->tp_flags & _Py_TPFLAGS_STATIC_BUILTIN) ||
+            _PyJitType_HasImmutableClass(base_tp))
         {
             PyValue_CLOSE(dval);
             continue;

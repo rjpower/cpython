@@ -586,7 +586,8 @@ _PyMethodJit_BeCloseEx(MJBlockEmit *be, _PyJitRef v, int nodrain)
     }
     int need_ip = (be->frame_phase == MJ_FRAME_LIVE);
     _PyJitNode node = _PyJitB_own_Close(v);
-    node.ins.imm = nodrain ? _PyJIT_CLOSE_NODRAIN : 0;
+    node.ins.imm = mj_close_imm_build(
+        nodrain ? MJ_CLOSE_NODRAIN : MJ_CLOSE_DRAINING, 0, 0);
     if (need_ip) {
         JitLocScope sc = _PyJitLoc_Enter(&be->loc, JIT_LOC_CLOSE_TAIL,
                                          JIT_LOC_NO_AUX);

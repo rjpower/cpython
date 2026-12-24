@@ -1,12 +1,12 @@
 /*
- * Saturating frame-slot bitset (MJSlotSet) and instruction frame-effect
- * summaries (MJEffects) shared across expansion, optimization passes, snapshot
- * planning, and codegen. MJSlotSet tracks Frame.slots[0..127] exactly and sets
- * `saturated` for any slot outside [0, 128) or wildcard write so analyses fail
- * conservatively instead of silently dropping high slots.
+ * Saturating frame-slot bitset (MJSlotSet) and thin inline delegates over the
+ * shared IR frame-effect queries (_PyJitIR_InsMayReadFrame,
+ * _PyJitIR_InsMayWriteFrame, _PyJitIR_InsEffects) for Method-JIT expansion,
+ * optimization passes, snapshot planning, and codegen.
  *
- * Concrete per-instruction provenance and effect queries are implemented in
- * passes/effects.c and declared here.
+ * MJSlotSet tracks Frame.slots[0..127] exactly and sets `saturated` for any
+ * slot outside [0, 128) or wildcard write so analyses fail conservatively
+ * instead of silently dropping high slots.
  */
 
 #ifndef Py_JIT_METHOD_EFFECTS_H
@@ -210,56 +210,27 @@ mj_slotset_lo_mask(const MJSlotSet *s)
     return s->saturated ? ~UINT64_C(0) : s->lo;
 }
 
-/* Unified instruction frame-visibility and effect summary. */
-typedef struct {
-    MJSlotSet reads;
-    MJSlotSet writes;
-    uint8_t   observes_frame;
-    uint8_t   writes_frame;
-    uint8_t   may_run_python;
-    uint8_t   may_dealloc;
-    uint8_t   may_exit;
-    uint8_t   drains_finalizers;
-} MJEffects;
-
-/* Single-source frame-slot provenance and effect queries (defined in passes/effects.c). */
-extern int _PyMethodEffects_PtrMayAliasCurFrameSlots(const _PyJitIR *ir,
-                                                     _PyJitRef r);
-extern int _PyMethodEffects_RawMemCanWriteFrameSlots(const _PyJitIR *ir,
-                                                     const _PyJitIns *ins);
-extern int _PyMethodEffects_OpMayObserveFrameSlots(const _PyJitIns *ins);
-extern int _PyMethodEffects_InsMayReadFrameSlots(const _PyJitIR *ir,
-                                                 const _PyJitIns *ins);
-extern int _PyMethodEffects_InsMayWriteFrameSlots(const _PyJitIR *ir,
-                                                  const _PyJitIns *ins);
-extern int _PyMethodEffects_InsMayObserveFrame(const _PyJitIR *ir,
-                                               const _PyJitIns *ins);
-extern void _PyMethodEffects_SummarizeIns(const _PyJitIR *ir,
-                                          const _PyJitIns *ins,
-                                          MJEffects *out);
-
+/* Frame-slot read/write/observation queries delegating directly to the single
+ * shared IR analysis in Python/jit/ir/analysis.c. */
 static inline int
 mj_ins_may_read_frame_slots(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyMethodEffects_InsMayReadFrameSlots(ir, ins);
+    return _PyJitIR_InsMayReadFrame(ir, ins);
 }
 
 static inline int
 mj_ins_may_write_frame_slots(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyMethodEffects_InsMayWriteFrameSlots(ir, ins);
+    return _PyJitIR_InsMayWriteFrame(ir, ins);
 }
 
 static inline int
 mj_ins_may_observe_frame(const _PyJitIR *ir, const _PyJitIns *ins)
 {
-    return _PyMethodEffects_InsMayObserveFrame(ir, ins);
-}
-
-static inline void
-mj_ins_effects(const _PyJitIR *ir, const _PyJitIns *ins, MJEffects *out)
-{
-    _PyMethodEffects_SummarizeIns(ir, ins, out);
+    if (ins->snap != _PyJIT_NO_SNAP) {
+        return 1;
+    }
+    return _PyJitIR_InsMayReadFrame(ir, ins);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

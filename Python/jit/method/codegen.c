@@ -6598,7 +6598,7 @@ mj_mark_dead_frame_stores_respecting_commits(MJEmitCtx *ec, uint32_t bi)
             known[slot >> 6] |= UINT64_C(1) << (slot & 63);
             continue;
         }
-        if ((known[0] | known[1]) && _PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if ((known[0] | known[1]) && mj_ins_may_write_frame_slots(ir, ins)) {
             known[0] = 0;
             known[1] = 0;
         }

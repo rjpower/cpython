@@ -63,7 +63,7 @@ void
 mj_dom_set_rtp(MJDomBlockState *st, _PyJitRef r, const void *tp)
 {
     st->rtp[r] = tp;
-    if (tp != NULL && !_PyMethodOpt_TypeIsImmutableClass(tp)) {
+    if (tp != NULL && !_PyJitType_HasImmutableClass((const PyTypeObject *)tp)) {
         st->has_mutable_rtp = 1;
     }
 }
@@ -75,7 +75,9 @@ mj_dom_clear_mutable_rtp(MJDomBlockState *st, uint32_t limit)
         return;
     }
     for (uint32_t j = 0; j < limit; j++) {
-        if (st->rtp[j] != NULL && !_PyMethodOpt_TypeIsImmutableClass(st->rtp[j])) {
+        if (st->rtp[j] != NULL &&
+            !_PyJitType_HasImmutableClass((const PyTypeObject *)st->rtp[j]))
+        {
             st->rtp[j] = NULL;
             st->rf[j] &= ~_PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
         }
@@ -107,21 +109,6 @@ mj_dom_ref_is_live_tpl(const MJDomBlockState *st, _PyJitRef r)
         return tl;
     }
     return -1;
-}
-
-/* Mortal leaf types for which own.Close sets _PyJIT_CLOSE_SAFE_DEALLOC.
- * Branch-edge exact-type refinement skips these so downstream own.Close
- * ops never acquire SAFE_DEALLOC without a trace.Guard proof recognized by
- * verify.c's V63 check. */
-static inline int
-mj_dom_is_mortal_leaf_tp(const void *tp)
-{
-    return tp == (const void *)&PyUnicode_Type ||
-           tp == (const void *)&PyBytes_Type ||
-           tp == (const void *)&PyLong_Type ||
-           tp == (const void *)&PyFloat_Type ||
-           tp == (const void *)&PyRange_Type ||
-           tp == (const void *)&PyRangeIter_Type;
 }
 
 static void
@@ -403,7 +390,7 @@ mj_dom_arith_guard_check(MJDomBlockState *st, _PyJitRef cond, int record,
                 }
                 return 0;
             }
-            if (is_branch_edge && mj_dom_is_mortal_leaf_tp(tp)) {
+            if (is_branch_edge && mj_type_is_mortal_safe_leaf(tp)) {
                 st->rf[v] |= _PyJIT_FACT_BIT(_PyJIT_FACT_OBJECT);
                 mj_dom_sync_ref_to_homes(st, v, st->rf[v], st->runc[v], NULL);
                 return 0;
@@ -752,7 +739,7 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
         const void *tp = NULL;
         _PyJitFactSet add = _PyMethodOpt_DomFactImplies(
             info->tests[ti].fact, info->tests[ti].type, &tp);
-        if (is_branch_edge && tp != NULL && mj_dom_is_mortal_leaf_tp(tp)) {
+        if (is_branch_edge && tp != NULL && mj_type_is_mortal_safe_leaf(tp)) {
             tp = NULL;
             add &= ~_PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
         }
@@ -805,7 +792,7 @@ mj_dom_record_cond_facts(MJDomBlockState *st, _PyJitRef cond,
             {
                 const void *ctp = NULL;
                 _PyJitFactSet cfs = _PyMethodOpt_DomConstInsFacts(st->m, &ir->ins[rhs], &ctp);
-                if (is_branch_edge && ctp != NULL && mj_dom_is_mortal_leaf_tp(ctp)) {
+                if (is_branch_edge && ctp != NULL && mj_type_is_mortal_safe_leaf(ctp)) {
                     ctp = NULL;
                     cfs &= ~_PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
                 }

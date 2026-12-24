@@ -66,7 +66,7 @@ isinstance_extract_const_types(const MJInlineSite *site, const MJBlockEmit *be,
         if (!from_hint) {
             *out_known_type = 1;
         }
-        if ((t->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+        if (_PyJitType_HasImmutableClass(t) &&
             (site->ic == NULL || !_PyValue_PointerOwnsCount(cv)) &&
             t->tp_primary_depth >= 1 &&
             t->tp_primary_depth <= _Py_PRIMARY_SUPERS_DEPTH) {
@@ -95,7 +95,7 @@ isinstance_extract_const_types(const MJInlineSite *site, const MJBlockEmit *be,
                 return 0;
             }
             const PyTypeObject *t = (const PyTypeObject *)io;
-            if (!(t->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
+            if (!_PyJitType_HasImmutableClass(t) ||
                 (site->ic != NULL && _PyValue_PointerOwnsCount(iv)) ||
                 t->tp_primary_depth < 1 ||
                 t->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {

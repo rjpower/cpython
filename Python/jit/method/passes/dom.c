@@ -202,12 +202,6 @@ _PyMethodOpt_BlockForEachEdge(const MJBlock *b,
 #undef MJ_VISIT_AUX
 }
 
-int
-_PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr)
-{
-    return _PyJitType_HasImmutableClass((const PyTypeObject *)tp_ptr) ? 1 : 0;
-}
-
 static inline uint8_t
 mj_field_heap_effects(uint16_t field, int is_init)
 {

@@ -217,7 +217,7 @@ mj_licm_slot_not_written_before(const _PyJitIR *ir, int sl, uint32_t limit_k)
             }
             continue;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, &ir->ins[k])) {
+        if (mj_ins_may_write_frame_slots(ir, &ir->ins[k])) {
             return 0;
         }
     }
@@ -809,7 +809,7 @@ mj_licm_mark_leaf_closes_nodrain(MJMethod *m, const uint32_t *loop_wk,
                 sl >= 0 && sl < MJ_DOM_MAX_SLOTS &&
                 (leaf_close_slots & (1ULL << sl)) != 0)
             {
-                ins->imm |= _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
+                (void)mj_ins_set_close_safe_dealloc(ins);
             }
         }
     }
@@ -942,7 +942,7 @@ mj_licm_record_test_guard(const _PyJitIR *ir, const _PyJitIns *ci,
             const MJSlotObjFact *hso = _PyMethodOpt_DomFindObjConst(hf, sl);
             const MJSlotObjFact *lso = _PyMethodOpt_DomFindObjConst(hoist_f, sl);
             if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
-                (_PyMethodOpt_TypeIsImmutableClass(tp) || !(lmh & MJ_HEAP_PYTHON)) &&
+                (_PyJitType_HasImmutableClass(tp) || !(lmh & MJ_HEAP_PYTHON)) &&
                 (hso == NULL || hso->exact_tp == NULL) &&
                 (lso == NULL || lso->exact_tp == NULL))
             {
@@ -1111,7 +1111,7 @@ mj_licm_record_guard(const MJMethod *m, const MJBlock *b, uint32_t guard_k,
             const PyTypeObject *tp = (const PyTypeObject *)(uintptr_t)gf.uval;
             int sl = -1;
             if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) ||
-                (!_PyMethodOpt_TypeIsImmutableClass(tp) && (lmh & MJ_HEAP_PYTHON)) ||
+                (!_PyJitType_HasImmutableClass(tp) && (lmh & MJ_HEAP_PYTHON)) ||
                 !mj_licm_ref_is_inv_slot(ir, gf.val_ref, lws, &sl))
             {
                 return;
@@ -1587,7 +1587,7 @@ mj_licm_scan_block_chains(MJMethod *m, uint32_t bi, uint64_t lws,
             mj_slotset_add(&blk_written, jit_slot_from_int(ws));
             continue;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if (mj_ins_may_write_frame_slots(ir, ins)) {
             blk_written = mj_slotset_all();
             continue;
         }
@@ -2441,7 +2441,7 @@ mj_licm_resolve_inv_row_slot(const MJMethod *m, const MJLicmLoopInfo *li,
             }
             return -1;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(pir, pins)) {
+        if (mj_ins_may_write_frame_slots(pir, pins)) {
             return -1;
         }
     }

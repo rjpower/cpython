@@ -37,21 +37,10 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
         return;
     }
     const void *vtp = (v < k) ? st->rtp[v] : NULL;
-    int leaf_nofin = (vtp != NULL &&
-                      (vtp == (const void *)&PyUnicode_Type ||
-                       vtp == (const void *)&PyBytes_Type ||
-                       vtp == (const void *)&PyLong_Type ||
-                       vtp == (const void *)&PyFloat_Type ||
-                       vtp == (const void *)&PyBool_Type ||
-                       vtp == (const void *)&_PyNone_Type ||
-                       vtp == (const void *)&PyRange_Type ||
-                       vtp == (const void *)&PyRangeIter_Type));
-    if (leaf_nofin) {
-        int64_t want_imm = _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC |
-            ((vtp == (const void *)&PyUnicode_Type)
-                ? (_PyJIT_CLOSE_TYPE_UNICODE << _PyJIT_CLOSE_TYPE_SHIFT) : 0);
-        if (rewrite && ins->imm != want_imm) {
-            ir->ins[k].imm = want_imm;
+    if (mj_type_is_safe_leaf(vtp)) {
+        uint8_t thint = (vtp == (const void *)&PyUnicode_Type)
+            ? _PyJIT_CLOSE_TYPE_UNICODE : 0;
+        if (rewrite && mj_ins_set_close_type_hint(&ir->ins[k], thint, 1)) {
             *changed = 1;
             if (st->rfrom_in[v]) {
                 *used_in = 1;
@@ -60,10 +49,9 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
         return;
     }
     if (vtp == (const void *)&PyTuple_Type) {
-        int64_t want_imm = (ins->imm & (_PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC)) |
-                           (_PyJIT_CLOSE_TYPE_TUPLE << _PyJIT_CLOSE_TYPE_SHIFT);
-        if (rewrite && ins->imm != want_imm) {
-            ir->ins[k].imm = want_imm;
+        if (rewrite && mj_ins_set_close_type_hint(&ir->ins[k],
+                                                  _PyJIT_CLOSE_TYPE_TUPLE, 0))
+        {
             *changed = 1;
             if (st->rfrom_in[v]) {
                 *used_in = 1;
@@ -97,9 +85,7 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     }
     mj_dom_clear_dup_live(st, k);
     if (non_dealloc) {
-        int64_t add_flags = _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
-        if (rewrite && (ins->imm & add_flags) != add_flags) {
-            ir->ins[k].imm |= add_flags;
+        if (rewrite && mj_ins_set_close_safe_dealloc(&ir->ins[k])) {
             *changed = 1;
         }
         return;
@@ -107,10 +93,9 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     if (_PyJitClose_MayInvokeDealloc(ins)) {
         /* Once frame.MarkDeparture has run in an unobserved return epilogue,
          * dying->slots[] is detached from tstate->current_frame and has no
-         * PyFrameObject; a _PyJIT_CLOSE_NODRAIN close cannot mutate any other
-         * slot of dying->slots[].  Heap facts are still invalidated. */
-        int retired_nodrain = st->frame_departed &&
-                              (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0;
+         * PyFrameObject; a nodrain close cannot mutate any other slot of
+         * dying->slots[].  Heap facts are still invalidated. */
+        int retired_nodrain = st->frame_departed && mj_ins_close_is_nodrain(ins);
         if (retired_nodrain) {
             mj_dom_clear_heap(&st->cur, MJ_HEAP_ALL);
             /* Clear mortal exact_tp/object facts and slot_gen so subsequent
@@ -362,7 +347,7 @@ mj_dom_step_effects(MJDomBlockState *st, uint32_t k, const _PyJitIns *ins,
             st->always_flt = 0;
         }
     }
-    else if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+    else if (mj_ins_may_write_frame_slots(ir, ins)) {
         int is_direct = info->binds_args || info->dead_frame ||
                         _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
                         _PyJitOp_IsRawMem(ins->op);
@@ -466,7 +451,7 @@ static inline int
 mj_dom_is_static_immutable_type(const PyTypeObject *tp)
 {
     return tp != NULL &&
-           _PyMethodOpt_TypeIsImmutableClass(tp) &&
+           _PyJitType_HasImmutableClass(tp) &&
            (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0;
 }
 
@@ -973,7 +958,7 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
     if (ins->op == _PyJIT_OP_own_Close && ins->nargs == 1) {
         mj_dom_step_own_close(st, k, local_mask, rewrite, changed, used_in);
         if (ir->ins[k].op == _PyJIT_OP_own_Close &&
-            !(st->frame_departed && (ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN))) {
+            !(st->frame_departed && mj_ins_close_is_nodrain(&ir->ins[k]))) {
             /* Any surviving own.Close in a live frame (even with
              * _PyJIT_CLOSE_NODRAIN) must not be assumed to preserve local slot
              * type facts. */
@@ -1286,7 +1271,9 @@ _PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f)
     uint8_t out = 0;
     for (uint8_t i = 0; i < f->nobj; i++) {
         MJSlotObjFact o = f->obj[i];
-        if (o.exact_tp != NULL && !_PyMethodOpt_TypeIsImmutableClass(o.exact_tp)) {
+        if (o.exact_tp != NULL &&
+            !_PyJitType_HasImmutableClass((const PyTypeObject *)o.exact_tp))
+        {
             o.exact_tp = NULL;
         }
         /* Inline ints/floats are not pointer-space objects, so exact_tp ==

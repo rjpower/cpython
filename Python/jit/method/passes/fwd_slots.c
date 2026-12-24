@@ -131,7 +131,7 @@ mj_forward_block_frame_slots(const MJMethod *m, MJBlock *b, uint64_t lmask_lo, u
             known[1] = 0;
             continue;
         }
-        if ((known[0] | known[1]) && _PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if ((known[0] | known[1]) && mj_ins_may_write_frame_slots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             if (info->binds_args || info->dead_frame ||
                 _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||
@@ -455,8 +455,8 @@ mj_find_writeslot_retire_close(const MJBlock *b, uint32_t k, int sl,
         }
         if (mj_is_frame_slot_addr(ji) ||
             _PyJitOp_IsRawMem(ji->op) ||
-            _PyMethodEffects_OpMayObserveFrameSlots(ji) ||
-            _PyMethodEffects_InsMayWriteFrameSlots(ir, ji))
+            mj_ins_may_read_frame_slots(NULL, ji) ||
+            mj_ins_may_write_frame_slots(ir, ji))
         {
             return 0;
         }

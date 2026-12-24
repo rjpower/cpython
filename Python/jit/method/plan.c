@@ -2242,11 +2242,19 @@ viter_validate_loop(MJMethod *m, MJVirtualIterLoop *cand)
         return 0;
     }
 
-    if (cand->kind == MJ_VITER_ZIP2 && cand->seq2_slot >= nfixed) {
+    /* Every virtual-iterator prologue borrows or dups its source slots without
+     * retiring them.  Reject any temporary source slot (>= nfixed) whose owner
+     * would otherwise have been consumed by the dropped slice or call word. */
+    if (cand->seq1_slot < 0 || cand->seq1_slot >= nfixed) {
+        return 0;
+    }
+    if (cand->kind == MJ_VITER_ZIP2 &&
+        (cand->seq2_slot < 0 || cand->seq2_slot >= nfixed))
+    {
         return 0;
     }
     if (cand->kind == MJ_VITER_ENUM && !cand->has_const_start &&
-        cand->start_slot >= nfixed)
+        (cand->start_slot < 0 || cand->start_slot >= nfixed))
     {
         return 0;
     }

@@ -1501,7 +1501,9 @@ extern int _PyEval_FastAsyncGenExhaust(PyThreadState *tstate,
  *   2: exhausted (EndAsyncFor cleanup done, jump directly to handler_w + 1)
  *   3: exhausted + observer fence (interpret at handler_w + 1)
  *   4: completed + observer fence (interpret at done_w)
- *   5: yielded   + observer fence (interpret at w + 1) */
+ *   5: yielded   + observer fence (interpret at w + 1)
+ *   6: completed + observer redirected (exit_redirect via frame->return_pc)
+ *   7: completed + observer raised (exit_raise Send.ExitEvent using frame_ip) */
 Py_NO_INLINE PyValue
 _PyMethodJit_SendAsyncGenStep(PyValueBorrow recv, const PyValue *args,
                               Py_ssize_t nargs, PyObject *kwnames)
@@ -1551,6 +1553,23 @@ _PyMethodJit_SendAsyncGenStep(PyValueBorrow recv, const PyValue *args,
         PyValue_XCLOSE(old_dst);
         _PyFinalizerQueue_DrainPending(tstate);
         if (Py_UNLIKELY(_PyObserver_FenceRequired(tstate, frame))) {
+            _PyInstr *site = frame->instr_ptr;
+            const _PyCodeExec *exec = _PyFrame_Exec(frame);
+            if (site >= frame->ir_words && site < frame->ir_words + exec->nwords) {
+                const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(*site));
+                _PyInstr *dest = site + 1 + _PyIR_FormatDistance(fmt, *site);
+                _PyIRObserverResult br = _PyIR_ObserveSwitchBranch(
+                    tstate, frame, site, dest, 1);
+                if (br.status < 0) {
+                    frame->instr_ptr = br.next;
+                    return PyValue_TagIndex(7);
+                }
+                if (br.status > 0) {
+                    frame->instr_ptr = br.next;
+                    frame->return_pc = br.next;
+                    return PyValue_TagIndex(6);
+                }
+            }
             return PyValue_TagIndex(4);
         }
         return PyValue_TagIndex(0);

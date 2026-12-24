@@ -1035,13 +1035,16 @@ _PyMethodCfg_SetJump(MJMethod *m, int32_t bid, int32_t target)
     assert(target == -1 || (target >= 0 && (uint32_t)target < m->nblocks));
     mj_cfg_on_edge_written(m, bid, &target);
     MJBlock *b = &m->blocks[bid];
-    int changed = (b->term != MJ_TERM_JUMP || b->succ[0] != target);
+    int changed = (b->term != MJ_TERM_JUMP || b->succ[0] != target ||
+                   b->fast_drain_after != 0 || b->term_loc != JIT_LOC_NONE);
     for (int i = 1; i < MJ_MAX_CASES; i++) {
         if (b->succ[i] != -1) {
             changed = 1;
         }
     }
     b->term = MJ_TERM_JUMP;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     b->succ[0] = target;
     mj_cfg_clear_unused_succs(b, 1);
     if (changed) {
@@ -1060,6 +1063,8 @@ _PyMethodCfg_SetBranch(MJMethod *m, int32_t bid, _PyJitRef cond,
     mj_cfg_on_edge_written(m, bid, &f_bid);
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_BRANCH;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     b->u.branch.cond = cond;
     b->succ[0] = t_bid;
     b->succ[1] = f_bid;
@@ -1076,6 +1081,8 @@ _PyMethodCfg_SetJumpWarm(MJMethod *m, int32_t bid, int32_t target,
     mj_cfg_on_edge_written(m, bid, &target);
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_JUMP_WARM;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     b->succ[0] = target;
     mj_cfg_clear_unused_succs(b, 1);
     b->u.jump_warm.word = word;
@@ -1097,6 +1104,8 @@ _PyMethodCfg_SetCases(MJMethod *m, int32_t bid, uint16_t call_op,
     assert(call_nargs <= _PyJIT_MAX_ARGS + 1);
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_CASES;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     b->u.cases.call_op = call_op;
     b->u.cases.call_nargs = call_nargs;
     b->u.cases.ncases = ncases;
@@ -1136,6 +1145,8 @@ _PyMethodCfg_SetExitInterpret(MJMethod *m, int32_t bid, uint32_t word)
     assert(bid >= 0 && (uint32_t)bid < m->nblocks);
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_EXIT_INTERPRET;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     b->u.exit.word = word;
     mj_cfg_clear_unused_succs(b, 0);
     mj_cfg_bump_epoch(m);
@@ -1148,6 +1159,8 @@ _PyMethodCfg_SetExitRaise(MJMethod *m, int32_t bid, uint32_t word,
     assert(bid >= 0 && (uint32_t)bid < m->nblocks);
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_EXIT_RAISE;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     b->u.exit_raise.word = word;
     b->u.exit_raise.entry = entry;
     b->u.exit_raise.use_frame_ip = use_frame_ip;
@@ -1161,6 +1174,8 @@ _PyMethodCfg_ClearTerm(MJMethod *m, int32_t bid)
     assert(bid >= 0 && (uint32_t)bid < m->nblocks);
     MJBlock *b = &m->blocks[bid];
     b->term = MJ_TERM_NONE;
+    b->fast_drain_after = 0;
+    b->term_loc = JIT_LOC_NONE;
     mj_cfg_clear_unused_succs(b, 0);
     memset(&b->u, 0, sizeof(b->u));
     mj_cfg_bump_epoch(m);
@@ -1174,6 +1189,8 @@ _PyMethodCfg_CopyTerm(MJMethod *m, int32_t dst_bid, int32_t src_bid)
     MJBlock *dst = &m->blocks[dst_bid];
     const MJBlock *src = &m->blocks[src_bid];
     dst->term = src->term;
+    dst->fast_drain_after = src->fast_drain_after;
+    dst->term_loc = src->term_loc;
     dst->u = src->u;
     int nsucc = _PyMethodOpt_BlockTermNSucc(src);
     for (int i = 0; i < nsucc; i++) {

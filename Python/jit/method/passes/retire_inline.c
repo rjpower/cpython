@@ -271,9 +271,13 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         return 0;
     }
     /* Inline NODRAIN slot closes must not reorder finalizers across two
-     * potentially-finalizing locals: only inline when at most one live slot
-     * (including discard) is not proven finalizer-free (exact PyUnicode_Type). */
-    int nmay_fin = disc_may_write ? 1 : 0;
+     * potentially-finalizing closes (including owned f_funcobj, which is
+     * closed last with NODRAIN): only inline when every live slot (and
+     * discard) is proven finalizer-free (exact PyUnicode_Type). */
+    int nmay_fin = 1 + (disc_may_write ? 1 : 0);
+    if (nmay_fin > 1) {
+        return 0;
+    }
     for (uint64_t rest = live_mask; rest; rest &= rest - 1) {
         int s = __builtin_ctzll(rest);
         const MJSlotObjFact *sf = have_rf_facts

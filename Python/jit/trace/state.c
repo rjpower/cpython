@@ -1125,6 +1125,33 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
             }
         }
     }
+    if (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_core_Const &&
+        c->ir->ins[src].rep == _PyJIT_REP_WORD)
+    {
+        /* A constant object word (e.g. a folded class method or module global
+         * function) stays pinned by its owning table/code object as long as no
+         * intervening instruction can run Python, close owners, or mutate
+         * heap state. */
+        int safe = 1;
+        for (uint32_t j = v + 1; j < c->ir->nins; j++) {
+            const _PyJitIns *ji = &c->ir->ins[j];
+            const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
+            _PyJitMemAccess jma;
+            if (jinfo->reentry == _PyJIT_REENTRY_PYTHON ||
+                (jinfo->effects & (_PyJIT_EFFECT_runs_python |
+                                   _PyJIT_EFFECT_writes)) != 0 ||
+                ji->op == _PyJIT_OP_own_Close ||
+                (_PyJitIR_MemAccess(c->ir, (_PyJitRef)j, &jma) &&
+                 jma.role >= _PyJIT_MEM_STORE))
+            {
+                safe = 0;
+                break;
+            }
+        }
+        if (safe) {
+            return 1;
+        }
+    }
     _PyJitRef load_ref = src;
     if (load_ref < c->ir->nins && c->ir->ins[load_ref].op == _PyJIT_OP_val_FromObject) {
         load_ref = _PyJitIR_Operands(c->ir, &c->ir->ins[load_ref])[0];

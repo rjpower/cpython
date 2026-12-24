@@ -29,7 +29,8 @@ struct _frame {
     int f_line_previous;        /* preceding source line, including unknown -1 */
     uint64_t f_lineno_generation; /* successful debugger redirect commits */
     uint64_t f_lineno_unwind_generation; /* commits that unwound except/temp/saved-local state */
-    int f_lineno_min_unwound_slot; /* lowest slot unwound in last unwind commit, or -1 if except/local */
+    int f_lineno_min_unwound_slot; /* cumulative lowest unwound slot in active observer scope, INT_MAX if none, -1 if except/local */
+    int f_lineno_redirect_bc;   /* bytecode unit of elided redirect target when f_line_next >= 0, else -1 */
     uint64_t f_line_epoch;      /* monitoring configuration at publication */
     char f_trace_lines;         /* Emit per-line trace events? */
     char f_trace_opcodes;       /* Emit per-opcode trace events? */

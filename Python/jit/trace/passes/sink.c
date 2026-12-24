@@ -689,9 +689,13 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
         _PyTraceRw_Replace(p, (_PyJitRef)v->loads[n], loaded_value(p, v, n));
         _PyTraceRw_Erase(p, v->loads[n]);
     }
-    /* The owners that the object held, each closed where the object was */
+    /* The owners that the object held, each closed where the object was.
+     * Tuples deallocate ob_item[n-1..0] in reverse order (tuple_dealloc in
+     * Objects/tupleobject.c), so emit sunk tuple element closes in descending
+     * field offset order to preserve exact __del__ finalizer ordering. */
     _PyJitIns close = ir->ins[v->close];
-    uint32_t added_closes = 0;
+    uint32_t close_order[_PyTRACE_VIRTUAL_MAX_STORES];
+    uint32_t nclose_order = 0;
     for (uint32_t i = 0; i < v->nstores; i++) {
         const _PyTraceVirtualStore *s = &v->stores[i];
         const _PyJitIns *value = &ir->ins[s->value];
@@ -699,6 +703,23 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
             _PyJitFacts_Uncounted(facts, s->value, v->close)) {
             continue;
         }
+        close_order[nclose_order++] = i;
+    }
+    if (v->nviews > 0 && ir->ins[v->view[0]].op == _PyJIT_OP_obj_AllocTuple) {
+        for (uint32_t i = 1; i < nclose_order; i++) {
+            uint32_t idx = close_order[i];
+            int64_t off = v->stores[idx].offset;
+            uint32_t j = i;
+            while (j > 0 && v->stores[close_order[j - 1]].offset < off) {
+                close_order[j] = close_order[j - 1];
+                j--;
+            }
+            close_order[j] = idx;
+        }
+    }
+    uint32_t added_closes = 0;
+    for (uint32_t ci = 0; ci < nclose_order; ci++) {
+        const _PyTraceVirtualStore *s = &v->stores[close_order[ci]];
         close.nargs = 1;
         if (plan_add_close(ir->zone, plan, v->close, &close, s->value) < 0) {
             return -1;

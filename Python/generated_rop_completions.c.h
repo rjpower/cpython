@@ -15,17 +15,17 @@ _PyRop_Complete_Add_Returned(
     _PyIRWord *const this_instr = site;
     (void)this_instr;
     bool not_implemented;
+    PyValue ty = PyValue_NULL;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
-    PyValue ty;
+    PyValue tx = PyValue_NULL;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValue tx;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret1;
-    PyValue ry;
-    PyValue rx;
+    PyValue ry = PyValue_NULL;
+    PyValue rx = PyValue_NULL;
     _PyRopSrcs srcs2;
     PyValue v;
     PyValue z;
@@ -35,8 +35,12 @@ _PyRop_Complete_Add_Returned(
     if (Py_UNLIKELY(not_implemented)) {
         goto rop_Add_Returned_Reflect;
     }
-    ty = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_y, C, 0)) : IR_HOME_TAKE(home_y, C, 0));
-    tx = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_x, B, 0)) : IR_HOME_TAKE(home_x, B, 0));
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        ty = IR_HOME_TAKE(home_y, C, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        tx = IR_HOME_TAKE(home_x, B, 0);
+    }
     _PyValue_XCloseDraining(ty);
     _PyValue_XCloseDraining(tx);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
@@ -58,8 +62,12 @@ _PyRop_Complete_Add_Returned(
     binary_after_first_at_origin1_value = ret1;
     z = binary_after_first_at_origin1_value;
     _PyValue_XCloseDraining(v);
-    ry = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_y, C, 0)) : IR_HOME_TAKE(home_y, C, 0));
-    rx = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_x, B, 0)) : IR_HOME_TAKE(home_x, B, 0));
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        ry = IR_HOME_TAKE(home_y, C, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        rx = IR_HOME_TAKE(home_x, B, 0);
+    }
     _PyValue_XCloseDraining(ry);
     _PyValue_XCloseDraining(rx);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
@@ -116,6 +124,37 @@ _PyRop_Complete_Call_InitReturned(
 }
 
 static Py_NO_INLINE int
+_PyRop_Complete_GetAttr_Returned(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site,
+    PyValue ir_value)
+{
+    _PyIRWord ir_word = *site;
+    // GetAttr.Returned (completion at GetAttr.Entered)
+    int opcode = IR_HANDLER(ir_word);
+    (void)opcode;
+    _PyIRWord *const this_instr = site;
+    (void)this_instr;
+    PyValue to = PyValue_NULL;
+    PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue v;
+    v = ir_value;
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        to = IR_HOME_TAKE(home_obj, B, 0);
+    }
+    _PyValue_XCloseDraining(to);
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, v);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Returned_Tail0_0);
+    DISPATCH();
+    rop_GetAttr_Returned_Tail0_0:
+    ROP_TAIL_PARK_FIRST(old_dst);
+    ROP_TAIL_DISPATCH();
+}
+
+static Py_NO_INLINE int
 _PyRop_Complete_GetItem_Returned(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site,
     PyValue ir_value)
@@ -126,16 +165,20 @@ _PyRop_Complete_GetItem_Returned(
     (void)opcode;
     _PyIRWord *const this_instr = site;
     (void)this_instr;
+    PyValue tk = PyValue_NULL;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
-    PyValue tk;
+    PyValue to = PyValue_NULL;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-    PyValue to;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue v;
     v = ir_value;
-    tk = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_key, C, 0)) : IR_HOME_TAKE(home_key, C, 0));
-    to = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_obj, B, 0)) : IR_HOME_TAKE(home_obj, B, 0));
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        tk = IR_HOME_TAKE(home_key, C, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        to = IR_HOME_TAKE(home_obj, B, 0);
+    }
     _PyValue_XCloseDraining(tk);
     _PyValue_XCloseDraining(to);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
@@ -266,17 +309,17 @@ _PyRop_Complete_Binary_Returned(
     _PyIRWord *const this_instr = site;
     (void)this_instr;
     bool not_implemented;
+    PyValue ty = PyValue_NULL;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
-    PyValue ty;
+    PyValue tx = PyValue_NULL;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValue tx;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret1;
-    PyValue ry;
-    PyValue rx;
+    PyValue ry = PyValue_NULL;
+    PyValue rx = PyValue_NULL;
     _PyRopSrcs srcs2;
     PyValue v;
     PyValue z;
@@ -286,8 +329,12 @@ _PyRop_Complete_Binary_Returned(
     if (Py_UNLIKELY(not_implemented)) {
         goto rop_Binary_Returned_Reflect;
     }
-    ty = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_y, C, 0)) : IR_HOME_TAKE(home_y, C, 0));
-    tx = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_x, B, 0)) : IR_HOME_TAKE(home_x, B, 0));
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        ty = IR_HOME_TAKE(home_y, C, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        tx = IR_HOME_TAKE(home_x, B, 0);
+    }
     _PyValue_XCloseDraining(ty);
     _PyValue_XCloseDraining(tx);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
@@ -309,8 +356,12 @@ _PyRop_Complete_Binary_Returned(
     binary_after_first_at_origin1_value = ret1;
     z = binary_after_first_at_origin1_value;
     _PyValue_XCloseDraining(v);
-    ry = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_y, C, 0)) : IR_HOME_TAKE(home_y, C, 0));
-    rx = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_x, B, 0)) : IR_HOME_TAKE(home_x, B, 0));
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        ry = IR_HOME_TAKE(home_y, C, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_B)) {
+        rx = IR_HOME_TAKE(home_x, B, 0);
+    }
     _PyValue_XCloseDraining(ry);
     _PyValue_XCloseDraining(rx);
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
@@ -474,6 +525,27 @@ const _PyRopCompletion _PyRop_Completions[ROP_NUM_HANDLERS] = {
     [ROP_HANDLER_Call_DescriptorNoargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
     [ROP_HANDLER_Call_BuiltinVarargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
     [ROP_HANDLER_Call_DescriptorVarargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_GetAttr_Instance_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Instance - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_GetSet - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Property - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_GetattributeOverridden - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Shape_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Shape - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyInstance_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyInstance - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyShape_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyShape - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Module - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Hint - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_ValueSlot_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_ValueSlot - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PointerSlot - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Class_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Class - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_NonDescriptorValues - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_NonDescriptorNoDict - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
     [ROP_HANDLER_GetItem_Getitem - ROP_FIRST_HANDLER] = _PyRop_Complete_GetItem_Returned,
     [ROP_HANDLER_GetItem_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_GetItem_Returned,
     [ROP_HANDLER_GetItem_ListIndex_TLL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetItem_Returned,
@@ -591,6 +663,27 @@ const _PyRopCompletion _PyRop_ObservingCompletions[ROP_NUM_HANDLERS] = {
     [ROP_HANDLER_Call_DescriptorNoargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
     [ROP_HANDLER_Call_BuiltinVarargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
     [ROP_HANDLER_Call_DescriptorVarargs - ROP_FIRST_HANDLER] = _PyRop_Complete_Call_InitReturned,
+    [ROP_HANDLER_GetAttr_Instance_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Instance - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_GetSet - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Property - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_GetattributeOverridden - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Shape_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Shape - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyInstance_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyInstance - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyShape_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PolyShape - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Module - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Hint - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_ValueSlot_TL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_ValueSlot - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_PointerSlot - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Class_TT - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_Class - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_NonDescriptorValues - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
+    [ROP_HANDLER_GetAttr_NonDescriptorNoDict - ROP_FIRST_HANDLER] = _PyRop_Complete_GetAttr_Returned,
     [ROP_HANDLER_GetItem_Getitem - ROP_FIRST_HANDLER] = _PyRop_Complete_GetItem_Returned,
     [ROP_HANDLER_GetItem_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_GetItem_Returned,
     [ROP_HANDLER_GetItem_ListIndex_TLL - ROP_FIRST_HANDLER] = _PyRop_Complete_GetItem_Returned,

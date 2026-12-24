@@ -37,7 +37,8 @@ import rop_jit_ops
 from generators_common import write_header
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExitKind, FieldKind, Handle,
                          Wrap, PcRole, RowKind, Scalar, SchemaCtor, Select)
-from rop_cgen import ArmLowerer, Unsupported, acquired_on_entry, c_type
+from rop_cgen import (ArmLowerer, Unsupported, acquired_on_entry, c_type,
+                      find_spent_retire_pairs)
 from rop_check import Program, expand_debts, expand_group
 from rop_expand import FlatGraph, c_name
 from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
@@ -400,6 +401,9 @@ class Builder:
         self.checks: dict[tuple[str, int], tuple[Arg, int]] = {}
         # Span<O> value name -> value id of its element count (Code.COUNT)
         self.span_counts: dict[str, int] = {}
+        # Pre-publish spent-operand retire pairs in the current block
+        self.spent_retire_pairs: dict[str, str] = {}
+        self.spent_retire_pending: dict[str, tuple[str, object]] = {}
 
     # Values and operands
 
@@ -614,9 +618,29 @@ class Builder:
 
     # Statements
 
-    def lower_let(self, s: Let) -> list[Op]:
+    def lower_let(self, s: Let, label: str = "", index: int = 0) -> list[Op]:
         c = s.value
         callee, args = c.callee, c.args
+        if callee == rop_check.TAKE and s.name in self.spent_retire_pairs:
+            x = self.spent_retire_pairs[s.name]
+            self.low.acquired.add(x)
+            self.spent_retire_pending[s.name] = (x, self.fg.facts_at((label, (index,))))
+            return []
+        if (callee == "own.Close" and len(args) == 1
+                and isinstance(args[0], Name)
+                and args[0].name in self.spent_retire_pending):
+            x, take_facts = self.spent_retire_pending.pop(args[0].name)
+            if self.low.is_local(x) is True:
+                return []
+            h = self.operand(x)
+            if take_facts.uncounted(x):
+                return [Op(Code.HOME_CLEAR, aux=h)]
+            k = self.temp("WORD")
+            self.tpl.owned[k] = 1
+            return [
+                Op(Code.HOME_TAKE, dst=k, aux=h, rep="WORD"),
+                Op(Code.CLOSE, args=[(Arg.VALUE, k)]),
+            ]
         if (callee == rop_check.TAKE and isinstance(args[0], Name)
                 and self.low.is_span_operand(args[0].name)):
             dst = NO_VALUE if s.name == DISCARD else self.value(s.name, s.type)
@@ -996,9 +1020,9 @@ class Builder:
         moves = [b for b in s.bindings if b.vector and not b.owners]
         moved = {span_source(b).name for b in moves if not b.dup}
         facts = self.fg.facts_at((label, (index,)))
-        order = [h for name in low.placements for h in expand_group(name, operands)]
-        spent = sorted((d for d in s_debts if d.kind is DebtKind.spent),
-                       key=lambda d: order.index(d.subject))
+        # Preserve declared `retire [...]` order so Trace side-exit snapshots
+        # close remaining pending owners in exact CPython/ROP order.
+        spent = [d for d in s_debts if d.kind is DebtKind.spent]
         ops: list[Op] = []
         for b in moves:
             ops.append(Op(Code.COPY_HOMES if b.dup else Code.MOVE_HOMES,
@@ -1286,12 +1310,17 @@ class Builder:
             self.cur = label
             self.low.acquired = set(acquired_in.get(label, ()))
             b = self.fg.blocks[label]
+            operands = {p.name: p.type for p in self.low.family.params}
+            self.spent_retire_pairs = find_spent_retire_pairs(
+                self.fg.blocks, b, operands,
+                lambda n: self.low.is_span_operand(n) or self.low.is_vector(n))
+            self.spent_retire_pending = {}
             loc = self.loc(label)
             ops: list[Op] = []
             for i, st in enumerate(b.stmts):
                 try:
                     if isinstance(st, Let):
-                        new = self.lower_let(st)
+                        new = self.lower_let(st, label, i)
                     elif isinstance(st, Guard):
                         new = [Op(Code.CHECK, args=[self.arg(st.cond)])]
                         self.checks[(label, i)] = new[0].args[0]

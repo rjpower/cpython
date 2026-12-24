@@ -15,18 +15,21 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-/* Open-addressed table recording the earliest OWNED obj.LoadField of
- * Frame.slots[at] per (frame, slot), so borrow_holds() never treats a
- * borrowed frame slot as alive across a load that took its count. */
+/* Open-addressed table recording ALL OWNED frame.LoadSlot positions per
+ * (frame, slot), stored in ascending instruction order in a flat array so
+ * borrow_holds() never misses a later owned load (e.g. inside the loop body
+ * of a peeled trace after an earlier owned load in the peel). */
 typedef struct {
     _PyJitRef frame;
     int64_t slot;
-    uint32_t pos;
+    uint32_t start;
+    uint32_t len;
     uint8_t used;
 } owned_slot_entry;
 
 typedef struct {
     owned_slot_entry *entries;
+    uint32_t *positions;
     uint32_t cap;
 } owned_slot_map;
 
@@ -55,6 +58,7 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
         count += is_owned_frame_slot_load(&ir->ins[k]);
     }
     m->entries = NULL;
+    m->positions = NULL;
     m->cap = 0;
     if (count == 0) {
         return 0;
@@ -64,11 +68,13 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
         cap *= 2;
     }
     m->entries = _PyJitZone_Alloc(ir->zone, cap * sizeof(owned_slot_entry));
-    if (m->entries == NULL) {
+    m->positions = _PyJitZone_Alloc(ir->zone, count * sizeof(uint32_t));
+    if (m->entries == NULL || m->positions == NULL) {
         return -1;
     }
     memset(m->entries, 0, cap * sizeof(owned_slot_entry));
     m->cap = cap;
+    /* Pass 1: count occurrences per (frame, slot). */
     _PyTracePass_ForIns(p, k) {
         if (!is_owned_frame_slot_load(&ir->ins[k])) {
             continue;
@@ -80,8 +86,34 @@ owned_slots_build(owned_slot_map *m, const _PyTracePass *p)
             h = (h + 1) & (cap - 1);
         }
         if (!m->entries[h].used) {
-            m->entries[h] = (owned_slot_entry){ld.frame, ld.slot, k, 1};
+            m->entries[h] = (owned_slot_entry){ld.frame, ld.slot, 0, 1, 1};
         }
+        else {
+            m->entries[h].len++;
+        }
+    }
+    /* Compute prefix sums into start, resetting len to 0 as a write cursor. */
+    uint32_t offset = 0;
+    for (uint32_t h = 0; h < cap; h++) {
+        if (m->entries[h].used) {
+            uint32_t n = m->entries[h].len;
+            m->entries[h].start = offset;
+            m->entries[h].len = 0;
+            offset += n;
+        }
+    }
+    /* Pass 2: populate sorted positions per (frame, slot). */
+    _PyTracePass_ForIns(p, k) {
+        if (!is_owned_frame_slot_load(&ir->ins[k])) {
+            continue;
+        }
+        _PyJitV_frame_LoadSlot ld = _PyJitV_frame_LoadSlot_of(ir, k);
+        uint32_t h = owned_slot_hash(ld.frame, ld.slot) & (cap - 1);
+        while (m->entries[h].frame != ld.frame || m->entries[h].slot != ld.slot) {
+            h = (h + 1) & (cap - 1);
+        }
+        owned_slot_entry *e = &m->entries[h];
+        m->positions[e->start + e->len++] = k;
     }
     return 0;
 }
@@ -97,11 +129,27 @@ owned_slot_taken(const owned_slot_map *m, _PyJitRef frame, int64_t slot,
     uint32_t h = owned_slot_hash(frame, slot) & (m->cap - 1);
     while (m->entries[h].used) {
         if (m->entries[h].frame == frame && m->entries[h].slot == slot) {
-            uint32_t pos = m->entries[h].pos;
-            if (pos > v && pos < to) {
+            const uint32_t *pos = m->positions + m->entries[h].start;
+            uint32_t len = m->entries[h].len;
+            /* Binary search for the first owned load strictly after v. */
+            uint32_t lo = 0, hi = len;
+            while (lo < hi) {
+                uint32_t mid = lo + (hi - lo) / 2;
+                if (pos[mid] <= v) {
+                    lo = mid + 1;
+                }
+                else {
+                    hi = mid;
+                }
+            }
+            if (lo < len && pos[lo] < to) {
                 return 1;
             }
-            if (loop != UINT32_MAX && v < loop && to >= loop && pos >= loop) {
+            /* If the span crosses trace.Loop, any owned load in the loop body
+             * executes on subsequent iterations before reaching `to` again. */
+            if (loop != UINT32_MAX && v < loop && to >= loop &&
+                len > 0 && pos[len - 1] >= loop)
+            {
                 return 1;
             }
             return 0;

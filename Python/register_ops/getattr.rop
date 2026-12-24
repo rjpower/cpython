@@ -9,8 +9,8 @@ point py.GetAttr.Failed(current, site, pending) keep() spent(obj) defs();
 
 point py.GetAttr.Done(current, next_head, clear) keep() spent(obj) defs(dst);
 
-// The getter, entered in place, has returned: its value takes the destination
-point py.GetAttr.Returned(caller, next_head, clear) keep() spent(obj) defs(dst);
+// The getter runs: the receiver stays in its home until it returns
+point py.GetAttr.Entered(caller, next_head, clear) keep(obj) spent() defs();
 
 arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   effects(reads, writes(Frame.slots), releases on (dst))
@@ -33,6 +33,8 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   cf.Check %present
   %unwrap = val.Unwrap %item : B
   %result = own.Dup %unwrap : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -234,6 +236,8 @@ arm py.GetAttr.GetSet inline entry(getset)
   cf.Check %instance_version
   frame.GetsetAtOrigin %r, %v -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %z} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
@@ -296,9 +300,10 @@ arm py.GetAttr.Property split entry(property) in_place
   cf.Check %instance_version
   %attr_frame_ready = frame.AttrFrameReady %thread, %r : Bool
   cf.Check %attr_frame_ready
-  %owner = own.Take obj : O
+  %obj_b = frame.Use obj : B
+  %owner = own.Dup %obj_b : O
   %c = frame.PushProperty %thread, %frame, %owner, %r : NewFrame
-  frame.Enter %c resume py.GetAttr.Returned
+  frame.Enter %c resume py.GetAttr.Entered complete py.GetAttr.Returned
 }
 
 arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden) in_place
@@ -317,9 +322,22 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden) in_pl
   cf.Check %instance_version
   %attr_frame_ready = frame.AttrFrameReady %thread, %r : Bool
   cf.Check %attr_frame_ready
-  %owner = own.Take obj : O
+  %obj_b = frame.Use obj : B
+  %owner = own.Dup %obj_b : O
   %c = frame.PushGetattribute %thread, %frame, %owner, %name, %r : NewFrame
-  frame.Enter %c resume py.GetAttr.Returned
+  frame.Enter %c resume py.GetAttr.Entered complete py.GetAttr.Returned
+}
+
+arm py.GetAttr.Returned completion(py.GetAttr.Entered) split
+  effects(runs_python, writes(Frame.slots), releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry(%v: O):
+  %to = own.Take obj : O
+  own.Close %to
+  frame.Publish {dst = %v} retire [spent obj, old dst] at py.GetAttr.Done
+  cf.Exit next
 }
 
 // What Generic runs in a frame of this activation: the owner's type has a
@@ -366,13 +384,16 @@ arm py.GetAttr.Generic split
 // The new frame and the switch into the getter: one function, as
 // Call.Generic's Python callee
 ^Framed outline:
-  %owner = own.Take obj : O
+  %obj_b = frame.Use obj : B
+  %owner = own.Dup %obj_b : O
   %c = frame.PushAttrFrame %thread, %frame, %owner, %name : NewFrame
-  frame.Enter %c resume py.GetAttr.Returned
+  frame.Enter %c resume py.GetAttr.Entered complete py.GetAttr.Returned
 ^Lookup:
   %a0 = frame.Use obj : B
   frame.GetattrAtOrigin %name, %a0 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %z} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
@@ -442,6 +463,8 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   cf.Check %is_shape_read
   %filled_slot = obj.FilledSlot %o, %r : B
   %result = own.Dup %filled_slot : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -479,6 +502,8 @@ arm py.GetAttr.PolyInstance inline over(locals: TL; rest) poly
   cf.Check %present
   %unwrap = val.Unwrap %item : B
   %result = own.Dup %unwrap : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -498,6 +523,8 @@ arm py.GetAttr.PolyShape inline over(locals: TL; rest) poly
 ^Read(%r: Recipe<Attr>):
   %filled_slot = obj.FilledSlot %o, %r : B
   %result = own.Dup %filled_slot : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -722,6 +749,8 @@ arm py.GetAttr.Module inline entry(module)
   obj.ModuleEntry %o, %r -> hit ^Found, absent miss
 ^Found(%item: B):
   %result = own.Dup %item : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -743,6 +772,8 @@ arm py.GetAttr.Hint inline entry(hint)
   obj.HintedEntry %o, %name, %r -> hit ^Found, absent miss
 ^Found(%item: B):
   %result = own.Dup %item : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -766,6 +797,8 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
   cf.Check %present
   %unwrap = val.Unwrap %item : B
   %result = own.Dup %unwrap : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -789,6 +822,8 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
   cf.Check %present
   %item = val.FromObject %field : B
   %result = own.Dup %item : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -809,6 +844,8 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
   cf.Check %class_current
   %cached = fb.Load %r, class_value : B
   %result = own.Dup %cached : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -832,6 +869,8 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   cf.Check %valid_inline_values
   %cached = fb.Load %r, class_value : B
   %result = own.Dup %cached : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -852,6 +891,8 @@ arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
   cf.Check %instance_version
   %cached = fb.Load %r, class_value : B
   %result = own.Dup %cached : O
+  %to = own.Take obj : O
+  own.Close %to
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }

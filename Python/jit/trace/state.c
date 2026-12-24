@@ -1130,10 +1130,10 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
     {
         /* A constant object word (e.g. a folded class method or module global
          * function) stays pinned by its owning table/code object as long as no
-         * intervening instruction can run Python, close owners, or mutate
-         * heap state. */
+         * intervening instruction since `src` was established can run Python,
+         * close owners, or mutate heap state. */
         int safe = 1;
-        for (uint32_t j = v + 1; j < c->ir->nins; j++) {
+        for (uint32_t j = src + 1; j < c->ir->nins; j++) {
             const _PyJitIns *ji = &c->ir->ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;

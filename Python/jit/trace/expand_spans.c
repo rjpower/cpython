@@ -690,27 +690,94 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op)
 /* ---- Value-span gathering & residual helpers ---- */
 
 /* Find a block in template t that takes 1 parameter (%z: O) and writes dst
- * (_PyJIT_TPL_HOME_WRITE), returning its block index and param value id. */
+ * (_PyJIT_TPL_HOME_WRITE), returning its block index and param value id.
+ * Prefers a block that closes spent operands before HOME_WRITE (e.g.
+ * Add/Binary.Generic ^Result over ^Inline) so a side-exit during pre-publish
+ * operand retirement finishes closing remaining spent operands before
+ * publishing dst. */
 static int
 find_publish_block(const _PyJitTpl *t, int *param_out)
 {
     if (t == NULL || !t->traceable) {
         return -1;
     }
+    int fallback_bi = -1;
+    int fallback_param = -1;
     for (int bi = 0; bi < t->nblocks; bi++) {
         const _PyJitTplBlock *b = TPL_BLOCK(t, bi);
         if (b->nparams != 1) {
             continue;
         }
+        int saw_pre_close = 0;
         for (int oi = 0; oi < b->nops; oi++) {
             const _PyJitTplOp *op = TPL_OP(t, b->ops + oi);
+            if (op->code == _PyJIT_TPL_CLOSE) {
+                saw_pre_close = 1;
+            }
             if (op->code == _PyJIT_TPL_HOME_WRITE) {
-                *param_out = TPL_PARAM(t, b, 0);
-                return bi;
+                if (saw_pre_close) {
+                    *param_out = TPL_PARAM(t, b, 0);
+                    return bi;
+                }
+                if (fallback_bi < 0) {
+                    fallback_bi = bi;
+                    fallback_param = TPL_PARAM(t, b, 0);
+                }
+                break;
             }
         }
     }
+    if (fallback_bi >= 0) {
+        *param_out = fallback_param;
+        return fallback_bi;
+    }
     return -1;
+}
+
+/* Close an owned spent temporary operand BEFORE publishing `z` into `dst`,
+ * attaching a _PyTRACE_CONT_AT snapshot into cont_handler's ^Result(%z) block
+ * so any finalizer side-exit finishes retiring remaining spent operands and
+ * publishing `z` in exact CPython order. */
+static int
+close_owner_with_publish_cont(compiler *c, _PyJitRef r, int cont_handler,
+                              _PyJitRef z)
+{
+    pending_remove(c, r);
+    if (uncounted(c, r)) {
+        return 0;
+    }
+    if (c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+        return refuse(c, "a close of a value the trace does not own");
+    }
+    const _PyJitTpl *ct = template_of(cont_handler);
+    int param_v = -1;
+    int block = find_publish_block(ct, &param_v);
+    if (block < 0) {
+        return refuse(c, "no publish continuation block for handler %d",
+                      cont_handler);
+    }
+    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_AT,
+                                             c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont cont = {
+        .handler = (uint16_t)cont_handler,
+        .block = (uint16_t)block,
+        .op = 0,
+        .start = _PyTRACE_CONT_AT,
+        .ncase = 0,
+        .payload = _PyJIT_NO_REF,
+        .out = _PyJIT_NO_REF,
+    };
+    _PyTraceContValue cap = {(uint16_t)param_v, z};
+    if (_PyJitIR_Continue(c->ir, snap, &cont, &cap, 1) < 0) {
+        return refuse(c, "no memory");
+    }
+    emit_node(c, _PyJitB_own_Close(r), _PyJIT_REP_NONE, 0,
+              _PyJIT_NO_REF, snap);
+    c->w.effect = 1;
+    return failed(c) ? -1 : 0;
 }
 
 /* Build a _PyTRACE_CONT_AT snapshot into cont_handler's ^Result/%z block
@@ -2172,26 +2239,31 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
     }
 
     c->w.effect = 1;
+    /* Retire spent temporary operands (key, then obj) BEFORE publishing dst
+     * so operand finalizers see the old dst value, matching CPython. */
+    _PyJitRef to_close[2];
+    int nclose = 0;
+    if (!(w0 & IR_F_LOCAL_C)) {
+        if (take_temp_for_close(c, c_slot, to_close, &nclose, 2) < 0 ||
+            close_owner_with_publish_cont(c, to_close[--nclose],
+                                          ROP_HANDLER_GetItem_Generic, res) < 0)
+        {
+            return -1;
+        }
+    }
+    if (!(w0 & IR_F_LOCAL_B) && b_slot != c_slot) {
+        if (take_temp_for_close(c, b_slot, to_close, &nclose, 2) < 0 ||
+            close_owner_with_publish_cont(c, to_close[--nclose],
+                                          ROP_HANDLER_GetItem_Generic, res) < 0)
+        {
+            return -1;
+        }
+    }
     _PyJitRef old_dst;
     if (publish_dst_home(c, dst, res, &old_dst) < 0) {
         return -1;
     }
-    _PyJitRef to_close[2];
-    int nclose = 0;
-    if (!(w0 & IR_F_LOCAL_B) && b_slot != dst &&
-        take_temp_for_close(c, b_slot, to_close, &nclose, 2) < 0) {
-        return -1;
-    }
-    if (!(w0 & IR_F_LOCAL_C) && c_slot != dst && c_slot != b_slot &&
-        take_temp_for_close(c, c_slot, to_close, &nclose, 2) < 0) {
-        return -1;
-    }
     c->w.published = 1;
-    while (nclose > 0) {
-        if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
-            return -1;
-        }
-    }
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
         return -1;
     }
@@ -2523,63 +2595,82 @@ _PyTraceExpand_ResidualOp(compiler *c, int call_mode)
     if (after_python_publish_cont(c, cont_handler, z) < 0) {
         return -1;
     }
-    /* Now undisturbed & no finalizers pending: publish {dst = z} and retire
-     * spent temporaries + old dst in trace SSA. */
+    /* Now undisturbed & no finalizers pending: close spent temporary operands
+     * BEFORE publishing {dst = z} so operand finalizers see the old value of
+     * dst (matching CPython and .rop publish-after-close order), then publish
+     * dst and close old_dst. */
     _PyJitRef to_close[_PyJIT_MAX_ARGS * 4 + 3];
     int nclose = 0;
     int max_close = (int)Py_ARRAY_LENGTH(to_close) - 1;
-    _PyJitRef old_dst;
-    if (publish_dst_home(c, dst, z, &old_dst) < 0) {
-        return -1;
-    }
     if (family == ROP_FAMILY_CallEx && !takes_call_temps) {
-        int fn_slot = (int)IR_B(w0);
-        if (!(w0 & IR_F_LOCAL_B) && fn_slot != dst &&
-            take_temp_for_close(c, fn_slot, to_close, &nclose, max_close) < 0) {
-            return -1;
-        }
         int operands = _PyIR_CallSlotOperands(w0);
+        int arg_slots[_PyJIT_MAX_ARGS * 4];
+        int nargs_tmp = 0;
         for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
             _PyIRWord ops = head[w];
             uint64_t homes = ops >> 16;
             int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
             for (int k = 0; k < count; k++, homes >>= 12) {
                 int slot = (int)(homes & IR_FIELD_MAX);
-                if (slot == dst || (ops & (IR_F_LOCAL_A << k))) {
+                if (ops & (IR_F_LOCAL_A << k)) {
                     continue;
                 }
-                if (take_temp_for_close(c, slot, to_close, &nclose, max_close) < 0) {
-                    return -1;
+                if (nargs_tmp >= (int)Py_ARRAY_LENGTH(arg_slots)) {
+                    return refuse(c, "too many temporaries in residual op");
                 }
+                arg_slots[nargs_tmp++] = slot;
+            }
+        }
+        for (int i = nargs_tmp; i-- > 0; ) {
+            if (take_temp_for_close(c, arg_slots[i], to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
+        }
+        int fn_slot = (int)IR_B(w0);
+        if (!(w0 & IR_F_LOCAL_B)) {
+            if (take_temp_for_close(c, fn_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
             }
         }
     }
     else if (family == ROP_FAMILY_GetAttr) {
         int obj_slot = (int)IR_B(w0);
-        if (!(w0 & IR_F_LOCAL_B) && obj_slot != dst &&
-            take_temp_for_close(c, obj_slot, to_close, &nclose, max_close) < 0) {
-            return -1;
+        if (!(w0 & IR_F_LOCAL_B)) {
+            if (take_temp_for_close(c, obj_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
         }
     }
     else if (family == ROP_FAMILY_GetItem || family == ROP_FAMILY_Binary ||
              family == ROP_FAMILY_Add) {
         int b_slot = (int)IR_B(w0);
         int c_slot = (int)IR_C(w0);
-        if (!(w0 & IR_F_LOCAL_B) && b_slot != dst &&
-            take_temp_for_close(c, b_slot, to_close, &nclose, max_close) < 0) {
-            return -1;
+        if (!(w0 & IR_F_LOCAL_C)) {
+            if (take_temp_for_close(c, c_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
         }
-        if (!(w0 & IR_F_LOCAL_C) && c_slot != dst && c_slot != b_slot &&
-            take_temp_for_close(c, c_slot, to_close, &nclose, max_close) < 0) {
-            return -1;
+        if (!(w0 & IR_F_LOCAL_B) && b_slot != c_slot) {
+            if (take_temp_for_close(c, b_slot, to_close, &nclose, max_close) < 0 ||
+                close_owner_with_publish_cont(c, to_close[--nclose], cont_handler, z) < 0)
+            {
+                return -1;
+            }
         }
+    }
+    _PyJitRef old_dst;
+    if (publish_dst_home(c, dst, z, &old_dst) < 0) {
+        return -1;
     }
     c->w.published = 1;
-    while (nclose > 0) {
-        if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
-            return -1;
-        }
-    }
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
         return -1;
     }
@@ -2934,23 +3025,21 @@ _PyTraceExpand_PolyAttr(compiler *c)
     pending_add(c, res);
     c->w.effect = 1;
     int dst = (int)IR_A(w0);
+    if (!obj_is_local) {
+        _PyJitRef to_close[1];
+        int nclose = 0;
+        if (take_temp_for_close(c, obj_slot, to_close, &nclose, 1) < 0 ||
+            close_owner_with_publish_cont(c, to_close[--nclose],
+                                          ROP_HANDLER_GetAttr_Generic, res) < 0)
+        {
+            return -1;
+        }
+    }
     _PyJitRef old_dst;
     if (publish_dst_home(c, dst, res, &old_dst) < 0) {
         return -1;
     }
-    _PyJitRef to_close[1];
-    int nclose = 0;
-    if (!obj_is_local && obj_slot != dst &&
-        take_temp_for_close(c, obj_slot, to_close, &nclose, 1) < 0)
-    {
-        return -1;
-    }
     c->w.published = 1;
-    while (nclose > 0) {
-        if (_PyTraceExpand_CloseOwner(c, to_close[--nclose]) < 0) {
-            return -1;
-        }
-    }
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
         return -1;
     }

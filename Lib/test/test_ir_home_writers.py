@@ -219,10 +219,10 @@ class HomeWriterTests(unittest.TestCase):
 
     @support.requires_specialization
     def test_tail_closes_finalize_in_order_after_the_write(self):
-        # GetItem.ListIndex closes the list, then the value that its
-        # destination held.  A close that drops a last count leaves the arm
-        # (lower_tail_closes): the finalizers run in close order, after the
-        # write, and a collection that one runs finds the other value alive.
+        # GetItem.ListIndex closes the spent temporary list before publishing
+        # the result to x, then closes the old value that x held.  A collection
+        # run by item's __del__ still observes old in x, and old's __del__
+        # observes the newly published result (matching CPython).
         log = []
 
         class Log:
@@ -249,7 +249,7 @@ class HomeWriterTests(unittest.TestCase):
                       {row[0] for row in _testinternalcapi.get_ir(f.__code__, True)})
         log.clear()
         self.assertEqual(f(2), 1)
-        self.assertEqual(log, [("item0", 0), ("old0", 0), ("item1", 1), ("old1", 1)])
+        self.assertEqual(log, [("item0", "old0"), ("old0", 0), ("item1", "old1"), ("old1", 1)])
 
     def test_empty_set_builder_needs_no_input_home(self):
         def build():

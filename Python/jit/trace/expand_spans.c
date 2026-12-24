@@ -816,6 +816,39 @@ after_python_publish_cont(compiler *c, int cont_handler, _PyJitRef z)
     return _PyTraceState_AfterPython(c, snap);
 }
 
+/* Guard that no finalizers were queued by a nodrain span op (e.g. obj.JoinText
+ * closing str-subclass parts) BEFORE publishing `z` into `dst`.  On failure,
+ * exit.c drains pending finalizers while `dst` still holds its pre-op value,
+ * then the continuation publishes `z` and retires `old dst`. */
+static int
+guard_pre_publish_finalizers_empty(compiler *c, int cont_handler, _PyJitRef z)
+{
+    const _PyJitTpl *ct = template_of(cont_handler);
+    int param_v = -1;
+    int block = find_publish_block(ct, &param_v);
+    if (block < 0) {
+        return refuse(c, "no publish continuation block for handler %d", cont_handler);
+    }
+    uint16_t snap = _PyTraceState_SnapshotOf(c, _PyJIT_SNAP_AT, c->w.entry->word, 0);
+    if (failed(c)) {
+        return -1;
+    }
+    _PyTraceCont cont = {
+        .handler = (uint16_t)cont_handler,
+        .block = (uint16_t)block,
+        .op = 0,
+        .start = _PyTRACE_CONT_AT,
+        .ncase = 0,
+        .payload = _PyJIT_NO_REF,
+        .out = _PyJIT_NO_REF,
+    };
+    _PyTraceContValue cap = {(uint16_t)param_v, z};
+    if (_PyJitIR_Continue(c->ir, snap, &cont, &cap, 1) < 0) {
+        return refuse(c, "no memory");
+    }
+    return _PyTraceExpand_GuardFinalizersEmpty(c, snap);
+}
+
 /* Guard that no finalizers are pending at c->w.next (after publishing). */
 static int
 guard_no_pending_finalizers_at_next(compiler *c)
@@ -966,6 +999,11 @@ _PyTraceExpand_SpanBuild(compiler *c)
     c->w.effect = 1;
     if (reentry(row_op) == _PyJIT_REENTRY_PYTHON) {
         if (after_python_publish_cont(c, ROP_HANDLER_Build_Tuple, z) < 0) {
+            return -1;
+        }
+    }
+    else if (arm == ROP_HANDLER_BuildText_Join) {
+        if (guard_pre_publish_finalizers_empty(c, ROP_HANDLER_Build_Tuple, z) < 0) {
             return -1;
         }
     }
@@ -3044,7 +3082,7 @@ _PyTraceExpand_PolyAttr(compiler *c)
         int nclose = 0;
         if (take_temp_for_close(c, obj_slot, to_close, &nclose, 1) < 0 ||
             close_owner_with_publish_cont(c, to_close[--nclose],
-                                          ROP_HANDLER_GetAttr_Generic, res) < 0)
+                                          ROP_HANDLER_GetAttr_GetSet, res) < 0)
         {
             return -1;
         }

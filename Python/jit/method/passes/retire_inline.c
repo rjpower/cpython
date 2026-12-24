@@ -111,7 +111,7 @@ mj_emit_inline_retire_blocks(MJMethod *m, const MJDomFacts *rf_facts,
         }
     }
 #endif
-    for (int s = 0; s < (int)hwm; s++) {
+    for (int s = (int)hwm; s-- > 0; ) {
         if ((live_mask & (1ULL << s)) == 0) {
             continue;
         }

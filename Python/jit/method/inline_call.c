@@ -481,8 +481,8 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
     /* Collect consumed operand temporaries in retirement order: non-call
      * dispatches use inl_kept_temp_slots (C then B for Binary/GetItem; B for
      * Property) to match CPython and ROP completion arms; Python calls retire
-     * arguments in forward slot order before the callable to match
-     * Return.Empty and Mode-1 inl_emit_owned_return. */
+     * arguments in reverse slot order before the callable to match CPython's
+     * _PyFrame_ClearLocals, Return.Empty, and Mode-1 inl_emit_owned_return. */
     if (inl_kind_keeps_caller_homes(call_kind)) {
         int kept[2];
         int nkept = inl_kept_temp_slots(call_kind, head[0], kept);
@@ -498,7 +498,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
     }
     else {
         int nops = _PyIR_CallSlotOperands(head[0]);
-        for (int oi = 0; oi < nops; oi++) {
+        for (int oi = nops; oi-- > 0; ) {
             if (_PyIR_CallOperandIsLocal(head, oi)) {
                 continue;
             }
@@ -959,7 +959,7 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
     int cend = cfirst + (int)exec->nconst;
 
     int may_queue_finalizer = 0;
-    for (int s = 0; s < (int)plan->nslots; s++) {
+    for (int s = (int)plan->nslots; s-- > 0; ) {
         if ((s >= cfirst && s < cend) || !plan->vslot_touched[s] ||
             (s < 32 && (ic->borrowed_param_mask & (1u << s)) != 0)) {
             continue;

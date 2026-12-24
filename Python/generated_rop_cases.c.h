@@ -67536,6 +67536,47 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             IR_REDIRECT();
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyValue z;
+} rop_in_Cold_BuildText_Join_finalizers_pending1_Pending;
+static_assert(sizeof(rop_in_Cold_BuildText_Join_finalizers_pending1_Pending) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+IR_OUTLINED_FN(Cold_BuildText_Join_finalizers_pending1_Pending);
+
+IR_OUTLINED_FN(Cold_BuildText_Join_finalizers_pending1_Pending) {
+    // BuildText.Join: the cold region from rop_BuildText_Join_finalizers_pending1_Pending
+    int opcode = ROP_HANDLER_BuildText_Join;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1 + (IR_B(ir_word) + 2) / IR_OPERANDS_PER_WORD;
+    _PyRopSpan span1;
+    PyValue ret2;
+    uint64_t finalizers_pending1_breaker;
+    uint64_t finalizers_pending1_queued;
+    bool finalizers_pending1_any;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue join_text;
+    PyValue z;
+    { const rop_in_Cold_BuildText_Join_finalizers_pending1_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_BuildText_Join_finalizers_pending1_Pending);
+      z = ir_in->z;
+    }
+    goto rop_BuildText_Join_finalizers_pending1_Pending;
+    rop_BuildText_Join_Publish:
+    old_dst = IR_HOME_LOAD(home_dst, A, 0);
+    IR_HOME_WRITE(home_dst, A, 0, z);
+    _PyValue_CheckHome(*home_dst);
+    ROP_TAIL_CLOSE(old_dst, rop_BuildText_Join_Tail0_0);
+    IR_OUTLINE_DISPATCH();
+    rop_BuildText_Join_Tail0_0:
+    ROP_TAIL_PARK_FIRST(old_dst);
+    ROP_TAIL_DISPATCH();
+    rop_BuildText_Join_finalizers_pending1_Pending:
+    _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
+    ROP_MARK_DRAINED();
+    goto rop_BuildText_Join_Publish;
+}
+
         TARGET(BuildText_Join) {
             // BuildText.Join (shared)
             int opcode = ROP_HANDLER_BuildText_Join;
@@ -67547,6 +67588,9 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             INSTRUCTION_STATS(ROP_HANDLER_BuildText_Join);
             _PyRopSpan span1;
             PyValue ret2;
+            uint64_t finalizers_pending1_breaker;
+            uint64_t finalizers_pending1_queued;
+            bool finalizers_pending1_any;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue join_text;
@@ -67559,6 +67603,12 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             }
             join_text = ret2;
             z = join_text;
+            finalizers_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
+            finalizers_pending1_queued = ((uint64_t)(finalizers_pending1_breaker) & (uint64_t)(512));
+            finalizers_pending1_any = (finalizers_pending1_queued != 0);
+            if (Py_UNLIKELY(finalizers_pending1_any)) {
+                goto rop_BuildText_Join_finalizers_pending1_Pending;
+            }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -67569,6 +67619,11 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
             ROP_TAIL_DISPATCH();
             rop_BuildText_Join_AllocFailed1:
             PROCESS_ERROR_AT(RAISE, 42, this_instr);
+            rop_BuildText_Join_finalizers_pending1_Pending:
+            { rop_in_Cold_BuildText_Join_finalizers_pending1_Pending *ir_in = IR_OUTLINE_IN(rop_in_Cold_BuildText_Join_finalizers_pending1_Pending);
+              ir_in->z = z;
+            }
+            IR_OUTLINE_GOTO(Cold_BuildText_Join_finalizers_pending1_Pending);
         }
 
 IR_OUTLINED_FN(Cold_BuildText_Interpolation_Failed);

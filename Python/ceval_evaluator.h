@@ -172,8 +172,8 @@ close_parked(PyThreadState *tstate)
     activation->tail_closes = 0;
     for (int i = 0; i < n; i++) {
         PyValue_XCLOSE(parked[i]);
+        _PyFinalizerQueue_DrainPending(tstate);
     }
-    _PyFinalizerQueue_DrainPending(tstate);
 }
 
 /* The exit of an arm's tail closes: close what it parked, then dispatch

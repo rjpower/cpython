@@ -1973,6 +1973,16 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 "B%u (B23): fast_ret_slot1=%d reads uninitialized tpl_slot",
                 bi, (int)b->fast_ret_slot1);
         }
+        /* Check implicit pre-publish value tpl_slot read on MATERIALIZE. */
+        if (b->term == MJ_TERM_MATERIALIZE) {
+            int pub_sl = mj_mat_desc_pub_tpl_slot(b->u.materialize.desc);
+            if (pub_sl >= 0) {
+                MJ_VERIFY_CHECK(
+                    mj_tpl_bits_has(cur, pub_sl),
+                    "B%u MATERIALIZE pub_tpl=%d reads uninitialized tpl_slot",
+                    bi, pub_sl);
+            }
+        }
     }
 
     PyMem_RawFree(def_in);
@@ -2821,6 +2831,11 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
             has_lease = 1;
         }
         if (b->has_fast_ret >= 1) {
+            has_tpl_load = 1;
+        }
+        if (b->term == MJ_TERM_MATERIALIZE &&
+            mj_mat_desc_pub_tpl_slot(b->u.materialize.desc) >= 0)
+        {
             has_tpl_load = 1;
         }
         for (uint32_t k = 0; k < b->ir->nins; k++) {

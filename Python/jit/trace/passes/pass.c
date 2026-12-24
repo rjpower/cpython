@@ -650,7 +650,7 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
     }
     _PyJitRef idx = _PyJIT_NO_REF;
     _PyJitRef listiter = _PyJIT_NO_REF;
-    _PyJitRef uncounted_probe = _PyJIT_NO_REF;
+    _PyJitRef seq = _PyJIT_NO_REF;
     uint32_t pos_li = UINT32_MAX;
     for (uint32_t j = k; j > 0; j--) {
         uint32_t pos = j - 1;
@@ -670,15 +670,30 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
                 idx = _PyJitIR_Operands(in, &in->ins[next_i])[0];
                 listiter = _PyJitV_obj_StoreField_in(in, ins).obj;
                 pos_li = pos;
+                /* Locate ListIter.seq (which may be hoisted before trace.Loop)
+                 * so List.items matching verifies list identity. */
+                for (uint32_t s = pos_li; s > 0; s--) {
+                    uint32_t spos = s - 1;
+                    const _PyJitIns *sins = &in->ins[spos];
+                    if (sins->op == _PyJIT_OP_obj_LoadField &&
+                        sins->field == _PyJIT_FIELD_ListIter_seq &&
+                        sins->nargs >= 1 &&
+                        _PyJitIR_Operands(in, sins)[0] == listiter)
+                    {
+                        seq = spos;
+                        break;
+                    }
+                }
             }
             continue;
         }
-        if (idx == _PyJIT_NO_REF) {
+        if (idx == _PyJIT_NO_REF || seq == _PyJIT_NO_REF) {
             continue;
         }
         if (ins->op == _PyJIT_OP_obj_LoadField &&
             ins->field == _PyJIT_FIELD_List_items &&
             ins->nargs == 2 &&
+            _PyJitIR_Operands(in, ins)[0] == seq &&
             _PyJitIR_Operands(in, ins)[1] == idx)
         {
             *out_n = n;
@@ -688,47 +703,22 @@ find_enumerate_step_values(const _PyJitIR *in, uint32_t k,
         if (ins->op == _PyJIT_OP_obj_StoreField &&
             ins->field == _PyJIT_FIELD_List_items &&
             ins->nargs == 3 &&
+            _PyJitIR_Operands(in, ins)[0] == seq &&
             _PyJitIR_Operands(in, ins)[1] == idx)
         {
             *out_n = n;
             *out_item = _PyJitIR_Operands(in, ins)[2];
             return 1;
         }
-        if (uncounted_probe == _PyJIT_NO_REF &&
-            ins->op == _PyJIT_OP_val_IsUncounted &&
-            ins->nargs == 1)
-        {
-            _PyJitRef arg = _PyJitIR_Operands(in, ins)[0];
-            if (arg < pos && in->ins[arg].rep == _PyJIT_REP_WORD &&
-                in->ins[arg].op != _PyJIT_OP_arith_Or)
-            {
-                uncounted_probe = arg;
-            }
-        }
     }
-    if (uncounted_probe != _PyJIT_NO_REF) {
+    if (seq != _PyJIT_NO_REF && idx != _PyJIT_NO_REF) {
+        /* Fallback when load_elim hoisted/folded List.items[idx]: return
+         * (seq, idx) so caller can reload List.items[idx] with verified
+         * list identity. */
         *out_n = n;
-        *out_item = uncounted_probe;
+        *out_seq = seq;
+        *out_idx = idx;
         return 1;
-    }
-    if (listiter != _PyJIT_NO_REF && idx != _PyJIT_NO_REF && pos_li != UINT32_MAX) {
-        /* Fallback when load_elim hoisted/folded both List.items and
-         * val.IsUncounted: locate ListIter.seq (which may be hoisted before
-         * trace.Loop) so caller can reload List.items[idx]. */
-        for (uint32_t j = pos_li; j > 0; j--) {
-            uint32_t pos = j - 1;
-            const _PyJitIns *ins = &in->ins[pos];
-            if (ins->op == _PyJIT_OP_obj_LoadField &&
-                ins->field == _PyJIT_FIELD_ListIter_seq &&
-                ins->nargs >= 1 &&
-                _PyJitIR_Operands(in, ins)[0] == listiter)
-            {
-                *out_n = n;
-                *out_seq = pos;
-                *out_idx = idx;
-                return 1;
-            }
-        }
     }
     return 0;
 }

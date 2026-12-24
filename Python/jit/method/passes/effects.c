@@ -187,6 +187,10 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
                     out->tpl_reads |= 1ULL << sl;
                 }
             }
+            int pub_sl = mj_mat_desc_pub_tpl_slot(mat);
+            if (pub_sl >= 0 && pub_sl < 64) {
+                out->tpl_reads |= 1ULL << pub_sl;
+            }
         }
         else if (b->term == MJ_TERM_EXIT_DISPATCH &&
                  b->u.dispatch.fast_call && b->u.dispatch.tail_tuple2)

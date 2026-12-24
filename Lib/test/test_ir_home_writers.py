@@ -231,7 +231,8 @@ class HomeWriterTests(unittest.TestCase):
 
             def __del__(self):
                 gc.collect()
-                log.append((self.name, sys._getframe(1).f_locals["x"]))
+                val = sys._getframe(1).f_locals.get("x")
+                log.append((self.name, val.name if isinstance(val, Log) else val))
 
         def make(i):
             return [Log(f"item{i}"), i]

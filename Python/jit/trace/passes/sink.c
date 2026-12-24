@@ -22,6 +22,7 @@
 
 #define SINK_MAX_REANCHOR_GUARDS 64
 #define SINK_MAX_EXTRA_RELEASES  32
+#define SINK_MAX_VIRTUAL_DUPS    8
 
 typedef struct {
     uint32_t guards[SINK_MAX_REANCHOR_GUARDS];
@@ -29,6 +30,9 @@ typedef struct {
     uint32_t nguards;
     uint32_t max_reanchor_guard;
     uint16_t alloc_snap;
+    uint32_t vdups[SINK_MAX_VIRTUAL_DUPS];
+    uint32_t vdup_closes[SINK_MAX_VIRTUAL_DUPS];
+    uint32_t nvdups;
 } sink_reanchor;
 
 typedef struct {
@@ -85,6 +89,55 @@ access_offset(const _PyJitIns *ins, const _PyJitMemAccess *ma, int64_t offset)
     return -1;
 }
 
+static int
+add_reanchor_guard(const _PyTracePass *p, const _PyTraceVirtual *v,
+                   sink_reanchor *re, uint32_t ins_idx, uint8_t kind)
+{
+    const _PyJitIR *ir = p->ir;
+    const _PyJitIns *ins = &ir->ins[ins_idx];
+    if (ir->kernel || ins_idx <= v->alloc ||
+        ins->op == _PyJIT_OP_trace_Flush)
+    {
+        return 0;
+    }
+    uint16_t gsnap = p->snap_of[ins_idx];
+    if (gsnap == _PyJIT_NO_SNAP) {
+        return 0;
+    }
+    if (kind == 2) {
+        if (re->alloc_snap == _PyJIT_NO_SNAP ||
+            ir->snaps[re->alloc_snap].kind != _PyJIT_SNAP_BEFORE ||
+            ir->snaps[re->alloc_snap].nframes == 0 ||
+            (ir->snaps[gsnap].kind != _PyJIT_SNAP_BEFORE &&
+             ir->snaps[gsnap].kind != _PyJIT_SNAP_AT &&
+             ir->snaps[gsnap].kind != _PyJIT_SNAP_COMPLETE))
+        {
+            return 0;
+        }
+    }
+    for (uint32_t g = 0; g < re->nguards; g++) {
+        if (re->guards[g] == ins_idx) {
+            if (kind > re->guard_kind[g]) {
+                re->guard_kind[g] = kind;
+            }
+            if (kind == 2 && ins_idx > re->max_reanchor_guard) {
+                re->max_reanchor_guard = ins_idx;
+            }
+            return 1;
+        }
+    }
+    if (re->nguards == SINK_MAX_REANCHOR_GUARDS) {
+        return 0;
+    }
+    re->guards[re->nguards] = ins_idx;
+    re->guard_kind[re->nguards] = kind;
+    re->nguards++;
+    if (kind == 2 && ins_idx > re->max_reanchor_guard) {
+        re->max_reanchor_guard = ins_idx;
+    }
+    return 1;
+}
+
 /* One use of view i: whether the object stays virtual.  When re != NULL,
  * snapshot HOME/RELEASE uses of the allocation in non-kernel guards are
  * collected for effect-free pre-word snapshot re-anchoring validation. */
@@ -103,47 +156,8 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
     if (re != NULL && i == 0 &&
         (u->role == _PyTRACE_USE_HOME || u->role == _PyTRACE_USE_RELEASE))
     {
-        if (ir->kernel || u->ins <= v->alloc ||
-            ins->op == _PyJIT_OP_trace_Flush)
-        {
-            return 0;
-        }
-        uint16_t gsnap = p->snap_of[u->ins];
-        if (gsnap == _PyJIT_NO_SNAP) {
-            return 0;
-        }
         uint8_t kind = (u->role == _PyTRACE_USE_RELEASE) ? 1 : 2;
-        if (kind == 2) {
-            if (re->alloc_snap == _PyJIT_NO_SNAP ||
-                ir->snaps[re->alloc_snap].kind != _PyJIT_SNAP_BEFORE ||
-                ir->snaps[re->alloc_snap].nframes == 0 ||
-                (ir->snaps[gsnap].kind != _PyJIT_SNAP_BEFORE &&
-                 ir->snaps[gsnap].kind != _PyJIT_SNAP_AT))
-            {
-                return 0;
-            }
-        }
-        for (uint32_t g = 0; g < re->nguards; g++) {
-            if (re->guards[g] == u->ins) {
-                if (kind > re->guard_kind[g]) {
-                    re->guard_kind[g] = kind;
-                }
-                if (kind == 2 && u->ins > re->max_reanchor_guard) {
-                    re->max_reanchor_guard = u->ins;
-                }
-                return 1;
-            }
-        }
-        if (re->nguards == SINK_MAX_REANCHOR_GUARDS) {
-            return 0;
-        }
-        re->guards[re->nguards] = u->ins;
-        re->guard_kind[re->nguards] = kind;
-        re->nguards++;
-        if (kind == 2 && u->ins > re->max_reanchor_guard) {
-            re->max_reanchor_guard = u->ins;
-        }
-        return 1;
+        return add_reanchor_guard(p, v, re, u->ins, kind);
     }
     if (u->role != _PyTRACE_USE_ARG) {
         return 0;
@@ -189,6 +203,17 @@ visit_use(_PyTracePass *p, _PyTraceVirtual *v, sink_reanchor *re,
             return add_view(v, (_PyJitRef)u->ins,
                             offset + _PyJitV_core_Const_of(ir, at).value);
         }
+        case _PyJIT_OP_own_Dup:
+            if (re == NULL || i != 0 || ir->kernel ||
+                _PyTraceRw_Resolve(p, args[0]) != view ||
+                re->nvdups == SINK_MAX_VIRTUAL_DUPS)
+            {
+                return 0;
+            }
+            re->vdups[re->nvdups] = u->ins;
+            re->vdup_closes[re->nvdups] = UINT32_MAX;
+            re->nvdups++;
+            return 1;
         case _PyJIT_OP_own_Close:
             if (i != 0 || !u->takes || v->close != UINT32_MAX) {
                 return 0;
@@ -275,6 +300,72 @@ find_virtual(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v,
     if (p->loop != UINT32_MAX && (alloc < p->loop) != (v->close < p->loop)) {
         return 0;
     }
+    if (re != NULL && re->nvdups > 0) {
+        for (uint32_t di = 0; di < re->nvdups; di++) {
+            uint32_t dup_ins = re->vdups[di];
+            _PyTraceUsesOf it;
+            _PyTraceUseOf u;
+            _PyTracePass_UsesOf(p, &it, (_PyJitRef)dup_ins);
+            while (_PyTracePass_NextUse(&it, &u)) {
+                const _PyJitIns *uins = &ir->ins[u.ins];
+                if (u.role == _PyTRACE_USE_ARG &&
+                    uins->op == _PyJIT_OP_own_Close && u.takes)
+                {
+                    if (re->vdup_closes[di] != UINT32_MAX) {
+                        return 0;
+                    }
+                    re->vdup_closes[di] = u.ins;
+                }
+                else if (u.role == _PyTRACE_USE_HOME ||
+                         u.role == _PyTRACE_USE_RELEASE)
+                {
+                    if (!add_reanchor_guard(p, v, re, u.ins, 2)) {
+                        return 0;
+                    }
+                }
+                else {
+                    return 0;
+                }
+            }
+            if (re->vdup_closes[di] == UINT32_MAX ||
+                re->vdup_closes[di] <= dup_ins ||
+                re->vdup_closes[di] >= v->close)
+            {
+                return 0;
+            }
+            if (p->loop != UINT32_MAX &&
+                ((dup_ins < p->loop) != (alloc < p->loop) ||
+                 (re->vdup_closes[di] < p->loop) != (alloc < p->loop)))
+            {
+                return 0;
+            }
+        }
+        /* Drop any collected guard that is itself an erased vdup close, and
+         * recompute max_reanchor_guard for the remaining live guards. */
+        uint32_t kept = 0;
+        re->max_reanchor_guard = 0;
+        for (uint32_t g = 0; g < re->nguards; g++) {
+            int is_vdc = 0;
+            for (uint32_t di = 0; di < re->nvdups; di++) {
+                if (re->vdup_closes[di] == re->guards[g]) {
+                    is_vdc = 1;
+                    break;
+                }
+            }
+            if (is_vdc) {
+                continue;
+            }
+            re->guards[kept] = re->guards[g];
+            re->guard_kind[kept] = re->guard_kind[g];
+            if (re->guard_kind[kept] == 2 &&
+                re->guards[kept] > re->max_reanchor_guard)
+            {
+                re->max_reanchor_guard = re->guards[kept];
+            }
+            kept++;
+        }
+        re->nguards = kept;
+    }
     if (re != NULL && re->nguards > 0) {
         for (uint32_t g = 0; g < re->nguards; g++) {
             if (re->guards[g] >= v->close) {
@@ -297,7 +388,8 @@ _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVirtual *v)
 }
 
 static int
-is_virtual_init_or_link(const _PyTraceVirtual *v, uint32_t ins)
+is_virtual_init_or_link(const _PyTraceVirtual *v, const sink_reanchor *re,
+                        uint32_t ins)
 {
     for (uint32_t i = 0; i < v->nstores; i++) {
         if (v->stores[i].at == ins) {
@@ -307,6 +399,13 @@ is_virtual_init_or_link(const _PyTraceVirtual *v, uint32_t ins)
     for (uint32_t i = 0; i < v->nlinks; i++) {
         if (v->links[i] == ins) {
             return 1;
+        }
+    }
+    if (re != NULL) {
+        for (uint32_t i = 0; i < re->nvdups; i++) {
+            if (re->vdups[i] == ins || re->vdup_closes[i] == ins) {
+                return 1;
+            }
         }
     }
     return 0;
@@ -430,7 +529,7 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
                 }
             }
         }
-        if (p->erased[j] || is_virtual_init_or_link(v, j)) {
+        if (p->erased[j] || is_virtual_init_or_link(v, re, j)) {
             continue;
         }
         const _PyJitIns *ins = &ir->ins[j];
@@ -578,7 +677,8 @@ plan_add_overrides(_PyJitZone *zone, sink_plan *plan,
  * allocation, views, stores and link writers go, and its close becomes a
  * close of each owner it held */
 static int
-sink(_PyTracePass *p, const _PyTraceVirtual *v, sink_plan *plan)
+sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
+     sink_plan *plan)
 {
     const _PyJitIR *ir = p->ir;
     const _PyJitFacts *facts = _PyTracePass_Facts(p);
@@ -613,6 +713,12 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, sink_plan *plan)
     }
     for (uint32_t i = 0; i < v->nlinks; i++) {
         _PyTraceRw_Erase(p, v->links[i]);
+    }
+    if (re != NULL) {
+        for (uint32_t i = 0; i < re->nvdups; i++) {
+            _PyTraceRw_Erase(p, re->vdups[i]);
+            _PyTraceRw_Erase(p, re->vdup_closes[i]);
+        }
     }
     for (uint32_t i = v->nviews; i-- > 0;) {
         _PyTraceRw_Erase(p, v->view[i]);
@@ -1251,6 +1357,16 @@ _PyTracePass_Sink(_PyTracePass *p)
         {
             continue;
         }
+        int vdup_conflict = 0;
+        for (uint32_t di = 0; di < re.nvdups; di++) {
+            if (plan.guard_override[re.vdup_closes[di]] >= 0) {
+                vdup_conflict = 1;
+                break;
+            }
+        }
+        if (vdup_conflict) {
+            continue;
+        }
         sink_snap_override ovs[SINK_MAX_REANCHOR_GUARDS];
         uint32_t nov = 0;
         if (re.nguards > 0 &&
@@ -1259,7 +1375,7 @@ _PyTracePass_Sink(_PyTracePass *p)
             continue;
         }
         if (plan_add_overrides(ir->zone, &plan, ovs, nov) < 0 ||
-            sink(p, &v, &plan) < 0)
+            sink(p, &v, &re, &plan) < 0)
         {
             return -1;
         }

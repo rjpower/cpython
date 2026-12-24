@@ -580,11 +580,18 @@ _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r)
     if (c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
         return refuse(c, "a close of a value the trace does not own");
     }
+    uint16_t snap;
     if (!c->w.published) {
-        return refuse(c, "a close before the word's point needs an out-of-line path");
+        snap = _PyTraceExpand_ContSnapshot(c, _PyTRACE_CONT_AT, c->w.cur_block,
+                                           c->w.cur_op + 1, -1, _PyJIT_NO_REF);
     }
-    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, c->w.next);
-    if (snap != _PyJIT_NO_SNAP) {
+    else {
+        snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, c->w.next);
+    }
+    if (failed(c)) {
+        return -1;
+    }
+    if (snap != _PyJIT_NO_SNAP && c->w.published) {
         uint32_t orig_w = close_origin_word(c);
         if (orig_w != UINT32_MAX) {
             c->ir->snaps[snap].raise_entry = orig_w + 1;

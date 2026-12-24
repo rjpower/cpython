@@ -346,7 +346,8 @@ class NativeGenericVMTests(unittest.TestCase):
                 return 2147483647
 
             def __del__(self):
-                ledger.append(('argument', sys._getframe(1).f_locals['result']))
+                val = sys._getframe(1).f_locals['result']
+                ledger.append(('argument', 'old' if isinstance(val, Old) else val))
                 sys.setprofile(lambda *args: None)
                 sys.setprofile(None)
 
@@ -373,7 +374,7 @@ class NativeGenericVMTests(unittest.TestCase):
             if name == 'old':
                 self.assertEqual(local, 2147483647)
             else:
-                self.assertTrue(local == 2147483647 or isinstance(local, Old))
+                self.assertTrue(local == 2147483647 or local == 'old')
 
     def test_inline_noncallable_consumes_arguments_once(self):
         ledger = []

@@ -739,6 +739,9 @@ class Interpreter:
             raise NotModelled(f"{self.arm.name}: the discard slot of a frame")
         if c == "own.Dup":
             return dup(cx, self.eval(e.args[0]))
+        if c == "own.Close":
+            close(cx, self.eval(e.args[0]), self.dealloc)
+            return None
         if c in ("own.Take", "own.Evict"):
             operand = e.args[0].name
             self.acquired.add(operand)

@@ -838,16 +838,47 @@ inl_emit_root_deliver(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
  * without splitting `be` or merging back preserves PEA virtual allocations. */
 static int16_t
 inl_emit_pre_deliver_drain(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
-                           int32_t *io_bad_bid, int16_t *io_bad_rv_slot)
+                           int32_t *io_bad_bid, int16_t *io_bad_rv_slot,
+                           int *out_reused_tpl)
 {
     MJMethod *m = ic->m;
-    int16_t rv_slot = inl_alloc_tpl(ic);
+    const _PyJitIR *bir = inl_block(be)->ir;
+    int16_t rv_slot = -1;
+    int reused = 0;
+    if (rv < bir->nins &&
+        bir->ins[rv].op == _PyJIT_OP_tpl_Load &&
+        bir->ins[rv].imm >= 0 &&
+        bir->ins[rv].imm < m->max_tpl_slots)
+    {
+        int64_t existing = bir->ins[rv].imm;
+        int overwritten = 0;
+        for (uint32_t k = rv + 1; k < bir->nins; k++) {
+            if (bir->ins[k].op == _PyJIT_OP_tpl_Store &&
+                bir->ins[k].imm == existing)
+            {
+                overwritten = 1;
+                break;
+            }
+        }
+        if (!overwritten) {
+            rv_slot = (int16_t)existing;
+            reused = 1;
+        }
+    }
+    if (!reused) {
+        rv_slot = inl_alloc_tpl(ic);
+    }
     int32_t pre_drain_bid = _PyMethodJit_NewBlock(m, -1, 1);
     int32_t interp_next = _PyMethodJit_GetInterpretBlock(m, ic->root_ret_w);
     if (rv_slot < 0 || pre_drain_bid < 0 || interp_next < 0) {
         return -1;
     }
-    _PyMethodJit_BeStoreTpl(be, (uint16_t)rv_slot, rv);
+    if (out_reused_tpl != NULL) {
+        *out_reused_tpl = reused;
+    }
+    if (!reused) {
+        _PyMethodJit_BeStoreTpl(be, (uint16_t)rv_slot, rv);
+    }
     _PyJitRef tstate = _PyMethodJit_BeThread(be);
     _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
         be, tstate, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
@@ -1063,18 +1094,21 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
     int32_t init_bad_bid = -1;
     int16_t init_rv_slot = -1;
     int16_t pre_drain_rv_slot = -1;
+    int pre_drain_reused = 0;
     if (may_queue_finalizer &&
         (dst_slot < _PyCode_IRFixed(m->code) ||
          plan->call_kind == MJ_INL_BINARY ||
          plan->call_kind == MJ_INL_INIT))
     {
         pre_drain_rv_slot = inl_emit_pre_deliver_drain(
-            ic, be, rv, &init_bad_bid, &init_rv_slot);
+            ic, be, rv, &init_bad_bid, &init_rv_slot, &pre_drain_reused);
         if (pre_drain_rv_slot < 0) {
             return -1;
         }
-        _PyMethodJit_BeStoreTpl(be, (uint16_t)pre_drain_rv_slot,
-                                _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+        if (!pre_drain_reused) {
+            _PyMethodJit_BeStoreTpl(be, (uint16_t)pre_drain_rv_slot,
+                                    _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
+        }
     }
     if (inl_emit_root_deliver(ic, be, rv, root_next_bid,
                               &init_bad_bid, &init_rv_slot) < 0) {

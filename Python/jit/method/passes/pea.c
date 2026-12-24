@@ -230,6 +230,12 @@ typedef struct {
     uint8_t retired;
     uint8_t need_clone;
     uint8_t has_close_guard;
+    uint8_t cg_loc_kind;
+    int16_t cg_loc_idx;
+    uint8_t cg_shape;
+    uint8_t cg_filled;
+    uint8_t cg_norder;
+    uint8_t cg_order[MJ_PEA_MAX_ATTRS];
     uint8_t needs_reclassify;
     int32_t close_k;
     int32_t retire_fixed_k;
@@ -350,6 +356,7 @@ typedef struct {
     uint8_t cg_shape;
     uint8_t cg_filled;
     uint8_t cg_norder;
+    uint8_t cg_order[MJ_PEA_MAX_ATTRS];
     int32_t last_shape_guard_idx;
     int32_t active_recipe_k;
     int64_t recipe_off;
@@ -3720,7 +3727,9 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
              (ctx->kind == MJ_PEA_KIND_INST &&
               (st->cg_shape != st->bs.shape ||
                st->cg_filled != st->bs.filled ||
-               st->cg_norder != st->bs.norder)))) {
+               st->cg_norder != st->bs.norder ||
+               (st->cg_norder > 0 &&
+                memcmp(st->cg_order, st->bs.order, st->cg_norder) != 0))))) {
             return 0;
         }
         st->has_close_guard = 1;
@@ -3729,6 +3738,7 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
         st->cg_shape = st->bs.shape;
         st->cg_filled = st->bs.filled;
         st->cg_norder = st->bs.norder;
+        memcpy(st->cg_order, st->bs.order, sizeof(st->cg_order));
         st->rb->has_close_guard = 1;
     }
     st->cval[k] = (int64_t)nw;
@@ -4174,14 +4184,13 @@ mj_pea_classify_block(MJPeaCtx *ctx, MJPeaBlk *rb,
     if (st.primary_in_ssa && !st.retired) {
         return 0;
     }
-    if (st.has_close_guard &&
-        (st.cg_loc_kind != rb->out.loc_kind ||
-         st.cg_loc_idx != rb->out.loc_idx ||
-         rb->out.alias_live != 0 || rb->out.pending_dups != 0 ||
-         (ctx->kind == MJ_PEA_KIND_INST &&
-          (st.cg_shape != rb->out.shape ||
-           st.cg_filled != rb->out.filled || st.cg_norder != rb->out.norder)))) {
-        return 0;
+    if (st.has_close_guard) {
+        rb->cg_loc_kind = st.cg_loc_kind;
+        rb->cg_loc_idx = st.cg_loc_idx;
+        rb->cg_shape = st.cg_shape;
+        rb->cg_filled = st.cg_filled;
+        rb->cg_norder = st.cg_norder;
+        memcpy(rb->cg_order, st.cg_order, sizeof(rb->cg_order));
     }
     if (ctx->entered_loop_hdr && ctx->kind == MJ_PEA_KIND_INST &&
         rb->need_clone && (rb->bid == ctx->prod_bid || rb->is_loop_retire)) {
@@ -4283,13 +4292,13 @@ mj_pea_rebuild_close_defer_or_guard(MJPeaCtx *ctx, MJPeaBlk *rb, MJBlock **pb,
     ex.bid = rb->bid;
     ex.guard_idx = (uint16_t)ng;
     ex.exit_tgt = dbid;
-    ex.loc_kind = rb->out.loc_kind;
-    ex.loc_idx = rb->out.loc_idx;
+    ex.loc_kind = rb->cg_loc_kind;
+    ex.loc_idx = rb->cg_loc_idx;
     if (ctx->kind == MJ_PEA_KIND_INST) {
-        ex.cur_shape = rb->out.shape;
-        ex.filled_mask = rb->out.filled;
-        ex.norder = rb->out.norder;
-        memcpy(ex.order, rb->out.order, sizeof(ex.order));
+        ex.cur_shape = rb->cg_shape;
+        ex.filled_mask = rb->cg_filled;
+        ex.norder = rb->cg_norder;
+        memcpy(ex.order, rb->cg_order, sizeof(ex.order));
     }
     if (!mj_pea_add_exit(ctx, &ex) ||
         mj_pea_emit_drain_guard(nir, (uint16_t)ng) < 0) {
@@ -4706,6 +4715,7 @@ mj_pea_tuple_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
     const MJBlock *I = &m->blocks[init_bid];
     const _PyJitIR *ir = I->ir;
     int32_t tw_k = -1, to_k = -1, track_k = -1, pub_k = -1, dead_tpl_k = -1;
+    int32_t dead_tpl_clear_k = -1;
     int16_t dead_tpl_slot = -1;
     int dead_tpl_cleared = 0;
     int32_t init_k[MJ_PEA_MAX_ELEMS] = {-1, -1, -1, -1};
@@ -4718,7 +4728,22 @@ mj_pea_tuple_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
     for (uint32_t k = 0; k < ir->nins && pub_k < 0; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
-        if (tw_k >= 0 && ins->snap != _PyJIT_NO_SNAP) return 0;
+        if (tw_k >= 0 && ins->snap != _PyJIT_NO_SNAP) {
+            int all_inited = (track_k >= 0 &&
+                              (dead_tpl_k < 0 || dead_tpl_cleared));
+            for (int i = 0; all_inited && i < n; i++) {
+                if (init_k[i] < 0) {
+                    all_inited = 0;
+                }
+            }
+            if (!all_inited) {
+                return 0;
+            }
+            pub_k = (dead_tpl_clear_k > track_k) ? dead_tpl_clear_k : track_k;
+            init_loc_kind = MJ_PEA_LOC_TPL;
+            init_loc_idx = t_slot;
+            break;
+        }
         if (ins->op == _PyJIT_OP_tpl_Load && ins->imm == t_slot) {
             if (tw_k >= 0) return 0;
             tw_k = (int32_t)k;
@@ -4803,6 +4828,7 @@ mj_pea_tuple_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
                 a[0] < k && ir->ins[a[0]].op == _PyJIT_OP_core_Const &&
                 ir->ins[a[0]].imm == 0) {
                 dead_tpl_cleared = 1;
+                dead_tpl_clear_k = (int32_t)k;
             }
         }
         else if (dead_tpl_k >= 0 && ins->op == _PyJIT_OP_tpl_Load &&
@@ -4971,7 +4997,11 @@ mj_pea_tuple_rewrite_producer(MJPeaCtx *ctx, const uint16_t *elem_tpl)
     mj_erase_ins(iir, (uint32_t)ctx->to_k);
     if (ctx->track_k >= 0) mj_erase_ins(iir, (uint32_t)ctx->track_k);
     if (ctx->dead_tpl_store_k >= 0) mj_erase_ins(iir, (uint32_t)ctx->dead_tpl_store_k);
-    if (ctx->init_loc_kind == MJ_PEA_LOC_TPL && ctx->nexits == 0) {
+    if (ctx->init_loc_kind == MJ_PEA_LOC_TPL && ctx->nexits == 0 &&
+        iir->ins[ctx->pub_k].op == _PyJIT_OP_tpl_Store &&
+        iir->ins[ctx->pub_k].nargs == 1 &&
+        _PyJitIR_Operands(iir, &iir->ins[ctx->pub_k])[0] == (_PyJitRef)ctx->tw_k)
+    {
         mj_erase_ins(iir, (uint32_t)ctx->pub_k);
     }
     for (uint32_t k = 0; k < (uint32_t)ctx->pub_k; k++) {

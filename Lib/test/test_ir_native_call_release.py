@@ -63,8 +63,8 @@ class NativeCallReleaseTests(unittest.TestCase):
 
     def test_operand_finalizer_runs_python_after_result(self):
         # The list temporary is the last owner of the Tracked object; its
-        # finalizer runs Python while the call releases it, and the result
-        # is already in its home.
+        # finalizer runs Python while the call releases it, before the local
+        # assignment publishes the result (matching CPython and FAST lowering).
         seen = []
 
         class Watcher(Tracked):
@@ -79,7 +79,7 @@ class NativeCallReleaseTests(unittest.TestCase):
         for result in cold_and_warm(run):
             self.assertEqual(result, 1)
         self.assertEqual(len(seen), WARM + 1)
-        self.assertEqual(set(seen), {1})
+        self.assertEqual(set(seen), {None})
 
     def test_result_aliases_an_operand(self):
         def run():

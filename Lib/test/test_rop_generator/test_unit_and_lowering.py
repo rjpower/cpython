@@ -579,18 +579,22 @@ class ArmLoweringTests(unittest.TestCase):
         # Binary.Generic's slot path (outlined: its case is cold) passes the
         # call the words read from the homes, with no owner of its own: a
         # write to a local while the call runs parks the old value on the
-        # frame object.  The temporaries are taken after the call.
+        # frame object.  The temporaries are taken and closed after the call
+        # and before publishing dst (y then x, matching CPython).
         low = products().lowered["Binary.Generic"]
         slots, = [c for c in low.cold if c.name == "Cold_Binary_Generic_Slots"]
         text = "\n".join(slots.body)
         self.assertIn("a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));", text)
         self.assertIn("a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));", text)
         call = text.index("_PyEval_value_binary_op(")
-        self.assertLess(call, text.index("own_x = IR_HOME_TAKE(home_x, B, 0);"))
-        self.assertNotIn("PyValue_DUP", text)
+        self.assertNotIn("PyValue_DUP", text[:call])
+        take_y = text.index("IR_HOME_TAKE(home_y, C, 0)")
+        take_x = text.index("IR_HOME_TAKE(home_x, B, 0)")
+        self.assertLess(call, take_y)
+        self.assertLess(take_y, take_x)
         hot = text[:text.index("DISPATCH();")]
-        self.assertIn("ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail1_0);\n"
-                      "ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail1_1);", hot)
+        self.assertIn("_PyValue_XCloseDraining(ty);\n"
+                      "_PyValue_XCloseDraining(tx);", hot)
 
     def test_a_target_is_decoded_by_two_shifts(self):
         # Jump.Poll's signed 24-bit distance at bit 16: shifted up to the

@@ -863,6 +863,19 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
 static_assert(_PyJIT_TPL_MAX_VALUES <= _PyTRACE_MAX_CONT_VALUES,
               "a continuation exit holds every value of a template");
 
+static inline const _PyJitTpl *
+cont_template_of(int handler)
+{
+    int idx = handler - ROP_FIRST_HANDLER;
+    if (idx < 0 ||
+        (idx >= ROP_NUM_ARMS && idx < ROP_NUM_ARMS + _PyJIT_TPL_NBOUND) ||
+        idx >= _PyJIT_TPL_NTEMPLATES)
+    {
+        return NULL;
+    }
+    return &_PyJit_Templates[idx];
+}
+
 int
 _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_t word,
                           int handler, int block, int op, int start, uint64_t index,
@@ -870,7 +883,7 @@ _PyTrace_EvalContinuation(PyThreadState *tstate, _PyInterpreterFrame *frame, uin
                           const uint64_t *values, uint32_t nvalues, uint32_t *next,
                           uint32_t *entry, char *why, size_t size)
 {
-    const _PyJitTpl *t = template_of(handler);
+    const _PyJitTpl *t = cont_template_of(handler);
     if (t == NULL) {
         PyOS_snprintf(why, size, "handler %d has no template", handler);
         return -1;

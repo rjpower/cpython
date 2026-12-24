@@ -25,8 +25,8 @@ point py.GetItem.Failed(current, site, pending) keep() spent(key, obj) defs();
 
 point py.GetItem.Done(current, next_head, clear) keep() spent(key, obj) defs(dst);
 
-// The __getitem__ frame, entered in place, has returned: its value takes the destination
-point py.GetItem.Returned(caller, next_head, clear) keep() spent(key, obj) defs(dst);
+// The __getitem__ frame runs: the operands stay in their homes until it returns
+point py.GetItem.Entered(caller, next_head, clear) keep(key, obj) spent() defs();
 
 point py.SetItem.Failed(current, site, pending) keep() spent(key, obj, value) defs();
 
@@ -254,10 +254,26 @@ arm py.GetItem.Getitem split in_place
   %obj_v = frame.Use obj : B
   %get_item_frame_ready = obj.GetItemFrameReady %thread, %obj_v : Bool
   cf.Check %get_item_frame_ready
-  %owner = own.Take obj : O
-  %subscript = own.Take key : O
+  %obj_b = frame.Use obj : B
+  %key_b = frame.Use key : B
+  %owner = own.Dup %obj_b : O
+  %subscript = own.Dup %key_b : O
   %c = frame.PushGetitem %thread, %frame, %owner, %subscript : NewFrame
-  frame.Enter %c resume py.GetItem.Returned
+  frame.Enter %c resume py.GetItem.Entered complete py.GetItem.Returned
+}
+
+arm py.GetItem.Returned completion(py.GetItem.Entered) split
+  effects(runs_python, writes(Frame.slots), releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry(%v: O):
+  %tk = own.Take key : O
+  %to = own.Take obj : O
+  own.Close %tk
+  own.Close %to
+  frame.Publish {dst = %v} retire [spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
 }
 
 arm py.GetItem.Generic split
@@ -276,15 +292,21 @@ arm py.GetItem.Generic split
 // The new frame and the switch into __getitem__: one function, as
 // Call.Generic's Python callee
 ^Framed outline:
-  %owner = own.Take obj : O
-  %subscript = own.Take key : O
+  %obj_b = frame.Use obj : B
+  %key_b = frame.Use key : B
+  %owner = own.Dup %obj_b : O
+  %subscript = own.Dup %key_b : O
   %c = frame.PushGetitem %thread, %frame, %owner, %subscript : NewFrame
-  frame.Enter %c resume py.GetItem.Returned
+  frame.Enter %c resume py.GetItem.Entered complete py.GetItem.Returned
 ^Lookup:
   %a0 = frame.Use obj : B
   %a1 = frame.Use key : B
   frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %tk = own.Take key : O
+  %to = own.Take obj : O
+  own.Close %tk
+  own.Close %to
   frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):

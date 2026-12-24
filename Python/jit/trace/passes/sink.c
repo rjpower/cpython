@@ -376,6 +376,26 @@ validate_reanchor_window(_PyTracePass *p, const _PyTraceVirtual *v,
         *out_nov = nov;
         return 1;
     }
+    /* Reject re-anchoring if an earlier sunk allocation already overrode
+     * v->alloc's snapshot, erased a release from re->alloc_snap, or queued
+     * replacement closes inside (v->alloc, re->max_reanchor_guard]. */
+    if (plan->guard_override[v->alloc] >= 0) {
+        return 0;
+    }
+    const _PyJitSnap *asnap = &ir->snaps[re->alloc_snap];
+    for (uint32_t r = 0; r < asnap->nreleases; r++) {
+        _PyJitRef rv = ir->releases[asnap->releases + r];
+        if (_PyTraceRw_Resolve(p, rv) != rv || p->erased[rv]) {
+            return 0;
+        }
+    }
+    for (uint32_t ci = 0; ci < plan->ncloses; ci++) {
+        if (plan->closes[ci].at > v->alloc &&
+            plan->closes[ci].at <= re->max_reanchor_guard)
+        {
+            return 0;
+        }
+    }
     uint32_t created_dups[SINK_MAX_EXTRA_RELEASES];
     uint8_t dup_alive[SINK_MAX_EXTRA_RELEASES];
     uint32_t ndups = 0;
@@ -1226,6 +1246,7 @@ _PyTracePass_Sink(_PyTracePass *p)
         _PyTraceVirtual v;
         sink_reanchor re;
         if (!find_virtual(p, k, &v, &re) ||
+            plan.guard_override[v.close] >= 0 ||
             sink_breaks_elided(p, &v, elided_reach, dirty_load))
         {
             continue;

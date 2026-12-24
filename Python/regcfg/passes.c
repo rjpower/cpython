@@ -302,6 +302,78 @@ store_producer(_PyRegCfg *cfg, int region_start, int s)
     return NULL;
 }
 
+/* Whether op's temporary inputs cannot trigger a Python finalizer after
+ * frame.Publish writes op->dst: either op retires spent temporaries before
+ * writing dst (Add, Binary, GetItem), pops no inputs (ForIter), keeps its
+ * specialized local-store contract (GetAttr), or every consumed input is a
+ * local/cell/freevar, a code-pinned constant, PUSH_NULL, or (for Call's
+ * callable slot) a global/cell read.  Refusing to fold otherwise preserves
+ * upstream CPython and FAST-vs-OPT parity when a temporary operand's __del__
+ * inspects the target local via f_locals. */
+static int
+store_elim_inputs_safe(const _PyRegCfg *cfg, int region_start,
+                       const _PyRegOp *p)
+{
+    if (p->opcode == ROP_OP_Add_Generic ||
+        p->opcode == ROP_OP_Binary_Generic ||
+        p->opcode == ROP_OP_GetItem_Generic ||
+        p->opcode == ROP_OP_GetAttr_Generic ||
+        p->opcode == ROP_OP_ForIter_Generic ||
+        p->npop == 0)
+    {
+        return 1;
+    }
+    const _PyStackFormat *fmt = _PyRegCfg_FormatOf(p->opcode);
+    int call_shaped = _PyIR_CALL_SHAPED(fmt->operands);
+    const int *in = _PyReg_IN(cfg, p);
+    int p_idx = (int)(p - cfg->ops);
+    int first_pop = call_shaped ? 0 : (p->nread - p->npop);
+    if (first_pop < 0) {
+        first_pop = 0;
+    }
+    for (int k = first_pop; k < p->nread; k++) {
+        int v = in[k];
+        if (v < cfg->nlocalsplus) {
+            continue;
+        }
+        const _PyRegOp *def = NULL;
+        for (int j = p_idx - 1; j >= region_start; j--) {
+            const _PyRegOp *cand = &cfg->ops[j];
+            if (cand->opcode == _PyReg_DEAD) {
+                continue;
+            }
+            const int *out = _PyReg_OUT(cfg, cand);
+            for (int o = 0; o < cand->nout; o++) {
+                if (out[o] == v) {
+                    def = cand;
+                    break;
+                }
+            }
+            if (def != NULL) {
+                break;
+            }
+        }
+        if (def == NULL) {
+            return 0;
+        }
+        if (def->opcode == PUSH_NULL ||
+            def->opcode == ROP_OP_Const_Small ||
+            def->opcode == ROP_OP_Const_Common ||
+            def->opcode == ROP_OP_Const_Pool)
+        {
+            continue;
+        }
+        if (call_shaped && k == 0 &&
+            (def->opcode == ROP_OP_GlobalRead_Generic ||
+             def->opcode == ROP_OP_CellRead_Get))
+        {
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
 int
 _PyRegPass_StoreElim(_PyRegCfg *cfg)
 {
@@ -345,7 +417,9 @@ _PyRegPass_StoreElim(_PyRegCfg *cfg)
                 op->flags |= _PyReg_STORE_FOLDED;
                 continue;
             }
-            if (!(fmt->flags & _PyStack_STORE_DST) || fmt->dst == _PyStack_NO_DST) {
+            if (!(fmt->flags & _PyStack_STORE_DST) || fmt->dst == _PyStack_NO_DST
+                || !store_elim_inputs_safe(cfg, region_start, p))
+            {
                 continue;
             }
             int j = fmt->flags & _PyStack_WINDOW ? fmt->dst

@@ -460,6 +460,10 @@ arm py.Binary.Extended shared
   cf.Check %extension_applies
   frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %ty = own.Take y : O
+  %tx = own.Take x : O
+  own.Close %ty
+  own.Close %tx
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
@@ -496,6 +500,10 @@ arm py.Binary.Returned completion(py.Binary.Entered) split
   %not_implemented = val.OwnerIsNotImplemented %v : Bool
   cf.Branch %not_implemented -> cold ^Reflect, ^Done
 ^Done:
+  %ty = own.Take y : O
+  %tx = own.Take x : O
+  own.Close %ty
+  own.Close %tx
   frame.Publish {dst = %v} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Reflect:
@@ -504,6 +512,10 @@ arm py.Binary.Returned completion(py.Binary.Entered) split
   frame.BinaryAfterFirstAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   own.Close %v
+  %ry = own.Take y : O
+  %rx = own.Take x : O
+  own.Close %ry
+  own.Close %rx
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
@@ -582,6 +594,10 @@ arm py.Binary.Generic split
   %a1 = frame.Use y : B
   frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %ty = own.Take y : O
+  %tx = own.Take x : O
+  own.Close %ty
+  own.Close %tx
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
@@ -709,6 +725,10 @@ arm py.AppendText.Generic shared
   %a1 = frame.Use y : B
   frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %ty = own.Take y : O
+  %tx = own.Take x : O
+  own.Close %ty
+  own.Close %tx
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.AppendText.Done
   cf.Exit next
 ^Failed(%e: Err):

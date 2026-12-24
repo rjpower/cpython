@@ -85,6 +85,7 @@ mj_unpack_one_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
         _PyFinalizerQueue_Drain(tstate);
     }
+    assert(!_PyFinalizerQueue_Pending(tstate));
     if (n == 0) {
         return 0;
     }
@@ -389,6 +390,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
     _PyInterpreterFrame *frame = tstate->current_frame;
     const _PyIRWord *head = frame->instr_ptr;
     Py_ssize_t count = (Py_ssize_t)PyValue_InlineInt64(PyValue_Borrow(args[0]));
+    assert(count > 0);
     PyValue *slots = _PyFrame_Slots(frame);
     const _PyIRFormat *fmt = _PyIR_FormatOf(ROP_HANDLER_Unpack_Generic);
     int nhead = _PyIR_SpanHeadElements(fmt);
@@ -417,6 +419,9 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
 #endif
             _PyFinalizerQueue_Drain(tstate);
         }
+        /* Word-boundary drain invariant: no finalizer may remain queued
+         * between coalesced unpack words before the next word reads its source. */
+        assert(!_PyFinalizerQueue_Pending(tstate));
         int extra = n > nhead ? ((n - nhead + 3) >> 2) : 0;
         const _PyIRWord *next_head = head + (size_t)(1 + fixed + extra);
 #ifdef Py_GIL_DISABLED
@@ -443,9 +448,19 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
                     frame->flags |= _PyFRAME_F_DISTURBED;
 #endif
                 }
+                assert(frame->instr_ptr == (_PyInstr *)head);
+                assert(frame->return_pc == (_PyInstr *)next_head);
+                assert(!_PyFinalizerQueue_Pending(tstate));
                 return PyValue_True;
             }
+#ifndef Py_GIL_DISABLED
+            /* Word-boundary observer invariant: continuing in JIT mode requires
+             * no active observer fence and live jit_entries on the frame exec. */
+            assert(!_PyObserver_FenceRequired(tstate, frame));
+            assert(_PyFrame_Exec(frame)->jit_entries != NULL);
+#endif
         }
+        assert(!_PyFinalizerQueue_Pending(tstate));
         head = next_head;
     }
     if (mark_disturbed) {
@@ -455,6 +470,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
         frame->flags |= _PyFRAME_F_DISTURBED;
 #endif
     }
+    assert(!_PyFinalizerQueue_Pending(tstate));
     return PyValue_None;
 }
 

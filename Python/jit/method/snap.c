@@ -124,11 +124,11 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
     }
     if (_PyJitOp_IsRawMem(op)) {
         if (_PyJitOp_IsStore(op)) {
-            return _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins);
+            return mj_ins_may_write_frame_slots(ir, ins);
         }
-        /* Route raw loads through canonical MJEffects provenance check
+        /* Route raw loads through the canonical shared IR provenance check
          * (recognizes Thread.current_frame, derived Frame.slots pointers, etc.). */
-        return _PyMethodEffects_InsMayReadFrameSlots(ir, ins);
+        return mj_ins_may_read_frame_slots(ir, ins);
     }
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     if (info->pure || info->effects == 0) {
@@ -150,8 +150,8 @@ mj_snap_ins_is_global_barrier(const _PyJitIR *ir, const MJBlock *b,
     {
         return 1;
     }
-    if (_PyMethodEffects_InsMayReadFrameSlots(ir, ins) ||
-        _PyMethodEffects_InsMayWriteFrameSlots(ir, ins))
+    if (mj_ins_may_read_frame_slots(ir, ins) ||
+        mj_ins_may_write_frame_slots(ir, ins))
     {
         return 1;
     }

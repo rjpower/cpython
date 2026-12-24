@@ -166,7 +166,6 @@ extern int _PyMethodOpt_InsMayMutateHeap(const _PyJitIns *ins);
 extern int _PyMethodOpt_CallMayMutateHeap(uint16_t op);
 extern uint8_t _PyMethodOpt_InsHeapEffects(const _PyJitIns *ins);
 extern uint8_t _PyMethodOpt_CallHeapEffects(uint16_t op);
-extern int _PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr);
 extern void _PyMethodOpt_CompactBlockGuards(MJBlock *b);
 extern void _PyMethodOpt_DceBlock(_PyJitZone *zone, MJBlock *b);
 /* Compute Cooper-Harvey-Kennedy immediate dominators; returns converged=true
@@ -265,6 +264,31 @@ mj_is_frame_slot_addr_for(const _PyJitIns *ins, int slot)
            (ins->op == _PyJIT_OP_obj_AddressAt &&
             ins->field == _PyJIT_FIELD_Frame_slots &&
             (ins->imm < 0 || ins->imm == slot));
+}
+
+/* Built-in leaf types whose tp_dealloc never runs Python, releases the GIL,
+ * or mutates frame/heap state. Shared across dom_transfer.c, dom_proofs.c,
+ * and verify.c (V63). */
+static inline bool
+mj_type_is_safe_leaf(const void *tp)
+{
+    return tp == (const void *)&PyUnicode_Type ||
+           tp == (const void *)&PyBytes_Type ||
+           tp == (const void *)&PyLong_Type ||
+           tp == (const void *)&PyFloat_Type ||
+           tp == (const void *)&PyBool_Type ||
+           tp == (const void *)&_PyNone_Type ||
+           tp == (const void *)&PyRange_Type ||
+           tp == (const void *)&PyRangeIter_Type;
+}
+
+/* Mortal subset of mj_type_is_safe_leaf() (excluding immortal bool and NoneType). */
+static inline bool
+mj_type_is_mortal_safe_leaf(const void *tp)
+{
+    return mj_type_is_safe_leaf(tp) &&
+           tp != (const void *)&PyBool_Type &&
+           tp != (const void *)&_PyNone_Type;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

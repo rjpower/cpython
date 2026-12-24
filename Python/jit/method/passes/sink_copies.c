@@ -63,7 +63,7 @@ mj_sink_slot_unmodified_after(const _PyJitIR *pir, uint32_t after_k, int ssl)
         }
         if (ji->op == _PyJIT_OP_own_Close ||
             mj_is_frame_slot_addr(ji) ||
-            _PyMethodEffects_InsMayWriteFrameSlots(pir, ji))
+            mj_ins_may_write_frame_slots(pir, ji))
         {
             return 0;
         }
@@ -132,8 +132,8 @@ mj_sink_collect_p_cands(const MJMethod *m, uint32_t pi, uint32_t bi,
             continue;
         }
         if (pins->op == _PyJIT_OP_own_Close ||
-            _PyMethodEffects_OpMayObserveFrameSlots(pins) ||
-            _PyMethodEffects_InsMayWriteFrameSlots(pir, pins))
+            mj_ins_may_read_frame_slots(NULL, pins) ||
+            mj_ins_may_write_frame_slots(pir, pins))
         {
             break;
         }
@@ -183,13 +183,13 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
                         continue;
                     }
                 }
-                if (_PyMethodEffects_PtrMayAliasCurFrameSlots(bir, base)) {
+                if (_PyJitIR_PtrMayAliasFrameSlots(bir, base)) {
                     return 0;
                 }
             }
             continue;
         }
-        if (_PyMethodEffects_OpMayObserveFrameSlots(bins)) {
+        if (mj_ins_may_read_frame_slots(NULL, bins)) {
             return 0;
         }
     }
@@ -201,7 +201,7 @@ mj_sink_b_allows_cand(const _PyJitIR *bir, uint16_t T, uint16_t S,
         {
             continue;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(bir, bins)) {
+        if (mj_ins_may_write_frame_slots(bir, bins)) {
             return 0;
         }
     }
@@ -238,8 +238,8 @@ mj_sink_find_r_zero(const _PyJitIR *rir, uint16_t T)
             }
             continue;
         }
-        if (_PyMethodEffects_OpMayObserveFrameSlots(rins) ||
-            _PyMethodEffects_InsMayWriteFrameSlots(rir, rins))
+        if (mj_ins_may_read_frame_slots(NULL, rins) ||
+            mj_ins_may_write_frame_slots(rir, rins))
         {
             break;
         }
@@ -454,7 +454,7 @@ mj_sink_compute_tpl_alias_mask(const MJMethod *m, const uint8_t *reach,
             {
                 _PyJitRef v = _PyJitIR_Operands(ir, ins)[0];
                 if (v < ir->nins && ir->ins[v].rep == _PyJIT_REP_PTR &&
-                    _PyMethodEffects_PtrMayAliasCurFrameSlots(ir, v))
+                    _PyJitIR_PtrMayAliasFrameSlots(ir, v))
                 {
                     tpl_may_alias_frame |= UINT64_C(1) << ins->imm;
                 }

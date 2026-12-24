@@ -1,12 +1,11 @@
 /*
- * Single-source instruction and terminator effect queries, X-macro terminator
- * specification table (_PyMethodTermSpec), frame-slot alias analysis, dead
- * frame-store marking, and constant provenance helpers for the Method JIT.
+ * Terminator specification table (_PyMethodTermSpec), terminator effect
+ * summaries backed by shared _PyJitIR_InsEffects, dead frame-store marking,
+ * and constant provenance helpers for the Method JIT.
  *
- * Every optimization pass queries _PyMethodTermSpec / _PyMethodEffects_SummarizeTerm
- * and _PyMethodEffects_SummarizeIns rather than hand-switching terminators or
- * raw opcodes, keeping TAKE_ARGS, SPEND_ARGS, ALLOC_INIT, and CASES effects
- * uniform across dom.c, licm.c, rc.c, dom_transfer.c, known_zero.c, and verify.c.
+ * Optimization passes query _PyMethodTermSpec / _PyMethodEffects_SummarizeTerm
+ * for terminator semantics and delegate per-instruction frame-read, frame-write,
+ * and pointer-alias queries directly to Python/jit/ir/analysis.c via effects.h.
  */
 
 #include "Python.h"
@@ -106,8 +105,6 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
 {
     assert(mj_term_kind_exhaustive_check(b->term));
     memset(out, 0, sizeof(*out));
-    out->frame.reads = mj_slotset_empty();
-    out->frame.writes = mj_slotset_empty();
 
     const MJTermSpec *spec = mj_term_spec(b->term);
     uint16_t eff = spec->effects;
@@ -118,29 +115,25 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
     }
 
     if (eff & MJ_TE_DYNAMIC_CALL) {
-        /* MJ_TERM_CASES: derive exact effects from call_op + drain_after. */
+        /* MJ_TERM_CASES: derive exact effects from call_op + drain_after
+         * through the single canonical _PyJitIR_InsEffects query. */
         uint16_t cop = b->u.cases.call_op;
-        const _PyJitOpInfo *ci = &_PyJit_Ops[cop];
+        _PyJitIns call_ins = { .op = cop, .snap = _PyJIT_NO_SNAP };
         uint8_t cheff = b->u.cases.drain_after
             ? MJ_HEAP_ALL
             : _PyMethodOpt_CallHeapEffects(cop);
         out->heap_effects = cheff;
-        out->frame.drains_finalizers = b->u.cases.drain_after ? 1 : 0;
-        out->frame.may_run_python = (b->u.cases.drain_after ||
-                                     (ci->effects & _PyJIT_EFFECT_runs_python) != 0)
-            ? 1 : 0;
-        out->frame.may_dealloc = (b->u.cases.drain_after ||
-                                  (ci->effects & _PyJIT_EFFECT_releases) != 0)
-            ? 1 : 0;
-        if (b->u.cases.drain_after ||
-            (_PyJit_OpEffectAspects[cop] & _PyJIT_EFF_READS_FRAME_SLOTS) != 0) /* noqa: pj-single-frame-observer-api */
-        {
+        out->frame = _PyJitIR_InsEffects(NULL, &call_ins);
+        if (b->u.cases.drain_after) {
+            out->frame.may_drain = 1;
+            out->frame.may_dealloc = 1;
             out->frame.observes_frame = 1;
-            out->frame.reads = mj_slotset_all();
+            out->frame.flags |= _PyJIT_IEFF_RUNS_PYTHON |
+                                _PyJIT_IEFF_READS_FRAME |
+                                _PyJIT_IEFF_WRITES_FRAME;
         }
         if (b->u.cases.drain_after || mj_call_may_write_slots(cop)) {
-            out->frame.writes_frame = 1;
-            out->frame.writes = mj_slotset_all();
+            out->frame.flags |= _PyJIT_IEFF_WRITES_FRAME;
             if (mj_call_writes_slots_directly(cop)) {
                 out->writes_all_slots = 1;
             }
@@ -153,21 +146,21 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
 
     if (eff & MJ_TE_READS_ALL) {
         out->frame.observes_frame = 1;
-        out->frame.reads = mj_slotset_all();
+        out->frame.flags |= _PyJIT_IEFF_READS_FRAME;
     }
     if (eff & (MJ_TE_WRITES_ALL | MJ_TE_WRITES_CALLER)) {
-        out->frame.writes_frame = 1;
-        out->frame.writes = mj_slotset_all();
+        out->frame.flags |= _PyJIT_IEFF_WRITES_FRAME;
         out->writes_all_slots = 1;
     }
     if (eff & MJ_TE_RUNS_PYTHON) {
-        out->frame.may_run_python = 1;
+        out->frame.flags |= _PyJIT_IEFF_RUNS_PYTHON;
     }
     if (eff & MJ_TE_MAY_DEALLOC) {
         out->frame.may_dealloc = 1;
     }
     if (eff & MJ_TE_MAY_DEOPT) {
         out->frame.may_exit = 1;
+        out->frame.observes_frame = 1;
     }
     if (eff & MJ_TE_LEAVES_FRAME) {
         out->leaves_frame = 1;
@@ -290,101 +283,6 @@ mj_ensure_skip_buf(_PyJitZone *zone, uint8_t **skip_ptr, uint32_t nins)
     return *skip_ptr;
 }
 
-int
-_PyMethodEffects_PtrMayAliasCurFrameSlots(const _PyJitIR *ir, _PyJitRef r)
-{
-    return _PyJitIR_PtrMayAliasFrameSlots(ir, r);
-}
-
-int
-_PyMethodEffects_RawMemCanWriteFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitIR_InsMayWriteFrame(ir, ins);
-}
-
-int
-_PyMethodEffects_OpMayObserveFrameSlots(const _PyJitIns *ins)
-{
-    return _PyJitIR_InsMayReadFrame(NULL, ins);
-}
-
-int
-_PyMethodEffects_InsMayReadFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitIR_InsMayReadFrame(ir, ins);
-}
-
-int
-_PyMethodEffects_InsMayWriteFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    return _PyJitIR_InsMayWriteFrame(ir, ins);
-}
-
-int
-_PyMethodEffects_InsMayObserveFrame(const _PyJitIR *ir, const _PyJitIns *ins)
-{
-    if (ins->snap != _PyJIT_NO_SNAP) {
-        return 1;
-    }
-    return _PyJitIR_InsMayReadFrame(ir, ins);
-}
-
-void
-_PyMethodEffects_SummarizeIns(const _PyJitIR *ir, const _PyJitIns *ins,
-                              MJEffects *out)
-{
-    out->reads = mj_slotset_empty();
-    out->writes = mj_slotset_empty();
-    _PyJitInsnEffects ie = _PyJitIR_InsEffects(ir, ins);
-    int may_write = (ie.flags & _PyJIT_IEFF_WRITES_FRAME) != 0;
-    out->may_exit = ie.may_exit;
-    out->observes_frame = ie.observes_frame;
-    out->writes_frame = (uint8_t)may_write;
-    out->may_dealloc = ie.may_dealloc;
-    out->drains_finalizers = ie.may_drain;
-    out->may_run_python = (uint8_t)((ie.flags & _PyJIT_IEFF_RUNS_PYTHON) != 0);
-
-    int sl = -1;
-    if (ir != NULL && mj_is_cur_frame_slot_store(ir, ins, &sl)) {
-        mj_slotset_add(&out->writes, jit_slot_from_int(sl));
-    }
-    else if (ins->op == _PyJIT_OP_frame_SlotAddr) {
-        out->reads = mj_slotset_all();
-        out->writes = mj_slotset_all();
-    }
-    else if (ins->op == _PyJIT_OP_obj_AddressAt &&
-             ins->field == _PyJIT_FIELD_Frame_slots)
-    {
-        mj_slotset_add_i64(&out->reads, ins->imm);
-        mj_slotset_add_i64(&out->writes, ins->imm);
-    }
-    else {
-        if (ir != NULL && mj_is_cur_frame_slot_load(ir, ins, &sl)) {
-            mj_slotset_add(&out->reads, jit_slot_from_int(sl));
-        }
-        else if (out->observes_frame) {
-            out->reads = mj_slotset_all();
-        }
-        if (may_write) {
-            out->writes = mj_slotset_all();
-        }
-    }
-}
-
-int
-_PyMethodJit_OpCanWriteFrameSlots(const _PyJitIns *ins)
-{
-    return _PyMethodEffects_InsMayWriteFrameSlots(NULL, ins);
-}
-
-int
-_PyMethodJit_InsCanObserveFrameSlots(const _PyJitIR *ir, const _PyJitIns *ins) /* noqa: pj-single-frame-observer-api */
-{
-    return _PyMethodEffects_InsMayReadFrameSlots(ir, ins);
-}
-
-/* Eliminate intra-block dead (immediately overwritten) and redundant
- * (same-value, e.g. duplicate zero) stores to Frame.slots[slot] via *skip_ptr. */
 /* Return 1 if SSA ref `r` (or a val.AsObject / val.FromObject alias of it)
  * is an owned SSA temporary whose ownership is consumed by its transfer. */
 int
@@ -582,7 +480,7 @@ _PyMethodJit_MarkDeadFrameStores(_PyJitZone *zone, const _PyJitIR *ir,
             known[slot >> 6] |= UINT64_C(1) << (slot & 63);
             continue;
         }
-        if ((known[0] | known[1]) && _PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if ((known[0] | known[1]) && mj_ins_may_write_frame_slots(ir, ins)) {
             known[0] = 0;
             known[1] = 0;
         }

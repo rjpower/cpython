@@ -49,7 +49,7 @@ inl_block_needs_vframe_drain_after(const MJBlock *b, uint32_t start_ins)
     for (uint32_t k = start_ins; k < ir->nins; k++) {
         const _PyJitIns *ins = &ir->ins[k];
         if (ins->op == _PyJIT_OP_own_Close) {
-            if ((ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) == 0) {
+            if (_PyJitClose_MayInvokeDealloc(ins)) {
                 pending = 1;
             }
         }
@@ -932,7 +932,7 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
                 if (ins->op == _PyJIT_OP_own_Close &&
                     _PyJitClose_MayInvokeDealloc(ins))
                 {
-                    ins->imm |= _PyJIT_CLOSE_NODRAIN;
+                    mj_ins_set_close_nodrain(ins);
                 }
             }
             if (inl_emit_finalizer_observer_fence(be, call_w, ret_w) < 0) {

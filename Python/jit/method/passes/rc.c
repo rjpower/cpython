@@ -83,7 +83,7 @@ mj_slot_unwritten(const _PyJitIR *ir, int slot, uint32_t after_k, uint32_t end_k
             }
             continue;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if (mj_ins_may_write_frame_slots(ir, ins)) {
             return 0;
         }
         if (_PyJitOp_MayRelease(ins->op)) {
@@ -1911,7 +1911,7 @@ mj_reg_scan_block(MJDomRegCtx *rc, int idx)
                 return 0;
             }
         }
-        if (_PyJitOp_MayRelease(ins->op) || _PyMethodJit_OpCanWriteFrameSlots(ins)) {
+        if (_PyJitOp_MayRelease(ins->op) || mj_ins_may_write_frame_slots(NULL, ins)) {
             if (!allow_release) {
                 return 0;
             }
@@ -2782,7 +2782,7 @@ mj_elide_dead_local_moves(MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
                     (ins->op == _PyJIT_OP_obj_AddressAt &&
                      ins->field == _PyJIT_FIELD_Frame_slots &&
                      (ins->imm < 0 || ins->imm == loc)) ||
-                    _PyMethodJit_OpCanWriteFrameSlots(ins)) {
+                    mj_ins_may_write_frame_slots(NULL, ins)) {
                     pre_ok = 0;
                     break;
                 }
@@ -3443,7 +3443,7 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
                 continue;
             }
             if (_PyJitClose_MayInvokeDealloc(ins) &&
-                !(w.frame_departed && (ins->imm & _PyJIT_CLOSE_NODRAIN)))
+                !(w.frame_departed && mj_ins_close_is_nodrain(ins)))
             {
                 mj_rc_unc_kill_slots(&w, local_mask);
             }
@@ -3471,7 +3471,7 @@ mj_rc_transfer_unc_block(MJMethod *m, MJBlock *b, const MJRcUncState *in_st,
                                      ? (1ULL << ins->imm) : ~0ULL);
             continue;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
+        if (mj_ins_may_write_frame_slots(ir, ins)) {
             const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
             int is_direct = info->binds_args || info->dead_frame ||
                             _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots) ||

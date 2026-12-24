@@ -349,7 +349,7 @@ mj_late_slot_stable_in_range(const _PyJitIR *ir, int slot, uint32_t lo_incl,
             }
             continue;
         }
-        if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins) ||
+        if (mj_ins_may_write_frame_slots(ir, ins) ||
             _PyJitOp_MayRelease(ins->op))
         {
             return 0;

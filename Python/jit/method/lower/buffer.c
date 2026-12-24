@@ -1059,7 +1059,7 @@ _PyMethodSpecial_ExpandBufferLeaseWindow(MJMethod *m, uint32_t start_w)
         _PyJitIR *ir = m->blocks[bi].ir;
         for (uint32_t k = 0; k < ir->nins; k++) {
             if (ir->ins[k].op == _PyJIT_OP_own_Close) {
-                ir->ins[k].imm |= _PyJIT_CLOSE_NODRAIN;
+                mj_ins_set_close_nodrain(&ir->ins[k]);
             }
         }
     }

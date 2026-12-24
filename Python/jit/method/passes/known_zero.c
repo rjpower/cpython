@@ -163,7 +163,7 @@ _PyMethodOpt_KnownZeroTransferIns(const _PyJitIR *ir, const _PyJitIns *ins,
         ((info->effects & _PyJIT_EFFECT_writes) != 0 &&
          _PyJitOp_WritesField(ins->op, _PyJIT_FIELD_Frame_slots)) ||
         (_PyJitOp_IsRawMem(ins->op) && _PyJitOp_IsStore(ins->op) &&
-         _PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins)))
+         mj_ins_may_write_frame_slots(ir, ins)))
     {
         kz[0] = 0;
         kz[1] = 0;

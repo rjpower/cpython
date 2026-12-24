@@ -34,6 +34,7 @@ SPLITTESTDIRS: set[TestName] = {
     "test_os",
     "test_pydoc",
     "test_register_construct",
+    "test_rop_eval",
     "test_rop_generator",
     "test_trace_backend",
     "test_trace_opt",

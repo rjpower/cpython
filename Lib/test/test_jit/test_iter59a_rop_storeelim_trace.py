@@ -25,10 +25,16 @@ import textwrap
 import types
 import unittest
 
-from test.test_jit._support import AVAILABLE, run
+from test._pyjit_worker import WorkerPool
+from test.test_jit._support import AVAILABLE
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+_WORKERS = WorkerPool()
+
+
+def tearDownModule():
+    _WORKERS.close_all()
 
 
 def _load_rop_check():
@@ -39,8 +45,17 @@ def _load_rop_check():
     return rop_check
 
 
+def _run_mode(source, xopt, env):
+    worker_env = dict(env or {})
+    if xopt.startswith("jit="):
+        worker_env["PYTHON_JIT"] = xopt.split("=", 1)[1]
+    worker = _WORKERS.get(worker_env, extra_args=("-X", xopt))
+    lines, _ = worker.run(textwrap.dedent(source))
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 def _check_all_modes(testcase, source, modes=None):
-    expected = run(source, "jit=off", env={"PYTHON_TRACE": "off"})
+    expected = _run_mode(source, "jit=off", {"PYTHON_TRACE": "off"})
     if modes is None:
         modes = (
             ("jit=on", {"PYTHON_TRACE": "on"}),
@@ -51,7 +66,7 @@ def _check_all_modes(testcase, source, modes=None):
         )
     for xopt, env in modes:
         with testcase.subTest(xopt=xopt, env=env):
-            got = run(source, xopt, env=env)
+            got = _run_mode(source, xopt, env)
             testcase.assertEqual(got, expected)
     return expected
 

@@ -991,7 +991,8 @@ switch_block_can_drop_ext_entry(const MJMethod *m, uint32_t bid,
     }
     uint32_t w = (uint32_t)b->py_word;
     const MJWordInfo *wi = &m->winfo[w];
-    if (wi->is_exc_handler || wi->viter_role == MJ_VITER_ROLE_HEADER ||
+    if (wi->is_exc_handler ||
+        mj_viter_role_eq(wi->viter_role, MJ_VITER_ROLE_HEADER) ||
         _PyIR_HandlerFamily[wi->handler] == IR_FAMILY_Resume)
     {
         return 0;

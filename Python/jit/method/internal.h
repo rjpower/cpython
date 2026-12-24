@@ -776,12 +776,39 @@ extern int _PyMethodRuntime_MaterializeViter(PyValue *slots,
                                              const MJViterDesc *vl);
 
 typedef enum {
-    MJ_VITER_ROLE_NONE = 0,
-    MJ_VITER_ROLE_PROLOGUE_HEAD = 1,
-    MJ_VITER_ROLE_PROLOGUE_CONSUMED = 2,
-    MJ_VITER_ROLE_HEADER = 3,
-    MJ_VITER_ROLE_UNPACK_CONSUMED = 4,
+    MJ_VITER_ROLE_KIND_NONE = 0,
+    MJ_VITER_ROLE_KIND_PROLOGUE_HEAD = 1,
+    MJ_VITER_ROLE_KIND_PROLOGUE_CONSUMED = 2,
+    MJ_VITER_ROLE_KIND_HEADER = 3,
+    MJ_VITER_ROLE_KIND_UNPACK_CONSUMED = 4,
+} MJViterRoleKind;
+
+/* Strong 1-byte value type for per-word virtual-iterator roles so raw numeric
+ * literals (0/1/2/3/4) cannot be assigned to or compared with viter_role. */
+typedef struct {
+    uint8_t kind; /* MJViterRoleKind */
 } MJViterRole;
+
+static_assert(sizeof(MJViterRole) == sizeof(uint8_t),
+              "MJViterRole must remain 1 byte inside MJWordInfo");
+
+#define MJ_VITER_ROLE_NONE              ((MJViterRole){MJ_VITER_ROLE_KIND_NONE})
+#define MJ_VITER_ROLE_PROLOGUE_HEAD     ((MJViterRole){MJ_VITER_ROLE_KIND_PROLOGUE_HEAD})
+#define MJ_VITER_ROLE_PROLOGUE_CONSUMED ((MJViterRole){MJ_VITER_ROLE_KIND_PROLOGUE_CONSUMED})
+#define MJ_VITER_ROLE_HEADER            ((MJViterRole){MJ_VITER_ROLE_KIND_HEADER})
+#define MJ_VITER_ROLE_UNPACK_CONSUMED   ((MJViterRole){MJ_VITER_ROLE_KIND_UNPACK_CONSUMED})
+
+static inline int
+mj_viter_role_eq(MJViterRole a, MJViterRole b)
+{
+    return a.kind == b.kind;
+}
+
+static inline int
+mj_viter_role_is_none(MJViterRole r)
+{
+    return r.kind == MJ_VITER_ROLE_KIND_NONE;
+}
 
 /* External entry reasons for each head word in a Method-JIT unit.
  * Hot reasons emit entry trampolines in .hot; cold/recovery/leader-only
@@ -829,8 +856,8 @@ typedef struct {
     uint8_t buf_2d_opt;           // 1 if expanded with Tier-2 2D buffer/memoryview fast path
     uint8_t in_loop;              // 1 if covered by a backward Jump.Warm loop span
     uint8_t inlined_call;         // 1 if this call word was framelessly inlined into the unit
-    uint8_t viter_role;           // MJViterRole
-    int16_t viter_id;             // index into m->viters[] if viter_role != MJ_VITER_ROLE_NONE, else -1
+    MJViterRole viter_role;
+    int16_t viter_id;             // index into m->viters[] if !mj_viter_role_is_none(viter_role), else -1
 } MJWordInfo;
 
 typedef enum {
@@ -1497,6 +1524,8 @@ _PyMethodJit_WordNeedsExternalEntry(const MJMethod *m, uint32_t w,
          fam == IR_FAMILY_Send);
     return needs;
 }
+/* Typed verification stage passed to _PyMethodJit_VerifyIR so stage checks
+ * dispatch on the enum rather than string comparisons. */
 typedef enum {
     MJ_VERIFY_EXPAND = 0,
     MJ_VERIFY_PASS,

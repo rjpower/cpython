@@ -706,7 +706,7 @@ mj_licm_refine_loop_effects(const MJMethod *m, const MJDomTree *dt,
             int sl = -1;
             if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {
                 /* MJSlotSet tracks slots 0..127 and saturates conservatively for >=128. */
-                mj_slotset_add(&ws, sl);
+                mj_slotset_add(&ws, jit_slot_from_int(sl));
                 continue;
             }
             if (ins->op == _PyJIT_OP_frame_SlotAddr) {
@@ -1577,21 +1577,18 @@ mj_licm_scan_block_chains(MJMethod *m, uint32_t bi, uint64_t lws,
     }
     memset(used_ext, 0, (size_t)nins);
 
-    uint64_t blk_written = 0;
-    int blk_wrote_all = 0;
+    MJSlotSet blk_written = mj_slotset_empty();
 
     for (uint32_t k = 0; k < nins; k++) {
         node_of_ref[k] = -1;
         const _PyJitIns *ins = &ir->ins[k];
         int ws = -1;
         if (mj_is_cur_frame_slot_store(ir, ins, &ws)) {
-            if (ws >= 0 && ws < MJ_DOM_MAX_SLOTS) {
-                blk_written |= (1ULL << ws);
-            }
+            mj_slotset_add(&blk_written, jit_slot_from_int(ws));
             continue;
         }
         if (_PyMethodEffects_InsMayWriteFrameSlots(ir, ins)) {
-            blk_wrote_all = 1;
+            blk_written = mj_slotset_all();
             continue;
         }
         if (ins->own != _PyJIT_OWN_NONE || ins->snap != _PyJIT_NO_SNAP) {
@@ -1616,7 +1613,7 @@ mj_licm_scan_block_chains(MJMethod *m, uint32_t bi, uint64_t lws,
         if (mj_is_cur_frame_slot_load(ir, ins, &sl)) {
             if (sl >= 0 && sl < MJ_DOM_MAX_SLOTS &&
                 (lws & (1ULL << sl)) == 0 &&
-                !blk_wrote_all && (blk_written & (1ULL << sl)) == 0)
+                !mj_slotset_contains(&blk_written, jit_slot_from_int(sl)))
             {
                 MJLicmNode nd = {
                     .kind = MJ_LICM_NODE_SLOT, .rep = _PyJIT_REP_WORD,

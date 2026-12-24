@@ -185,12 +185,6 @@ mj_pass_ensure_requires(MJMethod *m, MJPassCtx *ctx, uint16_t requires)
 }
 
 #if !defined(NDEBUG) || defined(Py_DEBUG)
-static inline int
-mj_slotset_eq(const MJSlotSet *a, const MJSlotSet *b)
-{
-    return a->lo == b->lo && a->hi == b->hi && a->saturated == b->saturated;
-}
-
 /* Rule 49 (V49): verify cached dominator tree matches a fresh DomBuild across
  * every bit claimed valid in ctx->valid_an (structural graph, IDOM/Euler
  * timestamps, and instruction-sensitive block/loop/cold-rejoin summaries). */

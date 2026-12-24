@@ -549,8 +549,11 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
                        int32_t notimpl_bid, _PyJitRef ret_val,
                        const _PyJitRef *extra_closes, int nextra_closes,
                        int ret_is_owned, uint32_t call_w,
-                       uint32_t *out_post_store_k)
+                       uint32_t *out_post_store_k, int *out_needs_post_drain)
 {
+    if (out_needs_post_drain != NULL) {
+        *out_needs_post_drain = 1;
+    }
     if (call_kind == MJ_INL_BINARY) {
         _PyJitRef ni_w = _PyMethodJit_BeConst(
             be, _PyJIT_REP_WORD, (int64_t)_PyValue_Word(PyValue_NotImplemented));
@@ -626,7 +629,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
         }
     }
 
-    uint32_t ret_w = (call_w != UINT32_MAX)
+    uint32_t ret_w = (outer_ic == NULL && call_w != UINT32_MAX)
         ? (call_w + (uint32_t)_PyIR_WordLength(m->words[call_w]))
         : UINT32_MAX;
     int total_pre = nextra_closes + ncloses;
@@ -640,6 +643,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
                            m->max_tpl_slots + 1u + (uint32_t)nextra_closes <= MJ_EBB_MAX_TPL &&
                            inl_block(be)->nguards + (uint32_t)total_pre < MJ_MAX_BLOCK_GUARDS - 8);
 
+    int used_close_chain = 0;
     if (defer_pre_store) {
         int rv_slot = -1;
         int16_t extra_tpl[4] = {-1, -1, -1, -1};
@@ -735,6 +739,7 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
         {
             return -1;
         }
+        used_close_chain = 1;
     }
     else {
         _PyJitRef closes[MJ_INLINE_MAX_ARGS + 2];
@@ -761,8 +766,25 @@ inl_commit_call_result(MJMethod *m, MJInlineCtx *outer_ic, MJBlockEmit *be,
         ? _PyJIT_NO_REF
         : inl_commit_read(outer_ic, be, dst_slot);
     inl_commit_write(outer_ic, be, dst_slot, ret_owned);
+    int post_may_fin = 0;
     if (old_dst != _PyJIT_NO_REF) {
+        int old_may_fin = _PyMethodInline_RefMayFinalize(be, old_dst);
+        MJBlock *cur_b = inl_block(be);
+        uint32_t k0 = cur_b->ir->nins;
         inl_commit_close(outer_ic, be, old_dst);
+        if (old_may_fin) {
+            for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
+                if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
+                    _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
+                {
+                    post_may_fin = 1;
+                    break;
+                }
+            }
+        }
+    }
+    if (used_close_chain && !post_may_fin && out_needs_post_drain != NULL) {
+        *out_needs_post_drain = 0;
     }
     return m->failed ? -1 : 0;
 }
@@ -834,7 +856,7 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
     if (inl_commit_call_result(m, NULL, be, &m->words[call_w], plan->call_kind,
                                notimpl_bid, ret_val,
                                extra_closes, nextra_closes, ret_is_owned,
-                               call_w, &post_store_k) < 0) {
+                               call_w, &post_store_k, NULL) < 0) {
         return -1;
     }
     uint32_t ret_w = call_w + (uint32_t)_PyIR_WordLength(m->words[call_w]);
@@ -1078,7 +1100,8 @@ static int
 inl_emit_pre_deliver_drain_rem(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
                                const int16_t *rem_tpls, int nrem,
                                int32_t *io_bad_bid, int16_t *io_bad_rv_slot,
-                               int16_t *io_rv_slot, int *io_reused_tpl)
+                               int16_t *io_rv_slot, int *io_reused_tpl,
+                               int32_t *io_cold_deliver_bid)
 {
     MJMethod *m = ic->m;
     const _PyJitIR *bir = inl_block(be)->ir;
@@ -1141,6 +1164,40 @@ inl_emit_pre_deliver_drain_rem(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
         return -1;
     }
 
+    int use_shared_deliver = (nrem > 0 || *io_cold_deliver_bid >= 0);
+    if (use_shared_deliver && *io_cold_deliver_bid < 0) {
+        int32_t dbid = _PyMethodJit_NewBlock(m, -1, 1);
+        if (dbid < 0) {
+            return -1;
+        }
+        MJBlockEmit dbe;
+        _PyMethodJit_BeInit(&dbe, m, dbid, ic->root_call_w,
+                            MJ_FRAME_IP_PUBLISHED, NULL);
+        _PyJitRef d_zero = _PyMethodJit_BeConst(&dbe, _PyJIT_REP_WORD, 0);
+        _PyJitRef cold_rv = _PyMethodJit_BeLoadTpl(
+            &dbe, (uint16_t)rv_slot, _PyJIT_REP_WORD);
+        _PyMethodJit_BeStoreTpl(&dbe, (uint16_t)rv_slot, d_zero);
+        if (inl_emit_root_deliver(ic, &dbe, cold_rv, interp_next,
+                                  io_bad_bid, io_bad_rv_slot) < 0) {
+            return -1;
+        }
+        JitLocScope dsc = {0};
+        int pushed_drain = (ic->root_call_w != ic->root_ret_w &&
+                            ic->root_ret_w < m->nwords);
+        if (pushed_drain) {
+            dsc = _PyJitLoc_Enter(&dbe.loc, JIT_LOC_DRAIN, ic->root_ret_w);
+        }
+        _PyJitRef d_da[1] = {_PyMethodJit_BeThread(&dbe)};
+        (void)_PyMethodJit_BeEmitOp(&dbe, _PyJIT_OP_frame_DrainFinalizers,
+                                    _PyJIT_REP_NONE, 0, 0, d_da, 1);
+        if (pushed_drain) {
+            _PyJitLoc_Leave(&dbe.loc, dsc);
+        }
+        m->blocks[dbid].term = MJ_TERM_JUMP;
+        m->blocks[dbid].succ[0] = interp_next;
+        *io_cold_deliver_bid = dbid;
+    }
+
     MJBlockEmit pdbe;
     _PyMethodJit_BeInit(&pdbe, m, pre_drain_bid, ic->root_call_w,
                         MJ_FRAME_LIVE, NULL);
@@ -1154,6 +1211,11 @@ inl_emit_pre_deliver_drain_rem(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
             &pdbe, (uint16_t)rem_tpls[ri], _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreTpl(&pdbe, (uint16_t)rem_tpls[ri], pd_zero);
         _PyMethodJit_BeClose(&pdbe, rv_rem);
+    }
+    if (use_shared_deliver) {
+        m->blocks[pre_drain_bid].term = MJ_TERM_JUMP;
+        m->blocks[pre_drain_bid].succ[0] = *io_cold_deliver_bid;
+        return m->failed ? -1 : 0;
     }
     _PyJitRef cold_rv = _PyMethodJit_BeLoadTpl(
         &pdbe, (uint16_t)rv_slot, _PyJIT_REP_WORD);
@@ -1183,37 +1245,89 @@ inl_emit_root_vslot_closes(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
                            int cfirst, int cend,
                            int32_t *io_bad_bid, int16_t *io_bad_rv_slot,
                            int16_t *io_rv_slot, int *io_reused_tpl,
+                           int32_t *io_cold_deliver_bid,
                            int *out_may_queue)
 {
     const MJInlinePlan *plan = ic->plan;
     int16_t close_tpls[MJ_INLINE_MAX_SLOTS + 2];
+    int16_t close_vslots[MJ_INLINE_MAX_SLOTS + 2];
+    uint8_t close_may_fin[MJ_INLINE_MAX_SLOTS + 2];
     int nclose_tpls = 0;
-    for (int s = (int)plan->nslots; s-- > 0; ) {
+    int nslots = plan->nslots < MJ_INLINE_MAX_SLOTS
+        ? (int)plan->nslots : MJ_INLINE_MAX_SLOTS;
+    for (int s = nslots; s-- > 0; ) {
         if ((s >= cfirst && s < cend) || !plan->vslot_touched[s] ||
             (s < 32 && (ic->borrowed_param_mask & (1u << s)) != 0)) {
             continue;
         }
-        close_tpls[nclose_tpls++] = ic->vslot_tpl[s];
+        int needs_refdec;
+        int may_fin;
+        if (ic->vslot[s] != _PyJIT_NO_REF) {
+            needs_refdec = _PyMethodInline_RefNeedsRefdec(be, ic->vslot[s]);
+            may_fin = _PyMethodInline_RefMayFinalize(be, ic->vslot[s]);
+        }
+        else if ((ic->ebb_uncounted_vslots & (1ULL << s)) != 0) {
+            needs_refdec = 0;
+            may_fin = 0;
+        }
+        else {
+            needs_refdec = (plan->has_loop || ic->vslot_needs_refdec[s]);
+            if ((ic->ebb_nofin_vslots & (1ULL << s)) != 0) {
+                may_fin = 0;
+            }
+            else {
+                may_fin = (plan->has_loop || ic->vslot_may_finalize[s]);
+            }
+        }
+        if (s == 0 && plan->call_kind == MJ_INL_INIT &&
+            (plan->ro_param_mask & 1u) != 0)
+        {
+            /* init_self is also owned by caller's temp fn_slot until
+             * inl_emit_root_deliver, so refcnt >= 2 and closing vslot[0]
+             * cannot deallocate or queue a finalizer. */
+            may_fin = 0;
+        }
+        if (!needs_refdec) {
+            continue;
+        }
+        close_tpls[nclose_tpls] = ic->vslot_tpl[s];
+        close_vslots[nclose_tpls] = (int16_t)s;
+        close_may_fin[nclose_tpls] = (uint8_t)(may_fin != 0);
+        nclose_tpls++;
     }
     if (ic->mat_base_flags & MJ_MAT_F_BOUND_OWNED) {
-        close_tpls[nclose_tpls++] = (int16_t)(ic->vframe_tpl_base + 1);
+        close_tpls[nclose_tpls] = (int16_t)(ic->vframe_tpl_base + 1);
+        close_vslots[nclose_tpls] = -1;
+        close_may_fin[nclose_tpls] = 1;
+        nclose_tpls++;
     }
     if (ic->mat_base_flags & MJ_MAT_F_FN_OWNED) {
-        close_tpls[nclose_tpls++] = (int16_t)ic->vframe_tpl_base;
+        close_tpls[nclose_tpls] = (int16_t)ic->vframe_tpl_base;
+        close_vslots[nclose_tpls] = -1;
+        close_may_fin[nclose_tpls] = (uint8_t)(
+            plan->call_kind == MJ_INL_EXACT ||
+            plan->call_kind == MJ_INL_PLAN ||
+            plan->call_kind == MJ_INL_SYNC_CORO);
+        nclose_tpls++;
     }
     for (int ci = 0; ci < nclose_tpls; ci++) {
-        _PyJitRef sv = _PyMethodJit_BeLoadTpl(
-            be, (uint16_t)close_tpls[ci], _PyJIT_REP_WORD);
+        _PyJitRef sv = (close_vslots[ci] >= 0 &&
+                        ic->vslot[close_vslots[ci]] != _PyJIT_NO_REF)
+            ? ic->vslot[close_vslots[ci]]
+            : _PyMethodJit_BeLoadTpl(be, (uint16_t)close_tpls[ci],
+                                     _PyJIT_REP_WORD);
         MJBlock *cur_b = inl_block(be);
         uint32_t k0 = cur_b->ir->nins;
         _PyMethodJit_BeCloseEx(be, sv, 1);
         int may_dealloc = 0;
-        for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
-            if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
-                _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
-            {
-                may_dealloc = 1;
-                break;
+        if (close_may_fin[ci]) {
+            for (uint32_t k = k0; k < cur_b->ir->nins; k++) {
+                if (cur_b->ir->ins[k].op == _PyJIT_OP_own_Close &&
+                    _PyJitClose_MayInvokeDealloc(&cur_b->ir->ins[k]))
+                {
+                    may_dealloc = 1;
+                    break;
+                }
             }
         }
         if (!may_dealloc) {
@@ -1225,7 +1339,7 @@ inl_emit_root_vslot_closes(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
             if (inl_emit_pre_deliver_drain_rem(
                     ic, be, rv, &close_tpls[ci + 1], nclose_tpls - (ci + 1),
                     io_bad_bid, io_bad_rv_slot,
-                    io_rv_slot, io_reused_tpl) < 0)
+                    io_rv_slot, io_reused_tpl, io_cold_deliver_bid) < 0)
             {
                 return -1;
             }
@@ -1255,10 +1369,12 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
     int16_t init_rv_slot = -1;
     int16_t shared_rv_slot = -1;
     int shared_rv_reused = 0;
+    int32_t cold_deliver_bid = -1;
     if (ic->outer_ic == NULL) {
         if (inl_emit_root_vslot_closes(
                 ic, be, rv, cfirst, cend, &init_bad_bid, &init_rv_slot,
-                &shared_rv_slot, &shared_rv_reused, &may_queue_finalizer) < 0)
+                &shared_rv_slot, &shared_rv_reused, &cold_deliver_bid,
+                &may_queue_finalizer) < 0)
         {
             return -1;
         }
@@ -1408,6 +1524,8 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
         int16_t otpl = ic->outer_ic->vslot_tpl[(int)ic->outer_dst_slot];
         assert(otpl >= 0);
         ic->outer_ic->plan->vslot_touched[(int)ic->outer_dst_slot] = 1;
+        ic->outer_ic->vslot_needs_refdec[(int)ic->outer_dst_slot] = 1;
+        ic->outer_ic->vslot_may_finalize[(int)ic->outer_dst_slot] = 1;
         if (plan->call_kind == MJ_INL_INIT) {
             int fn_slot = (int)IR_B(outer_exec->words[ic->outer_call_w]);
             int16_t fntpl = ic->outer_ic->vslot_tpl[fn_slot];
@@ -1461,7 +1579,7 @@ inl_emit_owned_return(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef rv,
     {
         if (inl_emit_pre_deliver_drain_rem(
                 ic, be, rv, NULL, 0, &init_bad_bid, &init_rv_slot,
-                &shared_rv_slot, &shared_rv_reused) < 0)
+                &shared_rv_slot, &shared_rv_reused, &cold_deliver_bid) < 0)
         {
             return -1;
         }
@@ -2228,7 +2346,8 @@ inl_retire_sync_coro_scratch_slots(MJInlineCtx *ic, MJInlineCtx *outer_ic,
 
 /* ---- Callee body expander and nested calls ---- */
 
-static int inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw);
+static int inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be,
+                                  uint32_t cw, int *out_needs_post_drain);
 
 static int
 inl_finish_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t call_w,
@@ -2238,15 +2357,18 @@ inl_finish_commit_tail(MJInlineCtx *ic, MJBlockEmit *pbe, uint32_t call_w,
     MJInlineCtx *outer_ic = ic->outer_ic;
     if (outer_ic != NULL) {
         const _PyIRWord *head = &outer_ic->plan->exec->words[call_w];
+        int needs_drain = 1;
         if (inl_commit_call_result(ic->m, outer_ic, pbe, head,
                                    ic->plan->call_kind, ic->fallback_bid,
                                    ret_v, extra_closes, nextra_closes,
-                                   ret_is_owned, call_w, NULL) < 0) {
+                                   ret_is_owned, call_w, NULL,
+                                   &needs_drain) < 0) {
             return -1;
         }
         inl_block(pbe)->term = MJ_TERM_JUMP;
         inl_block(pbe)->succ[0] = next_bid;
         ic->mode0_commit_done = 1;
+        ic->mode0_commit_needs_drain = (uint8_t)needs_drain;
         return ic->m->failed ? -1 : 0;
     }
     return inl_emit_caller_commit(ic->m, call_w, ic->plan, pbe, ret_v,
@@ -2631,7 +2753,8 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
             if (plan->is_nested_call[cw]) {
                 int32_t old_bid = pbe->bid;
                 uint16_t call_tpl_mark = *ic->next_tpl_slot;
-                if (inl_expand_nested_call(ic, pbe, cw) < 0) {
+                int needs_post_drain = 1;
+                if (inl_expand_nested_call(ic, pbe, cw, &needs_post_drain) < 0) {
                     _PyJitLoc_Leave(&be->loc, body_scope);
                     return -1;
                 }
@@ -2647,7 +2770,7 @@ inl_expand_body(MJInlineCtx *ic, MJBlockEmit *be,
                 uint32_t nw = plan->nested_next_w[cw] != 0
                     ? (uint32_t)plan->nested_next_w[cw]
                     : (cw + plan->wlen[cw]);
-                if (plan->use_owned &&
+                if (plan->use_owned && needs_post_drain &&
                     _PyMethodInline_EmitDrainGuard(ic, pbe, cw, nw) < 0)
                 {
                     _PyJitLoc_Leave(&be->loc, body_scope);
@@ -2876,9 +2999,40 @@ inl_guard_nested_mode0_temps(MJInlineCtx *outer_ic, MJInlineCtx *nic,
     return 0;
 }
 
-static int
-inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
+static void
+inl_retire_nested_init_err_operands(MJInlineCtx *outer_ic, MJBlockEmit *ebe,
+                                    const _PyIRWord *head, int fn_slot,
+                                    _PyJitRef ezero)
 {
+    int nops = _PyIR_CallSlotOperands(head[0]);
+    int retired[MJ_INLINE_MAX_ARGS + 2];
+    int nret = 0;
+    for (int oi = 0; oi < nops; oi++) {
+        if (_PyIR_CallOperandIsLocal(head, oi)) continue;
+        int osl = _PyIR_CallOperand(head, oi);
+        if (osl == fn_slot) continue;
+        int seen = 0;
+        for (int ri = 0; ri < nret; ri++) {
+            if (retired[ri] == osl) { seen = 1; break; }
+        }
+        if (seen) continue;
+        retired[nret++] = osl;
+        int16_t otpl = outer_ic->vslot_tpl[osl];
+        if (otpl >= 0) {
+            _PyJitRef ov = _PyMethodJit_BeLoadTpl(ebe, (uint16_t)otpl, _PyJIT_REP_WORD);
+            _PyMethodJit_BeStoreTpl(ebe, (uint16_t)otpl, ezero);
+            _PyMethodJit_BeCloseEx(ebe, ov, 1);
+        }
+    }
+}
+
+static int
+inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw,
+                       int *out_needs_post_drain)
+{
+    if (out_needs_post_drain != NULL) {
+        *out_needs_post_drain = 1;
+    }
     const _PyCodeExec *outer_exec = outer_ic->plan->exec;
     int h = IR_HANDLER(outer_exec->words[cw]);
     int allow_nested_owned = (outer_ic->plan->use_owned && outer_ic->depth == 0 && cw <= 0xFFFFFu);
@@ -2982,26 +3136,7 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
             MJBlockEmit ebe;
             inl_be_init(outer_ic, &ebe, err_bid, MJ_FRAME_LIVE, NULL);
             _PyJitRef ezero = _PyMethodJit_BeConst(&ebe, _PyJIT_REP_WORD, 0);
-            int nops = _PyIR_CallSlotOperands(head[0]);
-            int retired[MJ_INLINE_MAX_ARGS + 2];
-            int nret = 0;
-            for (int oi = 0; oi < nops; oi++) {
-                if (_PyIR_CallOperandIsLocal(head, oi)) continue;
-                int osl = _PyIR_CallOperand(head, oi);
-                if (osl == fn_slot) continue;
-                int seen = 0;
-                for (int ri = 0; ri < nret; ri++) {
-                    if (retired[ri] == osl) { seen = 1; break; }
-                }
-                if (seen) continue;
-                retired[nret++] = osl;
-                int16_t otpl = outer_ic->vslot_tpl[osl];
-                if (otpl >= 0) {
-                    _PyJitRef ov = _PyMethodJit_BeLoadTpl(&ebe, (uint16_t)otpl, _PyJIT_REP_WORD);
-                    _PyMethodJit_BeStoreTpl(&ebe, (uint16_t)otpl, ezero);
-                    _PyMethodJit_BeCloseEx(&ebe, ov, 1);
-                }
-            }
+            inl_retire_nested_init_err_operands(outer_ic, &ebe, head, fn_slot, ezero);
             m->blocks[err_bid].term = MJ_TERM_JUMP;
             m->blocks[err_bid].succ[0] = mat_raise;
 
@@ -3058,9 +3193,16 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
     }
 
     if (nested.commit_start_w >= 0) {
-        return inl_expand_nested_commit_tail(
-            outer_ic, &nic, be, cw, head, cfunc, receiver,
-            defs_ptr, kwdef_vals, closure_ptr);
+        if (inl_expand_nested_commit_tail(
+                outer_ic, &nic, be, cw, head, cfunc, receiver,
+                defs_ptr, kwdef_vals, closure_ptr) < 0)
+        {
+            return -1;
+        }
+        if (out_needs_post_drain != NULL && nic.mode0_commit_done) {
+            *out_needs_post_drain = nic.mode0_commit_needs_drain;
+        }
+        return 0;
     }
 
     int need_merge = (nested.has_branches || nested.nreturns > 1);
@@ -3101,7 +3243,8 @@ inl_expand_nested_call(MJInlineCtx *outer_ic, MJBlockEmit *be, uint32_t cw)
     if (outer_ic->plan->use_owned) {
         if (inl_commit_call_result(outer_ic->m, outer_ic, be, head,
                                    nested.call_kind, nested_fb, ret_v,
-                                   NULL, 0, 0, cw, NULL) < 0) {
+                                   NULL, 0, 0, cw, NULL,
+                                   out_needs_post_drain) < 0) {
             return -1;
         }
     }
@@ -3153,6 +3296,7 @@ inl_emit_mode0_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
     if (need_merge) {
         MJEbbState *ebb = ebb_be->ebb;
         _PyMethodJit_BeInit(ebb_be, m, ic->merge_bid, w, MJ_FRAME_LIVE, ebb);
+        inl_invalidate_ssa_cache(ic);
         _PyJitRef rv = _PyMethodJit_BeLoadTpl(ebb_be, (uint16_t)ic->ret_tpl_slot, _PyJIT_REP_WORD);
         if (inl_emit_caller_commit(m, w, plan, ebb_be, rv, NULL, 0, next_bid, 0) < 0) return -1;
     }
@@ -3256,6 +3400,7 @@ inl_emit_mode1_arm(MJInlineCtx *ic, MJBlockEmit *ebb_be, uint32_t w,
     if (need_merge) {
         MJEbbState *ebb = ebb_be->ebb;
         _PyMethodJit_BeInit(ebb_be, m, ic->merge_bid, w, MJ_FRAME_LIVE, ebb);
+        inl_invalidate_ssa_cache(ic);
         _PyJitRef rv = _PyMethodJit_BeLoadTpl(ebb_be, (uint16_t)ic->ret_tpl_slot, _PyJIT_REP_WORD);
         if (inl_emit_owned_return(ic, ebb_be, rv, next_bid) < 0) return -1;
     }

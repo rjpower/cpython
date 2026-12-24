@@ -2558,19 +2558,33 @@ mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
         }
     }
     if (!ok_mat && ge->exit_tgt >= 0) {
-        const MJBlock *eb = &m->blocks[ge->exit_tgt];
-        if (eb->is_cold && eb->term == MJ_TERM_JUMP && eb->succ[0] >= 0 &&
-            m->blocks[eb->succ[0]].term == MJ_TERM_EXIT_INTERPRET &&
-            eb->ir != NULL)
+        int32_t cur = ge->exit_tgt;
+        int saw_load = 0;
+        for (int hops = 0; hops < 4 && cur >= 0 &&
+             (uint32_t)cur < m->nblocks && m->blocks[cur].is_cold;
+             hops++)
         {
-            for (uint32_t k = 0; k < eb->ir->nins; k++) {
-                if (eb->ir->ins[k].op == _PyJIT_OP_tpl_Load &&
-                    eb->ir->ins[k].imm == ge->loc_idx)
-                {
+            const MJBlock *cb = &m->blocks[cur];
+            if (cb->term == MJ_TERM_EXIT_INTERPRET) {
+                if (saw_load) {
                     ok_mat = 1;
-                    break;
+                }
+                break;
+            }
+            if (cb->ir != NULL) {
+                for (uint32_t k = 0; k < cb->ir->nins; k++) {
+                    if (cb->ir->ins[k].op == _PyJIT_OP_tpl_Load &&
+                        cb->ir->ins[k].imm == ge->loc_idx)
+                    {
+                        saw_load = 1;
+                        break;
+                    }
                 }
             }
+            if (cb->term != MJ_TERM_JUMP) {
+                break;
+            }
+            cur = cb->succ[0];
         }
     }
     if (ok_mat) {

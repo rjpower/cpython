@@ -1214,20 +1214,21 @@ class ReentryClassTests(unittest.TestCase):
                                r"(.*core\.Const #512\n)?.*arith\.And")
 
     def test_an_inlined_return_stores_its_frame_and_tests_the_queue(self):
-        # A materialized callee's retirement only queues (releases(nodrain)):
-        # the flush before it stores the dying frame's homes, not the
-        # caller's, and the queue's test follows the deliver, exiting at the
-        # caller's next word
+        # A materialized callee's retirement drains per-slot finalizers
+        # (effects(releases)): the flush before it stores all active frames so
+        # any finalizer observes consistent caller state, and both the switch
+        # guard and the finalizer queue test follow the retirement.
         out = probe("escaping_loop(30)")
         self.assertIsNotNone(out["trace"], out["why"])
-        self.assertIn(2, flushes(out["trace"]), out["trace"])
+        self.assertIn(0, flushes(out["trace"]), out["trace"])
         full = out["full"].splitlines()
         retire = next(i for i, ins in enumerate(full) if "own.RetireFixed" in ins)
         flush = max(i for i in range(retire) if "trace.Flush" in full[i])
-        self.assertIn("trace.Flush #2 [", full[flush])
-        after = "\n".join(full[retire:retire + 8])
+        self.assertIn("trace.Flush [", full[flush])
+        after = "\n".join(full[retire:retire + 14])
         self.assertRegex(after, r"thread\.Load Thread\.eval_breaker %0\n"
-                                r"(.*core\.Const #512\n)?.*arith\.And")
+                                r"(.*core\.Const #256\n)?.*arith\.And")
+        self.assertRegex(after, r"core\.Guard %\d+ \[cont w")
         self.assertRegex(after, r"core\.Guard %\d+ \[at w")
 
     def test_a_returning_frames_finalizer_runs_before_the_next_word(self):

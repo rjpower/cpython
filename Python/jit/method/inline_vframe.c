@@ -81,6 +81,9 @@ _PyMethodInline_ReadVSlot(MJInlineCtx *ic, MJBlockEmit *be, int slot)
     return _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
 }
 
+static inline int inl_close_may_finalize(MJBlockEmit *be, _PyJitRef v);
+static inline int inl_close_needs_refdec(MJBlockEmit *be, _PyJitRef v);
+
 void
 _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be, int slot, _PyJitRef val)
 {
@@ -90,6 +93,29 @@ _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be, int slot, _PyJitRef
     assert(!ic->borrowing_locked || slot >= 32 ||
            !(ic->borrowed_param_mask & (1u << slot)));
     ic->plan->vslot_touched[slot] = 1;
+    int needs_rc = inl_close_needs_refdec(be, val);
+    int may_fin = inl_close_may_finalize(be, val);
+    if (needs_rc) {
+        ic->vslot_needs_refdec[slot] = 1;
+    }
+    if (may_fin) {
+        ic->vslot_may_finalize[slot] = 1;
+    }
+    if (slot < 64) {
+        uint64_t bit = 1ULL << slot;
+        if (!needs_rc) {
+            ic->ebb_uncounted_vslots |= bit;
+        }
+        else {
+            ic->ebb_uncounted_vslots &= ~bit;
+        }
+        if (!may_fin) {
+            ic->ebb_nofin_vslots |= bit;
+        }
+        else {
+            ic->ebb_nofin_vslots &= ~bit;
+        }
+    }
     ic->vslot[slot] = val;
     if (ic->vslot_tpl[slot] >= 0) {
         _PyMethodJit_BeStoreTpl(be, (uint16_t)ic->vslot_tpl[slot], val);
@@ -369,6 +395,18 @@ inl_close_needs_refdec(MJBlockEmit *be, _PyJitRef v)
     return 1;
 }
 
+int
+_PyMethodInline_RefNeedsRefdec(MJBlockEmit *be, _PyJitRef v)
+{
+    return inl_close_needs_refdec(be, v);
+}
+
+int
+_PyMethodInline_RefMayFinalize(MJBlockEmit *be, _PyJitRef v)
+{
+    return inl_close_may_finalize(be, v);
+}
+
 /* Close an owned value with _PyJIT_CLOSE_NODRAIN inside an inlined virtual
  * frame, recording in *did_close whether the close may queue a pending
  * finalizer that must be drained before continuing to the next callee word. */
@@ -612,12 +650,31 @@ iwc_spill_for_split(InlWordCtx *iwc, MJBlockEmit *be, int edge_idx,
 }
 
 static void
-iwc_reset_block_refs(InlWordCtx *iwc)
+iwc_continue_block(InlWordCtx *iwc, MJBlockEmit *be, int32_t cont_bid)
 {
+    MJInlineCtx *ic = iwc->ic;
+    uint64_t u_mask = ic->ebb_uncounted_vslots;
+    uint64_t nf_mask = ic->ebb_nofin_vslots;
+    int limit = (int)ic->plan->nslots < 64 ? (int)ic->plan->nslots : 64;
+    for (int s = 0; s < limit; s++) {
+        if (ic->vslot[s] != _PyJIT_NO_REF) {
+            uint64_t bit = 1ULL << s;
+            if (!inl_close_needs_refdec(be, ic->vslot[s])) {
+                u_mask |= bit;
+            }
+            if (!inl_close_may_finalize(be, ic->vslot[s])) {
+                nf_mask |= bit;
+            }
+        }
+    }
+    MJEbbState *ebb = be->ebb;
+    inl_be_init(ic, be, cont_bid, MJ_FRAME_LIVE, ebb);
     for (int v = 0; v < iwc->tpl->nvalues; v++) {
         iwc->cur_val[v] = _PyJIT_NO_REF;
     }
-    inl_invalidate_ssa_cache(iwc->ic);
+    inl_invalidate_ssa_cache(ic);
+    ic->ebb_uncounted_vslots = u_mask;
+    ic->ebb_nofin_vslots = nf_mask;
 }
 
 static int
@@ -847,6 +904,7 @@ _PyMethodInline_CloseChainWithDrains(MJInlineCtx *ic, MJBlockEmit *be,
     }
     int can_guard = (resume_cw < ic->plan->exec->nwords);
     int16_t pub_tpl = -1;
+    int32_t shared_mat_bid = -1;
     int16_t rem_tpl[MJ_MAT_MAX_POST_CLOSES];
     for (int i = 0; i < nvals; i++) {
         rem_tpl[i] = -1;
@@ -898,35 +956,37 @@ _PyMethodInline_CloseChainWithDrains(MJInlineCtx *ic, MJBlockEmit *be,
             }
             continue;
         }
-        if (has_pub && pub_tpl < 0) {
-            if (*ic->next_tpl_slot >= MJ_EBB_MAX_TPL) {
-                ic->m->failed = 1;
-                return -1;
-            }
-            pub_tpl = inl_alloc_tpl(ic);
-            _PyMethodJit_BeStoreTpl(be, (uint16_t)pub_tpl, pub_val);
-        }
-        int16_t post_tpls[MJ_MAT_MAX_POST_CLOSES];
-        int npost = 0;
-        for (int j = i + 1; j < nvals; j++) {
-            if (!inl_close_needs_refdec(be, vals[j])) {
-                continue;
-            }
-            if (rem_tpl[j] < 0) {
+        if (shared_mat_bid < 0) {
+            if (has_pub && pub_tpl < 0) {
                 if (*ic->next_tpl_slot >= MJ_EBB_MAX_TPL) {
                     ic->m->failed = 1;
                     return -1;
                 }
-                rem_tpl[j] = inl_alloc_tpl(ic);
-                _PyMethodJit_BeStoreTpl(be, (uint16_t)rem_tpl[j], vals[j]);
+                pub_tpl = inl_alloc_tpl(ic);
+                _PyMethodJit_BeStoreTpl(be, (uint16_t)pub_tpl, pub_val);
             }
-            post_tpls[npost++] = rem_tpl[j];
-        }
-        int32_t cold_bid = inl_new_post_close_mat_block(
-            ic, origin_cw, resume_cw, post_tpls, npost,
-            has_pub, dst_slot, pub_tpl);
-        if (cold_bid < 0) {
-            return -1;
+            int16_t post_tpls[MJ_MAT_MAX_POST_CLOSES];
+            int npost = 0;
+            for (int j = i + 1; j < nvals; j++) {
+                if (!inl_close_needs_refdec(be, vals[j])) {
+                    continue;
+                }
+                if (rem_tpl[j] < 0) {
+                    if (*ic->next_tpl_slot >= MJ_EBB_MAX_TPL) {
+                        ic->m->failed = 1;
+                        return -1;
+                    }
+                    rem_tpl[j] = inl_alloc_tpl(ic);
+                    _PyMethodJit_BeStoreTpl(be, (uint16_t)rem_tpl[j], vals[j]);
+                }
+                post_tpls[npost++] = rem_tpl[j];
+            }
+            shared_mat_bid = inl_new_post_close_mat_block(
+                ic, origin_cw, resume_cw, post_tpls, npost,
+                has_pub, dst_slot, pub_tpl);
+            if (shared_mat_bid < 0) {
+                return -1;
+            }
         }
         MJTransition tr;
         if (mj_transition_begin(ic->m, be->bid, origin_cw, resume_cw,
@@ -935,7 +995,7 @@ _PyMethodInline_CloseChainWithDrains(MJInlineCtx *ic, MJBlockEmit *be,
             return -1;
         }
         tr.obligations = MJ_TR_OBL_NODRAIN_CLOSE;
-        tr.cold_bid = cold_bid;
+        tr.cold_bid = shared_mat_bid;
         if (mj_transition_finish(be, &tr) < 0) {
             return -1;
         }
@@ -1147,9 +1207,7 @@ iwc_expand_op_ins(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
                 return -1;
             }
             if (src > 0) {
-                MJEbbState *ebb = be->ebb;
-                inl_be_init(ic, be, cont_bid, MJ_FRAME_LIVE, ebb);
-                iwc_reset_block_refs(iwc);
+                iwc_continue_block(iwc, be, cont_bid);
                 if (op->dst != _PyJIT_TPL_NO_VALUE) {
                     iwc->cur_val[op->dst] = _PyMethodJit_BeLoadTpl(
                         be, (uint16_t)res_slot, res_rep);
@@ -1326,9 +1384,7 @@ iwc_expand_cases(InlWordCtx *iwc, MJBlockEmit *be, const _PyJitTplOp *op,
         }
     }
 
-    MJEbbState *ebb = be->ebb;
-    inl_be_init(ic, be, cont_bid, MJ_FRAME_LIVE, ebb);
-    iwc_reset_block_refs(iwc);
+    iwc_continue_block(iwc, be, cont_bid);
     *out_next_bi = TPL_EDGE(t, op->aux + 0)->block;
     return ic->m->failed ? -1 : 0;
 }

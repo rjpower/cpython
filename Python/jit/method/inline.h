@@ -152,6 +152,7 @@ typedef struct MJInlineCtx {
     uint16_t outer_dst_slot;
     uint8_t mat_base_flags;       /* MJ_MAT_F_IS_INIT / FN_OWNED / BOUND_OWNED */
     uint8_t mode0_commit_done;    /* 1 => commit tail already committed into outer_ic */
+    uint8_t mode0_commit_needs_drain;
 
     int32_t fallback_bid;
     int32_t merge_bid;
@@ -168,6 +169,10 @@ typedef struct MJInlineCtx {
 
     _PyJitRef vslot[MJ_INLINE_MAX_SLOTS];
     int16_t vslot_tpl[MJ_INLINE_MAX_SLOTS];
+    uint8_t vslot_needs_refdec[MJ_INLINE_MAX_SLOTS];
+    uint8_t vslot_may_finalize[MJ_INLINE_MAX_SLOTS];
+    uint64_t ebb_uncounted_vslots;
+    uint64_t ebb_nofin_vslots;
     uint16_t vframe_tpl_base;
     uint32_t borrowed_param_mask; /* depth-0 Mode-1 ro params borrowed from caller locals */
     uint8_t borrowing_locked;     /* debug: assert no writes to borrowed params */
@@ -246,6 +251,8 @@ static inline void
 inl_invalidate_ssa_cache(MJInlineCtx *ic)
 {
     ic->callee_func = _PyJIT_NO_REF;
+    ic->ebb_uncounted_vslots = 0;
+    ic->ebb_nofin_vslots = 0;
     for (int s = 0; s < (int)ic->plan->nslots; s++) {
         ic->vslot[s] = _PyJIT_NO_REF;
     }
@@ -369,6 +376,8 @@ extern _PyJitRef _PyMethodInline_ReadVSlot(MJInlineCtx *ic, MJBlockEmit *be,
                                            int slot);
 extern void _PyMethodInline_WriteVSlot(MJInlineCtx *ic, MJBlockEmit *be,
                                        int slot, _PyJitRef val);
+extern int _PyMethodInline_RefNeedsRefdec(MJBlockEmit *be, _PyJitRef v);
+extern int _PyMethodInline_RefMayFinalize(MJBlockEmit *be, _PyJitRef v);
 extern int32_t _PyMethodInline_NewMatBlock(MJInlineCtx *ic, uint32_t origin_cw,
                                            uint32_t resume_cw,
                                            uint32_t raise_entry,

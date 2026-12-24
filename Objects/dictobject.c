@@ -507,7 +507,7 @@ dictkeys_incref(PyDictKeysObject *dk)
 }
 
 static inline void
-dictkeys_decref(PyDictKeysObject *dk, bool use_qsbr)
+dictkeys_decref_ex(PyDictKeysObject *dk, bool use_qsbr, bool drain)
 {
     int32_t rc = FT_ATOMIC_LOAD_INT_RELAXED(dk->dk_refcnt);
     if (rc < 0) {
@@ -523,20 +523,38 @@ dictkeys_decref(PyDictKeysObject *dk, bool use_qsbr)
             PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(dk);
             Py_ssize_t i, n;
             for (i = 0, n = dk->dk_nentries; i < n; i++) {
-                Py_XDECREF(entries[i].me_key);
-                PyValue_XCLOSE(entries[i].me_value);
+                if (drain) {
+                    _PyObject_XDecRefDraining(entries[i].me_key);
+                    _PyValue_XCloseDraining(entries[i].me_value);
+                }
+                else {
+                    Py_XDECREF(entries[i].me_key);
+                    PyValue_XCLOSE(entries[i].me_value);
+                }
             }
         }
         else {
             PyDictKeyEntry *entries = DK_ENTRIES(dk);
             Py_ssize_t i, n;
             for (i = 0, n = dk->dk_nentries; i < n; i++) {
-                PyValue_XCLOSE(entries[i].me_key);
-                PyValue_XCLOSE(entries[i].me_value);
+                if (drain) {
+                    _PyValue_XCloseDraining(entries[i].me_key);
+                    _PyValue_XCloseDraining(entries[i].me_value);
+                }
+                else {
+                    PyValue_XCLOSE(entries[i].me_key);
+                    PyValue_XCLOSE(entries[i].me_value);
+                }
             }
         }
         free_keys_object(dk, use_qsbr);
     }
+}
+
+static inline void
+dictkeys_decref(PyDictKeysObject *dk, bool use_qsbr)
+{
+    dictkeys_decref_ex(dk, use_qsbr, false);
 }
 
 /* lookup indices.  returns DKIX_EMPTY, DKIX_DUMMY, or ix >=0 */
@@ -6088,7 +6106,7 @@ _PyDict_ReplaceItemIf(PyObject *op, PyObject *key,
 }
 
 static void
-clear_embedded_values(PyDictValues *values, Py_ssize_t nentries)
+clear_embedded_values_ex(PyDictValues *values, Py_ssize_t nentries, bool drain)
 {
     PyValue refs[SHARED_KEYS_MAX_SIZE];
     assert(nentries <= SHARED_KEYS_MAX_SIZE);
@@ -6102,12 +6120,17 @@ clear_embedded_values(PyDictValues *values, Py_ssize_t nentries)
     values->order_has_holes = 0;
 #endif
     for (Py_ssize_t i = 0; i < nentries; i++) {
-        PyValue_XCLOSE(refs[i]);
+        if (drain) {
+            _PyValue_XCloseDraining(refs[i]);
+        }
+        else {
+            PyValue_XCLOSE(refs[i]);
+        }
     }
 }
 
 static void
-clear_lock_held(PyObject *op)
+clear_lock_held_ex(PyObject *op, bool drain)
 {
     if (!PyDict_Check(op)) {
         return;
@@ -6138,10 +6161,10 @@ clear_lock_held(PyObject *op)
     if (oldvalues == NULL) {
         set_keys(mp, Py_EMPTY_KEYS);
         assert(oldkeys->dk_refcnt == 1);
-        dictkeys_decref(oldkeys, IS_DICT_SHARED(mp));
+        dictkeys_decref_ex(oldkeys, IS_DICT_SHARED(mp), drain);
     }
     else if (oldvalues->embedded) {
-        clear_embedded_values(oldvalues, oldkeys->dk_nentries);
+        clear_embedded_values_ex(oldvalues, oldkeys->dk_nentries, drain);
     }
     else {
         set_values(mp, NULL);
@@ -6151,12 +6174,23 @@ clear_lock_held(PyObject *op)
             // a move: cleared below
             PyValue tmp = oldvalues->values[i];
             FT_ATOMIC_STORE_PTR_RELEASE(oldvalues->values[i], PyValue_NULL);
-            PyValue_XCLOSE(tmp);
+            if (drain) {
+                _PyValue_XCloseDraining(tmp);
+            }
+            else {
+                PyValue_XCLOSE(tmp);
+            }
         }
         free_values(oldvalues, IS_DICT_SHARED(mp));
-        dictkeys_decref(oldkeys, IS_DICT_SHARED(mp));
+        dictkeys_decref_ex(oldkeys, IS_DICT_SHARED(mp), drain);
     }
     ASSERT_CONSISTENT(mp);
+}
+
+static void
+clear_lock_held(PyObject *op)
+{
+    clear_lock_held_ex(op, false);
 }
 
 void
@@ -6487,11 +6521,11 @@ dict_pop_knownhash(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash,
             status = 1;
             break;
         }
-        Py_XDECREF(object);
+        _PyObject_XDecRefDraining(object);
         object = NULL;
-        PyValue_XCLOSE(selected);
+        _PyValue_XCloseDraining(selected);
         selected = PyValue_NULL;
-        PyValue_XCLOSE(selected_key);
+        _PyValue_XCloseDraining(selected_key);
         selected_key = PyValue_NULL;
     }
     if (status == 1 && value_out != NULL) {
@@ -7037,7 +7071,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 bool presize_unicode = value_is_exact_unicode(first.value);
                 PyDictKeysObject *new_keys = new_keys_object(log2_size, presize_unicode);
                 if (new_keys == NULL) {
-                    PyValue_CLOSE(first.value);
+                    _PyValue_XCloseDraining(first.value);
                     goto Fail;
                 }
                 Py_BEGIN_CRITICAL_SECTION(d);
@@ -7055,9 +7089,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
             PyThreadState *tstate = _PyThreadState_GET();
             Py_BEGIN_CRITICAL_SECTION(d);
             status = setitem_take2_lock_held(mp, first.value, PyValue_DUP(val));
-            if (status == 0) {
-                _PyFinalizerQueue_DrainPending(tstate);
-            }
+            _PyFinalizerQueue_DrainPending(tstate);
             while (status == 0) {
                 _PyStatusValue step = _PyValue_IterNext(it);
                 if (step.status != PYGEN_NEXT) {
@@ -7065,9 +7097,7 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                     break;
                 }
                 status = setitem_take2_lock_held(mp, step.value, PyValue_DUP(val));
-                if (status == 0) {
-                    _PyFinalizerQueue_DrainPending(tstate);
-                }
+                _PyFinalizerQueue_DrainPending(tstate);
             }
             Py_END_CRITICAL_SECTION();
 
@@ -7105,16 +7135,17 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 bool presize_unicode = value_is_exact_unicode(first.value);
                 PyDictKeysObject *new_keys = new_keys_object(log2_size, presize_unicode);
                 if (new_keys == NULL) {
-                    PyValue_CLOSE(first.value);
+                    _PyValue_XCloseDraining(first.value);
                     goto Fail;
                 }
                 set_keys(mp, new_keys);
             }
             PyThreadState *tstate = _PyThreadState_GET();
-            if (_PyDict_SetValue_Take2(mp, first.value, PyValue_DUP(val)) < 0) {
+            int status = _PyDict_SetValue_Take2(mp, first.value, PyValue_DUP(val));
+            _PyFinalizerQueue_DrainPending(tstate);
+            if (status < 0) {
                 goto Fail;
             }
-            _PyFinalizerQueue_DrainPending(tstate);
             while (1) {
                 _PyStatusValue step = _PyValue_IterNext(it);
                 if (step.status == PYGEN_ERROR) {
@@ -7123,11 +7154,11 @@ _PyDict_FromKeys(PyObject *cls, PyObject *iterable, PyObject *value)
                 if (step.status == PYGEN_RETURN) {
                     break;
                 }
-                int status = _PyDict_SetValue_Take2(mp, step.value, PyValue_DUP(val));
+                status = _PyDict_SetValue_Take2(mp, step.value, PyValue_DUP(val));
+                _PyFinalizerQueue_DrainPending(tstate);
                 if (status < 0) {
                     goto Fail;
                 }
-                _PyFinalizerQueue_DrainPending(tstate);
             }
         }
     }
@@ -7627,6 +7658,7 @@ dict_update(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
             status = dictresize(mp, estimate_log2_keysize(mp->ma_used + nkwargs),
                                 true);
         }
+        PyThreadState *tstate = _PyThreadState_GET();
         for (Py_ssize_t i = 0; status == 0 && i < nkwargs; i++) {
             /* Vectorcall keyword names are exact str with a hash, never
                inline: the hash is cached or computed by the str itself. */
@@ -7634,6 +7666,7 @@ dict_update(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
             status = setitem_take2_lock_held_known_hash(
                 mp, PyValue_DUP(key), PyValue_DUP(keyword_values[i]),
                 hash_unicode_key(PyValue_AsKnownObjectBorrow(key)));
+            _PyFinalizerQueue_DrainPending(tstate);
         }
         Py_END_CRITICAL_SECTION();
         if (status < 0) {
@@ -7867,7 +7900,7 @@ dict_merge(PyObject *a, PyObject *b, int override, PyObject **dupkey)
         return -1;
     }
     PyObject *iterator = _PyValue_GetIter(PyValue_FromObjectBorrow(keys));
-    Py_XDECREF(keys);
+    _PyObject_XDecRefDraining(keys);
     if (iterator == NULL) {
         return -1;
     }
@@ -8648,7 +8681,9 @@ static PyValue
 dict_clear_impl(PyDictObject *self)
 /*[clinic end generated code: output=34e269c180128c75 input=0bf729baba97a4c2]*/
 {
-    PyDict_Clear((PyObject *)self);
+    Py_BEGIN_CRITICAL_SECTION(self);
+    clear_lock_held_ex((PyObject *)self, true);
+    Py_END_CRITICAL_SECTION();
     return PyValue_None;
 }
 
@@ -9173,6 +9208,7 @@ dict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args,
                 Py_DECREF(self);
                 return PyValue_NULL;
             }
+            _PyFinalizerQueue_DrainPending(tstate);
         }
     }
     return PyValue_FromObjectSteal(self);
@@ -9285,6 +9321,7 @@ frozendict_vectorcall(PyThreadState *tstate, PyObject *type, const PyValue *args
                 Py_DECREF(self);
                 return PyValue_NULL;
             }
+            _PyFinalizerQueue_DrainPending(tstate);
         }
     }
 

@@ -1095,7 +1095,7 @@ list_repeat_impl(PyListObject *a, Py_ssize_t n)
 }
 
 static void
-list_clear_impl(PyListObject *a, bool is_resize)
+list_clear_impl(PyListObject *a, bool is_resize, bool drain)
 {
     PyValue *items = a->ob_item;
     if (items == NULL) {
@@ -1112,7 +1112,12 @@ list_clear_impl(PyListObject *a, bool is_resize)
         }
         Py_SET_SIZE(a, 0);
         while (--i >= 0) {
-            PyValue_XCLOSE(saved[i]);
+            if (drain) {
+                _PyValue_XCloseDraining(saved[i]);
+            }
+            else {
+                PyValue_XCLOSE(saved[i]);
+            }
         }
         return;
     }
@@ -1124,7 +1129,12 @@ list_clear_impl(PyListObject *a, bool is_resize)
     FT_ATOMIC_STORE_PTR_RELEASE(a->ob_item, NULL);
     a->allocated = 0;
     while (--i >= 0) {
-        PyValue_XCLOSE(items[i]);
+        if (drain) {
+            _PyValue_XCloseDraining(items[i]);
+        }
+        else {
+            PyValue_XCLOSE(items[i]);
+        }
     }
     bool use_qsbr = false;
     free_list_items(items, use_qsbr);
@@ -1135,13 +1145,13 @@ list_clear_impl(PyListObject *a, bool is_resize)
 static void
 list_clear(PyListObject *a)
 {
-    list_clear_impl(a, true);
+    list_clear_impl(a, true, true);
 }
 
 static int
 list_clear_slot(PyObject *self)
 {
-    list_clear_impl((PyListObject *)self, false);
+    list_clear_impl((PyListObject *)self, false, false);
     return 0;
 }
 
@@ -1257,12 +1267,12 @@ list_ass_slice_lock_held(PyListObject *a, Py_ssize_t ilow, Py_ssize_t ihigh, PyO
     }
     if (d < 0) (void)list_resize(a, Py_SIZE(a));
     for (k = norig - 1; k >= 0; --k)
-        PyValue_XCLOSE(recycle[k]);
+        _PyValue_XCloseDraining(recycle[k]);
     result = 0;
  Error:
     if (recycle != recycle_on_stack)
         PyMem_Free(recycle);
-    Py_XDECREF(v_as_SF);
+    _PyObject_XDecRefDraining(v_as_SF);
     return result;
 #undef b
 }
@@ -1673,7 +1683,7 @@ PyList_Clear(PyObject *self)
         return -1;
     }
     Py_BEGIN_CRITICAL_SECTION(self);
-    list_clear((PyListObject*)self);
+    list_clear_impl((PyListObject*)self, true, false);
     Py_END_CRITICAL_SECTION();
     return 0;
 }
@@ -3573,7 +3583,7 @@ list_remove_impl(PyListObject *self, PyValueBorrow value)
         }
         PyValue item = PyValue_DUP(raw);
         int cmp = _PyValue_RichCompareBool(item, query, Py_EQ);
-        PyValue_CLOSE(item);
+        _PyValue_XCloseDraining(item);
         if (cmp > 0) {
             if (list_ass_slice_lock_held(self, i, i + 1, NULL) == 0) return PyValue_None;
             return PyValue_NULL;

@@ -815,11 +815,11 @@ _io__IOBase_readlines_impl(PyObject *self, Py_ssize_t hint)
         }
 
         if (PyList_AppendValue(result, PyValue_FromObjectBorrow(line)) < 0) {
-            Py_DECREF(line);
+            _PyObject_DecRefDraining(line);
             goto error;
         }
         line_length = _PyValue_Size(PyValue_FromObjectBorrow(line));
-        Py_DECREF(line);
+        _PyObject_DecRefDraining(line);
         if (line_length < 0) {
             goto error;
         }

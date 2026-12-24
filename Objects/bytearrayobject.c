@@ -1257,7 +1257,7 @@ slowpath:
         /* Get the next item */
         step = bytearray_iter_next_saved(it, iternext, iternext_value);
         if (step.status == PYGEN_RETURN) {
-            PyValue_XCLOSE(step.value);
+            _PyValue_XCloseDraining(step.value);
             break;
         }
         if (step.status == PYGEN_ERROR) {
@@ -1272,7 +1272,7 @@ slowpath:
 
         /* Interpret it as an int (__index__) */
         rc = _getbytevalue(PyValue_Borrow(item), &value);
-        PyValue_CLOSE(item);
+        _PyValue_XCloseDraining(item);
         if (!rc)
             goto error;
 

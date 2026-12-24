@@ -3126,7 +3126,7 @@ array_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
                         return NULL;
                     }
                     int res = setarrayitem(a, i, PyValue_Borrow(item));
-                    PyValue_CLOSE(item);
+                    _PyValue_XCloseDraining(item);
                     if (res != 0) {
                         Py_DECREF(a);
                         Py_XDECREF(it);

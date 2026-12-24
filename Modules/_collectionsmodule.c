@@ -2924,13 +2924,15 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
         return PyValue_NULL;
 
     PyValue bound_get = PyValue_NULL;
+    PyValue err_key = PyValue_NULL;
+    PyValue err_newval = PyValue_NULL;
     if (fast) {
         PyDictObject *mp = (PyDictObject *)PyValue_AsKnownObjectBorrow(mapping);
         while (1) {
             _PyStatusValue next = _PyValue_IterNext(it);
             PyValue key = next.value;
             if (next.status != PYGEN_NEXT) {
-                PyValue_XCLOSE(key);
+                _PyValue_XCloseDraining(key);
                 if (next.status < 0)
                     goto error;
                 break;
@@ -2947,12 +2949,12 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
                 hash = _PyValue_Hash(key);
             }
             if (hash == -1) {
-                PyValue_CLOSE(key);
+                err_key = key;
                 goto error;
             }
 
             if (count_elements_update_dict(mp, PyValue_Borrow(key), hash) < 0) {
-                _PyValue_XCloseDraining(key);
+                err_key = key;
                 goto error;
             }
             _PyValue_XCloseDraining(key);
@@ -2968,7 +2970,7 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
             _PyStatusValue next = _PyValue_IterNext(it);
             PyValue key = next.value;
             if (next.status != PYGEN_NEXT) {
-                PyValue_XCLOSE(key);
+                _PyValue_XCloseDraining(key);
                 if (next.status < 0) {
                     PyValue_CLOSE(zero);
                     PyValue_CLOSE(one);
@@ -2979,7 +2981,7 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
             PyValue args[2] = { key, zero };
             PyValue oldval = _PyValue_Vectorcall(bound_get, args, 2, NULL);
             if (PyValue_IsNull(oldval)) {
-                PyValue_CLOSE(key);
+                err_key = key;
                 PyValue_CLOSE(zero);
                 PyValue_CLOSE(one);
                 goto error;
@@ -2991,31 +2993,35 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
                 ? PyValue_DUP(one) : _PyValue_Add(oldval, one);
             _PyValue_XCloseDraining(oldval);
             if (PyValue_IsNull(newval)) {
-                _PyValue_XCloseDraining(key);
+                err_key = key;
                 PyValue_CLOSE(zero);
                 PyValue_CLOSE(one);
                 goto error;
             }
             int set_result = _PyValue_SetItem(mapping, key, newval);
-            _PyValue_XCloseDraining(newval);
-            _PyValue_XCloseDraining(key);
             if (set_result < 0) {
+                err_key = key;
+                err_newval = newval;
                 PyValue_CLOSE(zero);
                 PyValue_CLOSE(one);
                 goto error;
             }
+            _PyValue_XCloseDraining(newval);
+            _PyValue_XCloseDraining(key);
         }
         PyValue_CLOSE(zero);
         PyValue_CLOSE(one);
     }
 
-    Py_DECREF(it);
-    PyValue_XCLOSE(bound_get);
+    _PyObject_DecRefDraining(it);
+    _PyValue_XCloseDraining(bound_get);
     return PyValue_None;
 
 error:
-    Py_DECREF(it);
-    PyValue_XCLOSE(bound_get);
+    _PyObject_DecRefDraining(it);
+    _PyValue_XCloseDraining(err_key);
+    _PyValue_XCloseDraining(err_newval);
+    _PyValue_XCloseDraining(bound_get);
     return PyValue_NULL;
 }
 

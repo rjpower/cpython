@@ -1522,7 +1522,7 @@ math_fsum_impl(PyObject *module, PyValueBorrow seq)
             break;
         }
         if (next.status != PYGEN_NEXT) {
-            PyValue_XCLOSE(next.value);
+            _PyValue_XCloseDraining(next.value);
             goto _fsum_error;
         }
         item = next.value;
@@ -1616,7 +1616,7 @@ math_fsum_impl(PyObject *module, PyValueBorrow seq)
     return sum;
 
   error_with_item:
-    PyValue_CLOSE(item);
+    _PyValue_XCloseDraining(item);
     item = PyValue_NULL;
     goto _fsum_error;
 }
@@ -2681,18 +2681,18 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
     }
 
  normal_exit:
-    Py_DECREF(p_it);
-    Py_DECREF(q_it);
+    _PyObject_DecRefDraining(p_it);
+    _PyObject_DecRefDraining(q_it);
     return total;
 
  err_exit:
-    Py_DECREF(p_it);
-    Py_DECREF(q_it);
-    PyValue_XCLOSE(total);
-    PyValue_XCLOSE(p_i);
-    PyValue_XCLOSE(q_i);
-    PyValue_XCLOSE(term_i);
-    PyValue_XCLOSE(new_total);
+    _PyObject_DecRefDraining(p_it);
+    _PyObject_DecRefDraining(q_it);
+    _PyValue_XCloseDraining(total);
+    _PyValue_XCloseDraining(p_i);
+    _PyValue_XCloseDraining(q_i);
+    _PyValue_XCloseDraining(term_i);
+    _PyValue_XCloseDraining(new_total);
     return PyValue_NULL;
 }
 
@@ -3114,7 +3114,7 @@ math_prod_impl(PyObject *module, PyValueBorrow iterable, PyValueBorrow start)
              * Restore the value and process normally. */
             result = PyValue_FromInt64(i_result);
             if (PyValue_IsNull(result)) {
-                PyValue_CLOSE(item);
+                _PyValue_XCloseDraining(item);
                 Py_DECREF(iter);
                 return PyValue_NULL;
             }
@@ -3171,7 +3171,7 @@ math_prod_impl(PyObject *module, PyValueBorrow iterable, PyValueBorrow start)
             }
             result = PyValue_FromDouble(f_result);
             if (PyValue_IsNull(result)) {
-                PyValue_CLOSE(item);
+                _PyValue_XCloseDraining(item);
                 Py_DECREF(iter);
                 return PyValue_NULL;
             }
@@ -3194,8 +3194,8 @@ math_prod_impl(PyObject *module, PyValueBorrow iterable, PyValueBorrow start)
             break;
         }
         if (next.status != PYGEN_NEXT) {
-            PyValue_XCLOSE(next.value);
-            PyValue_CLOSE(result);
+            _PyValue_XCloseDraining(next.value);
+            _PyValue_XCloseDraining(result);
             Py_DECREF(iter);
             return PyValue_NULL;
         }

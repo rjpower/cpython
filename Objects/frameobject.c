@@ -1499,12 +1499,93 @@ frame_resolve_ir_landing(PyCodeObject *code, _PyBcJumpTarget bc_target,
     return maps_to_line ? candidate : -1;
 }
 
+typedef struct _PyFrameJumpUnwind {
+    struct _PyFrameJumpUnwind *prev;
+    _PyInterpreterFrame *frame;
+    const unsigned char *detached;
+    int nt;
+} _PyFrameJumpUnwind;
+
+static _Py_thread_local _PyFrameJumpUnwind *active_frame_jump_unwind = NULL;
+
+static bool
+frame_jump_is_unwinding(_PyInterpreterFrame *frame)
+{
+    for (_PyFrameJumpUnwind *u = active_frame_jump_unwind; u != NULL; u = u->prev) {
+        if (u->frame == frame) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+frame_jump_slot_detached(_PyInterpreterFrame *frame, int rel)
+{
+    for (_PyFrameJumpUnwind *u = active_frame_jump_unwind; u != NULL; u = u->prev) {
+        if (u->frame == frame && rel >= 0 && rel < u->nt && u->detached[rel]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int
+frame_context_depth_chain(const _PyFrameJumpAnalysis *analysis, int ctx,
+                          int chain[CO_MAXBLOCKS])
+{
+    int rev[CO_MAXBLOCKS];
+    int depth = 0;
+    int node = ctx;
+    while (node > 0) {
+        if (depth >= CO_MAXBLOCKS || node > analysis->n) {
+            return -1;
+        }
+        rev[depth++] = node;
+        node = analysis->parents[node - 1];
+    }
+    if (node != 0) {
+        return -1;
+    }
+    for (int i = 0; i < depth; i++) {
+        chain[i] = rev[depth - 1 - i];
+    }
+    return depth;
+}
+
+static bool
+frame_pop_except_slot(_PyInterpreterFrame *frame, int slot, int fixed,
+                      unsigned char *detached)
+{
+    PyValue exc_val = frame->slots[slot];
+    frame->slots[slot] = PyValue_NULL;
+    detached[slot - fixed] = 1;
+    PyThreadState *ts = PyThreadState_GET();
+    PyObject *old_exc = ts->exc_info->exc_value;
+    if (PyValue_IsNone(exc_val)) {
+        ts->exc_info->exc_value = NULL;
+        PyValue_CLOSE(exc_val);
+    }
+    else {
+        assert(PyValue_IsObject(exc_val) &&
+               PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(exc_val)));
+        ts->exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_val);
+    }
+    if (old_exc != NULL) {
+        _PyValue_XCloseDraining(PyValue_FromObjectSteal(old_exc));
+        return true;
+    }
+    return false;
+}
+
 /* A debugger transfer is a cold transaction over an observed register phase.
  * Prove the target's incoming owners and semantic protocol roots before
  * changing any home: a line number cannot create an iterator, handled
  * exception or saved outer-local binding. A cancellable pre-operation phase
  * may retire expression inputs that the selected target does not need.
- * Detach surplus owners, commit the continuation, then run closing callbacks.
+ * Unwind surplus owners and exited exception handlers one step at a time in
+ * LIFO slot order, stopping immediately if a destructor redirects the frame,
+ * then commit the continuation.
  */
 /*[clinic input]
 @critical_section
@@ -1642,6 +1723,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         self, real_current, what_event, observed);
     if (!is_suspended && what_event == PY_MONITORING_EVENT_LINE &&
         self->f_source_event < 0 &&
+        !frame_jump_is_unwinding(frame_at_line) &&
         identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
         word_starts_line(code, real_current, new_lineno) &&
         _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[real_current])] != IR_FAMILY_ForIter)
@@ -1767,6 +1849,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         (void)_PyFrameJump_BindStoppedState(self, &analysis, &source_phase);
     }
     int recipe = 0;
+    int exc_slots[CO_MAXBLOCKS];
+    int n_exc = 0;
     if (current >= 0 && current < len) {
         PyBcPC anchor = _PyBc_FromBytes(_PyCode_WordOffset(code, current));
         bool anchor_exact = false;
@@ -1796,6 +1880,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         {
             bc_landing = bc_target.landing.unit;
         }
+        const _PyFrameJumpStoppedState *plan_phase = &phase;
         if (bound > 0 && bc_target.analyzed && preferred >= 0 && preferred < len) {
             recipe = _PyFrameJump_Plan(self->f_frame, current, preferred,
                                        &analysis, phase, &plan);
@@ -1815,10 +1900,100 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                             &analysis, source_phase, &plan);
                         if (recipe > 0) {
                             best_addr = event.to;
+                            plan_phase = &source_phase;
                         }
                         break;
                     }
                 }
+            }
+        }
+        if (best_addr >= 0 && frame_jump_is_unwinding(self->f_frame)) {
+            int fixed_check = _PyCode_IRFixed(code);
+            bool stale = false;
+            for (int j = 0; j < analysis.nt && !stale; j++) {
+                if (_PyFrameJump_PlanHas(&plan, j) &&
+                    frame_jump_slot_detached(self->f_frame, j))
+                {
+                    stale = true;
+                }
+            }
+            for (int i = 0; i < plan.nrestores && !stale; i++) {
+                int h = plan.restores[i].home;
+                if (h >= fixed_check &&
+                    frame_jump_slot_detached(self->f_frame, h - fixed_check))
+                {
+                    stale = true;
+                }
+            }
+            if (stale) {
+                best_addr = -1;
+            }
+        }
+        /* Capture the innermost-to-outermost exited except-handler saved
+         * exception homes before clearing `analysis`, so nested `except:`
+         * blocks interleaved with `for` loops unwind in exact LIFO order. */
+        if (best_addr >= 0) {
+            int outer_exc_home = -1;
+            for (int i = 0; i < plan.nrestores; i++) {
+                if (plan.restores[i].local < 0) {
+                    assert(outer_exc_home < 0);
+                    outer_exc_home = plan.restores[i].home;
+                }
+            }
+            if (outer_exc_home >= 0) {
+                int fixed_check = _PyCode_IRFixed(code);
+                int cur_chain[CO_MAXBLOCKS];
+                int tgt_chain[CO_MAXBLOCKS];
+                int cur_depth = frame_context_depth_chain(
+                    &analysis, plan_phase->context, cur_chain);
+                int tgt_depth = frame_context_depth_chain(
+                    &analysis, analysis.context[best_addr], tgt_chain);
+                if (cur_depth > tgt_depth && tgt_depth >= 0) {
+                    for (int d = cur_depth - 1; d > tgt_depth; d--) {
+                        int node = cur_chain[d];
+                        for (int j = 0; j < analysis.nt; j++) {
+                            int cand = fixed_check + j;
+                            if (plan_phase->origins == NULL ||
+                                plan_phase->origins[j] != node ||
+                                cand == outer_exc_home ||
+                                _PyFrameJump_PlanHas(&plan, j) ||
+                                frame_jump_slot_detached(self->f_frame, j))
+                            {
+                                continue;
+                            }
+                            bool in_restore = false;
+                            for (int r = 0; r < plan.nrestores; r++) {
+                                if (plan.restores[r].home == cand) {
+                                    in_restore = true;
+                                    break;
+                                }
+                            }
+                            if (in_restore) {
+                                continue;
+                            }
+                            bool dup = false;
+                            for (int k = 0; k < n_exc; k++) {
+                                if (exc_slots[k] == cand) {
+                                    dup = true;
+                                    break;
+                                }
+                            }
+                            if (dup) {
+                                continue;
+                            }
+                            PyValueBorrow v = PyValue_Borrow(self->f_frame->slots[cand]);
+                            if (PyValue_IsNone(v) ||
+                                (PyValue_IsObject(v) &&
+                                 PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(v))))
+                            {
+                                exc_slots[n_exc++] = cand;
+                                break;
+                            }
+                        }
+                    }
+                }
+                assert(n_exc < CO_MAXBLOCKS);
+                exc_slots[n_exc++] = outer_exc_home;
             }
         }
     }
@@ -1878,40 +2053,15 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     int nslots = code->co_framesize - FRAME_SPECIALS_SIZE;
     int fixed = _PyCode_IRFixed(code);
-    PyValue *retired = NULL;
-    PyValue *restored_values = NULL;
-    size_t count = (size_t)(nslots - fixed) + plan.nrestores + 1;
-    if (count > SIZE_MAX / sizeof(PyValue)) {
+    int nt = nslots - fixed;
+    unsigned char *detached = PyMem_Calloc((size_t)Py_MAX(nt, 1), 1);
+    PyValue *temp_reloc_vals = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
+    if (detached == NULL || temp_reloc_vals == NULL) {
+        PyMem_Free(detached);
+        PyMem_Free(temp_reloc_vals);
         _PyFrameJump_PlanClear(&plan);
         PyErr_NoMemory();
         return -1;
-    }
-    retired = PyMem_New(PyValue, Py_MAX(count, (size_t)1));
-    restored_values = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
-    if (retired == NULL || restored_values == NULL) {
-        PyMem_Free(retired); PyMem_Free(restored_values);
-        _PyFrameJump_PlanClear(&plan);
-        PyErr_NoMemory();
-        return -1;
-    }
-    /* No callback is possible between the final proof and the commit. */
-    int nretired = 0;
-    for (int i = 0; i < plan.nrestores; i++) {
-        _PyFrameJumpRestore action = plan.restores[i];
-        restored_values[i] = frame->slots[action.home];
-        frame->slots[action.home] = PyValue_NULL;
-        if (action.local >= 0 && action.local < fixed) {
-            retired[nretired++] = frame->slots[action.local];
-            frame->slots[action.local] = PyValue_NULL;
-        }
-    }
-    /* Retire discarded temporary owners strictly LIFO (descending slot index,
-     * innermost to outermost) to match CPython evaluation-stack unwinding. */
-    for (int slot = nslots - 1; slot >= fixed; slot--) {
-        if (!_PyFrameJump_PlanHas(&plan, slot - fixed)) {
-            retired[nretired++] = frame->slots[slot];
-            frame->slots[slot] = PyValue_NULL;
-        }
     }
     for (int i = 0; i < code->co_nlocalsplus; i++) {
         if (PyValue_IsNull(frame->slots[i]) &&
@@ -1920,61 +2070,110 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             frame->slots[i] = PyValue_None;
         }
     }
-    bool has_exc_restore = false;
-    PyValue exc_restore_val = PyValue_NULL;
-    for (int i = 0; i < plan.nrestores; i++) {
-        if (plan.restores[i].local >= 0) {
-            frame->slots[plan.restores[i].local] = restored_values[i];
-            restored_values[i] = PyValue_NULL;
+    /* Unwind surplus temporary owners, saved-local restores, and exited
+     * except-handler homes strictly one entry at a time in LIFO slot order,
+     * checking f_lineno_generation after every draining step.  Outer live
+     * iterator / except homes remain untouched until their own LIFO turn so a
+     * re-entrant f_lineno redirect from an inner destructor resumes with every
+     * outer slot intact, while active_frame_jump_unwind prevents re-entry from
+     * preserving any slot already detached. */
+    _PyFrameJumpUnwind unwind = {
+        .prev = active_frame_jump_unwind,
+        .frame = frame,
+        .detached = detached,
+        .nt = nt,
+    };
+    active_frame_jump_unwind = &unwind;
+    int next_exc = 0;
+    for (int slot = nslots - 1; slot >= fixed; slot--) {
+        int rel = slot - fixed;
+        if (_PyFrameJump_PlanHas(&plan, rel)) {
+            continue;
         }
-        else {
-            assert(!has_exc_restore);
-            has_exc_restore = true;
-            exc_restore_val = restored_values[i];
-            restored_values[i] = PyValue_NULL;
+        int restore_idx = -1;
+        for (int i = 0; i < plan.nrestores; i++) {
+            if (plan.restores[i].home == slot && plan.restores[i].local >= 0) {
+                restore_idx = i;
+                break;
+            }
         }
-    }
-    PyMem_Free(restored_values);
-    _PyFrameJump_PlanClear(&plan);
-    /* Close detached surplus owners before restoring sys.exception() and
-     * before publishing the destination PC / f_lineno so destructors (__del__)
-     * of discarded loop iterators observe both the source line and the active
-     * enclosing exception, matching CPython's LIFO evaluation-stack unwind. */
-    for (int i = 0; i < nretired; i++) {
-        PyValue value = retired[i];
-        retired[i] = PyValue_NULL;
+        if (restore_idx >= 0) {
+            int local = plan.restores[restore_idx].local;
+            if (local >= fixed) {
+                /* Temp-to-temp relocation source stays live until commit. */
+                continue;
+            }
+            PyValue saved = frame->slots[slot];
+            frame->slots[slot] = PyValue_NULL;
+            detached[rel] = 1;
+            PyValue old_local = frame->slots[local];
+            frame->slots[local] = saved;
+            _PyValue_XCloseDraining(old_local);
+            if (self->f_frame != frame ||
+                self->f_lineno_generation != before_generation)
+            {
+                goto unwind_aborted;
+            }
+            continue;
+        }
+        int exc_idx = -1;
+        for (int k = next_exc; k < n_exc; k++) {
+            if (exc_slots[k] == slot) {
+                exc_idx = k;
+                break;
+            }
+        }
+        if (exc_idx >= 0) {
+            if (exc_idx == next_exc) {
+                while (next_exc < n_exc && exc_slots[next_exc] >= slot) {
+                    int eslot = exc_slots[next_exc++];
+                    frame_pop_except_slot(frame, eslot, fixed, detached);
+                    if (self->f_frame != frame ||
+                        self->f_lineno_generation != before_generation)
+                    {
+                        goto unwind_aborted;
+                    }
+                }
+            }
+            continue;
+        }
+        PyValue value = frame->slots[slot];
+        frame->slots[slot] = PyValue_NULL;
+        detached[rel] = 1;
         _PyValue_XCloseDraining(value);
-    }
-    PyMem_Free(retired);
-    if (self->f_frame != frame ||
-        self->f_lineno_generation != before_generation)
-    {
-        if (has_exc_restore) {
-            _PyValue_XCloseDraining(exc_restore_val);
-        }
-        return 0;
-    }
-    if (has_exc_restore) {
-        PyThreadState *ts = PyThreadState_GET();
-        PyObject *old_exc = ts->exc_info->exc_value;
-        if (PyValue_IsNone(exc_restore_val)) {
-            ts->exc_info->exc_value = NULL;
-            PyValue_CLOSE(exc_restore_val);
-        }
-        else {
-            assert(PyValue_IsObject(exc_restore_val) &&
-                   PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(exc_restore_val)));
-            ts->exc_info->exc_value = PyValue_AsKnownObjectSteal(exc_restore_val);
-        }
-        if (old_exc != NULL) {
-            _PyValue_XCloseDraining(PyValue_FromObjectSteal(old_exc));
-        }
         if (self->f_frame != frame ||
             self->f_lineno_generation != before_generation)
         {
-            return 0;
+            goto unwind_aborted;
         }
     }
+    while (next_exc < n_exc) {
+        int eslot = exc_slots[next_exc++];
+        frame_pop_except_slot(frame, eslot, fixed, detached);
+        if (self->f_frame != frame ||
+            self->f_lineno_generation != before_generation)
+        {
+            goto unwind_aborted;
+        }
+    }
+    active_frame_jump_unwind = unwind.prev;
+    /* Apply any temp-to-temp relocations atomically (no callbacks). */
+    for (int i = 0; i < plan.nrestores; i++) {
+        if (plan.restores[i].local >= fixed) {
+            int home = plan.restores[i].home;
+            temp_reloc_vals[i] = frame->slots[home];
+            frame->slots[home] = PyValue_NULL;
+        }
+    }
+    for (int i = 0; i < plan.nrestores; i++) {
+        if (plan.restores[i].local >= fixed) {
+            frame->slots[plan.restores[i].local] = temp_reloc_vals[i];
+            temp_reloc_vals[i] = PyValue_NULL;
+        }
+    }
+    PyMem_Free(detached);
+    PyMem_Free(temp_reloc_vals);
+    _PyFrameJump_PlanClear(&plan);
     /* Publish the new continuation. */
     self->f_lineno_generation++;
     bool landing_differs =
@@ -2014,6 +2213,13 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_source_event_error = -1;
     self->f_frame->instr_ptr = self->f_frame->return_pc;
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
+    return 0;
+
+unwind_aborted:
+    active_frame_jump_unwind = unwind.prev;
+    PyMem_Free(detached);
+    PyMem_Free(temp_reloc_vals);
+    _PyFrameJump_PlanClear(&plan);
     return 0;
 }
 

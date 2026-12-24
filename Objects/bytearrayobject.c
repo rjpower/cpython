@@ -11,7 +11,7 @@
 #include "pycore_long.h"          // _PyLong_FromUnsignedChar()
 #include "pycore_long_value.h"    // _PyValue_AsLongAndOverflow()
 #include "pycore_pyatomic_ft_wrappers.h"
-#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining(), _PyObject_XDecRefDraining()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyObject_DecRefDraining(), _PyObject_XDecRefDraining()
 #include "pycore_value_call.h"     // _PyValue_VectorcallThunk()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_ops.h"     // _PyValue_AsSsize_t()
@@ -58,6 +58,7 @@ static _PyStatusValue
 bytearray_iter_next_saved(PyObject *it, iternextfunc object_next,
                           _Py_iternextvaluefunc value_next)
 {
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     if (value_next != NULL) {
         return value_next(it);
     }

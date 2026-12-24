@@ -395,6 +395,12 @@ class TestMathArrayIoAndUniversalCDrain(unittest.TestCase):
             (("ok", b"\x01"), [1]),
         )
 
+        # bytearray(map(N, src)) (bytearray_iter_next_saved in Objects/bytearrayobject.c)
+        self.assertEqual(
+            self._run_c_consumer(lambda N, s: bytearray(map(N, s))),
+            (("ok", bytearray(b"\x01")), [1]),
+        )
+
 
 class TestMonitoringInstructionDisableMultiword(unittest.TestCase):
 

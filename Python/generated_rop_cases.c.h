@@ -22666,7 +22666,8 @@ IR_OUTLINED_FN(Cold_Call_Observed_events_pending1_Pending) {
             IR_PUBLISH_IP();
             depart1_d = IR_DEPARTED(frame);
             dying = depart1_d;
-            _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
+            _PyRop_Extern(0, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
+            ROP_LEAF_DRAIN();
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
             ROP_MARK_DRAINED();
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
@@ -22742,7 +22743,8 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     ((PyThreadState *)(tstate))->current_frame = depart3_caller;
     depart3_d = IR_DEPARTED(frame);
     odying = depart3_d;
-    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, odying));
+    _PyRop_Extern(0, "own.RetireFrame", _PyRop_RetireFrame(tstate, odying));
+    ROP_LEAF_DRAIN();
     arg3 = ocaller;
     arg4 = or;
     dc = arg3;
@@ -22990,7 +22992,8 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             ((PyThreadState *)(tstate))->current_frame = depart1_caller;
             depart1_d = IR_DEPARTED(frame);
             dying = depart1_d;
-            _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
+            _PyRop_Extern(0, "own.RetireFrame", _PyRop_RetireFrame(tstate, dying));
+            ROP_LEAF_DRAIN();
             _PyRop_Extern(0, "frame.DrainFinalizers", _PyFinalizerQueue_DrainPending(tstate));
             ROP_MARK_DRAINED();
             deliver2_slot = ((_PyInterpreterFrame *)(caller))->return_slot;

@@ -6,6 +6,7 @@
 #endif
 
 #include "pycore_code.h"          // _PyCode_CODE()
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_interpframe_structs.h" // _PyInterpreterFrame
 #include "pycore_ir.h"            // _PyCodeExec
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_PTR_ACQUIRE()
@@ -909,8 +910,66 @@ _PyFrame_ObjectMayReenter(PyObject *object)
 #endif
 }
 
-/* Release the slot at sp and leave it NULL.  An inline or immortal value is
- * only NULLed, after one test; a NULL slot is left as it is. */
+/* Release the slot at sp and leave it NULL, without draining queued
+ * finalizers (for tp_dealloc / GC tp_clear paths where Python must not run).
+ * An inline or immortal value is only NULLed, after one test; a NULL slot is
+ * left as it is. */
+static inline void
+_PyFrame_ClearSlotNoDrain(PyValue *sp)
+{
+    PyValue ref = *sp;
+    if (PyValue_IsNull(ref)) {
+        return;
+    }
+    if (!PyValue_RefcountOnObject(ref)) {
+        // an inline value or an immortal one: nothing to close
+        *sp = PyValue_NULL;
+        return;
+    }
+    // a move: cleared before the close, which queues finalizers without draining
+    *sp = PyValue_NULL;
+    PyValue_CLOSE(ref);
+}
+
+/* Release the slots [begin, end), from the top, without draining. */
+static inline void
+_PyFrame_ClearRangeNoDrain(PyValue *begin, PyValue *end)
+{
+    while (end > begin) {
+        _PyFrame_ClearSlotNoDrain(--end);
+    }
+}
+
+/* Non-draining variant of _PyFrame_ClearUpper() for tp_dealloc / GC tp_clear. */
+extern void _PyFrame_ClearUpperNoDrain(PyValue *begin, PyValue *end);
+
+/* Non-draining variant of _PyFrame_ClearSlots() for tp_dealloc / GC tp_clear. */
+static inline void
+_PyFrame_ClearSlotsNoDrain(_PyInterpreterFrame *frame, int n)
+{
+#ifdef Py_DEBUG
+    _PyValue_CheckFrameExtent(frame, n);
+#endif
+    PyValue *locals = frame->slots;
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    assert(n >= (int)exec->nfixed);
+    PyValue *consts = locals + exec->const_first;
+    PyValue *discard = consts + exec->nconst;
+    assert(discard == locals + _PyFrame_DiscardSlot(frame));
+    if (locals + n > discard + 1) {
+        _PyFrame_ClearUpperNoDrain(discard + 1, locals + n);
+    }
+    // The zeroing writes the discard slot for an odd count: close it first
+    _PyFrame_ClearSlotNoDrain(discard);
+    if (exec->nconst) {
+        _PyFrame_ZeroConstSlots(consts, exec->nconst);
+    }
+    _PyFrame_ClearRangeNoDrain(locals, consts);
+}
+
+/* Release the slot at sp and leave it NULL, draining any finalizers queued
+ * by deallocating the slot's owner.  An inline or immortal value is only
+ * NULLed, after one test; a NULL slot is left as it is. */
 static inline void
 _PyFrame_ClearSlot(PyValue *sp)
 {
@@ -925,7 +984,7 @@ _PyFrame_ClearSlot(PyValue *sp)
     }
     // a move: cleared before the close, which can run a finalizer
     *sp = PyValue_NULL;
-    PyValue_CLOSE(ref);
+    _PyValue_XCloseDraining(ref);
 }
 
 /* Release the slots [begin, end), from the top. */

@@ -1284,9 +1284,10 @@ PyNumber_Check(PyObject *o)
    the pairing invariant the object slot identifies the pair. */
 
 #ifndef NDEBUG
-// _Py_CheckSlotResult() for a slot of type, whose operand may be inline.
+// _Py_CheckSlotResult() for a slot of v's type, whose operand may be inline.
+// Re-reads PyValue_TYPE(v) after the slot call in case __class__ mutated.
 static int
-check_value_slot_result(PyTypeObject *type, const char *slot_name,
+check_value_slot_result(PyValueBorrow v, const char *slot_name,
                         int success)
 {
     PyThreadState *tstate = _PyThreadState_GET();
@@ -1294,13 +1295,13 @@ check_value_slot_result(PyTypeObject *type, const char *slot_name,
         _Py_FatalErrorFormat(__func__,
                              "Slot %s of type %s failed "
                              "without setting an exception",
-                             slot_name, type->tp_name);
+                             slot_name, PyValue_TYPE(v)->tp_name);
     }
     if (success && _PyErr_Occurred(tstate)) {
         _Py_FatalErrorFormat(__func__,
                              "Slot %s of type %s succeeded "
                              "with an exception set",
-                             slot_name, type->tp_name);
+                             slot_name, PyValue_TYPE(v)->tp_name);
     }
     return 1;
 }
@@ -1520,7 +1521,7 @@ binary_op1(PyValueBorrow v, PyValueBorrow w, const int op_slot,
             slotw = NULL;
         }
         x = call_binary(slotv, valuev, v, w);
-        assert(check_value_slot_result(tv, op_name, !PyValue_IsNull(x)));
+        assert(check_value_slot_result(v, op_name, !PyValue_IsNull(x)));
         if (!value_is_notimplemented(x)) {
             return x;
         }
@@ -1528,7 +1529,7 @@ binary_op1(PyValueBorrow v, PyValueBorrow w, const int op_slot,
     }
     if (slotw) {
         PyValue x = call_binary(slotw, valuew, v, w);
-        assert(check_value_slot_result(tw, op_name, !PyValue_IsNull(x)));
+        assert(check_value_slot_result(w, op_name, !PyValue_IsNull(x)));
         if (!value_is_notimplemented(x)) {
             return x;
         }
@@ -1672,7 +1673,7 @@ _PyNumber_BinaryAfterFirst(uint32_t op, PyValueBorrow v, PyValueBorrow w)
         binaryfunc slotw = NB_BINOP(tw->tp_as_number, info->slot);
         if (slotw != NULL) {
             PyValue x = call_binary(slotw, read_value_field(tw, info->row), v, w);
-            assert(check_value_slot_result(tw, info->name, !PyValue_IsNull(x)));
+            assert(check_value_slot_result(w, info->name, !PyValue_IsNull(x)));
             if (!value_is_notimplemented(x)) {
                 return x;
             }
@@ -1736,7 +1737,7 @@ ternary_op(PyValueBorrow v,
             slotw = NULL;
         }
         x = call_ternary(slotv, valuev, v, w, z);
-        assert(check_value_slot_result(tv, op_name, !PyValue_IsNull(x)));
+        assert(check_value_slot_result(v, op_name, !PyValue_IsNull(x)));
         if (!value_is_notimplemented(x)) {
             return x;
         }
@@ -1744,7 +1745,7 @@ ternary_op(PyValueBorrow v,
     }
     if (slotw) {
         PyValue x = call_ternary(slotw, valuew, v, w, z);
-        assert(check_value_slot_result(tw, op_name, !PyValue_IsNull(x)));
+        assert(check_value_slot_result(w, op_name, !PyValue_IsNull(x)));
         if (!value_is_notimplemented(x)) {
             return x;
         }
@@ -1761,7 +1762,7 @@ ternary_op(PyValueBorrow v,
         if (slotz) {
             PyValue x = call_ternary(slotz, read_value_field(tz, row),
                                      v, w, z);
-            assert(check_value_slot_result(tz, op_name, !PyValue_IsNull(x)));
+            assert(check_value_slot_result(z, op_name, !PyValue_IsNull(x)));
             if (!value_is_notimplemented(x)) {
                 return x;
             }
@@ -1775,8 +1776,8 @@ ternary_op(PyValueBorrow v,
             "unsupported operand type(s) for %.100s: "
             "'%.100s' and '%.100s'",
             op_name,
-            tv->tp_name,
-            tw->tp_name);
+            PyValue_TYPE(v)->tp_name,
+            PyValue_TYPE(w)->tp_name);
     }
     else {
         PyErr_Format(
@@ -1784,9 +1785,9 @@ ternary_op(PyValueBorrow v,
             "unsupported operand type(s) for %.100s: "
             "'%.100s', '%.100s', '%.100s'",
             op_name,
-            tv->tp_name,
-            tw->tp_name,
-            tz->tp_name);
+            PyValue_TYPE(v)->tp_name,
+            PyValue_TYPE(w)->tp_name,
+            PyValue_TYPE(z)->tp_name);
     }
     return PyValue_NULL;
 }
@@ -1845,7 +1846,7 @@ PyValue
     if (m && m->sq_concat) {
         result = call_concat(tv, m->sq_concat, _Py_VALUE_SLOT_INDEX_sq_concat,
                              v, w);
-        assert(check_value_slot_result(tv, "+", !PyValue_IsNull(result)));
+        assert(check_value_slot_result(v, "+", !PyValue_IsNull(result)));
         return result;
     }
 
@@ -1957,7 +1958,7 @@ binary_iop1(PyValueBorrow v, PyValueBorrow w, const int iop_slot,
         if (slot) {
             PyValue x = call_binary(slot, read_value_field(tv, iop_row),
                                     v, w);
-            assert(check_value_slot_result(tv, op_name, !PyValue_IsNull(x)));
+            assert(check_value_slot_result(v, op_name, !PyValue_IsNull(x)));
             if (!value_is_notimplemented(x)) {
                 return x;
             }
@@ -2063,7 +2064,7 @@ PyValue
             }
             if (func != NULL) {
                 result = call_concat(tv, func, row, v, w);
-                assert(check_value_slot_result(tv, "+=",
+                assert(check_value_slot_result(v, "+=",
                                                !PyValue_IsNull(result)));
                 return result;
             }
@@ -2196,7 +2197,7 @@ static_assert(Py_ARRAY_LENGTH(_PyValue_BinaryOps) == NB_SUBSCR + 1,
         PyNumberMethods *m = t->tp_as_number;                            \
         if (m && m->op) {                                                \
             PyValue res = call_unary(t, m->op, NB_ROW(op), o);           \
-            assert(check_value_slot_result(t, #meth_name,                \
+            assert(check_value_slot_result(o, #meth_name,                \
                                            !PyValue_IsNull(res)));       \
             return res;                                                  \
         }                                                                \
@@ -2265,7 +2266,7 @@ PyValue
 
     PyValue result = call_unary(t, t->tp_as_number->nb_index,
                                 NB_ROW(nb_index), item);
-    assert(check_value_slot_result(t, "__index__", !PyValue_IsNull(result)));
+    assert(check_value_slot_result(item, "__index__", !PyValue_IsNull(result)));
     if (PyValue_IsNull(result) || value_long_check_exact(result)) {
         return result;
     }
@@ -2273,7 +2274,7 @@ PyValue
     if (!value_long_check(result)) {
         PyErr_Format(PyExc_TypeError,
                      "%N.__index__() must return an int, not %N",
-                     t, PyValue_TYPE(result));
+                     PyValue_TYPE(item), PyValue_TYPE(result));
         PyValue_CLOSE(result);
         return PyValue_NULL;
     }
@@ -2282,7 +2283,7 @@ PyValue
             "%N.__index__() must return an int, not %N.  "
             "The ability to return an instance of a strict subclass of int "
             "is deprecated, and may be removed in a future version of Python.",
-            t, PyValue_TYPE(result))) {
+            PyValue_TYPE(item), PyValue_TYPE(result))) {
         PyValue_CLOSE(result);
         return PyValue_NULL;
     }
@@ -2419,7 +2420,7 @@ PyValue
         /* Convert using the nb_int slot, which should return something
            of exact type int. */
         result = call_unary(t, m->nb_int, NB_ROW(nb_int), o);
-        assert(check_value_slot_result(t, "__int__", !PyValue_IsNull(result)));
+        assert(check_value_slot_result(o, "__int__", !PyValue_IsNull(result)));
         if (PyValue_IsNull(result) || value_long_check_exact(result)) {
             return result;
         }
@@ -2427,7 +2428,7 @@ PyValue
         if (!value_long_check(result)) {
             PyErr_Format(PyExc_TypeError,
                          "%N.__int__() must return an int, not %N",
-                         t, PyValue_TYPE(result));
+                         PyValue_TYPE(o), PyValue_TYPE(result));
             PyValue_CLOSE(result);
             return PyValue_NULL;
         }
@@ -2436,7 +2437,7 @@ PyValue
                 "%N.__int__() must return an int, not %N.  "
                 "The ability to return an instance of a strict subclass of int "
                 "is deprecated, and may be removed in a future version of Python.",
-                t, PyValue_TYPE(result))) {
+                PyValue_TYPE(o), PyValue_TYPE(result))) {
             PyValue_CLOSE(result);
             return PyValue_NULL;
         }
@@ -2520,7 +2521,7 @@ PyValue
     PyNumberMethods *m = t->tp_as_number;
     if (m && m->nb_float) { /* This should include subclasses of float */
         PyValue res = call_unary(t, m->nb_float, NB_ROW(nb_float), o);
-        assert(check_value_slot_result(t, "__float__", !PyValue_IsNull(res)));
+        assert(check_value_slot_result(o, "__float__", !PyValue_IsNull(res)));
         if (PyValue_IsNull(res) || PyValue_TYPE(res) == &PyFloat_Type) {
             return res;
         }
@@ -2528,7 +2529,7 @@ PyValue
         if (!PyType_IsSubtype(PyValue_TYPE(res), &PyFloat_Type)) {
             PyErr_Format(PyExc_TypeError,
                          "%N.__float__() must return a float, not %N",
-                         t, PyValue_TYPE(res));
+                         PyValue_TYPE(o), PyValue_TYPE(res));
             PyValue_CLOSE(res);
             return PyValue_NULL;
         }
@@ -2537,7 +2538,7 @@ PyValue
                 "%N.__float__() must return a float, not %N.  "
                 "The ability to return an instance of a strict subclass of float "
                 "is deprecated, and may be removed in a future version of Python.",
-                t, PyValue_TYPE(res))) {
+                PyValue_TYPE(o), PyValue_TYPE(res))) {
             PyValue_CLOSE(res);
             return PyValue_NULL;
         }
@@ -2675,7 +2676,7 @@ PyValue
     if (m && m->sq_concat) {
         PyValue res = call_concat(tv, m->sq_concat,
                                   _Py_VALUE_SLOT_INDEX_sq_concat, v, w);
-        assert(check_value_slot_result(tv, "+", !PyValue_IsNull(res)));
+        assert(check_value_slot_result(v, "+", !PyValue_IsNull(res)));
         return res;
     }
 
@@ -2759,13 +2760,13 @@ PyValue
         PyValue res = call_concat(tv, m->sq_inplace_concat,
                                   _Py_VALUE_SLOT_INDEX_sq_inplace_concat,
                                   v, w);
-        assert(check_value_slot_result(tv, "+=", !PyValue_IsNull(res)));
+        assert(check_value_slot_result(v, "+=", !PyValue_IsNull(res)));
         return res;
     }
     if (m && m->sq_concat) {
         PyValue res = call_concat(tv, m->sq_concat,
                                   _Py_VALUE_SLOT_INDEX_sq_concat, v, w);
-        assert(check_value_slot_result(tv, "+", !PyValue_IsNull(res)));
+        assert(check_value_slot_result(v, "+", !PyValue_IsNull(res)));
         return res;
     }
 

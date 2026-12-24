@@ -1225,13 +1225,12 @@ extern call.InitResultError(%v: O)
 
 extern own.RetireFrame(%t: Thread, %d: DeadFrame)
   -> Unit
-  effects(allocates(absorbed), releases(nodrain))
+  effects(allocates(absorbed), releases)
   c _PyRop_RetireFrame as unit inline
   evidence(
     review: "P4. ceval_call.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
-    contract: "Closes every owner of the frame in turn, then pops it; the finalizers are queued,"
-              "for drain_finalizers."
-              "Drains nothing: its closes queue finalizers for a later drain point.");
+    contract: "Closes every owner of the frame in turn with per-slot finalizer draining"
+              "(matching own.RetireFixed and upstream _PyFrame_ClearExceptCode), then pops it.");
 
 // Whether the returning frame is not cold (no frame object sees it and it
 // borrows its code) and is not the thread's last profiled frame; the other

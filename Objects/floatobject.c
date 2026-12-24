@@ -361,7 +361,7 @@ double
     if (!PyValue_FloatCheck(res)) {
         PyErr_Format(PyExc_TypeError,
                      "%N.__float__() must return a float, not %N",
-                     tp, PyValue_TYPE(res));
+                     Py_TYPE(op), PyValue_TYPE(res));
         PyValue_CLOSE(res);
         return -1;
     }
@@ -371,7 +371,7 @@ double
                 "%N.__float__() must return a float, not %N.  "
                 "The ability to return an instance of a strict subclass of float "
                 "is deprecated, and may be removed in a future version of Python.",
-                tp, PyValue_TYPE(res))) {
+                Py_TYPE(op), PyValue_TYPE(res))) {
             PyValue_CLOSE(res);
             return -1;
         }

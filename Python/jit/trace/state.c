@@ -1133,7 +1133,7 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
             const _PyJitIns *ji = &c->ir->ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;
-            if (jinfo->reentry == _PyJIT_REENTRY_PYTHON ||
+            if (jinfo->reentry >= _PyJIT_REENTRY_DRAINS ||
                 (jinfo->effects & (_PyJIT_EFFECT_runs_python |
                                    _PyJIT_EFFECT_writes)) != 0 ||
                 ji->op == _PyJIT_OP_own_Close ||

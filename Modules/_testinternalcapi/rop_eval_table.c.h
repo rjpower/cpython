@@ -1370,7 +1370,7 @@ static int rop_leaf_77(const uint64_t *in, uint64_t *out)
 
 static int rop_leaf_78(const uint64_t *in, uint64_t *out)
 {
-    _PyRop_Extern(_PyHonesty_PYTHON, "own.RetireFrame", _PyRop_RetireFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
+    _PyRop_Extern(0, "own.RetireFrame", _PyRop_RetireFrame((PyThreadState *)(uintptr_t)in[0], (_PyInterpreterFrame *)(uintptr_t)in[1]));
     if (1) {
         return 0;
     }

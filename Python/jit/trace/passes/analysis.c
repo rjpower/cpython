@@ -320,6 +320,7 @@ keeps_homes(const _PyJitIns *ins)
     return ins->op == _PyJIT_OP_trace_Flush ||
            (info->lowering == _PyJIT_LOWER_CALL &&
             ((info->effects & (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_polls)) ||
+             info->reentry >= _PyJIT_REENTRY_DRAINS ||
              info->frame_args));
 }
 

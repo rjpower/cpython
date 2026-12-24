@@ -1497,13 +1497,17 @@ def field_index(program: Program) -> dict[str, int]:
 
 def written_fields(effects, index: dict[str, int]) -> frozenset[int] | None:
     """The fields that `writes(...)` effects name, as `L.f` or `L.*`;
-    ALL_FIELDS for `writes(*)`, a bare `writes` or `runs_python`.  A
-    release writes Thread.eval_breaker: a deallocation may queue a
-    finalizer, which sets the queue's pending bit, so a queue test after it
-    (frame.FinalizersPending) reads the field again"""
+    ALL_FIELDS for `writes(*)`, a bare `writes`, `runs_python`, or a draining
+    `releases` (without `nodrain`, since draining runs arbitrary Python
+    finalizers / weakref callbacks and may mutate Frame.flags, Frame.slots,
+    or any heap state).  A `releases(nodrain)` only queues finalizers, writing
+    Thread.eval_breaker so a queue test after it (frame.FinalizersPending)
+    reads the field again."""
     out: set[int] = set()
     for e in effects:
-        if e.effect is Effect.runs_python or (e.effect is Effect.writes and not e.fields):
+        if (e.effect is Effect.runs_python
+                or (e.effect is Effect.writes and not e.fields)
+                or (e.effect is Effect.releases and not e.nodrain)):
             return ALL_FIELDS
         if e.effect is Effect.releases:
             out.add(index["Thread.eval_breaker"])
@@ -1921,7 +1925,11 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
             continue
         name = x.name
         effects = x.contract.effect_set
-        contract = dict(writes=written_fields(x.contract.effects, index))
+        contract = dict(
+            writes=written_fields(x.contract.effects, index),
+            nodrain=any(d.effect is Effect.releases and d.nodrain
+                        for d in x.contract.effects),
+        )
         try:
             call = row_call(x, program)
             csig = call_csig(call)
@@ -1954,9 +1962,7 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                         call_homes=row_call_homes(x),
                         dead_frame=row_dead_frame(x),
                         virtual_case=row_virtual_case(x),
-                        writes_through=row_writes_through(x, contract["writes"], index),
-                        nodrain=any(d.effect is Effect.releases and d.nodrain
-                                    for d in x.contract.effects))
+                        writes_through=row_writes_through(x, contract["writes"], index))
         # A row lowered to machine code keeps its adapter: the log compiler
         # folds constant operands and evaluates templates through it
         lowering = Lowering.MACHINE if name in machine else Lowering.CALL
@@ -2152,6 +2158,10 @@ def check_coverage(entries: list[Entry], require_machine: bool = True) -> None:
             e.writes is not ALL_FIELDS or e.reentry is not Reentry.PYTHON
         ):
             raise ContractError(f"{e.name}: runs_python op must write ALL_FIELDS with PYTHON reentry")
+        if e.reentry is Reentry.DRAINS and e.name != "own.Close" and e.writes is not ALL_FIELDS:
+            raise ContractError(
+                f"{e.name}: draining release op must write ALL_FIELDS (finalizers run arbitrary Python)"
+            )
         if e.mem_role is MemRole.LOAD and Effect.reads not in e.effects:
             raise ContractError(f"{e.name}: memory load op must declare reads effect")
         if e.mem_role in (MemRole.STORE, MemRole.INIT) and Effect.writes not in e.effects:
@@ -2511,8 +2521,8 @@ def op_effect_aspects(e: Entry, writes_hc: HeapClass, frame_slots_fi: int) -> Ef
                     not e.binds_args and not e.dead_frame and not writes_frame):
                 if not (Aspect.LINK_WRITER in e.aspects and e.reentry is Reentry.NONE and only_writes):
                     a |= EffAspect.READS_FRAME_SLOTS
-    # WRITES_FRAME_SLOTS: mirrors mj_call_may_write_slots.
-    if (e.reentry is Reentry.PYTHON or e.binds_args or e.dead_frame or
+    # WRITES_FRAME_SLOTS: mirrors mj_call_may_write_slots / _PyJitIR_InsMayWriteFrame.
+    if (e.reentry in (Reentry.DRAINS, Reentry.PYTHON) or e.binds_args or e.dead_frame or
             bool(e.effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}) or
             (Effect.writes in e.effects and writes_frame)):
         a |= EffAspect.WRITES_FRAME_SLOTS

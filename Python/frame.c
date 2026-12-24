@@ -31,6 +31,12 @@ _PyFrame_ClearUpper(PyValue *begin, PyValue *end)
     _PyFrame_ClearRange(begin, end);
 }
 
+void
+_PyFrame_ClearUpperNoDrain(PyValue *begin, PyValue *end)
+{
+    _PyFrame_ClearRangeNoDrain(begin, end);
+}
+
 
 void
 _PyFrame_PromoteBorrowedAbove(PyThreadState *tstate, _PyInterpreterFrame *target,
@@ -311,11 +317,14 @@ _PyValue_CheckFrameExtent(_PyInterpreterFrame *frame, int extent)
 void
 _PyFrame_ClearLocals(_PyInterpreterFrame *frame)
 {
-    _PyFrame_ClearSlots(frame, _PyFrame_NumSlots(frame));
+    /* Called from frame_dealloc_owned() and frame_tp_clear() (GC and
+     * frame.clear()): keep non-draining so tp_dealloc / GC never run Python
+     * and frame.clear() preserves callback local writes per jit.md 2.5. */
+    _PyFrame_ClearSlotsNoDrain(frame, _PyFrame_NumSlots(frame));
 }
 
-void
-_PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
+static void
+frame_clear_except_code_impl(_PyInterpreterFrame *frame, int extent, bool drain)
 {
     assert(extent >= 0 && extent <= _PyFrame_NumSlots(frame));
     // GH-99729: Clearing this frame can expose the stack (via finalizers). It's
@@ -348,21 +357,55 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
             *slot = PyValue_NULL;
             take_ownership(f, frame);
             Py_DECREF(f);
-            PyValue_XCLOSE(discarded);
+            if (drain) {
+                _PyValue_XCloseDraining(discarded);
+            }
+            else {
+                PyValue_XCLOSE(discarded);
+            }
             _PyFrame_CloseParked(parked);
+            if (drain && parked != NULL) {
+                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+            }
             return;
         }
-        Py_DECREF(f);
+        if (drain) {
+            _PyObject_DecRefDraining((PyObject *)f);
+        }
+        else {
+            Py_DECREF(f);
+        }
     }
-    _PyFrame_ClearSlots(frame, extent);
+    if (drain) {
+        _PyFrame_ClearSlots(frame, extent);
+    }
+    else {
+        _PyFrame_ClearSlotsNoDrain(frame, extent);
+    }
     if (_PyFrame_HasBorrowedFunc(frame)) {
         frame->flags &= (uint8_t)~_PyFRAME_F_BORROWED_FUNC;
         frame->f_funcobj = NULL;
     }
     else {
-        Py_CLEAR(frame->f_funcobj);
+        PyObject *func = (PyObject *)frame->f_funcobj;
+        frame->f_funcobj = NULL;
+        if (drain) {
+            _PyObject_XDecRefDraining(func);
+        }
+        else {
+            Py_XDECREF(func);
+        }
     }
     _PyFrame_CloseParked(parked);
+    if (drain && parked != NULL) {
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+    }
+}
+
+void
+_PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
+{
+    frame_clear_except_code_impl(frame, extent, true);
 }
 
 void
@@ -373,12 +416,22 @@ _PyFrame_ClearGenerator(PyGenObject *gen, int extent)
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CLEARED);
     // GH-99729: a finalizer can expose the stack, so the frame is unlinked
     assert(_PyThreadState_GET()->current_frame != frame);
+    PyThreadState *tstate = _PyThreadState_GET();
+    bool drain = (Py_REFCNT((PyObject *)gen) != 0) &&
+                 tstate != NULL &&
+                 _Py_atomic_load_int_relaxed(&tstate->interp->gc.collecting) == 0;
     Py_BEGIN_CRITICAL_SECTION(gen);
     if (Py_UNLIKELY(frame->frame_obj != NULL)) {
-        _PyFrame_ClearExceptCode(frame, extent);
+        frame_clear_except_code_impl(frame, extent, drain);
+    }
+    else if (drain) {
+        _PyFrame_ClearSlots(frame, extent);
+        PyObject *func = (PyObject *)frame->f_funcobj;
+        frame->f_funcobj = NULL;
+        _PyObject_XDecRefDraining(func);
     }
     else {
-        _PyFrame_ClearSlots(frame, extent);
+        _PyFrame_ClearSlotsNoDrain(frame, extent);
         Py_CLEAR(frame->f_funcobj);
     }
     Py_END_CRITICAL_SECTION();

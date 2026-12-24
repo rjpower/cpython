@@ -110,7 +110,8 @@ add_reanchor_guard(const _PyTracePass *p, const _PyTraceVirtual *v,
             ir->snaps[re->alloc_snap].nframes == 0 ||
             (ir->snaps[gsnap].kind != _PyJIT_SNAP_BEFORE &&
              ir->snaps[gsnap].kind != _PyJIT_SNAP_AT &&
-             ir->snaps[gsnap].kind != _PyJIT_SNAP_COMPLETE))
+             ir->snaps[gsnap].kind != _PyJIT_SNAP_COMPLETE &&
+             ir->snaps[gsnap].kind != _PyJIT_SNAP_CONT))
         {
             return 0;
         }

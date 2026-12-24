@@ -408,7 +408,7 @@ class TestTraceRcWorkAccountingAndSkipHomeKeepers(unittest.TestCase):
         )
         self.assertIsNotNone(m)
         body = m.group(1)
-        self.assertEqual(body.count("_PyTracePass_ForIns(p, k)"), 2)
+        self.assertEqual(body.count("_PyTracePass_ForIns(p, k)"), 3)
         self.assertNotIn("for (uint32_t k = 0;", body)
 
     def test_owned_slots_build_work_accounting_and_scaling(self):

@@ -336,10 +336,25 @@ class CallOperandOwnershipTests(unittest.TestCase):
             def __repr__(self):
                 return "published"
 
-        def driver(value):
-            result = None
-            result = _testclinic.OwnerProbe(value)
-            return result
+        # Bind OwnerProbe via an unpinned code-pinned constant (Const.Pool) so
+        # StoreElim validly folds the Call into local `result` while keeping
+        # the call window in temporary slots (>= nfixed), unlike a global or
+        # attribute lookup whose dying callable must retire before writing dst.
+        src = "def _template(value):\n    result = None\n"
+        for i in range(18):
+            src += f"    if value == {100000 + i}: return {200000 + i}\n"
+        src += "    result = (999999)(value)\n    return result\n"
+        import warnings
+        ns = {}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            exec(compile(src, "<folded_dest_probe>", "exec"), ns)
+        code = ns["_template"].__code__
+        consts = tuple(
+            _testclinic.OwnerProbe if c == 999999 else c
+            for c in code.co_consts
+        )
+        driver = types.FunctionType(code.replace(co_consts=consts), globals())
 
         self.assertEqual(driver(Value()), "published")
         state, = states

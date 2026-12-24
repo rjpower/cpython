@@ -247,6 +247,7 @@ static const _RopMember rop_members[] = {
     {"List.allocated", (int64_t)offsetof(PyListObject, allocated), (int64_t)sizeof(((PyListObject *)0)->allocated)},
     {"Tuple.size", (int64_t)offsetof(PyTupleObject, ob_base.ob_size), (int64_t)sizeof(((PyTupleObject *)0)->ob_base.ob_size)},
     {"Tuple.items", (int64_t)offsetof(PyTupleObject, ob_item), (int64_t)sizeof(((PyTupleObject *)0)->ob_item[0])},
+    {"Tuple.hash", (int64_t)offsetof(PyTupleObject, ob_hash), (int64_t)sizeof(((PyTupleObject *)0)->ob_hash)},
     {"Unicode.flags", (int64_t)offsetof(PyASCIIObject, ob_base.ob_flags), (int64_t)sizeof(((PyASCIIObject *)0)->ob_base.ob_flags)},
     {"Unicode.length", (int64_t)offsetof(PyASCIIObject, length), (int64_t)sizeof(((PyASCIIObject *)0)->length)},
     {"Unicode.hash", (int64_t)offsetof(PyASCIIObject, hash), (int64_t)sizeof(((PyASCIIObject *)0)->hash)},

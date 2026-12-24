@@ -1873,7 +1873,7 @@ class SizeofTest(unittest.TestCase):
         else:
             INTERPRETER_FRAME = '7PiHccP'
         # The last 'P' is the hidden discard slot that every code object has.
-        check(x, size('3P5i2Q2c5P' + INTERPRETER_FRAME + 'PP'))
+        check(x, size('3P5i2QiQ2c5P' + INTERPRETER_FRAME + 'PP'))
         # function
         def func(): pass
         check(func, size('17Pi'))

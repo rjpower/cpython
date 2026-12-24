@@ -551,6 +551,7 @@ typedef enum {
     _PyJIT_FIELD_List_allocated,
     _PyJIT_FIELD_Tuple_size,
     _PyJIT_FIELD_Tuple_items,
+    _PyJIT_FIELD_Tuple_hash,
     _PyJIT_FIELD_Unicode_flags,
     _PyJIT_FIELD_Unicode_length,
     _PyJIT_FIELD_Unicode_hash,

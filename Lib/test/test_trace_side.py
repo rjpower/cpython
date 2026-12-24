@@ -254,10 +254,14 @@ class TreeTests(unittest.TestCase):
         """)
         ok, d, shapes = got
         self.assertTrue(ok)
-        # The inner loop's tree: its trace, and the side trace from its
-        # end exit, which runs the rest of the outer iteration and links
-        # back to the inner trace
-        self.assertIn([0, 1], shapes.values())
+        # The inner loop's tree: its trace, and the depth-1 side trace(s) from
+        # its end exit(s), which run the rest of the outer iteration and link
+        # back to the inner trace.
+        self.assertTrue(
+            any(sh[0] == 0 and len(sh) >= 2 and all(d == 1 for d in sh[1:])
+                for sh in shapes.values()),
+            f"expected depth-1 side trace tree, got {shapes!r}",
+        )
         # The outer iterations stay in compiled code: the copy sees one exit,
         # where the outer loop ends
         self.assertLessEqual(d["exits_to_copy"], 1)

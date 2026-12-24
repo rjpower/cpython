@@ -198,15 +198,16 @@ class PyValueSlotTests(unittest.TestCase):
         self.assertIn('AttrWrite.Slot', executing_handlers(assign))
 
     def test_load_owner_retires_before_folded_local_replacement(self):
-        # The result is stored into the local, then the owner and the
-        # displaced value are released.  Each finalizer runs once and finds
-        # the result in the local; the order between them is free.
+        # CPython 3.16 semantics: the temporary owner retires BEFORE the
+        # loaded slot overwrites the folded local, so the owner's finalizer
+        # observes the old local and the old local's finalizer observes the
+        # newly stored result.
         events = []
         reenter = False
 
         def check(events):
-            self.assertEqual(sorted(events),
-                             [('old', 1234567), ('owner', 1234567)])
+            self.assertEqual(events,
+                             [('owner', 'Old'), ('old', 1234567)])
 
         class Old:
             def __del__(self):
@@ -218,7 +219,7 @@ class PyValueSlotTests(unittest.TestCase):
 
             def __del__(self):
                 frame = sys._getframe(1)
-                events.append(('owner', frame.f_locals['old']))
+                events.append(('owner', type(frame.f_locals['old']).__name__))
                 if reenter:
                     sys.setprofile(lambda *args: None)
                     sys.setprofile(None)

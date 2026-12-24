@@ -2246,7 +2246,7 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
     if (!(w0 & IR_F_LOCAL_C)) {
         if (take_temp_for_close(c, c_slot, to_close, &nclose, 2) < 0 ||
             close_owner_with_publish_cont(c, to_close[--nclose],
-                                          ROP_HANDLER_GetItem_Generic, res) < 0)
+                                          ROP_HANDLER_GetItem_ListSlice, res) < 0)
         {
             return -1;
         }
@@ -2254,7 +2254,7 @@ try_inline_residual_buffer_getitem(compiler *c, _PyIRWord w0, int dst)
     if (!(w0 & IR_F_LOCAL_B) && b_slot != c_slot) {
         if (take_temp_for_close(c, b_slot, to_close, &nclose, 2) < 0 ||
             close_owner_with_publish_cont(c, to_close[--nclose],
-                                          ROP_HANDLER_GetItem_Generic, res) < 0)
+                                          ROP_HANDLER_GetItem_ListSlice, res) < 0)
         {
             return -1;
         }

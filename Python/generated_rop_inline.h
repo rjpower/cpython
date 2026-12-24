@@ -276,6 +276,10 @@ static_assert(_Generic(((PyTupleObject *)0)->ob_base.ob_size, Py_ssize_t: 1, def
               "layout Tuple.size: PyTupleObject.ob_base.ob_size is not Py_ssize_t");
 static_assert(sizeof(((PyTupleObject *)0)->ob_item[0]) == sizeof(PyValue),
               "layout Tuple.items: PyTupleObject.ob_item holds PyValue elements");
+static_assert(sizeof(((PyTupleObject *)0)->ob_hash) == sizeof(Py_ssize_t),
+              "layout Tuple.hash: PyTupleObject.ob_hash is not the size of Py_ssize_t");
+static_assert(_Generic(((PyTupleObject *)0)->ob_hash, Py_ssize_t: 1, default: 0),
+              "layout Tuple.hash: PyTupleObject.ob_hash is not Py_ssize_t");
 static_assert(sizeof(((PyASCIIObject *)0)->ob_base.ob_flags) == sizeof(uint16_t),
               "layout Unicode.flags: PyASCIIObject.ob_base.ob_flags is not the size of uint16_t");
 static_assert(_Generic(((PyASCIIObject *)0)->ob_base.ob_flags, uint16_t: 1, default: 0),

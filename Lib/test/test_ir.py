@@ -220,10 +220,12 @@ class AssemblerTest(unittest.TestCase):
                     if SPECIALIZES:
                         self.assertIn(expected_handler, handlers(read))
                     self.assertIs(result, references[-1]())
-                    # The result is stored before anything is released: the
-                    # receiver's finalizer no longer finds the old value in
-                    # the local, and the old value's finds the result there.
-                    self.assertEqual(events, [("receiver", False, True)] +
+                    # CPython 3.16 semantics: the temporary receiver retires
+                    # before the loaded attribute overwrites the folded local,
+                    # so the receiver's finalizer still sees Old in the local
+                    # (while the result stays alive), and Old's finalizer sees
+                    # the newly stored result.
+                    self.assertEqual(events, [("receiver", local, True)] +
                                      ([("old", True)] if local else []))
                     del result
                     self.assertIsNone(references[-1]())
@@ -318,12 +320,12 @@ class AssemblerTest(unittest.TestCase):
             result = read(factory, Old)
         finally:
             observe = False
-        # The store comes first: the receiver's finalizer finds the loaded
-        # attribute in the local, and its own store replaces it.  Each owner
-        # is released once, in no particular order.
-        self.assertIsInstance(result, Sentinel)
-        self.assertIsNone(references[-1]())
-        self.assertCountEqual(events, [("receiver", "Payload"), "old"])
+        # CPython 3.16 semantics: the temporary receiver retires before the
+        # loaded attribute is stored into the local, so its finalizer observes
+        # Old and installs Sentinel, which is then overwritten by Payload.
+        self.assertIsInstance(result, Payload)
+        self.assertIs(references[-1](), result)
+        self.assertEqual(events, [("receiver", "Old"), "sentinel", "old"])
 
     def test_deopt_after_borrowing_a_local(self):
         # A deoptimising LOAD_ATTR must preserve the local's owner.
@@ -1691,11 +1693,11 @@ class DictFirstProbeTest(unittest.TestCase):
             result = read(factory, Old)
         finally:
             observing = False
-        # The store comes first: the dictionary's finalizer finds the
-        # subscripted value in the local and replaces it, and the old value
-        # is released once.
-        self.assertIsInstance(result, Sentinel)
-        self.assertCountEqual(events, [("dict", "Payload"), "old"])
+        # CPython 3.16 semantics: the temporary dictionary retires before the
+        # subscripted value is stored into the local, so its finalizer observes
+        # Old and installs Sentinel, which is then overwritten by Payload.
+        self.assertIsInstance(result, Payload)
+        self.assertEqual(events, [("dict", "Old"), "sentinel", "old"])
 
 
 class GuardedPythonCallTest(unittest.TestCase):
@@ -2853,23 +2855,23 @@ class RegCfgTest(unittest.TestCase):
                 Counted.freed += 1
         def py(v):
             return v
-        def f():
-            x = Counted()
+        def f(py=py, fn=len, cls=Counted):
+            x = cls()
             x = py(1)
-            y = Counted()
-            y = len("ab")
+            y = cls()
+            y = fn("ab")
             return x, y
         def fails(z):
             raise ValueError
-        def keeps(z):
+        def keeps(z, fn=fails):
             try:
-                z = fails(z)
+                z = fn(z)
             except ValueError:
                 pass
             return z
         self.assertNotIn("LocalWrite.Store", self.names(f))
         call = [w for w in words(f) if w[0].startswith("Call.")][1]
-        self.assertEqual(call[1], 0)
+        self.assertEqual(call[1], 3)
         n = _testinternalcapi.SPECIALIZATION_THRESHOLD + 2
         for _ in range(n):
             self.assertEqual(f(), (1, 2))

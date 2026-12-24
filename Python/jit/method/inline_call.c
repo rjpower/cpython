@@ -625,6 +625,7 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
             return -1;
         }
     }
+    uint32_t pre_commit_k = inl_block(be)->ir->nins;
     uint32_t post_store_k = 0;
     if (inl_commit_call_result(m, NULL, be, &m->words[call_w], plan->call_kind,
                                notimpl_bid, ret_val,
@@ -652,12 +653,18 @@ inl_emit_caller_commit(MJMethod *m, uint32_t call_w, const MJInlinePlan *plan,
             }
         }
         else if (may_dealloc >= 1) {
-            /* Only defer post-store closes (old_dst) into the finalizer fence;
-             * pre-store closes (consumed callee args/callable) drain inline on
-             * their cold dealloc path while dst_slot still holds its pre-call
-             * value.  The trailing fence still catches both old_dst finalizers
-             * and any observer switch armed by a pre-store destructor. */
-            for (uint32_t k = post_store_k; k < cur_b->ir->nins; k++) {
+            /* Defer post-store closes (old_dst) into the trailing finalizer
+             * fence.  When the destination slot is a temporary (>= nfixed),
+             * Python code cannot observe it via f_locals, so pre-store closes
+             * (consumed callee args/callable) can also defer into the trailing
+             * fence right after publishing dst (keeping the result rooted in
+             * dst across finalizer drain and preserving PEA across Mode-0
+             * inlined calls).  When dst_slot is a visible local (< nfixed),
+             * pre-store closes keep draining inline before dst is overwritten. */
+            int dst_is_temp = (plan->call_kind != MJ_INL_INIT &&
+                               (uint32_t)IR_A(m->words[call_w]) >= m->exec->nfixed);
+            uint32_t nodrain_start = dst_is_temp ? pre_commit_k : post_store_k;
+            for (uint32_t k = nodrain_start; k < cur_b->ir->nins; k++) {
                 _PyJitIns *ins = &cur_b->ir->ins[k];
                 if (ins->op == _PyJIT_OP_own_Close &&
                     _PyJitClose_MayInvokeDealloc(ins))

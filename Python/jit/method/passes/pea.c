@@ -1138,6 +1138,32 @@ mj_pea_find_close_next_word(const MJMethod *m, const MJBlock *b, uint32_t k,
         }
     }
     if (wlen == 0 || nw >= m->nwords || !m->winfo[nw].is_head) return 0;
+    /* A pre-publish own.Close (followed by a publish/store in the same root
+     * bytecode word, e.g. frame.WriteSlot publishing the result after operand
+     * retirement) cannot be deferred or turned into a post-word close-tail
+     * guard, because exiting at the close would skip the publish and leak
+     * any owned SSA result temp.  Multi-slot Unpack close sequences defer
+     * intermediate displaced-slot closes to the final Unpack close and are
+     * handled by the later-close check below. */
+    if (_PyIR_HandlerFamily[IR_HANDLER(m->words[cw])] != IR_FAMILY_Unpack) {
+        for (uint32_t j = k + 1; j < b->ir->nins; j++) {
+            uint32_t jw = (m->loctab != NULL && b->ir->locs != NULL)
+                ? mj_loc_root_cw(m->loctab, b->ir->locs[j]) : UINT32_MAX;
+            if (jw != cw) {
+                continue;
+            }
+            const _PyJitIns *ji = &b->ir->ins[j];
+            int tmp_sl = -1;
+            if (mj_is_cur_frame_slot_store(b->ir, ji, &tmp_sl) ||
+                ji->op == _PyJIT_OP_frame_WriteSlot ||
+                ji->op == _PyJIT_OP_tpl_Store ||
+                ji->op == _PyJIT_OP_obj_StoreField ||
+                ji->op == _PyJIT_OP_obj_InitField)
+            {
+                return 0;
+            }
+        }
+    }
     for (uint32_t j = k + 1; j < b->ir->nins; j++) {
         if (b->ir->ins[j].op == _PyJIT_OP_own_Close &&
             mj_close_ip_word(m, b->ir, j, NULL, NULL) == (int32_t)cw)
@@ -2797,17 +2823,23 @@ mj_pea_step_frame_store(MJPeaStep *st, uint32_t k, int sl, _PyJitRef vr)
             return -1;
         }
         if (ctx->kind == MJ_PEA_KIND_TUPLE) {
-            if (st->bs.cleared || st->bs.loc_kind != MJ_PEA_LOC_TPL ||
-                (ctx->moved_from_tpl_used && st->record_exits &&
-                 st->rb->move_store_k != (int32_t)k)) {
+            if (!st->bs.cleared) {
+                if (st->bs.loc_kind != MJ_PEA_LOC_TPL ||
+                    (ctx->moved_from_tpl_used && st->record_exits &&
+                     st->rb->move_store_k != (int32_t)k)) {
+                    return -1;
+                }
+                if (st->record_exits) {
+                    ctx->moved_from_tpl = st->bs.loc_idx;
+                    ctx->moved_from_tpl_used = 1;
+                }
+                st->rb->move_store_k = (int32_t)k;
+                st->bs.moved_tpl_dead = 0;
+            }
+            else if (st->bs.loc_kind != MJ_PEA_LOC_FRAME &&
+                     !st->primary_in_ssa) {
                 return -1;
             }
-            if (st->record_exits) {
-                ctx->moved_from_tpl = st->bs.loc_idx;
-                ctx->moved_from_tpl_used = 1;
-            }
-            st->rb->move_store_k = (int32_t)k;
-            st->bs.moved_tpl_dead = 0;
         }
         else if (!st->bs.cleared &&
                  !(ctx->kind == MJ_PEA_KIND_INST &&
@@ -2843,6 +2875,9 @@ mj_pea_step_frame_store(MJPeaStep *st, uint32_t k, int sl, _PyJitRef vr)
     if (!st->retired && !st->bs.cleared &&
         st->bs.loc_kind == MJ_PEA_LOC_FRAME && sl == st->bs.loc_idx) {
         if (vr < k && st->is_const[vr] && st->cval[vr] == 0) {
+            if (st->rb->clr_store_k >= 0 && st->rb->clr_store_k != (int32_t)k) {
+                return -1;
+            }
             st->rb->clr_store_k = (int32_t)k;
             st->bs.cleared = 1;
         }

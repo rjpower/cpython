@@ -563,7 +563,8 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
         }
     }
     else if (fn_fam == IR_FAMILY_GlobalRead &&
-             fn_decl == ROP_HANDLER_GlobalRead_Builtin)
+             (fn_decl == ROP_HANDLER_GlobalRead_Builtin ||
+              fn_decl == ROP_HANDLER_GlobalRead_Generic))
     {
         uint32_t ni = (uint32_t)IR_B(w_fn);
         if (root->co_names != NULL && PyTuple_Check(root->co_names) &&
@@ -812,18 +813,17 @@ emit_enumerate_result_sync(_PyTracePass *p, uint32_t at, _PyJitRef en_obj,
     s1_n.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef s1 = _PyTraceRw_InsertBefore(p, at, &s1_n.ins, s1_n.args);
     /* Reset cached ob_hash = -1 whenever idle == 1 (sel == -1), preserving
-     * ob_hash unchanged when idle == 0 (sel == 0). */
-    static_assert(sizeof(Py_hash_t) == sizeof(int64_t),
-                  "PyTupleObject.ob_hash must be 64-bit for mem.Store64");
-    _PyJitNode oh_n = _PyJitB_mem_Load64(
-        held, (int64_t)offsetof(PyTupleObject, ob_hash));
-    oh_n.ins.rep = _PyJIT_REP_I64;
+     * ob_hash unchanged when idle == 0 (sel == 0).  Use typed Tuple.hash
+     * field ops so unrelated field borrows (e.g. UnicodeEntry.value) stay valid. */
+    _PyJitNode oh_n = _PyJitB_obj_LoadField(
+        held, _PyJIT_NO_REF, _PyJIT_FIELD_Tuple_hash, -1);
+    oh_n.ins.rep = _PyJIT_REP_SIZE;
     _PyJitRef old_h = _PyTraceRw_InsertBefore(p, at, &oh_n.ins, oh_n.args);
     _PyJitNode wh_n = _PyJitB_arith_Or(old_h, sel);
-    wh_n.ins.rep = _PyJIT_REP_I64;
+    wh_n.ins.rep = _PyJIT_REP_SIZE;
     _PyJitRef new_h = _PyTraceRw_InsertBefore(p, at, &wh_n.ins, wh_n.args);
-    _PyJitNode sh_n = _PyJitB_mem_Store64(
-        held, new_h, (int64_t)offsetof(PyTupleObject, ob_hash));
+    _PyJitNode sh_n = _PyJitB_obj_StoreField(
+        held, _PyJIT_NO_REF, new_h, _PyJIT_FIELD_Tuple_hash, -1);
     sh_n.ins.rep = _PyJIT_REP_NONE;
     sh_n.ins.own = _PyJIT_OWN_NONE;
     _PyJitRef sh = _PyTraceRw_InsertBefore(p, at, &sh_n.ins, sh_n.args);

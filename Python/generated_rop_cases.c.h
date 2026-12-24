@@ -529,7 +529,9 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add7_Sample) {
         tx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ty);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(tx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -914,7 +916,9 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
                 tx = IR_HOME_TAKE(home_x, B, 0);
             }
             _PyValue_XCloseDraining(ty);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(tx);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -4639,6 +4643,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
         src_own = IR_HOME_TAKE(home_source, B, 0);
     }
     _PyValue_XCloseDraining(src_own);
+    ROP_MARK_DRAINED();
     span8 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     if (Py_UNLIKELY(_PyRop_PublishItems(&span8, &vals_iter, PyValue_NULL))) {
         ROP_MARK_DRAINED();
@@ -4741,6 +4746,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items_ft1_Changed) {
         src_own = IR_HOME_TAKE(home_source, B, 0);
     }
     _PyValue_XCloseDraining(src_own);
+    ROP_MARK_DRAINED();
     span8 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     if (Py_UNLIKELY(_PyRop_PublishItems(&span8, &vals_iter, PyValue_NULL))) {
         ROP_MARK_DRAINED();
@@ -5473,6 +5479,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape3_Other) {
         src_own = IR_HOME_TAKE(home_source, B, 0);
     }
     _PyValue_XCloseDraining(src_own);
+    ROP_MARK_DRAINED();
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
         ROP_MARK_DRAINED();
@@ -5590,6 +5597,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_list_items1_Copy) {
         src_own = IR_HOME_TAKE(home_source, B, 0);
     }
     _PyValue_XCloseDraining(src_own);
+    ROP_MARK_DRAINED();
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
         ROP_MARK_DRAINED();
@@ -6335,6 +6343,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr3_Sample) {
         to = IR_HOME_TAKE(home_obj, B, 0);
     }
     _PyValue_XCloseDraining(to);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -6529,6 +6538,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
                 to = IR_HOME_TAKE(home_obj, B, 0);
             }
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -7289,7 +7299,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem9_Sample) {
         to = IR_HOME_TAKE(home_obj, B, 0);
     }
     _PyValue_XCloseDraining(tk);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(to);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -7574,7 +7586,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
                 to = IR_HOME_TAKE(home_obj, B, 0);
             }
             _PyValue_XCloseDraining(tk);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -12581,7 +12595,9 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
         tx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ty);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(tx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -13702,7 +13718,9 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
         tx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ty);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(tx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -14132,7 +14150,9 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_binary_at_origin1_Failed) {
                 tx = IR_HOME_TAKE(home_x, B, 0);
             }
             _PyValue_XCloseDraining(ty);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(tx);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -18338,7 +18358,9 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
                 tx = IR_HOME_TAKE(home_x, B, 0);
             }
             _PyValue_XCloseDraining(ty);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(tx);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -44041,6 +44063,7 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items_ft2_Changed) {
         src_own = IR_HOME_TAKE(home_source, B, 0);
     }
     _PyValue_XCloseDraining(src_own);
+    ROP_MARK_DRAINED();
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
         ROP_MARK_DRAINED();
@@ -44232,6 +44255,7 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
         src_own = IR_HOME_TAKE(home_source, B, 0);
     }
     _PyValue_XCloseDraining(src_own);
+    ROP_MARK_DRAINED();
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     if (Py_UNLIKELY(_PyRop_PublishItems(&span6, &vals_iter, PyValue_NULL))) {
         ROP_MARK_DRAINED();
@@ -44367,6 +44391,7 @@ IR_OUTLINED_FN(Cold_Unpack_List_list_items2_Copy) {
                 src_own = IR_HOME_TAKE(home_source, B, 0);
             }
             _PyValue_XCloseDraining(src_own);
+            ROP_MARK_DRAINED();
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 0, 0};
             if (Py_UNLIKELY(_PyRop_PublishItems(&span3, &vals, PyValue_NULL))) {
                 ROP_MARK_DRAINED();
@@ -45166,6 +45191,7 @@ IR_OUTLINED_FN(Cold_ExceptGroupMatch_Split_Invalid) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -45296,6 +45322,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
                 to = IR_HOME_TAKE(home_obj, B, 0);
             }
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -45684,6 +45711,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -45836,6 +45864,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             }
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -45926,6 +45955,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             }
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46046,6 +46076,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46183,6 +46214,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46346,6 +46378,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46433,6 +46466,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46547,6 +46581,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             to = IR_HOME_TAKE(home_obj, B, 0);
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -46669,6 +46704,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46781,6 +46817,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -46864,6 +46901,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -48936,6 +48974,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -49054,6 +49093,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -49154,6 +49194,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             to = IR_HOME_TAKE(home_obj, B, 0);
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -49340,6 +49381,7 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(to))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -49707,7 +49749,9 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed) {
             tk = IR_HOME_TAKE(home_key, C, 0);
             to = IR_HOME_TAKE(home_obj, B, 0);
             _PyValue_XCloseDraining(tk);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -49842,7 +49886,9 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed) {
                 to = IR_HOME_TAKE(home_obj, B, 0);
             }
             _PyValue_XCloseDraining(tk);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -49937,6 +49983,7 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
             to_hit = IR_HOME_TAKE(home_obj, B, 0);
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(to_hit);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, first);
             _PyValue_CheckHome(*home_dst);
@@ -49954,6 +50001,7 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
             z = getitem_at_origin1_value;
             to = IR_HOME_TAKE(home_obj, B, 0);
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -50043,7 +50091,9 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
             to_hit = IR_HOME_TAKE(home_obj, B, 0);
             IR_PUBLISH_IP();
             _PyValue_XCloseDraining(tk_hit);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(to_hit);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, first);
             _PyValue_CheckHome(*home_dst);
@@ -50062,7 +50112,9 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
             tk = IR_HOME_TAKE(home_key, C, 0);
             to = IR_HOME_TAKE(home_obj, B, 0);
             _PyValue_XCloseDraining(tk);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -50158,10 +50210,12 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed) {
             if (Py_UNLIKELY(!PyValue_IsNull(tk_hit))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(tk_hit);
+                ROP_MARK_DRAINED();
             }
             if (Py_UNLIKELY(!PyValue_IsNull(to_hit))) {
             IR_PUBLISH_IP();
                 _PyValue_XCloseDraining(to_hit);
+                ROP_MARK_DRAINED();
             }
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, first);
@@ -50190,7 +50244,9 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed) {
                 to = IR_HOME_TAKE(home_obj, B, 0);
             }
             _PyValue_XCloseDraining(tk);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(to);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -61189,7 +61245,9 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
                 tx = IR_HOME_TAKE(home_x, B, 0);
             }
             _PyValue_XCloseDraining(ty);
+            ROP_MARK_DRAINED();
             _PyValue_XCloseDraining(tx);
+            ROP_MARK_DRAINED();
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);

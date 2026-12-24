@@ -65,15 +65,19 @@ class SemanticContainerTests(unittest.TestCase):
         try:
             monitor.register_callback(tool, monitor.events.LINE, line)
             monitor.set_local_events(tool, code, monitor.events.LINE)
+            # CPython 3.16 semantics: raising from a LINE callback after
+            # f_lineno redirect catches in the source exception table (the
+            # redirect unwinds temporaries, then the raised exception is
+            # dispatched from the source callback site).
             self.assertEqual(function(Owner, lambda: completed.append("target"), never),
-                             "target")
+                             "source")
         finally:
             monitor.set_local_events(tool, code, 0)
             monitor.register_callback(tool, monitor.events.LINE, None)
             monitor.free_tool_id(tool)
         self.assertEqual(visited, [True])
         self.assertEqual(released, ["scratch"])
-        self.assertEqual(completed, ["target"])
+        self.assertEqual(completed, [])
 
     def test_inert_protected_body_keeps_observer_error_ingress(self):
         def target(value, cleanup):

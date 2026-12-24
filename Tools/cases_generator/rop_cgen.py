@@ -2249,11 +2249,13 @@ class ArmLowerer:
                         and self._all_preds_call_python(self.cur_label))):
                 self.escape()
                 self.emit(f"_PyValue_XCloseDraining({tname});")
+                self.emit("ROP_MARK_DRAINED();")
                 return
             self.emit(f"if (Py_UNLIKELY(!PyValue_IsNull({tname}))) {{")
             if self.cur_label is not None:
                 self.lines.append(PUBLISH_MARK + self.cur_label)
             self.emit(f"    _PyValue_XCloseDraining({tname});")
+            self.emit("    ROP_MARK_DRAINED();")
             self.emit("}")
             return
         if (s.value.callee in ("own.Take", "frame.Use") and isinstance(s.value.args[0], Name)

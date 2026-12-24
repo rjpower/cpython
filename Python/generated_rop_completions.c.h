@@ -42,7 +42,9 @@ _PyRop_Complete_Add_Returned(
         tx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ty);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(tx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, v);
     _PyValue_CheckHome(*home_dst);
@@ -69,7 +71,9 @@ _PyRop_Complete_Add_Returned(
         rx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ry);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(rx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
@@ -144,6 +148,7 @@ _PyRop_Complete_GetAttr_Returned(
         to = IR_HOME_TAKE(home_obj, B, 0);
     }
     _PyValue_XCloseDraining(to);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, v);
     _PyValue_CheckHome(*home_dst);
@@ -180,7 +185,9 @@ _PyRop_Complete_GetItem_Returned(
         to = IR_HOME_TAKE(home_obj, B, 0);
     }
     _PyValue_XCloseDraining(tk);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(to);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, v);
     _PyValue_CheckHome(*home_dst);
@@ -336,7 +343,9 @@ _PyRop_Complete_Binary_Returned(
         tx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ty);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(tx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, v);
     _PyValue_CheckHome(*home_dst);
@@ -363,7 +372,9 @@ _PyRop_Complete_Binary_Returned(
         rx = IR_HOME_TAKE(home_x, B, 0);
     }
     _PyValue_XCloseDraining(ry);
+    ROP_MARK_DRAINED();
     _PyValue_XCloseDraining(rx);
+    ROP_MARK_DRAINED();
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);

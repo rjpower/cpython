@@ -345,7 +345,12 @@ PyAPI_FUNC(int) _PyTraceVirtual_Find(_PyTracePass *p, uint32_t alloc, _PyTraceVi
 static inline int
 _PyJitIR_ElidedWalkStop(const _PyJitIns *ins)
 {
+    /* Stop at frame.LoadSlot as well as Phi/non-pure ops: an SSA value
+     * already loaded from a frame slot does not re-read its frame pointer
+     * (e.g. Thread.current_frame) when an elided guard reuses it after the
+     * callee frame has retired. */
     return ins->op == _PyJIT_OP_core_Phi ||
+           ins->op == _PyJIT_OP_frame_LoadSlot ||
            (!_PyJitOp_IsHeapLoad(ins->op) &&
             ins->op != _PyJIT_OP_own_Dup &&
             !_PyJit_Ops[ins->op].pure);

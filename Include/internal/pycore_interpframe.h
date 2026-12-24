@@ -1051,6 +1051,9 @@ PyAPI_FUNC(void) _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent
  * remains owned by the generator.  Whatever the caller holds in C (a result)
  * is an external reference. */
 PyAPI_FUNC(void) _PyFrame_ClearGenerator(PyGenObject *gen, int extent);
+/* Non-draining variant of _PyFrame_ClearGenerator() for non-reentrant
+ * error/recursion-overflow cleanup paths (e.g. frame.EnterGenerator). */
+PyAPI_FUNC(void) _PyFrame_ClearGeneratorNoDrain(PyGenObject *gen, int extent);
 
 int
 _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg);

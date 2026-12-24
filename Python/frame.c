@@ -408,8 +408,8 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
     frame_clear_except_code_impl(frame, extent, true);
 }
 
-void
-_PyFrame_ClearGenerator(PyGenObject *gen, int extent)
+static void
+frame_clear_generator_impl(PyGenObject *gen, int extent, bool allow_drain)
 {
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     assert(!_PyFrame_HasBorrowedFunc(frame));
@@ -417,7 +417,8 @@ _PyFrame_ClearGenerator(PyGenObject *gen, int extent)
     // GH-99729: a finalizer can expose the stack, so the frame is unlinked
     assert(_PyThreadState_GET()->current_frame != frame);
     PyThreadState *tstate = _PyThreadState_GET();
-    bool drain = (Py_REFCNT((PyObject *)gen) != 0) &&
+    bool drain = allow_drain &&
+                 (Py_REFCNT((PyObject *)gen) != 0) &&
                  tstate != NULL &&
                  _Py_atomic_load_int_relaxed(&tstate->interp->gc.collecting) == 0;
     Py_BEGIN_CRITICAL_SECTION(gen);
@@ -436,6 +437,18 @@ _PyFrame_ClearGenerator(PyGenObject *gen, int extent)
     }
     Py_END_CRITICAL_SECTION();
     _PyErr_ClearExcState(&gen->gi_exc_state);
+}
+
+void
+_PyFrame_ClearGenerator(PyGenObject *gen, int extent)
+{
+    frame_clear_generator_impl(gen, extent, true);
+}
+
+void
+_PyFrame_ClearGeneratorNoDrain(PyGenObject *gen, int extent)
+{
+    frame_clear_generator_impl(gen, extent, false);
 }
 
 /* Unstable API functions */

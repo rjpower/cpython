@@ -1037,6 +1037,23 @@ _PyEval_FrameClearAndPop(PyThreadState *tstate, _PyInterpreterFrame *frame)
     (void)_PyEval_frame_clear_and_pop(tstate, frame, PyValue_NULL);
 }
 
+void
+_PyEval_FrameClearGeneratorNoDrain(PyThreadState *tstate,
+                                   _PyInterpreterFrame *frame)
+{
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
+    assert(tstate->exc_info == &gen->gi_exc_state);
+    tstate->exc_info = gen->gi_exc_state.previous_item;
+    gen->gi_exc_state.previous_item = NULL;
+    frame->previous = NULL;
+    assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
+    _PyFrame_ClearGeneratorNoDrain(gen, _PyFrame_NumSlots(frame));
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
+}
+
 static void
 bound_close_arguments(PyObject *locals, PyValue *args, size_t argcount,
                       PyObject *kwnames)

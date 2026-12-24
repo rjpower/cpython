@@ -1155,6 +1155,61 @@ mj_block_emitted_close_may_dealloc(const MJBlock *b, uint32_t k0)
     return 0;
 }
 
+static int
+wc_emit_inline_retire_closes(WordCtx *wc, MJBlockEmit *be,
+                             _PyJitRef tstate_ref, int c_nlocals, int c_nconst,
+                             int discard, int skip_discard, uint8_t disc_may_write,
+                             int moved_ret_slot, int hwm, uint64_t may_write,
+                             const uint8_t *skip_slot, int32_t deliver_bid)
+{
+    if (!skip_discard) {
+        _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
+        be_debug_clear_retiring_slot(be, discard);
+        if (be->ebb == NULL ||
+            !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED))
+        {
+            uint32_t k0 = be_block(be)->ir->nins;
+            _PyMethodJit_BeCloseEx(be, dv, 1);
+            if (mj_block_emitted_close_may_dealloc(be_block(be), k0) &&
+                mj_emit_retire_drain_guard(
+                    wc->m, be, wc->w, tstate_ref, discard, moved_ret_slot, -1,
+                    hwm, (int64_t)(c_nlocals + c_nconst - hwm), deliver_bid) < 0)
+            {
+                return -1;
+            }
+        }
+    }
+    else if (disc_may_write) {
+        be_debug_clear_retiring_slot(be, discard);
+    }
+    be_debug_clear_retired_consts(be, c_nlocals, c_nconst,
+                                  discard, skip_discard);
+    for (int s = c_nlocals; s-- > 0; ) {
+        if (skip_slot[s]) {
+            if ((may_write & (1ULL << s)) != 0 && s != moved_ret_slot) {
+                be_debug_clear_retiring_slot(be, s);
+            }
+            continue;
+        }
+        _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
+        be_debug_clear_retiring_slot(be, s);
+        if (be->ebb == NULL ||
+            !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED))
+        {
+            uint32_t k0 = be_block(be)->ir->nins;
+            _PyMethodJit_BeCloseEx(be, lv, 1);
+            if (mj_block_emitted_close_may_dealloc(be_block(be), k0) &&
+                mj_emit_retire_drain_guard(
+                    wc->m, be, wc->w, tstate_ref, discard, moved_ret_slot, -1,
+                    s, (int64_t)(c_nlocals + c_nconst - s), deliver_bid) < 0)
+            {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 /* Inline own.RetireFixed when live locals <= 16 (const_first <= 64,
  * nconst <= 64), pruning provably-NULL slots via forward may-be-written
  * analysis plus intra-EBB uncounted facts:
@@ -1368,40 +1423,12 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
             _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0));
     }
 
-    if (!skip_discard) {
-        _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
-        if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED)) {
-            be_debug_clear_retiring_slot(be, discard);
-            uint32_t k0 = be_block(be)->ir->nins;
-            _PyMethodJit_BeCloseEx(be, dv, 1);
-            if (mj_block_emitted_close_may_dealloc(be_block(be), k0) &&
-                mj_emit_retire_drain_guard(
-                    wc->m, be, wc->w, tstate_ref, discard, moved_ret_slot, -1,
-                    hwm, (int64_t)(c_nlocals + c_nconst - hwm), deliver_bid) < 0)
-            {
-                return -1;
-            }
-        }
-    }
-    be_debug_clear_retired_consts(be, (int)c_nlocals, (int)c_nconst,
-                                  discard, skip_discard);
-    for (int s = (int)c_nlocals; s-- > 0; ) {
-        if (skip_slot[s]) {
-            continue;
-        }
-        _PyJitRef lv = _PyMethodJit_BeLoadHome(be, s);
-        if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED)) {
-            be_debug_clear_retiring_slot(be, s);
-            uint32_t k0 = be_block(be)->ir->nins;
-            _PyMethodJit_BeCloseEx(be, lv, 1);
-            if (mj_block_emitted_close_may_dealloc(be_block(be), k0) &&
-                mj_emit_retire_drain_guard(
-                    wc->m, be, wc->w, tstate_ref, discard, moved_ret_slot, -1,
-                    s, (int64_t)(c_nlocals + c_nconst - s), deliver_bid) < 0)
-            {
-                return -1;
-            }
-        }
+    if (wc_emit_inline_retire_closes(
+            wc, be, tstate_ref, (int)c_nlocals, (int)c_nconst, discard,
+            skip_discard, disc_may_write, moved_ret_slot, hwm, may_write,
+            skip_slot, deliver_bid) < 0)
+    {
+        return -1;
     }
     wc_flush_recipes(wc, be);
     if (use_shared_ret && wc->m->shared_ret_funcobj_bid_plus1 != 0) {

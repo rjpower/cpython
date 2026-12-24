@@ -468,6 +468,9 @@ PyAPI_FUNC(PyValue) _PyEval_FrameClearAndPopGeneralWithResult(
 /* Error/close paths carry no detached result. */
 PyAPI_FUNC(void) _PyEval_FrameClearAndPop(PyThreadState *tstate,
                                         _PyInterpreterFrame *frame);
+/* Non-draining generator clear+pop for non-reentrant recursion-overflow paths. */
+PyAPI_FUNC(void) _PyEval_FrameClearGeneratorNoDrain(PyThreadState *tstate,
+                                                    _PyInterpreterFrame *frame);
 /* The switch word, whose handler id is IR_H_SWITCH: a frame's resume point
  * (return_pc) is redirected to it, and the thread's list of switches
  * (_PyThreadStateImpl.eval_switches) keeps the word that the frame goes on

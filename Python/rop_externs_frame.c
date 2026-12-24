@@ -1942,7 +1942,7 @@ _PyRop_EnterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
         PyValue_XCLOSE(sent);
         gen->gi_exc_state.previous_item = tstate->exc_info;
         tstate->exc_info = &gen->gi_exc_state;
-        _PyEval_FrameClearAndPop(tstate, &gen->gi_iframe);
+        _PyEval_FrameClearGeneratorNoDrain(tstate, &gen->gi_iframe);
         PyErr_SetRaisedException(error);
         return NULL;
     }

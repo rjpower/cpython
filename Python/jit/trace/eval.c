@@ -305,9 +305,13 @@ eval_row(evaluator *e, const _PyJitTplOp *op, const uint64_t *args, int n, int64
         *out = (uint64_t)v;
         return 0;
     }
+    const _PyJitOpInfo *info = &_PyJit_Ops[op->op];
+    if (info->structs || info->out_size) {
+        return eval_refuse(e, "%s needs an out slot", info->name);
+    }
     _PyTraceRet ret;
     if (_PyJitFold_CallRow(op->op, args, &ret) < 0) {
-        return eval_refuse(e, "%s has no out-of-line copy", _PyJit_Ops[op->op].name);
+        return eval_refuse(e, "%s has no out-of-line copy", info->name);
     }
     *index = ret.index;
     *out = ret.payload;
@@ -867,10 +871,7 @@ static inline const _PyJitTpl *
 cont_template_of(int handler)
 {
     int idx = handler - ROP_FIRST_HANDLER;
-    if (idx < 0 ||
-        (idx >= ROP_NUM_ARMS && idx < ROP_NUM_ARMS + _PyJIT_TPL_NBOUND) ||
-        idx >= _PyJIT_TPL_NTEMPLATES)
-    {
+    if (idx < 0 || idx >= _PyJIT_TPL_NTEMPLATES) {
         return NULL;
     }
     return &_PyJit_Templates[idx];

@@ -83,6 +83,9 @@ mj_dom_step_own_close(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
         if (st->rdup_live[v]) {
             non_dealloc = 1;
         }
+        else if (st->rattr_borrowed[v]) {
+            non_dealloc = 1;
+        }
         else if (ir->ins[v].op == _PyJIT_OP_own_Dup && ir->ins[v].nargs == 1) {
             _PyJitRef orig = _PyJitIR_Operands(ir, &ir->ins[v])[0];
             if (mj_dom_ref_is_live_slot(st, orig) >= 0 ||
@@ -853,6 +856,20 @@ mj_dom_step_ins(MJDomBlockState *st, uint32_t k, uint64_t local_mask,
             }
         }
         st->rfrom_in[k] = (st->in_slot_active & bit) != 0;
+        /* If this slot holds an own.Dup of a still-live borrowed
+         * AttrEntry.class_value written earlier in this block with no
+         * intervening slot/attr invalidation, closing the reloaded value
+         * still has refcnt >= 2. */
+        _PyJitRef ssrc = st->slot_src[sl];
+        if (ssrc != _PyJIT_NO_REF && ssrc < k &&
+            ir->ins[ssrc].op == _PyJIT_OP_own_Dup && ir->ins[ssrc].nargs == 1)
+        {
+            _PyJitRef orig = _PyJitIR_Operands(ir, &ir->ins[ssrc])[0];
+            if (orig < ssrc && st->rattr_borrowed[orig]) {
+                st->rattr_borrowed[k] = 1;
+                st->has_attr_borrowed = 1;
+            }
+        }
         return;
     }
     if (mj_is_cur_frame_slot_store(ir, ins, &sl)) {

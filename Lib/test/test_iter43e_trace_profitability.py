@@ -307,8 +307,11 @@ class TraceProfitabilityTests(unittest.TestCase):
 
         # Burn just past the 1st 16384-backedge cooldown with warm trips so it
         # recompiles a second time, then immediately thrash in win=0 again.
-        for _ in range(580):
-            r += unstable(warm)
+        warm_want = unstable(warm)
+        for _ in range(600):
+            assert unstable(warm) == warm_want
+            if any(e[1] == 2 for e in t.trace_entries(unstable.__code__)):
+                break
         for _ in range(300):
             r += unstable(bad)
         s2 = t.trace_summary()
@@ -342,7 +345,8 @@ class TraceProfitabilityTests(unittest.TestCase):
         for row in rows:
             self.assertIn(row["reason"],
                           ("fast_thrash_zero", "fast_thrash_heavy",
-                           "early_thrash", "mean_trip", "low_iters"))
+                           "early_thrash", "mean_trip", "low_iters",
+                           "low_trip_dispatch"))
             self.assertIn("unstable", row["trace"])
 
     def test_linked_churn_retires_with_structured_attribution(self):

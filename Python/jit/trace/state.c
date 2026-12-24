@@ -1094,53 +1094,31 @@ home_held_by_outer_level(compiler *c, _PyJitRef ref)
     return 0;
 }
 
-/* True if closing owned ref v when retiring virtual level TOP(c) cannot
- * drop its object's refcount to zero because an outer frame still holds an
- * independent reference to the same object (or to an immutable tuple keeping
- * a borrowed element load alive). */
+/* True if `ref` is pinned by an outer frame, constant table entry, or
+ * unmodified dict/type slot across `(since, c->ir->nins)`, so closing a
+ * duplicate (or an element of an immutable tuple pinned by `ref`) cannot drop
+ * its object's refcount to zero. */
 static int
-owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
+ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
 {
-    if (v >= c->ir->nins || c->ir->ins[v].op != _PyJIT_OP_own_Dup) {
+    if (ref == _PyJIT_NO_REF || ref >= c->ir->nins) {
         return 0;
     }
-    _PyJitRef root_dup = v;
-    _PyJitRef src = _PyJitV_own_Dup_of(c->ir, v).value;
-    while (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_own_Dup) {
-        root_dup = src;
-        src = _PyJitV_own_Dup_of(c->ir, src).value;
-    }
-    if (home_held_by_outer_level(c, src)) {
+    if (home_held_by_outer_level(c, ref)) {
         return 1;
     }
-    if (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_obj_LoadField &&
-        c->ir->ins[src].field == _PyJIT_FIELD_Tuple_items)
-    {
-        _PyJitRef keeper = c->ir->ins[src].keeper;
-        if (keeper != _PyJIT_NO_REF &&
-            home_held_by_outer_level(c, unwrap_dup(c->ir, keeper)))
-        {
-            return 1;
-        }
-        _PyJitRef base = _PyJitIR_Operands(c->ir, &c->ir->ins[src])[0];
-        if (base < c->ir->nins && c->ir->ins[base].op == _PyJIT_OP_val_AsObject) {
-            _PyJitRef tw = unwrap_dup(c->ir, _PyJitV_val_AsObject_of(c->ir, base).v);
-            if (home_held_by_outer_level(c, tw)) {
-                return 1;
-            }
-        }
-    }
-    if (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_core_Const &&
-        c->ir->ins[src].rep == _PyJIT_REP_WORD)
+    if (c->ir->ins[ref].op == _PyJIT_OP_core_Const &&
+        (c->ir->ins[ref].rep == _PyJIT_REP_WORD ||
+         c->ir->ins[ref].rep == _PyJIT_REP_PTR))
     {
         /* A constant object word (e.g. a folded class method or module global
          * function) stays pinned by its owning table/code object as long as no
          * intervening instruction since its root own.Dup was established can
-         * run Python, close owners, or mutate heap state.  Start at root_dup+1
-         * rather than src+1 so CSE-hoisted core.Const defs from a peeled
+         * run Python, close owners, or mutate heap state.  Start at since+1
+         * rather than ref+1 so CSE-hoisted core.Const defs from a peeled
          * iteration do not falsely alias earlier iteration closes/polls. */
         int safe = 1;
-        for (uint32_t j = root_dup + 1; j < c->ir->nins; j++) {
+        for (uint32_t j = since + 1; j < c->ir->nins; j++) {
             const _PyJitIns *ji = &c->ir->ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;
@@ -1159,8 +1137,11 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
             return 1;
         }
     }
-    _PyJitRef load_ref = src;
-    if (load_ref < c->ir->nins && c->ir->ins[load_ref].op == _PyJIT_OP_val_FromObject) {
+    _PyJitRef load_ref = ref;
+    if (load_ref < c->ir->nins &&
+        (c->ir->ins[load_ref].op == _PyJIT_OP_val_FromObject ||
+         c->ir->ins[load_ref].op == _PyJIT_OP_val_AsObject))
+    {
         load_ref = _PyJitIR_Operands(c->ir, &c->ir->ins[load_ref])[0];
     }
     if (load_ref < c->ir->nins && c->ir->ins[load_ref].op == _PyJIT_OP_obj_LoadField) {
@@ -1175,6 +1156,45 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
                 _PyTraceWrites_MemBetween(&c->em->writes, &ma, load_ref, load_ref,
                                           c->ir->nins, UINT32_MAX, NULL) == UINT32_MAX)
             {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* True if closing owned ref v when retiring virtual level TOP(c) cannot
+ * drop its object's refcount to zero because an outer frame still holds an
+ * independent reference to the same object (or to an immutable tuple keeping
+ * a borrowed element load alive). */
+static int
+owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
+{
+    if (v >= c->ir->nins || c->ir->ins[v].op != _PyJIT_OP_own_Dup) {
+        return 0;
+    }
+    _PyJitRef root_dup = v;
+    _PyJitRef src = _PyJitV_own_Dup_of(c->ir, v).value;
+    while (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_own_Dup) {
+        root_dup = src;
+        src = _PyJitV_own_Dup_of(c->ir, src).value;
+    }
+    if (ref_pinned_in_caller(c, src, root_dup)) {
+        return 1;
+    }
+    if (src < c->ir->nins && c->ir->ins[src].op == _PyJIT_OP_obj_LoadField &&
+        c->ir->ins[src].field == _PyJIT_FIELD_Tuple_items)
+    {
+        _PyJitRef keeper = c->ir->ins[src].keeper;
+        if (keeper != _PyJIT_NO_REF &&
+            ref_pinned_in_caller(c, unwrap_dup(c->ir, keeper), root_dup))
+        {
+            return 1;
+        }
+        _PyJitRef base = _PyJitIR_Operands(c->ir, &c->ir->ins[src])[0];
+        if (base < c->ir->nins && c->ir->ins[base].op == _PyJIT_OP_val_AsObject) {
+            _PyJitRef tw = unwrap_dup(c->ir, _PyJitV_val_AsObject_of(c->ir, base).v);
+            if (ref_pinned_in_caller(c, tw, root_dup)) {
                 return 1;
             }
         }

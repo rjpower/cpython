@@ -6304,14 +6304,29 @@ mj_emit_entry_global_identity_guards(MJMethod *m)
         return -1;
     }
     memset(blk_flags, 0, (size_t)m->nblocks);
-    /* Bit 1: unconditional straight-line entry path from w2_bid. */
+    /* Bit 1: unconditional hot entry path from w2_bid (follows single-hot-
+     * successor blocks such as MJ_TERM_JUMP or hot-fast-path vs cold-fallback
+     * MJ_TERM_CASES/MJ_TERM_BRANCH, stopping at multi-hot-way Python branches). */
     int32_t cur = w2_bid;
     while (cur >= 0 && (uint32_t)cur < m->nblocks &&
            !m->blocks[cur].is_cold && (blk_flags[cur] & 1u) == 0)
     {
         blk_flags[cur] |= 1u;
-        if (m->blocks[cur].term == MJ_TERM_JUMP) {
-            cur = m->blocks[cur].succ[0];
+        const MJBlock *cb = &m->blocks[cur];
+        int ns = mj_term_nsucc(cb);
+        int32_t hot_succ = -1;
+        int nhot = 0;
+        for (int si = 0; si < ns; si++) {
+            int32_t sb = cb->succ[si];
+            if (sb >= 0 && (uint32_t)sb < m->nblocks && !m->blocks[sb].is_cold) {
+                if (nhot == 0 || sb != hot_succ) {
+                    hot_succ = sb;
+                    nhot++;
+                }
+            }
+        }
+        if (nhot == 1) {
+            cur = hot_succ;
         }
         else {
             break;

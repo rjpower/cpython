@@ -1379,6 +1379,29 @@ _PyTracePass_Sink(_PyTracePass *p)
         {
             continue;
         }
+        /* A _PyJIT_SNAP_CONT snapshot forbids snapshot releases, so we cannot
+         * replace a single close carrying a continuation snapshot with 2+
+         * element closes (which must place the remaining owners in releases). */
+        uint16_t csnap = ir->ins[v.close].snap;
+        if (csnap != _PyJIT_NO_SNAP &&
+            ir->snaps[csnap].kind == _PyJIT_SNAP_CONT)
+        {
+            const _PyJitFacts *cfacts = _PyTracePass_Facts(p);
+            uint32_t ncounted = 0;
+            for (uint32_t si = 0; si < v.nstores; si++) {
+                const _PyTraceVirtualStore *st = &v.stores[si];
+                const _PyJitIns *sval = &ir->ins[st->value];
+                if (_PyJit_Fields[st->field].owned &&
+                    sval->rep == _PyJIT_REP_WORD &&
+                    !_PyJitFacts_Uncounted(cfacts, st->value, v.close))
+                {
+                    ncounted++;
+                }
+            }
+            if (ncounted > 1) {
+                continue;
+            }
+        }
         int vdup_conflict = 0;
         for (uint32_t di = 0; di < re.nvdups; di++) {
             if (plan.guard_override[re.vdup_closes[di]] >= 0) {

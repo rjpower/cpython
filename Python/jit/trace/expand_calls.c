@@ -249,12 +249,9 @@ _PyTraceExpand_ContSnapshot(compiler *c, int start, int block, int op, int ncase
 {
     const _PyJitTpl *t = c->w.tpl;
     ptrdiff_t tidx = t - _PyJit_Templates;
-    if (tidx < 0 ||
-        (tidx >= ROP_NUM_ARMS && tidx < ROP_NUM_ARMS + _PyJIT_TPL_NBOUND) ||
-        tidx >= _PyJIT_TPL_NTEMPLATES)
-    {
-        /* A continuation names its template by index (arm or completion arm). */
-        (void)refuse(c, "a continuation in a binding's template");
+    if (tidx < 0 || tidx >= _PyJIT_TPL_NTEMPLATES) {
+        /* A continuation names its template by index in _PyJit_Templates. */
+        (void)refuse(c, "a continuation in an unknown template");
         return _PyJIT_NO_SNAP;
     }
     if (t->nblocks > MAX_CONT_BLOCKS) {

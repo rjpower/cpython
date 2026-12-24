@@ -352,6 +352,7 @@ extern int _PyTraceExpand_GuardWith(compiler *c, _PyJitRef cond, int want, int c
 extern int _PyTraceExpand_KindGuard(compiler *c, _PyJitRef r, int kind, uint32_t word);
 /* The close of owner r, with its snapshot at the word's continuation */
 extern int _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r);
+extern int _PyTraceExpand_CloseOwnerAt(compiler *c, _PyJitRef r, int cont_op);
 
 /* Helpers shared with expand_calls.c and expand_spans.c */
 extern void _PyTraceExpand_AddRoot(compiler *c, _PyJitRef r, int position);

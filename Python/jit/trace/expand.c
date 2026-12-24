@@ -571,7 +571,7 @@ close_origin_word(const compiler *c)
 /* own.Close at the word's point: an exit there writes the homes and closes
  * the owners the word has not closed yet */
 int
-_PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r)
+_PyTraceExpand_CloseOwnerAt(compiler *c, _PyJitRef r, int cont_op)
 {
     pending_remove(c, r);
     if (uncounted(c, r)) {
@@ -583,7 +583,7 @@ _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r)
     uint16_t snap;
     if (!c->w.published) {
         snap = _PyTraceExpand_ContSnapshot(c, _PyTRACE_CONT_AT, c->w.cur_block,
-                                           c->w.cur_op + 1, -1, _PyJIT_NO_REF);
+                                           cont_op, -1, _PyJIT_NO_REF);
     }
     else {
         snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, c->w.next);
@@ -600,6 +600,12 @@ _PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r)
     emit_node(c, _PyJitB_own_Close(r), _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, snap);
     c->w.effect = 1;
     return failed(c) ? -1 : 0;
+}
+
+int
+_PyTraceExpand_CloseOwner(compiler *c, _PyJitRef r)
+{
+    return _PyTraceExpand_CloseOwnerAt(c, r, c->w.cur_op + 1);
 }
 
 /* ---- Case edges ---- */

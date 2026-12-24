@@ -1053,6 +1053,88 @@ mj_verify_slot_leaf_at(const MJMethod *m, MJVerifyLeafCache *lc,
                   : mj_leaf_bit_get(cur.slot, target_slot);
 }
 
+/* Return 1 if `orig` is a borrowed AttrEntry.class_value load whose cache
+ * entry stays live (no shape/type/Python mutation or deallocating release)
+ * through instruction k. */
+static int
+mj_verify_attr_borrowed_live(const _PyJitIR *ir, _PyJitRef orig, uint32_t k)
+{
+    int is_attr_borrowed = 0;
+    if (ir->ins[orig].op == _PyJIT_OP_cache_Load &&
+        ir->ins[orig].field == _PyJIT_FIELD_AttrEntry_class_value)
+    {
+        is_attr_borrowed = 1;
+    }
+    else if (ir->ins[orig].op == _PyJIT_OP_mem_Load64 &&
+             ir->ins[orig].nargs == 1 && ir->ins[orig].imm == 0)
+    {
+        _PyJitRef ap = _PyJitIR_Operands(ir, &ir->ins[orig])[0];
+        if (ap < orig &&
+            ir->ins[ap].op == _PyJIT_OP_cache_Load &&
+            ir->ins[ap].field == _PyJIT_FIELD_AttrEntry_class_value)
+        {
+            is_attr_borrowed = 1;
+        }
+    }
+    if (!is_attr_borrowed) {
+        return 0;
+    }
+    for (uint32_t j = orig + 1; j < k; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        if (ji->op == _PyJIT_OP_own_Close &&
+            !_PyJitClose_MayInvokeDealloc(ji))
+        {
+            continue;
+        }
+        if ((_PyMethodOpt_InsHeapEffects(ji) &
+             (MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)) != 0 ||
+            (_PyJit_Ops[ji->op].effects &
+             (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Return 1 if `src_sl` loaded at `vref` was written earlier in the same block
+ * from own.Dup(AttrEntry.class_value) with no intervening write to `src_sl` or
+ * attr-invalidating op through `close_k`. */
+static int
+mj_verify_slot_attr_borrowed(const _PyJitIR *ir, uint32_t vref,
+                             int src_sl, uint32_t close_k)
+{
+    for (uint32_t j = vref; j-- > 0; ) {
+        const _PyJitIns *ji = &ir->ins[j];
+        int wsl = -1;
+        if (mj_is_cur_frame_slot_store(ir, ji, &wsl)) {
+            if (wsl != src_sl) {
+                continue;
+            }
+            if (ji->nargs < 2) {
+                return 0;
+            }
+            _PyJitRef sval = _PyJitIR_Operands(ir, ji)[1];
+            if (sval >= j || ir->ins[sval].op != _PyJIT_OP_own_Dup ||
+                ir->ins[sval].nargs != 1)
+            {
+                return 0;
+            }
+            _PyJitRef orig = _PyJitIR_Operands(ir, &ir->ins[sval])[0];
+            return orig < sval && mj_verify_attr_borrowed_live(ir, orig, close_k);
+        }
+        if (ji->op == _PyJIT_OP_own_Close && !_PyJitClose_MayInvokeDealloc(ji)) {
+            continue;
+        }
+        if (mj_is_frame_slot_addr_for(ji, src_sl) ||
+            _PyMethodEffects_InsMayWriteFrameSlots(ir, ji))
+        {
+            return 0;
+        }
+    }
+    return 0;
+}
+
 /* Rule V63: non-circular proof that own.Close(vref, SAFE_DEALLOC) cannot
  * invoke a reentrant or deallocating tp_dealloc at instruction k. */
 static int
@@ -1128,47 +1210,8 @@ mj_verify_safe_dealloc_operand(const MJMethod *m, MJVerifyLeafCache *lc,
                 }
             }
         }
-        /* Borrowed AttrEntry.class_value (loaded directly or via mem.Load64
-         * of the inline slot address) stays live while no shape/type/Python
-         * mutation or potentially deallocating release occurs before k. */
-        int is_attr_borrowed = 0;
-        if (ir->ins[orig].op == _PyJIT_OP_cache_Load &&
-            ir->ins[orig].field == _PyJIT_FIELD_AttrEntry_class_value)
-        {
-            is_attr_borrowed = 1;
-        }
-        else if (ir->ins[orig].op == _PyJIT_OP_mem_Load64 &&
-                 ir->ins[orig].nargs == 1 && ir->ins[orig].imm == 0)
-        {
-            _PyJitRef ap = _PyJitIR_Operands(ir, &ir->ins[orig])[0];
-            if (ap < orig &&
-                ir->ins[ap].op == _PyJIT_OP_cache_Load &&
-                ir->ins[ap].field == _PyJIT_FIELD_AttrEntry_class_value)
-            {
-                is_attr_borrowed = 1;
-            }
-        }
-        if (is_attr_borrowed) {
-            int attr_live = 1;
-            for (uint32_t j = orig + 1; j < k; j++) {
-                const _PyJitIns *ji = &ir->ins[j];
-                if (ji->op == _PyJIT_OP_own_Close &&
-                    !_PyJitClose_MayInvokeDealloc(ji))
-                {
-                    continue;
-                }
-                if ((_PyMethodOpt_InsHeapEffects(ji) &
-                     (MJ_HEAP_SHAPES | MJ_HEAP_PYTHON)) != 0 ||
-                    (_PyJit_Ops[ji->op].effects &
-                     (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0)
-                {
-                    attr_live = 0;
-                    break;
-                }
-            }
-            if (attr_live) {
-                return 1;
-            }
+        if (mj_verify_attr_borrowed_live(ir, orig, k)) {
+            return 1;
         }
         if (ir->ins[orig].op == _PyJIT_OP_tpl_Load &&
             mj_verify_slot_leaf_at(m, lc, b, orig, 1, (int)ir->ins[orig].imm))
@@ -1182,6 +1225,9 @@ mj_verify_safe_dealloc_operand(const MJMethod *m, MJVerifyLeafCache *lc,
             ((b->always_uncounted_slots | b->always_int_slots |
               b->always_float_slots) & (UINT64_C(1) << src_sl)) != 0)
         {
+            return 1;
+        }
+        if (mj_verify_slot_attr_borrowed(ir, vref, src_sl, k)) {
             return 1;
         }
         return mj_verify_slot_leaf_at(m, lc, b, vref, 0, src_sl);

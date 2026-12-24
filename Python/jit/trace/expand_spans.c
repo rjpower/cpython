@@ -652,6 +652,49 @@ _PyTraceExpand_SpendArgs(compiler *c, const _PyJitTplOp *op)
     const _PyIRWord *head = &c->act.words[c->w.entry->word];
     int kept = op->aux == _PyJIT_TPL_NO_VALUE ? -1 : (int)c->w.opd[op->aux];
     int operands = _PyIR_CallSlotOperands(head[0]);
+    if (!c->w.published) {
+        /* Pre-publish SpendArgs uses continuation snapshots (releases == 0).
+         * Take and close one temporary slot at a time in reverse order so
+         * earlier temporary slots remain live in their frame homes on any
+         * side-exit; when more temporaries remain (i > 0), resume the
+         * continuation at ARGS_SPEND so _PyRop_SpendArgs skips already-NULL
+         * slots and closes the rest in exact reverse order. */
+        int slots[_PyJIT_MAX_ARGS * 4];
+        int nslots = 0;
+        for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {
+            _PyIRWord ops = head[w];
+            uint64_t homes = ops >> 16;
+            int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
+            for (int k = 0; k < count; k++, homes >>= 12) {
+                int slot = (int)(homes & IR_FIELD_MAX);
+                if (slot == kept || (ops & (IR_F_LOCAL_A << k))) {
+                    continue;
+                }
+                if (nslots == (int)Py_ARRAY_LENGTH(slots)) {
+                    return refuse(c, "a call of more than %d temporaries", nslots);
+                }
+                slots[nslots++] = slot;
+            }
+        }
+        for (int i = nslots - 1; i >= 0; i--) {
+            int slot = slots[i];
+            _PyJitRef r = _PyTraceState_ReadSlot(c, slot, 0);
+            if (failed(c)) {
+                return -1;
+            }
+            if (!uncounted(c, r) && c->ir->ins[r].own != _PyJIT_OWN_OWNED) {
+                return refuse(c, "a take of a home the trace does not own");
+            }
+            pending_add(c, r);
+            _PyTraceState_SetHome(c, slot, konst(c, _PyJIT_REP_WORD, 0));
+            c->w.effect = 1;
+            int cont_op = (i > 0) ? c->w.cur_op : c->w.cur_op + 1;
+            if (_PyTraceExpand_CloseOwnerAt(c, r, cont_op) < 0) {
+                return -1;
+            }
+        }
+        return 0;
+    }
     _PyJitRef owners[_PyJIT_MAX_ARGS * 4];
     int taken = 0;
     for (int w = 1, left = operands; left > 0; w++, left -= IR_OPERANDS_PER_WORD) {

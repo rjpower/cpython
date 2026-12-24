@@ -993,7 +993,7 @@ arm py.F.A inline
         # one, and spending takes the source out of its home (writes)
         ("""extern own.RetireFailedCall(%a: Pin, s: Span<Src>, %e: Err)
   -> Err
-  effects(writes(*), releases)
+  effects(writes(*), releases(nodrain))
   borrows(a)
   spends(s)
   pending;

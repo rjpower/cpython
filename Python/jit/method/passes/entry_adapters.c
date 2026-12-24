@@ -352,6 +352,7 @@ mj_dom_mark_no_ext_entries(MJMethod *m, const MJDomTree *dt,
             {
                 (void)mj_cfg_mark_no_ext_entry(m, (int32_t)h);
                 _PyMethodOpt_RedirectColdEdgesTo(m, nb, (int32_t)h, licm_ph_of_hdr[h]);
+                added_blocks = 1;
             }
         }
     }

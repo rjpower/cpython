@@ -5030,6 +5030,7 @@ mj_pea_tuple_rewrite_producer(MJPeaCtx *ctx, const uint16_t *elem_tpl)
     mj_cfg_set_jump(m, (int32_t)ctx->prod_bid, (int32_t)ctx->init_bid);
 
     _PyJitIR *iir = m->blocks[ctx->init_bid].ir;
+    m->blocks[ctx->init_bid].ir_dirty = 1;
     iir->ins[ctx->tw_k] = (_PyJitIns){
         .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_WORD,
         .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
@@ -5572,6 +5573,7 @@ mj_pea_list_rewrite_producer(MJPeaCtx *ctx, const uint16_t *elem_tpl)
 {
     MJMethod *m = ctx->m;
     MJBlock *P = &m->blocks[ctx->prod_bid];
+    P->ir_dirty = 1;
     _PyJitIR *pir = P->ir;
     mj_erase_ins(pir, (uint32_t)ctx->slot_k);
     for (int i = 0; i < ctx->n; i++) {
@@ -5593,6 +5595,7 @@ mj_pea_list_rewrite_producer(MJPeaCtx *ctx, const uint16_t *elem_tpl)
     mj_cfg_set_jump(m, (int32_t)ctx->prod_bid, (int32_t)ctx->init_bid);
 
     MJBlock *I = &m->blocks[ctx->init_bid];
+    I->ir_dirty = 1;
     I->ir->ins[ctx->tw_k] = (_PyJitIns){
         .op = _PyJIT_OP_core_Const, .rep = _PyJIT_REP_WORD,
         .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,

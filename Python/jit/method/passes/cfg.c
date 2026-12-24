@@ -1293,6 +1293,7 @@ _PyMethodOpt_CompactBlockGuards(MJBlock *b)
         }
     }
     if (changed || new_n != b->nguards) {
+        b->ir_dirty = 1;
         if (new_n > 0) {
             memcpy(b->guard_targets, new_targets, (size_t)new_n * sizeof(int32_t));
             memcpy(ir->snaps, new_snaps, (size_t)new_n * sizeof(_PyJitSnap));

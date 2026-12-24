@@ -614,30 +614,14 @@ _PyJitCodegen_SlotZeroMask(const _PyJitIR *ir, _PyJitRef slot_ref,
     return 1;
 }
 
-static _PyJitInlineCallKind
-classify_inline_call(uint16_t op)
-{
-    switch (op) {
-        case _PyJIT_OP_obj_IterByIndex:
-            return _PyJIT_INLINE_CALL_ITER_BY_INDEX;
-#ifdef _Py_COMPACT_ASCII_OBJECT
-        case _PyJIT_OP_obj_UnicodeAsciiChar:
-            return _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR;
-        case _PyJIT_OP_obj_EqualStrings:
-            return _PyJIT_INLINE_CALL_EQUAL_STRINGS;
-#endif
-        default:
-            return _PyJIT_INLINE_CALL_NONE;
-    }
-}
-
 void
 _PyJitCodegen_Lower(_PyJitCodegen *c, _PyJitRef k)
 {
     const _PyJitIns *ins = &c->ir->ins[k];
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     if (info->lowering == _PyJIT_LOWER_CALL) {
-        _PyJitInlineCallKind kind = classify_inline_call(ins->op);
+        _PyJitInlineCallKind kind =
+            (_PyJitInlineCallKind)_PyJit_OpInlineCall[ins->op];
         if (kind != _PyJIT_INLINE_CALL_NONE &&
             _PyJitTarget_TryLowerCall(c, k, ins, kind)) {
             return;
@@ -661,8 +645,9 @@ outgoing_area(_PyJitCodegen *c)
     const _PyJitIR *ir = c->ir;
     uint32_t area = 0;
     for (uint32_t k = 0; k < ir->nins; k++) {
-        const _PyJitOpInfo *info = &_PyJit_Ops[ir->ins[k].op];
-        if (info->lowering != _PyJIT_LOWER_CALL) {
+        uint16_t op = ir->ins[k].op;
+        const _PyJitOpInfo *info = &_PyJit_Ops[op];
+        if (info->lowering != _PyJIT_LOWER_CALL || _PyJit_OpInlineNoCall[op]) {
             continue;
         }
         _PyTraceCallLayout layout;

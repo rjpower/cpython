@@ -50,6 +50,7 @@ typedef struct {
     uint8_t            *rfrom_in;
     uint8_t            *rdup_live;
     uint8_t            *rattr_borrowed;
+    uint8_t            *rstatic_kind;   /* 1=static immutable PyTypeObject*, 2=PyMappingMethods* */
     int16_t            *rslot;
     uint16_t           *rgen;
     int16_t            *rtpl;

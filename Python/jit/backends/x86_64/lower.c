@@ -20,6 +20,7 @@
 #include "pycore_lock.h"            // PyMutex
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_pythonrun.h"       // _PyOS_STACK_MARGIN_BYTES
+#include "pycore_range.h"           // PyRangeIter_Type
 #include "pycore_rop_metadata.h"    // ROP_RELATION_EQ, ROP_RELATION_NE
 #include "pycore_runtime.h"         // _PyRuntime
 #include "pycore_tstate.h"          // _PyThreadStateImpl
@@ -3247,6 +3248,168 @@ lower_call_iter_by_index(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
     return 1;
 }
 
+static int
+lower_call_iter_self(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    static_assert(Py_TAG_REFCNT == 1,
+                  "inline IterSelf assumes Py_TAG_REFCNT == 1");
+    static_assert(sizeof(((PyObject *)0)->ob_type) == 8,
+                  "inline IterSelf assumes 8-byte ob_type");
+    static_assert(sizeof(((PyTypeObject *)0)->tp_iter) == 8,
+                  "inline IterSelf assumes 8-byte tp_iter");
+
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    load_into(c, R10, args[0]);
+    x64_and_imm(&c->a, R10, ~(int32_t)Py_TAG_REFCNT);
+    x64_load(&c->a, R10, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyObject, ob_type), 8, 0);
+    x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)PyObject_SelfIter);
+    x64_cmp_r_mem(&c->a, R11, R10, (int32_t)offsetof(PyTypeObject, tp_iter));
+    _PyJitAsm_InvalidateCache(&c->a);
+
+    if (_PyJitCodegen_CanFuseCmp(c, k) || _PyJitCodegen_CanFuseSameBool(c, k)) {
+        c->fuse_want = _PyJIT_NO_REF;
+        c->fused_value = k;
+        c->fused_cc = CC_E;
+        return 1;
+    }
+    int dst = def_reg(c, k);
+    x64_setcc(&c->a, CC_E, dst);
+    def_done(c, k, dst);
+    return 1;
+}
+
+#ifndef Py_GIL_DISABLED
+static int
+lower_call_dict_readable_unlocked(_PyJitCodegen *c, _PyJitRef k)
+{
+    int dst = def_reg(c, k);
+    x64_mov_imm(&c->a, dst, 1);
+    def_done(c, k, dst);
+    return 1;
+}
+
+static int
+lower_call_pair_idle(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    static_assert(SIZEOF_VOID_P > 4,
+                  "inline PairIdle assumes 64-bit PyObject ob_refcnt");
+    static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
+                  "inline PairIdle assumes 4-byte ob_refcnt");
+
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    load_into(c, R10, args[0]);
+    x64_load(&c->a, R10, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyObject, ob_refcnt), 4, 0);
+    x64_cmp_imm(&c->a, R10, 1);
+    _PyJitAsm_InvalidateCache(&c->a);
+
+    if (_PyJitCodegen_CanFuseCmp(c, k) || _PyJitCodegen_CanFuseSameBool(c, k)) {
+        c->fuse_want = _PyJIT_NO_REF;
+        c->fused_value = k;
+        c->fused_cc = CC_E;
+        return 1;
+    }
+    int dst = def_reg(c, k);
+    x64_setcc(&c->a, CC_E, dst);
+    def_done(c, k, dst);
+    return 1;
+}
+
+static int
+lower_call_exact_range_iter(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    static_assert(Py_TAG_REFCNT == 1,
+                  "inline ExactRangeIter assumes Py_TAG_REFCNT == 1");
+    static_assert(Py_INDEX_BASE == ((uintptr_t)1 << 48),
+                  "inline ExactRangeIter assumes Py_INDEX_BASE == 1 << 48");
+    static_assert(sizeof(((PyObject *)0)->ob_type) == 8,
+                  "inline ExactRangeIter assumes 8-byte ob_type");
+
+    /* v != 0 && v < Py_INDEX_BASE iff ((v - 1) >> 48) == 0.
+     * On failure, jump leaves ZF == 0 so CC_E is false on both paths. */
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    load_into(c, R10, args[0]);
+    x64_mov_rr(&c->a, R11, R10);
+    x64_sub_imm(&c->a, R11, 1);
+    x64_shr_imm(&c->a, R11, 48);
+    uint32_t not_obj = x64_jcc_short_fwd(&c->a, CC_NE);
+    x64_and_imm(&c->a, R10, ~(int32_t)Py_TAG_REFCNT);
+    x64_mov_imm(&c->a, R11, (int64_t)(uintptr_t)&PyRangeIter_Type);
+    x64_cmp_r_mem(&c->a, R11, R10, (int32_t)offsetof(PyObject, ob_type));
+    x64_patch_short_fwd(&c->a, not_obj);
+    _PyJitAsm_InvalidateCache(&c->a);
+
+    if (_PyJitCodegen_CanFuseCmp(c, k) || _PyJitCodegen_CanFuseSameBool(c, k)) {
+        c->fuse_want = _PyJIT_NO_REF;
+        c->fused_value = k;
+        c->fused_cc = CC_E;
+        return 1;
+    }
+    int dst = def_reg(c, k);
+    x64_setcc(&c->a, CC_E, dst);
+    def_done(c, k, dst);
+    return 1;
+}
+
+static int
+lower_call_val_from_object(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins)
+{
+    static_assert(SIZEOF_VOID_P > 4,
+                  "inline val.FromObject assumes 64-bit PyObject ob_refcnt");
+    static_assert(Py_TAG_REFCNT == 1,
+                  "inline val.FromObject assumes Py_TAG_REFCNT == 1");
+    static_assert(sizeof(((PyObject *)0)->ob_refcnt) == 4,
+                  "inline val.FromObject assumes 4-byte ob_refcnt");
+    static_assert(sizeof(((PyObject *)0)->ob_type) == 8,
+                  "inline val.FromObject assumes 8-byte ob_type");
+
+    const _PyJitRef *args = _PyJitIR_Operands(c->ir, ins);
+    int dst = (c->cur[k].where == _PyJIT_LOC_GPR) ? c->cur[k].reg : RAX;
+    int ret_r10 = _PyJitAsm_Label(&c->a);
+    int slow_call = _PyJitAsm_Label(&c->a);
+    int done = _PyJitAsm_Label(&c->a);
+
+    load_into(c, R10, args[0]);
+    x64_test_rr(&c->a, R10, R10);
+    x64_jcc(&c->a, CC_E, ret_r10);
+    x64_load(&c->a, R11, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyObject, ob_type), 8, 0);
+    x64_mov_imm(&c->a, RAX, (int64_t)(uintptr_t)&PyLong_Type);
+    x64_cmp_rr(&c->a, R11, RAX);
+    x64_jcc(&c->a, CC_E, slow_call);
+    x64_mov_imm(&c->a, RAX, (int64_t)(uintptr_t)&PyFloat_Type);
+    x64_cmp_rr(&c->a, R11, RAX);
+    x64_jcc(&c->a, CC_E, slow_call);
+
+    /* Non-int, non-float pointer borrow: tag bit 0 iff (int32_t)ob_refcnt < 0. */
+    x64_load(&c->a, R11, R10, NO_INDEX, 1,
+             (int32_t)offsetof(PyObject, ob_refcnt), 4, 0);
+    x64_shr_imm(&c->a, R11, 31);
+    x64_or_rr(&c->a, R10, R11);
+
+    _PyJitAsm_Bind(&c->a, ret_r10);
+    x64_mov_rr(&c->a, dst, R10);
+    x64_jmp(&c->a, done);
+
+    _PyJitAsm_Bind(&c->a, slow_call);
+    x64_mov_rr(&c->a, RDI, R10);
+    _PyJitTarget_CallDirectOrIndirect(c, _PyJit_Ops[ins->op].call);
+    if (dst != RAX) {
+        x64_mov_rr(&c->a, dst, RAX);
+    }
+
+    _PyJitAsm_Bind(&c->a, done);
+    if (c->cur[k].where != _PyJIT_LOC_GPR) {
+        _PyJitTarget_Move(c, c->cur[k], _PyJitLoc_Reg(_PyJIT_GPR, dst),
+                            _PyJIT_GPR);
+    }
+    _PyJitCodegen_Define(c, k);
+    _PyJitAsm_InvalidateCache(&c->a);
+    return 1;
+}
+#endif  /* !Py_GIL_DISABLED */
+
 int
 _PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins,
                           _PyJitInlineCallKind kind)
@@ -3254,11 +3417,23 @@ _PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins,
     switch (kind) {
         case _PyJIT_INLINE_CALL_ITER_BY_INDEX:
             return lower_call_iter_by_index(c, k, ins);
+        case _PyJIT_INLINE_CALL_ITER_SELF:
+            return lower_call_iter_self(c, k, ins);
 #ifdef _Py_COMPACT_ASCII_OBJECT
         case _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR:
             return lower_call_unicode_ascii_char(c, k, ins);
         case _PyJIT_INLINE_CALL_EQUAL_STRINGS:
             return lower_call_equal_strings(c, k, ins);
+#endif
+#ifndef Py_GIL_DISABLED
+        case _PyJIT_INLINE_CALL_DICT_READABLE_UNLOCKED:
+            return lower_call_dict_readable_unlocked(c, k);
+        case _PyJIT_INLINE_CALL_PAIR_IDLE:
+            return lower_call_pair_idle(c, k, ins);
+        case _PyJIT_INLINE_CALL_EXACT_RANGE_ITER:
+            return lower_call_exact_range_iter(c, k, ins);
+        case _PyJIT_INLINE_CALL_VAL_FROM_OBJECT:
+            return lower_call_val_from_object(c, k, ins);
 #endif
         default:
             return 0;

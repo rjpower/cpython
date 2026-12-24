@@ -593,6 +593,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
         mj_dom_collect_fc_edges(m, &dt, &fc);
     }
 
+    uint32_t orig_epoch = m->cfg_epoch;
     int any_changed = 0;
     int any_cross = 0;
     int cfg_changed = 0;
@@ -779,7 +780,7 @@ _PyMethodPass_DomOpt(MJMethod *m, MJPassCtx *ctx)
     if (any_changed || newly_allocated_epoch) {
         rc |= MJ_PASS_CHANGED_IR;
     }
-    if (cfg_changed) {
+    if (cfg_changed || m->cfg_epoch != orig_epoch) {
         rc |= MJ_PASS_CHANGED_CFG;
     }
     return rc;

@@ -436,6 +436,7 @@ mj_compact_is_removable(const _PyJitIR *ir, uint32_t k, void *ctx)
 int
 _PyMethodOpt_CompactBlockIR(_PyJitZone *zone, MJBlock *b)
 {
+    b->ir_dirty = 0;
     _PyJitIR *ir = b->ir;
     if (ir == NULL || ir->nins == 0 || ir->nhomes != 0 || ir->nreleases != 0) {
         return 0;
@@ -465,6 +466,9 @@ static void
 mj_compact_method_dead_ir(MJMethod *m)
 {
     for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+        if (!m->blocks[bi].ir_dirty) {
+            continue;
+        }
         (void)_PyMethodOpt_CompactBlockIR(&m->zone, &m->blocks[bi]);
     }
 }
@@ -521,9 +525,11 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         int cfg_mutated = (fp_after != fp_before || m->nblocks != nb_before ||
                            m->cfg_epoch != epoch_before);
         /* V49: a pass returning 0 (unchanged), omitting _PyJIT_PASS_F_MODIFIES_CFG,
-         * or claiming to preserve MJ_AN_DOM_* must not mutate the CFG or bump cfg_epoch. */
+         * omitting MJ_PASS_CHANGED_CFG, or claiming to preserve MJ_AN_DOM_*
+         * must not mutate the CFG or bump cfg_epoch. */
         assert(rc != 0 || !cfg_mutated);
         assert((desc->meta.flags & _PyJIT_PASS_F_MODIFIES_CFG) != 0 || !cfg_mutated);
+        assert((rc & MJ_PASS_CHANGED_CFG) != 0 || !cfg_mutated);
         assert(!(desc->meta.preserves & MJ_AN_DOM_ALL) || !cfg_mutated);
         unsigned changes = JIT_CHANGE_NONE;
         if (rc & MJ_PASS_CHANGED_IR) {
@@ -532,10 +538,13 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
         if ((rc & MJ_PASS_CHANGED_CFG) || cfg_mutated) {
             changes |= JIT_CHANGE_CFG;
         }
+        uint16_t ir_preserves_dbg = (uint16_t)(desc->meta.preserves |
+                                               MJ_AN_DOM_STRUCT |
+                                               MJ_AN_DOM_IDOM);
         uint16_t still_valid = cfg_mutated
             ? 0u
             : (uint16_t)(valid_before &
-                         ((rc == 0) ? MJ_AN_DOM_ALL : desc->meta.preserves));
+                         ((rc == 0) ? MJ_AN_DOM_ALL : ir_preserves_dbg));
         _PyJitPass_CheckPreservation(&desc->meta, changes, valid_before, still_valid);
 #endif
         if (rc > 0) {
@@ -555,15 +564,15 @@ _PyMethodJit_OptimizeCFG(MJMethod *m)
                 }
             }
             else {
-                ctx.valid_an &= desc->meta.preserves;
-                if (!(desc->meta.preserves & MJ_AN_DOM_STRUCT)) {
-                    if (desc->meta.bit != MJ_PASS_PEA) {
-                        mj_cfg_bump_epoch(m);
-                    }
-                }
-                else if (!(desc->meta.preserves & MJ_AN_DOM_SUMMARY)) {
-                    /* Structural CFG/IDOM stayed valid across an IR-only edit,
-                     * but instruction-sensitive summaries in an_cache are stale. */
+                /* IR-only edit (no CFG mutation): structural CFG and immediate
+                 * dominators remain valid (enforced by V49 mj_verify_dom_honesty),
+                 * while instruction-sensitive summaries become stale unless
+                 * explicitly preserved. */
+                uint16_t ir_preserves = (uint16_t)(desc->meta.preserves |
+                                                   MJ_AN_DOM_STRUCT |
+                                                   MJ_AN_DOM_IDOM);
+                ctx.valid_an &= ir_preserves;
+                if (!(ir_preserves & MJ_AN_DOM_SUMMARY)) {
                     m->an_cache.dom_flags &= ~(MJ_DOM_F_SUMMARY | MJ_DOM_F_COLD_REJOINS);
                 }
             }

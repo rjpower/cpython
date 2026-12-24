@@ -186,6 +186,7 @@ typedef struct {
     uint8_t has_body_gate;
     uint8_t has_viter_divert;    /* 1 => body-gate diversion routes through viter_divert_bid */
     uint8_t no_ext_entry;
+    uint8_t ir_dirty;            /* 1 => block IR created or mutated since last compaction */
     uint8_t loop_depth;
     int16_t loop_id;
     int32_t viter_divert_bid;    /* valid when has_viter_divert == 1 */

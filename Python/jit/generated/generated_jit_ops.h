@@ -802,6 +802,21 @@ enum {
 };
 PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];
 
+/* Generator-verified inline leaf-call lowering (Tools/cases_generator/rop_jit_ops.py) */
+typedef enum {
+    _PyJIT_INLINE_CALL_NONE = 0,
+    _PyJIT_INLINE_CALL_ITER_BY_INDEX = 1,
+    _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR = 2,
+    _PyJIT_INLINE_CALL_EQUAL_STRINGS = 3,
+    _PyJIT_INLINE_CALL_DICT_READABLE_UNLOCKED = 4,
+    _PyJIT_INLINE_CALL_PAIR_IDLE = 5,
+    _PyJIT_INLINE_CALL_EXACT_RANGE_ITER = 6,
+    _PyJIT_INLINE_CALL_ITER_SELF = 7,
+    _PyJIT_INLINE_CALL_VAL_FROM_OBJECT = 8,
+} _PyJitInlineCallKind;
+PyAPI_DATA(const uint8_t) _PyJit_OpInlineCall[_PyJIT_OP_COUNT];
+PyAPI_DATA(const uint8_t) _PyJit_OpInlineNoCall[_PyJIT_OP_COUNT];
+
 /* Stage-aware op legality table (3 bytes/op; Tools/cases_generator/rop_jit_ops.py) */
 typedef enum {
     _PyJIT_MODE_METHOD = 1u << 0,

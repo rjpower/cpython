@@ -1504,6 +1504,7 @@ _PyMethodJit_NewBlock(MJMethod *m, int32_t py_word, uint8_t is_cold)
     b->id = id;
     b->py_word = py_word;
     b->is_cold = is_cold;
+    b->ir_dirty = 1;
     b->label = -1;
     b->fast_ret_slot0 = -1;
     b->fast_ret_slot1 = -1;

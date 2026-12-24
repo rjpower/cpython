@@ -120,6 +120,7 @@ typedef enum {
 
 /* Loop-invariant code motion chain/use/guard/block caps (passes/licm.c). */
 #define MJ_LICM_MAX_CHAINS     24
+#define MJ_LICM_MAX_NODES      96
 #define MJ_LICM_MAX_USES       256
 #define MJ_LICM_MAX_FGUARDS    32
 #define MJ_LICM_MAX_DOM_BLKS   64

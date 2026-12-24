@@ -7,6 +7,7 @@
 #include "pycore_ceval.h"             // _PyEval_GetBuiltin()
 #include "pycore_critical_section.h"  // Py_BEGIN_CRITICAL_SECTION()
 #include "pycore_dict.h"              // PyDict_GetValue()
+#include "pycore_finalizer_queue.h"   // _PyFinalizerQueue_DrainPending(), _PyValue_XCloseDraining()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"              // _PyLong_GetZero()
 #include "pycore_long_value.h"        // _PyValue_AsLong()
@@ -389,7 +390,7 @@ pairwise_next_value(PyObject *op)
         PyValue prev = po->old;
         po->old = first.value;
         _PyValue_CheckHome(po->old);
-        PyValue_XCLOSE(prev);
+        _PyValue_XCloseDraining(prev);
         it = po->it;
         if (it == NULL) {
             PyValue_CLEAR(po->old);
@@ -579,8 +580,8 @@ groupby_step(groupbyobject *gbo)
     gbo->currkey = newkey;
     _PyValue_CheckHome(gbo->currvalue);
     _PyValue_CheckHome(gbo->currkey);
-    PyValue_XCLOSE(oldkey);
-    PyValue_XCLOSE(oldvalue);
+    _PyValue_XCloseDraining(oldkey);
+    _PyValue_XCloseDraining(oldvalue);
     return PYGEN_NEXT;
 }
 
@@ -605,8 +606,8 @@ groupby_next(PyObject *op)
             PyValue tgtkey = PyValue_DUP(gbo->tgtkey);
             PyValue currkey = PyValue_DUP(gbo->currkey);
             int rcmp = _PyValue_RichCompareBool(tgtkey, currkey, Py_EQ);
-            PyValue_CLOSE(tgtkey);
-            PyValue_CLOSE(currkey);
+            _PyValue_XCloseDraining(tgtkey);
+            _PyValue_XCloseDraining(currkey);
 
             if (rcmp == -1)
                 return NULL;
@@ -729,6 +730,8 @@ _grouper_next_value(PyObject *op)
         int status = groupby_step(gbo);
         if (status != PYGEN_NEXT)
             return (_PyStatusValue){status, PyValue_NULL};
+        if (gbo->currgrouper != igo || PyValue_IsNull(gbo->currkey))
+            return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
 
     assert(!PyValue_IsNull(gbo->currkey));
@@ -1029,13 +1032,14 @@ tee_next_value(PyObject *op)
 #ifndef Py_GIL_DISABLED
     /* The GIL already serializes access, so keep the simple path without the
        snapshot and revalidation that the free-threaded build needs. */
-    if (to->index >= LINKCELLS) {
+    while (to->index >= LINKCELLS) {
         PyObject *link = teedataobject_jumplink(to->state, to->dataobj);
         if (link == NULL) {
             return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
         }
         Py_SETREF(to->dataobj, (teedataobject *)link);
         to->index = 0;
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     }
     value = teedataobject_getitem(to->dataobj, to->index);
     if (value.status != PYGEN_NEXT) {
@@ -1083,6 +1087,7 @@ tee_next_value(PyObject *op)
         Py_END_CRITICAL_SECTION();
         Py_XDECREF(link);
         Py_DECREF(dataobj);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     }
 #endif
 }
@@ -1499,12 +1504,12 @@ dropwhile_next_value(PyObject *op)
             return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
         }
         int ok = _PyValue_IsTrue(good);
-        PyValue_CLOSE(good);
+        _PyValue_XCloseDraining(good);
         if (ok == 0) {
             lz->start = 1;
             return item;
         }
-        PyValue_CLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
         if (ok < 0)
             return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
@@ -1798,8 +1803,12 @@ islice_next_value(PyObject *op)
             Py_CLEAR(lz->it);
             return skipped;
         }
-        PyValue_CLOSE(skipped.value);
+        _PyValue_XCloseDraining(skipped.value);
         lz->cnt++;
+        it = lz->it;
+        if (it == NULL) {
+            return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
+        }
     }
     if (stop != -1 && lz->cnt >= stop) {
         Py_CLEAR(lz->it);
@@ -1936,7 +1945,7 @@ starmap_next_value(PyObject *op)
     }
 
     PyObject *args = _PyValue_SequenceTuple(step.value);
-    PyValue_CLOSE(step.value);
+    _PyValue_XCloseDraining(step.value);
     if (args == NULL) {
         return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
@@ -2077,11 +2086,16 @@ chain_next_lock_held(chainobject *lz)
                 Py_CLEAR(lz->source);
                 return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
             }
-            lz->active = _PyValue_GetIter(source.value);
-            PyValue_CLOSE(source.value);
-            if (lz->active == NULL) {
+            PyObject *active = _PyValue_GetIter(source.value);
+            if (active == NULL) {
+                PyValue_CLOSE(source.value);
                 Py_CLEAR(lz->source);
                 return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
+            }
+            Py_XSETREF(lz->active, active);
+            _PyValue_XCloseDraining(source.value);
+            if (lz->active == NULL) {
+                continue;
             }
         }
 
@@ -2091,6 +2105,7 @@ chain_next_lock_held(chainobject *lz)
         }
         PyValue_XCLOSE(item.value);
         Py_CLEAR(lz->active);
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     }
     return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
 }
@@ -3435,10 +3450,10 @@ compress_next_value(PyObject *op)
         }
 
         int ok = _PyValue_IsTrue(selector.value);
-        PyValue_CLOSE(selector.value);
+        _PyValue_XCloseDraining(selector.value);
         if (ok > 0)
             return datum;
-        PyValue_CLOSE(datum.value);
+        _PyValue_XCloseDraining(datum.value);
         if (ok < 0)
             return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
@@ -3561,11 +3576,11 @@ filterfalse_next_value(PyObject *op)
                 return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
             }
             ok = _PyValue_IsTrue(good);
-            PyValue_CLOSE(good);
+            _PyValue_XCloseDraining(good);
         }
         if (ok == 0)
             return item;
-        PyValue_CLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
         if (ok < 0)
             return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
@@ -4123,6 +4138,10 @@ zip_longest_item(ziplongestobject *lz, Py_ssize_t i)
     }
     _PyTuple_CAST(lz->ittuple)->ob_item[i] = PyValue_NULL;
     Py_DECREF(it);
+    /* Drain queued finalizers from the exhausted iterator (e.g. sequence or
+     * element __del__ from list/tuple_iterator exhaustion) before advancing
+     * subsequent iterators. */
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     return (_PyStatusValue){PYGEN_NEXT, PyValue_DUP(lz->fillvalue)};
 }
 
@@ -4150,7 +4169,7 @@ zip_longest_next_lock_held(ziplongestobject *lz)
             olditem = _PyTuple_CAST(result)->ob_item[i];
             _PyTuple_CAST(result)->ob_item[i] = item.value;
             _PyValue_CheckHome(_PyTuple_CAST(result)->ob_item[i]);
-            PyValue_CLOSE(olditem);
+            _PyValue_XCloseDraining(olditem);
         }
         // bpo-42536: The GC may have untracked this result tuple. Since we're
         // recycling it, make sure it's tracked again:

@@ -566,5 +566,85 @@ extern PyValue _PyMethodRuntime_ViterMaterializeSlice(PyValueBorrow seq_v,
                                                       PyObject *kwnames);
 #endif
 
+/* Pit-of-success epilogue for Method-JIT lowerers: retire spent temporary
+ * operands (clear + draining close) BEFORE loading old dst_slot, publishing
+ * `res`, and closing old dst_slot.  Guarantees spent-operand destructors
+ * observe the caller's pre-op dst_slot value and never hold a stale old_dst
+ * if a finalizer mutates frame locals.
+ *
+ * `close_slots[0..nclose-1]` are taken/cleared and closed in order (duplicates
+ * and negative entries skipped).  `clear_only_slots[0..nclear-1]` are known
+ * uncounted (e.g., guarded inline int/float) and only cleared to 0. */
+static inline void
+mj_lower_retire_then_publish(MJBlockEmit *be,
+                             const int *close_slots, int nclose,
+                             const int *clear_only_slots, int nclear,
+                             int dst_slot, _PyJitRef res)
+{
+    _PyJitRef zword = _PyMethodJit_BeConst(be, _PyJIT_REP_WORD, 0);
+    _PyJitRef taken[8];
+    int ntaken = 0;
+    int seen[16];
+    int nseen = 0;
+    int dst_cleared = 0;
+    assert(nclose >= 0 && nclose <= 8 && nclear >= 0 && nclose + nclear <= 16);
+
+    for (int i = 0; i < nclose; i++) {
+        int s = close_slots[i];
+        if (s < 0) {
+            continue;
+        }
+        int dup = 0;
+        for (int j = 0; j < nseen; j++) {
+            if (seen[j] == s) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        seen[nseen++] = s;
+        taken[ntaken++] = _PyMethodJit_BeLoadHome(be, s);
+        _PyMethodJit_BeStoreHome(be, s, zword);
+        if (s == dst_slot) {
+            dst_cleared = 1;
+        }
+    }
+    for (int i = 0; i < nclear; i++) {
+        int s = clear_only_slots[i];
+        if (s < 0) {
+            continue;
+        }
+        int dup = 0;
+        for (int j = 0; j < nseen; j++) {
+            if (seen[j] == s) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) {
+            continue;
+        }
+        seen[nseen++] = s;
+        if (s != dst_slot) {
+            _PyMethodJit_BeStoreHome(be, s, zword);
+        }
+        else {
+            dst_cleared = 1;
+        }
+    }
+    for (int i = 0; i < ntaken; i++) {
+        _PyMethodJit_BeClose(be, taken[i]);
+    }
+    _PyJitRef old_dst = dst_cleared
+        ? _PyJIT_NO_REF
+        : _PyMethodJit_BeLoadHome(be, dst_slot);
+    _PyMethodJit_BeStoreHome(be, dst_slot, res);
+    if (old_dst != _PyJIT_NO_REF) {
+        _PyMethodJit_BeClose(be, old_dst);
+    }
+}
+
 #endif  /* _PY_JIT_SUPPORTED */
 #endif /* !Py_JIT_METHOD_LOWER_LOWER_H */

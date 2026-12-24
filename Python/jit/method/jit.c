@@ -242,10 +242,30 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
         child = _PyFrame_Materialize(
             tstate, caller, func_val, callee_exec);
         caller->instr_ptr = caller->ir_words + call_w;
-        caller->return_slot = (flags & MJ_MAT_F_IS_INIT)
+        int use_completion = (flags & MJ_MAT_F_IS_INIT) != 0;
+        if (use_completion) {
+            typedef int (*_PyRopCompletionFn)(
+                PyThreadState *, _PyInterpreterFrame *, _PyIRWord *, PyValue);
+            extern const _PyRopCompletionFn _PyRop_Completions[];
+            _PyIRWord cword = FT_ATOMIC_LOAD_UINT64_RELAXED(caller->ir_words[call_w]);
+            int ch = IR_HANDLER(cword);
+            if (ch < ROP_FIRST_HANDLER ||
+                _PyRop_Completions[ch - ROP_FIRST_HANDLER] == NULL)
+            {
+                /* Pre-completion fallback (e.g. GetAttr.Property before its
+                 * completion arm is merged): retire caller's kept non-local
+                 * receiver home directly and return to ret_w. */
+                if ((cword & IR_F_LOCAL_B) == 0) {
+                    PyValue *pslots = _PyFrame_Slots(caller);
+                    PyValue_XCLOSE(_PyFrame_TakeHome(caller, &pslots[IR_B(cword)]));
+                }
+                use_completion = 0;
+            }
+        }
+        caller->return_slot = use_completion
             ? (uint16_t)_PyFrame_DiscardSlot(caller)
             : return_slot;
-        caller->return_pc = (flags & MJ_MAT_F_IS_INIT)
+        caller->return_pc = use_completion
             ? IR_COMPLETE_HEAD
             : (caller->ir_words + ret_w);
 
@@ -256,6 +276,14 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
         for (int s = 0; s < nslots; s++) {
             if (s >= cfirst && s < cend) {
                 continue;
+            }
+            if (!PyValue_IsNull(cslots[s])) {
+                /* _PyFrame_Materialize() -> _PyFrame_CopyFreeVars() XDUP'd each
+                 * closure cell into cslots[], while vframe[2 + s] already holds
+                 * the inlined frame's own reference (or NULL if already closed
+                 * on return).  child->f_funcobj->func_closure keeps each cell
+                 * alive (rc >= 2), so closing the duplicate cannot deallocate. */
+                PyValue_CLOSE(cslots[s]);
             }
             cslots[s] = _PyValue_FromTransferWord(vframe[2 + s]);
         }

@@ -613,6 +613,15 @@ _PyMethodTarget_PatchDirectCall(uint8_t *call_at, const void *dest)
     return _PyJitMemory_Patch(call_at + 1, &rel, sizeof(rel));
 }
 
+static PyValue
+mj_fast_box_tuple2_after_drain(PyThreadState *tstate, PyValue v0, PyValue v1)
+{
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
+        _PyJit_DrainFinalizers(tstate);
+    }
+    return _PyMethodJit_BoxTuple2(tstate, v0, v1);
+}
+
 static void
 mj_fast_deliver_and_close(PyThreadState *tstate,
                           _PyInterpreterFrame *frame,
@@ -3350,6 +3359,7 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                       (int32_t)sizeof(_PyCodeExec);
     for (uint32_t i = 0; i < tramps->nfast_stubs && !c->a.failed; i++) {
         const MJFastCallStub *st = &tramps->fast_stubs[i];
+        int drain1_lbl = _PyJitAsm_Label(&c->a);
         if (st->reload_lbl >= 0) {
             _PyJitAsm_Bind(&c->a, st->reload_lbl);
             _PyMethodTarget_ReloadPinnedLocals(c, m);
@@ -3385,7 +3395,7 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
                 value_arg(gpr_loc(RDX)),
             };
             _PyTraceCallLayout layout;
-            (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_BoxTuple2,
+            (void)_PyJitCodegen_Call(c, (const void *)mj_fast_box_tuple2_after_drain,
                                        &_PyMethodTarget_BoxTuple2Sig, args, NULL, &layout);
             if (m->npinned_locals > 0) {
                 _PyMethodTarget_ReloadPinnedLocals(c, m);
@@ -3395,13 +3405,9 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             mov_word_idx(&c->a, R10, st->ret_w);
             x64_jmp(&c->a, tramps->tramp_raise_word);
             x64_patch_short_fwd(&c->a, ok_box);
-            int32_t off0 = (int32_t)(offsetof(_PyInterpreterFrame, slots) +
-                                     sizeof(PyValue) * (size_t)st->dst_slot);
-            x64_store(&c->a, RAX, MJ_PIN_FRAME, NO_INDEX, 1, off0, 8);
             tramps->used |= MJ_TRAMP_FAST_DRAIN | MJ_TRAMP_INTERPRET;
-            mov_word_idx(&c->a, R10, st->ret_w);
-            x64_call_rel32_label(&c->a, tramps->tramp_fast_drain);
-            x64_jmp(&c->a, m->blocks[st->ret1_bid].label);
+            x64_mov_rr(&c->a, R8, RAX);
+            x64_jmp(&c->a, drain1_lbl);
         }
         _PyJitAsm_Bind(&c->a, st->fallback_lbl);
         x64_store_imm32(&c->a, (int32_t)st->dst_slot, MJ_PIN_FRAME, NO_INDEX, 1,
@@ -3412,7 +3418,6 @@ emit_fast_call_and_drain_stubs(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         x64_jmp(&c->a, tramps->tramp_dispatch);
 
         _PyJitAsm_Bind(&c->a, st->bail_lbl);
-        int drain1_lbl = _PyJitAsm_Label(&c->a);
         x64_cmp_r_imm(&c->a, RDX, 4, MJ_BAIL_FAST_DRAIN_1);
         x64_jcc(&c->a, CC_E, drain1_lbl);
         if (st->box_t2_lbl >= 0) {

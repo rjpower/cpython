@@ -230,29 +230,42 @@ _PyMethodSpecial_ExpandBinaryGeneric(MJMethod *m, uint32_t w, int is_add, int32_
     lb->u.cases.second_slot[0] = -1;
     lb->u.cases.second_slot[1] = -1;
 
-    /* Result: take temp operands, publish dst, close taken temps + old dst */
+    /* Result: take and close temp operands (rhs, lhs) BEFORE publishing
+     * dst_slot and closing old_dst, matching Add.Generic / Binary.Generic. */
     _PyMethodJit_BeInit(&be, m, result_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyJitRef res = mj_load_tpl(&be, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
     _PyJitRef zword = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
-    _PyJitRef taken_x = _PyJIT_NO_REF;
+    mj_store_tpl(&be, JIT_TPL_SLOT(0), zword);
     _PyJitRef taken_y = _PyJIT_NO_REF;
-    if (!x_local) {
-        taken_x = _PyMethodJit_BeLoadHome(&be, x_slot);
-        _PyMethodJit_BeStoreHome(&be, x_slot, zword);
-    }
-    if (!y_local && (x_local || y_slot != x_slot)) {
+    _PyJitRef taken_x = _PyJIT_NO_REF;
+    int dst_in_closes = 0;
+    if (!y_local) {
         taken_y = _PyMethodJit_BeLoadHome(&be, y_slot);
         _PyMethodJit_BeStoreHome(&be, y_slot, zword);
+        if (y_slot == dst_slot) {
+            dst_in_closes = 1;
+        }
     }
-    _PyJitRef old_dst = _PyMethodJit_BeLoadHome(&be, dst_slot);
-    _PyMethodJit_BeStoreHome(&be, dst_slot, res);
+    if (!x_local && (y_local || x_slot != y_slot)) {
+        taken_x = _PyMethodJit_BeLoadHome(&be, x_slot);
+        _PyMethodJit_BeStoreHome(&be, x_slot, zword);
+        if (x_slot == dst_slot) {
+            dst_in_closes = 1;
+        }
+    }
     if (taken_y != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(&be, taken_y);
     }
     if (taken_x != _PyJIT_NO_REF) {
         _PyMethodJit_BeClose(&be, taken_x);
     }
-    _PyMethodJit_BeClose(&be, old_dst);
+    _PyJitRef old_dst = dst_in_closes
+        ? _PyJIT_NO_REF
+        : _PyMethodJit_BeLoadHome(&be, dst_slot);
+    _PyMethodJit_BeStoreHome(&be, dst_slot, res);
+    if (old_dst != _PyJIT_NO_REF) {
+        _PyMethodJit_BeClose(&be, old_dst);
+    }
     be_block(&be)->term = MJ_TERM_JUMP;
     be_block(&be)->succ[0] = next_bid;
 

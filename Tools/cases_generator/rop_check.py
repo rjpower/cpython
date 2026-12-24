@@ -661,6 +661,7 @@ def check(files: Iterable[SourceFile]) -> Program:
             check_fact_decl(c, d)
     resolve_frequencies(c)
     check_macro_case_trails(c)
+    check_publish_retire_parity(c)
     return Program(c.files, dict(c.enums), dict(c.families), dict(c.points),
                    dict(c.arms), dict(c.macros), dict(c.externs), dict(c.graphs),
                    dict(c.encodings),
@@ -4158,6 +4159,129 @@ def check_macro_case_trails(c: Checker) -> None:
                              f"case(s) {sorted(rc)} while bypassing trail-recorded branch(es) "
                              f"{bypassed}; make the branch non-cold and trail-recorded or route "
                              "to a cold case")
+
+
+def _pre_publish_closed_operands(block: Block, pub: Publish) -> tuple[str, ...]:
+    """Return the ordered tuple of spent source operands explicitly taken with
+    `own.Take` and closed with `own.Close` in `block` before `pub`."""
+    taken: dict[str, str] = {}
+    closed: list[str] = []
+    for st in flat_stmts(block.stmts):
+        if st is pub:
+            break
+        if (isinstance(st, Let) and isinstance(st.value, Call)
+                and st.value.callee in TAKES and st.value.args
+                and isinstance(st.value.args[0], Name)):
+            taken[st.name] = st.value.args[0].name
+        elif (isinstance(st, Let) and isinstance(st.value, Call)
+              and st.value.callee == "own.Close"
+              and st.value.args and isinstance(st.value.args[0], Name)):
+            operand = taken.get(st.value.args[0].name)
+            if operand is not None:
+                closed.append(operand)
+    return tuple(closed)
+
+
+def _block_runs_python_reachable(c: Checker, a: Arm, target_label: str) -> bool:
+    """Whether `target_label` in arm `a` is reachable from a CallTerm whose
+    callee declares Effect.runs_python."""
+    blocks = {b.label: b for b in a.graph.blocks}
+    py_roots: list[str] = []
+    for b in a.graph.blocks:
+        if isinstance(b.term, CallTerm):
+            callee = c.externs.get(b.term.callee) or c.macros.get(b.term.callee)
+            if callee is not None and any(
+                e.effect is Effect.runs_python for e in callee.contract.effects
+            ):
+                for edge in term_edges(b.term):
+                    if edge.target is not None:
+                        py_roots.append(edge.target.label)
+    for root in py_roots:
+        if target_label in _reachable_blocks(blocks, root):
+            return True
+    return False
+
+
+PUBLISH_RETIRE_PARITY_FAMILIES = ("Add", "Binary", "GetItem")
+
+
+def check_publish_retire_parity(c: Checker) -> None:
+    """Enforce specialization-flip parity for Add, Binary, and GetItem:
+    whenever the Generic arm closes spent operands before `frame.Publish`,
+    every protocol/completion arm in the family must close those same operands
+    in the same order before `frame.Publish`, and no frame-entry arm may
+    `own.Take` them before `frame.Enter`."""
+    for fam_name in PUBLISH_RETIRE_PARITY_FAMILIES:
+        generic = c.arms.get(f"{fam_name}.Generic")
+        if generic is None:
+            continue
+        generic_orders: list[tuple[str, ...]] = []
+        for b in generic.graph.blocks:
+            for st in flat_stmts(b.stmts):
+                if isinstance(st, Publish):
+                    order = _pre_publish_closed_operands(b, st)
+                    if order:
+                        generic_orders.append(order)
+        if not generic_orders:
+            continue
+        expected = generic_orders[0]
+        if any(o != expected for o in generic_orders[1:]):
+            c.report(generic.span, generic.name,
+                     f"publish-retire parity: inconsistent pre-publish close "
+                     f"orders across {generic.name}: {generic_orders}")
+            continue
+        expected_set = set(expected)
+
+        family_arms = [
+            a for tbl in (c.arms, c.completions)
+            for a in tbl.values()
+            if a.family == fam_name and a.locals is None
+        ]
+        for a in family_arms:
+            # Rule A: Frame-entry arms must not own.Take pre-closed operands
+            # before frame.Enter (their completion arm closes them before Publish).
+            blocks = {b.label: b for b in a.graph.blocks}
+            for b in a.graph.blocks:
+                if isinstance(b.term, Exit) and b.term.kind == "enter":
+                    for st in flat_stmts(b.stmts):
+                        if (isinstance(st, Let) and isinstance(st.value, Call)
+                                and st.value.callee in TAKES and st.value.args
+                                and isinstance(st.value.args[0], Name)
+                                and st.value.args[0].name in expected_set):
+                            c.report(st.value.span, a.name,
+                                     f"publish-retire parity: {a.name} takes "
+                                     f"'{st.value.args[0].name}' before frame.Enter; "
+                                     f"keep {list(expected)} until completion so they "
+                                     f"close before frame.Publish as in {generic.name}")
+                    if b.term.complete is None:
+                        c.report(b.term.span, a.name,
+                                 f"publish-retire parity: {a.name} enters without a "
+                                 f"completion arm to close {list(expected)} before "
+                                 "frame.Publish")
+
+            # Rule B: Protocol and completion arms must close expected operands
+            # in exact order before frame.Publish rather than retiring them after.
+            runs_python = any(
+                e.effect is Effect.runs_python for e in a.contract.effects
+            )
+            if not runs_python or a.entry is not None:
+                continue
+            for b in a.graph.blocks:
+                for st in flat_stmts(b.stmts):
+                    if not isinstance(st, Publish):
+                        continue
+                    spent = {d.subject for d in st.debts if d.kind is DebtKind.spent}
+                    if not expected_set.issubset(spent):
+                        continue
+                    if a.completion is None and not _block_runs_python_reachable(c, a, b.label):
+                        continue
+                    actual = _pre_publish_closed_operands(b, st)
+                    if actual != expected:
+                        c.report(st.span, a.name,
+                                 f"publish-retire parity: {a.name} ^{b.label} closes "
+                                 f"{list(actual)} before frame.Publish, but "
+                                 f"{generic.name} closes {list(expected)} before "
+                                 "frame.Publish")
 
 
 def check_macro_recursion(c: Checker) -> None:

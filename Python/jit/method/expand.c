@@ -5962,6 +5962,24 @@ expand_all_shared_yield_groups(MJMethod *m, uint32_t n_hot_yields,
  * for normal PyAsyncGenASend exhaustion directly to EndAsyncFor's successor
  * (`handler_w + 1`), bypassing exit_raise / _PyEval_ProcessError / rejoin.
  * Returns 1 if expanded, 0 to fall back to generic template expansion, -1 on OOM. */
+static void
+emit_tag_index_branch(MJMethod *m, int32_t bid, uint32_t w,
+                      uint16_t tag_tpl, int64_t tag_idx,
+                      int32_t true_bid, int32_t false_bid)
+{
+    MJBlockEmit be;
+    _PyMethodJit_BeInit(&be, m, bid, w, MJ_FRAME_LIVE, NULL);
+    _PyJitRef tag = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
+    _PyJitRef eq = _PyMethodJit_BeEmitBinop(
+        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag,
+        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD,
+                             (int64_t)PyValue_TagIndex(tag_idx).bits));
+    be_block(&be)->term = MJ_TERM_BRANCH;
+    be_block(&be)->u.branch.cond = eq;
+    be_block(&be)->succ[0] = true_bid;
+    be_block(&be)->succ[1] = false_bid;
+}
+
 static int
 try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
 {
@@ -6142,81 +6160,16 @@ try_expand_send_async_gen(MJMethod *m, uint32_t w, MJBlockEmit *ebb_be)
     eb->u.cases.second_slot[0] = -1;
     eb->u.cases.second_slot[1] = -1;
 
-    /* ok_bid: status == 0 -> done_bid, else chk_exh_bid */
-    MJBlockEmit be;
-    _PyMethodJit_BeInit(&be, m, ok_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag0 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_done = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag0,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(0).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_done;
-    be_block(&be)->succ[0] = done_bid;
-    be_block(&be)->succ[1] = chk_exh_bid;
-
-    /* chk_exh_bid: status == 2 -> exhaust_bid (direct 3rd edge!), else chk_yld_bid */
-    _PyMethodJit_BeInit(&be, m, chk_exh_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag2 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_exh = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag2,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(2).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_exh;
-    be_block(&be)->succ[0] = exhaust_bid;
-    be_block(&be)->succ[1] = chk_yld_bid;
-
-    /* chk_yld_bid: status == 1 -> next_bid, else cold observer-fence dispatch */
-    _PyMethodJit_BeInit(&be, m, chk_yld_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag1 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_yld = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag1,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(1).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_yld;
-    be_block(&be)->succ[0] = next_bid;
-    be_block(&be)->succ[1] = obs_bid;
-
-    /* obs_bid (cold): 3 -> obs_exh_bid, 4 -> obs_done_bid, 5 -> obs_next_bid,
-     * 6 -> obs_redir_bid, 7 -> obs_err_bid */
-    _PyMethodJit_BeInit(&be, m, obs_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag3 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_obs_exh = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag3,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(3).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_obs_exh;
-    be_block(&be)->succ[0] = obs_exh_bid;
-    be_block(&be)->succ[1] = obs_done_chk_bid;
-
-    _PyMethodJit_BeInit(&be, m, obs_done_chk_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag4 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_obs_done = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag4,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(4).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_obs_done;
-    be_block(&be)->succ[0] = obs_done_bid;
-    be_block(&be)->succ[1] = obs_next_chk_bid;
-
-    _PyMethodJit_BeInit(&be, m, obs_next_chk_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag5 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_obs_next = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag5,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(5).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_obs_next;
-    be_block(&be)->succ[0] = obs_next_bid;
-    be_block(&be)->succ[1] = obs_redir_chk_bid;
-
-    _PyMethodJit_BeInit(&be, m, obs_redir_chk_bid, w, MJ_FRAME_LIVE, NULL);
-    _PyJitRef tag6 = _PyMethodJit_BeLoadTpl(&be, tag_tpl, _PyJIT_REP_WORD);
-    _PyJitRef is_obs_redir = _PyMethodJit_BeEmitBinop(
-        &be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL, tag6,
-        _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, (int64_t)PyValue_TagIndex(6).bits));
-    be_block(&be)->term = MJ_TERM_BRANCH;
-    be_block(&be)->u.branch.cond = is_obs_redir;
-    be_block(&be)->succ[0] = obs_redir_bid;
-    be_block(&be)->succ[1] = obs_err_bid;
+    /* Status dispatch: 0 -> done_bid, 2 -> exhaust_bid, 1 -> next_bid,
+     * cold obs: 3 -> obs_exh_bid, 4 -> obs_done_bid, 5 -> obs_next_bid,
+     * 6 -> obs_redir_bid, 7 -> obs_err_bid. */
+    emit_tag_index_branch(m, ok_bid, w, tag_tpl, 0, done_bid, chk_exh_bid);
+    emit_tag_index_branch(m, chk_exh_bid, w, tag_tpl, 2, exhaust_bid, chk_yld_bid);
+    emit_tag_index_branch(m, chk_yld_bid, w, tag_tpl, 1, next_bid, obs_bid);
+    emit_tag_index_branch(m, obs_bid, w, tag_tpl, 3, obs_exh_bid, obs_done_chk_bid);
+    emit_tag_index_branch(m, obs_done_chk_bid, w, tag_tpl, 4, obs_done_bid, obs_next_chk_bid);
+    emit_tag_index_branch(m, obs_next_chk_bid, w, tag_tpl, 5, obs_next_bid, obs_redir_chk_bid);
+    emit_tag_index_branch(m, obs_redir_chk_bid, w, tag_tpl, 6, obs_redir_bid, obs_err_bid);
 
     m->blocks[obs_redir_bid].term = MJ_TERM_EXIT_REDIRECT;
 

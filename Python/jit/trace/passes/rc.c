@@ -176,9 +176,13 @@ borrow_holds(_PyTracePass *p, const _PyTraceWrites *writes, const uint32_t *reti
             return 1;
         }
         if (ins->rep == _PyJIT_REP_WORD && ins->own == _PyJIT_OWN_OWNED) {
-            /* A replaced value is nothing a later instruction takes */
-            if (_PyTraceRw_Resolve(p, v) != v) {
-                return 1;
+            /* A cancelled/replaced owner (e.g. an erased own.Dup rewritten to
+             * its source) no longer holds a count of its own; continue walking
+             * the replacement's keeper chain instead. */
+            _PyJitRef resolved = _PyTraceRw_Resolve(p, v);
+            if (resolved != v) {
+                v = resolved;
+                continue;
             }
             _PyTraceUsesOf it;
             _PyTraceUseOf u;

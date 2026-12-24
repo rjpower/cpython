@@ -8,12 +8,32 @@
  */
 
 #include "Python.h"
+#include "pycore_ir.h"              // _PyCodeIR
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "jit_loc.h"
 
 #ifdef _PY_JIT_SUPPORTED
 
 #include <string.h>
+
+#ifndef NDEBUG
+static inline void
+loc_assert_word_bounds(const JitLocTable *tab, const JitLocEntry *entry)
+{
+    if (tab == NULL || entry == NULL ||
+        entry->kind != (uint8_t)JIT_LOC_BODY ||
+        entry->cw == JIT_LOC_NO_CW ||
+        entry->code >= tab->ncodes ||
+        tab->codes[entry->code] == NULL)
+    {
+        return;
+    }
+    const PyCodeObject *co = (const PyCodeObject *)tab->codes[entry->code];
+    if (co->_co_ir != NULL) {
+        assert(entry->cw < co->_co_ir->nwords);
+    }
+}
+#endif
 
 static inline int
 loc_entry_equal(const JitLocEntry *a, const JitLocEntry *b)
@@ -153,6 +173,9 @@ _PyJitLocCursor_Init(JitLocCursor *c, JitLocTable *tab,
         .flags = 0,
     };
     c->id = JIT_LOC_NONE;
+#ifndef NDEBUG
+    loc_assert_word_bounds(c->tab, &c->cur);
+#endif
 }
 
 void
@@ -164,6 +187,9 @@ _PyJitLoc_SetWord(JitLocCursor *c, uint32_t cw)
         c->cur.tpl == JIT_LOC_NO_TPL &&
         c->cur.macro == 0)
     {
+#ifndef NDEBUG
+        loc_assert_word_bounds(c->tab, &c->cur);
+#endif
         return;
     }
     c->cur.cw = cw;
@@ -172,6 +198,9 @@ _PyJitLoc_SetWord(JitLocCursor *c, uint32_t cw)
     c->cur.macro = 0;
     c->cur.kind = (uint8_t)JIT_LOC_BODY;
     c->id = JIT_LOC_NONE;
+#ifndef NDEBUG
+    loc_assert_word_bounds(c->tab, &c->cur);
+#endif
 }
 
 void
@@ -183,6 +212,9 @@ _PyJitLoc_SetEntry(JitLocCursor *c, uint32_t cw, uint32_t aux, uint16_t tpl)
         c->cur.macro == 0 &&
         c->cur.kind == (uint8_t)JIT_LOC_BODY)
     {
+#ifndef NDEBUG
+        loc_assert_word_bounds(c->tab, &c->cur);
+#endif
         return;
     }
     c->cur.cw = cw;
@@ -191,6 +223,9 @@ _PyJitLoc_SetEntry(JitLocCursor *c, uint32_t cw, uint32_t aux, uint16_t tpl)
     c->cur.macro = 0;
     c->cur.kind = (uint8_t)JIT_LOC_BODY;
     c->id = JIT_LOC_NONE;
+#ifndef NDEBUG
+    loc_assert_word_bounds(c->tab, &c->cur);
+#endif
 }
 
 void
@@ -250,6 +285,9 @@ _PyJitLoc_PushInline(JitLocCursor *c, uint16_t callee_code, uint32_t callee_cw)
         .flags = 0,
     };
     c->id = JIT_LOC_NONE;
+#ifndef NDEBUG
+    loc_assert_word_bounds(c->tab, &c->cur);
+#endif
     return saved;
 }
 
@@ -259,6 +297,9 @@ _PyJitLoc_Id(JitLocCursor *c)
     if (c == NULL || c->tab == NULL || c->tab->error) {
         return JIT_LOC_NONE;
     }
+#ifndef NDEBUG
+    loc_assert_word_bounds(c->tab, &c->cur);
+#endif
     if (c->id != JIT_LOC_NONE) {
         return c->id;
     }

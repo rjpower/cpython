@@ -11,6 +11,7 @@
 #include "pycore_long.h"          // _PyLong_FromUnsignedChar()
 #include "pycore_long_value.h"    // _PyValue_AsLongAndOverflow()
 #include "pycore_pyatomic_ft_wrappers.h"
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining(), _PyObject_XDecRefDraining()
 #include "pycore_value_call.h"     // _PyValue_VectorcallThunk()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_ops.h"     // _PyValue_AsSsize_t()
@@ -2412,12 +2413,12 @@ bytearray_extend_impl(PyByteArrayObject *self,
                 PyErr_Format(PyExc_TypeError,
                              "expected iterable of integers; got: 'str'");
             }
-            Py_DECREF(item);
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(item);
+            _PyObject_DecRefDraining(it);
             Py_DECREF(bytearray_obj);
             return PyValue_NULL;
         }
-        Py_DECREF(item);
+        _PyObject_DecRefDraining(item);
 
         if (len >= buf_size) {
             Py_ssize_t addition;
@@ -2442,7 +2443,7 @@ bytearray_extend_impl(PyByteArrayObject *self,
         }
         buf[len++] = value;
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
 
     if (PyErr_Occurred()) {
         Py_DECREF(bytearray_obj);
@@ -3266,7 +3267,9 @@ bytearrayiter_next_value(PyObject *self)
     if (val == -1) {
         FT_ATOMIC_STORE_SSIZE_RELAXED(it->it_index, -1);
 #ifndef Py_GIL_DISABLED
-        Py_CLEAR(it->it_seq);
+        PyObject *old_seq = (PyObject *)it->it_seq;
+        it->it_seq = NULL;
+        _PyObject_XDecRefDraining(old_seq);
 #endif
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }

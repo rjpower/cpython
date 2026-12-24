@@ -3230,21 +3230,21 @@ memoryview_count_impl(PyMemoryViewObject *self, PyValueBorrow value)
             break;
         }
         if (PyValue_Is(step.value, value)) {
-            PyValue_CLOSE(step.value);
+            _PyValue_XCloseDraining(step.value);
             count++;  // no overflow since count <= len(mv) <= PY_SSIZE_T_MAX
             continue;
         }
         int contained = _PyValue_RichCompareBool(step.value, value, Py_EQ);
-        PyValue_CLOSE(step.value);
+        _PyValue_XCloseDraining(step.value);
         if (contained > 0) {
             count++;  // no overflow since count <= len(mv) <= PY_SSIZE_T_MAX
         }
         else if (contained < 0) {
-            Py_DECREF(iter);
+            _PyObject_DecRefDraining(iter);
             return PyValue_NULL;
         }
     }
-    Py_DECREF(iter);
+    _PyObject_DecRefDraining(iter);
     return PyValue_FromInt64(count);
 }
 
@@ -3990,7 +3990,7 @@ memoryiter_next_value(PyObject *self)
     }
 
     it->it_seq = NULL;
-    Py_DECREF(seq);
+    _PyObject_DecRefDraining((PyObject *)seq);
     return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
 }
 

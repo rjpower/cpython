@@ -14,6 +14,7 @@
 #include "pycore_list.h"          // _PyList_AppendTakeRef()
 #include "pycore_long.h"          // _PyLong_IsNegative()
 #include "pycore_object.h"        // _Py_CheckSlotResult()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_value.h"         // PyValue
 #include "pycore_pybuffer.h"      // _PyBuffer_ReleaseInInterpreterAndRawFree()
 #include "pycore_pyerrors.h"      // _PyErr_Occurred()
@@ -3113,7 +3114,7 @@ PyObject *
 
     if (PyGen_CheckExact(it)) {
         PyObject *tuple = _PyGen_DrainToTuple((PyGenObject *)it);
-        Py_DECREF(it);
+        _PyObject_DecRefDraining(it);
         return tuple;
     }
 
@@ -3129,7 +3130,7 @@ PyObject *
             if (tuple == NULL) {
                 goto fail;
             }
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return tuple;
         }
         buffer[n] = item.value;
@@ -3146,28 +3147,28 @@ PyObject *
     for (;;) {
         _PyStatusValue item = _PyValue_IterNext(it);
         if (item.status == PYGEN_ERROR) {
-            Py_DECREF(list);
-            Py_DECREF(it);
+            _PyObject_DecRefDraining((PyObject *)list);
+            _PyObject_DecRefDraining(it);
             return NULL;
         }
         if (item.status != PYGEN_NEXT) {
             break;
         }
         if (_PyList_AppendTakeValue(list, item.value) < 0) {
-            Py_DECREF(list);
-            Py_DECREF(it);
+            _PyObject_DecRefDraining((PyObject *)list);
+            _PyObject_DecRefDraining(it);
             return NULL;
         }
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     PyObject *res = _PyList_AsTupleAndClear(list);
-    Py_DECREF(list);
+    _PyObject_DecRefDraining((PyObject *)list);
     return res;
 fail:
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     while (n > 0) {
         n--;
-        PyValue_CLOSE(buffer[n]);
+        _PyValue_XCloseDraining(buffer[n]);
     }
     return NULL;
 }
@@ -3240,7 +3241,7 @@ PyObject *
     }
 
     o = _PyValue_SequenceList(_Py_VALUE_ARG(it));
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
 
     return o;
 }
@@ -3301,7 +3302,7 @@ Py_ssize_t
         }
 
         cmp = _PyValue_RichCompareBool(step.value, obj, Py_EQ);
-        PyValue_CLOSE(step.value);
+        _PyValue_XCloseDraining(step.value);
         if (cmp < 0)
             goto Fail;
         if (cmp > 0) {
@@ -3349,7 +3350,7 @@ Fail:
     n = -1;
     /* fall through */
 Done:
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     return n;
 
 }
@@ -4419,7 +4420,7 @@ _PyValue_IterNext(PyObject *it)
         return r;
     }
     if (r.status == PYGEN_RETURN) {
-        PyValue_XCLOSE(r.value);
+        _PyValue_XCloseDraining(r.value);
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
     PyThreadState *tstate = _PyThreadState_GET();

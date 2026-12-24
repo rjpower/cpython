@@ -18,6 +18,7 @@
 #include "pycore_pystate.h"        // _PyThreadState_GET()
 #include "pycore_rop_bind.h"      // _PyRop_RegisterBindings()
 #include "pycore_setobject.h"     // _PySet_NextEntry()
+#include "pycore_finalizer_queue.h" // _PyObject_DecRefDraining()
 #include "pycore_value_ops.h"      // _Py_TryIncrefCompareValue()
 #include "pycore_tuple.h"         // _PyTuple_FromArraySteal()
 #include "pycore_typeobject.h"    // _Py_TYPE_VERSION_LIST
@@ -1505,7 +1506,7 @@ list_extend_iter_lock_held(PyListObject *self, PyObject *iterable)
     /* Guess a result list size. */
     Py_ssize_t n = _PyValue_LengthHint(PyValue_FromObjectBorrow(iterable), 8);
     if (n < 0) {
-        Py_DECREF(it);
+        _PyObject_DecRefDraining(it);
         return -1;
     }
 
@@ -1558,11 +1559,11 @@ list_extend_iter_lock_held(PyListObject *self, PyObject *iterable)
             goto error;
     }
 
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     return 0;
 
   error:
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     return -1;
 }
 
@@ -4394,7 +4395,7 @@ listiter_next_value(PyObject *self)
     if (!valid_index(index, Py_SIZE(seq))) {
         it->it_index = -1;
         it->it_seq = NULL;
-        Py_DECREF(seq);
+        _PyObject_DecRefDraining((PyObject *)seq);
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
     PyValue value = PyValue_DUP(seq->ob_item[index]);
@@ -4554,7 +4555,7 @@ listreviter_next_value(PyObject *self)
     if (!valid_index(index, Py_SIZE(seq))) {
         it->it_index = -1;
         it->it_seq = NULL;
-        Py_DECREF(seq);
+        _PyObject_DecRefDraining((PyObject *)seq);
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
     PyValue value = PyValue_DUP(seq->ob_item[index]);

@@ -45,6 +45,7 @@
 #include "pycore_pyhash.h"              // _Py_HashPointerInline()
 #include "pycore_setobject.h"           // _PySet_NextEntry() definition
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyObject_DecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_value_call.h"    // _PyValue_VectorcallThunk()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_slots.h"   // _PyValue_THUNK_EXIT()
@@ -1558,7 +1559,7 @@ setiter_iternext_value(PyObject *self)
     si->si_pos = i+1;
     if (PyValue_IsNull(key)) {
         si->si_set = NULL;
-        Py_DECREF(so);
+        _PyObject_DecRefDraining((PyObject *)so);
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
     }
     si->len--;
@@ -1668,21 +1669,23 @@ set_update_iterable_lock_held(PySetObject *so, PyObject *other)
         return -1;
     }
 
+    PyThreadState *tstate = _PyThreadState_GET();
     for (;;) {
         _PyStatusValue step = _PyValue_IterNext(it);
         if (step.status == PYGEN_ERROR) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return -1;
         }
         if (step.status == PYGEN_RETURN) {
             break;
         }
         if (_PySet_AddValueTakeRef(so, step.value)) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return -1;
         }
+        _PyFinalizerQueue_DrainPending(tstate);
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     return 0;
 }
 
@@ -2385,23 +2388,27 @@ set_intersection(PySetObject *so, PyObject *other)
             if (set_add_entry(result, PyValue_FromObjectBorrow(key), hash))
                 goto error;
             if (PySet_GET_SIZE(result) >= PySet_GET_SIZE(so)) {
-                Py_CLEAR(key);
+                PyObject *old_key = key;
+                key = NULL;
+                _PyObject_DecRefDraining(old_key);
                 break;
             }
         }
-        Py_CLEAR(key);
+        PyObject *old_key = key;
+        key = NULL;
+        _PyObject_DecRefDraining(old_key);
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     if (PyErr_Occurred()) {
-        Py_XDECREF((PyObject *)result);
+        _PyObject_XDecRefDraining((PyObject *)result);
         return NULL;
     }
     set_finish_tracking((PyObject *)result);
     return (PyObject *)result;
   error:
-    Py_XDECREF(it);
-    Py_XDECREF((PyObject *)result);
-    Py_XDECREF(key);
+    _PyObject_XDecRefDraining(it);
+    _PyObject_XDecRefDraining((PyObject *)result);
+    _PyObject_XDecRefDraining(key);
     return NULL;
 }
 
@@ -2609,24 +2616,24 @@ set_isdisjoint_impl(PySetObject *so, PyValueBorrow other)
     for (;;) {
         _PyStatusValue step = _PyValue_IterNext(it);
         if (step.status == PYGEN_ERROR) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_NULL;
         }
         if (step.status == PYGEN_RETURN) {
             break;
         }
         rv = set_contains_value(so, step.value);
-        PyValue_CLOSE(step.value);
+        _PyValue_XCloseDraining(step.value);
         if (rv < 0) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_NULL;
         }
         if (rv) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_False;
         }
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     return PyValue_True;
 }
 
@@ -2661,14 +2668,14 @@ set_difference_update_internal(PySetObject *so, PyObject *other)
         while (set_next((PySetObject *)other, &pos, &entry)) {
             PyValue key = PyValue_DUP(entry->key);
             if (set_discard_entry(so, key, entry->hash) < 0) {
-                Py_XDECREF(other);
-                PyValue_XCLOSE(key);
+                _PyObject_XDecRefDraining(other);
+                _PyValue_XCloseDraining(key);
                 return -1;
             }
-            PyValue_XCLOSE(key);
+            _PyValue_XCloseDraining(key);
         }
 
-        Py_XDECREF(other);
+        _PyObject_XDecRefDraining(other);
     } else {
         PyObject *it;
         it = _PyValue_GetIter(PyValue_FromObjectBorrow(other));
@@ -2678,20 +2685,20 @@ set_difference_update_internal(PySetObject *so, PyObject *other)
         for (;;) {
             _PyStatusValue step = _PyValue_IterNext(it);
             if (step.status == PYGEN_ERROR) {
-                Py_DECREF(it);
+                _PyObject_DecRefDraining(it);
                 return -1;
             }
             if (step.status == PYGEN_RETURN) {
                 break;
             }
             int rv = set_discard_value(so, step.value);
-            PyValue_CLOSE(step.value);
+            _PyValue_XCloseDraining(step.value);
             if (rv < 0) {
-                Py_DECREF(it);
+                _PyObject_DecRefDraining(it);
                 return -1;
             }
         }
-        Py_DECREF(it);
+        _PyObject_DecRefDraining(it);
     }
     /* If more than 1/4th are dummies, then resize them away. */
     if ((size_t)(so->fill - so->used) <= (size_t)so->mask / 4)
@@ -3211,24 +3218,24 @@ set_issuperset_impl(PySetObject *so, PyValueBorrow other)
     for (;;) {
         _PyStatusValue step = _PyValue_IterNext(it);
         if (step.status == PYGEN_ERROR) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_NULL;
         }
         if (step.status == PYGEN_RETURN) {
             break;
         }
         int rv = set_contains_value(so, step.value);
-        PyValue_CLOSE(step.value);
+        _PyValue_XCloseDraining(step.value);
         if (rv < 0) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_NULL;
         }
         if (!rv) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_False;
         }
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     return PyValue_True;
 }
 

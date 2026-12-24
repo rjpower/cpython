@@ -510,7 +510,7 @@ builtin_all_impl(PyObject *module, PyValueBorrow iterable)
 
     if (PyGen_CheckExact(it)) {
         PyValue res = _PyGen_ConsumeBool((PyGenObject *)it, 0);
-        Py_DECREF(it);
+        _PyObject_DecRefDraining(it);
         return res;
     }
 
@@ -519,17 +519,17 @@ builtin_all_impl(PyObject *module, PyValueBorrow iterable)
         if (item.status != PYGEN_NEXT)
             break;
         cmp = _PyValue_IsTrue(item.value);
-        PyValue_CLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
         if (cmp < 0) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_NULL;
         }
         if (cmp == 0) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_False;
         }
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     // _PyValue_IterNext() has cleared a StopIteration that ended it
     if (item.status == PYGEN_ERROR)
         return PyValue_NULL;
@@ -568,7 +568,7 @@ builtin_any_impl(PyObject *module, PyValueBorrow iterable)
 
     if (PyGen_CheckExact(it)) {
         PyValue res = _PyGen_ConsumeBool((PyGenObject *)it, 1);
-        Py_DECREF(it);
+        _PyObject_DecRefDraining(it);
         return res;
     }
 
@@ -577,17 +577,17 @@ builtin_any_impl(PyObject *module, PyValueBorrow iterable)
         if (item.status != PYGEN_NEXT)
             break;
         cmp = _PyValue_IsTrue(item.value);
-        PyValue_CLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
         if (cmp < 0) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_NULL;
         }
         if (cmp > 0) {
-            Py_DECREF(it);
+            _PyObject_DecRefDraining(it);
             return PyValue_True;
         }
     }
-    Py_DECREF(it);
+    _PyObject_DecRefDraining(it);
     // _PyValue_IterNext() has cleared a StopIteration that ended it
     if (item.status == PYGEN_ERROR)
         return PyValue_NULL;
@@ -803,7 +803,7 @@ filter_next_value(PyObject *self)
                                                PyValue_FromObjectBorrow(lz->func),
                                                item.value);
             if (PyValue_IsNull(good)) {
-                PyValue_CLOSE(item.value);
+                _PyValue_XCloseDraining(item.value);
                 return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
             }
             ok = _PyValue_IsTrue(good);
@@ -1883,7 +1883,7 @@ check:
     }
     else {
         // Strict mode drops the return value of argument i
-        PyValue_XCLOSE(val.value);
+        _PyValue_XCloseDraining(val.value);
     }
     /* Drain queued finalizers from the exhausted iterator (e.g. sequence or
      * element __del__ from list/tuple_iterator exhaustion) before checking
@@ -1903,7 +1903,7 @@ check:
         PyObject *it = _PyTuple_GET_OBJECT(lz->iters, i);
         val = _PyValue_IterStep(it);
         if (val.status == PYGEN_NEXT) {
-            PyValue_CLOSE(val.value);
+            _PyValue_XCloseDraining(val.value);
             const char* plural = i == 1 ? " " : "s 1-";
             PyErr_Format(PyExc_ValueError,
                          "map() argument %zd is longer than argument%s%zd",
@@ -1918,7 +1918,7 @@ check:
             PyErr_Clear();
         }
         else {
-            PyValue_XCLOSE(val.value);
+            _PyValue_XCloseDraining(val.value);
         }
         if (i + 1 < niters) {
             _PyFinalizerQueue_DrainPending(tstate);
@@ -1934,7 +1934,7 @@ exit_no_result:
 
 exit:
     for (i = 0; i < nargs; i++) {
-        PyValue_CLOSE(stack[i]);
+        _PyValue_XCloseDraining(stack[i]);
     }
     if (stack != small_stack) {
         PyMem_Free(stack);
@@ -2077,7 +2077,7 @@ builtin_next(PyObject *self, PyObject *const *args, Py_ssize_t nargs)
             PyErr_Clear();
         }
         else {
-            PyValue_XCLOSE(res.value);
+            _PyValue_XCloseDraining(res.value);
         }
         return Py_NewRef(def);
     } else if (res.status == PYGEN_ERROR) {
@@ -2378,7 +2378,7 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
         if (!_PyUnaryCallback_MinMax(tstate, keyfunc, it, args, nargs, op,
                                      &maxitem))
         {
-            Py_XDECREF(it);
+            _PyObject_XDecRefDraining(it);
             return PyValue_NULL;
         }
         if (PyValue_IsNull(maxitem)) {
@@ -2390,7 +2390,7 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
                              "%s() iterable argument is empty", name);
             }
         }
-        Py_XDECREF(it);
+        _PyObject_XDecRefDraining(it);
         return maxitem;
     }
 
@@ -2425,14 +2425,16 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
             if (cmp < 0)
                 goto Fail_it_item_and_val;
             else if (cmp > 0) {
-                PyValue_CLOSE(maxval);
-                PyValue_CLOSE(maxitem);
+                PyValue old_maxval = maxval;
+                PyValue old_maxitem = maxitem;
                 maxval = val;
                 maxitem = item;
+                _PyValue_XCloseDraining(old_maxval);
+                _PyValue_XCloseDraining(old_maxitem);
             }
             else {
-                PyValue_CLOSE(item);
-                PyValue_CLOSE(val);
+                _PyValue_XCloseDraining(item);
+                _PyValue_XCloseDraining(val);
             }
         }
     }
@@ -2446,17 +2448,17 @@ min_max(const PyValue *args, Py_ssize_t nargs, PyObject *kwnames, int op)
         }
     }
     else
-        PyValue_CLOSE(maxval);
-    Py_XDECREF(it);
+        _PyValue_XCloseDraining(maxval);
+    _PyObject_XDecRefDraining(it);
     return maxitem;
 
 Fail_it_item_and_val:
-    PyValue_CLOSE(val);
-    PyValue_CLOSE(item);
+    _PyValue_XCloseDraining(val);
+    _PyValue_XCloseDraining(item);
 Fail_it:
-    PyValue_XCLOSE(maxval);
-    PyValue_XCLOSE(maxitem);
-    Py_XDECREF(it);
+    _PyValue_XCloseDraining(maxval);
+    _PyValue_XCloseDraining(maxitem);
+    _PyObject_XDecRefDraining(it);
     return PyValue_NULL;
 }
 
@@ -3363,16 +3365,16 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
     Py_ssize_t i_result;
     if (sum_exact_int(PyValue_Borrow(result), 0, &i_result)) {
         /* If this already overflowed, don't even enter the loop. */
-        PyValue_CLOSE(result);
+        _PyValue_XCloseDraining(result);
         result = PyValue_NULL;
         while (PyValue_IsNull(result)) {
             _PyStatusValue step = _PyValue_IterNext(iter);
             if (step.status == PYGEN_ERROR) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             if (step.status == PYGEN_RETURN) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_FromInt64(i_result);
             }
             PyValue item = step.value;
@@ -3383,21 +3385,21 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
                                   : (b >= PY_SSIZE_T_MIN - i_result)))
             {
                 i_result += b;
-                PyValue_CLOSE(item);
+                _PyValue_XCloseDraining(item);
                 continue;
             }
             /* Either overflowed or is not an int. Restore real objects and process normally */
             PyValue partial = PyValue_FromInt64(i_result);
             if (PyValue_IsNull(partial)) {
-                PyValue_CLOSE(item);
-                Py_DECREF(iter);
+                _PyValue_XCloseDraining(item);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             result = _PyValue_Add(partial, item);
-            PyValue_CLOSE(partial);
-            PyValue_CLOSE(item);
+            _PyValue_XCloseDraining(partial);
+            _PyValue_XCloseDraining(item);
             if (PyValue_IsNull(result)) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
         }
@@ -3405,41 +3407,41 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
 
     if (sum_exact_float(PyValue_Borrow(result))) {
         CompensatedSum re_sum = cs_from_double(sum_float_value(PyValue_Borrow(result)));
-        PyValue_CLOSE(result);
+        _PyValue_XCloseDraining(result);
         result = PyValue_NULL;
         while (PyValue_IsNull(result)) {
             _PyStatusValue step = _PyValue_IterNext(iter);
             if (step.status == PYGEN_ERROR) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             if (step.status == PYGEN_RETURN) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_FromDouble(cs_to_double(re_sum));
             }
             PyValue item = step.value;
             if (sum_exact_float(PyValue_Borrow(item))) {
                 re_sum = cs_add(re_sum, sum_float_value(PyValue_Borrow(item)));
-                PyValue_CLOSE(item);
+                _PyValue_XCloseDraining(item);
                 continue;
             }
             if (sum_is_int(PyValue_Borrow(item))) {
                 double value = sum_int_as_double(PyValue_Borrow(item));
                 if (value != -1.0 || !PyErr_Occurred()) {
                     re_sum = cs_add(re_sum, value);
-                    PyValue_CLOSE(item);
+                    _PyValue_XCloseDraining(item);
                     continue;
                 }
-                PyValue_CLOSE(item);
-                Py_DECREF(iter);
+                _PyValue_XCloseDraining(item);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             PyValue partial = PyValue_FromDouble(cs_to_double(re_sum));
             result = _PyValue_Add(partial, item);
-            PyValue_CLOSE(partial);
-            PyValue_CLOSE(item);
+            _PyValue_XCloseDraining(partial);
+            _PyValue_XCloseDraining(item);
             if (PyValue_IsNull(result)) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
         }
@@ -3450,16 +3452,16 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
         Py_complex z = PyComplex_AsCComplex(PyValue_AsKnownObjectBorrow(result));
         CompensatedSum re_sum = cs_from_double(z.real);
         CompensatedSum im_sum = cs_from_double(z.imag);
-        PyValue_CLOSE(result);
+        _PyValue_XCloseDraining(result);
         result = PyValue_NULL;
         while (PyValue_IsNull(result)) {
             _PyStatusValue step = _PyValue_IterNext(iter);
             if (step.status == PYGEN_ERROR) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             if (step.status == PYGEN_RETURN) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return _PyValue_FromObjectResult(
                     PyComplex_FromDoubles(cs_to_double(re_sum),
                                           cs_to_double(im_sum)));
@@ -3470,39 +3472,39 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
                 z = PyComplex_AsCComplex(PyValue_AsKnownObjectBorrow(item));
                 re_sum = cs_add(re_sum, z.real);
                 im_sum = cs_add(im_sum, z.imag);
-                PyValue_CLOSE(item);
+                _PyValue_XCloseDraining(item);
                 continue;
             }
             if (sum_is_int(PyValue_Borrow(item))) {
                 double value = sum_int_as_double(PyValue_Borrow(item));
                 if (value != -1.0 || !PyErr_Occurred()) {
                     re_sum = cs_add(re_sum, value);
-                    PyValue_CLOSE(item);
+                    _PyValue_XCloseDraining(item);
                     continue;
                 }
-                PyValue_CLOSE(item);
-                Py_DECREF(iter);
+                _PyValue_XCloseDraining(item);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             if (PyValue_IsInlineFloat(item)
                 || (PyValue_IsObject(item)
                     && PyFloat_Check(PyValue_AsKnownObjectBorrow(item)))) {
                 re_sum = cs_add(re_sum, sum_any_float_value(PyValue_Borrow(item)));
-                PyValue_CLOSE(item);
+                _PyValue_XCloseDraining(item);
                 continue;
             }
             PyObject *partial = PyComplex_FromDoubles(cs_to_double(re_sum),
                                                       cs_to_double(im_sum));
             if (partial == NULL) {
-                PyValue_CLOSE(item);
-                Py_DECREF(iter);
+                _PyValue_XCloseDraining(item);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
             result = _PyValue_Add(PyValue_FromObjectBorrow(partial), item);
-            Py_DECREF(partial);
-            PyValue_CLOSE(item);
+            _PyObject_DecRefDraining(partial);
+            _PyValue_XCloseDraining(item);
             if (PyValue_IsNull(result)) {
-                Py_DECREF(iter);
+                _PyObject_DecRefDraining(iter);
                 return PyValue_NULL;
             }
         }
@@ -3512,7 +3514,7 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
     for(;;) {
         _PyStatusValue step = _PyValue_IterNext(iter);
         if (step.status == PYGEN_ERROR) {
-            PyValue_CLOSE(result);
+            _PyValue_XCloseDraining(result);
             result = PyValue_NULL;
             break;
         }
@@ -3534,13 +3536,14 @@ builtin_sum_impl(PyObject *module, PyValueBorrow iterable,
 
            https://bugs.python.org/issue18305 */
         PyValue temp = _PyValue_Add(result, item);
-        PyValue_CLOSE(result);
-        PyValue_CLOSE(item);
+        PyValue old_result = result;
         result = temp;
+        _PyValue_XCloseDraining(old_result);
+        _PyValue_XCloseDraining(item);
         if (PyValue_IsNull(result))
             break;
     }
-    Py_DECREF(iter);
+    _PyObject_DecRefDraining(iter);
     return result;
 }
 
@@ -3769,7 +3772,7 @@ zip_fast_seqiter_next(PyObject *it_obj, PyValue *out)
         if ((size_t)index >= (size_t)Py_SIZE(seq)) {
             it->it_index = -1;
             it->it_seq = NULL;
-            Py_DECREF(seq);
+            _PyObject_DecRefDraining((PyObject *)seq);
             return 0;
         }
         *out = PyValue_DUP(seq->ob_item[index]);
@@ -3789,7 +3792,7 @@ zip_fast_seqiter_next(PyObject *it_obj, PyValue *out)
         return 1;
     }
     it->it_seq = NULL;
-    Py_DECREF(seq);
+    _PyObject_DecRefDraining((PyObject *)seq);
     return 0;
 }
 #endif
@@ -3822,7 +3825,7 @@ zip_next_value(PyObject *self)
                 Py_INCREF(result);
                 PyValue v0;
                 if (!zip_fast_seqiter_next(it0, &v0)) {
-                    Py_DECREF(result);
+                    _PyObject_DecRefDraining(result);
                     if (lz->strict) {
                         i = 0;
                         item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
@@ -3834,12 +3837,15 @@ zip_next_value(PyObject *self)
                  * from) the displaced slot-0 owner before advancing iterator 1,
                  * matching CPython's zip_next() schedule and retaining item 0
                  * in lz->result if iterator 1 exhausts. */
-                _PyTuple_ReplaceTakeValue(result, 0, v0);
-                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+                _PyObject_ClearNoCountedRefs(result);
+                PyValue old0 = _PyTuple_CAST(result)->ob_item[0];
+                _PyTuple_CAST(result)->ob_item[0] = v0;
+                _PyValue_CheckHome(_PyTuple_CAST(result)->ob_item[0]);
+                _PyValue_XCloseDraining(old0);
                 PyValue v1;
                 if (!zip_fast_seqiter_next(it1, &v1)) {
                     _PyTuple_RecycleAfterFill(result);
-                    Py_DECREF(result);
+                    _PyObject_DecRefDraining(result);
                     if (lz->strict) {
                         i = 1;
                         item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
@@ -3847,8 +3853,12 @@ zip_next_value(PyObject *self)
                     }
                     return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
                 }
-                _PyTuple_ReplaceTakeValue(result, 1, v1);
+                _PyObject_ClearNoCountedRefs(result);
+                PyValue old1 = _PyTuple_CAST(result)->ob_item[1];
+                _PyTuple_CAST(result)->ob_item[1] = v1;
+                _PyValue_CheckHome(_PyTuple_CAST(result)->ob_item[1]);
                 _PyTuple_RecycleAfterFill(result);
+                _PyValue_XCloseDraining(old1);
                 return (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(result)};
             }
             PyValue v0, v1;
@@ -3861,7 +3871,7 @@ zip_next_value(PyObject *self)
                 return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
             }
             if (!zip_fast_seqiter_next(it1, &v1)) {
-                PyValue_CLOSE(v0);
+                _PyValue_XCloseDraining(v0);
                 if (lz->strict) {
                     i = 1;
                     item = (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
@@ -3884,20 +3894,23 @@ zip_next_value(PyObject *self)
             it = _PyTuple_GET_OBJECT(lz->ittuple, i);  // iterators only
             item = _PyValue_IterStep(it);
             if (item.status != PYGEN_NEXT) {
-                Py_DECREF(result);
+                _PyObject_DecRefDraining(result);
                 if (lz->strict) {
                     goto check;
                 }
                 return item;
             }
-            _PyTuple_ReplaceTakeValue(result, i, item.value);
-            if (i + 1 < tuplesize) {
-                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+            _PyObject_ClearNoCountedRefs(result);
+            PyValue old = _PyTuple_CAST(result)->ob_item[i];
+            _PyTuple_CAST(result)->ob_item[i] = item.value;
+            _PyValue_CheckHome(_PyTuple_CAST(result)->ob_item[i]);
+            if (i + 1 == tuplesize) {
+                // bpo-42536: The GC may have untracked this result tuple.
+                // Recycle before draining the final displaced item.
+                _PyTuple_Recycle(result);
             }
+            _PyValue_XCloseDraining(old);
         }
-        // bpo-42536: The GC may have untracked this result tuple. Since we're
-        // recycling it, make sure it's tracked again:
-        _PyTuple_Recycle(result);
     } else {
         result = PyTuple_New(tuplesize);
         if (result == NULL)
@@ -3906,7 +3919,7 @@ zip_next_value(PyObject *self)
             it = _PyTuple_GET_OBJECT(lz->ittuple, i);  // iterators only
             item = _PyValue_IterStep(it);
             if (item.status != PYGEN_NEXT) {
-                Py_DECREF(result);
+                _PyObject_DecRefDraining(result);
                 if (lz->strict) {
                     goto check;
                 }
@@ -3926,7 +3939,7 @@ check:
     }
     else {
         // Strict mode drops the return value of argument i
-        PyValue_XCLOSE(item.value);
+        _PyValue_XCloseDraining(item.value);
     }
     /* Drain queued finalizers from the exhausted iterator (e.g. sequence or
      * element __del__ from list/tuple_iterator exhaustion) before checking
@@ -3945,7 +3958,7 @@ check:
         it = _PyTuple_GET_OBJECT(lz->ittuple, i);  // iterators only
         item = _PyValue_IterStep(it);
         if (item.status == PYGEN_NEXT) {
-            PyValue_CLOSE(item.value);
+            _PyValue_XCloseDraining(item.value);
             const char* plural = i == 1 ? " " : "s 1-";
             PyErr_Format(PyExc_ValueError,
                          "zip() argument %zd is longer than argument%s%zd",
@@ -3960,7 +3973,7 @@ check:
             PyErr_Clear();
         }
         else {
-            PyValue_XCLOSE(item.value);
+            _PyValue_XCloseDraining(item.value);
         }
         if (i + 1 < tuplesize) {
             _PyFinalizerQueue_DrainPending(_PyThreadState_GET());

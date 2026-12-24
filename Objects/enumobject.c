@@ -9,6 +9,7 @@
 #include "pycore_object.h"        // _PyObject_GC_TRACK()
 #include "pycore_unicodeobject.h" // _PyUnicode_EqualToASCIIString
 #include "pycore_tuple.h"         // _PyTuple_Recycle()
+#include "pycore_finalizer_queue.h" // _PyObject_XDecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_value.h"         // PyValue_XCLOSE()
 #include "pycore_value_call.h"     // _PyValue_VectorcallThunk()
 #include "pycore_value_ops.h"     // _PyValue_IterStep()
@@ -171,8 +172,8 @@ enum_next_long(enumobject *en, PyValue next_item)
         _PyTuple_CAST(result)->ob_item[1] = replacement_item;
         // Reset the hash and GC tracking before retiring displaced owners.
         _PyTuple_RecycleAfterFill(result);
-        PyValue_XCLOSE(old_index);
-        PyValue_XCLOSE(old_item);
+        _PyValue_XCloseDraining(old_index);
+        _PyValue_XCloseDraining(old_item);
     }
     else {
         PyValue pair[2] = {PyValue_PrepareOwned(next_index), next_item};
@@ -180,14 +181,14 @@ enum_next_long(enumobject *en, PyValue next_item)
         next_item = PyValue_NULL;
         output = _PyTuple_FromValueStealOnSuccess(pair, 2);
         if (output == NULL) {
-            PyValue_CLOSE(pair[0]);
-            PyValue_CLOSE(pair[1]);
+            _PyValue_XCloseDraining(pair[0]);
+            _PyValue_XCloseDraining(pair[1]);
         }
     }
 
 done:
-    Py_CLEAR(next_index);
-    PyValue_XCLOSE(next_item);
+    _PyObject_XDecRefDraining(next_index);
+    _PyValue_XCloseDraining(next_item);
     if (output == NULL) {
         return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
@@ -241,8 +242,8 @@ enum_next_value(PyObject *op)
         _PyTuple_CAST(result)->ob_item[1] = replacement_item;
         // Reset the hash and GC tracking before retiring displaced owners.
         _PyTuple_RecycleAfterFill(result);
-        PyValue_XCLOSE(old_index);
-        PyValue_XCLOSE(old_item);
+        _PyValue_XCloseDraining(old_index);
+        _PyValue_XCloseDraining(old_item);
         output = (_PyStatusValue){PYGEN_NEXT, PyValue_FromObjectSteal(pair)};
     }
     else {
@@ -257,8 +258,8 @@ enum_next_value(PyObject *op)
     }
 
 done:
-    PyValue_XCLOSE(next_index);
-    PyValue_XCLOSE(next_item);
+    _PyValue_XCloseDraining(next_index);
+    _PyValue_XCloseDraining(next_item);
     return output;
 }
 
@@ -437,7 +438,9 @@ reversed_next_value(PyObject *op)
     }
     FT_ATOMIC_STORE_SSIZE_RELAXED(ro->index, -1);
 #ifndef Py_GIL_DISABLED
-    Py_CLEAR(ro->seq);
+    PyObject *old_seq = ro->seq;
+    ro->seq = NULL;
+    _PyObject_XDecRefDraining(old_seq);
 #endif
     /* Any error other than the end of the sequence propagates. */
     return (_PyStatusValue){PyErr_Occurred() ? PYGEN_ERROR : PYGEN_RETURN,

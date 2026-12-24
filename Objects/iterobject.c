@@ -4,6 +4,7 @@
 #include "pycore_abstract.h"      // _PyObject_HasLen()
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
+#include "pycore_finalizer_queue.h" // _PyObject_XDecRefDraining(), _PyValue_XCloseDraining()
 #include "pycore_genobject.h"     // _PyCoro_GetAwaitableIter()
 #include "pycore_iterobject.h"    // _PyCallIter_NewEx()
 #include "pycore_long_value.h"    // _PyValue_IntAsSsize_t()
@@ -101,7 +102,9 @@ iter_iternext_value(PyObject *iterator)
          * arbitrary code. */
         FT_ATOMIC_STORE_SSIZE_RELAXED(it->it_index, -1);
 #ifndef Py_GIL_DISABLED
-        Py_CLEAR(it->it_seq);
+        PyObject *old_seq = it->it_seq;
+        it->it_seq = NULL;
+        _PyObject_XDecRefDraining(old_seq);
 #endif
         PyErr_Clear();
         return (_PyStatusValue){PYGEN_RETURN, PyValue_NULL};
@@ -253,8 +256,12 @@ PyCallIter_New(PyObject *callable, PyObject *sentinel)
 static void
 calliter_exhaust(calliterobject *it)
 {
-    Py_CLEAR(it->it_callable);
-    Py_CLEAR(it->it_sentinel);
+    PyObject *callable = it->it_callable;
+    PyObject *sentinel = it->it_sentinel;
+    it->it_callable = NULL;
+    it->it_sentinel = NULL;
+    _PyObject_XDecRefDraining(callable);
+    _PyObject_XDecRefDraining(sentinel);
 }
 
 static void
@@ -314,7 +321,7 @@ calliter_iternext_value(PyObject *op)
         _PyErr_FormatFromCause(PyExc_RuntimeError,
                                "callable raised StopIteration");
     }
-    PyValue_XCLOSE(result);
+    _PyValue_XCloseDraining(result);
     return (_PyStatusValue){PyErr_Occurred() ? PYGEN_ERROR : PYGEN_RETURN,
                             PyValue_NULL};
 }

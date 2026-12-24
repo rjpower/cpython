@@ -443,6 +443,125 @@ def c_signature(x: Extern, layouts: Layouts, opaque: str | None = None,
 
 
 
+def find_spent_retire_pairs(
+    blocks: Mapping[str, Block],
+    block: Block,
+    operands: Mapping[str, object],
+    is_span_or_vector,
+) -> dict[str, str]:
+    """Identify pre-publish spent-operand retirement pairs in `block`:
+    `%t = own.Take x : O` whose ONLY use in the entire arm is `own.Close %t`
+    before a `frame.Publish` in the same block that retires `spent x` (for a
+    scalar `Src` operand `x`).  Returns `{t_name: x_name}` so C and template
+    lowering can omit work for statically local or uncounted operands and
+    avoid PyValue_DUP on runtime locals."""
+    pub_idx = None
+    pub = None
+    for i, st in enumerate(block.stmts):
+        if isinstance(st, Publish):
+            pub_idx = i
+            pub = st
+            break
+    if pub is None or pub_idx is None:
+        return {}
+    spent_set = {
+        d.subject for d in expand_debts(pub.debts, operands)
+        if d.kind is DebtKind.spent and not is_span_or_vector(d.subject)
+    }
+    if not spent_set:
+        return {}
+
+    # Count uses of every Name across all blocks in the arm.
+    use_counts: dict[str, int] = {}
+
+    def count_operand(op) -> None:
+        if isinstance(op, Name):
+            use_counts[op.name] = use_counts.get(op.name, 0) + 1
+        elif isinstance(op, FieldRef) and op.index is not None:
+            count_operand(op.index)
+        elif isinstance(op, SpanLit):
+            for item in op.items:
+                count_operand(item)
+
+    def count_stmts(stmts) -> None:
+        for s in stmts:
+            if isinstance(s, Let):
+                for a in s.value.args:
+                    count_operand(a)
+            elif isinstance(s, Guard):
+                count_operand(s.cond)
+            elif isinstance(s, Publish):
+                for b in s.bindings:
+                    count_operand(b.value)
+                for d in s.debts:
+                    if d.kind is DebtKind.owned:
+                        use_counts[d.subject] = use_counts.get(d.subject, 0) + 1
+            elif isinstance(s, Each):
+                count_operand(s.lo)
+                count_operand(s.hi)
+                count_stmts(s.body)
+
+    for b in blocks.values():
+        count_stmts(b.stmts)
+        t = b.term
+        if isinstance(t, Branch):
+            count_operand(t.cond)
+        elif isinstance(t, CallTerm):
+            for a in t.args:
+                count_operand(a)
+        elif isinstance(t, Match):
+            count_operand(t.subject)
+        elif isinstance(t, Exit):
+            for a in t.args:
+                count_operand(a)
+        elif isinstance(t, Goto):
+            for a in t.target.args:
+                count_operand(a)
+        for e in term_edges(t):
+            if e.target is not None:
+                for a in e.target.args:
+                    count_operand(a)
+
+    # Match `%t = own.Take x` to its unique `own.Close %t` before `pub_idx`.
+    candidates: dict[str, tuple[int, str]] = {}
+    for i in range(pub_idx):
+        st = block.stmts[i]
+        if (isinstance(st, Let) and isinstance(st.value, Call)
+                and st.value.callee == "own.Take"
+                and len(st.value.args) == 1
+                and isinstance(st.value.args[0], Name)):
+            x = st.value.args[0].name
+            if x in spent_set and use_counts.get(st.name, 0) == 1:
+                candidates[st.name] = (i, x)
+
+    close_idx_of: dict[str, int] = {}
+    for j in range(pub_idx):
+        st = block.stmts[j]
+        if (isinstance(st, Let) and isinstance(st.value, Call)
+                and st.value.callee == "own.Close"
+                and len(st.value.args) == 1
+                and isinstance(st.value.args[0], Name)
+                and st.value.args[0].name in candidates):
+            tname = st.value.args[0].name
+            take_i, _ = candidates[tname]
+            if take_i < j:
+                close_idx_of[tname] = j
+
+    pairs: dict[str, str] = {}
+    for tname, j in close_idx_of.items():
+        take_i, x = candidates[tname]
+        ok = True
+        for mid in range(take_i + 1, j):
+            mst = block.stmts[mid]
+            if not (isinstance(mst, Let) and isinstance(mst.value, Call)
+                    and mst.value.callee in ("own.Take", "own.Close")):
+                ok = False
+                break
+        if ok:
+            pairs[tname] = x
+    return pairs
+
+
 def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     """The operands whose owner an acquire() took before each block, on
     every path into it; paths that disagree cannot be lowered"""
@@ -1992,12 +2111,47 @@ class ArmLowerer:
                 trace(label)
         return done
 
+    def _all_preds_call_python(self, label: str) -> bool:
+        """Whether every path from ^entry to `label` passes a CallTerm that
+        already escapes (runs_python), so the pc is already published."""
+        preds_of: dict[str, list[str]] = {lb: [] for lb in self.blocks}
+        for lb, b in self.blocks.items():
+            for s in successors(b.term):
+                if s in preds_of:
+                    preds_of[s].append(lb)
+        seen: set[str] = set()
+        todo = list(preds_of.get(label, ()))
+        if not todo:
+            return False
+        while todo:
+            cur = todo.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            t = self.blocks[cur].term
+            if isinstance(t, CallTerm):
+                x = self.program.externs.get(t.callee)
+                if x is not None and Effect.runs_python in x.contract.effect_set:
+                    continue
+            if cur == "entry":
+                return False
+            ps = preds_of.get(cur, ())
+            if not ps:
+                return False
+            todo.extend(ps)
+        return True
+
     def lower_block(self, block, label: str) -> None:
         self.cur_label = label
         if label != "entry":
             self.emit(f"{self.label(label)}:")
         # An acquire() takes the owner on its own path only
         self.acquired = set(self.acquired_in[label])
+        operands = {p.name: p.type for p in self.family.params}
+        self.spent_retire_pairs = find_spent_retire_pairs(
+            self.blocks, block, operands,
+            lambda n: self.is_span_operand(n) or self.is_vector(n))
+        self.spent_retire_mode: dict[str, str] = {}
         for i, s in enumerate(block.stmts):
             self.at = (label, (i,))
             self.current_facts = self.info.facts_at(self.at)
@@ -2060,6 +2214,48 @@ class ArmLowerer:
         self.emit(f"_PyEval_rop_take_items(&{geometry}, {dest});")
 
     def lower_let(self, s: Let) -> None:
+        if (s.value.callee == "own.Take" and s.name in self.spent_retire_pairs):
+            x = self.spent_retire_pairs[s.name]
+            self.acquired.add(x)
+            fixed = self.is_local(x)
+            if fixed is True:
+                self.spent_retire_mode[s.name] = "skip"
+                return
+            if self.current_facts.uncounted(x):
+                self.spent_retire_mode[s.name] = "skip"
+                self.emit_temporary(self.local_flag(x),
+                                    self.home_write(x, "PyValue_NULL"))
+                return
+            if fixed is False:
+                self.declare(self.local(s.name), "PyValue")
+                self.emit(f"{s.name} = {self.home_take(x)};")
+                self.spent_retire_mode[s.name] = "always"
+                return
+            self.declare(self.local(s.name), "PyValue", "PyValue_NULL")
+            self.emit_temporary(self.local_flag(x),
+                                f"{s.name} = {self.home_take(x)};")
+            self.spent_retire_mode[s.name] = "maybe"
+            return
+        if (s.value.callee == "own.Close" and len(s.value.args) == 1
+                and isinstance(s.value.args[0], Name)
+                and s.value.args[0].name in self.spent_retire_mode):
+            tname = s.value.args[0].name
+            mode = self.spent_retire_mode[tname]
+            if mode == "skip":
+                return
+            if (mode == "always" or self.cur_label in self.escaped
+                    or self.arm.completion is not None
+                    or (self.cur_label is not None
+                        and self._all_preds_call_python(self.cur_label))):
+                self.escape()
+                self.emit(f"_PyValue_XCloseDraining({tname});")
+                return
+            self.emit(f"if (Py_UNLIKELY(!PyValue_IsNull({tname}))) {{")
+            if self.cur_label is not None:
+                self.lines.append(PUBLISH_MARK + self.cur_label)
+            self.emit(f"    _PyValue_XCloseDraining({tname});")
+            self.emit("}")
+            return
         if (s.value.callee in ("own.Take", "frame.Use") and isinstance(s.value.args[0], Name)
                 and self.is_span(s.value.args[0])):
             # A value span: gathered where the next call takes it

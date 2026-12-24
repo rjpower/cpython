@@ -4202,15 +4202,111 @@ def _block_runs_python_reachable(c: Checker, a: Arm, target_label: str) -> bool:
     return False
 
 
-PUBLISH_RETIRE_PARITY_FAMILIES = ("Add", "Binary", "GetItem")
+PUBLISH_RETIRE_PARITY_FAMILIES = ("Add", "Binary", "GetItem", "GetAttr")
+
+# Non-parity arms that RegCFG store_elim may fold directly into a local dst
+# because none of their value-publishing `frame.Publish` statements retire any
+# `spent` operand (inputs are moved into a container or never popped).
+STORE_ELIM_NO_SPENT_RETIRE_ARMS = ("Build.Tuple", "Build.List")
+STORE_ELIM_NO_SPENT_RETIRE_FAMILIES = ("ForIter",)
+
+# Canonical set of ROP_OP_* suffixes statically proven safe for RegCFG
+# store_elim_inputs_safe() in Python/regcfg/passes.c.
+STORE_ELIM_RETIRE_SAFE_OPCODES = frozenset({
+    *(f"{fam}_Generic" for fam in PUBLISH_RETIRE_PARITY_FAMILIES),
+    *(f"{fam}_Generic" for fam in STORE_ELIM_NO_SPENT_RETIRE_FAMILIES),
+    *(arm.replace(".", "_") for arm in STORE_ELIM_NO_SPENT_RETIRE_ARMS),
+})
+
+# Predicates whose truth proves every borrowed Src operand they test is a
+# finalizer-free exact builtin (inline int, exact float, exact str), so
+# retiring it after `frame.Publish` cannot run Python `__del__`.
+FINALIZER_FREE_VALUE_TESTS = frozenset({
+    "val.BothInlineInt",
+    "val.FloatOperands",
+    "val.InlineIntKey",
+    "obj.BothExactStr",
+    "obj.TextBinaryApplies",
+    "obj.CompactAsciiStr",
+    "obj.ExactStr",
+})
+
+
+def _proven_finalizer_free_operands(a: Arm) -> dict[str, set[str]]:
+    """Forward dataflow over arm `a`: for each block label, return the set of
+    source operand names proven to hold a finalizer-free exact builtin
+    (inline int / exact float / exact str) on every path from ^entry."""
+    blocks = {b.label: b for b in a.graph.blocks}
+    # Map SSA value -> source operand name for `frame.Use op` across the arm,
+    # and boolean SSA value -> set of operands proven finalizer-free when true.
+    val_operand: dict[str, str] = {}
+    bool_proves: dict[str, set[str]] = {}
+    for b in a.graph.blocks:
+        for st in flat_stmts(b.stmts):
+            if not (isinstance(st, Let) and isinstance(st.value, Call)):
+                continue
+            callee = st.value.callee
+            if (callee == "frame.Use" and st.value.args
+                    and isinstance(st.value.args[0], Name)):
+                val_operand[st.name] = st.value.args[0].name
+            elif callee in FINALIZER_FREE_VALUE_TESTS:
+                ops = {
+                    val_operand[arg.name]
+                    for arg in st.value.args
+                    if isinstance(arg, Name) and arg.name in val_operand
+                }
+                if ops:
+                    bool_proves[st.name] = ops
+
+    in_sets: dict[str, set[str] | None] = {b.label: None for b in a.graph.blocks}
+    if "entry" not in blocks:
+        return {}
+    in_sets["entry"] = set()
+    worklist = ["entry"]
+    while worklist:
+        lab = worklist.pop()
+        cur = set(in_sets[lab] or ())
+        b = blocks[lab]
+        for st in flat_stmts(b.stmts):
+            if isinstance(st, Guard) and isinstance(st.cond, Name):
+                cur |= bool_proves.get(st.cond.name, set())
+        t = b.term
+        edges: list[tuple[str, set[str]]] = []
+        if isinstance(t, Branch):
+            t_cur = cur | (bool_proves.get(t.cond.name, set())
+                           if isinstance(t.cond, Name) else set())
+            if t.if_true.target is not None:
+                edges.append((t.if_true.target.label, t_cur))
+            if t.if_false.target is not None:
+                edges.append((t.if_false.target.label, cur))
+        else:
+            for dst in successors(t):
+                edges.append((dst, cur))
+        for dst, out_set in edges:
+            if dst not in in_sets:
+                continue
+            prev = in_sets[dst]
+            merged = set(out_set) if prev is None else (prev & out_set)
+            if prev is None or merged != prev:
+                in_sets[dst] = merged
+                worklist.append(dst)
+    return {lab: (s if s is not None else set()) for lab, s in in_sets.items()}
 
 
 def check_publish_retire_parity(c: Checker) -> None:
-    """Enforce specialization-flip parity for Add, Binary, and GetItem:
-    whenever the Generic arm closes spent operands before `frame.Publish`,
-    every protocol/completion arm in the family must close those same operands
-    in the same order before `frame.Publish`, and no frame-entry arm may
-    `own.Take` them before `frame.Enter`."""
+    """Enforce universal publish-after-close parity for every family in
+    PUBLISH_RETIRE_PARITY_FAMILIES (Add, Binary, GetItem, GetAttr) and verify
+    that every non-parity arm/family whitelisted for RegCFG store_elim never
+    retires a spent operand at a value-publishing frame.Publish.
+
+    For parity families:
+    - Rule A: Frame-entry arms must not `own.Take` pre-closed operands before
+      `frame.Enter` and must name a completion arm.
+    - Rule B: EVERY arm in the family (including `entry(...)`, `poly`,
+      `inline`, `shared`, `split`, and completion arms) must close all
+      expected spent operands in exact order before `frame.Publish`, unless
+      every omitted expected operand is statically proven finalizer-free on
+      all paths to that block."""
     for fam_name in PUBLISH_RETIRE_PARITY_FAMILIES:
         generic = c.arms.get(f"{fam_name}.Generic")
         if generic is None:
@@ -4223,6 +4319,9 @@ def check_publish_retire_parity(c: Checker) -> None:
                     if order:
                         generic_orders.append(order)
         if not generic_orders:
+            c.report(generic.span, generic.name,
+                     f"publish-retire parity: {generic.name} does not close "
+                     "spent operands before frame.Publish")
             continue
         expected = generic_orders[0]
         if any(o != expected for o in generic_orders[1:]):
@@ -4240,7 +4339,6 @@ def check_publish_retire_parity(c: Checker) -> None:
         for a in family_arms:
             # Rule A: Frame-entry arms must not own.Take pre-closed operands
             # before frame.Enter (their completion arm closes them before Publish).
-            blocks = {b.label: b for b in a.graph.blocks}
             for b in a.graph.blocks:
                 if isinstance(b.term, Exit) and b.term.kind == "enter":
                     for st in flat_stmts(b.stmts):
@@ -4259,29 +4357,71 @@ def check_publish_retire_parity(c: Checker) -> None:
                                  f"completion arm to close {list(expected)} before "
                                  "frame.Publish")
 
-            # Rule B: Protocol and completion arms must close expected operands
-            # in exact order before frame.Publish rather than retiring them after.
-            runs_python = any(
-                e.effect is Effect.runs_python for e in a.contract.effects
-            )
-            if not runs_python or a.entry is not None:
-                continue
+            # Rule B: Every arm (including entry(...) / inline / poly /
+            # completion) must close expected spent operands in exact order
+            # before frame.Publish unless every omitted expected operand is
+            # statically proven finalizer-free on all paths to that block.
+            proven_safe = _proven_finalizer_free_operands(a)
             for b in a.graph.blocks:
+                # Also include Guards in b itself before the Publish.
+                safe_in_block = set(proven_safe.get(b.label, ()))
+                val_operand: dict[str, str] = {}
+                bool_proves: dict[str, set[str]] = {}
                 for st in flat_stmts(b.stmts):
-                    if not isinstance(st, Publish):
-                        continue
-                    spent = {d.subject for d in st.debts if d.kind is DebtKind.spent}
-                    if not expected_set.issubset(spent):
-                        continue
-                    if a.completion is None and not _block_runs_python_reachable(c, a, b.label):
-                        continue
-                    actual = _pre_publish_closed_operands(b, st)
-                    if actual != expected:
+                    if isinstance(st, Let) and isinstance(st.value, Call):
+                        if (st.value.callee == "frame.Use" and st.value.args
+                                and isinstance(st.value.args[0], Name)):
+                            val_operand[st.name] = st.value.args[0].name
+                        elif st.value.callee in FINALIZER_FREE_VALUE_TESTS:
+                            ops = {
+                                val_operand[arg.name]
+                                for arg in st.value.args
+                                if isinstance(arg, Name) and arg.name in val_operand
+                            }
+                            if ops:
+                                bool_proves[st.name] = ops
+                    elif isinstance(st, Guard) and isinstance(st.cond, Name):
+                        safe_in_block |= bool_proves.get(st.cond.name, set())
+                    elif isinstance(st, Publish):
+                        if not st.bindings:
+                            continue
+                        spent = {d.subject for d in st.debts
+                                 if d.kind is DebtKind.spent}
+                        if not expected_set.issubset(spent):
+                            continue
+                        actual = _pre_publish_closed_operands(b, st)
+                        if actual == expected:
+                            continue
+                        omitted = expected_set - set(actual)
+                        if not actual and omitted.issubset(safe_in_block):
+                            continue
                         c.report(st.span, a.name,
                                  f"publish-retire parity: {a.name} ^{b.label} closes "
                                  f"{list(actual)} before frame.Publish, but "
                                  f"{generic.name} closes {list(expected)} before "
                                  "frame.Publish")
+
+    # Rule C: Non-parity arms/families whitelisted for RegCFG store_elim must
+    # never retire a spent operand at any value-publishing frame.Publish.
+    no_spent_arms = [
+        a for tbl in (c.arms, c.completions)
+        for a in tbl.values()
+        if a.locals is None and (
+            a.name in STORE_ELIM_NO_SPENT_RETIRE_ARMS
+            or a.family in STORE_ELIM_NO_SPENT_RETIRE_FAMILIES
+        )
+    ]
+    for a in no_spent_arms:
+        for b in a.graph.blocks:
+            for st in flat_stmts(b.stmts):
+                if not isinstance(st, Publish) or not st.bindings:
+                    continue
+                spent = [d.subject for d in st.debts if d.kind is DebtKind.spent]
+                if spent:
+                    c.report(st.span, a.name,
+                             f"store_elim retire safety: {a.name} ^{b.label} "
+                             f"retires spent operand(s) {spent} at a "
+                             "value-publishing frame.Publish")
 
 
 def check_macro_recursion(c: Checker) -> None:

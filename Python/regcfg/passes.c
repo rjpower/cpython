@@ -321,37 +321,19 @@ store_elim_find_def(const _PyRegCfg *cfg, int region_start, int p_idx, int v)
     return NULL;
 }
 
-/* Whether a value slot v produced in [region_start, idx) is guaranteed not to
- * be a dying temporary that can run Python finalizers when closed. */
-static int
-store_elim_slot_immortal_or_kept(const _PyRegCfg *cfg, int region_start,
-                                 int idx, int v)
-{
-    if (v < cfg->nlocalsplus) {
-        return 1;
-    }
-    const _PyRegOp *def = store_elim_find_def(cfg, region_start, idx, v);
-    if (def == NULL) {
-        return 0;
-    }
-    return def->opcode == PUSH_NULL ||
-           def->opcode == ROP_OP_Const_Small ||
-           def->opcode == ROP_OP_Const_Common ||
-           def->opcode == ROP_OP_Const_Pool ||
-           def->opcode == ROP_OP_GlobalRead_Generic ||
-           def->opcode == ROP_OP_CellRead_Get;
-}
-
 /* Whether op's temporary inputs cannot trigger a Python finalizer after
- * frame.Publish writes op->dst: either op retires spent temporaries before
- * writing dst (Add, Binary, GetItem), moves inputs into a new container
- * without closing them (Build.Tuple, Build.List), pops no inputs (ForIter),
- * keeps its specialized local-store contract (GetAttr), or every consumed
- * input is a local/cell/freevar, a code-pinned constant, PUSH_NULL, or (for
- * Call's callable/self slots) a global/cell/module-attr/bound-method read on
- * a kept receiver.  Refusing to fold otherwise preserves upstream CPython and
- * FAST-vs-OPT parity when a temporary operand's __del__ inspects the target
- * local via f_locals. */
+ * frame.Publish writes op->dst: either op is in rop_check.py's statically
+ * verified STORE_ELIM_RETIRE_SAFE_OPCODES set (Add, Binary, GetItem, GetAttr
+ * close all finalizer-capable spent temporaries before publishing dst across
+ * every arm; Build.Tuple, Build.List, and ForIter never retire a spent operand
+ * at a value-publishing frame.Publish), pops no inputs, or every consumed
+ * input is a local/cell/freevar, PUSH_NULL, or a code-pinned constant.
+ *
+ * Call-shaped ops whose callable/self slots come from GlobalRead, CellRead,
+ * GetMethod, or GetAttr are NOT exempted here: __call__ can rebind the global
+ * or cell, and @property/__getattr__/PEP 562 can yield a fresh dying callable
+ * (rc == 1) whose __del__ runs when Call retires its operands and must observe
+ * the old value of op->dst. */
 static int
 store_elim_inputs_safe(const _PyRegCfg *cfg, int region_start,
                        const _PyRegOp *p)
@@ -390,29 +372,6 @@ store_elim_inputs_safe(const _PyRegCfg *cfg, int region_start,
             def->opcode == ROP_OP_Const_Pool)
         {
             continue;
-        }
-        if (call_shaped && k == 0 &&
-            (def->opcode == ROP_OP_GlobalRead_Generic ||
-             def->opcode == ROP_OP_CellRead_Get))
-        {
-            continue;
-        }
-        if (call_shaped && (k == 0 || k == 1) &&
-            def->opcode == ROP_OP_GetMethod_Generic && def->nread >= 1 &&
-            store_elim_slot_immortal_or_kept(cfg, region_start,
-                                             (int)(def - cfg->ops),
-                                             _PyReg_IN(cfg, def)[0]))
-        {
-            continue;
-        }
-        if (call_shaped && k == 0 &&
-            def->opcode == ROP_OP_GetAttr_Generic && def->nread >= 1)
-        {
-            const _PyRegOp *recv = store_elim_find_def(
-                cfg, region_start, (int)(def - cfg->ops), _PyReg_IN(cfg, def)[0]);
-            if (recv != NULL && recv->opcode == ROP_OP_GlobalRead_Generic) {
-                continue;
-            }
         }
         return 0;
     }

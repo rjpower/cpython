@@ -383,10 +383,10 @@ arm py.SliceWrite.Generic shared
   %a3 = frame.Use value : B
   frame.StoreSliceAtOrigin %a0, %a1, %a2, %a3 -> ok ^Result, cold err ^Failed
 ^Result:
-  frame.Publish {} retire [spent stop, spent start, spent obj, spent value] at py.SliceWrite.Done
+  frame.Publish {} retire [spent start, spent stop, spent obj, spent value] at py.SliceWrite.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = own.RetireFailedCall [stop, start, obj, value], %e : Err
+  %saved = own.RetireFailedCall [start, stop, obj, value], %e : Err
   cf.Raise py.SliceWrite.Failed, %saved
 }
 
@@ -814,6 +814,10 @@ arm py.GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
   cf.Check %list_in_bounds
   obj.ListItemRef %l, %i -> hit ^Item, cold absent ^Raced
 ^Item(%result: O):
+  %tk = own.Take key : O
+  %to = own.Take obj : O
+  own.Close %tk
+  own.Close %to
   frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Raced:
@@ -836,6 +840,10 @@ arm py.GetItem.TupleIndex inline over(locals: TTL, TLL; rest) entry(tuple_index)
   cf.Check %tuple_in_bounds
   %item = obj.TupleItem %l, %i : B
   %result = own.Dup %item : O
+  %tk = own.Take key : O
+  %to = own.Take obj : O
+  own.Close %tk
+  own.Close %to
   frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 }
@@ -897,6 +905,10 @@ arm py.GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   cf.Check %exact_slice
   frame.ListSliceAtOrigin %l, %s -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %tk = own.Take key : O
+  %to = own.Take obj : O
+  own.Close %tk
+  own.Close %to
   frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
@@ -917,6 +929,10 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   obj.DictFirstProbe %l, %i -> hit ^Hit, absent ^Slow
 ^Hit(%val: B):
   %first = own.Dup %val : O
+  %tk_hit = own.Take key : O
+  %to_hit = own.Take obj : O
+  own.Close %tk_hit
+  own.Close %to_hit
   frame.Publish {dst = %first} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Slow:
@@ -924,6 +940,10 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   %a1 = frame.Use key : B
   frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
+  %tk = own.Take key : O
+  %to = own.Take obj : O
+  own.Close %tk
+  own.Close %to
   frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):

@@ -160,6 +160,9 @@ _PyJitIRCopy_Alias(JitIRCopy *cp, uint32_t k, _PyJitRef to)
     if (cp->error || k >= cp->map.old_n) {
         return;
     }
+    /* `to` must already be a canonical ref in cp->out (or _PyJIT_NO_REF), not
+     * an unmapped source ref. */
+    assert(to == _PyJIT_NO_REF || to < cp->out->nins);
     /* Value references redirect to `to`, while physical instruction position
      * stays JIT_POS_ERASED so site-specific metadata never migrates onto `to`. */
     cp->map.values[k] = to;
@@ -216,6 +219,11 @@ dce_visit_root(void *ctx, _PyJitRef ref, JitRootKind kind)
     return 0;
 }
 
+/* Mark dead instructions in `ir`.
+ *
+ * Precondition: `ir` must have no pending uncommitted value substitutions
+ * (every surviving operand, keeper, phi backedge, and snapshot value must
+ * reference a non-erased canonical instruction in [0, ir->nins)). */
 int
 _PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
                   const void *owner, JitDceRemovableFn is_removable,
@@ -243,6 +251,7 @@ _PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
         if ((erased == NULL || !erased[k]) && ir->ins[k].op == _PyJIT_OP_core_Phi) {
             _PyJitRef back = _PyJitV_core_Phi_in(ir, &ir->ins[k]).back;
             if (back < n) {
+                assert(erased == NULL || !erased[back]);
                 out_dead[back] = 0;
             }
         }
@@ -267,10 +276,12 @@ _PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
         const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
         for (int i = 0; i < ins->nargs; i++) {
             if (args[i] < n) {
+                assert(erased == NULL || !erased[args[i]]);
                 out_dead[args[i]] = 0;
             }
         }
         if (ins->keeper < n) {
+            assert(erased == NULL || !erased[ins->keeper]);
             out_dead[ins->keeper] = 0;
         }
         if (ins->snap < ir->nsnaps) {
@@ -279,11 +290,13 @@ _PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
             _PyTraceUses_Snap(&it, ir, ins->snap);
             while (_PyTraceUses_Next(&it, &u)) {
                 if (u.value < n) {
+                    assert(erased == NULL || !erased[u.value]);
                     out_dead[u.value] = 0;
                     if ((u.role == _PyTRACE_USE_HOME ||
                          u.role == _PyTRACE_USE_COMMITTED) &&
                         ir->ins[u.value].keeper < n)
                     {
+                        assert(erased == NULL || !erased[ir->ins[u.value].keeper]);
                         out_dead[ir->ins[u.value].keeper] = 0;
                     }
                 }

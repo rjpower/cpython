@@ -1017,15 +1017,8 @@ extern const void *_PyJitTarget_GetDeallocTrampoline(uint8_t typed);
 
 /* A MACHINE op */
 extern void _PyJitTarget_Lower(_PyJitCodegen *c, _PyJitRef k);
-/* Target-agnostic classification of CALL ops with optional backend inline lowering. */
-typedef enum {
-    _PyJIT_INLINE_CALL_NONE = 0,
-    _PyJIT_INLINE_CALL_ITER_BY_INDEX,
-    _PyJIT_INLINE_CALL_UNICODE_ASCII_CHAR,
-    _PyJIT_INLINE_CALL_EQUAL_STRINGS,
-} _PyJitInlineCallKind;
-
-/* Optional target-specific inline lowering of a classified CALL op; returns 1 if handled. */
+/* Optional target-specific inline lowering of a generator-classified CALL op
+ * (_PyJitInlineCallKind in generated_jit_ops.h); returns 1 if handled. */
 extern int _PyJitTarget_TryLowerCall(_PyJitCodegen *c, _PyJitRef k,
                                        const _PyJitIns *ins,
                                        _PyJitInlineCallKind kind);

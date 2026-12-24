@@ -4437,7 +4437,8 @@ mj_op_clobbers_carry(const MJBlock *b, const MJSnapBlockPlan *bp,
         return 0;
     }
     const _PyJitIns *ins = &b->ir->ins[k];
-    if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
+    if ((_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+         !_PyJit_OpInlineNoCall[ins->op]) ||
         _PyTrace_OpRefDebugCalls(ins->op) ||
         ins->op == _PyJIT_OP_frame_DrainFinalizers) {
         return 1;
@@ -5259,7 +5260,8 @@ mj_forward_safe_temp_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
         if (ins->op == _PyJIT_OP_frame_SlotAddr ||
             (ins->op == _PyJIT_OP_obj_AddressAt &&
              ins->field == _PyJIT_FIELD_Frame_slots) ||
-            _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
+            (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+             !_PyJit_OpInlineNoCall[ins->op]) ||
             _PyTrace_OpRefDebugCalls(ins->op) ||
             ins->op == _PyJIT_OP_frame_DrainFinalizers ||
             mj_ins_may_write_frame_slots(ir, ins))
@@ -5430,7 +5432,8 @@ mj_forward_temp_slot_loads_block(MJEmitCtx *ec, uint32_t bi, int nfixed)
         if (ins->op == _PyJIT_OP_frame_SlotAddr ||
             (ins->op == _PyJIT_OP_obj_AddressAt &&
              ins->field == _PyJIT_FIELD_Frame_slots) ||
-            _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
+            (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+             !_PyJit_OpInlineNoCall[ins->op]) ||
             _PyTrace_OpRefDebugCalls(ins->op) ||
             ins->op == _PyJIT_OP_frame_DrainFinalizers ||
             mj_ins_may_write_frame_slots(ir, ins))
@@ -8078,7 +8081,8 @@ mj_reassign_carry_dst_reg(MJEmitCtx *ec, uint32_t bi,
             }
             uint16_t op = ir->ins[k].op;
             busy |= _PyJitTarget_Rows[op].clobbers[_PyJIT_GPR];
-            if (_PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL ||
+            if ((_PyJit_Ops[op].lowering == _PyJIT_LOWER_CALL &&
+                 !_PyJit_OpInlineNoCall[op]) ||
                 _PyTrace_OpRefDebugCalls(op))
             {
                 crosses_call = 1;
@@ -8227,7 +8231,8 @@ mj_emit_alloc_and_size(MJEmitCtx *ec)
                 if (ins->op == _PyJIT_OP_own_Close) {
                     has_any_call = 1;
                 }
-                if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL) {
+                if (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+                    !_PyJit_OpInlineNoCall[ins->op]) {
                     has_any_call = 1;
                     if (mj_account_call_sizing(ec, ins->op, 0) < 0) {
                         return -1;

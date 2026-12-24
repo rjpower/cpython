@@ -559,6 +559,7 @@ mj_ref_used_by_term(const MJBlock *b, _PyJitRef r)
 static inline void
 mj_replace_ref(MJBlock *b, _PyJitRef old_r, _PyJitRef new_r)
 {
+    b->ir_dirty = 1;
     _PyJitIR *ir = b->ir;
     for (uint32_t k = (uint32_t)old_r + 1; k < ir->nins; k++) {
         _PyJitIns *ins = &ir->ins[k];
@@ -614,6 +615,7 @@ mj_block_commit_copy(MJBlock *b, JitIRCopy *cp)
     nir->nframes = old_ir->nframes;
     nir->frames_cap = old_ir->frames_cap;
     b->ir = nir;
+    b->ir_dirty = 1;
     mj_block_remap(b, &cp->map);
     return 0;
 }
@@ -2162,10 +2164,34 @@ mj_collect_ext_entries(const MJMethod *m, uint8_t *out_ext, uint32_t nb)
     _PyMethodCfg_CollectExtEntries(m, out_ext, nb);
 }
 
+static inline int
+mj_should_elide_opt_feedback(const MJMethod *m)
+{
+    if (m->tier != MJ_TIER_OPT) {
+        return 0;
+    }
+    const PyInterpreterState *interp = _PyInterpreterState_GET();
+    /* Under default production jit=on (warmup >= _PyJIT_WARMUP), OPT-tier
+     * compilation runs after warmup profiling has settled, so inline
+     * FbHeader.counter decrements and fb.RecordCallTarget calls are dead
+     * profiling overhead. Preserve ticking under jit=always and low custom
+     * test warmups so specialization-transition tests keep working. */
+    return interp->ceval.jit_config.jit == _PyJIT_ON &&
+           interp->ceval.jit_warmup >= _PyJIT_WARMUP;
+}
+
 static inline void
 mj_compute_reachable(const MJMethod *m, MJReachView view,
                      uint8_t *out_reach, uint32_t *bfs_q)
 {
+    if (view == MJ_REACH_ALL && m->an_cache.dom_valid &&
+        m->an_cache.dom_epoch == m->cfg_epoch &&
+        m->an_cache.dt.nb == m->nblocks &&
+        m->an_cache.dt.reach != NULL && m->an_cache.dt.reach != out_reach)
+    {
+        memcpy(out_reach, m->an_cache.dt.reach, (size_t)m->nblocks);
+        return;
+    }
     _PyMethodCfg_ComputeReachable(m, view, out_reach, bfs_q);
 }
 

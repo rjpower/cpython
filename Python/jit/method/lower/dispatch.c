@@ -30,7 +30,8 @@ int
 _PyMethodLower_EmitFbTick(MJBlockEmit *be, _PyFbHeader *fb, int32_t due_bid)
 {
     if (fb == NULL || fb == _PyIR_FbEntry(be->m->words, IR_FB_SHARED) ||
-        backoff_counter_is_unreachable(fb->counter)) {
+        backoff_counter_is_unreachable(fb->counter) ||
+        mj_should_elide_opt_feedback(be->m)) {
         return 0;
     }
     static_assert(sizeof(fb->counter.value_and_backoff) == 2,

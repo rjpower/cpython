@@ -216,6 +216,8 @@ class TestDomainIrEmissionAndPrinterFormatting(unittest.TestCase):
             self.assertNotIn(forbidden, section, f"unexpected {forbidden!r} in:\n{section}")
 
         # 2. Expected storage-domain and core.* op names appear.
+        # Tier-2 OPT under PYTHON_JIT=on elides dead FbHeader.counter ticks;
+        # verify cache.Load FbHeader. formatting below under PYTHON_JIT=always.
         for required in (
             "core.Thread",
             "core.Frame",
@@ -225,10 +227,21 @@ class TestDomainIrEmissionAndPrinterFormatting(unittest.TestCase):
             "frame.WriteSlot[",
             "frame.LoadHdr Frame.",
             "thread.Load Thread.",
-            "cache.Load FbHeader.",
             "obj.LoadField Object.type",
         ):
             self.assertIn(required, section, f"missing {required!r} in:\n{section}")
+
+        always_res = script_helper.assert_python_ok(
+            "-c", script,
+            PYTHON_JIT="always",
+            PYTHON_TRACE="off",
+            PYTHON_METHOD_DUMP="ir",
+            PYTHON_METHOD_FILTER="encode_loop",
+            __isolated=False,
+        )
+        always_err = always_res.err.decode()
+        self.assertIn("cache.Load FbHeader.", always_err)
+        self.assertNotIn("obj.LoadField FbHeader.", always_err)
 
         # 3. Void instructions MUST NOT print a bogus "%N = " LHS.
         void_ops = (

@@ -1411,6 +1411,8 @@ class Entry:
     # It takes a call's Args: it reads the homes the call names through the
     # frame, which a trace flushes before it (jit.md 6.5)
     frame_args: bool = False
+    # It takes any frame/slot/home handle parameter directly in its signature
+    has_frame_param: bool = False
     # Its declared result is a NewFrame: a frame it pushes, which a
     # snapshot may name as a callee frame
     new_frame: bool = False
@@ -1941,6 +1943,10 @@ def table(program: Program) -> tuple[list[Entry], list[RowCall | BuiltinCall], l
                         pure=not effects and not x.contract.feedback
                         and x.pure,
                         frame_args=any(is_args(p.type) for p in wired_params(x)),
+                        has_frame_param=any(
+                            isinstance(p.type, HandleType) and p.type.handle in FRAME_HANDLES
+                            for p in wired_params(x)
+                        ),
                         new_frame=row_new_frame(x),
                         binds_args=row_binds_args(x),
                         maybe_args=row_maybe_args(x),
@@ -2302,12 +2308,42 @@ def check_unlowered_ops(
                 raise ContractError(f"{op}: expected inline-only no C type reason, got {why!r}")
 
 
+def check_inline_calls(entries: list[Entry]) -> None:
+    """Validate every declared leaf inline-lowering spec against the op's
+    declared lowering, honesty scope, reentry, and effect contract."""
+    by_name = {e.name: e for e in entries}
+    forbidden_effects = {
+        Effect.runs_python, Effect.allocates, Effect.raises,
+        Effect.polls, Effect.switches_frame, Effect.releases, Effect.writes,
+    }
+    for name, spec in INLINE_CALL_SPECS.items():
+        e = by_name.get(name)
+        if e is None:
+            raise ContractError(f"INLINE_CALL_SPECS: unknown op {name!r}")
+        if e.lowering is not Lowering.CALL:
+            raise ContractError(f"{name}: inline leaf lowering requires Lowering.CALL")
+        if len(e.cases) != 1:
+            raise ContractError(f"{name}: inline leaf lowering requires single-case op")
+        if (e.reentry is not Reentry.NONE or e.frame_args or e.has_frame_param or
+                e.binds_args or e.dead_frame or e.new_frame):
+            raise ContractError(f"{name}: inline leaf lowering cannot access frame or reenter")
+        bad_eff = e.effects & forbidden_effects
+        if bad_eff:
+            raise ContractError(f"{name}: inline leaf lowering forbids effects {bad_eff!r}")
+        for req_honesty in ("_PyHonesty_PYTHON", "_PyHonesty_ALLOC", "_PyHonesty_RAISE"):
+            if req_honesty not in e.scope:
+                raise ContractError(
+                    f"{name}: inline leaf lowering requires {req_honesty} in scope {e.scope!r}"
+                )
+
+
 def check_full_schema(entries: list[Entry], refused: list[str] | None = None) -> None:
     """Full build-time schema validation run on every generated output."""
     check_coverage(entries, require_machine=True)
     check_immediate_schema(entries)
     check_trait_sets(entries)
     check_unlowered_ops(entries, refused)
+    check_inline_calls(entries)
     for e in entries:
         if e.namespace is OpNamespace.UNKNOWN:
             raise ContractError(f"{e.name}: unknown op namespace")
@@ -2359,6 +2395,58 @@ class EffAspect(enum.IntFlag):
     NEEDS_DRAIN_AFTER = 1 << 3
 
 
+class InlineCallKind(enum.IntEnum):
+    """Generator-verified backend inline lowering for leaf CALL ops
+    (_PyJitInlineCallKind)."""
+    NONE = 0
+    ITER_BY_INDEX = 1
+    UNICODE_ASCII_CHAR = 2
+    EQUAL_STRINGS = 3
+    DICT_READABLE_UNLOCKED = 4
+    PAIR_IDLE = 5
+    EXACT_RANGE_ITER = 6
+    ITER_SELF = 7
+    VAL_FROM_OBJECT = 8
+
+
+@dataclass(frozen=True)
+class InlineCallSpec:
+    """Declarative leaf inline-lowering specification validated by the generator."""
+    kind: InlineCallKind
+    no_call: bool           # True iff inline lowering never emits a C call (preserves GPRs)
+    guard_macro: str | None = None  # Optional C preprocessor guard for enabling this lowering
+
+
+INLINE_CALL_SPECS: dict[str, InlineCallSpec] = {
+    "obj.IterByIndex": InlineCallSpec(InlineCallKind.ITER_BY_INDEX, True),
+    "obj.UnicodeAsciiChar": InlineCallSpec(
+        InlineCallKind.UNICODE_ASCII_CHAR, False, "defined(_Py_COMPACT_ASCII_OBJECT)"
+    ),
+    "obj.EqualStrings": InlineCallSpec(
+        InlineCallKind.EQUAL_STRINGS, False, "defined(_Py_COMPACT_ASCII_OBJECT)"
+    ),
+    "obj.DictReadableUnlocked": InlineCallSpec(
+        InlineCallKind.DICT_READABLE_UNLOCKED, True, "!defined(Py_GIL_DISABLED)"
+    ),
+    "obj.PairIdle": InlineCallSpec(
+        InlineCallKind.PAIR_IDLE, True, "!defined(Py_GIL_DISABLED)"
+    ),
+    "obj.ExactRangeIter": InlineCallSpec(
+        InlineCallKind.EXACT_RANGE_ITER, True, "!defined(Py_GIL_DISABLED)"
+    ),
+    "obj.IterSelf": InlineCallSpec(InlineCallKind.ITER_SELF, True),
+    "val.FromObject": InlineCallSpec(
+        InlineCallKind.VAL_FROM_OBJECT, False, "!defined(Py_GIL_DISABLED)"
+    ),
+}
+
+FRAME_HANDLES = frozenset((
+    Handle.Frame, Handle.NewFrame, Handle.DeadFrame,
+    Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
+    Handle.Part, Handle.Args, Handle.SendWindow,
+))
+
+
 NO_DRAIN_OPS = frozenset((
     "frame.DrainFinalizers",
     "own.RetireFrame",
@@ -2397,17 +2485,33 @@ def field_heap_class(lay: Layout, f: LayoutField) -> HeapClass:
 def op_effect_aspects(e: Entry, writes_hc: HeapClass, frame_slots_fi: int) -> EffAspect:
     """Static effect summary bitmask for op e (_PyJit_OpEffectAspects)."""
     a = EffAspect.NONE
-    # READS_FRAME_SLOTS: mirrors _PyMethodOpt_OpCanObserveFrameSlots for non-field/non-raw-mem ops.
-    if (e.mem_kind is not MemKind.TPL and e.mem_kind is not MemKind.FIELD and
-            e.mem_kind is not MemKind.RAW and not e.pure and e.effects):
-        only_writes = (e.effects <= {Effect.writes})
-        if not (e.lowering is Lowering.MACHINE and e.reentry is Reentry.NONE and
-                only_writes and not e.frame_args and not e.binds_args and not e.dead_frame):
-            if not (Aspect.LINK_WRITER in e.aspects and e.reentry is Reentry.NONE and only_writes):
-                a |= EffAspect.READS_FRAME_SLOTS
-    # WRITES_FRAME_SLOTS: mirrors mj_call_may_write_slots.
     writes_frame = (e.writes is ALL_FIELDS or
                     (e.writes is not None and frame_slots_fi in e.writes))
+    # READS_FRAME_SLOTS: honest frame-slot observation contract for non-field/non-raw-mem ops.
+    # Only ops that take a frame/slot handle, live in the frame namespace, write Frame.slots,
+    # reenter/drain/run Python/poll/switch/release/raise, or invoke an arbitrary cold helper
+    # can observe arbitrary Frame.slots. Pure-read/leaf helpers (e.g. PairIdle, ExactRangeIter,
+    # IterByIndex, DictReadableUnlocked) never observe frame slots.
+    if (e.mem_kind is not MemKind.TPL and e.mem_kind is not MemKind.FIELD and
+            e.mem_kind is not MemKind.RAW and not e.pure and e.effects):
+        observes_frame = (
+            e.reentry is not Reentry.NONE or
+            e.frame_args or e.has_frame_param or e.binds_args or
+            e.dead_frame != 0 or e.new_frame or
+            e.namespace is OpNamespace.FRAME or
+            e.name == "core.ColdCallIfFalse" or
+            writes_frame or
+            bool(e.effects & {Effect.runs_python, Effect.polls, Effect.switches_frame,
+                              Effect.releases, Effect.raises})
+        )
+        if observes_frame:
+            only_writes = (e.effects <= {Effect.writes})
+            if not (e.lowering is Lowering.MACHINE and e.reentry is Reentry.NONE and
+                    only_writes and not e.frame_args and not e.has_frame_param and
+                    not e.binds_args and not e.dead_frame and not writes_frame):
+                if not (Aspect.LINK_WRITER in e.aspects and e.reentry is Reentry.NONE and only_writes):
+                    a |= EffAspect.READS_FRAME_SLOTS
+    # WRITES_FRAME_SLOTS: mirrors mj_call_may_write_slots.
     if (e.reentry is Reentry.PYTHON or e.binds_args or e.dead_frame or
             bool(e.effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}) or
             (Effect.writes in e.effects and writes_frame)):
@@ -2544,6 +2648,12 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "    _PyJIT_EFF_NEEDS_DRAIN_AFTER    = 1u << 3,\n"
               "};\n"
               "PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];\n\n"
+              "/* Generator-verified inline leaf-call lowering (Tools/cases_generator/rop_jit_ops.py) */\n"
+              "typedef enum {\n"
+              + "".join(f"    _PyJIT_INLINE_CALL_{k.name} = {int(k)},\n" for k in InlineCallKind)
+              + "} _PyJitInlineCallKind;\n"
+              "PyAPI_DATA(const uint8_t) _PyJit_OpInlineCall[_PyJIT_OP_COUNT];\n"
+              "PyAPI_DATA(const uint8_t) _PyJit_OpInlineNoCall[_PyJIT_OP_COUNT];\n\n"
               "/* Stage-aware op legality table (3 bytes/op; Tools/cases_generator/rop_jit_ops.py) */\n"
               "typedef enum {\n"
               "    _PyJIT_MODE_METHOD = 1u << 0,\n"
@@ -2898,6 +3008,26 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
     out.write("};\n\nconst uint8_t _PyJit_OpEffectAspects[_PyJIT_OP_COUNT] = {\n")
     for ename, ea in eff_aspects_list:
         out.write(f"    [{op_id(ename)}] = {eff_aspects_text(ea)},\n")
+    out.write("};\n\nconst uint8_t _PyJit_OpInlineCall[_PyJIT_OP_COUNT] = {\n")
+    for e in entries:
+        spec = INLINE_CALL_SPECS.get(e.name)
+        if spec is None:
+            continue
+        if spec.guard_macro:
+            out.write(f"#if {spec.guard_macro}\n")
+        out.write(f"    [{op_id(e.name)}] = _PyJIT_INLINE_CALL_{spec.kind.name},\n")
+        if spec.guard_macro:
+            out.write("#endif\n")
+    out.write("};\n\nconst uint8_t _PyJit_OpInlineNoCall[_PyJIT_OP_COUNT] = {\n")
+    for e in entries:
+        spec = INLINE_CALL_SPECS.get(e.name)
+        if spec is None or not spec.no_call:
+            continue
+        if spec.guard_macro:
+            out.write(f"#if {spec.guard_macro}\n")
+        out.write(f"    [{op_id(e.name)}] = 1,\n")
+        if spec.guard_macro:
+            out.write("#endif\n")
     out.write("};\n\nstatic_assert(sizeof(_PyJitOpLegality) == 3, "
               "\"_PyJitOpLegality must stay compact (3 bytes per op)\");\n"
               "const _PyJitOpLegality _PyJit_OpLegality[_PyJIT_OP_COUNT] = {\n")

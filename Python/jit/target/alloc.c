@@ -48,7 +48,8 @@ init_alloc_op_flags(void)
         for (int op = 0; op < _PyJIT_OP_COUNT; op++) {
             const _PyJitOpInfo *info = &_PyJit_Ops[op];
             uint8_t fl = 0;
-            if (info->lowering == _PyJIT_LOWER_CALL) {
+            if (info->lowering == _PyJIT_LOWER_CALL &&
+                !_PyJit_OpInlineNoCall[op]) {
                 fl |= AOF_CALL | AOF_LOWER_CALL;
             }
             else if (_PyTrace_OpRefDebugCalls(op)) {
@@ -96,7 +97,8 @@ static inline int
 is_call(const _PyJitIR *ir, const _PyJitIns *ins)
 {
     (void)ir;
-    return _PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL ||
+    return (_PyJit_Ops[ins->op].lowering == _PyJIT_LOWER_CALL &&
+            !_PyJit_OpInlineNoCall[ins->op]) ||
            _PyTrace_OpRefDebugCalls(ins->op);
 }
 

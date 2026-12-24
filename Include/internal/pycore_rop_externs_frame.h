@@ -420,7 +420,7 @@ _PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
         _PyFrame_ZeroConstSlots(locals + exec->const_first, exec->nconst);
     }
 #endif
-    for (PyValue *p = locals; p < consts; p++) {
+    for (PyValue *p = consts; p-- > locals; ) {
         _PyRop_CloseRetiringValue(p, *p);
     }
     if (_PyFrame_HasBorrowedFunc(dying)) {

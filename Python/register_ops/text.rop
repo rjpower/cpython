@@ -66,7 +66,7 @@ extern obj.BuildTemplate(%strings: B, %interpolations: B)
               "failure.");
 
 arm py.BuildText.Join shared select(join)
-  effects(writes(Frame.slots), allocates, releases on (dst))
+  effects(runs_python, reads, writes, allocates, releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, str))
@@ -76,6 +76,11 @@ arm py.BuildText.Join shared select(join)
   %join_text = obj.JoinText %owned : O
   cf.Goto ^Finish(%join_text)
 ^Finish(%z: O):
+  frame.FinalizersPending %thread -> cold pending ^Drain, quiet ^Publish
+^Drain:
+  frame.DrainFinalizers %thread : Unit
+  cf.Goto ^Publish
+^Publish:
   frame.Publish {dst = %z} retire [old dst] at py.BuildText.Done
   cf.Exit next
 }

@@ -915,7 +915,29 @@ extern _PyCodeIR *_PyIR_LowerCode(PyCodeObject *co);
 extern _PyCodeIR *_PyIR_LowerCodeNoConst(PyCodeObject *co);
 extern void _PyIR_Free(_PyCodeIR *ir);
 
-/* Build-time pre-lowered static IR for frozen bootstrap modules. */
+/* Build-time pre-lowered static IR for frozen/startup stdlib modules. */
+#define _PyFROZEN_IR_BLOOM_BITS  4096u
+#define _PyFROZEN_IR_BLOOM_MASK  (_PyFROZEN_IR_BLOOM_BITS - 1u)
+#define _PyFROZEN_IR_BLOOM_WORDS (_PyFROZEN_IR_BLOOM_BITS / 64u)
+
+static inline uint64_t
+_PyFrozenIR_MetaHash(uint32_t code_units, uint32_t exc_len, uint32_t line_len,
+                     int32_t firstlineno, int32_t co_flags, int32_t nlocalsplus,
+                     int32_t argcount, int32_t kwonlyargcount)
+{
+    uint64_t a = ((uint64_t)code_units << 32) | (uint64_t)exc_len;
+    uint64_t b = ((uint64_t)line_len << 32) | (uint64_t)(uint32_t)firstlineno;
+    uint64_t c = ((uint64_t)(uint32_t)co_flags << 32) | (uint64_t)(uint32_t)nlocalsplus;
+    uint64_t d = ((uint64_t)(uint32_t)argcount << 32) | (uint64_t)(uint32_t)kwonlyargcount;
+    uint64_t h = a ^ (b * UINT64_C(0x9e3779b185ebca87));
+    h ^= c * UINT64_C(0xc2b2ae3d27d4eb4f);
+    h ^= d * UINT64_C(0x165667b19e3779f9);
+    h ^= h >> 30;
+    h *= UINT64_C(0xbf58476d1ce4e5b9);
+    h ^= h >> 27;
+    return h;
+}
+
 extern uint64_t _PyFrozenIR_SchemaHash(void);
 extern void _PyFrozenIR_CodeHash(PyCodeObject *co, uint64_t *h1_out,
                                  uint64_t *h2_out);

@@ -532,12 +532,22 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
         return -1;
     }
     size_t mask = ht_size - 1;
+    uint64_t meta_bloom[_PyFROZEN_IR_BLOOM_WORDS] = {0};
     for (size_t i = 0; i < b->ndescs; i++) {
-        size_t slot = (size_t)b->descs[i].h1 & mask;
+        const frozen_ir_desc *d = &b->descs[i];
+        size_t slot = (size_t)d->h1 & mask;
         while (ht[slot] != 0) {
             slot = (slot + 1) & mask;
         }
         ht[slot] = (uint16_t)(i + 1);
+        uint64_t mh = _PyFrozenIR_MetaHash(
+            d->code_units, d->exc_len, d->line_len,
+            d->firstlineno, d->co_flags, d->nlocalsplus,
+            d->argcount, d->kwonlyargcount);
+        uint32_t b1 = (uint32_t)(mh & _PyFROZEN_IR_BLOOM_MASK);
+        uint32_t b2 = (uint32_t)((mh >> 12) & _PyFROZEN_IR_BLOOM_MASK);
+        meta_bloom[b1 >> 6] |= UINT64_C(1) << (b1 & 63u);
+        meta_bloom[b2 >> 6] |= UINT64_C(1) << (b2 & 63u);
     }
 
     size_t tmplen = strlen(outpath) + 8;
@@ -561,6 +571,17 @@ write_frozen_ir_header(const char *outpath, const frozen_ir_builder *b)
     fprintf(f, "#define PY_FROZEN_IR_SCHEMA_HASH UINT64_C(0x%016" PRIx64 ")\n", schema);
     fprintf(f, "#define PY_FROZEN_IR_COUNT %zu\n", b->ndescs);
     fprintf(f, "#define PY_FROZEN_IR_HT_SIZE %zu\n\n", ht_size);
+
+    fprintf(f, "static const uint64_t frozen_ir_meta_bloom[%u] = {\n",
+            (unsigned)_PyFROZEN_IR_BLOOM_WORDS);
+    for (size_t i = 0; i < _PyFROZEN_IR_BLOOM_WORDS; i += 4) {
+        fprintf(f, "    ");
+        for (size_t j = i; j < i + 4 && j < _PyFROZEN_IR_BLOOM_WORDS; j++) {
+            fprintf(f, "UINT64_C(0x%016" PRIx64 "),", meta_bloom[j]);
+        }
+        fprintf(f, "\n");
+    }
+    fprintf(f, "};\n\n");
 
     fprintf(f,
         "typedef struct {\n"

@@ -46,24 +46,29 @@ _PyFrozenIR_Lookup(PyInterpreterState *interp, PyCodeObject *co)
     if (co == NULL) {
         return NULL;
     }
-    /* Snapshot co_filename under co's critical section to synchronize with
-     * _imp._fix_co_filename(), then release before descriptor initialization. */
-    PyObject *filename;
-    Py_BEGIN_CRITICAL_SECTION(co);
-    filename = Py_XNewRef(co->co_filename);
-    Py_END_CRITICAL_SECTION();
-    if (filename == NULL ||
-        !PyUnicode_Check(filename) ||
-        !PyUnicode_IS_ASCII(filename))
+    /* Fast lock-free pre-filter over immutable code-object metadata: rejects
+     * non-matching user code objects in O(1) without touching co_filename
+     * (no critical section or refcount traffic) while allowing pre-lowered
+     * startup stdlib modules (such as encodings*) loaded from .pyc files to
+     * hit the exact 128-bit content-verified frozen IR table. */
+    uint32_t code_units = (uint32_t)Py_SIZE(co);
+    uint32_t exc_len = (uint32_t)PyBytes_GET_SIZE(co->co_exceptiontable);
+    uint32_t line_len = (uint32_t)PyBytes_GET_SIZE(co->co_linetable);
+    int32_t firstlineno = (int32_t)co->co_firstlineno;
+    int32_t co_flags = (int32_t)co->co_flags;
+    int32_t nlocalsplus = (int32_t)co->co_nlocalsplus;
+    int32_t argcount = (int32_t)co->co_argcount;
+    int32_t kwonlyargcount = (int32_t)co->co_kwonlyargcount;
+
+    uint64_t mh = _PyFrozenIR_MetaHash(
+        code_units, exc_len, line_len,
+        firstlineno, co_flags, nlocalsplus,
+        argcount, kwonlyargcount);
+    uint32_t b1 = (uint32_t)(mh & _PyFROZEN_IR_BLOOM_MASK);
+    uint32_t b2 = (uint32_t)((mh >> 12) & _PyFROZEN_IR_BLOOM_MASK);
+    if (((frozen_ir_meta_bloom[b1 >> 6] >> (b1 & 63u)) & 1u) == 0 ||
+        ((frozen_ir_meta_bloom[b2 >> 6] >> (b2 & 63u)) & 1u) == 0)
     {
-        Py_XDECREF(filename);
-        return NULL;
-    }
-    Py_ssize_t fn_len = PyUnicode_GET_LENGTH(filename);
-    int is_frozen = (fn_len > 8 &&
-                     memcmp(PyUnicode_1BYTE_DATA(filename), "<frozen ", 8) == 0);
-    Py_DECREF(filename);
-    if (!is_frozen) {
         return NULL;
     }
     if (_PyIR_MaxForward != IR_MAX_FORWARD) {
@@ -85,14 +90,6 @@ _PyFrozenIR_Lookup(PyInterpreterState *interp, PyCodeObject *co)
 
     uint64_t h1, h2;
     _PyFrozenIR_CodeHash(co, &h1, &h2);
-    uint32_t code_units = (uint32_t)Py_SIZE(co);
-    uint32_t exc_len = (uint32_t)PyBytes_GET_SIZE(co->co_exceptiontable);
-    uint32_t line_len = (uint32_t)PyBytes_GET_SIZE(co->co_linetable);
-    int32_t firstlineno = (int32_t)co->co_firstlineno;
-    int32_t co_flags = (int32_t)co->co_flags;
-    int32_t nlocalsplus = (int32_t)co->co_nlocalsplus;
-    int32_t argcount = (int32_t)co->co_argcount;
-    int32_t kwonlyargcount = (int32_t)co->co_kwonlyargcount;
 
     const size_t mask = (size_t)PY_FROZEN_IR_HT_SIZE - 1u;
     size_t slot = (size_t)h1 & mask;

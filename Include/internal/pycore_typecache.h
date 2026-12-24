@@ -107,6 +107,26 @@ extern int _PyTypeCache_InitInterp(PyInterpreterState *interp);
 extern void _PyTypeCache_FiniInterp(PyInterpreterState *interp);
 extern void _PyTypeCache_ClearL1(PyInterpreterState *interp);
 
+#ifndef Py_GIL_DISABLED
+/* 64B header placed immediately before the 64B-aligned type_cache_l1 table
+ * (inside type_cache_l1_raw) so empty/cleared L1 tables skip invalidation and
+ * clear scans in O(1) without changing PyInterpreterState layout. */
+struct _type_cache_l1_header {
+    uint64_t populated;
+    uint64_t _pad[7];
+};
+static_assert(sizeof(struct _type_cache_l1_header) == _Py_TYPECACHE_L1_SET_ALIGN,
+              "L1 type cache header must match 64B set alignment");
+
+extern struct _type_cache_l1_set *_PyTypeCache_EnsureL1(PyInterpreterState *interp);
+
+static inline struct _type_cache_l1_header *
+_PyTypeCache_L1Header(struct _type_cache_l1_set *l1)
+{
+    return ((struct _type_cache_l1_header *)l1) - 1;
+}
+#endif
+
 extern void _PyTypeCache_InitType(PyTypeObject *type);
 /* type, name and the canonical semantic result stay independently owned by
    the caller through allocation and cleanup. Insertion never steals them and
@@ -336,9 +356,13 @@ _PyTypeCache_L1Store(PyInterpreterState *interp, unsigned int version,
                      PyObject *name, _PyValueGuarded value, uint8_t meta)
 {
     struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
-    if (l1 == NULL) {
-        return;
+    if (Py_UNLIKELY(l1 == NULL)) {
+        l1 = _PyTypeCache_EnsureL1(interp);
+        if (l1 == NULL) {
+            return;
+        }
     }
+    _PyTypeCache_L1Header(l1)->populated = 1;
     assert(version != 0);
     assert(_Py_TYPECACHE_CACHEABLE_NAME(name));
     struct _type_cache_l1_set *set = _PyTypeCache_L1SetPtr(l1, version, name);
@@ -427,6 +451,60 @@ _PySuperCache_Index(uint32_t su_type_ver, uint32_t obj_type_ver, PyObject *name)
                  ((uint64_t)(uintptr_t)name >> 3);
     h *= _Py_SUPER_CACHE_HASH_MUL;
     return (uint32_t)((h >> _Py_SUPER_CACHE_HASH_RSHIFT) & _Py_SUPER_CACHE_MASK);
+}
+
+/* 64B header placed immediately before interp->types.super_cache so unused or
+ * version-disjoint super_cache tables skip invalidation scans in O(1). */
+struct _super_cache_header {
+    uint64_t populated;
+    uint64_t ver_bloom[4];
+    uint64_t _pad[3];
+};
+static_assert(sizeof(struct _super_cache_header) == 64u,
+              "super_cache header must stay 64 bytes for 32B/64B alignment");
+
+extern struct _super_lookup_entry *_PyTypeCache_EnsureSuperCache(PyInterpreterState *interp);
+
+static inline struct _super_cache_header *
+_PySuperCache_Header(struct _super_lookup_entry *sc)
+{
+    return ((struct _super_cache_header *)sc) - 1;
+}
+
+static inline void
+_PySuperCache_BloomAdd(struct _super_cache_header *hdr, uint32_t ver)
+{
+    uint32_t h1 = (ver * UINT32_C(2654435761)) >> 24;
+    uint32_t h2 = (ver * UINT32_C(2246822519)) >> 24;
+    hdr->ver_bloom[h1 >> 6] |= UINT64_C(1) << (h1 & 63u);
+    hdr->ver_bloom[h2 >> 6] |= UINT64_C(1) << (h2 & 63u);
+}
+
+static inline bool
+_PySuperCache_BloomTest(const struct _super_cache_header *hdr, uint32_t ver)
+{
+    uint32_t h1 = (ver * UINT32_C(2654435761)) >> 24;
+    uint32_t h2 = (ver * UINT32_C(2246822519)) >> 24;
+    return ((hdr->ver_bloom[h1 >> 6] >> (h1 & 63u)) & 1u) != 0 &&
+           ((hdr->ver_bloom[h2 >> 6] >> (h2 & 63u)) & 1u) != 0;
+}
+
+static inline void
+_PyTypeCache_SuperCacheStore(PyInterpreterState *interp, uint32_t idx,
+                             struct _super_lookup_entry entry)
+{
+    struct _super_lookup_entry *sc = interp->types.super_cache;
+    if (Py_UNLIKELY(sc == NULL)) {
+        sc = _PyTypeCache_EnsureSuperCache(interp);
+        if (sc == NULL) {
+            return;
+        }
+    }
+    struct _super_cache_header *hdr = _PySuperCache_Header(sc);
+    hdr->populated = 1;
+    _PySuperCache_BloomAdd(hdr, entry.su_type_ver);
+    _PySuperCache_BloomAdd(hdr, entry.obj_type_ver);
+    sc[idx] = entry;
 }
 #endif
 

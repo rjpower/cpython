@@ -177,31 +177,56 @@ l1_compute_inst_info(PyTypeObject *type, PyObject *name, PyValueBorrow val,
 }
 #endif
 
+#ifndef Py_GIL_DISABLED
+struct _type_cache_l1_set *
+_PyTypeCache_EnsureL1(PyInterpreterState *interp)
+{
+    struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
+    if (l1 != NULL) {
+        return l1;
+    }
+    size_t align_mask = _Py_TYPECACHE_L1_SET_ALIGN - 1u;
+    size_t hdr_bytes = sizeof(struct _type_cache_l1_header);
+    void *raw = PyMem_RawCalloc(
+        1, hdr_bytes + _Py_TYPECACHE_L1_TOTAL_BYTES + align_mask);
+    if (raw == NULL) {
+        return NULL;
+    }
+    interp->types.type_cache_l1_raw = raw;
+    uintptr_t aligned = ((uintptr_t)raw + hdr_bytes + align_mask) & ~(uintptr_t)align_mask;
+    l1 = (struct _type_cache_l1_set *)aligned;
+    assert(((uintptr_t)l1 & align_mask) == 0);
+    assert((uintptr_t)_PyTypeCache_L1Header(l1) >= (uintptr_t)raw);
+    interp->types.type_cache_l1 = l1;
+    return l1;
+}
+
+struct _super_lookup_entry *
+_PyTypeCache_EnsureSuperCache(PyInterpreterState *interp)
+{
+    struct _super_lookup_entry *sc = interp->types.super_cache;
+    if (sc != NULL) {
+        return sc;
+    }
+    size_t total = sizeof(struct _super_cache_header) +
+                   (size_t)_Py_SUPER_CACHE_SIZE * sizeof(struct _super_lookup_entry);
+    struct _super_cache_header *hdr = PyMem_RawCalloc(1, total);
+    if (hdr == NULL) {
+        return NULL;
+    }
+    sc = (struct _super_lookup_entry *)(hdr + 1);
+    interp->types.super_cache = sc;
+    return sc;
+}
+#endif
+
 int
 _PyTypeCache_InitInterp(PyInterpreterState *interp)
 {
-#ifndef Py_GIL_DISABLED
-    if (interp->types.type_cache_l1 == NULL) {
-        size_t align_mask = _Py_TYPECACHE_L1_SET_ALIGN - 1u;
-        void *raw = PyMem_RawCalloc(1, _Py_TYPECACHE_L1_TOTAL_BYTES + align_mask);
-        if (raw == NULL) {
-            return -1;
-        }
-        interp->types.type_cache_l1_raw = raw;
-        uintptr_t aligned = ((uintptr_t)raw + align_mask) & ~(uintptr_t)align_mask;
-        interp->types.type_cache_l1 = (struct _type_cache_l1_set *)aligned;
-        assert(((uintptr_t)interp->types.type_cache_l1 & align_mask) == 0);
-    }
-    if (interp->types.super_cache == NULL) {
-        interp->types.super_cache = PyMem_RawCalloc(
-            _Py_SUPER_CACHE_SIZE, sizeof(struct _super_lookup_entry));
-        if (interp->types.super_cache == NULL) {
-            return -1;
-        }
-    }
-#else
+    /* L1 and super_cache are allocated lazily on first store so short-lived
+     * startup/subprocess interpreters avoid eager 80 KiB page faults and
+     * pay O(1) on empty invalidations. */
     (void)interp;
-#endif
     return 0;
 }
 
@@ -213,51 +238,103 @@ _PyTypeCache_FiniInterp(PyInterpreterState *interp)
         interp->types.type_cache_l1_raw = NULL;
         interp->types.type_cache_l1 = NULL;
     }
+#ifndef Py_GIL_DISABLED
     if (interp->types.super_cache != NULL) {
-        PyMem_RawFree(interp->types.super_cache);
+        PyMem_RawFree(_PySuperCache_Header(interp->types.super_cache));
         interp->types.super_cache = NULL;
     }
+#endif
 }
 
 void
 _PyTypeCache_ClearL1(PyInterpreterState *interp)
 {
-    if (interp->types.type_cache_l1 != NULL) {
-        memset(interp->types.type_cache_l1, 0, _Py_TYPECACHE_L1_TOTAL_BYTES);
-    }
 #ifndef Py_GIL_DISABLED
-    if (interp->types.super_cache != NULL) {
-        memset(interp->types.super_cache, 0,
-               _Py_SUPER_CACHE_SIZE * sizeof(struct _super_lookup_entry));
+    struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
+    if (l1 != NULL) {
+        struct _type_cache_l1_header *hdr = _PyTypeCache_L1Header(l1);
+        if (hdr->populated != 0) {
+            memset(l1, 0, _Py_TYPECACHE_L1_TOTAL_BYTES);
+            hdr->populated = 0;
+        }
     }
+    struct _super_lookup_entry *sc = interp->types.super_cache;
+    if (sc != NULL) {
+        struct _super_cache_header *sc_hdr = _PySuperCache_Header(sc);
+        if (sc_hdr->populated != 0) {
+            memset(sc, 0,
+                   _Py_SUPER_CACHE_SIZE * sizeof(struct _super_lookup_entry));
+            sc_hdr->populated = 0;
+            memset(sc_hdr->ver_bloom, 0, sizeof(sc_hdr->ver_bloom));
+        }
+    }
+#else
+    (void)interp;
 #endif
 }
 
 static void
-l1_purge_version(PyInterpreterState *interp, unsigned int version)
+l1_purge_version(PyInterpreterState *interp, unsigned int version,
+                 const struct type_cache *cache)
 {
     if (version == 0) {
         return;
     }
+#ifndef Py_GIL_DISABLED
+    /* Every entry stored in L1 for `version` in this interpreter was inserted
+     * from this interpreter's L2 table `cache` at `cache->version_tag == version`
+     * (append-only for that tag). When L1 is unallocated/clean or `cache` has
+     * no entries at `version`, skip in O(1); otherwise probe only the sets
+     * corresponding to `cache`'s populated names instead of scanning all 64 KiB. */
     struct _type_cache_l1_set *l1 = interp->types.type_cache_l1;
-    if (l1 != NULL) {
-        for (uint32_t s = 0; s < _Py_TYPECACHE_L1_SETS; s++) {
-            for (uint32_t w = 0; w < _Py_TYPECACHE_L1_WAYS; w++) {
-                if (l1[s].version_tag[w] == version) {
-                    l1[s].version_tag[w] = 0;
+    if (l1 != NULL && _PyTypeCache_L1Header(l1)->populated != 0 &&
+        cache != NULL && cache != &empty_cache &&
+        cache->version_tag == version && cache->used > 0)
+    {
+        uint32_t csize = cache->mask + 1u;
+        if (csize <= _Py_TYPECACHE_L1_SETS) {
+            uint32_t remaining = cache->used;
+            for (uint32_t i = 0; i < csize && remaining > 0; i++) {
+                PyObject *entry_name = cache->hashtable[i].name;
+                if (entry_name == NULL) {
+                    continue;
+                }
+                remaining--;
+                struct _type_cache_l1_set *set =
+                    _PyTypeCache_L1SetPtr(l1, version, entry_name);
+                for (uint32_t w = 0; w < _Py_TYPECACHE_L1_WAYS; w++) {
+                    if (set->version_tag[w] == version) {
+                        set->version_tag[w] = 0;
+                    }
+                }
+            }
+        }
+        else {
+            for (uint32_t s = 0; s < _Py_TYPECACHE_L1_SETS; s++) {
+                for (uint32_t w = 0; w < _Py_TYPECACHE_L1_WAYS; w++) {
+                    if (l1[s].version_tag[w] == version) {
+                        l1[s].version_tag[w] = 0;
+                    }
                 }
             }
         }
     }
-#ifndef Py_GIL_DISABLED
     struct _super_lookup_entry *sc = interp->types.super_cache;
     if (sc != NULL) {
-        for (uint32_t i = 0; i < _Py_SUPER_CACHE_SIZE; i++) {
-            if (sc[i].su_type_ver == version || sc[i].obj_type_ver == version) {
-                sc[i].obj_type_ver = 0;
+        const struct _super_cache_header *sc_hdr = _PySuperCache_Header(sc);
+        if (sc_hdr->populated != 0 &&
+            _PySuperCache_BloomTest(sc_hdr, (uint32_t)version))
+        {
+            for (uint32_t i = 0; i < _Py_SUPER_CACHE_SIZE; i++) {
+                if (sc[i].su_type_ver == version || sc[i].obj_type_ver == version) {
+                    sc[i].obj_type_ver = 0;
+                }
             }
         }
     }
+#else
+    (void)interp;
+    (void)cache;
 #endif
 }
 
@@ -433,14 +510,14 @@ struct type_cache *
 _PyTypeCache_Detach(PyTypeObject *type)
 {
     OBJECT_STAT_INC(type_cache_invalidations);
+    struct type_cache *cache = cache_get(type);
     unsigned int version = FT_ATOMIC_LOAD_UINT_RELAXED(type->tp_version_tag);
     if (version != 0) {
         /* Static builtin teardown (final == 0) or direct _PyTypeCache_Invalidate()
          * leaves tp_version_tag nonzero: purge matching entries from this
-         * interpreter's L1 cache so stale borrows cannot survive. */
-        l1_purge_version(_PyInterpreterState_GET(), version);
+         * interpreter's L1/super caches so stale borrows cannot survive. */
+        l1_purge_version(_PyInterpreterState_GET(), version, cache);
     }
-    struct type_cache *cache = cache_get(type);
     cache_set(type, &empty_cache);
     return cache;
 }

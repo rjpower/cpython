@@ -517,16 +517,6 @@ _PyIR_LowerCodeNoConst(PyCodeObject *co)
 }
 
 static inline uint64_t
-fnv1a_bytes(uint64_t h, const uint8_t *data, size_t len)
-{
-    for (size_t i = 0; i < len; i++) {
-        h ^= (uint64_t)data[i];
-        h *= UINT64_C(1099511628211);
-    }
-    return h;
-}
-
-static inline uint64_t
 fnv1a_u64(uint64_t h, uint64_t v)
 {
     for (int i = 0; i < 8; i++) {
@@ -536,7 +526,37 @@ fnv1a_u64(uint64_t h, uint64_t v)
     return h;
 }
 
-#define _PyFROZEN_IR_SCHEMA_VERSION 3u
+static inline void
+frozen_hash_mix_u64(uint64_t *h1, uint64_t *h2, uint64_t v)
+{
+    uint64_t a = *h1 ^ v;
+    a *= UINT64_C(0x9e3779b185ebca87);
+    a ^= a >> 31;
+    uint64_t b = *h2 ^ (v + UINT64_C(0x9e3779b97f4a7c15));
+    b *= UINT64_C(0xc2b2ae3d27d4eb4f);
+    b ^= b >> 29;
+    *h1 = a;
+    *h2 = b;
+}
+
+static inline void
+frozen_hash_mix_bytes(uint64_t *h1, uint64_t *h2, const uint8_t *data, size_t len)
+{
+    frozen_hash_mix_u64(h1, h2, (uint64_t)len);
+    size_t i = 0;
+    for (; i + 8u <= len; i += 8u) {
+        uint64_t w;
+        memcpy(&w, data + i, sizeof(w));
+        frozen_hash_mix_u64(h1, h2, w);
+    }
+    if (i < len) {
+        uint64_t tail = 0;
+        memcpy(&tail, data + i, len - i);
+        frozen_hash_mix_u64(h1, h2, tail);
+    }
+}
+
+#define _PyFROZEN_IR_SCHEMA_VERSION 4u
 
 uint64_t
 _PyFrozenIR_SchemaHash(void)
@@ -582,7 +602,7 @@ _PyFrozenIR_SchemaHash(void)
 void
 _PyFrozenIR_CodeHash(PyCodeObject *co, uint64_t *h1_out, uint64_t *h2_out)
 {
-    uint64_t h1 = UINT64_C(14695981039346656037);
+    uint64_t h1 = UINT64_C(0xcbf29ce484222325);
     uint64_t h2 = UINT64_C(0x9e3779b97f4a7c15);
     const uint8_t *code = (const uint8_t *)_PyCode_CODE(co);
     size_t code_len = (size_t)Py_SIZE(co) * sizeof(_Py_CODEUNIT);
@@ -591,29 +611,17 @@ _PyFrozenIR_CodeHash(PyCodeObject *co, uint64_t *h1_out, uint64_t *h2_out)
     const uint8_t *line = (const uint8_t *)PyBytes_AS_STRING(co->co_linetable);
     size_t line_len = (size_t)PyBytes_GET_SIZE(co->co_linetable);
 
-    h1 = fnv1a_u64(h1, (uint64_t)co->co_firstlineno);
-    h1 = fnv1a_u64(h1, (uint64_t)co->co_flags);
-    h1 = fnv1a_u64(h1, (uint64_t)co->co_nlocalsplus);
-    h1 = fnv1a_u64(h1, (uint64_t)co->co_argcount);
-    h1 = fnv1a_u64(h1, (uint64_t)co->co_kwonlyargcount);
-    h1 = fnv1a_u64(h1, (uint64_t)code_len);
-    h1 = fnv1a_bytes(h1, code, code_len);
-    h1 = fnv1a_u64(h1, (uint64_t)exc_len);
-    h1 = fnv1a_bytes(h1, exc, exc_len);
-    h1 = fnv1a_u64(h1, (uint64_t)line_len);
-    h1 = fnv1a_bytes(h1, line, line_len);
-
-    h2 = fnv1a_u64(h2, (uint64_t)line_len);
-    h2 = fnv1a_bytes(h2, line, line_len);
-    h2 = fnv1a_u64(h2, (uint64_t)exc_len);
-    h2 = fnv1a_bytes(h2, exc, exc_len);
-    h2 = fnv1a_u64(h2, (uint64_t)code_len);
-    h2 = fnv1a_bytes(h2, code, code_len);
-    h2 = fnv1a_u64(h2, ((uint64_t)(uint32_t)co->co_firstlineno << 32) |
-                       (uint32_t)co->co_flags);
-    h2 = fnv1a_u64(h2, ((uint64_t)(uint32_t)co->co_nlocalsplus << 32) |
-                       ((uint64_t)(uint16_t)co->co_argcount << 16) |
-                       (uint16_t)co->co_kwonlyargcount);
+    frozen_hash_mix_u64(&h1, &h2,
+                        ((uint64_t)(uint32_t)co->co_firstlineno << 32) |
+                        (uint32_t)co->co_flags);
+    frozen_hash_mix_u64(&h1, &h2,
+                        ((uint64_t)(uint32_t)co->co_nlocalsplus << 32) |
+                        ((uint64_t)(uint16_t)co->co_argcount << 16) |
+                        (uint16_t)co->co_kwonlyargcount);
+    frozen_hash_mix_bytes(&h1, &h2, code, code_len);
+    frozen_hash_mix_bytes(&h1, &h2, exc, exc_len);
+    frozen_hash_mix_bytes(&h1, &h2, line, line_len);
+    frozen_hash_mix_u64(&h1, &h2, h1 ^ (h2 >> 17));
     *h1_out = h1;
     *h2_out = h2;
 }

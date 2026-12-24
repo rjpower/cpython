@@ -777,6 +777,7 @@ static void policy_record_pending_roi(const _PyTraceManager *mgr,
 static TraceTreeWindow *tree_window_find(const _PyTraceManager *mgr,
                                          const _PyTrace *root);
 static int trace_is_non_numeric_call_bearing(const TraceTreeWindow *ws);
+static int tree_window_side_grace_used(const TraceTreeWindow *ws);
 static void window_iters_and_total_exits(const _PyCompiledTrace *ct_root,
                                          const TraceTreeWindow *ws,
                                          uint64_t now_iters,
@@ -1930,6 +1931,122 @@ is_pre_admission_inlinable_py_call(const _PyIRWord *words, _PyIRWord word,
     }
 }
 
+static inline int
+family_can_have_positive_work(int family)
+{
+    return family == ROP_FAMILY_Add ||
+           family == ROP_FAMILY_Binary ||
+           family == ROP_FAMILY_Compare ||
+           family == ROP_FAMILY_GetItem ||
+           family == ROP_FAMILY_SetItem ||
+           family == ROP_FAMILY_AddElement ||
+           family == ROP_FAMILY_Contains ||
+           family == ROP_FAMILY_TestBranch ||
+           family == ROP_FAMILY_AttrWrite ||
+           family == ROP_FAMILY_Call ||
+           family == ROP_FAMILY_CallKw;
+}
+
+/* Read-only static & monotonically-irreversible eligibility query over
+ * [header_word, loop_end) matching TRACE_ROOT_COST_POLICY.  Returns 1 when
+ * the loop can never be admitted under default heat-gated _PyTRACE_ON (already
+ * permanently blacklisted, exceeds static size/branch/dispatch bounds,
+ * contains generator/yield/send ops, has zero positive-signal op families, or
+ * has already reached irreversible FB_MEGA / excessive fanout feedback), so
+ * OSR gates can be bypassed immediately at unit publication without wasting
+ * counter decrements or recording attempts. */
+int
+_PyTracePolicy_LoopStaticallyDeclined(const PyInterpreterState *interp,
+                                      const _PyCodeExec *exec,
+                                      uint32_t header_word,
+                                      uint32_t backedge_word)
+{
+    if (interp == NULL || interp->ceval.trace == NULL ||
+        exec == NULL || exec->words == NULL ||
+        header_word >= backedge_word || backedge_word >= exec->nwords)
+    {
+        return 0;
+    }
+    const _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr->mode != _PyTRACE_ON || !mgr->use_heat_gate) {
+        return 0;
+    }
+    if (_PyJitOsr_BackedgeIsPermanentlyBlacklisted(exec, backedge_word)) {
+        return 1;
+    }
+    const _PyTraceRootCostPolicy *pol = &TRACE_ROOT_COST_POLICY;
+    const _PyIRWord *words = exec->words;
+    uint32_t loop_end = backedge_word;
+    uint32_t n_backedges = 0;
+    for (uint32_t w = header_word; w < exec->nwords; ) {
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(words[w]);
+        if (wlen == 0) {
+            break;
+        }
+        int tgt = _PyIR_StaticTarget(words, w);
+        if (tgt >= 0 && (uint32_t)tgt == header_word && w > header_word) {
+            n_backedges++;
+            if (w > loop_end) {
+                loop_end = w;
+            }
+        }
+        w += wlen;
+    }
+    if (n_backedges == 0) {
+        n_backedges = 1u;
+    }
+    uint32_t n_words = loop_end - header_word;
+    if (n_words > pol->max_loop_words) {
+        return 1;
+    }
+    uint32_t n_branches = 0;
+    uint32_t mega_sites = 0;
+    uint32_t mega_call_sites = 0;
+    uint32_t poly_sites = 0;
+    uint32_t path_fanout = 1u;
+    int has_potential_positive = 0;
+    for (uint32_t w = header_word; w < loop_end; ) {
+        _PyIRWord word = words[w];
+        uint32_t wlen = (uint32_t)_PyIR_WordLength(word);
+        if (wlen == 0) {
+            break;
+        }
+        int handler = (int)IR_HANDLER(word);
+        if (handler >= ROP_FIRST_HANDLER &&
+            handler < ROP_FIRST_HANDLER + ROP_NUM_HANDLERS)
+        {
+            int family = _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+            if (family == ROP_FAMILY_Yield ||
+                family == ROP_FAMILY_YieldFrom ||
+                family == ROP_FAMILY_Send ||
+                handler == ROP_HANDLER_ForIter_Gen)
+            {
+                return 1;
+            }
+            if (family_can_have_positive_work(family)) {
+                has_potential_positive = 1;
+            }
+            if (family == ROP_FAMILY_BranchTruth ||
+                family == ROP_FAMILY_BranchNone ||
+                family == ROP_FAMILY_TestBranch)
+            {
+                n_branches++;
+            }
+            account_word_feedback(words, word, handler, family,
+                                  &mega_sites, &mega_call_sites,
+                                  &poly_sites, &path_fanout);
+        }
+        w += wlen;
+    }
+    return !has_potential_positive ||
+           mega_sites > pol->max_mega_sites ||
+           mega_call_sites > pol->max_mega_call_sites ||
+           path_fanout > pol->max_path_fanout ||
+           n_branches > pol->max_loop_branches ||
+           (n_backedges >= pol->max_dispatch_backedges &&
+            n_branches >= pol->max_dispatch_branches);
+}
+
 /* Principled positive-signal pre-admission cost model over [header, loop_end)
  * (default heat-gated mode only):
  *  1. Mean loop trip count (total_backedges / completed entries) from
@@ -2362,7 +2479,8 @@ _PyTracePolicy_CanAdmitSideExit(const _PyTraceManager *mgr,
              ct_root->window_exits >= 32u &&
              (uint64_t)ct_root->window_exits * 2u > win_iters) ||
             (ct_root->seen_iters == 0 &&
-             (((root->has_inlined || root->nsides >= 1) &&
+             ((((root->has_inlined && !(tree_window_side_grace_used(ws) && root->nsides == 0)) ||
+                root->nsides >= 1) &&
                ct_root->window_exits >= 32u &&
                iters < (uint64_t)ct_root->window_exits) ||
               (root->nsides >= 2 &&
@@ -2442,6 +2560,7 @@ typedef struct TraceTreeWindow {
     uint16_t c_calls;
     uint8_t enclosed;
     uint8_t anchor_is_for_iter;
+    uint8_t side_grace_used;
 } TraceTreeWindow;
 
 typedef struct {
@@ -2560,6 +2679,12 @@ trace_is_non_numeric_call_bearing(const TraceTreeWindow *ws)
     return ws != NULL &&
            ws->unboxed_arith_ops < _PyTRACE_ROI_UNBOXED_KERNEL_OPS &&
            ws->c_calls > 0u;
+}
+
+static int
+tree_window_side_grace_used(const TraceTreeWindow *ws)
+{
+    return ws != NULL && ws->side_grace_used != 0;
 }
 
 static void
@@ -3354,6 +3479,93 @@ weighted_window_min_iters(const TraceWindowMetrics *wm,
     return exp_req * window_size;
 }
 
+/* One-shot Side-Before-Thrash grace window for newly compiled roots with
+ * nsides == 0: when >= 70% of unlinked exits in the first window concentrate
+ * on <= 2 non-terminal, side-eligible COUNTING exits that have not yet had a
+ * chance to record & attach a side trace (e.g. a 2-way loop whose root
+ * recorded on the minority arm before reaching t_side = 40), accelerate those
+ * dominant exit(s) to record on their very next firing and defer early thrash
+ * by one checkpoint.  Chaotic / multi-exit / terminal / residual-call roots
+ * still retire immediately. */
+static int
+try_grant_side_before_thrash_grace(const _PyTraceManager *mgr,
+                                   _PyCompiledTrace *root,
+                                   TraceTreeWindow *ws,
+                                   const TraceWindowMetrics *wm,
+                                   uint32_t window_hits)
+{
+    if (mgr == NULL || mgr->mode != _PyTRACE_ON || !mgr->use_heat_gate ||
+        mgr->t_side <= 0 || root == NULL || ws == NULL || ws->side_grace_used ||
+        root->seen_iters != 0 || root->base.nsides != 0 ||
+        root->base.has_mat_residual || root->base.l3_residual_calls > 0 ||
+        wm->unlinked == 0 || ws->nnodes == 0 ||
+        _PyTracePolicy_TreeBudgetFull(mgr, &root->base, 1))
+    {
+        return 0;
+    }
+    const TraceNodeWindow *node = &ws->nodes[0];
+    if (node->trace != root) {
+        return 0;
+    }
+    uint32_t top1_e = UINT32_MAX, top2_e = UINT32_MAX;
+    uint64_t top1_cnt = 0, top2_cnt = 0;
+    for (uint32_t e = 0; e < node->nexits; e++) {
+        const _PyTraceExitInfo *info = &root->exits[e];
+        if (info->link != NULL || info->end || node->is_terminal[e] ||
+            info->side_state != _PyTRACE_SIDE_COUNTING)
+        {
+            continue;
+        }
+        uint64_t cur = info->count;
+        uint64_t delta = cur >= node->baseline[e] ? (cur - node->baseline[e]) : 0u;
+        if (delta == 0) {
+            continue;
+        }
+        if (delta > top1_cnt) {
+            top2_cnt = top1_cnt;
+            top2_e = top1_e;
+            top1_cnt = delta;
+            top1_e = e;
+        }
+        else if (delta > top2_cnt) {
+            top2_cnt = delta;
+            top2_e = e;
+        }
+    }
+    if (top1_e == UINT32_MAX || top1_cnt < 12u ||
+        (top1_cnt + top2_cnt) * 10u < wm->unlinked * 7u)
+    {
+        return 0;
+    }
+    if (window_hits == _PyTRACE_FAST_THRASH_WINDOW &&
+        top1_cnt * 2u < wm->unlinked && wm->iters < 4u)
+    {
+        return 0;
+    }
+    ws->side_grace_used = 1;
+    uint32_t accel[2] = {top1_e, UINT32_MAX};
+    if (top2_e != UINT32_MAX && top2_cnt * 4u >= wm->unlinked) {
+        accel[1] = top2_e;
+    }
+    for (int i = 0; i < 2; i++) {
+        uint32_t e = accel[i];
+        if (e == UINT32_MAX) {
+            continue;
+        }
+        _PyTraceExitInfo *info = &root->exits[e];
+        info->side_count = 1;
+        int32_t cap = info->count >= (uint64_t)INT32_MAX
+            ? INT32_MAX : (int32_t)info->count;
+        if (cap < 1) {
+            cap = 1;
+        }
+        if (info->side_threshold > cap) {
+            info->side_threshold = cap;
+        }
+    }
+    return 1;
+}
+
 int
 _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
 {
@@ -3426,6 +3638,15 @@ _PyTrace_TreeExit(PyInterpreterState *interp, _PyCompiledTrace *trace)
                     retire_reason = "mean_trip";
                     early_min_iters = mean_min;
                 }
+            }
+            if (early_thrash &&
+                (w == _PyTRACE_FAST_THRASH_WINDOW ||
+                 w == _PyTRACE_EARLY_THRASH_WINDOW) &&
+                try_grant_side_before_thrash_grace(mgr, root, ws, &early_wm, w))
+            {
+                early_thrash = 0;
+                retire_reason = NULL;
+                early_min_iters = 0;
             }
         }
     }

@@ -17322,7 +17322,6 @@ do_super_lookup_slow(superobject *su, PyTypeObject *su_type, PyValueBorrow su_ob
     _PyStatusValue r = {-1, PyValue_NULL};
 #ifndef Py_GIL_DISABLED
     PyInterpreterState *interp = _PyInterpreterState_GET();
-    struct _super_lookup_entry *super_cache = interp->types.super_cache;
     if (!PyValue_IsNull(cached_descr)) {
         PyObject *res_obj = _PyValue_AsKnownObjectBorrowPointer(cached_descr);
         if (want_method &&
@@ -17418,7 +17417,7 @@ do_super_lookup_slow(superobject *su, PyTypeObject *su_type, PyValueBorrow su_ob
         Py_DECREF(mro);
 
 #ifndef Py_GIL_DISABLED
-        if (found > 0 && pinned_key == name && super_cache != NULL &&
+        if (found > 0 && pinned_key == name &&
             interp->types.mutation_depth == 0)
         {
             if (su_type_ver == 0) {
@@ -17449,14 +17448,16 @@ do_super_lookup_slow(superobject *su, PyTypeObject *su_type, PyValueBorrow su_ob
                     }
                 }
                 uint32_t idx = _PySuperCache_Index(su_type_ver, obj_type_ver, name);
-                super_cache[idx] = (struct _super_lookup_entry){
-                    .su_type_ver = su_type_ver,
-                    .obj_type_ver = obj_type_ver,
-                    .name = pinned_key,
-                    .descr = pinned_val,
-                    .flags = flags,
-                    ._pad = 0,
-                };
+                _PyTypeCache_SuperCacheStore(
+                    interp, idx,
+                    (struct _super_lookup_entry){
+                        .su_type_ver = su_type_ver,
+                        .obj_type_ver = obj_type_ver,
+                        .name = pinned_key,
+                        .descr = pinned_val,
+                        .flags = flags,
+                        ._pad = 0,
+                    });
             }
         }
 #endif

@@ -2530,7 +2530,12 @@ FROZEN_IR_DEPS = \
 		$(srcdir)/Lib/os.py \
 		$(srcdir)/Lib/site.py \
 		$(srcdir)/Lib/stat.py \
-		$(srcdir)/Lib/linecache.py
+		$(srcdir)/Lib/linecache.py \
+		$(srcdir)/Lib/encodings/__init__.py \
+		$(srcdir)/Lib/encodings/aliases.py \
+		$(srcdir)/Lib/encodings/_iconv_codecs.py \
+		$(srcdir)/Lib/encodings/utf_8.py \
+		$(srcdir)/Lib/encodings/latin_1.py
 
 Python/frozen_modules/frozen_ir_data.h: $(FROZEN_IR_DEPS) $(FREEZE_MODULE_BOOTSTRAP_DEPS)
 	$(MKDIR_P) Python/frozen_modules
@@ -2551,7 +2556,12 @@ Python/frozen_modules/frozen_ir_data.h: $(FROZEN_IR_DEPS) $(FREEZE_MODULE_BOOTST
 			os:$(srcdir)/Lib/os.py \
 			site:$(srcdir)/Lib/site.py \
 			stat:$(srcdir)/Lib/stat.py \
-			linecache:$(srcdir)/Lib/linecache.py; \
+			linecache:$(srcdir)/Lib/linecache.py \
+			encodings:$(srcdir)/Lib/encodings/__init__.py \
+			encodings.aliases:$(srcdir)/Lib/encodings/aliases.py \
+			encodings._iconv_codecs:$(srcdir)/Lib/encodings/_iconv_codecs.py \
+			encodings.utf_8:$(srcdir)/Lib/encodings/utf_8.py \
+			encodings.latin_1:$(srcdir)/Lib/encodings/latin_1.py; \
 	else \
 		printf '/* No pre-lowered frozen IR in cross build */\n#define PY_FROZEN_IR_COUNT 0\n' > $@; \
 	fi

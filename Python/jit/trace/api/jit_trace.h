@@ -206,6 +206,9 @@ extern void _PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec);
 
 PyAPI_FUNC(void) _PyTracePolicy_Configure(_PyTraceManager *mgr,
                                           int32_t t_loop, int32_t t_side);
+PyAPI_FUNC(int) _PyTracePolicy_LoopStaticallyDeclined(
+    const PyInterpreterState *interp, const _PyCodeExec *exec,
+    uint32_t header_word, uint32_t backedge_word);
 PyAPI_FUNC(const char *) _PyTrace_UnlinkName(int cause);
 PyAPI_FUNC(const char *) _PyTrace_SideStateName(int state);
 PyAPI_FUNC(_PyTraceEntry *) _PyTrace_Lookup(PyInterpreterState *interp,

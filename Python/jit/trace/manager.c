@@ -794,6 +794,24 @@ _PyTrace_UnitTransition(PyInterpreterState *interp, _PyCodeExec *exec,
         else if (entry->trace != NULL) {
             link_trace(entry);
         }
+        else if (mgr->mode == _PyTRACE_ON && mgr->use_heat_gate) {
+            uint32_t hdr = entry->header;
+            if (hdr == UINT32_MAX && entry->word < exec->nwords) {
+                int tgt = _PyIR_StaticTarget(exec->words, entry->word);
+                if (tgt >= 0) {
+                    hdr = (uint32_t)tgt;
+                }
+            }
+            if (hdr != UINT32_MAX &&
+                _PyTracePolicy_LoopStaticallyDeclined(interp, exec, hdr,
+                                                      entry->word))
+            {
+                entry->header = hdr;
+                entry->state = _PyTRACE_BLACKLISTED;
+                entry->reject_reason = _PyTRACE_REJECT_UNSUPPORTED;
+                entry->short_trip_probing = 0;
+            }
+        }
         arm_entry(entry);
     }
     /* 3. Withdraw any trace whose backedge no longer has a site in the new unit. */

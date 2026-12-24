@@ -617,18 +617,27 @@ mj_pea_finish_rebuild(MJMethod *m, MJBlock *b, JitIRCopy *cp,
     return 0;
 }
 
+typedef enum {
+    MJ_PEA_DRAIN_NONE   = 0, /* raise/OOM path or single draining close */
+    MJ_PEA_DRAIN_BARE   = 1, /* departed/retired frame: bare frame.DrainFinalizers */
+    MJ_PEA_DRAIN_INLINE = 2, /* live frame: publish Frame.instr_ptr + DrainFinalizers */
+} MJPeaDrainMode;
+
+/* Canonical virtual-object teardown helper: close live scalarized elements in
+ * exact tp_dealloc order (ascending member `retire_order` for instances;
+ * reverse index order for tuples/lists), optionally clear each TplSlot,
+ * optionally close and clear an instance's `cls_tpl`, and optionally emit a
+ * single trailing finalizer drain when at least one close was emitted. */
 static _PyJitRef
-mj_pea_emit_retire_closes(_PyJitIR *nir, int nslots, uint8_t mask,
+mj_pea_emit_vobj_teardown(MJMethod *m, _PyJitIR *nir, int nslots, uint8_t mask,
                           const uint16_t *tpl_slots, const uint8_t *retire_order,
-                          int64_t cimm, int clear_tpl)
+                          int32_t cls_tpl, int64_t elem_cimm, int clear_tpl,
+                          MJPeaDrainMode drain_mode, uint32_t origin_cw,
+                          uint32_t resume_cw)
 {
-    _PyJitRef zr = clear_tpl ? mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0)
-                             : _PyJIT_NO_REF;
+    _PyJitRef zr = (clear_tpl || cls_tpl >= 0)
+        ? mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0) : _PyJIT_NO_REF;
     _PyJitRef last = _PyJIT_NO_REF;
-    /* Instances supply canonical `retire_order` matching subtype_dealloc's
-     * clear_slots() / subtype_inline_leaf_dealloc() ascending member order;
-     * tuples and lists pass NULL to retire in reverse index order matching
-     * list_dealloc and tuple_dealloc. */
     for (int step = 0; step < nslots; step++) {
         int i = (retire_order != NULL) ? (int)retire_order[step]
                                        : (nslots - 1 - step);
@@ -639,7 +648,30 @@ mj_pea_emit_retire_closes(_PyJitIR *nir, int nslots, uint8_t mask,
         if (clear_tpl) {
             mj_pea_emit_tpl_store(nir, tpl_slots[i], zr);
         }
-        last = mj_pea_emit_close(nir, ar, cimm);
+        last = mj_pea_emit_close(nir, ar, elem_cimm);
+    }
+    if (cls_tpl >= 0) {
+        _PyJitRef cr = mj_pea_emit_tpl_load(nir, (uint16_t)cls_tpl);
+        mj_pea_emit_tpl_store(nir, (uint16_t)cls_tpl, zr);
+        last = mj_pea_emit_close(nir, cr, elem_cimm);
+    }
+    if (last != _PyJIT_NO_REF && drain_mode == MJ_PEA_DRAIN_BARE) {
+        _PyJitIns ts_ins = {
+            .op = _PyJIT_OP_core_Thread, .rep = _PyJIT_REP_PTR,
+            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+        };
+        _PyJitRef ts = _PyJitIR_Emit(nir, &ts_ins, NULL);
+        _PyJitIns dr = {
+            .op = _PyJIT_OP_frame_DrainFinalizers,
+            .rep = _PyJIT_REP_NONE, .nargs = 1,
+            .own = _PyJIT_OWN_NONE, .keeper = _PyJIT_NO_REF,
+            .snap = _PyJIT_NO_SNAP, .field = _PyJIT_FIELD_COUNT,
+        };
+        (void)_PyJitIR_Emit(nir, &dr, &ts);
+    }
+    else if (last != _PyJIT_NO_REF && drain_mode == MJ_PEA_DRAIN_INLINE) {
+        (void)_PyMethodCfg_EmitInlineDrainIR(m, nir, origin_cw, resume_cw);
     }
     return last;
 }
@@ -1088,10 +1120,13 @@ mj_pea_is_retire_only_block(const MJMethod *m, int32_t gt,
 
 static void
 mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
-                             int *out_has_drain, int64_t *out_hwm,
+                             int *out_has_drain, int *out_has_retire,
+                             int *out_retire_live, int64_t *out_hwm,
                              uint64_t *out_cleared_mask)
 {
     *out_has_drain = 0;
+    *out_has_retire = 0;
+    *out_retire_live = 0;
     *out_hwm = -1;
     *out_cleared_mask = 0;
     int32_t cur = orig_tgt;
@@ -1112,6 +1147,7 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
                 saw_drain = 1;
             }
             else if (ins->op == _PyJIT_OP_own_RetireFixed && ins->nargs == 4) {
+                *out_has_retire = 1;
                 const _PyJitRef *a = _PyJitIR_Operands(oir, ins);
                 if (saw_drain && a[2] < k &&
                     oir->ins[a[2]].op == _PyJIT_OP_core_Const)
@@ -1120,6 +1156,11 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
                     *out_hwm = oir->ins[a[2]].imm;
                     *out_cleared_mask = cleared;
                 }
+                return;
+            }
+            else if (ins->op == _PyJIT_OP_own_RetireFrame) {
+                *out_has_retire = 1;
+                *out_retire_live = 1;
                 return;
             }
             else {
@@ -1153,15 +1194,24 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
     int32_t bid = mj_cfg_add_block_from(m, -1, 1, parent_bid);
     if (bid < 0) return -1;
     int has_drain = 0;
+    int has_retire = 0;
+    int retire_live = 0;
     int64_t retire_hwm = -1;
     uint64_t cleared_mask = 0;
-    mj_pea_retire_tgt_drain_info(m, orig_tgt, &has_drain, &retire_hwm,
-                                 &cleared_mask);
+    mj_pea_retire_tgt_drain_info(m, orig_tgt, &has_drain, &has_retire,
+                                 &retire_live, &retire_hwm, &cleared_mask);
+    uint32_t parent_cw = (parent_bid >= 0 && (uint32_t)parent_bid < m->nblocks &&
+                          m->blocks[parent_bid].py_word >= 0 &&
+                          (uint32_t)m->blocks[parent_bid].py_word < m->nwords)
+        ? (uint32_t)m->blocks[parent_bid].py_word : UINT32_MAX;
     MJBlockEmit cbe;
-    _PyMethodJit_BeInit(&cbe, m, bid, 0,
-                        has_drain ? MJ_FRAME_RETIRED : MJ_FRAME_LIVE, NULL);
-    _PyJitRef zero_w = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0);
+    _PyMethodJit_BeInit(&cbe, m, bid,
+                        parent_cw < m->nwords ? parent_cw : 0,
+                        (has_drain || (has_retire && !retire_live))
+                            ? MJ_FRAME_RETIRED : MJ_FRAME_LIVE,
+                        NULL);
     if (has_drain) {
+        _PyJitRef zero_w = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0);
         _PyJitRef ts = _PyMethodJit_BeThread(&cbe);
         (void)_PyMethodJit_BeEmitOp(&cbe, _PyJIT_OP_frame_DrainFinalizers,
                                     _PyJIT_REP_NONE, 0, 0, &ts, 1);
@@ -1178,28 +1228,17 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
             }
         }
     }
-    /* Close all live elements of the virtual object non-draining in exact
-     * tp_dealloc order (canonical clear_slots/inline order when retire_order
-     * is provided for instances; reverse index order for tuples/lists), then
-     * drain finalizers once after the virtual object finishes closing. */
-    for (int step = 0; step < n; step++) {
-        int i = (retire_order != NULL) ? (int)retire_order[step]
-                                       : (n - 1 - step);
-        if (!(live_mask & (1u << i))) continue;
-        _PyJitRef v = _PyMethodJit_BeLoadTpl(&cbe, tpl_slots[i], _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreTpl(&cbe, tpl_slots[i], zero_w);
-        _PyMethodJit_BeCloseEx(&cbe, v, 1);
+    _PyJitIR *cir = m->blocks[bid].ir;
+    cir->loctab = m->loctab;
+    cir->loc = mj_block_default_loc(m, &m->blocks[bid]);
+    MJPeaDrainMode dmode = MJ_PEA_DRAIN_NONE;
+    if (has_drain || has_retire) {
+        dmode = (retire_live && !has_drain && parent_cw < m->nwords)
+            ? MJ_PEA_DRAIN_INLINE : MJ_PEA_DRAIN_BARE;
     }
-    if (extra_tpl >= 0) {
-        _PyJitRef ev = _PyMethodJit_BeLoadTpl(&cbe, (uint16_t)extra_tpl, _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreTpl(&cbe, (uint16_t)extra_tpl, zero_w);
-        _PyMethodJit_BeCloseEx(&cbe, ev, 1);
-    }
-    if (has_drain) {
-        _PyJitRef ts = _PyMethodJit_BeThread(&cbe);
-        (void)_PyMethodJit_BeEmitOp(&cbe, _PyJIT_OP_frame_DrainFinalizers,
-                                    _PyJIT_REP_NONE, 0, 0, &ts, 1);
-    }
+    (void)mj_pea_emit_vobj_teardown(
+        m, cir, n, live_mask, tpl_slots, retire_order, extra_tpl,
+        _PyJIT_CLOSE_NODRAIN, 1, dmode, parent_cw, UINT32_MAX);
     mj_cfg_set_jump(m, bid, orig_tgt);
     return m->failed ? -1 : bid;
 }
@@ -4866,64 +4905,59 @@ mj_pea_emit_virtual_close(const MJPeaCtx *ctx, const MJPeaBlk *rb,
             }
         }
     }
-    _PyJitRef last_close = _PyJIT_NO_REF;
-    if (cmask != 0) {
-        const uint8_t *rorder = (ctx->kind == MJ_PEA_KIND_INST)
-            ? ctx->inst_retire_order : NULL;
-        last_close = mj_pea_emit_retire_closes(
-            nir, ctx->n, cmask, slot_tpl, rorder, elem_cimm, clear_tpl);
+    const uint8_t *rorder = (ctx->kind == MJ_PEA_KIND_INST)
+        ? ctx->inst_retire_order : NULL;
+    int32_t cls_tpl = (ctx->kind == MJ_PEA_KIND_INST)
+        ? (int32_t)ctx->cls_tpl : -1;
+    uint32_t cw = UINT32_MAX;
+    uint32_t drain_rw = UINT32_MAX;
+    if (defer_drain) {
+        uint8_t has_res = 0;
+        uint32_t res_w = 0;
+        int32_t cw_i = mj_close_ip_word(m, b->ir, k, &has_res, &res_w);
+        cw = (cw_i >= 0) ? (uint32_t)cw_i : UINT32_MAX;
+        if (cw >= m->nwords && b->py_word >= 0) {
+            cw = (uint32_t)b->py_word;
+        }
+        if (has_res && res_w < m->nwords) {
+            drain_rw = res_w;
+        }
+        else if (cw < m->nwords) {
+            int h = IR_HANDLER(m->words[cw]);
+            if ((_PyIR_FormatOf(h)->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) == 0 &&
+                _PyIR_HandlerFamily[h] != IR_FAMILY_Return)
+            {
+                uint32_t nw = cw + (uint32_t)_PyIR_WordLength(m->words[cw]);
+                if (nw < m->nwords) {
+                    drain_rw = nw;
+                }
+            }
+        }
     }
-    if (ctx->kind == MJ_PEA_KIND_INST) {
-        _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
-        _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
-        mj_pea_emit_tpl_store(nir, ctx->cls_tpl, zr);
-        last_close = mj_pea_emit_close(nir, cr, elem_cimm);
-    }
+    _PyJitRef last_close = mj_pea_emit_vobj_teardown(
+        m, nir, ctx->n, cmask, slot_tpl, rorder, cls_tpl, elem_cimm, clear_tpl,
+        defer_drain ? MJ_PEA_DRAIN_INLINE : MJ_PEA_DRAIN_NONE, cw, drain_rw);
     nir->loc = saved_loc;
     if (ncloses == 1) {
         map[k] = last_close;
     }
-    if (!defer_drain) {
-        return;
-    }
-    uint8_t has_res = 0;
-    uint32_t res_w = 0;
-    int32_t cw_i = mj_close_ip_word(m, b->ir, k, &has_res, &res_w);
-    uint32_t cw = (cw_i >= 0) ? (uint32_t)cw_i : UINT32_MAX;
-    if (cw >= m->nwords && b->py_word >= 0) {
-        cw = (uint32_t)b->py_word;
-    }
-    uint32_t drain_rw = UINT32_MAX;
-    if (has_res && res_w < m->nwords) {
-        drain_rw = res_w;
-    }
-    else if (cw < m->nwords) {
-        int h = IR_HANDLER(m->words[cw]);
-        if ((_PyIR_FormatOf(h)->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) == 0 &&
-            _PyIR_HandlerFamily[h] != IR_FAMILY_Return)
-        {
-            uint32_t nw = cw + (uint32_t)_PyIR_WordLength(m->words[cw]);
-            if (nw < m->nwords) {
-                drain_rw = nw;
-            }
-        }
-    }
-    (void)_PyMethodCfg_EmitInlineDrainIR(m, nir, cw, drain_rw);
 }
 
 static void
 mj_pea_emit_inst_loop_retire(const MJPeaCtx *ctx, const MJPeaBlk *rb,
-                             _PyJitIR *nir, const uint16_t *slot_tpl)
+                             const MJBlock *b, _PyJitIR *nir,
+                             const uint16_t *slot_tpl)
 {
-    if (rb->ret_filled_mask != 0) {
-        mj_pea_emit_retire_closes(nir, ctx->n, rb->ret_filled_mask,
-                                  slot_tpl, ctx->inst_retire_order,
-                                  _PyJIT_CLOSE_NODRAIN, 1);
-    }
-    _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
-    _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
-    mj_pea_emit_tpl_store(nir, ctx->cls_tpl, zr);
-    mj_pea_emit_close(nir, cr, _PyJIT_CLOSE_NODRAIN);
+    MJMethod *m = ctx->m;
+    uint32_t cw = (b->py_word >= 0 && (uint32_t)b->py_word < m->nwords)
+        ? (uint32_t)b->py_word
+        : ((m->blocks[ctx->init_bid].py_word >= 0 &&
+            (uint32_t)m->blocks[ctx->init_bid].py_word < m->nwords)
+               ? (uint32_t)m->blocks[ctx->init_bid].py_word : UINT32_MAX);
+    (void)mj_pea_emit_vobj_teardown(
+        m, nir, ctx->n, rb->ret_filled_mask, slot_tpl, ctx->inst_retire_order,
+        (int32_t)ctx->cls_tpl, _PyJIT_CLOSE_NODRAIN, 1,
+        MJ_PEA_DRAIN_INLINE, cw, UINT32_MAX);
 }
 
 static int
@@ -4994,7 +5028,7 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
             if (rnir == NULL) return -1;
             rnir->loctab = m->loctab;
             rnir->loc = mj_block_default_loc(m, b);
-            mj_pea_emit_inst_loop_retire(ctx, rb, rnir, slot_tpl);
+            mj_pea_emit_inst_loop_retire(ctx, rb, b, rnir, slot_tpl);
             b->ir = rnir;
         }
         if (rb->is_jump_warm_backedge) {
@@ -5170,29 +5204,26 @@ mj_pea_rebuild_block(MJPeaCtx *ctx, MJPeaBlk *rb, const uint16_t *slot_tpl,
         }
         if ((int32_t)k == rb->retire_fixed_k) {
             /* Fixed-slot overwrite retires the scalarized object immediately
-             * BEFORE instruction `k` executes using non-draining closes. */
+             * BEFORE instruction `k` (own.RetireFixed) executes, draining
+             * queued finalizers once before own.RetireFixed closes remaining
+             * locals on the retired frame. */
             uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
                 ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
             int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
-            if (cmask != 0) {
-                const uint8_t *rorder = (ctx->kind == MJ_PEA_KIND_INST)
-                    ? ctx->inst_retire_order : NULL;
-                mj_pea_emit_retire_closes(nir, ctx->n, cmask, slot_tpl,
-                                          rorder, _PyJIT_CLOSE_NODRAIN,
-                                          clear_tpl);
-            }
-            if (ctx->kind == MJ_PEA_KIND_INST) {
-                _PyJitRef zr = mj_pea_emit_const(nir, _PyJIT_REP_WORD, 0);
-                _PyJitRef cr = mj_pea_emit_tpl_load(nir, ctx->cls_tpl);
-                mj_pea_emit_tpl_store(nir, ctx->cls_tpl, zr);
-                mj_pea_emit_close(nir, cr, _PyJIT_CLOSE_NODRAIN);
-            }
+            const uint8_t *rorder = (ctx->kind == MJ_PEA_KIND_INST)
+                ? ctx->inst_retire_order : NULL;
+            int32_t cls_tpl = (ctx->kind == MJ_PEA_KIND_INST)
+                ? (int32_t)ctx->cls_tpl : -1;
+            (void)mj_pea_emit_vobj_teardown(
+                m, nir, ctx->n, cmask, slot_tpl, rorder, cls_tpl,
+                _PyJIT_CLOSE_NODRAIN, clear_tpl, MJ_PEA_DRAIN_BARE,
+                UINT32_MAX, UINT32_MAX);
         }
         map[k] = mj_pea_copy_ins(old_ir, nir, map, old_n, k);
     }
     if (rb->is_loop_retire && ctx->kind == MJ_PEA_KIND_INST) {
         nir->loc = def_loc;
-        mj_pea_emit_inst_loop_retire(ctx, rb, nir, slot_tpl);
+        mj_pea_emit_inst_loop_retire(ctx, rb, b, nir, slot_tpl);
     }
     if (mj_pea_finish_rebuild(m, b, &cp, rb->const_branch_succ) < 0) {
         return -1;
@@ -5402,18 +5433,10 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
     if (mj_pea_make_raise_tgt(m, ctx->err_bid, ctx->raise_word, &raise_tgt) < 0) {
         return -1;
     }
-    int32_t oom_bid = mj_cfg_add_block_from(m, -1, 1, (int32_t)ctx->init_bid);
+    int32_t oom_bid = mj_pea_emit_close_only_stub(
+        m, ctx->n, (uint8_t)((1u << ctx->n) - 1u), elem_tpl, NULL, -1,
+        MJ_PEA_LOC_NONE, -1, raise_tgt, (int32_t)ctx->init_bid);
     if (oom_bid < 0) return -1;
-    MJBlockEmit obe;
-    _PyMethodJit_BeInit(&obe, m, oom_bid, 0, MJ_FRAME_LIVE, NULL);
-    _PyJitRef zero_w = _PyMethodJit_BeConst(&obe, _PyJIT_REP_WORD, 0);
-    for (int i = 0; i < ctx->n; i++) {
-        _PyJitRef ei = _PyMethodJit_BeLoadTpl(&obe, elem_tpl[i], _PyJIT_REP_WORD);
-        _PyMethodJit_BeStoreTpl(&obe, elem_tpl[i], zero_w);
-        _PyMethodJit_BeCloseEx(&obe, ei, 1);
-    }
-    mj_cfg_set_jump(m, oom_bid, raise_tgt);
-    if (m->failed) return -1;
 
     for (int ei = 0; ei < ctx->nexits; ei++) {
         const MJPeaExit *ge = &ctx->exits[ei];
@@ -6121,6 +6144,13 @@ mj_pea_alloc_slots_instance(PyValueBorrow tp_word,
     PyObject *obj = tp->tp_alloc(tp, 0);
     if (obj == NULL) return PyValue_NULL;
     return PyValue_FromNonNumberSteal(obj);
+}
+
+int
+_PyMethodPea_IsPureAllocFn(const void *fn)
+{
+    return fn == (const void *)(void (*)(void))mj_pea_alloc_shaped_instance ||
+           fn == (const void *)(void (*)(void))mj_pea_alloc_slots_instance;
 }
 
 static int

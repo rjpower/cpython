@@ -7,15 +7,17 @@
  *
  * Validates CFG target/auxiliary edges, SSA ordering and reps, template-slot
  * bounds and definitions, virtual-iterator regions, guard-snapshot coupling,
- * 2D buffer-lease balance, must-raise exits, and local SSA owner balance
- * (Rule V66) without mutating the MJMethod. Release builds compile to
- * static inline no-op stubs in internal.h and snap.h.
+ * 2D buffer-lease balance, must-raise exits, local SSA owner balance
+ * (Rule V66), and forward 1-bit `drain_pending` dataflow (Rule V67) without
+ * mutating the MJMethod. Release builds compile to static inline no-op stubs
+ * in internal.h and snap.h.
  */
 
 #include "Python.h"
 #include "jit_facts.h"
 #include "jit_ir.h"
 #include "jit_log.h"
+#include "pycore_ceval.h"
 #include "pycore_ir_outcomes.h"
 #include "pycore_jit_memory.h"
 #include "jit_method.h"
@@ -2810,6 +2812,740 @@ mj_verify_must_raise(const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
     PyMem_RawFree(must_raise);
 }
 
+/* ---- Rule V67: Forward 1-bit `drain_pending` CFG dataflow verifier ---- */
+
+static int
+mj_verify_ref_is_pending_fin_mask(const _PyJitIR *ir, _PyJitRef r)
+{
+    if (r >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *ins = &ir->ins[r];
+    if (ins->op == _PyJIT_OP_thread_Load &&
+        ins->field == _PyJIT_FIELD_Thread_eval_breaker)
+    {
+        return 1;
+    }
+    if (ins->op == _PyJIT_OP_arith_And && ins->nargs == 2) {
+        const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+        for (int side = 0; side < 2; side++) {
+            _PyJitRef brk = a[side];
+            _PyJitRef msk = a[1 - side];
+            if (brk < r && msk < r &&
+                ir->ins[brk].op == _PyJIT_OP_thread_Load &&
+                ir->ins[brk].field == _PyJIT_FIELD_Thread_eval_breaker &&
+                ir->ins[msk].op == _PyJIT_OP_core_Const &&
+                (ir->ins[msk].imm & (int64_t)_PY_FINALIZERS_PENDING_BIT) != 0)
+            {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int
+mj_verify_ref_is_zero_const(const _PyJitIR *ir, _PyJitRef r)
+{
+    return r < ir->nins && ir->ins[r].op == _PyJIT_OP_core_Const &&
+           ir->ins[r].imm == 0;
+}
+
+static int
+mj_verify_cond_tests_finalizers_pending(const _PyJitIR *ir, _PyJitRef cond,
+                                        int *out_true_means_clean, int depth)
+{
+    if (depth > 4 || cond >= ir->nins) {
+        return 0;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    const _PyJitRef *ca = _PyJitIR_Operands(ir, ci);
+    if ((ci->op == _PyJIT_OP_arith_Eq || ci->op == _PyJIT_OP_arith_Ne) &&
+        ci->nargs == 2)
+    {
+        for (int side = 0; side < 2; side++) {
+            _PyJitRef lhs = ca[side];
+            _PyJitRef rhs = ca[1 - side];
+            if (lhs >= cond || rhs >= cond ||
+                !mj_verify_ref_is_zero_const(ir, rhs))
+            {
+                continue;
+            }
+            if (mj_verify_ref_is_pending_fin_mask(ir, lhs)) {
+                *out_true_means_clean = (ci->op == _PyJIT_OP_arith_Eq) ? 1 : 0;
+                return 1;
+            }
+            if (ci->op == _PyJIT_OP_arith_Eq) {
+                int sub_clean = 0;
+                if (mj_verify_cond_tests_finalizers_pending(
+                        ir, lhs, &sub_clean, depth + 1))
+                {
+                    *out_true_means_clean = !sub_clean;
+                    return 1;
+                }
+            }
+        }
+        return 0;
+    }
+    if (ci->op == _PyJIT_OP_arith_And && ci->nargs == 2) {
+        int sub_clean = 0;
+        if ((ca[0] < cond &&
+             mj_verify_cond_tests_finalizers_pending(
+                 ir, ca[0], &sub_clean, depth + 1) && sub_clean) ||
+            (ca[1] < cond &&
+             mj_verify_cond_tests_finalizers_pending(
+                 ir, ca[1], &sub_clean, depth + 1) && sub_clean))
+        {
+            *out_true_means_clean = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Recognize a branchless _PyMethodInline_GuardNotDying refcnt guard:
+ * core.Guard(arith.LtU(Const(>=1), mem.Load32(safe_obj, ob_refcnt)))
+ * where safe_obj derives from val.AsObject(vref) (possibly masked with
+ * &_Py_NoneStruct for uncounted values). */
+static int
+mj_verify_safe_obj_matches_val(const _PyJitIR *ir, _PyJitRef p,
+                               _PyJitRef limit, _PyJitRef vref, int depth)
+{
+    if (depth > 4 || p >= limit) {
+        return 0;
+    }
+    if (mj_verify_ref_matches_val(ir, p, limit, vref)) {
+        return 1;
+    }
+    const _PyJitIns *pi = &ir->ins[p];
+    if (pi->op == _PyJIT_OP_arith_Xor && pi->nargs == 2) {
+        const _PyJitRef *pa = _PyJitIR_Operands(ir, pi);
+        if (mj_verify_ref_matches_val(ir, pa[0], p, vref) ||
+            mj_verify_ref_matches_val(ir, pa[1], p, vref))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+mj_verify_guard_proves_not_dying(const _PyJitIR *ir, uint32_t j,
+                                 _PyJitRef vref)
+{
+    const _PyJitIns *gi = &ir->ins[j];
+    if (gi->op != _PyJIT_OP_core_Guard || gi->nargs < 1) {
+        return 0;
+    }
+    _PyJitRef cond = _PyJitIR_Operands(ir, gi)[0];
+    if (cond >= j || ir->ins[cond].op != _PyJIT_OP_arith_LtU ||
+        ir->ins[cond].nargs != 2)
+    {
+        return 0;
+    }
+    const _PyJitRef *ca = _PyJitIR_Operands(ir, &ir->ins[cond]);
+    _PyJitRef cmin = ca[0];
+    _PyJitRef rc_ref = ca[1];
+    if (cmin >= cond || rc_ref >= cond ||
+        ir->ins[cmin].op != _PyJIT_OP_core_Const ||
+        ir->ins[cmin].imm < 1)
+    {
+        return 0;
+    }
+    const _PyJitIns *rci = &ir->ins[rc_ref];
+    if (rci->op != _PyJIT_OP_mem_Load32 || rci->nargs != 1 ||
+        rci->imm != (int64_t)offsetof(PyObject, ob_refcnt))
+    {
+        return 0;
+    }
+    _PyJitRef obj_p = _PyJitIR_Operands(ir, rci)[0];
+    return mj_verify_safe_obj_matches_val(ir, obj_p, rc_ref, vref, 0);
+}
+
+static int
+mj_verify_close_guarded_not_dying(const _PyJitIR *ir, uint32_t k,
+                                  _PyJitRef vref)
+{
+    int guarded = 0;
+    for (uint32_t j = 0; j < k; j++) {
+        const _PyJitIns *ji = &ir->ins[j];
+        if (mj_verify_guard_proves_not_dying(ir, j, vref)) {
+            guarded = 1;
+            continue;
+        }
+        if (!guarded) {
+            continue;
+        }
+        if (ji->op == _PyJIT_OP_own_Close) {
+            if (!_PyJitClose_MayInvokeDealloc(ji)) {
+                continue;
+            }
+            const _PyJitRef *ja = _PyJitIR_Operands(ir, ji);
+            /* Another non-dying close of a distinct value cannot decrement
+             * vref's refcount (a non-dying container never tp_deallocs). */
+            if (ji->nargs == 1 && ja[0] != vref &&
+                mj_verify_close_guarded_not_dying(ir, j, ja[0]))
+            {
+                continue;
+            }
+            guarded = 0;
+        }
+        else if ((_PyJit_Ops[ji->op].effects &
+                  (_PyJIT_EFFECT_runs_python | _PyJIT_EFFECT_releases)) != 0 ||
+                 _PyJit_Ops[ji->op].reentry >= _PyJIT_REENTRY_DRAINS)
+        {
+            guarded = 0;
+        }
+    }
+    return guarded;
+}
+
+static int
+mj_verify_close_is_finalizer_free(const MJMethod *m, MJVerifyLeafCache *lc,
+                                  const MJBlock *b, uint32_t k, _PyJitRef vref)
+{
+    const _PyJitIns *ins = &b->ir->ins[k];
+    if (!_PyJitClose_MayInvokeDealloc(ins)) {
+        return 1;
+    }
+    if (mj_verify_safe_dealloc_operand(m, lc, b, k, vref)) {
+        return 1;
+    }
+    return mj_verify_close_guarded_not_dying(b->ir, k, vref);
+}
+
+static int
+mj_verify_cases_is_pea_pure_alloc(const MJBlock *b, int16_t *out_cls_tpl)
+{
+    if (out_cls_tpl != NULL) {
+        *out_cls_tpl = -1;
+    }
+    if (b->term != MJ_TERM_CASES ||
+        b->u.cases.call_op != _PyJIT_OP_call_CValue1 ||
+        b->u.cases.call_nargs < 2 || b->u.cases.ncases < 1)
+    {
+        return 0;
+    }
+    const _PyJitIR *ir = b->ir;
+    _PyJitRef fn_ref = b->u.cases.call_args[0];
+    if (fn_ref >= ir->nins || ir->ins[fn_ref].op != _PyJIT_OP_core_Const ||
+        !_PyMethodPea_IsPureAllocFn((const void *)(uintptr_t)ir->ins[fn_ref].imm))
+    {
+        return 0;
+    }
+    if (out_cls_tpl != NULL) {
+        _PyJitRef tp_ref = b->u.cases.call_args[1];
+        if (tp_ref < ir->nins && ir->ins[tp_ref].op == _PyJIT_OP_tpl_Load &&
+            ir->ins[tp_ref].imm >= 0 && ir->ins[tp_ref].imm <= INT16_MAX)
+        {
+            *out_cls_tpl = (int16_t)ir->ins[tp_ref].imm;
+        }
+    }
+    return 1;
+}
+
+typedef struct {
+    const MJMethod *m;
+    MJVerifyLeafCache *lc;
+    const uint8_t *is_ext_entry;
+    const int16_t *pure_alloc_cls_tpl;
+    MJVerifyStage stage;
+    const char *detail;
+    uint32_t nb;
+    int8_t *drain_in;
+    uint32_t *pend_bi;
+    uint32_t *pend_k;
+    uint8_t *in_q;
+    uint32_t *wq;
+    uint32_t wqh;
+    uint32_t wqt;
+    uint32_t qcount;
+    int check_mode; /* 0 = fixpoint, 1 = verify assertions, 2 = collect st==1 edges */
+    uint32_t *edge_targets;
+    uint32_t edge_cap;
+    uint32_t nedge_targets;
+} MJVerifyDrainCtx;
+
+static void
+mj_verify_drain_edge(MJVerifyDrainCtx *ctx, uint32_t from_bi,
+                     const char *edge_kind, int32_t tgt, int8_t st,
+                     uint32_t src_bi, uint32_t src_k)
+{
+    const MJMethod *m = ctx->m;
+    MJVerifyStage stage = ctx->stage;
+    const char *detail = ctx->detail;
+    if (tgt < 0) {
+        return;
+    }
+    MJ_VERIFY_CHECK((uint32_t)tgt < ctx->nb,
+                    "B%u %s -> B%d (V67): target out of range",
+                    from_bi, edge_kind, tgt);
+    uint32_t u = (uint32_t)tgt;
+    if (ctx->check_mode == 2) {
+        if (st == 1 && ctx->nedge_targets < ctx->edge_cap) {
+            ctx->edge_targets[ctx->nedge_targets++] = u;
+        }
+        return;
+    }
+    if (ctx->check_mode == 1) {
+        if (st == 1) {
+            MJ_VERIFY_CHECK(
+                !ctx->is_ext_entry[u],
+                "B%u %s -> B%u (V67): enters external entry with drain_pending=1 (from B%u %%%u)",
+                from_bi, edge_kind, u, src_bi, src_k);
+        }
+        return;
+    }
+    /* Fixpoint mode: forward may-be-pending (OR join). */
+    int changed = 0;
+    if (ctx->drain_in[u] < 0) {
+        ctx->drain_in[u] = st;
+        if (st == 1) {
+            ctx->pend_bi[u] = src_bi;
+            ctx->pend_k[u] = src_k;
+        }
+        changed = 1;
+    }
+    else if (st == 1 && ctx->drain_in[u] == 0) {
+        ctx->drain_in[u] = 1;
+        ctx->pend_bi[u] = src_bi;
+        ctx->pend_k[u] = src_k;
+        changed = 1;
+    }
+    if (changed && !ctx->in_q[u]) {
+        ctx->in_q[u] = 1;
+        ctx->wq[ctx->wqt] = u;
+        ctx->wqt = (ctx->wqt + 1u == ctx->nb) ? 0u : ctx->wqt + 1u;
+        ctx->qcount++;
+    }
+}
+
+static void
+mj_verify_drain_sim_block(MJVerifyDrainCtx *ctx, uint32_t bi)
+{
+    const MJMethod *m = ctx->m;
+    MJVerifyStage stage = ctx->stage;
+    const char *detail = ctx->detail;
+    const MJBlock *b = &m->blocks[bi];
+    const _PyJitIR *ir = b->ir;
+    int8_t st = ctx->drain_in[bi];
+    if (st < 0) {
+        return;
+    }
+    uint32_t src_bi = ctx->pend_bi[bi];
+    uint32_t src_k = ctx->pend_k[bi];
+    int16_t live_pa_cls = ctx->pure_alloc_cls_tpl[bi];
+    uint32_t pa_cls_store_k = UINT32_MAX;
+
+    if (ctx->check_mode == 1 && st == 1) {
+        MJ_VERIFY_CHECK(
+            !b->has_body_gate,
+            "B%u (V67): body-gate diversion entry reached with drain_pending=1 (from B%u %%%u)",
+            bi, src_bi, src_k);
+    }
+
+    /* Fast-tuple2 return exits check _PY_FINALIZERS_PENDING_BIT in
+     * _PyMethodTarget_EmitFastReturn before running any block IR (and emit no
+     * body IR). */
+    if (b->has_fast_ret == 2) {
+        st = 0;
+    }
+
+    for (uint32_t k = 0; k < ir->nins; k++) {
+        const _PyJitIns *ins = &ir->ins[k];
+        const _PyJitRef *args = _PyJitIR_Operands(ir, ins);
+        const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+
+        if (ins->snap != _PyJIT_NO_SNAP) {
+            int true_means_clean = 0;
+            int is_drain_guard = (ins->op == _PyJIT_OP_core_Guard &&
+                                  ins->nargs >= 1 &&
+                                  mj_verify_cond_tests_finalizers_pending(
+                                      ir, args[0], &true_means_clean, 0));
+            /* Guard-taken (cold) edge keeps st (so drain-guard targets must
+             * actually drain!). */
+            mj_verify_drain_edge(ctx, bi, "guard",
+                                 b->guard_targets[ins->snap], st,
+                                 src_bi, src_k);
+            if (is_drain_guard && true_means_clean) {
+                st = 0;
+                continue;
+            }
+        }
+
+        if (live_pa_cls >= 0 && ins->op == _PyJIT_OP_tpl_Store &&
+            ins->imm == (int64_t)live_pa_cls && pa_cls_store_k == UINT32_MAX)
+        {
+            pa_cls_store_k = k;
+        }
+
+        if (ins->op == _PyJIT_OP_frame_DrainFinalizers) {
+            st = 0;
+            live_pa_cls = -1;
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_own_Close) {
+            if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+                if (live_pa_cls >= 0 && ins->nargs == 1 &&
+                    args[0] < k && args[0] < pa_cls_store_k &&
+                    ir->ins[args[0]].op == _PyJIT_OP_tpl_Load &&
+                    ir->ins[args[0]].imm == (int64_t)live_pa_cls)
+                {
+                    /* Freshly PyType_GenericAlloc'd heap instance holds a
+                     * strong Py_INCREF in ob_type, so cls_tpl refcnt >= 2. */
+                    live_pa_cls = -1;
+                    continue;
+                }
+                if ((st == 0 || live_pa_cls >= 0) && ins->nargs == 1 &&
+                    !mj_verify_close_is_finalizer_free(m, ctx->lc, b, k, args[0]))
+                {
+                    if (st == 0) {
+                        st = 1;
+                        src_bi = bi;
+                        src_k = k;
+                    }
+                    live_pa_cls = -1;
+                }
+            }
+            else {
+                live_pa_cls = -1;
+                if (ctx->check_mode == 1) {
+                    MJ_VERIFY_CHECK(
+                        st == 0,
+                        "B%u %%%u (V67): draining own.Close while drain_pending=1 (from B%u %%%u)",
+                        bi, k, src_bi, src_k);
+                }
+            }
+            continue;
+        }
+        if (ins->op == _PyJIT_OP_own_CloseCompletedReceiver) {
+            live_pa_cls = -1;
+            if (st == 0) {
+                st = 1;
+                src_bi = bi;
+                src_k = k;
+            }
+            continue;
+        }
+        if (live_pa_cls >= 0 &&
+            ((info->effects & (_PyJIT_EFFECT_runs_python |
+                               _PyJIT_EFFECT_releases)) != 0 ||
+             info->reentry >= _PyJIT_REENTRY_DRAINS))
+        {
+            live_pa_cls = -1;
+        }
+        if (st == 1 && ctx->check_mode == 1) {
+            MJ_VERIFY_CHECK(
+                info->reentry < _PyJIT_REENTRY_DRAINS &&
+                (info->effects & (_PyJIT_EFFECT_runs_python |
+                                  _PyJIT_EFFECT_polls)) == 0,
+                "B%u %%%u (V67): reentrant op %s (reentry=%u) while drain_pending=1 (from B%u %%%u)",
+                bi, k, info->name, (unsigned)info->reentry, src_bi, src_k);
+        }
+    }
+
+    switch (b->term) {
+        case MJ_TERM_JUMP: {
+            int8_t edge_st = b->fast_drain_after ? 0 : st;
+            mj_verify_drain_edge(ctx, bi, "jump", b->succ[0], edge_st,
+                                 src_bi, src_k);
+            break;
+        }
+        case MJ_TERM_BRANCH: {
+            int true_means_clean = 0;
+            if (mj_verify_cond_tests_finalizers_pending(
+                    ir, b->u.branch.cond, &true_means_clean, 0))
+            {
+                mj_verify_drain_edge(ctx, bi, "branch.t", b->succ[0],
+                                     true_means_clean ? 0 : st, src_bi, src_k);
+                mj_verify_drain_edge(ctx, bi, "branch.f", b->succ[1],
+                                     true_means_clean ? st : 0, src_bi, src_k);
+            }
+            else {
+                mj_verify_drain_edge(ctx, bi, "branch.t", b->succ[0], st,
+                                     src_bi, src_k);
+                mj_verify_drain_edge(ctx, bi, "branch.f", b->succ[1], st,
+                                     src_bi, src_k);
+            }
+            break;
+        }
+        case MJ_TERM_CASES: {
+            if (st == 1 && ctx->check_mode == 1 &&
+                !mj_verify_cases_is_pea_pure_alloc(b, NULL))
+            {
+                const _PyJitOpInfo *cinfo = &_PyJit_Ops[b->u.cases.call_op];
+                MJ_VERIFY_CHECK(
+                    cinfo->reentry < _PyJIT_REENTRY_DRAINS &&
+                    (cinfo->effects & (_PyJIT_EFFECT_runs_python |
+                                       _PyJIT_EFFECT_polls)) == 0,
+                    "B%u (V67): CASES %s (reentry=%u) while drain_pending=1 (from B%u %%%u)",
+                    bi, cinfo->name, (unsigned)cinfo->reentry, src_bi, src_k);
+            }
+            int8_t edge_st = b->u.cases.drain_after ? 0 : st;
+            for (int ci = 0; ci < b->u.cases.ncases; ci++) {
+                mj_verify_drain_edge(ctx, bi, "cases", b->succ[ci], edge_st,
+                                     src_bi, src_k);
+            }
+            break;
+        }
+        case MJ_TERM_JUMP_WARM:
+        case MJ_TERM_TAKE_ARGS:
+        case MJ_TERM_SPEND_ARGS:
+        case MJ_TERM_ALLOC_INIT: {
+            if (ctx->check_mode == 1) {
+                MJ_VERIFY_CHECK(
+                    st == 0,
+                    "B%u (V67): terminator %s forbidden while drain_pending=1 (from B%u %%%u)",
+                    bi, mj_term_spec(b->term)->name, src_bi, src_k);
+            }
+            int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+            for (int si = 0; si < nsucc; si++) {
+                mj_verify_drain_edge(ctx, bi, "succ", b->succ[si], 0, 0, 0);
+            }
+            break;
+        }
+        case MJ_TERM_EXIT_RAISE:
+        case MJ_TERM_GEN_RETURN:
+            /* _PyEval_ProcessError and _PyMethodJit_GenReturn unconditionally
+             * call _PyFinalizerQueue_DrainPending(). */
+            break;
+        case MJ_TERM_GEN_SUSPEND:
+            if (ctx->check_mode == 1 &&
+                b->u.gen_suspend.state == MJ_GEN_DIRECT_CRETURN)
+            {
+                MJ_VERIFY_CHECK(
+                    st == 0,
+                    "B%u (V67): direct GEN_SUSPEND return with drain_pending=1 (from B%u %%%u)",
+                    bi, src_bi, src_k);
+            }
+            break;
+        case MJ_TERM_MATERIALIZE: {
+            if (ctx->check_mode == 1) {
+                const MJMatDesc *md = b->u.materialize.desc;
+                int mat_drains = (md != NULL &&
+                                  (md->flags & (MJ_MAT_F_DRAIN | MJ_MAT_F_RAISE)) != 0);
+                MJ_VERIFY_CHECK(
+                    st == 0 || mat_drains,
+                    "B%u (V67): MATERIALIZE without DRAIN/RAISE while drain_pending=1 (from B%u %%%u)",
+                    bi, src_bi, src_k);
+            }
+            break;
+        }
+        case MJ_TERM_EXIT_INTERPRET:
+        case MJ_TERM_EXIT_MISS:
+        case MJ_TERM_EXIT_REDIRECT:
+        case MJ_TERM_EXIT_DISPATCH: {
+            if (ctx->check_mode == 1) {
+                MJ_VERIFY_CHECK(
+                    st == 0,
+                    "B%u (V67): exit terminator %s reached with drain_pending=1 (from B%u %%%u)",
+                    bi, mj_term_spec(b->term)->name, src_bi, src_k);
+            }
+            int32_t extras[MJ_AUX_COUNT];
+            (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+            for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
+                mj_verify_drain_edge(ctx, bi, "aux", extras[ei], 0, 0, 0);
+            }
+            break;
+        }
+        case MJ_TERM_NONE:
+            Py_UNREACHABLE();
+    }
+}
+
+/* Rule V67 (forward 1-bit `drain_pending` CFG dataflow verifier):
+ * Proves across ALL reachable CFG edges (succ[], guard_targets[], aux_edges)
+ * that any potentially-deallocating `_PyJIT_CLOSE_NODRAIN` close (or
+ * `own.CloseCompletedReceiver`) is drained via `frame.DrainFinalizers`, a
+ * `_PY_FINALIZERS_PENDING_BIT` guard/branch, `fast_drain_after`, `drain_after`,
+ * `MJ_TERM_EXIT_RAISE`, `MJ_TERM_GEN_RETURN`, non-direct `MJ_TERM_GEN_SUSPEND`,
+ * or `MJ_TERM_MATERIALIZE` with `MJ_MAT_F_DRAIN | MJ_MAT_F_RAISE` before:
+ *   - any Python-reentrant op (`reentry >= _PyJIT_REENTRY_DRAINS`),
+ *   - any draining `own.Close`,
+ *   - any normal return / dispatch / interpret / miss / redirect exit,
+ *   - any external entry / body-gate diversion, or
+ *   - any loop backedge carrying `drain_pending == 1`. */
+static void
+mj_verify_drain_pending(const MJMethod *m, MJVerifyLeafCache *lc,
+                        const uint8_t *reach, uint32_t reach_nb,
+                        const uint8_t *is_ext_entry,
+                        MJVerifyStage stage, const char *detail)
+{
+    uint32_t nb = m->nblocks;
+    assert(reach_nb == nb);
+    (void)reach_nb;
+    int8_t *drain_in = PyMem_RawMalloc((size_t)nb);
+    int16_t *pure_alloc_cls_tpl = PyMem_RawMalloc((size_t)nb * sizeof(int16_t));
+    uint32_t *pend_bi = PyMem_RawCalloc(nb, sizeof(uint32_t));
+    uint32_t *pend_k = PyMem_RawCalloc(nb, sizeof(uint32_t));
+    uint8_t *in_q = PyMem_RawCalloc(nb, 1);
+    uint32_t *wq = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+    if (drain_in == NULL || pure_alloc_cls_tpl == NULL ||
+        pend_bi == NULL || pend_k == NULL || in_q == NULL || wq == NULL)
+    {
+        PyMem_RawFree(drain_in);
+        PyMem_RawFree(pure_alloc_cls_tpl);
+        PyMem_RawFree(pend_bi);
+        PyMem_RawFree(pend_k);
+        PyMem_RawFree(in_q);
+        PyMem_RawFree(wq);
+        return;
+    }
+    memset(drain_in, -1, (size_t)nb);
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        pure_alloc_cls_tpl[bi] = is_ext_entry[bi] ? -2 : -1;
+    }
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (!reach[bi]) {
+            continue;
+        }
+        const MJBlock *b = &m->blocks[bi];
+        int16_t alloc_cls = -1;
+        int is_pa = mj_verify_cases_is_pea_pure_alloc(b, &alloc_cls);
+        for (uint16_t g = 0; g < b->nguards; g++) {
+            int32_t gt = b->guard_targets[g];
+            if (gt >= 0 && (uint32_t)gt < nb) {
+                pure_alloc_cls_tpl[gt] = -2;
+            }
+        }
+        int32_t extras[MJ_AUX_COUNT];
+        (void)_PyMethodOpt_BlockAuxEdges(b, extras);
+        for (int ei = 0; ei < MJ_AUX_COUNT; ei++) {
+            if (extras[ei] >= 0 && (uint32_t)extras[ei] < nb) {
+                pure_alloc_cls_tpl[extras[ei]] = -2;
+            }
+        }
+        int nsucc = _PyMethodOpt_BlockTermNSucc(b);
+        for (int si = 0; si < nsucc; si++) {
+            int32_t tgt = b->succ[si];
+            if (tgt < 0 || (uint32_t)tgt >= nb) {
+                continue;
+            }
+            if (is_pa && alloc_cls >= 0 && si == 0) {
+                if (pure_alloc_cls_tpl[tgt] == -1) {
+                    pure_alloc_cls_tpl[tgt] = alloc_cls;
+                }
+                else if (pure_alloc_cls_tpl[tgt] != alloc_cls) {
+                    pure_alloc_cls_tpl[tgt] = -2;
+                }
+            }
+            else {
+                pure_alloc_cls_tpl[tgt] = -2;
+            }
+        }
+    }
+
+    MJVerifyDrainCtx ctx = {
+        .m = m, .lc = lc, .is_ext_entry = is_ext_entry,
+        .pure_alloc_cls_tpl = pure_alloc_cls_tpl,
+        .stage = stage, .detail = detail, .nb = nb,
+        .drain_in = drain_in, .pend_bi = pend_bi, .pend_k = pend_k,
+        .in_q = in_q, .wq = wq,
+        .wqh = 0, .wqt = 0, .qcount = 0, .check_mode = 0,
+    };
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (is_ext_entry[bi]) {
+            drain_in[bi] = 0;
+            in_q[bi] = 1;
+            wq[ctx.wqt] = bi;
+            ctx.wqt = (ctx.wqt + 1u == nb) ? 0u : ctx.wqt + 1u;
+            ctx.qcount++;
+        }
+    }
+
+    /* 1. Forward may-be-pending fixpoint. */
+    while (ctx.qcount > 0) {
+        uint32_t bi = wq[ctx.wqh];
+        ctx.wqh = (ctx.wqh + 1u == nb) ? 0u : ctx.wqh + 1u;
+        ctx.qcount--;
+        in_q[bi] = 0;
+        mj_verify_drain_sim_block(&ctx, bi);
+    }
+
+    /* 2. Check all per-block invariants at converged state. */
+    ctx.check_mode = 1;
+    int any_pending_in = 0;
+    for (uint32_t bi = 0; bi < nb; bi++) {
+        if (drain_in[bi] < 0) {
+            continue;
+        }
+        if (drain_in[bi] == 1) {
+            any_pending_in = 1;
+        }
+        mj_verify_drain_sim_block(&ctx, bi);
+    }
+
+    /* 3. Verify the subgraph of `drain_pending == 1` edges is acyclic (no loop
+     * backedge carries drain_pending == 1 without draining). */
+    if (any_pending_in) {
+        uint8_t *color = PyMem_RawCalloc(nb, 1); /* 0=white, 1=gray, 2=black */
+        uint32_t *stk_b = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+        uint32_t *stk_i = PyMem_RawMalloc((size_t)nb * sizeof(uint32_t));
+        uint32_t *adj_off = PyMem_RawMalloc(((size_t)nb + 1u) * sizeof(uint32_t));
+        uint32_t edge_cap = nb * 4u + 64u;
+        uint32_t *adj_tgt = PyMem_RawMalloc((size_t)edge_cap * sizeof(uint32_t));
+        if (color != NULL && stk_b != NULL && stk_i != NULL &&
+            adj_off != NULL && adj_tgt != NULL)
+        {
+            ctx.check_mode = 2;
+            ctx.edge_targets = adj_tgt;
+            ctx.edge_cap = edge_cap;
+            ctx.nedge_targets = 0;
+            for (uint32_t bi = 0; bi < nb; bi++) {
+                adj_off[bi] = ctx.nedge_targets;
+                if (drain_in[bi] >= 0) {
+                    mj_verify_drain_sim_block(&ctx, bi);
+                }
+            }
+            adj_off[nb] = ctx.nedge_targets;
+            for (uint32_t start = 0; start < nb; start++) {
+                if (color[start] != 0 || adj_off[start] == adj_off[start + 1u]) {
+                    continue;
+                }
+                uint32_t sp = 0;
+                color[start] = 1;
+                stk_b[sp] = start;
+                stk_i[sp] = adj_off[start];
+                sp++;
+                while (sp > 0) {
+                    uint32_t u = stk_b[sp - 1u];
+                    uint32_t ei = stk_i[sp - 1u];
+                    if (ei < adj_off[u + 1u]) {
+                        stk_i[sp - 1u] = ei + 1u;
+                        uint32_t v = adj_tgt[ei];
+                        MJ_VERIFY_CHECK(
+                            color[v] != 1,
+                            "B%u -> B%u (V67): loop backedge propagates drain_pending=1 without draining",
+                            u, v);
+                        if (color[v] == 0) {
+                            color[v] = 1;
+                            stk_b[sp] = v;
+                            stk_i[sp] = adj_off[v];
+                            sp++;
+                        }
+                    }
+                    else {
+                        color[u] = 2;
+                        sp--;
+                    }
+                }
+            }
+        }
+        PyMem_RawFree(color);
+        PyMem_RawFree(stk_b);
+        PyMem_RawFree(stk_i);
+        PyMem_RawFree(adj_off);
+        PyMem_RawFree(adj_tgt);
+    }
+
+    PyMem_RawFree(drain_in);
+    PyMem_RawFree(pure_alloc_cls_tpl);
+    PyMem_RawFree(pend_bi);
+    PyMem_RawFree(pend_k);
+    PyMem_RawFree(in_q);
+    PyMem_RawFree(wq);
+}
+
 static void mj_verify_guard_and_owner_balance_v66(
     const MJMethod *m, const uint8_t *reach, uint32_t reach_nb,
     MJVerifyStage stage, const char *detail);
@@ -2891,6 +3627,7 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
 
     int has_lease = 0;
     int has_tpl_load = 0;
+    int has_nodrain_close = 0;
     MJVerifyLeafCache leaf_cache = {0};
     while (qh < qt) {
         uint32_t bi = q[qh++];
@@ -2960,6 +3697,16 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
             else if (op == _PyJIT_OP_tpl_Load) {
                 has_tpl_load = 1;
             }
+            else if (op == _PyJIT_OP_own_Close) {
+                if ((b->ir->ins[k].imm & _PyJIT_CLOSE_NODRAIN) != 0 &&
+                    _PyJitClose_MayInvokeDealloc(&b->ir->ins[k]))
+                {
+                    has_nodrain_close = 1;
+                }
+            }
+            else if (op == _PyJIT_OP_own_CloseCompletedReceiver) {
+                has_nodrain_close = 1;
+            }
         }
 
         for (uint16_t g = 0; g < b->nguards; g++) {
@@ -3010,8 +3757,6 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         }
     }
 
-    mj_verify_leaf_cache_free(&leaf_cache);
-
     /* Rule V51 & MJRegion: virtual-iterator and explicit region invariants. */
     mj_verify_region_table(m, stage, detail);
     if (m->nviter_loops > 0) {
@@ -3024,9 +3769,12 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
 
     mj_verify_must_raise(m, reach, nb, stage, detail);
 
-    if (has_lease || (has_tpl_load && m->max_tpl_slots > 0)) {
+    if (has_lease || has_nodrain_close ||
+        (has_tpl_load && m->max_tpl_slots > 0))
+    {
         uint8_t *is_ext_entry = PyMem_RawCalloc(nb, 1);
         if (is_ext_entry == NULL) {
+            mj_verify_leaf_cache_free(&leaf_cache);
             PyMem_RawFree(reach);
             PyMem_RawFree(q);
             /* Allocation failure is resource exhaustion, not invalid IR. */
@@ -3036,12 +3784,17 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         if (has_lease) {
             mj_verify_buffer_lease(m, is_ext_entry, stage, detail);
         }
+        if (has_nodrain_close) {
+            mj_verify_drain_pending(m, &leaf_cache, reach, nb, is_ext_entry,
+                                    stage, detail);
+        }
         if (has_tpl_load && m->max_tpl_slots > 0) {
             mj_verify_tpl_def(m, is_ext_entry, stage, detail);
         }
         PyMem_RawFree(is_ext_entry);
     }
 
+    mj_verify_leaf_cache_free(&leaf_cache);
     PyMem_RawFree(reach);
     PyMem_RawFree(q);
 }

@@ -2392,66 +2392,56 @@ extern PyValue _PyMethodJit_SendAsyncGenStep(PyValueBorrow recv,
 /* ---- Close-mode accessors and mutators for own.Close instructions ---- */
 
 /* Single Method-JIT gateway for reading and updating own.Close immediate mode
- * flags (nodrain, safe_dealloc, and typed freelist hints). Designed to delegate
- * directly to shared JitCloseMode / _PyJitClose_Mode / _PyJitIR_SetCloseMode. */
-typedef enum {
-    MJ_CLOSE_DRAINING = 0,
-    MJ_CLOSE_NODRAIN  = 1,
-} MJCloseMode;
+ * flags (nodrain, safe_dealloc, and typed freelist hints), delegating directly
+ * to shared JitCloseMode / _PyJitClose_Mode / _PyJitClose_EncodeImm. */
+typedef JitCloseMode MJCloseMode;
+#define MJ_CLOSE_DRAINING     JIT_CLOSE_DRAINING
+#define MJ_CLOSE_NODRAIN      JIT_CLOSE_NODRAIN
+#define MJ_CLOSE_SAFE_DEALLOC JIT_CLOSE_SAFE_DEALLOC
 
-static inline MJCloseMode
+static inline JitCloseMode
 mj_ins_close_mode(const _PyJitIns *ins)
 {
-    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    return (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0
-        ? MJ_CLOSE_NODRAIN : MJ_CLOSE_DRAINING;
+    return _PyJitClose_Mode(ins);
 }
 
 static inline int
 mj_ins_close_is_nodrain(const _PyJitIns *ins)
 {
-    return mj_ins_close_mode(ins) == MJ_CLOSE_NODRAIN;
+    return !_PyJitClose_ModeDrains(_PyJitClose_Mode(ins));
 }
 
 static inline int64_t
-mj_close_imm_build(MJCloseMode mode, int safe_dealloc, uint8_t type_hint)
+mj_close_imm_build(JitCloseMode mode, int safe_dealloc, uint8_t type_hint)
 {
-    int64_t imm = (mode == MJ_CLOSE_NODRAIN || safe_dealloc)
-        ? _PyJIT_CLOSE_NODRAIN : 0;
-    if (safe_dealloc) {
-        imm |= _PyJIT_CLOSE_SAFE_DEALLOC;
-    }
-    if (type_hint != 0) {
-        imm |= ((int64_t)(type_hint & _PyJIT_CLOSE_TYPE_MASK)
-                << _PyJIT_CLOSE_TYPE_SHIFT);
-    }
-    return imm;
+    JitCloseMode eff_mode = safe_dealloc ? JIT_CLOSE_SAFE_DEALLOC : mode;
+    return _PyJitClose_EncodeImm(eff_mode, type_hint);
 }
 
 static inline void
-mj_ins_set_close_mode(_PyJitIns *ins, MJCloseMode mode)
+mj_ins_set_close_mode(_PyJitIns *ins, JitCloseMode mode)
 {
     assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    if (mode == MJ_CLOSE_NODRAIN) {
-        ins->imm |= _PyJIT_CLOSE_NODRAIN;
-    }
-    else {
-        assert((ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) == 0);
-        ins->imm &= ~((int64_t)_PyJIT_CLOSE_NODRAIN);
-    }
+    assert(mode != JIT_CLOSE_DRAINING ||
+           _PyJitClose_ModeMayDealloc(_PyJitClose_Mode(ins)));
+    ins->imm = _PyJitClose_EncodeImm(mode, _PyJitClose_TypeHint(ins->imm));
 }
 
 static inline void
 mj_ins_set_close_nodrain(_PyJitIns *ins)
 {
-    mj_ins_set_close_mode(ins, MJ_CLOSE_NODRAIN);
+    JitCloseMode cur = _PyJitClose_Mode(ins);
+    if (cur == JIT_CLOSE_DRAINING) {
+        mj_ins_set_close_mode(ins, JIT_CLOSE_NODRAIN);
+    }
 }
 
 static inline int
 mj_ins_set_close_safe_dealloc(_PyJitIns *ins)
 {
     assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    int64_t want = ins->imm | _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
+    int64_t want = _PyJitClose_EncodeImm(JIT_CLOSE_SAFE_DEALLOC,
+                                         _PyJitClose_TypeHint(ins->imm));
     if (ins->imm == want) {
         return 0;
     }
@@ -2463,10 +2453,10 @@ static inline int
 mj_ins_set_close_type_hint(_PyJitIns *ins, uint8_t type_hint, int safe_dealloc)
 {
     assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
-    MJCloseMode mode = (safe_dealloc || mj_ins_close_is_nodrain(ins))
-        ? MJ_CLOSE_NODRAIN : MJ_CLOSE_DRAINING;
-    int is_safe = safe_dealloc || !_PyJitClose_MayInvokeDealloc(ins);
-    int64_t want = mj_close_imm_build(mode, is_safe, type_hint);
+    JitCloseMode cur = _PyJitClose_Mode(ins);
+    JitCloseMode next = (safe_dealloc || cur == JIT_CLOSE_SAFE_DEALLOC)
+        ? JIT_CLOSE_SAFE_DEALLOC : cur;
+    int64_t want = _PyJitClose_EncodeImm(next, type_hint);
     if (ins->imm == want) {
         return 0;
     }

@@ -267,28 +267,19 @@ mj_is_frame_slot_addr_for(const _PyJitIns *ins, int slot)
 }
 
 /* Built-in leaf types whose tp_dealloc never runs Python, releases the GIL,
- * or mutates frame/heap state. Shared across dom_transfer.c, dom_proofs.c,
- * and verify.c (V63). */
+ * or mutates frame/heap state. Delegates directly to shared IR predicates in
+ * Python/jit/ir/ir.c. */
 static inline bool
 mj_type_is_safe_leaf(const void *tp)
 {
-    return tp == (const void *)&PyUnicode_Type ||
-           tp == (const void *)&PyBytes_Type ||
-           tp == (const void *)&PyLong_Type ||
-           tp == (const void *)&PyFloat_Type ||
-           tp == (const void *)&PyBool_Type ||
-           tp == (const void *)&_PyNone_Type ||
-           tp == (const void *)&PyRange_Type ||
-           tp == (const void *)&PyRangeIter_Type;
+    return _PyJitType_IsSafeLeafType((const PyTypeObject *)tp);
 }
 
 /* Mortal subset of mj_type_is_safe_leaf() (excluding immortal bool and NoneType). */
 static inline bool
 mj_type_is_mortal_safe_leaf(const void *tp)
 {
-    return mj_type_is_safe_leaf(tp) &&
-           tp != (const void *)&PyBool_Type &&
-           tp != (const void *)&_PyNone_Type;
+    return _PyJitType_IsMortalLeafType((const PyTypeObject *)tp);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

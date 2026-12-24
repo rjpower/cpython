@@ -1101,7 +1101,6 @@ lower_mj_close(_PyJitCodegen *c, const _PyJitMethodEmit *m, _PyJitRef k)
             .kind = _PyJIT_COLD_CLOSE,
             .exit = -1,
             .close_mode = cm,
-            .safe_dealloc = !_PyJitClose_ModeMayDealloc(cm) ? 1 : 0,
             .typed_hint = typed,
             .ip_word = -1,
             .fn = NULL,
@@ -1807,8 +1806,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             int is_nodrain = !_PyJitClose_ModeDrains(cc->close_mode);
             int is_unicode = cc->typed_hint == _PyJIT_CLOSE_TYPE_UNICODE &&
                              is_nodrain && unicode_fn != NULL && pw < 0;
-            int is_safe_dealloc = !_PyJitClose_ModeMayDealloc(cc->close_mode) ||
-                                  cc->safe_dealloc != 0;
+            int is_safe_dealloc = !_PyJitClose_ModeMayDealloc(cc->close_mode);
             assert(cc->exit < 0);
             _PyJitAsm_BindLabel(&c->a, jit_label_from_raw(cc->label));
             if (!is_safe_dealloc && cold_wb_flush != NULL && cold_wb_flush[i] != 0) {
@@ -1857,8 +1855,7 @@ _PyMethodTarget_EmitColdCloses(_PyJitCodegen *c, const _PyJitMethodEmit *m,
         }
         int32_t pw = cc->ip_word;
         int is_nodrain = !_PyJitClose_ModeDrains(cc->close_mode);
-        int is_safe_dealloc = !_PyJitClose_ModeMayDealloc(cc->close_mode) ||
-                              cc->safe_dealloc != 0;
+        int is_safe_dealloc = !_PyJitClose_ModeMayDealloc(cc->close_mode);
         JitLabel *target_lbl;
         if (is_nodrain) {
             target_lbl = pw >= 0 ? &shared_nodrain_ip : &shared_nodrain;

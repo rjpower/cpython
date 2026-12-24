@@ -202,7 +202,6 @@ typedef struct {
     uint8_t kind;           // _PyJIT_COLD_CLOSE or _PyJIT_COLD_CALL1
     int exit;               // close: exit taken when finalizers pending (-1 in JIT-M)
     JitCloseMode close_mode;// close: draining / nodrain / safe_dealloc (no bitpacking)
-    uint8_t safe_dealloc;   // compat mirror for JIT_CLOSE_SAFE_DEALLOC (retired with method/)
     uint8_t typed_hint;     // _PyJIT_CLOSE_TYPE_* hint (tuple/unicode), 0 = none
     uint8_t has_switch_word;// 1 => check _PY_EVAL_LOOP_SWITCH_BIT at switch_word after dealloc
     uint8_t switch_viter_mask; // active viter bitmask to materialize on cold observer switch
@@ -628,7 +627,6 @@ static inline void
 _PyJitColdClose_MarkSafeDealloc(_PyJitColdClose *cc)
 {
     cc->close_mode = JIT_CLOSE_SAFE_DEALLOC;
-    cc->safe_dealloc = 1;
 }
 
 static inline JitClosePlan

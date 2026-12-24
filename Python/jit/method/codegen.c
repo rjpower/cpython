@@ -1848,7 +1848,7 @@ mj_finish_close_fence(_PyJitCodegen *c, MJMethod *m,
             c->colds[ci].typed_hint = close_typed;
         }
         if (!close_may_dealloc) {
-            c->colds[ci].safe_dealloc = 1;
+            _PyJitColdClose_MarkSafeDealloc(&c->colds[ci]);
         }
         mj_record_cold_wb_flush(c, &m->zone, wb, ci, close_fl);
     }

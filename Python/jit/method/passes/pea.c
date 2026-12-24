@@ -4882,15 +4882,16 @@ mj_pea_emit_virtual_close(const MJPeaCtx *ctx, const MJPeaBlk *rb,
     uint8_t cmask = (ctx->kind == MJ_PEA_KIND_INST)
         ? rb->ret_filled_mask : (uint8_t)(all_mask & ~transferred_mask);
     int clear_tpl = (ctx->kind != MJ_PEA_KIND_TUPLE);
-    MJCloseMode cmode = mj_ins_close_mode(ins);
+    JitCloseMode cmode = mj_ins_close_mode(ins);
     int ncloses = (ctx->kind == MJ_PEA_KIND_INST) ? 1 : 0;
     for (int i = 0; i < ctx->n; i++) {
         if (cmask & (1u << i)) {
             ncloses++;
         }
     }
-    int defer_drain = (ncloses > 1 && cmode == MJ_CLOSE_DRAINING);
-    MJCloseMode elem_mode = defer_drain ? MJ_CLOSE_NODRAIN : cmode;
+    int defer_drain = (ncloses > 1 && _PyJitClose_ModeDrains(cmode));
+    JitCloseMode elem_mode = (defer_drain || !_PyJitClose_ModeDrains(cmode))
+        ? JIT_CLOSE_NODRAIN : JIT_CLOSE_DRAINING;
     uint32_t saved_loc = nir->loc;
     if (ncloses > 1 && m->loctab != NULL) {
         /* Multiple element closes drop the original single-close CLOSE_TAIL

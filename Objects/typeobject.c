@@ -14204,14 +14204,17 @@ add_tp_new_wrapper(PyTypeObject *type)
    below at override_slots() for more explanation. */
 
 /* Boolean helper for SLOT1BINFULL().
-   right.__class__ is a nontrivial subclass of left.__class__. */
+   right.__class__ is a nontrivial subclass of left.__class__.
+   Re-reads PyValue_TYPE(left) after looking up name on right's type so a
+   metaclass descriptor that mutates left.__class__ and collects the old type
+   cannot leave a dangling PyTypeObject pointer. */
 static int
-method_is_overloaded(PyTypeObject *left, PyTypeObject *right, PyObject *name)
+method_is_overloaded(PyValueBorrow left, PyValueBorrow right, PyObject *name)
 {
     PyObject *a, *b;
     int ok;
 
-    if (PyObject_GetOptionalAttr((PyObject *)right, name, &b) < 0) {
+    if (PyObject_GetOptionalAttr((PyObject *)PyValue_TYPE(right), name, &b) < 0) {
         return -1;
     }
     if (b == NULL) {
@@ -14219,7 +14222,7 @@ method_is_overloaded(PyTypeObject *left, PyTypeObject *right, PyObject *name)
         return 0;
     }
 
-    if (PyObject_GetOptionalAttr((PyObject *)left, name, &a) < 0) {
+    if (PyObject_GetOptionalAttr((PyObject *)PyValue_TYPE(left), name, &a) < 0) {
         Py_DECREF(b);
         return -1;
     }
@@ -14258,7 +14261,7 @@ VALUEFUNC(PyValueBorrow self, PyValueBorrow other) \
         self_type->tp_as_number->SLOTNAME == TESTFUNC) { \
         PyValue r; \
         if (do_other && PyType_IsSubtype(other_type, self_type)) { \
-            int ok = method_is_overloaded(self_type, other_type, \
+            int ok = method_is_overloaded(self, other, \
                                           &_Py_ID(RDUNDER)); \
             if (ok < 0) { \
                 return PyValue_NULL; \
@@ -14278,7 +14281,7 @@ VALUEFUNC(PyValueBorrow self, PyValueBorrow other) \
         _PyValue_WindowPut(&stack[1], other); \
         r = vectorcall_maybe_value(tstate, &_Py_ID(DUNDER), stack, 2); \
         if (!PyValue_Is(r, PyValue_NotImplemented) || \
-            self_type == other_type) \
+            PyValue_TYPE(self) == PyValue_TYPE(other)) \
             return r; \
         PyValue_CLOSE(r); \
     } \
@@ -14517,7 +14520,7 @@ slot_nb_power_value(PyValueBorrow self, PyValueBorrow other,
         self_type->tp_as_number->nb_power == slot_nb_power) {
         PyValue r;
         if (do_other && PyType_IsSubtype(other_type, self_type)) {
-            int ok = method_is_overloaded(self_type, other_type,
+            int ok = method_is_overloaded(self, other,
                                           &_Py_ID(__rpow__));
             if (ok < 0) {
                 return PyValue_NULL;
@@ -14538,7 +14541,7 @@ slot_nb_power_value(PyValueBorrow self, PyValueBorrow other,
         _PyValue_WindowPut(&stack[2], modulus);
         r = vectorcall_maybe_value(tstate, &_Py_ID(__pow__), stack, 3);
         if (!PyValue_Is(r, PyValue_NotImplemented) ||
-            self_type == other_type)
+            PyValue_TYPE(self) == PyValue_TYPE(other))
             return r;
         PyValue_CLOSE(r);
     }
@@ -14840,33 +14843,11 @@ _Py_slot_tp_getattr_hook_value(PyValueBorrow self_value, PyObject *name)
     PyValue getattr, getattribute;
     PyValue res;
 
-    /* Fast path: when _Py_TPATTR_GENERIC_GETATTRO is cached on tp, we already
-       know __getattribute__ is object.__getattribute__, so try the generic
-       lookup first and only look up __getattr__ when the attribute is absent. */
-    if ((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
-         _Py_TPATTR_GENERIC_GETATTRO) != 0)
-    {
-        _PyStatusValue found =
-            _PyObject_GenericLookupAttrValue(self_value, name, NULL);
-        if (found.status != 0) {
-            return found.value;
-        }
-        (void)_PyType_LookupValueAndVersion(tp, &_Py_ID(__getattr__), &getattr);
-        if (PyValue_IsNull(getattr)) {
-#ifndef Py_GIL_DISABLED
-            _PyType_WriteSlotPair(
-                tp, _Py_VALUE_SLOT_INDEX_getattro, (void *)_Py_slot_tp_getattro,
-                _Py_VALUE_SLOT_INIT(getattro, _Py_slot_tp_getattro_value));
-#endif
-            return _Py_slot_tp_getattro_value(self_value, name);
-        }
-        return call_attribute(self, getattr, name);
-    }
-
-    /* speed hack: we could use lookup_maybe, but that would resolve the
-       method fully for each attribute lookup for classes with
-       __getattr__, even when the attribute is present. So we look the
-       attribute up and bind it only when needed, with call_attribute. */
+    /* Look up __getattr__ on tp BEFORE invoking __getattribute__ or generic
+       lookup descriptors, matching slot_tp_getattr_hook: a descriptor getter
+       may mutate tp.__getattr__ or self.__class__ before raising
+       AttributeError, and we must invoke the pre-existing __getattr__ without
+       re-reading a potentially freed tp. */
     (void)_PyType_LookupValueAndVersion(tp, &_Py_ID(__getattr__), &getattr);
     if (PyValue_IsNull(getattr)) {
         /* No __getattr__ hook: use a simpler dispatcher */
@@ -14877,6 +14858,21 @@ _Py_slot_tp_getattr_hook_value(PyValueBorrow self_value, PyObject *name)
             _Py_VALUE_SLOT_INIT(getattro, _Py_slot_tp_getattro_value));
 #endif
         return _Py_slot_tp_getattro_value(self_value, name);
+    }
+
+    /* Fast path: when _Py_TPATTR_GENERIC_GETATTRO is cached on tp, we already
+       know __getattribute__ is object.__getattribute__, so skip the second
+       type-cache lookup for __getattribute__. */
+    if ((FT_ATOMIC_LOAD_UINT8(tp->_tp_attr_flags) &
+         _Py_TPATTR_GENERIC_GETATTRO) != 0)
+    {
+        _PyStatusValue found =
+            _PyObject_GenericLookupAttrValue(self_value, name, NULL);
+        if (found.status == 0) {
+            return call_attribute(self, getattr, name);
+        }
+        PyValue_CLOSE(getattr);
+        return found.value;
     }
     /* speed hack: we could use lookup_maybe, but that would resolve the
        method fully for each attribute lookup for classes with

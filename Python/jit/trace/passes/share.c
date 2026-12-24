@@ -49,6 +49,7 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
         }
     }
     uint32_t i = 0, j = 0;
+    uint32_t s_pre = 0, t_pre = 0;
     for (;;) {
         _PyTrace_Work.visits++;
         while (i < s->nreleases && !keeps_release(p, ir->releases[s->releases + i])) {
@@ -58,9 +59,14 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
             j++;
         }
         if (i == s->nreleases || j == t->nreleases) {
-            return i == s->nreleases && j == t->nreleases;
+            return i == s->nreleases && j == t->nreleases && s_pre == t_pre;
         }
         if (ir->releases[s->releases + i] != ir->releases[t->releases + j]) {
+            return 0;
+        }
+        s_pre += (i < s->npre_releases);
+        t_pre += (j < t->npre_releases);
+        if (s_pre != t_pre) {
             return 0;
         }
         i++;

@@ -892,17 +892,6 @@ guard_pre_publish_finalizers_empty(compiler *c, int cont_handler, _PyJitRef z)
     return _PyTraceExpand_GuardFinalizersEmpty(c, snap);
 }
 
-/* Guard that no finalizers are pending at c->w.next (after publishing). */
-static int
-guard_no_pending_finalizers_at_next(compiler *c)
-{
-    uint16_t snap = _PyTraceState_Snapshot(c, _PyJIT_SNAP_AT, c->w.next);
-    if (failed(c)) {
-        return -1;
-    }
-    return _PyTraceExpand_GuardFinalizersEmpty(c, snap);
-}
-
 /* Obtain an owned (or uncounted) reference to home `dst`'s current value so
  * the caller can overwrite `dst` and close the previous owner. */
 static _PyJitRef
@@ -1045,7 +1034,9 @@ _PyTraceExpand_SpanBuild(compiler *c)
             return -1;
         }
     }
-    else if (arm == ROP_HANDLER_BuildText_Join) {
+    else if (reentry(row_op) >= _PyJIT_REENTRY_DRAINS ||
+             arm == ROP_HANDLER_BuildText_Join)
+    {
         if (guard_pre_publish_finalizers_empty(c, ROP_HANDLER_Build_Tuple, z) < 0) {
             return -1;
         }
@@ -1057,11 +1048,6 @@ _PyTraceExpand_SpanBuild(compiler *c)
     c->w.published = 1;
     if (_PyTraceExpand_CloseOwner(c, old_dst) < 0) {
         return -1;
-    }
-    if (reentry(row_op) == _PyJIT_REENTRY_DRAINS) {
-        if (guard_no_pending_finalizers_at_next(c) < 0) {
-            return -1;
-        }
     }
     return failed(c) ? -1 : 0;
 }

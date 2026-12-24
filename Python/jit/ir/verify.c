@@ -1158,6 +1158,10 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
                                 "not a word", k, (unsigned)ir->homes[s->homes + h].slot);
                 }
             }
+            if (s->npre_releases > s->nreleases) {
+                return fail(msg, size, "%%%u: snapshot npre_releases (%u) exceeds nreleases (%u)",
+                            k, (unsigned)s->npre_releases, (unsigned)s->nreleases);
+            }
             if (s->kind == _PyJIT_SNAP_CONT &&
                 (s->cont >= ir->nconts || s->nreleases != 0)) {
                 return fail(msg, size, "%%%u: a continuation with no entry or with "

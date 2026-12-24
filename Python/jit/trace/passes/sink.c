@@ -1000,7 +1000,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
                 last_any = x + 1;
             }
         }
-        else if (info->reentry == _PyJIT_REENTRY_PYTHON) {
+        else if (info->reentry >= _PyJIT_REENTRY_DRAINS) {
             last_reentry = x + 1;
             last_any = x + 1;
         }
@@ -1087,25 +1087,46 @@ sink_keeps_release(const _PyTracePass *p, _PyJitRef v)
 static uint16_t
 sink_emit_snapshot(const _PyTracePass *p, _PyJitIR *out, const _PyJitRef *to,
                    uint16_t base_snap, const _PyJitRef *extra, uint32_t nextra,
-                   _PyJitRef *rel_buf)
+                   int pre_drain, _PyJitRef *rel_buf)
 {
     const _PyJitIR *ir = p->ir;
     const _PyJitSnap *s = &ir->snaps[base_snap];
     uint32_t nreleases = 0;
-    for (uint32_t r = 0; r < s->nreleases; r++) {
+    uint32_t npre = 0;
+    for (uint32_t r = 0; r < s->npre_releases; r++) {
         _PyJitRef v = ir->releases[s->releases + r];
         if (sink_keeps_release(p, v)) {
             rel_buf[nreleases++] = v;
+            npre++;
         }
     }
-    for (uint32_t e = 0; e < nextra; e++) {
-        _PyJitRef v = extra[e];
+    if (pre_drain) {
+        for (uint32_t e = 0; e < nextra; e++) {
+            _PyJitRef v = extra[e];
+            if (!sink_keeps_release(p, v)) {
+                continue;
+            }
+            int dup = 0;
+            for (uint32_t r = 0; r < nreleases; r++) {
+                if (rel_buf[r] == v) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (!dup) {
+                rel_buf[nreleases++] = v;
+                npre++;
+            }
+        }
+    }
+    for (uint32_t r = s->npre_releases; r < s->nreleases; r++) {
+        _PyJitRef v = ir->releases[s->releases + r];
         if (!sink_keeps_release(p, v)) {
             continue;
         }
         int dup = 0;
-        for (uint32_t r = 0; r < nreleases; r++) {
-            if (rel_buf[r] == v) {
+        for (uint32_t k = 0; k < nreleases; k++) {
+            if (rel_buf[k] == v) {
                 dup = 1;
                 break;
             }
@@ -1114,6 +1135,27 @@ sink_emit_snapshot(const _PyTracePass *p, _PyJitIR *out, const _PyJitRef *to,
             rel_buf[nreleases++] = v;
         }
     }
+    if (!pre_drain) {
+        for (uint32_t e = 0; e < nextra; e++) {
+            _PyJitRef v = extra[e];
+            if (!sink_keeps_release(p, v)) {
+                continue;
+            }
+            int dup = 0;
+            for (uint32_t r = 0; r < nreleases; r++) {
+                if (rel_buf[r] == v) {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (!dup) {
+                rel_buf[nreleases++] = v;
+            }
+        }
+    }
+    if (npre > UINT16_MAX) {
+        return _PyJIT_NO_SNAP;
+    }
     uint16_t to_snap = _PyJitIR_Snapshot(out, s->kind, s->word, s->raise_entry,
                                          &ir->frames[s->frames], s->nframes,
                                          &ir->homes[s->homes], s->nhomes,
@@ -1121,6 +1163,7 @@ sink_emit_snapshot(const _PyTracePass *p, _PyJitIR *out, const _PyJitRef *to,
     if (to_snap == _PyJIT_NO_SNAP) {
         return _PyJIT_NO_SNAP;
     }
+    out->snaps[to_snap].npre_releases = (uint16_t)npre;
     if (s->kind == _PyJIT_SNAP_CONT) {
         const _PyTraceCont *ct = &ir->conts[s->cont];
         if (_PyJitIR_Continue(out, to_snap, ct, &ir->cont_values[ct->values],
@@ -1218,7 +1261,7 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
                 if (nrem == 0) {
                     if (snap_to[snap] == _PyJIT_NO_SNAP) {
                         snap_to[snap] = sink_emit_snapshot(
-                            p, out, to, snap, NULL, 0, rel_buf);
+                            p, out, to, snap, NULL, 0, 0, rel_buf);
                         if (snap_to[snap] == _PyJIT_NO_SNAP) {
                             return NULL;
                         }
@@ -1227,12 +1270,13 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
                 }
                 else {
                     /* Owners from the same sunk object that have not been
-                     * closed yet must remain in this close's release list. */
+                     * closed yet must close non-draining before this close's
+                     * queued finalizers drain (matching tupledealloc). */
                     for (uint32_t r = 0; r < nrem; r++) {
                         rem_buf[r] = plan->closes[close_order[ci + 1 + r]].arg;
                     }
                     proto.snap = sink_emit_snapshot(
-                        p, out, to, snap, rem_buf, nrem, rel_buf);
+                        p, out, to, snap, rem_buf, nrem, 1, rel_buf);
                     if (proto.snap == _PyJIT_NO_SNAP) {
                         return NULL;
                     }
@@ -1261,7 +1305,7 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
             if (ov->nextra == 0) {
                 if (snap_to[ov->base_snap] == _PyJIT_NO_SNAP) {
                     snap_to[ov->base_snap] = sink_emit_snapshot(
-                        p, out, to, ov->base_snap, NULL, 0, rel_buf);
+                        p, out, to, ov->base_snap, NULL, 0, 0, rel_buf);
                     if (snap_to[ov->base_snap] == _PyJIT_NO_SNAP) {
                         return NULL;
                     }
@@ -1270,7 +1314,7 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
             }
             else {
                 proto.snap = sink_emit_snapshot(
-                    p, out, to, ov->base_snap, ov->extra, ov->nextra, rel_buf);
+                    p, out, to, ov->base_snap, ov->extra, ov->nextra, 0, rel_buf);
                 if (proto.snap == _PyJIT_NO_SNAP) {
                     return NULL;
                 }
@@ -1281,7 +1325,7 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
             if (snap != _PyJIT_NO_SNAP) {
                 if (snap_to[snap] == _PyJIT_NO_SNAP) {
                     snap_to[snap] = sink_emit_snapshot(
-                        p, out, to, snap, NULL, 0, rel_buf);
+                        p, out, to, snap, NULL, 0, 0, rel_buf);
                     if (snap_to[snap] == _PyJIT_NO_SNAP) {
                         return NULL;
                     }

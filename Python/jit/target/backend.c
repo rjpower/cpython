@@ -1195,9 +1195,11 @@ exit_infos(_PyJitCodegen *c, uint32_t peel_inv_end)
         const _PyJitSnap *s = &ir->snaps[c->exits[e].snap];
         _PyTraceExitInfo *x = &exits[e];
         x->kind = s->kind;
+        x->npre_releases = s->npre_releases;
         x->word = s->word;
         x->raise_entry = s->raise_entry;
         x->nreleases = s->nreleases;
+        assert(x->npre_releases <= x->nreleases);
         x->end = c->exits[e].end;
         x->peeled = (c->loop != UINT32_MAX && c->exits[e].at < c->loop) ? 1 : 0;
         x->peel_incomplete = (x->peeled && c->exits[e].at < peel_inv_end) ? 1 : 0;
@@ -1403,7 +1405,7 @@ compute_side_writes(const _PyJitIR *ir, _PyCompiledTrace *t)
         }
         if (op != _PyJIT_OP_trace_PollGuard &&
             ((info->effects & _PyJIT_EFFECT_runs_python) ||
-             info->reentry == _PyJIT_REENTRY_PYTHON)) {
+             info->reentry >= _PyJIT_REENTRY_DRAINS)) {
             for (int w = 0; w < _PyJIT_FIELD_WORDS; w++) {
                 wmask[w] = ~(uint64_t)0;
             }

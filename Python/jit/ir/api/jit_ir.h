@@ -781,6 +781,7 @@ typedef struct {
 
 typedef struct {
     uint8_t kind;           // _PyJitSnapKind
+    uint16_t npre_releases; // prefix of releases closed non-draining before finalizer drain
     uint32_t word;          // the innermost frame's word to resume at, or the raising word
     uint32_t raise_entry;   // _PYTRACE_SNAP_RAISE: the error entry (_PyIR_ERROR_ENTRY)
     uint32_t frames;        // the root's entry in _PyJitIR.frames
@@ -1864,6 +1865,19 @@ _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
 {
     assert(ir->ins[k].op == _PyJIT_OP_core_Phi);
     ir->operands[ir->ins[k].args + 1] = back;
+}
+
+/* True when an instance whose ob_type is tp can never have its ob_type
+ * changed by __class__ assignment. Mirrors object_set_class_world_stopped()
+ * in Objects/typeobject.c: __class__ assignment is rejected whenever oldto
+ * has Py_TPFLAGS_IMMUTABLETYPE, except for the PyModule_Type subtype
+ * allowlist (e.g. m.__class__ = ModuleSubclass). */
+static inline bool
+_PyJitType_HasImmutableClass(const PyTypeObject *tp)
+{
+    return tp != NULL &&
+           (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
+           !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
 }
 
 /* Whether trace.Flush instruction k, whose snapshot is s, stores home. */

@@ -181,8 +181,9 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         em->stats.loads_cse++;
         return r;
     }
-    /* An object with a proven exact static type never changes its ob_type,
-     * even across calls or loop backedges that cleared the load cache. */
+    /* An object with a proven exact type whose instances forbid __class__
+     * assignment never changes its ob_type, even across calls or loop
+     * backedges that cleared the load cache. */
     if (proto->op == _PyJIT_OP_obj_LoadField) {
         _PyJitV_obj_LoadField load = _PyJitV_obj_LoadField_from(proto, args);
         if (load.field == _PyJIT_FIELD_Object_type &&
@@ -194,7 +195,7 @@ _PyTraceRule_LoadCse(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
             }
             const PyTypeObject *tp = (const PyTypeObject *)_PyJitFacts_Type(
                 &em->facts, k, ir->nins);
-            if (tp != NULL && !(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            if (_PyJitType_HasImmutableClass(tp)) {
                 em->stats.loads_cse++;
                 return _PyTraceEmit_Const(em, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
             }
@@ -227,7 +228,8 @@ _PyTraceRule_InitField(_PyTraceEmitter *em, _PyJitIns *proto, _PyJitRef *args)
         for (int i = 0; i < info->nensures; i++) {
             if (info->ensures[i].ncase == 0 && info->ensures[i].fact == _PyJIT_FACT_EXACT &&
                 info->ensures[i].subject == _PyJIT_FACT_RESULT &&
-                info->ensures[i].type != NULL) {
+                _PyJitType_HasImmutableClass((const PyTypeObject *)info->ensures[i].type))
+            {
                 return _PyTraceEmit_Const(em, _PyJIT_REP_PTR,
                                           (int64_t)(uintptr_t)info->ensures[i].type);
             }

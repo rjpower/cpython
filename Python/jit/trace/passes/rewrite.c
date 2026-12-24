@@ -260,10 +260,14 @@ commit_ins(committer *c, _PyJitIns proto, const _PyJitRef *args, uint16_t snap,
          * then each of its references mapped */
         const _PyJitSnap *s = &ir->snaps[snap];
         uint32_t nreleases = 0;
+        uint32_t npre = 0;
         for (uint32_t r = 0; r < s->nreleases; r++) {
             _PyJitRef v = ir->releases[s->releases + r];
             if (keeps_release(p, v)) {
                 c->releases[nreleases++] = v;
+                if (r < s->npre_releases) {
+                    npre++;
+                }
             }
         }
         uint16_t to_snap = _PyJitIR_Snapshot(out, s->kind, s->word, s->raise_entry,
@@ -273,6 +277,7 @@ commit_ins(committer *c, _PyJitIns proto, const _PyJitRef *args, uint16_t snap,
         if (to_snap == _PyJIT_NO_SNAP) {
             return _PyJIT_NO_REF;
         }
+        out->snaps[to_snap].npre_releases = (uint16_t)npre;
         if (s->kind == _PyJIT_SNAP_CONT) {
             const _PyTraceCont *ct = &ir->conts[s->cont];
             if (_PyJitIR_Continue(out, to_snap, ct, &ir->cont_values[ct->values],

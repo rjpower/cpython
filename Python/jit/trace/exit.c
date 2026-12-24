@@ -296,11 +296,18 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     frame->instr_ptr = prev_ip;
     tstate->current_frame = frame;
+    /* Close pre-drain releases (remaining elements of a sunk container whose
+     * close triggered this exit) without draining so every element of that
+     * container closes before its queued finalizers run, matching tupledealloc. */
+    assert(info->npre_releases <= info->nreleases);
+    for (uint32_t r = 0; r < info->npre_releases; r++) {
+        PyValue_XCLOSE((PyValue){read_loc(trace, state, info->releases[r])});
+    }
     /* Drain anything queued by the exiting close (or a dropped payload via
      * _PyTrace_DropPayload()) BEFORE releasing remaining pending owners so
      * earlier finalizers observe later operands still alive. */
     _PyFinalizerQueue_DrainPending(tstate);
-    for (uint32_t r = 0; r < info->nreleases; r++) {
+    for (uint32_t r = info->npre_releases; r < info->nreleases; r++) {
         _PyValue_XCloseDraining((PyValue){read_loc(trace, state, info->releases[r])});
     }
     bool observer_fence = _Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT);

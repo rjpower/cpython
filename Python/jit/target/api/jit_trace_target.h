@@ -118,6 +118,7 @@ typedef struct {
 
 typedef struct {
     uint8_t kind;           // _PyJitSnapKind
+    uint16_t npre_releases; // prefix of releases closed non-draining before finalizer drain
     uint32_t word;          // the innermost frame's word to resume at, or the
                             // raising word
     uint32_t raise_entry;

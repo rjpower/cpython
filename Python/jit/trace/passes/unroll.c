@@ -346,6 +346,7 @@ clone_snapshot(_PyJitIR *out, const _PyJitIR *ir, uint16_t snap,
     if (to_snap == _PyJIT_NO_SNAP) {
         return _PyJIT_NO_SNAP;
     }
+    out->snaps[to_snap].npre_releases = s->npre_releases;
     if (s->kind == _PyJIT_SNAP_CONT) {
         const _PyTraceCont *ct = &ir->conts[s->cont];
         if (_PyJitIR_Continue(out, to_snap, ct, &ir->cont_values[ct->values],

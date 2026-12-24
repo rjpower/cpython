@@ -182,7 +182,13 @@ word_facts_on(_PyJitFacts *f, _PyJitRef v, uint64_t bits, uint32_t k)
     else if (PyValue_IsPointerSpace(w)) {
         PyObject *o = PyValue_AsKnownObjectBorrow(w);
         if (o != NULL) {
-            establish(f, v, _PyJIT_FACT_EXACT, Py_TYPE(o), k);
+            PyTypeObject *tp = Py_TYPE(o);
+            if (_PyJitType_HasImmutableClass(tp)) {
+                establish(f, v, _PyJIT_FACT_EXACT, tp, k);
+            }
+            else {
+                establish(f, v, _PyJIT_FACT_OBJECT, NULL, k);
+            }
             if (_Py_IsImmortal(o)) {
                 establish(f, v, _PyJIT_FACT_IMMORTAL, NULL, k);
             }
@@ -372,13 +378,14 @@ guarded(_PyJitFacts *f, _PyJitRef cond, uint32_t k)
         word_facts_on(f, eq.b, (uint64_t)_PyJitV_core_Const_in(ir, a).value, k);
         return;
     }
-    /* obj.IsExact(v, T) of a static type T: v's Object.type is T, which
-     * only __class__ assignment rewrites, and a static type refuses it */
+    /* obj.IsExact(v, T) for a type T whose instances forbid __class__
+     * assignment (excluding heap types and PyModule_Type subtypes): v's
+     * Object.type remains T permanently. */
     if (a->op == _PyJIT_OP_obj_LoadField && a->field == _PyJIT_FIELD_Object_type &&
         a->nargs == 1 && b->op == _PyJIT_OP_core_Const &&
         _PyJitV_core_Const_in(ir, b).value != 0) {
         PyTypeObject *type = (PyTypeObject *)(uintptr_t)_PyJitV_core_Const_in(ir, b).value;
-        if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (_PyJitType_HasImmutableClass(type)) {
             _PyJitRef obj_ref = _PyJitV_obj_LoadField_of(ir, eq.a).obj;
             establish(f, obj_ref, _PyJIT_FACT_EXACT, type, k);
             const _PyJitIns *view = &ir->ins[obj_ref];

@@ -1404,7 +1404,7 @@ _PyTraceState_FrameRule(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int
             }
             if (field == _PyJIT_FIELD_Object_type) {
                 PyTypeObject *tp = Py_TYPE((PyObject *)ptr);
-                if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+                if (_PyJitType_HasImmutableClass(tp)) {
                     *r = konst(c, _PyJIT_REP_PTR, (int64_t)(uintptr_t)tp);
                     return failed(c) ? -1 : 1;
                 }

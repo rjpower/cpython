@@ -1636,6 +1636,13 @@ has_sequence_fallback(PyTypeObject *tp)
                          m->sq_inplace_concat != NULL || m->sq_inplace_repeat != NULL);
 }
 
+static inline int
+type_has_immutable_number_slot(PyTypeObject *tp)
+{
+    return (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
+           !PyType_IsSubtype(tp, &PyModule_Type);
+}
+
 int
 _PyNumber_PyMethodAdmits(uint32_t op, PyTypeObject *tv, PyTypeObject *tw)
 {
@@ -1654,8 +1661,13 @@ _PyNumber_PyMethodAdmits(uint32_t op, PyTypeObject *tv, PyTypeObject *tw)
     if (tw != tv) {
         /* A subtype of the left type's slot runs first; a right slot that
          * is the left's (one dunder slot of two heap types) reflects inside
-         * the left's call */
-        if (PyType_IsSubtype(tw, tv) || number_slot_of(tw, info->slot) == slotv) {
+         * the left's call; a mutable right type with a non-NULL number slot
+         * could mutate its slot or __class__ during the left dunder call, so
+         * let binary_op1 snapshot slotw before invoking slotv. */
+        binaryfunc slotw = number_slot_of(tw, info->slot);
+        if (PyType_IsSubtype(tw, tv) || slotw == slotv ||
+            (slotw != NULL && !type_has_immutable_number_slot(tw)))
+        {
             return 0;
         }
     }
@@ -1669,7 +1681,13 @@ _PyNumber_BinaryAfterFirst(uint32_t op, PyValueBorrow v, PyValueBorrow w)
     assert(info != NULL);
     PyTypeObject *tv = PyValue_TYPE(v);
     PyTypeObject *tw = PyValue_TYPE(w);
-    if (tw != tv && tw->tp_as_number != NULL) {
+    /* _PyNumber_PyMethodAdmits only admits a non-NULL pre-call slotw when
+     * tw != tv and tw has an immutable class and slots.  Any mutable tw
+     * (including one whose __class__ or dunder changed during the left dunder
+     * call) had no admissible pre-call slotw and must not dispatch here. */
+    if (tw != tv && type_has_immutable_number_slot(tw) &&
+        tw->tp_as_number != NULL)
+    {
         binaryfunc slotw = NB_BINOP(tw->tp_as_number, info->slot);
         if (slotw != NULL) {
             PyValue x = call_binary(slotw, read_value_field(tw, info->row), v, w);

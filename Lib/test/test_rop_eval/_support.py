@@ -14,6 +14,7 @@
 
 import faulthandler
 import math
+import pickle
 import random
 
 from test import test_tools
@@ -54,13 +55,32 @@ K = CX.k
 INT51 = 1 << 50
 
 
+_WARMED_FORK = False
+
+
 def disable_faulthandler_watchdog():
+    global _WARMED_FORK
     # The differential forks a child per run.  A child that the regrtest
     # `--timeout` watchdog thread was running beside cannot take the locks that
     # some arms take (BuildText.Join waits for ever), so forking submodules run
     # without it: the children end on their own alarms and the runner's own
     # worker timeout still bounds the module.
     faulthandler.cancel_dump_traceback_later()
+    # Under PYTHON_JIT=always, warm up the reference evaluator, encoder, and
+    # pickle ONCE in the parent before os.fork() so forked children inherit
+    # already-compiled JIT units via CoW instead of recompiling rop_eval.py
+    # from scratch in every child process.
+    if not _WARMED_FORK:
+        _WARMED_FORK = True
+        for arm in ("Add.Int", "Const.Small", "Compare.Int_LT"):
+            try:
+                cases = rop_differential.inputs(HARNESS, arm, 1)
+            except rop_differential.Uncovered:
+                continue
+            if cases:
+                HARNESS.encode(cases[0])
+                res = HARNESS.run_eval(cases[0])
+                pickle.loads(pickle.dumps(res))
 
 
 def refcount(obj) -> int:

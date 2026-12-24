@@ -3560,6 +3560,7 @@ JIT_CORE_API_HEADERS= \
 
 JIT_IR_API_HEADERS= \
 		$(srcdir)/Python/jit/ir/api/jit_ir.h \
+		$(srcdir)/Python/jit/ir/api/jit_effects.h \
 		$(srcdir)/Python/jit/ir/api/jit_loc.h \
 		$(srcdir)/Python/jit/ir/api/jit_rewrite.h \
 		$(srcdir)/Python/jit/ir/api/jit_facts.h \

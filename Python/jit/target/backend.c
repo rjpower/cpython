@@ -2203,7 +2203,7 @@ _PyJitCodegen_PushColdCall1(_PyJitCodegen *c, int cold, int done, int arg_reg,
         .reg = (uint8_t)arg_reg,
         .kind = _PyJIT_COLD_CALL1,  /* noqa: pj-cold-call-via-helper */
         .exit = fail_label,
-        .nodrain = 0,
+        .close_mode = JIT_CLOSE_DRAINING,
         .safe_dealloc = 0,
         .typed_hint = 0,
         .ip_word = -1,

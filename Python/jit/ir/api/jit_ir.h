@@ -565,6 +565,7 @@ typedef enum {
     _PyJIT_HEAP_CONTAINERS = 1 << 0,
     _PyJIT_HEAP_SHAPES = 1 << 1,
     _PyJIT_HEAP_PYTHON = 1 << 2,
+    _PyJIT_HEAP_ALL = (1 << 0) | (1 << 1) | (1 << 2),
 } _PyJitHeapClass;
 
 typedef struct {
@@ -591,18 +592,6 @@ PyAPI_FUNC(int) _PyTrace_CallOutcome(int op, const uint64_t *parts, _PyTraceRet 
 PyAPI_DATA(const _PyJitFieldInfo) _PyJit_Fields[_PyJIT_FIELD_COUNT];
 PyAPI_DATA(const _PyJitFactInfo) _PyJit_Facts[_PyJIT_FACT_COUNT];
 PyAPI_DATA(const _PyJitExactInfo) _PyJit_ExactTypes[_PyJIT_EXACT_TYPES];
-
-/* Scalar, non-owning, non-WORD `init` fields are immutable once published
- * (matching Python/jit/trace/state.c's constant-folding predicate), so opaque Python
- * reentry cannot mutate them on a live object. */
-static inline int
-_PyJitField_IsImmutable(uint16_t field)
-{
-    if (field >= _PyJIT_FIELD_COUNT) { return 0; }
-    const _PyJitFieldInfo *f = &_PyJit_Fields[field];
-    return f->is_init && f->shape == _PyJIT_SHAPE_SCALAR &&
-           !f->owned && f->rep != _PyJIT_REP_WORD;
-}
 
 /* True if an object with known exact type `exact_tp` (or any PyObject when
  * `exact_tp` is NULL for PyObject header fields) owns the C layout of `field`. */
@@ -639,11 +628,41 @@ typedef uint16_t _PyJitRef;
 #define _PyJIT_CLOSE_TYPE_UNICODE 2
 #define _PyJIT_CLOSE_SAFE_DEALLOC 8
 
+/* Canonical own.Close mode covering every valid combination of drain and
+ * dealloc-safety flags. Makes the invalid state (SAFE_DEALLOC without
+ * NODRAIN) unrepresentable and replaces raw imm bit tests in passes/backends. */
+typedef enum {
+    JIT_CLOSE_DRAINING     = 0, /* may dealloc and drain finalizers */
+    JIT_CLOSE_NODRAIN      = 1, /* may dealloc; defers finalizer drain */
+    JIT_CLOSE_SAFE_DEALLOC = 2, /* proven safe leaf/shared dealloc; implies nodrain */
+} JitCloseMode;
+
+typedef enum {
+    JIT_CLOSE_TYPE_NONE    = 0,
+    JIT_CLOSE_TYPE_TUPLE   = _PyJIT_CLOSE_TYPE_TUPLE,
+    JIT_CLOSE_TYPE_UNICODE = _PyJIT_CLOSE_TYPE_UNICODE,
+} JitCloseTypeHint;
+
 static inline uint8_t
 _PyJitClose_TypeHint(int64_t imm)
 {
     return (uint8_t)((imm >> _PyJIT_CLOSE_TYPE_SHIFT) & _PyJIT_CLOSE_TYPE_MASK);
 }
+
+static inline int
+_PyJitClose_ModeDrains(JitCloseMode mode)
+{
+    return mode == JIT_CLOSE_DRAINING;
+}
+
+static inline int
+_PyJitClose_ModeMayDealloc(JitCloseMode mode)
+{
+    return mode != JIT_CLOSE_SAFE_DEALLOC;
+}
+
+/* Encode (mode, type_hint) into an own.Close instruction immediate. */
+PyAPI_FUNC(int64_t) _PyJitClose_EncodeImm(JitCloseMode mode, uint8_t type_hint);
 
 typedef struct {
     uint16_t op;            // _PyJitOpId
@@ -665,6 +684,9 @@ typedef struct {
     int64_t imm;
 } _PyJitIns;
 static_assert(sizeof(_PyJitIns) == 24, "_PyJitIns layout");
+
+/* Decode the canonical JitCloseMode of an own.Close instruction. */
+PyAPI_FUNC(JitCloseMode) _PyJitClose_Mode(const _PyJitIns *ins);
 
 /* Single source of truth for whether an own.Close instruction may invoke a C
  * tp_dealloc that releases the GIL or mutates frame/heap state. */
@@ -915,6 +937,11 @@ PyAPI_FUNC(_PyJitRef) _PyJitIR_EmitLike(_PyJitIR *out, const _PyJitIR *in,
                                         uint32_t k, const _PyJitIns *proto,
                                         const _PyJitRef *args);
 
+/* Update the JitCloseMode or typed deallocator hint of own.Close instruction k
+ * while preserving its other orthogonal close metadata. */
+PyAPI_FUNC(void) _PyJitIR_SetCloseMode(_PyJitIR *ir, uint32_t k, JitCloseMode mode);
+PyAPI_FUNC(void) _PyJitIR_SetCloseTypeHint(_PyJitIR *ir, uint32_t k, uint8_t type_hint);
+
 /* The rep that instruction ins's op declares for its result (jit.md 4.6): the
  * followed case's payload rep in the op table, a field op's field rep, or for
  * an op of any rep (the builtins, own.Dup, trace.Phi) its first operand's.
@@ -922,6 +949,41 @@ PyAPI_FUNC(_PyJitRef) _PyJitIR_EmitLike(_PyJitIR *out, const _PyJitIR *in,
  * verifier checks every instruction's rep against it. */
 PyAPI_FUNC(uint8_t) _PyJitIR_DeclaredRep(const _PyJitIR *ir, const _PyJitIns *ins,
                                            const _PyJitRef *args);
+
+/* Split pre-drain and post-drain release lists for snapshot construction.
+ * Pre-drain releases close non-draining before queued finalizers drain on exit;
+ * post-drain releases close after. */
+typedef struct {
+    const _PyJitRef *pre;
+    uint32_t npre;
+    const _PyJitRef *post;
+    uint32_t npost;
+} JitReleaseList;
+
+typedef enum {
+    JIT_RELEASE_PRE_DRAIN  = 0,
+    JIT_RELEASE_POST_DRAIN = 1,
+} JitReleaseWhere;
+
+typedef struct {
+    const _PyJitRef *add;
+    uint32_t nadd;
+    JitReleaseWhere where;
+} JitReleaseEdit;
+
+/* Append a snapshot of the nframes frames (root first; 0 in a kernel) with
+ * separate pre-drain and post-drain release lists. Deduplicates releases in
+ * order (first appearance wins, keeping any pre-drain ref in the pre prefix)
+ * and sets npre_releases automatically. Returns the snapshot index, or
+ * _PyJIT_NO_SNAP with ir->error set. */
+PyAPI_FUNC(uint16_t) _PyJitIR_SnapshotEx(_PyJitIR *ir, _PyJitSnapKind kind,
+                                         uint32_t word, uint32_t raise_entry,
+                                         const _PyJitSnapFrame *frames, uint32_t nframes,
+                                         const _PyJitHome *homes, uint32_t nhomes,
+                                         JitReleaseList rel);
+
+/* Read-only view of snapshot snap's split pre-drain and post-drain releases. */
+PyAPI_FUNC(JitReleaseList) _PyJitIR_SnapReleases(const _PyJitIR *ir, uint16_t snap);
 
 /* Append a snapshot of the nframes frames (root first; 0 in a kernel);
  * returns its index, or _PyJIT_NO_SNAP with ir->error set */
@@ -1650,8 +1712,18 @@ PyAPI_FUNC(_PyJitInsnEffects) _PyJitIR_InsEffects(const _PyJitIR *ir,
                                                   const _PyJitIns *ins);
 PyAPI_FUNC(int) _PyJitIR_InsMayReadFrame(const _PyJitIR *ir,
                                          const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_InsMayObserveFrame(const _PyJitIR *ir,
+                                            const _PyJitIns *ins);
 PyAPI_FUNC(int) _PyJitIR_InsMayWriteFrame(const _PyJitIR *ir,
                                           const _PyJitIns *ins);
+PyAPI_FUNC(uint8_t) _PyJitIR_InsHeapWrites(const _PyJitIR *ir,
+                                           const _PyJitIns *ins);
+PyAPI_FUNC(int) _PyJitIR_IsCurFrameSlotLoad(const _PyJitIR *ir,
+                                            const _PyJitIns *ins,
+                                            int *out_slot);
+PyAPI_FUNC(int) _PyJitIR_IsCurFrameSlotStore(const _PyJitIR *ir,
+                                             const _PyJitIns *ins,
+                                             int *out_slot);
 PyAPI_FUNC(int) _PyJitIR_InsWritesNonFrame(const _PyJitIns *ins);
 PyAPI_FUNC(int) _PyJitIR_InsWritesRaw(const _PyJitIR *ir,
                                       const _PyJitIns *ins);
@@ -1837,6 +1909,13 @@ _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
  * has Py_TPFLAGS_IMMUTABLETYPE, except for the PyModule_Type subtype
  * allowlist (e.g. m.__class__ = ModuleSubclass). */
 extern bool _PyJitType_HasImmutableClass(const PyTypeObject *tp);
+
+/* True for exact builtin leaf types whose tp_dealloc can never run Python,
+ * release the GIL, or mutate arbitrary frame/heap state (safe for
+ * JIT_CLOSE_SAFE_DEALLOC). IsMortalLeafType excludes immortal singletons
+ * (bool, NoneType) where dealloc never runs. */
+extern bool _PyJitType_IsSafeLeafType(const PyTypeObject *tp);
+extern bool _PyJitType_IsMortalLeafType(const PyTypeObject *tp);
 
 /* Whether trace.Flush instruction k, whose snapshot is s, stores home. */
 static inline int

@@ -241,13 +241,21 @@ _pyjit_sink_cmp_guard_to(const _PyJitEmitSink *s, uint16_t cmp_op,
 static inline _PyJitRef
 _pyjit_sink_mix_hash(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef hash)
 {
+    static_assert(_PyHASH_MIX_SHIFT1 == 17 && _PyHASH_MIX_SHIFT2 == 8,
+                  "_pyjit_sink_mix_hash expects canonical _PyHash_MixIndex shifts");
     _PyJitRef s17 = _pyjit_sink_shru_v(
-        s, rep, hash, s->emit_const(s->ctx, _PyJIT_REP_I64, 17));
+        s, rep, hash, s->emit_const(s->ctx, _PyJIT_REP_I64, _PyHASH_MIX_SHIFT1));
     _PyJitRef t = _pyjit_sink_binop(
         s, _PyJIT_OP_arith_Xor, rep, hash, s17);
     _PyJitRef s8 = _pyjit_sink_shru_v(
-        s, rep, t, s->emit_const(s->ctx, _PyJIT_REP_I64, 8));
+        s, rep, t, s->emit_const(s->ctx, _PyJIT_REP_I64, _PyHASH_MIX_SHIFT2));
     return _pyjit_sink_binop(s, _PyJIT_OP_arith_Xor, rep, t, s8);
+}
+
+_PyJitRef
+_PyJitIntrinsic_EmitMixHash(const _PyJitEmitSink *s, uint8_t rep, _PyJitRef hash)
+{
+    return _pyjit_sink_mix_hash(s, rep, hash);
 }
 
 static inline _PyJitRef
@@ -3507,6 +3515,8 @@ _PyJitIntrinsic_EmitSetContainsIntCfg(
 
     /* Probe 1: require _PySET_LINEAR_PROBES >= 1, idx + _PySET_LINEAR_PROBES <= mask,
      * and ehash0 != hash (so True/1.0 bail to C). */
+    static_assert(_PySET_LINEAR_PROBES >= 0,
+                  "_PySET_LINEAR_PROBES must be non-negative");
     s->set_block(s->ctx, probe1_bid);
 #if _PySET_LINEAR_PROBES >= 1
     _PyJitRef p_idx = s->load_tpl(s->ctx, idx_tpl, _PyJIT_REP_I64);

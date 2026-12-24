@@ -741,7 +741,7 @@ lower_ref_inc(_PyJitCodegen *c, int dst, _PyJitRef v)
 }
 
 static void
-lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain)
+lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, JitCloseMode close_mode)
 {
     _PyTraceCallLayout layout;
     if (exit < 0) {
@@ -753,13 +753,13 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain)
                                     _PyJitCodegen_FrameDisp(c, _PyTRACE_FRAME_TSTATE)},
             value_arg(c->loc[v]),
         };
-        const void *helper = nodrain
+        const void *helper = !_PyJitClose_ModeDrains(close_mode)
             ? (const void *)_PyJit_RefCloseNoDrain
             : (const void *)_PyJit_RefCloseAndDrain;
         (void)_PyJitCodegen_Call(c, helper, &TRACE_REF_CLOSE_SIG, args, NULL, &layout);
         return;
     }
-    (void)nodrain;
+    (void)close_mode;
     _PyTraceCallArg arg = value_arg(c->loc[v]);
     if (_PyJitCodegen_Call(c, (const void *)_PyTrace_RefClose, &REF_CLOSE_SIG, &arg, NULL,
                              &layout) < 0) {
@@ -1003,7 +1003,8 @@ _PyJitTarget_EmitCloseStubs(_PyJitAsm *a, _PyJitCloseStubOffsets *out)
 #endif
 
 static void
-lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t typed)
+lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, JitCloseMode close_mode,
+              uint8_t typed)
 {
     int r = use_gpr(c, v, R10);
     JitLabel done = _PyJitAsm_NewLabel(&c->a);
@@ -1036,8 +1037,8 @@ lower_ref_dec(_PyJitCodegen *c, _PyJitRef v, int exit, uint8_t nodrain, uint8_t 
         .reg = (uint8_t)r,
         .kind = _PyJIT_COLD_CLOSE,
         .exit = exit,
-        .nodrain = nodrain,
-        .safe_dealloc = 0,
+        .close_mode = close_mode,
+        .safe_dealloc = !_PyJitClose_ModeMayDealloc(close_mode) ? 1 : 0,
         .typed_hint = typed,
         .ip_word = -1,
         .fn = NULL,
@@ -1065,9 +1066,9 @@ lower_close(_PyJitCodegen *c, _PyJitRef k, const _PyJitIns *ins, _PyJitRef v)
         return;
     }
 #if defined(Py_REF_DEBUG) || defined(Py_TRACE_REFS)
-    lower_ref_dec(c, v, plan.exit_index, plan.nodrain);
+    lower_ref_dec(c, v, plan.exit_index, plan.mode);
 #else
-    lower_ref_dec(c, v, plan.exit_index, plan.nodrain, plan.type_hint);
+    lower_ref_dec(c, v, plan.exit_index, plan.mode, plan.type_hint);
 #endif
 }
 

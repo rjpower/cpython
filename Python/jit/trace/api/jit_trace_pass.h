@@ -189,6 +189,8 @@ typedef struct _PyTracePass {
     _PyJitRef *members, *members_next, *members_tail;
     void *inserts;              // InsertBefore's instructions
     uint32_t ninserts, inserts_cap;
+    void *snap_edits;           // EditSnap's derived snapshot edits
+    uint32_t nsnap_edits, snap_edits_cap;
     _PyJitIR *replacement;      // optional full-IR replacement (e.g. passes/unroll.c)
     int edited;
     /* Why the pass failed: a memory failure, or the verifier's message */
@@ -238,6 +240,8 @@ PyAPI_FUNC(int) _PyTracePass_NextUse(_PyTraceUsesOf *it, _PyTraceUseOf *u);
 PyAPI_FUNC(void) _PyTraceRw_Replace(_PyTracePass *p, _PyJitRef old, _PyJitRef new_value);
 PyAPI_FUNC(void) _PyTraceRw_Erase(_PyTracePass *p, uint32_t k);
 PyAPI_FUNC(void) _PyTraceRw_ShareSnap(_PyTracePass *p, uint32_t k, uint16_t snap);
+PyAPI_FUNC(uint16_t) _PyTraceRw_EditSnap(_PyTracePass *p, uint16_t base_snap,
+                                         const JitReleaseEdit *edit);
 PyAPI_FUNC(_PyJitRef) _PyTraceRw_InsertBefore(_PyTracePass *p, uint32_t k,
                                                 const _PyJitIns *proto,
                                                 const _PyJitRef *args);

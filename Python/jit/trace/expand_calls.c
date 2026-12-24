@@ -2166,7 +2166,7 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                         ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {
                         return 0;
                     }
-                    if ((ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) &&
+                    if (_PyJitType_HasImmutableClass(ctp) &&
                         _Py_IsImmortal(co)) {
                         expected_types[0] = ctp;
                         ntypes = 1;
@@ -2188,7 +2188,7 @@ trace_emit_matched_intrinsic(compiler *c, const _PyJitIntrinsicMatch *match,
                             break;
                         }
                         const PyTypeObject *ctp = (const PyTypeObject *)io;
-                        if (!(ctp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) ||
+                        if (!_PyJitType_HasImmutableClass(ctp) ||
                             !_Py_IsImmortal(io) ||
                             ctp->tp_primary_depth < 1 ||
                             ctp->tp_primary_depth > _Py_PRIMARY_SUPERS_DEPTH) {

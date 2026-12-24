@@ -339,14 +339,13 @@ clone_snapshot(_PyJitIR *out, const _PyJitIR *ir, uint16_t snap,
         return snap_map[snap];
     }
     const _PyJitSnap *s = &ir->snaps[snap];
-    uint16_t to_snap = _PyJitIR_Snapshot(out, s->kind, s->word, s->raise_entry,
-                                         &ir->frames[s->frames], s->nframes,
-                                         &ir->homes[s->homes], s->nhomes,
-                                         &ir->releases[s->releases], s->nreleases);
+    uint16_t to_snap = _PyJitIR_SnapshotEx(out, s->kind, s->word, s->raise_entry,
+                                           &ir->frames[s->frames], s->nframes,
+                                           &ir->homes[s->homes], s->nhomes,
+                                           _PyJitIR_SnapReleases(ir, snap));
     if (to_snap == _PyJIT_NO_SNAP) {
         return _PyJIT_NO_SNAP;
     }
-    out->snaps[to_snap].npre_releases = s->npre_releases;
     if (s->kind == _PyJIT_SNAP_CONT) {
         const _PyTraceCont *ct = &ir->conts[s->cont];
         if (_PyJitIR_Continue(out, to_snap, ct, &ir->cont_values[ct->values],

@@ -41,14 +41,19 @@ _Py_HashPointerInline(const void *ptr)
  * - Spreads packed integer keys ((r << 12/16/20/32) | c) and power-of-two
  *   strides cleanly across the table mask.
  * - C, ROP, and JIT IR lowering all use unsigned logical right shifts
- *   (arith.ShrU / LSR / SHR), guaranteeing bit-exact parity across all 64 bits
- *   for every table size (P1-7). */
+ *   (arith.ShrU / LSR / SHR) with these single canonical shift constants,
+ *   guaranteeing bit-exact parity across all 64 bits for every table size. */
+#define _PyHASH_MIX_SHIFT1 17
+#define _PyHASH_MIX_SHIFT2 8
+
 static inline size_t
 _PyHash_MixIndex(Py_hash_t hash)
 {
+    Py_BUILD_ASSERT((size_t)-1 > 0);
+    Py_BUILD_ASSERT(_PyHASH_MIX_SHIFT1 > 0 && _PyHASH_MIX_SHIFT2 > 0);
     size_t h = (size_t)hash;
-    h ^= h >> 17;
-    h ^= h >> 8;
+    h ^= h >> _PyHASH_MIX_SHIFT1;
+    h ^= h >> _PyHASH_MIX_SHIFT2;
     return h;
 }
 

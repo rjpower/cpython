@@ -1314,7 +1314,7 @@ trace_is_exact_array_type(PyTypeObject *tp)
 {
     if (tp == NULL ||
         tp->tp_base != &PyBaseObject_Type ||
-        (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) == 0 ||
+        !_PyJitType_HasImmutableClass(tp) ||
         tp->tp_basicsize != (Py_ssize_t)sizeof(trace_array_object) ||
         !_PyType_IsNativeBufferLoadEligible(tp) ||
         !_PyType_IsNativeBufferStoreEligible(tp))

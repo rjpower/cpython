@@ -23,6 +23,30 @@ keeps_release(const _PyTracePass *p, _PyJitRef v)
 }
 
 static int
+same_release_slice(const _PyTracePass *p, const _PyJitRef *a, uint32_t na,
+                   const _PyJitRef *b, uint32_t nb)
+{
+    uint32_t i = 0, j = 0;
+    for (;;) {
+        _PyTrace_Work.visits++;
+        while (i < na && !keeps_release(p, a[i])) {
+            i++;
+        }
+        while (j < nb && !keeps_release(p, b[j])) {
+            j++;
+        }
+        if (i == na || j == nb) {
+            return i == na && j == nb;
+        }
+        if (a[i] != b[j]) {
+            return 0;
+        }
+        i++;
+        j++;
+    }
+}
+
+static int
 same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
 {
     const _PyJitIR *ir = p->ir;
@@ -48,30 +72,10 @@ same_snapshot(const _PyTracePass *p, uint16_t x, uint16_t y)
             return 0;
         }
     }
-    uint32_t i = 0, j = 0;
-    uint32_t s_pre = 0, t_pre = 0;
-    for (;;) {
-        _PyTrace_Work.visits++;
-        while (i < s->nreleases && !keeps_release(p, ir->releases[s->releases + i])) {
-            i++;
-        }
-        while (j < t->nreleases && !keeps_release(p, ir->releases[t->releases + j])) {
-            j++;
-        }
-        if (i == s->nreleases || j == t->nreleases) {
-            return i == s->nreleases && j == t->nreleases && s_pre == t_pre;
-        }
-        if (ir->releases[s->releases + i] != ir->releases[t->releases + j]) {
-            return 0;
-        }
-        s_pre += (i < s->npre_releases);
-        t_pre += (j < t->npre_releases);
-        if (s_pre != t_pre) {
-            return 0;
-        }
-        i++;
-        j++;
-    }
+    JitReleaseList sr = _PyJitIR_SnapReleases(ir, x);
+    JitReleaseList tr = _PyJitIR_SnapReleases(ir, y);
+    return same_release_slice(p, sr.pre, sr.npre, tr.pre, tr.npre) &&
+           same_release_slice(p, sr.post, sr.npost, tr.post, tr.npost);
 }
 
 int

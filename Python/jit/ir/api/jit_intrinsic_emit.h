@@ -109,6 +109,11 @@ extern int _PyJitIntrinsic_EmitListAppend(
 extern int _PyJitIntrinsic_EmitListPop0(
     const _PyJitEmitSink *s, _PyJitRef self_val, _PyJitRef *out_res);
 
+/* Canonical unsigned hash-mix emitter mirroring _PyHash_MixIndex() via
+ * _PyJIT_OP_arith_ShrU and _PyHASH_MIX_SHIFT{1,2}. */
+extern _PyJitRef _PyJitIntrinsic_EmitMixHash(
+    const _PyJitEmitSink *s, uint8_t rep, _PyJitRef hash);
+
 /* Compute the entry base pointer and key/value byte displacements for a
  * combined PyDictKeysObject entry index `ix` given `idx_bytes`
  * (size << idx_shift).  Used by both _PyJitIntrinsic_EmitDictGetHit and

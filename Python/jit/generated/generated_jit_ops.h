@@ -802,6 +802,16 @@ enum {
 };
 PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];
 
+/* Immutable-after-publication field bitset generated from layouts.rop
+ * (init scalar non-owned non-WORD fields). */
+PyAPI_DATA(const uint8_t) _PyJit_FieldIsImmutable[_PyJIT_FIELD_COUNT];
+
+static inline int
+_PyJitField_IsImmutable(uint16_t field)
+{
+    return field < _PyJIT_FIELD_COUNT && _PyJit_FieldIsImmutable[field] != 0;
+}
+
 /* Generator-verified inline leaf-call lowering (Tools/cases_generator/rop_jit_ops.py) */
 typedef enum {
     _PyJIT_INLINE_CALL_NONE = 0,

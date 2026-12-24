@@ -16,6 +16,7 @@
 
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
+#include "jit_effects.h"
 #include "jit_ir.h"
 
 #ifdef _PY_JIT_SUPPORTED
@@ -438,6 +439,77 @@ _PyJitIR_InsWritesRaw(const _PyJitIR *ir, const _PyJitIns *ins)
             _PyJitOp_WritesField(op, _PyJIT_FIELD_MemoryView_buf));
 }
 
+int
+_PyJitIR_IsCurFrameSlotStore(const _PyJitIR *ir, const _PyJitIns *ins,
+                             int *out_slot)
+{
+    if (ir == NULL || ins == NULL ||
+        ins->op != _PyJIT_OP_frame_WriteSlot ||
+        ins->rep != _PyJIT_REP_NONE ||
+        ins->nargs != 2 || ins->imm < 0 ||
+        ins->imm >= (int64_t)_PyJIT_SLOTSET_MAX_EXACT)
+    {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_core_Frame) {
+        return 0;
+    }
+    if (out_slot != NULL) {
+        *out_slot = (int)ins->imm;
+    }
+    return 1;
+}
+
+int
+_PyJitIR_IsCurFrameSlotLoad(const _PyJitIR *ir, const _PyJitIns *ins,
+                            int *out_slot)
+{
+    if (ir == NULL || ins == NULL ||
+        ins->op != _PyJIT_OP_frame_LoadSlot ||
+        ins->nargs != 1 || ins->imm < 0 ||
+        ins->imm >= (int64_t)_PyJIT_SLOTSET_MAX_EXACT)
+    {
+        return 0;
+    }
+    const _PyJitRef *a = _PyJitIR_Operands(ir, ins);
+    if (a[0] >= ir->nins || ir->ins[a[0]].op != _PyJIT_OP_core_Frame) {
+        return 0;
+    }
+    if (out_slot != NULL) {
+        *out_slot = (int)ins->imm;
+    }
+    return 1;
+}
+
+int
+_PyJitIR_InsMayObserveFrame(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    if (ins->snap != _PyJIT_NO_SNAP) {
+        return 1;
+    }
+    return _PyJitIR_InsMayReadFrame(ir, ins);
+}
+
+uint8_t
+_PyJitIR_InsHeapWrites(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    (void)ir;
+    uint16_t op = ins->op;
+    if (op == _PyJIT_OP_own_Close) {
+        return _PyJitClose_ModeMayDealloc(_PyJitClose_Mode(ins))
+            ? (uint8_t)_PyJIT_HEAP_ALL
+            : (uint8_t)_PyJIT_HEAP_NONE;
+    }
+    if (_PyJitOp_IsFieldOp(op)) {
+        if (!_PyJitOp_IsStore(op) || ins->field >= _PyJIT_FIELD_COUNT) {
+            return (uint8_t)_PyJIT_HEAP_NONE;
+        }
+        return _PyJit_Fields[ins->field].heap_class;
+    }
+    return _PyJit_Ops[op].writes_heap;
+}
+
 _PyJitInsnEffects
 _PyJitIR_InsEffects(const _PyJitIR *ir, const _PyJitIns *ins)
 {
@@ -455,9 +527,9 @@ _PyJitIR_InsEffects(const _PyJitIR *ir, const _PyJitIns *ins)
     uint16_t flags = _PyJIT_IEFF_NONE;
 
     if (op == _PyJIT_OP_own_Close) {
-        out.may_dealloc = (uint8_t)(_PyJitClose_MayInvokeDealloc(ins) != 0);
-        out.may_drain = (uint8_t)(
-            (ins->imm & (_PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC)) == 0);
+        JitCloseMode cm = _PyJitClose_Mode(ins);
+        out.may_dealloc = (uint8_t)(_PyJitClose_ModeMayDealloc(cm) != 0);
+        out.may_drain = (uint8_t)(_PyJitClose_ModeDrains(cm) != 0);
     }
     else {
         out.may_dealloc = (uint8_t)((info->effects & _PyJIT_EFFECT_releases) != 0);
@@ -494,6 +566,60 @@ _PyJitIR_InsEffects(const _PyJitIR *ir, const _PyJitIns *ins)
 
     out.flags = flags;
     return out;
+}
+
+void
+_PyJitIR_SummarizeIns(const _PyJitIR *ir, const _PyJitIns *ins,
+                      JitInsEffects *out)
+{
+    out->reads = jit_slotset_empty();
+    out->writes = jit_slotset_empty();
+    _PyJitInsnEffects ie = _PyJitIR_InsEffects(ir, ins);
+    int may_write = (ie.flags & _PyJIT_IEFF_WRITES_FRAME) != 0;
+    out->flags = ie.flags;
+    out->heap_writes = _PyJitIR_InsHeapWrites(ir, ins);
+    out->may_exit = ie.may_exit;
+    out->observes_frame = ie.observes_frame;
+    out->writes_frame = (uint8_t)may_write;
+    out->may_dealloc = ie.may_dealloc;
+    out->drains_finalizers = ie.may_drain;
+    out->may_run_python = (uint8_t)((ie.flags & _PyJIT_IEFF_RUNS_PYTHON) != 0);
+
+    int sl = -1;
+    if (ir != NULL && _PyJitIR_IsCurFrameSlotStore(ir, ins, &sl)) {
+        jit_slotset_add(&out->writes, jit_slot_from_int(sl));
+        if (out->observes_frame) {
+            out->reads = jit_slotset_all();
+        }
+    }
+    else if (ins->op == _PyJIT_OP_frame_SlotAddr) {
+        out->reads = jit_slotset_all();
+        out->writes = jit_slotset_all();
+    }
+    else if (ins->op == _PyJIT_OP_obj_AddressAt &&
+             ins->field == _PyJIT_FIELD_Frame_slots)
+    {
+        jit_slotset_add_i64(&out->reads, ins->imm);
+        jit_slotset_add_i64(&out->writes, ins->imm);
+    }
+    else {
+        if (ir != NULL && _PyJitIR_IsCurFrameSlotLoad(ir, ins, &sl)) {
+            if (out->may_exit) {
+                out->reads = jit_slotset_all();
+            }
+            else {
+                jit_slotset_add(&out->reads, jit_slot_from_int(sl));
+            }
+        }
+        else if (out->observes_frame) {
+            out->reads = jit_slotset_all();
+        }
+        /* Raw memory stores that may touch frame slots set _PyJIT_IEFF_WRITES_FRAME
+         * and saturate out->writes to jit_slotset_all() here, never narrowing. */
+        if (may_write) {
+            out->writes = jit_slotset_all();
+        }
+    }
 }
 
 const uint16_t _PyJit_RawAliasItemFields[_PyJIT_RAW_ALIAS_ITEM_FIELD_COUNT] = {

@@ -47,8 +47,8 @@ from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBE
 from rop_model import (ADAPTS_COUNTER, ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call, CallTerm,
                        Cases, Each, Edge, EngineRule, Exit, Extern, FieldRef, Freq, GuardedKind, Goto, Guard,
                        HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
-                       Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, successors,
-                       term_edges)
+                       Resume, ScalarType, SchemaType, SpanLit, Target, Type, WrapType, flat_stmts,
+                       successors, term_edges)
 
 
 class Code(enum.IntEnum):
@@ -770,14 +770,20 @@ class Builder:
             return []
         if (callee == "own.RetireFailedCall" and isinstance(args[0], SpanLit)
                 and all(self.is_home(a) for a in args[0].items)):
-            return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
+            ops = [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(a.name)) for a in args[0].items])]
+            assert all(op.code in (Code.RETIRE, Code.RETIRE_SPAN) for op in ops)
+            return ops
         if (callee in ("own.RetireSources", "own.RetireFailedCall")
                 and isinstance(args[0], Name)
                 and self.low.is_span_operand(args[0].name)):
-            return [Op(Code.RETIRE_SPAN, aux=self.operand(args[0].name),
-                       flags=1 if callee == "own.RetireFailedCall" else 0)]
+            ops = [Op(Code.RETIRE_SPAN, aux=self.operand(args[0].name),
+                      flags=1 if callee == "own.RetireFailedCall" else 0)]
+            assert all(op.code in (Code.RETIRE, Code.RETIRE_SPAN) for op in ops)
+            return ops
         if callee == "own.RetireFailedOperand" and len(args) >= 2 and self.is_home(args[1]):
-            return [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
+            ops = [Op(Code.RETIRE, args=[(Arg.HOME, self.operand(args[1].name))])]
+            assert all(op.code in (Code.RETIRE, Code.RETIRE_SPAN) for op in ops)
+            return ops
         if callee == "frame.RecursionClear":
             return [Op(Code.OP, rop_jit_ops.op_id("core.CStackOk"), dst, [], rep="BOOL")]
         x = self.program.externs.get(callee)
@@ -2270,10 +2276,46 @@ def check_template_field_domains(program: Program, tpls: list[Template]) -> None
                     )
 
 
+def check_retire_lowering_no_draining_close(program: Program, tpls: list[Template]) -> None:
+    """Build-time F1 guardrail: own.RetireSources and own.RetireFailedCall must
+    never lower to draining own.Close (must lower to nodrain Code.RETIRE /
+    Code.RETIRE_SPAN). Also verifies that RETIRE_SPAN flags are strictly 0 or 1."""
+    own_close_id = rop_jit_ops.op_id("own.Close")
+    retire_sources_arms = {
+        a.name for a in program.arms.values()
+        if any(isinstance(st, Let) and isinstance(st.value, Call)
+               and st.value.callee in ("own.RetireSources", "own.RetireFailedCall")
+               for b in a.graph.blocks for st in flat_stmts(b.stmts))
+    }
+    for t in tpls:
+        if not walked_template(t):
+            continue
+        saw_retire = False
+        for b in t.blocks:
+            for op in b.ops:
+                if op.code is Code.RETIRE_SPAN:
+                    if op.flags not in (0, 1):
+                        raise ValueError(
+                            f"template {t.arm}: RETIRE_SPAN has invalid flags {op.flags}"
+                        )
+                    saw_retire = True
+                elif op.code is Code.RETIRE:
+                    saw_retire = True
+                elif op.code is Code.OP and op.op == own_close_id:
+                    # Any direct own.Close inside a retire template must not come
+                    # from own.RetireSources / own.RetireFailedCall.
+                    if t.arm in retire_sources_arms and not saw_retire:
+                        raise ValueError(
+                            f"template {t.arm}: retire lowering emitted draining "
+                            f"own.Close instead of Code.RETIRE / Code.RETIRE_SPAN"
+                        )
+
+
 def write_templates(out: TextIO, products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     tpls, pool, info = build_all(products)
     check_template_field_domains(products.program, tpls)
+    check_retire_lowering_no_draining_close(products.program, tpls)
     ops, args, edges, blocks, params, values, operands, locs, cands, admits, witnesses = (
         [] for _ in range(11))
     heads = []

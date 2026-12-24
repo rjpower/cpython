@@ -662,6 +662,7 @@ def check(files: Iterable[SourceFile]) -> Program:
     resolve_frequencies(c)
     check_macro_case_trails(c)
     check_publish_retire_parity(c)
+    check_wave2_schema_invariants(c)
     return Program(c.files, dict(c.enums), dict(c.families), dict(c.points),
                    dict(c.arms), dict(c.macros), dict(c.externs), dict(c.graphs),
                    dict(c.encodings),
@@ -4536,6 +4537,95 @@ def check_publish_retire_parity(c: Checker) -> None:
                              f"store_elim retire safety: {a.name} ^{b.label} "
                              f"retires spent operand(s) {spent} at a "
                              "value-publishing frame.Publish")
+
+
+def check_wave2_schema_invariants(c: Checker) -> None:
+    """Build-time F0/F1 schema invariants enforced directly in rop_check:
+      1. call.CValue[0-4] must never bind a `_PyRop_*` helper symbol as %meth.
+      2. own.RetireFailedCall must declare `releases(nodrain)` (never draining).
+      3. Hash-mix recurrences (`_PyHash_MixIndex`: 17/8 XOR-shift) must use
+         unsigned `arith.ShrU`, never signed `arith.Shr`.
+      4. Set open-addressing probe bounds must read `obj.SetLinearProbes`,
+         never hardcode literal `9` in `arith.Add`."""
+    retire_failed = c.externs.get("own.RetireFailedCall")
+    if retire_failed is not None:
+        has_draining_release = any(
+            e.effect is Effect.releases and not e.nodrain
+            for e in retire_failed.contract.effects
+        )
+        if has_draining_release:
+            c.report(retire_failed.span, retire_failed.name,
+                     "own.RetireFailedCall must declare releases(nodrain)")
+
+    rop_const_syms = {
+        name: x.c.symbol
+        for name, x in c.externs.items()
+        if x.kind is RowKind.constant and x.c is not None
+        and x.c.symbol.startswith("_PyRop_")
+    }
+    cvalue_ops = frozenset(f"call.CValue{i}" for i in range(5))
+
+    graphs: list[tuple[str, Graph]] = []
+    for name, m in c.macros.items():
+        if m.graph is not None:
+            graphs.append((name, m.graph))
+    for name, a in c.arms.items():
+        if a.graph is not None:
+            graphs.append((name, a.graph))
+    for name, a in c.completions.items():
+        if a.graph is not None:
+            graphs.append((name, a.graph))
+
+    for def_name, graph in graphs:
+        bound_rop_sym: dict[str, str] = {}
+        touches_set_table = False
+        for b in graph.blocks:
+            for st in flat_stmts(b.stmts):
+                if isinstance(st, Let) and isinstance(st.value, Call):
+                    callee = st.value.callee
+                    if callee in rop_const_syms:
+                        bound_rop_sym[st.name] = rop_const_syms[callee]
+                    for arg in st.value.args:
+                        if isinstance(arg, FieldRef) and arg.layout in ("Set", "SetEntry"):
+                            touches_set_table = True
+
+        for b in graph.blocks:
+            has_xor = False
+            signed_mix_shifts: list[Call] = []
+            for st in flat_stmts(b.stmts):
+                if not isinstance(st, Let) or not isinstance(st.value, Call):
+                    continue
+                call = st.value
+                if call.callee == "arith.Xor":
+                    has_xor = True
+                elif (call.callee == "arith.Shr" and len(call.args) == 2
+                      and isinstance(call.args[1], Nat)
+                      and call.args[1].value in (17, 8)):
+                    signed_mix_shifts.append(call)
+                elif (touches_set_table and call.callee == "arith.Add"
+                      and len(call.args) == 2
+                      and isinstance(call.args[1], Nat)
+                      and call.args[1].value == 9):
+                    c.report(call.span, def_name,
+                             "hardcoded set linear-probe count 9; "
+                             "use obj.SetLinearProbes")
+                elif call.callee in cvalue_ops and call.args:
+                    meth = call.args[0]
+                    if isinstance(meth, Name) and meth.name in bound_rop_sym:
+                        c.report(call.span, def_name,
+                                 f"{call.callee} must not call _PyRop helper "
+                                 f"{bound_rop_sym[meth.name]}")
+            if has_xor:
+                for call in signed_mix_shifts:
+                    c.report(call.span, def_name,
+                             "signed arith.Shr used in _PyHash_MixIndex (17/8) "
+                             "recurrence; use unsigned arith.ShrU")
+            if isinstance(b.term, CallTerm) and b.term.callee in cvalue_ops and b.term.args:
+                meth = b.term.args[0]
+                if isinstance(meth, Name) and meth.name in bound_rop_sym:
+                    c.report(b.term.span, def_name,
+                             f"{b.term.callee} must not call _PyRop helper "
+                             f"{bound_rop_sym[meth.name]}")
 
 
 def check_macro_recursion(c: Checker) -> None:

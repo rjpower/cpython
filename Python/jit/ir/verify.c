@@ -295,6 +295,8 @@ typedef struct {
     uint32_t *key_stamp;    // a snapshot's check of homes listed once
     uint32_t *retired;      // position + 1 of retiring op, or 0 while live
     uint16_t *last_snap;    // last snapshot naming the frame, or _PyJIT_NO_SNAP
+    uint32_t *rel_seen;     // O(1) duplicate-release epoch per value
+    uint32_t rel_epoch;
     uint32_t prev_nframes;
     uint16_t prev_lframe[_PyJIT_MAX_FRAME_DEPTH + 1];
     _PyJitRef prev_frame[_PyJIT_MAX_FRAME_DEPTH + 1];
@@ -814,7 +816,7 @@ static inline int
 ins_is_nodrain_close(const _PyJitIns *ins)
 {
     return ins->op == _PyJIT_OP_own_Close &&
-           (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0;
+           !_PyJitClose_ModeDrains(_PyJitClose_Mode(ins));
 }
 
 /* True when ins can queue finalizers without draining on the followed path. */
@@ -822,9 +824,7 @@ static int
 ins_sets_drain_pending(const _PyJitIR *ir, const _PyJitIns *ins)
 {
     if (ins->op == _PyJIT_OP_own_Close) {
-        if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0 ||
-            (ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0)
-        {
+        if (_PyJitClose_Mode(ins) != JIT_CLOSE_NODRAIN) {
             return 0;
         }
         _PyJitRef val = _PyJitV_own_Close_in(ir, ins).value;
@@ -1178,6 +1178,107 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
     return 0;
 }
 
+/* Validate snapshot bounds, release ownership/uniqueness/pre-drain prefix,
+ * frame consistency, continuation values, and committed homes for ins at k. */
+static int
+verify_snapshot(flush_state *fs, const _PyJitIR *ir, const _PyJitIns *ins,
+                uint32_t k, int has_loop, char *msg, size_t size)
+{
+    if (ins->snap >= ir->nsnaps) {
+        return fail(msg, size, "%%%u: no snapshot %u", k, ins->snap);
+    }
+    const _PyJitSnap *s = &ir->snaps[ins->snap];
+    /* A flush stores words: the compiler boxes an unboxed home before it
+     * (its rep's box), so the backend has no restore action to run there. */
+    for (uint32_t h = 0; ins->op == _PyJIT_OP_trace_Flush && h < s->nhomes; h++) {
+        uint8_t restore = ir->homes[s->homes + h].restore;
+        if (_PyJitIR_InsFlushStores(ir, k, s, &ir->homes[s->homes + h]) &&
+            restore != _PyJIT_RESTORE_STORE && restore != _PyJIT_RESTORE_DUP)
+        {
+            return fail(msg, size, "%%%u: trace.Flush stores home s%u, which is "
+                        "not a word", k, (unsigned)ir->homes[s->homes + h].slot);
+        }
+    }
+    if (s->frames > ir->nframes || s->nframes > ir->nframes - s->frames ||
+        s->homes > ir->nhomes || s->nhomes > ir->nhomes - s->homes ||
+        s->releases > ir->nreleases || s->nreleases > ir->nreleases - s->releases)
+    {
+        return fail(msg, size, "%%%u: snapshot %u table range out of bounds",
+                    k, (unsigned)ins->snap);
+    }
+    if (s->npre_releases > s->nreleases) {
+        return fail(msg, size, "%%%u: snapshot npre_releases (%u) exceeds nreleases (%u)",
+                    k, (unsigned)s->npre_releases, (unsigned)s->nreleases);
+    }
+    if (s->kind == _PyJIT_SNAP_CONT &&
+        (s->cont >= ir->nconts || s->nreleases != 0 || s->npre_releases != 0))
+    {
+        return fail(msg, size, "%%%u: a continuation with no entry or with "
+                    "releases", k);
+    }
+    /* A call's own result is defined at the call, which its continuation follows. */
+    uint32_t at = is_call_ins(ins) ? k + 1 : k;
+    if (verify_frames(fs, ir, s, k, has_loop, msg, size) < 0) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < s->nframes; i++) {
+        _PyJitRef f = ir->frames[s->frames + i].frame;
+        if (f != _PyJIT_NO_REF) {
+            fs->last_snap[f] = ins->snap;
+        }
+    }
+    uint32_t rel_epoch = ++fs->rel_epoch;
+    _PyJitRef closed_val = (ins->op == _PyJIT_OP_own_Close)
+        ? _PyJitV_own_Close_in(ir, ins).value : _PyJIT_NO_REF;
+    _PyTraceUses it;
+    _PyTraceUse r;
+    _PyTraceUses_Snap(&it, ir, ins->snap);
+    while (_PyTraceUses_Next(&it, &r)) {
+        switch (r.role) {
+            case _PyTRACE_USE_FRAME:
+                /* verify_frames */
+                break;
+            case _PyTRACE_USE_HOME:
+            case _PyTRACE_USE_COMMITTED:
+                if (verify_word(ir, r.value, k, msg, size, "home") < 0) {
+                    return -1;
+                }
+                break;
+            case _PyTRACE_USE_RELEASE:
+                if (verify_word(ir, r.value, k, msg, size, "release") < 0) {
+                    return -1;
+                }
+                if (ir->ins[r.value].own != _PyJIT_OWN_OWNED) {
+                    return fail(msg, size, "%%%u: release %%%u is not owned", k,
+                                r.value);
+                }
+                if (fs->rel_seen[r.value] == rel_epoch) {
+                    return fail(msg, size,
+                                "%%%u: snapshot %u lists duplicate release %%%u",
+                                k, (unsigned)ins->snap, (unsigned)r.value);
+                }
+                fs->rel_seen[r.value] = rel_epoch;
+                if (r.value == closed_val) {
+                    return fail(msg, size,
+                                "%%%u: own.Close snapshot %u also releases closed %%%u, "
+                                "which the trace no longer holds",
+                                k, (unsigned)ins->snap, (unsigned)r.value);
+                }
+                break;
+            default:
+                if (r.value >= at) {
+                    return fail(msg, size, "%%%u: continuation value %%%u is not "
+                                "defined before it", k, r.value);
+                }
+        }
+    }
+    if (check_committed(fs, ir, s) < 0) {
+        return fail(msg, size, "%%%u: a committed home is not what the last "
+                    "trace.Flush stored", k);
+    }
+    return 0;
+}
+
 static int
 verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
 {
@@ -1284,77 +1385,10 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
                 return fail(msg, size, "%%%u: a phi's entry value is defined in the loop", k);
             }
         }
-        if (ins->snap != _PyJIT_NO_SNAP) {
-            if (ins->snap >= ir->nsnaps) {
-                return fail(msg, size, "%%%u: no snapshot %u", k, ins->snap);
-            }
-            const _PyJitSnap *s = &ir->snaps[ins->snap];
-            /* A flush stores words: the compiler boxes an unboxed home
-             * before it (its rep's box), so the backend has no restore
-             * action to run there. */
-            for (uint32_t h = 0; ins->op == _PyJIT_OP_trace_Flush && h < s->nhomes; h++) {
-                uint8_t restore = ir->homes[s->homes + h].restore;
-                if (_PyJitIR_InsFlushStores(ir, k, s, &ir->homes[s->homes + h]) &&
-                    restore != _PyJIT_RESTORE_STORE && restore != _PyJIT_RESTORE_DUP) {
-                    return fail(msg, size, "%%%u: trace.Flush stores home s%u, which is "
-                                "not a word", k, (unsigned)ir->homes[s->homes + h].slot);
-                }
-            }
-            if (s->npre_releases > s->nreleases) {
-                return fail(msg, size, "%%%u: snapshot npre_releases (%u) exceeds nreleases (%u)",
-                            k, (unsigned)s->npre_releases, (unsigned)s->nreleases);
-            }
-            if (s->kind == _PyJIT_SNAP_CONT &&
-                (s->cont >= ir->nconts || s->nreleases != 0)) {
-                return fail(msg, size, "%%%u: a continuation with no entry or with "
-                            "releases", k);
-            }
-            /* A call's own result is defined at the call, which its
-             * continuation follows. */
-            uint32_t at = is_call_ins(ins) ? k + 1 : k;
-            _PyTraceUses it;
-            _PyTraceUse r;
-            _PyTraceUses_Snap(&it, ir, ins->snap);
-            if (verify_frames(fs, ir, s, k, has_loop, msg, size) < 0) {
-                return -1;
-            }
-            for (uint32_t i = 0; i < s->nframes; i++) {
-                _PyJitRef f = ir->frames[s->frames + i].frame;
-                if (f != _PyJIT_NO_REF) {
-                    fs->last_snap[f] = ins->snap;
-                }
-            }
-            while (_PyTraceUses_Next(&it, &r)) {
-                switch (r.role) {
-                    case _PyTRACE_USE_FRAME:
-                        /* verify_frames */
-                        break;
-                    case _PyTRACE_USE_HOME:
-                    case _PyTRACE_USE_COMMITTED:
-                        if (verify_word(ir, r.value, k, msg, size, "home") < 0) {
-                            return -1;
-                        }
-                        break;
-                    case _PyTRACE_USE_RELEASE:
-                        if (verify_word(ir, r.value, k, msg, size, "release") < 0) {
-                            return -1;
-                        }
-                        if (ir->ins[r.value].own != _PyJIT_OWN_OWNED) {
-                            return fail(msg, size, "%%%u: release %%%u is not owned", k,
-                                        r.value);
-                        }
-                        break;
-                    default:
-                        if (r.value >= at) {
-                            return fail(msg, size, "%%%u: continuation value %%%u is not "
-                                        "defined before it", k, r.value);
-                        }
-                }
-            }
-            if (check_committed(fs, ir, s) < 0) {
-                return fail(msg, size, "%%%u: a committed home is not what the last "
-                            "trace.Flush stored", k);
-            }
+        if (ins->snap != _PyJIT_NO_SNAP &&
+            verify_snapshot(fs, ir, ins, k, has_loop, msg, size) < 0)
+        {
+            return -1;
         }
         if (info->dead_frame && retire(fs, ir, k, loop, has_loop, msg, size) < 0) {
             return -1;
@@ -1424,6 +1458,8 @@ _PyJitIR_Verify(const _PyJitIR *ir, char *msg, size_t size)
         (fs.retired = _PyJitZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t)))
             == NULL ||
         (fs.last_snap = _PyJitZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint16_t)))
+            == NULL ||
+        (fs.rel_seen = _PyJitZone_Alloc(ir->zone, (ir->nins + 1) * sizeof(uint32_t)))
             == NULL) {
         return fail(msg, size, "out of memory");
     }

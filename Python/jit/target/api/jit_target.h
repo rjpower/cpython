@@ -201,8 +201,8 @@ typedef struct {
     uint8_t reg;            // arg0 register (object for close, pointer for cold call)
     uint8_t kind;           // _PyJIT_COLD_CLOSE or _PyJIT_COLD_CALL1
     int exit;               // close: exit taken when finalizers pending (-1 in JIT-M)
-    uint8_t nodrain;        // 1 => releases without draining (_PyJIT_CLOSE_NODRAIN)
-    uint8_t safe_dealloc;   // 1 => proven safe dealloc (no GIL release / frame observation)
+    JitCloseMode close_mode;// close: draining / nodrain / safe_dealloc (no bitpacking)
+    uint8_t safe_dealloc;   // compat mirror for JIT_CLOSE_SAFE_DEALLOC (retired with method/)
     uint8_t typed_hint;     // _PyJIT_CLOSE_TYPE_* hint (tuple/unicode), 0 = none
     uint8_t has_switch_word;// 1 => check _PY_EVAL_LOOP_SWITCH_BIT at switch_word after dealloc
     uint8_t switch_viter_mask; // active viter bitmask to materialize on cold observer switch
@@ -620,15 +620,27 @@ _PyJitCodegen_Uncounted(const _PyJitCodegen *c, _PyJitRef v)
 typedef struct {
     int exit_index;
     uint8_t skip;
-    uint8_t nodrain;
+    JitCloseMode mode;
     uint8_t type_hint;
 } JitClosePlan;
+
+static inline void
+_PyJitColdClose_MarkSafeDealloc(_PyJitColdClose *cc)
+{
+    cc->close_mode = JIT_CLOSE_SAFE_DEALLOC;
+    cc->safe_dealloc = 1;
+}
 
 static inline JitClosePlan
 _PyJitCodegen_PlanClose(_PyJitCodegen *c, _PyJitRef k,
                         const _PyJitIns *ins, _PyJitRef v)
 {
-    JitClosePlan plan = { .exit_index = -1, .skip = 0, .nodrain = 0, .type_hint = 0 };
+    JitClosePlan plan = {
+        .exit_index = -1,
+        .skip = 0,
+        .mode = JIT_CLOSE_DRAINING,
+        .type_hint = 0,
+    };
     if (_PyJitCodegen_Uncounted(c, v)) {
         plan.skip = 1;
         return plan;
@@ -640,7 +652,7 @@ _PyJitCodegen_PlanClose(_PyJitCodegen *c, _PyJitRef k,
             return plan;
         }
     }
-    plan.nodrain = (ins->imm & _PyJIT_CLOSE_NODRAIN) ? 1 : 0;
+    plan.mode = _PyJitClose_Mode(ins);
 #if defined(Py_REF_DEBUG) || defined(Py_TRACE_REFS)
     (void)k;
 #else

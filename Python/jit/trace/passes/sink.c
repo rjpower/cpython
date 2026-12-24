@@ -54,7 +54,6 @@ typedef struct {
     sink_snap_override *overrides;
     uint32_t noverrides, overrides_cap;
     int32_t *guard_override;    /* guard ins index -> overrides[] index, or -1 */
-    int needs_replacement;
 } sink_plan;
 
 static int
@@ -718,17 +717,12 @@ sink(_PyTracePass *p, const _PyTraceVirtual *v, const sink_reanchor *re,
             close_order[j] = idx;
         }
     }
-    uint32_t added_closes = 0;
     for (uint32_t ci = 0; ci < nclose_order; ci++) {
         const _PyTraceVirtualStore *s = &v->stores[close_order[ci]];
         close.nargs = 1;
         if (plan_add_close(ir->zone, plan, v->close, &close, s->value) < 0) {
             return -1;
         }
-        added_closes++;
-    }
-    if (added_closes > 1 && close.snap != _PyJIT_NO_SNAP) {
-        plan->needs_replacement = 1;
     }
     for (uint32_t i = 0; i < v->nstores; i++) {
         _PyTraceRw_Erase(p, v->stores[i].at);
@@ -1076,166 +1070,39 @@ sink_breaks_elided(const _PyTracePass *p, const _PyTraceVirtual *v,
     return 0;
 }
 
-/* Build a replacement IR directly when snapshot re-anchoring adds extra
- * live intermediate releases to pre-word allocation snapshots. */
 static int
-sink_keeps_release(const _PyTracePass *p, _PyJitRef v)
-{
-    return _PyTraceRw_Resolve(p, v) == v && !p->erased[v];
-}
-
-static uint16_t
-sink_emit_snapshot(const _PyTracePass *p, _PyJitIR *out, const _PyJitRef *to,
-                   uint16_t base_snap, const _PyJitRef *extra, uint32_t nextra,
-                   int pre_drain, _PyJitRef *rel_buf)
+sink_apply_plan(_PyTracePass *p, const sink_plan *plan)
 {
     const _PyJitIR *ir = p->ir;
-    const _PyJitSnap *s = &ir->snaps[base_snap];
-    uint32_t nreleases = 0;
-    uint32_t npre = 0;
-    for (uint32_t r = 0; r < s->npre_releases; r++) {
-        _PyJitRef v = ir->releases[s->releases + r];
-        if (sink_keeps_release(p, v)) {
-            rel_buf[nreleases++] = v;
-            npre++;
-        }
-    }
-    if (pre_drain) {
-        for (uint32_t e = 0; e < nextra; e++) {
-            _PyJitRef v = extra[e];
-            if (!sink_keeps_release(p, v)) {
-                continue;
-            }
-            int dup = 0;
-            for (uint32_t r = 0; r < nreleases; r++) {
-                if (rel_buf[r] == v) {
-                    dup = 1;
-                    break;
-                }
-            }
-            if (!dup) {
-                rel_buf[nreleases++] = v;
-                npre++;
-            }
-        }
-    }
-    for (uint32_t r = s->npre_releases; r < s->nreleases; r++) {
-        _PyJitRef v = ir->releases[s->releases + r];
-        if (!sink_keeps_release(p, v)) {
+    for (uint32_t i = 0; i < plan->noverrides; i++) {
+        const sink_snap_override *ov = &plan->overrides[i];
+        if (p->erased[ov->guard]) {
             continue;
         }
-        int dup = 0;
-        for (uint32_t k = 0; k < nreleases; k++) {
-            if (rel_buf[k] == v) {
-                dup = 1;
-                break;
-            }
+        JitReleaseEdit edit = {
+            .add = ov->extra,
+            .nadd = ov->nextra,
+            .where = JIT_RELEASE_POST_DRAIN,
+        };
+        uint16_t snap = _PyTraceRw_EditSnap(p, ov->base_snap, &edit);
+        if (snap == _PyJIT_NO_SNAP) {
+            return -1;
         }
-        if (!dup) {
-            rel_buf[nreleases++] = v;
-        }
+        _PyTraceRw_ShareSnap(p, ov->guard, snap);
     }
-    if (!pre_drain) {
-        for (uint32_t e = 0; e < nextra; e++) {
-            _PyJitRef v = extra[e];
-            if (!sink_keeps_release(p, v)) {
-                continue;
-            }
-            int dup = 0;
-            for (uint32_t r = 0; r < nreleases; r++) {
-                if (rel_buf[r] == v) {
-                    dup = 1;
-                    break;
-                }
-            }
-            if (!dup) {
-                rel_buf[nreleases++] = v;
-            }
-        }
+    if (plan->ncloses == 0) {
+        return 0;
     }
-    if (npre > UINT16_MAX) {
-        return _PyJIT_NO_SNAP;
-    }
-    uint16_t to_snap = _PyJitIR_Snapshot(out, s->kind, s->word, s->raise_entry,
-                                         &ir->frames[s->frames], s->nframes,
-                                         &ir->homes[s->homes], s->nhomes,
-                                         rel_buf, nreleases);
-    if (to_snap == _PyJIT_NO_SNAP) {
-        return _PyJIT_NO_SNAP;
-    }
-    out->snaps[to_snap].npre_releases = (uint16_t)npre;
-    if (s->kind == _PyJIT_SNAP_CONT) {
-        const _PyTraceCont *ct = &ir->conts[s->cont];
-        if (_PyJitIR_Continue(out, to_snap, ct, &ir->cont_values[ct->values],
-                              ct->nvalues) < 0)
-        {
-            return _PyJIT_NO_SNAP;
-        }
-    }
-    _PyTraceUses it;
-    _PyTraceUse u;
-    _PyTraceUses_Snap(&it, out, to_snap);
-    while (_PyTraceUses_Next(&it, &u)) {
-        *u.at = to[_PyTraceRw_Resolve(p, u.value)];
-    }
-    const _PyJitSnap *t = &out->snaps[to_snap];
-    for (uint32_t h = 0; h < t->nhomes; h++) {
-        _PyJitHome *home = &out->homes[t->homes + h];
-        const _PyJitHome *was = &ir->homes[s->homes + h];
-        if (home->restore == _PyJIT_RESTORE_KEEP) {
-            continue;
-        }
-        home->restore = _PyJitIR_RestoreOf(out, home->value);
-        if (home->restore == _PyJIT_RESTORE_STORE &&
-            (was->restore == _PyJIT_RESTORE_DUP ||
-             _PyTraceRw_Resolve(p, was->value) != was->value) &&
-            out->ins[home->value].own == _PyJIT_OWN_OWNED)
-        {
-            home->restore = _PyJIT_RESTORE_DUP;
-        }
-    }
-    return to_snap;
-}
-
-static _PyJitIR *
-sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
-{
-    const _PyJitIR *ir = p->ir;
     uint32_t n = p->n;
-    _PyJitZone *zone = ir->zone;
-    _PyJitIR *out = _PyJitIR_New(zone, ir->kernel);
-    _PyJitRef *to = _PyJitZone_Alloc(zone, (n + 1) * sizeof(_PyJitRef));
-    uint16_t *snap_to = _PyJitZone_Alloc(zone, (ir->nsnaps + 1) * sizeof(uint16_t));
-    _PyJitRef *next = _PyJitZone_Alloc(zone, (n + 1) * sizeof(_PyJitRef));
-    uint32_t *close_at = _PyJitZone_Alloc(zone, (n + 2) * sizeof(uint32_t));
-    uint32_t *close_order = _PyJitZone_Alloc(zone, (plan->ncloses + 1) * sizeof(uint32_t));
-    uint32_t most_rel = 1 + SINK_MAX_EXTRA_RELEASES + plan->ncloses;
-    for (uint32_t i = 0; i < ir->nsnaps; i++) {
-        uint32_t need = ir->snaps[i].nreleases + SINK_MAX_EXTRA_RELEASES +
-            plan->ncloses;
-        if (need > most_rel) {
-            most_rel = need;
-        }
-    }
-    _PyJitRef *rel_buf = _PyJitZone_Alloc(zone, most_rel * sizeof(_PyJitRef));
+    uint32_t *close_at = _PyJitZone_Alloc(ir->zone, (n + 2) * sizeof(uint32_t));
+    uint32_t *close_order = _PyJitZone_Alloc(
+        ir->zone, (plan->ncloses + 1) * sizeof(uint32_t));
     _PyJitRef *rem_buf = _PyJitZone_Alloc(
-        zone, (plan->ncloses + 1) * sizeof(_PyJitRef));
-    if (out == NULL || to == NULL || snap_to == NULL || next == NULL ||
-        close_at == NULL || close_order == NULL || rel_buf == NULL ||
-        rem_buf == NULL)
-    {
-        return NULL;
+        ir->zone, (plan->ncloses + 1) * sizeof(_PyJitRef));
+    if (close_at == NULL || close_order == NULL || rem_buf == NULL) {
+        return -1;
     }
-    memset(snap_to, 0xFF, (ir->nsnaps + 1) * sizeof(uint16_t));
     memset(close_at, 0, (n + 2) * sizeof(uint32_t));
-    if (_PyJitIR_CopyFrames(out, ir) < 0) {
-        return NULL;
-    }
-    out->loctab = ir->loctab;
-    out->opt = ir->opt;
-    for (uint32_t k = 0; k < n; k++) {
-        to[k] = _PyJIT_NO_REF;
-    }
     for (uint32_t i = 0; i < plan->ncloses; i++) {
         close_at[plan->closes[i].at + 1]++;
     }
@@ -1254,140 +1121,30 @@ sink_build_replacement(_PyTracePass *p, const sink_plan *plan)
         for (uint32_t ci = close_at[k]; ci < close_at[k + 1]; ci++) {
             const sink_close_ins *cl = &plan->closes[close_order[ci]];
             _PyJitIns proto = cl->proto;
-            _PyJitRef carg = to[_PyTraceRw_Resolve(p, cl->arg)];
-            uint16_t snap = proto.snap;
-            if (snap != _PyJIT_NO_SNAP) {
-                uint32_t nrem = close_at[k + 1] - (ci + 1);
-                if (nrem == 0) {
-                    if (snap_to[snap] == _PyJIT_NO_SNAP) {
-                        snap_to[snap] = sink_emit_snapshot(
-                            p, out, to, snap, NULL, 0, 0, rel_buf);
-                        if (snap_to[snap] == _PyJIT_NO_SNAP) {
-                            return NULL;
-                        }
-                    }
-                    proto.snap = snap_to[snap];
+            uint32_t nrem = close_at[k + 1] - (ci + 1);
+            if (proto.snap != _PyJIT_NO_SNAP && nrem > 0) {
+                /* Owners from the same sunk object that have not been closed
+                 * yet must close non-draining before this close's queued
+                 * finalizers drain (matching tupledealloc). */
+                for (uint32_t r = 0; r < nrem; r++) {
+                    rem_buf[r] = plan->closes[close_order[ci + 1 + r]].arg;
                 }
-                else {
-                    /* Owners from the same sunk object that have not been
-                     * closed yet must close non-draining before this close's
-                     * queued finalizers drain (matching tupledealloc). */
-                    for (uint32_t r = 0; r < nrem; r++) {
-                        rem_buf[r] = plan->closes[close_order[ci + 1 + r]].arg;
-                    }
-                    proto.snap = sink_emit_snapshot(
-                        p, out, to, snap, rem_buf, nrem, 1, rel_buf);
-                    if (proto.snap == _PyJIT_NO_SNAP) {
-                        return NULL;
-                    }
-                }
-            }
-            if (_PyJitIR_EmitLike(out, ir, k, &proto, &carg) == _PyJIT_NO_REF) {
-                return NULL;
-            }
-        }
-        if (k == n || p->erased[k]) {
-            continue;
-        }
-        _PyJitIns proto = ir->ins[k];
-        const _PyJitRef *src_args = _PyJitIR_Operands(ir, &ir->ins[k]);
-        _PyJitRef nargs[_PyJIT_MAX_ARGS + 2];
-        for (int i = 0; i < proto.nargs; i++) {
-            int back = proto.op == _PyJIT_OP_core_Phi && i == 1;
-            nargs[i] = back ? 0 : to[_PyTraceRw_Resolve(p, src_args[i])];
-        }
-        if (proto.keeper != _PyJIT_NO_REF) {
-            proto.keeper = to[_PyTraceRw_Resolve(p, proto.keeper)];
-        }
-        int32_t ov_idx = plan->guard_override[k];
-        if (ov_idx >= 0) {
-            const sink_snap_override *ov = &plan->overrides[ov_idx];
-            if (ov->nextra == 0) {
-                if (snap_to[ov->base_snap] == _PyJIT_NO_SNAP) {
-                    snap_to[ov->base_snap] = sink_emit_snapshot(
-                        p, out, to, ov->base_snap, NULL, 0, 0, rel_buf);
-                    if (snap_to[ov->base_snap] == _PyJIT_NO_SNAP) {
-                        return NULL;
-                    }
-                }
-                proto.snap = snap_to[ov->base_snap];
-            }
-            else {
-                proto.snap = sink_emit_snapshot(
-                    p, out, to, ov->base_snap, ov->extra, ov->nextra, 0, rel_buf);
+                JitReleaseEdit edit = {
+                    .add = rem_buf,
+                    .nadd = nrem,
+                    .where = JIT_RELEASE_PRE_DRAIN,
+                };
+                proto.snap = _PyTraceRw_EditSnap(p, proto.snap, &edit);
                 if (proto.snap == _PyJIT_NO_SNAP) {
-                    return NULL;
+                    return -1;
                 }
             }
-        }
-        else {
-            uint16_t snap = p->snap_of[k];
-            if (snap != _PyJIT_NO_SNAP) {
-                if (snap_to[snap] == _PyJIT_NO_SNAP) {
-                    snap_to[snap] = sink_emit_snapshot(
-                        p, out, to, snap, NULL, 0, 0, rel_buf);
-                    if (snap_to[snap] == _PyJIT_NO_SNAP) {
-                        return NULL;
-                    }
-                }
-                proto.snap = snap_to[snap];
-            }
-            else {
-                proto.snap = _PyJIT_NO_SNAP;
+            if (_PyTraceRw_InsertBefore(p, cl->at, &proto, &cl->arg) == _PyJIT_NO_REF) {
+                return -1;
             }
         }
-        to[k] = _PyJitIR_EmitLike(out, ir, k, &proto, nargs);
-        if (to[k] == _PyJIT_NO_REF) {
-            return NULL;
-        }
     }
-    for (uint32_t k = 0; k < n; k++) {
-        _PyTrace_Work.steps++;
-        if (to[k] != _PyJIT_NO_REF && ir->ins[k].op == _PyJIT_OP_core_Phi) {
-            _PyJitRef back = _PyTraceRw_Resolve(p, _PyJitV_core_Phi_of(ir, k).back);
-            _PyJitIR_SetPhiBack(out, to[k], to[back]);
-        }
-    }
-    next[n] = out->nins;
-    for (uint32_t k = n; k-- > 0;) {
-        next[k] = to[k] != _PyJIT_NO_REF ? to[k] : next[k + 1];
-    }
-    for (uint32_t i = 0; i < ir->nelided; i++) {
-        const _PyTraceElided *e = &ir->elided[i];
-        _PyJitRef cond = _PyTraceRw_Resolve(p, e->cond);
-        if (cond >= n || to[cond] == _PyJIT_NO_REF) {
-            continue;
-        }
-        if (out->error ||
-            _PyJitZone_Reserve(zone, (void **)&out->elided, &out->elided_cap,
-                               out->nelided, 1, sizeof(_PyTraceElided)) < 0)
-        {
-            return NULL;
-        }
-        out->elided[out->nelided++] = (_PyTraceElided){
-            next[e->at < n ? e->at : n], to[cond], e->want};
-    }
-    for (uint32_t i = 0; i < ir->ndeps; i++) {
-        const _PyTraceDep *d = &ir->deps[i];
-        _PyJitRef by = d->by < n ? _PyTraceRw_Resolve(p, d->by) : _PyJIT_NO_REF;
-        if (d->at >= n || to[d->at] == _PyJIT_NO_REF) {
-            continue;
-        }
-        if (by >= n || to[by] == _PyJIT_NO_REF) {
-            by = _PyJIT_NO_REF;
-        }
-        if (_PyJitIR_Depend(out, to[d->at],
-                            by == _PyJIT_NO_REF ? by : to[by], d->want) < 0)
-        {
-            return NULL;
-        }
-    }
-    if (out->error) {
-        return NULL;
-    }
-    out->opt = ir->opt;
-    out->peeled = ir->peeled;
-    return out;
+    return 0;
 }
 
 int
@@ -1487,19 +1244,7 @@ _PyTracePass_Sink(_PyTracePass *p)
     if (!p->edited) {
         return 0;
     }
-    if (plan.noverrides == 0 && !plan.needs_replacement) {
-        for (uint32_t i = 0; i < plan.ncloses; i++) {
-            if (_PyTraceRw_InsertBefore(p, plan.closes[i].at,
-                                        &plan.closes[i].proto,
-                                        &plan.closes[i].arg) == _PyJIT_NO_REF)
-            {
-                return -1;
-            }
-        }
-        return 0;
-    }
-    p->replacement = sink_build_replacement(p, &plan);
-    return p->replacement != NULL ? 0 : -1;
+    return sink_apply_plan(p, &plan);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

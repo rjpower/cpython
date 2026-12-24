@@ -235,37 +235,166 @@ _PyJitIR_EmitLike(_PyJitIR *out, const _PyJitIR *in, uint32_t k,
     return r;
 }
 
+int64_t
+_PyJitClose_EncodeImm(JitCloseMode mode, uint8_t type_hint)
+{
+    assert(type_hint <= _PyJIT_CLOSE_TYPE_UNICODE);
+    int64_t imm = ((int64_t)(type_hint & _PyJIT_CLOSE_TYPE_MASK))
+                  << _PyJIT_CLOSE_TYPE_SHIFT;
+    switch (mode) {
+        case JIT_CLOSE_DRAINING:
+            return imm;
+        case JIT_CLOSE_NODRAIN:
+            return imm | _PyJIT_CLOSE_NODRAIN;
+        case JIT_CLOSE_SAFE_DEALLOC:
+            return imm | _PyJIT_CLOSE_NODRAIN | _PyJIT_CLOSE_SAFE_DEALLOC;
+    }
+    Py_UNREACHABLE();
+}
+
+JitCloseMode
+_PyJitClose_Mode(const _PyJitIns *ins)
+{
+    assert(ins != NULL && ins->op == _PyJIT_OP_own_Close);
+    if ((ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0) {
+        assert((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0);
+        return JIT_CLOSE_SAFE_DEALLOC;
+    }
+    if ((ins->imm & _PyJIT_CLOSE_NODRAIN) != 0) {
+        return JIT_CLOSE_NODRAIN;
+    }
+    return JIT_CLOSE_DRAINING;
+}
+
+void
+_PyJitIR_SetCloseMode(_PyJitIR *ir, uint32_t k, JitCloseMode mode)
+{
+    assert(ir != NULL && k < ir->nins);
+    _PyJitIns *ins = &ir->ins[k];
+    assert(ins->op == _PyJIT_OP_own_Close);
+    uint8_t type_hint = _PyJitClose_TypeHint(ins->imm);
+    ins->imm = _PyJitClose_EncodeImm(mode, type_hint);
+}
+
+void
+_PyJitIR_SetCloseTypeHint(_PyJitIR *ir, uint32_t k, uint8_t type_hint)
+{
+    assert(ir != NULL && k < ir->nins);
+    _PyJitIns *ins = &ir->ins[k];
+    assert(ins->op == _PyJIT_OP_own_Close);
+    JitCloseMode mode = _PyJitClose_Mode(ins);
+    ins->imm = _PyJitClose_EncodeImm(mode, type_hint);
+}
+
+static int
+release_contains(const _PyJitRef *buf, uint32_t n, _PyJitRef v)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if (buf[i] == v) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+uint16_t
+_PyJitIR_SnapshotEx(_PyJitIR *ir, _PyJitSnapKind kind, uint32_t word,
+                    uint32_t raise_entry, const _PyJitSnapFrame *frames, uint32_t nframes,
+                    const _PyJitHome *homes, uint32_t nhomes,
+                    JitReleaseList rel)
+{
+    if (ir->error || ir->nsnaps >= _PyJIT_NO_SNAP ||
+        rel.npre > UINT32_MAX - rel.npost)
+    {
+        ir->error = 1;
+        return _PyJIT_NO_SNAP;
+    }
+    uint32_t max_rel = rel.npre + rel.npost;
+    if (_PyJitZone_Reserve(ir->zone, (void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1,
+                           sizeof(_PyJitSnap)) < 0 ||
+        _PyJitZone_Reserve(ir->zone, (void **)&ir->frames, &ir->frames_cap, ir->nframes,
+                           nframes, sizeof(_PyJitSnapFrame)) < 0 ||
+        _PyJitZone_Reserve(ir->zone, (void **)&ir->homes, &ir->homes_cap, ir->nhomes,
+                           nhomes, sizeof(_PyJitHome)) < 0 ||
+        _PyJitZone_Reserve(ir->zone, (void **)&ir->releases, &ir->releases_cap,
+                           ir->nreleases, max_rel, sizeof(_PyJitRef)) < 0)
+    {
+        ir->error = 1;
+        return _PyJIT_NO_SNAP;
+    }
+    uint32_t rel_start = ir->nreleases;
+    _PyJitRef *dst = &ir->releases[rel_start];
+    uint32_t ntotal = 0;
+    for (uint32_t i = 0; i < rel.npre; i++) {
+        _PyJitRef v = rel.pre[i];
+        if (!release_contains(dst, ntotal, v)) {
+            dst[ntotal++] = v;
+        }
+    }
+    if (ntotal > UINT16_MAX) {
+        ir->error = 1;
+        return _PyJIT_NO_SNAP;
+    }
+    uint16_t npre = (uint16_t)ntotal;
+    for (uint32_t i = 0; i < rel.npost; i++) {
+        _PyJitRef v = rel.post[i];
+        if (!release_contains(dst, ntotal, v)) {
+            dst[ntotal++] = v;
+        }
+    }
+    ir->snaps[ir->nsnaps] = (_PyJitSnap){
+        .kind = (uint8_t)kind,
+        .npre_releases = npre,
+        .word = word,
+        .raise_entry = raise_entry,
+        .frames = ir->nframes,
+        .nframes = nframes,
+        .homes = ir->nhomes,
+        .nhomes = nhomes,
+        .releases = rel_start,
+        .nreleases = ntotal,
+    };
+    if (nframes > 0) {
+        memcpy(&ir->frames[ir->nframes], frames, nframes * sizeof(_PyJitSnapFrame));
+        ir->nframes += nframes;
+    }
+    if (nhomes > 0) {
+        memcpy(&ir->homes[ir->nhomes], homes, nhomes * sizeof(_PyJitHome));
+        ir->nhomes += nhomes;
+    }
+    ir->nreleases += ntotal;
+    return (uint16_t)ir->nsnaps++;
+}
+
+JitReleaseList
+_PyJitIR_SnapReleases(const _PyJitIR *ir, uint16_t snap)
+{
+    assert(ir != NULL && snap < ir->nsnaps);
+    const _PyJitSnap *s = &ir->snaps[snap];
+    assert(s->npre_releases <= s->nreleases);
+    const _PyJitRef *base = &ir->releases[s->releases];
+    return (JitReleaseList){
+        .pre = base,
+        .npre = s->npre_releases,
+        .post = base + s->npre_releases,
+        .npost = s->nreleases - s->npre_releases,
+    };
+}
+
 uint16_t
 _PyJitIR_Snapshot(_PyJitIR *ir, _PyJitSnapKind kind, uint32_t word,
                     uint32_t raise_entry, const _PyJitSnapFrame *frames, uint32_t nframes,
                     const _PyJitHome *homes, uint32_t nhomes,
                     const _PyJitRef *releases, uint32_t nreleases)
 {
-    if (ir->error || ir->nsnaps >= _PyJIT_NO_SNAP ||
-        _PyJitZone_Reserve(ir->zone, (void **)&ir->snaps, &ir->snaps_cap, ir->nsnaps, 1,
-                             sizeof(_PyJitSnap)) < 0 ||
-        _PyJitZone_Reserve(ir->zone, (void **)&ir->frames, &ir->frames_cap, ir->nframes,
-                             nframes, sizeof(_PyJitSnapFrame)) < 0 ||
-        _PyJitZone_Reserve(ir->zone, (void **)&ir->homes, &ir->homes_cap, ir->nhomes,
-                             nhomes, sizeof(_PyJitHome)) < 0 ||
-        _PyJitZone_Reserve(ir->zone, (void **)&ir->releases, &ir->releases_cap,
-                             ir->nreleases, nreleases, sizeof(_PyJitRef)) < 0)
-    {
-        ir->error = 1;
-        return _PyJIT_NO_SNAP;
-    }
-    ir->snaps[ir->nsnaps] = (_PyJitSnap){
-        .kind = (uint8_t)kind, .word = word, .raise_entry = raise_entry,
-        .frames = ir->nframes, .nframes = nframes,
-        .homes = ir->nhomes, .nhomes = nhomes,
-        .releases = ir->nreleases, .nreleases = nreleases};
-    memcpy(&ir->frames[ir->nframes], frames, nframes * sizeof(_PyJitSnapFrame));
-    ir->nframes += nframes;
-    memcpy(&ir->homes[ir->nhomes], homes, nhomes * sizeof(_PyJitHome));
-    ir->nhomes += nhomes;
-    memcpy(&ir->releases[ir->nreleases], releases, nreleases * sizeof(_PyJitRef));
-    ir->nreleases += nreleases;
-    return (uint16_t)ir->nsnaps++;
+    JitReleaseList rel = {
+        .pre = NULL,
+        .npre = 0,
+        .post = releases,
+        .npost = nreleases,
+    };
+    return _PyJitIR_SnapshotEx(ir, kind, word, raise_entry,
+                               frames, nframes, homes, nhomes, rel);
 }
 
 int
@@ -1028,6 +1157,25 @@ _PyJitType_HasImmutableClass(const PyTypeObject *tp)
     return tp != NULL &&
            (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
            !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
+}
+
+bool
+_PyJitType_IsMortalLeafType(const PyTypeObject *tp)
+{
+    return tp == &PyUnicode_Type ||
+           tp == &PyBytes_Type ||
+           tp == &PyLong_Type ||
+           tp == &PyFloat_Type ||
+           tp == &PyRange_Type ||
+           tp == &PyRangeIter_Type;
+}
+
+bool
+_PyJitType_IsSafeLeafType(const PyTypeObject *tp)
+{
+    return _PyJitType_IsMortalLeafType(tp) ||
+           tp == &PyBool_Type ||
+           tp == &_PyNone_Type;
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

@@ -2354,9 +2354,25 @@ def check_full_schema(entries: list[Entry], refused: list[str] | None = None) ->
     check_trait_sets(entries)
     check_unlowered_ops(entries, refused)
     check_inline_calls(entries)
+    by_name = {e.name: e for e in entries}
+    for arity in range(5):
+        cname = f"call.CValue{arity}"
+        ce = by_name.get(cname)
+        if ce is None:
+            raise ContractError(f"{cname}: missing generic CValue call op")
+        if len(ce.args) != arity + 2 or ce.reentry is not Reentry.PYTHON:
+            raise ContractError(
+                f"{cname}: expected {arity + 2} args and Reentry.PYTHON, "
+                f"got {len(ce.args)} args and {ce.reentry}"
+            )
     for e in entries:
         if e.namespace is OpNamespace.UNKNOWN:
             raise ContractError(f"{e.name}: unknown op namespace")
+        if e.mem_kind is MemKind.RAW and e.mem_role is MemRole.STORE:
+            if Effect.writes not in e.effects:
+                raise ContractError(
+                    f"{e.name}: raw memory store must declare Effect.writes"
+                )
 
 
 def allocator_set(program: Program, lay: Layout | None) -> str | None:
@@ -2658,6 +2674,14 @@ def write_header(out: TextIO, program: Program, sources: list[str]) -> None:
               "    _PyJIT_EFF_NEEDS_DRAIN_AFTER    = 1u << 3,\n"
               "};\n"
               "PyAPI_DATA(const uint8_t) _PyJit_OpEffectAspects[_PyJIT_OP_COUNT];\n\n"
+              "/* Immutable-after-publication field bitset generated from layouts.rop\n"
+              " * (init scalar non-owned non-WORD fields). */\n"
+              "PyAPI_DATA(const uint8_t) _PyJit_FieldIsImmutable[_PyJIT_FIELD_COUNT];\n\n"
+              "static inline int\n"
+              "_PyJitField_IsImmutable(uint16_t field)\n"
+              "{\n"
+              "    return field < _PyJIT_FIELD_COUNT && _PyJit_FieldIsImmutable[field] != 0;\n"
+              "}\n\n"
               "/* Generator-verified inline leaf-call lowering (Tools/cases_generator/rop_jit_ops.py) */\n"
               "typedef enum {\n"
               + "".join(f"    _PyJIT_INLINE_CALL_{k.name} = {int(k)},\n" for k in InlineCallKind)
@@ -3096,6 +3120,10 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
                   f'_PyJIT_DOMAIN_{dom.name}, '
                   f'{heap_class_text(hc)}, '
                   f'_PyJIT_DERIVE_{derive}, {via}}},\n')
+    out.write("};\n\nconst uint8_t _PyJit_FieldIsImmutable[_PyJIT_FIELD_COUNT] = {\n")
+    for lay, f in all_fields:
+        if field_is_immutable(f):
+            out.write(f"    [{field_id(lay.name, f.name)}] = 1,\n")
     out.write("};\n")
     if refused:
         out.write("\n/* Rows with no lowering:\n" + "\n".join(f" * {s}" for s in refused)

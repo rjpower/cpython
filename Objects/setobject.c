@@ -412,8 +412,10 @@ set_zero_table(setentry *table, size_t size)
 
 /* Set this to zero to turn-off linear probing */
 #ifndef LINEAR_PROBES
-#define LINEAR_PROBES 9
+#define LINEAR_PROBES _PySET_LINEAR_PROBES
 #endif
+static_assert(LINEAR_PROBES == _PySET_LINEAR_PROBES,
+              "LINEAR_PROBES must match _PySET_LINEAR_PROBES in pycore_setobject.h");
 
 /* This must be >= 1 */
 #define PERTURB_SHIFT 5

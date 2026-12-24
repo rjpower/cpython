@@ -238,6 +238,14 @@ FRAME_LINKS = frozenset((("Frame", "return_slot"), ("Frame", "return_pc"),
                          ("Thread", "current_frame")))
 SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE, FRAME_DEPARTED))
 
+# Dynamic heap-layout / value-tag sources whose derived cf.Branch conditions
+# receive case-trail bytes (IR_LOG_CASE) during trace recording (rop_record.py).
+TRAIL_LOAD_FIELDS = frozenset({"DictKeys.kind", "Enumerate.sit"})
+TRAIL_OPS = frozenset({
+    "mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
+    "val.IsUncounted", "val.IntOutsideInline",
+})
+
 
 @dataclass(frozen=True, slots=True)
 class GraphInfo:
@@ -652,6 +660,7 @@ def check(files: Iterable[SourceFile]) -> Program:
         for d in decls:
             check_fact_decl(c, d)
     resolve_frequencies(c)
+    check_macro_case_trails(c)
     return Program(c.files, dict(c.enums), dict(c.families), dict(c.points),
                    dict(c.arms), dict(c.macros), dict(c.externs), dict(c.graphs),
                    dict(c.encodings),
@@ -3904,6 +3913,251 @@ def check_observer_invariants(c: Checker) -> None:
                             c.report(s.span, a.name,
                                      f"observer invariant: {s.value.callee} value occurs after "
                                      "frame.YieldEvent (must consume captured ok(%w: O))")
+
+
+def check_macro_case_trails(c: Checker) -> None:
+    """Enforce that every cf.Branch inside a macro reaching non-cold cases()
+    exits is either trail-recorded (TRAIL_LOAD_FIELDS / TRAIL_OPS / fb.Load)
+    or statically settled (constant, scalar/enum param, operand fact test, or
+    disjoint arm exits), and that no cold branch inside a macro can bypass a
+    downstream trail-recorded branch to reach a non-cold case exit."""
+    # 1. Helper macros returning a value derived from trail-recorded sources
+    #    (e.g. obj.IsUnicodeKeys reading DictKeys.kind).
+    trail_macros: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for mname, mac in c.macros.items():
+            if (mname in trail_macros or mac.graph is None
+                    or not isinstance(mac.result, Returns)):
+                continue
+            for b in mac.graph.blocks:
+                for st in flat_stmts(b.stmts):
+                    if isinstance(st, Let):
+                        v = st.value
+                        if ((v.callee == "obj.LoadField" and len(v.args) >= 2 and
+                                getattr(v.args[1], "path", None) in TRAIL_LOAD_FIELDS)
+                                or v.callee in TRAIL_OPS
+                                or v.callee in trail_macros):
+                            trail_macros.add(mname)
+                            changed = True
+                            break
+                if mname in trail_macros:
+                    break
+
+    adapt_macros = {mname for mname, mac in c.macros.items()
+                    if mac.contract.adapts not in (None, ADAPTS_COUNTER)}
+
+    # 2. Collect non-miss/non-raise exits per arm block and direct callers.
+    arm_exits: dict[str, dict[str, set[tuple[str, tuple[str, ...]]]]] = {}
+    direct_arm_callers: dict[str, list[tuple[str, CallTerm]]] = {m: [] for m in c.macros}
+    direct_macro_callers: dict[str, list[tuple[str, CallTerm]]] = {m: [] for m in c.macros}
+    for aname, arm in c.arms.items():
+        if arm.observes or arm.completion is not None or aname not in c.graphs:
+            continue
+        ablocks = {b.label: b for b in arm.graph.blocks}
+        ex_map: dict[str, set[tuple[str, tuple[str, ...]]]] = {}
+        for lab in ablocks:
+            ex: set[tuple[str, tuple[str, ...]]] = set()
+            for r in _reachable_blocks(ablocks, lab):
+                t = ablocks[r].term
+                if isinstance(t, Exit) and t.kind not in ("miss", "raise", "unwind"):
+                    ex.add((t.kind, tuple(str(a) for a in t.args)))
+            ex_map[lab] = ex
+        arm_exits[aname] = ex_map
+        for b in arm.graph.blocks:
+            if isinstance(b.term, CallTerm) and b.term.callee in direct_arm_callers:
+                direct_arm_callers[b.term.callee].append((aname, b.term))
+    for mname, mac in c.macros.items():
+        if mac.graph is None:
+            continue
+        for b in mac.graph.blocks:
+            if isinstance(b.term, CallTerm) and b.term.callee in direct_macro_callers:
+                direct_macro_callers[b.term.callee].append((mname, b.term))
+
+    # 3. Track macros reachable from non-adaptation arms (skip adapt-only helpers).
+    non_adapt_called: set[str] = set()
+
+    def mark_callees(graph: Graph) -> None:
+        for b in graph.blocks:
+            for st in flat_stmts(b.stmts):
+                if isinstance(st, Let) and st.value.callee in c.macros:
+                    cn = st.value.callee
+                    if cn not in adapt_macros and cn not in non_adapt_called:
+                        non_adapt_called.add(cn)
+                        if c.macros[cn].graph is not None:
+                            mark_callees(c.macros[cn].graph)
+            if isinstance(b.term, CallTerm) and b.term.callee in c.macros:
+                cn = b.term.callee
+                if cn not in adapt_macros and cn not in non_adapt_called:
+                    non_adapt_called.add(cn)
+                    if c.macros[cn].graph is not None:
+                        mark_callees(c.macros[cn].graph)
+
+    for aname, arm in c.arms.items():
+        if not arm.observes and arm.completion is None and aname in c.graphs:
+            mark_callees(arm.graph)
+
+    def macro_derived_trail(blocks: Mapping[str, Block],
+                            order: tuple[str, ...]) -> set[str]:
+        derived: set[str] = set()
+        for lab in order:
+            b = blocks[lab]
+            for st in flat_stmts(b.stmts):
+                if isinstance(st, Let):
+                    v = st.value
+                    if ((v.callee == "obj.LoadField" and len(v.args) >= 2 and
+                            getattr(v.args[1], "path", None) in TRAIL_LOAD_FIELDS)
+                            or v.callee in TRAIL_OPS
+                            or v.callee in trail_macros
+                            or v.callee == "fb.Load"):
+                        derived.add(st.name)
+                    elif any(isinstance(a, Name) and a.name in derived for a in v.args):
+                        derived.add(st.name)
+            if isinstance(b.term, Goto):
+                tgt = b.term.target
+                for a, p in zip(tgt.args, blocks[tgt.label].params):
+                    if isinstance(a, Name) and a.name in derived:
+                        derived.add(p.name)
+        return derived
+
+    def is_static_or_fact_cond(mac: Macro, cond: object,
+                               blocks: Mapping[str, Block],
+                               order: tuple[str, ...]) -> bool:
+        if isinstance(cond, BoolLit):
+            return True
+        if not isinstance(cond, Name):
+            return False
+        static_vals = {p.name for p in mac.params
+                       if isinstance(p.type, (ScalarType, EnumType))}
+        param_views = {p.name for p in mac.params}
+        fact_tested: set[str] = set()
+        # A block parameter whose every incoming Goto argument is a constant
+        # (e.g. ^Said(%hit: Bool) fed by BoolLit true/false) folds statically.
+        param_args: dict[str, list[object]] = {}
+        for lab in order:
+            b = blocks[lab]
+            if isinstance(b.term, Goto):
+                tgt = b.term.target
+                for a, p in zip(tgt.args, blocks[tgt.label].params):
+                    param_args.setdefault(p.name, []).append(a)
+        for pname, args in param_args.items():
+            if args and all(isinstance(a, BoolLit) or (isinstance(a, Name) and a.name in static_vals)
+                            for a in args):
+                static_vals.add(pname)
+        for lab in order:
+            b = blocks[lab]
+            for st in flat_stmts(b.stmts):
+                if isinstance(st, Let):
+                    v = st.value
+                    if (v.callee in ("val.AsObject", "obj.As", "val.Unwrap")
+                            and v.args and isinstance(v.args[0], Name)
+                            and v.args[0].name in param_views):
+                        param_views.add(st.name)
+                    if all(not isinstance(a, Name) or a.name in static_vals for a in v.args):
+                        static_vals.add(st.name)
+                    callee_decl = c.externs.get(v.callee) or c.macros.get(v.callee)
+                    if callee_decl is not None and callee_decl.test is not None:
+                        if all(not isinstance(a, Name) or a.name in param_views
+                               or a.name in static_vals for a in v.args):
+                            fact_tested.add(st.name)
+                    if (v.callee == "obj.LoadField" and len(v.args) >= 2
+                            and getattr(v.args[1], "path", None) == "Object.type"
+                            and isinstance(v.args[0], Name)
+                            and v.args[0].name in param_views):
+                        param_views.add(st.name)
+                    if v.callee == "arith.Eq" and len(v.args) == 2:
+                        a0, a1 = v.args
+                        if ((isinstance(a0, Name) and a0.name in param_views)
+                                or (isinstance(a1, Name) and a1.name in param_views)):
+                            fact_tested.add(st.name)
+        return cond.name in static_vals or cond.name in fact_tested
+
+    for mname, mac in sorted(c.macros.items()):
+        if (mac.graph is None or mname not in c.graphs
+                or not isinstance(mac.result, Cases) or mname in adapt_macros):
+            continue
+        has_any_caller = bool(direct_arm_callers[mname] or direct_macro_callers[mname])
+        if has_any_caller and mname not in non_adapt_called:
+            continue
+        hot_cases = {case.name for case in mac.result.cases if case.freq is not Freq.cold}
+        if len(hot_cases) < 2:
+            continue
+        blocks = {b.label: b for b in mac.graph.blocks}
+        order = c.graphs[mname].order
+        derived = macro_derived_trail(blocks, order)
+
+        def reach_hot_cases(lab: str) -> set[str]:
+            out: set[str] = set()
+            for r in _reachable_blocks(blocks, lab):
+                t = blocks[r].term
+                if isinstance(t, Exit) and t.kind in hot_cases:
+                    out.add(t.kind)
+            return out
+
+        noncold_trail_blocks: set[str] = set()
+        for b in mac.graph.blocks:
+            t = b.term
+            if not isinstance(t, Branch):
+                continue
+            e0, e1 = t.if_true, t.if_false
+            if e0.target is None or e1.target is None:
+                continue
+            if e0.freq is not Freq.cold and e1.freq is not Freq.cold:
+                r0 = reach_hot_cases(e0.target.label)
+                r1 = reach_hot_cases(e1.target.label)
+                if not r0 or not r1:
+                    continue
+                is_trail = isinstance(t.cond, Name) and t.cond.name in derived
+                if is_trail:
+                    noncold_trail_blocks.add(b.label)
+                    continue
+                settled_by_exit = False
+                if direct_arm_callers[mname]:
+                    all_disjoint = True
+                    for aname, ct in direct_arm_callers[mname]:
+                        cex: dict[str, set[tuple[str, tuple[str, ...]]]] = {}
+                        for ce in ct.edges:
+                            if (ce.case in hot_cases and ce.freq is not Freq.cold
+                                    and not ce.miss and ce.target is not None):
+                                cex[ce.case] = arm_exits[aname][ce.target.label]
+                        ex0 = set().union(*(cex.get(cn, set()) for cn in r0))
+                        ex1 = set().union(*(cex.get(cn, set()) for cn in r1))
+                        if ex0 & ex1:
+                            all_disjoint = False
+                            break
+                    settled_by_exit = all_disjoint
+                elif not (r0 & r1):
+                    # Standalone macro with disjoint hot cases has no arm-exit
+                    # overlap evidence here.
+                    settled_by_exit = True
+                if not settled_by_exit and not is_static_or_fact_cond(mac, t.cond, blocks, order):
+                    c.report(t.span, mname,
+                             f"case-trail invariant: non-cold branch at ^{b.label} can reach "
+                             f"non-cold cases {sorted(r0 | r1)} without a trail-recorded or "
+                             "statically settled condition")
+
+        for b in mac.graph.blocks:
+            t = b.term
+            if not isinstance(t, Branch):
+                continue
+            e0, e1 = t.if_true, t.if_false
+            if e0.target is None or e1.target is None:
+                continue
+            if (e0.freq is Freq.cold) != (e1.freq is Freq.cold):
+                cold_e = e0 if e0.freq is Freq.cold else e1
+                hot_e = e1 if e0.freq is Freq.cold else e0
+                rc = reach_hot_cases(cold_e.target.label)
+                if not rc:
+                    continue
+                hot_reach = _reachable_blocks(blocks, hot_e.target.label)
+                bypassed = sorted(hot_reach & noncold_trail_blocks)
+                if bypassed:
+                    c.report(t.span, mname,
+                             f"case-trail invariant: cold branch at ^{b.label} reaches non-cold "
+                             f"case(s) {sorted(rc)} while bypassing trail-recorded branch(es) "
+                             f"{bypassed}; make the branch non-cold and trail-recorded or route "
+                             "to a cold case")
 
 
 def check_macro_recursion(c: Checker) -> None:

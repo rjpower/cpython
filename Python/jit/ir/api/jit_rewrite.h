@@ -1,6 +1,7 @@
 /*
- * Shared IR copy-rewriter (JitIRCopy), in-place compaction, block splitting,
- * and two-phase tier boundary remapping (JitBoundaryOps).
+ * Shared IR copy-rewriter (JitIRCopy), DCE liveness marking (_PyJitIR_MarkDead),
+ * in-place compaction, block splitting, and two-phase tier boundary remapping
+ * (JitBoundaryOps).
  *
  * JitRemap separates value substitution (values[]) from physical instruction
  * relocation (positions[]). Eliminating an instruction via _PyJitIRCopy_Alias()
@@ -86,6 +87,17 @@ PyAPI_FUNC(int) _PyJitIRCopy_CommitWithBoundary(JitIRCopy *cp,
                                                 const JitBoundaryOps *ops,
                                                 void *owner,
                                                 _PyJitIR **out_ir);
+
+/* ---- Shared DCE liveness marking ---- */
+
+/* Removability predicate for _PyJitIR_MarkDead(): non-zero if unused `k` may
+ * be removed (NULL defaults to `!_PyJitOp_IsDceRoot && snap == NO_SNAP`). */
+typedef int (*JitDceRemovableFn)(const _PyJitIR *ir, uint32_t k, void *ctx);
+
+PyAPI_FUNC(int) _PyJitIR_MarkDead(const _PyJitIR *ir, const JitBoundaryOps *ops,
+                                  const void *owner, JitDceRemovableFn is_removable,
+                                  void *ctx, const uint8_t *erased,
+                                  uint8_t *out_dead, uint32_t *out_ndead);
 
 /* ---- In-place compaction and splitting ---- */
 

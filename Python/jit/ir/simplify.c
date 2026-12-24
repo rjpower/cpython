@@ -1,7 +1,7 @@
 /*
  * Pure-IR constant folding, algebraic identities, comparison inversion,
- * generated pattern matching, and atomic rewrite application implementing
- * ir/api/jit_simplify.h.
+ * generated pattern matching, atomic rewrite application, and shared
+ * open-addressed pure-op CSE hashing implementing ir/api/jit_simplify.h.
  *
  * Evaluates constant integer/boolean ops (_PyJitFold_Builtin()), pure
  * single-case ops (_PyJitFold_EvalPureOp()), and outcome-table rows
@@ -964,6 +964,123 @@ _PyJitFold_TestByFacts(const _PyJitOpInfo *info, const _PyJitRef *args,
         return 1;
     }
     return -1;
+}
+
+/* ---- Shared open-addressed pure-op CSE hash table ---- */
+
+static inline _PyJitRef
+cse_arg(const _PyJitRef *canon, uint32_t canon_n, _PyJitRef v)
+{
+    return (canon != NULL && v < canon_n) ? canon[v] : v;
+}
+
+static inline int
+cse_is_comm(const _PyJitIns *ins, uint8_t flags)
+{
+    return (flags & _PyJIT_CSE_F_COMMUTATIVE) && ins->nargs == 2 &&
+           _PyJitOp_IsCommutative(ins->op);
+}
+
+static uint32_t
+cse_hash(const _PyJitIns *ins, const _PyJitRef *args,
+         const _PyJitRef *canon, uint32_t canon_n, uint8_t flags)
+{
+    uint64_t h = (uint64_t)ins->op * 0x9E3779B97F4A7C15ULL;
+    h ^= (uint64_t)ins->imm * 0xC2B2AE3D27D4EB4FULL;
+    h ^= ((uint64_t)ins->field << 32) | ins->nargs;
+    if (cse_is_comm(ins, flags)) {
+        _PyJitRef a0 = cse_arg(canon, canon_n, args[0]);
+        _PyJitRef a1 = cse_arg(canon, canon_n, args[1]);
+        if (a0 > a1) {
+            _PyJitRef t = a0; a0 = a1; a1 = t;
+        }
+        h = ((h ^ a0) * 0x100000001B3ULL ^ a1) * 0x100000001B3ULL;
+    }
+    else {
+        for (int i = 0; i < ins->nargs; i++) {
+            h = (h ^ cse_arg(canon, canon_n, args[i])) * 0x100000001B3ULL;
+        }
+    }
+    return (uint32_t)(h ^ (h >> 29));
+}
+
+static _PyJitRef *
+cse_probe(const JitCseTable *t, const _PyJitIR *ir, const _PyJitIns *ins,
+          const _PyJitRef *args, const _PyJitRef *canon, uint32_t canon_n,
+          uint8_t flags)
+{
+    uint32_t mask = t->cap - 1;
+    uint32_t h = cse_hash(ins, args, canon, canon_n, flags) & mask;
+    int comm = cse_is_comm(ins, flags);
+    for (;; h = (h + 1) & mask) {
+        _PyJitRef r = t->slots[h];
+        if (r == _PyJIT_NO_REF) {
+            return &t->slots[h];
+        }
+        const _PyJitIns *o = &ir->ins[r];
+        if (o->op != ins->op || o->imm != ins->imm || o->field != ins->field ||
+            o->nargs != ins->nargs || (ins->rep != _PyJIT_REP_NONE && o->rep != ins->rep))
+        {
+            continue;
+        }
+        const _PyJitRef *oa = _PyJitIR_Operands(ir, o);
+        if (comm) {
+            _PyJitRef o0 = cse_arg(canon, canon_n, oa[0]);
+            _PyJitRef o1 = cse_arg(canon, canon_n, oa[1]);
+            _PyJitRef a0 = cse_arg(canon, canon_n, args[0]);
+            _PyJitRef a1 = cse_arg(canon, canon_n, args[1]);
+            if ((o0 == a0 && o1 == a1) || (o0 == a1 && o1 == a0)) {
+                return &t->slots[h];
+            }
+            continue;
+        }
+        int same = 1;
+        for (int i = 0; same && i < ins->nargs; i++) {
+            same = (cse_arg(canon, canon_n, oa[i]) == cse_arg(canon, canon_n, args[i]));
+        }
+        if (same) {
+            return &t->slots[h];
+        }
+    }
+}
+
+_PyJitRef
+_PyJitCse_Find(const JitCseTable *t, const _PyJitIR *ir, const _PyJitIns *proto,
+               const _PyJitRef *args, const _PyJitRef *canon, uint32_t canon_n,
+               uint8_t flags)
+{
+    return t->cap ? *cse_probe(t, ir, proto, args, canon, canon_n, flags) : _PyJIT_NO_REF;
+}
+
+_PyJitRef *
+_PyJitCse_Slot(JitCseTable *t, _PyJitZone *zone, const _PyJitIR *ir,
+               const _PyJitIns *proto, const _PyJitRef *args,
+               const _PyJitRef *canon, uint32_t canon_n, uint8_t flags)
+{
+    if (t->used * 2 >= t->cap) {
+        uint32_t cap = t->cap ? t->cap * 2 : 1024;
+        _PyJitRef *table = _PyJitZone_Alloc(zone, (size_t)cap * sizeof(_PyJitRef));
+        if (table == NULL) {
+            return NULL;
+        }
+        memset(table, 0xFF, (size_t)cap * sizeof(_PyJitRef));
+        for (uint32_t i = 0; i < t->cap; i++) {
+            _PyJitRef r = t->slots[i];
+            if (r == _PyJIT_NO_REF) {
+                continue;
+            }
+            const _PyJitIns *ins = &ir->ins[r];
+            uint32_t h = cse_hash(ins, _PyJitIR_Operands(ir, ins),
+                                  canon, canon_n, flags) & (cap - 1);
+            while (table[h] != _PyJIT_NO_REF) {
+                h = (h + 1) & (cap - 1);
+            }
+            table[h] = r;
+        }
+        t->slots = table;
+        t->cap = cap;
+    }
+    return cse_probe(t, ir, proto, args, canon, canon_n, flags);
 }
 
 #endif  /* _PY_JIT_SUPPORTED */

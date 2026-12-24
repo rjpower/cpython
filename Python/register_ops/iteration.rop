@@ -845,7 +845,7 @@ extern obj.RefillPair(%t: O, %index: O, %item: O)
 // driver (Python/jit/trace/passes/pass.c) inserts an obj.PairIdle == 0 guard
 // before the allocation so uniquely-referenced en->en_result exits to ^Refill.
 macro obj.EnumerateListStep(%it: B)
-  cases(item(%pair: O), other())
+  cases(item(%pair: O), other(), cold exhausted())
   effects(reads, writes(Enumerate.index, ListIter.index, Tuple.items, GcLinks.*), allocates, releases)
   feedback()
   requires(obj.IsExact(it, enumerate))
@@ -854,21 +854,21 @@ gil {
   %e = obj.As %it, Enumerate : Obj<Enumerate>
   %sit = obj.LoadField %e, Enumerate.sit : Obj<Object>
   %exact_list_iter = obj.ExactListIterObject %sit : Bool
-  cf.Branch %exact_list_iter -> ^Iter, cold ^Other
+  cf.Branch %exact_list_iter -> ^Iter, ^Other
 ^Iter:
   %li = obj.As %sit, ListIter : Obj<ListIter>
   %seq = obj.LoadField %li, ListIter.seq : Obj<List>
   %exhausted = arith.Eq %seq, 0 : Bool
-  cf.Branch %exhausted -> cold ^Other, ^Live
+  cf.Branch %exhausted -> cold ^Exhausted, ^Live
 ^Live:
   %i = obj.LoadField %li, ListIter.index : Size
   %size = obj.LoadField %seq, List.size : Size
   %in = arith.LtU %i, %size : Bool
-  cf.Branch %in -> ^Count, cold ^Other
+  cf.Branch %in -> ^Count, cold ^Exhausted
 ^Count:
   %n = obj.LoadField %e, Enumerate.index : I64
   %outside_inline = val.IntOutsideInline %n : Bool
-  cf.Branch %outside_inline -> cold ^Other, ^Item
+  cf.Branch %outside_inline -> ^Other, ^Item
 ^Item:
   %probe = obj.LoadField %seq, List.items[%i] : B
   %item_uncounted = val.IsUncounted %probe : Bool
@@ -906,6 +906,8 @@ gil {
   cf.Exit item(%t)
 ^Other:
   cf.Exit other
+^Exhausted:
+  cf.Exit exhausted
 }
 free_threaded {
 ^entry:
@@ -1837,7 +1839,7 @@ arm py.ForIter.Slot split
   %exact_enumerate = obj.ExactEnumerate %a0 : Bool
   cf.Branch %exact_enumerate -> ^Enumerate, ^Other
 ^Enumerate:
-  obj.EnumerateListStep %a0 -> item ^Item, other ^AnySlot
+  obj.EnumerateListStep %a0 -> item ^Item, other ^AnySlot, cold exhausted ^AnySlot
 ^Other:
   %o0 = val.AsObject %a0 : Obj
   %tp0 = obj.LoadField %o0, Object.type : Obj<Type>

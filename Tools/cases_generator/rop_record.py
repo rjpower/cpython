@@ -26,7 +26,8 @@ from dataclasses import dataclass, fields, is_dataclass
 
 from rop_catalog import READ_ONLY_EFFECTS, AccessMode, Effect, FieldKind, Handle, Wrap
 from rop_bind import BOUND_OPS
-from rop_check import CANDIDATE, Program, arm_elements, group_parts
+from rop_check import (CANDIDATE, TRAIL_LOAD_FIELDS, TRAIL_OPS, Program,
+                       arm_elements, group_parts)
 from rop_expand import Origin, flatten
 from rop_facts import SHAPE_IS
 from rop_model import (makes_call, ADAPTS_COUNTER, Arm, Block, Branch, CallTerm, Cases, Edge, EnumType, Exit, Freq, Goto, Guard,
@@ -475,7 +476,7 @@ def payload_field(block: Block, t: Branch, payloads: set[str],
 def dict_keys_kind_conds(blocks: Mapping[str, Block],
                          order: tuple[str, ...]) -> set[str]:
     """SSA names derived from dynamic heap layout/memory reads
-    (DictKeys.kind or raw mem.Load*), tracked across macro-inlining Goto
+    (TRAIL_LOAD_FIELDS or TRAIL_OPS), tracked across macro-inlining Goto
     block parameters so cf.Branch on them receives case trails."""
     derived: set[str] = set()
     for label in order:
@@ -484,9 +485,8 @@ def dict_keys_kind_conds(blocks: Mapping[str, Block],
             if isinstance(st, Let):
                 v = st.value
                 if ((v.callee == "obj.LoadField" and len(v.args) >= 2 and
-                        getattr(v.args[1], "path", None) == "DictKeys.kind")
-                        or v.callee in ("mem.Load8", "mem.Load16", "mem.Load32", "mem.Load64",
-                                        "val.IsUncounted")):
+                        getattr(v.args[1], "path", None) in TRAIL_LOAD_FIELDS)
+                        or v.callee in TRAIL_OPS):
                     derived.add(st.name)
                 elif any(isinstance(a, Name) and a.name in derived for a in v.args):
                     derived.add(st.name)

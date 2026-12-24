@@ -1286,8 +1286,7 @@ _PyMethodOpt_DomFilterGuardableFacts(MJDomFacts *f)
     uint8_t out = 0;
     for (uint8_t i = 0; i < f->nobj; i++) {
         MJSlotObjFact o = f->obj[i];
-        if (o.exact_tp != NULL &&
-            (((const PyTypeObject *)o.exact_tp)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (o.exact_tp != NULL && !_PyMethodOpt_TypeIsImmutableClass(o.exact_tp)) {
             o.exact_tp = NULL;
         }
         /* Inline ints/floats are not pointer-space objects, so exact_tp ==

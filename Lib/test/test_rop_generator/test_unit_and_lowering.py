@@ -594,7 +594,9 @@ class ArmLoweringTests(unittest.TestCase):
         self.assertLess(take_y, take_x)
         hot = text[:text.index("DISPATCH();")]
         self.assertIn("_PyValue_XCloseDraining(ty);\n"
-                      "_PyValue_XCloseDraining(tx);", hot)
+                      "ROP_MARK_DRAINED();\n"
+                      "_PyValue_XCloseDraining(tx);\n"
+                      "ROP_MARK_DRAINED();", hot)
 
     def test_a_target_is_decoded_by_two_shifts(self):
         # Jump.Poll's signed 24-bit distance at bit 16: shifted up to the

@@ -16,14 +16,6 @@
 
 #ifdef _PY_JIT_SUPPORTED
 
-#ifndef JIT_MUST_USE
-#  if defined(__GNUC__) || defined(__clang__)
-#    define JIT_MUST_USE __attribute__((warn_unused_result))
-#  else
-#    define JIT_MUST_USE
-#  endif
-#endif
-
 /* Strong convergence result for fixed-point analyses (dominator idom, frame
  * and template liveness, cyclic dataflow). Solvers return JIT_MUST_USE
  * JitConvergence so callers must inspect `.converged` and fail closed. */

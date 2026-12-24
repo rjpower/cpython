@@ -24,6 +24,7 @@ extern "C" {
 #include "pycore_code.h"            // _PyCodeExec
 #include "pycore_emscripten_signal.h" // _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY()
 #include "pycore_feedback.h"        // _PyFbHeader
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining(), _PyObject_DecRefDraining()
 #include "pycore_frame.h"           // _PyInterpreterFrame
 #include "pycore_genobject.h"       // PyGenObject, _PyGen_CLAIM_BOUND
 #include "pycore_instruments.h"     // _PyInstrumentation_MISSING
@@ -365,7 +366,7 @@ _PyRop_CloseRetiringValue(PyValue *p, PyValue v)
 {
     if (!PyValue_IsNull(v)) {
         _PyRop_ClearRetiringSlotForAssert(p);
-        PyValue_CLOSE(v);
+        _PyValue_XCloseDraining(v);
     }
 }
 
@@ -427,7 +428,7 @@ _PyRop_RetireFixed_inline(PyThreadState *tstate, _PyInterpreterFrame *dying,
         dying->flags &= (uint8_t)~_PyFRAME_F_BORROWED_FUNC;
     }
     else {
-        Py_DECREF((PyObject *)dying->f_funcobj);
+        _PyObject_DecRefDraining((PyObject *)dying->f_funcobj);
     }
     _PyThreadState_PopFrame(tstate, dying);
 }

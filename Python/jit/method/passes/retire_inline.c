@@ -270,6 +270,20 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
     if (nlive > 24) {
         return 0;
     }
+    /* Inline NODRAIN slot closes must not reorder finalizers across two
+     * potentially-finalizing locals: only inline when at most one live slot
+     * (including discard) is not proven finalizer-free (exact PyUnicode_Type). */
+    int nmay_fin = disc_may_write ? 1 : 0;
+    for (uint64_t rest = live_mask; rest; rest &= rest - 1) {
+        int s = __builtin_ctzll(rest);
+        const MJSlotObjFact *sf = have_rf_facts
+            ? _PyMethodOpt_DomFindObjConst(&rf_facts, s) : NULL;
+        if (sf == NULL || sf->exact_tp != (const void *)&PyUnicode_Type) {
+            if (++nmay_fin > 1) {
+                return 0;
+            }
+        }
+    }
 
     int32_t orig_succ = b->succ[0];
     uint32_t py_w = (uint32_t)b->py_word;

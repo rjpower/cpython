@@ -187,9 +187,13 @@ _PyMethodEffects_SummarizeTerm(const MJBlock *b, MJTermEffects *out)
                     out->tpl_reads |= 1ULL << sl;
                 }
             }
-            int pub_sl = mj_mat_desc_pub_tpl_slot(mat);
-            if (pub_sl >= 0 && pub_sl < 64) {
-                out->tpl_reads |= 1ULL << pub_sl;
+            int extra_sl[MJ_MAT_MAX_POST_CLOSES + 1];
+            int nextra = mj_mat_desc_extra_tpl_slots(
+                mat, extra_sl, MJ_MAT_MAX_POST_CLOSES + 1);
+            for (int ei = 0; ei < nextra; ei++) {
+                if (extra_sl[ei] >= 0 && extra_sl[ei] < 64) {
+                    out->tpl_reads |= 1ULL << extra_sl[ei];
+                }
             }
         }
         else if (b->term == MJ_TERM_EXIT_DISPATCH &&

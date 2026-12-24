@@ -1090,6 +1090,54 @@ mj_emit_retire_funcobj_and_pop(MJMethod *m, MJBlockEmit *be, uint32_t py_word,
     return m->failed ? -1 : 0;
 }
 
+static int
+wc_emit_retire_drain_guard(WordCtx *wc, MJBlockEmit *be, _PyJitRef tstate_ref,
+                           int discard, int moved_ret_slot, int rem_hwm,
+                           int64_t rem_nconst_adj, int32_t deliver_bid)
+{
+    int32_t cold_bid = _PyMethodJit_NewBlock(wc->m, -1, 1);
+    if (cold_bid < 0) {
+        return -1;
+    }
+    _PyJitRef brk = _PyMethodJit_BeLoadFieldCached(
+        be, tstate_ref, _PyJIT_FIELD_Thread_eval_breaker, _PyJIT_REP_I64, -1);
+    _PyJitRef pend = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_And, _PyJIT_REP_I64,
+        brk, _PyMethodJit_BeConst(be, _PyJIT_REP_I64,
+                                  (int64_t)_PY_FINALIZERS_PENDING_BIT));
+    _PyJitRef quiet = _PyMethodJit_BeEmitBinop(
+        be, _PyJIT_OP_arith_Eq, _PyJIT_REP_BOOL,
+        pend, _PyMethodJit_BeConst(be, _PyJIT_REP_I64, 0));
+    if (_PyMethodJit_BeEmitGuard(be, quiet, cold_bid) < 0) {
+        return -1;
+    }
+    MJBlockEmit cbe;
+    _PyMethodJit_BeInit(&cbe, wc->m, cold_bid, wc->w, MJ_FRAME_RETIRED, NULL);
+    _PyJitRef c_ts = _PyMethodJit_BeThread(&cbe);
+    (void)_PyMethodJit_BeEmitOp(&cbe, _PyJIT_OP_frame_DrainFinalizers,
+                                _PyJIT_REP_NONE, 0, 0, &c_ts, 1);
+    _PyJitRef cz = _PyMethodJit_BeConst(&cbe, _PyJIT_REP_WORD, 0);
+    _PyMethodJit_BeStoreHome(&cbe, discard, cz);
+    if (moved_ret_slot >= 0 && moved_ret_slot < rem_hwm) {
+        _PyMethodJit_BeStoreHome(&cbe, moved_ret_slot, cz);
+    }
+    _PyJitRef c_args[4] = {
+        c_ts,
+        _PyMethodJit_BeFrame(&cbe),
+        _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, (int64_t)rem_hwm),
+        _PyMethodJit_BeConst(&cbe, _PyJIT_REP_I64, rem_nconst_adj),
+    };
+    _PyJitIns c_ins = {
+        .op = _PyJIT_OP_own_RetireFixed, .rep = _PyJIT_REP_NONE,
+        .nargs = 4, .own = _PyJIT_OWN_NONE,
+        .keeper = _PyJIT_NO_REF, .snap = _PyJIT_NO_SNAP,
+    };
+    (void)_PyMethodJit_BeEmit(&cbe, &c_ins, c_args);
+    be_block(&cbe)->term = MJ_TERM_JUMP;
+    be_block(&cbe)->succ[0] = deliver_bid;
+    return wc->m->failed ? -1 : 0;
+}
+
 /* Inline own.RetireFixed when live locals <= 16 (const_first <= 64,
  * nconst <= 64), pruning provably-NULL slots via forward may-be-written
  * analysis plus intra-EBB uncounted facts:
@@ -1292,11 +1340,26 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
 
     mj_frame_mark_retired(be);
 
+    int lowest_live = -1;
+    for (int s = 0; s < (int)c_nlocals; s++) {
+        if (!skip_slot[s]) {
+            lowest_live = s;
+            break;
+        }
+    }
+
     if (!skip_discard) {
         _PyJitRef dv = _PyMethodJit_BeLoadHome(be, discard);
         if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, dv) & MJ_FACT_UNCOUNTED)) {
             be_debug_clear_retiring_slot(be, discard);
             _PyMethodJit_BeCloseEx(be, dv, 1);
+            if (lowest_live >= 0 && be_block(be)->nguards < MJ_MAX_BLOCK_GUARDS - 8 &&
+                wc_emit_retire_drain_guard(
+                    wc, be, tstate_ref, discard, moved_ret_slot, hwm,
+                    (int64_t)(c_nlocals + c_nconst - hwm), deliver_bid) < 0)
+            {
+                return -1;
+            }
         }
     }
     be_debug_clear_retired_consts(be, (int)c_nlocals, (int)c_nconst,
@@ -1312,6 +1375,13 @@ wc_expand_retire_fixed(WordCtx *wc, MJBlockEmit *be, _PyJitRef *args,
         if (be->ebb == NULL || !(_PyMethodJit_EbbFlags(be->ebb, lv) & MJ_FACT_UNCOUNTED)) {
             be_debug_clear_retiring_slot(be, s);
             _PyMethodJit_BeCloseEx(be, lv, 1);
+            if (s > lowest_live && be_block(be)->nguards < MJ_MAX_BLOCK_GUARDS - 8 &&
+                wc_emit_retire_drain_guard(
+                    wc, be, tstate_ref, discard, moved_ret_slot, s,
+                    (int64_t)(c_nlocals + c_nconst - s), deliver_bid) < 0)
+            {
+                return -1;
+            }
         }
     }
     wc_flush_recipes(wc, be);

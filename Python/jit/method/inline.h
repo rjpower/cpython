@@ -380,6 +380,13 @@ extern int32_t _PyMethodInline_GetMatDrain(MJInlineCtx *ic, uint32_t origin_cw,
 extern int _PyMethodInline_EmitDrainGuard(MJInlineCtx *ic, MJBlockEmit *be,
                                           uint32_t origin_cw,
                                           uint32_t resume_cw);
+extern int _PyMethodInline_CloseChainWithDrains(MJInlineCtx *ic, MJBlockEmit *be,
+                                                uint32_t origin_cw,
+                                                uint32_t resume_cw,
+                                                const _PyJitRef *vals, int nvals,
+                                                int has_pub, int dst_slot,
+                                                _PyJitRef pub_val,
+                                                int *out_did_close);
 extern int32_t _PyMethodInline_ExpandWord(MJInlineCtx *ic, MJBlockEmit *be,
                                           uint32_t cw);
 extern int _PyMethodInline_GuardUncounted(MJInlineCtx *ic, MJBlockEmit *be,

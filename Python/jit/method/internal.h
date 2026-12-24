@@ -390,6 +390,8 @@ mj_call_may_write_slots(uint16_t op)
     return (_PyJit_OpEffectAspects[op] & _PyJIT_EFF_WRITES_FRAME_SLOTS) != 0;
 }
 
+#define MJ_MAT_MAX_POST_CLOSES 16
+
 typedef struct MJMatChain {
     struct MJMatChain *next;
     const _PyCodeExec *outer_exec;
@@ -404,8 +406,10 @@ typedef struct MJMatChain {
     uint16_t inner_return_slot;
     uint16_t inner_vframe_off;
     uint8_t has_pub;
+    uint8_t npost_closes;
     uint16_t pub_dst_slot;
     uint16_t pub_val_off;
+    uint16_t post_close_off[MJ_MAT_MAX_POST_CLOSES];
 } MJMatChain;
 
 static inline int
@@ -419,6 +423,47 @@ mj_mat_desc_pub_tpl_slot(const MJMatDesc *md)
         return -1;
     }
     return (int)md->tpl_base + (int)ch->pub_val_off;
+}
+
+static inline int
+mj_mat_desc_extra_tpl_slots(const MJMatDesc *md, int *out_slots, int cap)
+{
+    if (md == NULL || (md->flags & MJ_MAT_F_CHAIN) == 0) {
+        return 0;
+    }
+    const MJMatChain *ch = (const MJMatChain *)(const void *)md->callee_exec;
+    if (ch == NULL) {
+        return 0;
+    }
+    int n = 0;
+    if (ch->has_pub && n < cap) {
+        out_slots[n++] = (int)md->tpl_base + (int)ch->pub_val_off;
+    }
+    for (uint8_t i = 0; i < ch->npost_closes && n < cap; i++) {
+        out_slots[n++] = (int)md->tpl_base + (int)ch->post_close_off[i];
+    }
+    return n;
+}
+
+static inline int
+mj_mat_desc_has_extra_tpl_slot(const MJMatDesc *md, int64_t slot)
+{
+    if (md == NULL || (md->flags & MJ_MAT_F_CHAIN) == 0) {
+        return 0;
+    }
+    const MJMatChain *ch = (const MJMatChain *)(const void *)md->callee_exec;
+    if (ch == NULL) {
+        return 0;
+    }
+    if (ch->has_pub && slot == (int64_t)md->tpl_base + (int64_t)ch->pub_val_off) {
+        return 1;
+    }
+    for (uint8_t i = 0; i < ch->npost_closes; i++) {
+        if (slot == (int64_t)md->tpl_base + (int64_t)ch->post_close_off[i]) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* Map every MJTermKind to its MJTermRefLayout via an exhaustive switch

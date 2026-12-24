@@ -3116,7 +3116,7 @@ list_sort_impl(PyListObject *self, PyValueBorrow keyfunc, int reverse)
             _PyThreadState_GET(), keyfunc, saved_ob_item, keys, saved_ob_size);
         if (done < saved_ob_size) {
             for (i = done - 1; i >= 0; i--)
-                PyValue_CLOSE(keys[i]);
+                _PyValue_XCloseDraining(keys[i]);
             if (saved_ob_size >= MERGESTATE_TEMP_SIZE/2)
                 PyMem_Free(keys);
             goto keyfunc_fail;
@@ -3286,7 +3286,7 @@ succeed:
 fail:
     if (keys != NULL) {
         for (i = 0; i < saved_ob_size; i++)
-            PyValue_CLOSE(keys[i]);
+            _PyValue_XCloseDraining(keys[i]);
         if (saved_ob_size >= MERGESTATE_TEMP_SIZE/2)
             PyMem_Free(keys);
     }
@@ -3314,7 +3314,7 @@ keyfunc_fail:
         /* we cannot use list_clear() for this because it does not
            guarantee that the list is really empty when it returns */
         while (--i >= 0) {
-            PyValue_XCLOSE(final_ob_item[i]);
+            _PyValue_XCloseDraining(final_ob_item[i]);
         }
         assert(!list_items_are_inline(self, final_ob_item));
         bool use_qsbr = false;

@@ -2375,9 +2375,13 @@ mj_materialize_tpl_read_mask(const MJBlock *b)
             mask = mj_materialize_one_tpl_read_mask(
                 ch->inner_exec, md->tpl_base, md->tpl_count, ch->inner_flags);
         }
-        int pub_sl = mj_mat_desc_pub_tpl_slot(md);
-        if (pub_sl >= 0 && pub_sl < 64) {
-            mask |= (1ULL << pub_sl);
+        int extra_sl[MJ_MAT_MAX_POST_CLOSES + 1];
+        int nextra = mj_mat_desc_extra_tpl_slots(
+            md, extra_sl, MJ_MAT_MAX_POST_CLOSES + 1);
+        for (int ei = 0; ei < nextra; ei++) {
+            if (extra_sl[ei] >= 0 && extra_sl[ei] < 64) {
+                mask |= (1ULL << extra_sl[ei]);
+            }
         }
         return mask;
     }
@@ -2875,9 +2879,13 @@ mj_collect_used_tpl_mask(const MJMethod *m)
             for (uint32_t j = 0; j < cnt && (uint32_t)base + j < MJ_EBB_MAX_TPL; j++) {
                 used |= (uint64_t)1 << (base + j);
             }
-            int pub_sl = mj_mat_desc_pub_tpl_slot(b->u.materialize.desc);
-            if (pub_sl >= 0 && pub_sl < MJ_EBB_MAX_TPL) {
-                used |= (uint64_t)1 << pub_sl;
+            int extra_sl[MJ_MAT_MAX_POST_CLOSES + 1];
+            int nextra = mj_mat_desc_extra_tpl_slots(
+                b->u.materialize.desc, extra_sl, MJ_MAT_MAX_POST_CLOSES + 1);
+            for (int ei = 0; ei < nextra; ei++) {
+                if (extra_sl[ei] >= 0 && extra_sl[ei] < MJ_EBB_MAX_TPL) {
+                    used |= (uint64_t)1 << extra_sl[ei];
+                }
             }
         }
         else if (b->term == MJ_TERM_EXIT_DISPATCH &&

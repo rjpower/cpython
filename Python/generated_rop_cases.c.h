@@ -22850,7 +22850,8 @@ IR_OUTLINED_FN(Cold_Return_Empty_finalizers_pending2_Pending) {
             ((PyThreadState *)(tstate))->current_frame = depart4_caller;
             depart4_d = IR_DEPARTED(frame);
             dying = depart4_d;
-            _PyRop_Extern(_PyHonesty_PYTHON | _PyHonesty_ALLOC | _PyHonesty_RAISE, "own.RetireFixed", _PyRop_RetireFixed(tstate, dying, (uint32_t)IR_B(ir_word), (uint32_t)IR_C(ir_word)));
+            _PyRop_Extern(0, "own.RetireFixed", _PyRop_RetireFixed(tstate, dying, (uint32_t)IR_B(ir_word), (uint32_t)IR_C(ir_word)));
+            ROP_LEAF_DRAIN();
             arg1 = caller;
             arg2 = r;
             dc = arg1;

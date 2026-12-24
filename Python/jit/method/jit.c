@@ -319,6 +319,26 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
     return child;
 }
 
+static void
+mat_close_draining_at(PyThreadState *tstate, _PyInterpreterFrame *child,
+                      uint32_t origin_cw, uint32_t resume_cw, PyValue val)
+{
+    if (PyValue_IsNull(val)) {
+        return;
+    }
+    _PyInstr *resume_pc = child->ir_words + resume_cw;
+    child->instr_ptr = child->ir_words + origin_cw;
+    child->return_pc = resume_pc;
+    _PyValue_XCloseDraining(val);
+    if (child->return_pc == &_PyEval_SwitchWord) {
+        _PyEval_SwitchDrop(tstate, child);
+    }
+    child->return_pc = resume_pc;
+    if (!_PyObserver_FenceRequired(tstate, child)) {
+        child->instr_ptr = resume_pc;
+    }
+}
+
 _PyInterpreterFrame *
 _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
                                 _PyInterpreterFrame *caller,
@@ -351,6 +371,10 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
             tstate, parent, ch->inner_exec, ch->inner_call_w, ch->inner_ret_w,
             ch->inner_return_slot, inner_fl, origin_cw, resume_cw, raise_entry,
             vframe + ch->inner_vframe_off);
+        for (uint8_t ci = 0; ci < ch->npost_closes; ci++) {
+            PyValue cv = _PyValue_FromTransferWord(vframe[ch->post_close_off[ci]]);
+            mat_close_draining_at(tstate, child, origin_cw, resume_cw, cv);
+        }
         if (ch->has_pub) {
             /* Pre-publish operand finalizers have drained while child->slots
              * still held the pre-op dst value. Publish the computed owned
@@ -359,19 +383,7 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
             PyValue *cslots = _PyFrame_Slots(child);
             PyValue old_dst = cslots[ch->pub_dst_slot];
             cslots[ch->pub_dst_slot] = res;
-            if (!PyValue_IsNull(old_dst)) {
-                _PyInstr *resume_pc = child->ir_words + resume_cw;
-                child->instr_ptr = child->ir_words + origin_cw;
-                child->return_pc = resume_pc;
-                _PyValue_XCloseDraining(old_dst);
-                if (child->return_pc == &_PyEval_SwitchWord) {
-                    _PyEval_SwitchDrop(tstate, child);
-                }
-                child->return_pc = resume_pc;
-                if (!_PyObserver_FenceRequired(tstate, child)) {
-                    child->instr_ptr = resume_pc;
-                }
-            }
+            mat_close_draining_at(tstate, child, origin_cw, resume_cw, old_dst);
         }
         return child;
     }

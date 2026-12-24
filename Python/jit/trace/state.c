@@ -1035,9 +1035,11 @@ retire_virtual(compiler *c)
     level *l = TOP(c);
     struct frame_state *fs = c->fs;
     fs->nretired = 0;
-    for (int i = 0; i <= l->ndirty; i++) {
-        _PyJitRef v = i < l->ndirty ? l->home[l->dirty_list[i]] : l->func;
-        assert(i == l->ndirty || l->dirty[l->dirty_list[i]] == HOME_DIRTY);
+    for (int s = l->nslots; s-- > 0; ) {
+        if (l->dirty[s] != HOME_DIRTY) {
+            continue;
+        }
+        _PyJitRef v = l->home[s];
         if (v == _PyJIT_NO_REF || c->ir->ins[v].rep != _PyJIT_REP_WORD ||
             c->ir->ins[v].own != _PyJIT_OWN_OWNED || uncounted(c, v)) {
             continue;
@@ -1047,6 +1049,15 @@ retire_virtual(compiler *c)
         }
         fs->retired[fs->nretired++] = v;
         pending_add(c, v);
+    }
+    if (l->func != _PyJIT_NO_REF && c->ir->ins[l->func].rep == _PyJIT_REP_WORD &&
+        c->ir->ins[l->func].own == _PyJIT_OWN_OWNED && !uncounted(c, l->func))
+    {
+        if (fs->nretired == MAX_PENDING) {
+            return refuse(c, "a virtual frame of more than %d owners", MAX_PENDING);
+        }
+        fs->retired[fs->nretired++] = l->func;
+        pending_add(c, l->func);
     }
     c->act.depth--;
     sync_act(c);
@@ -1202,6 +1213,31 @@ owner_kept_alive_by_caller(compiler *c, _PyJitRef v)
     return 0;
 }
 
+static int
+emit_eval_switch_guard(compiler *c, uint16_t snap)
+{
+    _PyJitRef brk = emit_node(
+        c, _PyJitB_thread_Load(c->thread, _PyJIT_NO_REF,
+                               _PyJIT_FIELD_Thread_eval_breaker, -1),
+        _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    uint8_t brk_rep = c->ir->ins[brk].rep;
+    _PyJitRef sw_mask = konst(c, brk_rep, _PY_EVAL_LOOP_SWITCH_BIT);
+    _PyJitRef sw_bit = emit_node(c, _PyJitB_arith_And(brk, sw_mask),
+                                 brk_rep, _PyJIT_OWN_NONE,
+                                 _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    _PyJitRef sw_zero = konst(c, brk_rep, 0);
+    _PyJitRef sw_ok = emit_node(c, _PyJitB_arith_Eq(sw_bit, sw_zero),
+                                _PyJIT_REP_NONE, 0, _PyJIT_NO_REF, _PyJIT_NO_SNAP);
+    if (failed(c)) {
+        return -1;
+    }
+    emit_guard(c, sw_ok, snap);
+    return failed(c) ? -1 : 0;
+}
+
 /* A row that retires a frame (its dead_frame operand): the innermost
  * inlined level's.  The callee's homes go to its slots, where the row
  * closes them, then it pops the frame and the level */
@@ -1212,11 +1248,9 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     if (c->act.depth == 0 || args[info->dead_frame - 1] != c->act.frame) {
         return refuse(c, "a return from a frame the trace did not push");
     }
-    if (info->reentry != _PyJIT_REENTRY_NONE) {
-        /* It runs Python or tests the queue inside the return, where no
-         * snapshot may sit (jit.md 6.5): a retirement queues, and its arm
-         * tests the queue after the deliver */
-        return refuse(c, "a retirement that runs Python or drains");
+    int drains = (info->reentry == _PyJIT_REENTRY_DRAINS);
+    if (info->reentry != _PyJIT_REENTRY_NONE && !drains) {
+        return refuse(c, "a retirement that runs Python");
     }
     if (c->w.npending > 1) {
         return refuse(c, "%d owners held at an inlined frame's retirement", c->w.npending);
@@ -1251,10 +1285,20 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
         }
         args[info->dead_frame - 1] = c->act.frame;
     }
-    /* The row closes the frame's slots, which hold its homes after a frame
-     * flush; the callers' homes stay dirty */
-    if (flush(c, _PyTRACE_FLUSH_FRAME) < 0) {
-        return -1;
+    if (drains) {
+        if (_PyTraceVFrame_Escape(c, op->op, args, n) < 0) {
+            return -1;
+        }
+        if (flush(c, _PyTRACE_FLUSH_ALL) < 0) {
+            return -1;
+        }
+    }
+    else {
+        /* The row closes the frame's slots, which hold its homes after a frame
+         * flush; the callers' homes stay dirty */
+        if (flush(c, _PyTRACE_FLUSH_FRAME) < 0) {
+            return -1;
+        }
     }
     emit(c, op->op, _PyJIT_REP_NONE, _PyJIT_OWN_NONE, _PyJIT_NO_REF, _PyJIT_NO_SNAP,
          0, 0, args, n);
@@ -1283,6 +1327,19 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     c->w.returned = 1;
     c->w.published = 1;
     c->w.effect = 1;
+    if (drains) {
+        uint16_t snap = _PyTraceExpand_ContSnapshot(
+            c, _PyTRACE_CONT_AT, c->w.cur_block, c->w.cur_op + 1,
+            -1, _PyJIT_NO_REF);
+        if (failed(c)) {
+            return -1;
+        }
+        if (_PyTraceState_AfterPython(c, snap) < 0 ||
+            emit_eval_switch_guard(c, snap) < 0)
+        {
+            return -1;
+        }
+    }
     return 0;
 }
 

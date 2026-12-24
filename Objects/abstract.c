@@ -4065,15 +4065,23 @@ isinstance_known_type(PyValueBorrow inst, PyObject *obj, PyTypeObject *tp,
     return object_isinstance(obj, (PyObject *)cls);
 }
 
+static inline PyTypeObject *
+isinstance_current_type(PyObject *obj, PyTypeObject *inline_tp)
+{
+    return obj != NULL ? Py_TYPE(obj) : inline_tp;
+}
+
 static int
 object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
-                                  PyObject *obj, PyTypeObject *tp,
+                                  PyObject *obj, PyTypeObject *inline_tp,
                                   PyValueBorrow cls_value)
 {
     PyObject *cls = PyValue_ObjectOrNull(cls_value);
     if (cls == NULL) {
         return isinstance_cls_not_object(tstate);
     }
+
+    PyTypeObject *tp = isinstance_current_type(obj, inline_tp);
 
     /* Quick test for an exact match */
     if (tp == (PyTypeObject *)cls) {
@@ -4105,6 +4113,9 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
                 if (r != 0) {
                     return r;
                 }
+                /* Custom __class__ descriptors may mutate obj.__class__ and
+                 * drop the old heap type; reload tp before the next item. */
+                tp = isinstance_current_type(obj, inline_tp);
             }
             if (i == n) {
                 return 0;
@@ -4120,13 +4131,17 @@ object_recursive_isinstance_value(PyThreadState *tstate, PyValueBorrow inst,
             PyValueBorrow item = PyTuple_GET_VALUE(cls, i);
             PyObject *item_cls = PyValue_ObjectOrNull(item);
             if (item_cls != NULL && isinstance_plain_type(item_cls)) {
-                /* A plain type decides at once, as the entry does */
-                r = isinstance_known_type(inst, obj, tp,
+                /* A plain type decides at once, as the entry does.
+                 * Reload Py_TYPE(obj) on every iteration: an earlier custom
+                 * __instancecheck__ or __class__ getter may have reassigned
+                 * obj.__class__ and collected the old heap type. */
+                r = isinstance_known_type(inst, obj,
+                                          isinstance_current_type(obj, inline_tp),
                                           (PyTypeObject *)item_cls);
             }
             else {
-                r = object_recursive_isinstance_value(tstate, inst, obj, tp,
-                                                      item);
+                r = object_recursive_isinstance_value(tstate, inst, obj,
+                                                      inline_tp, item);
             }
             if (r != 0) {
                 /* either found it, or got an error */

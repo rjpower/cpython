@@ -1601,10 +1601,15 @@ mj_verify_term(const MJMethod *m, const MJBlock *b,
                             b->u.materialize.desc->tpl_count,
                             m->max_tpl_slots);
             {
-                int pub_sl = mj_mat_desc_pub_tpl_slot(b->u.materialize.desc);
-                MJ_VERIFY_CHECK(pub_sl < 0 || (uint32_t)pub_sl < m->max_tpl_slots,
-                                "B%u MATERIALIZE pub_tpl=%d exceeds max_tpl_slots=%u",
-                                bi, pub_sl, m->max_tpl_slots);
+                int extra_sl[MJ_MAT_MAX_POST_CLOSES + 1];
+                int nextra = mj_mat_desc_extra_tpl_slots(
+                    b->u.materialize.desc, extra_sl, MJ_MAT_MAX_POST_CLOSES + 1);
+                for (int ei = 0; ei < nextra; ei++) {
+                    MJ_VERIFY_CHECK(extra_sl[ei] >= 0 &&
+                                    (uint32_t)extra_sl[ei] < m->max_tpl_slots,
+                                    "B%u MATERIALIZE extra_tpl=%d exceeds max_tpl_slots=%u",
+                                    bi, extra_sl[ei], m->max_tpl_slots);
+                }
             }
             return 0;
         case MJ_TERM_GEN_SUSPEND:
@@ -2056,14 +2061,16 @@ mj_verify_tpl_def(const MJMethod *m, const uint8_t *is_ext_entry,
                 "B%u (B23): fast_ret_slot1=%d reads uninitialized tpl_slot",
                 bi, (int)b->fast_ret_slot1);
         }
-        /* Check implicit pre-publish value tpl_slot read on MATERIALIZE. */
+        /* Check implicit pre-publish / post-close tpl_slot reads on MATERIALIZE. */
         if (b->term == MJ_TERM_MATERIALIZE) {
-            int pub_sl = mj_mat_desc_pub_tpl_slot(b->u.materialize.desc);
-            if (pub_sl >= 0) {
+            int extra_sl[MJ_MAT_MAX_POST_CLOSES + 1];
+            int nextra = mj_mat_desc_extra_tpl_slots(
+                b->u.materialize.desc, extra_sl, MJ_MAT_MAX_POST_CLOSES + 1);
+            for (int ei = 0; ei < nextra; ei++) {
                 MJ_VERIFY_CHECK(
-                    mj_tpl_bits_has(cur, pub_sl),
-                    "B%u MATERIALIZE pub_tpl=%d reads uninitialized tpl_slot",
-                    bi, pub_sl);
+                    mj_tpl_bits_has(cur, extra_sl[ei]),
+                    "B%u MATERIALIZE extra_tpl=%d reads uninitialized tpl_slot",
+                    bi, extra_sl[ei]);
             }
         }
     }
@@ -2916,10 +2923,13 @@ _PyMethodJit_VerifyIR(const MJMethod *m, MJVerifyStage stage,
         if (b->has_fast_ret >= 1) {
             has_tpl_load = 1;
         }
-        if (b->term == MJ_TERM_MATERIALIZE &&
-            mj_mat_desc_pub_tpl_slot(b->u.materialize.desc) >= 0)
-        {
-            has_tpl_load = 1;
+        if (b->term == MJ_TERM_MATERIALIZE) {
+            int extra_sl[MJ_MAT_MAX_POST_CLOSES + 1];
+            if (mj_mat_desc_extra_tpl_slots(
+                    b->u.materialize.desc, extra_sl, MJ_MAT_MAX_POST_CLOSES + 1) > 0)
+            {
+                has_tpl_load = 1;
+            }
         }
         for (uint32_t k = 0; k < b->ir->nins; k++) {
             uint16_t op = b->ir->ins[k].op;

@@ -228,9 +228,6 @@ class TestDecorateSortUndecorate(unittest.TestCase):
 
     @support.requires_refcounting
     def test_key_with_mutating_del(self):
-        # The keys die inside the sort, and their finalizers run after it
-        # returns (the finalizer queue, pyjit/design/jit.md 2.5): the sort
-        # completes, and the finalizers' mutation is what the list holds.
         data = list(range(10))
         class SortKiller(object):
             def __init__(self, x):
@@ -240,8 +237,7 @@ class TestDecorateSortUndecorate(unittest.TestCase):
                 data[:] = range(20)
             def __lt__(self, other):
                 return id(self) < id(other)
-        self.assertIsNone(data.sort(key=SortKiller))
-        self.assertEqual(data, list(range(20)))
+        self.assertRaises(ValueError, data.sort, key=SortKiller)
 
     def test_key_with_mutating_del_and_exception(self):
         data = list(range(10))

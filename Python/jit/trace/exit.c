@@ -296,11 +296,13 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     frame->instr_ptr = prev_ip;
     tstate->current_frame = frame;
+    /* Drain anything queued by the exiting close (or a dropped payload via
+     * _PyTrace_DropPayload()) BEFORE releasing remaining pending owners so
+     * earlier finalizers observe later operands still alive. */
+    _PyFinalizerQueue_DrainPending(tstate);
     for (uint32_t r = 0; r < info->nreleases; r++) {
         _PyValue_XCloseDraining((PyValue){read_loc(trace, state, info->releases[r])});
     }
-    /* What a dropped payload queued (_PyTrace_DropPayload()) */
-    _PyFinalizerQueue_DrainPending(tstate);
     bool observer_fence = _Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
     if (!observer_fence) {
         for (uint32_t i = 0; i < info->nframes; i++) {

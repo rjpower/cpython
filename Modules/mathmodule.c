@@ -61,6 +61,7 @@ raised for division by zero and mod by zero.
 #include "pycore_abstract.h"      // _PyNumber_Index()
 #include "pycore_bitutils.h"      // _Py_bit_length()
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending(), _PyValue_XCloseDraining()
 #include "pycore_import.h"        // _PyImport_SetModuleString()
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_long_value.h"    // _PyValue_AsDouble()
@@ -1526,7 +1527,7 @@ math_fsum_impl(PyObject *module, PyValueBorrow seq)
         }
         item = next.value;
         ASSIGN_VALUE_DOUBLE(x, item, error_with_item);
-        PyValue_CLOSE(item);
+        _PyValue_XCloseDraining(item);
         item = PyValue_NULL;
 
         xsave = x;
@@ -2407,6 +2408,7 @@ static _PyStatusValue
 math_sumprod_iter_step(PyObject *iter, iternextfunc object_next,
                        _Py_iternextvaluefunc value_next)
 {
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     if (value_next != NULL) {
         return value_next(iter);
     }
@@ -2499,7 +2501,7 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
             p_i = p_step.value;
         }
         else if (p_step.status == PYGEN_RETURN) {
-            PyValue_XCLOSE(p_step.value);
+            _PyValue_XCloseDraining(p_step.value);
             p_stopped = true;
         }
         else if (p_step.status == PYGEN_ERROR &&
@@ -2516,7 +2518,7 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
             q_i = q_step.value;
         }
         else if (q_step.status == PYGEN_RETURN) {
-            PyValue_XCLOSE(q_step.value);
+            _PyValue_XCloseDraining(q_step.value);
             q_stopped = true;
         }
         else if (q_step.status == PYGEN_ERROR &&
@@ -2666,10 +2668,16 @@ math_sumprod_impl(PyObject *module, PyValueBorrow p, PyValueBorrow q)
         PyValue old_total = total;
         total = new_total;
         new_total = PyValue_NULL;
-        PyValue_CLOSE(old_total);
-        PyValue_CLEAR(p_i);
-        PyValue_CLEAR(q_i);
-        PyValue_CLEAR(term_i);
+        _PyValue_XCloseDraining(old_total);
+        PyValue old_p = p_i;
+        p_i = PyValue_NULL;
+        _PyValue_XCloseDraining(old_p);
+        PyValue old_q = q_i;
+        q_i = PyValue_NULL;
+        _PyValue_XCloseDraining(old_q);
+        PyValue old_term = term_i;
+        term_i = PyValue_NULL;
+        _PyValue_XCloseDraining(old_term);
     }
 
  normal_exit:
@@ -3111,8 +3119,8 @@ math_prod_impl(PyObject *module, PyValueBorrow iterable, PyValueBorrow start)
                 return PyValue_NULL;
             }
             PyValue temp = _PyValue_Multiply(result, item);
-            PyValue_CLOSE(result);
-            PyValue_CLOSE(item);
+            _PyValue_XCloseDraining(result);
+            _PyValue_XCloseDraining(item);
             result = temp;
             if (PyValue_IsNull(result)) {
                 Py_DECREF(iter);
@@ -3168,8 +3176,8 @@ math_prod_impl(PyObject *module, PyValueBorrow iterable, PyValueBorrow start)
                 return PyValue_NULL;
             }
             PyValue temp = _PyValue_Multiply(result, item);
-            PyValue_CLOSE(result);
-            PyValue_CLOSE(item);
+            _PyValue_XCloseDraining(result);
+            _PyValue_XCloseDraining(item);
             result = temp;
             if (PyValue_IsNull(result)) {
                 Py_DECREF(iter);
@@ -3195,8 +3203,8 @@ math_prod_impl(PyObject *module, PyValueBorrow iterable, PyValueBorrow start)
         PyValue temp = _PyValue_Multiply(result, item);
         /* Keep the established finalizer order: discard the old accumulator
            before releasing the input item. */
-        PyValue_CLOSE(result);
-        PyValue_CLOSE(item);
+        _PyValue_XCloseDraining(result);
+        _PyValue_XCloseDraining(item);
         result = temp;
         if (PyValue_IsNull(result)) {
             Py_DECREF(iter);

@@ -940,7 +940,11 @@ mj_pea_cold_rejoin_is_dead(const MJPeaCtx *ctx, uint32_t bid)
         for (uint32_t ob = 0; ob < nb; ob++) {
             int skip = 0;
             for (int j = 0; j < ctx->nblks && !skip; j++) {
-                if (ctx->blks[j].bid == ob) skip = 1;
+                if (ctx->blks[j].bid == ob &&
+                    !ctx->blks[j].retired &&
+                    !ctx->blks[j].need_clone) {
+                    skip = 1;
+                }
             }
             for (int j = 0; j < nset && !skip; j++) {
                 if (set[j] == ob) skip = 1;
@@ -2482,6 +2486,70 @@ mj_pea_exit_tpl_target_ok(const MJMethod *m, const MJPeaCtx *ctx,
     return 0;
 }
 
+/* Verify that predecessor `p` delivers live virtual-object state along every
+ * active edge into non-cloned region block `bid` (rejecting post-retirement
+ * terminators/guards, cloned predecessors, pre-start_k guards, materialization
+ * exits, and aux edges). */
+static int
+mj_pea_verify_noncloned_pred(const MJPeaCtx *ctx, uint32_t bid, uint32_t p)
+{
+    const MJMethod *m = ctx->m;
+    if (m->blocks[p].is_cold && ctx->dt->is_cold_rejoin[bid]) {
+        return 1;
+    }
+    int pj = -1;
+    for (int j = 0; j < ctx->nblks; j++) {
+        if (ctx->blks[j].bid == p) {
+            pj = j;
+            break;
+        }
+    }
+    if (pj < 0 || ctx->blks[pj].need_clone) {
+        return 0;
+    }
+    const MJPeaBlk *prb = &ctx->blks[pj];
+    const MJBlock *pb = &m->blocks[p];
+    for (uint16_t g = 0; g < pb->nguards; g++) {
+        if (pb->guard_targets[g] != (int32_t)bid) continue;
+        if (mj_pea_classify_guard_usage(pb, prb, g) <= 0) {
+            return 0;
+        }
+        for (int ei = 0; ei < ctx->nexits; ei++) {
+            if (ctx->exits[ei].bid == p &&
+                ctx->exits[ei].guard_idx == g) {
+                return 0;
+            }
+        }
+    }
+    MJSuccIter sit = mj_succ_iter_init(pb);
+    int32_t sdst;
+    while (mj_succ_next(&sit, &sdst)) {
+        if (sdst != (int32_t)bid) continue;
+        if (pb->term == MJ_TERM_BRANCH && prb->const_branch_succ >= 0 &&
+            prb->const_branch_succ != (int32_t)bid) {
+            continue;
+        }
+        if (prb->retired) {
+            return 0;
+        }
+        uint16_t tg = (sit.idx == 0) ? MJ_PEA_TERM_EXIT0 : MJ_PEA_TERM_EXIT;
+        for (int ei = 0; ei < ctx->nexits; ei++) {
+            if (ctx->exits[ei].bid == p &&
+                ctx->exits[ei].guard_idx == tg) {
+                return 0;
+            }
+        }
+    }
+    int32_t aux[MJ_AUX_COUNT];
+    (void)_PyMethodOpt_BlockAuxEdges(pb, aux);
+    for (int ae = 0; ae < MJ_AUX_COUNT; ae++) {
+        if (aux[ae] == (int32_t)bid) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static int
 mj_pea_verify_region(MJPeaCtx *ctx)
 {
@@ -2586,13 +2654,10 @@ mj_pea_verify_region(MJPeaCtx *ctx)
         }
         for (uint32_t pi = ctx->dt->pred_off[bid];
              pi < ctx->dt->pred_off[bid + 1]; pi++) {
-            uint32_t p = ctx->dt->pred_edges[pi];
-            if (m->blocks[p].is_cold && ctx->dt->is_cold_rejoin[bid]) continue;
-            int found = 0;
-            for (int j = 0; j < ctx->nblks; j++) {
-                if (ctx->blks[j].bid == p) { found = 1; break; }
+            if (!mj_pea_verify_noncloned_pred(ctx, bid,
+                                              ctx->dt->pred_edges[pi])) {
+                return 0;
             }
-            if (!found) return 0;
         }
     }
     /* If any cloned gated block used an idom host above ctx->gate_host_bid
@@ -3830,9 +3895,13 @@ mj_pea_step_close(MJPeaStep *st, uint32_t k)
         return 1;
     }
     {
+        int nlim = (ctx->nfixed < MJ_DOM_MAX_SLOTS) ? ctx->nfixed : MJ_DOM_MAX_SLOTS;
         uint64_t lmask = (ctx->nfixed >= MJ_DOM_MAX_SLOTS)
             ? ~0ULL : ((1ULL << ctx->nfixed) - 1ULL);
         st->bs.unc_slot_mask &= ~lmask;
+        for (int s = 0; s < nlim; s++) {
+            st->slot_gen[s]++;
+        }
     }
 
     if (ctx->kind == MJ_PEA_KIND_TUPLE) {
@@ -4077,9 +4146,13 @@ mj_pea_step_guard_or_other(MJPeaStep *st, uint32_t k)
         }
     }
     else if ((_PyJit_Ops[ins->op].effects & _PyJIT_EFFECT_runs_python) != 0) {
+        int nlim = (ctx->nfixed < MJ_DOM_MAX_SLOTS) ? ctx->nfixed : MJ_DOM_MAX_SLOTS;
         uint64_t lmask = (ctx->nfixed >= MJ_DOM_MAX_SLOTS)
             ? ~0ULL : ((1ULL << ctx->nfixed) - 1ULL);
         st->bs.unc_slot_mask &= ~lmask;
+        for (int s = 0; s < nlim; s++) {
+            st->slot_gen[s]++;
+        }
     }
     if (_PyMethodOpt_InsResultIsUncounted(ins)) {
         st->ref_unc[k] = 1;

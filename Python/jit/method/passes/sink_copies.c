@@ -376,8 +376,6 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
     }
 
     _PyJitIR *bir_mut = m->blocks[bi].ir;
-    _PyJitIR *pir_mut = m->blocks[pi].ir;
-    _PyJitIR *rir_mut = m->blocks[ri].ir;
     for (int ci = 0; ci < grp->n; ci++) {
         uint16_t T = grp->dst[ci];
         uint16_t S = grp->src[ci];
@@ -389,11 +387,11 @@ mj_sink_commit_group(MJMethod *m, uint32_t pi, uint32_t bi, uint32_t ri,
                 bir_mut->ins[bk].imm = (int64_t)S;
             }
         }
-        mj_erase_ins(pir_mut, grp->st[ci]);
+        mj_blk_erase_ins(&m->blocks[pi], grp->st[ci]);
         m->dead_stores_elided++;
         m->sunk_temp_copies++;
         if (grp->was_zero[ci]) {
-            mj_erase_ins(rir_mut, grp->clr[ci]);
+            mj_blk_erase_ins(&m->blocks[ri], grp->clr[ci]);
             m->dead_stores_elided++;
         }
         uint8_t idx = m->blocks[bi].nsunk_copies++;

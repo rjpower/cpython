@@ -1201,7 +1201,9 @@ cost_aware_recompile_threshold(const PyInterpreterState *interp,
     uint32_t spend = compile_spend_band(interp);
     int is_repair = (unit != NULL &&
                      (unit->stale_reason == _PyJIT_STALE_REASON_MISS ||
-                      unit->stale_reason == _PyJIT_STALE_REASON_INTERPRET));
+                      unit->stale_reason == _PyJIT_STALE_REASON_INTERPRET ||
+                      unit->stale_reason == _PyJIT_STALE_REASON_DIVERT ||
+                      unit->stale_nongated));
     uint64_t thresh;
     if (is_repair) {
         uint32_t repair_shift = 0u;

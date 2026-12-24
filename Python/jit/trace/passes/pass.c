@@ -598,12 +598,15 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
         return 0;
     }
     /* Verify the loop body from for_w to its Jump.Poll backedge has no
-     * branches, calls, returns, yields, or extra reads of iter_slot. */
+     * branches, returns, yields, nested loops, or extra reads of iter_slot.
+     * Inlined pure calls are permitted because the loop above already proved
+     * the trace IR contains zero runs_python/switches_frame ops, provided
+     * the call does not touch iter_slot as dst, callable, or argument. */
     uint32_t cur = for_w + (uint32_t)_PyIR_WordLength(words[for_w]);
     while (cur < exec->nwords) {
         _PyIRWord cw = words[cur];
         uint32_t wlen = (uint32_t)_PyIR_WordLength(cw);
-        if (wlen == 0) {
+        if (wlen == 0 || cur + wlen > exec->nwords) {
             return 0;
         }
         int fam = _PyIR_HandlerFamily[IR_HANDLER(cw)];
@@ -613,7 +616,27 @@ enumerate_iter_is_unescaped_temp(const _PyJitIR *in, _PyJitRef en_obj,
             return target == (int32_t)for_w ? unescaped_kind : 0;
         }
         if (fam == IR_FAMILY_Call || fam == IR_FAMILY_CallKw ||
-            fam == IR_FAMILY_CallEx || fam == IR_FAMILY_Return ||
+            fam == IR_FAMILY_CallEx)
+        {
+            if ((int)IR_A(cw) == iter_slot || (int)IR_B(cw) == iter_slot) {
+                return 0;
+            }
+            int nops = _PyIR_CallSlotOperands(cw);
+            if (nops < 0 ||
+                (nops > 0 &&
+                 1u + (uint32_t)((nops - 1) / IR_OPERANDS_PER_WORD) >= wlen))
+            {
+                return 0;
+            }
+            for (int oi = 0; oi < nops; oi++) {
+                if (_PyIR_CallOperand(&words[cur], oi) == iter_slot) {
+                    return 0;
+                }
+            }
+            cur += wlen;
+            continue;
+        }
+        if (fam == IR_FAMILY_Return ||
             fam == IR_FAMILY_Yield || fam == IR_FAMILY_YieldFrom ||
             fam == IR_FAMILY_BranchTruth || fam == IR_FAMILY_TestBranch ||
             fam == IR_FAMILY_Raise || fam == IR_FAMILY_ForIter)

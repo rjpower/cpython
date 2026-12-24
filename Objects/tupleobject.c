@@ -202,12 +202,12 @@ PyTuple_SetValue(PyObject *op, Py_ssize_t i, PyValue value)
 {
     assert(PyValue_IsLanguageValue(value) || PyValue_IsNull(value));
     if (!PyTuple_Check(op) || !_PyObject_IsUniquelyReferenced(op)) {
-        PyValue_XCLOSE(value);
+        _PyValue_XCloseDraining(value);
         PyErr_BadInternalCall();
         return -1;
     }
     if (i < 0 || i >= Py_SIZE(op)) {
-        PyValue_XCLOSE(value);
+        _PyValue_XCloseDraining(value);
         PyErr_SetString(PyExc_IndexError, "tuple assignment index out of range");
         return -1;
     }
@@ -216,7 +216,7 @@ PyTuple_SetValue(PyObject *op, Py_ssize_t i, PyValue value)
     PyValue old = _PyTuple_CAST(op)->ob_item[i];
     _PyTuple_CAST(op)->ob_item[i] = value;
     _PyValue_CheckHome(_PyTuple_CAST(op)->ob_item[i]);
-    PyValue_XCLOSE(old);
+    _PyValue_XCloseDraining(old);
     return 0;
 }
 
@@ -237,7 +237,7 @@ _PyTuple_ReplaceTakeValue(PyObject *op, Py_ssize_t i, PyValue value)
     PyValue old = _PyTuple_CAST(op)->ob_item[i];
     _PyTuple_CAST(op)->ob_item[i] = value;
     _PyValue_CheckHome(_PyTuple_CAST(op)->ob_item[i]);
-    PyValue_XCLOSE(old);
+    _PyValue_XCloseDraining(old);
 }
 
 void

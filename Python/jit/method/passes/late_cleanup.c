@@ -293,7 +293,7 @@ mj_late_fold_eb_guards(MJMethod *m, MJBlock *b)
         int32_t tgt = -1;
         if (mj_late_match_eb_guard(b, k, &mask, &tgt)) {
             if (prev_k >= 0 && (mask & ~prev_mask) == 0) {
-                mj_erase_ins(ir, k);
+                mj_blk_erase_ins(b, k);
                 m->const_guards_folded++;
                 b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
                 changed = 1;
@@ -302,7 +302,7 @@ mj_late_fold_eb_guards(MJMethod *m, MJBlock *b)
             if (prev_k >= 0 && pure_since && tgt == prev_tgt &&
                 (prev_mask & ~mask) == 0)
             {
-                mj_erase_ins(ir, (uint32_t)prev_k);
+                mj_blk_erase_ins(b, (uint32_t)prev_k);
                 m->const_guards_folded++;
                 b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
                 changed = 1;
@@ -508,7 +508,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 if (cond < k) {
                     const _PyJitIns *ci = &ir->ins[cond];
                     if (ci->op == _PyJIT_OP_core_Const && ci->imm != 0) {
-                        mj_erase_ins(ir, k);
+                        mj_blk_erase_ins(b, k);
                         m->const_guards_folded++;
                         b->annot_flags |= MJ_ANNOT_F_CONST_GUARD_FOLD;
                         bchg = 1;
@@ -516,7 +516,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                         continue;
                     }
                     if (proven[cond]) {
-                        mj_erase_ins(ir, k);
+                        mj_blk_erase_ins(b, k);
                         bchg = 1;
                         guards_chg = 1;
                         continue;
@@ -535,7 +535,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                     _PyJitRef x = _PyJitIR_Operands(ir, &ir->ins[w])[0];
                     if (x < w && ir->ins[x].rep == _PyJIT_REP_F64) {
                         mj_replace_ref(b, (_PyJitRef)k, x);
-                        mj_erase_ins(ir, k);
+                        mj_blk_erase_ins(b, k);
                         bchg = 1;
                         continue;
                     }
@@ -561,7 +561,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 }
                 if (fmatch != UINT32_MAX) {
                     mj_replace_ref(b, (_PyJitRef)k, (_PyJitRef)fmatch);
-                    mj_erase_ins(ir, k);
+                    mj_blk_erase_ins(b, k);
                     bchg = 1;
                     continue;
                 }
@@ -585,7 +585,7 @@ _PyMethodPass_LateCleanup(MJMethod *m, MJPassCtx *ctx)
                 }
                 if (*slot != _PyJIT_NO_REF) {
                     mj_replace_ref(b, (_PyJitRef)k, *slot);
-                    mj_erase_ins(ir, k);
+                    mj_blk_erase_ins(b, k);
                     bchg = 1;
                     continue;
                 }

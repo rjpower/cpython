@@ -1954,12 +1954,18 @@ odictiter_iternext_lock_held(odictiterobject *di)
         /* not in use so we can reuse it
          * (the common case during iteration) */
         Py_INCREF(tuple);
-        _PyTuple_ReplaceTakeValue(tuple, 0, PyValue_PrepareOwned(key));
-        _PyTuple_ReplaceTakeValue(tuple, 1, value_v);
+        PyValue old_key = _PyTuple_CAST(tuple)->ob_item[0];
+        PyValue old_val = _PyTuple_CAST(tuple)->ob_item[1];
+        _PyTuple_CAST(tuple)->ob_item[0] = PyValue_PrepareOwned(key);
+        _PyTuple_CAST(tuple)->ob_item[1] = value_v;
+        _PyValue_CheckHome(_PyTuple_CAST(tuple)->ob_item[0]);
+        _PyValue_CheckHome(_PyTuple_CAST(tuple)->ob_item[1]);
         // bpo-42536: The GC may have untracked this result tuple. Since we're
-        // recycling it, make sure it's tracked again:
-        _PyTuple_Recycle(tuple);
-        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+        // recycling it, make sure it's tracked again before draining displaced
+        // items (keeping old_val alive while old_key's finalizer runs):
+        _PyTuple_RecycleAfterFill(tuple);
+        _PyValue_XCloseDraining(old_key);
+        _PyValue_XCloseDraining(old_val);
     }
     else {
         tuple = _PyTuple_FromPairTakeValue(PyValue_PrepareOwned(key), value_v);

@@ -13,6 +13,7 @@
 #include "pycore_bytesobject.h"   // _PyBytes_RepeatBuffer
 #include "pycore_call.h"          // _PyObject_CallMethod()
 #include "pycore_ceval.h"         // _PyEval_GetBuiltin()
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_floatobject.h"   // _PY_FLOAT_BIG_ENDIAN
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long_value.h"   // _PyValue_AsLong()
@@ -1247,7 +1248,7 @@ array_iter_extend(arrayobject *self, PyObject *bb)
             break;
         }
         int res = ins1(self, Py_SIZE(self), PyValue_Borrow(next.value));
-        PyValue_CLOSE(next.value);
+        _PyValue_XCloseDraining(next.value);
         if (res != 0) {
             Py_DECREF(it);
             return -1;

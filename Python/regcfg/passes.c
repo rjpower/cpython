@@ -323,17 +323,12 @@ store_elim_find_def(const _PyRegCfg *cfg, int region_start, int p_idx, int v)
 
 /* Whether op's temporary inputs cannot trigger a Python finalizer after
  * frame.Publish writes op->dst: either op is in rop_check.py's statically
- * verified STORE_ELIM_RETIRE_SAFE_OPCODES set (Add, Binary, GetItem, GetAttr
- * close all finalizer-capable spent temporaries before publishing dst across
- * every arm; Build.Tuple, Build.List, and ForIter never retire a spent operand
- * at a value-publishing frame.Publish), pops no inputs, or every consumed
- * input is a local/cell/freevar, PUSH_NULL, or a code-pinned constant.
- *
- * Call-shaped ops whose callable/self slots come from GlobalRead, CellRead,
- * GetMethod, or GetAttr are NOT exempted here: __call__ can rebind the global
- * or cell, and @property/__getattr__/PEP 562 can yield a fresh dying callable
- * (rc == 1) whose __del__ runs when Call retires its operands and must observe
- * the old value of op->dst. */
+ * verified STORE_ELIM_RETIRE_SAFE_OPCODES set (Add, Binary, GetItem, GetAttr,
+ * Call, and CallKw close all finalizer-capable spent temporaries before
+ * publishing dst across every arm; Build.Tuple, Build.List, and ForIter never
+ * retire a spent operand at a value-publishing frame.Publish), pops no inputs,
+ * or every consumed input is a local/cell/freevar, PUSH_NULL, or a code-pinned
+ * constant. */
 static int
 store_elim_inputs_safe(const _PyRegCfg *cfg, int region_start,
                        const _PyRegOp *p)
@@ -342,6 +337,8 @@ store_elim_inputs_safe(const _PyRegCfg *cfg, int region_start,
         p->opcode == ROP_OP_Binary_Generic ||
         p->opcode == ROP_OP_GetItem_Generic ||
         p->opcode == ROP_OP_GetAttr_Generic ||
+        p->opcode == ROP_OP_Call_Generic ||
+        p->opcode == ROP_OP_CallKw_Generic ||
         p->opcode == ROP_OP_ForIter_Generic ||
         p->opcode == ROP_OP_Build_Tuple ||
         p->opcode == ROP_OP_Build_List ||

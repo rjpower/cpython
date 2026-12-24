@@ -473,61 +473,18 @@ mj_verify_leaf_meet(MJVerifyLeafDF *df, int32_t tgt, MJVerifyLeafBits edge_val)
     }
 }
 
-/* Precompute which tpl_slots can receive a pointer that aliases Frame.slots. */
-static void
-mj_verify_collect_tpl_frame_aliases(const MJMethod *m, uint64_t alias_mask[2])
-{
-    alias_mask[0] = 0;
-    alias_mask[1] = 0;
-    for (uint32_t bi = 0; bi < m->nblocks; bi++) {
-        const _PyJitIR *mir = m->blocks[bi].ir;
-        if (mir == NULL) {
-            continue;
-        }
-        for (uint32_t k = 0; k < mir->nins; k++) {
-            const _PyJitIns *ti = &mir->ins[k];
-            if (ti->op != _PyJIT_OP_tpl_Store ||
-                ti->imm < 0 || ti->imm >= 128)
-            {
-                continue;
-            }
-            if (ti->nargs < 1) {
-                mj_leaf_bit_set(alias_mask, (int)ti->imm);
-                continue;
-            }
-            _PyJitRef v = _PyJitIR_Operands(mir, ti)[0];
-            if (v >= mir->nins || mir->ins[v].op == _PyJIT_OP_core_Frame ||
-                _PyMethodEffects_PtrMayAliasCurFrameSlots(mir, v))
-            {
-                mj_leaf_bit_set(alias_mask, (int)ti->imm);
-            }
-        }
-    }
-}
-
-/* Refine _PyMethodEffects_RawMemCanWriteFrameSlots() by following a raw store's
- * base address through pointer arithmetic to a trace.TplLoad whose producers
- * are provably disjoint from Frame.slots (e.g. hoisted MemoryView.buf or
- * freshly allocated tuple pointers). */
+/* Walk pointer arithmetic (obj.AddressAt, arith.Add/Sub with a single PTR
+ * operand) from `p` to see if it derives from a trace.TplLoad.  Returns 1 and
+ * writes `*out_tpl` (in [0, 128), or -1 if out of tracked range) when `p`
+ * resolves to a TplLoad; returns 0 otherwise. */
 static int
-mj_verify_raw_mem_may_write_frame_slots(const MJVerifyLeafCache *lc,
-                                        const _PyJitIR *ir,
-                                        const _PyJitIns *ins)
+mj_verify_ptr_base_tpl(const _PyJitIR *ir, _PyJitRef p, int *out_tpl)
 {
-    if (!_PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins)) {
-        return 0;
-    }
-    if (lc == NULL || lc->built != 1 || ir == NULL || ins->nargs < 1) {
-        return 1;
-    }
-    _PyJitRef p = _PyJitIR_Operands(ir, ins)[0];
     for (int depth = 0; depth < 8 && p < ir->nins; depth++) {
         const _PyJitIns *pi = &ir->ins[p];
         if (pi->op == _PyJIT_OP_tpl_Load) {
-            if (pi->imm < 0 || pi->imm >= 128) {
-                return 1;
-            }
-            return mj_leaf_bit_get(lc->tpl_alias_frame, (int)pi->imm);
+            *out_tpl = (pi->imm >= 0 && pi->imm < 128) ? (int)pi->imm : -1;
+            return 1;
         }
         if (pi->op == _PyJIT_OP_obj_AddressAt && pi->nargs >= 1) {
             p = _PyJitIR_Operands(ir, pi)[0];
@@ -549,6 +506,86 @@ mj_verify_raw_mem_may_write_frame_slots(const MJVerifyLeafCache *lc,
             }
         }
         break;
+    }
+    return 0;
+}
+
+/* Precompute which tpl_slots can transitively receive a pointer that aliases
+ * Frame.slots (including multi-hop TplStore -> TplLoad -> AddressAt -> TplStore
+ * chains such as LICM-hoisted BufferLeaseView.buf spilled into per-format store
+ * blocks). */
+static void
+mj_verify_collect_tpl_frame_aliases(const MJMethod *m, uint64_t alias_mask[2])
+{
+    alias_mask[0] = 0;
+    alias_mask[1] = 0;
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        for (uint32_t bi = 0; bi < m->nblocks; bi++) {
+            const _PyJitIR *mir = m->blocks[bi].ir;
+            if (mir == NULL) {
+                continue;
+            }
+            for (uint32_t k = 0; k < mir->nins; k++) {
+                const _PyJitIns *ti = &mir->ins[k];
+                if (ti->op != _PyJIT_OP_tpl_Store ||
+                    ti->imm < 0 || ti->imm >= 128)
+                {
+                    continue;
+                }
+                int dst = (int)ti->imm;
+                if (mj_leaf_bit_get(alias_mask, dst)) {
+                    continue;
+                }
+                int aliases = 0;
+                if (ti->nargs < 1) {
+                    aliases = 1;
+                }
+                else {
+                    _PyJitRef v = _PyJitIR_Operands(mir, ti)[0];
+                    int src_tpl = -1;
+                    if (v < mir->nins &&
+                        mj_verify_ptr_base_tpl(mir, v, &src_tpl))
+                    {
+                        if (src_tpl < 0 || mj_leaf_bit_get(alias_mask, src_tpl)) {
+                            aliases = 1;
+                        }
+                    }
+                    else if (v >= mir->nins ||
+                             mir->ins[v].op == _PyJIT_OP_core_Frame ||
+                             _PyMethodEffects_PtrMayAliasCurFrameSlots(mir, v))
+                    {
+                        aliases = 1;
+                    }
+                }
+                if (aliases) {
+                    mj_leaf_bit_set(alias_mask, dst);
+                    changed = 1;
+                }
+            }
+        }
+    }
+}
+
+/* Refine _PyMethodEffects_RawMemCanWriteFrameSlots() by following a raw store's
+ * base address through pointer arithmetic to a trace.TplLoad whose producers
+ * are provably disjoint from Frame.slots (e.g. hoisted MemoryView.buf,
+ * BufferLeaseView.buf, or freshly allocated tuple pointers). */
+static int
+mj_verify_raw_mem_may_write_frame_slots(const MJVerifyLeafCache *lc,
+                                        const _PyJitIR *ir,
+                                        const _PyJitIns *ins)
+{
+    if (!_PyMethodEffects_RawMemCanWriteFrameSlots(ir, ins)) {
+        return 0;
+    }
+    if (lc == NULL || lc->built != 1 || ir == NULL || ins->nargs < 1) {
+        return 1;
+    }
+    int src_tpl = -1;
+    if (mj_verify_ptr_base_tpl(ir, _PyJitIR_Operands(ir, ins)[0], &src_tpl)) {
+        return (src_tpl < 0) ? 1 : mj_leaf_bit_get(lc->tpl_alias_frame, src_tpl);
     }
     return 1;
 }

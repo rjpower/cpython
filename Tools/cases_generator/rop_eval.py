@@ -944,6 +944,40 @@ class Interpreter:
                         moved.add(src)
         spent: dict[str, int] = {}
         olds: dict[str, int] = {}
+        if any(d.kind is DebtKind.spent and d.subject in ws.args for d in s.debts):
+            for d in s.debts:
+                if d.kind is not DebtKind.spent:
+                    continue
+                if d.subject in ws.args:
+                    owners = []
+                    for slot, local in ws.args[d.subject]:
+                        if not local:
+                            owners.append(ws.slots[slot])
+                            ws.slots[slot] = 0
+                    for w in reversed(owners):
+                        close(cx, w, self.dealloc)
+                elif d.subject not in ws.spans:
+                    if d.subject not in ws.homes:
+                        raise NotModelled(f"{self.arm.name}: spent {d.subject}")
+                    if d.subject not in self.acquired and not self.is_local(d.subject):
+                        i = ws.homes[d.subject]
+                        w, ws.slots[i] = ws.slots[i], 0
+                        close(cx, w, self.dealloc)
+            for d in s.debts:
+                if d.kind is DebtKind.old:
+                    if d.subject not in ws.homes:
+                        raise NotModelled(f"{self.arm.name}: old {d.subject}")
+                    olds[d.subject] = ws.slots[ws.homes[d.subject]]
+            values = [(b.target, 0 if isinstance(b.value, Null) else self.eval(b.value))
+                      for b in s.bindings if not b.vector]
+            for target, v in values:
+                ws.slots[ws.homes[target]] = v
+            for d in s.debts:
+                if d.kind is DebtKind.owned:
+                    close(cx, self.env[d.subject], self.dealloc)
+                elif d.kind is DebtKind.old and not self.vacant(d.subject):
+                    close(cx, olds[d.subject], self.dealloc)
+            return
         for d in s.debts:
             if d.subject in ws.spans or d.subject in ws.args:
                 continue

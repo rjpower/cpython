@@ -3670,6 +3670,31 @@ mj_licm_emit_dag_node(MJBlockEmit *be, const MJLicmDag *dag, int16_t ni,
     return out;
 }
 
+/* Return the bail target for any guard emitted inside `chain_bid` (after
+ * BufferLeaseAcquire2D when `hoist_lease != 0`).  Lazily creates a single
+ * shared BufferLeaseRelease trampoline so no post-acquire preheader guard can
+ * ever bail straight to `bail_bid` and leak `_PyRop_ActiveBufferLease`. */
+static int32_t
+mj_licm_post_lease_bail(MJMethod *m, int hoist_lease, int32_t bail_bid,
+                        uint32_t seal_vm, int32_t *post_bail)
+{
+#ifndef Py_GIL_DISABLED
+    if (hoist_lease) {
+        if (*post_bail < 0) {
+            *post_bail = mj_licm_emit_lease_release_block(
+                m, bail_bid, 1, seal_vm);
+        }
+        return *post_bail;
+    }
+#else
+    (void)m;
+    (void)hoist_lease;
+    (void)seal_vm;
+    (void)post_bail;
+#endif
+    return bail_bid;
+}
+
 static int
 mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
                        uint8_t lmh, uint64_t noobj_guard_slots,
@@ -3757,7 +3782,7 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
 
     MJBlockEmit *cbe_ptr = &pbe;
     MJBlockEmit post_be;
-    int32_t mv2d_bail = bail_bid;
+    int32_t post_bail = -1;
 #ifndef Py_GIL_DISABLED
     if (hoist_lease) {
         _PyJitRef obj_v = _PyMethodJit_BeLoadHome(&pbe, lease_slot);
@@ -3767,30 +3792,16 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
 
         _PyMethodJit_BeInit(&post_be, m, chain_bid, (uint32_t)m->blocks[h].py_word,
                             MJ_FRAME_LIVE, NULL);
-        int32_t post_bail = -1;
         for (int fi = 0; fi < nfguards; fi++) {
             if (fguards[fi].slot < 0) {
-                if (post_bail < 0) {
-                    post_bail = mj_licm_emit_lease_release_block(
-                        m, bail_bid, 1, seal_vm);
-                    if (post_bail < 0) {
-                        return -1;
-                    }
-                }
-                if (mj_licm_emit_field_guard(&post_be, &fguards[fi], post_bail) < 0) {
+                int32_t gb = mj_licm_post_lease_bail(
+                    m, 1, bail_bid, seal_vm, &post_bail);
+                if (gb < 0 ||
+                    mj_licm_emit_field_guard(&post_be, &fguards[fi], gb) < 0)
+                {
                     return -1;
                 }
             }
-        }
-        if (mv2d->nmvs > 0) {
-            if (post_bail < 0) {
-                post_bail = mj_licm_emit_lease_release_block(
-                    m, bail_bid, 1, seal_vm);
-                if (post_bail < 0) {
-                    return -1;
-                }
-            }
-            mv2d_bail = post_bail;
         }
         cbe_ptr = &post_be;
     }
@@ -3802,7 +3813,10 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
      * blocks before fguard erasure and chain discovery so instruction indices
      * stay exact and eliminated MemoryView loads consume zero extra tpl slots. */
     if (mv2d->nmvs > 0) {
-        if (mj_licm_emit_mv2d_preheader(m, cbe_ptr, hf, hoist_f,
+        int32_t mv2d_bail = mj_licm_post_lease_bail(
+            m, hoist_lease, bail_bid, seal_vm, &post_bail);
+        if (mv2d_bail < 0 ||
+            mj_licm_emit_mv2d_preheader(m, cbe_ptr, hf, hoist_f,
                                         mv2d, mv2d_bail) < 0)
         {
             return -1;
@@ -3827,6 +3841,11 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
         num_guarded_ref[i] = _PyJIT_NO_REF;
     }
     if (dag->used_num_slots != 0) {
+        int32_t num_bail = mj_licm_post_lease_bail(
+            m, hoist_lease, bail_bid, seal_vm, &post_bail);
+        if (num_bail < 0) {
+            return -1;
+        }
         _PyJitRef zero_f = _PyMethodJit_BeConst(
             cbe_ptr, _PyJIT_REP_WORD,
             (int64_t)_PyValue_Word(PyValue_FromDoubleNotNaN(0.0)));
@@ -3838,7 +3857,7 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
             _PyJitRef is_num = _PyMethodJit_BeEmitBinop(
                 cbe_ptr, _PyJIT_OP_val_FloatOperands, _PyJIT_REP_BOOL,
                 lv, zero_f);
-            if (_PyMethodJit_BeEmitGuard(cbe_ptr, is_num, mv2d_bail) < 0) {
+            if (_PyMethodJit_BeEmitGuard(cbe_ptr, is_num, num_bail) < 0) {
                 return -1;
             }
             num_guarded_ref[nsl] = lv;
@@ -3861,6 +3880,14 @@ mj_licm_emit_preheader(MJMethod *m, const MJLicmLoopInfo *li, uint64_t lws,
     if (m->failed) {
         return -1;
     }
+#if !defined(Py_GIL_DISABLED) && !defined(NDEBUG)
+    if (hoist_lease) {
+        const MJBlock *cb = &m->blocks[chain_bid];
+        for (uint16_t gi = 0; gi < cb->nguards; gi++) {
+            assert(post_bail >= 0 && cb->guard_targets[gi] == post_bail);
+        }
+    }
+#endif
     mj_cfg_set_jump(m, chain_bid, (int32_t)h);
     *out_ph_bid = ph_bid;
     return 0;

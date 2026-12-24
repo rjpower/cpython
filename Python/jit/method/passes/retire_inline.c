@@ -284,7 +284,7 @@ mj_try_inline_retire_block(MJMethod *m, const MJDomTree *dt,
         return -1;
     }
     b = &m->blocks[bi];
-    mj_erase_ins(b->ir, (uint32_t)rf_k);
+    mj_blk_erase_ins(b, (uint32_t)rf_k);
     mj_cfg_set_succ(m, (int32_t)bi, 0, hot_bid);
     int used_exact_tp = 0;
     int r = mj_emit_inline_retire_blocks(

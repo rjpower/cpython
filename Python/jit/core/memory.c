@@ -26,10 +26,11 @@
 #define JIT_PROT_RW   (_PyJIT_OS_PROT_READ | _PyJIT_OS_PROT_WRITE)
 #define JIT_PROT_RX   (_PyJIT_OS_PROT_READ | _PyJIT_OS_PROT_EXEC)
 
-// Transparent huge page granularity (2 MiB) and minimum live pages in a 2 MiB
-// chunk before promoting it to a unified 2 MiB THP mapping.
+// Transparent huge page granularity (2 MiB) and minimum live hot pages in a
+// 2 MiB chunk (64 * 4 KiB = 256 KiB) before promoting it to a unified 2 MiB
+// THP mapping.  Cold chunks stay on 4 KiB pages to avoid 2 MiB THP RSS bloat.
 #define THP_CHUNK_SIZE ((size_t)2 << 20)
-#define THP_MIN_PAGES 4
+#define THP_MIN_PAGES 64
 // Start cold code chunks near hot chunks (32 MiB away instead of 512 MiB) so
 // hot+cold code share nearby page-table levels and each cold chunk promotes
 // to 2 MiB THP.  Reserve the top chunks for permanently-RW cold data pages
@@ -129,6 +130,7 @@ static struct {
     size_t cold_pages_in_use;
     size_t hot_bytes_in_use;
     size_t cold_bytes_in_use;
+    uint64_t seal_os_ns;          // cumulative OS seal/mprotect/madvise time
     JitSlab **slab_table;         // open-addressed hash table keyed by page_idx
     size_t slab_table_cap;        // power of 2, or 0
     size_t nslabs;
@@ -299,12 +301,12 @@ chunk_base_ptr(size_t c)
     return memory.base + c * THP_CHUNK_SIZE;
 }
 
-/* Promote a code-only 2 MiB chunk (hot or cold) to a unified RX THP mapping
-   once it holds at least THP_MIN_PAGES live pages and has zero currently-
-   writable pages and zero permanently-RW data pages.  Promoting cold-code
-   chunks eliminates 4 KiB iTLB fragmentation and per-page mprotect VMA splits
-   while keeping permanently-RW _PyTrace_SlotAlloc pages isolated in dedicated
-   non-THP data chunks at the top of the reservation. */
+/* Promote a hot-code-only 2 MiB chunk to a unified RX THP mapping once it
+   holds at least THP_MIN_PAGES (256 KiB) live hot pages and has zero
+   currently-writable, cold, or permanently-RW data pages.  Keeping cold chunks
+   and tiny (<256 KiB) workloads on 4 KiB pages avoids 2 MiB THP RSS waste
+   while large hot code working sets still get 2 MiB iTLB coverage via
+   asynchronous MADV_HUGEPAGE. */
 static void
 chunk_try_promote(size_t c)
 {
@@ -313,7 +315,7 @@ chunk_try_promote(size_t c)
     }
     JitChunk *chunk = &memory.chunks[c];
     if (chunk->is_thp || chunk->rw_pages != 0 || chunk->data_pages != 0 ||
-        chunk->live_pages < THP_MIN_PAGES)
+        chunk->cold_pages != 0 || chunk->hot_pages < THP_MIN_PAGES)
     {
         return;
     }
@@ -387,7 +389,8 @@ chunk_page_allowed(size_t page_idx, ChunkFilter filter)
     case CHUNK_FILTER_DATA_CLEAN:
         return chunk->slab_pages == 0 && chunk->hot_pages == 0 && !chunk->is_thp;
     case CHUNK_FILTER_DATA_NO_THP:
-        return !chunk->is_thp;
+        return !chunk->is_thp && chunk->slab_pages == 0 &&
+               chunk->hot_pages == 0 && chunk->cold_pages == chunk->data_pages;
     case CHUNK_FILTER_ANY:
         return 1;
     }
@@ -1216,6 +1219,8 @@ _PyJitMemory_Alloc(size_t size, _PyJitMemPool pool, _PyJitCode *code)
 int
 _PyJitMemory_Seal(const _PyJitCode *code)
 {
+    PyTime_t seal_t0 = 0;
+    (void)PyTime_MonotonicRaw(&seal_t0);
     PyMutex_Lock(&memory.lock);
     size_t page_size = memory.page_size;
     size_t first = (size_t)(code->start - memory.base) / page_size;
@@ -1282,6 +1287,10 @@ _PyJitMemory_Seal(const _PyJitCode *code)
     if (rc == 0) {
         _PyJitOs_FlushIcache(code->start, code->size);
         _PyJitOs_CodeWriteEnd();
+    }
+    PyTime_t seal_t1 = 0;
+    if (PyTime_MonotonicRaw(&seal_t1) == 0 && seal_t1 > seal_t0) {
+        memory.seal_os_ns += (uint64_t)(seal_t1 - seal_t0);
     }
     PyMutex_Unlock(&memory.lock);
     return rc;
@@ -1901,6 +1910,15 @@ _PyJitMemory_GetStats(_PyJitMemoryStats *stats)
         .page_size = memory.page_size,
     };
     PyMutex_Unlock(&memory.lock);
+}
+
+uint64_t
+_PyJitMemory_SealNs(void)
+{
+    PyMutex_Lock(&memory.lock);
+    uint64_t ns = memory.seal_os_ns;
+    PyMutex_Unlock(&memory.lock);
+    return ns;
 }
 
 int

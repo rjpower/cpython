@@ -3098,16 +3098,14 @@ _Py_call_instrumentation_instruction(PyThreadState *tstate, _PyInterpreterFrame*
     }
     PyInterpreterState *interp = tstate->interp;
     ObserverRedirectState before = observer_redirect_begin(frame);
+    int bc_off = _PyCode_WordOffset(code, offset);
     PyValue args[3] = { PyValue_NULL, _borrowed_word(code),
-                        PyValue_FromInt64(_PyCode_WordOffset(code, offset)) };
-    uint8_t disabled_all = 0xff;
+                        PyValue_FromInt64(bc_off) };
     for (uint8_t rep = 0; rep < reps; rep++) {
         uint8_t tools = instrumentation_data->per_instruction_tools[offset];
         if (tools == 0) {
-            disabled_all = 0;
             break;
         }
-        uint8_t disabled_this_rep = 0;
         while (tools) {
             int tool = most_significant_bit(tools);
             assert(tool >= 0 && tool < 8);
@@ -3126,31 +3124,30 @@ _Py_call_instrumentation_instruction(PyThreadState *tstate, _PyInterpreterFrame*
                 return -1;
             }
             else {
-                /* DISABLE */
-                disabled_this_rep |= (uint8_t)(1 << tool);
-                if (reps == 1) {
-                    PyInterpreterState *interp = tstate->interp;
-                    _PyEval_StopTheWorld(interp);
-                    bool had = location_has_tools(code, offset);
-                    remove_per_instruction_tools(code, offset, 1 << tool);
-                    observation_disabled(code, offset, had);
-                    _PyEval_StartTheWorld(interp);
+                /* DISABLE: clear this tool on every register-IR word lowered
+                 * from the same bytecode offset so multi-word lowerings and
+                 * opt_instr_mask reps stop firing immediately. */
+                _PyEval_StopTheWorld(interp);
+                int code_len = (int)_PyCode_IRSize(code);
+                for (int j = _PyCode_FirstTraceable(code); j < code_len; ) {
+                    int length = _PyCode_InstrLength(code, j);
+                    if (j == offset ||
+                        (bc_off >= 0 &&
+                         _PyIR_HandlerFamily[base_handler(code, j)] != IR_FAMILY_Resume &&
+                         _PyCode_WordOffset(code, j) == bc_off))
+                    {
+                        bool had = location_has_tools(code, j);
+                        remove_per_instruction_tools(code, j, 1 << tool);
+                        observation_disabled(code, j, had);
+                    }
+                    j += length;
                 }
+                _PyEval_StartTheWorld(interp);
             }
-        }
-        if (reps > 1) {
-            disabled_all &= disabled_this_rep;
         }
         if (observer_redirected(frame, before)) {
             break;
         }
-    }
-    if (reps > 1 && disabled_all != 0) {
-        _PyEval_StopTheWorld(interp);
-        bool had = location_has_tools(code, offset);
-        remove_per_instruction_tools(code, offset, disabled_all);
-        observation_disabled(code, offset, had);
-        _PyEval_StartTheWorld(interp);
     }
     observer_redirect_end(frame, before);
     return 0;

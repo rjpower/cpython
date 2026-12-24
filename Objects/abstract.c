@@ -4398,6 +4398,7 @@ PyAIter_Check(PyObject *obj)
 _PyStatusValue
 _PyValue_IterStep(PyObject *it)
 {
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
     PyTypeObject *t = Py_TYPE(it);
     _Py_iternextvaluefunc f = _PyType_VALUE_SLOT(t, iternext);
     if (f != NULL) {

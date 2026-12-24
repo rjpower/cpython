@@ -20,7 +20,8 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
 from rop_check import (ElementRef, arm_elements, operand_tests, refined_lists,
-                       is_span_of_sources, graph_calls)
+                       is_span_of_sources, graph_calls,
+                       proven_finalizer_free_at_publish)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, FRAME_DEPARTED, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (makes_call, Contract, GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, reachable, successors, Build, free_threaded_entry,
@@ -2326,6 +2327,82 @@ class ArmLowerer:
         stored = {b.target: b.value.name for b in s.bindings if b.owners}
         vectors = [b for b in s.bindings if b.vector and not b.owners]
         moved = {b.value.name for b in vectors if not b.dup}
+        if any(d.kind is DebtKind.spent and self.is_vector(d.subject) for d in s.debts):
+            # Call-shaped publish: retire spent argument vector and spent
+            # callable in declared order BEFORE loading old(dst) and writing
+            # dst so operand finalizers observe the pre-call value of dst and
+            # RegCFG StoreElim is sound on Call / CallKw.  A scalar spent
+            # callable statically proven finalizer-free (e.g. call.CalleeBound
+            # or call.CalleeIsType) is still taken before old(dst) and closed
+            # after dst is written so Method-JIT PEA sees no pre-publish close.
+            if stored or vectors:
+                raise Unsupported(f"{self.arm.name}: vector-retiring publish with span bindings")
+            safe_ops = proven_finalizer_free_at_publish(self.arm, self.cur_label or "")
+            post_spent: list[str] = []
+            for d in s.debts:
+                if d.kind is not DebtKind.spent:
+                    continue
+                if self.is_vector(d.subject):
+                    self.escape()
+                    self.emit_spend_args("NULL")
+                elif self.is_span_operand(d.subject):
+                    raise Unsupported(f"{self.arm.name}: vector-retiring publish also spends span {d.subject}")
+                elif d.subject in self.acquired or self.is_local(d.subject) is True:
+                    continue
+                elif facts.uncounted(d.subject):
+                    self.emit_temporary(self.local_flag(d.subject),
+                                        self.home_write(d.subject, "PyValue_NULL"))
+                elif d.subject in safe_ops:
+                    owner = "own_" + cname(d.subject)
+                    if self.is_local(d.subject) is False:
+                        self.declare(owner, "PyValue")
+                        self.emit(f"{owner} = {self.home_take(d.subject)};")
+                    else:
+                        self.declare(owner, "PyValue", "PyValue_NULL")
+                        self.emit_temporary(self.local_flag(d.subject),
+                                            f"{owner} = {self.home_take(d.subject)};")
+                    post_spent.append(owner)
+                elif self.is_local(d.subject) is False:
+                    owner = "own_" + cname(d.subject)
+                    self.declare(owner, "PyValue")
+                    self.emit(f"{owner} = {self.home_take(d.subject)};")
+                    self.escape()
+                    self.emit(f"_PyValue_XCloseDraining({owner});")
+                    self.emit("ROP_MARK_DRAINED();")
+                else:
+                    owner = "own_" + cname(d.subject)
+                    self.declare(owner, "PyValue", "PyValue_NULL")
+                    flag = self.local_flag(d.subject)
+                    self.escape()
+                    self.emit(f"if (!(ir_word & {flag})) {{")
+                    self.emit(f"    {owner} = {self.home_take(d.subject)};")
+                    self.emit(f"    _PyValue_XCloseDraining({owner});")
+                    self.emit("    ROP_MARK_DRAINED();")
+                    self.emit("}")
+            for d in olds:
+                if self.is_vacant(d.subject):
+                    self.emit(f"assert(PyValue_IsNull(*{self.home(d.subject)}));")
+                    continue
+                self.declare("old_" + cname(d.subject), "PyValue")
+                self.emit(f"old_{cname(d.subject)} = {self.home_load(d.subject)};")
+            for b in s.bindings:
+                if b.vector:
+                    continue
+                home = self.home(b.target)
+                if isinstance(b.value, Null):
+                    self.emit(self.home_write(b.target, "PyValue_NULL"))
+                    continue
+                self.emit(self.home_write(b.target, self.expr(b.value)))
+                check = "Temp" if b.target in self.index_parts else "Home"
+                self.emit(f"_PyValue_Check{check}(*{home});")
+            for owner in post_spent:
+                self.close(owner)
+            for d in s.debts:
+                if d.kind is DebtKind.owned:
+                    self.close(self.expr_text(Name(d.subject)))
+                elif d.kind is DebtKind.old and not self.is_vacant(d.subject):
+                    self.close(f"old_{cname(d.subject)}")
+            return
         owners: dict[str, str | None] = {}
         for b in vectors:
             # A vector binding's runtime moves the pairs in order: the

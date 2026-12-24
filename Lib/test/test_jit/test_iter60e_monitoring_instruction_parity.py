@@ -394,9 +394,13 @@ class TestInstructionFastOptParity(_MonitorMixin, unittest.TestCase):
             codes=[pack.__code__],
             local_events=E.INSTRUCTION,
         )
-        self.assertEqual(first, expected)
+        # Returning DISABLE on an E.INSTRUCTION event disables every sibling
+        # register-IR word lowered from the same bytecode offset immediately
+        # (R18-Opus #2), so each distinct bytecode offset fires at most once.
+        expected_unique = list(dict.fromkeys(expected))
+        self.assertEqual(first, expected_unique)
         self.assertEqual(second, [])
-        self.assertEqual(third, expected)
+        self.assertEqual(third, expected_unique)
 
 
 class TestRedirectRaiseFixes(_MonitorMixin, unittest.TestCase):

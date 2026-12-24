@@ -13,6 +13,7 @@
 #include "pycore_code.h"
 #include "pycore_finalizer_queue.h"
 #include "pycore_frame.h"
+#include "pycore_instruments.h"
 #include "pycore_interp_structs.h"
 #include "pycore_interpframe.h"
 #include "pycore_ir.h"
@@ -142,7 +143,7 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    const _PyIRWord *head, PyValueBorrow src_v,
                    PyValue *slots, int nhead, int fixed,
                    int mark_disturbed, int publish_ip_on_slow,
-                   int known_local)
+                   int known_local, int *out_ran_python)
 {
     int n = (int)IR_A(*head);
     assert(n >= 0 && n <= _PY_ROP_PARK);
@@ -165,11 +166,17 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #endif
     }
     if (items == NULL) {
+        if (out_ran_python != NULL) {
+            *out_ran_python = 1;
+        }
         return mj_unpack_one_slow(tstate, frame, head, src_v, slots, n,
                                   nhead, fixed, mark_disturbed,
                                   publish_ip_on_slow);
     }
     if (!known_local && (head[0] & IR_F_LOCAL_B) == 0) {
+        if (out_ran_python != NULL) {
+            *out_ran_python = 1;
+        }
         PyValue tmp_items[_PY_ROP_PARK];
         for (int k = 0; k < n; k++) {
             tmp_items[k] = PyValue_DUP(items[k]);
@@ -209,6 +216,9 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue o = slots[d];
             slots[d] = PyValue_DUP(items[0]);
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o))) {
+                if (out_ran_python != NULL) {
+                    *out_ran_python = 1;
+                }
                 mj_unpack_one_word_rest(frame, head, items, slots, n,
                                         nhead, fixed, 0, o,
                                         mark_disturbed, publish_ip_on_slow);
@@ -226,6 +236,9 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue o0 = slots[d0];
             slots[d0] = PyValue_DUP(items[k]);
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o0))) {
+                if (out_ran_python != NULL) {
+                    *out_ran_python = 1;
+                }
                 mj_unpack_one_word_rest(frame, head, items, slots, n,
                                         nhead, fixed, k, o0,
                                         mark_disturbed, publish_ip_on_slow);
@@ -234,6 +247,9 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue o1 = slots[d1];
             slots[d1] = PyValue_DUP(items[k + 1]);
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o1))) {
+                if (out_ran_python != NULL) {
+                    *out_ran_python = 1;
+                }
                 mj_unpack_one_word_rest(frame, head, items, slots, n,
                                         nhead, fixed, k + 1, o1,
                                         mark_disturbed, publish_ip_on_slow);
@@ -242,6 +258,9 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue o2 = slots[d2];
             slots[d2] = PyValue_DUP(items[k + 2]);
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o2))) {
+                if (out_ran_python != NULL) {
+                    *out_ran_python = 1;
+                }
                 mj_unpack_one_word_rest(frame, head, items, slots, n,
                                         nhead, fixed, k + 2, o2,
                                         mark_disturbed, publish_ip_on_slow);
@@ -250,6 +269,9 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue o3 = slots[d3];
             slots[d3] = PyValue_DUP(items[k + 3]);
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o3))) {
+                if (out_ran_python != NULL) {
+                    *out_ran_python = 1;
+                }
                 mj_unpack_one_word_rest(frame, head, items, slots, n,
                                         nhead, fixed, k + 3, o3,
                                         mark_disturbed, publish_ip_on_slow);
@@ -264,6 +286,9 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValue o = slots[d];
                 slots[d] = PyValue_DUP(items[k]);
                 if (Py_UNLIKELY(_PyValue_DropNoDealloc(o))) {
+                    if (out_ran_python != NULL) {
+                        *out_ran_python = 1;
+                    }
                     mj_unpack_one_word_rest(frame, head, items, slots, n,
                                             nhead, fixed, k, o,
                                             mark_disturbed, publish_ip_on_slow);
@@ -278,12 +303,50 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
             PyValue o = slots[dst];
             slots[dst] = PyValue_DUP(items[k]);
             if (Py_UNLIKELY(_PyValue_DropNoDealloc(o))) {
+                if (out_ran_python != NULL) {
+                    *out_ran_python = 1;
+                }
                 mj_unpack_one_word_rest(frame, head, items, slots, n,
                                         nhead, fixed, k, o,
                                         mark_disturbed, publish_ip_on_slow);
                 return 0;
             }
         }
+    }
+    return 0;
+}
+
+/* Check whether monitoring, f_trace, or JIT retirement became active during
+ * a coalesced unpack run word; if instrumentation is stale, re-instrument the
+ * code object first so _PyObserver_FenceRequired and _PyEval_JitInterpret see
+ * up-to-date observed state. Returns 1 to divert, 0 to continue, -1 on error. */
+static Py_NO_INLINE int
+mj_unpack_check_divert(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    PyCodeObject *code = exec->code;
+#ifdef Py_GIL_DISABLED
+    int check_inst = 1;
+#else
+    int check_inst = (tstate->tracing == 0);
+#endif
+    if (check_inst) {
+        uintptr_t global_ver =
+            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker)
+            & ~_PY_EVAL_EVENTS_MASK;
+        uintptr_t code_ver =
+            FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(code->_co_instrumentation_version)
+            & ~_PyCode_OBSERVED_MARK;
+        if (Py_UNLIKELY(global_ver != code_ver)) {
+            if (_Py_Instrument(code, tstate->interp)) {
+                return -1;
+            }
+        }
+    }
+    if (_PyObserver_FenceRequired(tstate, frame) ||
+        exec->jit_entries == NULL)
+    {
+        return 1;
     }
     return 0;
 }
@@ -299,7 +362,7 @@ mj_unpack_compact_impl(PyValueBorrow src_v, int mark_disturbed)
     int nhead = _PyIR_SpanHeadElements(fmt);
     int fixed = fmt->fixed_words;
     if (mj_unpack_one_word(tstate, frame, head, src_v, slots,
-                           nhead, fixed, mark_disturbed, 0, 0) < 0)
+                           nhead, fixed, mark_disturbed, 0, 0, NULL) < 0)
     {
         return PyValue_NULL;
     }
@@ -313,6 +376,11 @@ mj_unpack_compact_impl(PyValueBorrow src_v, int mark_disturbed)
     return PyValue_None;
 }
 
+/* Execute a coalesced run of `count` consecutive local-destination Unpack
+ * words. Returns PyValue_None when all words complete in JIT mode, PyValue_True
+ * when observation/diversion became active (leaving frame->instr_ptr at the
+ * completed word and frame->return_pc at the next word for MJ_TERM_EXIT_REDIRECT),
+ * or PyValue_NULL on exception (with frame->instr_ptr at the failing word). */
 static inline Py_ALWAYS_INLINE PyValue
 mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
 {
@@ -327,9 +395,11 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
     for (Py_ssize_t r = 0; r < count; r++) {
         int n = (int)IR_A(*head);
         int src_slot = (int)IR_B(*head);
+        int ran_python = 0;
         if (mj_unpack_one_word(tstate, frame, head,
                                PyValue_Borrow(slots[src_slot]), slots,
-                               nhead, fixed, mark_disturbed, 1, 1) < 0)
+                               nhead, fixed, mark_disturbed, 1, 1,
+                               &ran_python) < 0)
         {
             return PyValue_NULL;
         }
@@ -337,6 +407,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
          * displaced values' __del__ executes strictly before the next unpack
          * reads its source (matching per-word interpreter drain semantics). */
         if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
+            ran_python = 1;
             frame->instr_ptr = (_PyInstr *)head;
 #ifdef Py_GIL_DISABLED
             _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
@@ -346,7 +417,35 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
             _PyFinalizerQueue_Drain(tstate);
         }
         int extra = n > nhead ? ((n - nhead + 3) >> 2) : 0;
-        head += (size_t)(1 + fixed + extra);
+        const _PyIRWord *next_head = head + (size_t)(1 + fixed + extra);
+#ifdef Py_GIL_DISABLED
+        int check_divert = 1;
+#else
+        int check_divert = ran_python;
+#endif
+        if (Py_UNLIKELY(check_divert)) {
+            int div = mj_unpack_check_divert(tstate, frame);
+            if (div < 0) {
+                frame->instr_ptr = (_PyInstr *)head;
+                return PyValue_NULL;
+            }
+            if (div > 0) {
+                if (frame->return_pc == &_PyEval_SwitchWord) {
+                    _PyEval_SwitchDrop(tstate, frame);
+                }
+                frame->instr_ptr = (_PyInstr *)head;
+                frame->return_pc = (_PyInstr *)next_head;
+                if (mark_disturbed) {
+#ifdef Py_GIL_DISABLED
+                    _Py_atomic_or_uint8(&frame->flags, _PyFRAME_F_DISTURBED);
+#else
+                    frame->flags |= _PyFRAME_F_DISTURBED;
+#endif
+                }
+                return PyValue_True;
+            }
+        }
+        head = next_head;
     }
     if (mark_disturbed) {
 #ifdef Py_GIL_DISABLED

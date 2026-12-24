@@ -169,8 +169,7 @@ mj_dom_make_fc_tentative(MJDomFacts *f, uint64_t ro_slots)
         }
         MJSlotObjFact o = f->obj[i];
         o.shape = 0;
-        if (o.exact_tp != NULL &&
-            (((const PyTypeObject *)o.exact_tp)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (o.exact_tp != NULL && !_PyMethodOpt_TypeIsImmutableClass(o.exact_tp)) {
             o.exact_tp = NULL;
         }
         if (o.exact_tp != NULL &&
@@ -370,7 +369,7 @@ _PyMethodOpt_DomImmediateWordFacts(int64_t bits, const void **out_tp)
             PyTypeObject *tp = Py_TYPE(o);
             _PyJitFactSet fs = _PyJit_Facts[_PyJIT_FACT_OBJECT].implies |
                                _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
-            if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+            if (_PyMethodOpt_TypeIsImmutableClass(tp)) {
                 if (out_tp != NULL) {
                     *out_tp = tp;
                 }
@@ -417,7 +416,7 @@ _PyMethodOpt_DomConstInsFacts(const MJMethod *m, const _PyJitIns *ins,
         PyTypeObject *tp = Py_TYPE(o);
         _PyJitFactSet fs = _PyJit_Facts[_PyJIT_FACT_OBJECT].implies |
                            _PyJIT_FACT_BIT(_PyJIT_FACT_IMMORTAL);
-        if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (_PyMethodOpt_TypeIsImmutableClass(tp)) {
             *out_tp = tp;
             fs |= _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
         }
@@ -427,7 +426,7 @@ _PyMethodOpt_DomConstInsFacts(const MJMethod *m, const _PyJitIns *ins,
         PyObject *o = PyValue_AsKnownObjectBorrow(w);
         PyTypeObject *tp = Py_TYPE(o);
         _PyJitFactSet fs = _PyJit_Facts[_PyJIT_FACT_OBJECT].implies;
-        if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (_PyMethodOpt_TypeIsImmutableClass(tp)) {
             *out_tp = tp;
             fs |= _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
         }
@@ -440,7 +439,7 @@ _PyMethodOpt_DomConstInsFacts(const MJMethod *m, const _PyJitIns *ins,
         PyObject *o = PyValue_AsKnownObjectBorrow(w);
         PyTypeObject *tp = Py_TYPE(o);
         _PyJitFactSet fs = _PyJit_Facts[_PyJIT_FACT_OBJECT].implies;
-        if (!(tp->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (_PyMethodOpt_TypeIsImmutableClass(tp)) {
             *out_tp = tp;
             fs |= _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT);
         }
@@ -468,7 +467,7 @@ _PyMethodOpt_DomFactImplies(uint8_t fact, const void *type, const void **out_tp)
         }
         fs |= _PyJIT_FACT_BIT(_PyJIT_FACT_EXACT) |
               _PyJIT_FACT_BIT(_PyJIT_FACT_PRESENT);
-        if (!(((const PyTypeObject *)type)->tp_flags & Py_TPFLAGS_HEAPTYPE)) {
+        if (_PyMethodOpt_TypeIsImmutableClass(type)) {
             *out_tp = type;
         }
     }

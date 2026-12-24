@@ -164,10 +164,17 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
     }
 
     int32_t ok_bid = next_bid;
+    int32_t run_chk_bid = -1;
+    int32_t run_redir_bid = -1;
     if (run_count > 1) {
         ok_bid = _PyMethodJit_TargetWordBlock(m, run_end_w);
-        if (ok_bid < 0) {
+        run_chk_bid = _PyMethodJit_NewBlock(m, -1, 0);
+        run_redir_bid = _PyMethodJit_NewBlock(m, -1, 1);
+        if (ok_bid < 0 || run_chk_bid < 0 || run_redir_bid < 0) {
             return -1;
+        }
+        if (m->max_tpl_slots < 1) {
+            m->max_tpl_slots = 1;
         }
     }
 
@@ -191,6 +198,8 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         cb->u.cases.call_args[2] = _PyMethodJit_BeConst(
             be, _PyJIT_REP_WORD,
             (int64_t)_PyValue_IntBits((int64_t)run_count));
+        cb->succ[0] = run_chk_bid;
+        cb->u.cases.payload_slot[0] = 0;
     }
     else {
         const void *helper = disturb
@@ -201,13 +210,32 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         cb->u.cases.call_args[0] = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)helper);
         cb->u.cases.call_args[1] = v;
+        cb->succ[0] = ok_bid;
+        cb->u.cases.payload_slot[0] = -1;
     }
-    cb->succ[0] = ok_bid;
     cb->succ[1] = failed_bid;
-    cb->u.cases.payload_slot[0] = -1;
     cb->u.cases.payload_slot[1] = -1;
     cb->u.cases.second_slot[0] = -1;
     cb->u.cases.second_slot[1] = -1;
+
+    if (run_count > 1) {
+        /* UnpackCompactRun returns PyValue_None on full completion and
+         * PyValue_True when monitoring / f_trace / JIT retirement became
+         * active mid-run (with frame->instr_ptr at the completed word and
+         * frame->return_pc at the next word to interpret). */
+        MJBlockEmit cbe;
+        _PyMethodJit_BeInit(&cbe, m, run_chk_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
+        _PyJitRef res = mj_load_tpl(&cbe, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
+        _PyJitRef is_done = _PyMethodJit_BeEmitUnary(
+            &cbe, _PyJIT_OP_val_OwnerIsNone, _PyJIT_REP_BOOL, res);
+        if (_PyMethodJit_BeEmitGuard(&cbe, is_done, run_redir_bid) < 0) {
+            return -1;
+        }
+        be_block(&cbe)->term = MJ_TERM_JUMP;
+        be_block(&cbe)->succ[0] = ok_bid;
+
+        m->blocks[run_redir_bid].term = MJ_TERM_EXIT_REDIRECT;
+    }
 
     MJBlock *fb_blk = &m->blocks[failed_bid];
     fb_blk->term = MJ_TERM_EXIT_RAISE;

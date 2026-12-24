@@ -1145,7 +1145,8 @@ mj_pea_retire_tgt_drain_info(const MJMethod *m, int32_t orig_tgt,
 
 static int32_t
 mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
-                            const uint16_t *tpl_slots, int32_t extra_tpl,
+                            const uint16_t *tpl_slots,
+                            const uint8_t *retire_order, int32_t extra_tpl,
                             uint8_t loc_kind, int16_t loc_idx,
                             int32_t orig_tgt, int32_t parent_bid)
 {
@@ -1177,26 +1178,27 @@ mj_pea_emit_close_only_stub(MJMethod *m, int n, uint8_t live_mask,
             }
         }
     }
-    for (int i = n - 1; i >= 0; i--) {
+    /* Close all live elements of the virtual object non-draining in exact
+     * tp_dealloc order (canonical clear_slots/inline order when retire_order
+     * is provided for instances; reverse index order for tuples/lists), then
+     * drain finalizers once after the virtual object finishes closing. */
+    for (int step = 0; step < n; step++) {
+        int i = (retire_order != NULL) ? (int)retire_order[step]
+                                       : (n - 1 - step);
         if (!(live_mask & (1u << i))) continue;
         _PyJitRef v = _PyMethodJit_BeLoadTpl(&cbe, tpl_slots[i], _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreTpl(&cbe, tpl_slots[i], zero_w);
-        if (has_drain) {
-            _PyMethodJit_BeClose(&cbe, v);
-        }
-        else {
-            _PyMethodJit_BeCloseEx(&cbe, v, 1);
-        }
+        _PyMethodJit_BeCloseEx(&cbe, v, 1);
     }
     if (extra_tpl >= 0) {
         _PyJitRef ev = _PyMethodJit_BeLoadTpl(&cbe, (uint16_t)extra_tpl, _PyJIT_REP_WORD);
         _PyMethodJit_BeStoreTpl(&cbe, (uint16_t)extra_tpl, zero_w);
-        if (has_drain) {
-            _PyMethodJit_BeClose(&cbe, ev);
-        }
-        else {
-            _PyMethodJit_BeCloseEx(&cbe, ev, 1);
-        }
+        _PyMethodJit_BeCloseEx(&cbe, ev, 1);
+    }
+    if (has_drain) {
+        _PyJitRef ts = _PyMethodJit_BeThread(&cbe);
+        (void)_PyMethodJit_BeEmitOp(&cbe, _PyJIT_OP_frame_DrainFinalizers,
+                                    _PyJIT_REP_NONE, 0, 0, &ts, 1);
     }
     mj_cfg_set_jump(m, bid, orig_tgt);
     return m->failed ? -1 : bid;
@@ -5423,7 +5425,7 @@ mj_pea_tuple_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
                : m->blocks[ge->bid].guard_targets[ge->guard_idx]);
         if (ge->close_only) {
             int32_t stub = mj_pea_emit_close_only_stub(
-                m, ctx->n, (uint8_t)((1u << ctx->n) - 1u), elem_tpl, -1,
+                m, ctx->n, (uint8_t)((1u << ctx->n) - 1u), elem_tpl, NULL, -1,
                 ge->loc_kind, ge->loc_idx, orig_tgt, (int32_t)ge->bid);
             if (stub < 0) return -1;
             mj_pea_patch_exit_edge(m, ge, stub);
@@ -6001,7 +6003,7 @@ mj_pea_list_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *elem_tpl,
         int32_t orig_tgt = ge->exit_tgt;
         if (ge->close_only) {
             int32_t cbid = mj_pea_emit_close_only_stub(
-                m, ctx->n, all_mask, elem_tpl, -1,
+                m, ctx->n, all_mask, elem_tpl, NULL, -1,
                 ge->loc_kind, ge->loc_idx, orig_tgt, (int32_t)ge->bid);
             if (cbid < 0) return -1;
             mj_pea_patch_exit_edge(m, ge, cbid);
@@ -6543,7 +6545,8 @@ mj_pea_inst_parse_init(MJPeaCtx *ctx, uint32_t prod_bid)
 
 static int32_t
 mj_pea_inst_make_mat_oom_tgt(MJMethod *m, int32_t mat_bid, int k_slots,
-                             const uint16_t *attr_tpl, uint16_t cls_tpl)
+                             const uint16_t *attr_tpl,
+                             const uint8_t *retire_order, uint16_t cls_tpl)
 {
     int32_t cloned = mj_pea_clone_block(m, (uint32_t)mat_bid);
     if (cloned < 0) return -1;
@@ -6554,7 +6557,7 @@ mj_pea_inst_make_mat_oom_tgt(MJMethod *m, int32_t mat_bid, int k_slots,
     if (oom_md == NULL) return -1;
     cb->u.materialize.desc = oom_md;
     return mj_pea_emit_close_only_stub(
-        m, k_slots, (uint8_t)((1u << k_slots) - 1u), attr_tpl,
+        m, k_slots, (uint8_t)((1u << k_slots) - 1u), attr_tpl, retire_order,
         (int32_t)cls_tpl, MJ_PEA_LOC_NONE, -1, cloned, cloned);
 }
 
@@ -6609,7 +6612,7 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
         int32_t orig_tgt = ge->exit_tgt;
         if (ge->close_only) {
             int32_t cbid = mj_pea_emit_close_only_stub(
-                m, ctx->n, ge->filled_mask, attr_tpl,
+                m, ctx->n, ge->filled_mask, attr_tpl, ctx->inst_retire_order,
                 (int32_t)ctx->cls_tpl, ge->loc_kind, ge->loc_idx,
                 orig_tgt, (int32_t)ge->bid);
             if (cbid < 0) return -1;
@@ -6657,13 +6660,14 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
         if (oom_chain_tgt >= 0) {
             exit_oom = mj_pea_emit_close_only_stub(
                 m, ctx->n, (uint8_t)((1u << ctx->n) - 1u), attr_tpl,
-                (int32_t)ctx->cls_tpl, MJ_PEA_LOC_NONE, -1,
-                oom_chain_tgt, (int32_t)ge->bid);
+                ctx->inst_retire_order, (int32_t)ctx->cls_tpl, MJ_PEA_LOC_NONE,
+                -1, oom_chain_tgt, (int32_t)ge->bid);
             if (exit_oom < 0) return -1;
         }
         else if (mat_tgt >= 0) {
             exit_oom = mj_pea_inst_make_mat_oom_tgt(
-                m, mat_tgt, ctx->n, attr_tpl, ctx->cls_tpl);
+                m, mat_tgt, ctx->n, attr_tpl, ctx->inst_retire_order,
+                ctx->cls_tpl);
             if (exit_oom < 0) return -1;
         }
         else {
@@ -6675,8 +6679,8 @@ mj_pea_inst_emit_cold_mat(MJPeaCtx *ctx, const uint16_t *attr_tpl,
                 }
                 oom_bid = mj_pea_emit_close_only_stub(
                     m, ctx->n, (uint8_t)((1u << ctx->n) - 1u), attr_tpl,
-                    (int32_t)ctx->cls_tpl, MJ_PEA_LOC_NONE, -1,
-                    raise_tgt, (int32_t)ctx->init_bid);
+                    ctx->inst_retire_order, (int32_t)ctx->cls_tpl,
+                    MJ_PEA_LOC_NONE, -1, raise_tgt, (int32_t)ctx->init_bid);
                 if (oom_bid < 0) return -1;
             }
             exit_oom = oom_bid;

@@ -92,6 +92,7 @@ extern int _PyMethodPass_FormSwitches(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_MaskFusion(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ForIterIdx(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_Pea(MJMethod *m, MJPassCtx *ctx);
+extern int _PyMethodPea_IsPureAllocFn(const void *fn);
 extern int _PyMethodPass_LowerTuple(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_Stage2Temps(MJMethod *m, MJPassCtx *ctx);
 extern int _PyMethodPass_ForwardSlots(MJMethod *m, MJPassCtx *ctx);

@@ -1347,10 +1347,10 @@ inl_emit_root_vslot_closes(MJInlineCtx *ic, MJBlockEmit *be, _PyJitRef *io_rv,
     if (ic->mat_base_flags & MJ_MAT_F_FN_OWNED) {
         close_tpls[nclose_tpls] = (int16_t)ic->vframe_tpl_base;
         close_vslots[nclose_tpls] = -1;
-        close_may_fin[nclose_tpls] = (uint8_t)(
-            plan->call_kind == MJ_INL_EXACT ||
-            plan->call_kind == MJ_INL_PLAN ||
-            plan->call_kind == MJ_INL_SYNC_CORO);
+        /* Any owned callee function object (including MJ_INL_INIT / BOUND /
+         * ATTR) may have been deleted or replaced by the callee itself, so
+         * dropping its last ref can queue finalizers on defaults/closures. */
+        close_may_fin[nclose_tpls] = 1;
         nclose_tpls++;
     }
     for (int ci = 0; ci < nclose_tpls; ci++) {

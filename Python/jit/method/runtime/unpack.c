@@ -316,12 +316,13 @@ mj_unpack_one_word(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return 0;
 }
 
-/* Check whether monitoring, f_trace, or JIT retirement became active during
- * a coalesced unpack run word; if instrumentation is stale, re-instrument the
- * code object first so _PyObserver_FenceRequired and _PyEval_JitInterpret see
+/* Shared runtime observer-fence check for multi-word C helpers (e.g.
+ * coalesced unpack runs): if instrumentation is stale, re-instrument the code
+ * object first so _PyObserver_FenceRequired and _PyEval_JitInterpret see
  * up-to-date observed state. Returns 1 to divert, 0 to continue, -1 on error. */
-static Py_NO_INLINE int
-mj_unpack_check_divert(PyThreadState *tstate, _PyInterpreterFrame *frame)
+Py_NO_INLINE int
+_PyMethodRuntime_NeedsDiversion(PyThreadState *tstate,
+                                _PyInterpreterFrame *frame)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     PyCodeObject *code = exec->code;
@@ -424,7 +425,7 @@ mj_unpack_compact_run_impl(const PyValue *args, int mark_disturbed)
         int check_divert = ran_python;
 #endif
         if (Py_UNLIKELY(check_divert)) {
-            int div = mj_unpack_check_divert(tstate, frame);
+            int div = _PyMethodRuntime_NeedsDiversion(tstate, frame);
             if (div < 0) {
                 frame->instr_ptr = (_PyInstr *)head;
                 return PyValue_NULL;

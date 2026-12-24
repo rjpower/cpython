@@ -518,6 +518,14 @@ extern int _PyMethodSpecial_ExpandSharedYieldGroup(MJMethod *m,
 
 /* ---- Live-value C runtime helpers (runtime/unpack.c, runtime/viter.c) ---- */
 
+/* Shared runtime observer-fence check for multi-word C helpers: if code
+ * instrumentation is stale relative to tstate->eval_breaker, re-instrument
+ * first so _PyObserver_FenceRequired and _PyEval_JitInterpret see up-to-date
+ * observed state.  Returns 1 to divert to the interpreter, 0 to continue in
+ * JIT mode, or -1 if re-instrumentation raised an exception. */
+extern int _PyMethodRuntime_NeedsDiversion(PyThreadState *tstate,
+                                           _PyInterpreterFrame *frame);
+
 extern PyValue _PyMethodRuntime_UnpackCompactDisturb(PyValueBorrow src_v,
                                                      const PyValue *args,
                                                      Py_ssize_t nargs,

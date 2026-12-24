@@ -734,11 +734,7 @@ mj_ebb_fact_query(const void *ctx, uint8_t fact, const void *type,
             else if (PyValue_IsObject(cv)) {
                 f |= MJ_FACT_OBJECT;
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(cv));
-                /* Match _PyMethodOpt_TypeIsImmutableClass / object_set_class:
-                 * PyModule_Type allows __class__ reassignment to ModuleType
-                 * subclasses (unify with _PyJitType_HasImmutableClass). */
-                if ((tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
-                    !PyType_IsSubtype(tp, &PyModule_Type)) {
+                if (_PyJitType_HasImmutableClass(tp)) {
                     exact_tp = tp;
                 }
             }

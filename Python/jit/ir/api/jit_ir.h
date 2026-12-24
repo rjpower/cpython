@@ -1872,13 +1872,7 @@ _PyJitIR_SetPhiBack(_PyJitIR *ir, uint32_t k, _PyJitRef back)
  * in Objects/typeobject.c: __class__ assignment is rejected whenever oldto
  * has Py_TPFLAGS_IMMUTABLETYPE, except for the PyModule_Type subtype
  * allowlist (e.g. m.__class__ = ModuleSubclass). */
-static inline bool
-_PyJitType_HasImmutableClass(const PyTypeObject *tp)
-{
-    return tp != NULL &&
-           (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
-           !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
-}
+extern bool _PyJitType_HasImmutableClass(const PyTypeObject *tp);
 
 /* Whether trace.Flush instruction k, whose snapshot is s, stores home. */
 static inline int

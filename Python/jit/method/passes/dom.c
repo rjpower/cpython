@@ -205,12 +205,7 @@ _PyMethodOpt_BlockForEachEdge(const MJBlock *b,
 int
 _PyMethodOpt_TypeIsImmutableClass(const void *tp_ptr)
 {
-    if (tp_ptr == NULL) {
-        return 0;
-    }
-    const PyTypeObject *tp = (const PyTypeObject *)tp_ptr;
-    return (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
-           !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
+    return _PyJitType_HasImmutableClass((const PyTypeObject *)tp_ptr) ? 1 : 0;
 }
 
 static inline uint8_t

@@ -966,4 +966,12 @@ _PyJitField_OwnerMatchesType(uint16_t field, const void *exact_tp)
     return 0;
 }
 
+bool
+_PyJitType_HasImmutableClass(const PyTypeObject *tp)
+{
+    return tp != NULL &&
+           (tp->tp_flags & Py_TPFLAGS_IMMUTABLETYPE) != 0 &&
+           !PyType_IsSubtype((PyTypeObject *)tp, &PyModule_Type);
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

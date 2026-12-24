@@ -226,8 +226,8 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         MJBlockEmit cbe;
         _PyMethodJit_BeInit(&cbe, m, run_chk_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
         _PyJitRef res = mj_load_tpl(&cbe, JIT_TPL_SLOT(0), _PyJIT_REP_WORD);
-        _PyJitRef is_done = _PyMethodJit_BeEmitUnary(
-            &cbe, _PyJIT_OP_val_OwnerIsNone, _PyJIT_REP_BOOL, res);
+        _PyJitRef is_done = mj_emit_node(
+            &cbe, _PyJitB_val_OwnerIsNone(res), _PyJIT_REP_BOOL);
         if (_PyMethodJit_BeEmitGuard(&cbe, is_done, run_redir_bid) < 0) {
             return -1;
         }

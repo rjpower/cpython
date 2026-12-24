@@ -326,7 +326,7 @@ _PyJitIR_InsMayReadFrame(const _PyJitIR *ir, const _PyJitIns *ins)
     }
     if (ir != NULL) {
         const _PyJitOpInfo *info = &_PyJit_Ops[op];
-        if (info->reentry == _PyJIT_REENTRY_NONE &&
+        if (_PyJitOp_IsPureNoReentry(info) &&
             (info->effects & ~_PyJIT_EFFECT_reads) == 0 &&
             !info->frame_args && !info->binds_args && !info->dead_frame)
         {
@@ -370,7 +370,7 @@ _PyJitIR_InsMayWriteFrame(const _PyJitIR *ir, const _PyJitIns *ins)
         return 0;
     }
     if (_PyJitOp_IsLinkWriter(op) &&
-        info->reentry == _PyJIT_REENTRY_NONE &&
+        _PyJitOp_IsPureNoReentry(info) &&
         (info->effects & ~_PyJIT_EFFECT_writes) == 0)
     {
         return 0;
@@ -378,7 +378,7 @@ _PyJitIR_InsMayWriteFrame(const _PyJitIR *ir, const _PyJitIns *ins)
     if (op == _PyJIT_OP_own_Close) {
         return _PyJitClose_MayInvokeDealloc(ins);
     }
-    if (info->reentry >= _PyJIT_REENTRY_DRAINS ||
+    if (_PyJitOp_MayRunPython(info) ||
         (info->effects & (_PyJIT_EFFECT_runs_python |
                           _PyJIT_EFFECT_polls |
                           _PyJIT_EFFECT_switches_frame |
@@ -461,7 +461,7 @@ _PyJitIR_InsEffects(const _PyJitIR *ir, const _PyJitIns *ins)
     }
     else {
         out.may_dealloc = (uint8_t)((info->effects & _PyJIT_EFFECT_releases) != 0);
-        out.may_drain = (uint8_t)(info->reentry >= _PyJIT_REENTRY_DRAINS ||
+        out.may_drain = (uint8_t)(_PyJitOp_MayRunPython(info) ||
                                   op == _PyJIT_OP_frame_DrainFinalizers);
     }
 

@@ -1237,8 +1237,8 @@ PyObject *
     result = _PyValue_AsObjectStealAt(res, BOX_SITE_REPR);
     if (result && !PyUnicode_Check(result)) {
         PyErr_Format(PyExc_TypeError,
-                     "%N.__format__() must return a str, not %T",
-                     PyValue_TYPE(obj), result);
+                     "%vT.__format__() must return a str, not %T",
+                     obj, result);
         Py_SETREF(result, NULL);
         goto done;
     }
@@ -2291,17 +2291,17 @@ PyValue
 
     if (!value_long_check(result)) {
         PyErr_Format(PyExc_TypeError,
-                     "%N.__index__() must return an int, not %N",
-                     PyValue_TYPE(item), PyValue_TYPE(result));
+                     "%vT.__index__() must return an int, not %vT",
+                     item, PyValue_Borrow(result));
         PyValue_CLOSE(result);
         return PyValue_NULL;
     }
     /* Issue #17576: warn if 'result' not of exact type int. */
     if (PyErr_WarnFormat(PyExc_DeprecationWarning, 1,
-            "%N.__index__() must return an int, not %N.  "
+            "%vT.__index__() must return an int, not %vT.  "
             "The ability to return an instance of a strict subclass of int "
             "is deprecated, and may be removed in a future version of Python.",
-            PyValue_TYPE(item), PyValue_TYPE(result))) {
+            item, PyValue_Borrow(result))) {
         PyValue_CLOSE(result);
         return PyValue_NULL;
     }
@@ -2445,17 +2445,17 @@ PyValue
 
         if (!value_long_check(result)) {
             PyErr_Format(PyExc_TypeError,
-                         "%N.__int__() must return an int, not %N",
-                         PyValue_TYPE(o), PyValue_TYPE(result));
+                         "%vT.__int__() must return an int, not %vT",
+                         o, PyValue_Borrow(result));
             PyValue_CLOSE(result);
             return PyValue_NULL;
         }
         /* Issue #17576: warn if 'result' not of exact type int. */
         if (PyErr_WarnFormat(PyExc_DeprecationWarning, 1,
-                "%N.__int__() must return an int, not %N.  "
+                "%vT.__int__() must return an int, not %vT.  "
                 "The ability to return an instance of a strict subclass of int "
                 "is deprecated, and may be removed in a future version of Python.",
-                PyValue_TYPE(o), PyValue_TYPE(result))) {
+                o, PyValue_Borrow(result))) {
             PyValue_CLOSE(result);
             return PyValue_NULL;
         }
@@ -2546,17 +2546,17 @@ PyValue
 
         if (!PyType_IsSubtype(PyValue_TYPE(res), &PyFloat_Type)) {
             PyErr_Format(PyExc_TypeError,
-                         "%N.__float__() must return a float, not %N",
-                         PyValue_TYPE(o), PyValue_TYPE(res));
+                         "%vT.__float__() must return a float, not %vT",
+                         o, PyValue_Borrow(res));
             PyValue_CLOSE(res);
             return PyValue_NULL;
         }
         /* Issue #26983: warn if 'res' not of exact type float. */
         if (PyErr_WarnFormat(PyExc_DeprecationWarning, 1,
-                "%N.__float__() must return a float, not %N.  "
+                "%vT.__float__() must return a float, not %vT.  "
                 "The ability to return an instance of a strict subclass of float "
                 "is deprecated, and may be removed in a future version of Python.",
-                PyValue_TYPE(o), PyValue_TYPE(res))) {
+                o, PyValue_Borrow(res))) {
             PyValue_CLOSE(res);
             return PyValue_NULL;
         }

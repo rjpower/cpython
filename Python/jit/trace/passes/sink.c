@@ -1000,7 +1000,7 @@ build_elided_safety(_PyTracePass *p, uint8_t **elided_reach_out, uint8_t **dirty
                 last_any = x + 1;
             }
         }
-        else if (info->reentry >= _PyJIT_REENTRY_DRAINS) {
+        else if (_PyJitOp_MayRunPython(info)) {
             last_reentry = x + 1;
             last_any = x + 1;
         }

@@ -119,7 +119,7 @@ body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
             if (info->lowering != _PyJIT_LOWER_MACHINE) {
                 return 0;
             }
-            if (info->reentry != _PyJIT_REENTRY_NONE) {
+            if (!_PyJitOp_IsPureNoReentry(info)) {
                 return 0;
             }
             if ((info->effects & (_PyJIT_EFFECT_allocates |

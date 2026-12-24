@@ -659,19 +659,13 @@ test_of(int op)
     return _PyJit_Ops[op].ntests ? &_PyJit_Ops[op] : NULL;
 }
 
-static inline int
-reentry(int op)
-{
-    return _PyJit_Ops[op].reentry;
-}
-
 /* Whether a row is followed by after_call (DRAINS, PYTHON): the edges it
  * does not follow, and what comes after it in the word, leave by
  * continuations */
 static inline int
 python_row(int op)
 {
-    return reentry(op) >= _PyJIT_REENTRY_DRAINS;
+    return _PyJitOp_MayRunPython(&_PyJit_Ops[op]);
 }
 
 static inline int

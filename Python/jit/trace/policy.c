@@ -336,7 +336,7 @@ static int
 is_opaque_c_call_op(uint16_t op, const _PyJitOpInfo *info)
 {
     return info->lowering == _PyJIT_LOWER_CALL &&
-           info->reentry == _PyJIT_REENTRY_PYTHON &&
+           _PyJitOp_EntersPythonDirectly(info) &&
            info->dead_frame == 0 &&
            !is_residual_py_call_op(op);
 }
@@ -604,7 +604,7 @@ compute_trace_tier_roi(const _PyTraceLog *log, const _PyJitIR *ir,
         const _PyJitOpInfo *info = &_PyJit_Ops[op];
         if (info->lowering == _PyJIT_LOWER_CALL) {
             b->c_calls++;
-            if (info->reentry == _PyJIT_REENTRY_PYTHON) {
+            if (_PyJitOp_EntersPythonDirectly(info)) {
                 b->python_calls++;
             }
         }

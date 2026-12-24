@@ -14,6 +14,7 @@
 #include "Python.h"
 #include "pycore_jit_memory.h"      // _PY_JIT_SUPPORTED
 #include "pycore_code.h"            // _PyCode_GetExec()
+#include "pycore_finalizer_queue.h" // _PY_FINALIZERS_PENDING_BIT
 #include "pycore_ir.h"              // _PyCode_IR(), IR_HANDLER()
 #include "pycore_lock.h"            // PyMutex
 #include "jit_facts.h"              // _PyJitFacts_Build(), _PyJitFacts_CheckOperands()
@@ -219,7 +220,7 @@ runs_python(const _PyJitIns *ins)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
     return info->lowering == _PyJIT_LOWER_CALL &&
-           info->reentry == _PyJIT_REENTRY_PYTHON;
+           _PyJitOp_EntersPythonDirectly(info);
 }
 
 /* The call word of snapshot s, which names its innermost frame's code, or
@@ -258,7 +259,7 @@ check_window(const _PyJitIR *ir, uint32_t k, char *msg, size_t size)
         }
         return 0;
     }
-    if (_PyJit_Ops[ins->op].reentry != _PyJIT_REENTRY_FRAME || ins->snap == _PyJIT_NO_SNAP) {
+    if (!_PyJitOp_ReadsFrameWindow(&_PyJit_Ops[ins->op]) || ins->snap == _PyJIT_NO_SNAP) {
         return 0;
     }
     const _PyJitSnap *s = &ir->snaps[ins->snap];
@@ -298,6 +299,8 @@ typedef struct {
     uint16_t prev_lframe[_PyJIT_MAX_FRAME_DEPTH + 1];
     _PyJitRef prev_frame[_PyJIT_MAX_FRAME_DEPTH + 1];
     int loaded_top, loaded_limit;
+    int drain_pending;      // 1 after a nodrain close until drained or guarded empty
+    uint32_t drain_set_at;  // instruction index that most recently set drain_pending
 } flush_state;
 
 static void
@@ -423,12 +426,11 @@ verify_frames(flush_state *fs, const _PyJitIR *ir, const _PyJitSnap *s, uint32_t
     for (uint32_t i = 0; i < s->nframes; i++) {
         if (ir->frames[s->frames + i].frame == _PyJIT_NO_REF && i > 0) {
             const _PyJitIns *ins = &ir->ins[at];
-            int r = _PyJit_Ops[ins->op].reentry;
-            if (ins->op == _PyJIT_OP_trace_Flush || r == _PyJIT_REENTRY_PYTHON ||
-                r == _PyJIT_REENTRY_FRAME ||
-                (r == _PyJIT_REENTRY_DRAINS && ins->op != _PyJIT_OP_own_Close)) {
+            const _PyJitOpInfo *info = &_PyJit_Ops[ins->op];
+            if (ins->op == _PyJIT_OP_trace_Flush ||
+                (_PyJitOp_MayTouchFrame(info) && ins->op != _PyJIT_OP_own_Close)) {
                 return fail(msg, size, "%%%u: %s escapes with a virtual frame", at,
-                            _PyJit_Ops[ins->op].name);
+                            info->name);
             }
             if (!fs->loaded_top || !fs->loaded_limit) {
                 return fail(msg, size, "%%%u: a virtual frame before the guards of the "
@@ -805,6 +807,132 @@ guard_proves_present_word(const _PyJitIR *ir, const _PyJitIns *ins, uint32_t k)
     return _PyJIT_NO_REF;
 }
 
+/* ---- Finalizer drain_pending verification helpers ---- */
+
+/* True when ins is a non-draining own.Close (part of an atomic teardown batch). */
+static inline int
+ins_is_nodrain_close(const _PyJitIns *ins)
+{
+    return ins->op == _PyJIT_OP_own_Close &&
+           (ins->imm & _PyJIT_CLOSE_NODRAIN) != 0;
+}
+
+/* True when ins can queue finalizers without draining on the followed path. */
+static int
+ins_sets_drain_pending(const _PyJitIR *ir, const _PyJitIns *ins)
+{
+    if (ins->op == _PyJIT_OP_own_Close) {
+        if ((ins->imm & _PyJIT_CLOSE_NODRAIN) == 0 ||
+            (ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0)
+        {
+            return 0;
+        }
+        _PyJitRef val = _PyJitV_own_Close_in(ir, ins).value;
+        return ir->ins[val].own != _PyJIT_OWN_UNCOUNTED;
+    }
+    switch (ins->op) {
+        case _PyJIT_OP_obj_JoinText:
+        case _PyJIT_OP_own_RetireFailedArgs:
+        case _PyJIT_OP_own_RetireFailedHeld:
+        case _PyJIT_OP_own_RetireFailedHeldEx:
+        case _PyJIT_OP_own_RetireFailedOperand:
+        case _PyJIT_OP_own_RetireFailedCall:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+/* True when guard `ins` at `k` proves (Thread.eval_breaker & mask) == 0 for a
+ * mask testing _PY_FINALIZERS_PENDING_BIT, loaded strictly after `since`. */
+static int
+guard_proves_finalizers_empty(const _PyJitIR *ir, const _PyJitIns *ins,
+                              uint32_t k, uint32_t since)
+{
+    if (ins->op != _PyJIT_OP_core_Guard || ins->nargs != 1) {
+        return 0;
+    }
+    _PyJitRef cond = _PyJitV_core_Guard_in(ir, ins).cond;
+    if (cond >= k) {
+        return 0;
+    }
+    const _PyJitIns *ci = &ir->ins[cond];
+    if (ci->op != _PyJIT_OP_arith_Eq || ci->nargs != 2) {
+        return 0;
+    }
+    _PyJitV_arith_Eq eq = _PyJitV_arith_Eq_in(ir, ci);
+    _PyJitRef and_ref = _PyJIT_NO_REF;
+    if (eq.a < cond && eq.b < cond) {
+        if (ir->ins[eq.b].op == _PyJIT_OP_core_Const &&
+            _PyJitV_core_Const_of(ir, eq.b).value == 0)
+        {
+            and_ref = eq.a;
+        }
+        else if (ir->ins[eq.a].op == _PyJIT_OP_core_Const &&
+                 _PyJitV_core_Const_of(ir, eq.a).value == 0)
+        {
+            and_ref = eq.b;
+        }
+    }
+    if (and_ref == _PyJIT_NO_REF) {
+        return 0;
+    }
+    const _PyJitIns *ai = &ir->ins[and_ref];
+    if (ai->op != _PyJIT_OP_arith_And || ai->nargs != 2) {
+        return 0;
+    }
+    _PyJitV_arith_And ba = _PyJitV_arith_And_in(ir, ai);
+    _PyJitRef ld_ref = _PyJIT_NO_REF;
+    if (ba.a < and_ref && ba.b < and_ref) {
+        if (ir->ins[ba.b].op == _PyJIT_OP_core_Const &&
+            ((uint64_t)_PyJitV_core_Const_of(ir, ba.b).value &
+             _PY_FINALIZERS_PENDING_BIT) != 0)
+        {
+            ld_ref = ba.a;
+        }
+        else if (ir->ins[ba.a].op == _PyJIT_OP_core_Const &&
+                 ((uint64_t)_PyJitV_core_Const_of(ir, ba.a).value &
+                  _PY_FINALIZERS_PENDING_BIT) != 0)
+        {
+            ld_ref = ba.b;
+        }
+    }
+    if (ld_ref == _PyJIT_NO_REF || ld_ref <= since) {
+        return 0;
+    }
+    const _PyJitIns *li = &ir->ins[ld_ref];
+    return li->op == _PyJIT_OP_thread_Load &&
+           li->field == _PyJIT_FIELD_Thread_eval_breaker;
+}
+
+/* Validate own.Close operand ownership (V47) and flag invariants (V58). */
+static int
+check_own_close_ins(const _PyJitIR *ir, const _PyJitIns *ins,
+                    const _PyJitRef *args, uint32_t k, char *msg, size_t size)
+{
+    if (ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
+        return fail(msg, size, "%%%u: own.Close of a borrow", k);
+    }
+    int64_t valid_mask = (int64_t)_PyJIT_CLOSE_NODRAIN |
+                         ((int64_t)_PyJIT_CLOSE_TYPE_MASK << _PyJIT_CLOSE_TYPE_SHIFT) |
+                         (int64_t)_PyJIT_CLOSE_SAFE_DEALLOC;
+    uint8_t ctype = _PyJitClose_TypeHint(ins->imm);
+    if (ins->imm < 0 || (ins->imm & ~valid_mask) != 0 ||
+        ctype > _PyJIT_CLOSE_TYPE_UNICODE)
+    {
+        return fail(msg, size, "%%%u: own.Close has invalid flags %lld",
+                    k, (long long)ins->imm);
+    }
+    if ((ins->imm & _PyJIT_CLOSE_SAFE_DEALLOC) != 0 &&
+        (ins->imm & _PyJIT_CLOSE_NODRAIN) == 0)
+    {
+        return fail(msg, size,
+                    "%%%u: own.Close SAFE_DEALLOC requires NODRAIN (imm=%lld)",
+                    k, (long long)ins->imm);
+    }
+    return 0;
+}
+
 /* ---- Structural verification entry points ---- */
 
 int
@@ -964,11 +1092,10 @@ _PyJitIR_VerifyBlockStruct(const _PyJitIR *ir, unsigned flags,
             ir->ins[args[1]].rep != _PyJIT_REP_PTR) {
             return fail(msg, size, "%%%u: owned mem.Store64 value is not a word or ptr", k);
         }
-        /* Rule 47 (V47): own.Close must never close a borrowed value (shared
-         * across both trace and method tiers). */
         if (ins->op == _PyJIT_OP_own_Close &&
-            ir->ins[args[0]].own == _PyJIT_OWN_BORROWED) {
-            return fail(msg, size, "%%%u: own.Close of a borrow", k);
+            check_own_close_ins(ir, ins, args, k, msg, size) < 0)
+        {
+            return -1;
         }
         /* Rule P1 (linear-IR Present-before-use ordering): a val.Present guard
          * at k cannot retroactively validate an earlier unguarded val.IsObject
@@ -1120,6 +1247,21 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
                 return fail(msg, size, "%%%u: own.Close of a counted value needs a snapshot", k);
             }
         }
+        int clears_drain = ins->op == _PyJIT_OP_frame_DrainFinalizers ||
+                           (fs->drain_pending &&
+                            guard_proves_finalizers_empty(ir, ins, k, fs->drain_set_at));
+        if (fs->drain_pending && !clears_drain && !ins_is_nodrain_close(ins)) {
+            if (ins->op == _PyJIT_OP_trace_Loop ||
+                ins->op == _PyJIT_OP_trace_Exit ||
+                ins->op == _PyJIT_OP_trace_Link ||
+                ins->op == _PyJIT_OP_trace_Return ||
+                _PyJitOp_MayRunPython(info))
+            {
+                return fail(msg, size,
+                            "%%%u: %s reached with undrained finalizers from %%%u",
+                            k, info->name, fs->drain_set_at);
+            }
+        }
         if (runs_python(ins) && !fs->flushed) {
             return fail(msg, size, "%%%u: %s reads the frame with no trace.Flush before it",
                         k, info->name);
@@ -1217,7 +1359,19 @@ verify_linear(const _PyJitIR *ir, flush_state *fs, char *msg, size_t size)
         if (info->dead_frame && retire(fs, ir, k, loop, has_loop, msg, size) < 0) {
             return -1;
         }
+        if (clears_drain) {
+            fs->drain_pending = 0;
+        }
+        else if (ins_sets_drain_pending(ir, ins)) {
+            fs->drain_pending = 1;
+            fs->drain_set_at = k;
+        }
         flush_step(fs, ir, k);
+    }
+    if (fs->drain_pending) {
+        return fail(msg, size, "%s reached with undrained finalizers from %%%u",
+                    loop != UINT32_MAX ? "backedge" : "trace end",
+                    fs->drain_set_at);
     }
     if (loop == UINT32_MAX && ir->nins > 0) {
         uint16_t last = ir->ins[ir->nins - 1].op;

@@ -747,17 +747,17 @@ _PyTraceState_BeforeCall(compiler *c, int op, _PyJitRef *args, int n)
     if (_PyTraceVFrame_Escape(c, op, args, n) < 0) {
         return -1;
     }
-    int r = _PyJit_Ops[op].reentry;
-    if (c->w.returned && r != _PyJIT_REENTRY_NONE) {
+    const _PyJitOpInfo *info = &_PyJit_Ops[op];
+    if (c->w.returned && !_PyJitOp_IsPureNoReentry(info)) {
         /* After an inlined return the snapshots resume the caller at the
          * word after its call, which a flush before this word cannot name */
-        return refuse(c, "%s after an inlined return", _PyJit_Ops[op].name);
+        return refuse(c, "%s after an inlined return", info->name);
     }
-    switch (r) {
-        case _PyJIT_REENTRY_FRAME:
-            return flush(c, _PyTRACE_FLUSH_WINDOW);
-        case _PyJIT_REENTRY_PYTHON:
-            return flush(c, _PyTRACE_FLUSH_ALL);
+    if (_PyJitOp_ReadsFrameWindow(info)) {
+        return flush(c, _PyTRACE_FLUSH_WINDOW);
+    }
+    if (_PyJitOp_EntersPythonDirectly(info)) {
+        return flush(c, _PyTRACE_FLUSH_ALL);
     }
     return 0;
 }
@@ -1133,7 +1133,7 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
             const _PyJitIns *ji = &c->ir->ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;
-            if (jinfo->reentry >= _PyJIT_REENTRY_DRAINS ||
+            if (_PyJitOp_MayRunPython(jinfo) ||
                 (jinfo->effects & (_PyJIT_EFFECT_runs_python |
                                    _PyJIT_EFFECT_writes)) != 0 ||
                 ji->op == _PyJIT_OP_own_Close ||
@@ -1248,8 +1248,8 @@ retire_level(compiler *c, const _PyJitTplOp *op, _PyJitRef *args, int n)
     if (c->act.depth == 0 || args[info->dead_frame - 1] != c->act.frame) {
         return refuse(c, "a return from a frame the trace did not push");
     }
-    int drains = (info->reentry == _PyJIT_REENTRY_DRAINS);
-    if (info->reentry != _PyJIT_REENTRY_NONE && !drains) {
+    int drains = _PyJitOp_MayRunPython(info) && !_PyJitOp_EntersPythonDirectly(info);
+    if (!_PyJitOp_IsPureNoReentry(info) && !drains) {
         return refuse(c, "a retirement that runs Python");
     }
     if (c->w.npending > 1) {

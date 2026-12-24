@@ -627,8 +627,8 @@ static void
     }
 
     PyErr_Format(PyExc_TypeError,
-                 "cannot use '%N' as a set element (%S)",
-                 PyValue_TYPE(key), exc);
+                 "cannot use '%vT' as a set element (%S)",
+                 key, exc);
     Py_XDECREF(exc);
 }
 #define set_unhashable_type(K) (set_unhashable_type)(PyValue_Borrow(K))

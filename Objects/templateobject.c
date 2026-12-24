@@ -124,8 +124,8 @@ template_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
         else {
             PyErr_Format(
                 PyExc_TypeError,
-                "Template.__new__ *args need to be of type 'str' or 'Interpolation', got %N",
-                (PyObject *)itemtype);
+                "Template.__new__ *args need to be of type 'str' or 'Interpolation', got %vT",
+                item_value);
             return NULL;
         }
     }

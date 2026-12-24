@@ -4178,7 +4178,10 @@ _PyStatusValue
     if (PyValue_IsObject(res)) {
         PyObject *descr = PyValue_AsKnownObjectBorrow(res);
         if (Py_TYPE(descr)->tp_descr_get != NULL) {
+            /* Pin tp across tp_descr_get in case __get__ reassigns self.__class__. */
+            Py_INCREF(tp);
             PyValue bound = _PyValue_DescrGet(descr, self, tp);
+            Py_DECREF(tp);
             PyValue_CLOSE(res);
             return (_PyStatusValue){PyValue_IsNull(bound) ? -1 : 1, bound};
         }
@@ -4297,7 +4300,10 @@ bind_slot_method(PyValueBorrow self, PyTypeObject *tp, PyValue found,
         *out = found;
         return 0;
     }
+    /* Pin tp across tp_descr_get in case __get__ reassigns self.__class__. */
+    Py_INCREF(tp);
     PyValue bound = _PyValue_DescrGet(value, self, tp);
+    Py_DECREF(tp);
     PyValue_CLOSE(found);
     if (PyValue_IsNull(bound)) {
         if (!raise_attribute_error &&
@@ -4537,8 +4543,8 @@ check_duplicates(PyObject *tuple)
         PyValueBorrow item = PyTuple_GET_VALUE(tuple, i);
         if (!PyValue_IsObject(item) ||
                 !PyType_Check(PyValue_AsKnownObjectBorrow(item))) {
-            PyErr_Format(PyExc_TypeError, "bases must be types; got '%N'",
-                         PyValue_TYPE(item));
+            PyErr_Format(PyExc_TypeError, "bases must be types; got '%vT'",
+                         item);
             return -1;
         }
         for (Py_ssize_t j = i + 1; j < n; j++) {
@@ -4701,8 +4707,8 @@ mro_implementation_unlocked(PyTypeObject *type)
     for (Py_ssize_t i = 0; i < n; i++) {
         PyValueBorrow item = PyTuple_GET_VALUE(bases, i);
         if (!PyValue_IsObject(item) || !PyType_Check(PyValue_AsKnownObjectBorrow(item))) {
-            PyErr_Format(PyExc_TypeError, "bases must be types; got '%N'",
-                         PyValue_TYPE(item));
+            PyErr_Format(PyExc_TypeError, "bases must be types; got '%vT'",
+                         item);
             return NULL;
         }
         PyTypeObject *base = _PyType_CAST(PyValue_AsKnownObjectBorrow(item));
@@ -4813,7 +4819,7 @@ mro_check(PyTypeObject *type, PyObject *mro)
         PyValueBorrow item = PyTuple_GET_VALUE(mro, i);
         if (!PyValue_IsObject(item) || !PyType_Check(PyValue_AsKnownObjectBorrow(item))) {
             PyErr_Format(PyExc_TypeError,
-                         "%N.mro() returned a non-class ('%N')", type, PyValue_TYPE(item));
+                         "%N.mro() returned a non-class ('%vT')", type, item);
             return -1;
         }
         PyTypeObject *base = _PyType_CAST(PyValue_AsKnownObjectBorrow(item));
@@ -4977,7 +4983,7 @@ find_best_base(PyObject *bases)
                 !PyType_Check(PyValue_AsKnownObjectBorrow(item))) {
             PyErr_Format(
                 PyExc_TypeError,
-                "bases must be types; got '%N'", PyValue_TYPE(item));
+                "bases must be types; got '%vT'", item);
             return NULL;
         }
         PyTypeObject *base_i = _PyType_CAST(PyValue_AsKnownObjectBorrow(item));
@@ -6506,16 +6512,15 @@ type_new(PyTypeObject *metatype, PyObject *args, PyObject *kwds)
         invalid_arg = 3;
     }
     if (invalid_arg != 0) {
-        PyTypeObject *error_type = PyValue_TYPE(invalid);
         if (invalid_arg == 3) {
             PyErr_Format(PyExc_TypeError,
-                         "type.__new__() argument 3 must be dict or frozendict, not %N",
-                         (PyObject *)error_type);
+                         "type.__new__() argument 3 must be dict or frozendict, not %vT",
+                         invalid);
         }
         else {
             const char *actual = PyValue_IsObject(invalid) &&
                 PyValue_AsKnownObjectBorrow(invalid) == Py_None
-                ? "None" : error_type->tp_name;
+                ? "None" : PyValue_TYPE(invalid)->tp_name;
             char message[256];
             PyOS_snprintf(message, sizeof(message),
                           "type.__new__() argument %d must be %s, not %.50s",
@@ -6922,8 +6927,8 @@ check_immutable_bases(const char *type_name, PyObject *bases, int skip_first)
     for (Py_ssize_t i = skip_first ? 1 : 0; i < PyTuple_GET_SIZE(bases); i++) {
         PyValueBorrow item = PyTuple_GET_VALUE(bases, i);
         if (!PyValue_IsObject(item) || !PyType_Check(PyValue_AsKnownObjectBorrow(item))) {
-            PyErr_Format(PyExc_TypeError, "bases must be types; got '%N'",
-                         PyValue_TYPE(item));
+            PyErr_Format(PyExc_TypeError, "bases must be types; got '%vT'",
+                         item);
             return -1;
         }
         PyTypeObject *base = _PyType_CAST(PyValue_AsKnownObjectBorrow(item));
@@ -14601,8 +14606,8 @@ slot_nb_bool_value(PyValueBorrow self)
     }
     else {
         PyErr_Format(PyExc_TypeError,
-                     "%T.__bool__() must return a bool, not %N",
-                     self_object, (PyObject *)PyValue_TYPE(value));
+                     "%T.__bool__() must return a bool, not %vT",
+                     self_object, PyValue_Borrow(value));
         result = -1;
     }
     PyValue_CLOSE(value);
@@ -17648,7 +17653,6 @@ supercheck(PyTypeObject *type, PyValueBorrow obj)
             else {
                 PyObject *class_attr = PyValue_AsKnownObjectSteal(r.value);
                 if (PyType_Check(class_attr) &&
-                    (PyTypeObject *)class_attr != obj_type &&
                     PyType_IsSubtype((PyTypeObject *)class_attr, type))
                 {
                     return (PyTypeObject *)class_attr;
@@ -17666,7 +17670,8 @@ supercheck(PyTypeObject *type, PyValueBorrow obj)
     }
     else {
         type_or_instance = "instance of";
-        obj_str = obj_type->tp_name;
+        /* Reload live PyValue_TYPE(obj): __class__ lookup may have mutated it. */
+        obj_str = PyValue_TYPE(obj)->tp_name;
     }
 
     PyErr_Format(PyExc_TypeError,

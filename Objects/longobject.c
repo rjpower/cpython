@@ -1684,7 +1684,7 @@ Py_ssize_t
                                          n, flags);
     }
     if (flags == -1 || !(flags & Py_ASNATIVEBYTES_ALLOW_INDEX)) {
-        PyErr_Format(PyExc_TypeError, "expect int, got %N", PyValue_TYPE(v));
+        PyErr_Format(PyExc_TypeError, "expect int, got %vT", v);
         return -1;
     }
     PyValue index = _PyValue_Index(v);

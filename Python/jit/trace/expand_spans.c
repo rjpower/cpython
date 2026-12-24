@@ -1029,12 +1029,12 @@ _PyTraceExpand_SpanBuild(compiler *c)
     }
     pending_add(c, z);
     c->w.effect = 1;
-    if (reentry(row_op) == _PyJIT_REENTRY_PYTHON) {
+    if (_PyJitOp_EntersPythonDirectly(&_PyJit_Ops[row_op])) {
         if (after_python_publish_cont(c, ROP_HANDLER_Build_Tuple, z) < 0) {
             return -1;
         }
     }
-    else if (reentry(row_op) >= _PyJIT_REENTRY_DRAINS ||
+    else if (_PyJitOp_MayRunPython(&_PyJit_Ops[row_op]) ||
              arm == ROP_HANDLER_BuildText_Join)
     {
         if (guard_pre_publish_finalizers_empty(c, ROP_HANDLER_Build_Tuple, z) < 0) {

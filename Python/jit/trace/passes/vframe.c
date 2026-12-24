@@ -136,8 +136,7 @@ _PyTraceVFrame_Escape(compiler *c, int op, _PyJitRef *args, int n)
     if (!any_virtual(c) && !takes_virtual(args, n)) {
         return 0;
     }
-    int r = _PyJit_Ops[op].reentry;
-    if (r == _PyJIT_REENTRY_NONE && !takes_virtual(args, n)) {
+    if (_PyJitOp_IsPureNoReentry(&_PyJit_Ops[op]) && !takes_virtual(args, n)) {
         return 0;
     }
     return escape(c, args, n);
@@ -172,7 +171,7 @@ int
 _PyTraceVFrame_Derived(int op, int arg)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
-    if (info->writes_through != arg || info->reentry != _PyJIT_REENTRY_NONE ||
+    if (info->writes_through != arg || !_PyJitOp_IsPureNoReentry(info) ||
         info->ncases != 1 || info->cases[0] != _PyJIT_REP_NONE) {
         return 0;
     }

@@ -844,8 +844,8 @@ PyObject *
     }
     if (!PyUnicode_Check(res)) {
         _PyErr_Format(tstate, PyExc_TypeError,
-                      "%N.__repr__() must return a str, not %T",
-                      PyValue_TYPE(v), res);
+                      "%vT.__repr__() must return a str, not %T",
+                      v, res);
         Py_DECREF(res);
         return NULL;
     }
@@ -894,8 +894,8 @@ value_str_slow(PyValueBorrow v)
     }
     if (!PyUnicode_Check(res)) {
         _PyErr_Format(tstate, PyExc_TypeError,
-                      "%N.__str__() must return a str, not %T",
-                      PyValue_TYPE(v), res);
+                      "%vT.__str__() must return a str, not %T",
+                      v, res);
         Py_DECREF(res);
         return NULL;
     }

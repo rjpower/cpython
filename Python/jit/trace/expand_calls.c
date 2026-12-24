@@ -354,7 +354,7 @@ _PyTraceExpand_AfterCall(compiler *c, int row, int start, int block, int op, int
     if (_PyTraceExpand_GuardFinalizersEmpty(c, snap) < 0) {
         return -1;
     }
-    if (reentry(row) != _PyJIT_REENTRY_PYTHON) {
+    if (!_PyJitOp_EntersPythonDirectly(&_PyJit_Ops[row])) {
         return 0;
     }
     c->w.python = 1;

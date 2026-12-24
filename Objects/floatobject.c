@@ -360,18 +360,18 @@ double
     }
     if (!PyValue_FloatCheck(res)) {
         PyErr_Format(PyExc_TypeError,
-                     "%N.__float__() must return a float, not %N",
-                     Py_TYPE(op), PyValue_TYPE(res));
+                     "%vT.__float__() must return a float, not %vT",
+                     v, PyValue_Borrow(res));
         PyValue_CLOSE(res);
         return -1;
     }
     if (!PyValue_IsInlineFloat(res)
         && !PyFloat_CheckExact(PyValue_AsKnownObjectBorrow(res))) {
         if (PyErr_WarnFormat(PyExc_DeprecationWarning, 1,
-                "%N.__float__() must return a float, not %N.  "
+                "%vT.__float__() must return a float, not %vT.  "
                 "The ability to return an instance of a strict subclass of float "
                 "is deprecated, and may be removed in a future version of Python.",
-                Py_TYPE(op), PyValue_TYPE(res))) {
+                v, PyValue_Borrow(res))) {
             PyValue_CLOSE(res);
             return -1;
         }

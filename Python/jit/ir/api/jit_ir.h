@@ -1087,6 +1087,17 @@ _PyJitOp_IsRc(uint16_t op)
     return (_PyJit_Ops[op].aspects & _PyJIT_ASPECT_RC) != 0;
 }
 
+/* Named op-reentry traits (MLIR MemoryEffectsOpInterface style).
+ * _PyJitOp_MayRunPython includes _PyJIT_REENTRY_DRAINS because draining the
+ * finalizer queue runs arbitrary Python __del__ code. Use
+ * _PyJitOp_EntersPythonDirectly only when distinguishing direct Python entry
+ * (e.g. _PyTRACE_FLUSH_ALL before a call) from deferred finalizer drains. */
+static inline int _PyJitOp_MayRunPython(const _PyJitOpInfo *info) { return info->reentry >= _PyJIT_REENTRY_DRAINS; }
+static inline int _PyJitOp_EntersPythonDirectly(const _PyJitOpInfo *info) { return info->reentry == _PyJIT_REENTRY_PYTHON; }
+static inline int _PyJitOp_MayTouchFrame(const _PyJitOpInfo *info) { return info->reentry >= _PyJIT_REENTRY_FRAME; }
+static inline int _PyJitOp_ReadsFrameWindow(const _PyJitOpInfo *info) { return info->reentry == _PyJIT_REENTRY_FRAME; }
+static inline int _PyJitOp_IsPureNoReentry(const _PyJitOpInfo *info) { return info->reentry == _PyJIT_REENTRY_NONE; }
+
 /* Whether op can release an object, run Python/GC, or switch/retire a frame
  * (invalidating borrowed references whose keeper is not pinned across it). */
 static inline int
@@ -1094,7 +1105,7 @@ _PyJitOp_MayRelease(uint16_t op)
 {
     const _PyJitOpInfo *info = &_PyJit_Ops[op];
     return op == _PyJIT_OP_own_Close || info->dead_frame != 0 ||
-           info->reentry >= _PyJIT_REENTRY_DRAINS ||
+           _PyJitOp_MayRunPython(info) ||
            (info->effects & (_PyJIT_EFFECT_releases | _PyJIT_EFFECT_runs_python |
                              _PyJIT_EFFECT_allocates | _PyJIT_EFFECT_polls |
                              _PyJIT_EFFECT_switches_frame)) != 0;
@@ -1803,61 +1814,14 @@ extern const _PyJitNumericBinop *_PyJit_NumericBinopInfo(int nb_op);
 #include "generated_jit_views.h"
 
 /* Domain-routed field builders: dispatch to the canonical opcode for `field`. */
-static inline _PyJitNode
-_PyJitB_FieldLoad(_PyJitRef obj, _PyJitRef index, uint16_t field, int64_t at)
-{
-    switch (_PyJit_Fields[field].domain) {
-        case _PyJIT_DOMAIN_FRAME_SLOT:
-            if (index == _PyJIT_NO_REF && at < 0) {
-                return _PyJitB_frame_SlotAddr(obj);
-            }
-            return _PyJitB_frame_LoadSlot(obj, index, at);
-        case _PyJIT_DOMAIN_FRAME_HDR:
-            return _PyJitB_frame_LoadHdr(obj, index, field, at);
-        case _PyJIT_DOMAIN_THREAD:
-            return _PyJitB_thread_Load(obj, index, field, at);
-        case _PyJIT_DOMAIN_CACHE:
-            return _PyJitB_cache_Load(obj, index, field, at);
-        default:
-            return _PyJitB_obj_LoadField(obj, index, field, at);
-    }
-}
-
-static inline _PyJitNode
-_PyJitB_FieldStore(_PyJitRef obj, _PyJitRef index, _PyJitRef value,
-                   uint16_t field, int64_t at)
-{
-    switch (_PyJit_Fields[field].domain) {
-        case _PyJIT_DOMAIN_FRAME_SLOT:
-            return _PyJitB_frame_WriteSlot(obj, index, value, at);
-        case _PyJIT_DOMAIN_FRAME_HDR:
-            return _PyJitB_frame_WriteHdr(obj, index, value, field, at);
-        case _PyJIT_DOMAIN_THREAD:
-            return _PyJitB_thread_Write(obj, index, value, field, at);
-        case _PyJIT_DOMAIN_CACHE:
-            return _PyJitB_cache_Store(obj, index, value, field, at);
-        default:
-            return _PyJitB_obj_StoreField(obj, index, value, field, at);
-    }
-}
-
-static inline _PyJitNode
-_PyJitB_FieldInit(_PyJitRef obj, _PyJitRef index, _PyJitRef value,
-                  uint16_t field, int64_t at)
-{
-    switch (_PyJit_Fields[field].domain) {
-        case _PyJIT_DOMAIN_FRAME_SLOT:
-            return _PyJitB_frame_WriteSlot(obj, index, value, at);
-        case _PyJIT_DOMAIN_FRAME_HDR:
-            return _PyJitB_frame_InitHdr(obj, index, value, field, at);
-        case _PyJIT_DOMAIN_THREAD:
-            return _PyJitB_thread_Write(obj, index, value, field, at);
-        case _PyJIT_DOMAIN_CACHE:
-            return _PyJitB_cache_Store(obj, index, value, field, at);
-        default:
-            return _PyJitB_obj_InitField(obj, index, value, field, at);
-    }
-}
+PyAPI_FUNC(_PyJitNode) _PyJitB_FieldLoad(_PyJitRef obj, _PyJitRef index,
+                                         uint16_t field, int64_t at);
+PyAPI_FUNC(_PyJitNode) _PyJitB_FieldStore(_PyJitRef obj, _PyJitRef index,
+                                          _PyJitRef value, uint16_t field,
+                                          int64_t at);
+PyAPI_FUNC(_PyJitNode) _PyJitB_FieldInit(_PyJitRef obj, _PyJitRef index,
+                                         _PyJitRef value, uint16_t field,
+                                         int64_t at);
 
 /* Set the backedge value of phi k, which is known when the loop is done */
 static inline void

@@ -1405,7 +1405,7 @@ compute_side_writes(const _PyJitIR *ir, _PyCompiledTrace *t)
         }
         if (op != _PyJIT_OP_trace_PollGuard &&
             ((info->effects & _PyJIT_EFFECT_runs_python) ||
-             info->reentry >= _PyJIT_REENTRY_DRAINS)) {
+             _PyJitOp_MayRunPython(info))) {
             for (int w = 0; w < _PyJIT_FIELD_WORDS; w++) {
                 wmask[w] = ~(uint64_t)0;
             }

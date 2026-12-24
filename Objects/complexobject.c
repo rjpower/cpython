@@ -1279,8 +1279,8 @@ complex_new_impl(PyTypeObject *type, PyValueBorrow r, PyValueBorrow i)
         (nbr->nb_float == NULL && nbr->nb_index == NULL && !(PyValue_IsObject(r) && PyComplex_Check(PyValue_AsKnownObjectBorrow(r)))))
     {
         PyErr_Format(PyExc_TypeError,
-                     "complex() argument 'real' must be a real number, not %N",
-                     PyValue_TYPE(r));
+                     "complex() argument 'real' must be a real number, not %vT",
+                     r);
         if (own_r) {
             PyValue_CLOSE(r_owned);
         }
@@ -1292,8 +1292,8 @@ complex_new_impl(PyTypeObject *type, PyValueBorrow r, PyValueBorrow i)
             (nbi->nb_float == NULL && nbi->nb_index == NULL && !(PyValue_IsObject(i) && PyComplex_Check(PyValue_AsKnownObjectBorrow(i)))))
         {
             PyErr_Format(PyExc_TypeError,
-                         "complex() argument 'imag' must be a real number, not %N",
-                         PyValue_TYPE(i));
+                         "complex() argument 'imag' must be a real number, not %vT",
+                         i);
             if (own_r) {
                 PyValue_CLOSE(r_owned);
             }
@@ -1325,8 +1325,8 @@ complex_new_impl(PyTypeObject *type, PyValueBorrow r, PyValueBorrow i)
             (nbr->nb_float == NULL && nbr->nb_index == NULL))
         {
             if (PyErr_WarnFormat(PyExc_DeprecationWarning, 1,
-                    "complex() argument 'real' must be a real number, not %N",
-                    PyValue_TYPE(orig_r))) {
+                    "complex() argument 'real' must be a real number, not %vT",
+                    orig_r)) {
                 return PyValue_NULL;
             }
         }
@@ -1349,8 +1349,8 @@ complex_new_impl(PyTypeObject *type, PyValueBorrow r, PyValueBorrow i)
     }
     else if ((PyValue_IsObject(i) && PyComplex_Check(PyValue_AsKnownObjectBorrow(i)))) {
         if (PyErr_WarnFormat(PyExc_DeprecationWarning, 1,
-                "complex() argument 'imag' must be a real number, not %N",
-                PyValue_TYPE(i))) {
+                "complex() argument 'imag' must be a real number, not %vT",
+                i)) {
             return PyValue_NULL;
         }
         ci = ((PyComplexObject*)PyValue_AsKnownObjectBorrow(i))->cval;

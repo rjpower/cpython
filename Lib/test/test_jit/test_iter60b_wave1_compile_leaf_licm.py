@@ -382,6 +382,27 @@ class TestEntryInvariantsGenericLicmAndStaticTypeFold(unittest.TestCase):
         MyDict.__getitem__ = lambda self, key: dict.__getitem__(self, key) + 200
         self.assertEqual(sub_only_loop(sub, ks), 6060)
 
+    def test_contradictory_exact_type_guard_does_not_poison_safe_dealloc(self):
+        # Regression test for dom_transfer.c V63 soundness: when an incoming
+        # exact static type (e.g. frozenset from ForIter.Init) contradicts a
+        # hoisted/body type guard (e.g. range_iterator), mj_dom_step_guard must
+        # not record the contradicting leaf type into downstream blocks before
+        # constant-folding turns the guard condition into Const(0).
+        ALL = None
+
+        def poly_iter(writes, nwords):
+            words = [0] * nwords
+            for i in range(64 * nwords) if writes is ALL else writes:
+                words[i // 64] |= 1 << (i % 64)
+            return words
+
+        fs = frozenset((0, 3, 65))
+        for _ in range(40):
+            self.assertEqual(poly_iter(ALL, 2), [0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF])
+        for _ in range(200):
+            self.assertEqual(poly_iter(fs, 2), [9, 2])
+            self.assertEqual(poly_iter(ALL, 2), [0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF])
+
 
 if __name__ == "__main__":
     unittest.main()

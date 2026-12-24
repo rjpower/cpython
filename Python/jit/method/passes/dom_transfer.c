@@ -164,6 +164,14 @@ mj_dom_step_guard(MJDomBlockState *st, uint32_t k,
         }
         return;
     }
+    if (mj_dom_cond_proven_false(st, cond, &from_in)) {
+        /* A provably-false guard can never fall through; do not record
+         * contradictory guard facts (e.g. exact_tp = T2 when T1 is proven),
+         * which would diverge from rewrite=1 once constant-folding erases
+         * the original guard condition and leave downstream SAFE_DEALLOC
+         * closes without a V63 proof. */
+        return;
+    }
     if (st->ro_slots != 0 && ins->snap != _PyJIT_NO_SNAP &&
         mj_dom_guard_matches_tentative(st, k, cond))
     {

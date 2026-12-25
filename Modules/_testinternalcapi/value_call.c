@@ -44,7 +44,7 @@ vc_args(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
         }
     }
     PyObject *result = Py_BuildValue("(nNN)", nargs, positional, kw);
-    return PyValue_FromObjectSteal(result);
+    return _PyValue_FromObjectResult(result);
 }
 
 static PyValue
@@ -103,7 +103,7 @@ vc_call_first(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
     }
     PyValue_CLOSE(r);
     Py_ssize_t nkw = kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames);
-    return PyValue_FromObjectSteal(
+    return _PyValue_FromObjectResult(
         _PyTuple_FromValueArray(args + nargs, nkw));
 }
 
@@ -141,7 +141,7 @@ vc_int_method(PyValueBorrow self, const PyValue *args, Py_ssize_t nargs,
     }
     PyObject *result = Py_BuildValue("(NO)", items,
                                      inline_self ? Py_True : Py_False);
-    return PyValue_FromObjectSteal(result);
+    return _PyValue_FromObjectResult(result);
 }
 
 #define VALUE_CAST(f) ((PyCFunction)(void (*)(void))(f))
@@ -354,7 +354,7 @@ vcall_value_vectorcall(PyThreadState *tstate, PyObject *callable,
 {
     Py_ssize_t nargs = PyVectorcall_NARGS(nargsf);
     PyObject *result = Py_BuildValue("(sn)", "value-marker", nargs);
-    return PyValue_FromObjectSteal(result);
+    return _PyValue_FromObjectResult(result);
 }
 
 static PyObject *

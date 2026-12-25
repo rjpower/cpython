@@ -2633,8 +2633,8 @@ array_array___reduce_ex___impl(arrayobject *self, PyTypeObject *cls,
          * coercing unicode objects to bytes in array_reconstructor.
          */
         PyObject *list;
-        list = _PyValue_AsObjectStealAt(array_array_tolist_impl(self),
-                                      BOX_SITE_PARSER);
+        list = _PyValue_AsObjectResultAt(array_array_tolist_impl(self),
+                                         BOX_SITE_PARSER);
         if (list == NULL) {
             Py_DECREF(dict);
             return PyValue_NULL;
@@ -2646,8 +2646,8 @@ array_array___reduce_ex___impl(arrayobject *self, PyTypeObject *cls,
         return _PyValue_FromObjectResult(result);
     }
 
-    array_str = _PyValue_AsObjectStealAt(array_array_tobytes_impl(self),
-                                         BOX_SITE_PARSER);
+    array_str = _PyValue_AsObjectResultAt(array_array_tobytes_impl(self),
+                                          BOX_SITE_PARSER);
     if (array_str == NULL) {
         Py_DECREF(dict);
         return PyValue_NULL;
@@ -2728,11 +2728,11 @@ array_repr(PyObject *op)
                                     _PyType_Name(Py_TYPE(a)), typecode);
     }
     if (strcmp(typecode, "w") == 0) {
-        v = _PyValue_AsObjectStealAt(array_array_tounicode_impl(a),
-                                     BOX_SITE_PARSER);
+        v = _PyValue_AsObjectResultAt(array_array_tounicode_impl(a),
+                                      BOX_SITE_PARSER);
     } else {
-        v = _PyValue_AsObjectStealAt(array_array_tolist_impl(a),
-                                     BOX_SITE_PARSER);
+        v = _PyValue_AsObjectResultAt(array_array_tolist_impl(a),
+                                      BOX_SITE_PARSER);
     }
     if (v == NULL)
         return NULL;

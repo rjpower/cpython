@@ -1752,45 +1752,35 @@ _Unpickler_MemoGet(PickleState *st, UnpicklerObject *self, size_t idx)
         }
     }
     if (self->memo_dict != NULL) {
-        PyObject *value;
-        PyObject *key = PyLong_FromSize_t(idx);
-        if (key == NULL) {
+        PyValue key = PyValue_FromUInt64(idx);
+        if (PyValue_IsNull(key)) {
             return PyValue_NULL;
         }
         if (idx < self->memo_size) {
-            PyValue value_v;
-            int rc_dict = _PyDict_PopValue((PyDictObject *)self->memo_dict, PyValue_FromObjectBorrow(key), &value_v);
-            value = NULL;
-            if (rc_dict > 0 && (value = _PyValue_AsObjectStealAt(value_v, BOX_SITE_DICT)) == NULL) {
-                rc_dict = -1;
+            PyValue value_v = PyValue_NULL;
+            int rc_dict = _PyDict_PopValue((PyDictObject *)self->memo_dict,
+                                           PyValue_Borrow(key), &value_v);
+            PyValue_CLOSE(key);
+            if (rc_dict < 0) {
+                return PyValue_NULL;
             }
-            Py_DECREF(key);
-            if (value == NULL) {
-                if (PyErr_Occurred()) {
-                    return PyValue_NULL;
-                }
-            }
-            else {
+            if (rc_dict > 0) {
                 // Migrate dict entry to array for faster future access
-                PyValue item = PyValue_PrepareOwned(value);
-                self->memo[idx] = item;
-                _PyValue_CheckHome(item);
-                return PyValue_DUP(item);
+                self->memo[idx] = value_v;
+                _PyValue_CheckHome(value_v);
+                return PyValue_DUP(value_v);
             }
         }
         else {
-            PyValue value_v;
-            int rc_dict = _PyDict_GetValue((PyDictObject *)self->memo_dict, PyValue_FromObjectBorrow(key), &value_v);
-            value = NULL;
-            if (rc_dict > 0 && (value = _PyValue_AsObjectStealAt(value_v, BOX_SITE_DICT)) == NULL) {
-                rc_dict = -1;
-            }
-            Py_DECREF(key);
-            if (value != NULL) {
-                return PyValue_PrepareOwned(value);
-            }
-            if (PyErr_Occurred()) {
+            PyValue value_v = PyValue_NULL;
+            int rc_dict = _PyDict_GetValue((PyDictObject *)self->memo_dict,
+                                           PyValue_Borrow(key), &value_v);
+            PyValue_CLOSE(key);
+            if (rc_dict < 0) {
                 return PyValue_NULL;
+            }
+            if (rc_dict > 0) {
+                return value_v;
             }
         }
     }
@@ -5375,20 +5365,26 @@ static void
 note_serializing_item(PyObject *container, PyValueBorrow key)
 {
     if (PyValue_IsInlineInt(key)) {
-        PyObject *text = PyUnicode_FromFormat(
-            "%lld", (long long)PyValue_InlineInt64(key));
-        if (text != NULL) {
-            _PyErr_FormatNote("when serializing %T item %U", container, text);
-            Py_DECREF(text);
-        }
+        _PyErr_FormatNote("when serializing %T item %lld",
+                          container, (long long)PyValue_InlineInt64(key));
     }
     else if (PyValue_IsInlineFloat(key)) {
+        PyObject *exc = PyErr_GetRaisedException();
+        if (exc == NULL) {
+            return;
+        }
         char *buf = PyOS_double_to_string(PyValue_InlineFloat(key), 'r', 0,
                                           Py_DTSF_ADD_DOT_0, NULL);
-        if (buf != NULL) {
-            _PyErr_FormatNote("when serializing %T item %s", container, buf);
-            PyMem_Free(buf);
+        if (buf == NULL) {
+            if (!PyErr_Occurred()) {
+                PyErr_NoMemory();
+            }
+            _PyErr_ChainExceptions1(exc);
+            return;
         }
+        PyErr_SetRaisedException(exc);
+        _PyErr_FormatNote("when serializing %T item %s", container, buf);
+        PyMem_Free(buf);
     }
     else {
         _PyErr_FormatNote("when serializing %T item %R", container,
@@ -8699,7 +8695,6 @@ Unpickler_set_memo(PyObject *op, PyObject *obj, void *Py_UNUSED(closure))
     UnpicklerObject *self = UnpicklerObject_CAST(op);
     size_t new_memo_size = 0;
     size_t new_memo_len = 0;
-    PyObject *key = NULL, *value = NULL;
 
     if (obj == NULL) {
         PyErr_SetString(PyExc_TypeError,
@@ -8737,50 +8732,79 @@ Unpickler_set_memo(PyObject *op, PyObject *obj, void *Py_UNUSED(closure))
     else if (PyDict_Check(obj)) {
         Py_ssize_t i = 0;
 
-        /* Install an empty memo first, so that the puts below fill the
-           new memo rather than the one being replaced.  MemoPut grows an
-           array by doubling, so it needs a capacity of at least 1. */
+        /* Save the existing memo so validation or OOM failures leave it intact.
+           MemoPut grows an array by doubling, so it needs capacity >= 1. */
+        PyValue *old_memo = self->memo;
+        size_t old_memo_size = self->memo_size;
+        size_t old_memo_len = self->memo_len;
+        PyObject *old_memo_dict = self->memo_dict;
+
         new_memo_size = PyDict_GET_SIZE(obj) + 1;
         new_memo = _Unpickler_NewMemo(new_memo_size);
         if (new_memo == NULL)
             return -1;
-        _Unpickler_MemoCleanup(self, new_memo);
+        self->memo = new_memo;
         self->memo_size = new_memo_size;
         self->memo_len = 0;
-        Py_CLEAR(self->memo_dict);
+        self->memo_dict = NULL;
 
         int rc;
         PyValue key_v, value_v;
         while ((rc = PyDict_NextValue(obj, &i, &key_v, &value_v)) > 0) {
-            key = _PyValue_AsObjectStealAt(key_v, BOX_SITE_DICT);
-            value = _PyValue_AsObjectStealAt(value_v, BOX_SITE_DICT);
-            if (key == NULL || value == NULL) {
-                Py_CLEAR(key); Py_CLEAR(value);
-                rc = -1;
-                break;
-            }
             Py_ssize_t idx;
-            if (!PyLong_Check(key)) {
+            if (PyValue_IsInlineInt(key_v)) {
+                idx = (Py_ssize_t)PyValue_InlineInt64(key_v);
+            }
+            else if (PyValue_IsObject(key_v) &&
+                     PyLong_Check(PyValue_AsKnownObjectBorrow(key_v)))
+            {
+                idx = _PyValue_IntAsSsize_t(key_v);
+                if (idx == -1 && PyErr_Occurred()) {
+                    PyValue_CLOSE(key_v);
+                    PyValue_CLOSE(value_v);
+                    goto restore_old_memo;
+                }
+            }
+            else {
                 PyErr_SetString(PyExc_TypeError,
                                 "memo key must be integers");
-                goto error_installed;
+                PyValue_CLOSE(key_v);
+                PyValue_CLOSE(value_v);
+                goto restore_old_memo;
             }
-            idx = _PyValue_IntAsSsize_t(PyValue_FromObjectBorrow(key));
-            if (idx == -1 && PyErr_Occurred())
-                goto error_installed;
+            PyValue_CLOSE(key_v);
             if (idx < 0) {
                 PyErr_SetString(PyExc_ValueError,
                                 "memo key must be positive integers.");
-                goto error_installed;
+                PyValue_CLOSE(value_v);
+                goto restore_old_memo;
             }
-            if (_Unpickler_MemoPut(self, idx, PyValue_FromObjectBorrow(value)) < 0)
-                goto error_installed;
-            Py_CLEAR(key);
-            Py_CLEAR(value);
+            int put_rc = _Unpickler_MemoPut(self, (size_t)idx,
+                                            PyValue_Borrow(value_v));
+            PyValue_CLOSE(value_v);
+            if (put_rc < 0) {
+                goto restore_old_memo;
+            }
         }
-        if (rc < 0)
-            goto error_installed;
+        if (rc < 0) {
+            goto restore_old_memo;
+        }
+        if (old_memo != NULL) {
+            Py_ssize_t j = (Py_ssize_t)old_memo_size;
+            while (--j >= 0) {
+                PyValue_XCLOSE(old_memo[j]);
+            }
+            PyMem_Free(old_memo);
+        }
+        Py_XDECREF(old_memo_dict);
         return 0;
+
+      restore_old_memo:
+        _Unpickler_MemoCleanup(self, old_memo);
+        self->memo_size = old_memo_size;
+        self->memo_len = old_memo_len;
+        Py_XSETREF(self->memo_dict, old_memo_dict);
+        return -1;
     }
     else {
         PyErr_Format(PyExc_TypeError,
@@ -8795,12 +8819,6 @@ Unpickler_set_memo(PyObject *op, PyObject *obj, void *Py_UNUSED(closure))
     self->memo = new_memo;
 
     return 0;
-
-  error_installed:
-    /* The new memo is installed and owns what was put in it. */
-    Py_XDECREF(key);
-    Py_XDECREF(value);
-    return -1;
 }
 
 static PyObject *

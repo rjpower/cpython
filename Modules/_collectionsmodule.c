@@ -875,9 +875,14 @@ deque_clear(PyObject *self)
        adversary could cause it to never terminate).
     */
 
-    b = newblock(deque);
+    if (deque->numfreeblocks) {
+        deque->numfreeblocks--;
+        b = deque->freeblocks[deque->numfreeblocks];
+    }
+    else {
+        b = PyMem_Malloc(sizeof(block));
+    }
     if (b == NULL) {
-        PyErr_Clear();
         goto alternate_method;
     }
 
@@ -2429,17 +2434,21 @@ defdict_missing(PyObject *op, PyObject *key)
     value = _PyObject_CallNoArgs(factory);
     if (value == NULL)
         return value;
+    PyValueBorrow value_v = PyValue_FromObjectBorrow(value);
     PyValue result = PyValue_NULL;
     (void)_PyDict_SetDefaultValue(op, PyValue_FromObjectBorrow(key),
-                                 PyValue_FromObjectBorrow(value), &result);
+                                  value_v, &result);
     // 'result' is NULL, or an owner of 'value' or 'op[key]'
-    Py_DECREF(value);
     if (PyValue_IsNull(result)) {
+        Py_DECREF(value);
         return NULL;
     }
-    PyObject *result_obj = _PyValue_AsObjectAt(result, BOX_SITE_DICT);
-    PyValue_CLOSE(result);
-    return result_obj;
+    if (PyValue_Is(result, value_v)) {
+        PyValue_CLOSE(result);
+        return value;
+    }
+    Py_DECREF(value);
+    return _PyValue_AsObjectStealAt(result, BOX_SITE_DICT);
 }
 
 static inline PyObject*
@@ -2829,14 +2838,16 @@ count_elements_update_dict(PyDictObject *mp, PyValueBorrow key, Py_hash_t hash)
     return set_res;
 }
 
-static PyValue
-_collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
-                                  PyValueBorrow iterable)
-/*[clinic end generated code: output=c439da44c6cd8bea input=e79fad04534a0b45]*/
+/* Only take the fast path when get() and __setitem__() have not been
+ * overridden on mapping. */
+static bool
+mapping_has_fast_dict_ops(PyValueBorrow mapping)
 {
-    /* Only take the fast path when get() and __setitem__()
-     * have not been overridden.
-     */
+    if (!PyValue_IsObject(mapping) ||
+        !PyDict_Check(PyValue_AsKnownObjectBorrow(mapping)))
+    {
+        return false;
+    }
     _PyStatusValue mapping_get = _PyType_LookupValue(
         PyValue_TYPE(mapping), &_Py_ID(get));
     _PyStatusValue dict_get = _PyType_LookupValue(
@@ -2848,18 +2859,25 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
     bool fast = mapping_get.status == 1 && dict_get.status == 1 &&
         mapping_setitem.status == 1 && dict_setitem.status == 1 &&
         PyValue_Is(mapping_get.value, dict_get.value) &&
-        PyValue_Is(mapping_setitem.value, dict_setitem.value) &&
-        PyValue_IsObject(mapping) &&
-        PyDict_Check(PyValue_AsKnownObjectBorrow(mapping));
+        PyValue_Is(mapping_setitem.value, dict_setitem.value);
     PyValue_XCLOSE(mapping_get.value);
     PyValue_XCLOSE(dict_get.value);
     PyValue_XCLOSE(mapping_setitem.value);
     PyValue_XCLOSE(dict_setitem.value);
+    return fast;
+}
 
-    if (fast && PyValue_IsObject(iterable)) {
+static PyValue
+_collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
+                                  PyValueBorrow iterable)
+/*[clinic end generated code: output=c439da44c6cd8bea input=e79fad04534a0b45]*/
+{
+    if (PyValue_IsObject(iterable)) {
         PyObject *seq = PyValue_AsKnownObjectBorrow(iterable);
         bool is_list = PyList_CheckExact(seq);
-        if (is_list || PyTuple_CheckExact(seq)) {
+        if ((is_list || PyTuple_CheckExact(seq)) &&
+            mapping_has_fast_dict_ops(mapping))
+        {
             PyDictObject *mp = (PyDictObject *)PyValue_AsKnownObjectBorrow(mapping);
             for (Py_ssize_t i = 0;
                  i < (is_list ? PyList_GET_SIZE(seq) : PyTuple_GET_SIZE(seq));
@@ -2922,6 +2940,8 @@ _collections__count_elements_impl(PyObject *module, PyValueBorrow mapping,
     PyObject *it = _PyValue_GetIter(iterable);
     if (it == NULL)
         return PyValue_NULL;
+
+    bool fast = mapping_has_fast_dict_ops(mapping);
 
     PyValue bound_get = PyValue_NULL;
     PyValue err_key = PyValue_NULL;

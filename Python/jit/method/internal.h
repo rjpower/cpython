@@ -1501,6 +1501,7 @@ extern const _PyJitTpl *_PyMethodJit_TemplateForWord(const MJMethod *m, uint32_t
                                                        int handler);
 #endif
 extern int _PyMethodPlan_NeedsDrainAfter(int op);
+extern int _PyMethodRuntime_IsSelfDivertingCallFn(const void *fn);
 extern int _PyMethodPlan_CanLowerTemplate(const MJMethod *m, uint32_t w, int handler);
 extern int _PyMethodPlan_CanLowerWord(const MJMethod *m, uint32_t w);
 extern int _PyMethodPlan_Build(MJMethod *m);

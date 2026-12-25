@@ -873,6 +873,36 @@ mj_cases_wb_flush_mask(const MJMethod *m, JitBlockId bid, uint8_t cur_dirty,
 
 /* Generic multi-way C call terminator (1..3 cases), sharing the same
  * _PyJitCodegen_Call / _PyJitTarget_Test contract as Python/jit/target/backend.c. */
+/* Return 1 when every outcome of a drain_after CASES block jumps directly
+ * (zero intervening IR, no payload store) into a block that unconditionally
+ * drains finalizers (fast_drain_after, EXIT_RAISE, or GEN_RETURN). */
+static int
+mj_cases_can_skip_drain(const MJMethod *m, JitBlockId bid, const MJTermCases *cs)
+{
+    if (!cs->drain_after) {
+        return 0;
+    }
+    for (int ci = 0; ci < cs->ncases; ci++) {
+        JitBlockId sbid = _PyMethodCfg_Succ(m, bid, ci);
+        if (!jit_block_is_valid(sbid) ||
+            cs->payload_slot[ci] >= 0 || cs->second_slot[ci] >= 0 ||
+            _PyJitIR_NIns(_PyMethodCfg_BlockIR(m, sbid)) != 0 ||
+            _PyMethodCfg_NumGuards(m, sbid) != 0 ||
+            _PyMethodCfg_HasBodyGate(m, sbid))
+        {
+            return 0;
+        }
+        MJTermKind sterm = _PyMethodCfg_TermKind(m, sbid);
+        if (!((sterm == MJ_TERM_JUMP && _PyMethodCfg_FastDrainAfter(m, sbid)) ||
+              sterm == MJ_TERM_EXIT_RAISE ||
+              sterm == MJ_TERM_GEN_RETURN))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void
 emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
                       const _PyJitMethodEmit *me, JitBlockId bid,
@@ -945,7 +975,8 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
             }
         }
     }
-    int drain_once = cs->drain_after && !has_fpr_ret;
+    int effective_drain = cs->drain_after && !mj_cases_can_skip_drain(m, bid, cs);
+    int drain_once = effective_drain && !has_fpr_ret;
     if (drain_once) {
         _PyMethodTarget_EmitDrainCheck(c, tramps, 1);
     }
@@ -986,7 +1017,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
             }
         }
         int has_second = (cs->second_slot[ci] >= 0);
-        int has_drain = (cs->drain_after && !drain_once);
+        int has_drain = (effective_drain && !drain_once);
         uint8_t fl = (succ[ci] >= 0)
             ? (uint8_t)(cur_dirty & ~_PyMethodCfg_WbMask(m, jit_block_id(succ[ci])))
             : cur_dirty;
@@ -1012,7 +1043,7 @@ emit_cases_terminator(_PyJitCodegen *c, const MJMethod *m,
         }
         if (need_body[0]) {
             emit_cases_payload(c, m, bid, 0, info, parts, ballocs, carries);
-            if (cs->drain_after && !drain_once) {
+            if (effective_drain && !drain_once) {
                 _PyMethodTarget_EmitDrainCheck(c, tramps, 0);
             }
             if (case_flush[0] != 0) {
@@ -3872,8 +3903,11 @@ mj_lower_helper_terminators(MJMethod *m)
             continue;
         }
         MJBlockEmit be;
-        int32_t bpw = _PyMethodCfg_PyWord(m, bid);
-        uint32_t pw = bpw >= 0 ? (uint32_t)bpw : 0;
+        uint32_t pw = (term == MJ_TERM_TAKE_ARGS)
+            ? _PyMethodCfg_TermTakeArgs(m, bid)->word
+            : (term == MJ_TERM_SPEND_ARGS)
+                ? _PyMethodCfg_TermSpendArgs(m, bid)->word
+                : _PyMethodCfg_TermAllocInit(m, bid)->word;
         _PyMethodJit_BeInit(&be, m, (int32_t)bi, pw, MJ_FRAME_LIVE, NULL);
         if (term == MJ_TERM_TAKE_ARGS) {
             MJTermTakeArgs ta = *_PyMethodCfg_TermTakeArgs(m, bid);
@@ -4533,8 +4567,42 @@ mj_emit_simplify_and_order(MJEmitCtx *ec)
     }
     uint32_t norder = nhot;
     for (uint32_t bi = 0; bi < nb; bi++) {
-        if (reachable[bi] && _PyMethodCfg_IsCold(m, jit_block_id((int32_t)bi))) {
-            order[norder++] = bi;
+        if (!reachable[bi] || placed[bi] ||
+            !_PyMethodCfg_IsCold(m, jit_block_id((int32_t)bi)))
+        {
+            continue;
+        }
+        int32_t cur = (int32_t)bi;
+        while (cur >= 0 && reachable[cur] && !placed[cur] &&
+               _PyMethodCfg_IsCold(m, jit_block_id(cur)))
+        {
+            placed[cur] = 1;
+            order[norder++] = (uint32_t)cur;
+            JitBlockId cbid = jit_block_id(cur);
+            MJTermKind cterm = _PyMethodCfg_TermKind(m, cbid);
+            int32_t nxt = -1;
+            if (cterm == MJ_TERM_JUMP) {
+                nxt = _PyMethodCfg_Succ(m, cbid, 0).v;
+            }
+            else if (cterm == MJ_TERM_BRANCH) {
+                int32_t s0 = _PyMethodCfg_Succ(m, cbid, 0).v;
+                int32_t s1 = _PyMethodCfg_Succ(m, cbid, 1).v;
+                if (s0 >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(s0)) && !placed[s0]) {
+                    nxt = s0;
+                }
+                else if (s1 >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(s1)) && !placed[s1]) {
+                    nxt = s1;
+                }
+            }
+            else if (cterm == MJ_TERM_CASES &&
+                     _PyMethodCfg_TermCases(m, cbid)->ncases > 0)
+            {
+                int32_t s0 = _PyMethodCfg_Succ(m, cbid, 0).v;
+                if (s0 >= 0 && _PyMethodCfg_IsCold(m, jit_block_id(s0)) && !placed[s0]) {
+                    nxt = s0;
+                }
+            }
+            cur = nxt;
         }
     }
     for (uint32_t oi = 0; oi + 1 < nhot; oi++) {

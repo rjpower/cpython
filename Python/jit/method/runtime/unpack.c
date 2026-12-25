@@ -514,4 +514,11 @@ _PyMethodRuntime_UnpackCompactRunNodisturb(PyValueBorrow src_v, const PyValue *a
     return mj_unpack_compact_run_impl(args, 0);
 }
 
+int
+_PyMethodRuntime_IsSelfDivertingCallFn(const void *fn)
+{
+    return fn == (const void *)&_PyMethodRuntime_UnpackCompactRunDisturb ||
+           fn == (const void *)&_PyMethodRuntime_UnpackCompactRunNodisturb;
+}
+
 #endif  /* _PY_JIT_SUPPORTED */

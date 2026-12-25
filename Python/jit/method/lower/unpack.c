@@ -163,6 +163,7 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
     }
 
     int32_t ok_bid = next_bid;
+    int32_t done_bid = -1;
     int32_t run_chk_bid = -1;
     int32_t run_redir_bid = -1;
     if (run_count > 1) {
@@ -174,6 +175,13 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         }
         if (m->plan.max_tpl_slots < 1) {
             m->plan.max_tpl_slots = 1;
+        }
+    }
+    else {
+        done_bid = _PyMethodCfg_AddBlock(
+            m, -1, (uint8_t)_PyMethodCfg_IsCold(m, jit_block_id(be->bid))).v;
+        if (done_bid < 0) {
+            return -1;
         }
     }
 
@@ -209,6 +217,7 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         call_args[0] = _PyMethodJit_BeConst(
             be, _PyJIT_REP_PTR, (int64_t)(uintptr_t)helper);
         call_args[1] = v;
+        succs[0] = done_bid;
     }
     _PyMethodCfg_SetCases(m, jit_block_id(be->bid), call_op,
                           call_args, call_nargs, _PyJIT_NO_REF, 2, 1,
@@ -230,6 +239,15 @@ be_emit_unpack_compact(MJBlockEmit *be, uint32_t w, int src_slot,
         _PyMethodCfg_SetJump(cbe.m, jit_block_id(cbe.bid), jit_block_id(ok_bid));
 
         _PyMethodCfg_SetExitRedirect(m, jit_block_id(run_redir_bid));
+    }
+    else {
+        /* Single-word compact unpack can run Python (__iter__/__next__ or a
+         * displaced __del__); check pending finalizers and observer switch
+         * before entering the next word. */
+        _PyMethodCfg_SetJump(m, jit_block_id(done_bid), jit_block_id(next_bid));
+        _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(done_bid), 1);
+        _PyMethodCfg_SetTermLoc(
+            m, jit_block_id(done_bid), mj_make_drain_loc(m, w, run_end_w));
     }
 
     _PyMethodCfg_SetExitRaise(m, jit_block_id(failed_bid), w,
@@ -733,6 +751,9 @@ _PyMethodSpecial_ExpandUnpackGeneric(MJMethod *m, uint32_t w, int32_t entry_bid,
     _PyJitRef raw_items = mj_load_tpl(&be, JIT_TPL_SLOT(0), _PyJIT_REP_PTR);
     be_emit_unpack_publish(&be, w, src_slot, src_local, n, raw_items,
                            _PyJIT_NO_REF, next_bid);
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                            mj_make_drain_loc(m, w, w + wlen));
 
     /* Case 2 (staged tuple in held owner) */
     _PyMethodJit_BeInit(&be, m, staged_bid, w, MJ_FRAME_IP_PUBLISHED, NULL);
@@ -744,6 +765,9 @@ _PyMethodSpecial_ExpandUnpackGeneric(MJMethod *m, uint32_t w, int32_t entry_bid,
                                  _PyJIT_REP_PTR);
     be_emit_unpack_publish(&be, w, src_slot, src_local, n, staged_items,
                            held, next_bid);
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                            mj_make_drain_loc(m, w, w + wlen));
 
     /* Case 1 (error: py.Unpack.Failed keeps source in its home) */
     _PyMethodCfg_SetExitRaise(m, jit_block_id(failed_bid), w,

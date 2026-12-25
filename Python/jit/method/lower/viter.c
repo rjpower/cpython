@@ -502,7 +502,7 @@ viter_emit_adj_zip_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl
     int32_t s_succs[2] = { snap_ok_bid, err_bid };
     int16_t s_pslots[2] = { (int16_t)snap_tpl, -1 };
     _PyMethodCfg_SetCases(m, jit_block_id(be.bid), _PyJIT_OP_call_CValue0,
-                          s_args, 2, _PyJIT_NO_REF, 2, 1,
+                          s_args, 2, _PyJIT_NO_REF, 2, 0,
                           s_succs, s_pslots, NULL);
 
     _PyMethodJit_BeInit(&be, m, snap_ok_bid, w, MJ_FRAME_LIVE, NULL);
@@ -607,7 +607,7 @@ viter_emit_slice_prologue(MJMethod *m, uint32_t w, const MJVirtualIterLoop *vl,
     int32_t s_succs[2] = { snap_ok_bid, err_bid };
     int16_t s_pslots[2] = { (int16_t)snap_tpl, -1 };
     _PyMethodCfg_SetCases(m, jit_block_id(be.bid), _PyJIT_OP_call_CValue3,
-                          s_args, 5, _PyJIT_NO_REF, 2, 1,
+                          s_args, 5, _PyJIT_NO_REF, 2, 0,
                           s_succs, s_pslots, NULL);
 
     _PyMethodJit_BeInit(&be, m, snap_ok_bid, w, MJ_FRAME_LIVE, NULL);
@@ -1529,17 +1529,28 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
                           s_args, 3, _PyJIT_NO_REF, 3, 1,
                           s_succs, s_pslots, NULL);
 
-    _PyMethodJit_BeInit(&be, m, slot_end_bid, hc->w, MJ_FRAME_LIVE, NULL);
+    _PyMethodJit_BeInit(&be, m, slot_end_bid, hc->w, MJ_FRAME_IP_PUBLISHED, NULL);
     _PyMethodJit_BeClose(&be, mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD));
-    _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(hc->exhaust_bid));
+    _PyJitRef ezw = _PyMethodJit_BeConst(&be, _PyJIT_REP_WORD, 0);
+    _PyJitRef eer = _PyMethodJit_BeLoadHome(&be, vl->it_slot);
+    _PyMethodJit_BeStoreHome(&be, vl->it_slot, ezw);
+    _PyMethodJit_BeStoreHome(&be, vl->cur_slot, ezw);
+    _PyMethodJit_BeClose(&be, eer);
+    _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(vl->done_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                            mj_make_drain_loc(m, hc->w, vl->done_w));
 
     if (!vl->has_unpack2) {
-        _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_LIVE, NULL);
+        _PyMethodJit_BeInit(&be, m, slot_item_bid, hc->w, MJ_FRAME_IP_PUBLISHED, NULL);
         _PyJitRef item = mj_load_tpl(&be, JIT_TPL_SLOT(hc->tup_tpl), _PyJIT_REP_WORD);
         _PyJitRef old_item = _PyMethodJit_BeLoadHome(&be, vl->item_slot);
         _PyMethodJit_BeStoreHome(&be, vl->item_slot, item);
         _PyMethodJit_BeClose(&be, old_item);
         _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(hc->body_bid));
+        _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+        _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                                mj_make_drain_loc(m, hc->w, vl->body_start_w));
         return m->failed ? -1 : slot_step_bid;
     }
 
@@ -1594,6 +1605,9 @@ viter_emit_slot_fallback(MJMethod *m, const MJVirtualIterLoop *vl,
     _PyMethodJit_BeStoreHome(&be, vl->dst1_slot, e1);
     _PyMethodJit_BeClose(&be, old1);
     _PyMethodCfg_SetJump(be.m, jit_block_id(be.bid), jit_block_id(hc->body_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(be.bid), 1);
+    _PyMethodCfg_SetTermLoc(m, jit_block_id(be.bid),
+                            mj_make_drain_loc(m, hc->w, vl->body_start_w));
     return m->failed ? -1 : slot_step_bid;
 }
 

@@ -421,6 +421,10 @@ inl_emit_binary_reflect_bid(MJMethod *m, uint32_t call_w, uint8_t bin_op,
         _PyMethodJit_BeClose(&obe, old_dst);
     }
     _PyMethodCfg_SetJump(m, jit_block_id(obe.bid), jit_block_id(next_bid));
+    _PyMethodCfg_SetFastDrainAfter(m, jit_block_id(obe.bid), 1);
+    _PyMethodCfg_SetTermLoc(
+        m, jit_block_id(obe.bid),
+        mj_make_drain_loc(m, call_w, call_w + (uint32_t)_PyIR_WordLength(w0)));
 
     MJBlockEmit ebe;
     _PyMethodJit_BeInit(&ebe, m, err_bid, call_w, MJ_FRAME_IP_PUBLISHED, NULL);

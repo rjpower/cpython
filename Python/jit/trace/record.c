@@ -24,6 +24,7 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
 #include "pycore_tstate.h"        // _PyThreadStateImpl
+#include "pycore_typeobject.h"    // _PyType_LookupByVersion()
 #include "pycore_value.h"         // PyValue
 #include "jit_log.h"       // _PyJitLog_*, JIT_LOG_CONT()
 #include "jit_trace.h"
@@ -356,6 +357,16 @@ log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
         PyTypeObject *type = Py_TYPE(o);
         f->type = (uintptr_t)type;
         f->type_version = FT_ATOMIC_LOAD_UINT32_RELAXED(type->tp_version_tag);
+        if (!(type->tp_flags & Py_TPFLAGS_HEAPTYPE) &&
+            _Py_IsImmortal((PyObject *)type))
+        {
+            f->type_flags |= _PyTrace_TF_STATIC;
+        }
+        if (type != &PyDict_Type &&
+            (type->tp_flags & Py_TPFLAGS_DICT_SUBCLASS) != 0)
+        {
+            f->type_flags |= _PyTrace_TF_DICT_SUBCLASS;
+        }
         /* The facts of the type at that version: the rows that decide them
          * (lib/facts.rop), run on the operand */
         uint64_t bits = v.bits;
@@ -820,6 +831,26 @@ _PyTrace_ClearThread(PyThreadState *tstate)
 /* The text form: one header block, then one line per entry (§4.4's style).
  * It is the -X trace_log file format and the -X trace_dump output. */
 
+PyTypeObject *
+_PyTrace_ResolveFactType(const _PyTraceFact *f)
+{
+    if (f == NULL || f->type == 0) {
+        return NULL;
+    }
+    if ((f->type_flags & _PyTrace_TF_STATIC) != 0) {
+        return (PyTypeObject *)f->type;
+    }
+    if (f->type_version != 0) {
+        PyTypeObject *tp = _PyType_LookupByVersion(f->type_version);
+        if (tp != NULL && (uintptr_t)tp == f->type &&
+            FT_ATOMIC_LOAD_UINT32_RELAXED(tp->tp_version_tag) == f->type_version)
+        {
+            return tp;
+        }
+    }
+    return NULL;
+}
+
 static const char *
 arm_name(int handler)
 {
@@ -875,7 +906,9 @@ _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
                 return -1;
             }
             if (f->type != 0) {
-                if (fprintf(out, ":%s@%u", ((PyTypeObject *)f->type)->tp_name,
+                PyTypeObject *tp = _PyTrace_ResolveFactType(f);
+                const char *tname = tp != NULL ? tp->tp_name : "<type>";
+                if (fprintf(out, ":%s@%u", tname,
                             (unsigned)f->type_version) < 0) {
                     return -1;
                 }

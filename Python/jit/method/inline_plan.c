@@ -397,13 +397,10 @@ _PyMethodInline_TplTrivialExitWord(const _PyJitTpl *t, const uint64_t *opd,
         t, opd, consts, cw, wlen, bi, depth, allow_retire_ops, NULL);
 }
 
-/* Check whether an error/cold template block cleanly exits via cf.Raise with
- * only allowed cleanup ops (close / home clear / retire) and no unsupported
- * references.  Returns 1 and fills *out_entry if so. */
-int
-_PyMethodInline_TplBlockIsCleanRaise(const _PyJitTpl *t, const int64_t *consts,
-                                     const uint64_t *opd, int bi, int depth,
-                                     uint32_t *out_entry)
+static int
+tpl_block_is_clean_raise_rec(const _PyJitTpl *t, const int64_t *consts,
+                             const uint64_t *opd, int bi, int depth,
+                             int forbid_val_args, uint32_t *out_entry)
 {
     if (depth > 4 || bi == _PyJIT_TPL_NO_BLOCK || bi < 0 || bi >= t->nblocks) {
         return 0;
@@ -413,26 +410,43 @@ _PyMethodInline_TplBlockIsCleanRaise(const _PyJitTpl *t, const int64_t *consts,
         const _PyJitTplOp *op = TPL_OP(t, b->ops + i);
         switch (op->code) {
             case _PyJIT_TPL_POINT:
-            case _PyJIT_TPL_CLOSE:
             case _PyJIT_TPL_HOME_CLEAR:
             case _PyJIT_TPL_RETIRE:
                 break;
+            case _PyJIT_TPL_CLOSE:
+                if (forbid_val_args &&
+                    TPL_ARG(t, op, 0)->kind == _PyJIT_TPLARG_VALUE)
+                {
+                    return 0;
+                }
+                break;
             case _PyJIT_TPL_OP:
                 if (op->op == _PyJIT_OP_own_Close) {
+                    if (forbid_val_args &&
+                        TPL_ARG(t, op, 0)->kind == _PyJIT_TPLARG_VALUE)
+                    {
+                        return 0;
+                    }
                     break;
                 }
                 return 0;
             case _PyJIT_TPL_GOTO: {
                 const _PyJitTplEdge *ge = TPL_EDGE(t, op->aux);
-                if (ge->nargs != 0 || ge->block == bi) {
+                if (ge->block == bi) {
                     return 0;
                 }
-                return _PyMethodInline_TplBlockIsCleanRaise(
-                    t, consts, opd, ge->block, depth + 1, out_entry);
+                return tpl_block_is_clean_raise_rec(
+                    t, consts, opd, ge->block, depth + 1,
+                    forbid_val_args || ge->nargs != 0, out_entry);
             }
             case _PyJIT_TPL_EXIT:
                 if (op->aux == _PyJIT_TPL_EXIT_RAISE) {
                     const _PyJitTplArg *a0 = TPL_ARG(t, op, 0);
+                    if (a0->kind != _PyJIT_TPLARG_CONST &&
+                        a0->kind != _PyJIT_TPLARG_IMM)
+                    {
+                        return 0;
+                    }
                     *out_entry = (uint32_t)(a0->kind == _PyJIT_TPLARG_CONST
                         ? consts[a0->index] : (int64_t)opd[a0->index]);
                     return 1;
@@ -443,6 +457,17 @@ _PyMethodInline_TplBlockIsCleanRaise(const _PyJitTpl *t, const int64_t *consts,
         }
     }
     return 0;
+}
+
+/* Check whether an error/cold template block cleanly exits via cf.Raise with
+ * only allowed cleanup ops (close / home clear / retire) and no unsupported
+ * references.  Returns 1 and fills *out_entry if so. */
+int
+_PyMethodInline_TplBlockIsCleanRaise(const _PyJitTpl *t, const int64_t *consts,
+                                     const uint64_t *opd, int bi, int depth,
+                                     uint32_t *out_entry)
+{
+    return tpl_block_is_clean_raise_rec(t, consts, opd, bi, depth, 0, out_entry);
 }
 
 /* ---- Word-level admissibility helpers ---- */

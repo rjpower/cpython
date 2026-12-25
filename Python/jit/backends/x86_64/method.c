@@ -2890,6 +2890,29 @@ _PyMethodTarget_EmitTerminator(_PyJitCodegen *c, const _PyJitMethodEmit *m,
             _PyTraceCallLayout layout;
             (void)_PyJitCodegen_Call(c, (const void *)_PyMethodJit_MaterializeInlined,
                                        &_PyMethodTarget_MaterializeSig, args, NULL, &layout);
+            /* Sync-inlined coroutine materialization can fail on OOM and
+             * return NULL with MemoryError set on tstate->current_frame. */
+            if (md->flags & (MJ_MAT_F_SYNC_CORO | MJ_MAT_F_CHAIN)) {
+                x64_test_rr(&c->a, RAX, RAX);
+                JitLabel mat_ok = _PyJitAsm_NewLabel(&c->a);
+                x64_jcc(&c->a, CC_NE, mat_ok);
+                if (m->has_fast_entry) {
+                    x64_cmp_mem8_imm(&c->a, RSP, (int32_t)m->fast_mode_off, 0);
+                    uint32_t oom_tail = x64_jcc_short_fwd(&c->a, CC_E);
+                    emit_fast_bail_ret(c, tramps, MJ_BAIL_RAISE);
+                    x64_patch_short_fwd(&c->a, oom_tail);
+                }
+                x64_mov_rr(&c->a, TAIL_ARG(0), MJ_PIN_TSTATE);
+                x64_load(&c->a, TAIL_ARG(1), TAIL_ARG(0), NO_INDEX, 1,
+                         (int32_t)offsetof(PyThreadState, current_frame), 8, 0);
+                x64_load(&c->a, TAIL_ARG(2), TAIL_ARG(1), NO_INDEX, 1,
+                         (int32_t)offsetof(_PyInterpreterFrame, instr_ptr), 8, 0);
+                mov_word_idx(&c->a, TAIL_ARG(3), 0);
+                emit_mj_epilogue(c, m);
+                x64_jmp_abs(&c->a, (const void *)_PyEval_JitProcessError);
+                emit_mj_epilogue_cfi_restore(c);
+                _PyJitAsm_BindLabel(&c->a, mat_ok);
+            }
             /* RAX = materialized child frame. Tail-jump to ProcessError / Miss / Interpret.
              * Non-raise, non-miss drain exits preserve pre-drain instr_ptr for
              * LINE comparison and carry the resume target in child->return_pc. */

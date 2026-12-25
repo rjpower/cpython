@@ -17,6 +17,7 @@
 #include "pycore_instruments.h"     // _PyIR_ObserveSwitchBranch()
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
 #include "pycore_jit.h"
+#include "pycore_pyerrors.h"        // _PyErr_GetRaisedException()
 #include "pycore_pystate.h"         // _PyThreadState_GET()
 #include "pycore_rop_rows.h"        // _PyRop_RetireFailedSrcs()
 #include "pycore_tstate.h"          // _PyThreadStateImpl
@@ -243,6 +244,11 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
      * StopAsyncIteration before releasing values, draining finalizers, or
      * evaluating a continuation/raise exit. */
     _PyEval_MaterializeAsyncGenFastStop(tstate);
+    /* Preserve any pending exception across dirty-home restoration (e.g. NaN
+     * fallback), release closing, and finalizer draining so destructors cannot
+     * clobber an active error such as MemoryError from a failing allocation. */
+    PyObject *pending_exc = _PyErr_Occurred(tstate)
+        ? _PyErr_GetRaisedException(tstate) : NULL;
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
     info->count++;
@@ -312,6 +318,9 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (uint32_t r = info->npre_releases; r < info->nreleases; r++) {
         _PyValue_XCloseDraining((PyValue){read_loc(trace, state, info->releases[r])});
     }
+    if (pending_exc != NULL) {
+        _PyErr_SetRaisedException(tstate, pending_exc);
+    }
     bool observer_fence = _Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
     if (!observer_fence) {
         for (uint32_t i = 0; i < info->nframes; i++) {
@@ -357,6 +366,14 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (info->kind == _PyJIT_SNAP_COMPLETE) {
         (void)_PyTrace_TreeExit(tstate->interp, trace);
         return complete_at(frame, state);
+    }
+    if (_PyErr_Occurred(tstate)) {
+        /* A fallible pre-word operation (such as obj.AllocTuple for
+         * Build.Tuple or inlined *args packing) exited via a non-RAISE
+         * snapshot with an active exception set. Propagate the exception at
+         * info->word instead of resuming bytecode or entering a side trace. */
+        (void)_PyTrace_TreeExit(tstate->interp, trace);
+        return raise_at(tstate, frame, info->word, info->raise_entry, state);
     }
     if (observer_fence) {
         if (info->kind == _PyJIT_SNAP_AT && info->raise_entry != 0 &&

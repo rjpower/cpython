@@ -25,6 +25,7 @@
 #include "pycore_jit_memory.h"
 #include "jit_method.h"
 #include "pycore_methodobject.h"
+#include "pycore_pyerrors.h"
 #include "pycore_pystate.h"
 #include "pycore_rop_externs_call.h"
 #include "pycore_rop_metadata.h"
@@ -227,6 +228,9 @@ materialize_one_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
             (flags & MJ_MAT_F_RAISE) != 0,
             0,
             resume_cw, raise_entry, vframe);
+        if (child == NULL) {
+            return NULL;
+        }
     }
     else {
         PyValue func_val = _PyValue_FromTransferWord(vframe[0]);
@@ -340,6 +344,47 @@ mat_close_draining_at(PyThreadState *tstate, _PyInterpreterFrame *child,
     }
 }
 
+static void
+mat_discard_vframe(const _PyCodeExec *exec, uint8_t flags, uint64_t *vframe)
+{
+    if (flags & MJ_MAT_F_FN_OWNED) {
+        PyValue_XCLOSE(_PyValue_FromTransferWord(vframe[0]));
+    }
+    if (flags & MJ_MAT_F_BOUND_OWNED) {
+        PyValue_XCLOSE(_PyValue_FromTransferWord(vframe[1]));
+    }
+    int nslots = _PyFrame_NumSlotsForCodeObject(exec->code);
+    int cfirst = (int)exec->const_first;
+    int cend = cfirst + (int)exec->nconst;
+    for (int s = 0; s < nslots; s++) {
+        if (s >= cfirst && s < cend) {
+            continue;
+        }
+        PyValue_XCLOSE(_PyValue_FromTransferWord(vframe[2 + s]));
+    }
+}
+
+static void
+mat_discard_chain_tail(PyThreadState *tstate, const MJMatChain *ch,
+                       uint64_t *vframe, int discard_inner)
+{
+    PyObject *saved_exc = _PyErr_GetRaisedException(tstate);
+    if (discard_inner) {
+        mat_discard_vframe(ch->inner_exec, ch->inner_flags,
+                           vframe + ch->inner_vframe_off);
+    }
+    for (uint8_t ci = 0; ci < ch->npost_closes; ci++) {
+        PyValue_XCLOSE(_PyValue_FromTransferWord(vframe[ch->post_close_off[ci]]));
+    }
+    if (ch->has_pub) {
+        PyValue_XCLOSE(_PyValue_FromTransferWord(vframe[ch->pub_val_off]));
+    }
+    _PyFinalizerQueue_DrainPending(tstate);
+    if (saved_exc != NULL) {
+        _PyErr_SetRaisedException(tstate, saved_exc);
+    }
+}
+
 _PyInterpreterFrame *
 _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
                                 _PyInterpreterFrame *caller,
@@ -365,6 +410,10 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
                 tstate, caller, ch->outer_exec, ch->outer_call_w, ch->outer_ret_w,
                 ch->outer_return_slot, ch->outer_flags, ch->inner_call_w,
                 ch->inner_call_w, 0, vframe);
+            if (parent == NULL) {
+                mat_discard_chain_tail(tstate, ch, vframe, 1);
+                return NULL;
+            }
         }
         uint8_t inner_fl = (uint8_t)(ch->inner_flags |
             (flags & (MJ_MAT_F_RAISE | MJ_MAT_F_DRAIN | MJ_MAT_F_MISS)));
@@ -372,6 +421,10 @@ _PyMethodJit_MaterializeInlined(PyThreadState *tstate,
             tstate, parent, ch->inner_exec, ch->inner_call_w, ch->inner_ret_w,
             ch->inner_return_slot, inner_fl, origin_cw, resume_cw, raise_entry,
             vframe + ch->inner_vframe_off);
+        if (child == NULL) {
+            mat_discard_chain_tail(tstate, ch, vframe, 0);
+            return NULL;
+        }
         for (uint8_t ci = 0; ci < ch->npost_closes; ci++) {
             PyValue cv = _PyValue_FromTransferWord(vframe[ch->post_close_off[ci]]);
             mat_close_draining_at(tstate, child, origin_cw, resume_cw, cv);

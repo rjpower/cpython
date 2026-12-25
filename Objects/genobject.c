@@ -1481,7 +1481,41 @@ _PyMethodJit_MaterializeCoro(PyThreadState *tstate,
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
     PyGenObject *gen = gen_alloc(&PyCoro_Type, nslots);
     if (gen == NULL) {
-        Py_FatalError("out of memory materializing coroutine frame");
+        PyObject *oom_exc = _PyErr_GetRaisedException(tstate);
+        int cfirst = (int)callee_exec->const_first;
+        int cend = cfirst + (int)callee_exec->nconst;
+        for (int s = 0; s < nslots; s++) {
+            if (s >= cfirst && s < cend) {
+                continue;
+            }
+            PyValue_XCLOSE(_PyValue_FromTransferWord(vframe[2 + s]));
+        }
+        PyValue_XCLOSE(func_val);
+        _PyIRWord send_word = caller->ir_words[send_w];
+        uint16_t send_rcv_slot = (uint16_t)IR_B(send_word);
+        PyValue *caller_slots = _PyFrame_Slots(caller);
+        PyValue old_rcv = caller_slots[send_rcv_slot];
+        PyValue old_cur = caller_slots[send_rcv_slot + 1];
+        PyValue old_val = caller_slots[send_rcv_slot + 2];
+        caller_slots[send_rcv_slot] = PyValue_NULL;
+        caller_slots[send_rcv_slot + 1] = PyValue_NULL;
+        caller_slots[send_rcv_slot + 2] = PyValue_NULL;
+        PyValue_XCLOSE(old_rcv);
+        PyValue_XCLOSE(old_cur);
+        PyValue_XCLOSE(old_val);
+        _PyFinalizerQueue_DrainPending(tstate);
+        if (oom_exc != NULL) {
+            _PyErr_SetRaisedException(tstate, oom_exc);
+        }
+        else {
+            _PyErr_NoMemory(tstate);
+        }
+        caller->instr_ptr = caller->ir_words + send_w;
+        tstate->current_frame = caller;
+        _PyEvalActivation *act = ((_PyThreadStateImpl *)tstate)->eval_activation;
+        act->exit_next = caller->ir_words + send_w;
+        act->exit_entry = 0;
+        return NULL;
     }
     gen->gi_weakreflist = NULL;
     gen->gi_exc_state.exc_value = NULL;

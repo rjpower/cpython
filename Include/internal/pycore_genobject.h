@@ -108,7 +108,9 @@ extern PyObject *_PyAsyncGenValueWrapperNewValueSteal(PyThreadState *tstate,
 /* Cold materialization of a sync-inlined coroutine frame (MJ_MAT_F_SYNC_CORO).
  * Allocates a PyCoroObject from the 2-bucket uncounted freelist, populates its
  * embedded frame from vframe[2..2+nslots-1], installs it in caller's Send
- * window at send_w, and returns &coro->gi_iframe. */
+ * window at send_w, and returns &coro->gi_iframe.  On OOM, releases all owned
+ * vframe references, leaves MemoryError set with caller->instr_ptr and
+ * eval_activation->exit_next aimed at send_w, and returns NULL. */
 extern _PyInterpreterFrame *_PyMethodJit_MaterializeCoro(
     PyThreadState *tstate, _PyInterpreterFrame *caller,
     const _PyCodeExec *callee_exec, uint32_t send_w,

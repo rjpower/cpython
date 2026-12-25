@@ -175,7 +175,10 @@ const_holds(const _PyTracePass *p, uint32_t from, uint32_t to)
         end = sp.n;
     }
     for (uint32_t j = from + 1; j < end; j++) {
-        if (!_PyJitRw_IsErased(rw, j) && _PyJitOp_MayRelease(sp.ins[j].op)) {
+        if (!_PyJitRw_IsErased(rw, j) &&
+            sp.ins[j].op != _PyJIT_OP_own_DrainFence &&
+            _PyJitOp_MayRelease(sp.ins[j].op))
+        {
             return 0;
         }
     }

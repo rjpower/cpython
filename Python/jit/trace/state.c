@@ -1149,7 +1149,8 @@ ref_pinned_in_caller(compiler *c, _PyJitRef ref, _PyJitRef since)
             const _PyJitIns *ji = &sp.ins[j];
             const _PyJitOpInfo *jinfo = &_PyJit_Ops[ji->op];
             _PyJitMemAccess jma;
-            if (_PyJitOp_MayRunPython(jinfo) ||
+            if ((ji->op != _PyJIT_OP_own_DrainFence &&
+                 _PyJitOp_MayRunPython(jinfo)) ||
                 (jinfo->effects & (_PyJIT_EFFECT_runs_python |
                                    _PyJIT_EFFECT_writes)) != 0 ||
                 ji->op == _PyJIT_OP_own_Close ||

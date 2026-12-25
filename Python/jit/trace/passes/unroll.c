@@ -118,6 +118,10 @@ body_is_unrollable(const _PyJitIR *ir, uint32_t loop, uint32_t body_start,
         if (ins->op == _PyJIT_OP_trace_PollGuard) {
             has_poll++;
         }
+        else if (ins->op == _PyJIT_OP_own_DrainFence) {
+            /* Hot fallthrough is a read-only eval_breaker guard; each unrolled
+             * copy retains its own cloned own.DrainFence and snapshot. */
+        }
         else {
             if (info->lowering != _PyJIT_LOWER_MACHINE) {
                 return 0;

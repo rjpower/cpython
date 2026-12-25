@@ -2910,6 +2910,71 @@ mj_pea_oom_raise_in_try(const MJMethod *m, const MJPeaCtx *ctx, int32_t orig_tgt
 }
 
 static int
+mj_pea_verify_deferred_exits(const MJPeaCtx *ctx, int njw, int has_any_cg)
+{
+    const MJMethod *m = ctx->m;
+    uint32_t nb = _PyMethodCfg_NumBlocks(m);
+    uint32_t need = (uint32_t)ctx->n + (ctx->kind == MJ_PEA_KIND_LIST ? 2u : 1u);
+    if (m->plan.max_tpl_slots + need > MJ_EBB_MAX_TPL) {
+        return 0;
+    }
+    for (int ei = 0; ei < ctx->nexits; ei++) {
+        const MJPeaExit *ge = &ctx->exits[ei];
+        if (ge->close_only) {
+            continue;
+        }
+        if (ge->loc_kind == MJ_PEA_LOC_TPL &&
+            !mj_pea_exit_tpl_target_ok(m, ctx, ge))
+        {
+            return 0;
+        }
+        /* Reject deferred materialization when a MemoryError on the cold
+         * allocation stub would be caught by an active exception handler:
+         * the OOM exit closes virtual fields while leaving any local slot
+         * that held or was overwritten by the virtual object zeroed. */
+        if (mj_pea_oom_raise_in_try(m, ctx, ge->exit_tgt)) {
+            return 0;
+        }
+        int32_t gpw = mj_pea_block_enclosing_py_word(m, ctx->dt, ge->bid);
+        if (gpw >= 0 && mj_pea_code_word_in_try(m->code, (uint32_t)gpw)) {
+            return 0;
+        }
+        if (ge->exit_tgt >= 0 && (uint32_t)ge->exit_tgt < nb) {
+            JitBlockId obid = jit_block_id(ge->exit_tgt);
+            MJTermKind otk = _PyMethodCfg_TermKind(m, obid);
+            if ((otk == MJ_TERM_EXIT_INTERPRET || otk == MJ_TERM_EXIT_MISS) &&
+                mj_pea_code_word_in_try(
+                    m->code, _PyMethodCfg_TermExit(m, obid)->word))
+            {
+                return 0;
+            }
+        }
+    }
+    if (has_any_cg || njw > 0) {
+        if (mj_pea_oom_raise_in_try(m, ctx, -1)) {
+            return 0;
+        }
+        for (int i = 0; i < ctx->nblks; i++) {
+            if (ctx->blks[i].is_jump_warm_backedge &&
+                mj_pea_code_word_in_try(m->code, ctx->blks[i].jw_word))
+            {
+                return 0;
+            }
+            if (ctx->blks[i].has_close_guard) {
+                int32_t bpw = mj_pea_block_enclosing_py_word(
+                    m, ctx->dt, ctx->blks[i].bid);
+                if (bpw >= 0 &&
+                    mj_pea_code_word_in_try(m->code, (uint32_t)bpw))
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static int
 mj_pea_verify_region(MJPeaCtx *ctx)
 {
     const MJMethod *m = ctx->m;
@@ -3065,62 +3130,10 @@ mj_pea_verify_region(MJPeaCtx *ctx)
             break;
         }
     }
-    if (ctx->nexits > 0 || njw > 0 || has_any_cg) {
-        uint32_t need = (uint32_t)ctx->n + (ctx->kind == MJ_PEA_KIND_LIST ? 2u : 1u);
-        if (m->plan.max_tpl_slots + need > MJ_EBB_MAX_TPL) return 0;
-        for (int ei = 0; ei < ctx->nexits; ei++) {
-            const MJPeaExit *ge = &ctx->exits[ei];
-            if (ge->close_only) {
-                continue;
-            }
-            if (ge->loc_kind == MJ_PEA_LOC_TPL &&
-                !mj_pea_exit_tpl_target_ok(m, ctx, ge))
-            {
-                return 0;
-            }
-            /* Reject deferred materialization when a MemoryError on the cold
-             * allocation stub would be caught by an active exception handler:
-             * the OOM exit closes virtual fields while leaving any local slot
-             * that held or was overwritten by the virtual object zeroed. */
-            if (mj_pea_oom_raise_in_try(m, ctx, ge->exit_tgt)) {
-                return 0;
-            }
-            int32_t gpw = mj_pea_block_enclosing_py_word(m, ctx->dt, ge->bid);
-            if (gpw >= 0 && mj_pea_code_word_in_try(m->code, (uint32_t)gpw)) {
-                return 0;
-            }
-            if (ge->exit_tgt >= 0 && (uint32_t)ge->exit_tgt < nb) {
-                JitBlockId obid = jit_block_id(ge->exit_tgt);
-                MJTermKind otk = _PyMethodCfg_TermKind(m, obid);
-                if ((otk == MJ_TERM_EXIT_INTERPRET || otk == MJ_TERM_EXIT_MISS) &&
-                    mj_pea_code_word_in_try(
-                        m->code, _PyMethodCfg_TermExit(m, obid)->word))
-                {
-                    return 0;
-                }
-            }
-        }
-        if (has_any_cg || njw > 0) {
-            if (mj_pea_oom_raise_in_try(m, ctx, -1)) {
-                return 0;
-            }
-            for (int i = 0; i < ctx->nblks; i++) {
-                if (ctx->blks[i].is_jump_warm_backedge &&
-                    mj_pea_code_word_in_try(m->code, ctx->blks[i].jw_word))
-                {
-                    return 0;
-                }
-                if (ctx->blks[i].has_close_guard) {
-                    int32_t bpw = mj_pea_block_enclosing_py_word(
-                        m, ctx->dt, ctx->blks[i].bid);
-                    if (bpw >= 0 &&
-                        mj_pea_code_word_in_try(m->code, (uint32_t)bpw))
-                    {
-                        return 0;
-                    }
-                }
-            }
-        }
+    if ((ctx->nexits > 0 || njw > 0 || has_any_cg) &&
+        !mj_pea_verify_deferred_exits(ctx, njw, has_any_cg))
+    {
+        return 0;
     }
     if (ctx->kind != MJ_PEA_KIND_INST && ctx->init_loc_kind == MJ_PEA_LOC_TPL) {
         int16_t vt = ctx->init_loc_idx;
